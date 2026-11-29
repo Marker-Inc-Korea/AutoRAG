@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { ParsedPages } from "./pages.ts";
 
 export interface ParseInput {
@@ -22,6 +23,12 @@ export interface ParseDiagnostic {
 	readonly message: string;
 }
 
+/** A source handed to a parser by path: the parser, not the caller, reads the bytes. */
+export interface ParseFileInput {
+	readonly virtualPath: string;
+	readonly sourcePath: string;
+}
+
 export abstract class Parser {
 	abstract readonly name: string;
 	abstract readonly extensions: readonly string[];
@@ -32,4 +39,15 @@ export abstract class Parser {
 	readonly version: string = "1";
 
 	abstract parse(input: ParseInput): Promise<ParseOutput>;
+
+	/**
+	 * Parse a source the caller has not read. Used for large files, where holding the bytes in the
+	 * refresh process and copying them into a parse worker costs about the file's size again.
+	 * The default reads the file here and calls {@link Parser.parse}; a parser that can read by path
+	 * itself overrides it.
+	 */
+	async parseFile(input: ParseFileInput): Promise<ParseOutput> {
+		const bytes = await readFile(input.sourcePath);
+		return this.parse({ virtualPath: input.virtualPath, sourcePath: input.sourcePath, bytes });
+	}
 }

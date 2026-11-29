@@ -52,6 +52,7 @@ export { SPREADSHEET_EXTENSIONS, SpreadsheetParser, type SpreadsheetParserOption
 export {
 	type ParseDiagnostic,
 	type ParseDiagnosticCode,
+	type ParseFileInput,
 	type ParseInput,
 	type ParseOutput,
 	Parser,

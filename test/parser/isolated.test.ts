@@ -1,6 +1,9 @@
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ParseError } from "../../src/parser/index.ts";
-import { IsolatedParseRunner } from "../../src/parser/isolated.ts";
+import { IsolatedParseRunner, parseDeadlineMs } from "../../src/parser/isolated.ts";
 import { createDocxFixture } from "../fixtures/document-formats.ts";
 
 const hostileWorker = new URL("../fixtures/parse-workers/hostile-worker.ts", import.meta.url);
@@ -125,5 +128,66 @@ describe("IsolatedParseRunner", () => {
 			runner.parse("kordoc", { virtualPath: "/docs/ok.bin", bytes }, AbortSignal.abort()),
 		);
 		expect((error as Error).name).toBe("AbortError");
+	});
+
+	it("reads a file by path inside the worker, so the host never holds or copies its bytes", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "autorag-isolated-path-"));
+		try {
+			const csv = join(dir, "table.csv");
+			writeFileSync(csv, "name,qty\nwidget,41\ngadget,42\n");
+			const runner = makeRunner({ parserOptions: {}, fileTimeoutMs: 30_000 });
+			const output = await runner.parseFile("csv", { virtualPath: "/docs/table.csv", sourcePath: csv });
+			expect(output.markdown).toContain("widget");
+			expect(output.markdown).toContain("42");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("fails a path parse with a ParseError, not a crash, when the file is gone", async () => {
+		const runner = makeRunner({ parserOptions: {}, fileTimeoutMs: 30_000 });
+		const error = await rejection(
+			runner.parseFile("csv", {
+				virtualPath: "/docs/gone.csv",
+				sourcePath: join(tmpdir(), "autorag-no-such-file.csv"),
+			}),
+		);
+		expect(error).toBeInstanceOf(ParseError);
+	});
+});
+
+describe("IsolatedParseRunner deadline for large files", () => {
+	it("applies the size-scaled deadline to the worker, not just the helper", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "autorag-isolated-deadline-"));
+		try {
+			const file = join(dir, "spin.bin");
+			// 33 MiB sparse: 1 MiB over the free allowance, so 100 ms configured becomes 100 + 500 = 600 ms.
+			writeFileSync(file, "");
+			truncateSync(file, 33 * 1024 * 1024);
+			const runner = makeRunner({ parserOptions: {}, fileTimeoutMs: 100, workerUrl: hostileWorker });
+			const error = await rejection(runner.parseFile("kordoc", { virtualPath: "/docs/spin.bin", sourcePath: file }));
+			expect(error).toBeInstanceOf(ParseError);
+			expect(((error as ParseError).cause as Error).message).toContain("600ms");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("parseDeadlineMs", () => {
+	it("leaves a normal file on the configured deadline", () => {
+		expect(parseDeadlineMs(120_000, 1024)).toBe(120_000);
+		expect(parseDeadlineMs(120_000, 20 * 1024 * 1024)).toBe(120_000);
+	});
+
+	it("gives a large file proportionally more time, so a legitimate big parse is not killed", () => {
+		const base = 120_000;
+		const mb = 1024 * 1024;
+		expect(parseDeadlineMs(base, 300 * mb)).toBeGreaterThan(base);
+		expect(parseDeadlineMs(base, 600 * mb)).toBeGreaterThan(parseDeadlineMs(base, 300 * mb));
+	});
+
+	it("is bounded, so a hung parse of a huge file still ends", () => {
+		expect(parseDeadlineMs(120_000, 1024 * 1024 * 1024 * 1024)).toBeLessThanOrEqual(30 * 60_000);
 	});
 });

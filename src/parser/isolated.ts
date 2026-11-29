@@ -1,14 +1,31 @@
 import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { abortReason } from "../process/abort-reason.ts";
 import type { DefaultParserRegistryOptions } from "./defaults.ts";
 import { ParseError, ParseIsolationError } from "./errors.ts";
-import type { ParseInput, ParseOutput } from "./types.ts";
+import type { ParseFileInput, ParseInput, ParseOutput } from "./types.ts";
 
 /** Per-file parse deadline when `parserOptions.fileTimeoutMs` is not set. */
 export const DEFAULT_PARSE_FILE_TIMEOUT_MS = 120_000;
+
+/** A file up to this size runs on the configured deadline alone; only the part above it earns extra time. */
+const DEADLINE_FREE_BYTES = 32 * 1024 * 1024;
+/** Extra time per MiB above {@link DEADLINE_FREE_BYTES}. A 300 MB PDF parses in seconds on a laptop; this is for a slow disk or a small machine. */
+const DEADLINE_MS_PER_MIB = 500;
+/** No parse gets more than this, so a hung parse of a huge file still ends. */
+const MAX_PARSE_DEADLINE_MS = 30 * 60_000;
+
+/**
+ * The hard deadline for one parse. A fixed deadline either kills a legitimate large file or lets a hung
+ * small one run too long, so the configured deadline stretches with the size above 32 MiB, up to 30 minutes.
+ */
+export function parseDeadlineMs(baseMs: number, sizeBytes: number): number {
+	const extra = Math.max(0, sizeBytes - DEADLINE_FREE_BYTES) / (1024 * 1024);
+	return Math.min(Math.max(baseMs, MAX_PARSE_DEADLINE_MS), baseMs + extra * DEADLINE_MS_PER_MIB);
+}
 
 /**
  * Parsers that run third-party or format-parsing code which can spin, exhaust
@@ -29,7 +46,8 @@ export interface ParseWorkerRequest {
 	readonly parserName: string;
 	readonly virtualPath: string;
 	readonly sourcePath?: string;
-	readonly bytes: Uint8Array;
+	/** Absent for a path request: the worker reads `sourcePath` itself, so the bytes never cross the thread boundary. */
+	readonly bytes?: Uint8Array;
 }
 
 export type ParseWorkerResponse =
@@ -112,7 +130,35 @@ export class IsolatedParseRunner {
 
 	/** Parse one file. Rejects with the signal's reason when `signal` aborts, after killing the worker. */
 	parse(parserName: string, input: ParseInput, signal?: AbortSignal): Promise<ParseOutput> {
-		const run = this.#tail.then(() => this.#run(parserName, input, signal));
+		return this.#enqueue(() =>
+			this.#run(
+				parserName,
+				{ virtualPath: input.virtualPath, sourcePath: input.sourcePath, bytes: input.bytes },
+				input.bytes.byteLength,
+				signal,
+			),
+		);
+	}
+
+	/**
+	 * Parse a file the host has not read: the worker reads `sourcePath` itself. For a large file this keeps
+	 * the bytes out of the host and out of the thread-boundary copy: about the file's size less at the peak. A failure of any kind, including an unreadable file,
+	 * rejects with a {@link ParseError}.
+	 */
+	parseFile(parserName: string, input: ParseFileInput, signal?: AbortSignal): Promise<ParseOutput> {
+		return this.#enqueue(async () => {
+			let size = 0;
+			try {
+				size = (await stat(input.sourcePath)).size;
+			} catch (cause) {
+				throw new ParseError(parserName, input.virtualPath, cause);
+			}
+			return this.#run(parserName, { virtualPath: input.virtualPath, sourcePath: input.sourcePath }, size, signal);
+		});
+	}
+
+	#enqueue(task: () => Promise<ParseOutput>): Promise<ParseOutput> {
+		const run = this.#tail.then(task);
 		this.#tail = run.then(
 			() => undefined,
 			() => undefined,
@@ -127,7 +173,13 @@ export class IsolatedParseRunner {
 		await worker?.terminate();
 	}
 
-	#run(parserName: string, input: ParseInput, signal: AbortSignal | undefined): Promise<ParseOutput> {
+	#run(
+		parserName: string,
+		input: Pick<ParseWorkerRequest, "virtualPath" | "sourcePath" | "bytes">,
+		sizeBytes: number,
+		signal: AbortSignal | undefined,
+	): Promise<ParseOutput> {
+		const deadlineMs = parseDeadlineMs(this.#fileTimeoutMs, sizeBytes);
 		// Executor form: the ES2022 lib this package targets has no Promise.withResolvers.
 		return new Promise((resolve, reject) => {
 			if (signal?.aborted) {
@@ -182,11 +234,8 @@ export class IsolatedParseRunner {
 				reject(abortReason(signal as AbortSignal));
 			};
 			const timer = setTimeout(() => {
-				lost(
-					"PARSE_TIMEOUT",
-					`parse exceeded the ${this.#fileTimeoutMs}ms per-file deadline and its worker was terminated`,
-				);
-			}, this.#fileTimeoutMs);
+				lost("PARSE_TIMEOUT", `parse exceeded the ${deadlineMs}ms per-file deadline and its worker was terminated`);
+			}, deadlineMs);
 			const settle = (): void => {
 				clearTimeout(timer);
 				signal?.removeEventListener("abort", onAbort);

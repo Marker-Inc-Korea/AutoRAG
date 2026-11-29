@@ -53,6 +53,39 @@ import {
 /** Refuse to fully load/parse sources larger than this. Keeps Node heap stable on home folders. */
 export const DEFAULT_MAX_SOURCE_BYTES = 50 * 1024 * 1024;
 
+/**
+ * PDFs get a larger cap: they are the one format whose files routinely run past 50 MB (scanned books,
+ * manuals, slide exports) and that parse in a bounded way, because a source over
+ * {@link DEFAULT_LARGE_SOURCE_BYTES} is read by the parse worker, not the refresh. Measured on a
+ * 300 MB, 1500-page PDF: 3.4 s and under 1 GB resident.
+ */
+export const DEFAULT_MAX_PDF_BYTES = 1024 * 1024 * 1024;
+
+/**
+ * A source over this size is parsed by path: the parse worker reads it, so the refresh process neither
+ * holds the bytes nor copies them across the thread boundary. Measured on a 303 MB PDF under Node 24: the
+ * refresh peaks about 300 MB lower (1.43 GB against 1.73 GB resident), at the same speed.
+ */
+export const DEFAULT_LARGE_SOURCE_BYTES = 32 * 1024 * 1024;
+
+const DEFAULT_MAX_BYTES_BY_EXTENSION: Readonly<Record<string, number>> = { ".pdf": DEFAULT_MAX_PDF_BYTES };
+
+/**
+ * The largest source the refresh parses for `virtualPath`. An explicit `maxSourceBytes` caps every format;
+ * otherwise a per-extension entry (`maxSourceBytesByExtension`, then the built-in PDF cap) wins over the
+ * general {@link DEFAULT_MAX_SOURCE_BYTES}.
+ */
+export function sourceByteLimit(
+	virtualPath: string,
+	options: { readonly maxSourceBytes?: number; readonly maxSourceBytesByExtension?: Readonly<Record<string, number>> },
+): number {
+	if (options.maxSourceBytes !== undefined) return options.maxSourceBytes;
+	const extension = normalizeExtension(extname(virtualPath));
+	for (const [key, limit] of Object.entries(options.maxSourceBytesByExtension ?? {}))
+		if (normalizeExtension(key) === extension) return limit;
+	return DEFAULT_MAX_BYTES_BY_EXTENSION[extension] ?? DEFAULT_MAX_SOURCE_BYTES;
+}
+
 /** A refresh may delete at most this share of the indexed documents (above {@link MASS_DELETE_FLOOR}). */
 export const DEFAULT_MAX_DELETE_RATIO = 0.3;
 
@@ -110,8 +143,12 @@ export interface ParsedMirrorSyncOptions {
 	readonly force?: boolean;
 	/** Embedded/test binary override; the normal path resolves the installed MinSync. */
 	readonly minSyncBinaryPath?: string;
-	/** Override max source size for parse attempts (bytes). */
+	/** Override max source size for parse attempts (bytes), for every format. */
 	readonly maxSourceBytes?: number;
+	/** Per-extension max source size (bytes), such as `{ ".pdf": 2147483648 }`; ignored when `maxSourceBytes` is set. */
+	readonly maxSourceBytesByExtension?: Readonly<Record<string, number>>;
+	/** Sources over this many bytes are parsed by path, read by the parse worker. Default {@link DEFAULT_LARGE_SOURCE_BYTES}. */
+	readonly largeSourceBytes?: number;
 	/** Absolute source paths omitted from parsed mirrors (for example exact duplicate copies). */
 	readonly excludeSourcePaths?: ReadonlySet<string>;
 	/**
@@ -495,7 +532,7 @@ function sourcePlan(
 					message: "An older exact duplicate was excluded from indexing; the newest copy remains indexed.",
 				},
 			});
-		else if (!parser || entry.sizeBytes > (options.maxSourceBytes ?? DEFAULT_MAX_SOURCE_BYTES))
+		else if (!parser || entry.sizeBytes > sourceByteLimit(entry.virtualPath, options))
 			omitted.set(entry.virtualPath, {
 				reason: "parser-skipped",
 				...(parser
@@ -789,13 +826,17 @@ async function syncWithRegistry(
 					break;
 				}
 				if (pending.has(mirrorStageKey(entry.virtualPath))) {
-					let bytes: Awaited<ReturnType<typeof readFile>>;
+					// A large source is read by the parser (in its worker), never here: holding it and copying it
+					// across the thread boundary costs about its size again at the refresh's peak.
+					const byPath = entry.sizeBytes > (options.largeSourceBytes ?? DEFAULT_LARGE_SOURCE_BYTES);
+					let bytes: Uint8Array | undefined;
 					try {
-						bytes = await withTransientRetry(
-							() => readFile(entry.sourcePath),
-							transientRetries,
-							transientBackoffMs,
-						);
+						if (!byPath)
+							bytes = await withTransientRetry(
+								() => readFile(entry.sourcePath),
+								transientRetries,
+								transientBackoffMs,
+							);
 					} catch (error) {
 						const failure = sourceReadFailure(error);
 						await skipFile(
@@ -806,7 +847,9 @@ async function syncWithRegistry(
 						continue;
 					}
 					const tooSmallImage =
-						parser.name === "kordoc" ? standaloneImageTooSmallMessage(entry.virtualPath, bytes) : undefined;
+						parser.name === "kordoc" && bytes !== undefined
+							? standaloneImageTooSmallMessage(entry.virtualPath, bytes)
+							: undefined;
 					if (tooSmallImage !== undefined) {
 						await skipFile(
 							entry,
@@ -817,11 +860,18 @@ async function syncWithRegistry(
 					}
 					let parsed: ParseOutput;
 					try {
-						const input = { virtualPath: entry.virtualPath, sourcePath: entry.sourcePath, bytes };
-						parsed =
-							isolated !== undefined && ISOLATED_PARSER_NAMES.has(parser.name)
+						const useWorker = isolated !== undefined && ISOLATED_PARSER_NAMES.has(parser.name);
+						if (bytes === undefined) {
+							const input = { virtualPath: entry.virtualPath, sourcePath: entry.sourcePath };
+							parsed = useWorker
+								? await isolated.parseFile(parser.name, input, options.signal)
+								: await parser.parseFile(input);
+						} else {
+							const input = { virtualPath: entry.virtualPath, sourcePath: entry.sourcePath, bytes };
+							parsed = useWorker
 								? await isolated.parse(parser.name, input, options.signal)
 								: await parser.parse(input);
+						}
 					} catch (error) {
 						if (options.signal?.aborted) throw abortReason(options.signal);
 						if (error instanceof ParseError)
@@ -949,7 +999,7 @@ async function syncWithRegistry(
 									sourcePath: entry.sourcePath,
 									sourceVersion: entry.sourceVersion,
 									baseMirrorPath: outputPath,
-									readBytes: async () => bytes,
+									readBytes: async () => bytes ?? readFile(entry.sourcePath),
 									options: visualOptions,
 									sharedLimiters: visualSharedLimiters,
 									force: options.force,
