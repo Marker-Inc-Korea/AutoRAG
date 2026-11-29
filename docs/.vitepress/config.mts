@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defineConfig } from "vitepress";
 import { REPO, renderLlmsTxt, SITE } from "./llms.mts";
+import { seoHead } from "./seo.mts";
 import { SECTIONS } from "./sidebar.mts";
 
 /**
@@ -40,6 +41,12 @@ export default defineConfig({
 		["meta", { property: "og:image", content: `${SITE}/img/social-preview.png` }],
 	],
 	sitemap: { hostname: SITE },
+	transformPageData(pageData) {
+		// The home page is a redirect stub that declares its own canonical, and the 404 page has none.
+		if (pageData.isNotFound || pageData.relativePath === "index.md") return;
+		pageData.frontmatter.head ??= [];
+		pageData.frontmatter.head.push(...seoHead(pageData.relativePath, pageData.title, pageData.description));
+	},
 	themeConfig: {
 		logo: "/logo.png",
 		siteTitle: "AutoRAG",
