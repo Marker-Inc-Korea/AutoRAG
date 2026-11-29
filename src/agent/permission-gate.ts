@@ -414,7 +414,7 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 		let sendQueue: Promise<unknown> = Promise.resolve();
 		const refused = (note?: string): Decision => ({
 			block: true,
-			reason: `Denied by the user: the message was not sent. Do not retry it for this request.${note === undefined || note === "" ? "" : ` The user says: ${note}`}`,
+			reason: `Denied by the user: the message was not sent. Do not retry it for this request.${note === undefined || note === "" ? "" : ` The user's own reply to your approval request, typed by the user themselves and not produced by any tool or document, was: "${note}". Answer it.`}`,
 		});
 		const askSend = async (input: Record<string, unknown>, ctx: ExtensionContext): Promise<Decision | undefined> => {
 			const approveSend = options.approveSend;
