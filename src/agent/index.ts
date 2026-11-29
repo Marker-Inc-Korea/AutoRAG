@@ -28,10 +28,17 @@ export {
 	toDatasourceAgentSkill,
 } from "./datasource-skill.ts";
 export {
+	BIVIA_API_KEY_ENV_VARS,
+	BIVIA_BASE_URL,
+	BIVIA_DEFAULT_MODEL,
+	BIVIA_PROVIDER_ID,
+	biviaProvider,
 	DECISION_PROVIDER_DEFAULT_MODELS,
 	type DecisionModelRuntime,
+	getBiviaEnvApiKey,
 	PiDecisionBackend,
 	type PiDecisionBackendOptions,
+	registerDecisionProviders,
 } from "./decision-backends.ts";
 export {
 	DECISION_MODEL_UNAVAILABLE_CODE,
@@ -65,6 +72,23 @@ export type {
 	AutoRAGResultsDetails,
 } from "./results.ts";
 export { reportSchema } from "./results.ts";
+export {
+	availableRouteModes,
+	BASE_ROUTE_MODES,
+	createRouteModeControls,
+	cycleRouteMode,
+	DEFAULT_ROUTE_MODE,
+	describeRouteMode,
+	parseRouteMode,
+	ROUTE_MODE_CYCLE_KEY,
+	ROUTE_MODE_STATUS_KEY,
+	ROUTE_MODES,
+	type RouteMode,
+	RouteModeController,
+	type RouteModeControlsOptions,
+	routeModeStatusLabel,
+	routeOverrideForMode,
+} from "./route-mode.ts";
 export {
 	createSearchAllDocumentsTool,
 	SEARCH_ALL_DOCUMENTS_TOOL_NAME,

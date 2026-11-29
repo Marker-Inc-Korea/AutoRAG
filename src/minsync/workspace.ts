@@ -13,9 +13,19 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { normalizeVirtualPath } from "../filesystem/source-paths.ts";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
 import { loadMirrorIndex } from "../mirror/index-store.ts";
-import { minSyncDocumentPath, minSyncWorkspaceRoot } from "./paths.ts";
+import { parsedVisualOutputPath } from "../mirror/paths.ts";
+import { isStandaloneImagePath } from "../parser/image-metadata.ts";
+import {
+	MINSYNC_VISUAL_SUFFIX,
+	minSyncDocumentPath,
+	minSyncImageDocumentPath,
+	minSyncVisualDocumentPath,
+	minSyncWorkspaceRoot,
+} from "./paths.ts";
 
 const NS_PER_MS = 1_000_000;
+
+export type MinSyncMirrorKind = "text" | "visual" | "image";
 
 export interface MinSyncWorkspaceEntry {
 	readonly virtualPath: string;
@@ -24,6 +34,8 @@ export interface MinSyncWorkspaceEntry {
 	readonly minSyncPath: string;
 	/** The source file's last-modified time (epoch ms) as the mirror index recorded it; not when it was authored. */
 	readonly sourceMtimeMs: number;
+	/** Which parsed mirror of the source file this staged document came from. */
+	readonly mirrorKind?: MinSyncMirrorKind;
 }
 
 export interface MinSyncWorkspaceSyncResult {
@@ -35,11 +47,22 @@ export interface MinSyncWorkspaceSyncResult {
 	 * them silently.
 	 */
 	readonly excluded: readonly string[];
+	/**
+	 * Parsed-mirror ids that could not be materialized in the staging tree
+	 * because the filesystem rejected the path length or name (e.g.
+	 * `ENAMETOOLONG` or Windows `EINVAL`). Isolated per document so one long
+	 * path never aborts the refresh for other files.
+	 */
+	readonly stagingFailed: readonly string[];
 }
 
 interface MinSyncStagingEntry {
 	readonly outputPath: string;
 	readonly updatedAt: string;
+	readonly visualOutputPath?: string;
+	readonly visualStamp?: string;
+	readonly imageSourcePath?: string;
+	readonly imageStamp?: string;
 }
 
 interface MinSyncStagingState {
@@ -47,9 +70,23 @@ interface MinSyncStagingState {
 	readonly entries: Readonly<Record<string, MinSyncStagingEntry>>;
 }
 
+function fileStamp(path: string): string | undefined {
+	const stat = lstatSync(path, { throwIfNoEntry: false });
+	if (!stat?.isFile()) return undefined;
+	return `${stat.size}:${stat.mtimeMs}`;
+}
+
 export function syncMinSyncWorkspace(
 	root: string,
-	options: { readonly workspacePath?: string; readonly minSyncBinaryPath?: string } = {},
+	options: {
+		readonly workspacePath?: string;
+		readonly minSyncBinaryPath?: string;
+		/**
+		 * When true (e.g., `native-multimodal:google/embeddinggemma-2`), stage raw standalone image files
+		 * alongside their parsed mirrors so MinSync embeds image pixels directly into the dense vector space.
+		 */
+		readonly stageRawImages?: boolean;
+	} = {},
 ): MinSyncWorkspaceSyncResult {
 	const workspacePath = options.workspacePath ?? minSyncWorkspaceRoot(root);
 	const filesRoot = join(workspacePath, "files");
@@ -58,7 +95,7 @@ export function syncMinSyncWorkspace(
 	const excluded = candidates
 		.filter((entry) => normalizeVirtualPath(entry.virtualPath) !== entry.virtualPath || !existsSync(entry.outputPath))
 		.map((entry) => entry.virtualPath);
-	const entries = candidates
+	const baseEntries: MinSyncWorkspaceEntry[] = candidates
 		.filter((entry) => normalizeVirtualPath(entry.virtualPath) === entry.virtualPath && existsSync(entry.outputPath))
 		.map((entry) => {
 			const minSyncPath = minSyncDocumentPath(workspacePath, entry.virtualPath);
@@ -68,6 +105,7 @@ export function syncMinSyncWorkspace(
 				parsedOutputPath: entry.outputPath,
 				minSyncPath,
 				sourceMtimeMs: Math.floor(entry.sourceMtimeNs / NS_PER_MS),
+				mirrorKind: "text" as const,
 			};
 		});
 	const previousState = loadStagingState(workspacePath);
@@ -75,23 +113,113 @@ export function syncMinSyncWorkspace(
 
 	const currentState: Record<string, MinSyncStagingEntry> = {};
 	const desiredPaths = new Set<string>();
-	for (const entry of entries) {
+	const stagedEntries: MinSyncWorkspaceEntry[] = [];
+	const stagingFailed: string[] = [];
+	for (const entry of baseEntries) {
 		const mirrorEntry = index.entries[entry.virtualPath];
 		if (mirrorEntry === undefined) continue;
 		const previousEntry = previousState?.entries[entry.virtualPath];
-		const unchanged =
-			previousEntry?.outputPath === mirrorEntry.outputPath &&
-			previousEntry.updatedAt === mirrorEntry.updatedAt &&
-			isRegularFile(entry.minSyncPath);
-		if (!unchanged) {
-			ensureManagedDirectory(filesRoot, dirname(entry.minSyncPath));
-			copyFileAtomically(entry.parsedOutputPath, entry.minSyncPath);
+
+		const visualOutputPath = parsedVisualOutputPath(root, entry.virtualPath);
+		const visualStamp = fileStamp(visualOutputPath);
+		const imageStamp =
+			options.stageRawImages === true && isStandaloneImagePath(entry.virtualPath)
+				? fileStamp(entry.sourcePath)
+				: undefined;
+		// When a standalone image is tracked via ImageMetadataParser and has either direct multimodal pixel
+		// staging (`imageStamp`) or a Stage-2 OCR/VLM mirror (`visualStamp`), omit the boilerplate metadata `.md`
+		// stub from MinSync so boilerplate tokens ("Format: PNG, Dimensions: ...") never pollute dense or SPLADE RRF.
+		const skipMetadataStub =
+			mirrorEntry.parserName === "image-metadata" && (imageStamp !== undefined || visualStamp !== undefined);
+
+		if (!skipMetadataStub) {
+			let unchanged: boolean;
+			try {
+				unchanged =
+					previousEntry?.outputPath === mirrorEntry.outputPath &&
+					previousEntry.updatedAt === mirrorEntry.updatedAt &&
+					isRegularFile(entry.minSyncPath);
+			} catch (error) {
+				if (!isPerDocumentStagingError(error)) throw error;
+				stagingFailed.push(entry.virtualPath);
+				continue;
+			}
+			if (!unchanged) {
+				try {
+					ensureManagedDirectory(filesRoot, dirname(entry.minSyncPath));
+					copyFileAtomically(entry.parsedOutputPath, entry.minSyncPath);
+				} catch (error) {
+					if (!isPerDocumentStagingError(error)) throw error;
+					stagingFailed.push(entry.virtualPath);
+					continue;
+				}
+			}
+			stagedEntries.push(entry);
+			desiredPaths.add(entry.minSyncPath);
 		}
+
+		let visualStaged = false;
+		if (visualStamp !== undefined) {
+			const visualMinSyncPath = minSyncVisualDocumentPath(workspacePath, entry.virtualPath);
+			try {
+				const visualUnchanged =
+					previousEntry?.visualOutputPath === visualOutputPath &&
+					previousEntry.visualStamp === visualStamp &&
+					isRegularFile(visualMinSyncPath);
+				if (!visualUnchanged) {
+					ensureManagedDirectory(filesRoot, dirname(visualMinSyncPath));
+					copyFileAtomically(visualOutputPath, visualMinSyncPath);
+				}
+				stagedEntries.push({
+					virtualPath: entry.virtualPath,
+					sourcePath: entry.sourcePath,
+					parsedOutputPath: visualOutputPath,
+					minSyncPath: visualMinSyncPath,
+					sourceMtimeMs: entry.sourceMtimeMs,
+					mirrorKind: "visual",
+				});
+				desiredPaths.add(visualMinSyncPath);
+				visualStaged = true;
+			} catch (error) {
+				if (!isPerDocumentStagingError(error)) throw error;
+				stagingFailed.push(`${entry.virtualPath}${MINSYNC_VISUAL_SUFFIX}`);
+			}
+		}
+
+		let imageStaged = false;
+		if (imageStamp !== undefined) {
+			const imageMinSyncPath = minSyncImageDocumentPath(workspacePath, entry.virtualPath);
+			try {
+				const imageUnchanged =
+					previousEntry?.imageSourcePath === entry.sourcePath &&
+					previousEntry.imageStamp === imageStamp &&
+					isRegularFile(imageMinSyncPath);
+				if (!imageUnchanged) {
+					ensureManagedDirectory(filesRoot, dirname(imageMinSyncPath));
+					copyFileAtomically(entry.sourcePath, imageMinSyncPath);
+				}
+				stagedEntries.push({
+					virtualPath: entry.virtualPath,
+					sourcePath: entry.sourcePath,
+					parsedOutputPath: entry.parsedOutputPath,
+					minSyncPath: imageMinSyncPath,
+					sourceMtimeMs: entry.sourceMtimeMs,
+					mirrorKind: "image",
+				});
+				desiredPaths.add(imageMinSyncPath);
+				imageStaged = true;
+			} catch (error) {
+				if (!isPerDocumentStagingError(error)) throw error;
+				stagingFailed.push(entry.virtualPath);
+			}
+		}
+
 		currentState[entry.virtualPath] = {
 			outputPath: mirrorEntry.outputPath,
 			updatedAt: mirrorEntry.updatedAt,
+			...(visualStaged && visualStamp !== undefined ? { visualOutputPath, visualStamp } : {}),
+			...(imageStaged && imageStamp !== undefined ? { imageSourcePath: entry.sourcePath, imageStamp } : {}),
 		};
-		desiredPaths.add(entry.minSyncPath);
 	}
 
 	// `desiredPaths` is driven by the whole mirror index, not by one parse batch,
@@ -100,7 +228,7 @@ export function syncMinSyncWorkspace(
 	removeUnexpectedStagedFiles(filesRoot, desiredPaths);
 	saveStagingState(workspacePath, { version: 1, entries: currentState });
 
-	return { workspacePath, entries, excluded };
+	return { workspacePath, entries: stagedEntries, excluded, stagingFailed };
 }
 
 function stagingStatePath(workspacePath: string): string {
@@ -163,13 +291,23 @@ function ensureManagedDirectory(filesRoot: string, directory: string): void {
 }
 
 function copyFileAtomically(source: string, destination: string): void {
-	const temporaryPath = join(dirname(destination), `.${basename(destination)}.${randomUUID()}.tmp`);
+	const temporaryPath = join(dirname(destination), `.${randomUUID()}.tmp`);
 	try {
 		copyFileSync(source, temporaryPath);
 		renameWithRetry(temporaryPath, destination);
-	} finally {
-		rmSync(temporaryPath, { force: true });
+	} catch (error) {
+		try {
+			rmSync(temporaryPath, { force: true });
+		} catch {
+			// Never let cleanup mask the copy/rename error (e.g. ENAMETOOLONG on lstat).
+		}
+		throw error;
 	}
+}
+
+function isPerDocumentStagingError(error: unknown): boolean {
+	if (!isRecord(error) || typeof error.code !== "string") return false;
+	return error.code === "ENAMETOOLONG" || error.code === "EINVAL";
 }
 
 function isRegularFile(path: string): boolean {
@@ -200,17 +338,48 @@ export function buildMinSyncPathMap(
 	const byPath = new Map<string, MinSyncWorkspaceEntry>();
 	for (const entry of Object.values(index.entries)) {
 		const minSyncPath = minSyncDocumentPath(workspacePath, entry.virtualPath);
-		const mapped = {
+		const mapped: MinSyncWorkspaceEntry = {
 			virtualPath: entry.virtualPath,
 			sourcePath: entry.sourcePath,
 			parsedOutputPath: entry.outputPath,
 			minSyncPath,
 			sourceMtimeMs: Math.floor(entry.sourceMtimeNs / NS_PER_MS),
+			mirrorKind: "text",
 		};
 		byPath.set(entry.outputPath, mapped);
 		byPath.set(minSyncPath, mapped);
 		byPath.set(`files/${entry.virtualPath.replace(/^\/+/, "")}.md`, mapped);
 		byPath.set(legacyParsedVirtualPath(root, entry.virtualPath), mapped);
+
+		const visualOutputPath = parsedVisualOutputPath(root, entry.virtualPath);
+		const visualMinSyncPath = minSyncVisualDocumentPath(workspacePath, entry.virtualPath);
+		if (existsSync(visualOutputPath) || existsSync(visualMinSyncPath)) {
+			const mappedVisual: MinSyncWorkspaceEntry = {
+				virtualPath: entry.virtualPath,
+				sourcePath: entry.sourcePath,
+				parsedOutputPath: visualOutputPath,
+				minSyncPath: visualMinSyncPath,
+				sourceMtimeMs: mapped.sourceMtimeMs,
+				mirrorKind: "visual",
+			};
+			byPath.set(visualOutputPath, mappedVisual);
+			byPath.set(visualMinSyncPath, mappedVisual);
+			byPath.set(`files/${entry.virtualPath.replace(/^\/+/, "")}${MINSYNC_VISUAL_SUFFIX}`, mappedVisual);
+		}
+
+		if (isStandaloneImagePath(entry.virtualPath)) {
+			const imageMinSyncPath = minSyncImageDocumentPath(workspacePath, entry.virtualPath);
+			const mappedImage: MinSyncWorkspaceEntry = {
+				virtualPath: entry.virtualPath,
+				sourcePath: entry.sourcePath,
+				parsedOutputPath: entry.outputPath,
+				minSyncPath: imageMinSyncPath,
+				sourceMtimeMs: mapped.sourceMtimeMs,
+				mirrorKind: "image",
+			};
+			byPath.set(imageMinSyncPath, mappedImage);
+			byPath.set(`files/${entry.virtualPath.replace(/^\/+/, "")}`, mappedImage);
+		}
 	}
 	return byPath;
 }

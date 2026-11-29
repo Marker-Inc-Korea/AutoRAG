@@ -124,7 +124,7 @@ ls ~/.cache/im-not-llm/serve/* 2>/dev/null
 autorag setup --format json
 ```
 
-AutoRAG never starts the daemon. Run `inl serve --idle-timeout 0` by hand (or as a launchd/systemd service), read its own error, or press Ctrl+Shift+E in the TUI. `inl serve` stops itself only if started with `--idle-timeout N`; inl-server 0.3.3 and older (and `minsync serve` for now) default to 300 s, so with those a semantic failure after a quiet spell usually means it timed out. Stop an orphaned daemon by the pid from `~/.cache/im-not-llm/serve/<instance>/pid` only after confirming no live refresh holds it.
+AutoRAG never starts the daemon. Run `inl serve --idle-timeout 0` by hand (or as a launchd, systemd, or Windows Task Scheduler service), read its own error, or press Ctrl+Shift+E in the TUI. `inl serve` stops itself only if started with `--idle-timeout N`; inl-server 0.3.3 and older (and `minsync serve` for now) default to 300 s, so with those a semantic failure after a quiet spell usually means it timed out. Stop an orphaned daemon by the pid from `~/.cache/im-not-llm/serve/<instance>/pid` only after confirming no live refresh holds it.
 
 Index locks are owned by their engines: MinSync/tantivy locks under `<workspace>/.autorag/`, per-CLI locks such as `<workspace>/.autorag/datasources/discrawl/.discrawl-sync.lock`. Delete one only after confirming no owning process is alive.
 
@@ -168,7 +168,7 @@ For continuous freshness install an hourly `autorag watch --once` job (cron, lau
 - `unknown-datasource-skill`: the config key is not a builtin template and has no `"type"`. It is skipped, not fatal — fix the name or add `"type"`.
 - A configured datasource that returns nothing is a native store, connector, or query problem — every configured connection is searchable. Run its native check from the table above.
 - A missing MinSync binary is not a diagnostic: `autorag search`, `autorag refresh`, and the MCP tools fail with `MinSync is required ...` and a non-zero exit. Install it (`cargo install minsync`) or leave `minSync.autoInstall` on, then retry.
-- For browser history, `autorag setup --format json` reports `installed`, `running`, and `embedding` for Hister with a `remediation` per problem; `autorag setup --sync-hister` shares AutoRAG's embedding model with Hister (and refuses a remote or in-process backend).
+- For browser history, `autorag setup --format json` reports `installed`, `running`, and `embedding` for Nogon with a `remediation` per problem; `autorag setup --sync-nogon` shares AutoRAG's embedding model with Nogon (and refuses a remote or in-process backend).
 
 If the CLI itself is missing or no config exists, run the [installation](installation.md) and [quickstart](quickstart.md) flow first — repair assumes an existing install.
 

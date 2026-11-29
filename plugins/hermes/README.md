@@ -38,7 +38,7 @@ Timing on a machine with no cargo and an empty cache: about 40 s to download
 the pinned package, then about 2.5 minutes for the first index of a small
 folder (it downloads about 1.5 GB of local models). If `cargo` is installed,
 AutoRAG compiles one helper itself (`minsync`), which added about 6 minutes on
-the test machine. Later refreshes are incremental. Requires Node.js 24 or newer.
+the test machine. Later refreshes are incremental. Supports macOS, Linux, and Windows (Node.js 24 or newer).
 
 Without the setup skill:
 
@@ -156,7 +156,7 @@ variable names, never values.
   chunks a search returns are read by your Hermes model, so they go wherever
   that model runs (a cloud provider unless you use a local model). Remote
   embedders or rerankers are used only if you configure them in `config.json`.
-  Network-backed connectors (Notion, GitHub, RSS, Hister) and crawler CLIs you
+  Network-backed connectors (Notion, GitHub, RSS, Nogon) and crawler CLIs you
   sync yourself talk to their own services under their own login.
 - **No telemetry, no self-update.** The package contains no analytics. The
   server never replaces its own files; the version is pinned in `mcp.json` and
@@ -178,11 +178,12 @@ variable names, never values.
   any search whose results your model reads.
 - **File automations (opt-in, only when you ask for one).** The `automate` skill's helper
   (`skills/automate/scripts/autorag_automation.py`, Python standard library) writes a rule to
-  `~/.autorag/automations.json` (backed up first), a generated `fire.sh` under
-  `$HERMES_HOME/plugin-data/autorag/automations/`, and a gate script in `$HERMES_HOME/scripts/`. `fire.sh` runs
-  `hermes cron run` for that job. The daemon is registered with launchd or systemd `--user` only if you run
-  `autorag automate install`. Nothing is created at install time, and `remove` deletes everything the helper made.
-  File paths (not contents) are passed to your Hermes model for the job you define.
+  `~/.autorag/automations.json` (backed up first), a generated `fire.py` under
+  `$HERMES_HOME/plugin-data/autorag/automations/`, and a gate script in `$HERMES_HOME/scripts/`. `fire.py` runs
+  `hermes cron run` for that job. The daemon is registered with launchd (macOS), systemd `--user` (Linux), or
+  Task Scheduler (Windows) only if you run `autorag automate install`. Nothing is created at install time, and
+  `remove` deletes everything the helper made. File paths (not contents) are passed to your Hermes model for
+  the job you define.
 
 ## Develop and verify
 

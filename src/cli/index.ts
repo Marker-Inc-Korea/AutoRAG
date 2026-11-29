@@ -9,6 +9,9 @@ import type { CommandContext } from "./commands/types.ts";
 import { renderError } from "./output.ts";
 import { readPackageVersion } from "./version.ts";
 
+/** Flags that were renamed: the old spelling is still accepted and sets the new flag. */
+const DEPRECATED_FLAG_ALIASES: Readonly<Record<string, string>> = { "sync-hister": "sync-nogon" };
+
 const BOOLEAN_FLAGS = new Set([
 	"json",
 	"debug",
@@ -28,6 +31,8 @@ const BOOLEAN_FLAGS = new Set([
 	"whatsapp",
 	"telegram",
 	"discord",
+	"sync-nogon",
+	/** Deprecated spelling of `sync-nogon` (Nogon was Hister until v0.22.0). */
 	"sync-hister",
 ]);
 const VALUE_FLAGS = new Set([
@@ -72,6 +77,7 @@ const VALUE_FLAGS = new Set([
 	"fast-thinking",
 	"final-thinking",
 	"permission-mode",
+	"mode",
 	"whatsapp-group",
 	"event",
 	"connection",
@@ -157,7 +163,7 @@ Global flags:
   --languages <csv>    OCR/parser languages (also AUTORAG_LANGUAGES)
   --model-provider <name>  Override the model provider
   --model-id <id>          Override the model
-  --permission-mode <m>    Approval gate for file changes by the agent: auto (default; full for search and bridged tui), ask, full
+  --permission-mode <m>    Disk permission mode for the agent: readonly (default; OS-level read-only), full
   --once               For watch: run one refresh tick and exit (for cron)
   --immediate          For watch: refresh once before reading fs events (default true)
   --debounce-ms <n>    For watch: debounce milliseconds for fs events (default 1500)
@@ -198,7 +204,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs | { error: string
 			return { error: `Unknown flag: --${key}` };
 		}
 		if (eq === -1 && BOOLEAN_FLAGS.has(key)) {
-			flags[key] = true;
+			flags[DEPRECATED_FLAG_ALIASES[key] ?? key] = true;
 			continue;
 		}
 		const value = eq === -1 ? argv[++i] : body.slice(eq + 1);

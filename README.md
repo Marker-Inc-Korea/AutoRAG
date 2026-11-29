@@ -13,6 +13,7 @@
   <a href="https://github.com/Marker-Inc-Korea/AutoRAG/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Marker-Inc-Korea/AutoRAG/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status" /></a>
   <a href="https://autorag-docs.nomadamas.org"><img src="https://img.shields.io/badge/docs-autorag--docs.nomadamas.org-0ea5e9.svg?style=flat-square&logo=readthedocs&logoColor=white" alt="Documentation" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green.svg?style=flat-square" alt="License: Apache-2.0" /></a>
+  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-0f766e.svg?style=flat-square" alt="Platforms: macOS | Linux | Windows" />
   <img src="https://img.shields.io/badge/node-%3E%3D24.0.0-informational.svg?style=flat-square" alt="Node >= 24" />
   <img src="https://img.shields.io/badge/bun-%3E%3D1.2-black.svg?style=flat-square&logo=bun" alt="Bun >= 1.2" />
 </p>
@@ -22,7 +23,7 @@
 **Dazzi is the app version of AutoRAG Agent.** Download it for Mac and Windows at [**dazziapp.com**](https://dazziapp.com), or build from [NomaDamas/AutoRAG-app](https://github.com/NomaDamas/AutoRAG-app). It is a real file manager with the AutoRAG engine in this repository behind it.
 
 <p align="center">
-  <img src="assets/app/hero.webp" alt="Dazzi: a folder on the left, an AI Search conversation with cited answers on the right" width="100%" />
+  <img src="assets/app/hero.webp" alt="Dazzi: a folder on the left, an AI Agent conversation with cited answers on the right" width="100%" />
 </p>
 
 - **Fast file search.** Hybrid keyword + meaning search with a reranker finds files by what is inside them, and every answer links the passage it came from.
@@ -56,14 +57,14 @@ a question to ask about just those.
 </td>
 <td width="50%" valign="top">
 
-<img src="assets/app/ask.webp" alt="An answer about the Seoul office lease with numbered citations" />
+<img src="assets/app/ask.webp" alt="Dazzi AI Agent answering about the Seoul office lease with numbered citations and the Evidence inspector" />
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 
-<img src="assets/app/versions.webp" alt="A folder in list view with document versions stacked under one row" />
+<img src="assets/app/versions.webp" alt="A folder in list view with document versions stacked under one row beside the Version History timeline and diff summary" />
 
 </td>
 <td width="50%" valign="top">
@@ -71,7 +72,8 @@ a question to ask about just those.
 ### 🗂️ Spot the twins
 
 `proposal-final`, `proposal-v3`, `proposal (1)`: stacked into one row, newest
-on top, tagged **Latest**, **Similar**, or **Identical**. Powered by
+on top, tagged **Latest**, **Similar**, or **Exact**, with a Version History
+timeline and predecessor diff summaries in the inspector. Powered by
 [dupey](https://github.com/NomaDamas/dupey), the same scan as
 `autorag duplicates`.
 
@@ -169,7 +171,7 @@ Prefer to do it yourself? See [Installation](docs/guide/installation.md) and [Ag
 
 ## One engine, every surface
 
-The app is one way in. The same librarian runs everywhere else:
+The app is one way in. The same librarian runs on **macOS, Linux, and Windows** across every surface:
 
 | Surface | Use it for | Start here |
 |---|---|---|
