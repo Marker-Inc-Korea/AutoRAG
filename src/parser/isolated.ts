@@ -13,18 +13,26 @@ export const DEFAULT_PARSE_FILE_TIMEOUT_MS = 120_000;
 
 /** A file up to this size runs on the configured deadline alone; only the part above it earns extra time. */
 const DEADLINE_FREE_BYTES = 32 * 1024 * 1024;
-/** Extra time per MiB above {@link DEADLINE_FREE_BYTES}. A 300 MB PDF parses in seconds on a laptop; this is for a slow disk or a small machine. */
-const DEADLINE_MS_PER_MIB = 500;
+/**
+ * Extra time per MiB above {@link DEADLINE_FREE_BYTES}. Parse time follows page count and images, not bytes: on a
+ * fast host a 62 MB, 525-page PDF took 151 s (2.4 s per MiB) while a 243 MB, 577-page one took 105 s. So the rate
+ * is set from the slowest real file with room for a machine 2 to 3 times slower, not from the synthetic case.
+ */
+export const DEFAULT_DEADLINE_MS_PER_MIB = 8_000;
 /** No parse gets more than this, so a hung parse of a huge file still ends. */
 const MAX_PARSE_DEADLINE_MS = 30 * 60_000;
 
 /**
  * The hard deadline for one parse. A fixed deadline either kills a legitimate large file or lets a hung
- * small one run too long, so the configured deadline stretches with the size above 32 MiB, up to 30 minutes.
+ * small one run too long, so the configured deadline stretches with the size above 32 MiB (8 s per MiB), up to 30 minutes.
  */
-export function parseDeadlineMs(baseMs: number, sizeBytes: number): number {
+export function parseDeadlineMs(
+	baseMs: number,
+	sizeBytes: number,
+	msPerMiB: number = DEFAULT_DEADLINE_MS_PER_MIB,
+): number {
 	const extra = Math.max(0, sizeBytes - DEADLINE_FREE_BYTES) / (1024 * 1024);
-	return Math.min(Math.max(baseMs, MAX_PARSE_DEADLINE_MS), baseMs + extra * DEADLINE_MS_PER_MIB);
+	return Math.min(Math.max(baseMs, MAX_PARSE_DEADLINE_MS), baseMs + extra * msPerMiB);
 }
 
 /**
@@ -99,6 +107,8 @@ export function validateIsolationOptions(
 export interface IsolatedParseRunnerOptions {
 	readonly parserOptions: WorkerParserOptions;
 	readonly fileTimeoutMs?: number;
+	/** Extra deadline per MiB above 32 MiB. Default {@link DEFAULT_DEADLINE_MS_PER_MIB}; tests lower it. */
+	readonly deadlineMsPerMiB?: number;
 	/** V8 `resourceLimits.maxOldGenerationSizeMb` for the worker. Unset keeps Node's default. */
 	readonly maxHeapMb?: number;
 	/** Override the worker entry (tests). */
@@ -179,7 +189,7 @@ export class IsolatedParseRunner {
 		sizeBytes: number,
 		signal: AbortSignal | undefined,
 	): Promise<ParseOutput> {
-		const deadlineMs = parseDeadlineMs(this.#fileTimeoutMs, sizeBytes);
+		const deadlineMs = parseDeadlineMs(this.#fileTimeoutMs, sizeBytes, this.#options.deadlineMsPerMiB);
 		// Executor form: the ES2022 lib this package targets has no Promise.withResolvers.
 		return new Promise((resolve, reject) => {
 			if (signal?.aborted) {

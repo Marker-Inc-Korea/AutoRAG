@@ -12,7 +12,7 @@ export {
 	readImageDimensions,
 	STANDALONE_IMAGE_EXTENSIONS,
 } from "./image-metadata.ts";
-export { parseDeadlineMs } from "./isolated.ts";
+export { DEFAULT_DEADLINE_MS_PER_MIB, parseDeadlineMs } from "./isolated.ts";
 export {
 	KORDOC_EXTENSIONS,
 	type KordocOcrProvider,

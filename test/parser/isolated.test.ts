@@ -164,7 +164,12 @@ describe("IsolatedParseRunner deadline for large files", () => {
 			// 33 MiB sparse: 1 MiB over the free allowance, so 100 ms configured becomes 100 + 500 = 600 ms.
 			writeFileSync(file, "");
 			truncateSync(file, 33 * 1024 * 1024);
-			const runner = makeRunner({ parserOptions: {}, fileTimeoutMs: 100, workerUrl: hostileWorker });
+			const runner = makeRunner({
+				parserOptions: {},
+				fileTimeoutMs: 100,
+				deadlineMsPerMiB: 500,
+				workerUrl: hostileWorker,
+			});
 			const error = await rejection(runner.parseFile("kordoc", { virtualPath: "/docs/spin.bin", sourcePath: file }));
 			expect(error).toBeInstanceOf(ParseError);
 			expect(((error as ParseError).cause as Error).message).toContain("600ms");
@@ -172,6 +177,23 @@ describe("IsolatedParseRunner deadline for large files", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+});
+
+describe("parseDeadlineMs against measured real PDFs", () => {
+	const mb = 1024 * 1024;
+	// Measured on a fast host with real HippoCamp PDFs (kordoc, OCR off): parse time does not follow bytes.
+	const measured = [
+		{ name: "IslandOfBali (525 pages, image-rich)", bytes: 62 * mb, seconds: 151 },
+		{ name: "TenYearsInJapan (490 pages)", bytes: 50 * mb, seconds: 128 },
+		{ name: "a 243 MB book (577 pages)", bytes: 243 * mb, seconds: 105 },
+	];
+
+	it.each(measured)(
+		"leaves $name at least 2x its measured time, so a slower machine does not kill it",
+		({ bytes, seconds }) => {
+			expect(parseDeadlineMs(120_000, bytes)).toBeGreaterThanOrEqual(seconds * 2 * 1000);
+		},
+	);
 });
 
 describe("parseDeadlineMs", () => {
@@ -183,8 +205,8 @@ describe("parseDeadlineMs", () => {
 	it("gives a large file proportionally more time, so a legitimate big parse is not killed", () => {
 		const base = 120_000;
 		const mb = 1024 * 1024;
-		expect(parseDeadlineMs(base, 300 * mb)).toBeGreaterThan(base);
-		expect(parseDeadlineMs(base, 600 * mb)).toBeGreaterThan(parseDeadlineMs(base, 300 * mb));
+		expect(parseDeadlineMs(base, 100 * mb)).toBeGreaterThan(base);
+		expect(parseDeadlineMs(base, 150 * mb)).toBeGreaterThan(parseDeadlineMs(base, 100 * mb));
 	});
 
 	it("is bounded, so a hung parse of a huge file still ends", () => {
