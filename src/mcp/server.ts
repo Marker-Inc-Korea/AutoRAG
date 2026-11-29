@@ -110,7 +110,7 @@ const grepInput = z
 			.min(1)
 			.optional()
 			.describe("File or folder (absolute, root-relative, or unique filename); omit for whole corpus."),
-		glob: z.string().trim().min(1).optional().describe("Filename glob (e.g. '*.pdf', '*3M*')."),
+		glob: z.string().trim().min(1).optional().describe("Filename glob (e.g. '*.pdf', '*report*')."),
 		ignoreCase: z.boolean().optional(),
 		literal: z.boolean().optional(),
 		context: z.number().int().min(0).max(20).optional().describe("Context lines around each match (0-20)."),

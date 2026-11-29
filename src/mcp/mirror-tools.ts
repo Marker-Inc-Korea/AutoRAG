@@ -337,9 +337,9 @@ export function resolveConfiguredSourcePath(
  * `MinSyncRetrievalMethod` (`matchesVirtualPathScope`):
  * - Virtual datasource/local scopes starting with `/` that do not map to a physical search root
  *   pass through verbatim (e.g. `"/kakao/default"`).
- * - Physical absolute paths, search-root-relative subpaths (`"financebench/3M_2022_10K.pdf"`),
- *   and unique bare filenames (`"3M_2022_10K.pdf"`) map to their virtual path
- *   (`"/docs/financebench/3M_2022_10K.pdf"`).
+ * - Physical absolute paths, search-root-relative subpaths (`"reports/q4-summary.pdf"`),
+ *   and unique bare filenames (`"q4-summary.pdf"`) map to their virtual path
+ *   (`"/docs/reports/q4-summary.pdf"`).
  */
 export function resolveSearchScope(
 	scope: string | undefined,
@@ -753,7 +753,7 @@ export function buildMcpInstructions(flags: McpInstructionsFlags): string | unde
 	}
 	if (flags.hasRead) {
 		const ref = flags.hasGrep ? " (`offset: L#`)" : "";
-		bullets.push(`- Full table/section → \`autorag.read\`${ref}; verify numbers/signs before answering.`);
+		bullets.push(`- Full table/section → \`autorag.read\`${ref}; verify exact details before answering.`);
 	}
 	if (bullets.length === 0) return undefined;
 	bullets.push(
