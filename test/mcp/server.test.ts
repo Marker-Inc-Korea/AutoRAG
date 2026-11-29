@@ -2,9 +2,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AutoRAGLite } from "../../src/core.ts";
-import { createAutoRAGMcpServer } from "../../src/mcp/server.ts";
+import { type AutoRAGMcpServerOptions, createAutoRAGMcpServer } from "../../src/mcp/server.ts";
 
 const roots: string[] = [];
 
@@ -87,6 +87,8 @@ interface EverythingCall {
 
 interface FakeOptions {
 	readonly workspacePath: string;
+	/** Make searchSelected report an empty windowed search. */
+	readonly window?: boolean;
 	readonly searchPaths?: readonly string[];
 	readonly excludePaths?: readonly string[];
 	/** Fixed Everything provider result (success or failure). */
@@ -171,6 +173,9 @@ function fakeLite(options: FakeOptions): {
 				],
 				diagnostics: options.retrievalDiagnostics ?? [],
 				unsearched: [],
+				...(options.window === true
+					? { window: { since: 1, examined: 7, matched: 0, untimed: 0, ceilingHit: false, fetchDepth: 50 } }
+					: {}),
 			};
 		},
 		searchEverything: async (request: unknown) => {
@@ -216,7 +221,7 @@ function pagingFsearch(universe: readonly FSearchEntry[]) {
 	};
 }
 
-async function connectedServer(lite: AutoRAGLite, serverOptions = {}) {
+async function connectedServer(lite: AutoRAGLite, serverOptions: AutoRAGMcpServerOptions = {}) {
 	const server = createAutoRAGMcpServer(lite, serverOptions);
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 	await server.connect(serverTransport);
@@ -412,6 +417,62 @@ describe("AutoRAG Lite MCP server", () => {
 			options: { topK: 5, scope: "/kakao/default" },
 		});
 		expect(hasFieldValue(result.structuredContent, "source", "docs/refund-policy.md")).toBe(true);
+		await client.close();
+		await server.close();
+	});
+
+	it("parses ISO since/until into epoch ms for searchSelected and the per-datasource tool", async () => {
+		const { lite, searchCalls } = fakeLite({ workspacePath: workspace(true) });
+		const { client, server } = await connectedServer(lite);
+
+		await client.callTool({
+			name: "autorag.search",
+			arguments: { query: "refund", since: "2026-09-01T00:00:00Z", until: "2026-10-01T00:00:00Z" },
+		});
+		await client.callTool({
+			name: "autorag.search_datasource_kakao",
+			arguments: { query: "refund", since: "2026-09-01T00:00:00Z" },
+		});
+
+		expect(searchCalls[0]?.options).toMatchObject({ since: Date.UTC(2026, 8, 1), until: Date.UTC(2026, 9, 1) });
+		expect(searchCalls[1]?.options).toMatchObject({ since: Date.UTC(2026, 8, 1) });
+		expect(searchCalls[1]?.options).not.toHaveProperty("until");
+		await client.close();
+		await server.close();
+	});
+
+	it("returns an invalid since/until as the parse error verbatim and searches nothing", async () => {
+		const { lite, searchCalls } = fakeLite({ workspacePath: workspace(true) });
+		const { client, server } = await connectedServer(lite);
+
+		const result = await client.callTool({
+			name: "autorag.search",
+			arguments: { query: "refund", since: "last month" },
+		});
+
+		expect(result.isError).toBe(true);
+		expect(result.structuredContent).toMatchObject({
+			errorCode: "invalid-time-window",
+			message: expect.stringContaining('Invalid since "last month": expected an ISO-8601 date or datetime'),
+		});
+		expect(searchCalls).toHaveLength(0);
+		await client.close();
+		await server.close();
+	});
+
+	it("surfaces the window report so an empty range is explicit", async () => {
+		const { lite } = fakeLite({ workspacePath: workspace(true), window: true });
+		const { client, server } = await connectedServer(lite);
+
+		const result = await client.callTool({
+			name: "autorag.search",
+			arguments: { query: "refund", since: "2026-09-01" },
+		});
+
+		expect(result.structuredContent).toMatchObject({
+			ok: true,
+			window: { examined: 7, matched: 0, ceilingHit: false },
+		});
 		await client.close();
 		await server.close();
 	});
@@ -1015,5 +1076,116 @@ describe("AutoRAG Lite MCP server", () => {
 		expect(searchCalls).toHaveLength(0);
 		await client.close();
 		await server.close();
+	});
+
+	describe("autorag.ask (explicit route mode bypass)", () => {
+		it("defaults to auto (no routeOverride) and forwards explicit route modes and aliases", async () => {
+			const { lite } = fakeLite({ workspacePath: workspace(true) });
+			const calls: unknown[] = [];
+			const { client, server } = await connectedServer(lite, {
+				ask: async (request) => {
+					calls.push({
+						query: request.query,
+						mode: request.mode,
+						routeOverride: request.routeOverride,
+						topK: request.topK,
+						scope: request.scope,
+					});
+					return {
+						sessionId: "s-1",
+						query: request.query,
+						answer: `answered (${request.mode})`,
+						results: [],
+						searched: 0,
+						warnings: [],
+						diagnostics: [],
+					};
+				},
+			});
+
+			const { tools } = await client.listTools();
+			expect(tools.map((t) => t.name)).toContain("autorag.ask");
+
+			const autoRes = await client.callTool({ name: "autorag.ask", arguments: { query: "what is Q3 revenue?" } });
+			expect(autoRes.isError).not.toBe(true);
+			expect(autoRes.structuredContent).toMatchObject({ ok: true, mode: "auto", answer: "answered (auto)" });
+			expect(field(autoRes.structuredContent, "routeOverride")).toBeUndefined();
+
+			const orgRes = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "tidy downloads", mode: "organize" },
+			});
+			expect(orgRes.isError).not.toBe(true);
+			expect(orgRes.structuredContent).toMatchObject({ ok: true, mode: "organize", routeOverride: "organize" });
+
+			const findRes = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "find policy", mode: "find", topK: 5, scope: "/docs" },
+			});
+			expect(findRes.isError).not.toBe(true);
+			expect(findRes.structuredContent).toMatchObject({ ok: true, mode: "local", routeOverride: "local" });
+
+			const autoMateRes = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "watch downloads", mode: "automate" },
+			});
+			expect(autoMateRes.isError).not.toBe(true);
+			expect(autoMateRes.structuredContent).toMatchObject({ ok: true, mode: "config", routeOverride: "config" });
+
+			expect(calls).toEqual([
+				{ query: "what is Q3 revenue?", mode: "auto", routeOverride: undefined, topK: undefined, scope: undefined },
+				{ query: "tidy downloads", mode: "organize", routeOverride: "organize", topK: undefined, scope: undefined },
+				{ query: "find policy", mode: "local", routeOverride: "local", topK: 5, scope: "/docs" },
+				{ query: "watch downloads", mode: "config", routeOverride: "config", topK: undefined, scope: undefined },
+			]);
+
+			await client.close();
+			await server.close();
+		});
+
+		it("rejects unknown route mode with invalid-route-mode and blocks mutating modes in read-only servers", async () => {
+			const { lite } = fakeLite({ workspacePath: workspace(true) });
+			const ask = vi.fn(async () => ({
+				sessionId: "s-ro",
+				query: "q",
+				answer: "ok",
+				results: [],
+				searched: 0,
+				warnings: [],
+				diagnostics: [],
+			}));
+			const { client, server } = await connectedServer(lite, { readOnly: true, ask });
+
+			const invalid = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "q", mode: "bogus" },
+			});
+			expect(invalid.isError).toBe(true);
+			expect(invalid.structuredContent).toMatchObject({ errorCode: "invalid-route-mode" });
+
+			const blockedOrganize = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "tidy", mode: "organize" },
+			});
+			expect(blockedOrganize.isError).toBe(true);
+			expect(blockedOrganize.structuredContent).toMatchObject({ errorCode: "read-only-mode" });
+
+			const blockedConfig = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "edit config", mode: "config" },
+			});
+			expect(blockedConfig.isError).toBe(true);
+			expect(blockedConfig.structuredContent).toMatchObject({ errorCode: "read-only-mode" });
+
+			const allowedLocal = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "search", mode: "local" },
+			});
+			expect(allowedLocal.isError).not.toBe(true);
+			expect(ask).toHaveBeenCalledTimes(1);
+
+			await client.close();
+			await server.close();
+		});
 	});
 });

@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runSetup } from "../../src/cli/setup.ts";
+import { stopInlDaemon } from "../../src/embedding/daemon.ts";
 import type { ManagedEmbedder } from "../../src/embedding/embedder.ts";
 import type { CloudFileProbe, CloudRoot } from "../../src/filesystem/cloud-placeholder.ts";
+import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
 
 function fakeCloudProbe(roots: readonly CloudRoot[]): CloudFileProbe {
 	return {
@@ -47,6 +49,48 @@ function fakeEmbedder(options: {
 		close: async () => undefined,
 	};
 }
+
+describe("setup finds wombat where cargo installs it", () => {
+	it("falls back to ~/.cargo/bin when PATH does not carry it (GUI and launchd processes)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-setup-wombat-"));
+		roots.push(root);
+		const bin = join(root, ".cargo", "bin");
+		mkdirSync(bin, { recursive: true });
+		writeFileSync(join(bin, "wombat"), "#!/bin/sh\n", { mode: 0o755 });
+		const configPath = join(root, "config.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({ searchPaths: [join(root, "docs")], workspacePath: root, datasources: { wombat: {} } }),
+		);
+		const report = await runSetup({
+			configPath,
+			workspacePath: root,
+			deps: {
+				env: { PATH: "/bin", HOME: root },
+				pathExists: () => true,
+				acquireLock: fakeLock,
+				embedder: fakeEmbedder({}),
+			},
+		});
+		expect(report.datasources.find((d) => d.name === "wombat")).toEqual({ name: "wombat", state: "configured" });
+
+		rmSync(join(bin, "wombat"));
+		const missing = await runSetup({
+			configPath,
+			workspacePath: root,
+			deps: {
+				env: { PATH: "/bin", HOME: root },
+				pathExists: () => true,
+				acquireLock: fakeLock,
+				embedder: fakeEmbedder({}),
+			},
+		});
+		expect(missing.datasources.find((d) => d.name === "wombat")).toMatchObject({
+			state: "skipped",
+			reason: "missing wombat binary",
+		});
+	});
+});
 
 describe("setup orchestration", () => {
 	it("keeps probes independent, preserves operator embedder config, and degrades to BM25", async () => {
@@ -315,7 +359,7 @@ describe("setup orchestration", () => {
 		expect(report.mode).toBe("sparse");
 		expect(report.embedding.reason).toContain("addon missing");
 		expect(JSON.stringify(report)).not.toContain("/Users/alice");
-		expect(report.remediation).toContain("minsync serve");
+		expect(report.remediation).toContain("inl serve");
 	});
 });
 
@@ -621,5 +665,66 @@ describe("discord native store probe", () => {
 			expect(called).toBe(false);
 			expect(report.filee?.state).toBe("skipped");
 		}
+	});
+});
+
+describe("setup auto-starts inl daemon when none is running (#2216)", () => {
+	it("starts inl serve from PATH and reports mode: semantic with backend: daemon", async () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-setup-inl-"));
+		const bin = mkdtempSync(join(tmpdir(), "autorag-setup-bin-"));
+		roots.push(root, bin);
+		writeFakeInlServe(bin, { name: "inl", dimension: 1024 });
+		const configPath = join(root, "config.json");
+		writeFileSync(configPath, JSON.stringify({ searchPaths: [join(root, "docs")], workspacePath: root }));
+		try {
+			const report = await runSetup({
+				configPath,
+				workspacePath: root,
+				deps: {
+					env: { ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH ?? ""}` },
+					executable: () => undefined,
+					pathExists: () => true,
+					acquireLock: fakeLock,
+					filee: async () => ({ path: "x", source: "path" }),
+				},
+			});
+			expect(report.mode).toBe("semantic");
+			expect(report.embedding).toMatchObject({
+				backend: "daemon",
+				provider: "minsync",
+				dimension: 1024,
+			});
+		} finally {
+			await stopInlDaemon({ home: root });
+		}
+	}, 40_000);
+
+	it("reports a missing-launcher error without mentioning @nomadamas/minsync-native", async () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-setup-no-inl-"));
+		const bin = mkdtempSync(join(tmpdir(), "autorag-setup-empty-bin-"));
+		roots.push(root, bin);
+		const configPath = join(root, "config.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				searchPaths: [join(root, "docs")],
+				workspacePath: root,
+				minSync: { enabled: true, autoInstall: false },
+			}),
+		);
+		const report = await runSetup({
+			configPath,
+			workspacePath: root,
+			deps: {
+				env: { HOME: root, PATH: bin },
+				executable: () => undefined,
+				pathExists: () => true,
+				acquireLock: fakeLock,
+				filee: async () => ({ path: "x", source: "path" }),
+			},
+		});
+		expect(report.mode).toBe("sparse");
+		expect(report.embedding.reason ?? "").not.toContain("@nomadamas/minsync-native");
+		expect(report.embedding.reason ?? "").toContain("inl serve");
 	});
 });

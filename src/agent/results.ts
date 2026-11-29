@@ -1,7 +1,6 @@
 import { Type } from "typebox";
 import {
 	ANSWER_BULLET_RULE,
-	ANSWER_CITATION_RULE,
 	ANSWER_DELIVERABLE_RULE,
 	ANSWER_EMPHASIS_RULE,
 	ANSWER_IMAGE_EMBED_RULE,
@@ -32,6 +31,12 @@ const evidenceRefSchema = Type.Object({
 	documentArea: Type.Optional(Type.String({ description: "Document collection area, if known", maxLength: 120 })),
 	evidenceType: Type.Optional(Type.String({ description: "Evidence type, if known", maxLength: 120 })),
 	lineEnd: Type.Optional(Type.Integer({ description: "Last line of the chunk, if known" })),
+	pageStart: Type.Optional(
+		Type.Integer({ description: "First page of the chunk, if the parser measured one", minimum: 1 }),
+	),
+	pageEnd: Type.Optional(
+		Type.Integer({ description: "Last page of the chunk, if the parser measured one", minimum: 1 }),
+	),
 	section: Type.Optional(
 		Type.String({ description: "Article or heading the chunk sits in, if known", maxLength: 120 }),
 	),
@@ -39,9 +44,8 @@ const evidenceRefSchema = Type.Object({
 });
 
 const answerSchema = Type.String({
-	description: `Answer for the caller. Unless the user explicitly requests otherwise, provide at most 5 bullet points (plus optional explanation) and answer directly; reference results by bracketed number (e.g. [1], [2]) without file paths or raw chunk text, except the image-embed exception below. ${ANSWER_LEAD_RULE} ${ANSWER_BULLET_RULE} ${ANSWER_EMPHASIS_RULE} ${ANSWER_LANGUAGE_RULE} ${ANSWER_UNCERTAINTY_RULE} ${ANSWER_RELEVANCE_RULE} ${ANSWER_UNCONFIRMED_FINAL_RULE} ${ANSWER_DELIVERABLE_RULE} ${ANSWER_CITATION_RULE} ${ANSWER_IMAGE_EMBED_RULE}`,
+	description: `Direct answer for the caller citing results by bracketed number ([1], [2]). ${ANSWER_LEAD_RULE} ${ANSWER_BULLET_RULE} ${ANSWER_EMPHASIS_RULE} ${ANSWER_LANGUAGE_RULE} ${ANSWER_RELEVANCE_RULE} ${ANSWER_DELIVERABLE_RULE} ${ANSWER_IMAGE_EMBED_RULE} ${ANSWER_UNCONFIRMED_FINAL_RULE} ${ANSWER_UNCERTAINTY_RULE}`,
 });
-
 const warningsSchema = Type.Optional(
 	Type.Array(Type.String(), { description: "Optional warnings about this result set" }),
 );
@@ -55,6 +59,8 @@ const curatedResultFields = {
 			excerpt: Type.String({ description: "Supporting excerpt" }),
 			lineNumber: Type.Optional(Type.Integer({ description: "Line number of the excerpt, if known" })),
 			lineEnd: Type.Optional(Type.Integer({ description: "Last line of the excerpt, if known" })),
+			pageStart: Type.Optional(Type.Integer({ description: "First page of the excerpt, if known", minimum: 1 })),
+			pageEnd: Type.Optional(Type.Integer({ description: "Last page of the excerpt, if known", minimum: 1 })),
 			section: Type.Optional(Type.String({ description: "Article or heading the excerpt sits in, if known" })),
 		}),
 	),
@@ -94,6 +100,10 @@ export interface AutoRAGEmittedEvidence {
 	readonly lineNumber?: number;
 	/** Last line of the chunk; with {@link lineNumber} the exact range in the parsed document. */
 	readonly lineEnd?: number;
+	/** First page of the chunk, measured by the parser for a document with real pages. */
+	readonly pageStart?: number;
+	/** Last page of the chunk; differs from {@link pageStart} when the chunk spans a page break. */
+	readonly pageEnd?: number;
 	/** Article or heading the chunk sits in. */
 	readonly section?: string;
 }
@@ -116,6 +126,8 @@ export interface AutoRAGEvidenceRef {
 	readonly chunkIndex?: number;
 	readonly lineNumber?: number;
 	readonly lineEnd?: number;
+	readonly pageStart?: number;
+	readonly pageEnd?: number;
 	readonly section?: string;
 	readonly stableEvidenceId?: string;
 	readonly retrieverMix?: readonly string[];

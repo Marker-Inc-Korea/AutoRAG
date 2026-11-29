@@ -64,7 +64,7 @@ interface Internals {
 const textOf = (content: unknown): string =>
 	Array.isArray(content) ? content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("") : "";
 
-async function liveAgent(messaging: unknown, permissionMode: "full" | "ask" = "full") {
+async function liveAgent(messaging: unknown, permissionMode: "full" | "readonly" = "full") {
 	const agentDir = join(root, "agent");
 	mkdirSync(agentDir, { recursive: true });
 	process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -206,11 +206,11 @@ describe.skipIf(!LIVE)("send_message with a live model", () => {
 	);
 
 	it.skipIf(!kinds.has("slack") || !env.SLACK_WEBHOOK_URL)(
-		"in ask mode with nobody to approve, the model's send is blocked and nothing leaves the machine",
+		"in readonly mode with nobody to approve, the model's send is blocked and nothing leaves the machine",
 		async () => {
 			const { agent, calls } = await liveAgent(
 				{ channels: { sl: { kind: "slack", webhookEnv: "SLACK_WEBHOOK_URL" } } },
-				"ask",
+				"readonly",
 			);
 			const response = await agent.searchDocuments(ask("sl", `AutoRAG messaging QA ${nonce()} MUST-NOT-ARRIVE`));
 			expect(

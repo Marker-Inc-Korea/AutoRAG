@@ -63,6 +63,19 @@ export interface DatasourceIndexOptions {
 }
 
 /**
+ * A per-search filter a datasource offers beyond `scope` and the time window, for example which coding agent's sessions a
+ * wombat search covers. `values` are the exact ids the datasource accepts right now (read from what it has indexed), so a
+ * caller never has to guess a spelling.
+ */
+export interface SearchFilterSpec {
+	/** The tool argument, e.g. `agents`. */
+	readonly name: string;
+	/** One sentence for the model: what the filter narrows. */
+	readonly description: string;
+	readonly values: readonly { readonly id: string; readonly detail?: string }[];
+}
+
+/**
  * A pluggable datasource skill. Skills are server-bound: they are constructed
  * with trusted configuration and never derive authority from model/tool args.
  * Methods never throw — failures surface as {@link DatasourceDiagnostic}
@@ -88,6 +101,59 @@ export interface DatasourceSkill {
 	 * demand via the `load_datasource_skill` tool.
 	 */
 	skillManifest(): DatasourceSkillManifest;
+	/**
+	 * Optional. The per-search filters this datasource offers and the ids each accepts now. Empty when it offers none, or
+	 * when they cannot be read at the moment; a caller then searches without validating a filter value itself.
+	 */
+	searchFilters?(): Promise<readonly SearchFilterSpec[]>;
+	/**
+	 * Optional. Folders on this machine where the datasource's saved attachments (photos, documents, voice notes) live.
+	 * The agent gets them in the skill manifest and after each search result so it can open a file a message refers to.
+	 * Omit, or return an empty list, for a datasource that holds no files. See `attachments.ts`.
+	 */
+	attachmentRoots?(): readonly DatasourceAttachmentRoot[];
+	/**
+	 * Optional. Exact substring / regex grep over the datasource's parsed mirror or local SQLite archive
+	 * without invoking embedding or ranking models. Used when `grep` targets `/<datasourceId>[/...]` or `/datasources`.
+	 */
+	grep?(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]>;
+}
+
+/** Options for exact-match {@link DatasourceSkill.grep} over parsed datasource mirrors or local archives. */
+export interface DatasourceGrepOptions {
+	readonly literal?: boolean;
+	readonly ignoreCase?: boolean;
+	readonly context?: number;
+	readonly limit?: number;
+	readonly maxPerSource?: number;
+	/** Optional slash-hierarchical virtual scope prefix, e.g. `/obsidian/default/Projects`. */
+	readonly scope?: string;
+	readonly signal?: AbortSignal;
+}
+
+/** One exact-match hit returned by {@link DatasourceSkill.grep}. */
+export interface DatasourceGrepHit {
+	/** Slash-hierarchical virtual source identifier, e.g. `/wombat/default/grep:...` or `/telegram/default/tg-1`. */
+	readonly source: string;
+	/** Display snippet (single matching line or surrounding context lines). */
+	readonly content: string;
+	/** 1-based line number within the matched parsed mirror or chunk text, when applicable. */
+	readonly lineNumber?: number;
+	readonly lineEnd?: number;
+	/** Short human-readable location / header context (e.g. session key, channel, email subject). */
+	readonly label?: string;
+	/** Underlying metadata carried through to evidence ledger / channel filtering. */
+	readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+/** One folder of saved attachments belonging to a datasource connection. */
+export interface DatasourceAttachmentRoot {
+	/** Short stable label within the datasource, e.g. `media`. */
+	readonly id: string;
+	/** Absolute folder path. The folder may not exist yet. */
+	readonly path: string;
+	/** One sentence for the model: what is in it and how it is laid out. */
+	readonly description: string;
 }
 
 /**

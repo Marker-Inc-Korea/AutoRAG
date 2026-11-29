@@ -9,6 +9,9 @@ import type { CommandContext } from "./commands/types.ts";
 import { renderError } from "./output.ts";
 import { readPackageVersion } from "./version.ts";
 
+/** Flags that were renamed: the old spelling is still accepted and sets the new flag. */
+const DEPRECATED_FLAG_ALIASES: Readonly<Record<string, string>> = { "sync-hister": "sync-nogon" };
+
 const BOOLEAN_FLAGS = new Set([
 	"json",
 	"debug",
@@ -28,6 +31,8 @@ const BOOLEAN_FLAGS = new Set([
 	"whatsapp",
 	"telegram",
 	"discord",
+	"sync-nogon",
+	/** Deprecated spelling of `sync-nogon` (Nogon was Hister until v0.22.0). */
 	"sync-hister",
 ]);
 const VALUE_FLAGS = new Set([
@@ -37,10 +42,15 @@ const VALUE_FLAGS = new Set([
 	"languages",
 	"workspace",
 	"memory-path",
+	"output",
+	"valid-fraction",
+	"min-new-runs",
 	"model-provider",
 	"model-id",
 	"top-k",
 	"scope",
+	"since",
+	"until",
 	"groups",
 	"query",
 	"result",
@@ -67,6 +77,7 @@ const VALUE_FLAGS = new Set([
 	"fast-thinking",
 	"final-thinking",
 	"permission-mode",
+	"mode",
 	"whatsapp-group",
 	"event",
 	"connection",
@@ -80,6 +91,7 @@ const COMMANDS = [
 	"search",
 	"evidence",
 	"memory",
+	"ltr",
 	"index",
 	"watch",
 	"health",
@@ -115,6 +127,9 @@ Commands:
   search <query>       Search and curate documents (requires a configured model)
   evidence <session>   Show persisted source/chunk evidence (--result N)
   memory inspect       Inspect the retrieval memory snapshot
+  memory export-ltr    Export the learning-to-rank log as LightGBM files (--output)
+  ltr status|list|train  Learning-to-rank: train a ranking model from the search log
+  ltr enable|disable|use Serve a trained model after the reranker (opt-in); auto-train on|off
   index reset          Remove parsed/minsync indexes (--method)
   index rebuild        Reset then re-run a refresh (--method minsync|all)
   health               Check model/provider auth and completion access (no index check)
@@ -123,7 +138,7 @@ Commands:
                        (lite refresh: --full --force --retry-failed --method; watch: --once)
   lite retrieve <query>
                        Retrieve documents without model curation
-                       (--top-k N  --scope SCOPE  --json  --debug)
+                       (--top-k N  --scope SCOPE  --since ISO  --until ISO  --json  --debug)
   lite report <query>   Persist a structured report (--input FILE)
   duplicates [DIR]     Scan exact/near duplicate document families; never deletes files
   attachments [status|download]
@@ -148,7 +163,7 @@ Global flags:
   --languages <csv>    OCR/parser languages (also AUTORAG_LANGUAGES)
   --model-provider <name>  Override the model provider
   --model-id <id>          Override the model
-  --permission-mode <m>    Approval gate for file changes by the agent: auto (default; full for search and bridged tui), ask, full
+  --permission-mode <m>    Disk permission mode for the agent: readonly (default; OS-level read-only), full
   --once               For watch: run one refresh tick and exit (for cron)
   --immediate          For watch: refresh once before reading fs events (default true)
   --debounce-ms <n>    For watch: debounce milliseconds for fs events (default 1500)
@@ -189,7 +204,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs | { error: string
 			return { error: `Unknown flag: --${key}` };
 		}
 		if (eq === -1 && BOOLEAN_FLAGS.has(key)) {
-			flags[key] = true;
+			flags[DEPRECATED_FLAG_ALIASES[key] ?? key] = true;
 			continue;
 		}
 		const value = eq === -1 ? argv[++i] : body.slice(eq + 1);
@@ -249,6 +264,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		case "memory": {
 			const { runMemory } = await import("./commands/memory.ts");
 			return runMemory(ctx);
+		}
+		case "ltr": {
+			const { runLtr } = await import("./commands/ltr.ts");
+			return runLtr(ctx);
 		}
 		case "index": {
 			const { runIndex } = await import("./commands/index.ts");
@@ -338,8 +357,8 @@ export async function main(argv: readonly string[]): Promise<number> {
 		return 1;
 	} finally {
 		// MinSync's in-process model runs native threads that would keep the process alive after its answer
-		// is on stdout. Unload it here, where every command is covered; a `minsync serve` daemon is MinSync's
-		// own process and is left to stop itself when idle.
+		// is on stdout. Unload it here, where every command is covered; an `inl serve` daemon is its own
+		// process and is left to stop itself when idle.
 		await releaseEmbedders();
 	}
 }

@@ -174,7 +174,7 @@ Datasource skills federate CLI-owned stores in place. If you add one:
 - Ship a datasource skill that documents native commands plus `<binary> --help`
   guidance, so the agent knows which CLI backs the datasource.
 - Add focused tests, then run the manual QA harness for the source
-  (`scripts/manual-qa/`, indexed in `docs/manual-qa-datasources.md`) before
+  (`scripts/manual-qa/`, indexed in `docs/contributing/manual-qa.md`) before
   registering the datasource. A native store that exists on your machine must be
   exercised, not skipped.
 
@@ -202,7 +202,7 @@ make e2e-live      E2E_ROOT="$AUTORAG_LIVE_E2E_ROOT"   # warm run, reusing state
 - A lane whose CLI or native store is missing reports `SKIP` with a reason; an
   installed and configured lane that fails reports `FAIL`. `SKIP` is never reported as
   `PASS`.
-- The local path is the default: the runner starts a loopback `minsync serve` daemon
+- The local path is the default: the runner starts a loopback `inl serve`/`minsync serve` daemon
   and checks its `/health` endpoint for `Qwen/Qwen3-Embedding-0.6B` at 1024
   dimensions, then stops the daemon after the run. A remote embedding endpoint is
   used only when the operator explicitly configures one in `minSync.embedder`.

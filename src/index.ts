@@ -13,10 +13,27 @@ export {
 } from "./agent/agent.ts";
 export {
 	type AutoRAGResultsDetails,
+	availableRouteModes,
+	BASE_ROUTE_MODES,
+	createRouteModeControls,
+	cycleRouteMode,
 	DECISION_MODEL_UNAVAILABLE_CODE,
+	DEFAULT_ROUTE_MODE,
 	type DecisionModelFailureReason,
 	DecisionModelUnavailableError,
+	describeRouteMode,
+	parseRouteMode,
+	type Revision,
+	type RevisionOp,
+	ROUTE_MODE_CYCLE_KEY,
+	ROUTE_MODE_STATUS_KEY,
+	ROUTE_MODES,
+	type RouteMode,
+	RouteModeController,
+	type RouteModeControlsOptions,
 	reportSchema,
+	routeModeStatusLabel,
+	routeOverrideForMode,
 	type SearchDocumentDiagnostic,
 	type SearchDocumentDiagnosticCode,
 	type SearchDocumentDiagnosticSeverity,
@@ -24,7 +41,30 @@ export {
 	type SearchDocumentsStreamEvent,
 	type SearchDocumentWarning,
 } from "./agent/index.ts";
+export {
+	buildSubagentsPrompt,
+	createSubagentExtension,
+	createSubagentTool,
+	MAX_SUBAGENT_CONCURRENCY,
+	MAX_SUBAGENT_OUTPUT_CHARS,
+	MAX_SUBAGENT_PARALLEL_TASKS,
+	mutatingSubagentNames,
+	normalizeSubagents,
+	SUBAGENT_TOOL_NAME,
+	type SubagentDefinition,
+	type SubagentResult,
+	type SubagentRunContext,
+	type SubagentTask,
+	subagentNamesInCall,
+} from "./agent/subagents.ts";
 export { buildSystemPrompt, type SystemPromptConfig } from "./agent/system-prompt.ts";
+export type {
+	VisualParseAgentOptions,
+	VisualParseExtractorAgentConfig,
+	VisualParseExtractorModelRef,
+	VisualParseGateAgentConfig,
+} from "./agent/visual-parse-runtime.ts";
+export { resolveVisualParseSyncOptions } from "./agent/visual-parse-runtime.ts";
 export * from "./cloud/index.ts";
 export * from "./convert/index.ts";
 export {
@@ -44,7 +84,12 @@ export * from "./dupey/index.ts";
 export * from "./everything/index.ts";
 export * from "./fsearch/index.ts";
 export * from "./jikji/index.ts";
-export { type AutoRAGMcpServerOptions, createAutoRAGMcpServer } from "./mcp/server.ts";
+export {
+	type AutoRAGMcpAskHandler,
+	type AutoRAGMcpAskRequest,
+	type AutoRAGMcpServerOptions,
+	createAutoRAGMcpServer,
+} from "./mcp/server.ts";
 export * from "./memory/index.ts";
 export * from "./minsync/index.ts";
 export * from "./mirror/index.ts";

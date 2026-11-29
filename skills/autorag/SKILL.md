@@ -104,10 +104,10 @@ in-process, and needs no configuration. Operations:
 ### Sending messages
 
 `send_message` sends text to a chat, channel, or email address listed under `messaging.channels` in `config.json`,
-only when the user asks. Every send is approved by the user first, one message at a time, in `ask` and `auto`;
-without a UI it is blocked. Chat channels deliver to a fixed destination from the config, so the model passes only
+only when the user asks. Every send is approved by the user first, one message at a time, in `readonly` (the default);
+without a UI it is blocked, and `full` skips the approval. Chat channels deliver to a fixed destination from the config, so the model passes only
 the channel and text; email channels need `to` and `subject`. Secrets are never in the config, only the names of the
-environment variables that hold them. A send is never retried. See `docs/messaging.md`.
+environment variables that hold them. A send is never retried. See `docs/agents/messaging.md`.
 
 ### Excluding local files from the index
 
@@ -161,20 +161,27 @@ autorag evidence <sessionId> --result 1 --json
 
 The response includes the original source, retrieval method, stable evidence
 ID, raw excerpt/content, and any available `chunkIndex`, `lineNumber` and
-`lineEnd` (the chunk's line range in the parsed document), `section` (the
-article or heading it sits in), `retrievalResultId`, and metadata. Omit `--result` to inspect every result in
+`lineEnd` (the chunk's line range in the parsed document), `pageStart` and
+`pageEnd` (its 1-based page range, only for PDF, HWP/HWPX and PPTX with real
+page boundaries), `section` (the article or heading it sits in), `retrievalResultId`, and metadata. Omit `--result` to inspect every result in
 the session. Prefer this command whenever the caller wants detailed chunk text
 rather than only the curated summary.
 
 - `--scope` narrows datasource retrieval to a requested sub-path (ordinary
   per-query filtering).
 - `--json` is required for programmatic consumption.
-- Each search result carries `locations` (`lineStart`, `lineEnd`, `section`)
+- Each search result carries `locations` (`lineStart`, `lineEnd`, `pageStart`, `pageEnd`, `section`)
   when the harness measured where its evidence sits in the parsed document. Quote
   those, not line numbers or counts written in the answer prose; a
   `line-reference-unverified` diagnostic (with `--debug`) flags prose line
-  numbers no cited evidence covers. Locations are absent for chunks the chunker
-  rewrote (such as flattened tables).
+  numbers no cited evidence covers, and a `page-reference-unverified` diagnostic
+  does the same for pages. Locations are absent for chunks the chunker
+  rewrote (such as flattened tables). A page is reported only when the parser
+  measured real page boundaries (`pageMode` `layout`) and both ends of the chunk
+  land on a placed page: files whose pages are a section-level approximation,
+  formats without pages (DOCX, text, spreadsheets), and chunks on a page kordoc
+  left empty (a table continued across pages) carry no page. Existing indexes
+  gain pages when the next refresh re-parses their paged documents.
 - `--debug` is required for `sessionId` and diagnostics in search output.
 - `autorag evidence` is the detailed source/chunk inspection path.
 
@@ -229,6 +236,7 @@ autorag refresh --force --json
 autorag index rebuild --yes --json
 autorag index reset --method parsed --yes --json
 autorag memory inspect --json
+autorag memory export-ltr --output ./ltr --json
 autorag tui
 autorag automate status --json
 autorag automate install --json
@@ -279,6 +287,15 @@ maintenance should use non-daemon `autorag watch --once`, typically every
 
 Reset and rebuild commands remove only selected workspace `.autorag` indexes.
 Never target source documents. `memory inspect` is read-only and path-opaque.
+`memory export-ltr` reads the learning-to-rank log beside the memory file and
+writes LightGBM LambdaRank files to `--output`; set `"rankingLog": false` to
+stop logging (see `docs/retrieval/learning-to-rank.md`).
+
+`autorag ltr` trains an XGBoost ranker from that log and, only when enabled,
+reorders the baseline the reranker returned: `ltr status|list|train`,
+`ltr enable|disable`, `ltr use <model|latest>`, `ltr auto-train on|off`. It is
+off by default; a model only serves as `latest` after it beat the reranker on
+searches it never saw. Settings live in the config's `ltr` block.
 
 ## Rules
 
@@ -292,4 +309,4 @@ Never target source documents. `memory inspect` is read-only and path-opaque.
   including the shipped `setup`, `models`, `tui`, and `lite`
   commands. `autorag <command> --help` prints that command's own flags, and
   `autorag --version` prints the installed version. See
-  `docs/minsync-setup.md#embedding-backends` for MinSync setup and embedding-backend selection.
+  `docs/indexing/embedding-backends.md#backend-resolution-order` for MinSync setup and embedding-backend selection.

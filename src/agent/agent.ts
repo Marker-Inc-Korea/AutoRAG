@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, watch as fsWatch, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Agent, AgentEvent, AgentMessage, AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Api, ImageContent, Model, TextContent } from "@earendil-works/pi-ai";
 import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
@@ -17,7 +17,7 @@ import {
 import { mapDatasourceDiagnostics } from "../datasource/diagnostics.ts";
 import { type DatasourceRetryOptions, indexWithRetry } from "../datasource/retry.ts";
 import { filterDatasourceScope } from "../datasource/scope.ts";
-import type { DatasourceIndexResult, DatasourceSkill } from "../datasource/types.ts";
+import type { DatasourceIndexResult, DatasourceSkill, SearchFilterSpec } from "../datasource/types.ts";
 import {
 	DupeyCliError,
 	type DupeyCliOptions,
@@ -78,10 +78,14 @@ import {
 	planJikjiSourceRoots,
 } from "../jikji/index.ts";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
+import { applyLtrPatch, type LtrSettings, runAutoTrain } from "../ltr/manager.ts";
+import { createLtrScorer } from "../ltr/scorer.ts";
+import { trainLtrModel } from "../ltr/trainer.ts";
 import { createCheckMemoryTool } from "../memory/check-memory-tool.ts";
 import { loadMemoryContext, type MemoryContext, type MemoryContextOptions } from "../memory/context.ts";
 import { EVIDENCE_SUPPORT_THRESHOLD, type JudgedEvidenceRecord } from "../memory/judged-evidence.ts";
 import { RetrievalMemory } from "../memory/memory.ts";
+import { RankingLogStore, RankingRunRecorder, rankingLogPath } from "../memory/ranking-log.ts";
 import { memoryVectorStorePath } from "../memory/similar-queries.ts";
 import {
 	buildChannels,
@@ -93,6 +97,10 @@ import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import { unionChannelResults } from "../minsync/channel-union.ts";
 import { MinSyncRequiredError, minSyncBinaryMissingError } from "../minsync/errors.ts";
 import {
+	isBm25Enabled,
+	isBm25OnlyConfig,
+	isMultimodalEmbedder,
+	isSparseDisabled,
 	isSparseOnlyEmbedder,
 	type MinSyncDiagnostic,
 	type MinSyncEmbedderConfig,
@@ -102,8 +110,11 @@ import {
 	type MinSyncSyncResult,
 	MinSyncVectorMethod,
 	type MinSyncVectorMethodOptions,
+	resolveMinSyncRetrieverPlan,
 } from "../minsync/index.ts";
+import { minSyncWorkspaceRoot } from "../minsync/paths.ts";
 import { MinSyncStageError } from "../minsync/stage.ts";
+import type { FirstBuildSession } from "../minsync/workspace-lock.ts";
 import { cloudFingerprintExclusions, loadCloudFingerprints } from "../mirror/cloud-fingerprints.ts";
 import { PARSED_MIRROR_SUBDIR, refreshReadinessPath } from "../mirror/paths.ts";
 import {
@@ -133,36 +144,29 @@ import {
 } from "../retrieval/scope.ts";
 import type { DatasourceCatalogEntry } from "../retrieval/selection.ts";
 import { describeRetrievalError } from "../retrieval/skip.ts";
-import type { RetrievalDiagnostic, RetrievalOptions, RetrievalResult } from "../retrieval/types.ts";
+import { parseTimeWindow, type TimeWindow } from "../retrieval/time-window.ts";
+import type {
+	RetrievalDiagnostic,
+	RetrievalOptions,
+	RetrievalResult,
+	RetrievalWindowReport,
+} from "../retrieval/types.ts";
 import { executeWebSearch } from "../web/search/index.ts";
 import { type ModelNativeSearchAuth, modelNativeAuthFromAgentModel } from "../web/search/model-auth.ts";
-import { citedChunks, deriveResultsFromAnswer } from "./answer-citations.ts";
+import { citedChunkKey, citedChunks, deriveResultsFromAnswer } from "./answer-citations.ts";
 import {
-	ANSWER_BULLET_RULE,
-	ANSWER_CITATION_RULE,
 	ANSWER_DELIVERABLE_DELTA_RULE,
-	ANSWER_DELIVERABLE_RULE,
-	ANSWER_EMPHASIS_RULE,
 	ANSWER_IMAGE_DELTA_RULE,
-	ANSWER_IMAGE_EMBED_RULE,
-	ANSWER_LANGUAGE_RULE,
-	ANSWER_LEAD_RULE,
-	ANSWER_RELEVANCE_RULE,
-	ANSWER_UNCERTAINTY_RULE,
 	ANSWER_UNCONFIRMED_FAST_RULE,
-	ANSWER_UNCONFIRMED_FINAL_RULE,
 } from "./answer-guidelines.ts";
+import { AnswerRevisionSession, type Revision, type RevisionCitations, splitClaims } from "./answer-revision.ts";
 import { ASK_USER_TOOL_NAME, resolveAskUserExtensionPath } from "./ask-user.ts";
 import { createManageAutomationsTool, MANAGE_AUTOMATIONS_TOOL_NAME } from "./automation-tool.ts";
-import {
-	CALCULATOR_FAST_PHASE_RULE,
-	CALCULATOR_PROMPT_RULE,
-	CALCULATOR_TOOL_NAME,
-	createCalculatorTool,
-} from "./calculator-tool.ts";
+import { CALCULATOR_FAST_PHASE_RULE, CALCULATOR_TOOL_NAME, createCalculatorTool } from "./calculator-tool.ts";
 import { createCitationLinks } from "./citation-links.ts";
 import { CitationNumbers } from "./citation-numbers.ts";
 import { CITATION_RELEVANCE_FLOOR, judgeCitationRelevance } from "./citation-relevance.ts";
+import { answerMarkers } from "./citations.ts";
 import { createCloudReleaseExtension } from "./cloud-release-extension.ts";
 import { ConversationQueries } from "./conversation-queries.ts";
 import {
@@ -193,9 +197,15 @@ import {
 import { createEmbeddingControls } from "./embedding-controls.ts";
 import { createEverythingSearchTool, EVERYTHING_SEARCH_TOOL_NAME } from "./everything-search-tool.ts";
 import { type EvidenceJudgmentUnit, judgeEvidence } from "./evidence-judgment.ts";
-import { EvidenceLedger } from "./evidence-ledger.ts";
+import { EvidenceLedger, isRegularFile } from "./evidence-ledger.ts";
 import { EvidenceOriginIndex } from "./evidence-origins.ts";
 import { createEvidencePersistence } from "./evidence-persistence.ts";
+import {
+	createFastPhaseParallelExtension,
+	DEFAULT_FAST_GREP_TOOL_CAP,
+	type FastPhaseParallelPrefetchOptions,
+	type FastPhaseParallelState,
+} from "./fast-phase-parallel.ts";
 import { createFSearchSearchTool, FSEARCH_SEARCH_TOOL_NAME } from "./fsearch-search-tool.ts";
 import {
 	detectPowerSource,
@@ -215,7 +225,9 @@ import {
 	type MergedJikjiPolicy,
 } from "./jikji-find-tool.ts";
 import { loadLocalAutoRAGModel } from "./local-model.ts";
+import { createManageLtrTool, MANAGE_LTR_TOOL_NAME } from "./ltr-tool.ts";
 import { loadPackagedSkill, ORGANIZE_SKILL_NAME, type PackagedAgentSkill, SETUP_SKILL_NAME } from "./packaged-skill.ts";
+import { createParsedMirrorToolsExtension } from "./parsed-mirror-tools.ts";
 import { createPermissionGate, PermissionController, type PermissionMode } from "./permission-gate.ts";
 import {
 	type AutoRAGInputDisposition,
@@ -237,6 +249,7 @@ import {
 	type QueryRoute,
 	routeQuery,
 	selectDatasources,
+	shouldDecomposeQuery,
 	WEB_DATASOURCE_ID,
 } from "./query-routing.ts";
 import {
@@ -250,6 +263,8 @@ import {
 	writeRefreshProgress,
 } from "./refresh-progress.ts";
 import type { AutoRAGResultsDetails } from "./results.ts";
+import { createReviseAnswerTool, REVISE_ANSWER_PROMPT_RULE, REVISE_ANSWER_TOOL_NAME } from "./revise-answer-tool.ts";
+import { createRouteModeControls, DEFAULT_ROUTE_MODE, type RouteMode, RouteModeController } from "./route-mode.ts";
 import { createSearchAllDocumentsTool, SEARCH_ALL_DOCUMENTS_TOOL_NAME } from "./search-all-tool.ts";
 import {
 	createEmptySearchDocumentsResponse,
@@ -272,9 +287,18 @@ import {
 } from "./search-single-datasource-tool.ts";
 import { buildSelfConfigPrompt, rollbackIfBroken, type SelfConfigOptions, snapshotConfigFile } from "./self-config.ts";
 import { formatSkillInvocation } from "./skill-invocation.ts";
+import {
+	buildSubagentsPrompt,
+	createSubagentExtension,
+	mutatingSubagentNames,
+	normalizeSubagents,
+	SUBAGENT_TOOL_NAME,
+	type SubagentDefinition,
+} from "./subagents.ts";
 import { buildSystemPrompt, type SystemPromptConfig } from "./system-prompt.ts";
 import { ToolBurstGuard, type ToolBurstGuardOptions } from "./tool-burst-guard.ts";
 import { createUserRequestPersistence, UserRequestLog } from "./user-requests.ts";
+import { resolveVisualParseSyncOptions, type VisualParseAgentOptions } from "./visual-parse-runtime.ts";
 import {
 	createWatchRefresh,
 	type WatcherFactory,
@@ -283,6 +307,9 @@ import {
 } from "./watch-refresh.ts";
 import { createWebFetchTool, WEB_FETCH_TOOL_NAME, type WebFetchToolOptions } from "./web-fetch-tool.ts";
 import { createWebSearchTool, WEB_SEARCH_TOOL_NAME, type WebSearchToolOptions } from "./web-search-tool.ts";
+
+const MINSYNC_SYSTEMIC_FAILURE_THRESHOLD = 3;
+const MINSYNC_BATCH_FAILURE_LIMIT = 100;
 
 /**
  * Retrieval datasource tools whose executions count toward the per-search
@@ -577,8 +604,15 @@ export interface AutoRefreshOptions {
 	readonly immediate?: boolean;
 }
 
-/** Methods that `refresh` can selectively run. Defaults to all when omitted. */
-export type RefreshMethod = "parsed" | "minsync" | "datasources" | "jikji" | "everything" | "fsearch";
+/**
+ * Methods that `refresh` can selectively run.
+ * - Stage 1 (default fast parsing): `parsed` + `minsync` (+ datasources/jikji/everything/fsearch).
+ * - Stage 2 (opt-in advanced VLM/OCR parsing): `visual` runs on top of the base parsed mirrors, enriching
+ *   visually-rich pages (VLM) and scanned/missing-text pages (OCR) into supplementary mirrors and syncing MinSync.
+ *   `visual` only runs when explicitly included in `methods` or when `visualParse.enabled` is configured and
+ *   `skipVisual` is not set (onboarding passes `methods: ["parsed", "minsync"]` without `"visual"`, or `skipVisual: true`).
+ */
+export type RefreshMethod = "parsed" | "visual" | "minsync" | "datasources" | "jikji" | "everything" | "fsearch";
 
 /**
  * Progress of a refresh phase that can count its work. `parsed` counts source files
@@ -609,6 +643,11 @@ export interface AutoRAGRefreshOptions {
 	readonly signal?: AbortSignal;
 	/** Called while the parse, MinSync and datasource phases run. A throwing callback is ignored; it never fails the refresh. */
 	readonly onProgress?: (progress: AutoRAGRefreshProgress) => void;
+	/**
+	 * Skip Stage 2 (advanced VLM/OCR visual mirror enrichment) for this refresh even when `visualParse` is enabled
+	 * in config — used by initial onboarding / fast refresh so Stage 1 finishes quickly before optional Stage 2 runs.
+	 */
+	readonly skipVisual?: boolean;
 	/**
 	 * Per-root `jikji prepare` controls: a hard `timeoutMs` wall per root and a
 	 * `parseTimeout` (seconds, forwarded to `--parse-timeout`). Unset values fall
@@ -793,6 +832,11 @@ export interface AutoRAGAgentOptions {
 	rerank?: RerankAgentOptions | false;
 	autoRefresh?: AutoRefreshOptions;
 	parserOptions?: DefaultParserRegistryOptions;
+	/**
+	 * Opt-in visual-rich page gating (Bivia/Jev vision decision model) + VLM/OCR supplementary mirror extraction.
+	 * Absent or `false` leaves parsing text-only.
+	 */
+	visualParse?: VisualParseAgentOptions | false;
 	dupey?: DupeyCliOptions | false;
 	/**
 	 * Cloud placeholder probe. Omitted, the platform probe is used (macOS and Windows). A programmatic seam for
@@ -822,7 +866,7 @@ export interface AutoRAGAgentOptions {
 	jev?: JevToolOptions;
 	/**
 	 * The embedder shared by memory and the datasources. Omitted, it is built from `minSync.embedder`: a
-	 * configured remote endpoint, else MinSync's `minsync serve` daemon, else MinSync's in-process engine.
+	 * configured remote endpoint, else the `inl serve` daemon, else MinSync's in-process engine.
 	 * `refresh` brings it up (starting the daemon when none runs); a search only reads from it.
 	 */
 	embedder?: ManagedEmbedder;
@@ -832,6 +876,28 @@ export interface AutoRAGAgentOptions {
 	 * memory search keyword-only.
 	 */
 	memoryEmbedder?: Embedder | false;
+	/**
+	 * Learning-to-rank training log beside the memory file (`<memoryPath>.ranking.db`): every finished search run's
+	 * candidate pool, serve-time per-channel ranks and scores, what the model was shown, and the outcome labels.
+	 * Local only; chunk text is never stored. Default on; `false` stops logging. See docs/retrieval/learning-to-rank.md.
+	 */
+	rankingLog?: boolean;
+	/**
+	 * Opt-in learning-to-rank reorder of the baseline: after the baseline reranker, a trained XGBoost model picks the
+	 * order the model reads the candidates in. `enabled` defaults to false; `model` is a model id or `latest` (the
+	 * newest model that passed its holdout gate). Needs the ranking log. See docs/retrieval/learning-to-rank.md.
+	 */
+	ltr?: {
+		readonly enabled?: boolean;
+		readonly model?: string;
+		/** Retrain by itself once the log has grown; see `autorag ltr auto-train`. */
+		readonly autoTrain?: { readonly enabled?: boolean; readonly minNewRuns?: number };
+		/**
+		 * Saves a settings change made through the `manage_ltr` tool (the CLI writes the `ltr` block of the config
+		 * file). Without it the tool can train and report but cannot change settings.
+		 */
+		readonly persist?: (settings: LtrSettings) => void;
+	};
 	/**
 	 * Agent self-configuration. When set, Jev gains a `config` branch for
 	 * questions about AutoRAG's own settings: the turn skips the fast answer,
@@ -913,14 +979,40 @@ export interface AutoRAGAgentOptions {
 	 */
 	telegram?: boolean;
 	/**
-	 * Approval gate for what the agent does to existing files. `full` (the programmatic default) installs a
-	 * gate that never asks; `ask` and `auto` approve deletes, moves, renames, and in-place edits of originals
-	 * (copying and creating new files never ask). `auto` asks Jev first and only falls back to the user when
-	 * Jev will not approve. See {@link PermissionMode}.
+	 * Disk permission mode for the agent. `readonly` enforces OS-level read-only disk access for `bash`
+	 * (outside a dedicated session scratch directory) and blocks write/edit/mutating tools; `full` (the
+	 * programmatic default) allows unrestricted reads and writes. No decision model (Jev) is consulted.
+	 * See {@link PermissionMode}.
 	 */
 	permissionMode?: PermissionMode;
-	/** Share one controller (mode, session grants) with a host that switches modes itself. Wins over `permissionMode`. */
+	/** Share one controller (mode) with a host that switches modes itself. Wins over `permissionMode`. */
 	permissionController?: PermissionController;
+	/**
+	 * Specialists the host runs in its own process (a PDF editor, a spreadsheet builder, …). They are offered to
+	 * the model through one `subagent` tool (pi's subagent contract: single / parallel `tasks` / `chain`) and a
+	 * `## Subagents` prompt section, both stable across turns. Subagents with `mutatesFiles` are blocked in
+	 * `readonly` mode. None by default: the prompt and tools stay as they are. See {@link SubagentDefinition}.
+	 */
+	subagents?: readonly SubagentDefinition[];
+	/**
+	 * Initial route mode for the agent: `auto` (default, Jev chooses the route) or an explicit
+	 * branch (`local`, `organize`, `extra`, `config`) that skips Jev's Turn-1 branch classification.
+	 * In interactive TUI sessions, `Ctrl+P` and `/mode` switch this live.
+	 */
+	routeMode?: RouteMode;
+	/** Share one route-mode controller with a host that switches modes itself. Wins over `routeMode`. */
+	routeModeController?: RouteModeController;
+	/**
+	 * Parallel grep-first fast phase: run parsed-mirror `grep`/`read` concurrently with the
+	 * reranked MinSync + datasource prefetch, inject the reranked baseline as soon as it arrives
+	 * (or once `toolCap` exploration calls are reached), stop further fast-phase tool calls to
+	 * emit the fast answer, and hand off to the Jev follow-up gate + verification phase.
+	 * Default (omitted): automatically enabled whenever parsed mirrors exist in the workspace
+	 * (`<workspace>/.autorag/minsync/files`), falling back to sequential when mirrors have not
+	 * been staged yet. Pass `true` / `{ toolCap }` to force parallel, or `false` to force legacy
+	 * sequential prefetch.
+	 */
+	parallelFastPhase?: FastPhaseParallelPrefetchOptions | boolean;
 }
 
 /** Post-merge reranking options. Mirrors the CLI `RerankConfig` (secrets via env). */
@@ -1061,6 +1153,10 @@ export class AutoRAGAgent {
 	/** Everything the user typed in this conversation; Jev reads it to judge whether a citation relates to what was asked. */
 	private readonly conversationQueries = new ConversationQueries();
 	private preliminaryCallback: ((response: SearchDocumentsResponse) => void) | undefined;
+	/** Receives each correction the verification phase makes to the preliminary answer the caller already holds. */
+	private revisionCallback: ((revision: Revision) => void) | undefined;
+	/** The claims of the preliminary answer a caller received, while the verification phase may still correct them. */
+	private revisionSession: AnswerRevisionSession | undefined;
 	/** Per-phase thinking levels of the two-phase search. */
 	private readonly fastThinkingLevel: AutoRAGThinkingLevel;
 	private readonly finalThinkingLevel: AutoRAGThinkingLevel;
@@ -1091,18 +1187,24 @@ export class AutoRAGAgent {
 	private readonly rerankTopN: number | undefined;
 
 	private readonly minSyncMethod: MinSyncVectorMethod;
-	/** SPLADE channel of the fast-answer baseline; absent on a sparse-only index, where the one channel already is SPLADE. */
+	/** SPLADE channel of the fast-answer baseline; absent when SPLADE is disabled or already the primary channel. */
 	private readonly minSyncSparseMethod: MinSyncVectorMethod | undefined;
+	/** BM25 channel of the fast-answer baseline; absent when BM25 is disabled or already the primary channel. */
+	private readonly minSyncBm25Method: MinSyncVectorMethod | undefined;
 	private readonly minSyncEmbedderConfig: MinSyncEmbedderConfig | undefined;
 	private readonly minSyncBinaryPath: string | undefined;
 	private readonly jikjiClient: JikjiClient | undefined;
 	private readonly everythingClient: EverythingClient | undefined;
 	private readonly fsearchClient: FSearchClient | undefined;
 	private readonly datasourceSkills: readonly DatasourceSkill[];
+	/** Filters each connection offered the last time they were read, for the tool descriptions. */
+	private readonly searchFilterCache = new Map<string, readonly SearchFilterSpec[]>();
 	private readonly datasourceRetry: DatasourceRetryOptions;
 	private readonly startupDiagnostics: readonly SearchDocumentDiagnostic[];
 	private readonly datasourceAgentSkills: readonly DatasourceAgentSkill[];
 	private readonly parserOptions: DefaultParserRegistryOptions | undefined;
+	private readonly visualParseOptions: VisualParseAgentOptions | false | undefined;
+	private readonly jevOptions: JevToolOptions | undefined;
 	private readonly dupeyOptions: DupeyCliOptions | false;
 	private readonly fileeOptions: FileeCliOptions | false;
 	/** Platform cloud probe; `undefined` where AutoRAG has no cloud handling. */
@@ -1113,6 +1215,14 @@ export class AutoRAGAgent {
 	private readonly jevExtension: ExtensionFactory;
 	/** pi extension releasing the cloud files the agent opened during a run. */
 	private readonly cloudRelease: ExtensionFactory;
+	/** pi extension routing `grep` and `read` through parsed markdown mirrors for configured search folders. */
+	private readonly parsedMirrorTools: ExtensionFactory;
+	/** pi extension coordinating parallel grep-first exploration with reranked MinSync baseline injection. */
+	private readonly fastPhaseParallelExtension: ExtensionFactory;
+	/** Explicit caller override: `true` forces parallel even without staged mirrors, `false` forces sequential, `undefined` auto-enables whenever parsed mirrors exist. */
+	private readonly parallelFastPhaseMode: "auto" | "always" | "never";
+	private readonly fastPhaseToolCap: number;
+	private activeFastPhaseState: FastPhaseParallelState | undefined;
 	/** Jev and its sLLM fallback: the session check picks which one {@link jevJudge} asks. */
 	private readonly decisionModels: DecisionModels;
 	/** Jev judge shared by the `jev` tool, the query router, the judgments, and the permission gate. */
@@ -1126,6 +1236,12 @@ export class AutoRAGAgent {
 	/** Mode and grants of the file-change approval gate; shared by every pi session this agent creates. */
 	private readonly permissions: PermissionController;
 	private readonly permissionGate: ExtensionFactory;
+	/** Host subagents, sorted by name; empty when the host registers none. */
+	private readonly subagents: readonly SubagentDefinition[];
+	private readonly subagentExtension: ExtensionFactory;
+	/** Route mode (`auto` or explicit branch); shared by interactive TUI controls and queries. */
+	private readonly routeModes: RouteModeController;
+	private readonly routeModeControls: ExtensionFactory;
 	/** Self-configuration, enabled only on a local session. */
 	private readonly selfConfig: SelfConfigOptions | undefined;
 	/** Override for the packaged organize skill the `organize` branch loads; undefined keeps the packaged one. */
@@ -1152,6 +1268,15 @@ export class AutoRAGAgent {
 	private readonly embedder: ManagedEmbedder;
 	private readonly memoryEmbedder: Embedder | undefined;
 	private readonly memoryVectorPath: string;
+	/** Where finished runs are logged for learning to rank; undefined when `rankingLog: false`. */
+	private readonly rankingLogPath: string | undefined;
+	/** The learning-to-rank settings in effect; `manage_ltr` replaces them in place so the next search sees the change. */
+	private ltrSettings: LtrSettings;
+	private readonly ltrPersist: ((settings: LtrSettings) => void) | undefined;
+	private ltrTraining: Promise<unknown> | undefined;
+	private readonly memoryFilePath: string;
+	/** Collects the in-flight run's ranking candidates and labels; undefined between runs. */
+	private rankingRun: RankingRunRecorder | undefined;
 	/** Every retrieval result of the in-flight run with the query/method that surfaced it. */
 	private readonly evidenceOrigins = new EvidenceOriginIndex();
 	/**
@@ -1164,10 +1289,20 @@ export class AutoRAGAgent {
 	private jikjiDiscovery: Promise<void> = Promise.resolve();
 	/** Search-tool queries by tool call id, read back when the call ends. */
 	private readonly searchToolQueries = new Map<string, string>();
+	/** The window each in-flight search tool call asked for, by tool-call id, so the trace can show it. */
+	private readonly searchToolWindows = new Map<string, { since?: string; until?: string }>();
 	/** Identifies this agent's conversation: everything judged in it is "current" memory. */
 	private readonly conversationId = randomUUID();
 	/** The memory context loaded for the in-flight run; cleared whenever a run starts. */
 	private memoryContextCache: { readonly query: string; readonly context: Promise<MemoryContext> } | undefined;
+	/**
+	 * Each run's `<memory_context>` message with the user message it sits in front of. The message is built once, on
+	 * the run's first model request, and every later request of the conversation replays it in the same place, so a
+	 * request always starts with the previous request's messages and a provider's prompt cache keeps covering them.
+	 */
+	private memoryMessages: MemoryMessageRecord[] = [];
+	/** Set when a run starts; the run's first model request takes it and decides where the run's memory message goes. */
+	private memoryRunStart = false;
 	private readonly discordRemote: boolean;
 	/** Whether the bound interactive session offers `ask_user`; the phase prompts name it only then. */
 	private askUserOffered = false;
@@ -1231,7 +1366,22 @@ export class AutoRAGAgent {
 			options.minSync?.binaryPath,
 		);
 		// The global language setting selects the OCR engine; the workspace pins Tesseract's model cache.
-		this.parserOptions = resolveParserOptions(options.parserOptions, this.languages, this.workspaceProjectRoot);
+		// When a multimodal embedder (e.g. `native-multimodal:google/embeddinggemma-2`) or opt-in visual parsing
+		// is configured, automatically include standalone images via ImageMetadataParser unless explicitly disabled
+		// (`parserOptions.images: false`).
+		const visualParseConfigured =
+			options.visualParse !== undefined && options.visualParse !== false && options.visualParse.enabled !== false;
+		const autoIncludeImages =
+			options.parserOptions?.images === undefined &&
+			options.parserOptions?.ocr?.enabled !== true &&
+			(isMultimodalEmbedder(options.minSync?.embedder) || visualParseConfigured);
+		this.parserOptions = resolveParserOptions(
+			autoIncludeImages ? { ...options.parserOptions, images: true } : options.parserOptions,
+			this.languages,
+			this.workspaceProjectRoot,
+		);
+		this.visualParseOptions = options.visualParse;
+		this.jevOptions = options.jev;
 		this.dupeyOptions = options.dupey ?? {};
 		this.fileeOptions = options.filee ?? {};
 		this.cloudProbe = options.cloudProbe ?? defaultCloudProbe();
@@ -1257,21 +1407,33 @@ export class AutoRAGAgent {
 				detail: "The `jev` option is `false`.",
 			});
 		}
-		const minSyncDefaults = {
+		const resolvedMinSyncPlan = resolveMinSyncRetrieverPlan({
+			...(options.minSync?.embedder === undefined ? {} : { embedder: options.minSync.embedder }),
+			...(options.minSync?.sparse === undefined ? {} : { sparse: options.minSync.sparse }),
+			...(options.minSync?.bm25 === undefined ? {} : { bm25: options.minSync.bm25 }),
+		});
+		const minSyncDefaults: MinSyncVectorMethodOptions = {
 			...(options.minSync ?? { autoInstall: true }),
+			...(resolvedMinSyncPlan.embedder === undefined ? {} : { embedder: resolvedMinSyncPlan.embedder }),
+			...(resolvedMinSyncPlan.sparse === undefined ? {} : { sparse: resolvedMinSyncPlan.sparse }),
+			...(options.minSync?.bm25 === undefined ? {} : { bm25: resolvedMinSyncPlan.bm25 }),
 			root: this.workspaceProjectRoot,
 			defaultTopK: this.limits.minSyncTopK,
 			scopedTopK: this.limits.minSyncScopedQueryTopK,
 			...(this.limits.recordCut === undefined ? {} : { recordCut: this.limits.recordCut }),
 		};
-		// The vector method owns sync, readiness and the dedicated semantic tool, but is not part of the
-		// fan-out: the hybrid method already fuses SPLADE sparse and dense vectors over the same chunks and
-		// degrades to sparse by itself, so registering both would search the workspace twice and let the
-		// merger count one index as two corroborating methods.
+		const bm25Only = isBm25OnlyConfig(resolvedMinSyncPlan.embedder, resolvedMinSyncPlan.sparse);
+		const sparseOnly = isSparseOnlyEmbedder(resolvedMinSyncPlan.embedder) && !bm25Only;
+		const sparseOff = isSparseDisabled(resolvedMinSyncPlan.sparse);
+		const bm25On = isBm25Enabled(options.minSync?.bm25);
+		// Primary channel adapts to the active tier: `vector` (full), `sparse` (sparse+bm25), or `bm25` (bm25-only).
 		this.minSyncMethod = new MinSyncVectorMethod(minSyncDefaults);
-		this.minSyncSparseMethod = isSparseOnlyEmbedder(options.minSync?.embedder)
-			? undefined
-			: new MinSyncVectorMethod({ ...minSyncDefaults, mode: "sparse" });
+		this.minSyncSparseMethod =
+			sparseOnly || bm25Only || sparseOff
+				? undefined
+				: new MinSyncVectorMethod({ ...minSyncDefaults, mode: "sparse" });
+		this.minSyncBm25Method =
+			bm25Only || !bm25On ? undefined : new MinSyncVectorMethod({ ...minSyncDefaults, mode: "bm25" });
 		this.methodRegistry.register(new MinSyncHybridMethod(minSyncDefaults));
 		const registeredDatasourceIds = new Set<string>();
 		for (const skill of this.datasourceSkills) {
@@ -1311,9 +1473,33 @@ export class AutoRAGAgent {
 		this.memory = new RetrievalMemory({ storagePath: memPath });
 		this.memory.load();
 		this.memoryVectorPath = memoryVectorStorePath(memPath);
-		this.minSyncEmbedderConfig = options.minSync?.embedder;
+		this.rankingLogPath = options.rankingLog === false ? undefined : rankingLogPath(memPath);
+		this.memoryFilePath = memPath;
+		this.ltrSettings = {
+			enabled: options.ltr?.enabled === true,
+			...(options.ltr?.model !== undefined ? { model: options.ltr.model } : {}),
+			...(options.ltr?.autoTrain !== undefined ? { autoTrain: options.ltr.autoTrain } : {}),
+		};
+		this.ltrPersist = options.ltr?.persist;
+		// Every retrieval tool funnels its ranked list through the ledger, so this one hook sees what the model was shown.
+		this.evidenceLedger.observeResults((tool, query, results) =>
+			this.rankingRun?.tool({ surface: tool, query, results }),
+		);
+		this.minSyncEmbedderConfig = resolvedMinSyncPlan.embedder;
 		this.minSyncBinaryPath = options.minSync?.binaryPath;
-		this.embedder = options.embedder ?? createEmbedderFromConfig({ embedder: options.minSync?.embedder });
+		this.embedder =
+			options.embedder ??
+			createEmbedderFromConfig({
+				embedder: resolvedMinSyncPlan.embedder,
+				autoStart: options.minSync?.autoInstall !== false,
+				resolveMinSyncBinary: () =>
+					resolveMinSyncBinary({
+						root: this.workspaceProjectRoot,
+						...(options.minSync?.binaryPath === undefined ? {} : { binaryPath: options.minSync.binaryPath }),
+						...(options.minSync?.autoInstall === undefined ? {} : { autoInstall: options.minSync.autoInstall }),
+						...(options.minSync?.installer === undefined ? {} : { installer: options.minSync.installer }),
+					}),
+			});
 		this.memoryEmbedder = options.memoryEmbedder === false ? undefined : (options.memoryEmbedder ?? this.embedder);
 		this.runLogger = new AutoRAGRunLogger(join(dirname(memPath), "logs", "runs.jsonl"));
 
@@ -1347,6 +1533,18 @@ export class AutoRAGAgent {
 		const convertFilesTool = this.fileeOptions === false ? undefined : createConvertFilesTool(this);
 		const listFileConversionsTool = this.fileeOptions === false ? undefined : createListFileConversionsTool(this);
 		const manageAutomationsTool = createManageAutomationsTool();
+		const manageLtrTool = createManageLtrTool({
+			memoryPath: memPath,
+			settings: () => this.ltrSettings,
+			update: (patch) => {
+				if (this.ltrPersist === undefined) throw new Error("this session has no config file to save settings to");
+				const next = applyLtrPatch(this.ltrSettings, patch);
+				this.ltrPersist(next);
+				this.ltrSettings = next;
+				return next;
+			},
+			train: () => trainLtrModel({ memoryPath: memPath }),
+		});
 		const calculatorTool = createCalculatorTool();
 		const outboundChannels =
 			options.messaging === undefined
@@ -1359,23 +1557,51 @@ export class AutoRAGAgent {
 			outboundChannels !== undefined && outboundChannels.size > 0
 				? createSendMessageTool(outboundChannels)
 				: undefined;
+		const reviseAnswerTool = createReviseAnswerTool({
+			session: () => this.revisionSession,
+			announce: (revision) => this.revisionCallback?.(revision),
+			unsupported: (text) => this.unsupportedCitations(text),
+		});
 		this.decisionModels = createDecisionModels({ ...options.jev, agentDir: options.piAgentDir });
 		this.jevJudge = this.decisionModels.judge;
 		this.jevExtension = createJevExtension(this.jevJudge);
 		this.selfConfig = options.selfConfig;
 		this.organizeSkillPath = options.organizeSkillPath;
 		this.permissions = options.permissionController ?? new PermissionController(options.permissionMode ?? "full");
+		this.subagents = normalizeSubagents(options.subagents);
+		this.subagentExtension = createSubagentExtension(this.subagents);
 		this.permissionGate = createPermissionGate({
 			controller: this.permissions,
-			judge: this.jevJudge,
-			requests: this.userRequests,
-			// The self-configuration turn edits AutoRAG's own config at the user's request; that is never a gated original.
+			mutatingSubagents: mutatingSubagentNames(this.subagents),
+			// The self-configuration turn edits AutoRAG's own config at the user's request.
 			...(this.selfConfig === undefined ? {} : { trustedPaths: [resolve(this.selfConfig.configPath)] }),
 		});
+		this.routeModes =
+			options.routeModeController ??
+			new RouteModeController(options.routeMode ?? DEFAULT_ROUTE_MODE, {
+				selfConfigEnabled: this.selfConfig !== undefined,
+			});
+		this.routeModeControls = createRouteModeControls({ controller: this.routeModes });
 		this.cloudRelease = createCloudReleaseExtension({
 			probe: this.cloudProbe,
 			cloudRoots: () => this.cloudRoots(),
 		});
+		this.parsedMirrorTools = createParsedMirrorToolsExtension({
+			workspaceRoot: this.workspaceProjectRoot,
+			searchPaths: this.searchPaths,
+			ledger: this.evidenceLedger,
+			cloudRoots: () => this.cloudRoots(),
+			datasourceSkills: this.datasourceSkills,
+		});
+		this.parallelFastPhaseMode =
+			options.parallelFastPhase === false ? "never" : options.parallelFastPhase === undefined ? "auto" : "always";
+		const configuredCap =
+			typeof options.parallelFastPhase === "object" ? options.parallelFastPhase.toolCap : undefined;
+		this.fastPhaseToolCap =
+			typeof configuredCap === "number" && Number.isFinite(configuredCap) && configuredCap >= 1
+				? Math.floor(configuredCap)
+				: DEFAULT_FAST_GREP_TOOL_CAP;
+		this.fastPhaseParallelExtension = createFastPhaseParallelExtension(() => this.activeFastPhaseState);
 		this.queryDecompositionModel =
 			options.queryDecomposition?.model === undefined
 				? undefined
@@ -1420,11 +1646,14 @@ export class AutoRAGAgent {
 			CONVERT_FILES_TOOL_NAME,
 			LIST_FILE_CONVERSIONS_TOOL_NAME,
 			CALCULATOR_TOOL_NAME,
+			REVISE_ANSWER_TOOL_NAME,
 			MANAGE_AUTOMATIONS_TOOL_NAME,
 			SEND_MESSAGE_TOOL_NAME,
+			MANAGE_LTR_TOOL_NAME,
 			JEV_TOOL_NAME,
 			WEB_SEARCH_TOOL_NAME,
 			WEB_FETCH_TOOL_NAME,
+			SUBAGENT_TOOL_NAME,
 		]);
 		const droppedCallerToolNames: string[] = [];
 		const callerTools = (options.tools ?? []).filter((tool) => {
@@ -1450,8 +1679,10 @@ export class AutoRAGAgent {
 			...(convertFilesTool !== undefined ? [convertFilesTool] : []),
 			...(listFileConversionsTool !== undefined ? [listFileConversionsTool] : []),
 			calculatorTool,
+			reviseAnswerTool,
 			manageAutomationsTool,
 			...(sendMessageTool !== undefined ? [sendMessageTool] : []),
+			manageLtrTool,
 			...(jikjiFindTool !== undefined ? [jikjiFindTool] : []),
 			...(everythingSearchTool !== undefined ? [everythingSearchTool] : []),
 			...(fsearchSearchTool !== undefined ? [fsearchSearchTool] : []),
@@ -1465,8 +1696,14 @@ export class AutoRAGAgent {
 		this.tools = tools;
 		// pi registers the jev tool from its extension; AutoRAG still lists the
 		// name so the prompt advertises it and reserved-name checks cover it.
-		const toolNames = [...PI_BUILTIN_TOOL_NAMES, ...tools.map((tool) => tool.name), JEV_TOOL_NAME];
+		const toolNames = [
+			...PI_BUILTIN_TOOL_NAMES,
+			...tools.map((tool) => tool.name),
+			JEV_TOOL_NAME,
+			...(this.subagents.length > 0 ? [SUBAGENT_TOOL_NAME] : []),
+		];
 		this.baseSystemPromptConfig = {
+			...(this.subagents.length > 0 ? { subagentsSection: buildSubagentsPrompt(this.subagents) } : {}),
 			toolNames,
 			modelId: options.model?.id,
 			datasourceSkills: this.datasourceAgentSkills,
@@ -1567,16 +1804,32 @@ export class AutoRAGAgent {
 
 	private async withMemoryContext(messages: AgentMessage[]): Promise<AgentMessage[]> {
 		if (this.lastQuery === undefined) return messages;
-		const context = await this.loadMemoryContextFor(this.lastQuery);
-		if (context.empty) return messages;
-		return [
-			{
-				role: "user",
-				content: [{ type: "text", text: `<memory_context>\n${context.text}\n</memory_context>` }],
-				timestamp: Date.now(),
-			},
-			...messages,
-		];
+		if (this.memoryRunStart) {
+			const context = await this.loadMemoryContextFor(this.lastQuery);
+			// Requests that overlap each wait on the same load; the first to resume records the message.
+			if (this.memoryRunStart) {
+				this.memoryRunStart = false;
+				let anchor: number | undefined;
+				for (let index = messages.length - 1; index >= 0; index--) {
+					const message = messages[index];
+					if (message?.role === "user") {
+						anchor = message.timestamp;
+						break;
+					}
+				}
+				if (!context.empty && anchor !== undefined) {
+					this.memoryMessages.push({
+						anchor,
+						message: {
+							role: "user",
+							content: [{ type: "text", text: `<memory_context>\n${context.text}\n</memory_context>` }],
+							timestamp: Date.now(),
+						},
+					});
+				}
+			}
+		}
+		return withMemoryMessages(messages, this.memoryMessages);
 	}
 
 	/**
@@ -1602,13 +1855,26 @@ export class AutoRAGAgent {
 		);
 		const methodToken = (value: string): string => `_${value.toLowerCase().replace(/[^a-z0-9]+/gu, "_")}_`;
 		const idsLongestFirst = catalog.map((entry) => entry.datasourceId).sort((a, b) => b.length - a.length);
+		// Retrieval reports real paths (MinSync resolves symlinks; macOS /var is /private/var), so a root matches by its
+		// configured spelling and by its real path.
+		const localRoots = [
+			...new Set(
+				this.configuredSearchPaths.flatMap((configuredRoot) => {
+					let real = configuredRoot;
+					try {
+						real = realpathSync(configuredRoot);
+					} catch {
+						// A missing root keeps only its configured spelling.
+					}
+					return [configuredRoot, real].map((path) => path.replaceAll("\\", "/").replace(/\/+$/u, ""));
+				}),
+			),
+		];
 		return ({ source, method }) => {
 			if (/^https?:\/\//u.test(source)) return "web";
 			const normalizedSource = source.replaceAll("\\", "/");
-			for (const configuredRoot of this.configuredSearchPaths) {
-				const normalizedRoot = configuredRoot.replaceAll("\\", "/").replace(/\/+$/u, "");
-				if (normalizedSource === normalizedRoot || normalizedSource.startsWith(`${normalizedRoot}/`))
-					return "local files";
+			for (const localRoot of localRoots) {
+				if (normalizedSource === localRoot || normalizedSource.startsWith(`${localRoot}/`)) return "local files";
 			}
 			const root = normalizedSource.startsWith("/") ? (normalizedSource.split("/")[1] ?? "") : "";
 			if (nonDatasourceRoots.has(root)) return undefined;
@@ -1665,6 +1931,7 @@ export class AutoRAGAgent {
 		if (details.mapping.length === 0) return undefined;
 		const resultByNumber = new Map(details.results.map((result) => [result.number, result]));
 		const units: (EvidenceJudgmentUnit & {
+			readonly chunkKey: string;
 			readonly record: Omit<JudgedEvidenceRecord, "probability" | "createdAt">;
 		})[] = [];
 		for (const entry of details.mapping) {
@@ -1680,6 +1947,7 @@ export class AutoRAGAgent {
 				const id = `${entry.number}:${ref.stableEvidenceId}`;
 				units.push({
 					id,
+					chunkKey: citedChunkKey(ref),
 					resultNumber: entry.number,
 					title: result.title,
 					summary: result.summary,
@@ -1704,6 +1972,17 @@ export class AutoRAGAgent {
 		}
 		if (units.length === 0) return undefined;
 		const judgment = await judgeEvidence(this.jevJudge, { question, answer: details.answer, units });
+		if (judgment.fallbackReason !== undefined) this.rankingRun?.supported(undefined);
+		else {
+			const support = new Map<string, number>();
+			for (const unit of units) {
+				const probability = judgment.probabilities[unit.id];
+				// One chunk can back several results; its label is the best support Jev gave it.
+				if (probability !== undefined)
+					support.set(unit.chunkKey, Math.max(support.get(unit.chunkKey) ?? 0, probability));
+			}
+			this.rankingRun?.supported(support);
+		}
 		const diagnostic: SearchDocumentDiagnostic =
 			judgment.fallbackReason !== undefined
 				? {
@@ -1728,6 +2007,62 @@ export class AutoRAGAgent {
 		);
 		this.memory.save();
 		return diagnostic;
+	}
+
+	/**
+	 * Start a background retrain when the settings ask for one and the log has grown enough. Fire and forget: the
+	 * answer never waits on it, one runs at a time per process (and one per memory directory, through the claim lock),
+	 * and a failure is dropped here because every attempt is recorded where `autorag ltr status` shows it.
+	 */
+	private maybeAutoTrainLtr(): void {
+		if (this.ltrSettings.autoTrain?.enabled !== true || this.ltrTraining !== undefined) return;
+		this.ltrTraining = runAutoTrain({ memoryPath: this.memoryFilePath, settings: this.ltrSettings })
+			.catch(() => undefined)
+			.finally(() => {
+				this.ltrTraining = undefined;
+			});
+	}
+
+	/**
+	 * Freeze the run's ranking candidates and labels and append them to the learning-to-rank log. Features are taken
+	 * as they are now, at serve time: the memory prior counts only evidence judged before the run started, and the
+	 * similar-question prior is the one this run's memory context actually found (missing when it was never loaded,
+	 * so logging never triggers an extra embedding call). A failed write is reported and never fails the search.
+	 */
+	private async persistRankingRun(details: AutoRAGResultsDetails): Promise<SearchDocumentDiagnostic | undefined> {
+		const run = this.rankingRun;
+		const path = this.rankingLogPath;
+		this.rankingRun = undefined;
+		if (run === undefined || path === undefined) return undefined;
+		const cachedContext = this.memoryContextCache?.query === this.lastQuery ? this.memoryContextCache : undefined;
+		const similarQuestions = cachedContext === undefined ? undefined : (await cachedContext.context).related;
+		const record = run.finish({
+			finalCitationKeys: details.mapping.flatMap((entry) =>
+				(entry.evidenceRefs.length > 0 ? entry.evidenceRefs : [entry]).map((ref) => citedChunkKey(ref)),
+			),
+			finishedAt: Date.now(),
+			priorEvidence: this.memory.getJudgedEvidence(),
+			...(similarQuestions !== undefined ? { similarQuestions } : {}),
+			origin: this.evidenceAttribution(this.listDatasources()),
+		});
+		if (record.candidates.length === 0) return undefined;
+		try {
+			const store = new RankingLogStore(path);
+			try {
+				store.append(record);
+			} finally {
+				store.close();
+			}
+			this.maybeAutoTrainLtr();
+			return undefined;
+		} catch (error) {
+			return {
+				code: "ranking-log-failed",
+				severity: "warning",
+				message: `The learning-to-rank log could not record this search; the answer is unaffected. ${error instanceof Error ? error.message : String(error)}`,
+				source: "memory",
+			};
+		}
 	}
 
 	private async resolveSessionModel(): Promise<{
@@ -1777,6 +2112,8 @@ export class AutoRAGAgent {
 				dispose: () => {},
 			};
 		}
+		// The ids a datasource can filter on are part of its tool's description, so read them before the tools are declared.
+		await this.refreshSearchFilters();
 		const piSession = await createAutoRAGPiSession({
 			cwd: this.workspaceProjectRoot,
 			agentDir: this.piAgentDir,
@@ -1789,8 +2126,15 @@ export class AutoRAGAgent {
 			customTools: this.steerableTools(),
 			// The model sees each steer framed as a correction of the running search.
 			contextTransform: (messages) => this.withMemoryContext(frameSteers(messages, this.interactive.steerTexts)),
-			extensionFactories: [this.permissionGate, this.jevExtension, this.cloudRelease],
-			extensionToolNames: [JEV_TOOL_NAME],
+			extensionFactories: [
+				this.permissionGate,
+				this.parsedMirrorTools,
+				this.fastPhaseParallelExtension,
+				this.jevExtension,
+				this.cloudRelease,
+				this.subagentExtension,
+			],
+			extensionToolNames: [JEV_TOOL_NAME, ...this.subagentToolNames()],
 		});
 		const agent = piSession.session.agent;
 		return {
@@ -1826,13 +2170,18 @@ export class AutoRAGAgent {
 			this.interactive.harnessAbort = true;
 			void this.activeSession?.abort();
 		}
-		if (event.type === "tool_execution_start" && this.searchToolNames.has(event.toolName)) {
-			const query: unknown = event.args?.query;
+		if (
+			event.type === "tool_execution_start" &&
+			(this.searchToolNames.has(event.toolName) || event.toolName === "grep")
+		) {
+			const query: unknown = event.toolName === "grep" ? event.args?.pattern : event.args?.query;
 			if (typeof query === "string") this.searchToolQueries.set(event.toolCallId, query);
+			const window = windowForTrace(event.args);
+			if (window !== undefined) this.searchToolWindows.set(event.toolCallId, window);
 			return;
 		}
 		if (event.type !== "tool_execution_end" || !this.lastQuery) return;
-		if (!this.searchToolNames.has(event.toolName)) return;
+		if (!this.searchToolNames.has(event.toolName) && event.toolName !== "grep") return;
 		const details = event.result.details as
 			| {
 					method?: string;
@@ -1844,9 +2193,12 @@ export class AutoRAGAgent {
 		if (Array.isArray(details?.results)) {
 			const calledQuery = this.searchToolQueries.get(event.toolCallId);
 			this.searchToolQueries.delete(event.toolCallId);
+			const calledWindow = this.searchToolWindows.get(event.toolCallId);
+			this.searchToolWindows.delete(event.toolCallId);
 			this.retrievalTrace.push({
 				tool: event.toolName,
 				...(calledQuery !== undefined ? { query: calledQuery } : {}),
+				...(calledWindow !== undefined ? { window: calledWindow } : {}),
 				resultCount:
 					typeof details?.resultCount === "number" ? details.resultCount : (details?.results?.length ?? 0),
 				results: details?.results ?? [],
@@ -1859,6 +2211,16 @@ export class AutoRAGAgent {
 		}
 	}
 
+	/** `subagent` when the host registered subagents, else nothing (pi's allow-list then keeps it out). */
+	private subagentToolNames(): readonly string[] {
+		return this.subagents.length > 0 ? [SUBAGENT_TOOL_NAME] : [];
+	}
+
+	/** The host subagents this agent offers, sorted by name. */
+	get registeredSubagents(): readonly SubagentDefinition[] {
+		return this.subagents;
+	}
+
 	private currentSystemPromptConfig(models: Partial<SystemPromptConfig> = {}): SystemPromptConfig {
 		return {
 			...this.baseSystemPromptConfig,
@@ -1869,6 +2231,11 @@ export class AutoRAGAgent {
 	/** The approval gate's controller: read or switch the permission mode of this agent's sessions. */
 	get permissionControl(): PermissionController {
 		return this.permissions;
+	}
+
+	/** The route mode controller: read or switch between `auto` (Jev routing) and explicit routes. */
+	get routeModeControl(): RouteModeController {
+		return this.routeModes;
 	}
 
 	subscribe(listener: Parameters<Agent["subscribe"]>[0]): () => void {
@@ -1921,6 +2288,9 @@ export class AutoRAGAgent {
 			onKey: (key) => this.handleInteractiveKey(key),
 			extensionFactories: [
 				this.permissionGate,
+				this.routeModeControls,
+				this.parsedMirrorTools,
+				this.fastPhaseParallelExtension,
 				this.cloudRelease,
 				createUserRequestPersistence(this.userRequests),
 				createEvidencePersistence(this.evidenceLedger, this.citationNumbers, this.conversationQueries),
@@ -1929,7 +2299,7 @@ export class AutoRAGAgent {
 				createEmbeddingControls({
 					embedder: this.embedder,
 					remote: remoteEmbedderFromMinSync(this.minSyncEmbedderConfig) !== undefined,
-					resolveBinary: () =>
+					resolveMinSyncBinary: () =>
 						resolveMinSyncBinary({
 							root: this.workspaceProjectRoot,
 							...(this.minSyncBinaryPath === undefined ? {} : { binaryPath: this.minSyncBinaryPath }),
@@ -1937,11 +2307,13 @@ export class AutoRAGAgent {
 						}),
 				}),
 				this.jevExtension,
+				this.subagentExtension,
 				...(telegramBridge !== undefined ? [telegramBridge] : []),
 				...(this.discordRemote ? [this.discordRemoteExtension()] : []),
 			],
 			extensionToolNames: [
 				JEV_TOOL_NAME,
+				...this.subagentToolNames(),
 				...(this.discordRemote ? DISCORD_REMOTE_TOOL_NAMES : []),
 				...(askUser ? [ASK_USER_TOOL_NAME] : []),
 			],
@@ -2058,6 +2430,10 @@ export class AutoRAGAgent {
 			userMessages: this.conversationQueries.all(),
 			chunks,
 		});
+		this.rankingRun?.cited(
+			chunks.map((chunk) => chunk.key),
+			relevance.fallbackReason === undefined ? relevance.probabilities : undefined,
+		);
 		if (relevance.fallbackReason !== undefined) {
 			this.routingDiagnostics.push({
 				code: "citation-relevance-fallback",
@@ -2089,6 +2465,46 @@ export class AutoRAGAgent {
 			});
 		}
 		return derived.details;
+	}
+
+	/** How the revision tool reads citations: against this run's evidence, and as the numbers the caller is shown. */
+	private revisionCitations(): RevisionCitations {
+		const options = { allowLocalFiles: true };
+		return {
+			inspect: (text) => {
+				let resolved = 0;
+				const unresolved: string[] = [];
+				for (const marker of answerMarkers(text, isLocalFile)) {
+					if (marker.kind === "number") {
+						unresolved.push(`[${marker.number}]`);
+						continue;
+					}
+					const references = marker.kind === "evidence" ? marker.ids : [marker.path];
+					for (const reference of references) {
+						if (this.evidenceLedger.lookup(reference, options).length > 0) resolved += 1;
+						else unresolved.push(marker.kind === "evidence" ? `[${reference}]` : `[file:${reference}]`);
+					}
+				}
+				return { resolved, unresolved };
+			},
+			display: (text) =>
+				deriveResultsFromAnswer(text, this.evidenceLedger, { ...options, numbers: this.citationNumbers }).details
+					.answer,
+		};
+	}
+
+	/**
+	 * Sources among the text's citations that Jev finds unrelated to the sentences citing them. The same check
+	 * {@link deriveAnswer} applies to a final answer, run when the model proposes a correction so it can fix the
+	 * citation in the same turn instead of losing it silently afterwards.
+	 */
+	private async unsupportedCitations(text: string): Promise<readonly string[]> {
+		const chunks = citedChunks(text, this.evidenceLedger, { allowLocalFiles: true });
+		const relevance = await judgeCitationRelevance(this.jevJudge, {
+			userMessages: this.conversationQueries.all(),
+			chunks,
+		});
+		return [...new Set(chunks.filter((chunk) => relevance.rejected.has(chunk.key)).map((chunk) => chunk.source))];
 	}
 
 	/**
@@ -2332,11 +2748,14 @@ export class AutoRAGAgent {
 		options = this.normalizeRetrievalOptions(options);
 		this.activeRetrievalOptions = options;
 
+		const routeOverride = options.routeOverride ?? this.routeModes.routeOverride;
 		// A later turn of an interactive conversation is a plain agent turn: the
 		// user's message reaches the model as typed, and the model answers from
 		// the conversation or searches by tool call. Only the first turn runs the
-		// Jev gate and the baseline pipeline.
-		const conversational = this.isConversationTurn();
+		// Jev gate and the baseline pipeline — unless the user explicitly selected
+		// a non-auto route mode (e.g. via Ctrl+P / `/mode organize`) to force that
+		// branch directly on this turn.
+		const conversational = this.isConversationTurn() && routeOverride === undefined;
 		this.activeRun = true;
 		// Progress is up the moment the question is submitted, before any network call.
 		this.searchProgress.begin(trimmedQuery);
@@ -2378,8 +2797,13 @@ export class AutoRAGAgent {
 		this.evidenceLedger.beginRun();
 		if (!conversational) this.evidenceOrigins.clear();
 		this.searchToolQueries.clear();
+		this.searchToolWindows.clear();
 		this.memoryContextCache = undefined;
+		this.memoryRunStart = true;
+		// A run that owns no transcript is its own conversation, so earlier runs' memory messages have nothing to sit in.
+		if (this.boundPiRuntime === undefined) this.memoryMessages = [];
 		this.routingDiagnostics = [];
+		this.revisionSession = undefined;
 		if (decisionModel !== undefined) {
 			this.routingDiagnostics.push({
 				code: "decision-model-checked",
@@ -2407,6 +2831,15 @@ export class AutoRAGAgent {
 		}
 		this.conversationQueries.add(trimmedQuery);
 		this.lastSessionId = sessionId;
+		this.rankingRun =
+			this.rankingLogPath === undefined
+				? undefined
+				: new RankingRunRecorder({
+						runId: sessionId,
+						conversationId: this.conversationId,
+						question: trimmedQuery,
+						startedAt: Date.now(),
+					});
 		let captured: AutoRAGResultsDetails | undefined;
 		let fastCaptured: AutoRAGResultsDetails | undefined;
 		/** True when this run took a Jev branch whose report is not retrieved evidence (`config`, `organize`, or an `extra` turn that cited nothing); it never feeds retrieval memory. */
@@ -2508,7 +2941,7 @@ export class AutoRAGAgent {
 					if (turnText !== undefined) captured = await this.deriveAnswer(turnText);
 					return;
 				}
-				const plan = await this.planQuery(trimmedQuery, resolved, planAbort.signal);
+				const plan = await this.planQuery(trimmedQuery, resolved, planAbort.signal, routeOverride);
 				if (plan.route === "config" && plan.selfConfigSkill !== undefined && this.selfConfig !== undefined) {
 					// Self-configuration: no retrieval and no fast answer. The model
 					// gets the full setup skill and edits the config itself, then
@@ -2594,23 +3027,80 @@ export class AutoRAGAgent {
 				// Esc aborted the phase that just ran: the user stopped the search.
 				const stopped = (): boolean => this.interactive.userAborted;
 				if (stopped()) return;
+				this.rankingRun?.plan({ searchQueries: plan.queries, datasources: plan.datasources, web: plan.web });
 				// Only `local` reaches here: `config`, `organize`, and `extra` ended
 				// the run in their own single turn above.
-				const baseline = await this.prefetchInitialRetrievalContext(
-					trimmedQuery,
-					plan.queries,
-					options,
-					plan.datasources,
-					plan.web,
-				);
-				if (stopped()) return;
 				let fastText: string | undefined;
+				let uninjectedBaseline: string | undefined;
 				setThinking(this.fastThinkingLevel);
-				await this.searchProgress.step("fast", "Drafting a first answer", () =>
-					activeSession.prompt(this.buildFastAnswerPrompt(trimmedQuery, options, baseline)),
-				);
-				if (stopped()) return;
-				fastText = finalAnswerText(transcript());
+				const useParallelFastPhase =
+					this.parallelFastPhaseMode === "always" ||
+					(this.parallelFastPhaseMode === "auto" &&
+						existsSync(join(minSyncWorkspaceRoot(this.workspaceProjectRoot), "files")));
+				if (useParallelFastPhase) {
+					// Start reranked MinSync + datasource + web prefetch concurrently with
+					// parsed-mirror grep/read exploration. Once the reranked baseline arrives
+					// (or once `fastPhaseToolCap` exploration calls finish), the extension
+					// injects the reranked baseline into the active tool boundary and halts
+					// further fast-phase tool calls so the model emits its immediate fast answer.
+					const baselinePromise = this.prefetchInitialRetrievalContext(
+						trimmedQuery,
+						plan.queries,
+						options,
+						plan.datasources,
+						plan.web,
+					);
+					const fastState: FastPhaseParallelState = {
+						baselinePromise,
+						baselineReady: undefined,
+						baselineSettled: false,
+						baselineInjected: false,
+						explorationCalls: 0,
+						toolCap: this.fastPhaseToolCap,
+						abortSignal: planAbort.signal,
+					};
+					void baselinePromise.then(
+						(text) => {
+							fastState.baselineReady = text;
+							fastState.baselineSettled = true;
+						},
+						() => {
+							fastState.baselineReady = "";
+							fastState.baselineSettled = true;
+						},
+					);
+					this.activeFastPhaseState = fastState;
+					try {
+						await this.searchProgress.step("fast", "Drafting a first answer", () =>
+							activeSession.prompt(this.buildParallelFastAnswerPrompt(trimmedQuery, options)),
+						);
+					} finally {
+						this.activeFastPhaseState = undefined;
+					}
+					if (stopped()) return;
+					fastText = finalAnswerText(transcript());
+					if (!fastState.baselineInjected) {
+						// Grep finished before the reranked baseline was injected into the fast pass.
+						// Keep the settled baseline so the verification phase receives it without re-fetching.
+						const settledBaseline = fastState.baselineReady ?? (await baselinePromise.catch(() => ""));
+						if (stopped()) return;
+						if (settledBaseline.trim() !== "") uninjectedBaseline = settledBaseline;
+					}
+				} else {
+					const baseline = await this.prefetchInitialRetrievalContext(
+						trimmedQuery,
+						plan.queries,
+						options,
+						plan.datasources,
+						plan.web,
+					);
+					if (stopped()) return;
+					await this.searchProgress.step("fast", "Drafting a first answer", () =>
+						activeSession.prompt(this.buildFastAnswerPrompt(trimmedQuery, options, baseline)),
+					);
+					if (stopped()) return;
+					fastText = finalAnswerText(transcript());
+				}
 				const preliminary = fastText === undefined ? undefined : await this.deriveAnswer(fastText);
 				if (preliminary !== undefined) {
 					emitPreliminary(preliminary);
@@ -2645,6 +3135,10 @@ export class AutoRAGAgent {
 				setThinking(this.finalThinkingLevel);
 				// Only a preliminary consumer actually received may turn the final answer into a delta.
 				const fastAnswerDelivered = preliminary !== undefined && this.preliminaryCallback !== undefined;
+				// A caller that holds the first answer is shown the verification phase's corrections of it, claim by claim.
+				if (fastAnswerDelivered && fastText !== undefined) {
+					this.revisionSession = new AnswerRevisionSession(fastText, this.revisionCitations());
+				}
 				// The model gets its own first answer verbatim, with the [eN] ids it
 				// wrote: the caller's copy was renumbered to [n], and the prompt tells
 				// the model its [eN] ids are still valid.
@@ -2657,19 +3151,29 @@ export class AutoRAGAgent {
 							fastAnswerDelivered,
 							this.interactive.steers,
 							this.jikjiStartingPoints,
+							uninjectedBaseline,
 						),
 					),
 				);
 				// A steer typed after verification's last model request is still owed an
 				// answer within this search: pi holds it queued, so verify once more.
 				while (!stopped() && !planAbort.signal.aborted && this.interactive.queuedSteers.length > 0) {
-					await activeSession.prompt(buildSteerContinuationPrompt(this.interactive.steers));
+					await activeSession.prompt(buildSteerContinuationPrompt(this.interactive.steers, fastAnswerDelivered));
 				}
 				// Synchronous with the check above: a later steer is refused, not left unanswered.
 				steering.acceptingSteers = false;
 				if (stopped()) return;
 				const finalText = finalAnswerText(transcript());
-				if (finalText !== undefined) captured = await this.deriveAnswer(finalText);
+				const revisions = this.revisionSession;
+				if (revisions === undefined || !revisions.changed()) {
+					// Nothing was corrected through the tool: the model's reply is the answer, as it always was.
+					if (finalText !== undefined) captured = await this.deriveAnswer(finalText);
+				} else {
+					// The answer is the first answer with every correction applied. The model's closing reply is a note on
+					// what changed, unless it cites evidence: then it also wrote something new, and dropping it would lose it.
+					const revised = composeRevisedAnswer(revisions.revisedText(), finalText);
+					if (revised !== "") captured = await this.deriveAnswer(revised);
+				}
 			})().finally(() => {
 				// Every early return decides synchronously after its last steer check.
 				steering.acceptingSteers = false;
@@ -2732,10 +3236,14 @@ export class AutoRAGAgent {
 			const memoryDiagnostic = isolatedRun
 				? undefined
 				: await this.recordJudgedEvidence(sessionId, trimmedQuery, captured);
+			const rankingDiagnostic = isolatedRun ? undefined : await this.persistRankingRun(captured);
+			const extraDiagnostics = [memoryDiagnostic, rankingDiagnostic].filter(
+				(diagnostic): diagnostic is SearchDocumentDiagnostic => diagnostic !== undefined,
+			);
 			const response: SearchDocumentsResponse =
-				memoryDiagnostic === undefined
+				extraDiagnostics.length === 0
 					? recorded
-					: { ...recorded, diagnostics: [...(recorded.diagnostics ?? []), memoryDiagnostic] };
+					: { ...recorded, diagnostics: [...(recorded.diagnostics ?? []), ...extraDiagnostics] };
 			this.runLogger.write({
 				event: "search_completed",
 				timestamp: new Date().toISOString(),
@@ -2778,6 +3286,8 @@ export class AutoRAGAgent {
 			this.activeSession = undefined;
 			this.activeRetrievalOptions = undefined;
 			this.preliminaryCallback = undefined;
+			this.revisionCallback = undefined;
+			this.revisionSession = undefined;
 			this.activeRun = false;
 			this.memoryContextCache = undefined;
 		}
@@ -2837,6 +3347,11 @@ export class AutoRAGAgent {
 			wake?.();
 			wake = undefined;
 		};
+		this.revisionCallback = (revision) => {
+			queue.push({ type: "revision", revision });
+			wake?.();
+			wake = undefined;
+		};
 		const run = this.searchDocuments(query, options)
 			.then((response) => {
 				queue.push({ type: "complete", response });
@@ -2886,6 +3401,7 @@ export class AutoRAGAgent {
 	 * first registration.
 	 */
 	private singleDatasourceToolSpecs(): SingleDatasourceToolSpec[] {
+		const agentSelf = this;
 		const seen = new Set<string>();
 		const specs: SingleDatasourceToolSpec[] = [];
 		for (const skill of this.datasourceSkills) {
@@ -2900,10 +3416,17 @@ export class AutoRAGAgent {
 				.map((source) => source.source)
 				.filter((source) => source.split("/").filter((segment) => segment.length > 0).length === 2)
 				.slice(0, this.limits.toolDescriptionInstanceScopes);
+			const datasourceId = descriptor.datasourceId;
 			specs.push({
-				datasourceId: descriptor.datasourceId,
+				datasourceId,
 				description: descriptor.description,
 				instanceScopes,
+				// Read when the tool is declared: after the filters were refreshed, so a first session already names the ids.
+				get filterNames(): readonly string[] {
+					return (agentSelf.searchFilterCache.get(datasourceId) ?? []).map((filter) => filter.name);
+				},
+				searchFilters: () => agentSelf.searchFilterCache.get(datasourceId) ?? [],
+				attachmentRoots: () => skill.attachmentRoots?.() ?? [],
 			});
 		}
 		return specs;
@@ -3043,6 +3566,7 @@ export class AutoRAGAgent {
 			readonly providerApiKeys?: Readonly<Record<string, string>>;
 		},
 		signal: AbortSignal,
+		routeOverride?: QueryRoute,
 	): Promise<{
 		readonly route: QueryRoute;
 		readonly queries: readonly string[];
@@ -3053,47 +3577,84 @@ export class AutoRAGAgent {
 		readonly organizeSkill?: PackagedAgentSkill;
 	}> {
 		const judge = this.jevJudge;
-		const routing = this.searchProgress.step(
-			"route",
-			"Routing the question",
-			() => routeQuery(judge, query, { selfConfig: this.selfConfig !== undefined }),
-			(routed) => routed.route,
-		);
-		// The datasource check needs only the question, so it starts with the route check instead of after it. It is
-		// speculative: its progress step and diagnostics are kept only when the run takes the local plan. Its outcome is
-		// captured here so a failure that lands before it is read cannot surface as an unhandled rejection.
-		const selectionOutcome = this.searchProgress
-			.step(
-				"datasource-select",
-				"Choosing datasources to search",
-				() => this.selectSearchDatasources(query),
-				({ choice }) => {
-					const ids = [...choice.datasources, ...(choice.web ? [WEB_DATASOURCE_ID] : [])];
-					return ids.length === 0 ? "none" : ids.join(", ");
-				},
-			)
-			.then(
-				(plan): { readonly plan: SearchDatasourcePlan } => ({ plan }),
-				(error: unknown): { readonly error: unknown } => ({ error }),
-			);
-		const decision = await routing;
-		const discardSelection = (): void => this.searchProgress.discardStep("datasource-select");
-		if (decision.fallbackReason !== undefined) {
-			this.routingDiagnostics.push({
-				code: "query-route-fallback",
-				severity: "warning",
-				message: `Jev query routing fell back to local search. ${decision.fallbackReason}`,
-				source: "jev",
-			});
-			// The confidence floor keeps a real non-local verdict off the run but
-			// the question is still answerable: run the full local plan. Only an
-			// unavailable backend or an unusable verdict keeps the bare fallback.
-			if (decision.floorApplied !== true) {
-				discardSelection();
-				return { route: FALLBACK_QUERY_ROUTE, queries: [query], datasources: [], web: false };
+		// When the caller explicitly chose a route (e.g. an explicit Find / Summarize / Organize / Automate mode),
+		// bypass Jev's initial branch classification and take that route directly.
+		let route: QueryRoute;
+		let decomposeWanted = false;
+		let routeProbability: number | undefined;
+		let selectionOutcome: Promise<{ readonly plan: SearchDatasourcePlan } | { readonly error: unknown }> | undefined;
+		const startSelection = (): Promise<{ readonly plan: SearchDatasourcePlan } | { readonly error: unknown }> =>
+			this.searchProgress
+				.step(
+					"datasource-select",
+					"Choosing datasources to search",
+					() => this.selectSearchDatasources(query),
+					({ choice }) => {
+						const ids = [...choice.datasources, ...(choice.web ? [WEB_DATASOURCE_ID] : [])];
+						return ids.length === 0 ? "none" : ids.join(", ");
+					},
+				)
+				.then(
+					(plan): { readonly plan: SearchDatasourcePlan } => ({ plan }),
+					(error: unknown): { readonly error: unknown } => ({ error }),
+				);
+		const discardSelection = (): void => {
+			if (selectionOutcome !== undefined) this.searchProgress.discardStep("datasource-select");
+		};
+		const explicitRoute =
+			routeOverride !== undefined && (routeOverride !== "config" || this.selfConfig !== undefined)
+				? routeOverride
+				: undefined;
+		if (explicitRoute !== undefined) {
+			route = explicitRoute;
+			if (route === "local") {
+				selectionOutcome = startSelection();
+				const decomp = await this.searchProgress.step(
+					"route",
+					"Planning search queries",
+					() => shouldDecomposeQuery(judge, query),
+					() => route,
+				);
+				decomposeWanted = decomp.decompose;
+			} else {
+				await this.searchProgress.step(
+					"route",
+					"Routing the question",
+					async () => route,
+					(routed) => routed,
+				);
 			}
+		} else {
+			const routing = this.searchProgress.step(
+				"route",
+				"Routing the question",
+				() => routeQuery(judge, query, { selfConfig: this.selfConfig !== undefined }),
+				(routed) => routed.route,
+			);
+			// The datasource check needs only the question, so it starts with the route check instead of after it. It is
+			// speculative: its progress step and diagnostics are kept only when the run takes the local plan. Its outcome is
+			// captured here so a failure that lands before it is read cannot surface as an unhandled rejection.
+			selectionOutcome = startSelection();
+			const decision = await routing;
+			if (decision.fallbackReason !== undefined) {
+				this.routingDiagnostics.push({
+					code: "query-route-fallback",
+					severity: "warning",
+					message: `Jev query routing fell back to local search. ${decision.fallbackReason}`,
+					source: "jev",
+				});
+				// The confidence floor keeps a real non-local verdict off the run but
+				// the question is still answerable: run the full local plan. Only an
+				// unavailable backend or an unusable verdict keeps the bare fallback.
+				if (decision.floorApplied !== true) {
+					discardSelection();
+					return { route: FALLBACK_QUERY_ROUTE, queries: [query], datasources: [], web: false };
+				}
+			}
+			route = decision.route;
+			decomposeWanted = decision.decompose;
+			routeProbability = decision.routeProbability;
 		}
-		let route = decision.route;
 		let selfConfigSkill: PackagedAgentSkill | undefined;
 		if (route === "config") {
 			try {
@@ -3124,7 +3685,7 @@ export class AutoRAGAgent {
 		}
 		if (route !== "local") discardSelection();
 		let queries: readonly string[] = [query];
-		if (decision.decompose && route === "local") {
+		if (decomposeWanted && route === "local") {
 			const target = this.queryDecompositionModel ?? {
 				model: resolved.model,
 				...((resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider]) !== undefined
@@ -3149,17 +3710,21 @@ export class AutoRAGAgent {
 		}
 		let selection: SearchDatasourceChoice = { datasources: [], web: false };
 		if (route === "local") {
-			const outcome = await selectionOutcome;
+			const outcome = await (selectionOutcome ?? startSelection());
 			if ("error" in outcome) throw outcome.error;
 			this.routingDiagnostics.push(...outcome.plan.diagnostics);
 			selection = outcome.plan.choice;
 		}
-		const probability = decision.routeProbability === undefined ? "" : ` (p=${decision.routeProbability.toFixed(2)})`;
+		const probability = routeProbability === undefined ? "" : ` (p=${routeProbability.toFixed(2)})`;
+		const routedBy =
+			explicitRoute !== undefined
+				? `Caller explicitly routed the question to ${route}`
+				: `Jev routed the question to ${route}${probability}`;
 		this.routingDiagnostics.push({
 			code: "query-routed",
 			severity: "info",
 			message:
-				`Jev routed the question to ${route}${probability}; ` +
+				`${routedBy}; ` +
 				(route === "config"
 					? "configuring AutoRAG with the full setup skill; no retrieval and no fast answer."
 					: route === "organize"
@@ -3167,7 +3732,7 @@ export class AutoRAGAgent {
 						: route === "extra"
 							? "carrying out the request with every tool; no retrieval and no verification."
 							: `searching with ${queries.length} ${queries.length === 1 ? "query" : "queries"}: ${queries.map((entry) => JSON.stringify(entry)).join(", ")}.`),
-			source: "jev",
+			source: explicitRoute !== undefined ? "route-override" : "jev",
 		});
 		return {
 			route,
@@ -3394,6 +3959,16 @@ export class AutoRAGAgent {
 				const method = typeof result.metadata.method === "string" ? result.metadata.method : fallback;
 				this.evidenceOrigins.add({ query: searchQuery, method, source: result.source, content: result.content });
 			}
+			// Each surface's own ranked list, before interleaving, dedup, rerank, or cut: the raw features a ranker learns from.
+			this.rankingRun?.retrieved({ surface: "minsync", query: searchQuery, results: vector });
+			for (const [datasourceIndex, results] of perDatasource.entries()) {
+				this.rankingRun?.retrieved({
+					surface: `datasource:${datasources[datasourceIndex] ?? ""}`,
+					query: searchQuery,
+					results,
+				});
+			}
+			this.rankingRun?.retrieved({ surface: "web", query: searchQuery, results: webSearch.results });
 		}
 		if (webFailures.length > 0) {
 			this.routingDiagnostics.push({
@@ -3439,6 +4014,16 @@ export class AutoRAGAgent {
 			if (!signal.aborted) this.reportRerankFailure(error);
 		}
 		if (reranked !== undefined) {
+			const descriptor = this.reranker?.describe();
+			this.rankingRun?.reranked({
+				provider: descriptor?.provider ?? "unknown",
+				model: descriptor?.model ?? "unknown",
+				results: reranked,
+			});
+			// The log keeps the reranker's own rank and score (training's baseline); only the order shown changes.
+			const shown = this.applyLtr(reranked);
+			this.rankingRun?.exposed({ surface: "baseline", query, results: shown });
+			reranked = shown;
 			const baseline = formatRerankedBaseline(
 				reranked,
 				reranked.map((result) => this.evidenceLedger.registerResult("baseline", result)),
@@ -3474,6 +4059,12 @@ export class AutoRAGAgent {
 			shownDatasource = shownDatasource.slice(0, quota[1]);
 			shownWeb = shownWeb.slice(0, quota[2]);
 		}
+		// The sections below are shown in this order, so this is the order the model reads the candidates in.
+		this.rankingRun?.exposed({
+			surface: "baseline",
+			query,
+			results: [...shownMinSync, ...shownDatasource, ...shownWeb],
+		});
 		if (shownMinSync.length > 0) {
 			sections.push(
 				`MinSync semantic initial candidates:\n${shownMinSync
@@ -3512,29 +4103,44 @@ export class AutoRAGAgent {
 	 */
 	private async prefetchMinSyncCandidates(searchQuery: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
 		const sparse = this.reranker === undefined ? undefined : this.minSyncSparseMethod;
+		// Only run the secondary BM25 channel when a reranker is present AND the workspace index is ready
+		// (so unit tests that stub only dense+sparse without a real workspace stay unaffected).
+		const bm25 =
+			this.reranker !== undefined && this.minSyncBm25Method?.isReady() ? this.minSyncBm25Method : undefined;
+		const multiChannel = sparse !== undefined || bm25 !== undefined;
 		const run = (id: string, label: string, method: MinSyncVectorMethod): Promise<RetrievalResult[]> =>
 			this.searchProgress
 				.track(id, label, method.retrieve(searchQuery, options), { count: (found) => found.length })
 				.catch((error: unknown) => {
 					// MinSync is required: its absence fails the run, anything else is one empty source.
 					if (error instanceof MinSyncRequiredError) throw error;
-					if (sparse !== undefined) {
+					if (multiChannel) {
+						const kind = id === "minsync" ? "dense" : id === "minsync-sparse" ? "SPLADE" : "BM25";
 						this.routingDiagnostics.push({
 							code: "retrieval-method-failed",
 							severity: "warning",
-							message: `MinSync ${id === "minsync" ? "dense" : "SPLADE"} search failed and its candidates were skipped; the other channel's were used: ${describeRetrievalError(error)}`,
+							message: `MinSync ${kind} search failed and its candidates were skipped; the other channel's were used: ${describeRetrievalError(error)}`,
 							source: id,
 						});
 					}
 					return [];
 				});
-		const dense = run("minsync", "MinSync semantic search", this.minSyncMethod);
-		if (sparse === undefined) return dense;
-		const [vector, splade] = await Promise.all([dense, run("minsync-sparse", "MinSync SPLADE search", sparse)]);
-		return unionChannelResults([
-			{ channel: "vector", results: vector },
-			{ channel: "sparse", results: splade },
-		]);
+		const primary = run("minsync", "MinSync semantic search", this.minSyncMethod);
+		if (!multiChannel) return primary;
+		const channels: Array<Promise<{ readonly channel: string; readonly results: RetrievalResult[] }>> = [
+			primary.then((results) => ({ channel: "vector", results })),
+		];
+		if (sparse !== undefined) {
+			channels.push(
+				run("minsync-sparse", "MinSync SPLADE search", sparse).then((results) => ({ channel: "sparse", results })),
+			);
+		}
+		if (bm25 !== undefined) {
+			channels.push(
+				run("minsync-bm25", "MinSync BM25 search", bm25).then((results) => ({ channel: "bm25", results })),
+			);
+		}
+		return unionChannelResults(await Promise.all(channels));
 	}
 
 	/**
@@ -3596,15 +4202,71 @@ export class AutoRAGAgent {
 	): Promise<RetrievalResult[] | undefined> {
 		const reranker = this.reranker;
 		if (reranker === undefined) return undefined;
-		const candidates: RetrievalResult[] = minSyncResults.slice(0, this.limits.prefetch.minSyncTopK);
-		candidates.push(...datasourceResults.slice(0, this.limits.prefetch.sectionLimit));
-		candidates.push(...webResults.slice(0, this.limits.prefetch.sectionLimit));
-		if (candidates.length === 0) return undefined;
+		const rawCandidates: RetrievalResult[] = minSyncResults.slice(0, this.limits.prefetch.minSyncTopK);
+		rawCandidates.push(...datasourceResults.slice(0, this.limits.prefetch.sectionLimit));
+		rawCandidates.push(...webResults.slice(0, this.limits.prefetch.sectionLimit));
+		if (rawCandidates.length === 0) return undefined;
+		// Direct multimodal pixel hits without an OCR/VLM text mirror carry no prose for a text-only reranker
+		// to score; preserve the top direct image matches alongside the text-reranked pool so they are not dropped.
+		const directImageOnly: RetrievalResult[] = [];
+		const textCandidates: RetrievalResult[] = [];
+		for (const candidate of rawCandidates) {
+			if (candidate.metadata?.mirrorKind === "image" && candidate.metadata?.hasVisualComplement !== true) {
+				directImageOnly.push(candidate);
+			} else {
+				textCandidates.push(candidate);
+			}
+		}
+		if (textCandidates.length === 0) {
+			return directImageOnly.slice(0, this.rerankTopN ?? directImageOnly.length);
+		}
 		const descriptor = reranker.describe();
 		if (!descriptor.available) throw new Error(`reranker is unavailable: ${descriptor.reason ?? "unknown reason"}`);
-		const reranked = await reranker.rerank(query, candidates, { topN: this.rerankTopN, signal });
-		if (reranked.length === 0) throw new Error("reranker returned no results for a non-empty candidate pool");
-		return reranked;
+		const topN = this.rerankTopN;
+		const keptImages = directImageOnly.slice(0, Math.min(5, topN ?? 5));
+		const textTopN = topN === undefined ? undefined : Math.max(1, topN - keptImages.length);
+		const reranked = await reranker.rerank(query, textCandidates, { topN: textTopN, signal });
+		if (reranked.length === 0 && keptImages.length === 0) {
+			throw new Error("reranker returned no results for a non-empty candidate pool");
+		}
+		return keptImages.length === 0 ? reranked : [...reranked, ...keptImages];
+	}
+
+	/**
+	 * Opt-in learning-to-rank step: reorder the reranked baseline with the configured model. A disabled setting does
+	 * nothing at all. An enabled setting that cannot serve (no model passed its gate, the model is gone or no longer
+	 * matches this build's features, or scoring throws) leaves the reranker's order untouched and says why in a
+	 * diagnostic; evidence is never added or dropped.
+	 */
+	private applyLtr(reranked: readonly RetrievalResult[]): RetrievalResult[] {
+		if (this.ltrSettings.enabled !== true || this.rankingRun === undefined) return [...reranked];
+		const scorer = createLtrScorer({
+			enabled: true,
+			...(this.ltrSettings.model !== undefined ? { model: this.ltrSettings.model } : {}),
+			memoryPath: this.memoryFilePath,
+		});
+		if (scorer.status === "disabled") return [...reranked];
+		if (scorer.status !== "active") {
+			this.routingDiagnostics.push({
+				code: "ltr-unavailable",
+				severity: "warning",
+				message: `Learning-to-rank is enabled but not used: ${scorer.reason}. The reranker's order was kept.`,
+				source: "ltr",
+			});
+			return [...reranked];
+		}
+		const outcome = scorer.rank(this.rankingRun.snapshot({ finishedAt: Date.now() }), reranked);
+		if (outcome.error !== undefined) {
+			this.routingDiagnostics.push({
+				code: "ltr-failed",
+				severity: "warning",
+				message: `Learning-to-rank model ${scorer.modelId} failed and the reranker's order was kept: ${outcome.error}`,
+				source: "ltr",
+			});
+			return outcome.results;
+		}
+		this.rankingRun.servedBy(scorer.modelId);
+		return outcome.results;
 	}
 
 	/**
@@ -3626,58 +4288,62 @@ export class AutoRAGAgent {
 	}
 
 	/**
-	 * Sentence for the phase prompts that forbid tool calls: `ask_user` is not a search tool, and a request
-	 * that hinges on a choice only the user can make must be asked, not guessed. Empty when the session does
-	 * not offer the tool.
+	 * Exception for the fast phase: `ask_user` is allowed only when nothing in hand can settle a choice
+	 * that belongs to the user. Empty when the session does not offer the tool.
 	 */
 	private askUserException(): string {
 		return this.askUserOffered
-			? `This rule does not cover ${ASK_USER_TOOL_NAME}: use it only when nothing you already have can settle something or the choice is the user's alone, and then ask through it instead of in plain text; never guess. `
+			? ` ${ASK_USER_TOOL_NAME} is allowed only when a choice belongs solely to the user and cannot be verified; never guess.`
 			: "";
 	}
 
 	/**
-	 * Fast-phase exception to the no-tools rule, naming only the web tools this
-	 * session actually registered. Empty when web tools are off, so the prompt
-	 * never mentions a tool the model does not have.
+	 * Fast-phase exception for web tools when enabled, for public facts the baseline lacks.
 	 */
 	private fastPhaseWebHint(): string {
 		const names = new Set(this.tools.map((tool) => tool.name));
 		if (!names.has(WEB_SEARCH_TOOL_NAME)) return "";
-		const fetch = names.has(WEB_FETCH_TOOL_NAME) ? ` or ${WEB_FETCH_TOOL_NAME}` : "";
-		return ` ${WEB_SEARCH_TOOL_NAME}${fetch} is allowed: when the question concerns public facts that may be recent or that changed since your training and the baseline lacks them, call it before answering.`;
+		const fetch = names.has(WEB_FETCH_TOOL_NAME) ? ` / ${WEB_FETCH_TOOL_NAME}` : "";
+		return ` ${WEB_SEARCH_TOOL_NAME}${fetch} is allowed if current public facts are needed and missing from the baseline.`;
 	}
 
 	/**
-	 * Fast-phase prompt for two-phase searches. The baseline retrieval context
-	 * is already gathered, so the model answers immediately with minimal thinking,
-	 * as plain text, without further retrieval; the web tools are the only
-	 * exception, for public facts the baseline cannot settle.
+	 * Fast-phase prompt for two-phase searches: give the best immediate answer from
+	 * the prefetched baseline with minimal latency, without local retrieval calls.
 	 */
 	buildFastAnswerPrompt(query: string, options: RetrievalOptions, baseline: string): string {
 		const limit = typeof options.topK === "number" ? ` Cite at most ${options.topK} sources.` : "";
-		const scope = options.scope ? ` Restrict search to virtual path scope ${options.scope}.` : "";
+		const scope = options.scope ? ` Restrict scope to ${options.scope}.` : "";
 		return (
-			`Answer this original query immediately: ${query}${limit}${scope}\n\n` +
-			`Baseline retrieval evidence (already gathered for you):\n${baseline}\n\n` +
-			`Produce the best complete, self-contained answer you can RIGHT NOW from this evidence. Do NOT call any local search, retrieval, datasource, or file-reading tool and do NOT wait for more evidence.${this.fastPhaseWebHint()} ${CALCULATOR_FAST_PHASE_RULE} ${this.askUserException()}` +
-			`If the query is answerable from general knowledge alone, answer directly.\n\n` +
-			`Formatting and content rules for the answer:\n` +
-			`- Unless the user explicitly requests a different format or length, provide the core answer to the user's question in at most 5 bullet points. If additional explanation is necessary, append it after the bullet points.\n` +
-			`- ${ANSWER_LEAD_RULE}\n` +
-			`- ${ANSWER_BULLET_RULE}\n` +
-			`- ${ANSWER_EMPHASIS_RULE}\n` +
-			`- ${ANSWER_LANGUAGE_RULE}\n` +
-			`- Unless the user explicitly requests otherwise, answer the question directly. Do not include specific file paths, datasource descriptions, or retrieval mechanics in the answer text.\n` +
-			`- ${ANSWER_DELIVERABLE_RULE}\n` +
-			`- ${ANSWER_CITATION_RULE}\n` +
-			`- ${ANSWER_IMAGE_EMBED_RULE}\n` +
-			`- Do not report per-source negative findings (e.g. "no information found in Slack" or "checked Drive but found nothing").\n` +
-			`- When evidence conflicts, treat the freshest (most recent) information as the correct source of truth.\n` +
-			`- ${ANSWER_RELEVANCE_RULE}\n` +
+			`Query: ${query}${limit}${scope}\n\n` +
+			`Baseline retrieval evidence:\n${baseline}\n\n` +
+			`Goal: provide the best complete, immediate first answer you can from this baseline (or from stable general knowledge if no records are needed).\n` +
+			`Constraints for this fast pass:\n` +
+			`- Do not call local retrieval, datasource, or file-reading tools (a verification pass will search deeper if needed).${this.fastPhaseWebHint()} ${CALCULATOR_FAST_PHASE_RULE}${this.askUserException()}\n` +
 			`- ${ANSWER_UNCONFIRMED_FAST_RULE}\n` +
-			`- ${ANSWER_UNCERTAINTY_RULE}\n\n` +
-			`Write the answer as your reply, then stop.`
+			`- End with your reply as plain text.`
+		);
+	}
+
+	/**
+	 * Fast-phase prompt for the parallel grep-first flow: the reranked MinSync + datasource baseline is still being
+	 * prepared, so the model may explore parsed mirrors with `grep`/`read`/`find`/`ls`. The harness delivers the
+	 * reranked baseline inside a tool result as soon as it is ready (or once the exploration cap is reached); when
+	 * it does, the model must stop calling tools and write its immediate answer.
+	 */
+	buildParallelFastAnswerPrompt(query: string, options: RetrievalOptions): string {
+		const limit = typeof options.topK === "number" ? ` Cite at most ${options.topK} sources.` : "";
+		const scope = options.scope ? ` Restrict scope to ${options.scope}.` : "";
+		return (
+			`Query: ${query}${limit}${scope}\n\n` +
+			`Goal: provide the best complete, immediate first answer you can.\n` +
+			`Constraints for this fast pass:\n` +
+			`- A reranked MinSync + datasource baseline is being prepared in parallel. Start right away with a precise \`grep\` over the parsed document mirrors (then \`read\`, \`find\`, or \`ls\` only if needed; keep it to a few calls).\n` +
+			`- The moment a tool result carries "[Baseline retrieval evidence arrived]", STOP calling tools and write your answer from everything gathered so far (your own findings plus that baseline). Never keep exploring after the baseline arrives.\n` +
+			`- If your own grep/read already settles the question with cited evidence, answer right away without waiting; a verification pass follows when needed.${this.fastPhaseWebHint()} ${CALCULATOR_FAST_PHASE_RULE}${this.askUserException()}\n` +
+			`- ${ANSWER_UNCONFIRMED_FAST_RULE}\n` +
+			`- Never mention internal search mechanics (grep, baseline arrival, stopped tools, or verification passes) in your answer.\n` +
+			`- End with your reply as plain text.`
 		);
 	}
 
@@ -3693,96 +4359,32 @@ export class AutoRAGAgent {
 
 	/**
 	 * Prompt for a request Jev routed to `organize`: act on files and folders
-	 * (move, rename, convert, sort). No route changes the active tools any more,
-	 * so the prompt names the tools the task uses and the ones it must not, and
-	 * carries the loaded organize skill with the rules. No retrieval ran and no
-	 * verification follows; the model's plain final message is the answer.
+	 * safely and report every change for reversibility.
 	 */
 	buildOrganizePrompt(query: string, skill: PackagedAgentSkill): string {
 		return (
-			`The user asks you to organize files and folders: ${query}\n\n` +
-			`${this.organizeToolScope()}\n\n` +
+			`Goal: carry out the user's file/folder organization request on disk: ${query}\n\n` +
+			`Scope: this is a local file-action task, not a document or web search — stay off content-retrieval, datasource, and web tools.\n\n` +
 			`${formatSkillInvocation(skill)}\n\n` +
-			`Finish with a short report as your final message, with no tool call: every change as old path → new path (one per line), what you skipped and why, and anything that needs the user. Write in the language of the request.`
+			`Finish with a concise report in the user's language (no tool call): every change as \`old path → new path\`, anything skipped and why, and any follow-up needed.`
 		);
 	}
 
 	/**
-	 * The tool-scope sentence of an `organize` turn: the tools the task uses and
-	 * the content-retrieval and web tools it must not call. Every route keeps the
-	 * whole tool set now, so the prompt is what scopes the turn; both lists name
-	 * only tools this agent actually registered, so the prompt never points the
-	 * model at a tool the session does not have.
-	 */
-	private organizeToolScope(): string {
-		const registered = new Set(this.tools.map((tool) => tool.name));
-		const discovery = [JIKJI_FIND_TOOL_NAME, EVERYTHING_SEARCH_TOOL_NAME, FSEARCH_SEARCH_TOOL_NAME].filter((name) =>
-			registered.has(name),
-		);
-		const usable = [
-			"bash",
-			"read",
-			"edit",
-			"write",
-			"ls",
-			...[CONVERT_FILES_TOOL_NAME, LIST_FILE_CONVERSIONS_TOOL_NAME, SCAN_DUPLICATE_DOCUMENTS_TOOL_NAME].filter(
-				(name) => registered.has(name),
-			),
-			...discovery,
-		];
-		const forbidden = this.tools
-			.map((tool) => tool.name)
-			.filter(
-				(name) =>
-					!discovery.includes(name) &&
-					(this.searchToolNames.has(name) || name === WEB_SEARCH_TOOL_NAME || name === WEB_FETCH_TOOL_NAME),
-			);
-		return (
-			`This is a file-organization task, not a document search: work with ${usable.join(", ")}` +
-			`${forbidden.length === 0 ? "" : `, and do NOT call the retrieval, datasource, or web tools (${forbidden.join(", ")})`}.`
-		);
-	}
-
-	/**
-	 * Prompt for a request Jev routed to `extra`: no branch had a confident
-	 * non-local verdict, and handling it needs no search of the user's records
-	 * first. Nothing was retrieved and nothing follows this turn — no fast
-	 * answer, follow-up check, or verification — so the single tool-capable
-	 * turn either answers the question or carries the task out. No tool is
-	 * forbidden: the model looks facts up itself when they are not its own.
+	 * Prompt for a request Jev routed to `extra`: complete the request in one turn
+	 * with full tool access (knowledge answer, targeted lookup, or execution task).
 	 */
 	buildExtraPrompt(query: string): string {
-		const registered = new Set(this.tools.map((tool) => tool.name));
-		// Name the tools that can settle a question this turn cannot answer from
-		// memory alone: the retrieval tools this agent registered, plus the web
-		// tools when they are on. Never name a tool the model does not have.
-		const lookups = [...registered].filter(
-			(name) => this.searchToolNames.has(name) || name === WEB_SEARCH_TOOL_NAME || name === WEB_FETCH_TOOL_NAME,
-		);
-		const lookupHint = lookups.length === 0 ? "" : ` (${lookups.join(", ")})`;
 		const askUser = this.askUserOffered
-			? `ask through ${ASK_USER_TOOL_NAME} rather than guessing`
-			: "say so in the reply rather than guessing";
+			? `ask via ${ASK_USER_TOOL_NAME} rather than guessing`
+			: "state the missing detail rather than guessing";
 		return (
-			`Handle this request now, in this one turn, with the tools you have: ${query}\n\n` +
-			`Nothing has been retrieved for you and no other turn follows: the message you end with is the final answer.\n\n` +
-			`How to handle it:\n` +
-			`- Answer from your own knowledge when that reliably settles the question: stable general knowledge, a definition, simple reasoning, or small talk.\n` +
-			`- Look it up first when the answer depends on the user's own records (their files, chats, mail, notes, calendar, or history) or on facts that may be recent, specific, or changed${lookupHint}.\n` +
-			`- Any arithmetic, date, time, or time zone question: ${CALCULATOR_PROMPT_RULE}\n` +
-			`- Otherwise carry the task out with the tools.\n\n` +
-			`Rules for your reply:\n` +
-			`- ${ANSWER_LEAD_RULE}\n` +
-			`- ${ANSWER_BULLET_RULE}\n` +
-			`- ${ANSWER_EMPHASIS_RULE}\n` +
-			`- ${ANSWER_LANGUAGE_RULE}\n` +
-			`- ${ANSWER_RELEVANCE_RULE}\n` +
-			`- ${ANSWER_UNCONFIRMED_FINAL_RULE}\n` +
-			`- ${ANSWER_UNCERTAINTY_RULE}\n` +
-			`- ${ANSWER_CITATION_RULE}\n` +
-			`- When you did work instead of answering a question, reply with a short report as your final message, with no tool call: what you did, the result, and anything that still needs the user. The answer-format rules above do not apply to a report; write it in the language of the request.\n` +
-			`- When something you need is not available to you and only the user can settle it, ${askUser}.\n\n` +
-			`Write the answer or the report as your final message, then stop.`
+			`Goal: handle this request completely in this single turn (no prefetched retrieval and no follow-up turn): ${query}\n\n` +
+			`- Answer directly from stable general knowledge when that reliably settles it.\n` +
+			`- Look up the user's records or current public facts with your tools whenever the answer depends on them.\n` +
+			`- For action/coding/command tasks, execute the work with your tools and end with a concise outcome report.\n` +
+			`- If a required choice belongs only to the user, ${askUser}.\n` +
+			`- End with your final answer or report as plain text.`
 		);
 	}
 
@@ -3813,31 +4415,10 @@ export class AutoRAGAgent {
 		return finalAnswerText(transcript());
 	}
 
-	/** Discovery-tool hint naming only the registered discovery tools; empty when none. */
-	private discoveryHint(sentence: (tools: string) => string): string {
-		const names = this.tools
-			.map((tool) => tool.name)
-			.filter((name) => name === JIKJI_FIND_TOOL_NAME || name === EVERYTHING_SEARCH_TOOL_NAME);
-		return names.length === 0 ? "" : sentence(names.join(" and "));
-	}
-
 	/**
-	 * Verification-phase nudge toward the internet, for when the web was not
-	 * selected before the fast answer or its evidence fell short: when local
-	 * evidence is missing, thin, or possibly stale, the agent searches the web. Empty when web tools are off.
-	 */
-	private webFallbackHint(): string {
-		const names = new Set(this.tools.map((tool) => tool.name));
-		if (!names.has(WEB_SEARCH_TOOL_NAME)) return "";
-		const fetch = names.has(WEB_FETCH_TOOL_NAME) ? ` (and ${WEB_FETCH_TOOL_NAME} to read a promising page)` : "";
-		return `When local evidence is missing, thin, or possibly outdated — or the question concerns current events, recent releases, prices, or other public facts — use ${WEB_SEARCH_TOOL_NAME}${fetch} to confirm or correct claims and fill gaps; use URLs as result sources for web-derived evidence. `;
-	}
-
-	/**
-	 * Verification-phase prompt for two-phase searches. The fast answer, when a
-	 * consumer already received it, is embedded verbatim so the model can diff
-	 * against it; the model then verifies with thinking on and ends with the
-	 * final answer as a plain reply, returning only the delta.
+	 * Verification-phase prompt for two-phase searches. Focuses on verifying
+	 * factual accuracy, freshness, and completeness, applying claim-level edits
+	 * via `revise_answer` when the fast answer already reached the user.
 	 */
 	buildRefinementPrompt(
 		query: string,
@@ -3846,79 +4427,35 @@ export class AutoRAGAgent {
 		fastAnswerDelivered: boolean,
 		steers: readonly string[] = [],
 		jikjiStartingPoints: readonly string[] = [],
+		deferredBaseline?: string,
 	): string {
 		const limit = typeof options.topK === "number" ? ` Cite at most ${options.topK} sources.` : "";
-		const scope = options.scope ? ` Restrict search to virtual path scope ${options.scope}.` : "";
+		const scope = options.scope ? ` Restrict scope to ${options.scope}.` : "";
 		const firstAnswer = formatFirstAnswerContext(fastAnswer, fastAnswerDelivered);
-		const answerRules = fastAnswerDelivered
-			? `Rules for your final answer (DELTA ONLY; the system prompt's answer guidelines still apply):\n` +
-				`- The user already has the first answer above. Your final answer MUST contain only the delta against it: (a) corrections to anything in the first answer that is wrong, unsupported, or outdated, and (b) newly verified findings that were not present in the first answer. Mark each item as a correction or a new finding.\n` +
-				`- NEVER restate first-answer facts that remain correct or repeat its bullet list. If verification changed nothing and found nothing new, the final answer is ONE short line and nothing more (if the first answer said the answer was not confirmed yet, the line says it still could not be confirmed): no mention of what was found instead (no "only X exists" contrast), no account of where or how you searched or what the documents contain.\n` +
-				`- Do not include specific file paths, datasource descriptions, or retrieval mechanics in the answer text.\n` +
-				`- A correction or new finding that relies on evidence the first answer cited must cite that evidence's id again.\n` +
-				`- ${ANSWER_LANGUAGE_RULE}\n` +
-				`- Leave out unrelated or merely adjacent findings.\n` +
+		const jikjiBlock =
+			jikjiStartingPoints.length === 0
+				? ""
+				: `Jikji candidate files (unverified starting points):\n${jikjiStartingPoints.map((path) => `- ${path}`).join("\n")}\n\n`;
+		const baselineBlock =
+			deferredBaseline === undefined || deferredBaseline.trim() === ""
+				? ""
+				: `Reranked MinSync + datasource baseline (finished after the first answer, not yet seen by it; \`[eN]\` ids are valid):\n${deferredBaseline}\n\n`;
+		const modeInstructions = fastAnswerDelivered
+			? `Delivery mode (first answer already shown to the user):\n` +
+				`- ${REVISE_ANSWER_PROMPT_RULE}\n` +
+				`- Support every replacement or addition with a cited \`[eN]\` or \`[file:<abs path>]\` source and a short reason in the user's language; retract unsupported claims.\n` +
 				`- ${ANSWER_DELIVERABLE_DELTA_RULE}\n` +
-				`- ${ANSWER_IMAGE_DELTA_RULE}`
-			: `Formatting and content rules for the final answer (COMPLETE — no first answer reached the caller):\n` +
-				`- Unless the user explicitly requests a different format or length, provide the core answer to the user's question in at most 5 bullet points. If additional explanation is necessary, append it after the bullet points.\n` +
-				`- ${ANSWER_LEAD_RULE}\n` +
-				`- ${ANSWER_BULLET_RULE}\n` +
-				`- ${ANSWER_EMPHASIS_RULE}\n` +
-				`- ${ANSWER_LANGUAGE_RULE}\n` +
-				`- ${ANSWER_UNCERTAINTY_RULE}\n` +
-				`- ${ANSWER_RELEVANCE_RULE}\n` +
-				`- ${ANSWER_UNCONFIRMED_FINAL_RULE}\n` +
-				`- Unless the user explicitly requests otherwise, answer the question directly. Do not include specific file paths, datasource descriptions, or retrieval mechanics in the answer text.\n` +
-				`- ${ANSWER_DELIVERABLE_RULE}${fastAnswer !== undefined ? ` ${ANSWER_DELIVERABLE_DELTA_RULE}` : ""}\n` +
-				`- ${ANSWER_CITATION_RULE}\n` +
-				`- ${ANSWER_IMAGE_EMBED_RULE}\n` +
-				`- Do not report per-source negative findings (e.g. "no information found in Slack").\n` +
-				`- When evidence conflicts, treat the freshest (most recent) information as the correct source of truth.`;
+				`- ${ANSWER_IMAGE_DELTA_RULE}\n` +
+				`- End with ONE short line summarizing what changed (or confirming the first answer held up / remains unconfirmed) — do not restate unchanged claims or describe how you searched.`
+			: `Delivery mode (no first answer reached the user): write the complete final answer following the system prompt's Answer Guidelines.${fastAnswer !== undefined ? ` ${ANSWER_DELIVERABLE_DELTA_RULE}` : ""}`;
 		return (
 			`Original query: ${query}${limit}${scope}\n\n` +
 			`${firstAnswer}\n\n` +
 			formatSteerContext(steers) +
-			(jikjiStartingPoints.length === 0
-				? ""
-				: `Jikji's file discovery found these local files for the query. They are unverified candidates, not evidence: start exploring from them.\n${jikjiStartingPoints.map((path) => `- ${path}`).join("\n")}\n\n`) +
-			`Now verify it rigorously. ${this.discoveryHint((tools) => `Actively use ${tools} when discovering or exploring local files and folders. `)}Check important claims against source files with bash when needed, correct anything wrong or unsupported, fill gaps with retrieval tools, and resolve conflicts and freshness. ${this.webFallbackHint()} ${CALCULATOR_PROMPT_RULE} Recompute every number or date in the first answer with it when you have not already.\n\n` +
-			`${answerRules}\n\n` +
-			`Do not use broad grep/find or recursive filesystem scans: only inspect a path or narrow neighborhood surfaced by retrieval, and only when evidence clearly points there. ` +
-			`Avoid spinning repeated near-identical queries against the same datasource; once additional attempts stop surfacing new evidence, conclude from the evidence available. ` +
-			`When finished, reply with the final answer and no tool call: that last reply is what the user receives, so keep progress notes out of it.`
-		);
-	}
-
-	buildSearchPrompt(query: string, options: RetrievalOptions, initialRetrievalContext?: string): string {
-		const limit = typeof options.topK === "number" ? ` Cite at most ${options.topK} sources.` : "";
-		const scope = options.scope ? ` Restrict search to virtual path scope ${options.scope}.` : "";
-		return (
-			`Find and curate information for this original query: ${query}${limit}${scope}\n\n` +
-			`Start by deciding whether this is answerable from general knowledge or memory. If it is a generic, stable question, answer it immediately without retrieval. ` +
-			`Otherwise, baseline MinSync and Jikji retrieval is already running in parallel; do not give the final answer until its next message arrives.\n\n` +
-			`Baseline retrieval context:\n${initialRetrievalContext ?? "Pending; continue only with a brief progress statement."}\n\n` +
-			`Treat candidates as unverified evidence, verify important claims against source files when needed, and use additional tools when needed. ` +
-			`Judge relevance, conflicts, freshness, and sufficiency in this agent loop.\n\n` +
-			`Formatting and content rules for the answer:\n` +
-			`- Unless the user explicitly requests a different format or length, provide the core answer to the user's question in at most 5 bullet points. If additional explanation is necessary, append it after the bullet points.\n` +
-			`- ${ANSWER_LEAD_RULE}\n` +
-			`- ${ANSWER_BULLET_RULE}\n` +
-			`- ${ANSWER_EMPHASIS_RULE}\n` +
-			`- ${ANSWER_LANGUAGE_RULE}\n` +
-			`- Unless the user explicitly requests otherwise, answer the question directly. Do not include specific file paths, datasource descriptions, or retrieval mechanics in the answer text.\n` +
-			`- ${ANSWER_DELIVERABLE_RULE}\n` +
-			`- ${ANSWER_CITATION_RULE}\n` +
-			`- ${ANSWER_IMAGE_EMBED_RULE}\n` +
-			`- Do not report per-source negative findings (e.g. "no information found in Slack").\n` +
-			`- When evidence conflicts, treat the freshest (most recent) information as the correct source of truth.\n` +
-			`- ${ANSWER_RELEVANCE_RULE}\n` +
-			`- ${ANSWER_UNCONFIRMED_FINAL_RULE}\n` +
-			`- ${ANSWER_UNCERTAINTY_RULE}\n\n` +
-			`${CALCULATOR_PROMPT_RULE}\n` +
-			`${this.discoveryHint((tools) => `When exploring local files and folders, actively use ${tools} rather than exploratory bash commands. `)}Do not use broad grep/find or recursive filesystem scans: only inspect a path or narrow neighborhood surfaced by retrieval, and only when evidence clearly points there. ` +
-			`Avoid spinning repeated near-identical queries against the same datasource; once additional attempts stop surfacing new evidence, conclude from the evidence available. ` +
-			`When finished, reply with the final answer and no tool call: that last reply is what the user receives, so keep progress notes out of it.`
+			jikjiBlock +
+			baselineBlock +
+			`Goal: rigorously verify the answer against primary sources, fill any evidence gaps with your tools, resolve conflicts in favor of the freshest facts, and verify any numbers or dates with \`${CALCULATOR_TOOL_NAME}\`.\n\n` +
+			`${modeInstructions}`
 		);
 	}
 
@@ -3935,10 +4472,16 @@ export class AutoRAGAgent {
 		const methods = opts?.methods;
 		const allMethods = methods === undefined;
 		const wants = (m: RefreshMethod): boolean => allMethods || (methods as readonly RefreshMethod[]).includes(m);
-		// Parsed mirror is required when MinSync runs,
-		// since they index over the parsed mirrors. Also run it when explicitly
-		// requested or when all methods are selected.
-		const needsParsed = allMethods || wants("parsed") || wants("minsync");
+		// Two-stage parsing:
+		// - Stage 1 (`parsed`): fast base text parsing only — always runs for `parsed`/`minsync`/default refresh.
+		// - Stage 2 (`visual`): opt-in advanced VLM/OCR enrichment layered on top of Stage 1 mirrors.
+		//   Runs ONLY when explicitly requested (`methods` includes `"visual"`), never blocking Stage 1 onboarding
+		//   (`methods: ["parsed", "minsync"]`) or fast default refreshes when `skipVisual: true`.
+		const wantsVisual =
+			opts?.skipVisual !== true && methods !== undefined && (methods as readonly RefreshMethod[]).includes("visual");
+		// Parsed mirror is required when MinSync or Stage-2 visual enrichment runs.
+		const needsParsed = allMethods || wants("parsed") || wants("minsync") || wantsVisual;
+		const needsMinSync = allMethods || wants("minsync") || wantsVisual;
 		const runId = randomUUID();
 		const startedAt = new Date().toISOString();
 		let progress: PersistedRefreshProgress = {
@@ -3961,14 +4504,20 @@ export class AutoRAGAgent {
 		const forwardAbort = (): void => syncAbort.abort(signal?.reason);
 		signal?.addEventListener("abort", forwardAbort, { once: true });
 		let minSyncPipeline: PipelinedSync | undefined;
+		// A refresh that builds the index from nothing lets queries read beside all its syncs, not only the first.
+		const firstBuild = needsParsed && needsMinSync ? this.minSyncMethod.beginFirstBuild() : undefined;
 		try {
 			writeRefreshProgress(this.workspaceProjectRoot, progress);
 			// MinSync indexes the parsed mirrors. When both run, the first committed batch starts a sync while
 			// parsing carries on, and each later sync covers every batch committed meanwhile: the first batch is
 			// searchable long before the last, and a large corpus costs a few syncs instead of one per batch.
-			const batchedMinSync = needsParsed && wants("minsync");
+			const batchedMinSync = needsParsed && needsMinSync;
 			const minSyncBatches: MinSyncSyncResult[] = [];
 			const minSyncBatchFailures: SearchDocumentDiagnostic[] = [];
+			let minSyncOmittedFailures = 0;
+			let minSyncFailureIdentity: string | undefined;
+			let minSyncFailureStreak = 0;
+			let minSyncSystemicStop = false;
 			// Cumulative offsets keep the persisted MinSync counters monotonic
 			// across syncs instead of restarting at zero per sync.
 			let minSyncSyncedBase = 0;
@@ -3993,20 +4542,35 @@ export class AutoRAGAgent {
 										total: syncTotal,
 									});
 								},
+								firstBuild,
 							);
 							minSyncBatches.push(result);
 							// Every sync indexes the whole staged mirror, so a successful one also
 							// indexes the files of any earlier failed sync: only failures after
 							// the last success are still real. A failed sync's content stays
 							// staged, so a later sync retries it and the pipeline moves on.
-							if (result.ok) minSyncBatchFailures.length = 0;
-							else if (result.reason !== "lock-held") {
-								for (const virtualPath of virtualPaths) {
+							if (result.ok) {
+								minSyncBatchFailures.length = 0;
+								minSyncOmittedFailures = 0;
+								minSyncFailureIdentity = undefined;
+								minSyncFailureStreak = 0;
+							} else if (result.reason !== "lock-held") {
+								// Keep both structured fields: different causes can share a public code.
+								const identity = JSON.stringify([result.reason ?? null, result.diagnostic?.code ?? null]);
+								minSyncFailureStreak = identity === minSyncFailureIdentity ? minSyncFailureStreak + 1 : 1;
+								minSyncFailureIdentity = identity;
+								minSyncSystemicStop = minSyncFailureStreak >= MINSYNC_SYSTEMIC_FAILURE_THRESHOLD;
+								const retained = Math.min(
+									virtualPaths.length,
+									MINSYNC_BATCH_FAILURE_LIMIT - minSyncBatchFailures.length,
+								);
+								minSyncOmittedFailures += virtualPaths.length - retained;
+								for (let pathIndex = 0; pathIndex < retained; pathIndex += 1) {
 									minSyncBatchFailures.push({
 										code: "minsync-sync-failed",
 										severity: "warning",
 										message: `This file stayed at its previous index entry: the sync that covered it could not index it and the next sync retries it. ${sanitizeDiagnosticMessage(result.diagnostic?.message ?? result.reason ?? "MinSync sync failed.")}`,
-										source: virtualPath,
+										source: virtualPaths[pathIndex],
 									});
 								}
 							}
@@ -4014,7 +4578,11 @@ export class AutoRAGAgent {
 							minSyncTotalBase = syncTotal;
 							// A held lock means another sync owns the index: stop the pipeline instead
 							// of failing every remaining sync against the same lock.
-							return !result.ok && result.reason === "lock-held" ? { stop: true } : undefined;
+							// Repeated systemic failures stop at the next committed-batch callback;
+							// already in-flight parsing may still commit its current batch.
+							return minSyncSystemicStop || (!result.ok && result.reason === "lock-held")
+								? { stop: true }
+								: undefined;
 						},
 					})
 				: undefined;
@@ -4023,6 +4591,7 @@ export class AutoRAGAgent {
 				? await this.syncParsedMirrors(force, {
 						...(opts?.retrySkipped === true ? { retrySkipped: true } : {}),
 						...(signal === undefined ? {} : { signal }),
+						includeVisual: wantsVisual,
 						...(pipeline === undefined
 							? {}
 							: {
@@ -4167,7 +4736,25 @@ export class AutoRAGAgent {
 				finishedAt: new Date().toISOString(),
 			});
 			writeRefreshProgress(this.workspaceProjectRoot, progress);
-			const minsyncDiagnostics = [...minSyncRefreshDiagnostics(minsync), ...minSyncBatchFailures];
+			const minsyncDiagnostics = minSyncRefreshDiagnostics(minsync);
+			if (minSyncSystemicStop && minsync !== undefined) {
+				const terminal = minsyncDiagnostics[0] ?? toMinSyncReasonDiagnostic(minsync.reason ?? "unknown failure");
+				minsyncDiagnostics.splice(0, minsyncDiagnostics.length, {
+					...terminal,
+					reason: sanitizeDiagnosticMessage(minsync.reason ?? minsync.diagnostic?.code ?? "unknown failure"),
+					message: `${terminal.message} MinSync refresh stopped after ${MINSYNC_SYSTEMIC_FAILURE_THRESHOLD} consecutive sync failures with the same cause. Committed mirrors are retained; the next refresh resumes the committed work after the cause is fixed.`,
+				});
+			} else {
+				minsyncDiagnostics.push(...minSyncBatchFailures);
+				if (minSyncOmittedFailures > 0) {
+					minsyncDiagnostics.push({
+						code: "minsync-sync-failed",
+						severity: "warning",
+						source: "minsync",
+						message: `${minSyncOmittedFailures} additional per-file MinSync sync failure warnings omitted (limit ${MINSYNC_BATCH_FAILURE_LIMIT}).`,
+					});
+				}
+			}
 			const publicMinsync: AutoRAGMinSyncRefreshResult | undefined = minsync
 				? {
 						ok: minsync.ok,
@@ -4191,6 +4778,7 @@ export class AutoRAGAgent {
 					...summary.diagnostics,
 					...minsyncDiagnostics,
 					...stagingExcludedDiagnostics(minsync?.stagingExcluded),
+					...stagingFailedDiagnostics(minsync?.stagingFailed),
 					...fileSkippedDiagnostics(minsync?.filesFailed),
 					...everythingDiagnostics,
 					...fsearchDiagnostics,
@@ -4228,6 +4816,7 @@ export class AutoRAGAgent {
 		} finally {
 			signal?.removeEventListener("abort", forwardAbort);
 			await minSyncPipeline?.settle();
+			firstBuild?.end();
 			this.refreshState = {
 				...this.refreshState,
 				inFlight: false,
@@ -4252,7 +4841,7 @@ export class AutoRAGAgent {
 				message:
 					health.backend === "remote"
 						? `The configured remote embedding endpoint is not answering (${health.detail ?? "no response"}); semantic search is unavailable until it is back.`
-						: "No embedding backend is running, so semantic search is unavailable (keyword search still works). Start `minsync serve --idle-timeout 0` (docs/minsync-setup.md), press Ctrl+Shift+E in the TUI, or set minSync.embedder to a remote endpoint.",
+						: "No embedding backend is running, so semantic search is unavailable (keyword search still works). Start `inl serve --idle-timeout 0` (docs/indexing/embedding-backends.md), press Ctrl+Shift+E in the TUI, or set minSync.embedder to a remote endpoint.",
 				source: "embedding",
 			},
 		];
@@ -4284,7 +4873,7 @@ export class AutoRAGAgent {
 					source: "minsync",
 					reason: error.code,
 					message:
-						"MinSync lacks the required durable stage protocol. Install the compatible build documented in docs/minsync-setup.md.",
+						"MinSync lacks the required durable stage protocol. Install the compatible build documented in docs/indexing/embedding-backends.md.",
 				};
 			}
 		}
@@ -4496,17 +5085,31 @@ export class AutoRAGAgent {
 
 	async syncParsedMirrors(
 		force = false,
-		options: Pick<ParsedMirrorSyncOptions, "signal" | "onProgress" | "retrySkipped" | "onBatch" | "batchSize"> = {},
+		options: Pick<ParsedMirrorSyncOptions, "signal" | "onProgress" | "retrySkipped" | "onBatch" | "batchSize"> & {
+			/** Run Stage 2 (visual-rich VLM + OCR enrichment) on top of Stage 1 base mirrors. Default false (Stage 1 only). */
+			readonly includeVisual?: boolean;
+		} = {},
 	): Promise<ParsedMirrorSyncResult> {
+		const { includeVisual = false, ...syncOpts } = options;
 		const duplicateFilter = await this.exactDuplicateExclusions();
+		const visualParse = includeVisual
+			? await resolveVisualParseSyncOptions({
+					visualParse: this.visualParseOptions,
+					workspaceRoot: this.workspaceProjectRoot,
+					languages: this.languages,
+					inheritedJev: this.jevOptions,
+					agentDir: this.piAgentDir,
+				})
+			: undefined;
 		return syncParsedMirrors({
-			...options,
+			...syncOpts,
 			...this.refreshLimits,
 			root: this.workspaceProjectRoot,
 			searchPaths: this.searchPaths,
 			minSyncBinaryPath: await this.minSyncMethod.resolveBinary(),
 			force,
 			parserOptions: this.parserOptions,
+			...(visualParse !== undefined ? { visualParse } : {}),
 			excludeSourcePaths: duplicateFilter.excluded,
 			userExcludedSourcePaths: new Set(this.excludePaths),
 			cloudProbe: this.cloudProbe,
@@ -4515,6 +5118,18 @@ export class AutoRAGAgent {
 				? { cloudFingerprints: { dupey: this.dupeyOptions } }
 				: {}),
 		});
+	}
+
+	/**
+	 * Stage 2 opt-in advanced visual parsing: keeps Stage 1 base mirrors intact, runs the vision decision gate
+	 * (`vlm` / `ocr` / `plain`) incrementally on rendered pages, writes supplementary visual/OCR mirrors on top,
+	 * and syncs MinSync so both mirrors are searchable.
+	 */
+	refreshVisual(
+		force = false,
+		opts?: Omit<AutoRAGRefreshOptions, "methods" | "skipVisual">,
+	): Promise<AutoRAGRefreshResult> {
+		return this.refresh(force, { ...opts, methods: ["visual", "minsync"] });
 	}
 
 	/**
@@ -4530,12 +5145,20 @@ export class AutoRAGAgent {
 	 * that is already a duplicate is reported stale until the next refresh excludes it.
 	 */
 	private async scanMirrorStaleness(): Promise<ParsedMirrorSyncResult> {
+		const visualParse = await resolveVisualParseSyncOptions({
+			visualParse: this.visualParseOptions,
+			workspaceRoot: this.workspaceProjectRoot,
+			languages: this.languages,
+			inheritedJev: this.jevOptions,
+			agentDir: this.piAgentDir,
+		}).catch(() => undefined);
 		const diagnostics = await detectMirrorStaleness({
 			...this.refreshLimits,
 			root: this.workspaceProjectRoot,
 			searchPaths: this.searchPaths,
 			minSyncBinaryPath: this.minSyncBinaryPath,
 			parserOptions: this.parserOptions,
+			...(visualParse !== undefined ? { visualParse } : {}),
 			reuseRecordedDuplicateExclusions: true,
 			userExcludedSourcePaths: new Set(this.excludePaths),
 			cloudProbe: this.cloudProbe,
@@ -4599,12 +5222,17 @@ export class AutoRAGAgent {
 		return { excluded };
 	}
 
+	/**
+	 * `session` marks this as one sync of a refresh that builds the index from nothing, which queries may read beside; only the
+	 * refresh passes it.
+	 */
 	async syncMinSync(
 		force = false,
 		signal?: AbortSignal,
 		onProgress?: (progress: MinSyncSyncProgress) => void,
+		session?: FirstBuildSession,
 	): Promise<MinSyncSyncResult> {
-		const result = await this.minSyncMethod.sync(force, signal, onProgress);
+		const result = await this.minSyncMethod.sync(force, signal, onProgress, session);
 		this.refreshState = { ...this.refreshState, minsync: result };
 		return result;
 	}
@@ -4950,10 +5578,14 @@ export class AutoRAGAgent {
 	async retrieveWithDiagnostics(
 		query: string,
 		options: RetrievalOptions = {},
-	): Promise<{ results: RetrievalResult[]; diagnostics: RetrievalDiagnostic[] }> {
+	): Promise<{ results: RetrievalResult[]; diagnostics: RetrievalDiagnostic[]; window?: RetrievalWindowReport }> {
 		options = this.normalizeRetrievalOptions(options);
 		const methods = this.methodRegistry.list();
-		const { results: byMethod, diagnostics } = await this.retriever.retrieveWithDiagnostics(methods, query, options);
+		const {
+			results: byMethod,
+			diagnostics,
+			window,
+		} = await this.retriever.retrieveWithDiagnostics(methods, query, options);
 		const filteredByMethod = filterDatasourceScope(byMethod, methods, options.scope);
 		const merged = this.merger.merge(filteredByMethod, {
 			topK: options.topK ?? this.limits.mergedEvidenceCeiling,
@@ -4961,16 +5593,24 @@ export class AutoRAGAgent {
 			...(this.limits.recordCut === undefined ? {} : { recordCut: this.limits.recordCut }),
 		});
 		const results = await this.applyRerank(query, merged, diagnostics);
-		return { results, diagnostics };
+		return { results, diagnostics, ...(window === undefined ? {} : { window }) };
 	}
 
 	async searchAllDocuments(
 		query: string,
-		options: { readonly topK?: number; readonly scope?: string; readonly signal?: AbortSignal } = {},
-	): Promise<{ results: RetrievalResult[]; diagnostics: RetrievalDiagnostic[] }> {
+		options: {
+			readonly topK?: number;
+			readonly scope?: string;
+			readonly since?: number;
+			readonly until?: number;
+			readonly signal?: AbortSignal;
+		} = {},
+	): Promise<{ results: RetrievalResult[]; diagnostics: RetrievalDiagnostic[]; window?: RetrievalWindowReport }> {
 		return this.retrieveWithDiagnostics(query, {
 			topK: options.topK,
 			scope: options.scope,
+			...(options.since === undefined ? {} : { since: options.since }),
+			...(options.until === undefined ? {} : { until: options.until }),
 			...(options.signal === undefined ? {} : { signal: options.signal }),
 		});
 	}
@@ -4988,12 +5628,22 @@ export class AutoRAGAgent {
 	async searchSingleDatasourceDocuments(
 		datasourceId: string,
 		query: string,
-		options: { readonly topK?: number; readonly scope?: string; readonly signal?: AbortSignal } = {},
-	): Promise<{ results: RetrievalResult[]; diagnostics: RetrievalDiagnostic[] }> {
+		options: {
+			readonly topK?: number;
+			readonly scope?: string;
+			readonly since?: number;
+			readonly until?: number;
+			readonly filters?: Readonly<Record<string, readonly string[]>>;
+			readonly signal?: AbortSignal;
+		} = {},
+	): Promise<{ results: RetrievalResult[]; diagnostics: RetrievalDiagnostic[]; window?: RetrievalWindowReport }> {
 		const retrievalOptions: RetrievalOptions = {
 			...this.activeRetrievalOptions,
 			topK: options.topK,
 			scope: options.scope,
+			...(options.filters === undefined ? {} : { filters: options.filters }),
+			...(options.since === undefined ? {} : { since: options.since }),
+			...(options.until === undefined ? {} : { until: options.until }),
 			...(options.signal === undefined ? {} : { signal: options.signal }),
 		};
 		const methods = this.methodRegistry.list().filter((method) => {
@@ -5001,11 +5651,11 @@ export class AutoRAGAgent {
 			return descriptor.datasourceId === datasourceId;
 		});
 		if (methods.length === 0) return { results: [], diagnostics: [] };
-		const { results: byMethod, diagnostics } = await this.retriever.retrieveWithDiagnostics(
-			methods,
-			query,
-			retrievalOptions,
-		);
+		const {
+			results: byMethod,
+			diagnostics,
+			window,
+		} = await this.retriever.retrieveWithDiagnostics(methods, query, retrievalOptions);
 		const filteredByMethod = filterDatasourceScope(byMethod, methods, options.scope);
 		const merged = this.merger.merge(filteredByMethod, {
 			topK: options.topK ?? this.limits.singleDatasourceTopK,
@@ -5014,7 +5664,35 @@ export class AutoRAGAgent {
 		});
 		// Single-datasource retrieval is intentionally NOT model-reranked: the
 		// caller already narrowed to one connection, so the merged order is kept.
-		return { results: merged, diagnostics };
+		return { results: merged, diagnostics, ...(window === undefined ? {} : { window }) };
+	}
+
+	/**
+	 * The per-search filters one datasource connection offers now, with the exact ids each accepts. Read from the
+	 * datasource itself, so a connection that cannot answer (CLI missing, empty index) offers none and a value is not
+	 * second-guessed here. Also refreshes what the connection's tool description names.
+	 */
+	async searchFilterSpecs(datasourceId: string, signal?: AbortSignal): Promise<readonly SearchFilterSpec[]> {
+		const skill = this.datasourceSkills.find((candidate) => candidate.describe().datasourceId === datasourceId);
+		if (skill?.searchFilters === undefined || signal?.aborted === true) return [];
+		try {
+			const specs = await skill.searchFilters();
+			this.searchFilterCache.set(datasourceId, specs);
+			return specs;
+		} catch {
+			// A filter list is a convenience for the model; a failing datasource still answers searches (or reports why not).
+			return [];
+		}
+	}
+
+	/** Reads every connection's filters once, before a session declares its tools, so the ids appear in the descriptions. */
+	private async refreshSearchFilters(signal?: AbortSignal): Promise<void> {
+		const ids = new Set<string>();
+		for (const skill of this.datasourceSkills) {
+			const id = skill.describe().datasourceId;
+			if (id !== undefined && skill.searchFilters !== undefined) ids.add(id);
+		}
+		await Promise.all([...ids].map((id) => this.searchFilterSpecs(id, signal)));
 	}
 
 	/** The retrieval method registry (posix, MinSync, and datasource methods). */
@@ -5189,6 +5867,35 @@ function frameSteers(messages: AgentMessage[], steerTexts: ReadonlySet<string>):
 	});
 }
 
+/** One run's `<memory_context>` message and the timestamp of the user message it was first placed in front of. */
+interface MemoryMessageRecord {
+	readonly anchor: number;
+	readonly message: AgentMessage;
+}
+
+/**
+ * Puts each recorded memory message back in front of the user message it was first placed before. A record whose user
+ * message is no longer in the transcript (compacted away, another branch) is skipped.
+ */
+function withMemoryMessages(messages: AgentMessage[], records: readonly MemoryMessageRecord[]): AgentMessage[] {
+	if (records.length === 0) return messages;
+	const pending = new Map(records.map((record) => [record.anchor, record.message]));
+	const out: AgentMessage[] = [];
+	let inserted = false;
+	for (const message of messages) {
+		if (message.role === "user") {
+			const memory = pending.get(message.timestamp);
+			if (memory !== undefined) {
+				pending.delete(message.timestamp);
+				out.push(memory);
+				inserted = true;
+			}
+		}
+		out.push(message);
+	}
+	return inserted ? out : messages;
+}
+
 /** Restates the run's steers for a verification phase that starts after them. */
 function formatSteerContext(steers: readonly string[]): string {
 	if (steers.length === 0) return "";
@@ -5199,11 +5906,27 @@ function formatSteerContext(steers: readonly string[]): string {
 }
 
 /** One more verification turn for steers that arrived after the last phase's final model request. */
-function buildSteerContinuationPrompt(steers: readonly string[]): string {
-	return (
-		`${formatSteerContext(steers)}Apply the latest correction: search or verify further if it needs that, ` +
-		`then reply with the complete final answer to the original question and no tool call.`
-	);
+function buildSteerContinuationPrompt(steers: readonly string[], correctWithTool = false): string {
+	const finish = correctWithTool
+		? `correct the first answer with ${REVISE_ANSWER_TOOL_NAME} where the correction needs it, then reply with one short line and no tool call.`
+		: `then reply with the complete final answer to the original question and no tool call.`;
+	return `${formatSteerContext(steers)}Apply the latest correction: search or verify further if it needs that, ${finish}`;
+}
+
+function isLocalFile(path: string): boolean {
+	return isAbsolute(path) && isRegularFile(path);
+}
+
+/**
+ * The first answer with the model's corrections applied, followed by the model's closing reply only when that reply
+ * cites evidence: a plain closing note ("removed the payout claim") only describes corrections the tool already
+ * carries. When every claim was retracted, the closing reply is all there is to say.
+ */
+function composeRevisedAnswer(revised: string, closing: string | undefined): string {
+	if (closing === undefined) return revised;
+	if (revised === "") return closing;
+	const cites = answerMarkers(closing, isLocalFile).some((marker) => marker.kind !== "number");
+	return cites ? `${revised}\n\n${closing}` : revised;
 }
 
 /**
@@ -5217,10 +5940,13 @@ function formatFirstAnswerContext(fastAnswer: string | undefined, delivered: boo
 	if (fastAnswer === undefined) {
 		return "(the fast phase produced no answer — write the complete answer)";
 	}
-	const header = delivered
-		? "The user has ALREADY received this immediate first answer (its citations were renumbered for the user; the [eN] ids below are still valid for you):"
-		: "An internal first-pass draft was produced but was NOT shown to the caller; write the complete answer:";
-	return `${header}\n${fastAnswer}`;
+	if (!delivered) {
+		return `An internal first-pass draft was produced but was NOT shown to the caller; write the complete answer:\n${fastAnswer}`;
+	}
+	const listed = splitClaims(fastAnswer)
+		.map((claim) => `${claim.id}: ${claim.text.replace(/\n/gu, "\n    ")}`)
+		.join("\n");
+	return `The user has ALREADY received this immediate first answer. It is split into claims you can name (the [eN] ids are the ones you wrote and are still valid for you):\n${listed}`;
 }
 
 /**
@@ -5228,6 +5954,29 @@ function formatFirstAnswerContext(fastAnswer: string | undefined, delivered: boo
  * states the search-range failure, carries the agent's own last note as the
  * reason, suggests next steps, and points at the attached retrieval trace.
  */
+/**
+ * The window a search tool call asked for, as ISO instants, for the run trace. Undefined when the call carried none or
+ * its bounds do not parse: the tool itself rejects those verbatim, so the trace never records a window that was not used.
+ */
+function windowForTrace(args: unknown): { since?: string; until?: string } | undefined {
+	if (typeof args !== "object" || args === null) return undefined;
+	const { since, until } = args as { since?: unknown; until?: unknown };
+	let window: TimeWindow | undefined;
+	try {
+		window = parseTimeWindow({
+			since: typeof since === "string" ? since : undefined,
+			until: typeof until === "string" ? until : undefined,
+		});
+	} catch {
+		return undefined;
+	}
+	if (window === undefined) return undefined;
+	return {
+		...(window.since === undefined ? {} : { since: new Date(window.since).toISOString() }),
+		...(window.until === undefined ? {} : { until: new Date(window.until).toISOString() }),
+	};
+}
+
 function buildMissingFinalAnswer(
 	query: string,
 	reason: string | undefined,
@@ -5314,6 +6063,21 @@ function stagingExcludedDiagnostics(excluded: readonly string[] | undefined): Se
 		code: "minsync-staging-excluded",
 		severity: "warning",
 		message: "Excluded from the MinSync index: this file name cannot be represented as a canonical source id.",
+		source,
+	}));
+}
+
+/**
+ * Documents whose staged MinSync path exceeded filesystem limits (e.g. ENAMETOOLONG
+ * for long filenames or deep macOS NFD paths) or was rejected as invalid. Isolated per
+ * file so the rest of the corpus still stages and indexes.
+ */
+function stagingFailedDiagnostics(failed: readonly string[] | undefined): SearchDocumentDiagnostic[] {
+	return (failed ?? []).map((source) => ({
+		code: "minsync-staging-failed",
+		severity: "warning",
+		message:
+			"Skipped from the MinSync index: file name or path is too long to stage; shorten the name or folder path.",
 		source,
 	}));
 }

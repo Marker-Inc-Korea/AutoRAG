@@ -49,7 +49,7 @@ export interface LazykatokOptions {
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	/**
 	 * Where lazykatok gets its vectors. When set, `index` and the semantic and hybrid searches run lazykatok's
-	 * OpenAI-compatible embedder against the endpoint it returns (a `minsync serve` daemon or the operator's
+	 * OpenAI-compatible embedder against the endpoint it returns (an `inl serve` daemon or the operator's
 	 * remote), and lazykatok's own fastembed model is never used; with no endpoint, or a TEI one, those commands
 	 * fail instead. Without it lazykatok keeps whatever embedder its own environment selects.
 	 */
@@ -166,6 +166,38 @@ export interface LazykatokSearchOk {
 	readonly code: number;
 	readonly data: { readonly hits: readonly LazykatokSearchHit[] };
 }
+
+export interface LazykatokGrepOptions {
+	readonly literal?: boolean;
+	readonly ignoreCase?: boolean;
+	readonly context?: number;
+	readonly limit?: number;
+	readonly maxPerChunk?: number;
+	readonly chat?: string;
+	readonly chatName?: string;
+	readonly sender?: string;
+	readonly since?: string;
+	readonly until?: string;
+	readonly signal?: AbortSignal;
+}
+
+export interface LazykatokGrepHit {
+	readonly chunkId: string;
+	readonly chatId: string;
+	readonly chatName: string;
+	readonly senderNickname: string;
+	readonly startedAt: string;
+	readonly endedAt: string;
+	readonly lineNumber: number;
+	readonly lineEnd: number;
+	readonly matchedLine: string;
+	readonly snippet: string;
+	readonly contextBefore: readonly string[];
+	readonly contextAfter: readonly string[];
+	readonly parentChunkIds: readonly string[];
+}
+
+export type LazykatokGrepResult = LazykatokOk<readonly LazykatokGrepHit[]> | LazykatokFailure;
 
 export type LazykatokDoctorResult = LazykatokOk<LazykatokDoctorInfo> | LazykatokFailure;
 export type LazykatokSyncResult = LazykatokOk<LazykatokSyncInfo> | LazykatokFailure;

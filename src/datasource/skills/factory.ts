@@ -10,12 +10,16 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveUserHome } from "../../config/home.ts";
 import type { Embedder } from "../../embedding/embedder.ts";
+import { resolveMinSyncBinary } from "../../minsync/binary.ts";
 import { AliasedDatasourceSkill } from "../aliased-skill.ts";
+import { AttachmentRootsSkill, resolveAttachmentRoots } from "../attachments.ts";
 import { DescribedDatasourceSkill } from "../described-skill.ts";
 import type { EmbeddingEndpointSource } from "../embedding-env.ts";
 import { resolveSidecarOptions } from "../sidecar/config.ts";
 import { CRAWLER_DESCRIPTORS, type CrawlerDescriptor } from "../sidecar/descriptors.ts";
+import { canonicalDatasourceTemplate } from "../template-aliases.ts";
 import type { DatasourceSkill } from "../types.ts";
 import { ClawGalleryClient, type ClawGalleryOptions, ClawGallerySkill } from "./clawgallery/index.ts";
 import {
@@ -29,10 +33,10 @@ import {
 import { resolveDiscrawlSidecarOptions } from "./discrawl/sidecar.ts";
 import { type GitHubConnectorOptions, GitHubSkill } from "./github/index.ts";
 import { type GitHubGistConnectorOptions, GitHubGistSkill } from "./github-gist/index.ts";
-import { HisterSkill } from "./hister/index.ts";
 import { LarkSkill } from "./lark/index.ts";
 import { LazykatokClient, type LazykatokOptions, LazykatokSkill } from "./lazykatok/index.ts";
 import { type MailcrawlOptions, MailcrawlSkill } from "./mailcrawl/index.ts";
+import { NogonSkill } from "./nogon/index.ts";
 import { type NotcrawlOptions, NotionSkill } from "./notion/index.ts";
 import { type ObsidianMinSyncOptions, ObsidianSkill } from "./obsidian/index.ts";
 import { type RssConnectorOptions, RssSkill } from "./rss/index.ts";
@@ -59,6 +63,8 @@ export interface DatasourceSkillConfig {
 		readonly names?: readonly string[];
 	};
 }
+
+export { canonicalDatasourceTemplate } from "../template-aliases.ts";
 
 /** The trusted `datasources` config section: skill name → config. */
 export type DatasourcesConfig = Readonly<Record<string, DatasourceSkillConfig | boolean>>;
@@ -128,7 +134,7 @@ function chatCrawlerArgs(
 	};
 }
 
-function histerConnectorOptions(connector: Record<string, unknown> | undefined): {
+function nogonConnectorOptions(connector: Record<string, unknown> | undefined): {
 	readonly baseUrl?: string;
 	readonly tokenEnv?: string;
 	readonly timeoutMs?: number;
@@ -301,12 +307,12 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 			...(config.channels?.ids !== undefined ? { chatIds: config.channels.ids } : {}),
 			...larkConnectorOptions(config.connector),
 		}),
-	hister: (config, _workspaceRoot, registrationName) =>
-		new HisterSkill({
+	nogon: (config, _workspaceRoot, registrationName) =>
+		new NogonSkill({
 			datasourceId: registrationName,
 			...(config.instanceId !== undefined ? { instanceId: config.instanceId } : {}),
 			...(config.tags !== undefined ? { tags: config.tags } : {}),
-			...histerConnectorOptions(config.connector),
+			...nogonConnectorOptions(config.connector),
 		}),
 	kakao: (config, workspaceRoot, registrationName, embedding) => {
 		const connector = (config.connector ?? {}) as LazykatokOptions;
@@ -385,13 +391,52 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 			skillName: registrationName,
 			connectorOptions: config.connector as RssConnectorOptions,
 		}),
-	wombat: (config, workspaceRoot, registrationName) =>
-		new WombatSkill({
+	wombat: (config, workspaceRoot, registrationName, embedding) => {
+		const connector = (config.connector ?? {}) as WombatOptions;
+		return new WombatSkill({
 			...common(config, workspaceRoot),
 			datasourceId: registrationName,
-			...(config.connector as WombatOptions),
-		}),
+			...wombatSharedMinSync(connector, workspaceRoot, embedding.minSync),
+			...connector,
+		});
+	},
 };
+
+/**
+ * wombat indexes through MinSync like the local-file index does, so it runs the MinSync AutoRAG resolved (one binary,
+ * one version, one auto-install) instead of whichever `minsync` its own PATH holds. The shared `minSync.embedder`
+ * reaches it only as far as it keeps session text on this machine: a sparse-only (`none`) or `native:` model. A remote
+ * endpoint is never handed over, because conversations are private and wombat's own local default applies instead.
+ * Anything the operator set in `connector` wins.
+ */
+function wombatSharedMinSync(
+	connector: WombatOptions,
+	workspaceRoot: string | undefined,
+	minSync: ObsidianMinSyncOptions | undefined,
+): Pick<WombatOptions, "minSyncBinary" | "embedder"> {
+	if (minSync === undefined) return {};
+	const embedder = minSync.embedder;
+	const id = embedder?.id;
+	const local =
+		embedder?.baseUrl === undefined && id !== undefined && (id === "none" || id.startsWith("native:"))
+			? id
+			: undefined;
+	return {
+		...(connector.minSyncBinary !== undefined || workspaceRoot === undefined
+			? {}
+			: {
+					minSyncBinary: (install: boolean) =>
+						resolveMinSyncBinary({
+							root: workspaceRoot,
+							binaryPath: minSync.binaryPath,
+							autoInstall: minSync.autoInstall,
+							installer: minSync.installer,
+							install,
+						}),
+				}),
+		...(connector.embedder !== undefined || local === undefined ? {} : { embedder: local }),
+	};
+}
 
 /** Skills whose backend runs on one platform only; elsewhere they are neither offered nor built. */
 const PLATFORM_ONLY_SKILLS: Readonly<Record<string, NodeJS.Platform>> = { kakao: "darwin" };
@@ -457,7 +502,9 @@ export function buildDatasourceSkills(
 		}
 		const entry: DatasourceSkillConfig = raw === true ? {} : raw;
 		if (entry.enabled === false) continue;
-		const templateName = entry.type ?? name;
+		// A renamed template (`hister` -> `nogon`) still builds; the operator's connection id is kept as written.
+		const requestedTemplate = entry.type ?? name;
+		const templateName = canonicalDatasourceTemplate(requestedTemplate);
 		if (Object.hasOwn(RETIRED_TEMPLATES, templateName)) {
 			retired.push(name);
 			continue;
@@ -483,18 +530,25 @@ export function buildDatasourceSkills(
 		const hasChannelFilter =
 			!larkOwnsChannels && ((entry.channels?.ids?.length ?? 0) > 0 || (entry.channels?.names?.length ?? 0) > 0);
 		let aliased: DatasourceSkill = skill;
-		if (name !== templateName || hasChannelFilter) {
+		if (name !== requestedTemplate || hasChannelFilter) {
 			aliased = new AliasedDatasourceSkill(skill, {
 				alias: name,
 				...(!larkOwnsChannels && entry.channels?.ids !== undefined ? { channelIds: entry.channels.ids } : {}),
 				...(!larkOwnsChannels && entry.channels?.names !== undefined ? { channelNames: entry.channels.names } : {}),
 			});
 		}
-		skills.push(
+		const described: DatasourceSkill =
 			typeof entry.description === "string" && entry.description.trim().length > 0
 				? new DescribedDatasourceSkill(aliased, entry.description.trim())
-				: aliased,
-		);
+				: aliased;
+		const roots = resolveAttachmentRoots({
+			template: templateName,
+			registrationName: name,
+			config: entry,
+			home: resolveUserHome(process.env),
+			env: process.env,
+		});
+		skills.push(roots.length === 0 ? described : new AttachmentRootsSkill(described, roots));
 	}
 	return { skills, unknown, retired };
 }

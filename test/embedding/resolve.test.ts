@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ensureMinSyncDaemon, stopMinSyncDaemon } from "../../src/embedding/daemon.ts";
+import { ensureInlDaemon, stopInlDaemon } from "../../src/embedding/daemon.ts";
 import type { InProcessEmbedder } from "../../src/embedding/in-process.ts";
 import { createManagedEmbedder } from "../../src/embedding/managed.ts";
-import { writeFakeMinSyncServe } from "../helpers/fake-minsync-serve.ts";
+import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
 
 let home: string;
 let bin: string;
@@ -33,9 +33,9 @@ const inProcess = (calls: string[]): InProcessEmbedder => ({
 
 /** Starts the fake daemon the way an operator's launchd service would: AutoRAG is not involved. */
 async function startOperatorDaemon(): Promise<number | undefined> {
-	const daemon = await ensureMinSyncDaemon({
+	const daemon = await ensureInlDaemon({
 		home,
-		binaryPath: writeFakeMinSyncServe(bin, { dimension: 4 }),
+		launcher: { path: writeFakeInlServe(bin, { dimension: 4 }) },
 		env: { ...process.env, HOME: home },
 		readyTimeoutMs: 15_000,
 	});
@@ -73,8 +73,8 @@ describe("createManagedEmbedder (local)", () => {
 		expect(await embedder.health()).toMatchObject({ backend: "in-process" });
 		await startOperatorDaemon();
 		expect(await embedder.health()).toMatchObject({ backend: "daemon", alive: true });
-		// stopMinSyncDaemon resolves only once the server no longer answers, so the next probe is deterministic.
-		expect(await stopMinSyncDaemon({ home })).toBeDefined();
+		// stopInlDaemon resolves only once the server no longer answers, so the next probe is deterministic.
+		expect(await stopInlDaemon({ home })).toBeDefined();
 		expect((await embedder.health()).backend).toBe("in-process");
 		expect(await embedder.embed(["after"])).toEqual([[9, 9, 9, 9]]);
 		expect(calls).toEqual(["after"]);
@@ -89,7 +89,38 @@ describe("createManagedEmbedder (local)", () => {
 		});
 		expect(await embedder.health()).toMatchObject({ backend: "none", alive: false });
 		expect((await embedder.health()).detail).toMatch(/addon not installed/);
-		await expect(embedder.embed(["x"])).rejects.toThrow(/Start `minsync serve`/);
+		await expect(embedder.embed(["x"])).rejects.toThrow(/Start `inl serve`/);
+	});
+
+	it("auto-starts the inl daemon on demand when autoStart is enabled and no daemon is running (#2216)", async () => {
+		const launcherPath = writeFakeInlServe(bin, { name: "inl", dimension: 4 });
+		const embedder = createManagedEmbedder({
+			home,
+			env: { ...process.env, HOME: home, PATH: bin },
+			autoStart: true,
+			launcher: { path: launcherPath },
+		});
+		try {
+			expect(await embedder.embed(["hello"])).toEqual([[0.05, 0.06, 0.07, 0.08]]);
+			expect(await embedder.health()).toMatchObject({ backend: "daemon", alive: true });
+			expect(await embedder.describeEndpoint()).toMatchObject({ backend: "daemon", dimension: 4 });
+		} finally {
+			await stopInlDaemon({ home });
+		}
+	}, 40_000);
+
+	it("reports a clear install command and never mentions @nomadamas/minsync-native when autoStart finds no launcher (#2216)", async () => {
+		const embedder = createManagedEmbedder({
+			home,
+			env: { HOME: home, PATH: bin },
+			autoStart: true,
+		});
+		const health = await embedder.health();
+		expect(health).toMatchObject({ backend: "none", alive: false });
+		expect(health.detail ?? "").not.toContain("@nomadamas/minsync-native");
+		expect(health.detail ?? "").toContain("inl serve");
+		await expect(embedder.embed(["x"])).rejects.toThrow(/cargo install inl-server/);
+		await expect(embedder.embed(["x"])).rejects.not.toThrow(/@nomadamas\/minsync-native/);
 	});
 });
 

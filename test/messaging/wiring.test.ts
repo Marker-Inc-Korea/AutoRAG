@@ -158,7 +158,7 @@ describe("system prompt", () => {
 
 	it("lists the tool and states the sending rules when send_message is registered", () => {
 		const prompt = buildSystemPrompt(base);
-		expect(prompt).toContain("**send_message**");
+		expect(prompt).toContain("`send_message`");
 		expect(prompt).toMatch(/only when the user asks/i);
 		expect(prompt).toMatch(/never retry|do not (send|retry)/i);
 	});
@@ -168,40 +168,29 @@ describe("system prompt", () => {
 	});
 });
 
-describe("sends are never unconfirmed by default", () => {
+describe("config wiring with readonly/full modes", () => {
 	const messaging = { channels: { ops: { kind: "echo", tokenEnv: "T" } } };
-	const resolveWith = (opts: {
-		defaultPermissionMode?: "full";
-		flags?: Record<string, string>;
-		env?: Record<string, string>;
-		file?: unknown;
-	}) =>
+	const resolveWith = (opts: { flags?: Record<string, string>; env?: Record<string, string> }) =>
 		resolveConfig({
 			flags: { config: configFile(messaging), ...opts.flags },
 			cwd: root,
 			env: { HOME: root, ...opts.env },
-			...(opts.defaultPermissionMode === undefined ? {} : { defaultPermissionMode: opts.defaultPermissionMode }),
 		});
 
-	it("offers send_message in an interactive session whose mode is auto by default", () => {
-		expect(buildAgentOptions(resolveWith({})).messaging).toBeDefined();
+	it("defaults to readonly so sends require approval (or block without a UI) by default", () => {
+		const config = resolveWith({});
+		expect(config.permissionMode).toBe("readonly");
+		const opts = buildAgentOptions(config);
+		expect(opts.messaging).toBeDefined();
+		expect(opts.permissionMode).toBe("readonly");
 	});
 
-	it("withholds it where `full` is only the entry point's default (search, bridged TUI)", () => {
-		const config = resolveWith({ defaultPermissionMode: "full" });
-		expect(config.permissionMode).toBe("full");
-		expect(buildAgentOptions(config).messaging).toBeUndefined();
-	});
-
-	it("offers it there once the user chose full themselves, by flag or environment", () => {
-		const byFlag = resolveWith({ defaultPermissionMode: "full", flags: { "permission-mode": "full" } });
+	it("forwards messaging and full mode when the user opts into full via flag or environment", () => {
+		const byFlag = resolveWith({ flags: { "permission-mode": "full" } });
 		expect(buildAgentOptions(byFlag).messaging).toBeDefined();
-		const byEnv = resolveWith({ defaultPermissionMode: "full", env: { AUTORAG_PERMISSION_MODE: "full" } });
+		expect(buildAgentOptions(byFlag).permissionMode).toBe("full");
+		const byEnv = resolveWith({ env: { AUTORAG_PERMISSION_MODE: "full" } });
 		expect(buildAgentOptions(byEnv).messaging).toBeDefined();
-	});
-
-	it("offers it there when the user asked for ask or auto", () => {
-		const config = resolveWith({ defaultPermissionMode: "full", flags: { "permission-mode": "ask" } });
-		expect(buildAgentOptions(config).messaging).toBeDefined();
+		expect(buildAgentOptions(byEnv).permissionMode).toBe("full");
 	});
 });

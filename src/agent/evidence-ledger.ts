@@ -3,11 +3,12 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
+import { EVIDENCE_CONTENT_CHARS } from "../retrieval/evidence-id.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
 import type { AutoRAGEvidenceRef } from "./results.ts";
 
-/** Stored content per evidence entry; a huge chunk must not bloat the run or the memory file. */
-const MAX_CONTENT_CHARS = 2_000;
+/** Stored content per evidence entry (shared with citation keys); a huge chunk must not bloat the run or the memory file. */
+const MAX_CONTENT_CHARS = EVIDENCE_CONTENT_CHARS;
 
 export interface LedgerEvidenceInput {
 	readonly method: string;
@@ -17,6 +18,8 @@ export interface LedgerEvidenceInput {
 	readonly chunkIndex?: number;
 	readonly lineNumber?: number;
 	readonly lineEnd?: number;
+	readonly pageStart?: number;
+	readonly pageEnd?: number;
 	readonly section?: string;
 	readonly parserType?: string;
 	readonly documentType?: string;
@@ -39,6 +42,8 @@ const ledgerEntrySchema = Type.Object({
 	chunkIndex: Type.Optional(Type.Number()),
 	lineNumber: Type.Optional(Type.Number()),
 	lineEnd: Type.Optional(Type.Number()),
+	pageStart: Type.Optional(Type.Number()),
+	pageEnd: Type.Optional(Type.Number()),
 	section: Type.Optional(Type.String()),
 	parserType: Type.Optional(Type.String()),
 	documentType: Type.Optional(Type.String()),
@@ -118,6 +123,8 @@ function toEvidenceRef(entry: LedgerEntry): AutoRAGEvidenceRef {
 		...(entry.chunkIndex !== undefined ? { chunkIndex: entry.chunkIndex } : {}),
 		...(entry.lineNumber !== undefined ? { lineNumber: entry.lineNumber } : {}),
 		...(entry.lineEnd !== undefined ? { lineEnd: entry.lineEnd } : {}),
+		...(entry.pageStart !== undefined ? { pageStart: entry.pageStart } : {}),
+		...(entry.pageEnd !== undefined ? { pageEnd: entry.pageEnd } : {}),
 		...(entry.section !== undefined ? { section: entry.section } : {}),
 		...(entry.parserType !== undefined ? { parserType: entry.parserType } : {}),
 		...(entry.documentType !== undefined ? { documentType: entry.documentType } : {}),
@@ -125,6 +132,9 @@ function toEvidenceRef(entry: LedgerEntry): AutoRAGEvidenceRef {
 		...(entry.evidenceType !== undefined ? { evidenceType: entry.evidenceType } : {}),
 	};
 }
+
+/** Receives one retrieval tool's ranked result list and the query it answered. */
+export type EvidenceResultsObserver = (tool: string, query: string, results: readonly RetrievalResult[]) => void;
 
 /**
  * Record of every piece of evidence the retrieval tools returned in one
@@ -153,6 +163,24 @@ export class EvidenceLedger {
 	 * at e1 would let a stale id silently resolve to a different chunk.
 	 */
 	private lastOrdinal = 0;
+	/** Sees every ranked list a retrieval tool records; the agent feeds its learning-to-rank log from it. */
+	private resultsObserver: EvidenceResultsObserver | undefined;
+
+	/** Observe every ranked list {@link registerResults} records; `undefined` stops observing. */
+	observeResults(observer: EvidenceResultsObserver | undefined): void {
+		this.resultsObserver = observer;
+	}
+
+	/**
+	 * Record a retrieval tool's ranked result list for `query` and return the ids, in order. The observer sees the
+	 * list exactly as the tool returned it, so ranks and scores are the ones the model was shown.
+	 */
+	registerResults(tool: string, query: string, results: readonly RetrievalResult[]): string[] {
+		const ids = results.map((result) => this.registerResult(tool, result));
+		this.resultsObserver?.(tool, query, results);
+		return ids;
+	}
+
 	/** Ids whose text a search tool already put in front of the model during the current run. */
 	private readonly shown = new Set<string>();
 
@@ -212,6 +240,8 @@ export class EvidenceLedger {
 		const chunkIndex = metadataNumber(metadata, "chunkIndex");
 		const lineNumber = metadataNumber(metadata, "lineNumber");
 		const lineEnd = metadataNumber(metadata, "lineEnd");
+		const pageStart = metadataNumber(metadata, "pageStart");
+		const pageEnd = metadataNumber(metadata, "pageEnd");
 		const section = metadataString(metadata, "section");
 		const parserType = metadataString(metadata, "parserType");
 		const documentType = metadataString(metadata, "documentType");
@@ -225,6 +255,7 @@ export class EvidenceLedger {
 			...(chunkIndex !== undefined ? { chunkIndex } : {}),
 			...(lineNumber !== undefined ? { lineNumber } : {}),
 			...(lineEnd !== undefined ? { lineEnd } : {}),
+			...(pageStart !== undefined && pageEnd !== undefined ? { pageStart, pageEnd } : {}),
 			...(section !== undefined ? { section } : {}),
 			...(parserType !== undefined ? { parserType } : {}),
 			...(documentType !== undefined ? { documentType } : {}),

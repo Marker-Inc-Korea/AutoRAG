@@ -123,7 +123,7 @@ Probe each one (all read-only):
 | Slack | `slacrawl` | `~/.slacrawl/slacrawl.db`; id: `sqlite3 -readonly ~/.slacrawl/slacrawl.db "select id from workspaces"` | `"slack": {"instanceId": "default", "connector": {"syncSource": "wiretap", "workspace": "<id>"}}` |
 | Discord | `discrawl` | `discrawl status` shows `guilds` > 0; id: `discrawl --json sql "select id,name from guilds"` | `"discord": {"type": "discord", "instanceId": "<name>", "connector": {"guildId": "<id>"}}` |
 | WhatsApp | `wacrawl` | `~/.wacrawl/wacrawl.db` | `"whatsapp": {"instanceId": "default", "connector": {}}` |
-| KakaoTalk, email, others | `lazykatok`, `mailcrawl`, ... | run `CLI setup --format json`; connect only entries whose state is not `skipped` | entry shape in `docs/datasource-skills.md` |
+| KakaoTalk, email, others | `lazykatok`, `mailcrawl`, ... | run `CLI setup --format json`; connect only entries whose state is not `skipped` | entry shape in `docs/datasources/overview.md` |
 
 `CLI setup --format json` also reports `skipped` with a reason (`missing <cli>
 binary`, `native store is not present`); trust it over your own guess.
@@ -186,9 +186,12 @@ and still works. It stays that way because nothing starts the local embedding
 daemon for MCP clients. Start it once; it keeps running until stopped:
 
 ```bash
-BIN="$(command -v minsync || find "$WORKSPACE/.autorag/bin" -name minsync -type f | head -1)"
+# macOS / Linux
+BIN="$(command -v inl || command -v minsync || find "$WORKSPACE/.autorag/bin" -name minsync -type f | head -1)"
 nohup "$BIN" serve --idle-timeout 0 >/dev/null 2>&1 &
 ```
+
+On Windows, run `minsync.exe serve --idle-timeout 0` (or `inl.exe serve --idle-timeout 0`) in a separate terminal or background PowerShell job (`Start-Process -WindowStyle Hidden`).
 
 Measured: with the daemon up, the `embedding-unavailable` diagnostic disappears
 and search uses dense retrieval too. On a four-document corpus the top result

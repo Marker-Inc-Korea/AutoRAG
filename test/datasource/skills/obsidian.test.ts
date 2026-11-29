@@ -227,6 +227,19 @@ describe("ObsidianSkill retrieval", () => {
 		});
 	});
 
+	it("dates each hit by its note's last-modified time so a time window can place it", async () => {
+		note("Projects/Roadmap.md", "# Roadmap\nThe mobile app beta launches in October.");
+		const modified = new Date("2026-09-12T08:00:00.000Z");
+		utimesSync(join(vault, "Projects", "Roadmap.md"), modified, modified);
+		const skill = makeSkill();
+		await skill.index();
+
+		const hits = await method(skill, "obsidian-sparse").retrieve("mobile", { topK: 10 });
+		const roadmap = hits.find((hit) => hit.source === "/obsidian/vault-1/Projects/Roadmap.md");
+
+		expect(roadmap?.metadata.sourceMtimeMs).toBe(modified.getTime());
+	});
+
 	it("filters by folder through scope without leaking sibling folders that share a prefix", async () => {
 		const skill = makeSkill();
 		await skill.index();
@@ -320,14 +333,16 @@ describe("ObsidianSkill retrieval", () => {
 		);
 	});
 
-	it("rejects while a sync is rewriting the index instead of returning a partial view", async () => {
+	it("answers from the existing index while a refresh of the vault is running", async () => {
 		const skill = makeSkill();
 		await skill.index();
-		note("Projects/Another.md", "# Another\nmobile");
+		fake.holdSync();
 		const syncing = skill.index();
-		await expect(method(skill, "obsidian-sparse").retrieve("mobile", { topK: 3 })).rejects.toThrow(
-			/sync is in progress/u,
-		);
+
+		const hits = await method(skill, "obsidian-sparse").retrieve("mobile", { topK: 5 });
+
+		expect(hits.map((hit) => hit.source)).toContain("/obsidian/vault-1/Projects/Roadmap.md");
+		fake.releaseSync();
 		await syncing;
 	});
 

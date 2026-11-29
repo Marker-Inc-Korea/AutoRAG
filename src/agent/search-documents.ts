@@ -1,5 +1,6 @@
 import { normalizeSessionEvidenceRef, type RetrievalMemory, type SessionEvidenceRef } from "../memory/memory.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
+import type { Revision } from "./answer-revision.ts";
 import { assertResultsMappingOneToOne, formatCitationList, stripUnresolvedCitations } from "./citations.ts";
 import type { AutoRAGMappingEntry, AutoRAGResultsDetails } from "./results.ts";
 
@@ -19,6 +20,7 @@ export type SearchDocumentDiagnosticCode =
 	| "unknown-warning"
 	| "caller-tool-dropped"
 	| "minsync-staging-excluded"
+	| "minsync-staging-failed"
 	| "minsync-file-skipped"
 	| "minsync-sync-failed"
 	| "minsync-lock-held"
@@ -44,8 +46,14 @@ export type SearchDocumentDiagnosticCode =
 	| "cloud-placeholder-skipped"
 	| "cloud-evict-failed"
 	| "cloud-fingerprint-failed"
+	| "visual-render-failed"
+	| "visual-gate-failed"
+	| "visual-extract-failed"
 	| "pdf-extract-thin"
 	| "retrieval-method-failed"
+	| "retrieval-source-missing"
+	| "time-window-untimed"
+	| "time-window-ceiling"
 	| "rerank-failed"
 	| "rerank-disabled"
 	| "jikji-unavailable"
@@ -79,11 +87,15 @@ export type SearchDocumentDiagnosticCode =
 	| "web-search-failed"
 	| "citation-without-result"
 	| "line-reference-unverified"
+	| "page-reference-unverified"
 	| "citation-irrelevant"
 	| "citation-relevance-fallback"
 	| "evidence-judged"
 	| "evidence-judgment-fallback"
 	| "memory-search-fallback"
+	| "ranking-log-failed"
+	| "ltr-unavailable"
+	| "ltr-failed"
 	| "self-config-unavailable"
 	| "self-config-rolled-back"
 	| "organize-skill-unavailable"
@@ -105,6 +117,10 @@ export interface SearchDocumentEvidence {
 	readonly lineNumber?: number;
 	/** Last line of the chunk in its parsed document. */
 	readonly lineEnd?: number;
+	/** First page of the chunk, measured by the parser; absent when the document has no real pages. */
+	readonly pageStart?: number;
+	/** Last page of the chunk. */
+	readonly pageEnd?: number;
 	/** Article or heading the chunk sits in. */
 	readonly section?: string;
 }
@@ -134,6 +150,8 @@ export interface SearchDocumentRetrievalTraceResult {
 export interface SearchDocumentRetrievalTraceEntry {
 	readonly tool: string;
 	readonly query?: string;
+	/** The time window the model asked for, as ISO instants: `since` inclusive, `until` exclusive. */
+	readonly window?: { readonly since?: string; readonly until?: string };
 	readonly resultCount: number;
 	readonly results: readonly SearchDocumentRetrievalTraceResult[];
 }
@@ -187,6 +205,16 @@ export type SearchDocumentsStreamEvent =
 			readonly response: SearchDocumentsResponse;
 	  }
 	| {
+			/**
+			 * The verification phase corrected the preliminary answer the caller already holds. Yielded once per
+			 * correction, after `preliminary` and before `complete`. `revision.original` is the claim as the
+			 * caller read it in the preliminary answer; citations use the `[n]` numbers of `response.results`.
+			 * The `complete` event's answer is the preliminary answer with every revision applied.
+			 */
+			readonly type: "revision";
+			readonly revision: Revision;
+	  }
+	| {
 			readonly type: "complete";
 			readonly response: SearchDocumentsResponse;
 	  };
@@ -238,6 +266,8 @@ function toSearchResults(
 			excerpt: evidence.excerpt,
 			...(evidence.lineNumber !== undefined ? { lineNumber: evidence.lineNumber } : {}),
 			...(evidence.lineEnd !== undefined ? { lineEnd: evidence.lineEnd } : {}),
+			...(evidence.pageStart !== undefined ? { pageStart: evidence.pageStart } : {}),
+			...(evidence.pageEnd !== undefined ? { pageEnd: evidence.pageEnd } : {}),
 			...(evidence.section !== undefined ? { section: evidence.section } : {}),
 		})),
 		...(result.confidence !== undefined ? { confidence: confidenceFrom(result.confidence) } : {}),
@@ -309,6 +339,8 @@ export function normalizeEntryEvidenceRefs(entry: AutoRAGMappingEntry): SessionE
 			...(ref.documentArea !== undefined ? { documentArea: ref.documentArea } : {}),
 			...(ref.evidenceType !== undefined ? { evidenceType: ref.evidenceType } : {}),
 			...(ref.lineEnd !== undefined ? { lineEnd: ref.lineEnd } : {}),
+			...(ref.pageStart !== undefined ? { pageStart: ref.pageStart } : {}),
+			...(ref.pageEnd !== undefined ? { pageEnd: ref.pageEnd } : {}),
 			...(ref.section !== undefined ? { section: ref.section } : {}),
 			...(ref.confidence !== undefined ? { confidence: ref.confidence } : {}),
 		});

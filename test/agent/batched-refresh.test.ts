@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
@@ -11,10 +11,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent, type AutoRAGRefreshProgress, MinSyncVectorMethod } from "../../src/index.ts";
+import type { MinSyncDiagnosticCode } from "../../src/minsync/types.ts";
 import { loadMirrorIndex } from "../../src/mirror/index.ts";
 import { DEFAULT_MIRROR_BATCH_SIZE } from "../../src/mirror/sync.ts";
+import { PlainTextParser } from "../../src/parser/index.ts";
 import { fakeMinSyncStageSimulatorPath } from "../helpers/fake-minsync.ts";
 
 let root: string;
@@ -27,6 +29,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	rmSync(root, { recursive: true, force: true });
 });
 
@@ -63,13 +66,17 @@ function writeBatchedMinSync(
 	binaryPath: string,
 	logPath: string,
 	counterPath: string,
-	options: { readonly failAtSync?: number; readonly holdFirstSyncPath?: string } = {},
+	options: {
+		readonly failAtSync?: number;
+		readonly holdFirstSyncPath?: string;
+		readonly holdSecondSyncPath?: string;
+	} = {},
 ): void {
-	const { failAtSync = 0, holdFirstSyncPath = "" } = options;
+	const { failAtSync = 0, holdFirstSyncPath = "", holdSecondSyncPath = "" } = options;
 	writeFileSync(
 		binaryPath,
 		`#!/usr/bin/env node
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
@@ -108,12 +115,15 @@ if (args[0] === "stage") {
   writeFileSync(${JSON.stringify(counterPath)}, String(run));
   const staged = walk(join(process.cwd(), "files"), "");
   appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ run, staged }) + "\\n");
-  if (run === 1 && ${JSON.stringify(holdFirstSyncPath)}) {
+  // Like MinSync: a transaction is open while a sync runs, and the cursor appears when it ends.
+  mkdirSync(dirname(cursor), { recursive: true });
+  writeFileSync(join(dirname(cursor), "txn.json"), JSON.stringify({ source_id: "files", status: "started" }));
+  const holdPath = run === 1 ? ${JSON.stringify(holdFirstSyncPath)} : run === 2 ? ${JSON.stringify(holdSecondSyncPath)} : "";
+  if (holdPath) {
     // Another process releases this sync, so the wait is on a file the test writes, not on a timer.
-    const hold = ${JSON.stringify(holdFirstSyncPath)};
     const deadline = Date.now() + 20000;
-    while (!existsSync(hold) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-    writeFileSync(hold + ".result", existsSync(hold) ? "released" : "timeout");
+    while (!existsSync(holdPath) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    writeFileSync(holdPath + ".result", existsSync(holdPath) ? "released" : "timeout");
   }
   if (${failAtSync} > 0 && run === ${failAtSync}) {
     console.error("synthetic batch failure");
@@ -121,6 +131,7 @@ if (args[0] === "stage") {
   }
   mkdirSync(dirname(cursor), { recursive: true });
   writeFileSync(cursor, JSON.stringify({ ready: true }));
+  rmSync(join(dirname(cursor), "txn.json"), { force: true });
   console.log(JSON.stringify({ files_processed: staged.length }));
 } else if (args[0] === "query") {
   const hits = walk(join(process.cwd(), "files"), "").map((path) => ({
@@ -176,11 +187,11 @@ function stagedFiles(workspacePath: string): string[] {
 }
 
 function queryHits(binary: string, workspacePath: string): number {
-	const result = spawnSync(binary, ["query", "--format", "json", "-k", "1000", "anything"], {
+	const stdout = execFileSync(process.execPath, [binary, "query", "--format", "json", "-k", "1000", "anything"], {
 		cwd: workspacePath,
 		encoding: "utf8",
 	});
-	const parsed: unknown = JSON.parse(result.stdout);
+	const parsed: unknown = JSON.parse(stdout);
 	if (typeof parsed === "object" && parsed !== null && "results" in parsed && Array.isArray(parsed.results)) {
 		return parsed.results.length;
 	}
@@ -198,6 +209,223 @@ function releaseWhenParsingEnds(holdPath: string, total: number): (progress: Aut
 }
 
 describe("batched refresh", () => {
+	it("stops repeated check failures and resumes committed mirrors without premature deletions", async () => {
+		const binary = join(root, "batched-minsync.mjs");
+		writeBatchedMinSync(binary, join(root, "minsync.log"), join(root, "minsync.counter"));
+		const workspacePath = join(root, ".autorag", "minsync");
+		const agent = makeAgent({ binary, workspacePath, extra: { refresh: { maxDeleteRatio: 1 } } });
+		const syncMirrors = agent.syncParsedMirrors.bind(agent);
+		vi.spyOn(agent, "syncParsedMirrors").mockImplementation((force, options) =>
+			syncMirrors(force, { ...options, batchSize: 2 }),
+		);
+		writeFileSync(join(docs, "removed.txt"), "removed source");
+		writeFileSync(join(docs, "z-unreached.txt"), "previously indexed source");
+		await agent.refresh(false, { methods: ["minsync"] });
+		const previous = loadMirrorIndex(root, { minSyncBinaryPath: binary }).entries;
+		rmSync(join(docs, "removed.txt"));
+		const total = 12;
+		writeSources(total);
+		const parse = vi.spyOn(PlainTextParser.prototype, "parse");
+		const message = "exit status 1: /tmp/index/config.toml: invalid compact_target_rows";
+		const sync = vi.spyOn(agent, "syncMinSync").mockResolvedValue({
+			ok: false,
+			synced: 0,
+			workspacePath,
+			reason: "check-failed",
+			diagnostic: { code: "sync-failed", message },
+		});
+
+		const stopped = await agent.refresh(false, { methods: ["minsync"] });
+
+		expect(sync).toHaveBeenCalledTimes(3);
+		expect(parse.mock.calls.length).toBeGreaterThan(0);
+		expect(parse.mock.calls.length).toBeLessThan(total);
+		expect(stopped.written).toBe(parse.mock.calls.length);
+		expect(stopped.deleted).toBe(0);
+		expect(stopped.minsync).toMatchObject({ ok: false, reason: "check-failed" });
+		for (const diagnostics of [stopped.diagnostics, stopped.minsync?.diagnostics]) {
+			const failures = diagnostics?.filter((d) => d.code === "minsync-sync-failed");
+			expect(failures).toHaveLength(1);
+			expect(failures?.[0]).toMatchObject({ source: "minsync", reason: "check-failed", severity: "error" });
+			expect(failures?.[0]?.message).toContain("exit status 1: <path> invalid compact_target_rows");
+			expect(failures?.[0]?.message).not.toContain("/tmp/index");
+			expect(failures?.[0]?.message).toContain("next refresh resumes");
+		}
+		const committed = loadMirrorIndex(root, { minSyncBinaryPath: binary }).entries;
+		for (const [path, entry] of Object.entries(previous)) expect(committed[path]).toEqual(entry);
+		const parsedPaths = parse.mock.calls.map(([input]) => input.virtualPath);
+		for (const path of parsedPaths) expect(committed[path]).toBeDefined();
+		expect(stagedFiles(workspacePath).some((path) => path.endsWith("removed.txt.md"))).toBe(true);
+		expect(stagedFiles(workspacePath).some((path) => path.endsWith("z-unreached.txt.md"))).toBe(true);
+
+		sync.mockRestore();
+		parse.mockClear();
+		const resumed = await agent.refresh(false, { methods: ["minsync"] });
+		expect(resumed.minsync?.ok).toBe(true);
+		expect(resumed.written).toBe(total - parsedPaths.length);
+		expect(parse).toHaveBeenCalledTimes(total - parsedPaths.length);
+		expect(parse.mock.calls.every(([input]) => !parsedPaths.includes(input.virtualPath))).toBe(true);
+		const finished = loadMirrorIndex(root, { minSyncBinaryPath: binary }).entries;
+		for (const path of parsedPaths) expect(finished[path]).toEqual(committed[path]);
+		expect(finished["/docs/z-unreached.txt"]).toEqual(previous["/docs/z-unreached.txt"]);
+		expect(finished["/docs/removed.txt"]).toBeUndefined();
+		expect(resumed.deleted).toBe(1);
+		expect(stagedFiles(workspacePath)).toHaveLength(total + 1);
+	});
+
+	it.each<{
+		reason?: string;
+		code?: MinSyncDiagnosticCode;
+	}>([
+		{ reason: "init-failed", code: "sync-failed" },
+		{ reason: "embedder-unavailable", code: "embedder-unavailable" },
+		{ reason: "check-failed" },
+		{ code: "sync-failed" },
+		{},
+		{ reason: "lock-held", code: "minsync-lock-held" },
+	])("stops a repeated structured failure %j regardless of changing prose", async ({ reason, code }) => {
+		writeSources(8);
+		const binary = join(root, "batched-minsync.mjs");
+		writeBatchedMinSync(binary, join(root, "minsync.log"), join(root, "minsync.counter"));
+		const workspacePath = join(root, ".autorag", "minsync");
+		const agent = makeAgent({ binary, workspacePath });
+		const syncMirrors = agent.syncParsedMirrors.bind(agent);
+		vi.spyOn(agent, "syncParsedMirrors").mockImplementation((force, options) =>
+			syncMirrors(force, { ...options, batchSize: 1 }),
+		);
+		let attempts = 0;
+		const sync = vi.spyOn(agent, "syncMinSync").mockImplementation(async () => ({
+			ok: false,
+			synced: 0,
+			workspacePath,
+			...(reason === undefined ? {} : { reason }),
+			...(code === undefined ? {} : { diagnostic: { code, message: `failure ${++attempts} at /tmp/index` } }),
+		}));
+		const result = await agent.refresh(false, { methods: ["minsync"] });
+		expect(sync).toHaveBeenCalledTimes(reason === "lock-held" ? 1 : 3);
+		expect(result.written).toBeLessThan(8);
+		expect(result.minsync?.ok).toBe(false);
+		expect(result.minsync?.reason).toBe(reason);
+		expect(result.minsync?.diagnostics).toHaveLength(1);
+		const diagnostic = result.minsync?.diagnostics?.[0];
+		expect(result.diagnostics.filter((d) => d.source === "minsync")).toEqual([diagnostic]);
+		expect(diagnostic?.code).toBe(
+			code === "embedder-unavailable" || code === "minsync-lock-held" ? code : "minsync-sync-failed",
+		);
+		if (code !== undefined) expect(diagnostic?.message).toContain(`failure ${attempts} at <path>`);
+		expect(diagnostic?.message).not.toContain("/tmp/index");
+		if (reason !== "lock-held") {
+			expect(diagnostic?.reason).toBe(reason ?? code ?? "unknown failure");
+			expect(diagnostic?.message).toContain("next refresh resumes");
+		}
+	});
+
+	it.each(["reason", "code", "success"] as const)("resets the failure streak on a changed %s", async (change) => {
+		writeSources(8);
+		const binary = join(root, "batched-minsync.mjs");
+		writeBatchedMinSync(binary, join(root, "minsync.log"), join(root, "minsync.counter"));
+		const workspacePath = join(root, ".autorag", "minsync");
+		const agent = makeAgent({ binary, workspacePath });
+		const syncMirrors = agent.syncParsedMirrors.bind(agent);
+		vi.spyOn(agent, "syncParsedMirrors").mockImplementation((force, options) =>
+			syncMirrors(force, { ...options, batchSize: 1 }),
+		);
+		let attempts = 0;
+		const sync = vi.spyOn(agent, "syncMinSync").mockImplementation(async () => {
+			attempts += 1;
+			if (attempts >= 6 || (attempts === 3 && change === "success")) return { ok: true, synced: 1, workspacePath };
+			return {
+				ok: false,
+				synced: 0,
+				workspacePath,
+				reason: attempts === 3 && change === "reason" ? "init-failed" : "check-failed",
+				diagnostic: {
+					code: attempts === 3 && change === "code" ? "migration-required" : "sync-failed",
+					message: "failed",
+				},
+			};
+		});
+		const result = await agent.refresh(false, { methods: ["minsync"] });
+		expect(sync).toHaveBeenCalledTimes(8);
+		expect(result.written).toBe(8);
+		expect(result.minsync?.ok).toBe(true);
+		expect(result.minsync?.diagnostics).toBeUndefined();
+		expect(result.diagnostics.filter((d) => d.code === "minsync-sync-failed")).toEqual([]);
+	});
+
+	it.each(["single", "alternating", "alternating-recovered", "recovered", "partial"] as const)(
+		"bounds per-file diagnostics for %s failures",
+		async (scenario) => {
+			const workspacePath = join(root, ".autorag", "minsync");
+			const agent = makeAgent({ binary: "minsync", workspacePath });
+			const batches = scenario === "single" ? 1 : 6;
+			const virtualPaths = Array.from({ length: 100_000 }, (_, index) => `/docs/f${index}.txt`);
+			let attempts = 0;
+			const partialFailure = { path: "/docs/skipped.txt", stage: "embed", error: "cannot embed /tmp/skipped.txt" };
+			const sync = vi.spyOn(agent, "syncMinSync").mockImplementation(async () => {
+				attempts += 1;
+				// Two failures, a success, two more failures, a success: both the cap and streak must reset.
+				if (
+					((scenario === "recovered" || scenario === "partial") && attempts % 3 === 0) ||
+					(scenario === "alternating-recovered" && attempts === batches)
+				) {
+					return {
+						ok: true,
+						synced: 1,
+						workspacePath,
+						...(scenario === "partial" ? { filesFailed: [partialFailure] } : {}),
+					};
+				}
+				return {
+					ok: false,
+					synced: 0,
+					workspacePath,
+					reason: scenario.startsWith("alternating") && attempts % 2 === 0 ? "init-failed" : "check-failed",
+					diagnostic: { code: "sync-failed", message: "exit 1: /tmp/config.toml: invalid compact_target_rows" },
+				};
+			});
+			vi.spyOn(agent, "syncParsedMirrors").mockImplementation(async (_force, options) => {
+				for (let index = 1; index <= batches; index += 1) {
+					const outcome = await options?.onBatch?.({ index, virtualPaths, final: index === batches });
+					expect(outcome?.stop).not.toBe(true);
+					// Let the immediate scripted sync settle before handing over another committed batch.
+					await Promise.resolve();
+				}
+				return {
+					scanned: virtualPaths.length,
+					written: virtualPaths.length,
+					deleted: 0,
+					skipped: 0,
+					indexPath: "",
+					diagnostics: [],
+				};
+			});
+			const result = await agent.refresh(false, { methods: ["minsync"] });
+			expect(sync).toHaveBeenCalledTimes(batches);
+			if (scenario === "recovered" || scenario === "partial" || scenario === "alternating-recovered") {
+				expect(result.minsync?.ok).toBe(true);
+				expect(result.minsync?.diagnostics).toBeUndefined();
+				expect(result.diagnostics.filter((d) => d.code === "minsync-sync-failed")).toEqual([]);
+				expect(result.diagnostics.filter((d) => d.code === "minsync-file-skipped")).toHaveLength(
+					scenario === "partial" ? 1 : 0,
+				);
+			} else {
+				expect(result.minsync?.ok).toBe(false);
+				for (const diagnostics of [result.diagnostics, result.minsync?.diagnostics]) {
+					const failures = diagnostics?.filter((d) => d.code === "minsync-sync-failed");
+					expect(failures).toHaveLength(102);
+					expect(failures?.filter((d) => d.source !== "minsync")).toHaveLength(100);
+					expect(
+						failures?.filter((d) => d.message.includes(`${batches * 100_000 - 100} additional per-file`)),
+					).toHaveLength(1);
+					expect(failures?.find((d) => d.severity === "error")?.message).toBe(
+						"exit 1: <path> invalid compact_target_rows",
+					);
+				}
+			}
+		},
+	);
+
 	it("syncs the first batch while the rest is still being parsed", async () => {
 		const total = DEFAULT_MIRROR_BATCH_SIZE + 5;
 		writeSources(total);
@@ -223,6 +451,37 @@ describe("batched refresh", () => {
 		expect(queryHits(binary, workspacePath)).toBe(total);
 		const results = await method.retrieve("content", { topK: 5 });
 		expect(results.length).toBeGreaterThan(0);
+	});
+
+	it("answers a query while the refresh's second sync runs, and still answers beside a later sync of the built index", async () => {
+		const total = DEFAULT_MIRROR_BATCH_SIZE + 5;
+		writeSources(total);
+		const binary = join(root, "batched-minsync.mjs");
+		const logPath = join(root, "minsync.log");
+		const counterPath = join(root, "minsync.counter");
+		const holdOne = join(root, "hold-one");
+		const holdTwo = join(root, "hold-two");
+		writeBatchedMinSync(binary, logPath, counterPath, { holdFirstSyncPath: holdOne, holdSecondSyncPath: holdTwo });
+		const workspacePath = join(root, ".autorag", "minsync");
+		const method = new MinSyncVectorMethod({ root, binaryPath: binary, workspacePath, autoInstall: false });
+		const agent = makeAgent({ binary, workspacePath });
+
+		const refresh = agent.refresh(true, { methods: ["minsync"], onProgress: releaseWhenParsingEnds(holdOne, total) });
+		// The refresh's second sync starts on an index whose cursor the first one wrote, and waits for this test to release it.
+		await vi.waitFor(() => expect(syncRuns(logPath)).toHaveLength(2), { timeout: 20_000 });
+		expect(existsSync(join(workspacePath, ".minsync", "cursor.json"))).toBe(true);
+		const during = await method.retrieve("content", { topK: 5 });
+		expect(during.length).toBeGreaterThan(0);
+		writeFileSync(holdTwo, "");
+		await refresh;
+
+		// Over: a later sync of the built index is an ordinary sync, and a query still reads beside it.
+		writeFileSync(join(docs, "late.txt"), "late content\n");
+		rmSync(holdTwo, { force: true });
+		const later = agent.syncMinSync(false);
+		await expect(method.retrieve("content", { topK: 5 })).resolves.not.toHaveLength(0);
+		writeFileSync(holdTwo, "");
+		await later;
 	});
 
 	it("continues past a failing MinSync sync and a later sync recovers its files", async () => {
