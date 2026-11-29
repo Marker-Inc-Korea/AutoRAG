@@ -53,15 +53,27 @@ function isPlaceholder(value: string): boolean {
 	return PLACEHOLDER.test(value) || PLACEHOLDER_WORDS.test(value) || /[()]/u.test(value);
 }
 
+const NOT_A_SECRET_SHAPE = [
+	/^(?:[~.]{0,2}\/|[a-z][a-z0-9+.-]*:\/\/|[a-z]:\\)/iu, // path or URL
+	/^\d{4}-\d{2}-\d{2}(?:[T\s]|$)/u, // date or timestamp
+	/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/u, // ENV_VAR_NAME
+	/^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+$/u, // snake_case / kebab-case identifier
+	/^(?:true|false|null|undefined|none)$/iu,
+];
+
 /** A key=value credential: not a placeholder, and shaped like a secret rather than an identifier. */
 function looksLikeCredential(value: string): boolean {
 	if (isPlaceholder(value)) return false;
+	if (NOT_A_SECRET_SHAPE.some((shape) => shape.test(value))) return false;
 	const mixed = /\d/u.test(value) || /[^\w]/u.test(value);
 	const bits = entropy(value);
 	return (mixed && bits >= 2.5) || (value.length >= 24 && bits >= 3.5);
 }
 
-const PASSWORD_VALUE = String.raw`[^\s"'\x60,;]`;
+// A value ends at whitespace, a quote, or a closing bracket, so JSON/YAML/markdown structure survives masking.
+const PASSWORD_VALUE = String.raw`[^\s"'\x60,;)\]}>]`;
+/** `secret`, `secrets`, `client_secret_key`, `access_token_value`: the key ends at the credential word, not a longer identifier. */
+const KEY_TAIL = String.raw`(?:s|[_-]?(?:access[_-]?)?(?:key|token|value|string))?`;
 
 const OTP_WORDS = [
 	"otp",
@@ -72,12 +84,11 @@ const OTP_WORDS = [
 	"one[- ]?time (?:pass(?:word|code)|code|pin)",
 	"(?:verification|security|authentication|authorization|confirmation|login|sign-?in|auth) (?:code|pin)",
 	String.raw`\d[- ]digit (?:code|pin|otp)`,
-	String.raw`your (?:\w+ ){0,2}code`,
+	"your code",
 	String.raw`인증\s?(?:번호|코드)`,
 	String.raw`보안\s?(?:번호|코드)`,
 	String.raw`확인\s?(?:번호|코드)`,
 	String.raw`일회용\s?(?:비밀번호|번호|코드)`,
-	String.raw`승인\s?번호`,
 ].join("|");
 const OTP_GAP = String.raw`(?:[\s:：=\-–\[("'은는이가]|\b(?:is|are|was)\b){0,10}`;
 
@@ -85,12 +96,12 @@ const RULES: readonly Rule[] = [
 	{
 		id: "private-key",
 		keywords: ["-----BEGIN"],
-		regex: /-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[A-Za-z0-9+/=\s]{16,16384}(?:-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----)?/u,
+		regex: /-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[A-Za-z0-9+/=\s:,.-]{16,16384}(?:-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----)?/u,
 	},
 	{
 		id: "anthropic-api-key",
 		keywords: ["sk-ant-"],
-		regex: new RegExp(String.raw`\bsk-ant-[a-z0-9]{2,6}-[A-Za-z0-9_-]{40,200}${TERMINATOR}`, "u"),
+		regex: new RegExp(String.raw`\bsk-ant-[a-z0-9]{2,12}-[A-Za-z0-9_-]{40,200}${TERMINATOR}`, "u"),
 	},
 	{
 		id: "openrouter-api-key",
@@ -118,7 +129,7 @@ const RULES: readonly Rule[] = [
 	{
 		id: "gitlab-token",
 		keywords: ["glpat-"],
-		regex: new RegExp(String.raw`\bglpat-[\w-]{20}${TERMINATOR}`, "u"),
+		regex: new RegExp(String.raw`\bglpat-[\w-]{20,100}${TERMINATOR}`, "u"),
 	},
 	{
 		id: "slack-token",
@@ -225,7 +236,6 @@ const RULES: readonly Rule[] = [
 			"보안",
 			"확인",
 			"일회용",
-			"승인",
 		],
 		regex: new RegExp(
 			String.raw`(?:${OTP_WORDS})${OTP_GAP}(?<sec>\d{4,8})(?!\d)|(?<![\w-])(?<sec2>\d{4,8})(?![\w-])(?=\s+(?:(?:is|as)\s+(?:your|the)\s+(?:\w+\s+){0,3}(?:code|otp|passcode|pin)|to\s+(?:sign[- ]?in|log[- ]?in|verify|authenticate|confirm))\b)`,
@@ -236,7 +246,7 @@ const RULES: readonly Rule[] = [
 		id: "password",
 		keywordsLower: ["password", "passwd", "pwd", "비밀번호", "패스워드", "비번"],
 		regex: new RegExp(
-			String.raw`(?:password|passwd|pwd|비밀번호|패스워드|비번)[\w.-]{0,40}["']?\s*(?:[:：=]|=>|은|는)\s*["']?(?<sec>${PASSWORD_VALUE}{6,200})`,
+			String.raw`(?:password|passwd|pwd|비밀번호|패스워드|비번)s?["']?\s*(?:[:：=]|=>|은|는)\s*["']?(?<sec>${PASSWORD_VALUE}{6,200})`,
 			"iu",
 		),
 		accept: looksLikeCredential,
@@ -255,7 +265,7 @@ const RULES: readonly Rule[] = [
 			"private_key",
 		],
 		regex: new RegExp(
-			String.raw`(?:secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w.-]{0,40}["']?\s*(?:[:：=]|=>)\s*["']?(?<sec>${PASSWORD_VALUE}{8,200})`,
+			String.raw`(?:secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)${KEY_TAIL}["']?\s*(?:[:：=]|=>)\s*["']?(?<sec>${PASSWORD_VALUE}{8,200})`,
 			"iu",
 		),
 		accept: looksLikeCredential,

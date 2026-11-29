@@ -426,7 +426,11 @@ function parseFingerprint(options: ParsedMirrorSyncOptions): string {
 		return value;
 	};
 	return createHash("sha256")
-		.update(JSON.stringify(stable({ format: 1, parser: outputParserOptions(options.parserOptions) })))
+		.update(
+			JSON.stringify(
+				stable({ format: 1, redact: secretRedactionEnabled(), parser: outputParserOptions(options.parserOptions) }),
+			),
+		)
 		.digest("hex");
 }
 

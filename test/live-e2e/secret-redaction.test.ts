@@ -58,7 +58,14 @@ async function startSpyProxy(upstreamBase: string): Promise<SpyProxy> {
 			if (lower === "host" || lower === "content-length" || lower === "connection") continue;
 			headers.set(key, Array.isArray(value) ? value.join(", ") : value);
 		}
-		const target = `${upstreamBase}${req.url ?? ""}`;
+		// Only forward the model API's own paths; anything else never leaves the loopback proxy.
+		const path = req.url ?? "";
+		if (!/^\/[A-Za-z0-9/_.-]{1,100}$/u.test(path) || path.includes("..")) {
+			res.statusCode = 400;
+			res.end("unsupported path");
+			return;
+		}
+		const target = `${upstreamBase}${path}`;
 		const upstream = await fetch(target, {
 			method: req.method ?? "POST",
 			headers,

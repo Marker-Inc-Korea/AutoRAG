@@ -14,7 +14,7 @@ import { DatasourceChunkStore } from "../../src/datasource/chunk-store.ts";
 import { createHttpEmbedder } from "../../src/embedding/http-embedder.ts";
 import { loadMirrorIndex, syncParsedMirrors } from "../../src/mirror/index.ts";
 import { createDefaultParserRegistry } from "../../src/parser/index.ts";
-import { redactMessages, withSecretRedaction } from "../../src/privacy/apply.ts";
+import { redactMessages, redactValue, withSecretRedaction } from "../../src/privacy/apply.ts";
 import { OpenRouterReranker } from "../../src/retrieval/rerank.ts";
 
 // Built dynamically so no literal credential sits in test source.
@@ -299,5 +299,21 @@ describe("indexing and retrieval redaction", () => {
 		} finally {
 			registration.unregister();
 		}
+	});
+});
+
+describe("redactValue: payload keys and binary values", () => {
+	it("masks a plain `data` field but leaves a binary block's base64 alone", () => {
+		const out = redactValue({
+			data: AWS_KEY,
+			image: { type: "image", data: "QUtJQQ==", mimeType: "image/png" },
+		}) as { data: string; image: { data: string } };
+		expect(out.data).toBe("[REDACTED:aws-access-token]");
+		expect(out.image.data).toBe("QUtJQQ==");
+	});
+
+	it("does not walk or flatten buffers and dates", () => {
+		const value = { buf: new Uint8Array(100_000), date: new Date(0) };
+		expect(redactValue(value)).toBe(value);
 	});
 });

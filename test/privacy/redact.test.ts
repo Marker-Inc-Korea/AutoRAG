@@ -153,3 +153,34 @@ describe("redactSecrets: latency", () => {
 		expect(performance.now() - t).toBeLessThan(500);
 	});
 });
+
+describe("redactSecrets: regressions found in review", () => {
+	const pw = ["MyS3", "cret!99"].join("");
+	it.each([
+		"token_count: 12345678",
+		"tokenizer: cl100k_base",
+		"token_path: /Users/me/.config/app/token.json",
+		"token_expires_at: 2026-12-31T00:00:00Z",
+		"api_key_env: AUTORAG_OPENROUTER_API_KEY",
+		"카드 승인번호: 12345678",
+		"your zip code 90210",
+		"secretariat: 2026-11-29",
+	])("leaves identifier-like or non-OTP text %j unchanged", (text) => {
+		expect(redactSecrets(text)).toBe(text);
+	});
+
+	it("masks a bracketed password without eating the closing bracket", () => {
+		expect(redactSecrets(`(password=${pw})`)).toBe("(password=[REDACTED:password])");
+		expect(redactSecrets(`{password: ${pw}}`)).toBe("{password: [REDACTED:password]}");
+		expect(redactSecrets(`{"token": "q8Zr2LmW0xYt5VbN"}`)).toBe(`{"token": "[REDACTED:generic-secret]"}`);
+	});
+
+	it("masks admin-scoped Anthropic keys, long GitLab tokens, and encrypted PEM keys", () => {
+		const anthropic = `sk-ant-admin01-${"Ab1-".repeat(20)}`;
+		const gitlab = `glpat-${"aB3-".repeat(10)}`;
+		const pem = `${"-----"}BEGIN RSA PRIVATE KEY${"-----"}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,ABCDEF0123\n\n${"MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn".repeat(4)}\n${"-----"}END RSA PRIVATE KEY${"-----"}`;
+		for (const secret of [anthropic, gitlab, pem]) {
+			expect(redactSecrets(`x ${secret} y`)).not.toContain(secret.slice(20, 60));
+		}
+	});
+});

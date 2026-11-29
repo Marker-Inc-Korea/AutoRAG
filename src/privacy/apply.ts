@@ -11,7 +11,6 @@ const SKIP_KEYS = new Set([
 	"toolName",
 	"name",
 	"mimeType",
-	"data",
 	"thinkingSignature",
 	"thoughtSignature",
 	"textSignature",
@@ -20,6 +19,16 @@ const SKIP_KEYS = new Set([
 	"model",
 	"stopReason",
 ]);
+
+/** `data` is opaque only on a binary block (`{ type: "image", data, mimeType }`); elsewhere it is ordinary payload. */
+function isBinaryBlock(record: Record<string, unknown>): boolean {
+	return typeof record.data === "string" && typeof record.mimeType === "string";
+}
+
+function isPlainObject(value: object): boolean {
+	const proto = Object.getPrototypeOf(value);
+	return proto === Object.prototype || proto === null;
+}
 
 /**
  * Recursively masks secrets in strings inside an arbitrary JSON-like value. Returns the original
@@ -39,12 +48,15 @@ export function redactValue<T>(value: T): T {
 		}
 		return (changed ? next : value) as T;
 	}
+	// Buffers, typed arrays, dates and class instances are not prose; walking them is slow and would flatten them.
+	if (!isPlainObject(value)) return value;
 	const record = value as Record<string, unknown>;
+	const binary = isBinaryBlock(record);
 	let changed = false;
 	const next: Record<string, unknown> = {};
 	for (const key of Object.keys(record)) {
 		const item = record[key];
-		const masked = SKIP_KEYS.has(key) ? item : redactValue(item);
+		const masked = SKIP_KEYS.has(key) || (binary && key === "data") ? item : redactValue(item);
 		next[key] = masked;
 		if (masked !== item) changed = true;
 	}
