@@ -91,6 +91,7 @@ export {
 	createAutoRAGMcpServer,
 } from "./mcp/server.ts";
 export * from "./memory/index.ts";
+export type { SendApprovalDecision, SendApprovalRequest, SendApprover } from "./messaging/approvers.ts";
 export * from "./minsync/index.ts";
 export * from "./mirror/index.ts";
 export * from "./parser/index.ts";
