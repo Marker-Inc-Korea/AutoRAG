@@ -29,6 +29,30 @@ The agent can send a message out of your machine when you ask it to: "tell the o
 
 Channel kinds each document their own fields in their own section below as they ship.
 
+## `himalaya`: your own mailbox
+
+The agent sends email from the mailbox you already connected for search. Mail search (`mailcrawl`) and this channel
+share one [Himalaya](https://github.com/pimalaya/himalaya) account, so one login gives both: read and write.
+
+```json
+{ "kind": "himalaya", "account": "gmail" }
+```
+
+| Field | |
+|---|---|
+| `account` | The Himalaya account name (`himalaya account list`), the same one your `mailcrawl` connection uses. |
+| `mode` | `send` (default) sends the message. `draft` only saves it to your Drafts mailbox and sends nothing; you send it yourself. |
+| `binaryPath` | Optional path to `himalaya`. |
+| `himalayaConfig` | Optional Himalaya config file, if it is not in Himalaya's default place. |
+
+There is no secret here. The account's password stays where Himalaya keeps it (its `password.command`, normally the
+OS keychain) and AutoRAG never reads it.
+
+Each send takes `to` (1-10 addresses) and a one-line `subject`. The mail goes out from your own address, so the
+approval dialog is the only thing between the model and your name: read the recipients and the text. Success needs
+Himalaya's receipt to say the message was sent; anything else is reported as unconfirmed, and a failure shows
+Himalaya's own error. A copy lands in your Sent mailbox the way Himalaya is configured to keep one.
+
 ## Approval
 
 Every send is shown to you before it goes, one message at a time, with the channel, recipients, subject, and the

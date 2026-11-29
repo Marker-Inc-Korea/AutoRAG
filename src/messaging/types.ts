@@ -41,8 +41,26 @@ export class MessagingConfigError extends MessagingError {
 	}
 }
 
-/** What a channel needs from the host: the environment its secrets are named in, and the HTTP client. */
+/** The result of running a program: what {@link ChannelRuntime.exec} hands back. */
+export interface ExecResult {
+	readonly ok: boolean;
+	readonly stdout: string;
+	readonly stderr: string;
+	readonly code: number | null;
+	readonly timedOut?: boolean;
+}
+
+/** What a channel needs from the host: the environment its secrets are named in, the HTTP client, and a way to run a program. */
 export interface ChannelRuntime {
 	readonly env: Readonly<Record<string, string | undefined>>;
 	readonly fetch: typeof fetch;
+	/**
+	 * Runs a program with no shell (`args` are argv, never parsed). Channels that drive a CLI (Himalaya) use it;
+	 * absent means the real process runner. Tests replace it.
+	 */
+	readonly exec?: (
+		command: string,
+		args: readonly string[],
+		options: { readonly timeoutMs?: number; readonly signal?: AbortSignal },
+	) => Promise<ExecResult>;
 }
