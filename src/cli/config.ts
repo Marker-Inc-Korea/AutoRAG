@@ -21,6 +21,7 @@ import {
 import type { DecompositionModel } from "../agent/query-decomposition.ts";
 import type { SearchDocumentDiagnostic } from "../agent/search-documents.ts";
 import { SLLM_BACKEND, type SllmDecisionModel } from "../agent/sllm-decision.ts";
+import { refreshDazziCatalog } from "../cloud/catalog-refresh.ts";
 import {
 	DAZZI_INPUT_LIMITS,
 	PROVIDER_ID as DAZZI_PROVIDER_ID,
@@ -2225,6 +2226,25 @@ function getModelRuntime(agentDir: string): Promise<ModelRuntime> {
 	return created;
 }
 
+/**
+ * A hosted-plan model the server added after this runtime loaded its snapshot is not in the cached
+ * catalog, and a long-lived process (the app, the daemon, a TUI) keeps that runtime for its lifetime.
+ * Before reporting it unknown, ask the server for the list once (bounded, throttled; signed out or
+ * offline it asks nothing or falls back to the snapshot). A model the runtime already lists never
+ * costs a request.
+ */
+async function refreshDazziCatalogIfMissing(
+	runtime: ModelRuntime,
+	reference: AgentModelConfig | undefined,
+	agentDir: string,
+): Promise<void> {
+	if (reference === undefined || reference.provider !== DAZZI_PROVIDER_ID) return;
+	// A model with its own `baseUrl` is built from the config, not looked up in the catalog.
+	if (isConfiguredEndpoint(reference)) return;
+	if (runtime.getModel(DAZZI_PROVIDER_ID, reference.id) !== undefined) return;
+	await refreshDazziCatalog(runtime, agentDir);
+}
+
 export async function resolveModel(config: CliConfig, options: ResolveAgentModelOptions = {}): Promise<Model<Api>> {
 	if (!config.model) {
 		throw new ConfigError(
@@ -2232,6 +2252,7 @@ export async function resolveModel(config: CliConfig, options: ResolveAgentModel
 		);
 	}
 	const runtime = options.runtime ?? (await getModelRuntime(resolveAgentDir(options)));
+	await refreshDazziCatalogIfMissing(runtime, config.model, resolveAgentDir(options));
 	return resolveRegisteredModel(runtime, config.model);
 }
 
@@ -2446,6 +2467,7 @@ async function resolveAgentModelCore(
 	const env = options.env ?? process.env;
 	const runtime = options.runtime ?? (await getModelRuntime(resolveAgentDir(options)));
 	const modelRef = config.model;
+	await refreshDazziCatalogIfMissing(runtime, modelRef, resolveAgentDir(options));
 
 	// 1. Explicit OpenAI-compatible endpoint in config wins over pi credentials.
 	if (modelRef !== undefined && isConfiguredEndpoint(modelRef)) {
