@@ -2832,6 +2832,41 @@ dimension = 1536
 		expect((rewritten.vectorstore?.options as { dimension?: number } | undefined)?.dimension).toBe(1536);
 	});
 
+	it("writes the managed file-size limit into [sync] and leaves the rest of it alone", () => {
+		mkdirSync(join(minsyncWorkspace, ".minsync"), { recursive: true });
+		writeFileSync(
+			minSyncConfigPath(minsyncWorkspace),
+			`[embedder]
+id = "native-multimodal:google/embeddinggemma-2"
+
+[sync]
+batch_files = 7
+max_file_bytes = 67108864
+`,
+		);
+
+		rewriteEmbedderConfig(
+			minsyncWorkspace,
+			{ id: "native-multimodal:google/embeddinggemma-2" },
+			{ maxFileBytes: 2147483648 },
+		);
+
+		const rewritten = parse(readFileSync(minSyncConfigPath(minsyncWorkspace), "utf8")) as Record<
+			string,
+			Record<string, unknown>
+		>;
+		expect(rewritten.sync?.max_file_bytes).toBe(2147483648);
+		expect(rewritten.sync?.batch_files).toBe(7);
+
+		// Not asked for: the section is left as it is, and is not created.
+		rewriteEmbedderConfig(minsyncWorkspace, { id: "native-multimodal:google/embeddinggemma-2" }, {});
+		const again = parse(readFileSync(minSyncConfigPath(minsyncWorkspace), "utf8")) as Record<
+			string,
+			Record<string, unknown>
+		>;
+		expect(again.sync?.max_file_bytes).toBe(2147483648);
+	});
+
 	it("strips base_url and prefixes when switching to native embedding", () => {
 		mkdirSync(join(minsyncWorkspace, ".minsync"), { recursive: true });
 		writeFileSync(

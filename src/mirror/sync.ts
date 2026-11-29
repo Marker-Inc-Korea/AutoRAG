@@ -23,6 +23,7 @@ import {
 	workerParserOptions,
 } from "../parser/isolated.ts";
 import { KORDOC_IMAGE_EXTENSIONS } from "../parser/kordoc.ts";
+import { DEFAULT_MAX_MEDIA_BYTES } from "../parser/media-metadata.ts";
 import { ocrImageTooSmallMessage } from "../parser/ocr-engines.ts";
 import type { ParserRegistry } from "../parser/registry.ts";
 import { normalizeMarkdown } from "../parser/text.ts";
@@ -52,12 +53,6 @@ import {
 
 /** Refuse to fully load/parse sources larger than this. Keeps Node heap stable on home folders. */
 export const DEFAULT_MAX_SOURCE_BYTES = 50 * 1024 * 1024;
-
-/**
- * Largest standalone audio or video file that enters the mirror. Its bytes are never loaded here (MinSync
- * reads the staged original), so the limit is about disk reads and embedding time, not parse memory.
- */
-export const DEFAULT_MAX_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
 
 /** A refresh may delete at most this share of the indexed documents (above {@link MASS_DELETE_FLOOR}). */
 export const DEFAULT_MAX_DELETE_RATIO = 0.3;

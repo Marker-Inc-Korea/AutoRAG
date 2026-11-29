@@ -9,6 +9,12 @@ export const STANDALONE_VIDEO_EXTENSIONS = [".mp4", ".m4v", ".mov", ".mkv", ".we
 
 export type MediaKind = "audio" | "video";
 
+/**
+ * Largest standalone audio or video file that is indexed. The file's bytes are never loaded into a parse
+ * worker (MinSync reads the staged original), so the limit is about disk reads and embedding time.
+ */
+export const DEFAULT_MAX_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
+
 /** The kind of media `virtualPath` names, by extension; `undefined` for anything else. */
 export function mediaKindOfPath(virtualPath: string): MediaKind | undefined {
 	const ext = extname(virtualPath).toLowerCase();

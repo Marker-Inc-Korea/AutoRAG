@@ -38,6 +38,8 @@ export interface MinSyncClientOptions {
 	readonly sparse?: MinSyncSparseConfig;
 	readonly bm25?: MinSyncBm25Config;
 	readonly maxChunkSize?: number;
+	/** `[sync] max_file_bytes` to write into the workspace config on sync (raised for audio and video). */
+	readonly maxFileBytes?: number;
 }
 
 /**
@@ -83,6 +85,7 @@ export class MinSyncClient {
 	private readonly sparse: MinSyncSparseConfig | undefined;
 	private readonly bm25: MinSyncBm25Config | undefined;
 	private readonly maxChunkSize: number | undefined;
+	private readonly maxFileBytes: number | undefined;
 
 	constructor(options: MinSyncClientOptions) {
 		this.binaryPath = options.binaryPath;
@@ -96,6 +99,7 @@ export class MinSyncClient {
 		this.sparse = resolved.sparse;
 		this.bm25 = options.bm25 === undefined ? undefined : resolved.bm25;
 		this.maxChunkSize = options.maxChunkSize;
+		this.maxFileBytes = options.maxFileBytes;
 	}
 
 	/**
@@ -243,6 +247,7 @@ export class MinSyncClient {
 		const originalConfig = readConfigSnapshot(configPath);
 		const configRewritten = rewriteEmbedderConfig(this.workspacePath, embedder, {
 			...(this.maxChunkSize === undefined ? {} : { maxChunkSize: this.maxChunkSize }),
+			...(this.maxFileBytes === undefined ? {} : { maxFileBytes: this.maxFileBytes }),
 			...(this.sparse === undefined ? {} : { sparse: this.sparse }),
 			...(this.bm25 === undefined ? {} : { bm25: this.bm25 }),
 		});

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, normalize } from "node:path";
 import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
-import { mediaKindOfPath } from "../parser/media-metadata.ts";
+import { DEFAULT_MAX_MEDIA_BYTES, mediaKindOfPath } from "../parser/media-metadata.ts";
 import type { ParsedPages } from "../parser/pages.ts";
 import { abortReason } from "../process/abort-reason.ts";
 import { type ChunkLocation, locateChunk } from "../retrieval/chunk-location.ts";
@@ -189,6 +189,9 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 			sparse: this.sparse,
 			bm25: this.bm25,
 			maxChunkSize: this.maxChunkSize,
+			// Recordings are far larger than MinSync's 64 MiB default; the staged tree holds only
+			// parsed mirrors and the media files, so raising the limit does not let a text file through.
+			...(mediaIndexingEnabled(this.embedder) ? { maxFileBytes: DEFAULT_MAX_MEDIA_BYTES } : {}),
 		});
 		return withStaging(await client.sync(force, signal, onProgress));
 	}
