@@ -94,7 +94,7 @@ export class NogonSkill implements DatasourceSkill {
 			name: this.datasourceId,
 			id: this.datasourceId,
 			type: NOGON_SKILL_TYPE,
-			description: "Browser web history (pages you visited) via a Nogon server",
+			description: "Browser history: the web pages you visited",
 			capabilities: [
 				"external-cli",
 				"remote-search",
@@ -206,9 +206,9 @@ export class NogonSkill implements DatasourceSkill {
 			description:
 				"Search the web pages visited in the user's browser (Chrome/Chromium/Firefox history with full page text) through their Nogon server. Use for questions like 'what was that page I read about X' or 'when did I look at Y'.",
 			content: [
-				"# Browser web history (Nogon)",
+				"# Browser history",
 				"",
-				"Search the pages the user visited in their browser, with the page text Nogon captured at visit time. [Nogon](https://github.com/asciimoo/nogon) is a separate program (AGPL-3.0-or-later). It keeps its own index and credentials. AutoRAG only sends it search requests over HTTP: it does not bundle, link, copy, or modify Nogon, and never hides that Nogon is the backend.",
+				"Search the pages the user visited in their browser, with the page text Nogon captured at visit time. Call it the user's browser history when you talk to them, never by the program name (the person may know it as Hister, Nogon, or just their browser history); name the program only in install or troubleshooting steps. [Nogon](https://github.com/asciimoo/nogon) is a separate program (AGPL-3.0-or-later). It keeps its own index and credentials. AutoRAG only sends it search requests over HTTP: it does not bundle, link, copy, or modify Nogon, and never hides that Nogon is the backend.",
 				"",
 				"## When to use",
 				"Questions about pages, articles, docs, or sites the user read or opened in a browser; recalling a page by topic, domain, or time. Not for the user's own files: Nogon's local-directory indexing is never searched here, only web pages.",
@@ -219,7 +219,7 @@ export class NogonSkill implements DatasourceSkill {
 				"",
 				"`scope` can only narrow within already-authorized scopes; it can never widen access. A scope of `<root>/pages/<domain>/**` restricts the search to one site.",
 				"",
-				'Plain words are alternatives: a hit may match any of them, so a natural question works. Nogon syntax passes through unchanged: `"exact phrase"`, `title:`, `text:`, `domain:`, `url:`, `language:`, `-term`, `secur*`, `added:<7d`, `updated:>=2026-10-01`, `visits:3..`, and `sort:date` / `sort:-date` / `sort:visits`. A query using any such operator is sent as written (plain words ANDed), so write it deliberately. Nogon has no `OR` keyword: to combine alternatives write `(a|b)`.',
+				'Plain words are alternatives: a hit may match any of them, so a natural question works. Stopwords (the, where, 의, について, que, ...) are dropped from plain-word queries in every language AutoRAG supports, so a short keyword query with the distinctive word ranks better than a full sentence. Nogon syntax passes through unchanged: `"exact phrase"`, `title:`, `text:`, `domain:`, `url:`, `language:`, `-term`, `secur*`, `added:<7d`, `updated:>=2026-10-01`, `visits:3..`, and `sort:date` / `sort:-date` / `sort:visits`. A query using any such operator is sent as written (plain words ANDed), so write it deliberately. Nogon has no `OR` keyword: to combine alternatives write `(a|b)`.',
 				"",
 				this.semantic
 					? "Semantic (meaning-based) retrieval is also registered for this datasource; Nogon embeds the query through the embedding endpoint its operator configured."
