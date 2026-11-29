@@ -1584,7 +1584,12 @@ export class AutoRAGAgent {
 			...(options.approveSend === undefined ? {} : { approveSend: options.approveSend }),
 			...(outboundChannels === undefined
 				? {}
-				: { describeChannel: (channel: string) => outboundChannels.get(channel)?.describe() }),
+				: {
+						describeChannel: (channel: string) => {
+							const found = outboundChannels.get(channel);
+							return found === undefined ? undefined : (found.whereTo?.() ?? found.describe());
+						},
+					}),
 			// The self-configuration turn edits AutoRAG's own config at the user's request.
 			...(this.selfConfig === undefined ? {} : { trustedPaths: [resolve(this.selfConfig.configPath)] }),
 		});

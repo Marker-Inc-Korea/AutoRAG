@@ -28,7 +28,8 @@ beforeEach(() => {
 			id,
 			kind: "echo",
 			addressing: "fixed",
-			describe: () => "echo test channel",
+			describe: () => "echo test channel; needs nothing (this part is for the model)",
+			whereTo: () => "the echo room",
 			async send(message) {
 				sent.push({ channel: id, text: message.text });
 				return { destination: "echo-room", ids: ["e1"] };
@@ -161,7 +162,8 @@ describe("agent registration", () => {
 			},
 		});
 		await agent.searchDocuments("tell the ops channel the deploy finished");
-		expect(seen).toEqual([{ channel: "ops", destination: "echo test channel", text: "deploy finished" }]);
+		// The person sees where it goes (whereTo), not the model's usage notes (describe).
+		expect(seen).toEqual([{ channel: "ops", destination: "the echo room", text: "deploy finished" }]);
 		expect(sent).toEqual([{ channel: "ops", text: "deploy finished" }]);
 	});
 
