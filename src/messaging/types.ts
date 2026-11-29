@@ -22,6 +22,12 @@ export interface OutboundChannel {
 	readonly addressing: "fixed" | "recipient";
 	/** One line for the model and the approval dialog: kind and destination, never a secret. */
 	describe(): string;
+	/**
+	 * One line for the person in the approval card: where this goes and from whom ("your own mailbox, Himalaya account
+	 * gmail"). No usage notes for the model: `describe()` is the model's text and may say how to call the channel.
+	 * Absent: the card falls back to `describe()`.
+	 */
+	whereTo?(): string;
 	send(message: OutboundMessage, signal?: AbortSignal): Promise<SendReceipt>;
 }
 

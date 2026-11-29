@@ -108,6 +108,16 @@ describe("himalaya channel", () => {
 		expect(ch.describe()).toMatch(/"to" and "subject"/);
 	});
 
+	it("gives the person a line without the model's usage notes", () => {
+		const send = channel(stub().exec);
+		expect(send.whereTo?.()).toBe('your own mailbox (Himalaya account "gmail")');
+		expect(send.whereTo?.()).not.toMatch(/needs|"to"|"subject"/);
+		const draft = channel(stub().exec, { ...valid, mode: "draft" });
+		expect(draft.whereTo?.()).toMatch(/a draft in your own mailbox/i);
+		expect(draft.whereTo?.()).toMatch(/not sent/i);
+		expect(draft.whereTo?.()).not.toMatch(/needs|"to"|"subject"/);
+	});
+
 	it("says in draft mode that nothing is sent", () => {
 		const ch = channel(stub().exec, { ...valid, mode: "draft" });
 		expect(ch.describe()).toMatch(/draft/i);

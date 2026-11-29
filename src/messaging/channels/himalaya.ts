@@ -110,6 +110,10 @@ export const himalayaKind: ChannelKind<HimalayaChannelConfig> = {
 			id,
 			kind: "himalaya",
 			addressing: "recipient",
+			whereTo: () =>
+				draft
+					? `a draft in your own mailbox (Himalaya account "${config.account}"), not sent`
+					: `your own mailbox (Himalaya account "${config.account}")`,
 			describe: () =>
 				draft
 					? `drafts in your own mailbox (Himalaya account "${config.account}"); nothing is sent, you send it yourself; needs "to" and "subject"`
