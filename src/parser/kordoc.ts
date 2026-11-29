@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { parse as kordocParse } from "kordoc";
 import { ParseError } from "./errors.ts";
 import { alignPages, type PageMode } from "./pages.ts";
-import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
+import { type ParseDiagnostic, type ParseFileInput, type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
 /**
  * The installed kordoc release. Its `exports` map hides `package.json`, so the manifest is read
@@ -74,6 +75,11 @@ export type KordocParseResult = KordocParseSuccess | KordocParseFailure;
 
 export interface KordocParseCallOptions {
 	readonly ocr?: boolean | "force" | KordocOcrProvider;
+	/**
+	 * Set, with empty `bytes`, when the parse function was asked to read the document itself. Only a parse
+	 * function that declared {@link KordocParserOptions.parseFromPath} is ever called this way.
+	 */
+	readonly sourcePath?: string;
 }
 
 /** Injection seam: the real kordoc `parse`, or a stub in tests. */
@@ -85,6 +91,12 @@ export interface KordocParserOptions {
 	/** Also claim standalone image files; kordoc OCRs them whenever it parses them, so this follows the OCR switch. */
 	readonly images?: boolean;
 	readonly parse?: KordocParseFn;
+	/**
+	 * The injected `parse` reads `options.sourcePath` itself when it receives empty bytes. A large file is then
+	 * parsed without the refresh holding it or copying it into the host's own parse worker. Leave it off for a
+	 * parse function that only reads `bytes`: it keeps receiving the file's bytes.
+	 */
+	readonly parseFromPath?: boolean;
 }
 
 /**
@@ -105,7 +117,9 @@ function toKordocInput(bytes: Uint8Array): Buffer {
 }
 
 const defaultParse: KordocParseFn = async (bytes, options) => {
-	const result = await kordocParse(toKordocInput(bytes), {
+	const input =
+		options.sourcePath !== undefined && bytes.byteLength === 0 ? await readFile(options.sourcePath) : bytes;
+	const result = await kordocParse(toKordocInput(input), {
 		// Plain markdown keeps heading/list/table structure while dropping image
 		// placeholders and inline styling: kordoc's documented indexing/RAG profile.
 		plain: true,
@@ -142,29 +156,37 @@ export class KordocParser extends Parser {
 
 	readonly #parse: KordocParseFn;
 	readonly #ocr: KordocParserOptions["ocr"];
+	readonly #readsPaths: boolean;
 
 	constructor(options: KordocParserOptions = {}) {
 		super();
 		this.#parse = options.parse ?? defaultParse;
 		this.#ocr = options.ocr;
+		this.#readsPaths = options.parse === undefined || options.parseFromPath === true;
 		this.extensions =
 			options.images === true ? [...KORDOC_EXTENSIONS, ...KORDOC_IMAGE_EXTENSIONS] : KORDOC_EXTENSIONS;
 	}
 
 	async parse(input: ParseInput): Promise<ParseOutput> {
+		return this.#run(input.virtualPath, input.bytes, { ocr: this.#ocr });
+	}
+
+	/** By path when the parse function reads paths (the default one does); otherwise the bytes are read here. */
+	override async parseFile(input: ParseFileInput): Promise<ParseOutput> {
+		if (!this.#readsPaths) return super.parseFile(input);
+		return this.#run(input.virtualPath, new Uint8Array(0), { ocr: this.#ocr, sourcePath: input.sourcePath });
+	}
+
+	async #run(virtualPath: string, bytes: Uint8Array, callOptions: KordocParseCallOptions): Promise<ParseOutput> {
 		let result: KordocParseResult;
 		try {
-			result = await this.#parse(input.bytes, { ocr: this.#ocr });
+			result = await this.#parse(bytes, callOptions);
 		} catch (cause) {
-			throw new ParseError(this.name, input.virtualPath, cause);
+			throw new ParseError(this.name, virtualPath, cause);
 		}
 
 		if (!result.success) {
-			throw new ParseError(
-				this.name,
-				input.virtualPath,
-				new Error(`${result.code ?? "PARSE_ERROR"}: ${result.error}`),
-			);
+			throw new ParseError(this.name, virtualPath, new Error(`${result.code ?? "PARSE_ERROR"}: ${result.error}`));
 		}
 
 		const diagnostics: ParseDiagnostic[] = (result.warnings ?? []).map((warning) => ({

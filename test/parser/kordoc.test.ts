@@ -1,4 +1,7 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createDefaultParserRegistry } from "../../src/parser/defaults.ts";
 import { ParseError } from "../../src/parser/errors.ts";
@@ -138,5 +141,67 @@ describe("KordocParser failure transparency", () => {
 				message: "BROKEN_ZIP_RECOVERY: 손상된 zip을 복구했습니다.",
 			},
 		]);
+	});
+});
+
+describe("KordocParser parseFile", () => {
+	const ok = { success: true as const, fileType: "pdf", markdown: "# big\n\nbody" };
+
+	it("reads the file here and hands bytes to an injected parse function that does not read paths", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "autorag-kordoc-file-"));
+		try {
+			const file = join(dir, "a.pdf");
+			writeFileSync(file, "%PDF-1.4 four");
+			const calls: Array<{ bytes: number; sourcePath: string | undefined }> = [];
+			const parser = new KordocParser({
+				parse: async (bytes, options) => {
+					calls.push({ bytes: bytes.byteLength, sourcePath: options.sourcePath });
+					return ok;
+				},
+			});
+			await parser.parseFile({ virtualPath: "/docs/a.pdf", sourcePath: file });
+			expect(calls).toEqual([{ bytes: 13, sourcePath: undefined }]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("passes only the path, with no bytes, to a parse function that declares it reads paths", async () => {
+		const calls: Array<{ bytes: number; sourcePath: string | undefined }> = [];
+		const parser = new KordocParser({
+			parseFromPath: true,
+			parse: async (bytes, options) => {
+				calls.push({ bytes: bytes.byteLength, sourcePath: options.sourcePath });
+				return ok;
+			},
+		});
+		const output = await parser.parseFile({ virtualPath: "/docs/a.pdf", sourcePath: "/never/read/by/us.pdf" });
+		expect(calls).toEqual([{ bytes: 0, sourcePath: "/never/read/by/us.pdf" }]);
+		expect(output.markdown).toContain("body");
+	});
+
+	it("keeps the in-memory call free of a path, so an existing parse function sees what it always saw", async () => {
+		const calls: Array<string | undefined> = [];
+		const parser = new KordocParser({
+			parseFromPath: true,
+			parse: async (_bytes, options) => {
+				calls.push(options.sourcePath);
+				return ok;
+			},
+		});
+		await parser.parse({ virtualPath: "/docs/a.pdf", sourcePath: "/x/a.pdf", bytes: new Uint8Array([1]) });
+		expect(calls).toEqual([undefined]);
+	});
+
+	it("parses a real document by path with the default parse function", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "autorag-kordoc-file-"));
+		try {
+			const file = join(dir, "a.docx");
+			writeFileSync(file, await createDocxFixture("By path marker beta"));
+			const output = await new KordocParser().parseFile({ virtualPath: "/docs/a.docx", sourcePath: file });
+			expect(output.markdown).toContain("By path marker beta");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
