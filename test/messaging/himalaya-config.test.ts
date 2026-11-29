@@ -41,9 +41,9 @@ describe("himalaya in config.json", () => {
 	});
 
 	it("rejects a secret placed in the config as a config error that never echoes it", () => {
-		const attempt = () => load({ channels: { mail: { ...mail, password: "hunter2-SECRET" } } });
+		const attempt = () => load({ channels: { mail: { ...mail, password: "not-a-real-credential" } } });
 		expect(attempt).toThrow(ConfigError);
 		expect(attempt).toThrow(/messaging\.channels\.mail\.password is not a recognized field/);
-		expect(attempt).not.toThrow(/hunter2/);
+		expect(attempt).not.toThrow(/not-a-real-credential/);
 	});
 });
