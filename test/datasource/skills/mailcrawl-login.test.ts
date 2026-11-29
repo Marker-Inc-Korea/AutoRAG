@@ -453,6 +453,17 @@ describe("connectMail: the machine", () => {
 		expect(readJson(paths().autoragConfig).datasources.mailcrawl).toBeDefined();
 	});
 
+	it("treats a mailcrawl that cannot be started like a missing one: a warning, not a failed login", async () => {
+		const m = machine();
+		const run: LoginRunner = async (command, args, options) => {
+			if (command === "mailcrawl") throw Object.assign(new Error("spawn mailcrawl EACCES"), { code: "EACCES" });
+			return m.run(command, args, options);
+		};
+		const report = await connectMail(base(), { run, platform: "darwin", env: {}, home: root });
+		expect(report.warnings.join("\n")).toMatch(/mailcrawl could not be started.*EACCES/s);
+		expect(readJson(paths().autoragConfig).datasources.mailcrawl).toBeDefined();
+	});
+
 	it("explains Windows honestly instead of storing a password anywhere else", async () => {
 		await expect(connectMail(base(), { run: machine().run, platform: "win32", env: {}, home: root })).rejects.toThrow(
 			/Windows.*not supported yet/is,

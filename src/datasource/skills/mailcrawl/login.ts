@@ -393,9 +393,11 @@ export async function connectMail(options: ConnectMailOptions, deps: ConnectMail
 	try {
 		await run(options.mailcrawlBinary ?? "mailcrawl", ["--help"]);
 	} catch (error) {
-		if (!isMissing(error)) throw error;
+		// mailcrawl is the read half only: a login that sends fine must not die because search is not ready yet.
 		warnings.push(
-			`mailcrawl is not installed, so mail cannot be indexed for search yet. Install it with: ${MAILCRAWL_INSTALL}`,
+			isMissing(error)
+				? `mailcrawl is not installed, so mail cannot be indexed for search yet. Install it with: ${MAILCRAWL_INSTALL}`
+				: `mailcrawl could not be started (${error instanceof Error ? error.message : String(error)}), so mail cannot be indexed for search yet. Reinstall it with: ${MAILCRAWL_INSTALL}`,
 		);
 	}
 
