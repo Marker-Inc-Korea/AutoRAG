@@ -38,7 +38,9 @@ import {
 	DEFAULT_MCP_SNIPPET_CHARS,
 	executeMcpGrep,
 	executeMcpRead,
+	MAX_MCP_READ_LIMIT,
 	resolveSearchScope,
+	sanitizeSearchMetadata,
 	truncateSnippet,
 } from "./mirror-tools.ts";
 
@@ -70,119 +72,78 @@ const objectOutput = z.looseObject({});
 
 const searchInput = z
 	.strictObject({
-		query: z
-			.string()
-			.trim()
-			.min(1)
-			.describe("Semantic and keyword query describing the topic, entity, or fact to find."),
+		query: z.string().trim().min(1),
 		topK: z
 			.number()
 			.int()
 			.positive()
 			.max(100)
 			.optional()
-			.describe(`Maximum ranked chunks to return (default ${DEFAULT_MCP_SEARCH_TOP_K}).`),
+			.describe(`Max chunks (default ${DEFAULT_MCP_SEARCH_TOP_K}).`),
 		scope: z
 			.string()
 			.trim()
 			.min(1)
 			.optional()
-			.describe(
-				"Optional path/folder/file scope (absolute path, search-root-relative path, unique filename, or virtual datasource scope like '/kakao/default'). Prefer autorag.grep/autorag.read once a specific file is known.",
-			),
+			.describe("Absolute, root-relative, unique filename, or virtual datasource scope (e.g. '/kakao/default')."),
 		...windowFields,
 		strict: z.boolean().optional(),
 		datasourceIds: z
 			.array(z.string().trim().min(1))
 			.optional()
-			.describe(
-				"Specific datasource IDs to restrict to. Omit to search all local files and configured datasources (do not pass an empty array).",
-			),
+			.describe("Restrict to specific datasource IDs; omit to search all (never pass [])."),
 		methods: z.array(z.string().trim().min(1)).optional(),
 		local: z.boolean().optional(),
 		includeFullContent: z
 			.boolean()
 			.optional()
-			.describe(
-				`When false (default), chunk content is clipped to compact ${DEFAULT_MCP_SNIPPET_CHARS}-char snippets alongside ranked candidateFiles. Pass true only when full raw chunk text is required.`,
-			),
+			.describe(`Return full chunks instead of ${DEFAULT_MCP_SNIPPET_CHARS}-char snippets.`),
 	})
 	.strict();
 
 const grepInput = z
 	.strictObject({
-		pattern: z
-			.string()
-			.min(1)
-			.describe("Regex or literal search pattern to match inside pre-parsed document mirrors."),
+		pattern: z.string().min(1),
 		path: z
 			.string()
 			.trim()
 			.min(1)
 			.optional()
-			.describe(
-				"Optional file or folder to narrow search (absolute path, path relative to a configured search root, or unique filename). Omit to search all indexed parsed mirrors.",
-			),
-		glob: z
-			.string()
-			.trim()
-			.min(1)
-			.optional()
-			.describe("Optional filename glob filter (e.g. '*.pdf', '*3M*', 'financebench/*')."),
-		ignoreCase: z.boolean().optional().describe("Case-insensitive matching (recommended for prose/financial terms)."),
-		literal: z.boolean().optional().describe("Treat pattern as a fixed literal string instead of a regex."),
-		context: z
-			.number()
-			.int()
-			.min(0)
-			.max(20)
-			.optional()
-			.describe("Number of surrounding lines to show before and after each match (0-20)."),
+			.describe("File or folder (absolute, root-relative, or unique filename); omit for whole corpus."),
+		glob: z.string().trim().min(1).optional().describe("Filename glob (e.g. '*.pdf', '*3M*')."),
+		ignoreCase: z.boolean().optional(),
+		literal: z.boolean().optional(),
+		context: z.number().int().min(0).max(20).optional().describe("Context lines around each match (0-20)."),
 		limit: z
 			.number()
 			.int()
 			.positive()
 			.max(200)
 			.optional()
-			.describe(`Maximum matching lines to return across all files (default ${DEFAULT_MCP_GREP_LIMIT}).`),
+			.describe(`Max matching lines across files (default ${DEFAULT_MCP_GREP_LIMIT}).`),
 		maxMatchesPerFile: z
 			.number()
 			.int()
 			.positive()
 			.max(50)
 			.optional()
-			.describe(`Maximum matches per file (default ${DEFAULT_MCP_GREP_MAX_PER_FILE}).`),
+			.describe(`Max matches per file (default ${DEFAULT_MCP_GREP_MAX_PER_FILE}).`),
+		filesOnly: z.boolean().optional().describe("Return only matching file paths without line text."),
 	})
 	.strict();
 
 const readInput = z
 	.strictObject({
-		path: z
-			.string()
-			.trim()
-			.min(1)
-			.describe(
-				"File path to read (absolute path, path relative to a configured search root, or unique filename). Reads AutoRAG's pre-parsed markdown mirror for PDF/Office/HWP/EML documents.",
-			),
-		offset: z
-			.number()
-			.int()
-			.positive()
-			.optional()
-			.describe("1-based starting line number (matches L# line numbers returned by autorag.grep; default 1)."),
+		path: z.string().trim().min(1).describe("Absolute, root-relative, or unique filename inside configured roots."),
+		offset: z.number().int().positive().optional().describe("1-based start line (default 1)."),
 		limit: z
 			.number()
 			.int()
 			.positive()
-			.max(500)
+			.max(MAX_MCP_READ_LIMIT)
 			.optional()
-			.describe(
-				`Maximum number of lines to return (default ${DEFAULT_MCP_READ_LIMIT}, max 500; also capped at 24 KB).`,
-			),
-		visual: z
-			.boolean()
-			.optional()
-			.describe("When true, read the Stage-2 visual/OCR extraction mirror if one exists."),
+			.describe(`Lines to return (default ${DEFAULT_MCP_READ_LIMIT}, max ${MAX_MCP_READ_LIMIT}; 32 KB cap).`),
+		visual: z.boolean().optional().describe("Read Stage-2 visual/OCR mirror when available."),
 	})
 	.strict();
 
@@ -586,7 +547,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Search AutoRAG Lite Corpus",
 				description:
-					"Hybrid semantic + keyword search across indexed local documents and datasources. Returns a ranked, deduplicated `candidateFiles` list plus compact chunk snippets (pass `includeFullContent: true` for full chunks). Inspect `candidateFiles` first, then follow up with `autorag.grep` and `autorag.read` on the exact target file(s) to verify complete tables, numbers, and clauses.",
+					"Hybrid semantic + keyword search. Returns ranked `candidateFiles` (with pages/lines) plus compact chunk snippets.",
 				inputSchema: searchInput,
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, openWorldHint: false },
@@ -645,7 +606,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 								source: result.source,
 								method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
 								score: result.score,
-								metadata: result.metadata,
+								metadata: sanitizeSearchMetadata(result.metadata),
 								content: snippet.text,
 								...(snippet.truncated ? { truncated: true } : {}),
 							};
@@ -671,12 +632,12 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Grep Parsed Document Mirrors",
 				description:
-					"Fast exact or regex ripgrep search directly over AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, visual OCR mirrors, and text files) in milliseconds — avoiding Bash pdftotext/Python or raw PDF reads. Returns original file paths, `L#` line numbers, and page/section locations ready to pass to `autorag.read`.",
+					"Ripgrep over pre-parsed markdown mirrors. Returns original paths, `L#` line numbers, and page/section headers (or paths only with `filesOnly: true`).",
 				inputSchema: grepInput,
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, openWorldHint: false },
 			},
-			async ({ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile }, ctx) => {
+			async ({ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile, filesOnly }, ctx) => {
 				const status = await lite.getRefreshStatus();
 				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
 					return toolError(
@@ -688,7 +649,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				try {
 					const response = await executeMcpGrep(
 						lite,
-						{ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile },
+						{ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile, filesOnly },
 						status.stale,
 						capDiagnostics(status.diagnostics),
 						ctx.mcpReq.signal,
@@ -712,7 +673,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Read Parsed Document Mirror",
 				description:
-					"Read line slices from AutoRAG's pre-parsed markdown mirror for PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, and indexed text files (or plain UTF-8 text files inside configured roots) with page/section locations and `L#` line numbers matching `autorag.grep`. Use `offset` and `limit` to inspect complete tables, clauses, or sections cleanly without reading raw PDF binaries.",
+					"Read parsed markdown mirror (or plain text inside configured roots) by 1-based `offset` and `limit`, with page/section metadata.",
 				inputSchema: readInput,
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, openWorldHint: false },
