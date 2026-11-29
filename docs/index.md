@@ -1,6 +1,7 @@
 ---
 layout: false
 title: AutoRAG
+titleTemplate: false
 head:
   - - meta
     - http-equiv: refresh
