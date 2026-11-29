@@ -74,6 +74,14 @@ codex mcp add autorag \
   -- /absolute/path/to/autorag-mcp
 ```
 
+The package also installs a `librarian` executable that starts the same MCP server,
+so `npx -y @autorag/librarian` works for hosts that launch servers through `npx`
+(this is the command the MCP Registry entry uses).
+
+Over stdio the server offers `autorag.refresh`, `autorag.report`, and
+`autorag.convert` unless you add `--env AUTORAG_MCP_READ_ONLY=1` to the command
+above. HTTP is read-only by default.
+
 For another host, use its stdio MCP configuration with the same command, empty
 arguments, and the `AUTORAG_CONFIG` environment variable. The host starts the
 subprocess; do not run it as a background HTTP service for a stdio host. Reload
