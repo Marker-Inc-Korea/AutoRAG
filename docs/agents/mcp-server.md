@@ -99,7 +99,9 @@ Discover the live set with `tools/list`; do not assume a fixed count.
 | Tool | Purpose | Input fields | Access |
 | --- | --- | --- | --- |
 | `autorag.status` | Index freshness and health, without modifying the corpus. | none | read-only |
-| `autorag.search` | Search selected configured methods and datasources; selection narrows execution before any backend runs. | `query`, `topK`, `scope`, `since`, `until`, `strict`, `datasourceIds`, `methods`, `local` | read-only |
+| `autorag.search` | Hybrid semantic + keyword search across configured methods and datasources. Returns a ranked, deduplicated `candidateFiles` list plus compact chunk snippets (`topK` defaults to 8; pass `includeFullContent: true` for full chunks). | `query`, `topK`, `scope`, `since`, `until`, `strict`, `datasourceIds`, `methods`, `local`, `includeFullContent` | read-only |
+| `autorag.grep` | Fast exact or regex ripgrep search directly over AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, visual OCR mirrors, text) returning original paths, `L#` line numbers, and page/section locations. | `pattern`, `path`, `glob`, `ignoreCase`, `literal`, `context`, `limit`, `maxMatchesPerFile` | read-only |
+| `autorag.read` | Read line slices from AutoRAG's pre-parsed markdown mirror (or plain UTF-8 text files inside configured roots) using `offset` matching `L#` from `autorag.grep`, with page/section locations and optional Stage-2 visual mirror support. | `path`, `offset`, `limit`, `visual` | read-only |
 | `autorag.search.files` | Search file and folder names under configured roots (Everything on Windows, fsearch on macOS/Linux); never reads contents. | `query`, `root`, `matchPath`, `matchCase`, `kind`, `maxResults`, `offset` | read-only |
 | `autorag.duplicates` | Scan configured roots with Dupey for exact duplicates and near-duplicate document families; never moves or deletes. | none | read-only |
 | `autorag.datasources.list` | List the datasources connected under the server's configuration. | none | read-only |
