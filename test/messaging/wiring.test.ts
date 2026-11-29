@@ -80,7 +80,11 @@ describe("messaging config", () => {
 	});
 });
 
-function agentWith(messaging: unknown, registration: FauxProviderRegistration) {
+function agentWith(
+	messaging: unknown,
+	registration: FauxProviderRegistration,
+	permissionMode: "full" | "readonly" = "full",
+) {
 	return new AutoRAGAgent({
 		model: registration.getModel(),
 		searchPaths: [root],
@@ -90,7 +94,7 @@ function agentWith(messaging: unknown, registration: FauxProviderRegistration) {
 		jikji: false,
 		webSearch: false,
 		jev: baselineJev(),
-		permissionMode: "full",
+		permissionMode,
 		...(messaging === undefined ? {} : { messaging: messaging as never }),
 	});
 }
@@ -138,18 +142,21 @@ describe("agent registration", () => {
 		);
 	});
 
-	it("runs a real send through the agent's pi session when the model calls the tool", async () => {
-		const registration = faux();
-		registration.setResponses([
-			fauxAssistantMessage([fauxToolCall("send_message", { channel: "ops", text: "deploy finished" })], {
-				stopReason: "toolUse",
-			}),
-			fauxAssistantMessage("sent it", { stopReason: "stop" }),
-			fauxAssistantMessage("sent it", { stopReason: "stop" }),
-		]);
-		const agent = agentWith({ channels: { ops: { kind: "echo", tokenEnv: "T" } } }, registration);
-		await agent.searchDocuments("tell the ops channel the deploy finished");
-		expect(sent).toEqual([{ channel: "ops", text: "deploy finished" }]);
+	it("does not send through a real pi session that has nobody to ask, even in full mode", async () => {
+		for (const mode of ["full", "readonly"] as const) {
+			sent.length = 0;
+			const registration = faux();
+			registration.setResponses([
+				fauxAssistantMessage([fauxToolCall("send_message", { channel: "ops", text: "deploy finished" })], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("not sent", { stopReason: "stop" }),
+				fauxAssistantMessage("not sent", { stopReason: "stop" }),
+			]);
+			const agent = agentWith({ channels: { ops: { kind: "echo", tokenEnv: "T" } } }, registration, mode);
+			await agent.searchDocuments("tell the ops channel the deploy finished");
+			expect(sent, mode).toEqual([]);
+		}
 	});
 });
 

@@ -18,7 +18,7 @@ decision model (Jev) and no per-call approval popups. Enforcement happens in the
 | `full` | Unrestricted read and write access. Shell commands run directly without the read-only sandbox, and all file-modifying tools are enabled. |
 
 Sending a message with `send_message` is not a disk write, but it cannot be undone, so it has its own
-rule: in `readonly` every send is shown to you and needs your approval, and `full` sends without asking.
+rule: every send is shown to you and needs your approval, in `readonly` and in `full` alike.
 See [Sending messages](messaging.md).
 
 ## OS-level read-only enforcement

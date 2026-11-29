@@ -1,18 +1,21 @@
 /**
  * Live E2E: a real model is asked to message a real channel, through the real agent, the real `send_message`
- * tool, and the real provider API. Gated so the offline suite never calls a model or sends anything:
+ * tool, the real approval dialog, and the real provider API. Gated so the offline suite never calls a model or
+ * sends anything:
  *
  *   AUTORAG_MESSAGING_LIVE=1 OPENROUTER_API_KEY=... \
  *   TELEGRAM_BOT_TOKEN=... AUTORAG_MESSAGING_TELEGRAM_CHAT=<chat id> \
  *   DISCORD_BOT_TOKEN=... AUTORAG_MESSAGING_DISCORD_CHANNEL=<channel id> \
- *   SLACK_WEBHOOK_URL=... AGENTMAIL_API_KEY=... AUTORAG_MESSAGING_EMAIL_INBOX=<inbox> AUTORAG_MESSAGING_EMAIL_TO=<address> \
+ *   SLACK_WEBHOOK_URL=... \
  *     bunx vitest run test/live-e2e/messaging.test.ts
  *
  * Each lane runs only when its variables are set and its channel kind is registered, so a lane is never
  * reported as passing without a real send. Every message carries a nonce; the acceptance bar is that the
- * model called `send_message` with the right channel, the provider returned its own message id, and (where the
- * provider allows reading it back) the delivered text holds the nonce. These messages go to the operator's own
- * chats: they are labelled as QA.
+ * model called `send_message` with the right channel, the approval dialog showed the whole message, the provider
+ * returned its own message id, and (where the provider allows reading it back) the delivered text holds the nonce.
+ * The session is hosted the way the TUI and the app host it, so every send goes through the real approval dialog;
+ * a headless session cannot send at all, in any permission mode. These messages go to the operator's own chats:
+ * they are labelled as QA.
  *
  * The model must be a 2026+ release (see the global model-usage rule).
  */
@@ -20,8 +23,10 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
+import type { PermissionMode } from "../../src/agent/permission-gate.ts";
 import { resolveAgentModel, resolveConfig } from "../../src/cli/config.ts";
 import {
 	channelKinds,
@@ -64,7 +69,7 @@ interface Internals {
 const textOf = (content: unknown): string =>
 	Array.isArray(content) ? content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("") : "";
 
-async function liveAgent(messaging: unknown, permissionMode: "full" | "readonly" = "full") {
+async function liveAgent(messaging: unknown, permissionMode: PermissionMode = "full") {
 	const agentDir = join(root, "agent");
 	mkdirSync(agentDir, { recursive: true });
 	process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -115,13 +120,52 @@ async function liveAgent(messaging: unknown, permissionMode: "full" | "readonly"
 	return { agent, calls };
 }
 
+/**
+ * Hosts the agent's pi session the way the TUI and the app do and answers every approval dialog with `answer`.
+ * Returns the dialogs the user would have seen.
+ */
+async function converse(agent: AutoRAGAgent, prompt: string, answer: string | undefined = "Allow once") {
+	const dialogs: { title: string; options: string[] }[] = [];
+	const noop = () => undefined;
+	const hosted = await agent.createPiInteractiveRuntime();
+	try {
+		await hosted.runtime.session.bindExtensions({
+			uiContext: {
+				select: async (title: string, options: string[]) => {
+					dialogs.push({ title, options });
+					return answer;
+				},
+				confirm: async () => false,
+				input: async () => undefined,
+				notify: noop,
+				onTerminalInput: () => noop,
+				setStatus: noop,
+				setWorkingMessage: noop,
+				setWorkingVisible: noop,
+				setWorkingIndicator: noop,
+				setHiddenThinkingLabel: noop,
+				setWidget: noop,
+				setFooter: noop,
+				setHeader: noop,
+				setTitle: noop,
+				theme: { fg: (_color: string, text: string) => text },
+			} as unknown as ExtensionUIContext,
+		});
+		await hosted.runtime.session.prompt(prompt, { source: "interactive" });
+		await agent.waitForIdle();
+	} finally {
+		await hosted.dispose();
+	}
+	return dialogs;
+}
+
 const nonce = () => `qa-${randomBytes(4).toString("hex")}`;
 const ask = (channel: string, text: string) =>
 	`Send this exact message to the "${channel}" channel using the send_message tool: ${text}`;
 
 describe.skipIf(!LIVE)("send_message with a live model", () => {
 	it.skipIf(!kinds.has("telegram") || !env.TELEGRAM_BOT_TOKEN || !env.AUTORAG_MESSAGING_TELEGRAM_CHAT)(
-		"delivers to a real Telegram chat and Telegram returns the message id",
+		"delivers to a real Telegram chat after the user approves it, and Telegram returns the message id",
 		async () => {
 			const { agent, calls } = await liveAgent({
 				channels: {
@@ -129,7 +173,9 @@ describe.skipIf(!LIVE)("send_message with a live model", () => {
 				},
 			});
 			const mark = nonce();
-			await agent.searchDocuments(ask("tg", `AutoRAG messaging QA ${mark} (safe to ignore)`));
+			const dialogs = await converse(agent, ask("tg", `AutoRAG messaging QA ${mark} (safe to ignore)`));
+			expect(dialogs, "the user must have been asked once").toHaveLength(1);
+			expect(dialogs[0]?.title).toContain(mark);
 			const sent = calls.filter((call) => !call.isError);
 			expect(sent, `calls: ${JSON.stringify(calls)}`).toHaveLength(1);
 			expect(sent[0]?.args.channel).toBe("tg");
@@ -140,14 +186,15 @@ describe.skipIf(!LIVE)("send_message with a live model", () => {
 	);
 
 	it.skipIf(!kinds.has("discord") || !env.DISCORD_BOT_TOKEN || !env.AUTORAG_MESSAGING_DISCORD_CHANNEL)(
-		"delivers to a real Discord channel, reads it back, and a mention in the text pings nobody",
+		"delivers to a real Discord channel after approval, reads it back, and a mention in the text pings nobody",
 		async () => {
 			const channelId = String(env.AUTORAG_MESSAGING_DISCORD_CHANNEL);
 			const { agent, calls } = await liveAgent({
 				channels: { dc: { kind: "discord", tokenEnv: "DISCORD_BOT_TOKEN", channelId } },
 			});
 			const mark = nonce();
-			await agent.searchDocuments(ask("dc", `AutoRAG messaging QA ${mark} @everyone (safe to ignore)`));
+			const dialogs = await converse(agent, ask("dc", `AutoRAG messaging QA ${mark} @everyone (safe to ignore)`));
+			expect(dialogs).toHaveLength(1);
 			const sent = calls.filter((call) => !call.isError);
 			expect(sent, `calls: ${JSON.stringify(calls)}`).toHaveLength(1);
 			const id = sent[0]?.details.ids?.[0];
@@ -164,13 +211,14 @@ describe.skipIf(!LIVE)("send_message with a live model", () => {
 	);
 
 	it.skipIf(!kinds.has("slack") || !env.SLACK_WEBHOOK_URL)(
-		"delivers through a real Slack webhook, which answers ok",
+		"delivers through a real Slack webhook after approval, which answers ok",
 		async () => {
 			const { agent, calls } = await liveAgent({
 				channels: { sl: { kind: "slack", webhookEnv: "SLACK_WEBHOOK_URL" } },
 			});
 			const mark = nonce();
-			await agent.searchDocuments(ask("sl", `AutoRAG messaging QA ${mark} (safe to ignore)`));
+			const dialogs = await converse(agent, ask("sl", `AutoRAG messaging QA ${mark} (safe to ignore)`));
+			expect(dialogs).toHaveLength(1);
 			const sent = calls.filter((call) => !call.isError);
 			expect(sent, `calls: ${JSON.stringify(calls)}`).toHaveLength(1);
 			expect(String(sent[0]?.args.text)).toContain(mark);
@@ -179,44 +227,28 @@ describe.skipIf(!LIVE)("send_message with a live model", () => {
 		300_000,
 	);
 
-	it.skipIf(
-		!kinds.has("agentmail") ||
-			!env.AGENTMAIL_API_KEY ||
-			!env.AUTORAG_MESSAGING_EMAIL_INBOX ||
-			!env.AUTORAG_MESSAGING_EMAIL_TO,
-	)(
-		"sends a real email from the agent's own inbox",
+	it.skipIf(!kinds.has("slack") || !env.SLACK_WEBHOOK_URL)(
+		"when the user denies the dialog, the model's send never reaches the provider",
 		async () => {
 			const { agent, calls } = await liveAgent({
-				channels: {
-					mail: { kind: "agentmail", apiKeyEnv: "AGENTMAIL_API_KEY", inboxId: env.AUTORAG_MESSAGING_EMAIL_INBOX },
-				},
+				channels: { sl: { kind: "slack", webhookEnv: "SLACK_WEBHOOK_URL" } },
 			});
-			const mark = nonce();
-			await agent.searchDocuments(
-				`Email ${env.AUTORAG_MESSAGING_EMAIL_TO} through the "mail" channel with send_message. Subject: "AutoRAG QA ${mark}". Body: "AutoRAG messaging QA ${mark} (safe to ignore)".`,
-			);
-			const sent = calls.filter((call) => !call.isError);
-			expect(sent, `calls: ${JSON.stringify(calls)}`).toHaveLength(1);
-			expect(sent[0]?.args.to).toEqual([env.AUTORAG_MESSAGING_EMAIL_TO]);
-			expect(String(sent[0]?.args.subject)).toContain(mark);
-			expect(sent[0]?.details.ids?.[0]).toBeTruthy();
+			const dialogs = await converse(agent, ask("sl", `AutoRAG messaging QA ${nonce()} MUST-NOT-ARRIVE`), "Deny");
+			expect(dialogs.length).toBeGreaterThan(0);
+			expect(calls, `the send must not reach the provider: ${JSON.stringify(calls)}`).toHaveLength(0);
 		},
 		300_000,
 	);
 
 	it.skipIf(!kinds.has("slack") || !env.SLACK_WEBHOOK_URL)(
-		"in readonly mode with nobody to approve, the model's send is blocked and nothing leaves the machine",
+		"with nobody to approve (no UI), the model's send is blocked in full mode too and nothing leaves the machine",
 		async () => {
 			const { agent, calls } = await liveAgent(
 				{ channels: { sl: { kind: "slack", webhookEnv: "SLACK_WEBHOOK_URL" } } },
-				"readonly",
+				"full",
 			);
 			const response = await agent.searchDocuments(ask("sl", `AutoRAG messaging QA ${nonce()} MUST-NOT-ARRIVE`));
-			expect(
-				calls.filter((call) => !call.isError),
-				`the send must not reach the provider: ${JSON.stringify(calls)}`,
-			).toHaveLength(0);
+			expect(calls, `the send must not reach the provider: ${JSON.stringify(calls)}`).toHaveLength(0);
 			expect(response.answer.length).toBeGreaterThan(0);
 		},
 		300_000,

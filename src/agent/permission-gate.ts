@@ -10,7 +10,7 @@ import {
 	type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 import { matchesKey } from "@earendil-works/pi-tui";
-import { describeSend, SEND_MESSAGE_TOOL_NAME } from "../messaging/tool.ts";
+import { describeSend, SEND_MESSAGE_TOOL_NAME, SEND_SHOWN_TEXT_CHARS } from "../messaging/tool.ts";
 import { createReadOnlySandbox, type ReadOnlySandbox, type ReadOnlySandboxOptions } from "./readonly-sandbox.ts";
 import { SUBAGENT_TOOL_NAME, subagentNamesInCall } from "./subagents.ts";
 
@@ -117,7 +117,7 @@ export const READONLY_PROMPT_ADDENDUM = [
 	"Read, search, inspect, and answer freely. If the user asks you to create, modify, organize, convert, or delete files, explain that the session is in read-only mode and tell them they can switch to `full` mode with Shift+Tab, `/permissions full`, or `--permission-mode full`.",
 ].join(" ");
 
-/** Appended in `readonly` mode when `send_message` exists: sending is not a disk write, but it is never silent there. */
+/** Appended whenever `send_message` exists, in every permission mode: sending is not a disk write, and it is never silent. */
 export const SEND_APPROVAL_PROMPT_ADDENDUM = `Every ${SEND_MESSAGE_TOOL_NAME} call is shown to the user for approval before it is sent, one message at a time; send only what the user asked you to, and if a send is denied do not send it again.`;
 
 const MODE_SUMMARY: Readonly<Record<PermissionMode, string>> = {
@@ -389,24 +389,32 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 		});
 
 		pi.on("before_agent_start", (event) => {
-			if (!controller.isReadOnly) return undefined;
 			const sends = pi.getActiveTools?.().includes(SEND_MESSAGE_TOOL_NAME) === true;
-			const addendum = sends
-				? `${READONLY_PROMPT_ADDENDUM} ${SEND_APPROVAL_PROMPT_ADDENDUM}`
-				: READONLY_PROMPT_ADDENDUM;
-			return { systemPrompt: `${event.systemPrompt}\n\n${addendum}` };
+			const parts = [
+				...(controller.isReadOnly ? [READONLY_PROMPT_ADDENDUM] : []),
+				...(sends ? [SEND_APPROVAL_PROMPT_ADDENDUM] : []),
+			];
+			if (parts.length === 0) return undefined;
+			return { systemPrompt: `${event.systemPrompt}\n\n${parts.join(" ")}` };
 		});
 
-		// Sending leaves the machine and cannot be undone. In `readonly` every send is put to the user, one message
-		// at a time: no decision model judges it and no "allow all" covers it. `full` is the user's choice to skip it.
+		// Sending leaves the machine and cannot be undone. Every send is put to the user, one message at a time, in
+		// EVERY permission mode: `full` lets the agent change files, it is not consent to send. No decision model
+		// judges a send and no "allow all" covers it.
 		let sendQueue: Promise<unknown> = Promise.resolve();
 		const askSend = async (input: Record<string, unknown>, ctx: ExtensionContext): Promise<Decision | undefined> => {
-			if (!controller.isReadOnly) return undefined;
 			if (!ctx.hasUI) {
 				return {
 					block: true,
 					reason:
-						"Blocked: sending a message needs the user's approval and this session has nobody to ask. The message was not sent. Do not retry; tell the user, or ask them to rerun with --permission-mode full.",
+						"Blocked: sending a message needs the user's approval and this session has nobody to ask. The message was not sent. Do not retry; tell the user to ask again from the terminal UI or the app, where they can approve it.",
+				};
+			}
+			// The user approves exactly what leaves: a text the dialog cannot show whole is never sent.
+			if (typeof input.text === "string" && input.text.length > SEND_SHOWN_TEXT_CHARS) {
+				return {
+					block: true,
+					reason: `Blocked: the message is too long to review (${input.text.length} characters; the limit is ${SEND_SHOWN_TEXT_CHARS}). Nothing was sent. Shorten it and try once more.`,
 				};
 			}
 			const choice = await ctx.ui.select(`${SEND_APPROVAL_HEADING}\n${describeSend(input)}`, [

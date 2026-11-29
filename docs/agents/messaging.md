@@ -32,14 +32,13 @@ Channel kinds each document their own fields in their own section below as they 
 ## Approval
 
 Every send is shown to you before it goes, one message at a time, with the channel, recipients, subject, and the
-full text. There is no "allow all": nothing else you approved covers sending, and no decision model (Jev) judges it.
+full text. You choose **Allow once**, **Deny**, or **Deny and tell the model what to do instead**. This is the same
+in every [permission mode](permissions.md): `full` lets the agent change files, it is not consent to send. There is
+no "allow all", no setting that skips the question, and no decision model (Jev) judging it.
 
-| [Permission mode](permissions.md) | A send |
-|---|---|
-| `readonly` (default) | You approve each one: **Allow once**, **Deny**, or **Deny and tell the model what to do instead**. Without a UI (nobody to answer: `autorag search`, MCP) it is blocked and the model is told why. |
-| `full` | Goes without asking. Choose it yourself with `--permission-mode full`, `AUTORAG_PERMISSION_MODE=full`, `/permissions full`, or `permissionMode` in the file. |
-
-A denied send is not retried within the request. A failed send is reported, not repeated: a send cannot be undone.
+- A session with nobody to answer (`autorag search`, the MCP server) cannot send at all; the model is told why.
+- A message too long to show whole (over 8000 characters) is not sent; the model is told to shorten it.
+- A denied send is not retried within the request. A failed send is reported, not repeated: a send cannot be undone.
 
 ## Out of scope
 

@@ -19,6 +19,7 @@ import {
 	SEND_DENY_WITH_NOTE,
 } from "../../src/agent/permission-gate.ts";
 import type { ReadOnlySandbox } from "../../src/agent/readonly-sandbox.ts";
+import { SEND_SHOWN_TEXT_CHARS } from "../../src/messaging/tool.ts";
 
 let root: string;
 
@@ -433,21 +434,58 @@ describe("sending a message", () => {
 		expect(result?.reason).toContain("use a copy");
 	});
 
-	it("blocks every send when nobody can answer", async () => {
-		const h = harness({ mode: "readonly", hasUI: false });
+	it("blocks every send when nobody can answer, in every mode, and says nothing can unlock it there", async () => {
+		for (const mode of ["readonly", "full"] as const) {
+			const h = harness({ mode, hasUI: false });
+			const result = await h.call("send_message", SEND);
+			expect(result?.block, mode).toBe(true);
+			expect(result?.reason, mode).toMatch(/nobody to ask/i);
+			expect(result?.reason, mode).not.toMatch(/--permission-mode full/);
+			expect(h.select).not.toHaveBeenCalled();
+		}
+	});
+
+	it("still asks in full mode: full lets the agent change files, it is not consent to send", async () => {
+		const h = harness({ mode: "full", answers: [SEND_ALLOW_ONCE] });
+		expect(await h.call("send_message", SEND)).toBeUndefined();
+		expect(h.dialogs).toHaveLength(1);
+		expect(h.dialogs[0]?.title.startsWith(SEND_APPROVAL_HEADING)).toBe(true);
+	});
+
+	it("blocks a denied send in full mode too", async () => {
+		const h = harness({ mode: "full", answers: [SEND_DENY] });
 		const result = await h.call("send_message", SEND);
 		expect(result?.block).toBe(true);
-		expect(result?.reason).toMatch(/--permission-mode full/);
+		expect(result?.reason).toMatch(/do not retry/i);
+	});
+
+	it("switching to full mid-session does not stop the next send from being asked", async () => {
+		const h = harness({ mode: "readonly", answers: [SEND_ALLOW_ONCE, SEND_ALLOW_ONCE] });
+		await h.call("send_message", SEND);
+		h.controller.set("full");
+		await h.call("send_message", SEND);
+		expect(h.dialogs).toHaveLength(2);
+	});
+
+	it("refuses to send a text it cannot show in full: the user approves exactly what leaves", async () => {
+		const h = harness({ mode: "readonly", answers: [SEND_ALLOW_ONCE] });
+		const result = await h.call("send_message", { ...SEND, text: "x".repeat(SEND_SHOWN_TEXT_CHARS + 1) });
+		expect(result?.block).toBe(true);
+		expect(result?.reason).toMatch(/too long to review/i);
 		expect(h.select).not.toHaveBeenCalled();
 	});
 
-	it("sends without asking only in full mode", async () => {
-		const h = harness({ mode: "full" });
-		expect(await h.call("send_message", SEND)).toBeUndefined();
-		expect(h.select).not.toHaveBeenCalled();
-	});
+	it("tells the model in the prompt that each send needs approval, in full mode as well", async () => {
+		const inFull = (
+			await harness({ mode: "full", activeTools: ["send_message"] }).emit("before_agent_start", {
+				messageType: "user",
+				prompt: "hi",
+				systemPrompt: "BASE",
+			})
+		)?.systemPrompt;
+		expect(inFull).toMatch(/send_message/);
+		expect(inFull).not.toMatch(/READ-ONLY/);
 
-	it("tells the model in the prompt that each send needs approval only when send_message is active", async () => {
 		const withTool = (
 			await harness({ mode: "readonly", activeTools: ["send_message"] }).emit("before_agent_start", {
 				messageType: "user",
