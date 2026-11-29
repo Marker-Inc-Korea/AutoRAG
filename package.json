@@ -24,9 +24,11 @@
       "default": "./dist/profiles.js"
     }
   },
+  "mcpName": "io.github.Marker-Inc-Korea/autorag",
   "bin": {
     "autorag": "dist/cli/index.js",
-    "autorag-mcp": "dist/mcp/index.js"
+    "autorag-mcp": "dist/mcp/index.js",
+    "librarian": "dist/mcp/index.js"
   },
   "files": [
     "dist",
