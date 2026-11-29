@@ -473,7 +473,12 @@ Tokens are environment-variable names, not raw secrets. CLI-backed connectors
 keep authentication in their external tool configuration.
 
 Mailcrawl must be installed separately (`@nomadamas/mailcrawl@0.3.0` or newer)
-and configured through its own Himalaya account (or `source: "files"` with `paths` for `.eml`/`.mbox` archives on disk without Himalaya). AutoRAG runs its local `sync`
+and configured through a Himalaya account (or `source: "files"` with `paths` for `.eml`/`.mbox` archives on disk without Himalaya).
+For a mailbox the user wants to read and send from, run `autorag connect mail --email <address>` instead of
+writing the config by hand: it logs in once (app password into the OS keychain, asked in a terminal or on
+`--password-stdin`; never put it in chat, argv, or config), proves IMAP and SMTP against the real servers, and wires
+both the `mailcrawl` datasource and the `himalaya` send channel. `autorag connect mail` alone wires the Himalaya account
+the user already has and asks for nothing. AutoRAG runs its local `sync`
 and `index` lifecycle, then uses the mailcrawl CLI for BM25, semantic, or
 hybrid search. Do not use 0.1.3 or earlier: a no-op sync followed by `index`
 fails with `text array must be non-empty`. 0.3.0 embeds through the same

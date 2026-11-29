@@ -46,7 +46,8 @@ share one [Himalaya](https://github.com/pimalaya/himalaya) account, so one login
 | `himalayaConfig` | Optional Himalaya config file, if it is not in Himalaya's default place. |
 
 There is no secret here. The account's password stays where Himalaya keeps it (its `password.command`, normally the
-OS keychain) and AutoRAG never reads it.
+OS keychain) and AutoRAG never reads it. `autorag connect mail --email you@example.com` logs in once and writes both
+this channel and the `mailcrawl` search connection.
 
 Each send takes `to` (1-10 addresses) and a one-line `subject`. The mail goes out from your own address, so the
 approval dialog is the only thing between the model and your name: read the recipients and the text. Success needs

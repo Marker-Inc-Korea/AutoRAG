@@ -375,6 +375,37 @@ A model-free whole search for a Cmd+F style launcher: the platform file-name ind
 
 With `--json` each line is NDJSON, in completion order: a `groups` line first, one `group` line per surface, then a `done` line.
 
+## connect
+
+```text
+autorag connect mail [--email ADDRESS] [flags]
+```
+
+One login for mail, **read and write**. mailcrawl reads mail through a [Himalaya](https://github.com/pimalaya/himalaya) account and the agent sends through the same account, so connecting a mailbox is one step, not two. With `--email` it keeps the app password in the OS keychain (macOS Keychain, Linux libsecret), writes the Himalaya account, proves it against the real IMAP and SMTP servers, and only then adds the `mailcrawl` connection (search) and the `himalaya` send channel to the AutoRAG config. If the login does not work, everything it touched is put back and Himalaya's own error is shown. With no `--email` it wires the Himalaya account you already have (the default one, or `--account NAME`) and asks for nothing.
+
+Gmail, iCloud, Naver, and Yahoo are known; for any other provider pass the servers. Gmail, iCloud, and Yahoo need an app password, and the error says where to create it. The password is read from the terminal with the typing hidden, or from stdin with `--password-stdin`; it is never put on a command line or in a config file. Every message the agent sends is still shown to you, in full, before it goes.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--email <address>` | string | none | Log in with this address. Omit it to wire an existing Himalaya account |
+| `--account <name>` | string | the provider (`gmail`) | Himalaya account name |
+| `--password-stdin` | boolean | off | Read the app password from stdin instead of asking |
+| `--display-name <name>` | string | none | Name shown on mail you send |
+| `--imap-server <url>` | string | provider's | For a provider AutoRAG does not know, e.g. `imaps://mail.example.org:993` |
+| `--smtp-server <url>` | string | provider's | e.g. `smtp://mail.example.org:587` |
+| `--himalaya-config <file>` | string | Himalaya's own | Himalaya config file to write and use |
+| `--no-send` | boolean | off | Connect search only; no send channel |
+| `--draft` | boolean | off | The send channel only saves drafts to your Drafts mailbox |
+
+```bash
+autorag connect mail --email me@gmail.com           # asks for the app password
+printf '%s' "$APP_PASSWORD" | autorag connect mail --email me@gmail.com --password-stdin
+autorag connect mail                                # wire the Himalaya account you already have
+autorag refresh --method datasources                # then index the mail
+```
+
+Windows cannot log in from the command line yet (there is no keychain command Himalaya can read a password back from); add the account to Himalaya's `config.toml` and run `autorag connect mail --account <name>`. Exit codes: `0` success, `2` usage or config error, `1` when the login or the wiring failed.
+
 ## attachments
 
 ```text

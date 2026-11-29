@@ -32,6 +32,9 @@ const BOOLEAN_FLAGS = new Set([
 	"telegram",
 	"discord",
 	"sync-nogon",
+	"password-stdin",
+	"no-send",
+	"draft",
 	/** Deprecated spelling of `sync-nogon` (Nogon was Hister until v0.22.0). */
 	"sync-hister",
 ]);
@@ -81,6 +84,12 @@ const VALUE_FLAGS = new Set([
 	"whatsapp-group",
 	"event",
 	"connection",
+	"email",
+	"account",
+	"display-name",
+	"imap-server",
+	"smtp-server",
+	"himalaya-config",
 ]);
 
 const COMMANDS = [
@@ -102,6 +111,7 @@ const COMMANDS = [
 	"update-check",
 	"automate",
 	"attachments",
+	"connect",
 ] as const;
 type CommandName = (typeof COMMANDS)[number];
 
@@ -143,6 +153,7 @@ Commands:
   duplicates [DIR]     Scan exact/near duplicate document families; never deletes files
   attachments [status|download]
                        Show or fill the Discord attachments folder (--connection NAME)
+  connect mail         One login for mail, read and write (--email ADDRESS, password on stdin or asked)
   tui                  Open an interactive Pi-powered librarian terminal UI
                        (--whatsapp [--whatsapp-group JID]: also take questions from WhatsApp)
   models list          List chat models from the pi runtime (--provider ID --available)
@@ -302,6 +313,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		}
 		case "automate": {
 			return runAutomate(ctx);
+		}
+		case "connect": {
+			const { runConnect } = await import("./commands/connect.ts");
+			return runConnect(ctx);
 		}
 		case "attachments": {
 			const { runAttachments } = await import("./commands/attachments.ts");
