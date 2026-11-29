@@ -90,6 +90,7 @@ export function createMcpAskHandler(
 			...(decompositionModel !== undefined ? { queryDecomposition: decompositionModel } : {}),
 			...(decisionSllm !== undefined ? { jev: { ...baseOptions.jev, sllm: decisionSllm } } : {}),
 			...(options.readOnly === true ? { permissionMode: "readonly" } : {}),
+			...(request.approveSend === undefined ? {} : { approveSend: request.approveSend }),
 		};
 		const agent = new AutoRAGAgent(agentOptions);
 		return agent.searchDocuments(request.query, {

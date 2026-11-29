@@ -84,6 +84,7 @@ function agentWith(
 	messaging: unknown,
 	registration: FauxProviderRegistration,
 	permissionMode: "full" | "readonly" = "full",
+	extra: Record<string, unknown> = {},
 ) {
 	return new AutoRAGAgent({
 		model: registration.getModel(),
@@ -95,6 +96,7 @@ function agentWith(
 		webSearch: false,
 		jev: baselineJev(),
 		permissionMode,
+		...extra,
 		...(messaging === undefined ? {} : { messaging: messaging as never }),
 	});
 }
@@ -140,6 +142,43 @@ describe("agent registration", () => {
 		expect((agent as unknown as { droppedCallerToolNames: string[] }).droppedCallerToolNames).toContain(
 			"send_message",
 		);
+	});
+
+	it("sends through a headless session when the host supplies approveSend and the person says yes", async () => {
+		const seen: unknown[] = [];
+		const registration = faux();
+		registration.setResponses([
+			fauxAssistantMessage([fauxToolCall("send_message", { channel: "ops", text: "deploy finished" })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("sent", { stopReason: "stop" }),
+			fauxAssistantMessage("sent", { stopReason: "stop" }),
+		]);
+		const agent = agentWith({ channels: { ops: { kind: "echo", tokenEnv: "T" } } }, registration, "readonly", {
+			approveSend: async (request: unknown) => {
+				seen.push(request);
+				return { approved: true };
+			},
+		});
+		await agent.searchDocuments("tell the ops channel the deploy finished");
+		expect(seen).toEqual([{ channel: "ops", destination: "echo test channel", text: "deploy finished" }]);
+		expect(sent).toEqual([{ channel: "ops", text: "deploy finished" }]);
+	});
+
+	it("does not send when the host's approveSend says no", async () => {
+		const registration = faux();
+		registration.setResponses([
+			fauxAssistantMessage([fauxToolCall("send_message", { channel: "ops", text: "deploy finished" })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("ok, not sent", { stopReason: "stop" }),
+			fauxAssistantMessage("ok, not sent", { stopReason: "stop" }),
+		]);
+		const agent = agentWith({ channels: { ops: { kind: "echo", tokenEnv: "T" } } }, registration, "full", {
+			approveSend: async () => ({ approved: false, note: "hold off" }),
+		});
+		await agent.searchDocuments("tell the ops channel the deploy finished");
+		expect(sent).toEqual([]);
 	});
 
 	it("does not send through a real pi session that has nobody to ask, even in full mode", async () => {

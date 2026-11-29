@@ -92,6 +92,7 @@ import {
 	createSendMessageTool,
 	type MessagingConfig,
 	SEND_MESSAGE_TOOL_NAME,
+	type SendApprover,
 } from "../messaging/index.ts";
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import { unionChannelResults } from "../minsync/channel-union.ts";
@@ -823,6 +824,13 @@ export interface AutoRAGAgentOptions {
 	 * unless the permission mode is `full`.
 	 */
 	messaging?: MessagingConfig;
+	/**
+	 * How the host puts a `send_message` draft to the person where the terminal dialog is not the way: a prompt in
+	 * `autorag search`, an elicitation through an MCP client, a card in the desktop app. Used instead of the dialog, and
+	 * the only way a session with no terminal UI can send at all. It must show the whole text. Without it and without a
+	 * terminal UI nobody can be asked, so the send is refused.
+	 */
+	approveSend?: SendApprover;
 	/**
 	 * Post-merge reranking, opt-in: it runs only when a rerank `model` is named. A block without a model is treated as
 	 * off and reported once as a `rerank-disabled` diagnostic; absent or `false` is off. With reranking off the fast
@@ -1573,6 +1581,10 @@ export class AutoRAGAgent {
 		this.permissionGate = createPermissionGate({
 			controller: this.permissions,
 			mutatingSubagents: mutatingSubagentNames(this.subagents),
+			...(options.approveSend === undefined ? {} : { approveSend: options.approveSend }),
+			...(outboundChannels === undefined
+				? {}
+				: { describeChannel: (channel: string) => outboundChannels.get(channel)?.describe() }),
 			// The self-configuration turn edits AutoRAG's own config at the user's request.
 			...(this.selfConfig === undefined ? {} : { trustedPaths: [resolve(this.selfConfig.configPath)] }),
 		});
