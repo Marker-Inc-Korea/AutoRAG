@@ -2,6 +2,15 @@ import { registerBuiltinChannelKinds } from "./kinds.ts";
 import { createChannels, type MessagingConfig, normalizeMessagingConfig as normalize } from "./registry.ts";
 import type { ChannelRuntime, OutboundChannel } from "./types.ts";
 
+export {
+	createElicitationSendApprover,
+	createTerminalSendApprover,
+	type ElicitFn,
+	renderDraft,
+	type SendApprovalDecision,
+	type SendApprovalRequest,
+	type SendApprover,
+} from "./approvers.ts";
 export { registerBuiltinChannelKinds } from "./kinds.ts";
 export {
 	type ChannelConfig,

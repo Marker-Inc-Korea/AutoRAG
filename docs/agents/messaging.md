@@ -56,15 +56,29 @@ Himalaya's own error. A copy lands in your Sent mailbox the way Himalaya is conf
 
 ## Approval
 
-Every send is shown to you before it goes, one message at a time, with the channel, recipients, subject, and the
-full text. You choose **Allow once**, **Deny**, or **Deny and tell the model what to do instead**. This is the same
-in every [permission mode](permissions.md): `full` lets the agent change files, it is not consent to send. There is
-no "allow all", no setting that skips the question, and no decision model (Jev) judging it.
+Every send is shown to you before it goes, one message at a time, with the channel, where it goes and from whom, the
+recipients, the subject, and the **whole** text. Nothing is sent until you say yes. This is the same in every
+[permission mode](permissions.md): `full` lets the agent change files, it is not consent to send. There is no "allow
+all", no setting that skips the question, and no decision model (Jev) judging it.
 
-- A session with nobody to answer (`autorag search`, the MCP server) cannot send at all; the model is told why.
-- A message too long to show whole (over 8000 characters) is not sent; the model is told to shorten it.
-- A denied send is not retried within the request. A failed send is reported, not repeated: a send cannot be undone.
+Where you are asked depends on where the agent runs, and each surface asks the way it can:
+
+| Where | How you are asked |
+|---|---|
+| `autorag tui` | A dialog: **Allow once**, **Deny**, or **Deny and tell the model what to do instead**. |
+| `autorag search` | The draft is printed to the terminal and you answer: `y` sends; `n` or Enter does not; any other text is what the assistant should do instead. The prompt goes to stderr, so `--json` output stays clean. |
+| MCP (`autorag.ask`) | The MCP client asks you ([elicitation](https://modelcontextprotocol.io/specification/draft/client/elicitation)): a yes/no form holding the whole draft and an optional note. A client that does not support elicitation cannot ask you, so the agent cannot send through it. |
+| Dazzi desktop app | A card with the draft, from the app. |
+
+When nobody can be asked (`autorag search` piped or run from cron, or an MCP client without elicitation) the send is
+refused and the model is told so; the message is not queued and is not sent later.
+
+- A refusal, a dismissed question, and a failed send are never retried within the request: a send cannot be undone.
+- In the TUI dialog a message too long to show whole (over 8000 characters) is not sent and the model is told to
+  shorten it; the other surfaces show the text in full.
+- A host that embeds the library supplies its own `approveSend` (it must show the whole text).
 
 ## Out of scope
 
-Automation agents (`manage_automations`) and the MCP server never get `send_message`.
+Automation agents (`manage_automations`) never get `send_message`, and the chat bridges (`--telegram`,
+`--discord`, `--whatsapp`) do not ask for a send yet, so a send from a bridged chat is refused.

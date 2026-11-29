@@ -19,6 +19,7 @@ import {
 	SEND_DENY_WITH_NOTE,
 } from "../../src/agent/permission-gate.ts";
 import type { ReadOnlySandbox } from "../../src/agent/readonly-sandbox.ts";
+import type { SendApprovalRequest, SendApprover } from "../../src/messaging/approvers.ts";
 import { SEND_SHOWN_TEXT_CHARS } from "../../src/messaging/tool.ts";
 
 let root: string;
@@ -40,6 +41,8 @@ interface HarnessOptions {
 	readonly answers?: (string | undefined)[];
 	readonly inputAnswer?: string | undefined;
 	readonly activeTools?: readonly string[];
+	readonly approveSend?: SendApprover;
+	readonly describeChannel?: (id: string) => string | undefined;
 	readonly sandbox?: ReadOnlySandbox;
 }
 
@@ -141,6 +144,8 @@ function harness(options: HarnessOptions = {}) {
 
 	createPermissionGate({
 		controller,
+		...(options.approveSend === undefined ? {} : { approveSend: options.approveSend }),
+		...(options.describeChannel === undefined ? {} : { describeChannel: options.describeChannel }),
 		...(options.trustedPaths === undefined ? {} : { trustedPaths: options.trustedPaths }),
 		...(options.sandbox === undefined ? {} : { createSandbox: () => options.sandbox as ReadOnlySandbox }),
 	})(pi);
@@ -503,5 +508,91 @@ describe("sending a message", () => {
 			})
 		)?.systemPrompt;
 		expect(withoutTool).not.toMatch(/send_message/);
+	});
+});
+
+describe("sending a message through a host-supplied approver", () => {
+	const SEND = { channel: "mail", text: "Attached.", to: ["cfo@example.com"], subject: "Q3" };
+	const approver = (decision: Awaited<ReturnType<SendApprover>>) => {
+		const seen: SendApprovalRequest[] = [];
+		const approveSend: SendApprover = async (request) => {
+			seen.push(request);
+			return decision;
+		};
+		return { seen, approveSend };
+	};
+
+	it("asks the host's approver, with the draft and where the channel goes, and sends on a yes", async () => {
+		const { seen, approveSend } = approver({ approved: true });
+		const h = harness({ mode: "readonly", approveSend, describeChannel: (id) => `describes ${id}` });
+		expect(await h.call("send_message", SEND)).toBeUndefined();
+		expect(seen).toEqual([
+			{ channel: "mail", destination: "describes mail", to: ["cfo@example.com"], subject: "Q3", text: "Attached." },
+		]);
+	});
+
+	it("works where there is no terminal dialog at all: that is what the approver is for (search, MCP)", async () => {
+		const { approveSend } = approver({ approved: true });
+		for (const mode of ["readonly", "full"] as const) {
+			const h = harness({ mode, hasUI: false, approveSend });
+			expect(await h.call("send_message", SEND), mode).toBeUndefined();
+		}
+	});
+
+	it("takes precedence over the dialog, so the host's own card is the only thing the person sees", async () => {
+		const { approveSend } = approver({ approved: true });
+		const h = harness({ mode: "readonly", approveSend, answers: ["Deny"] });
+		expect(await h.call("send_message", SEND)).toBeUndefined();
+		expect(h.select).not.toHaveBeenCalled();
+	});
+
+	it("blocks a refusal, tells the model not to retry, and passes the person's note on", async () => {
+		const { approveSend } = approver({ approved: false, note: "shorten it first" });
+		const h = harness({ mode: "readonly", approveSend });
+		const result = await h.call("send_message", SEND);
+		expect(result?.block).toBe(true);
+		expect(result?.reason).toMatch(/not sent/i);
+		expect(result?.reason).toMatch(/do not retry/i);
+		expect(result?.reason).toContain("shorten it first");
+	});
+
+	it("never sends when the approver fails: an error is not a yes", async () => {
+		const approveSend: SendApprover = async () => {
+			throw new Error("the window closed");
+		};
+		const h = harness({ mode: "full", approveSend });
+		const result = await h.call("send_message", SEND);
+		expect(result?.block).toBe(true);
+		expect(result?.reason).toMatch(/could not be asked|not sent/i);
+	});
+
+	it("asks one message at a time", async () => {
+		let open = 0;
+		let overlapped = false;
+		const approveSend: SendApprover = async () => {
+			open += 1;
+			if (open > 1) overlapped = true;
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			open -= 1;
+			return { approved: true };
+		};
+		const h = harness({ mode: "readonly", approveSend });
+		await Promise.all([h.call("send_message", SEND), h.call("send_message", SEND), h.call("send_message", SEND)]);
+		expect(overlapped).toBe(false);
+	});
+
+	it("passes the whole text however long: an approver shows all of it, only the terminal dialog cannot", async () => {
+		const { seen, approveSend } = approver({ approved: true });
+		const h = harness({ mode: "readonly", approveSend });
+		const long = "x".repeat(SEND_SHOWN_TEXT_CHARS * 3);
+		expect(await h.call("send_message", { ...SEND, text: long })).toBeUndefined();
+		expect(seen[0]?.text).toBe(long);
+	});
+
+	it("tells the model nobody can be asked only when there is neither an approver nor a dialog", async () => {
+		const h = harness({ mode: "readonly", hasUI: false });
+		const result = await h.call("send_message", SEND);
+		expect(result?.block).toBe(true);
+		expect(result?.reason).toMatch(/nobody to ask/i);
 	});
 });

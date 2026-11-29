@@ -166,6 +166,8 @@ Exit codes: `0` answered, `1` search failed, `2` usage or model configuration, `
 autorag search "What are our primary Q3 deliverables?" --top-k 5
 ```
 
+A message the agent wants to send (`send_message`, when you configured `messaging`) is shown in the terminal and goes only if you answer `y`; piped or run from cron it is refused. See [Sending messages](../agents/messaging.md).
+
 ## evidence
 
 ```text

@@ -10,6 +10,7 @@ import {
 	type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 import { matchesKey } from "@earendil-works/pi-tui";
+import { SEND_APPROVAL_HEADING, type SendApprovalRequest, type SendApprover } from "../messaging/approvers.ts";
 import { describeSend, SEND_MESSAGE_TOOL_NAME, SEND_SHOWN_TEXT_CHARS } from "../messaging/tool.ts";
 import { createReadOnlySandbox, type ReadOnlySandbox, type ReadOnlySandboxOptions } from "./readonly-sandbox.ts";
 import { SUBAGENT_TOOL_NAME, subagentNamesInCall } from "./subagents.ts";
@@ -37,7 +38,7 @@ export const SEND_ALLOW_ONCE = "Allow once";
 export const SEND_DENY = "Deny";
 export const SEND_DENY_WITH_NOTE = "Deny and tell the model what to do instead";
 /** First line of the send-approval dialog title; a host recognises the dialog by it. */
-export const SEND_APPROVAL_HEADING = "Send this message? It leaves this machine and cannot be undone.";
+export { SEND_APPROVAL_HEADING };
 
 /**
  * Parse a permission mode string case-insensitively.
@@ -104,6 +105,15 @@ export interface PermissionGateOptions {
 	readonly sandboxOptions?: ReadOnlySandboxOptions;
 	/** Factory override for tests. Defaults to {@link createReadOnlySandbox}. */
 	readonly createSandbox?: (options?: ReadOnlySandboxOptions) => ReadOnlySandbox;
+	/**
+	 * How the host puts a `send_message` draft to the person where it can do better than the terminal dialog: a prompt in
+	 * `autorag search`, an elicitation through an MCP client, a card in the desktop app. When present it is used instead
+	 * of the dialog and works with no terminal UI at all. It must show the whole text. Absent: the terminal dialog if
+	 * there is one, else nobody can be asked and the send is refused.
+	 */
+	readonly approveSend?: SendApprover;
+	/** One line on where a channel goes and from whom, for the draft the person sees. */
+	readonly describeChannel?: (channel: string) => string | undefined;
 	/** Host subagents that change files: a `subagent` call naming one is blocked in `readonly` like `write`. */
 	readonly mutatingSubagents?: ReadonlySet<string>;
 }
@@ -402,12 +412,38 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 		// EVERY permission mode: `full` lets the agent change files, it is not consent to send. No decision model
 		// judges a send and no "allow all" covers it.
 		let sendQueue: Promise<unknown> = Promise.resolve();
+		const refused = (note?: string): Decision => ({
+			block: true,
+			reason: `Denied by the user: the message was not sent. Do not retry it for this request.${note === undefined || note === "" ? "" : ` The user says: ${note}`}`,
+		});
 		const askSend = async (input: Record<string, unknown>, ctx: ExtensionContext): Promise<Decision | undefined> => {
+			const approveSend = options.approveSend;
+			if (approveSend !== undefined) {
+				const channel = String(input.channel);
+				const destination = options.describeChannel?.(channel);
+				const request: SendApprovalRequest = {
+					channel,
+					...(destination === undefined ? {} : { destination }),
+					...(Array.isArray(input.to) && input.to.length > 0 ? { to: input.to.map(String) } : {}),
+					...(typeof input.subject === "string" ? { subject: input.subject } : {}),
+					text: typeof input.text === "string" ? input.text : "",
+				};
+				try {
+					const decision = await approveSend(request, ctx.signal);
+					return decision.approved ? undefined : refused(decision.note?.trim());
+				} catch (error) {
+					// An approver that fails is not a yes.
+					return {
+						block: true,
+						reason: `Blocked: the user could not be asked (${error instanceof Error ? error.message : String(error)}). The message was not sent. Do not retry; tell the user.`,
+					};
+				}
+			}
 			if (!ctx.hasUI) {
 				return {
 					block: true,
 					reason:
-						"Blocked: sending a message needs the user's approval and this session has nobody to ask. The message was not sent. Do not retry; tell the user to ask again from the terminal UI or the app, where they can approve it.",
+						"Blocked: sending a message needs the user's approval and this session has nobody to ask. The message was not sent. Do not retry; tell the user to ask again from the terminal UI, the desktop app, or a terminal or MCP client that can ask them.",
 				};
 			}
 			// The user approves exactly what leaves: a text the dialog cannot show whole is never sent.
@@ -427,10 +463,7 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 				choice === SEND_DENY_WITH_NOTE
 					? (await ctx.ui.input("What should the model do instead?", "e.g. draft it for me to send"))?.trim()
 					: undefined;
-			return {
-				block: true,
-				reason: `Denied by the user: the message was not sent. Do not retry it for this request.${note === undefined || note === "" ? "" : ` The user says: ${note}`}`,
-			};
+			return refused(note);
 		};
 
 		pi.on("tool_call", async (event, ctx): Promise<Decision | undefined> => {
