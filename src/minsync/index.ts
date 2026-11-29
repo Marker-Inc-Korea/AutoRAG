@@ -71,6 +71,14 @@ export {
 	type LocalEmbedderPreflightOptions,
 } from "./local-embedder.ts";
 export {
+	describeMediaHit,
+	formatMediaTimestamp,
+	isProselessDirectHit,
+	type MediaWindowSpan,
+	parseMediaWindowHeading,
+} from "./media-hit.ts";
+export { ffmpegAvailable, mediaIndexingEnabled } from "./media-support.ts";
+export {
 	MinSyncHybridMethod,
 	type MinSyncHybridMethodOptions,
 	MinSyncVectorMethod,

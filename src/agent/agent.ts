@@ -93,7 +93,6 @@ import { MinSyncRequiredError, minSyncBinaryMissingError } from "../minsync/erro
 import {
 	isBm25Enabled,
 	isBm25OnlyConfig,
-	isMultimodalEmbedder,
 	isSparseDisabled,
 	isSparseOnlyEmbedder,
 	type MinSyncDiagnostic,
@@ -106,6 +105,7 @@ import {
 	type MinSyncVectorMethodOptions,
 	resolveMinSyncRetrieverPlan,
 } from "../minsync/index.ts";
+import { isProselessDirectHit } from "../minsync/media-hit.ts";
 import { minSyncWorkspaceRoot } from "../minsync/paths.ts";
 import { MinSyncStageError } from "../minsync/stage.ts";
 import type { FirstBuildSession } from "../minsync/workspace-lock.ts";
@@ -222,6 +222,7 @@ import { loadLocalAutoRAGModel } from "./local-model.ts";
 import { createManageLtrTool, MANAGE_LTR_TOOL_NAME } from "./ltr-tool.ts";
 import { loadPackagedSkill, ORGANIZE_SKILL_NAME, type PackagedAgentSkill, SETUP_SKILL_NAME } from "./packaged-skill.ts";
 import { createParsedMirrorToolsExtension } from "./parsed-mirror-tools.ts";
+import { withAutoIncludedMedia } from "./parser-auto-options.ts";
 import { createPermissionGate, PermissionController, type PermissionMode } from "./permission-gate.ts";
 import {
 	type AutoRAGInputDisposition,
@@ -1359,12 +1360,13 @@ export class AutoRAGAgent {
 		// (`parserOptions.images: false`).
 		const visualParseConfigured =
 			options.visualParse !== undefined && options.visualParse !== false && options.visualParse.enabled !== false;
-		const autoIncludeImages =
-			options.parserOptions?.images === undefined &&
-			options.parserOptions?.ocr?.enabled !== true &&
-			(isMultimodalEmbedder(options.minSync?.embedder) || visualParseConfigured);
+		// Standalone audio and video follow the same embedder, and also need ffmpeg to cut their windows.
 		this.parserOptions = resolveParserOptions(
-			autoIncludeImages ? { ...options.parserOptions, images: true } : options.parserOptions,
+			withAutoIncludedMedia({
+				parserOptions: options.parserOptions,
+				embedder: options.minSync?.embedder,
+				visualParseConfigured,
+			}),
 			this.languages,
 			this.workspaceProjectRoot,
 		);
@@ -4181,12 +4183,13 @@ export class AutoRAGAgent {
 		rawCandidates.push(...datasourceResults.slice(0, this.limits.prefetch.sectionLimit));
 		rawCandidates.push(...webResults.slice(0, this.limits.prefetch.sectionLimit));
 		if (rawCandidates.length === 0) return undefined;
-		// Direct multimodal pixel hits without an OCR/VLM text mirror carry no prose for a text-only reranker
-		// to score; preserve the top direct image matches alongside the text-reranked pool so they are not dropped.
+		// Direct multimodal pixel hits without an OCR/VLM text mirror, and audio and video windows, carry no prose
+		// for a text-only reranker to score; preserve the top direct matches alongside the text-reranked pool so they
+		// are not dropped.
 		const directImageOnly: RetrievalResult[] = [];
 		const textCandidates: RetrievalResult[] = [];
 		for (const candidate of rawCandidates) {
-			if (candidate.metadata?.mirrorKind === "image" && candidate.metadata?.hasVisualComplement !== true) {
+			if (isProselessDirectHit(candidate)) {
 				directImageOnly.push(candidate);
 			} else {
 				textCandidates.push(candidate);
