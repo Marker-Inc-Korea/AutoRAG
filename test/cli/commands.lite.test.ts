@@ -1,12 +1,12 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { main } from "../../src/cli/index.ts";
 import { MinSyncClient } from "../../src/minsync/client.ts";
 import { loadMirrorIndex } from "../../src/mirror/index.ts";
 import { RetrievalEngine } from "../../src/retrieval/engine.ts";
-import { fakeMinSyncStageSimulatorPath } from "../helpers/fake-minsync.ts";
+import { fakeMinSyncStageSimulatorPath, writeFakeMinSyncExecutable } from "../helpers/fake-minsync.ts";
 
 function writeConfig(root: string, configPath: string, model = false): void {
 	const docs = join(root, "docs");
@@ -28,6 +28,19 @@ function writeConfig(root: string, configPath: string, model = false): void {
 }
 
 describe("autorag lite lifecycle dispatch", () => {
+	beforeAll(() => {
+		// Successful refreshes need a MinSync that writes the workspace config and cursor.
+		const bin = mkdtempSync(join(tmpdir(), "autorag-lite-minsync-"));
+		writeFakeMinSyncExecutable(bin);
+		const previousPath = process.env.PATH;
+		process.env.PATH = `${bin}${delimiter}${previousPath ?? ""}`;
+		return () => {
+			if (previousPath === undefined) delete process.env.PATH;
+			else process.env.PATH = previousPath;
+			rmSync(bin, { recursive: true, force: true });
+		};
+	});
+
 	afterEach(() => {
 		vi.restoreAllMocks();
 	});
