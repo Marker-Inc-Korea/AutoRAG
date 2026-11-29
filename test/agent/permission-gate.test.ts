@@ -554,6 +554,8 @@ describe("sending a message through a host-supplied approver", () => {
 		expect(result?.reason).toMatch(/not sent/i);
 		expect(result?.reason).toMatch(/do not retry/i);
 		expect(result?.reason).toContain("shorten it first");
+		// The note is the person's own reply to the approval question, not text a tool or a document produced.
+		expect(result?.reason).toMatch(/the user's own reply|user wrote this themselves/i);
 	});
 
 	it("never sends when the approver fails: an error is not a yes", async () => {
