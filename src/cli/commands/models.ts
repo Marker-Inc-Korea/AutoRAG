@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { getAgentDir, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { registerDecisionProviders } from "../../agent/decision-backends.ts";
+import { refreshDazziCatalog } from "../../cloud/catalog-refresh.ts";
 import { PROVIDER_ID as DAZZI_PROVIDER_ID, resolveBaseUrl } from "../../cloud/config.ts";
 import { readDazziLoginToken } from "../../cloud/credential.ts";
 import { DAZZI_DEFAULT_JEV_MODEL, listDazziDecisionModels } from "../../cloud/jev-backend.ts";
@@ -38,8 +39,9 @@ export interface ModelsCommandDeps {
 /**
  * Discover chat models through the pi model runtime rather than the static
  * pi-ai catalog, so `models.json`, custom/extension providers, and stored
- * credentials are honored. Network catalog refresh is disabled; only decision
- * models with a Dazzi sign-in ask the hosted plan which ones it serves.
+ * credentials are honored. Pi's own catalog refresh is disabled; with a Dazzi
+ * sign-in the hosted plan is asked for the chat models (and, with `--decision`,
+ * the decision models) it serves now.
  */
 async function listModelCatalog(options: ModelCatalogOptions): Promise<readonly ModelCatalogEntry[]> {
 	const agentDir = options.agentDir ?? getAgentDir();
@@ -51,6 +53,12 @@ async function listModelCatalog(options: ModelCatalogOptions): Promise<readonly 
 	// Register the hosted Dazzi Models plan so `--provider dazzi` sees its
 	// persisted catalog snapshot; the registration refresh is cache-only.
 	await registerDazziProvider(runtime);
+	// The plan's list is the server's: read it again before listing chat models, as Pi's `/model` does for
+	// every provider. Signed out or offline, the snapshot above is listed as is. Decision models are asked
+	// for separately below.
+	if (options.decision !== true && (options.provider === undefined || options.provider === DAZZI_PROVIDER_ID)) {
+		await refreshDazziCatalog(runtime, agentDir);
+	}
 	registerDecisionProviders(runtime);
 	const key = (provider: string, id: string): string => `${provider}/${id}`;
 	const type = options.decision === true ? "classifier" : "chat";

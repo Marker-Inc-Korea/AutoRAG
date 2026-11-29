@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runModels } from "../../src/cli/commands/models.ts";
 import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { buildStoreEntry, mapServerModels } from "../../src/cloud/models.ts";
-import { startFakeServer } from "../cloud/helpers/fake-server.ts";
+import { type FakeServer, startFakeServer } from "../cloud/helpers/fake-server.ts";
 
 function context(positionals: string[], flags: CommandContext["flags"] = {}) {
 	const stdout: string[] = [];
@@ -53,7 +53,27 @@ describe("models commands", () => {
 	it("lists a seeded dazzi catalog snapshot, available once signed in", async () => {
 		const agentDir = mkdtempSync(join(tmpdir(), "autorag-models-"));
 		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+		const previousBaseUrl = process.env.AUTORAG_BASE_URL;
 		process.env.PI_CODING_AGENT_DIR = agentDir;
+		// Signed in, the list is read from the server too: the one this snapshot came from.
+		const server = await startFakeServer((request) =>
+			request.url === "/v1/models"
+				? {
+						body: {
+							object: "list",
+							data: [
+								{
+									id: "anthropic/claude-haiku-5.5",
+									name: "Claude Haiku 5.5",
+									context_window: 200_000,
+									max_output_tokens: 8_192,
+								},
+							],
+						},
+					}
+				: { status: 404 },
+		);
+		process.env.AUTORAG_BASE_URL = server.url;
 		try {
 			const models = mapServerModels({
 				object: "list",
@@ -92,10 +112,103 @@ describe("models commands", () => {
 				},
 			]);
 		} finally {
+			await server.close();
+			if (previousBaseUrl === undefined) delete process.env.AUTORAG_BASE_URL;
+			else process.env.AUTORAG_BASE_URL = previousBaseUrl;
 			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
 			rmSync(agentDir, { recursive: true, force: true });
 		}
+	});
+
+	describe("the hosted plan's list is the server's", () => {
+		let agentDir: string;
+		let server: FakeServer | undefined;
+		const saved = { agentDir: process.env.PI_CODING_AGENT_DIR, baseUrl: process.env.AUTORAG_BASE_URL };
+
+		beforeEach(() => {
+			agentDir = mkdtempSync(join(tmpdir(), "autorag-models-live-"));
+			process.env.PI_CODING_AGENT_DIR = agentDir;
+		});
+
+		afterEach(async () => {
+			await server?.close();
+			server = undefined;
+			if (saved.agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = saved.agentDir;
+			if (saved.baseUrl === undefined) delete process.env.AUTORAG_BASE_URL;
+			else process.env.AUTORAG_BASE_URL = saved.baseUrl;
+			rmSync(agentDir, { recursive: true, force: true });
+		});
+
+		const entry = (id: string) => ({ id, name: id, context_window: 200_000, max_output_tokens: 8_192 });
+
+		function seedSnapshot(ids: readonly string[]): void {
+			const models = mapServerModels({ object: "list", data: ids.map(entry) });
+			writeFileSync(
+				join(agentDir, "models-store.json"),
+				JSON.stringify({ dazzi: buildStoreEntry(models, "dazzi", "https://api.dazziapp.com/v1") }),
+			);
+		}
+
+		const signIn = (): void =>
+			writeFileSync(
+				join(agentDir, "auth.json"),
+				JSON.stringify({
+					dazzi: { type: "oauth", access: "dz_login", refresh: "", expires: Number.MAX_SAFE_INTEGER },
+				}),
+			);
+
+		async function serve(ids: readonly string[]): Promise<FakeServer> {
+			server = await startFakeServer((request) =>
+				request.url === "/v1/models" ? { body: { object: "list", data: ids.map(entry) } } : { status: 404 },
+			);
+			process.env.AUTORAG_BASE_URL = server.url;
+			return server;
+		}
+
+		async function listDazzi(): Promise<string[]> {
+			const { ctx, stdout } = context(["list"], { provider: "dazzi", json: true });
+			expect(await runModels(ctx)).toBe(0);
+			return (JSON.parse(stdout[0]) as { models: { id: string }[] }).models.map((model) => model.id);
+		}
+
+		it("shows a model the server added since the snapshot, without signing in again", async () => {
+			seedSnapshot(["vendor/main"]);
+			signIn();
+			await serve(["vendor/main", "qwen/qwen3.8-flash"]);
+
+			expect(await listDazzi()).toEqual(["qwen/qwen3.8-flash", "vendor/main"]);
+		});
+
+		it("lists the snapshot when the server cannot be reached", async () => {
+			seedSnapshot(["vendor/main"]);
+			signIn();
+			const plan = await serve(["vendor/main", "qwen/qwen3.8-flash"]);
+			await plan.close();
+			server = undefined;
+
+			expect(await listDazzi()).toEqual(["vendor/main"]);
+		});
+
+		it("asks nothing of the server when signed out", async () => {
+			seedSnapshot(["vendor/main"]);
+			const plan = await serve(["vendor/main", "qwen/qwen3.8-flash"]);
+
+			await listDazzi();
+
+			expect(plan.requests).toHaveLength(0);
+		});
+
+		it("does not read the chat list when listing decision models", async () => {
+			signIn();
+			const plan = await serve(["vendor/main"]);
+			const { ctx } = context(["list"], { provider: "dazzi", decision: true, json: true });
+
+			await runModels(ctx);
+
+			expect(plan.requests.map((request) => request.url)).not.toContain("/v1/models");
+		});
 	});
 
 	it("lists decision models with --decision, GPT-6 Luna and the hosted Jev among them", async () => {
