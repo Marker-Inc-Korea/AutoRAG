@@ -324,6 +324,8 @@ Model-free lifecycle commands. They build the `AutoRAGLite` runtime (see [TypeSc
 
 `lite refresh`, `lite watch`, `lite status`, `lite index`, `lite duplicates`, and `lite health` decompose to the same implementations as their top-level commands; the differences are model-free construction and the `lite refresh`/`lite watch` flag sets above. Exit codes follow the shared conventions (`0`/`1`/`2`, plus `130`/`143` for an interrupted one-shot refresh).
 
+When `lite refresh` reports a failed refresh (`"ok": false` in JSON), it exits with code 1 in both text and JSON modes.
+
 ### lite retrieve
 
 ```text

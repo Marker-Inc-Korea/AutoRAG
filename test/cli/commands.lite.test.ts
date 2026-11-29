@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../../src/cli/index.ts";
+import { MinSyncClient } from "../../src/minsync/client.ts";
 import { loadMirrorIndex } from "../../src/mirror/index.ts";
 import { RetrievalEngine } from "../../src/retrieval/engine.ts";
 import { fakeMinSyncStageSimulatorPath } from "../helpers/fake-minsync.ts";
@@ -60,6 +61,35 @@ describe("autorag lite lifecycle dispatch", () => {
 		]);
 		expect(code).toBe(2);
 		expect(String(err.mock.calls.at(-1)?.[0] ?? "")).toContain("Config file not found");
+	});
+
+	it("exits 1 in both output modes when the MinSync preflight fails", async () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-lite-refresh-failure-"));
+		const configPath = join(root, "config.json");
+		const reason = "check-failed: preflight unhealthy";
+		vi.spyOn(MinSyncClient.prototype, "sync").mockResolvedValue({
+			ok: false,
+			synced: 0,
+			reason,
+			workspacePath: root,
+		});
+		const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		try {
+			writeConfig(root, configPath);
+			const args = ["lite", "refresh", "--method", "minsync", "--config", configPath];
+			const jsonCode = await main([...args, "--json"]);
+			expect(JSON.parse(String(out.mock.calls.at(-1)?.[0]))).toMatchObject({
+				ok: false,
+				minsync: { ok: false, synced: 0, reason },
+			});
+			expect(jsonCode).toBe(1);
+
+			const humanCode = await main(args);
+			expect(String(out.mock.calls.at(-1)?.[0])).toContain(reason);
+			expect(humanCode).toBe(1);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 
 	it("rejects fractional top-k values instead of truncating them", async () => {
