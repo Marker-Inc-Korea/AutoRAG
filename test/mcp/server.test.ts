@@ -221,11 +221,15 @@ function pagingFsearch(universe: readonly FSearchEntry[]) {
 	};
 }
 
-async function connectedServer(lite: AutoRAGLite, serverOptions: AutoRAGMcpServerOptions = {}) {
+async function connectedServer(
+	lite: AutoRAGLite,
+	serverOptions: AutoRAGMcpServerOptions = {},
+	clientOptions: ConstructorParameters<typeof Client>[1] = undefined,
+) {
 	const server = createAutoRAGMcpServer(lite, serverOptions);
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 	await server.connect(serverTransport);
-	const client = new Client({ name: "autorag-mcp-test", version: "1.0.0" });
+	const client = new Client({ name: "autorag-mcp-test", version: "1.0.0" }, clientOptions);
 	await client.connect(clientTransport);
 	return { client, server };
 }
@@ -1187,5 +1191,88 @@ describe("AutoRAG Lite MCP server", () => {
 			await client.close();
 			await server.close();
 		});
+	});
+});
+
+describe("autorag.ask: asking the person before a message is sent", () => {
+	const askResponse = (request: { query: string }) => ({
+		sessionId: "s-1",
+		query: request.query,
+		answer: "done",
+		results: [],
+		searched: 0,
+		warnings: [],
+		diagnostics: [],
+	});
+	const draft = { channel: "mail", to: ["a@example.com"], subject: "Hello", text: "Body of the message." };
+
+	it("gives the agent an approver that asks the person through the client, and a yes sends", async () => {
+		const { lite } = fakeLite({ workspacePath: workspace(true) });
+		let decision: unknown;
+		const { client } = await connectedServer(
+			lite,
+			{
+				ask: async (request) => {
+					decision = await request.approveSend?.(draft);
+					return askResponse(request);
+				},
+			},
+			{ capabilities: { elicitation: {} } },
+		);
+		const asked: { message: string; schema: unknown }[] = [];
+		client.setRequestHandler("elicitation/create", async (req) => {
+			asked.push({
+				message: req.params.message,
+				schema: (req.params as { requestedSchema?: unknown }).requestedSchema,
+			});
+			return { action: "accept", content: { send: true } };
+		});
+		await client.callTool({ name: "autorag.ask", arguments: { query: "email a@example.com" } });
+		expect(decision).toEqual({ approved: true });
+		expect(asked).toHaveLength(1);
+		expect(asked[0]?.message).toContain("Body of the message.");
+		expect(asked[0]?.message).toContain("to: a@example.com");
+	});
+
+	it("a no, a decline, or a cancel is not a send, and the person's note reaches the model", async () => {
+		const { lite } = fakeLite({ workspacePath: workspace(true) });
+		const decisions: unknown[] = [];
+		const { client } = await connectedServer(
+			lite,
+			{
+				ask: async (request) => {
+					decisions.push(await request.approveSend?.(draft));
+					return askResponse(request);
+				},
+			},
+			{ capabilities: { elicitation: {} } },
+		);
+		const answers = [
+			{ action: "accept", content: { send: false, note: "make it shorter" } },
+			{ action: "decline" },
+			{ action: "cancel" },
+		] as const;
+		let next = 0;
+		client.setRequestHandler("elicitation/create", async () => answers[next++] as never);
+		for (let i = 0; i < answers.length; i++)
+			await client.callTool({ name: "autorag.ask", arguments: { query: "email" } });
+		expect(decisions).toEqual([
+			{ approved: false, note: "make it shorter" },
+			{ approved: false },
+			{ approved: false },
+		]);
+	});
+
+	it("offers no approver when the client cannot ask the person, so the send is refused", async () => {
+		const { lite } = fakeLite({ workspacePath: workspace(true) });
+		let offered: unknown = "unset";
+		const { client } = await connectedServer(lite, {
+			ask: async (request) => {
+				offered = request.approveSend;
+				return askResponse(request);
+			},
+		});
+		await client.callTool({ name: "autorag.ask", arguments: { query: "email" } });
+		expect(offered).toBeUndefined();
 	});
 });

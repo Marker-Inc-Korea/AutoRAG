@@ -549,3 +549,23 @@ describe("autorag lite retrieve", () => {
 		}
 	});
 });
+
+describe("autorag search: send_message approval", () => {
+	it("hands the agent a terminal approver when a person is at the terminal, and none when piped", async () => {
+		const run = async (interactive: boolean) => {
+			let approveSend: unknown;
+			const { ctx } = context(["tell ops"]);
+			await runSearch(ctx, {
+				isInteractive: () => interactive,
+				agentFactory: (options) => {
+					approveSend = options.approveSend;
+					return completeStream();
+				},
+				releaseEmbedders: async () => {},
+			});
+			return approveSend;
+		};
+		expect(typeof (await run(true))).toBe("function");
+		expect(await run(false)).toBeUndefined();
+	});
+});
