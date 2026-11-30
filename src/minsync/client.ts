@@ -218,7 +218,7 @@ export class MinSyncClient {
 				initArgs.push("--embedder", this.embedder.id);
 			}
 			// `[sparse]` and `[bm25]` are written via `rewriteEmbedderConfig` right below so
-			// `minsync init` stays compatible with both 0.7.6 and BM25-capable releases.
+			// `minsync init` stays independent of which retriever tables a release knows.
 			const init = await this.spawn(initArgs, spawnOptions);
 			if (!init.ok || !existsSync(minSyncConfigPath(this.workspacePath))) {
 				return {
