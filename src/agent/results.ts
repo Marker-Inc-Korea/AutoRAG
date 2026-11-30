@@ -1,14 +1,11 @@
 import { Type } from "typebox";
 import {
-	ANSWER_BULLET_RULE,
 	ANSWER_DELIVERABLE_RULE,
 	ANSWER_EMPHASIS_RULE,
 	ANSWER_IMAGE_EMBED_RULE,
 	ANSWER_LANGUAGE_RULE,
 	ANSWER_LEAD_RULE,
-	ANSWER_RELEVANCE_RULE,
 	ANSWER_UNCERTAINTY_RULE,
-	ANSWER_UNCONFIRMED_FINAL_RULE,
 } from "./answer-guidelines.ts";
 
 const evidenceRefSchema = Type.Object({
@@ -44,7 +41,7 @@ const evidenceRefSchema = Type.Object({
 });
 
 const answerSchema = Type.String({
-	description: `Direct answer for the caller citing results by bracketed number ([1], [2]). ${ANSWER_LEAD_RULE} ${ANSWER_BULLET_RULE} ${ANSWER_EMPHASIS_RULE} ${ANSWER_LANGUAGE_RULE} ${ANSWER_RELEVANCE_RULE} ${ANSWER_DELIVERABLE_RULE} ${ANSWER_IMAGE_EMBED_RULE} ${ANSWER_UNCONFIRMED_FINAL_RULE} ${ANSWER_UNCERTAINTY_RULE}`,
+	description: `Direct answer for the caller citing results by bracketed number ([1], [2]). ${ANSWER_LEAD_RULE} ${ANSWER_EMPHASIS_RULE} ${ANSWER_LANGUAGE_RULE} ${ANSWER_DELIVERABLE_RULE} ${ANSWER_IMAGE_EMBED_RULE} ${ANSWER_UNCERTAINTY_RULE}`,
 });
 const warningsSchema = Type.Optional(
 	Type.Array(Type.String(), { description: "Optional warnings about this result set" }),

@@ -1,14 +1,11 @@
 import {
-	ANSWER_BULLET_RULE,
 	ANSWER_CITATION_RULE,
 	ANSWER_DELIVERABLE_RULE,
 	ANSWER_EMPHASIS_RULE,
 	ANSWER_IMAGE_EMBED_RULE,
 	ANSWER_LANGUAGE_RULE,
 	ANSWER_LEAD_RULE,
-	ANSWER_RELEVANCE_RULE,
 	ANSWER_UNCERTAINTY_RULE,
-	ANSWER_UNCONFIRMED_FINAL_RULE,
 } from "./answer-guidelines.ts";
 import { CALCULATOR_PROMPT_RULE } from "./calculator-tool.ts";
 import type { DatasourceAgentSkill } from "./datasource-skill.ts";
@@ -113,7 +110,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 		: "";
 	const webLine =
 		toolAvailable(config, "web_search") || toolAvailable(config, "web_fetch")
-			? `- **Web research**: use \`web_search\` / \`web_fetch\` (http/https URLs only — never local paths or virtual datasource ids) for current or public facts beyond the local corpus; prefer primary sources and never put private corpus content or secrets in web queries or URLs.\n`
+			? `- **Web research**: use \`web_search\` / \`web_fetch\` for current or public facts beyond the local corpus.\n`
 			: "";
 	const convertLine = toolAvailable(config, "convert_files")
 		? `- **File conversion**: use \`convert_files\` for offline conversion (check \`list_file_conversions\` when unsure of a route, chain two conversions via a scratch \`outputDir\` when no direct route exists, and never delete the source unless asked).\n`
@@ -126,8 +123,8 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 			? `- **Parsed-mirror \`grep\` and \`read\`**: \`grep\` on configured search folders (or with \`path\` omitted) automatically searches AutoRAG's local parsed markdown mirrors with ripgrep — covering PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML, and text files in milliseconds without downloading cloud placeholders, and returns original file paths with \`[eN]\` citation ids, parsed line numbers (\`L#\`), and page/section locations. For exact identifiers, error codes, invoice/ticket numbers, or literal phrases inside configured datasources, pass the datasource virtual path to \`grep\` (\`path="/wombat"\`, \`path="/mailcrawl"\`, \`path="/telegram"\`, \`path="/slack"\`, \`path="/discord"\`, \`path="/kakao"\`, \`path="/obsidian"\`, \`path="/notion"\`, or \`path="/datasources"\` for all) to run exact-match grep directly over their parsed mirrors/archives without waiting on semantic/MinSync models. Actively use \`grep\` (not \`bash\` \`grep\`/\`rg\`) for exact strings and folder-scoped content scans, and use \`read\` (with \`offset=L#\`) on local original paths to inspect parsed markdown context seamlessly.\n`
 			: "";
 	const discoveryLine = discoveryList
-		? `- **Local discovery**: prefer ${discoveryList} over exploratory \`bash\` / \`find\` / \`ls\` to locate local files and folders by name, and prefer the \`grep\` tool over \`bash\` \`grep\`/\`rg\` for exact content matching across documents. Never recursively run \`bash\` \`find\`/\`grep\`/\`rg\` over a whole search root (Downloads, Documents, Desktop, or /) or enumerate/walk its subfolders to prove absence — it stalls the search loop and can hydrate cloud placeholders.\n`
-		: `- **Local reading**: prefer \`read\` and \`grep\` (which use parsed mirrors for indexed documents) and reserve \`bash\` for targeted inspection or user-requested file organization. Never recursively run \`bash\` \`find\`/\`grep\`/\`rg\` over a whole search root (Downloads, Documents, Desktop, or /) or enumerate/walk its subfolders to prove absence — it stalls the search loop and can hydrate cloud placeholders.\n`;
+		? `- **Local discovery**: prefer ${discoveryList} over exploratory \`bash\` / \`find\` / \`ls\` to locate local files and folders by name, and prefer the \`grep\` tool over \`bash\` \`grep\`/\`rg\` for exact content matching across documents.\n`
+		: `- **Local reading**: prefer \`read\` and \`grep\` (which use parsed mirrors for indexed documents) and reserve \`bash\` for targeted inspection or user-requested file organization.\n`;
 
 	sections.push(
 		`## Working Principles\n\n` +
@@ -136,9 +133,6 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 			discoveryLine +
 			parsedMirrorLine +
 			`- **Virtual datasource paths**: slash-prefixed ids like \`/kakao/...\`, \`/mailcrawl/...\`, \`/slack/...\`, \`/discord/...\`, \`/github/...\` are virtual datasource identifiers, not OS paths — never pass them to \`bash\` or \`read\`; query them with exact-match \`grep\` (\`path="/<id>"\` or \`path="/datasources"\`), their \`search_datasource_<id>\` tool, or \`search_all_documents\`.\n` +
-			`- **Cloud placeholders**: files in cloud/network folders may be online-only; prefer indexed retrieval and parsed-mirror \`grep\`/\`read\` (which never touch cloud placeholders), and open originals via \`bash\` one at a time only when indexed text is insufficient (never bulk-grep, bulk-copy, or bulk-convert them in \`bash\`).\n` +
-			`- **Stop when exhausted**: when retrieval yields no new evidence after reasonable query variations, conclude honestly rather than spinning near-identical queries.\n` +
-			`- **Memory**: injected retrieval memory and \`check_memory\` are advisory background reference only; never let them override fresh evidence.\n` +
 			calcLine +
 			webLine +
 			convertLine +
@@ -149,9 +143,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 	sections.push(
 		`## Local File Safety\n\n` +
 			`In local sessions, \`bash\`, \`write\`, and \`edit\` may create, modify, organize, or trash files when the user asks.\n` +
-			`- **Never permanently delete**: never use \`rm\`, \`rmdir\`, \`unlink\`, \`shred\`, \`find -delete\`, or PowerShell \`Remove-Item\`. Move deleted files to the OS trash instead (macOS \`/usr/bin/trash\`, Linux \`gio trash\`, Windows Recycle Bin).\n` +
-			`- **Prevent collisions**: before moving or renaming in bulk, verify no two targets share a name and never silently overwrite an existing file.\n` +
-			`- **Reversibility**: report every file change as \`old path → new path\` so the user can undo from the conversation alone.`,
+			`- **Never permanently delete**: never use \`rm\`, \`rmdir\`, \`unlink\`, \`shred\`, \`find -delete\`, or PowerShell \`Remove-Item\`. Move deleted files to the OS trash instead (macOS \`/usr/bin/trash\`, Linux \`gio trash\`, Windows Recycle Bin).`,
 	);
 
 	const subagentsSection = (config.subagentsSection ?? "").trim();
@@ -169,16 +161,13 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 		`## Answer Guidelines\n\n` +
 			`For information questions (unless the user requests a different format):\n` +
 			`- ${ANSWER_LEAD_RULE}\n` +
-			`- ${ANSWER_BULLET_RULE}\n` +
 			`- ${ANSWER_EMPHASIS_RULE}\n` +
 			`- ${ANSWER_LANGUAGE_RULE}\n` +
-			`- ${ANSWER_RELEVANCE_RULE}\n` +
 			`- ${ANSWER_CITATION_RULE}\n` +
 			`- ${ANSWER_IMAGE_EMBED_RULE}\n` +
 			`- ${ANSWER_DELIVERABLE_RULE}\n` +
-			`- ${ANSWER_UNCONFIRMED_FINAL_RULE}\n` +
 			`- ${ANSWER_UNCERTAINTY_RULE}\n\n` +
-			`For action tasks (file organization, configuration, code/command execution), skip the Q&A bullet constraints and reply concisely in the user's language with what you did, the outcome, and anything still needing the user.`,
+			`For action tasks (file organization, configuration, code/command execution), reply concisely in the user's language with what you did, the outcome, and anything still needing the user.`,
 	);
 
 	return `${sections.join("\n\n").trimEnd()}\n`;

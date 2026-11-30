@@ -4341,7 +4341,7 @@ export class AutoRAGAgent {
 			`Goal: carry out the user's file/folder organization request on disk: ${query}\n\n` +
 			`Scope: this is a local file-action task, not a document or web search — stay off content-retrieval, datasource, and web tools.\n\n` +
 			`${formatSkillInvocation(skill)}\n\n` +
-			`Finish with a concise report in the user's language (no tool call): every change as \`old path → new path\`, anything skipped and why, and any follow-up needed.`
+			`Finish with a concise report in the user's language (no tool call): what you did, anything skipped and why, and any follow-up needed.`
 		);
 	}
 
