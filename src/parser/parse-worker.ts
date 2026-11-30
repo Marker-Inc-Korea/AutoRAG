@@ -22,6 +22,18 @@ async function handle(request: ParseWorkerRequest): Promise<ParseWorkerResponse>
 		return { id: request.id, ok: false, kind: "error", message: `Unknown parser "${request.parserName}"` };
 	}
 	try {
+		if (request.bytes === undefined) {
+			// A path request: read here, in the worker, so the host never holds or copies the file.
+			if (request.sourcePath === undefined) throw new Error("A path parse request carries no sourcePath");
+			try {
+				const output = await parser.parseFile({ virtualPath: request.virtualPath, sourcePath: request.sourcePath });
+				return { id: request.id, ok: true, output };
+			} catch (error) {
+				// Any failure of a path parse, an unreadable file included, is that file's failure, not the worker's.
+				if (error instanceof ParseError) throw error;
+				throw new ParseError(request.parserName, request.virtualPath, error);
+			}
+		}
 		const output = await parser.parse({
 			virtualPath: request.virtualPath,
 			...(request.sourcePath === undefined ? {} : { sourcePath: request.sourcePath }),

@@ -12,6 +12,7 @@ export {
 	readImageDimensions,
 	STANDALONE_IMAGE_EXTENSIONS,
 } from "./image-metadata.ts";
+export { DEFAULT_DEADLINE_MS_PER_MIB, parseDeadlineMs } from "./isolated.ts";
 export {
 	KORDOC_EXTENSIONS,
 	type KordocOcrProvider,
@@ -52,6 +53,7 @@ export { SPREADSHEET_EXTENSIONS, SpreadsheetParser, type SpreadsheetParserOption
 export {
 	type ParseDiagnostic,
 	type ParseDiagnosticCode,
+	type ParseFileInput,
 	type ParseInput,
 	type ParseOutput,
 	Parser,

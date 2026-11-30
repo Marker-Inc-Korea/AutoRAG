@@ -35,11 +35,14 @@ export type {
 	ParsedMirrorSyncResult,
 } from "./sync.ts";
 export {
+	DEFAULT_LARGE_SOURCE_BYTES,
+	DEFAULT_MAX_PDF_BYTES,
 	DEFAULT_MAX_SOURCE_BYTES,
 	DEFAULT_TRANSIENT_RETRIES,
 	detectMirrorStaleness,
 	isPathExcluded,
 	MirrorWorkspaceError,
+	sourceByteLimit,
 	syncParsedMirrors,
 } from "./sync.ts";
 export type {
