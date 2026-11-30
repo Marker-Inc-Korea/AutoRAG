@@ -105,7 +105,7 @@ import {
 	type MinSyncVectorMethodOptions,
 	resolveMinSyncRetrieverPlan,
 } from "../minsync/index.ts";
-import { isProselessDirectHit } from "../minsync/media-hit.ts";
+import { keepDirectHitsAfterRerank } from "../minsync/media-hit.ts";
 import { minSyncWorkspaceRoot } from "../minsync/paths.ts";
 import { MinSyncStageError } from "../minsync/stage.ts";
 import type { FirstBuildSession } from "../minsync/workspace-lock.ts";
@@ -4183,31 +4183,17 @@ export class AutoRAGAgent {
 		rawCandidates.push(...datasourceResults.slice(0, this.limits.prefetch.sectionLimit));
 		rawCandidates.push(...webResults.slice(0, this.limits.prefetch.sectionLimit));
 		if (rawCandidates.length === 0) return undefined;
-		// Direct multimodal pixel hits without an OCR/VLM text mirror, and audio and video windows, carry no prose
-		// for a text-only reranker to score; preserve the top direct matches alongside the text-reranked pool so they
-		// are not dropped.
-		const directImageOnly: RetrievalResult[] = [];
-		const textCandidates: RetrievalResult[] = [];
-		for (const candidate of rawCandidates) {
-			if (isProselessDirectHit(candidate)) {
-				directImageOnly.push(candidate);
-			} else {
-				textCandidates.push(candidate);
-			}
-		}
-		if (textCandidates.length === 0) {
-			return directImageOnly.slice(0, this.rerankTopN ?? directImageOnly.length);
-		}
-		const descriptor = reranker.describe();
-		if (!descriptor.available) throw new Error(`reranker is unavailable: ${descriptor.reason ?? "unknown reason"}`);
-		const topN = this.rerankTopN;
-		const keptImages = directImageOnly.slice(0, Math.min(5, topN ?? 5));
-		const textTopN = topN === undefined ? undefined : Math.max(1, topN - keptImages.length);
-		const reranked = await reranker.rerank(query, textCandidates, { topN: textTopN, signal });
-		if (reranked.length === 0 && keptImages.length === 0) {
-			throw new Error("reranker returned no results for a non-empty candidate pool");
-		}
-		return keptImages.length === 0 ? reranked : [...reranked, ...keptImages];
+		// Direct image hits without a text mirror, and audio and video windows, carry no prose for a text-only
+		// reranker to score. They were found by the dense channel alone and are never cut: only the text
+		// candidates are reranked and cut to `rerank.topN`.
+		const kept = await keepDirectHitsAfterRerank(rawCandidates, async (textCandidates) => {
+			const descriptor = reranker.describe();
+			if (!descriptor.available)
+				throw new Error(`reranker is unavailable: ${descriptor.reason ?? "unknown reason"}`);
+			return reranker.rerank(query, textCandidates, { topN: this.rerankTopN, signal });
+		});
+		if (kept.length === 0) throw new Error("reranker returned no results for a non-empty candidate pool");
+		return kept;
 	}
 
 	/**
@@ -5727,7 +5713,10 @@ export class AutoRAGAgent {
 			return results;
 		}
 		try {
-			return await this.reranker.rerank(query, results, { topN: this.rerankTopN });
+			const reranker = this.reranker;
+			return await keepDirectHitsAfterRerank(results, (textCandidates) =>
+				reranker.rerank(query, textCandidates, { topN: this.rerankTopN }),
+			);
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error);
 			diagnostics.push({

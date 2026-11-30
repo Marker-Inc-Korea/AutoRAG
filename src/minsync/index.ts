@@ -74,6 +74,7 @@ export {
 	describeMediaHit,
 	formatMediaTimestamp,
 	isProselessDirectHit,
+	keepDirectHitsAfterRerank,
 	type MediaWindowSpan,
 	parseMediaWindowHeading,
 } from "./media-hit.ts";

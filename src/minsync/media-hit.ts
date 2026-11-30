@@ -47,3 +47,22 @@ export function isProselessDirectHit(result: RetrievalResult): boolean {
 	if (metadata?.mirrorKind === "media") return true;
 	return metadata?.mirrorKind === "image" && metadata.hasVisualComplement !== true;
 }
+
+/**
+ * Rerank what has prose and keep every hit that text search cannot judge. A direct image match without a
+ * visual mirror, and every audio or video window, were found by the dense channel alone: their text is a
+ * pointer to the file, so a text reranker would score the pointer and cut the hit. They are never cut: they
+ * follow the reranked list in retrieval order, and the cut applies to the text candidates only. With no text
+ * candidate at all the reranker is not called.
+ */
+export async function keepDirectHitsAfterRerank(
+	candidates: readonly RetrievalResult[],
+	rerank: (textCandidates: RetrievalResult[]) => Promise<RetrievalResult[]>,
+): Promise<RetrievalResult[]> {
+	const direct: RetrievalResult[] = [];
+	const text: RetrievalResult[] = [];
+	for (const candidate of candidates) (isProselessDirectHit(candidate) ? direct : text).push(candidate);
+	if (text.length === 0) return direct;
+	const reranked = await rerank(text);
+	return direct.length === 0 ? reranked : [...reranked, ...direct];
+}
