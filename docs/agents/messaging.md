@@ -54,6 +54,40 @@ approval dialog is the only thing between the model and your name: read the reci
 Himalaya's receipt to say the message was sent; anything else is reported as unconfirmed, and a failure shows
 Himalaya's own error. A copy lands in your Sent mailbox the way Himalaya is configured to keep one.
 
+## `gmail`: your own Gmail, with Google's login
+
+The agent sends email from your Gmail after you log in with Google in your browser (OAuth). There is no app password
+and AutoRAG never sees your Google password: Google's own page asks for one permission, **sending email**, and nothing
+else (no reading, no deleting).
+
+```bash
+autorag connect gmail --email you@gmail.com   # opens Google in your browser
+```
+
+```json
+{ "kind": "gmail", "account": "you@gmail.com" }
+```
+
+| Field | |
+|---|---|
+| `account` | The Gmail address you logged in with. |
+| `mode` | `send` (default) sends the message. `draft` only saves it to your Gmail Drafts and sends nothing. |
+
+There is no secret in the config. The login (a refresh token) is kept in the OS keychain (macOS Keychain, Linux
+libsecret) under the address, and is traded for a short-lived access token when a message is sent. `autorag connect
+gmail --logout --email you@gmail.com` revokes it at Google and forgets it. You can also remove AutoRAG any time at
+<https://myaccount.google.com/permissions>.
+
+The login uses a Google **Desktop app** OAuth client. Until Google has verified the app, its login page says "Google
+hasn't verified this app": choose **Advanced**, then continue. A client you made yourself works the same way:
+`--client-json <file>` takes the JSON Google lets you download, or set `AUTORAG_GOOGLE_CLIENT_ID` and
+`AUTORAG_GOOGLE_CLIENT_SECRET`. Logging in on Windows is not supported yet.
+
+Each send takes `to` (1-10 addresses) and a one-line `subject`, shown to you in full before it goes. A send counts only
+when Gmail answers that the message is in your Sent mail; a failed or unclear answer is reported and **never retried**
+(the one exception is a rejected access token, where Gmail has not looked at the message, so one retry cannot send it
+twice).
+
 ## Approval
 
 Every send is shown to you before it goes, one message at a time, with the channel, where it goes and from whom, the

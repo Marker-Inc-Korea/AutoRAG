@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnProcess } from "../../minsync/process.ts";
+import { checkMail, MAX_RECIPIENTS, oneLine } from "../mail-common.ts";
 import type { ChannelKind } from "../registry.ts";
 import { MessagingConfigError, MessagingError, type OutboundChannel } from "../types.ts";
 
@@ -24,13 +25,10 @@ export interface HimalayaChannelConfig {
 	readonly himalayaConfig?: string;
 }
 
-/** One send reaches at most this many addresses, so a prompt-injected "email everyone" stays small. */
-export const MAX_RECIPIENTS = 10;
+export { MAX_RECIPIENTS };
 
 const FIELDS = new Set(["kind", "account", "mode", "binaryPath", "himalayaConfig"]);
 const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-/** No whitespace, no list separators, no display-name syntax (Himalaya splits `--to` on commas), and no leading dash. */
-const ADDRESS = /^(?!-)[^\s@<>(),;:"\\]+@[^\s@<>(),;:"\\]+\.[^\s@<>(),;:"\\]+$/;
 const SEND_TIMEOUT_MS = 90_000;
 const ERROR_TEXT_CHARS = 600;
 const INSTALL = "brew install himalaya   (other platforms: https://github.com/pimalaya/himalaya/releases)";
@@ -42,10 +40,6 @@ function optionalPath(raw: Record<string, unknown>, key: string, path: string): 
 		throw new MessagingConfigError(`${path}.${key} must be a non-empty path`);
 	}
 	return value;
-}
-
-function oneLine(text: string): string {
-	return text.replace(/[\r\n]+/g, " ");
 }
 
 interface Receipt {
@@ -120,17 +114,7 @@ export const himalayaKind: ChannelKind<HimalayaChannelConfig> = {
 					: `email from your own mailbox (Himalaya account "${config.account}"); needs "to" and "subject"`,
 			async send(message, signal) {
 				const to = message.to ?? [];
-				if (to.length === 0) throw new MessagingError("Email needs at least one recipient in `to`.");
-				if (to.length > MAX_RECIPIENTS) {
-					throw new MessagingError(
-						`Email to ${to.length} recipients refused: at most ${MAX_RECIPIENTS} per message.`,
-					);
-				}
-				const bad = to.find((address) => !ADDRESS.test(address));
-				if (bad !== undefined) throw new MessagingError(`"${oneLine(bad)}" is not an email address.`);
-				const subject = message.subject?.trim() ?? "";
-				if (subject === "") throw new MessagingError("Email needs a subject.");
-				if (/[\r\n]/.test(subject)) throw new MessagingError("An email subject must be one line.");
+				const subject = checkMail(to, message.subject);
 
 				// The body goes through a private file: not argv (visible to other processes, size-limited).
 				const dir = mkdtempSync(join(tmpdir(), "autorag-mail-"));

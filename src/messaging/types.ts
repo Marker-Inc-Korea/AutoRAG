@@ -56,10 +56,21 @@ export interface ExecResult {
 	readonly timedOut?: boolean;
 }
 
+/** Where a login's secrets live (the OS keychain in the real app, memory in tests): one value per (service, account). */
+export interface SecretStore {
+	get(service: string, account: string): Promise<string | undefined>;
+	set(service: string, account: string, value: string): Promise<void>;
+	delete(service: string, account: string): Promise<void>;
+}
+
 /** What a channel needs from the host: the environment its secrets are named in, the HTTP client, and a way to run a program. */
 export interface ChannelRuntime {
 	readonly env: Readonly<Record<string, string | undefined>>;
 	readonly fetch: typeof fetch;
+	/** Where logins made with `autorag connect` are kept; absent means the OS keychain. */
+	readonly secrets?: SecretStore;
+	/** The clock in milliseconds; absent means `Date.now`. Tests replace it. */
+	readonly now?: () => number;
 	/**
 	 * Runs a program with no shell (`args` are argv, never parsed). Channels that drive a CLI (Himalaya) use it;
 	 * absent means the real process runner. Tests replace it.

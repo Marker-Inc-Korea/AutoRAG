@@ -35,6 +35,8 @@ const BOOLEAN_FLAGS = new Set([
 	"password-stdin",
 	"no-send",
 	"draft",
+	"logout",
+	"no-browser",
 	/** Deprecated spelling of `sync-nogon` (Nogon was Hister until v0.22.0). */
 	"sync-hister",
 ]);
@@ -90,6 +92,7 @@ const VALUE_FLAGS = new Set([
 	"imap-server",
 	"smtp-server",
 	"himalaya-config",
+	"client-json",
 ]);
 
 const COMMANDS = [
@@ -154,6 +157,7 @@ Commands:
   attachments [status|download]
                        Show or fill the Discord attachments folder (--connection NAME)
   connect mail         One login for mail, read and write (--email ADDRESS, password on stdin or asked)
+  connect gmail        Log in to Gmail with Google in your browser; the agent can then send mail (--email ADDRESS)
   tui                  Open an interactive Pi-powered librarian terminal UI
                        (--whatsapp [--whatsapp-group JID]: also take questions from WhatsApp)
   models list          List chat models from the pi runtime (--provider ID --available)
