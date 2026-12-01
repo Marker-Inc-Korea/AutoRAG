@@ -1140,7 +1140,9 @@ async function readVideoRange(
 		startSec: plan.start,
 		endSec: plan.end,
 	});
-	const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}${summary}. Still frames only: motion between them and any sound are not shown. Use start/duration/frames to look at another range or more closely.]`;
+	const gap = (plan.end - plan.start) / shots.length;
+	const gapLabel = String(gap >= 10 ? Math.round(gap) : Math.round(gap * 10) / 10);
+	const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}${summary}. Still frames only, about ${gapLabel} s apart: motion between them and any sound are not shown, and an event shorter than the gap can be missed, so these frames alone do not show that something is absent. Use start/duration/frames to look at another range or more closely.]`;
 	const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
 		{ type: "text", text: header },
 	];

@@ -266,6 +266,15 @@ describe.skipIf(!haveFfmpeg)("read tool on a video", () => {
 		expect(labels).toEqual(["0:03.3", "0:03.8"]);
 	});
 
+	it("states how far apart the frames are and that a short event between them can be missed", async () => {
+		const text = textOf((await readVideo({ start: 0, duration: 12, frames: 2 })).content);
+		expect(text).toMatch(/6 s apart/u);
+		expect(text).toMatch(/can be missed|may be missed/iu);
+		expect(text).toMatch(/absent|not there|nothing/iu);
+		const fine = textOf((await readVideo({ start: 3, duration: 1, frames: 2 })).content);
+		expect(fine).toMatch(/0\.5 s apart/u);
+	});
+
 	it("keeps whole seconds for a long range", async () => {
 		expect(textOf((await readVideo({ start: 0, duration: 12, frames: 2 })).content)).toContain("Frame at 0:03:");
 	});
@@ -312,6 +321,7 @@ describe("system prompt guidance for videos", () => {
 		expect(prompt).toContain("Video file:");
 		expect(prompt).toMatch(/`read`[^.]*`start`[^.]*`duration`/u);
 		expect(prompt).toMatch(/still frames/iu);
+		expect(prompt).toMatch(/not (?:in|on) the frames|between (?:the )?frames/iu);
 		expect(prompt).toMatch(/no sound|without sound|not the sound|sound is not/iu);
 	});
 });
