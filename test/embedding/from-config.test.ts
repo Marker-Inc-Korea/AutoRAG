@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEmbedderFromConfig, ensureInlDaemon, releaseEmbedders } from "../../src/embedding/index.ts";
 import { EMBEDDINGGEMMA2_PASSAGE_PREFIX, EMBEDDINGGEMMA2_QUERY_PREFIX } from "../../src/embedding/prefixes.ts";
+import { useDenseHardware } from "../helpers/dense-hardware.ts";
 import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
 
 let servers: Server[] = [];
@@ -64,6 +65,7 @@ describe("createEmbedderFromConfig prefixes", () => {
 		let home: string;
 		let bin: string;
 		let pid: number | undefined;
+		beforeEach(useDenseHardware);
 		beforeEach(async () => {
 			home = mkdtempSync(join(tmpdir(), "autorag-from-config-home-"));
 			bin = mkdtempSync(join(tmpdir(), "autorag-from-config-bin-"));

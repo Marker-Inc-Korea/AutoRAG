@@ -45,7 +45,7 @@ function makeSkill(options: { readonly instanceId?: string } = {}): ObsidianSkil
 		instanceId: options.instanceId ?? "vault-1",
 		vaultPath: vault,
 		workspaceRoot: root,
-		minSync: { binaryPath: fake.binaryPath, autoInstall: false },
+		minSync: { binaryPath: fake.binaryPath, autoInstall: false, embedder: { id: "native:fixture/dense" } },
 	});
 }
 
