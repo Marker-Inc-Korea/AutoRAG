@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runSetup } from "../../src/cli/setup.ts";
 import { stopInlDaemon } from "../../src/embedding/daemon.ts";
@@ -668,19 +668,37 @@ describe("discord native store probe", () => {
 });
 
 describe("setup auto-starts inl daemon when none is running (#2216)", () => {
+	const model = "fixture/dense";
+	const embedder = { id: `native:${model}`, dimension: 768 };
+
 	it("starts inl serve from PATH and reports mode: semantic with backend: daemon", async () => {
 		const root = mkdtempSync(join(tmpdir(), "autorag-setup-inl-"));
 		const bin = mkdtempSync(join(tmpdir(), "autorag-setup-bin-"));
 		roots.push(root, bin);
-		writeFakeInlServe(bin, { name: "inl", dimension: 768 });
+		const previousCwd = process.cwd();
 		const configPath = join(root, "config.json");
-		writeFileSync(configPath, JSON.stringify({ searchPaths: [join(root, "docs")], workspacePath: root }));
+		writeFileSync(
+			configPath,
+			JSON.stringify({ searchPaths: [join(root, "docs")], workspacePath: root, minSync: { embedder } }),
+		);
 		try {
+			if (process.platform === "win32") {
+				// Windows launches a native inl.exe. Let Node handle its `serve` subcommand in the fixture directory.
+				const script = writeFakeInlServe(bin, { name: "daemon.cjs", model, dimension: 768 });
+				copyFileSync(process.execPath, join(bin, "inl.exe"));
+				writeFileSync(
+					join(root, "serve"),
+					`process.argv.splice(2, 0, "serve"); require(${JSON.stringify(script)});\n`,
+				);
+				process.chdir(root);
+			} else {
+				writeFakeInlServe(bin, { model, dimension: 768 });
+			}
 			const report = await runSetup({
 				configPath,
 				workspacePath: root,
 				deps: {
-					env: { ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH ?? ""}` },
+					env: { ...process.env, HOME: root, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` },
 					executable: () => undefined,
 					pathExists: () => true,
 					acquireLock: fakeLock,
@@ -691,9 +709,11 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 			expect(report.embedding).toMatchObject({
 				backend: "daemon",
 				provider: "minsync",
+				model,
 				dimension: 768,
 			});
 		} finally {
+			process.chdir(previousCwd);
 			await stopInlDaemon({ home: root });
 		}
 	}, 40_000);
@@ -708,7 +728,7 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 			JSON.stringify({
 				searchPaths: [join(root, "docs")],
 				workspacePath: root,
-				minSync: { enabled: true, autoInstall: false },
+				minSync: { enabled: true, autoInstall: false, embedder },
 			}),
 		);
 		const report = await runSetup({
