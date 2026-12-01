@@ -24,6 +24,7 @@ import { formatDatasourceGrepOutput, grepDatasourceSkills, resolveDatasourceGrep
 import type { DatasourceSkill } from "../datasource/types.ts";
 import { type CloudRoot, canonicalPath, isPathInside } from "../filesystem/cloud-placeholder.ts";
 import { planSourceRoots, type SourceRoot, sourceIdentifier } from "../filesystem/source-paths.ts";
+import { ffmpegAvailable } from "../minsync/media-support.ts";
 import {
 	MINSYNC_VISUAL_SUFFIX,
 	minSyncDocumentPath,
@@ -36,6 +37,19 @@ import { type ParsedPages, pageRange } from "../parser/pages.ts";
 import { describeLocation } from "../retrieval/chunk-location.ts";
 import type { EvidenceLedger } from "./evidence-ledger.ts";
 import type { SearchDocumentRetrievalTraceResult } from "./search-documents.ts";
+import {
+	DEFAULT_VIDEO_FRAMES,
+	DEFAULT_VIDEO_SECONDS,
+	extractVideoFrames,
+	FINE_FRAME_GAP_SECONDS,
+	formatVideoTime,
+	isVideoPath,
+	MAX_VIDEO_FRAMES,
+	MAX_VIDEO_SECONDS,
+	parseTimeSpec,
+	planFrameTimes,
+	probeVideoDuration,
+} from "./video-frames.ts";
 
 /**
  * Binary/compound document extensions that cannot be read or grepped directly as UTF-8 text.
@@ -1014,6 +1028,22 @@ const readSchema = Type.Object({
 	path: Type.String({ description: "Path to the file to read (relative or absolute)" }),
 	offset: Type.Optional(Type.Number({ description: "Line number to start reading from (1-indexed)" })),
 	limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read" })),
+	start: Type.Optional(
+		Type.Union([Type.Number(), Type.String()], {
+			description:
+				'Video files only: where to start looking, in seconds or as m:ss / h:mm:ss (default 0). A search hit such as "Video file: a.mp4, 1:15–1:45" gives the range to open.',
+		}),
+	),
+	duration: Type.Optional(
+		Type.Number({
+			description: `Video files only: how many seconds to look at from start (default ${DEFAULT_VIDEO_SECONDS}, at most ${MAX_VIDEO_SECONDS}).`,
+		}),
+	),
+	frames: Type.Optional(
+		Type.Number({
+			description: `Video files only: how many still frames to take, evenly spread over the range (default ${DEFAULT_VIDEO_FRAMES}, at most ${MAX_VIDEO_FRAMES}). Use fewer for a quick look, more to catch a short event.`,
+		}),
+	),
 });
 
 export interface ParsedMirrorToolsExtensionOptions {
@@ -1024,6 +1054,101 @@ export interface ParsedMirrorToolsExtensionOptions {
 	readonly rgPath?: string;
 	/** Configured datasource skills whose parsed mirrors/archives can be grepped via `/<datasourceId>` or `/datasources`. */
 	readonly datasourceSkills?: readonly DatasourceSkill[];
+}
+
+const textResult = (text: string): { content: [{ type: "text"; text: string }]; details: undefined } => ({
+	content: [{ type: "text", text }],
+	details: undefined,
+});
+
+const clock = (seconds: number): string => formatVideoTime(seconds);
+
+/** An optional tool argument the model left out: absent, `null`, or an empty string. */
+const given = (value: unknown): unknown => (value === null || value === "" ? undefined : value);
+
+/** The model behind this run takes images, or nothing says it does not. */
+function modelAcceptsImages(ctx: unknown): boolean {
+	const input = (ctx as { model?: { input?: readonly string[] } } | undefined)?.model?.input;
+	return input === undefined || input.includes("image");
+}
+
+/**
+ * `read` on a video: still frames of one time range, as images the model looks at. The bytes of a video are no use
+ * as text, and the index only holds embeddings of 30 s windows, so a search hit names a range and this opens it.
+ */
+async function readVideoRange(
+	abs: string,
+	params: { readonly start?: unknown; readonly duration?: unknown; readonly frames?: unknown },
+	ledger: EvidenceLedger | undefined,
+	ctx: unknown,
+	signal: AbortSignal | undefined,
+): Promise<{
+	content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>;
+	details: undefined;
+}> {
+	const name = basename(abs);
+	if (!modelAcceptsImages(ctx))
+		return textResult(
+			`[The current model does not support images, so no frames of ${name} can be shown. Find it by search hits (file and time range) or by text in other files.]`,
+		);
+	let start = 0;
+	const requestedStart = given(params.start);
+	if (requestedStart !== undefined) {
+		const parsed = parseTimeSpec(requestedStart);
+		if (parsed === undefined)
+			return textResult(
+				`Invalid start ${JSON.stringify(requestedStart)}: use seconds (90) or m:ss / h:mm:ss (1:30).`,
+			);
+		start = parsed;
+	}
+	const requestedDuration = given(params.duration);
+	const requestedFrames = given(params.frames);
+	const duration =
+		typeof requestedDuration === "number" && Number.isFinite(requestedDuration) ? requestedDuration : undefined;
+	const frames = typeof requestedFrames === "number" && Number.isFinite(requestedFrames) ? requestedFrames : undefined;
+	if (!ffmpegAvailable())
+		return textResult(`Cannot show ${name}: ffmpeg and ffprobe are not installed or not on PATH.`);
+	let total: number;
+	try {
+		total = await probeVideoDuration(abs, signal);
+	} catch {
+		return textResult(
+			`Could not read ${name} as a video, so no frames can be shown. The file may be damaged or not a video.`,
+		);
+	}
+	const plan = planFrameTimes({ start, duration, frames, total });
+	if (plan === undefined)
+		return textResult(
+			`start ${clock(start)} is past the end of ${name}, which is only ${clock(total)} long. Pick a start before ${clock(total)}.`,
+		);
+	let shots: Awaited<ReturnType<typeof extractVideoFrames>>;
+	try {
+		shots = await extractVideoFrames(abs, plan.times, signal);
+	} catch {
+		return textResult(`Could not decode frames of ${name} between ${clock(plan.start)} and ${clock(plan.end)}.`);
+	}
+	const fine = (plan.end - plan.start) / plan.times.length < FINE_FRAME_GAP_SECONDS;
+	const at = (seconds: number): string => formatVideoTime(seconds, fine);
+	const span = `${at(plan.start)}–${at(plan.end)}`;
+	const times = shots.map((shot) => at(shot.time)).join(", ");
+	const summary = `Video file: ${name}, ${span} of ${clock(total)}: ${shots.length} frame${shots.length === 1 ? "" : "s"} viewed at ${times}`;
+	const evidenceId = ledger?.register({
+		method: "read",
+		source: abs,
+		content: summary,
+		mediaKind: "video",
+		startSec: plan.start,
+		endSec: plan.end,
+	});
+	const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}${summary}. Still frames only: motion between them and any sound are not shown. Use start/duration/frames to look at another range or more closely.]`;
+	const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
+		{ type: "text", text: header },
+	];
+	for (const shot of shots) {
+		content.push({ type: "text", text: `Frame at ${at(shot.time)}:` });
+		content.push({ type: "image", data: shot.jpeg.toString("base64"), mimeType: "image/jpeg" });
+	}
+	return { content, details: undefined };
 }
 
 /**
@@ -1151,7 +1276,7 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 			name: "read",
 			label: "read",
 			description:
-				"Read the contents of a file. For parsed documents (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML) and cloud-hosted indexed files, reads AutoRAG's parsed markdown mirror directly with page/section context and an [eN] citation id — matching line numbers returned by `grep`. Supports plain text, code, and images (jpg, png, gif, webp, bmp) directly from disk. Use offset/limit for large files.",
+				'Read the contents of a file. For parsed documents (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML) and cloud-hosted indexed files, reads AutoRAG\'s parsed markdown mirror directly with page/section context and an [eN] citation id — matching line numbers returned by `grep`. Supports plain text, code, and images (jpg, png, gif, webp, bmp) directly from disk. Use offset/limit for large files. For video files (mp4, m4v, mov, mkv, webm) it returns still frames of one time range as images: pass start (seconds or m:ss), duration and frames to look at the range a search hit names (e.g. "Video file: a.mp4, 1:15–1:45") or to scan another part; the audio track is not included.',
 			parameters: readSchema,
 			async execute(toolCallId, params, signal, onUpdate, ctx) {
 				const dsReadTarget = resolveDatasourceGrepTarget(params.path, options.datasourceSkills ?? []);
@@ -1169,6 +1294,7 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 				}
 				const cwd = ctx?.cwd || options.workspaceRoot;
 				const abs = resolveUserPath(params.path, cwd);
+				if (isVideoPath(abs) && isRegularFile(abs)) return readVideoRange(abs, params, options.ledger, ctx, signal);
 				const mapping = mapper.toMirrorFile(abs);
 				if (mapping !== undefined) {
 					const preferMirror =
