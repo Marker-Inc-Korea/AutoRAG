@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runSetup } from "../../src/cli/setup.ts";
 import { stopInlDaemon } from "../../src/embedding/daemon.ts";
 import type { ManagedEmbedder } from "../../src/embedding/embedder.ts";
@@ -670,6 +670,7 @@ describe("discord native store probe", () => {
 describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 	const model = "fixture/dense";
 	const embedder = { id: `native:${model}`, dimension: 768 };
+	afterEach(() => vi.unstubAllEnvs());
 
 	it("starts inl serve from PATH and reports mode: semantic with backend: daemon", async () => {
 		const root = mkdtempSync(join(tmpdir(), "autorag-setup-inl-"));
@@ -683,6 +684,7 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 		);
 		try {
 			if (process.platform === "win32") {
+				vi.stubEnv("LOCALAPPDATA", join(root, ".cache"));
 				// Windows launches a native inl.exe. Let Node handle its `serve` subcommand in the fixture directory.
 				const script = writeFakeInlServe(bin, { name: "daemon.cjs", model, dimension: 768 });
 				copyFileSync(process.execPath, join(bin, "inl.exe"));
@@ -714,7 +716,7 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 			});
 		} finally {
 			process.chdir(previousCwd);
-			await stopInlDaemon({ home: root });
+			await stopInlDaemon({ home: root, model });
 		}
 	}, 40_000);
 
@@ -722,6 +724,7 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 		const root = mkdtempSync(join(tmpdir(), "autorag-setup-no-inl-"));
 		const bin = mkdtempSync(join(tmpdir(), "autorag-setup-empty-bin-"));
 		roots.push(root, bin);
+		if (process.platform === "win32") vi.stubEnv("LOCALAPPDATA", join(root, ".cache"));
 		const configPath = join(root, "config.json");
 		writeFileSync(
 			configPath,
