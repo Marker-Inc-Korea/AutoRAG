@@ -15,8 +15,8 @@ export interface MinSyncEmbeddingIdentity {
 
 export const EMBEDDING_IDENTITY_FILE = "autorag-embedding-identity.json";
 
-export const DEFAULT_MINSYNC_EMBEDDER_ID = "native:Qwen/Qwen3-Embedding-0.6B";
-export const DEFAULT_MINSYNC_EMBEDDER_DIMENSION = 1024;
+export const DEFAULT_MINSYNC_EMBEDDER_ID = "native:google/embeddinggemma-2";
+export const DEFAULT_MINSYNC_EMBEDDER_DIMENSION = 768;
 export const DEFAULT_MINSYNC_EMBEDDER_CONFIG: MinSyncEmbedderConfig = {
 	id: DEFAULT_MINSYNC_EMBEDDER_ID,
 	dimension: DEFAULT_MINSYNC_EMBEDDER_DIMENSION,
@@ -72,6 +72,7 @@ export function stripNativeEmbedderPrefix(id: string): string {
 export function defaultNativeEmbedderDimension(id: string): number {
 	const model = stripNativeEmbedderPrefix(id).toLowerCase();
 	if (model === "google/embeddinggemma-2") return MULTIMODAL_EMBEDDINGGEMMA2_DIMENSION;
+	if (model === "qwen/qwen3-embedding-0.6b") return 1024;
 	return DEFAULT_MINSYNC_EMBEDDER_DIMENSION;
 }
 

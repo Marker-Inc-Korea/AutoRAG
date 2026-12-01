@@ -157,8 +157,7 @@ describe("setup orchestration", () => {
 		});
 		const config = JSON.parse(readFileSync(configPath, "utf8"));
 		expect(config.minSync.embedder).toEqual({
-			id: "native:Qwen/Qwen3-Embedding-0.6B",
-			dimension: 1024,
+			id: "auto",
 		});
 	});
 
@@ -673,7 +672,7 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 		const root = mkdtempSync(join(tmpdir(), "autorag-setup-inl-"));
 		const bin = mkdtempSync(join(tmpdir(), "autorag-setup-bin-"));
 		roots.push(root, bin);
-		writeFakeInlServe(bin, { name: "inl", dimension: 1024 });
+		writeFakeInlServe(bin, { name: "inl", dimension: 768 });
 		const configPath = join(root, "config.json");
 		writeFileSync(configPath, JSON.stringify({ searchPaths: [join(root, "docs")], workspacePath: root }));
 		try {
@@ -692,7 +691,7 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 			expect(report.embedding).toMatchObject({
 				backend: "daemon",
 				provider: "minsync",
-				dimension: 1024,
+				dimension: 768,
 			});
 		} finally {
 			await stopInlDaemon({ home: root });
