@@ -42,6 +42,7 @@ import { RetrievalEngine } from "../../src/retrieval/engine.ts";
 import { ParallelRetriever } from "../../src/retrieval/merger.ts";
 import { RecordCut } from "../../src/retrieval/record-cut.ts";
 import type { RetrievalFallbackEvent, RetrievalSourceMissingEvent } from "../../src/retrieval/types.ts";
+import { stubDenseHardware } from "../helpers/dense-hardware.ts";
 import { fakeMinSyncStageSimulatorPath } from "../helpers/fake-minsync.ts";
 import { seedMinSyncStage } from "../helpers/seed-minsync-stage.ts";
 
@@ -53,6 +54,8 @@ let minsyncWorkspace: string;
 let logPath: string;
 
 beforeEach(async () => {
+	// The fixture implements vector, sparse and hybrid queries. Individual cases configure sparse-only indexes.
+	stubDenseHardware();
 	root = mkdtempSync(join(tmpdir(), "autorag-minsync-test-"));
 	source = join(root, "docs");
 	const parsedRoot = join(root, ".autorag", "parsed", "files", "docs");
@@ -82,6 +85,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+	vi.unstubAllEnvs();
 	rmSync(root, { recursive: true, force: true });
 });
 
