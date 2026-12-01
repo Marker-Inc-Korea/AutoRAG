@@ -61,7 +61,7 @@ export async function resolveMinSyncBinary(options: ResolveMinSyncBinaryOptions)
 			const installed = await ensureMinSyncBinary({ ...options.installer, root: options.root });
 			return installed.binaryPath;
 		} catch (error) {
-			throw minSyncInstallFailedError(error);
+			throw minSyncInstallFailedError(error, options.installer?.platform);
 		}
 	}
 	throw outdated.length > 0 ? minSyncOutdatedError(outdated) : minSyncBinaryMissingError();

@@ -16,7 +16,11 @@ import {
 	SPARSE_ONLY_EMBEDDER_ID,
 	stripNativeEmbedderPrefix,
 } from "./embedder-config.ts";
-import { minSyncBinaryMissingError } from "./errors.ts";
+import {
+	isWindowsDllNotFoundExitCode,
+	minSyncBinaryMissingError,
+	minSyncWindowsRuntimeMissingError,
+} from "./errors.ts";
 import { resolveMinSyncRetrieverPlan } from "./hardware.ts";
 import { ensureLocalEmbedder } from "./local-embedder.ts";
 import { type ProcessResult, spawnProcess } from "./process.ts";
@@ -70,8 +74,11 @@ export class MinSyncQueryError extends Error {
 		retryable: true,
 	};
 
-	constructor(code: number | null, stderr: string) {
-		super(stderr || `MinSync query failed with exit code ${code ?? "unknown"}`);
+	constructor(code: number | null, stderr: string, platform: NodeJS.Platform = process.platform) {
+		const message = isWindowsDllNotFoundExitCode(code, platform)
+			? minSyncWindowsRuntimeMissingError(stderr || undefined).message
+			: stderr || `MinSync query failed with exit code ${code ?? "unknown"}`;
+		super(message);
 		this.name = "MinSyncQueryError";
 		this.code = code;
 		this.stderr = stderr;
@@ -225,6 +232,9 @@ export class MinSyncClient {
 			// `minsync init` stays compatible with both 0.7.6 and BM25-capable releases.
 			const init = await this.spawn(initArgs, spawnOptions);
 			if (!init.ok || !existsSync(minSyncConfigPath(this.workspacePath))) {
+				if (isWindowsDllNotFoundExitCode(init.code)) {
+					throw minSyncWindowsRuntimeMissingError(init.stderr.trim() || undefined);
+				}
 				return {
 					ok: false,
 					synced: 0,
