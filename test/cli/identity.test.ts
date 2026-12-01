@@ -11,8 +11,11 @@ import { runStatus } from "../../src/cli/commands/status.ts";
 import { runTui } from "../../src/cli/commands/tui.ts";
 import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { runWatch } from "../../src/cli/commands/watch.ts";
-import { resolveConfig } from "../../src/cli/config.ts";
+import * as cliConfig from "../../src/cli/config.ts";
 import { createAutoRAGLite } from "../../src/core.ts";
+import * as mcpHttp from "../../src/mcp/http.ts";
+import { main as runMcp } from "../../src/mcp/index.ts";
+import * as mcpServer from "../../src/mcp/server.ts";
 import { createRetrievalToolkit } from "../../src/profiles/retrieval-tools.ts";
 
 // These tests stop before any model, terminal, or remote bridge starts.
@@ -184,12 +187,45 @@ describe("identity loading boundaries", () => {
 	});
 
 	it("constructs profile retrieval tools without reading identity", async () => {
-		const config = resolveConfig({ flags: { config: configPath }, cwd: root });
+		const config = cliConfig.resolveConfig({ flags: { config: configPath }, cwd: root });
 		const toolkit = await createRetrievalToolkit(config, { searchAll: true });
 		try {
 			expect(toolkit.tools).toHaveLength(1);
 		} finally {
 			await toolkit.dispose();
 		}
+	});
+});
+
+describe("identity in autorag-mcp --agent", () => {
+	it.each([
+		{ transport: "stdio", flags: [], includeIdentity: true },
+		{ transport: "read-only HTTP", flags: ["--http"], includeIdentity: false },
+		{ transport: "read-write HTTP", flags: ["--http", "--allow-write"], includeIdentity: false },
+	])("uses the caller's identity boundary for $transport", async ({ flags, includeIdentity }) => {
+		const identity = "IDENTITY_MCP_TEST_1930";
+		writeFileSync(identityPath, identity);
+		vi.stubEnv("AUTORAG_CONFIG", configPath);
+		vi.stubEnv("AUTORAG_MCP_TOKEN", "t".repeat(40));
+		vi.spyOn(cliConfig, "resolveAgentModel").mockResolvedValue({ model });
+		// Capture the handler the CLI actually offers without opening a listener or stdin.
+		const stop = new Error("transport setup reached");
+		const http = vi.spyOn(mcpHttp, "startMcpHttpServer").mockRejectedValue(stop);
+		const stdio = vi.spyOn(mcpServer, "createAutoRAGMcpServer").mockImplementation(() => {
+			throw stop;
+		});
+		await expect(runMcp(["--agent", ...flags])).rejects.toBe(stop);
+		const ask = http.mock.calls[0]?.[0].ask ?? stdio.mock.calls[0]?.[1]?.ask;
+		if (!ask) throw new Error("Expected autorag.ask to be registered");
+
+		// Inspect the constructed Agent's prompt at the search boundary without calling a model.
+		vi.spyOn(AutoRAGAgent.prototype, "searchDocuments").mockImplementation(async function (
+			this: AutoRAGAgent,
+			query,
+		) {
+			return { sessionId: "test", query, results: [], answer: this.getSystemPrompt(), searched: 0, warnings: [] };
+		});
+		const { answer } = await ask({ query: "Hello", mode: "auto" });
+		expect(answer.includes(identity)).toBe(includeIdentity);
 	});
 });

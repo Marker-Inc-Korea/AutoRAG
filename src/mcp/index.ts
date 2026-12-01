@@ -81,7 +81,7 @@ Env: AUTORAG_MCP_TOOLS, AUTORAG_MCP_READ_ONLY (stdio), AUTORAG_MCP_AGENT, AUTORA
  * without restarting the MCP server, mirroring {@link createReloadingLite}.
  */
 export function createMcpAskHandler(
-	options: { readonly env?: NodeJS.ProcessEnv; readonly readOnly?: boolean } = {},
+	options: { readonly env?: NodeJS.ProcessEnv; readonly readOnly?: boolean; readonly loadIdentity?: boolean } = {},
 ): AutoRAGMcpAskHandler {
 	return async (request) => {
 		const env = options.env ?? process.env;
@@ -92,6 +92,7 @@ export function createMcpAskHandler(
 		const baseOptions = buildAgentOptions(config);
 		const agentOptions: AutoRAGAgentOptions = {
 			...baseOptions,
+			loadIdentity: options.loadIdentity,
 			model: resolvedModel.model,
 			...(resolvedModel.apiKey !== undefined ? { apiKey: resolvedModel.apiKey } : {}),
 			...(resolvedModel.providerApiKeys !== undefined ? { providerApiKeys: resolvedModel.providerApiKeys } : {}),
@@ -191,7 +192,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 	const readOnly =
 		values.http === true ? values["allow-write"] !== true : parseBoolean(process.env.AUTORAG_MCP_READ_ONLY);
 	const enableAgent = values.agent === true || parseBoolean(process.env.AUTORAG_MCP_AGENT);
-	const ask = enableAgent ? createMcpAskHandler({ env: process.env, readOnly }) : undefined;
+	const ask = enableAgent ? createMcpAskHandler({ readOnly, loadIdentity: values.http !== true }) : undefined;
 	const lite = createReloadingLite({
 		create: () => createAutoRAGLite({ env: process.env, readOnly }),
 		signature: () => configSignature(process.env),

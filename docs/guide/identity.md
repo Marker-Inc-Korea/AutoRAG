@@ -27,9 +27,11 @@ changing the workspace, or choosing another memory file does not change the
 identity location; use `AUTORAG_HOME` to select a different home.
 
 The Discord, Telegram, and WhatsApp bridged CLI Agents skip identity loading for
-the entire shared Agent, including its terminal conversation. Model-free
-refresh/status/watch/index operations, `AutoRAGLite`, and profile retrieval-tool
-backing Agents also skip it. Standalone profile sessions retain their own prompts.
+the entire shared Agent, including its terminal conversation. When running
+`autorag-mcp --agent`, local stdio requests to `autorag.ask` use the identity
+file. HTTP requests skip the file in both read-only and read-write mode.
+Model-free refresh/status/watch/index operations, `AutoRAGLite`, and profile
+retrieval-tool backing Agents also skip it. Standalone profile sessions retain their own prompts.
 SDK hosts can pass `loadIdentity: false` when constructing an Agent, including
 custom bridge hosts. This is a runtime option, not a config-file profile schema.
 Skipping automatic injection does not restrict a bridge's existing file-access tools.
