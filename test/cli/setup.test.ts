@@ -21,7 +21,8 @@ function fakeCloudProbe(roots: readonly CloudRoot[]): CloudFileProbe {
 
 const roots: string[] = [];
 afterEach(() => {
-	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+	// Windows can briefly hold the fixture executable open after its daemon stops answering.
+	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 });
 function fakeLock() {
 	return { path: "setup.lock", contents: "", assertOwned() {}, release() {} };
