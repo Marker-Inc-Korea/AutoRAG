@@ -35,6 +35,13 @@ const writeTool = (path: string, content: string): FauxResponseStep =>
 	fauxAssistantMessage([fauxToolCall("write", { path, content })], { stopReason: "toolUse" });
 const say = (text: string): FauxResponseStep => fauxAssistantMessage(text, { stopReason: "stop" });
 
+/**
+ * The permission gate's footer key (`STATUS_KEY` in src/agent/permission-gate.ts). Other extensions write
+ * their own keys to the same footer: the embedding footer sets `autorag-embedding` after an async health
+ * probe, so the last status of any key depends on timing. The assertions read this key only.
+ */
+const PERMISSION_STATUS_KEY = "autorag-permissions";
+
 async function openSession(mode: PermissionMode, responses: FauxResponseStep[]) {
 	const registration = registerFauxProvider({ api: `faux-live-${randomUUID()}`, models: [{ id: "live" }] });
 	// Two-phase local route: fast answer first, then verification runs the scripted tool calls.
@@ -60,7 +67,7 @@ async function openSession(mode: PermissionMode, responses: FauxResponseStep[]) 
 		jev: baselineJev(),
 	});
 	const hosted = await agent.createPiInteractiveRuntime();
-	const statuses: (string | undefined)[] = [];
+	const statuses: { readonly key: string; readonly text: string | undefined }[] = [];
 	const notices: string[] = [];
 	const noop = () => undefined;
 	await hosted.runtime.session.bindExtensions({
@@ -70,7 +77,7 @@ async function openSession(mode: PermissionMode, responses: FauxResponseStep[]) 
 			input: async () => undefined,
 			notify: (message: string) => void notices.push(message),
 			onTerminalInput: () => noop,
-			setStatus: (_key: string, text: string | undefined) => void statuses.push(text),
+			setStatus: (key: string, text: string | undefined) => void statuses.push({ key, text }),
 			setWorkingMessage: noop,
 			setWorkingVisible: noop,
 			setWorkingIndicator: noop,
@@ -85,7 +92,8 @@ async function openSession(mode: PermissionMode, responses: FauxResponseStep[]) 
 	return {
 		agent,
 		session: hosted.runtime.session,
-		statuses,
+		/** The last text the permission gate wrote under its own key. */
+		permissionStatus: () => statuses.filter((status) => status.key === PERMISSION_STATUS_KEY).at(-1)?.text,
 		notices,
 		dispose: async () => {
 			await hosted.dispose();
@@ -167,14 +175,14 @@ describe.skipIf(process.platform !== "darwin")("live E2E: OS-level read-only per
 			say("written"),
 		]);
 		try {
-			expect(t.statuses.at(-1)).toBe("permissions: read-only");
+			expect(t.permissionStatus()).toBe("permissions: read-only");
 			await t.session.prompt("Write deliverable.md", { source: "interactive" });
 			await t.agent.waitForIdle();
 			expect(existsSync(target)).toBe(false);
 
 			// Switch to full mode via the shared controller (same path as Shift+Tab / `/permissions full`)
 			t.agent.permissionControl.set("full");
-			expect(t.statuses.at(-1)).toBe("permissions: full");
+			expect(t.permissionStatus()).toBe("permissions: full");
 
 			await t.session.prompt("Now write deliverable.md", { source: "interactive" });
 			await t.agent.waitForIdle();
@@ -205,7 +213,7 @@ describe.skipIf(process.platform !== "win32")("live E2E (Windows): OS-level Low-
 			say("written"),
 		]);
 		try {
-			expect(t.statuses.at(-1)).toBe("permissions: read-only");
+			expect(t.permissionStatus()).toBe("permissions: read-only");
 			await t.session.prompt("Inspect target.txt", { source: "interactive" });
 			await t.agent.waitForIdle();
 
@@ -221,7 +229,7 @@ describe.skipIf(process.platform !== "win32")("live E2E (Windows): OS-level Low-
 			expect(readText).toContain("TMP=tmp-ok");
 
 			t.agent.permissionControl.set("full");
-			expect(t.statuses.at(-1)).toBe("permissions: full");
+			expect(t.permissionStatus()).toBe("permissions: full");
 			await t.session.prompt("Now write deliverable.md", { source: "interactive" });
 			await t.agent.waitForIdle();
 			expect(readFileSync(deliverable, "utf8")).toBe("written-in-full");
