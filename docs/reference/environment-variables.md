@@ -88,6 +88,18 @@ Read in `src/mcp/index.ts`.
 | `AUTORAG_MCP_READ_ONLY` | stdio transport only: `1`/`true` restricts the server to read-only tools; unset exposes read-write tools. The HTTP transport ignores it and uses `--allow-write` (which defaults to read-only) | unset (read-write) |
 | `AUTORAG_MCP_PUBLIC_URL` | `https` origin a cloud agent reaches the HTTP server at (tunnel/proxy); enables the OAuth endpoints connector-only clients need | unset |
 
+### Relay
+
+Read in `src/relay/runtime.ts`. Each variable has a matching `autorag-mcp` flag, which wins over it; see [Dazzi relay](../agents/remote-agents.md#dazzi-relay).
+
+| Variable | Effect | Default |
+|---|---|---|
+| `AUTORAG_RELAY_URL` | Dazzi relay to connect to; turns relay mode on | unset (no relay) |
+| `AUTORAG_RELAY_ACCOUNT_TOKEN` | Account bearer token for the relay; required with a relay URL | unset |
+| `AUTORAG_RELAY_AGENT_TOKEN` | Bearer token agents must present to this gateway; required with a relay URL | unset |
+| `AUTORAG_RELAY_GATEWAY_ID` | Name this gateway is reachable as | `autorag-<hostname>` |
+| `AUTORAG_RELAY_ACCESS_MODE` | `pii-redacted` runs gateway responses through the PII redactor; `full-access` returns them unchanged | `pii-redacted` |
+
 ## Datasource CLIs
 
 AutoRAG's connector-backed datasources run an external CLI that owns its own credentials and cache. These variables are read by that CLI (AutoRAG forwards them) or by AutoRAG when locating/pointing it.
