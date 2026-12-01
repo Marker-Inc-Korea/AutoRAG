@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, normalize } from "node:path";
 import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
+import { DEFAULT_MAX_MEDIA_BYTES, mediaKindOfPath } from "../parser/media-metadata.ts";
 import type { ParsedPages } from "../parser/pages.ts";
 import { abortReason } from "../process/abort-reason.ts";
 import { type ChunkLocation, locateChunk } from "../retrieval/chunk-location.ts";
@@ -26,6 +27,8 @@ import {
 } from "./embedder-config.ts";
 import { resolveMinSyncRetrieverPlan } from "./hardware.ts";
 import type { EnsureMinSyncBinaryOptions } from "./installer.ts";
+import { describeMediaHit, parseMediaWindowHeading } from "./media-hit.ts";
+import { mediaIndexingEnabled } from "./media-support.ts";
 import { minSyncWorkspaceRoot } from "./paths.ts";
 import type {
 	MinSyncBm25Config,
@@ -172,6 +175,7 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 			workspacePath: this.workspacePath,
 			minSyncBinaryPath: binaryPath,
 			stageRawImages: isMultimodalEmbedder(this.embedder),
+			stageRawMedia: mediaIndexingEnabled(this.embedder),
 		});
 		const withStaging = (result: MinSyncSyncResult): MinSyncSyncResult => ({
 			...result,
@@ -185,6 +189,9 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 			sparse: this.sparse,
 			bm25: this.bm25,
 			maxChunkSize: this.maxChunkSize,
+			// Recordings are far larger than MinSync's 64 MiB default; the staged tree holds only
+			// parsed mirrors and the media files, so raising the limit does not let a text file through.
+			...(mediaIndexingEnabled(this.embedder) ? { maxFileBytes: DEFAULT_MAX_MEDIA_BYTES } : {}),
 		});
 		return withStaging(await client.sync(force, signal, onProgress));
 	}
@@ -283,12 +290,18 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 			const chunkDiscriminator = hit.docId ?? basename(hit.path);
 			const chunkId = `minsync:${entry.virtualPath}:${chunkDiscriminator}`;
 			const isImageHit = entry.mirrorKind === "image";
-			const location = isImageHit
-				? undefined
-				: locateChunkInMirror(mirrorTexts, entry, withoutHeading(hit.text, hit.headingPath ?? hit.path));
-			const content = isImageHit
-				? `Image file: ${basename(entry.sourcePath)} (direct multimodal visual embedding match — use \`read\` on this path to inspect the image directly)`
-				: hit.text;
+			const mediaKind = entry.mirrorKind === "media" ? mediaKindOfPath(entry.sourcePath) : undefined;
+			const mediaSpan = mediaKind === undefined ? undefined : parseMediaWindowHeading(hit.headingPath);
+			const location =
+				isImageHit || mediaKind !== undefined
+					? undefined
+					: locateChunkInMirror(mirrorTexts, entry, withoutHeading(hit.text, hit.headingPath ?? hit.path));
+			const content =
+				mediaKind !== undefined
+					? describeMediaHit(mediaKind, basename(entry.sourcePath), mediaSpan)
+					: isImageHit
+						? `Image file: ${basename(entry.sourcePath)} (direct multimodal visual embedding match — use \`read\` on this path to inspect the image directly)`
+						: hit.text;
 			results.push({
 				id: chunkId,
 				content,
@@ -301,6 +314,13 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 					minsyncPath: hit.path,
 					...(entry.mirrorKind === "visual" || entry.mirrorKind === "image"
 						? { mirrorKind: entry.mirrorKind }
+						: {}),
+					...(mediaKind !== undefined
+						? {
+								mirrorKind: "media",
+								mediaKind,
+								...(mediaSpan !== undefined ? { startSec: mediaSpan.startSec, endSec: mediaSpan.endSec } : {}),
+							}
 						: {}),
 					// The window's fallback time for a local file: when the source was last modified.
 					sourceMtimeMs: entry.sourceMtimeMs,

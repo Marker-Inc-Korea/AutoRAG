@@ -23,6 +23,7 @@ import {
 	workerParserOptions,
 } from "../parser/isolated.ts";
 import { KORDOC_IMAGE_EXTENSIONS } from "../parser/kordoc.ts";
+import { DEFAULT_MAX_MEDIA_BYTES } from "../parser/media-metadata.ts";
 import { ocrImageTooSmallMessage } from "../parser/ocr-engines.ts";
 import type { ParserRegistry } from "../parser/registry.ts";
 import { normalizeMarkdown } from "../parser/text.ts";
@@ -112,6 +113,8 @@ export interface ParsedMirrorSyncOptions {
 	readonly minSyncBinaryPath?: string;
 	/** Override max source size for parse attempts (bytes). */
 	readonly maxSourceBytes?: number;
+	/** Largest standalone audio or video file to index (default {@link DEFAULT_MAX_MEDIA_BYTES}). */
+	readonly maxMediaBytes?: number;
 	/** Absolute source paths omitted from parsed mirrors (for example exact duplicate copies). */
 	readonly excludeSourcePaths?: ReadonlySet<string>;
 	/**
@@ -430,7 +433,7 @@ function parseFingerprint(options: ParsedMirrorSyncOptions): string {
 }
 
 function outputParserOptions(options: DefaultParserRegistryOptions = {}): unknown {
-	const { fileTimeoutMs: _timeout, maxHeapMb: _heap, images: _images, ocr, ...parser } = options;
+	const { fileTimeoutMs: _timeout, maxHeapMb: _heap, images: _images, media: _media, ocr, ...parser } = options;
 	return { ...parser, ...(ocr === undefined ? {} : { ocr: { enabled: ocr.enabled } }) };
 }
 
@@ -495,7 +498,13 @@ function sourcePlan(
 					message: "An older exact duplicate was excluded from indexing; the newest copy remains indexed.",
 				},
 			});
-		else if (!parser || entry.sizeBytes > (options.maxSourceBytes ?? DEFAULT_MAX_SOURCE_BYTES))
+		else if (
+			!parser ||
+			entry.sizeBytes >
+				(parser.readsBytes === false
+					? (options.maxMediaBytes ?? DEFAULT_MAX_MEDIA_BYTES)
+					: (options.maxSourceBytes ?? DEFAULT_MAX_SOURCE_BYTES))
+		)
 			omitted.set(entry.virtualPath, {
 				reason: "parser-skipped",
 				...(parser
@@ -791,11 +800,15 @@ async function syncWithRegistry(
 				if (pending.has(mirrorStageKey(entry.virtualPath))) {
 					let bytes: Awaited<ReturnType<typeof readFile>>;
 					try {
-						bytes = await withTransientRetry(
-							() => readFile(entry.sourcePath),
-							transientRetries,
-							transientBackoffMs,
-						);
+						// A parser that reads no bytes (a recording) is given none: it would not fit in memory.
+						bytes =
+							parser.readsBytes === false
+								? Buffer.alloc(0)
+								: await withTransientRetry(
+										() => readFile(entry.sourcePath),
+										transientRetries,
+										transientBackoffMs,
+									);
 					} catch (error) {
 						const failure = sourceReadFailure(error);
 						await skipFile(
@@ -817,7 +830,12 @@ async function syncWithRegistry(
 					}
 					let parsed: ParseOutput;
 					try {
-						const input = { virtualPath: entry.virtualPath, sourcePath: entry.sourcePath, bytes };
+						const input = {
+							virtualPath: entry.virtualPath,
+							sourcePath: entry.sourcePath,
+							bytes,
+							...(parser.readsBytes === false ? { sizeBytes: entry.sizeBytes } : {}),
+						};
 						parsed =
 							isolated !== undefined && ISOLATED_PARSER_NAMES.has(parser.name)
 								? await isolated.parse(parser.name, input, options.signal)

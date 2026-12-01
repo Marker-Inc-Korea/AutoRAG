@@ -34,6 +34,11 @@ const evidenceRefSchema = Type.Object({
 	pageEnd: Type.Optional(
 		Type.Integer({ description: "Last page of the chunk, if the parser measured one", minimum: 1 }),
 	),
+	startSec: Type.Optional(
+		Type.Number({ description: "Start time in seconds for an audio or video window", minimum: 0 }),
+	),
+	endSec: Type.Optional(Type.Number({ description: "End time in seconds for an audio or video window", minimum: 0 })),
+	mediaKind: Type.Optional(Type.Union([Type.Literal("audio"), Type.Literal("video")])),
 	section: Type.Optional(
 		Type.String({ description: "Article or heading the chunk sits in, if known", maxLength: 120 }),
 	),
@@ -58,6 +63,9 @@ const curatedResultFields = {
 			lineEnd: Type.Optional(Type.Integer({ description: "Last line of the excerpt, if known" })),
 			pageStart: Type.Optional(Type.Integer({ description: "First page of the excerpt, if known", minimum: 1 })),
 			pageEnd: Type.Optional(Type.Integer({ description: "Last page of the excerpt, if known", minimum: 1 })),
+			startSec: Type.Optional(Type.Number({ description: "Start time in seconds for a media window", minimum: 0 })),
+			endSec: Type.Optional(Type.Number({ description: "End time in seconds for a media window", minimum: 0 })),
+			mediaKind: Type.Optional(Type.Union([Type.Literal("audio"), Type.Literal("video")])),
 			section: Type.Optional(Type.String({ description: "Article or heading the excerpt sits in, if known" })),
 		}),
 	),
@@ -101,6 +109,12 @@ export interface AutoRAGEmittedEvidence {
 	readonly pageStart?: number;
 	/** Last page of the chunk; differs from {@link pageStart} when the chunk spans a page break. */
 	readonly pageEnd?: number;
+	/** Start time in seconds for an audio or video window hit. */
+	readonly startSec?: number;
+	/** End time in seconds for an audio or video window hit. */
+	readonly endSec?: number;
+	/** Whether the hit is an audio or video window. */
+	readonly mediaKind?: "audio" | "video";
 	/** Article or heading the chunk sits in. */
 	readonly section?: string;
 }
@@ -125,6 +139,9 @@ export interface AutoRAGEvidenceRef {
 	readonly lineEnd?: number;
 	readonly pageStart?: number;
 	readonly pageEnd?: number;
+	readonly startSec?: number;
+	readonly endSec?: number;
+	readonly mediaKind?: "audio" | "video";
 	readonly section?: string;
 	readonly stableEvidenceId?: string;
 	readonly retrieverMix?: readonly string[];

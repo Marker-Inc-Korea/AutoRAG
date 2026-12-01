@@ -207,6 +207,8 @@ export function rewriteEmbedderConfig(
 		readonly maxChunkSize?: number;
 		readonly sparse?: MinSyncSparseConfig;
 		readonly bm25?: MinSyncBm25Config;
+		/** `[sync] max_file_bytes`: the largest file MinSync reads or hashes (its default is 64 MiB). */
+		readonly maxFileBytes?: number;
 	} = {},
 ): boolean {
 	const configPath = minSyncConfigPath(workspacePath);
@@ -255,6 +257,10 @@ export function rewriteEmbedderConfig(
 	}
 	if (embedder.dimension !== undefined) options.dimension = embedder.dimension;
 	if (managed.maxChunkSize !== undefined) chunkerOptions.max_chunk_size = managed.maxChunkSize;
+	if (managed.maxFileBytes !== undefined) {
+		parsed.sync ??= {};
+		(parsed.sync as Record<string, unknown>).max_file_bytes = managed.maxFileBytes;
+	}
 	if (managed.sparse !== undefined) {
 		parsed.sparse ??= {};
 		const sparseSection = parsed.sparse as Record<string, unknown>;
