@@ -1,12 +1,19 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { join } from "node:path";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { main } from "../../src/cli/index.ts";
+import * as minSyncBinary from "../../src/minsync/binary.ts";
 import { MinSyncClient } from "../../src/minsync/client.ts";
 import { loadMirrorIndex } from "../../src/mirror/index.ts";
 import { RetrievalEngine } from "../../src/retrieval/engine.ts";
-import { fakeMinSyncStageSimulatorPath, writeFakeMinSyncExecutable } from "../helpers/fake-minsync.ts";
+import { fakeMinSyncStageSimulatorPath, writeFakeMinSync } from "../helpers/fake-minsync.ts";
+
+// Point both live operations and synchronous stage reads at an executable Node fixture.
+function useMinSyncFixture(binary: string): void {
+	vi.spyOn(minSyncBinary, "resolveMinSyncBinary").mockResolvedValue(binary);
+	vi.spyOn(minSyncBinary, "lookupMinSyncInPath").mockReturnValue(binary);
+}
 
 function writeConfig(root: string, configPath: string, model = false): void {
 	const docs = join(root, "docs");
@@ -28,18 +35,14 @@ function writeConfig(root: string, configPath: string, model = false): void {
 }
 
 describe("autorag lite lifecycle dispatch", () => {
+	let defaultBinary: string;
 	beforeAll(() => {
-		// Successful refreshes need a MinSync that writes the workspace config and cursor.
 		const bin = mkdtempSync(join(tmpdir(), "autorag-lite-minsync-"));
-		writeFakeMinSyncExecutable(bin);
-		const previousPath = process.env.PATH;
-		process.env.PATH = `${bin}${delimiter}${previousPath ?? ""}`;
-		return () => {
-			if (previousPath === undefined) delete process.env.PATH;
-			else process.env.PATH = previousPath;
-			rmSync(bin, { recursive: true, force: true });
-		};
+		defaultBinary = join(bin, "minsync.mjs");
+		writeFakeMinSync(defaultBinary);
+		return () => rmSync(bin, { recursive: true, force: true });
 	});
+	beforeEach(() => useMinSyncFixture(defaultBinary));
 
 	afterEach(() => {
 		vi.restoreAllMocks();
@@ -337,18 +340,15 @@ describe("autorag lite lifecycle dispatch", () => {
 		}
 	});
 
-	// The fake `minsync` is a shebang script, which Windows cannot execute.
-	it.skipIf(process.platform === "win32")(
-		"reports a held MinSync lock during --refresh as minsync-lock-held",
-		async () => {
-			const root = mkdtempSync(join(tmpdir(), "autorag-lite-refresh-lock-"));
-			const configPath = join(root, "config.json");
-			const binDir = join(root, "bin");
-			mkdirSync(binDir, { recursive: true });
-			const binary = join(binDir, "minsync");
-			writeFileSync(
-				binary,
-				`#!/usr/bin/env node
+	it("reports a held MinSync lock during --refresh as minsync-lock-held", async () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-lite-refresh-lock-"));
+		const configPath = join(root, "config.json");
+		const binDir = join(root, "bin");
+		mkdirSync(binDir, { recursive: true });
+		const binary = join(binDir, "minsync.mjs");
+		writeFileSync(
+			binary,
+			`#!/usr/bin/env node
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 const args = process.argv.slice(2);
@@ -367,26 +367,24 @@ if (args[0] === "stage") {
   process.exit(2);
 }
 `,
-			);
-			chmodSync(binary, 0o755);
-			writeConfig(root, configPath);
-			vi.stubEnv("PATH", `${binDir}${delimiter}${process.env.PATH ?? ""}`);
-			const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-			try {
-				await main(["lite", "refresh", "--config", configPath, "--json"]);
+		);
+		chmodSync(binary, 0o755);
+		writeConfig(root, configPath);
+		useMinSyncFixture(binary);
+		const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		try {
+			await main(["lite", "refresh", "--config", configPath, "--json"]);
 
-				expect(await main(["lite", "retrieve", "query", "--config", configPath, "--refresh", "--json"])).toBe(0);
-				const envelope = JSON.parse(String(out.mock.calls.at(-1)?.[0] ?? ""));
-				expect(envelope.diagnostics).toContainEqual(
-					expect.objectContaining({ code: "minsync-lock-held", severity: "warning" }),
-				);
-				expect(envelope.diagnostics).not.toContainEqual(expect.objectContaining({ code: "minsync-sync-failed" }));
-			} finally {
-				vi.unstubAllEnvs();
-				rmSync(root, { recursive: true, force: true });
-			}
-		},
-	);
+			expect(await main(["lite", "retrieve", "query", "--config", configPath, "--refresh", "--json"])).toBe(0);
+			const envelope = JSON.parse(String(out.mock.calls.at(-1)?.[0] ?? ""));
+			expect(envelope.diagnostics).toContainEqual(
+				expect.objectContaining({ code: "minsync-lock-held", severity: "warning" }),
+			);
+			expect(envelope.diagnostics).not.toContainEqual(expect.objectContaining({ code: "minsync-sync-failed" }));
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
 
 	it("reports a clean corpus as current, including a product artifact in the root", async () => {
 		const root = mkdtempSync(join(tmpdir(), "autorag-lite-clean-"));
