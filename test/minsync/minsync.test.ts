@@ -322,7 +322,11 @@ describe("MinSyncVectorMethod", () => {
 
 		// Then
 		expect(result).toMatchObject({ synced: 1 });
-		expect(loggedCalls()).toContainEqual(JSON.stringify({ args: ["init", "--format", "json"], cwd: minSyncCwd() }));
+		const initCall = loggedCalls()
+			.map((line) => JSON.parse(line) as { args: string[]; cwd: string })
+			.find((call) => call.args[0] === "init");
+		expect(initCall?.cwd).toBe(minSyncCwd());
+		expect(initCall?.args.slice(0, 3)).toEqual(["init", "--format", "json"]);
 		expect(loggedCalls()).toContainEqual(JSON.stringify({ args: ["check", "--format", "json"], cwd: minSyncCwd() }));
 		expect(loggedCalls()).toContainEqual(
 			JSON.stringify({ args: ["sync", "--full", "--format", "json", "--progress", "jsonl"], cwd: minSyncCwd() }),
@@ -823,6 +827,84 @@ describe("MinSyncVectorMethod", () => {
 			const method = new MinSyncVectorMethod({ binaryPath: minsyncBinary, root, workspacePath: minsyncWorkspace });
 			const [result] = await method.retrieve("q", { topK: 1 });
 			expect(result?.metadata).toMatchObject({ lineNumber: 1, lineEnd: 2 });
+		});
+
+		it("returns each audio or video window as its own hit, with the file and its time range", async () => {
+			writeFileSync(join(source, "talk.mp3"), "not really audio");
+			writeFileSync(join(source, "demo.mp4"), "not really video");
+			const stub = (name: string) => join(root, ".autorag", "parsed", "files", `${name}.md`);
+			mkdirSync(join(root, ".autorag", "parsed", "files"), { recursive: true });
+			for (const name of ["talk.mp3", "demo.mp4"]) writeFileSync(stub(name), `# ${name}\n`);
+			const entry = (name: string, parserName: string) => ({
+				virtualPath: `/docs/${name}`,
+				sourcePath: join(source, name),
+				outputPath: stub(name),
+				parserName,
+				sourceMtimeNs: 2,
+				sourceSizeBytes: 16,
+				updatedAt: "2026-01-02T00:00:00.000Z",
+			});
+			await seedMinSyncStage(root, {
+				version: 1,
+				entries: {
+					"/docs/talk.mp3": entry("talk.mp3", "media-metadata"),
+					"/docs/demo.mp4": entry("demo.mp4", "media-metadata"),
+				},
+			});
+			// MinSync names the window in `heading_path` (path#t=START,END) and returns no text for it.
+			writeFakeMinSync(
+				JSON.stringify({
+					results: [
+						{
+							path: "files/docs/talk.mp3",
+							doc_id: "win1",
+							heading_path: "docs/talk.mp3#t=25,55",
+							chunk_type: "audio",
+							score: 0.9,
+							text: "",
+						},
+						{
+							path: "files/docs/demo.mp4",
+							doc_id: "win2",
+							heading_path: "docs/demo.mp4#t=50,80",
+							chunk_type: "video",
+							score: 0.8,
+							text: "",
+						},
+						{
+							path: "files/docs/talk.mp3",
+							doc_id: "win3",
+							heading_path: "docs/talk.mp3#t=0,30",
+							chunk_type: "audio",
+							score: 0.7,
+							text: "",
+						},
+					],
+				}),
+			);
+			const method = new MinSyncVectorMethod({ binaryPath: minsyncBinary, root, workspacePath: minsyncWorkspace });
+			const results = await method.retrieve("q", { topK: 5 });
+			// Each window is its own hit, in MinSync's order: a hit says where, so windows are never blurred together.
+			expect(
+				results.map((r) => [
+					r.source.split("/").pop(),
+					r.metadata?.startSec,
+					r.metadata?.endSec,
+					r.metadata?.mediaKind,
+				]),
+			).toEqual([
+				["talk.mp3", 25, 55, "audio"],
+				["demo.mp4", 50, 80, "video"],
+				["talk.mp3", 0, 30, "audio"],
+			]);
+			expect(results[0]?.metadata).toMatchObject({ mirrorKind: "media" });
+			expect(results[0]?.content).toBe(
+				"Audio file: talk.mp3, 0:25–0:55 (direct multimodal audio embedding match — open the file at this time range)",
+			);
+			expect(results[0]?.score).toBe(0.9);
+			expect(results[0]?.metadata).not.toHaveProperty("lineNumber");
+			// The windows of one file have distinct ids.
+			expect(new Set(results.map((r) => r.id)).size).toBe(3);
 		});
 
 		it("keeps line and section locations unchanged for a document without pages", async () => {
@@ -2089,7 +2171,7 @@ describe("MinSyncVectorMethod embedder plumbing", () => {
 		expect(initCall?.args[embedderIdx! + 1]).toBe("openai:voyageai/voyage-4-large");
 	});
 
-	it("does not pass --embedder when no embedder.id is set", async () => {
+	it("passes the hardware-auto-tiered --embedder when no embedder.id is set", async () => {
 		writeFakeMinSync(JSON.stringify({ results: [] }));
 		const method = new MinSyncVectorMethod({
 			binaryPath: minsyncBinary,
@@ -2102,7 +2184,7 @@ describe("MinSyncVectorMethod embedder plumbing", () => {
 		const initCall = loggedCalls()
 			.map((line) => JSON.parse(line) as { args: string[]; cwd: string })
 			.find((call) => call.args[0] === "init");
-		expect(initCall?.args).not.toContain("--embedder");
+		expect(initCall?.args).toContain("--embedder");
 	});
 
 	it("fails with MinSyncRequiredError when no binary is available and autoInstall is false", async () => {
@@ -2426,7 +2508,7 @@ if (args[0] === "sync") process.exit(1);
 		expect((rewritten.chunker?.options as { max_chunk_size?: number } | undefined)?.max_chunk_size).toBe(1000);
 	});
 
-	it("defaults to in-process native Qwen3 embeddings (1024d) without starting the gateway", async () => {
+	it("defaults to in-process native EmbeddingGemma 2 embeddings (768d) without starting the gateway", async () => {
 		writeFakeMinSync(JSON.stringify({ results: [] }));
 		const method = new MinSyncVectorMethod({
 			binaryPath: minsyncBinary,
@@ -2442,8 +2524,8 @@ if (args[0] === "sync") process.exit(1);
 		);
 		expect(identity).toMatchObject({
 			provider: "native",
-			model: "Qwen/Qwen3-Embedding-0.6B",
-			dimension: 1024,
+			model: "google/embeddinggemma-2",
+			dimension: 768,
 			runtimeBuild: "minsync-native",
 		});
 	});
@@ -2467,7 +2549,7 @@ if (args[0] === "sync") process.exit(1);
 });
 
 describe("MinSync embedder selection", () => {
-	it("defaults to MinSync's own native Qwen3 and never writes an AutoRAG-owned endpoint", async () => {
+	it("defaults to native EmbeddingGemma 2 and never writes an AutoRAG-owned endpoint", async () => {
 		writeFakeMinSync(JSON.stringify({ results: [] }));
 		const result = await new MinSyncClient({ binaryPath: minsyncBinary, workspacePath: minsyncWorkspace }).sync();
 		expect(result.ok).toBe(true);
@@ -2475,9 +2557,9 @@ describe("MinSync embedder selection", () => {
 			string,
 			Record<string, unknown>
 		>;
-		expect(config.embedder).toMatchObject({ id: "native:Qwen/Qwen3-Embedding-0.6B" });
+		expect(config.embedder).toMatchObject({ id: "native:google/embeddinggemma-2" });
 		expect(config.embedder?.base_url).toBeUndefined();
-		expect(config.vectorstore?.options).toMatchObject({ dimension: 1024 });
+		expect(config.vectorstore?.options).toMatchObject({ dimension: 768 });
 	});
 
 	it("passes a configured remote endpoint through to MinSync untouched", async () => {
@@ -2676,10 +2758,11 @@ describe("Qwen3 query instruction in MinSync config", () => {
 		expect(readIdentity().queryPrefix).toBe(QWEN3_QUERY_PREFIX);
 	});
 
-	it("defaults to the instruction when no embedder is configured at all", async () => {
+	it("defaults to EmbeddingGemma 2 retrieval prompts when no embedder is configured at all", async () => {
 		writeFakeMinSync(JSON.stringify({ results: [] }));
 		await client().sync();
-		expect(readConfig().embedder?.query_prefix).toBe(QWEN3_QUERY_PREFIX);
+		expect(readConfig().embedder?.query_prefix).toBe("task: search result | query: ");
+		expect(readConfig().embedder?.passage_prefix).toBe("title: none | text: ");
 	});
 
 	it("lets an operator-set empty queryPrefix win", async () => {
@@ -2752,6 +2835,41 @@ dimension = 1536
 		expect(rewritten.embedder?.id).toBe("new-id");
 		expect(rewritten.embedder?.base_url).toBe("https://old.example.com");
 		expect((rewritten.vectorstore?.options as { dimension?: number } | undefined)?.dimension).toBe(1536);
+	});
+
+	it("writes the managed file-size limit into [sync] and leaves the rest of it alone", () => {
+		mkdirSync(join(minsyncWorkspace, ".minsync"), { recursive: true });
+		writeFileSync(
+			minSyncConfigPath(minsyncWorkspace),
+			`[embedder]
+id = "native-multimodal:google/embeddinggemma-2"
+
+[sync]
+batch_files = 7
+max_file_bytes = 67108864
+`,
+		);
+
+		rewriteEmbedderConfig(
+			minsyncWorkspace,
+			{ id: "native-multimodal:google/embeddinggemma-2" },
+			{ maxFileBytes: 2147483648 },
+		);
+
+		const rewritten = parse(readFileSync(minSyncConfigPath(minsyncWorkspace), "utf8")) as Record<
+			string,
+			Record<string, unknown>
+		>;
+		expect(rewritten.sync?.max_file_bytes).toBe(2147483648);
+		expect(rewritten.sync?.batch_files).toBe(7);
+
+		// Not asked for: the section is left as it is, and is not created.
+		rewriteEmbedderConfig(minsyncWorkspace, { id: "native-multimodal:google/embeddinggemma-2" }, {});
+		const again = parse(readFileSync(minSyncConfigPath(minsyncWorkspace), "utf8")) as Record<
+			string,
+			Record<string, unknown>
+		>;
+		expect(again.sync?.max_file_bytes).toBe(2147483648);
 	});
 
 	it("strips base_url and prefixes when switching to native embedding", () => {

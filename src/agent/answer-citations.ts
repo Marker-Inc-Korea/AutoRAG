@@ -206,6 +206,9 @@ export function deriveResultsFromAnswer(
 					...(ref.lineEnd !== undefined ? { lineEnd: ref.lineEnd } : {}),
 					...(ref.pageStart !== undefined ? { pageStart: ref.pageStart } : {}),
 					...(ref.pageEnd !== undefined ? { pageEnd: ref.pageEnd } : {}),
+					...(ref.startSec !== undefined ? { startSec: ref.startSec } : {}),
+					...(ref.endSec !== undefined ? { endSec: ref.endSec } : {}),
+					...(ref.mediaKind !== undefined ? { mediaKind: ref.mediaKind } : {}),
 					...(ref.section !== undefined ? { section: ref.section } : {}),
 				};
 			}),

@@ -15,6 +15,7 @@ import {
 } from "../../src/cli/config.ts";
 import { buildStoreEntry, mapServerModels } from "../../src/cloud/models.ts";
 import { DEFAULT_LANGUAGES } from "../../src/language.ts";
+import { type FakeServer, startFakeServer } from "../cloud/helpers/fake-server.ts";
 
 let root: string;
 
@@ -667,6 +668,99 @@ describe("single-model CLI config", () => {
 
 			expect(error).toBeInstanceOf(ConfigError);
 			expect((error as Error).message).toContain(`Unknown configured model: dazzi/${MODEL_ID}`);
+		});
+
+		describe("a configured model the cached snapshot does not list", () => {
+			const NEW_ID = "qwen/qwen3.8-flash";
+			let plan: FakeServer | undefined;
+			const savedBaseUrl = process.env.AUTORAG_BASE_URL;
+
+			afterEach(async () => {
+				await plan?.close();
+				plan = undefined;
+				if (savedBaseUrl === undefined) delete process.env.AUTORAG_BASE_URL;
+				else process.env.AUTORAG_BASE_URL = savedBaseUrl;
+			});
+
+			async function serve(ids: readonly string[]): Promise<FakeServer> {
+				plan = await startFakeServer((request) =>
+					request.url === "/v1/models"
+						? {
+								body: {
+									object: "list",
+									data: ids.map((id) => ({
+										id,
+										name: id,
+										context_window: 200_000,
+										max_output_tokens: 8_192,
+										input_modalities: ["text", "image"],
+										reasoning: true,
+										pricing: { input: 1, output: 2 },
+									})),
+								},
+							}
+						: { status: 404 },
+				);
+				process.env.AUTORAG_BASE_URL = plan.url;
+				return plan;
+			}
+
+			it("resolves once the server lists it: a model added after sign-in needs no re-login", async () => {
+				const agentDir = join(root, "agent");
+				seedSnapshot(agentDir);
+				signIn(agentDir);
+				const server = await serve([MODEL_ID, NEW_ID]);
+
+				const resolved = await resolveAgentModel(
+					{ ...base(), model: { provider: "dazzi", id: NEW_ID } },
+					options(agentDir),
+				);
+
+				expect(resolved.model).toMatchObject({ provider: "dazzi", id: NEW_ID });
+				expect(resolved.apiKey).toBe("dz_stored");
+				expect(server.requests).toHaveLength(1);
+			});
+
+			it("still reports an unknown model when the server does not serve it either", async () => {
+				const agentDir = join(root, "agent");
+				seedSnapshot(agentDir);
+				signIn(agentDir);
+				const server = await serve([MODEL_ID]);
+
+				const error = await resolveAgentModel(
+					{ ...base(), model: { provider: "dazzi", id: NEW_ID } },
+					options(agentDir),
+				).catch((caught: unknown) => caught);
+
+				expect(error).toBeInstanceOf(ConfigError);
+				expect((error as Error).message).toContain(`Unknown configured model: dazzi/${NEW_ID}`);
+				expect(server.requests).toHaveLength(1);
+			});
+
+			it("does not ask the server for a model the snapshot already lists", async () => {
+				const agentDir = join(root, "agent");
+				seedSnapshot(agentDir);
+				signIn(agentDir);
+				const server = await serve([MODEL_ID, NEW_ID]);
+
+				await resolveAgentModel({ ...base(), model: { provider: "dazzi", id: MODEL_ID } }, options(agentDir));
+
+				expect(server.requests).toHaveLength(0);
+			});
+
+			it("does not ask the server when signed out", async () => {
+				const agentDir = join(root, "agent");
+				seedSnapshot(agentDir);
+				const server = await serve([MODEL_ID, NEW_ID]);
+
+				const error = await resolveAgentModel(
+					{ ...base(), model: { provider: "dazzi", id: NEW_ID } },
+					options(agentDir),
+				).catch((caught: unknown) => caught);
+
+				expect(error).toBeInstanceOf(ConfigError);
+				expect(server.requests).toHaveLength(0);
+			});
 		});
 	});
 

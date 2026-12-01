@@ -16,7 +16,6 @@ import {
 } from "../convert/index.ts";
 import { mapDatasourceDiagnostics } from "../datasource/diagnostics.ts";
 import { type DatasourceRetryOptions, indexWithRetry } from "../datasource/retry.ts";
-import { filterDatasourceScope } from "../datasource/scope.ts";
 import type { DatasourceIndexResult, DatasourceSkill, SearchFilterSpec } from "../datasource/types.ts";
 import {
 	DupeyCliError,
@@ -88,12 +87,11 @@ import { RetrievalMemory } from "../memory/memory.ts";
 import { RankingLogStore, RankingRunRecorder, rankingLogPath } from "../memory/ranking-log.ts";
 import { memoryVectorStorePath } from "../memory/similar-queries.ts";
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
-import { unionChannelResults } from "../minsync/channel-union.ts";
+import { type MinSyncChannelEntry, retrieveMinSyncChannelUnion } from "../minsync/channel-union.ts";
 import { MinSyncRequiredError, minSyncBinaryMissingError } from "../minsync/errors.ts";
 import {
 	isBm25Enabled,
 	isBm25OnlyConfig,
-	isMultimodalEmbedder,
 	isSparseDisabled,
 	isSparseOnlyEmbedder,
 	type MinSyncDiagnostic,
@@ -126,17 +124,16 @@ import { AutoRAGRunLogger } from "../observability/run-log.ts";
 import { type DefaultParserRegistryOptions, resolveParserOptions } from "../parser/index.ts";
 import { locationSuffix } from "../retrieval/chunk-location.ts";
 import { RetrievalEngine } from "../retrieval/engine.ts";
-import { ParallelRetriever, ResultMerger } from "../retrieval/merger.ts";
 import { type RecordCut, type RecordCutOptions, recordCutFromOptions } from "../retrieval/record-cut.ts";
 import { RetrievalMethodRegistry } from "../retrieval/registry.ts";
-import { createReranker, DEFAULT_RERANK_TOP_N, type Reranker } from "../retrieval/rerank.ts";
+import { createReranker, DEFAULT_RERANK_TOP_N, type Reranker, rerankCandidates } from "../retrieval/rerank.ts";
 import {
 	buildRetrievalScopeBindings,
 	normalizeVirtualPath,
 	type RetrievalScopeBinding,
 	resolveRetrievalScope,
 } from "../retrieval/scope.ts";
-import type { DatasourceCatalogEntry } from "../retrieval/selection.ts";
+import { type DatasourceCatalogEntry, derivedDatasourceIds } from "../retrieval/selection.ts";
 import { describeRetrievalError } from "../retrieval/skip.ts";
 import { parseTimeWindow, type TimeWindow } from "../retrieval/time-window.ts";
 import type {
@@ -222,6 +219,7 @@ import { loadLocalAutoRAGModel } from "./local-model.ts";
 import { createManageLtrTool, MANAGE_LTR_TOOL_NAME } from "./ltr-tool.ts";
 import { loadPackagedSkill, ORGANIZE_SKILL_NAME, type PackagedAgentSkill, SETUP_SKILL_NAME } from "./packaged-skill.ts";
 import { createParsedMirrorToolsExtension } from "./parsed-mirror-tools.ts";
+import { withAutoIncludedMedia } from "./parser-auto-options.ts";
 import { createPermissionGate, PermissionController, type PermissionMode } from "./permission-gate.ts";
 import {
 	type AutoRAGInputDisposition,
@@ -1169,8 +1167,6 @@ export class AutoRAGAgent {
 	private readonly datasourceVirtualScopePrefixes: readonly string[];
 	private readonly workspaceProjectRoot: string;
 	private readonly methodRegistry = new RetrievalMethodRegistry();
-	private readonly retriever = new ParallelRetriever();
-	private readonly merger = new ResultMerger();
 	private readonly reranker: Reranker | undefined;
 	private readonly rerankTopN: number | undefined;
 
@@ -1359,12 +1355,13 @@ export class AutoRAGAgent {
 		// (`parserOptions.images: false`).
 		const visualParseConfigured =
 			options.visualParse !== undefined && options.visualParse !== false && options.visualParse.enabled !== false;
-		const autoIncludeImages =
-			options.parserOptions?.images === undefined &&
-			options.parserOptions?.ocr?.enabled !== true &&
-			(isMultimodalEmbedder(options.minSync?.embedder) || visualParseConfigured);
+		// Standalone audio and video follow the same embedder, and also need ffmpeg to cut their windows.
 		this.parserOptions = resolveParserOptions(
-			autoIncludeImages ? { ...options.parserOptions, images: true } : options.parserOptions,
+			withAutoIncludedMedia({
+				parserOptions: options.parserOptions,
+				embedder: options.minSync?.embedder,
+				visualParseConfigured,
+			}),
 			this.languages,
 			this.workspaceProjectRoot,
 		);
@@ -1422,7 +1419,13 @@ export class AutoRAGAgent {
 				: new MinSyncVectorMethod({ ...minSyncDefaults, mode: "sparse" });
 		this.minSyncBm25Method =
 			bm25Only || !bm25On ? undefined : new MinSyncVectorMethod({ ...minSyncDefaults, mode: "bm25" });
-		this.methodRegistry.register(new MinSyncHybridMethod(minSyncDefaults));
+		this.methodRegistry.register(
+			new MinSyncHybridMethod(minSyncDefaults, {
+				primary: () => this.minSyncMethod,
+				sparse: () => this.minSyncSparseMethod,
+				bm25: () => this.minSyncBm25Method,
+			}),
+		);
 		const registeredDatasourceIds = new Set<string>();
 		for (const skill of this.datasourceSkills) {
 			const datasourceId = skill.describe().datasourceId;
@@ -4082,40 +4085,29 @@ export class AutoRAGAgent {
 		// (so unit tests that stub only dense+sparse without a real workspace stay unaffected).
 		const bm25 =
 			this.reranker !== undefined && this.minSyncBm25Method?.isReady() ? this.minSyncBm25Method : undefined;
-		const multiChannel = sparse !== undefined || bm25 !== undefined;
-		const run = (id: string, label: string, method: MinSyncVectorMethod): Promise<RetrievalResult[]> =>
-			this.searchProgress
-				.track(id, label, method.retrieve(searchQuery, options), { count: (found) => found.length })
-				.catch((error: unknown) => {
-					// MinSync is required: its absence fails the run, anything else is one empty source.
-					if (error instanceof MinSyncRequiredError) throw error;
-					if (multiChannel) {
-						const kind = id === "minsync" ? "dense" : id === "minsync-sparse" ? "SPLADE" : "BM25";
-						this.routingDiagnostics.push({
-							code: "retrieval-method-failed",
-							severity: "warning",
-							message: `MinSync ${kind} search failed and its candidates were skipped; the other channel's were used: ${describeRetrievalError(error)}`,
-							source: id,
-						});
-					}
-					return [];
-				});
-		const primary = run("minsync", "MinSync semantic search", this.minSyncMethod);
-		if (!multiChannel) return primary;
-		const channels: Array<Promise<{ readonly channel: string; readonly results: RetrievalResult[] }>> = [
-			primary.then((results) => ({ channel: "vector", results })),
+		const channels: MinSyncChannelEntry[] = [
+			{ id: "minsync", channel: "vector", label: "MinSync semantic search", method: this.minSyncMethod },
 		];
 		if (sparse !== undefined) {
-			channels.push(
-				run("minsync-sparse", "MinSync SPLADE search", sparse).then((results) => ({ channel: "sparse", results })),
-			);
+			channels.push({ id: "minsync-sparse", channel: "sparse", label: "MinSync SPLADE search", method: sparse });
 		}
 		if (bm25 !== undefined) {
-			channels.push(
-				run("minsync-bm25", "MinSync BM25 search", bm25).then((results) => ({ channel: "bm25", results })),
-			);
+			channels.push({ id: "minsync-bm25", channel: "bm25", label: "MinSync BM25 search", method: bm25 });
 		}
-		return unionChannelResults(await Promise.all(channels));
+		return retrieveMinSyncChannelUnion(channels, searchQuery, {
+			retrievalOptions: options,
+			track: (entry, run) =>
+				this.searchProgress.track(entry.id, entry.label, run, { count: (found) => found.length }),
+			onChannelFailure: ({ entry, error }) => {
+				const kind = entry.id === "minsync" ? "dense" : entry.id === "minsync-sparse" ? "SPLADE" : "BM25";
+				this.routingDiagnostics.push({
+					code: "retrieval-method-failed",
+					severity: "warning",
+					message: `MinSync ${kind} search failed and its candidates were skipped; the other channel's were used: ${describeRetrievalError(error)}`,
+					source: entry.id,
+				});
+			},
+		});
 	}
 
 	/**
@@ -4181,30 +4173,12 @@ export class AutoRAGAgent {
 		rawCandidates.push(...datasourceResults.slice(0, this.limits.prefetch.sectionLimit));
 		rawCandidates.push(...webResults.slice(0, this.limits.prefetch.sectionLimit));
 		if (rawCandidates.length === 0) return undefined;
-		// Direct multimodal pixel hits without an OCR/VLM text mirror carry no prose for a text-only reranker
-		// to score; preserve the top direct image matches alongside the text-reranked pool so they are not dropped.
-		const directImageOnly: RetrievalResult[] = [];
-		const textCandidates: RetrievalResult[] = [];
-		for (const candidate of rawCandidates) {
-			if (candidate.metadata?.mirrorKind === "image" && candidate.metadata?.hasVisualComplement !== true) {
-				directImageOnly.push(candidate);
-			} else {
-				textCandidates.push(candidate);
-			}
-		}
-		if (textCandidates.length === 0) {
-			return directImageOnly.slice(0, this.rerankTopN ?? directImageOnly.length);
-		}
-		const descriptor = reranker.describe();
-		if (!descriptor.available) throw new Error(`reranker is unavailable: ${descriptor.reason ?? "unknown reason"}`);
-		const topN = this.rerankTopN;
-		const keptImages = directImageOnly.slice(0, Math.min(5, topN ?? 5));
-		const textTopN = topN === undefined ? undefined : Math.max(1, topN - keptImages.length);
-		const reranked = await reranker.rerank(query, textCandidates, { topN: textTopN, signal });
-		if (reranked.length === 0 && keptImages.length === 0) {
-			throw new Error("reranker returned no results for a non-empty candidate pool");
-		}
-		return keptImages.length === 0 ? reranked : [...reranked, ...keptImages];
+		// Shared canonical reranking core: rerank text candidates to `rerank.topN` while preserving
+		// prose-less direct multimodal hits (images without a visual mirror, audio/video windows).
+		return rerankCandidates(reranker, query, rawCandidates, {
+			...(this.rerankTopN === undefined ? {} : { topN: this.rerankTopN }),
+			signal,
+		});
 	}
 
 	/**
@@ -4341,7 +4315,7 @@ export class AutoRAGAgent {
 			`Goal: carry out the user's file/folder organization request on disk: ${query}\n\n` +
 			`Scope: this is a local file-action task, not a document or web search — stay off content-retrieval, datasource, and web tools.\n\n` +
 			`${formatSkillInvocation(skill)}\n\n` +
-			`Finish with a concise report in the user's language (no tool call): every change as \`old path → new path\`, anything skipped and why, and any follow-up needed.`
+			`Finish with a concise report in the user's language (no tool call): what you did, anything skipped and why, and any follow-up needed.`
 		);
 	}
 
@@ -5554,20 +5528,10 @@ export class AutoRAGAgent {
 		query: string,
 		options: RetrievalOptions = {},
 	): Promise<{ results: RetrievalResult[]; diagnostics: RetrievalDiagnostic[]; window?: RetrievalWindowReport }> {
-		options = this.normalizeRetrievalOptions(options);
-		const methods = this.methodRegistry.list();
-		const {
-			results: byMethod,
-			diagnostics,
-			window,
-		} = await this.retriever.retrieveWithDiagnostics(methods, query, options);
-		const filteredByMethod = filterDatasourceScope(byMethod, methods, options.scope);
-		const merged = this.merger.merge(filteredByMethod, {
-			topK: options.topK ?? this.limits.mergedEvidenceCeiling,
-			dedup: true,
-			...(this.limits.recordCut === undefined ? {} : { recordCut: this.limits.recordCut }),
-		});
-		const results = await this.applyRerank(query, merged, diagnostics);
+		const { results, diagnostics, window } = await this.getRetrievalEngine().retrieve(
+			query,
+			this.normalizeRetrievalOptions(options),
+		);
 		return { results, diagnostics, ...(window === undefined ? {} : { window }) };
 	}
 
@@ -5612,34 +5576,26 @@ export class AutoRAGAgent {
 			readonly signal?: AbortSignal;
 		} = {},
 	): Promise<{ results: RetrievalResult[]; diagnostics: RetrievalDiagnostic[]; window?: RetrievalWindowReport }> {
+		const hasMethod = this.methodRegistry.list().some((method) => method.describe().datasourceId === datasourceId);
+		if (!hasMethod) return { results: [], diagnostics: [] };
 		const retrievalOptions: RetrievalOptions = {
 			...this.activeRetrievalOptions,
-			topK: options.topK,
+			topK: options.topK ?? this.limits.singleDatasourceTopK,
 			scope: options.scope,
+			// Single-datasource retrieval is intentionally NOT model-reranked: the
+			// caller already narrowed to one connection, so the merged order is kept.
+			rerank: false,
 			...(options.filters === undefined ? {} : { filters: options.filters }),
 			...(options.since === undefined ? {} : { since: options.since }),
 			...(options.until === undefined ? {} : { until: options.until }),
 			...(options.signal === undefined ? {} : { signal: options.signal }),
 		};
-		const methods = this.methodRegistry.list().filter((method) => {
-			const descriptor = method.describe();
-			return descriptor.datasourceId === datasourceId;
-		});
-		if (methods.length === 0) return { results: [], diagnostics: [] };
-		const {
-			results: byMethod,
-			diagnostics,
-			window,
-		} = await this.retriever.retrieveWithDiagnostics(methods, query, retrievalOptions);
-		const filteredByMethod = filterDatasourceScope(byMethod, methods, options.scope);
-		const merged = this.merger.merge(filteredByMethod, {
-			topK: options.topK ?? this.limits.singleDatasourceTopK,
-			dedup: true,
-			...(this.limits.recordCut === undefined ? {} : { recordCut: this.limits.recordCut }),
-		});
-		// Single-datasource retrieval is intentionally NOT model-reranked: the
-		// caller already narrowed to one connection, so the merged order is kept.
-		return { results: merged, diagnostics, ...(window === undefined ? {} : { window }) };
+		const { results, diagnostics, window } = await this.getRetrievalEngine().retrieveSelected(
+			query,
+			{ datasourceIds: [datasourceId], local: false },
+			retrievalOptions,
+		);
+		return { results, diagnostics, ...(window === undefined ? {} : { window }) };
 	}
 
 	/**
@@ -5684,58 +5640,25 @@ export class AutoRAGAgent {
 	getRetrievalEngine(): RetrievalEngine {
 		if (this.retrievalEngine === undefined) {
 			this.retrievalEngine = new RetrievalEngine({
+				registry: this.methodRegistry,
 				defaultTopK: this.limits.mergedEvidenceCeiling,
 				...(this.limits.recordCut === undefined ? {} : { recordCut: this.limits.recordCut }),
 				...(this.reranker !== undefined ? { reranker: this.reranker } : {}),
 				...(this.rerankTopN !== undefined ? { rerankTopN: this.rerankTopN } : {}),
-				datasourceIds: () => this.listDatasources().map((entry) => entry.datasourceId),
+				rerankCandidateTopK: this.limits.prefetch.minSyncTopK,
+				datasourceIds: () => [
+					...new Set([
+						...this.listDatasources().map((entry) => entry.datasourceId),
+						...derivedDatasourceIds(this.methodRegistry.list()),
+					]),
+				],
 			});
-			for (const method of this.methodRegistry.list()) {
-				this.retrievalEngine.register(method);
-			}
 		}
 		return this.retrievalEngine;
 	}
 
 	getSystemPrompt(): string {
 		return this.innerAgent.state.systemPrompt;
-	}
-
-	/**
-	 * Reorder merged evidence with the configured reranker. A configured-but-
-	 * unavailable reranker, or a rerank failure, is reported as a diagnostic and
-	 * the merged order is preserved — a reranker outage never hides evidence.
-	 */
-	private async applyRerank(
-		query: string,
-		results: RetrievalResult[],
-		diagnostics: RetrievalDiagnostic[],
-	): Promise<RetrievalResult[]> {
-		if (this.reranker === undefined || results.length === 0) return results;
-		const descriptor = this.reranker.describe();
-		if (!descriptor.available) {
-			diagnostics.push({
-				code: "rerank-failed",
-				severity: "warning",
-				message: `Reranker "${descriptor.name}" is configured but unavailable; merged order preserved: ${descriptor.reason ?? "unknown reason"}`,
-				source: descriptor.name,
-				...(descriptor.reason !== undefined ? { reason: descriptor.reason } : {}),
-			});
-			return results;
-		}
-		try {
-			return await this.reranker.rerank(query, results, { topN: this.rerankTopN });
-		} catch (error) {
-			const reason = error instanceof Error ? error.message : String(error);
-			diagnostics.push({
-				code: "rerank-failed",
-				severity: "warning",
-				message: `Reranker "${descriptor.name}" failed; merged order preserved: ${reason}`,
-				source: descriptor.name,
-				reason,
-			});
-			return results;
-		}
 	}
 
 	private remoteFilteredRetrievalMethod<

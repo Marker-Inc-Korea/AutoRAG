@@ -20,6 +20,14 @@ export {
 	type KordocParserOptions,
 } from "./kordoc.ts";
 export {
+	isStandaloneMediaPath,
+	type MediaKind,
+	MediaMetadataParser,
+	mediaKindOfPath,
+	STANDALONE_AUDIO_EXTENSIONS,
+	STANDALONE_VIDEO_EXTENSIONS,
+} from "./media-metadata.ts";
+export {
 	BUILTIN_OCR_LANGUAGES,
 	createTesseractOcrProvider,
 	type OcrOptions,
