@@ -92,6 +92,17 @@ export {
 } from "./mcp/server.ts";
 export * from "./memory/index.ts";
 export type { SendApprovalDecision, SendApprovalRequest, SendApprover } from "./messaging/approvers.ts";
+export {
+	type ConnectGmailDeps,
+	type ConnectGmailOptions,
+	connectGmail,
+	DEFAULT_GOOGLE_CLIENT_ID,
+	type GmailConnectReport,
+	GmailLoginError,
+	gmailLoginStatus,
+	resolveGoogleClient,
+} from "./messaging/gmail/login.ts";
+export { osSecretStore } from "./messaging/gmail/secret-store.ts";
 export * from "./minsync/index.ts";
 export * from "./mirror/index.ts";
 export * from "./parser/index.ts";

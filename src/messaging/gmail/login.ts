@@ -241,3 +241,17 @@ export async function connectGmail(
 		],
 	};
 }
+
+/** Whether a login is kept for this address. Never hands out a token. */
+export async function gmailLoginStatus(
+	email: string,
+	deps: { readonly store?: SecretStore; readonly fetch?: typeof fetch } = {},
+): Promise<{ email: string; loggedIn: boolean }> {
+	const address = email.toLowerCase();
+	const source = createGmailTokenSource({
+		store: deps.store ?? osSecretStore(),
+		fetch: deps.fetch ?? globalThis.fetch,
+		email: address,
+	});
+	return { email: address, loggedIn: (await source.read()) !== undefined };
+}
