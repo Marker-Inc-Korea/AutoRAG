@@ -77,6 +77,17 @@ describe("Windows 0xC0000135 (STATUS_DLL_NOT_FOUND) detection", () => {
 		expect(err.message).not.toContain("cargo install minsync");
 	});
 
+	it("does not double-wrap when the stage error already carries the Windows runtime diagnosis", () => {
+		const alreadyFormatted = minSyncWindowsRuntimeMissingError(
+			"MinSync stage ended (exit code 3221225781) before answering `capabilities`.",
+		).message;
+		const stageErr = new MinSyncStageError("eof", alreadyFormatted, { op: "capabilities", exitCode: 3221225781 });
+		const err = minSyncInstallFailedError(stageErr, "win32");
+
+		expect(err.message).toBe(alreadyFormatted);
+		expect(err.message.match(/0xC0000135/g)).toHaveLength(1);
+	});
+
 	it("preserves the existing cargo install guidance for ordinary install failures", () => {
 		const err = minSyncInstallFailedError(new Error("release feed exploded"), "win32");
 

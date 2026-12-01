@@ -62,12 +62,18 @@ export function isWindowsDllNotFoundError(cause: unknown, platform: NodeJS.Platf
 	return WINDOWS_DLL_NOT_FOUND_MESSAGE_PATTERN.test(message);
 }
 
+const WINDOWS_RUNTIME_MISSING_PREFIX =
+	"MinSync failed to start on Windows with exit code 0xC0000135 (STATUS_DLL_NOT_FOUND)";
+
 /** Raised on Windows when `minsync.exe` exits with `0xC0000135` (`STATUS_DLL_NOT_FOUND`). */
 export function minSyncWindowsRuntimeMissingError(detail?: string): MinSyncRequiredError {
+	if (detail !== undefined && detail.startsWith(WINDOWS_RUNTIME_MISSING_PREFIX)) {
+		return new MinSyncRequiredError(detail);
+	}
 	const trimmed = detail?.trim().replace(/\.+$/u, "");
 	const context = trimmed && trimmed.length > 0 ? ` (${trimmed})` : "";
 	return new MinSyncRequiredError(
-		`MinSync failed to start on Windows with exit code 0xC0000135 (STATUS_DLL_NOT_FOUND)${context}. ` +
+		`${WINDOWS_RUNTIME_MISSING_PREFIX}${context}. ` +
 			"This usually means the Microsoft Visual C++ Redistributable runtime (vcruntime140.dll, msvcp140.dll) is not installed. " +
 			`Install it with \`${WINDOWS_VCREDIST_WINGET_COMMAND}\` or download it from ${WINDOWS_VCREDIST_URL}, then retry.`,
 	);
