@@ -322,7 +322,11 @@ describe("MinSyncVectorMethod", () => {
 
 		// Then
 		expect(result).toMatchObject({ synced: 1 });
-		expect(loggedCalls()).toContainEqual(JSON.stringify({ args: ["init", "--format", "json"], cwd: minSyncCwd() }));
+		const initCall = loggedCalls()
+			.map((line) => JSON.parse(line) as { args: string[]; cwd: string })
+			.find((call) => call.args[0] === "init");
+		expect(initCall?.cwd).toBe(minSyncCwd());
+		expect(initCall?.args.slice(0, 3)).toEqual(["init", "--format", "json"]);
 		expect(loggedCalls()).toContainEqual(JSON.stringify({ args: ["check", "--format", "json"], cwd: minSyncCwd() }));
 		expect(loggedCalls()).toContainEqual(
 			JSON.stringify({ args: ["sync", "--full", "--format", "json", "--progress", "jsonl"], cwd: minSyncCwd() }),
@@ -2167,7 +2171,7 @@ describe("MinSyncVectorMethod embedder plumbing", () => {
 		expect(initCall?.args[embedderIdx! + 1]).toBe("openai:voyageai/voyage-4-large");
 	});
 
-	it("does not pass --embedder when no embedder.id is set", async () => {
+	it("passes the hardware-auto-tiered --embedder when no embedder.id is set", async () => {
 		writeFakeMinSync(JSON.stringify({ results: [] }));
 		const method = new MinSyncVectorMethod({
 			binaryPath: minsyncBinary,
@@ -2180,7 +2184,7 @@ describe("MinSyncVectorMethod embedder plumbing", () => {
 		const initCall = loggedCalls()
 			.map((line) => JSON.parse(line) as { args: string[]; cwd: string })
 			.find((call) => call.args[0] === "init");
-		expect(initCall?.args).not.toContain("--embedder");
+		expect(initCall?.args).toContain("--embedder");
 	});
 
 	it("fails with MinSyncRequiredError when no binary is available and autoInstall is false", async () => {
@@ -2504,7 +2508,7 @@ if (args[0] === "sync") process.exit(1);
 		expect((rewritten.chunker?.options as { max_chunk_size?: number } | undefined)?.max_chunk_size).toBe(1000);
 	});
 
-	it("defaults to in-process native Qwen3 embeddings (1024d) without starting the gateway", async () => {
+	it("defaults to in-process native EmbeddingGemma 2 embeddings (768d) without starting the gateway", async () => {
 		writeFakeMinSync(JSON.stringify({ results: [] }));
 		const method = new MinSyncVectorMethod({
 			binaryPath: minsyncBinary,
@@ -2520,8 +2524,8 @@ if (args[0] === "sync") process.exit(1);
 		);
 		expect(identity).toMatchObject({
 			provider: "native",
-			model: "Qwen/Qwen3-Embedding-0.6B",
-			dimension: 1024,
+			model: "google/embeddinggemma-2",
+			dimension: 768,
 			runtimeBuild: "minsync-native",
 		});
 	});
@@ -2545,7 +2549,7 @@ if (args[0] === "sync") process.exit(1);
 });
 
 describe("MinSync embedder selection", () => {
-	it("defaults to MinSync's own native Qwen3 and never writes an AutoRAG-owned endpoint", async () => {
+	it("defaults to native EmbeddingGemma 2 and never writes an AutoRAG-owned endpoint", async () => {
 		writeFakeMinSync(JSON.stringify({ results: [] }));
 		const result = await new MinSyncClient({ binaryPath: minsyncBinary, workspacePath: minsyncWorkspace }).sync();
 		expect(result.ok).toBe(true);
@@ -2553,9 +2557,9 @@ describe("MinSync embedder selection", () => {
 			string,
 			Record<string, unknown>
 		>;
-		expect(config.embedder).toMatchObject({ id: "native:Qwen/Qwen3-Embedding-0.6B" });
+		expect(config.embedder).toMatchObject({ id: "native:google/embeddinggemma-2" });
 		expect(config.embedder?.base_url).toBeUndefined();
-		expect(config.vectorstore?.options).toMatchObject({ dimension: 1024 });
+		expect(config.vectorstore?.options).toMatchObject({ dimension: 768 });
 	});
 
 	it("passes a configured remote endpoint through to MinSync untouched", async () => {
@@ -2754,10 +2758,11 @@ describe("Qwen3 query instruction in MinSync config", () => {
 		expect(readIdentity().queryPrefix).toBe(QWEN3_QUERY_PREFIX);
 	});
 
-	it("defaults to the instruction when no embedder is configured at all", async () => {
+	it("defaults to EmbeddingGemma 2 retrieval prompts when no embedder is configured at all", async () => {
 		writeFakeMinSync(JSON.stringify({ results: [] }));
 		await client().sync();
-		expect(readConfig().embedder?.query_prefix).toBe(QWEN3_QUERY_PREFIX);
+		expect(readConfig().embedder?.query_prefix).toBe("task: search result | query: ");
+		expect(readConfig().embedder?.passage_prefix).toBe("title: none | text: ");
 	});
 
 	it("lets an operator-set empty queryPrefix win", async () => {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEmbedderFromConfig, ensureInlDaemon, releaseEmbedders } from "../../src/embedding/index.ts";
-import { QWEN3_QUERY_PREFIX } from "../../src/embedding/prefixes.ts";
+import { EMBEDDINGGEMMA2_PASSAGE_PREFIX, EMBEDDINGGEMMA2_QUERY_PREFIX } from "../../src/embedding/prefixes.ts";
 import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
 
 let servers: Server[] = [];
@@ -60,7 +60,7 @@ describe("createEmbedderFromConfig prefixes", () => {
 		expect(remote.inputs).toEqual([["x"]]);
 	});
 
-	describe("with Qwen3 behind an inl daemon", () => {
+	describe("with default EmbeddingGemma 2 behind an inl daemon", () => {
 		let home: string;
 		let bin: string;
 		let pid: number | undefined;
@@ -83,10 +83,14 @@ describe("createEmbedderFromConfig prefixes", () => {
 		});
 		const lengthOf = (vector: readonly number[] | undefined): number => Math.round((vector?.[0] ?? 0) * 100);
 
-		it("defaults to the Qwen3 instruction for queries and sends documents raw", async () => {
+		it("defaults to EmbeddingGemma 2 query and passage prefixes", async () => {
 			const embedder = createEmbedderFromConfig({ home });
-			expect(lengthOf((await embedder.embed(["abc"], { role: "query" }))[0])).toBe(QWEN3_QUERY_PREFIX.length + 3);
-			expect(lengthOf((await embedder.embed(["abc"], { role: "document" }))[0])).toBe(3);
+			expect(lengthOf((await embedder.embed(["abc"], { role: "query" }))[0])).toBe(
+				EMBEDDINGGEMMA2_QUERY_PREFIX.length + 3,
+			);
+			expect(lengthOf((await embedder.embed(["abc"], { role: "document" }))[0])).toBe(
+				EMBEDDINGGEMMA2_PASSAGE_PREFIX.length + 3,
+			);
 		});
 
 		it("lets an operator-set empty queryPrefix win", async () => {
