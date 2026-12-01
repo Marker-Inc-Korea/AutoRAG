@@ -15,6 +15,7 @@ import {
 } from "../cli/config.ts";
 import { resolveAutoRAGHome } from "../config/home.ts";
 import { createAutoRAGLite } from "../core.ts";
+import { resolveRelayConfig, startRelay } from "../relay/runtime.ts";
 import { startMcpHttpServer } from "./http.ts";
 import { type PreflightResult, runPreflight } from "./preflight.ts";
 import { configSignature, createReloadingLite } from "./reloading-lite.ts";
@@ -61,6 +62,13 @@ HTTP options:
   --public-url URL   https origin the agent reaches this server at (tunnel/proxy); enables the OAuth endpoints
                      connector-only clients need. Also AUTORAG_MCP_PUBLIC_URL.
   --allow-write      also offer autorag.refresh, autorag.report and autorag.convert (default: read-only)
+
+Relay (E2EE tunnel to a Dazzi relay, any mode; also AUTORAG_RELAY_URL, _ACCOUNT_TOKEN, _GATEWAY_ID, _AGENT_TOKEN, _ACCESS_MODE):
+  --relay URL                    relay to connect to
+  --relay-account-token TOKEN    account bearer token for the relay
+  --relay-gateway-id ID          name this gateway is reachable as (default autorag-<hostname>)
+  --relay-agent-token TOKEN      bearer token tunneled agents must present to this gateway
+  --relay-access-mode MODE       pii-redacted (default) or full-access
 
 Auth: every request needs "Authorization: Bearer <owner token>". The token is AUTORAG_MCP_TOKEN (at least 32
 characters) or, when unset, a random one kept at $AUTORAG_HOME/${TOKEN_FILE} (owner-only).
@@ -153,6 +161,11 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 			agent: { type: "boolean" },
 			check: { type: "string" },
 			json: { type: "boolean" },
+			relay: { type: "string" },
+			"relay-account-token": { type: "string" },
+			"relay-gateway-id": { type: "string" },
+			"relay-agent-token": { type: "string" },
+			"relay-access-mode": { type: "string" },
 			help: { type: "boolean", short: "h" },
 		},
 	});
@@ -168,6 +181,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 		return;
 	}
 	if (values.json === true) throw new Error("--json only applies with --check.");
+	const relayConfig = resolveRelayConfig(values, process.env);
 	const tools = parseTools(process.env.AUTORAG_MCP_TOOLS);
 	if (values.http !== true) {
 		for (const flag of ["host", "port", "public-url", "allow-write"] as const) {
@@ -185,11 +199,20 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 		onError: (error) =>
 			process.stderr.write(`autorag-mcp: keeping the previous config, the new one failed: ${error.message}\n`),
 	});
+	const connectRelay = async (): Promise<void> => {
+		if (relayConfig === undefined) return;
+		await startRelay(relayConfig, lite, process.env, (error) =>
+			process.stderr.write(`autorag-mcp: relay: ${error.message}\n`),
+		);
+		process.stderr.write(`autorag-mcp: relay connected as ${relayConfig.gatewayId} (${relayConfig.accessMode})\n`);
+	};
 	if (values.http !== true) {
 		const server = createAutoRAGMcpServer(lite, { readOnly, tools, ask });
 		await server.connect(new StdioServerTransport());
+		await connectRelay();
 		return;
 	}
+	await connectRelay();
 	const port = values.port === undefined ? 8765 : Number(values.port);
 	if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid --port: ${values.port}`);
 	const owner = resolveOwnerToken(process.env);
