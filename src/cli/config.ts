@@ -21,6 +21,7 @@ import {
 import type { DecompositionModel } from "../agent/query-decomposition.ts";
 import type { SearchDocumentDiagnostic } from "../agent/search-documents.ts";
 import { SLLM_BACKEND, type SllmDecisionModel } from "../agent/sllm-decision.ts";
+import { refreshDazziCatalog } from "../cloud/catalog-refresh.ts";
 import {
 	DAZZI_INPUT_LIMITS,
 	PROVIDER_ID as DAZZI_PROVIDER_ID,
@@ -39,7 +40,14 @@ import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
 import { LanguageError, type LanguageTag, normalizeLanguages } from "../language.ts";
 import type { LtrSettings } from "../ltr/manager.ts";
-import type { EnsureMinSyncBinaryOptions, MinSyncEmbedderConfig } from "../minsync/index.ts";
+import { resolveMinSyncBinary } from "../minsync/binary.ts";
+import {
+	type EnsureMinSyncBinaryOptions,
+	type MinSyncBm25Config,
+	type MinSyncEmbedderConfig,
+	type MinSyncSparseConfig,
+	SUPPORTED_MINSYNC_BM25_LANGUAGES,
+} from "../minsync/index.ts";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
 import { MAX_FUSION_DEPTH, MAX_PER_RECORD, type RecordCutOptions } from "../retrieval/record-cut.ts";
 import {
@@ -78,6 +86,8 @@ export interface MinSyncMethodConfig {
 	maxChunkSize?: number;
 	installer?: Omit<EnsureMinSyncBinaryOptions, "root">;
 	embedder?: MinSyncEmbedderConfig;
+	sparse?: MinSyncSparseConfig;
+	bm25?: MinSyncBm25Config;
 }
 
 const MINSYNC_REQUIRED_MESSAGE =
@@ -127,7 +137,7 @@ export interface WebSearchCliConfig {
 export interface JevCliConfig {
 	/**
 	 * `dazzi`, or a pi provider with decision models: `openrouter`, `openai`, `typesafe`,
-	 * `vercel-ai-gateway`, `cloudflare-workers-ai`, or `opencode` (`autorag models list --decision`).
+	 * `vercel-ai-gateway`, `cloudflare-workers-ai`, `opencode`, or `bivia` (`autorag models list --decision`).
 	 * `sllm` decides with the small chat LLM ({@link JevCliConfig.sllm}) and never calls Jev.
 	 */
 	backend?: string;
@@ -167,6 +177,68 @@ export interface LtrConfig {
 		/** New logged runs since the last training attempt before the next one. @default 200 */
 		minNewRuns?: number;
 	};
+}
+
+/** Visual-rich page gating + VLM/OCR mirror extraction config (opt-in). */
+export interface VisualParseGateCliConfig {
+	/** Vision decision backend: `bivia`, `openrouter`, `openai`, `typesafe`, `cloudflare-workers-ai`, or `dazzi`. */
+	backend?: string;
+	/** Decision model id within `backend`, e.g. `dec-1` on Bivia or `typesafe/jev-1.14` on OpenRouter. */
+	model?: string;
+	/** Calibrated P(visually_rich) threshold in (0, 1]. Default 0.6. */
+	threshold?: number;
+}
+
+export interface VisualParseExtractorCliConfig {
+	/** Extraction engine for visually-rich pages: `"vlm"` (vision LLM) or `"ocr"` (local OCR). */
+	kind: "vlm" | "ocr";
+	/** Vision chat model reference (required when `kind` is `"vlm"`). */
+	model?: AgentModelConfig;
+	/** Local OCR engine when `kind` is `"ocr"` (`"auto"` | `"kordoc"` | `"tesseract"`). */
+	engine?: "auto" | "kordoc" | "tesseract";
+	/** Document languages for `"ocr"` extraction; inherits global `languages` when omitted. */
+	languages?: LanguageTag[];
+	/** Per-page extraction timeout in milliseconds. */
+	timeoutMs?: number;
+}
+
+export interface VisualParseOcrCliConfig {
+	/**
+	 * `"auto"` (PP-OCRv5 for ko/en else Tesseract), `"kordoc"` (PP-OCRv5), `"tesseract"`,
+	 * `"api"` (official provider OCR/document-parsing API: Mistral OCR, NVIDIA Nemotron Parse, Upstage Document Parse, Z.AI GLM-OCR),
+	 * or `"vlm"` (generic remote vision model used as an OCR transcriber).
+	 */
+	engine?: "auto" | "kordoc" | "tesseract" | "api" | "vlm";
+	/** Remote OCR model reference when `engine` is `"api"` (official OCR API) or `"vlm"` (vision chat model). */
+	model?: AgentModelConfig;
+	/** Document languages for local OCR; inherits global `languages` when omitted. */
+	languages?: LanguageTag[];
+	/** Per-page OCR timeout in milliseconds. */
+	timeoutMs?: number;
+}
+
+export interface VisualParseCliConfig {
+	/** `false` disables visual-rich mirror enrichment; missing means enabled when the block is present. */
+	enabled?: boolean;
+	/** Calibrated P(visually_rich) threshold in (0, 1] for the unified decision model (`jev`). Default 0.6. */
+	threshold?: number;
+	/** Optional gate override (defaults to the single configured `jev` decision model). */
+	gate?: VisualParseGateCliConfig;
+	extractor?: VisualParseExtractorCliConfig;
+	/** Independent OCR configuration for `ocr`-routed pages (local engine, remote OCR model, or `false` to disable). */
+	ocr?: VisualParseOcrCliConfig | false;
+	/** Cap on pages inspected per document (default 50). */
+	maxPagesPerFile?: number;
+	/** Maximum width in pixels for rendered pages (default 1024). */
+	maxWidthPx?: number;
+	/** Max concurrent VLM extraction API calls (default 8). */
+	concurrency?: number;
+	/** Max concurrent vision decision-gate API calls (default 12). */
+	gateConcurrency?: number;
+	/** Max concurrent local OCR workers (default 2). */
+	ocrConcurrency?: number;
+	/** Max files visually enriched concurrently across a batch (default 3). */
+	fileConcurrency?: number;
 }
 
 /**
@@ -268,6 +340,8 @@ export interface CliConfig {
 	permissionMode?: PermissionMode;
 	/** Post-merge reranking. Absent ⇒ reranking disabled. `false` disables it. */
 	rerank?: RerankConfig | false;
+	/** Opt-in visual-rich page gating (Bivia/Jev vision decision model) + VLM/OCR supplementary mirror extraction. */
+	visualParse?: VisualParseCliConfig | false;
 	parserOptions?: Record<string, unknown>;
 	dupey?: {
 		enabled?: boolean;
@@ -775,6 +849,77 @@ export function normalizeEmbedder(raw: unknown, path: string): MinSyncEmbedderCo
 	}
 	return out;
 }
+const SPARSE_ALLOWLIST = new Set<string>(["id", "baseUrl", "batchSize", "timeoutMs", "maxRetries"]);
+const SPARSE_POSITIVE_INT_FIELDS = ["batchSize", "timeoutMs", "maxRetries"] as const;
+const BM25_ALLOWLIST = new Set<string>(["enabled", "language"]);
+const BM25_LANGUAGE_SET = new Set<string>(SUPPORTED_MINSYNC_BM25_LANGUAGES);
+
+function normalizeSparse(raw: unknown, path: string): MinSyncSparseConfig {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw new ConfigError(`${path} must be an object`);
+	}
+	const record = raw as Record<string, unknown>;
+	for (const key of Object.keys(record)) {
+		if (!SPARSE_ALLOWLIST.has(key)) {
+			throw new ConfigError(`${path}.${key} is not a recognized field`);
+		}
+	}
+	const out: {
+		id?: string;
+		baseUrl?: string;
+		batchSize?: number;
+		timeoutMs?: number;
+		maxRetries?: number;
+	} = {};
+	if (record.id !== undefined) {
+		if (typeof record.id !== "string" || record.id.trim() === "") {
+			throw new ConfigError(`${path}.id must be a non-empty string`);
+		}
+		out.id = record.id;
+	}
+	if (record.baseUrl !== undefined) {
+		if (typeof record.baseUrl !== "string" || record.baseUrl.trim() === "") {
+			throw new ConfigError(`${path}.baseUrl must be a non-empty string`);
+		}
+		out.baseUrl = record.baseUrl;
+	}
+	for (const field of SPARSE_POSITIVE_INT_FIELDS) {
+		const value = record[field];
+		if (value === undefined) continue;
+		if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+			throw new ConfigError(`${path}.${field} must be a positive integer`);
+		}
+		out[field] = value;
+	}
+	return out;
+}
+
+function normalizeBm25(raw: unknown, path: string): MinSyncBm25Config {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw new ConfigError(`${path} must be an object`);
+	}
+	const record = raw as Record<string, unknown>;
+	for (const key of Object.keys(record)) {
+		if (!BM25_ALLOWLIST.has(key)) {
+			throw new ConfigError(`${path}.${key} is not a recognized field`);
+		}
+	}
+	const out: { enabled?: boolean; language?: string } = {};
+	if (record.enabled !== undefined) {
+		if (typeof record.enabled !== "boolean") {
+			throw new ConfigError(`${path}.enabled must be a boolean`);
+		}
+		out.enabled = record.enabled;
+	}
+	if (record.language !== undefined) {
+		if (typeof record.language !== "string" || !BM25_LANGUAGE_SET.has(record.language)) {
+			throw new ConfigError(`${path}.language must be one of: ${SUPPORTED_MINSYNC_BM25_LANGUAGES.join(", ")}`);
+		}
+		out.language = record.language;
+	}
+	return out;
+}
+
 const MINSYNC_ALLOWLIST = new Set<string>([
 	"enabled",
 	"autoInstall",
@@ -782,6 +927,8 @@ const MINSYNC_ALLOWLIST = new Set<string>([
 	"maxChunkSize",
 	"installer",
 	"embedder",
+	"sparse",
+	"bm25",
 ]);
 
 /**
@@ -827,6 +974,12 @@ function normalizeMinSyncMethod(raw: MinSyncMethodConfig | false | undefined): M
 	}
 	if (record.embedder !== undefined && record.embedder !== null) {
 		out.embedder = normalizeEmbedder(record.embedder, "minSync.embedder");
+	}
+	if (record.sparse !== undefined && record.sparse !== null) {
+		out.sparse = normalizeSparse(record.sparse, "minSync.sparse");
+	}
+	if (record.bm25 !== undefined && record.bm25 !== null) {
+		out.bm25 = normalizeBm25(record.bm25, "minSync.bm25");
 	}
 	return out;
 }
@@ -1188,6 +1341,7 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 		config.datasources = file.datasources as DatasourcesConfig;
 	}
 	if (file.rerank !== undefined) config.rerank = normalizeRerankConfig(file.rerank, "rerank");
+	if (file.visualParse !== undefined) config.visualParse = normalizeVisualParseConfig(file.visualParse, "visualParse");
 	return config;
 }
 
@@ -1548,6 +1702,221 @@ export function normalizeRerankConfig(raw: unknown, path: string): RerankConfig 
 	return out;
 }
 
+const VISUAL_PARSE_FIELDS: Readonly<Record<string, true>> = {
+	enabled: true,
+	threshold: true,
+	gate: true,
+	extractor: true,
+	ocr: true,
+	maxPagesPerFile: true,
+	maxWidthPx: true,
+	concurrency: true,
+	gateConcurrency: true,
+	ocrConcurrency: true,
+	fileConcurrency: true,
+};
+
+const VISUAL_PARSE_GATE_FIELDS: Readonly<Record<string, true>> = {
+	backend: true,
+	model: true,
+	threshold: true,
+};
+
+const VISUAL_PARSE_EXTRACTOR_FIELDS: Readonly<Record<string, true>> = {
+	kind: true,
+	model: true,
+	engine: true,
+	languages: true,
+	timeoutMs: true,
+};
+
+const VISUAL_PARSE_OCR_FIELDS: Readonly<Record<string, true>> = {
+	engine: true,
+	model: true,
+	languages: true,
+	timeoutMs: true,
+};
+
+const VISUAL_PARSE_LOCAL_OCR_ENGINES: Readonly<Record<string, true>> = {
+	auto: true,
+	kordoc: true,
+	tesseract: true,
+};
+
+const VISUAL_PARSE_OCR_ENGINES: Readonly<Record<string, true>> = {
+	...VISUAL_PARSE_LOCAL_OCR_ENGINES,
+	api: true,
+	vlm: true,
+};
+
+export function normalizeVisualParseConfig(raw: unknown, path = "visualParse"): VisualParseCliConfig | false {
+	if (raw === false) return false;
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw new ConfigError(`Config field '${path}' must be false or an object`);
+	}
+	const record = raw as Record<string, unknown>;
+	for (const key of Object.keys(record)) {
+		if (VISUAL_PARSE_FIELDS[key] !== true) {
+			throw new ConfigError(`Unknown field '${path}.${key}'`);
+		}
+	}
+	const out: VisualParseCliConfig = {};
+	if (record.enabled !== undefined) {
+		if (typeof record.enabled !== "boolean") {
+			throw new ConfigError(`${path}.enabled must be a boolean`);
+		}
+		out.enabled = record.enabled;
+	}
+	if (record.threshold !== undefined) {
+		if (
+			typeof record.threshold !== "number" ||
+			!Number.isFinite(record.threshold) ||
+			record.threshold <= 0 ||
+			record.threshold > 1
+		) {
+			throw new ConfigError(`${path}.threshold must be a number in (0, 1]`);
+		}
+		out.threshold = record.threshold;
+	}
+	if (record.gate !== undefined) {
+		if (typeof record.gate !== "object" || record.gate === null || Array.isArray(record.gate)) {
+			throw new ConfigError(`${path}.gate must be an object`);
+		}
+		const gateRecord = record.gate as Record<string, unknown>;
+		for (const key of Object.keys(gateRecord)) {
+			if (VISUAL_PARSE_GATE_FIELDS[key] !== true) {
+				throw new ConfigError(`Unknown field '${path}.gate.${key}'`);
+			}
+		}
+		const gate: VisualParseGateCliConfig = {};
+		if (gateRecord.backend !== undefined) {
+			if (typeof gateRecord.backend !== "string" || gateRecord.backend.trim().length === 0) {
+				throw new ConfigError(`${path}.gate.backend must be a non-empty string`);
+			}
+			gate.backend = gateRecord.backend.trim();
+		}
+		if (gateRecord.model !== undefined) {
+			if (typeof gateRecord.model !== "string" || gateRecord.model.trim().length === 0) {
+				throw new ConfigError(`${path}.gate.model must be a non-empty string`);
+			}
+			gate.model = gateRecord.model.trim();
+		}
+		if (gateRecord.threshold !== undefined) {
+			if (
+				typeof gateRecord.threshold !== "number" ||
+				!Number.isFinite(gateRecord.threshold) ||
+				gateRecord.threshold <= 0 ||
+				gateRecord.threshold > 1
+			) {
+				throw new ConfigError(`${path}.gate.threshold must be a number in (0, 1]`);
+			}
+			gate.threshold = gateRecord.threshold;
+		}
+		out.gate = gate;
+	}
+	if (record.extractor !== undefined) {
+		if (typeof record.extractor !== "object" || record.extractor === null || Array.isArray(record.extractor)) {
+			throw new ConfigError(`${path}.extractor must be an object`);
+		}
+		const extRecord = record.extractor as Record<string, unknown>;
+		for (const key of Object.keys(extRecord)) {
+			if (VISUAL_PARSE_EXTRACTOR_FIELDS[key] !== true) {
+				throw new ConfigError(`Unknown field '${path}.extractor.${key}'`);
+			}
+		}
+		if (extRecord.kind !== "vlm" && extRecord.kind !== "ocr") {
+			throw new ConfigError(`${path}.extractor.kind must be "vlm" or "ocr"`);
+		}
+		const extractor: VisualParseExtractorCliConfig = { kind: extRecord.kind };
+		if (extRecord.model !== undefined) {
+			const parsedModel = modelReference(extRecord.model, `${path}.extractor.model`);
+			if (parsedModel !== undefined) extractor.model = parsedModel;
+		}
+		if (extractor.kind === "vlm" && extractor.model === undefined && out.enabled !== false) {
+			throw new ConfigError(`${path}.extractor.model is required when ${path}.extractor.kind is "vlm"`);
+		}
+		if (extRecord.engine !== undefined) {
+			if (typeof extRecord.engine !== "string" || VISUAL_PARSE_LOCAL_OCR_ENGINES[extRecord.engine] !== true) {
+				throw new ConfigError(`${path}.extractor.engine must be "auto", "kordoc", or "tesseract"`);
+			}
+			extractor.engine = extRecord.engine as VisualParseExtractorCliConfig["engine"];
+		}
+		if (extRecord.languages !== undefined) {
+			extractor.languages = normalizeConfigLanguages(extRecord.languages);
+		}
+		if (extRecord.timeoutMs !== undefined) {
+			if (
+				typeof extRecord.timeoutMs !== "number" ||
+				!Number.isInteger(extRecord.timeoutMs) ||
+				extRecord.timeoutMs <= 0
+			) {
+				throw new ConfigError(`${path}.extractor.timeoutMs must be a positive integer`);
+			}
+			extractor.timeoutMs = extRecord.timeoutMs;
+		}
+		out.extractor = extractor;
+	}
+	if (record.ocr !== undefined) {
+		if (record.ocr === false) {
+			out.ocr = false;
+		} else {
+			if (typeof record.ocr !== "object" || record.ocr === null || Array.isArray(record.ocr)) {
+				throw new ConfigError(`${path}.ocr must be false or an object`);
+			}
+			const ocrRecord = record.ocr as Record<string, unknown>;
+			for (const key of Object.keys(ocrRecord)) {
+				if (VISUAL_PARSE_OCR_FIELDS[key] !== true) {
+					throw new ConfigError(`Unknown field '${path}.ocr.${key}'`);
+				}
+			}
+			const ocr: VisualParseOcrCliConfig = {};
+			if (ocrRecord.engine !== undefined) {
+				if (typeof ocrRecord.engine !== "string" || VISUAL_PARSE_OCR_ENGINES[ocrRecord.engine] !== true) {
+					throw new ConfigError(`${path}.ocr.engine must be "auto", "kordoc", "tesseract", "api", or "vlm"`);
+				}
+				ocr.engine = ocrRecord.engine as VisualParseOcrCliConfig["engine"];
+			}
+			if (ocrRecord.model !== undefined) {
+				const parsedModel = modelReference(ocrRecord.model, `${path}.ocr.model`);
+				if (parsedModel !== undefined) ocr.model = parsedModel;
+			}
+			if ((ocr.engine === "vlm" || ocr.engine === "api") && ocr.model === undefined && out.enabled !== false) {
+				throw new ConfigError(`${path}.ocr.model is required when ${path}.ocr.engine is "${ocr.engine}"`);
+			}
+			if (ocrRecord.languages !== undefined) {
+				ocr.languages = normalizeConfigLanguages(ocrRecord.languages);
+			}
+			if (ocrRecord.timeoutMs !== undefined) {
+				if (
+					typeof ocrRecord.timeoutMs !== "number" ||
+					!Number.isInteger(ocrRecord.timeoutMs) ||
+					ocrRecord.timeoutMs <= 0
+				) {
+					throw new ConfigError(`${path}.ocr.timeoutMs must be a positive integer`);
+				}
+				ocr.timeoutMs = ocrRecord.timeoutMs;
+			}
+			out.ocr = ocr;
+		}
+	}
+	for (const field of [
+		"maxPagesPerFile",
+		"maxWidthPx",
+		"concurrency",
+		"gateConcurrency",
+		"ocrConcurrency",
+		"fileConcurrency",
+	] as const) {
+		const value = record[field];
+		if (value === undefined) continue;
+		if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+			throw new ConfigError(`${path}.${field} must be a positive integer`);
+		}
+		out[field] = value;
+	}
+	return out;
+}
+
 export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<AutoRAGAgentOptions, "model"> {
 	const opts: Record<string, unknown> = {
 		searchPaths: config.searchPaths,
@@ -1596,6 +1965,34 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 					};
 	}
 	if (config.parserOptions) opts.parserOptions = config.parserOptions;
+	if (config.visualParse !== undefined) {
+		opts.visualParse =
+			config.visualParse === false || config.visualParse.enabled === false
+				? false
+				: {
+						enabled: config.visualParse.enabled ?? true,
+						...(config.visualParse.threshold !== undefined ? { threshold: config.visualParse.threshold } : {}),
+						...(config.visualParse.gate !== undefined ? { gate: config.visualParse.gate } : {}),
+						...(config.visualParse.extractor !== undefined ? { extractor: config.visualParse.extractor } : {}),
+						...(config.visualParse.ocr !== undefined ? { ocr: config.visualParse.ocr } : {}),
+						...(config.visualParse.maxPagesPerFile !== undefined
+							? { maxPagesPerFile: config.visualParse.maxPagesPerFile }
+							: {}),
+						...(config.visualParse.maxWidthPx !== undefined ? { maxWidthPx: config.visualParse.maxWidthPx } : {}),
+						...(config.visualParse.concurrency !== undefined
+							? { concurrency: config.visualParse.concurrency }
+							: {}),
+						...(config.visualParse.gateConcurrency !== undefined
+							? { gateConcurrency: config.visualParse.gateConcurrency }
+							: {}),
+						...(config.visualParse.ocrConcurrency !== undefined
+							? { ocrConcurrency: config.visualParse.ocrConcurrency }
+							: {}),
+						...(config.visualParse.fileConcurrency !== undefined
+							? { fileConcurrency: config.visualParse.fileConcurrency }
+							: {}),
+					};
+	}
 	if (config.dupey?.enabled === false) {
 		opts.dupey = false;
 	} else {
@@ -1640,7 +2037,16 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 	if (config.refresh !== undefined) opts.refresh = config.refresh;
 	// One embedder serves memory and every datasource, so a single `minSync.embedder` block (local MinSync or a
 	// remote endpoint) decides where all of AutoRAG's text is embedded.
-	const embedder = createEmbedderFromConfig({ embedder: config.minSync?.embedder });
+	const embedder = createEmbedderFromConfig({
+		embedder: config.minSync?.embedder,
+		autoStart: config.minSync?.autoInstall !== false,
+		resolveMinSyncBinary: () =>
+			resolveMinSyncBinary({
+				root: config.workspacePath,
+				...(config.minSync?.autoInstall === undefined ? {} : { autoInstall: config.minSync.autoInstall }),
+				...(config.minSync?.installer === undefined ? {} : { installer: config.minSync.installer }),
+			}),
+	});
 	opts.embedder = embedder;
 	if (config.datasources !== undefined) {
 		const { skills, unknown, retired } = buildDatasourceSkills(config.datasources, config.workspacePath, {
@@ -1651,6 +2057,8 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 				...(config.minSync?.autoInstall === undefined ? {} : { autoInstall: config.minSync.autoInstall }),
 				...(config.minSync?.installer === undefined ? {} : { installer: config.minSync.installer }),
 				...(config.minSync?.embedder === undefined ? {} : { embedder: config.minSync.embedder }),
+				...(config.minSync?.sparse === undefined ? {} : { sparse: config.minSync.sparse }),
+				...(config.minSync?.bm25 === undefined ? {} : { bm25: config.minSync.bm25 }),
 				...(config.minSync?.maxChunkSize === undefined ? {} : { maxChunkSize: config.minSync.maxChunkSize }),
 			},
 		});
@@ -1818,6 +2226,25 @@ function getModelRuntime(agentDir: string): Promise<ModelRuntime> {
 	return created;
 }
 
+/**
+ * A hosted-plan model the server added after this runtime loaded its snapshot is not in the cached
+ * catalog, and a long-lived process (the app, the daemon, a TUI) keeps that runtime for its lifetime.
+ * Before reporting it unknown, ask the server for the list once (bounded, throttled; signed out or
+ * offline it asks nothing or falls back to the snapshot). A model the runtime already lists never
+ * costs a request.
+ */
+async function refreshDazziCatalogIfMissing(
+	runtime: ModelRuntime,
+	reference: AgentModelConfig | undefined,
+	agentDir: string,
+): Promise<void> {
+	if (reference === undefined || reference.provider !== DAZZI_PROVIDER_ID) return;
+	// A model with its own `baseUrl` is built from the config, not looked up in the catalog.
+	if (isConfiguredEndpoint(reference)) return;
+	if (runtime.getModel(DAZZI_PROVIDER_ID, reference.id) !== undefined) return;
+	await refreshDazziCatalog(runtime, agentDir);
+}
+
 export async function resolveModel(config: CliConfig, options: ResolveAgentModelOptions = {}): Promise<Model<Api>> {
 	if (!config.model) {
 		throw new ConfigError(
@@ -1825,6 +2252,7 @@ export async function resolveModel(config: CliConfig, options: ResolveAgentModel
 		);
 	}
 	const runtime = options.runtime ?? (await getModelRuntime(resolveAgentDir(options)));
+	await refreshDazziCatalogIfMissing(runtime, config.model, resolveAgentDir(options));
 	return resolveRegisteredModel(runtime, config.model);
 }
 
@@ -2039,6 +2467,7 @@ async function resolveAgentModelCore(
 	const env = options.env ?? process.env;
 	const runtime = options.runtime ?? (await getModelRuntime(resolveAgentDir(options)));
 	const modelRef = config.model;
+	await refreshDazziCatalogIfMissing(runtime, modelRef, resolveAgentDir(options));
 
 	// 1. Explicit OpenAI-compatible endpoint in config wins over pi credentials.
 	if (modelRef !== undefined && isConfiguredEndpoint(modelRef)) {
@@ -2352,6 +2781,9 @@ export function writeDefaultConfig(
 	if (partial.limits !== undefined) full.limits = normalizeLimitsConfig(partial.limits);
 	if (partial.refresh !== undefined) full.refresh = normalizeRefreshConfig(partial.refresh);
 	if (partial.parserOptions) full.parserOptions = partial.parserOptions;
+	if (partial.visualParse !== undefined) {
+		full.visualParse = normalizeVisualParseConfig(partial.visualParse, "visualParse");
+	}
 	// Reranking is opt-in and sends text to a remote model, so a new config carries no `rerank` block.
 	if (partial.rerank !== undefined) full.rerank = partial.rerank;
 	// Jev routing and question decomposition are on by default; new configs

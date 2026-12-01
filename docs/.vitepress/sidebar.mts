@@ -61,6 +61,7 @@ export const SECTIONS: readonly Section[] = [
 					{ text: "Terminal UI and search", link: "/agents/librarian" },
 					{ text: "Permission modes", link: "/agents/permissions" },
 					{ text: "Asking you questions", link: "/agents/ask-user" },
+					{ text: "Host subagents", link: "/agents/subagents" },
 				],
 			},
 			{
@@ -130,7 +131,7 @@ export const SECTIONS: readonly Section[] = [
 					{ text: "Notion", link: "/datasources/notion" },
 					{ text: "Obsidian", link: "/datasources/obsidian" },
 					{ text: "RSS", link: "/datasources/rss" },
-					{ text: "Browser history (Hister)", link: "/datasources/hister" },
+					{ text: "Browser history (Nogon)", link: "/datasources/nogon" },
 					{ text: "Coding-agent sessions (wombat)", link: "/datasources/wombat" },
 					{ text: "ClawGallery", link: "/datasources/clawgallery" },
 					{ text: "Apple Calendar and Reminders", link: "/datasources/apple-calendar" },

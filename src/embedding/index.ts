@@ -1,4 +1,10 @@
-import { isSparseOnlyEmbedder } from "../minsync/embedder-config.ts";
+import {
+	isMultimodalEmbedder,
+	isNativeEmbedderId,
+	isSparseOnlyEmbedder,
+	stripNativeEmbedderPrefix,
+} from "../minsync/embedder-config.ts";
+import { resolveMinSyncRetrieverPlan } from "../minsync/hardware.ts";
 import type { MinSyncEmbedderConfig } from "../minsync/types.ts";
 import { DEFAULT_DAEMON_MODEL } from "./daemon.ts";
 import type { ManagedEmbedder } from "./embedder.ts";
@@ -36,12 +42,19 @@ export interface EmbedderFromConfigOptions {
 	readonly env?: NodeJS.ProcessEnv;
 	/** User home that holds im-not-llm's `inl serve` state; defaults to the real home. */
 	readonly home?: string;
+	/**
+	 * Auto-start `inl serve` (falling back to `minsync serve`) on demand when no daemon is running.
+	 * Defaults to true for local embedders so setup/refresh/search work out of the box without a manual daemon.
+	 */
+	readonly autoStart?: boolean;
+	/** Resolves the workspace-cached or auto-installed `minsync` binary when `inl` is not on PATH. */
+	readonly resolveMinSyncBinary?: () => Promise<string>;
 }
 
-/** The local model a `native:` id names; MinSync's default Qwen3 when none is configured. */
+/** The local model a `native:` / `native-multimodal:` id names; MinSync's default Qwen3 when none is configured. */
 function localModel(embedder: MinSyncEmbedderConfig | undefined): string {
 	const id = embedder?.id;
-	return id?.startsWith("native:") ? id.slice("native:".length) : DEFAULT_DAEMON_MODEL;
+	return isNativeEmbedderId(id) ? stripNativeEmbedderPrefix(id!) : DEFAULT_DAEMON_MODEL;
 }
 
 /**
@@ -52,8 +65,11 @@ function localModel(embedder: MinSyncEmbedderConfig | undefined): string {
  * lexical path and nothing loads Qwen3.
  */
 export function createEmbedderFromConfig(options: EmbedderFromConfigOptions): ManagedEmbedder {
-	if (isSparseOnlyEmbedder(options.embedder)) {
-		const reason = 'dense embedding is off: minSync.embedder.id is "none" (sparse-only index)';
+	const resolvedEmbedder = resolveMinSyncRetrieverPlan({
+		...(options.embedder === undefined ? {} : { embedder: options.embedder }),
+	}).embedder;
+	if (isSparseOnlyEmbedder(resolvedEmbedder)) {
+		const reason = 'dense embedding is off: minSync.embedder.id is "none" (lexical-only index)';
 		return {
 			identity: () => Promise.reject(new Error(reason)),
 			embed: () => Promise.reject(new Error(reason)),
@@ -62,13 +78,16 @@ export function createEmbedderFromConfig(options: EmbedderFromConfigOptions): Ma
 			close: async () => undefined,
 		};
 	}
-	const remote = remoteEmbedderFromMinSync(options.embedder);
+	const remote = remoteEmbedderFromMinSync(resolvedEmbedder);
 	const embedder = createManagedEmbedder({
 		...(remote === undefined ? {} : { remote }),
-		model: localModel(options.embedder),
-		prefixes: resolveEmbeddingPrefixes(options.embedder),
+		kind: isMultimodalEmbedder(resolvedEmbedder) ? "multimodal" : "dense",
+		model: localModel(resolvedEmbedder),
+		prefixes: resolveEmbeddingPrefixes(resolvedEmbedder),
 		...(options.home === undefined ? {} : { home: options.home }),
 		...(options.env === undefined ? {} : { env: options.env }),
+		...(remote === undefined ? { autoStart: options.autoStart ?? true } : {}),
+		...(options.resolveMinSyncBinary === undefined ? {} : { resolveMinSyncBinary: options.resolveMinSyncBinary }),
 	});
 	created.add(embedder);
 	return embedder;

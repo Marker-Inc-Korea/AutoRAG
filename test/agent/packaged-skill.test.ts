@@ -35,7 +35,6 @@ describe("loadPackagedSkill", () => {
 		const skill = loadPackagedSkill(ORGANIZE_SKILL_NAME);
 		expect(skill.name).toBe("organize");
 		expect(skill.content.startsWith("# Organizing")).toBe(true);
-		expect(skill.content).toContain("old path → new path");
 		expect(skill.content).toMatch(/trash/iu);
 		expect(skill.content).not.toMatch(/^---/u);
 		expect(skill.content).not.toContain("license: Apache-2.0");

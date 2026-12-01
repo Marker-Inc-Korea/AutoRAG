@@ -19,8 +19,7 @@ Indexing and refresh read source documents and write only under the configured
 workspace `.autorag/` directory and Jikji's central store (`<OS data dir>/jikji/`,
 plus a `.jikji_agent_map.md` guide in each indexed root). The librarian may
 organize, create, or modify the user's own files in local sessions when the
-user asks; it never deletes permanently (OS trash only) and lists every change
-as old path → new path. Do not move, rename, edit, or delete source files on your own
+user asks; it never deletes permanently (OS trash only). Do not move, rename, edit, or delete source files on your own
 initiative while searching or diagnosing.
 
 ## Preflight
@@ -192,7 +191,7 @@ default, OpenRouter), Jev first routes the question:
   keeps its startup model; changes apply to the next `autorag` launch.
 - A request to act on files or folders (move, bulk rename, rename by content,
   convert, sort) is carried out in one tool turn with no retrieval and no
-  verification, and reports every change as old path → new path.
+  verification, and reports what it did.
 - Anything else that needs no retrieval (commit, push, open a PR, run a build)
   is carried out in one tool turn the same way.
 - Private-data questions use local search. Questions about public facts that may

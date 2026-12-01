@@ -536,13 +536,13 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 });
 
 describe("buildSystemPrompt parsed-mirror guidance", () => {
-	it("instructs the agent to actively use parsed-mirror grep and read instead of bash recursive grep", () => {
+	it("instructs the agent to actively use parsed-mirror grep and read instead of bash grep", () => {
 		const prompt = buildSystemPrompt({
 			toolNames: ["read", "bash", "grep", "search_all_documents", "fsearch_search"],
 		});
 		expect(prompt).toContain("Parsed-mirror `grep` and `read`");
 		expect(prompt).toContain("PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML");
 		expect(prompt).toContain("offset=L#");
-		expect(prompt).toContain("Never recursively run `bash` `find`/`grep`/`rg`");
+		expect(prompt).toContain("prefer the `grep` tool over `bash` `grep`/`rg`");
 	});
 });
