@@ -133,7 +133,7 @@ are not registered.
 | --- | --- | --- |
 | `bash` | `command` | Filesystem discovery and document reading with real paths (`ls`, `find`, `cat`); in local sessions it also performs user-requested file organization. Recursive `grep`/`rg` over a whole search root belongs to the `grep` tool below, not `bash`. |
 | `grep` | `pattern`, `path?`, `glob?`, `ignoreCase?`, `literal?`, `context?`, `limit?` | Exact-string and regex search. Inside configured search folders it searches the [parsed markdown mirrors](#parsed-mirror-grep-and-read) instead of the originals (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML); with a datasource virtual path (`/<datasourceId>` such as `/wombat`, `/mailcrawl`, `/telegram`, `/slack`, `/discord`, `/kakao`, `/obsidian`, `/notion`, or `/datasources`) it runs exact-match grep directly over parsed datasource mirrors or read-only SQLite archives; elsewhere it is Pi's plain `grep`. |
-| `read` | `path`, `offset?`, `limit?` | Read a file. For parsed document formats (and anything under a cloud folder) inside the search folders it reads the parsed markdown mirror; everything else is Pi's plain `read`. |
+| `read` | `path`, `offset?`, `limit?`, `start?`, `duration?`, `frames?` | Read a file. For parsed document formats (and anything under a cloud folder) inside the search folders it reads the parsed markdown mirror; for a video (`.mp4 .m4v .mov .mkv .webm`) it returns still frames of one time range as images (see [Reading a video](#reading-a-video)); everything else is Pi's plain `read`. |
 | `write` | `path`, `content` | Create or save a file in a local session. |
 | `edit` | `path`, old/new text | Update or replace an existing file in a local session. |
 | `search_all_documents` | `query`, `topK?`, `scope?`, `since?`, `until?` | Fan out across every configured retrieval method and merge/rank candidates. |
@@ -232,3 +232,19 @@ TUI, `Enter` steers the running search, `Alt+Enter` queues a follow-up, and `Esc
 is framed to the model as a correction of the running search, cuts in-flight retrieval short, and is
 restated to the verification phase. A steer that lands after verification's last request still gets
 one more verification turn.
+
+### Reading a video
+
+A search hit for a video names a time window (`Video file: a.mp4, 1:15–1:45`), which only says that the window
+matched. To see what is in it, `read` the video with `start` (seconds, `m:ss` or `h:mm:ss`), `duration` (seconds,
+default 30, at most 60) and `frames` (default 8, at most 16). `read` cuts those frames out of the file with `ffmpeg`,
+spreads them evenly over the range, scales them to at most 768 px and returns them as images, each labelled with its
+time, plus an `[eN]` citation id that records the file and the seconds. Frames less than a second apart are
+labelled in tenths of a second.
+
+- The model sees still frames only: no sound and no motion between frames. The result says how far apart the frames
+  are, and that an event shorter than the gap can be missed.
+- A model that does not accept images gets a note instead of frames. A start past the end of the video, or a file
+  `ffprobe` cannot read, returns a short explanation and no frames.
+- It needs `ffmpeg` and `ffprobe` (`INL_FFMPEG` names `ffmpeg`, as for MinSync's media windows).
+
