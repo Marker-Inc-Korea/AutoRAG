@@ -17,11 +17,10 @@ One shared embedder serves everything that embeds inside AutoRAG: MinSync indexi
 
 ## Backend resolution order
 
-The shared embedder resolves a backend in this order. `autorag setup` and `autorag status` report which one is alive (`daemon`, `in-process`, or `remote`) with provider, model, and dimension, or why none is alive. Neither starts anything.
+The shared embedder resolves a backend in this order. `autorag status` reports which one is alive (`daemon` or `remote`) with provider, model, and dimension, or why none is alive.
 
 1. **Remote endpoint.** If `minSync.embedder` names a remote endpoint, it is used for everything; no daemon is started and no local model is loaded. `id` names the protocol and model (`openai:<model>`, `tei:<model>`, or any id together with `baseUrl`). OpenAI uses `POST {baseUrl}/v1/embeddings`; TEI uses `POST {baseUrl}/embed`; `openai:` without a `baseUrl` means `https://api.openai.com`. Optional fields: `apiKeyEnv` (the **name** of an environment variable holding the bearer token, never the token), `dimension`, `batchSize`, and `timeoutMs`.
-2. **`inl serve` daemon.** Otherwise a running im-not-llm daemon is preferred. It is loopback only. It serves TEI `POST /embed`, OpenAI `POST /v1/embeddings`, and `GET /health`. Running instances are discovered through `~/.cache/im-not-llm/serve/<instance>/` (`host`, `port`, `pid`, `lock`); a matching daemon is found by the `kind` and `model_id` its `/health` reports, never by a directory name. AutoRAG never starts or stops it for you; it is looked up again on every call, so one you start or stop while AutoRAG runs is noticed. `minsync serve` is a compatible launcher for the same state root.
-3. **In-process engine.** When no daemon answers, AutoRAG's own consumers can load MinSync's embedding engine inside the AutoRAG process through the optional Node-API addon `@nomadamas/minsync-native`. It runs the same engine and weights as `minsync`, so vectors are bit-for-bit identical to the daemon's. It is not bundled. This is separate from the `minsync` CLI, which embeds in-process by itself for the MinSync datasource.
+2. **`inl serve` daemon (auto-started on demand).** Otherwise AutoRAG connects to a running im-not-llm daemon discovered through `~/.cache/im-not-llm/serve/<instance>/` (`host`, `port`, `pid`, `lock`) matching the requested `kind` and `model_id` on `GET /health`. When no daemon is running and `minSync.autoInstall` is not `false`, `autorag setup`, `refresh`, and `search` start `inl serve` (falling back to `minsync serve`) detached so it stays warm across commands and is shared with the Dazzi app and `minsync`. The server is loopback only and serves TEI `POST /embed`, OpenAI `POST /v1/embeddings`, and `GET /health`. If neither `inl` nor `minsync` is installed, install im-not-llm with `cargo install inl-server --locked` or let AutoRAG install `minsync`.
 
 Configure a remote endpoint through config or `autorag init` flags:
 
@@ -58,14 +57,14 @@ Qwen3-Embedding is instruction-aware: a search query is embedded as `Instruct: G
 - MinSync's own index and search get it through `[embedder].query_prefix` in MinSync's config file, which MinSync prepends to the query only.
 - AutoRAG-owned stores (chat sidecars, GitHub Gist) embed through the shared embedder: the embedder prepends the prefix itself, so neither the daemon nor a remote server is asked to.
 - mailcrawl receives the prefix through `MAILCRAWL_QUERY_PREFIX`.
-- Hister keeps its own vector store and is pointed at the shared daemon through its own `config.yml` `semantic_search` block; `autorag setup --sync-hister` writes those keys from the resolved shared endpoint, byte for byte.
+- Nogon keeps its own vector store and is pointed at the shared daemon through its own `config.yml` `semantic_search` block; `autorag setup --sync-nogon` writes those keys from the resolved shared endpoint, byte for byte.
 - Similar-past-question lookup compares a question with questions, so both sides are embedded the same way, without the instruction.
 
 The default applies only to MinSync's local Qwen3 (no `id`, or `native:Qwen/Qwen3-Embedding-0.6B`, and no `baseUrl`). An operator-set `minSync.embedder.queryPrefix` or `passagePrefix`, including `""`, always wins, and a remote endpoint or another model gets no default prefix.
 
 ## Running the embedding daemon
 
-Semantic search over everything except the MinSync datasource needs an embedding backend that is alive: a remote endpoint, a running `inl serve`, or the optional in-process addon. Without one, memory, the chat-sidecar semantic search, gist, discrawl, mailcrawl, lazykatok, and Hister fall back to keyword search or report `embedding-unavailable`; the MinSync datasource keeps working because `minsync` embeds in-process by itself.
+Semantic search over everything except the MinSync datasource needs an embedding backend that is alive: a remote endpoint, a running `inl serve`, or the optional in-process addon. Without one, memory, the chat-sidecar semantic search, gist, discrawl, mailcrawl, lazykatok, and Nogon fall back to keyword search or report `embedding-unavailable`; the MinSync datasource keeps working because `minsync` embeds in-process by itself.
 
 Without a remote endpoint, keep the daemon running. From inl-server 0.3.4 `inl serve` serves until stopped by default, and a restarted instance comes back on the port it used before. Older versions (and `minsync serve` before the MinSync release that takes 0.3.4) exit after 300 s without a request, which frees the ~2.8 GB model but makes the next semantic call fail until the daemon is started again, and choose a new port on every start; pass `--idle-timeout 0` there. Do not pass `--state-dir`: only the default state directory is discovered.
 

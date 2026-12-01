@@ -26,6 +26,7 @@ autorag search "What are our primary Q3 deliverables?"
 | --- | --- |
 | `--top-k <n>` | Maximum curated results. |
 | `--scope <scope>` | Narrow retrieval to an opaque virtual-path scope. |
+| `--mode <mode>` | Route mode: `auto` (default; Jev decides), `local`, `organize`, `extra`, or `config` (aliases: `find`, `search`, `summarize`, `explore`, `direct`, `automate`). |
 | `--fast-thinking <lvl>` | Thinking level for the fast first answer. |
 | `--final-thinking <lvl>` | Thinking level for the verified final answer. |
 | `--permission-mode <m>` | Disk permission mode: `readonly` (default; OS-level read-only) or `full`. See [Permission modes](permissions.md). |
@@ -91,6 +92,15 @@ Input typed during a search behaves like Pi's own turns:
 | `Alt+Enter` | Queue a new question for after the current search answers. |
 | `Esc` | Stop the search. |
 
+### Route mode (`auto`, `local`, `organize`, `extra`, `config`)
+
+The TUI starts in `auto` (Jev routes Turn 1 automatically) and shows the current mode in the
+footer (`mode: auto`). Press `Ctrl+P` to cycle through `auto → local → organize → extra → config`,
+or run `/mode [auto|local|organize|extra|config]` (aliases such as `find`, `summarize`, `automate`
+are accepted; `/mode` with no argument opens a picker). You can also set the initial mode at launch
+with `autorag tui --mode <mode>`. Selecting an explicit mode bypasses Jev's initial branch
+classification and runs that branch directly.
+
 ### Embedding controls
 
 The footer shows the embedding backend state and re-probes it periodically. `Ctrl+Shift+E` starts or
@@ -122,7 +132,7 @@ are not registered.
 | Tool | Arguments | Purpose |
 | --- | --- | --- |
 | `bash` | `command` | Filesystem discovery and document reading with real paths (`ls`, `find`, `cat`); in local sessions it also performs user-requested file organization. Recursive `grep`/`rg` over a whole search root belongs to the `grep` tool below, not `bash`. |
-| `grep` | `pattern`, `path?`, `glob?`, `ignoreCase?`, `literal?`, `context?`, `limit?` | Exact-string and regex search. Inside the configured search folders it searches the [parsed markdown mirrors](#parsed-mirror-grep-and-read) instead of the originals, so PDF, HWP/HWPX, DOCX, XLSX, PPTX and EML are searchable; elsewhere it is Pi's plain `grep`. |
+| `grep` | `pattern`, `path?`, `glob?`, `ignoreCase?`, `literal?`, `context?`, `limit?` | Exact-string and regex search. Inside configured search folders it searches the [parsed markdown mirrors](#parsed-mirror-grep-and-read) instead of the originals (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML); with a datasource virtual path (`/<datasourceId>` such as `/wombat`, `/mailcrawl`, `/telegram`, `/slack`, `/discord`, `/kakao`, `/obsidian`, `/notion`, or `/datasources`) it runs exact-match grep directly over parsed datasource mirrors or read-only SQLite archives; elsewhere it is Pi's plain `grep`. |
 | `read` | `path`, `offset?`, `limit?` | Read a file. For parsed document formats (and anything under a cloud folder) inside the search folders it reads the parsed markdown mirror; everything else is Pi's plain `read`. |
 | `write` | `path`, `content` | Create or save a file in a local session. |
 | `edit` | `path`, old/new text | Update or replace an existing file in a local session. |

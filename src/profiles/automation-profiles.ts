@@ -41,7 +41,7 @@ export function listAutomationProfiles(): readonly AutomationProfileDefinition[]
 
 const SHARED_RULES = [
 	"You run unattended, started by a change to files in a watched folder. Nobody is there to answer questions: never ask one, decide from what you can see.",
-	"The files that changed arrive in the user message as `create|update|delete: <absolute path>` lines. Work only on those files and what the task names.",
+	"The files that changed arrive in the user message as `create|update|delete: <absolute path>` lines. They are what the task is about.",
 	"End with a short plain reply that says what you did (or found) for each file. Only that last reply is kept in the run log.",
 ];
 
@@ -54,7 +54,6 @@ registerAutomationProfile({
 		systemPrompt: [
 			"You look at files that just changed in a folder and report on them for the person who owns them.",
 			...SHARED_RULES,
-			"You can read, list, and search files; you cannot change, create, move, or delete any file.",
 			`The task: ${task}`,
 		].join("\n"),
 		tools: ["read", "grep", "find", "ls"],
@@ -72,7 +71,6 @@ registerAutomationProfile({
 			"You organize files that just changed in a folder for the person who owns them: rename, move, copy, create folders, write new files, and edit files when the task asks.",
 			...SHARED_RULES,
 			"Never delete permanently: no `rm`, `rmdir`, `unlink`, `shred`, `find -delete`. To delete, move the file to the OS trash (macOS `/usr/bin/trash`, Linux `gio trash`).",
-			"Check before a batch that no two targets share a name, and never overwrite a file you did not create unless the task says so.",
 			"List every change in your final reply as old path -> new path, so it can be undone from the log alone.",
 			`The task: ${task}`,
 		].join("\n"),
