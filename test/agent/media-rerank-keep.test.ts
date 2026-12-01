@@ -10,16 +10,12 @@ import type { RetrievalOptions, RetrievalResult } from "../../src/retrieval/type
 
 interface AgentInternals {
 	minSyncMethod: unknown;
+	minSyncSparseMethod: unknown;
 	prefetchInitialRetrievalContext: (
 		query: string,
 		searchQueries: readonly string[],
 		options: RetrievalOptions,
 	) => Promise<string>;
-	applyRerank: (
-		query: string,
-		results: RetrievalResult[],
-		diagnostics: { code: string; message: string }[],
-	) => Promise<RetrievalResult[]>;
 }
 
 let root: string;
@@ -136,13 +132,37 @@ describe("keepDirectHitsAfterRerank", () => {
 });
 
 describe("reranking never drops a hit the text search did not find", () => {
-	it("applyRerank keeps all eight media windows when the reranker cuts to two", async () => {
-		const agent = agentWith(await reverseRerankServer());
+	it("unified RetrievalEngine (retrieveWithDiagnostics, lite retrieve, and MCP retrieveSelected) keeps all eight media windows when the reranker cuts to two", async () => {
+		const agent = new AutoRAGAgent({
+			searchPaths: [root],
+			workspacePath: root,
+			memoryPath: join(root, "memory.json"),
+			minSync: { autoInstall: false },
+			jikji: false,
+			...(await reverseRerankServer()),
+		});
+		const internals = agent as unknown as AgentInternals;
 		const windows = Array.from({ length: 8 }, (_, index) => media(`w${index}`));
-		const out = await agent.applyRerank("scene", [text("a"), text("b"), text("c"), ...windows], []);
-		const ids = out.map((result) => result.id);
-		for (const window of windows) expect(ids).toContain(window.id);
-		expect(ids.filter((id) => !id.startsWith("w"))).toHaveLength(2);
+		internals.minSyncMethod = {
+			isReady: () => true,
+			isBinaryMissing: () => false,
+			retrieve: async () => [text("a"), text("b"), text("c"), ...windows],
+		};
+		internals.minSyncSparseMethod = {
+			isReady: () => true,
+			isBinaryMissing: () => false,
+			retrieve: async () => [text("a"), text("b"), text("c")],
+		};
+
+		const viaAgent = await agent.retrieveWithDiagnostics("scene");
+		const viaLite = await agent.getRetrievalEngine().retrieve("scene");
+		const viaMcp = await agent.getRetrievalEngine().retrieveSelected("scene", { local: true });
+
+		for (const out of [viaAgent.results, viaLite.results, viaMcp.results]) {
+			const ids = out.map((result) => result.id);
+			for (const window of windows) expect(ids).toContain(window.id);
+			expect(ids.filter((id) => !id.startsWith("w"))).toHaveLength(2);
+		}
 	});
 
 	it("the fast-answer baseline keeps all eight media windows when the reranker cuts to two", async () => {
@@ -152,6 +172,11 @@ describe("reranking never drops a hit the text search did not find", () => {
 			isReady: () => true,
 			isBinaryMissing: () => false,
 			retrieve: async () => [text("a"), text("b"), text("c"), ...windows],
+		};
+		agent.minSyncSparseMethod = {
+			isReady: () => true,
+			isBinaryMissing: () => false,
+			retrieve: async () => [],
 		};
 		const baseline = await agent.prefetchInitialRetrievalContext("scene", ["scene"], {});
 		for (const window of windows) expect(baseline).toContain(`${window.id}.mp4`);

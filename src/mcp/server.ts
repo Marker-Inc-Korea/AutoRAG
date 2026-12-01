@@ -776,7 +776,8 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					const retrieved = await lite.searchSelected(
 						query,
 						{ datasourceIds: [entry.datasourceId], local: false },
-						{ topK, scope, ...window.window },
+						// Match AutoRAGAgent.searchSingleDatasourceDocuments: a narrowed single-datasource query keeps merged order.
+						{ topK, scope, rerank: false, ...window.window },
 					);
 					return jsonResult({
 						ok: true,
