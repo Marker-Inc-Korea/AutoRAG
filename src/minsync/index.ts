@@ -1,4 +1,13 @@
 export {
+	type MinSyncChannelEntry,
+	type MinSyncChannelFailureEvent,
+	type MinSyncChannelResults,
+	type RetrieveMinSyncChannelUnionOptions,
+	retrieveMinSyncChannelUnion,
+	type UnionChannelOptions,
+	unionChannelResults,
+} from "./channel-union.ts";
+export {
 	MinSyncClient,
 	type MinSyncClientOptions,
 	MinSyncQueryError,
@@ -89,6 +98,7 @@ export {
 } from "./media-hit.ts";
 export { ffmpegAvailable, mediaIndexingEnabled } from "./media-support.ts";
 export {
+	type MinSyncHybridChannelProviders,
 	MinSyncHybridMethod,
 	type MinSyncHybridMethodOptions,
 	MinSyncVectorMethod,

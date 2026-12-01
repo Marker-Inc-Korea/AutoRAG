@@ -16,6 +16,7 @@ import type {
 	RetrievalResult,
 } from "../retrieval/types.ts";
 import { isMinSyncBinaryMissing, resolveMinSyncBinary } from "./binary.ts";
+import { type MinSyncChannelEntry, retrieveMinSyncChannelUnion } from "./channel-union.ts";
 import type { MinSyncQueryMode } from "./client.ts";
 import { MinSyncClient } from "./client.ts";
 import {
@@ -65,6 +66,16 @@ export interface MinSyncVectorMethodOptions {
 }
 
 export type MinSyncHybridMethodOptions = Omit<MinSyncVectorMethodOptions, "mode">;
+
+/**
+ * Optional channel getters allowing `AutoRAGAgent` to share its exact per-channel MinSync instances
+ * (`vector`, `sparse`, `bm25`) with `MinSyncHybridMethod` so both surfaces run the identical channel pool.
+ */
+export interface MinSyncHybridChannelProviders {
+	readonly primary: () => MinSyncVectorMethod;
+	readonly sparse?: () => MinSyncVectorMethod | undefined;
+	readonly bm25?: () => MinSyncVectorMethod | undefined;
+}
 
 function fileSystemErrorCode(error: unknown): string | undefined {
 	const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
@@ -364,9 +375,22 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 export class MinSyncHybridMethod extends MinSyncVectorMethod {
 	private readonly sparseOnly: boolean;
 	private readonly bm25Only: boolean;
+	private readonly sparseOff: boolean;
+	private readonly bm25On: boolean;
+	private readonly baseOptions: MinSyncHybridMethodOptions;
+	private readonly channelProviders: MinSyncHybridChannelProviders | undefined;
+	private ownedChannels:
+		| {
+				readonly primary: MinSyncVectorMethod;
+				readonly sparse: MinSyncVectorMethod | undefined;
+				readonly bm25: MinSyncVectorMethod | undefined;
+		  }
+		| undefined;
 
-	constructor(options: MinSyncHybridMethodOptions) {
+	constructor(options: MinSyncHybridMethodOptions, channels?: MinSyncHybridChannelProviders) {
 		super({ ...options, mode: "hybrid" });
+		this.baseOptions = options;
+		this.channelProviders = channels;
 		const resolved = resolveMinSyncRetrieverPlan({
 			...(options.embedder === undefined ? {} : { embedder: options.embedder }),
 			...(options.sparse === undefined ? {} : { sparse: options.sparse }),
@@ -374,6 +398,102 @@ export class MinSyncHybridMethod extends MinSyncVectorMethod {
 		});
 		this.bm25Only = isBm25OnlyConfig(resolved.embedder, resolved.sparse);
 		this.sparseOnly = isSparseOnlyEmbedder(resolved.embedder) && !this.bm25Only;
+		this.sparseOff = isSparseDisabled(resolved.sparse);
+		this.bm25On = isBm25Enabled(options.bm25);
+	}
+
+	private resolveChannels(): {
+		readonly primary: MinSyncVectorMethod;
+		readonly sparse: MinSyncVectorMethod | undefined;
+		readonly bm25: MinSyncVectorMethod | undefined;
+	} {
+		if (this.channelProviders !== undefined) {
+			return {
+				primary: this.channelProviders.primary(),
+				sparse: this.channelProviders.sparse?.(),
+				bm25: this.channelProviders.bm25?.(),
+			};
+		}
+		if (this.ownedChannels === undefined) {
+			this.ownedChannels = {
+				primary: new MinSyncVectorMethod(this.baseOptions),
+				sparse:
+					this.sparseOnly || this.bm25Only || this.sparseOff
+						? undefined
+						: new MinSyncVectorMethod({ ...this.baseOptions, mode: "sparse" }),
+				bm25:
+					this.bm25Only || !this.bm25On
+						? undefined
+						: new MinSyncVectorMethod({ ...this.baseOptions, mode: "bm25" }),
+			};
+		}
+		return this.ownedChannels;
+	}
+
+	/**
+	 * When a reranker will decide the final order (`options.forRerank === true`), query active MinSync
+	 * channels independently and interleave them via {@link retrieveMinSyncChannelUnion} — the exact
+	 * same candidate-pooling principle used by `AutoRAGAgent` — instead of pre-cutting via RRF.
+	 * Without a reranker, delegate to MinSync's native hybrid RRF.
+	 */
+	override async retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
+		if (options.forRerank !== true) {
+			return super.retrieve(query, options);
+		}
+		const { primary, sparse, bm25 } = this.resolveChannels();
+		const activeBm25 = bm25?.isReady() ? bm25 : undefined;
+		const entries: MinSyncChannelEntry[] = [
+			{
+				id: "minsync",
+				channel: this.bm25Only ? "bm25" : this.sparseOnly ? "sparse" : "vector",
+				label: "MinSync semantic search",
+				method: primary,
+			},
+		];
+		if (sparse !== undefined) {
+			entries.push({
+				id: "minsync-sparse",
+				channel: "sparse",
+				label: "MinSync SPLADE search",
+				method: sparse,
+			});
+		}
+		if (activeBm25 !== undefined) {
+			entries.push({
+				id: "minsync-bm25",
+				channel: "bm25",
+				label: "MinSync BM25 search",
+				method: activeBm25,
+			});
+		}
+		const { forRerank: _forRerank, onFallback, ...channelOptions } = options;
+		if (entries.length <= 1) {
+			return super.retrieve(query, channelOptions);
+		}
+		const union = await retrieveMinSyncChannelUnion(entries, query, {
+			retrievalOptions: channelOptions,
+			...(channelOptions.topK === undefined ? {} : { limit: channelOptions.topK }),
+			rethrowWhenAllFail: true,
+			onChannelFailure: ({ entry, error }) => {
+				const survivors = entries
+					.filter((candidate) => candidate.id !== entry.id)
+					.map((candidate) => candidate.channel)
+					.join("+");
+				onFallback?.({
+					method: entry.id,
+					fallback: survivors,
+					reason: describeRetrievalError(error),
+				});
+			},
+		});
+		// Raw per-channel scores (dense cosine ~0.5 vs SPLADE dot product ~18) are incomparable across
+		// channels; stamp monotonic rank-order scores so ResultMerger preserves the interleaved union order
+		// before the reranker scores text candidates and preserves direct multimodal hits.
+		const total = Math.max(union.length, 1);
+		return union.map((result, index) => ({
+			...result,
+			score: 1 - index / total,
+		}));
 	}
 
 	override describe(): RetrievalMethodDescriptor {
