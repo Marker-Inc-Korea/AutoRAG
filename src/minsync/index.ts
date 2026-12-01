@@ -34,7 +34,16 @@ export {
 	SUPPORTED_MINSYNC_BM25_LANGUAGES,
 	stripNativeEmbedderPrefix,
 } from "./embedder-config.ts";
-export { MinSyncRequiredError } from "./errors.ts";
+export {
+	isWindowsDllNotFoundError,
+	isWindowsDllNotFoundExitCode,
+	MinSyncRequiredError,
+	minSyncWindowsRuntimeMissingError,
+	WINDOWS_STATUS_DLL_NOT_FOUND_SIGNED,
+	WINDOWS_STATUS_DLL_NOT_FOUND_UNSIGNED,
+	WINDOWS_VCREDIST_URL,
+	WINDOWS_VCREDIST_WINGET_COMMAND,
+} from "./errors.ts";
 export {
 	AUTORAG_HARDWARE_OVERRIDE_ENV,
 	type CudaGpuInfo,

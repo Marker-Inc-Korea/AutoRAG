@@ -4,6 +4,7 @@ import { abortReason } from "../process/abort-reason.ts";
 import { trackLiveChild, untrackLiveChild } from "../process/lifecycle.ts";
 import { portableSpawnCommand } from "../process/portable-spawn.ts";
 import { terminateProcessTree } from "../process/terminate-tree.ts";
+import { isWindowsDllNotFoundExitCode, minSyncWindowsRuntimeMissingError } from "./errors.ts";
 
 /**
  * The host side of MinSync's materialization-stage protocol: one JSON request
@@ -261,13 +262,20 @@ export class MinSyncStageError extends Error {
 	readonly op: string | undefined;
 	/** Tail of the session's stderr, for a failure MinSync could not report itself. */
 	readonly stderr: string;
+	/** Numeric exit status when the stage process exited, or null when unknown/signaled. */
+	readonly exitCode: number | null;
 
-	constructor(code: string, message: string, details: { readonly op?: string; readonly stderr?: string } = {}) {
+	constructor(
+		code: string,
+		message: string,
+		details: { readonly op?: string; readonly stderr?: string; readonly exitCode?: number | null } = {},
+	) {
 		super(message);
 		this.name = "MinSyncStageError";
 		this.code = code;
 		this.op = details.op;
 		this.stderr = details.stderr ?? "";
+		this.exitCode = details.exitCode ?? null;
 	}
 }
 
@@ -671,11 +679,15 @@ export class MinSyncStageSession {
 			pending === null
 				? `MinSync stage session ended (${cause}).`
 				: `MinSync stage ended (${cause}) before answering \`${pending.op}\`.`;
+		const message = isWindowsDllNotFoundExitCode(code)
+			? minSyncWindowsRuntimeMissingError(baseMessage).message
+			: formatStageEofMessage(baseMessage, stderr);
 		this.settleExit(this.exit);
 		this.failSession(
-			new MinSyncStageError("eof", formatStageEofMessage(baseMessage, stderr), {
+			new MinSyncStageError("eof", message, {
 				op: pending?.op,
 				stderr,
+				exitCode: code,
 			}),
 		);
 	}
@@ -1045,9 +1057,13 @@ export function readMinSyncStage(
 		if (answer !== null) return answer;
 	}
 	const failure = describeSpawnFailure(result);
-	throw new MinSyncStageError(failure.code, `${failure.message} ${EXTENDED_PROTOCOL_REQUIREMENT}`, {
+	const message = isWindowsDllNotFoundExitCode(result.status)
+		? minSyncWindowsRuntimeMissingError(failure.message).message
+		: `${failure.message} ${EXTENDED_PROTOCOL_REQUIREMENT}`;
+	throw new MinSyncStageError(failure.code, message, {
 		op: "inspect",
 		stderr,
+		exitCode: result.status,
 	});
 }
 
