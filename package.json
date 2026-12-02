@@ -77,7 +77,7 @@
     "iconv-lite": "^0.7.3",
     "jev-use": "^0.8.0",
     "jszip": "^3.10.2",
-    "kordoc": "^4.24.19",
+    "kordoc": "^4.25.37",
     "mailparser": "^3.12.4",
     "pdfjs-dist": "^6.4.299",
     "pi-ask-user": "0.17.0",

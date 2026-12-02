@@ -11,8 +11,11 @@ import { statSync } from "node:fs";
  * 0.7.6 takes inl-server 0.3.4: `minsync serve`, which AutoRAG starts when `inl` is not installed, serves until
  * stopped and comes back on the same port, instead of exiting after 300 s and moving the URL that Nogon and
  * discrawl were configured with.
+ * 0.7.7 is the first release with the BM25 index (`[bm25]`, `--mode bm25`) and the `bm25-only` hardware tier
+ * (`embedder = "none"` and `sparse = "none"`, no model at all). 0.7.6 predates both and rejects that workspace, so
+ * a low-spec machine, where AutoRAG picks that tier, could not index with it.
  */
-export const MINSYNC_MIN_VERSION = "0.7.6";
+export const MINSYNC_MIN_VERSION = "0.7.7";
 
 /** `minsync --version` answers instantly; a binary that does not within this is treated as unprobeable. */
 const VERSION_PROBE_TIMEOUT_MS = 5_000;
