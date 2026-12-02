@@ -64,12 +64,6 @@ describe("visualParse CLI config", () => {
 		});
 	});
 
-	it("accepts a VLM extractor with no model (the runtime default applies) and still requires one for the OCR API", () => {
-		expect(normalizeVisualParseConfig({ extractor: { kind: "vlm" } })).toEqual({ extractor: { kind: "vlm" } });
-		expect(normalizeVisualParseConfig({ ocr: { engine: "vlm" } })).toEqual({ ocr: { engine: "vlm" } });
-		expect(() => normalizeVisualParseConfig({ ocr: { engine: "api" } })).toThrow(ConfigError);
-	});
-
 	it("normalizes an OCR visualParse config without requiring a VLM model", () => {
 		const normalized = normalizeVisualParseConfig({
 			enabled: true,
@@ -128,6 +122,7 @@ describe("visualParse CLI config", () => {
 			enabled: true,
 			ocr: false,
 		});
+		expect(() => normalizeVisualParseConfig({ enabled: true, ocr: { engine: "vlm" } })).toThrow(ConfigError);
 		expect(() => normalizeVisualParseConfig({ enabled: true, ocr: { engine: "magic" } })).toThrow(ConfigError);
 	});
 
@@ -136,10 +131,11 @@ describe("visualParse CLI config", () => {
 		expect(normalizeVisualParseConfig({ enabled: false })).toEqual({ enabled: false });
 	});
 
-	it("rejects invalid thresholds and unknown extractor kinds", () => {
+	it("rejects invalid thresholds, unknown extractor kinds, and VLM without a model", () => {
 		expect(() => normalizeVisualParseConfig({ enabled: true, gate: { threshold: 1.5 } })).toThrow(ConfigError);
 		expect(() => normalizeVisualParseConfig({ enabled: true, gate: { threshold: 0 } })).toThrow(ConfigError);
 		expect(() => normalizeVisualParseConfig({ enabled: true, extractor: { kind: "magic" } })).toThrow(ConfigError);
+		expect(() => normalizeVisualParseConfig({ enabled: true, extractor: { kind: "vlm" } })).toThrow(ConfigError);
 		expect(() => normalizeVisualParseConfig({ enabled: true, maxPagesPerFile: 0 })).toThrow(ConfigError);
 	});
 
