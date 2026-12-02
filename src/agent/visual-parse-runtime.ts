@@ -2,6 +2,8 @@ import { join } from "node:path";
 import { type Api, InMemoryCredentialStore, type Model } from "@earendil-works/pi-ai";
 import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { getAgentDir, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { PROVIDER_ID as DAZZI_PROVIDER_ID, DEFAULT_DAZZI_VLM_MODEL_ID } from "../cloud/config.ts";
+import { DAZZI_LOGIN_REQUIRED_MESSAGE } from "../cloud/credential.ts";
 import { registerDazziProvider } from "../cloud/provider.ts";
 import type { LanguageTag } from "../language.ts";
 import type { VisualMirrorSyncOptions } from "../mirror/visual-mirror.ts";
@@ -42,6 +44,16 @@ export interface VisualParseExtractorModelRef {
 	readonly contextWindow?: number;
 	readonly maxTokens?: number;
 }
+
+/**
+ * The vision model used when `visualParse.extractor.kind` is `"vlm"` (or `visualParse.ocr.engine` is `"vlm"`) and no
+ * model is configured: GLM 5.3 Flash on the hosted Dazzi Models plan, which accepts image input. Any other vision
+ * model in a pi provider catalog works by naming it in `extractor.model`.
+ */
+export const DEFAULT_VISUAL_VLM_MODEL_REF: VisualParseExtractorModelRef = {
+	provider: DAZZI_PROVIDER_ID,
+	id: DEFAULT_DAZZI_VLM_MODEL_ID,
+};
 
 export interface VisualParseResolvedModel {
 	readonly model: Model<Api>;
@@ -117,6 +129,16 @@ function envKeyNameForProvider(provider: string): string {
 	return `${provider.replace(/[^A-Za-z0-9_]/gu, "_").toUpperCase()}_API_KEY`;
 }
 
+/** The credential string in what `ModelRuntime.getAuth` returns: a plain key, an OAuth access token, or the nested `{ auth: { apiKey | access } }` form. */
+function credentialFromAuth(auth: unknown): string | undefined {
+	if (typeof auth !== "object" || auth === null) return undefined;
+	const record = auth as { key?: unknown; access?: unknown; auth?: { apiKey?: unknown; access?: unknown } };
+	for (const candidate of [record.key, record.access, record.auth?.apiKey, record.auth?.access]) {
+		if (typeof candidate === "string" && candidate.length > 0) return candidate;
+	}
+	return undefined;
+}
+
 async function resolveVlmModelRef(
 	ref: VisualParseExtractorModelRef,
 	agentDir: string,
@@ -146,6 +168,11 @@ async function resolveVlmModelRef(
 			...(ref.maxTokens !== undefined ? { maxTokens: ref.maxTokens } : {}),
 		};
 	} else {
+		if (ref.baseUrl === undefined && ref.provider === DAZZI_PROVIDER_ID) {
+			throw new Error(
+				`visualParse VLM model "${ref.provider}/${ref.id}" is not in the Dazzi Models catalog on this machine. ${DAZZI_LOGIN_REQUIRED_MESSAGE} Or set visualParse.extractor.model to another vision model.`,
+			);
+		}
 		if (ref.baseUrl === undefined) {
 			throw new Error(
 				`Unknown visualParse.extractor.model "${ref.provider}/${ref.id}": not in pi model catalog and no baseUrl set.`,
@@ -177,15 +204,18 @@ async function resolveVlmModelRef(
 		apiKey = getEnvApiKey(ref.provider, envMap);
 		if (apiKey === undefined) {
 			try {
-				const auth = await runtime.getAuth(ref.provider);
-				if (auth !== undefined && "key" in auth && typeof auth.key === "string") apiKey = auth.key;
-				else if (auth !== undefined && "access" in auth && typeof auth.access === "string") apiKey = auth.access;
+				apiKey = credentialFromAuth(await runtime.getAuth(ref.provider));
 			} catch {
 				// Leave apiKey undefined; the provider call will report auth errors cleanly.
 			}
 		}
 	}
 
+	if (apiKey === undefined && ref.provider === DAZZI_PROVIDER_ID) {
+		throw new Error(
+			`${DAZZI_LOGIN_REQUIRED_MESSAGE} It reads the pages for visualParse (${ref.provider}/${ref.id}).`,
+		);
+	}
 	return { model, ...(apiKey !== undefined ? { apiKey } : {}) };
 }
 
@@ -211,14 +241,7 @@ async function resolveProviderApiKey(input: {
 			modelsPath: join(input.agentDir, "models.json"),
 			allowModelNetwork: false,
 		});
-		const auth = await runtime.getAuth(input.provider);
-		if (auth !== undefined && "key" in auth && typeof auth.key === "string") return auth.key;
-		if (auth !== undefined && "access" in auth && typeof auth.access === "string") return auth.access;
-		if (auth !== undefined && "auth" in auth) {
-			const nested = (auth as { auth?: { apiKey?: unknown; access?: unknown } }).auth;
-			if (typeof nested?.apiKey === "string") return nested.apiKey;
-			if (typeof nested?.access === "string") return nested.access;
-		}
+		return credentialFromAuth(await runtime.getAuth(input.provider));
 	} catch {
 		// Fall through; caller reports missing API key clearly.
 	}
@@ -327,9 +350,11 @@ export async function resolveVisualParseSyncOptions(input: {
 			});
 		}
 		if (engine === "vlm") {
-			const modelSpec = ocrConfig?.model ?? fallbackExtractorConfig?.model;
-			if (modelSpec === undefined || typeof modelSpec === "string") {
-				throw new Error("visualParse.ocr.model is required when visualParse.ocr.engine is 'vlm'.");
+			const modelSpec = ocrConfig?.model ?? fallbackExtractorConfig?.model ?? DEFAULT_VISUAL_VLM_MODEL_REF;
+			if (typeof modelSpec === "string") {
+				throw new Error(
+					"visualParse.ocr.model must be a { provider, id } model reference when visualParse.ocr.engine is 'vlm'.",
+				);
 			}
 			const resolved = isResolvedModel(modelSpec)
 				? modelSpec
@@ -367,12 +392,10 @@ export async function resolveVisualParseSyncOptions(input: {
 	} else if (visualParse.extractor.kind === "ocr") {
 		ocrExtractor = await resolveOcrConfig(visualParse.ocr, visualParse.extractor);
 	} else {
-		if (visualParse.extractor.model === undefined) {
-			throw new Error("visualParse.extractor.model is required when visualParse.extractor.kind is 'vlm'.");
-		}
-		const resolved = isResolvedModel(visualParse.extractor.model)
-			? visualParse.extractor.model
-			: await resolveVlmModelRef(visualParse.extractor.model, agentDir, input.env);
+		const extractorModel = visualParse.extractor.model ?? DEFAULT_VISUAL_VLM_MODEL_REF;
+		const resolved = isResolvedModel(extractorModel)
+			? extractorModel
+			: await resolveVlmModelRef(extractorModel, agentDir, input.env);
 		vlmExtractor = createVlmVisualPageExtractor({
 			model: resolved.model,
 			...(resolved.apiKey !== undefined ? { apiKey: resolved.apiKey } : {}),
