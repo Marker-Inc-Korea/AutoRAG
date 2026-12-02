@@ -192,7 +192,7 @@ export interface VisualParseGateCliConfig {
 export interface VisualParseExtractorCliConfig {
 	/** Extraction engine for visually-rich pages: `"vlm"` (vision LLM) or `"ocr"` (local OCR). */
 	kind: "vlm" | "ocr";
-	/** Vision chat model reference (required when `kind` is `"vlm"`). */
+	/** Vision chat model reference for `kind: "vlm"`. Default: `dazzi` / `z-ai/glm-5.3-flash` (needs the Dazzi Models sign-in). */
 	model?: AgentModelConfig;
 	/** Local OCR engine when `kind` is `"ocr"` (`"auto"` | `"kordoc"` | `"tesseract"`). */
 	engine?: "auto" | "kordoc" | "tesseract";
@@ -209,7 +209,7 @@ export interface VisualParseOcrCliConfig {
 	 * or `"vlm"` (generic remote vision model used as an OCR transcriber).
 	 */
 	engine?: "auto" | "kordoc" | "tesseract" | "api" | "vlm";
-	/** Remote OCR model reference when `engine` is `"api"` (official OCR API) or `"vlm"` (vision chat model). */
+	/** Remote OCR model reference: required when `engine` is `"api"` (official OCR API); for `"vlm"` (vision chat model) it defaults to the extractor's model, else `dazzi` / `z-ai/glm-5.3-flash`. */
 	model?: AgentModelConfig;
 	/** Document languages for local OCR; inherits global `languages` when omitted. */
 	languages?: LanguageTag[];
@@ -1832,9 +1832,6 @@ export function normalizeVisualParseConfig(raw: unknown, path = "visualParse"): 
 			const parsedModel = modelReference(extRecord.model, `${path}.extractor.model`);
 			if (parsedModel !== undefined) extractor.model = parsedModel;
 		}
-		if (extractor.kind === "vlm" && extractor.model === undefined && out.enabled !== false) {
-			throw new ConfigError(`${path}.extractor.model is required when ${path}.extractor.kind is "vlm"`);
-		}
 		if (extRecord.engine !== undefined) {
 			if (typeof extRecord.engine !== "string" || VISUAL_PARSE_LOCAL_OCR_ENGINES[extRecord.engine] !== true) {
 				throw new ConfigError(`${path}.extractor.engine must be "auto", "kordoc", or "tesseract"`);
@@ -1880,7 +1877,7 @@ export function normalizeVisualParseConfig(raw: unknown, path = "visualParse"): 
 				const parsedModel = modelReference(ocrRecord.model, `${path}.ocr.model`);
 				if (parsedModel !== undefined) ocr.model = parsedModel;
 			}
-			if ((ocr.engine === "vlm" || ocr.engine === "api") && ocr.model === undefined && out.enabled !== false) {
+			if (ocr.engine === "api" && ocr.model === undefined && out.enabled !== false) {
 				throw new ConfigError(`${path}.ocr.model is required when ${path}.ocr.engine is "${ocr.engine}"`);
 			}
 			if (ocrRecord.languages !== undefined) {
