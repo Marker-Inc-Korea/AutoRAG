@@ -96,6 +96,44 @@ describe("visual page 3-way decision gate (vlm / ocr / plain)", () => {
 		expect(gate.fingerprint).toContain(BIVIA_DEFAULT_MODEL);
 	});
 
+	it("redacts secrets in the base-parser text before it reaches the decision model", async () => {
+		const token = `ghp_${"a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ"}`;
+		let state = "";
+		const classify = vi.fn(async (_model: ClassifierModel<"typesafe-system-one">, context: ClassifierContext) => {
+			state = String(context.state);
+			return {
+				api: "typesafe-system-one" as const,
+				provider: BIVIA_PROVIDER_ID,
+				model: BIVIA_DEFAULT_MODEL,
+				stopReason: "stop" as const,
+				timestamp: Date.now(),
+				answers: {
+					parse_route: {
+						type: "choice" as const,
+						choice: "plain",
+						probabilities: { vlm: 0.1, ocr: 0.1, plain: 0.8 },
+						confidence: 0.8,
+					},
+				},
+			} satisfies ClassifierResult;
+		});
+		const runtime: DecisionModelRuntime = {
+			getModelsOfType: () => [fakeClassifierModel(BIVIA_PROVIDER_ID, BIVIA_DEFAULT_MODEL)],
+			classify,
+		};
+		const gate = createVisualPageGate({ backend: BIVIA_PROVIDER_ID, model: BIVIA_DEFAULT_MODEL, runtime });
+		await gate.judge({
+			virtualPath: "/docs/ops.pdf",
+			page: 1,
+			image: { data: samplePng, mimeType: "image/png" },
+			extractedText: `GITHUB_TOKEN=${token}\nYour verification code is 482916\nRevenue Q1-Q4`,
+		});
+		expect(state).not.toContain(token);
+		expect(state).not.toContain("482916");
+		expect(state).toContain("[REDACTED:");
+		expect(state).toContain("Revenue Q1-Q4");
+	});
+
 	it("routes scanned/handwritten/missing-text pages to 'ocr'", async () => {
 		const runtime: DecisionModelRuntime = {
 			getModelsOfType: () => [fakeClassifierModel("openrouter", "typesafe/jev-1.13")],
