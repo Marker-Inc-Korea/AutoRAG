@@ -1147,7 +1147,7 @@ async function readVideoRange(
 		{ type: "text", text: header },
 	];
 	for (const shot of shots) {
-		content.push({ type: "text", text: `Frame at ${at(shot.time)}:` });
+		content.push({ type: "text", text: `Frame of ${name} at ${at(shot.time)}:` });
 		content.push({ type: "image", data: shot.jpeg.toString("base64"), mimeType: "image/jpeg" });
 	}
 	return { content, details: undefined };

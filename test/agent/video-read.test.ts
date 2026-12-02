@@ -262,7 +262,7 @@ describe.skipIf(!haveFfmpeg)("read tool on a video", () => {
 		const result = await readVideo({ start: 3, duration: 1, frames: 2 });
 		const text = textOf(result.content);
 		expect(text).toContain("0:03.0–0:04.0");
-		const labels = [...text.matchAll(/Frame at (\S+):/gu)].map((m) => m[1]);
+		const labels = [...text.matchAll(/^Frame of .+ at (\S+):$/gmu)].map((m) => m[1]);
 		expect(labels).toEqual(["0:03.3", "0:03.8"]);
 	});
 
@@ -275,8 +275,20 @@ describe.skipIf(!haveFfmpeg)("read tool on a video", () => {
 		expect(fine).toMatch(/0\.5 s apart/u);
 	});
 
+	it("names the file in every frame label, so frames of several videos read in one turn are not mixed up", async () => {
+		const result = await readVideo({ start: 0, duration: 12, frames: 4 });
+		const labels = result.content
+			.filter((part): part is { type: "text"; text: string } => part.type === "text")
+			.map((part) => part.text)
+			.filter((text) => text.startsWith("Frame "));
+		expect(labels).toHaveLength(4);
+		for (const label of labels) expect(label).toMatch(/^Frame of colours\.mp4 at \d+:\d{2}:$/u);
+	});
+
 	it("keeps whole seconds for a long range", async () => {
-		expect(textOf((await readVideo({ start: 0, duration: 12, frames: 2 })).content)).toContain("Frame at 0:03:");
+		expect(textOf((await readVideo({ start: 0, duration: 12, frames: 2 })).content)).toMatch(
+			/^Frame of .+ at 0:03:$/mu,
+		);
 	});
 
 	it("treats an empty or null start, duration and frames as not given", async () => {
