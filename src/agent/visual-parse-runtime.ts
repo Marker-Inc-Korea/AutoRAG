@@ -23,6 +23,7 @@ import {
 	type VisualPageExtractor,
 } from "../parser/visual-extractor.ts";
 import { createVisualPageGate, type VisualPageGate } from "../parser/visual-gate.ts";
+import { registerOpenRouterDynamicCatalog, registerUpstageProvider } from "../providers/index.ts";
 import type { JevToolOptions } from "./jev-extension.ts";
 
 export interface VisualParseGateAgentConfig {
@@ -151,6 +152,8 @@ async function resolveVlmModelRef(
 		allowModelNetwork: false,
 	});
 	await registerDazziProvider(runtime, env);
+	await registerOpenRouterDynamicCatalog(runtime);
+	await registerUpstageProvider(runtime, env);
 
 	const catalog = runtime.getModel(ref.provider, ref.id) as Model<Api> | undefined;
 	let model: Model<Api>;

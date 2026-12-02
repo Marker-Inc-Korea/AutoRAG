@@ -43,11 +43,11 @@ describe("models commands", () => {
 		expect(parsed.models).toHaveLength(1);
 	});
 
-	it("forwards --provider and --available to the model lister", async () => {
+	it("forwards --provider, --search, and --available to the model lister", async () => {
 		const listModels = vi.fn(async () => []);
-		const { ctx } = context(["list"], { provider: "openai", available: true });
+		const { ctx } = context(["list"], { provider: "openai", search: "solar", available: true });
 		expect(await runModels(ctx, { listModels })).toBe(0);
-		expect(listModels).toHaveBeenCalledWith({ provider: "openai", available: true });
+		expect(listModels).toHaveBeenCalledWith({ provider: "openai", search: "solar", available: true });
 	});
 
 	it("lists a seeded dazzi catalog snapshot, available once signed in", async () => {
@@ -221,16 +221,18 @@ describe("models commands", () => {
 			const parsed = JSON.parse(stdout[0]) as { type: string; models: { provider: string; id: string }[] };
 			expect(parsed.type).toBe("decision");
 			const ids = parsed.models.map((model) => `${model.provider}/${model.id}`);
-			expect(ids).toEqual(
-				expect.arrayContaining([
-					"openai/gpt-6-luna",
-					"openrouter/openai/gpt-6-luna-decisions",
-					"openrouter/typesafe/jev-1.13",
-					"vercel-ai-gateway/liquid/d1",
-					"bivia/dec-1",
-					"dazzi/jev-1.13",
-				]),
-			);
+			expect(ids).toEqual(expect.arrayContaining(["openai/gpt-6-luna", "bivia/dec-1", "dazzi/jev-1.13"]));
+			// pi's catalog re-versions these on every bump, so match the model family, not a version.
+			for (const family of [
+				/^openrouter\/.*typesafe\/jev/u,
+				/^vercel-ai-gateway\/liquid\/d1/u,
+				/gpt-6-luna-decisions$/u,
+			]) {
+				expect(
+					ids.some((id) => family.test(id)),
+					String(family),
+				).toBe(true);
+			}
 			// No chat model is a decision model.
 			expect(ids).not.toContain("openrouter/qwen/qwen3.7-flash");
 		} finally {
@@ -292,6 +294,85 @@ describe("models commands", () => {
 		} finally {
 			vi.unstubAllEnvs();
 			await server.close().catch(() => undefined);
+			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+			rmSync(agentDir, { recursive: true, force: true });
+		}
+	});
+
+	it("discovers new OpenRouter models via /models and filters by --search", async () => {
+		const agentDir = mkdtempSync(join(tmpdir(), "autorag-models-openrouter-"));
+		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		// pi only refreshes a provider that has a credential, so a runner without OPENROUTER_API_KEY would
+		// never ask the fake /models endpoint. Pin a fake key instead of relying on the developer's shell.
+		const previousOpenRouterKey = process.env.OPENROUTER_API_KEY;
+		process.env.OPENROUTER_API_KEY = "sk-or-test-key";
+		const server = await startFakeServer((request) =>
+			request.url === "/v1/models"
+				? {
+						body: {
+							data: [
+								{
+									id: "upstage/solar-mini-4-5-dynamic-test",
+									name: "Upstage: Solar Mini 4.5 Dynamic Test",
+									context_length: 524_288,
+									top_provider: { context_length: 524_288, max_completion_tokens: 131_072 },
+									architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+									pricing: { prompt: "0.00000001", completion: "0.00000004" },
+									supported_parameters: ["reasoning", "tools"],
+								},
+							],
+						},
+					}
+				: { status: 404 },
+		);
+		try {
+			writeFileSync(
+				join(agentDir, "models.json"),
+				JSON.stringify({ providers: { openrouter: { baseUrl: `${server.url}/v1` } } }),
+			);
+			const { ctx, stdout } = context(["list"], {
+				provider: "openrouter",
+				search: "solar-mini-4-5-dynamic-test",
+				json: true,
+			});
+			expect(await runModels(ctx)).toBe(0);
+			const parsed = JSON.parse(stdout[0] ?? "{}") as {
+				models: { provider: string; id: string; name: string }[];
+			};
+			expect(parsed.models).toEqual([
+				expect.objectContaining({
+					provider: "openrouter",
+					id: "upstage/solar-mini-4-5-dynamic-test",
+					name: "Upstage: Solar Mini 4.5 Dynamic Test",
+				}),
+			]);
+		} finally {
+			await server.close().catch(() => undefined);
+			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+			if (previousOpenRouterKey === undefined) delete process.env.OPENROUTER_API_KEY;
+			else process.env.OPENROUTER_API_KEY = previousOpenRouterKey;
+			rmSync(agentDir, { recursive: true, force: true });
+		}
+	});
+
+	it("lists official Upstage chat models under --provider upstage", async () => {
+		const agentDir = mkdtempSync(join(tmpdir(), "autorag-models-upstage-"));
+		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		try {
+			const { ctx, stdout } = context(["list"], { provider: "upstage", json: true });
+			expect(await runModels(ctx)).toBe(0);
+			const parsed = JSON.parse(stdout[0] ?? "{}") as {
+				models: { provider: string; id: string }[];
+			};
+			const ids = parsed.models.map((m) => m.id);
+			expect(ids).toContain("solar-pro-4");
+			expect(ids).toContain("solar-mini-4");
+			expect(ids).toContain("solar-mini-4-5-preview");
+		} finally {
 			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
 			rmSync(agentDir, { recursive: true, force: true });

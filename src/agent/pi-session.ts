@@ -24,6 +24,7 @@ import { getKeybindings, type KeyId, matchesKey } from "@earendil-works/pi-tui";
 import type { TSchema } from "typebox";
 import { PROVIDER_ID as DAZZI_PROVIDER_ID } from "../cloud/config.ts";
 import { registerDazziProvider } from "../cloud/provider.ts";
+import { registerOpenRouterDynamicCatalog, registerUpstageProvider } from "../providers/index.ts";
 import { createContextTokenGuardedTransform, withBoundedOutput } from "./context-token-guard.ts";
 import { runtimeContextAddendum } from "./environment-prompt.ts";
 import { registerIntentTracing } from "./intent-tracing.ts";
@@ -415,6 +416,8 @@ export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): 
 		modelsPath: join(agentDir, "models.json"),
 	});
 	await registerDazziProvider(modelRuntime);
+	await registerOpenRouterDynamicCatalog(modelRuntime);
+	await registerUpstageProvider(modelRuntime);
 	await configureModelRuntime(modelRuntime, options.model, options.apiKey, options.providerApiKeys);
 	const customTools = [...options.customTools];
 	const extensionToolNames = [...(options.extensionToolNames ?? [])];
@@ -491,6 +494,8 @@ export async function createAutoRAGPiInteractiveRuntime(
 		modelsPath: join(agentDir, "models.json"),
 	});
 	await registerDazziProvider(modelRuntime);
+	await registerOpenRouterDynamicCatalog(modelRuntime);
+	await registerUpstageProvider(modelRuntime);
 	await configureModelRuntime(modelRuntime, options.model, options.apiKey, options.providerApiKeys);
 	const sessionManager = options.sessionPath
 		? SessionManager.open(options.sessionPath, options.sessionDir, options.cwd)
