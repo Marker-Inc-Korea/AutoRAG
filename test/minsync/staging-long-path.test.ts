@@ -45,7 +45,7 @@ if (args[0] === "stage") {
   writeFileSync(cursor, JSON.stringify({ ready: true }));
   console.log(JSON.stringify({ files_processed: 1, files_processed_paths: ["files/docs/ok.txt.md"] }));
 } else if (args[0] === "--version") {
-  console.log("minsync 0.7.6");
+  console.log("minsync 0.7.7");
 } else {
   console.log(JSON.stringify({ results: [] }));
 }

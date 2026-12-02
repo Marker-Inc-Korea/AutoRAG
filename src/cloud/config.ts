@@ -12,6 +12,13 @@ export const PROVIDER_NAME = "Dazzi Models";
 export const DEFAULT_DAZZI_CHAT_MODEL_ID = "z-ai/glm-5.3-flash";
 
 /**
+ * Vision model that reads visually rich pages (`visualParse.extractor.kind: "vlm"`) when no
+ * `extractor.model` is configured. It must accept image input; the signed-in catalog is the
+ * source of truth for that, and a catalog entry without `image` is rejected at extractor creation.
+ */
+export const DEFAULT_DAZZI_VLM_MODEL_ID = "z-ai/glm-5.3-flash";
+
+/**
  * Question-decomposition model used when nothing is configured and the user is
  * signed in. The decomposition call runs with minimal reasoning, so reasoning-only
  * models (e.g. `z-ai/glm-5.3-flash`) also work. Same catalog caveat as
