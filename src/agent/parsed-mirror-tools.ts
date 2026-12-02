@@ -43,6 +43,7 @@ import {
 	extractVideoFrames,
 	FINE_FRAME_GAP_SECONDS,
 	formatVideoTime,
+	isAudioPath,
 	isVideoPath,
 	MAX_VIDEO_FRAMES,
 	MAX_VIDEO_SECONDS,
@@ -1073,6 +1074,50 @@ function modelAcceptsImages(ctx: unknown): boolean {
 }
 
 /**
+ * `read` on an audio file. The model cannot hear, and there is no transcript, so the bytes would only fill its context
+ * with noise: say so, give the length, and keep the citation so the search hit's time range can still be cited.
+ */
+async function readAudioNote(
+	abs: string,
+	params: { readonly start?: unknown; readonly duration?: unknown },
+	ledger: EvidenceLedger | undefined,
+	signal: AbortSignal | undefined,
+): Promise<{ content: Array<{ type: "text"; text: string }>; details: undefined }> {
+	const name = basename(abs);
+	let total: number | undefined;
+	if (ffmpegAvailable()) {
+		try {
+			total = await probeVideoDuration(abs, signal);
+		} catch {
+			total = undefined;
+		}
+	}
+	const requestedStart = given(params.start);
+	const requestedDuration = given(params.duration);
+	const start = requestedStart === undefined ? undefined : parseTimeSpec(requestedStart);
+	const duration =
+		typeof requestedDuration === "number" && Number.isFinite(requestedDuration) && requestedDuration > 0
+			? requestedDuration
+			: DEFAULT_VIDEO_SECONDS;
+	const asked = start !== undefined || requestedDuration !== undefined;
+	const from = start ?? 0;
+	const to = total === undefined ? from + duration : Math.min(total, from + duration);
+	const range = asked && (total === undefined || from < total) ? `${clock(from)}–${clock(to)}` : undefined;
+	const length = total === undefined ? "" : `, ${clock(total)} long`;
+	const summary = `Audio file: ${name}${range === undefined ? "" : `, ${range}`}${total === undefined ? "" : ` of ${clock(total)}`}`;
+	const evidenceId = ledger?.register({
+		method: "read",
+		source: abs,
+		content: summary,
+		mediaKind: "audio",
+		...(range === undefined ? {} : { startSec: from, endSec: to }),
+	});
+	return textResult(
+		`[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Audio file: ${name}${length}. You cannot hear or play audio here and there is no transcript of it, so what is said or played in it is not available. A search hit names the time range where it matched (for example 1:10–1:40): give that range as the evidence, and say the words or sounds were not verified instead of guessing them.]`,
+	);
+}
+
+/**
  * `read` on a video: still frames of one time range, as images the model looks at. The bytes of a video are no use
  * as text, and the index only holds embeddings of 30 s windows, so a search hit names a range and this opens it.
  */
@@ -1278,7 +1323,7 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 			name: "read",
 			label: "read",
 			description:
-				'Read the contents of a file. For parsed documents (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML) and cloud-hosted indexed files, reads AutoRAG\'s parsed markdown mirror directly with page/section context and an [eN] citation id — matching line numbers returned by `grep`. Supports plain text, code, and images (jpg, png, gif, webp, bmp) directly from disk. Use offset/limit for large files. For video files (mp4, m4v, mov, mkv, webm) it returns still frames of one time range as images: pass start (seconds or m:ss), duration and frames to look at the range a search hit names (e.g. "Video file: a.mp4, 1:15–1:45") or to scan another part; the audio track is not included.',
+				'Read the contents of a file. For parsed documents (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML) and cloud-hosted indexed files, reads AutoRAG\'s parsed markdown mirror directly with page/section context and an [eN] citation id — matching line numbers returned by `grep`. Supports plain text, code, and images (jpg, png, gif, webp, bmp) directly from disk. Use offset/limit for large files. For video files (mp4, m4v, mov, mkv, webm) it returns still frames of one time range as images: pass start (seconds or m:ss), duration and frames to look at the range a search hit names (e.g. "Video file: a.mp4, 1:15–1:45") or to scan another part; the audio track is not included. An audio file (mp3, m4a, wav, flac, ogg, opus, aac) cannot be played: read returns its length and a note, not sound.',
 			parameters: readSchema,
 			async execute(toolCallId, params, signal, onUpdate, ctx) {
 				const dsReadTarget = resolveDatasourceGrepTarget(params.path, options.datasourceSkills ?? []);
@@ -1297,6 +1342,7 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 				const cwd = ctx?.cwd || options.workspaceRoot;
 				const abs = resolveUserPath(params.path, cwd);
 				if (isVideoPath(abs) && isRegularFile(abs)) return readVideoRange(abs, params, options.ledger, ctx, signal);
+				if (isAudioPath(abs) && isRegularFile(abs)) return readAudioNote(abs, params, options.ledger, signal);
 				const mapping = mapper.toMirrorFile(abs);
 				if (mapping !== undefined) {
 					const preferMirror =

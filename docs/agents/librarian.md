@@ -133,7 +133,7 @@ are not registered.
 | --- | --- | --- |
 | `bash` | `command` | Filesystem discovery and document reading with real paths (`ls`, `find`, `cat`); in local sessions it also performs user-requested file organization. Recursive `grep`/`rg` over a whole search root belongs to the `grep` tool below, not `bash`. |
 | `grep` | `pattern`, `path?`, `glob?`, `ignoreCase?`, `literal?`, `context?`, `limit?` | Exact-string and regex search. Inside configured search folders it searches the [parsed markdown mirrors](#parsed-mirror-grep-and-read) instead of the originals (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML); with a datasource virtual path (`/<datasourceId>` such as `/wombat`, `/mailcrawl`, `/telegram`, `/slack`, `/discord`, `/kakao`, `/obsidian`, `/notion`, or `/datasources`) it runs exact-match grep directly over parsed datasource mirrors or read-only SQLite archives; elsewhere it is Pi's plain `grep`. |
-| `read` | `path`, `offset?`, `limit?`, `start?`, `duration?`, `frames?` | Read a file. For parsed document formats (and anything under a cloud folder) inside the search folders it reads the parsed markdown mirror; for a video (`.mp4 .m4v .mov .mkv .webm`) it returns still frames of one time range as images (see [Reading a video](#reading-a-video)); everything else is Pi's plain `read`. |
+| `read` | `path`, `offset?`, `limit?`, `start?`, `duration?`, `frames?` | Read a file. For parsed document formats (and anything under a cloud folder) inside the search folders it reads the parsed markdown mirror; for a video (`.mp4 .m4v .mov .mkv .webm`) it returns still frames of one time range as images (see [Reading a video](#reading-a-video)); for an audio file (`.mp3 .m4a .wav .flac .ogg .opus .aac`) it returns the length and a note that audio cannot be played, never the bytes; everything else is Pi's plain `read`. |
 | `write` | `path`, `content` | Create or save a file in a local session. |
 | `edit` | `path`, old/new text | Update or replace an existing file in a local session. |
 | `search_all_documents` | `query`, `topK?`, `scope?`, `since?`, `until?` | Fan out across every configured retrieval method and merge/rank candidates. |
@@ -247,4 +247,12 @@ labelled in tenths of a second.
 - A model that does not accept images gets a note instead of frames. A start past the end of the video, or a file
   `ffprobe` cannot read, returns a short explanation and no frames.
 - It needs `ffmpeg` and `ffprobe` (`INL_FFMPEG` names `ffmpeg`, as for MinSync's media windows).
+
+### Audio files
+
+A hit on audio names a time window the same way (`Audio file: a.mp3, 0:25–0:55`). The model cannot hear, and there is
+no transcript yet, so `read` on an audio file returns only its length, an `[eN]` citation id for the file (with the
+range that was asked for) and a note: cite the hit's range as the evidence and say the words were not verified. The
+bytes of the file are never returned. A transcript of the audio track is tracked in
+[#2305](https://github.com/Marker-Inc-Korea/AutoRAG/issues/2305).
 
