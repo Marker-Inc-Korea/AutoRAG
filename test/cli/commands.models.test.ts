@@ -221,16 +221,18 @@ describe("models commands", () => {
 			const parsed = JSON.parse(stdout[0]) as { type: string; models: { provider: string; id: string }[] };
 			expect(parsed.type).toBe("decision");
 			const ids = parsed.models.map((model) => `${model.provider}/${model.id}`);
-			expect(ids).toEqual(
-				expect.arrayContaining([
-					"openai/gpt-6-luna",
-					"openrouter/openai/gpt-6-luna-decisions",
-					"openrouter/typesafe/jev-1.13",
-					"vercel-ai-gateway/liquid/d1",
-					"bivia/dec-1",
-					"dazzi/jev-1.13",
-				]),
-			);
+			expect(ids).toEqual(expect.arrayContaining(["openai/gpt-6-luna", "bivia/dec-1", "dazzi/jev-1.13"]));
+			// pi's catalog re-versions these on every bump, so match the model family, not a version.
+			for (const family of [
+				/^openrouter\/.*typesafe\/jev/u,
+				/^vercel-ai-gateway\/liquid\/d1/u,
+				/gpt-6-luna-decisions$/u,
+			]) {
+				expect(
+					ids.some((id) => family.test(id)),
+					String(family),
+				).toBe(true);
+			}
 			// No chat model is a decision model.
 			expect(ids).not.toContain("openrouter/qwen/qwen3.7-flash");
 		} finally {
@@ -302,6 +304,10 @@ describe("models commands", () => {
 		const agentDir = mkdtempSync(join(tmpdir(), "autorag-models-openrouter-"));
 		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 		process.env.PI_CODING_AGENT_DIR = agentDir;
+		// pi only refreshes a provider that has a credential, so a runner without OPENROUTER_API_KEY would
+		// never ask the fake /models endpoint. Pin a fake key instead of relying on the developer's shell.
+		const previousOpenRouterKey = process.env.OPENROUTER_API_KEY;
+		process.env.OPENROUTER_API_KEY = "sk-or-test-key";
 		const server = await startFakeServer((request) =>
 			request.url === "/v1/models"
 				? {
@@ -346,6 +352,8 @@ describe("models commands", () => {
 			await server.close().catch(() => undefined);
 			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+			if (previousOpenRouterKey === undefined) delete process.env.OPENROUTER_API_KEY;
+			else process.env.OPENROUTER_API_KEY = previousOpenRouterKey;
 			rmSync(agentDir, { recursive: true, force: true });
 		}
 	});
