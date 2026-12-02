@@ -2,11 +2,12 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runSetup } from "../../src/cli/setup.ts";
 import { stopInlDaemon } from "../../src/embedding/daemon.ts";
 import type { ManagedEmbedder } from "../../src/embedding/embedder.ts";
 import type { CloudFileProbe, CloudRoot } from "../../src/filesystem/cloud-placeholder.ts";
+import { AUTORAG_HARDWARE_OVERRIDE_ENV } from "../../src/minsync/hardware.ts";
 import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
 
 function fakeCloudProbe(roots: readonly CloudRoot[]): CloudFileProbe {
@@ -668,6 +669,23 @@ describe("discord native store probe", () => {
 });
 
 describe("setup auto-starts inl daemon when none is running (#2216)", () => {
+	// `minSync.embedder` defaults to "auto", which picks the dense/sparse/BM25 tier from the host's RAM,
+	// so a small CI runner would land on "sparse" and never look for the daemon. Pin a roomy host.
+	const savedHardware = process.env[AUTORAG_HARDWARE_OVERRIDE_ENV];
+	beforeEach(() => {
+		process.env[AUTORAG_HARDWARE_OVERRIDE_ENV] = JSON.stringify({
+			platform: "darwin",
+			arch: "arm64",
+			cores: 10,
+			totalRamBytes: 32 * 1024 ** 3,
+			cudaGpus: [],
+		});
+	});
+	afterEach(() => {
+		if (savedHardware === undefined) delete process.env[AUTORAG_HARDWARE_OVERRIDE_ENV];
+		else process.env[AUTORAG_HARDWARE_OVERRIDE_ENV] = savedHardware;
+	});
+
 	it("starts inl serve from PATH and reports mode: semantic with backend: daemon", async () => {
 		const root = mkdtempSync(join(tmpdir(), "autorag-setup-inl-"));
 		const bin = mkdtempSync(join(tmpdir(), "autorag-setup-bin-"));
