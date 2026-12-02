@@ -140,6 +140,18 @@ describe("fetchOpenRouterModels", () => {
 });
 
 describe("registerOpenRouterDynamicCatalog & refreshOpenRouterCatalog", () => {
+	// pi only refreshes a provider that has a credential, so without OPENROUTER_API_KEY in the
+	// environment these tests never reach the fake /models endpoint. Pin a fake key rather than
+	// depend on the developer's shell.
+	const savedKey = process.env.OPENROUTER_API_KEY;
+	beforeEach(() => {
+		process.env.OPENROUTER_API_KEY = "sk-or-test-key";
+	});
+	afterEach(() => {
+		if (savedKey === undefined) delete process.env.OPENROUTER_API_KEY;
+		else process.env.OPENROUTER_API_KEY = savedKey;
+	});
+
 	async function openRuntime(baseUrl: string): Promise<ModelRuntime> {
 		const runtime = await ModelRuntime.create({
 			authPath: join(agentDir, "auth.json"),

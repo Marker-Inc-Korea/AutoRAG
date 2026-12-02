@@ -7,6 +7,7 @@ export default defineConfig({
 		setupFiles: [
 			"test/setup/fake-minsync-on-path.ts",
 			"test/setup/isolated-pi-agent-dir.ts",
+			"test/setup/pinned-hardware.ts",
 		],
 		// Child-process and Pi-session tests exceed the 5s default on slow CI runners.
 		testTimeout: 60_000,
