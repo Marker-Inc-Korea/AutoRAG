@@ -70,7 +70,10 @@ async function openSession(mode: PermissionMode, responses: FauxResponseStep[]) 
 			input: async () => undefined,
 			notify: (message: string) => void notices.push(message),
 			onTerminalInput: () => noop,
-			setStatus: (_key: string, text: string | undefined) => void statuses.push(text),
+			// Other extensions (embedding, route mode) share the status bar; keep only the permission gate's line.
+			setStatus: (key: string, text: string | undefined) => {
+				if (key === "autorag-permissions") statuses.push(text);
+			},
 			setWorkingMessage: noop,
 			setWorkingVisible: noop,
 			setWorkingIndicator: noop,
