@@ -6,6 +6,13 @@ import { PROVIDER_ID as DAZZI_PROVIDER_ID, resolveBaseUrl } from "../../cloud/co
 import { readDazziLoginToken } from "../../cloud/credential.ts";
 import { DAZZI_DEFAULT_JEV_MODEL, listDazziDecisionModels } from "../../cloud/jev-backend.ts";
 import { registerDazziProvider } from "../../cloud/provider.ts";
+import {
+	OPENROUTER_PROVIDER_ID,
+	refreshOpenRouterCatalog,
+	registerOpenRouterDynamicCatalog,
+	registerUpstageProvider,
+	UPSTAGE_PROVIDER_ID,
+} from "../../providers/index.ts";
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
@@ -29,6 +36,7 @@ export interface ModelCatalogOptions {
 	readonly available?: boolean;
 	/** List decision models (the `jev.backend`/`jev.model` candidates) instead of chat models. */
 	readonly decision?: boolean;
+	readonly search?: string;
 	readonly agentDir?: string;
 }
 
@@ -53,11 +61,32 @@ async function listModelCatalog(options: ModelCatalogOptions): Promise<readonly 
 	// Register the hosted Dazzi Models plan so `--provider dazzi` sees its
 	// persisted catalog snapshot; the registration refresh is cache-only.
 	await registerDazziProvider(runtime);
+	await registerOpenRouterDynamicCatalog(runtime);
+	await registerUpstageProvider(runtime);
 	// The plan's list is the server's: read it again before listing chat models, as Pi's `/model` does for
 	// every provider. Signed out or offline, the snapshot above is listed as is. Decision models are asked
 	// for separately below.
 	if (options.decision !== true && (options.provider === undefined || options.provider === DAZZI_PROVIDER_ID)) {
 		await refreshDazziCatalog(runtime, agentDir);
+	}
+	if (options.decision !== true && (options.provider === undefined || options.provider === OPENROUTER_PROVIDER_ID)) {
+		await refreshOpenRouterCatalog(runtime);
+	}
+	if (
+		options.decision !== true &&
+		(options.provider === undefined || options.provider === UPSTAGE_PROVIDER_ID) &&
+		runtime.hasConfiguredAuth(UPSTAGE_PROVIDER_ID)
+	) {
+		try {
+			await runtime.refresh({
+				allowNetwork: true,
+				providers: [UPSTAGE_PROVIDER_ID],
+				force: true,
+				signal: AbortSignal.timeout(4_000),
+			});
+		} catch {
+			undefined;
+		}
 	}
 	registerDecisionProviders(runtime);
 	const key = (provider: string, id: string): string => `${provider}/${id}`;
@@ -97,9 +126,18 @@ async function listModelCatalog(options: ModelCatalogOptions): Promise<readonly 
 			if (token !== undefined) availableKeys.add(key(DAZZI_PROVIDER_ID, id));
 		}
 	}
-	const models = listed.filter(
-		(model) => options.available !== true || availableKeys.has(key(model.provider, model.id)),
-	);
+	const searchNeedle = options.search?.trim().toLowerCase();
+	const models = listed.filter((model) => {
+		if (options.available === true && !availableKeys.has(key(model.provider, model.id))) return false;
+		if (searchNeedle && searchNeedle.length > 0) {
+			return (
+				model.id.toLowerCase().includes(searchNeedle) ||
+				model.name.toLowerCase().includes(searchNeedle) ||
+				model.provider.toLowerCase().includes(searchNeedle)
+			);
+		}
+		return true;
+	});
 	return models
 		.map((model) => ({
 			provider: model.provider,
@@ -118,10 +156,12 @@ function flagString(flags: CommandContext["flags"], name: string): string | unde
 
 async function runList(ctx: CommandContext, deps: ModelsCommandDeps): Promise<number> {
 	const provider = flagString(ctx.flags, "provider");
+	const search = flagString(ctx.flags, "search");
 	const available = ctx.flags.available === true;
 	const decision = ctx.flags.decision === true;
 	const models = await (deps.listModels ?? listModelCatalog)({
 		...(provider !== undefined ? { provider } : {}),
+		...(search !== undefined ? { search } : {}),
 		...(available ? { available: true } : {}),
 		...(decision ? { decision: true } : {}),
 	});
@@ -132,6 +172,7 @@ async function runList(ctx: CommandContext, deps: ModelsCommandDeps): Promise<nu
 					ok: true,
 					action: "list",
 					...(provider !== undefined ? { provider } : {}),
+					...(search !== undefined ? { search } : {}),
 					...(decision ? { type: "decision" } : {}),
 					count: models.length,
 					models,
@@ -155,7 +196,9 @@ export async function runModels(ctx: CommandContext, deps: ModelsCommandDeps = {
 		if (sub === "list" || sub === "ls") {
 			return await runList(ctx, deps);
 		}
-		throw new UsageError("Usage: autorag models list [--provider <id>] [--available] [--decision]");
+		throw new UsageError(
+			"Usage: autorag models list [--provider <id>] [--search <query>] [--available] [--decision]",
+		);
 	} catch (error) {
 		ctx.stderr(renderError(error, { json: ctx.json || ctx.flags.format === "json", debug: ctx.debug }));
 		return error instanceof UsageError ? 2 : 1;

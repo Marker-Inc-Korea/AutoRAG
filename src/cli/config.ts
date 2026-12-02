@@ -49,6 +49,12 @@ import {
 	SUPPORTED_MINSYNC_BM25_LANGUAGES,
 } from "../minsync/index.ts";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
+import {
+	OPENROUTER_PROVIDER_ID,
+	refreshOpenRouterCatalog,
+	registerOpenRouterDynamicCatalog,
+	registerUpstageProvider,
+} from "../providers/index.ts";
 import { MAX_FUSION_DEPTH, MAX_PER_RECORD, type RecordCutOptions } from "../retrieval/record-cut.ts";
 import {
 	DEFAULT_RERANK_PROVIDER,
@@ -192,7 +198,7 @@ export interface VisualParseGateCliConfig {
 export interface VisualParseExtractorCliConfig {
 	/** Extraction engine for visually-rich pages: `"vlm"` (vision LLM) or `"ocr"` (local OCR). */
 	kind: "vlm" | "ocr";
-	/** Vision chat model reference (required when `kind` is `"vlm"`). */
+	/** Vision chat model reference for `kind: "vlm"`. Default: `dazzi` / `z-ai/glm-5.3-flash` (needs the Dazzi Models sign-in). */
 	model?: AgentModelConfig;
 	/** Local OCR engine when `kind` is `"ocr"` (`"auto"` | `"kordoc"` | `"tesseract"`). */
 	engine?: "auto" | "kordoc" | "tesseract";
@@ -209,7 +215,7 @@ export interface VisualParseOcrCliConfig {
 	 * or `"vlm"` (generic remote vision model used as an OCR transcriber).
 	 */
 	engine?: "auto" | "kordoc" | "tesseract" | "api" | "vlm";
-	/** Remote OCR model reference when `engine` is `"api"` (official OCR API) or `"vlm"` (vision chat model). */
+	/** Remote OCR model reference: required when `engine` is `"api"` (official OCR API); for `"vlm"` (vision chat model) it defaults to the extractor's model, else `dazzi` / `z-ai/glm-5.3-flash`. */
 	model?: AgentModelConfig;
 	/** Document languages for local OCR; inherits global `languages` when omitted. */
 	languages?: LanguageTag[];
@@ -1832,9 +1838,6 @@ export function normalizeVisualParseConfig(raw: unknown, path = "visualParse"): 
 			const parsedModel = modelReference(extRecord.model, `${path}.extractor.model`);
 			if (parsedModel !== undefined) extractor.model = parsedModel;
 		}
-		if (extractor.kind === "vlm" && extractor.model === undefined && out.enabled !== false) {
-			throw new ConfigError(`${path}.extractor.model is required when ${path}.extractor.kind is "vlm"`);
-		}
 		if (extRecord.engine !== undefined) {
 			if (typeof extRecord.engine !== "string" || VISUAL_PARSE_LOCAL_OCR_ENGINES[extRecord.engine] !== true) {
 				throw new ConfigError(`${path}.extractor.engine must be "auto", "kordoc", or "tesseract"`);
@@ -1880,7 +1883,7 @@ export function normalizeVisualParseConfig(raw: unknown, path = "visualParse"): 
 				const parsedModel = modelReference(ocrRecord.model, `${path}.ocr.model`);
 				if (parsedModel !== undefined) ocr.model = parsedModel;
 			}
-			if ((ocr.engine === "vlm" || ocr.engine === "api") && ocr.model === undefined && out.enabled !== false) {
+			if (ocr.engine === "api" && ocr.model === undefined && out.enabled !== false) {
 				throw new ConfigError(`${path}.ocr.model is required when ${path}.ocr.engine is "${ocr.engine}"`);
 			}
 			if (ocrRecord.languages !== undefined) {
@@ -2201,12 +2204,15 @@ function getModelRuntime(agentDir: string): Promise<ModelRuntime> {
 	if (cached !== undefined) return cached;
 	const created = (async () => {
 		if (environmentOnly) {
-			return ModelRuntime.create({
+			const envRuntime = await ModelRuntime.create({
 				credentials: new InMemoryCredentialStore(),
 				modelsPath: null,
 				allowModelNetwork: false,
 				refreshOnCreate: false,
 			});
+			await registerOpenRouterDynamicCatalog(envRuntime);
+			await registerUpstageProvider(envRuntime);
+			return envRuntime;
 		}
 		const runtime = await ModelRuntime.create({
 			authPath: join(agentDir, "auth.json"),
@@ -2217,6 +2223,8 @@ function getModelRuntime(agentDir: string): Promise<ModelRuntime> {
 		// resolves; the cache-only refresh below loads the persisted catalog
 		// snapshot and never touches the network.
 		await registerDazziProvider(runtime);
+		await registerOpenRouterDynamicCatalog(runtime);
+		await registerUpstageProvider(runtime);
 		return runtime;
 	})();
 	modelRuntimeCache.set(cacheKey, created);
@@ -2245,6 +2253,16 @@ async function refreshDazziCatalogIfMissing(
 	await refreshDazziCatalog(runtime, agentDir);
 }
 
+async function refreshOpenRouterCatalogIfMissing(
+	runtime: ModelRuntime,
+	reference: AgentModelConfig | undefined,
+): Promise<void> {
+	if (reference === undefined || reference.provider !== OPENROUTER_PROVIDER_ID) return;
+	if (isConfiguredEndpoint(reference)) return;
+	if (runtime.getModel(OPENROUTER_PROVIDER_ID, reference.id) !== undefined) return;
+	await refreshOpenRouterCatalog(runtime);
+}
+
 export async function resolveModel(config: CliConfig, options: ResolveAgentModelOptions = {}): Promise<Model<Api>> {
 	if (!config.model) {
 		throw new ConfigError(
@@ -2253,6 +2271,7 @@ export async function resolveModel(config: CliConfig, options: ResolveAgentModel
 	}
 	const runtime = options.runtime ?? (await getModelRuntime(resolveAgentDir(options)));
 	await refreshDazziCatalogIfMissing(runtime, config.model, resolveAgentDir(options));
+	await refreshOpenRouterCatalogIfMissing(runtime, config.model);
 	return resolveRegisteredModel(runtime, config.model);
 }
 
@@ -2468,6 +2487,7 @@ async function resolveAgentModelCore(
 	const runtime = options.runtime ?? (await getModelRuntime(resolveAgentDir(options)));
 	const modelRef = config.model;
 	await refreshDazziCatalogIfMissing(runtime, modelRef, resolveAgentDir(options));
+	await refreshOpenRouterCatalogIfMissing(runtime, modelRef);
 
 	// 1. Explicit OpenAI-compatible endpoint in config wins over pi credentials.
 	if (modelRef !== undefined && isConfiguredEndpoint(modelRef)) {

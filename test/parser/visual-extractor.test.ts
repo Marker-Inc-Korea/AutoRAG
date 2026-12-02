@@ -118,6 +118,85 @@ describe("visual page extractors (VLM & OCR)", () => {
 		expect(wire).toContain("tokenizer: cl100k_base");
 	});
 
+	it("sends one stable sessionId on every page call, as OpenCode-routed models require", async () => {
+		const sessionIds: Array<string | undefined> = [];
+		const complete = vi.fn(
+			async (model: Model<Api>, _context: unknown, options?: { sessionId?: string }): Promise<AssistantMessage> => {
+				sessionIds.push(options?.sessionId);
+				return {
+					role: "assistant",
+					content: [{ type: "text", text: "ok" }],
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					usage: {
+						input: 1,
+						output: 1,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 2,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+					stopReason: "stop",
+					timestamp: Date.now(),
+				};
+			},
+		);
+		const extractor = createVlmVisualPageExtractor({ model: fakeVisionChatModel(), apiKey: "k", complete });
+		const image = { data: samplePng, mimeType: "image/png" as const };
+		await extractor.extract({ virtualPath: "/docs/a.pdf", page: 1, image });
+		await extractor.extract({ virtualPath: "/docs/a.pdf", page: 2, image });
+		expect(sessionIds[0]).toMatch(/^autorag-visual-/u);
+		expect(sessionIds[1]).toBe(sessionIds[0]);
+	});
+
+	it("asks reasoning models for minimal reasoning and leaves other models' options alone", async () => {
+		const seen: Array<{ model: string; reasoning?: string }> = [];
+		const complete = vi.fn(
+			async (
+				model: Model<Api>,
+				_context: unknown,
+				options?: { reasoning?: "minimal" },
+			): Promise<AssistantMessage> => {
+				seen.push({
+					model: model.id,
+					...(options?.reasoning !== undefined ? { reasoning: options.reasoning } : {}),
+				});
+				return {
+					role: "assistant",
+					content: [{ type: "text", text: "ok" }],
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					usage: {
+						input: 1,
+						output: 1,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 2,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+					stopReason: "stop",
+					timestamp: Date.now(),
+				};
+			},
+		);
+		const image = { data: samplePng, mimeType: "image/png" as const };
+		const reasoner = { ...fakeVisionChatModel(), id: "reasoner", reasoning: true };
+		const plain = { ...fakeVisionChatModel(), id: "plain", reasoning: false };
+		await createVlmVisualPageExtractor({ model: reasoner, apiKey: "k", complete }).extract({
+			virtualPath: "/docs/a.pdf",
+			page: 1,
+			image,
+		});
+		await createVlmVisualPageExtractor({ model: plain, apiKey: "k", complete }).extract({
+			virtualPath: "/docs/a.pdf",
+			page: 1,
+			image,
+		});
+		expect(seen).toEqual([{ model: "reasoner", reasoning: "minimal" }, { model: "plain" }]);
+	});
+
 	it("rejects a non-vision chat model for VLM extraction", () => {
 		const textOnlyModel: Model<Api> = { ...fakeVisionChatModel(), input: ["text"] };
 		expect(() => createVlmVisualPageExtractor({ model: textOnlyModel, apiKey: "k" })).toThrow(/image|vision/i);

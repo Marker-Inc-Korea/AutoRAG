@@ -9,19 +9,19 @@ Third-party production dependencies:
 @bubblyworld/xgboost-ts@1.0.0
 License: Apache-2.0
 
-@earendil-works/pi-agent-core@1.5.2
+@earendil-works/pi-agent-core@1.7.0
 License: MIT
 
-@earendil-works/pi-ai@1.5.2
+@earendil-works/pi-ai@1.7.0
 License: MIT
 
-@earendil-works/pi-coding-agent@1.5.2
+@earendil-works/pi-coding-agent@1.7.0
 License: MIT
 
-@earendil-works/pi-tui@1.5.2
+@earendil-works/pi-tui@1.7.0
 License: MIT
 
-@llblab/pi-telegram@0.59.1
+@llblab/pi-telegram@0.60.1
 License: MIT
 
 @modelcontextprotocol/server@2.4.0
@@ -60,7 +60,7 @@ License: MIT
 pdfjs-dist@6.4.299
 License: Apache-2.0
 
-pi-ask-user@0.17.0
+pi-ask-user@0.17.2
 License: MIT
 
 pi-discord-remote@0.2.4
@@ -78,7 +78,7 @@ License: BSD-3-Clause
 tesseract.js@7.0.0
 License: Apache-2.0
 
-typebox@1.3.37
+typebox@1.4.7
 License: MIT
 
 xlsx@0.20.3
