@@ -23,7 +23,8 @@ Supported tags: `ko`, `en`, `ja`, `zh-hans`, `zh-hant`, `fr`, `de`, `es`, `ru`, 
 | `.pptx` | built-in PPTX reader |
 | `.eml` | built-in mail reader |
 | `.txt` `.text` `.md` `.markdown` | plain text (CP949/EUC-KR aware) |
-| `.png` `.jpg` `.jpeg` `.webp` | `kordoc` image OCR, only when `parserOptions.ocr.enabled` is `true` |
+| `.png` `.jpg` `.jpeg` `.webp` | `kordoc` image OCR when `parserOptions.ocr.enabled` is `true`, or direct multimodal embedding under `native-multimodal:google/embeddinggemma-2` |
+| `.mp3` `.m4a` `.wav` `.flac` `.ogg` `.opus` `.aac` `.mp4` `.m4v` `.mov` `.mkv` `.webm` | direct multimodal time-window embedding, only when `native-multimodal:google/embeddinggemma-2` is configured and `ffmpeg` is available |
 
 `.bmp` and `.tiff` are not parsed: kordoc rejects both as unsupported. A file with no registered parser is not parsed. A source larger than the parse-size cap (default 50 MiB), or an image too small to OCR, is skipped with a `parser-skipped` diagnostic.
 
@@ -56,7 +57,7 @@ Image files and scanned PDF pages become searchable through one switch, `parserO
 
 The built-in model has no kana, han, Cyrillic, Thai, Arabic, or Devanagari characters and drops diacritics in accented Latin text, so those languages need Tesseract. Set `parserOptions.ocr.cachePath` to store the Tesseract models elsewhere, or `KORDOC_OFFLINE=1` to block the built-in model download. An explicit `parserOptions.kordoc.ocr` overrides the language-based choice.
 
-Photos and videos are also reachable through two paths that are not this switch: the `clawgallery` datasource and Jikji's media index (`jikji.enableMediaIndex`, file facts such as pixel size and format only). Video content is not searchable.
+Photos and videos are also reachable through two paths that are not this switch: the `clawgallery` datasource and Jikji's media index (`jikji.enableMediaIndex`, file facts such as pixel size and format only). With the multimodal embedder (`native-multimodal:google/embeddinggemma-2`) and `ffmpeg` on `PATH` (or `INL_FFMPEG`), standalone audio and video files are indexed as overlapping time windows (30 s windows every 25 s) into the shared dense vector space so text queries find them with their time range (`startSec`/`endSec`). Without that embedder they are not indexed. A text reranker cannot judge a window (it has no prose), so windows, and image hits without a visual mirror, are never cut by `rerank.topN`: they follow the reranked text candidates in the candidate list.
 
 ## Bounding and cancelling a parse
 

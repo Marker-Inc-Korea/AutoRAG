@@ -14,6 +14,7 @@ The fastest path is to hand a prompt to your coding agent: see [Agent skills](..
 | Requirement | Version | Notes |
 |---|---|---|
 | Operating system | macOS, Linux, Windows | Official support across the CLI, TUI, MCP server, and agent integrations. |
+| System memory | `>= 8 GB RAM` | Minimum required system memory. Machines with less than 8 GB of RAM are not officially supported. |
 | Node.js | `>=24.0.0` | The package's `engines` field requires Node 24. |
 | Bun | `>=1.2` | Optional; Bun can install and run the CLI instead of Node. |
 | Rust toolchain | optional | Only needed to auto-install Jikji from crates.io; without it, `jikji-unavailable` and Jikji discovery is skipped. |

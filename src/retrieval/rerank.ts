@@ -14,8 +14,9 @@
 
 import { API_PATH, PROVIDER_ID as DAZZI_PROVIDER_ID, resolveBaseUrl } from "../cloud/config.ts";
 import { DAZZI_LOGIN_REQUIRED_MESSAGE, readDazziLoginToken } from "../cloud/credential.ts";
+import { keepDirectHitsAfterRerank } from "../minsync/media-hit.ts";
 import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
-import type { RetrievalResult } from "./types.ts";
+import type { RetrievalDiagnostic, RetrievalResult } from "./types.ts";
 
 /** OpenRouter's production API root. */
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
@@ -368,5 +369,83 @@ export class OpenRouterReranker implements Reranker {
 			}
 		}
 		return reranked;
+	}
+}
+
+/**
+ * Single canonical reranking step shared by `AutoRAGAgent`, `RetrievalEngine`, `AutoRAGLite`, and MCP.
+ *
+ * Reranks only candidates that carry prose and preserves every prose-less direct multimodal hit
+ * (standalone image without a visual mirror, audio window, or video window) after the reranked text
+ * candidates via {@link keepDirectHitsAfterRerank}. Throws when the reranker is unavailable, fails, or
+ * returns empty for a non-empty pool; callers that degrade to a diagnostic use
+ * {@link rerankCandidatesWithFallback}.
+ */
+export async function rerankCandidates(
+	reranker: Reranker,
+	query: string,
+	candidates: readonly RetrievalResult[],
+	options: RerankOptions = {},
+): Promise<RetrievalResult[]> {
+	if (candidates.length === 0) return [];
+	const kept = await keepDirectHitsAfterRerank(candidates, async (textCandidates) => {
+		const descriptor = reranker.describe();
+		if (!descriptor.available) {
+			throw new Error(`reranker is unavailable: ${descriptor.reason ?? "unknown reason"}`);
+		}
+		return reranker.rerank(query, textCandidates, options);
+	});
+	if (kept.length === 0) {
+		throw new Error("reranker returned no results for a non-empty candidate pool");
+	}
+	return kept;
+}
+
+export interface RerankFallbackOptions extends RerankOptions {
+	/** Fallback cut applied to `candidates` when reranking is unavailable or throws. Defaults to returning `candidates`. */
+	readonly fallbackCut?: (candidates: readonly RetrievalResult[]) => RetrievalResult[];
+}
+
+/**
+ * Run {@link rerankCandidates} and degrade to a `rerank-failed` diagnostic plus the fallback cut when the
+ * reranker is unavailable or throws — a reranker outage never hides retrieved evidence.
+ */
+export async function rerankCandidatesWithFallback(
+	reranker: Reranker | undefined,
+	query: string,
+	candidates: readonly RetrievalResult[],
+	diagnostics: RetrievalDiagnostic[],
+	options: RerankFallbackOptions = {},
+): Promise<RetrievalResult[]> {
+	if (reranker === undefined || candidates.length === 0) return [...candidates];
+	const fallback = (): RetrievalResult[] =>
+		options.fallbackCut === undefined ? [...candidates] : options.fallbackCut(candidates);
+	const descriptor = reranker.describe();
+	if (!descriptor.available) {
+		const reason = descriptor.reason ?? "unknown reason";
+		diagnostics.push({
+			code: "rerank-failed",
+			severity: "warning",
+			message: `Reranker "${descriptor.name}" is configured but unavailable; merged order preserved: ${reason}`,
+			source: descriptor.name,
+			...(descriptor.reason !== undefined ? { reason: descriptor.reason } : {}),
+		});
+		return fallback();
+	}
+	try {
+		return await rerankCandidates(reranker, query, candidates, {
+			...(options.topN === undefined ? {} : { topN: options.topN }),
+			...(options.signal === undefined ? {} : { signal: options.signal }),
+		});
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		diagnostics.push({
+			code: "rerank-failed",
+			severity: "warning",
+			message: `Reranker "${descriptor.name}" failed and was skipped; merged order preserved: ${reason}`,
+			source: descriptor.name,
+			reason,
+		});
+		return fallback();
 	}
 }

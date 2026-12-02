@@ -2,7 +2,7 @@ import type { Embedder } from "./embedder.ts";
 
 /** MinSync's Node-API addon: the same engine, weights and cache as `minsync`'s `native:` embedder. */
 export const NATIVE_ADDON_PACKAGE = "@nomadamas/minsync-native";
-export const DEFAULT_NATIVE_MODEL_ID = "native:Qwen/Qwen3-Embedding-0.6B";
+export const DEFAULT_NATIVE_MODEL_ID = "native:google/embeddinggemma-2";
 /** Release the ~2.8 GB of weights after this much idle time in a long-lived host such as the TUI. */
 const IDLE_UNLOAD_SECONDS = 300;
 

@@ -20,6 +20,9 @@ export interface LedgerEvidenceInput {
 	readonly lineEnd?: number;
 	readonly pageStart?: number;
 	readonly pageEnd?: number;
+	readonly startSec?: number;
+	readonly endSec?: number;
+	readonly mediaKind?: "audio" | "video";
 	readonly section?: string;
 	readonly parserType?: string;
 	readonly documentType?: string;
@@ -44,6 +47,9 @@ const ledgerEntrySchema = Type.Object({
 	lineEnd: Type.Optional(Type.Number()),
 	pageStart: Type.Optional(Type.Number()),
 	pageEnd: Type.Optional(Type.Number()),
+	startSec: Type.Optional(Type.Number()),
+	endSec: Type.Optional(Type.Number()),
+	mediaKind: Type.Optional(Type.Union([Type.Literal("audio"), Type.Literal("video")])),
 	section: Type.Optional(Type.String()),
 	parserType: Type.Optional(Type.String()),
 	documentType: Type.Optional(Type.String()),
@@ -125,6 +131,9 @@ function toEvidenceRef(entry: LedgerEntry): AutoRAGEvidenceRef {
 		...(entry.lineEnd !== undefined ? { lineEnd: entry.lineEnd } : {}),
 		...(entry.pageStart !== undefined ? { pageStart: entry.pageStart } : {}),
 		...(entry.pageEnd !== undefined ? { pageEnd: entry.pageEnd } : {}),
+		...(entry.startSec !== undefined ? { startSec: entry.startSec } : {}),
+		...(entry.endSec !== undefined ? { endSec: entry.endSec } : {}),
+		...(entry.mediaKind !== undefined ? { mediaKind: entry.mediaKind } : {}),
 		...(entry.section !== undefined ? { section: entry.section } : {}),
 		...(entry.parserType !== undefined ? { parserType: entry.parserType } : {}),
 		...(entry.documentType !== undefined ? { documentType: entry.documentType } : {}),
@@ -242,6 +251,10 @@ export class EvidenceLedger {
 		const lineEnd = metadataNumber(metadata, "lineEnd");
 		const pageStart = metadataNumber(metadata, "pageStart");
 		const pageEnd = metadataNumber(metadata, "pageEnd");
+		const startSec = metadataNumber(metadata, "startSec");
+		const endSec = metadataNumber(metadata, "endSec");
+		const rawMediaKind = metadataString(metadata, "mediaKind");
+		const mediaKind = rawMediaKind === "audio" || rawMediaKind === "video" ? rawMediaKind : undefined;
 		const section = metadataString(metadata, "section");
 		const parserType = metadataString(metadata, "parserType");
 		const documentType = metadataString(metadata, "documentType");
@@ -256,6 +269,8 @@ export class EvidenceLedger {
 			...(lineNumber !== undefined ? { lineNumber } : {}),
 			...(lineEnd !== undefined ? { lineEnd } : {}),
 			...(pageStart !== undefined && pageEnd !== undefined ? { pageStart, pageEnd } : {}),
+			...(startSec !== undefined && endSec !== undefined ? { startSec, endSec } : {}),
+			...(mediaKind !== undefined ? { mediaKind } : {}),
 			...(section !== undefined ? { section } : {}),
 			...(parserType !== undefined ? { parserType } : {}),
 			...(documentType !== undefined ? { documentType } : {}),

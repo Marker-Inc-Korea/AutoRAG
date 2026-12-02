@@ -4,6 +4,7 @@ import { CsvParser } from "./csv.ts";
 import { EmlParser } from "./eml.ts";
 import { ImageMetadataParser } from "./image-metadata.ts";
 import { KordocParser, type KordocParserOptions } from "./kordoc.ts";
+import { MediaMetadataParser } from "./media-metadata.ts";
 import { BUILTIN_OCR_LANGUAGES, createTesseractOcrProvider, type OcrOptions } from "./ocr-engines.ts";
 import { PptxParser } from "./office.ts";
 import { PlainTextParser } from "./plain-text.ts";
@@ -19,6 +20,12 @@ export interface DefaultParserRegistryOptions {
 	 * they enter the parsed mirror for multimodal pixel embedding and/or Stage-2 VLM/OCR enrichment.
 	 */
 	readonly images?: boolean;
+	/**
+	 * Opt-in standalone audio and video indexing (`.mp3 .m4a .wav .flac .ogg .opus .aac`, `.mp4 .m4v .mov .mkv .webm`).
+	 * When true, {@link MediaMetadataParser} claims them so they enter the parsed mirror; with a multimodal
+	 * embedder MinSync then embeds time windows of the staged originals. Independent of `ocr`.
+	 */
+	readonly media?: boolean;
 	/** Global document languages; selects the OCR engine when OCR is enabled. */
 	readonly languages?: readonly LanguageTag[];
 	/**
@@ -93,6 +100,7 @@ export function createDefaultParserRegistry(options: DefaultParserRegistryOption
 		new PptxParser(),
 		new EmlParser(),
 		...(!ocrEnabled && options.images === true ? [new ImageMetadataParser()] : []),
+		...(options.media === true ? [new MediaMetadataParser()] : []),
 	];
 	return new ParserRegistry(parsers);
 }
