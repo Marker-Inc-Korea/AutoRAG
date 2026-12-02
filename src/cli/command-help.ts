@@ -305,6 +305,7 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"",
 		"Flags:",
 		"  --provider <id>  Restrict `list` to one provider",
+		"  --search <query> Filter `list` by model id, display name, or provider",
 		"  --available      With `list`, show only providers with configured credentials",
 		"  --decision       With `list`, show decision models (jev.backend / jev.model",
 		"                   candidates, e.g. openai/gpt-6-luna) instead of chat models;",

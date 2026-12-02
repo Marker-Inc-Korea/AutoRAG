@@ -4,6 +4,7 @@ import { createDefaultParserRegistry } from "../../src/parser/defaults.ts";
 import { ParseError } from "../../src/parser/errors.ts";
 import { KordocParser } from "../../src/parser/kordoc.ts";
 import { createDocxFixture, createNestedTableHwpxFixture } from "../fixtures/document-formats.ts";
+import { createMinimalPdfBuffer } from "../fixtures/minimal-pdf.ts";
 
 async function parseWith(virtualPath: string, bytes: Uint8Array) {
 	const registry = createDefaultParserRegistry();
@@ -74,6 +75,19 @@ describe("KordocParser structure fidelity", () => {
 		const parsed = await parseWith("/docs/note.docx", await createDocxFixture("docx body marker"));
 		expect(parsed.markdown).toContain("docx body marker");
 		expect(parsed.metadata).toMatchObject({ parser: "kordoc", format: "docx" });
+	});
+
+	it("runs on kordoc >= 4.25.37 and preserves per-page PDF text", async () => {
+		const parser = new KordocParser();
+		const match = /^(\d+)\.(\d+)\.(\d+)\+pages1$/.exec(parser.version);
+		expect(match, `unexpected KordocParser version: ${parser.version}`).not.toBeNull();
+		const [, major, minor, patch] = match!.map(Number);
+		const isAtLeast42537 = major > 4 || (major === 4 && (minor > 25 || (minor === 25 && patch >= 37)));
+		expect(isAtLeast42537, `expected kordoc >= 4.25.37, got ${parser.version}`).toBe(true);
+
+		const parsed = await parseWith("/docs/sample.pdf", createMinimalPdfBuffer("kordoc 4.25 PDF marker"));
+		expect(parsed.markdown).toContain("kordoc 4.25 PDF marker");
+		expect(parsed.metadata).toMatchObject({ parser: "kordoc", format: "pdf" });
 	});
 });
 

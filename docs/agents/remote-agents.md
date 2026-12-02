@@ -110,6 +110,29 @@ match the tunnel, which a vendor dialog reports only as "couldn't connect". It
 never types the owner token into the consent page and never prints it. Exposed
 write tools are a warning, not a failure.
 
+### Reach it through a Dazzi relay
+
+Instead of a tunnel you run yourself, `autorag-mcp` can dial out to a Dazzi relay and serve
+agents through an end-to-end encrypted channel. It works in any mode (stdio or `--http`) and
+needs no inbound port.
+
+```bash
+autorag-mcp --relay https://<relay> \
+  --relay-account-token <account token> \
+  --relay-agent-token <token the agent presents>
+```
+
+| Flag | Environment variable | Meaning |
+| --- | --- | --- |
+| `--relay URL` | `AUTORAG_RELAY_URL` | The relay to connect to. The other relay options need it. |
+| `--relay-account-token TOKEN` | `AUTORAG_RELAY_ACCOUNT_TOKEN` | Your account's bearer token for the relay. Required. |
+| `--relay-agent-token TOKEN` | `AUTORAG_RELAY_AGENT_TOKEN` | Bearer token a tunneled agent must present to this gateway. Required. |
+| `--relay-gateway-id ID` | `AUTORAG_RELAY_GATEWAY_ID` | The name this gateway is reachable as. Default `autorag-<hostname>`. |
+| `--relay-access-mode MODE` | `AUTORAG_RELAY_ACCESS_MODE` | `pii-redacted` (default) removes personal data from what leaves your machine; `full-access` does not. |
+
+A flag wins over its environment variable. The device identity is created on first use and kept
+owner-only at `$AUTORAG_HOME/relay-identity.json`.
+
 ## Per agent
 
 The vendor steps below come from each vendor's own documentation and were **not

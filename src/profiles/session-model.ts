@@ -4,6 +4,7 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { type CliConfig, resolveAgentModel, resolveConfigReadOnly } from "../cli/config.ts";
 import { PROVIDER_ID as DAZZI_PROVIDER_ID } from "../cloud/config.ts";
 import { registerDazziProvider } from "../cloud/provider.ts";
+import { registerOpenRouterDynamicCatalog, registerUpstageProvider } from "../providers/index.ts";
 import type { ProfileModel } from "./agent-factory.ts";
 
 /**
@@ -47,6 +48,8 @@ export async function openPlanRuntime(agentDir: string, env: NodeJS.ProcessEnv):
 		allowModelNetwork: false,
 	});
 	await registerDazziProvider(runtime, env);
+	await registerOpenRouterDynamicCatalog(runtime);
+	await registerUpstageProvider(runtime, env);
 	return runtime;
 }
 
