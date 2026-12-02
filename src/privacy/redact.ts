@@ -73,7 +73,7 @@ function looksLikeCredential(value: string): boolean {
 // A value ends at whitespace, a quote, or a closing bracket, so JSON/YAML/markdown structure survives masking.
 const PASSWORD_VALUE = String.raw`[^\s"'\x60,;)\]}>]`;
 /** `secret`, `secrets`, `client_secret_key`, `access_token_value`: the key ends at the credential word, not a longer identifier. */
-const KEY_TAIL = String.raw`(?:s|[_-]?(?:access[_-]?)?(?:key|token|value|string))?`;
+const KEY_TAIL = "(?:s|[_-]?(?:access[_-]?)?(?:key|token|value|string))?";
 
 const OTP_WORDS = [
 	"otp",
