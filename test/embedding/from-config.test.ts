@@ -3,10 +3,9 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEmbedderFromConfig, ensureInlDaemon, releaseEmbedders } from "../../src/embedding/index.ts";
 import { EMBEDDINGGEMMA2_PASSAGE_PREFIX, EMBEDDINGGEMMA2_QUERY_PREFIX } from "../../src/embedding/prefixes.ts";
-import { stubDenseHardware } from "../helpers/dense-hardware.ts";
 import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
 
 let servers: Server[] = [];
@@ -66,7 +65,6 @@ describe("createEmbedderFromConfig prefixes", () => {
 		let bin: string;
 		let pid: number | undefined;
 		beforeEach(async () => {
-			stubDenseHardware();
 			home = mkdtempSync(join(tmpdir(), "autorag-from-config-home-"));
 			bin = mkdtempSync(join(tmpdir(), "autorag-from-config-bin-"));
 			pid = (
@@ -79,7 +77,6 @@ describe("createEmbedderFromConfig prefixes", () => {
 			).pid;
 		}, 30_000);
 		afterEach(() => {
-			vi.unstubAllEnvs();
 			if (pid !== undefined) process.kill(pid, "SIGTERM");
 			rmSync(home, { recursive: true, force: true });
 			rmSync(bin, { recursive: true, force: true });
