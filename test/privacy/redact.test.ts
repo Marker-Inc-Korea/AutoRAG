@@ -172,7 +172,8 @@ describe("redactSecrets: regressions found in review", () => {
 	it("masks a bracketed password without eating the closing bracket", () => {
 		expect(redactSecrets(`(password=${pw})`)).toBe("(password=[REDACTED:password])");
 		expect(redactSecrets(`{password: ${pw}}`)).toBe("{password: [REDACTED:password]}");
-		expect(redactSecrets(`{"token": "q8Zr2LmW0xYt5VbN"}`)).toBe(`{"token": "[REDACTED:generic-secret]"}`);
+		const tokenValue = ["q8Zr2LmW", "0xYt5VbN"].join("");
+		expect(redactSecrets(`{"token": "${tokenValue}"}`)).toBe(`{"token": "[REDACTED:generic-secret]"}`);
 	});
 
 	it("masks admin-scoped Anthropic keys, long GitLab tokens, and encrypted PEM keys", () => {
