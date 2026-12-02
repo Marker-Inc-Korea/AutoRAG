@@ -9,16 +9,16 @@ Third-party production dependencies:
 @bubblyworld/xgboost-ts@1.0.0
 License: Apache-2.0
 
-@earendil-works/pi-agent-core@1.5.2
+@earendil-works/pi-agent-core@1.7.0
 License: MIT
 
-@earendil-works/pi-ai@1.5.2
+@earendil-works/pi-ai@1.7.0
 License: MIT
 
-@earendil-works/pi-coding-agent@1.5.2
+@earendil-works/pi-coding-agent@1.7.0
 License: MIT
 
-@earendil-works/pi-tui@1.5.2
+@earendil-works/pi-tui@1.7.0
 License: MIT
 
 @llblab/pi-telegram@0.60.1
