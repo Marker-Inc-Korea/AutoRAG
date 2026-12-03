@@ -1,4 +1,4 @@
-import type { Automation, AutomationEvent } from "./config.ts";
+import { type Automation, type AutomationEvent, filterSafeAutomationEvents } from "./config.ts";
 import { type AutomationRunRecord, type RunAutomationOptions, runAutomation } from "./run.ts";
 import { type RunAgentAutomationOptions, runAgentAutomation } from "./run-agent.ts";
 
@@ -35,10 +35,25 @@ export async function runRule(
 	events: readonly AutomationEvent[],
 	options: RunRuleOptions = {},
 ): Promise<AutomationRunRecord> {
-	if (automation.agent === undefined) return runAutomation(automation, events, options);
+	const safeEvents = filterSafeAutomationEvents(events, automation.paths);
+	if (events.length > 0 && safeEvents.length === 0) {
+		return {
+			id: automation.id,
+			startedAt: new Date().toISOString(),
+			durationMs: 0,
+			eventCount: 0,
+			filesOverflow: false,
+			exitCode: 0,
+			signal: null,
+			timedOut: false,
+			stdout: "",
+			stderr: "",
+		};
+	}
+	if (automation.agent === undefined) return runAutomation(automation, safeEvents, options);
 	const release = await acquireAgentSlot();
 	try {
-		return await runAgentAutomation(automation, events, options);
+		return await runAgentAutomation(automation, safeEvents, options);
 	} finally {
 		release();
 	}
