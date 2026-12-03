@@ -49,6 +49,7 @@ import {
 	SUPPORTED_MINSYNC_BM25_LANGUAGES,
 } from "../minsync/index.ts";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
+import { configureSecretRedaction, type SecretRedactionSettings } from "../privacy/index.ts";
 import {
 	OPENROUTER_PROVIDER_ID,
 	refreshOpenRouterCatalog,
@@ -140,6 +141,9 @@ export interface WebSearchCliConfig {
  * `auth.json`, and the hosted Dazzi Models `dazzi` backend uses the credential
  * stored by `/login`.
  */
+/** The `privacy` config section. See {@link SecretRedactionSettings}. */
+export type PrivacyCliConfig = SecretRedactionSettings;
+
 export interface JevCliConfig {
 	/**
 	 * `dazzi`, or a pi provider with decision models: `openrouter`, `openai`, `typesafe`,
@@ -348,6 +352,12 @@ export interface CliConfig {
 	rerank?: RerankConfig | false;
 	/** Opt-in visual-rich page gating (Bivia/Jev vision decision model) + VLM/OCR supplementary mirror extraction. */
 	visualParse?: VisualParseCliConfig | false;
+	/**
+	 * Secret masking (API keys, passwords, one-time codes). Off by default for the CLI, TUI, library and app, because
+	 * scanning costs time; on by default for the MCP server, which hands text to a remote agent.
+	 * `AUTORAG_REDACT_SECRETS=0|1` overrides both.
+	 */
+	privacy?: PrivacyCliConfig;
 	parserOptions?: Record<string, unknown>;
 	dupey?: {
 		enabled?: boolean;
@@ -1156,6 +1166,23 @@ const REFRESH_ALLOWLIST: Record<string, true> = {
 	schedule: true,
 };
 
+/** Validate the `privacy` config section. Both fields are optional booleans. */
+export function normalizePrivacyConfig(raw: unknown): PrivacyCliConfig {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw new ConfigError("Config field 'privacy' must be an object");
+	}
+	const record = raw as Record<string, unknown>;
+	const out: { redactSecrets?: boolean; redactSecretsMcp?: boolean } = {};
+	for (const [key, value] of Object.entries(record)) {
+		if (key !== "redactSecrets" && key !== "redactSecretsMcp") {
+			throw new ConfigError(`privacy.${key} is not a recognized field`);
+		}
+		if (typeof value !== "boolean") throw new ConfigError(`privacy.${key} must be true or false`);
+		out[key] = value;
+	}
+	return out;
+}
+
 /** Validate the `refresh` section and map it onto the agent option. */
 export function normalizeRefreshConfig(raw: unknown): AutoRAGRefreshLimits {
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -1284,6 +1311,9 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 	if (fileExcludePaths !== undefined) config.excludePaths = fileExcludePaths;
 	if (file.limits !== undefined) config.limits = normalizeLimitsConfig(file.limits);
 	if (file.refresh !== undefined) config.refresh = normalizeRefreshConfig(file.refresh);
+	if (file.privacy !== undefined) config.privacy = normalizePrivacyConfig(file.privacy);
+	// Masking is process-wide state read deep inside the mirror, embedder and agent, so a resolved config sets it.
+	configureSecretRedaction(config.privacy);
 	const normalized = normalizeIndexingConfig({
 		minSync: file.minSync as MinSyncMethodConfig | false | undefined,
 	});
@@ -2800,6 +2830,7 @@ export function writeDefaultConfig(
 	if (partial.excludePaths !== undefined) full.excludePaths = resolveExcludePaths(partial.excludePaths, workspacePath);
 	if (partial.limits !== undefined) full.limits = normalizeLimitsConfig(partial.limits);
 	if (partial.refresh !== undefined) full.refresh = normalizeRefreshConfig(partial.refresh);
+	if (partial.privacy !== undefined) full.privacy = normalizePrivacyConfig(partial.privacy);
 	if (partial.parserOptions) full.parserOptions = partial.parserOptions;
 	if (partial.visualParse !== undefined) {
 		full.visualParse = normalizeVisualParseConfig(partial.visualParse, "visualParse");

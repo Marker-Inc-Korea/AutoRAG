@@ -15,7 +15,9 @@ import { createHttpEmbedder } from "../../src/embedding/http-embedder.ts";
 import { loadMirrorIndex, syncParsedMirrors } from "../../src/mirror/index.ts";
 import { createDefaultParserRegistry } from "../../src/parser/index.ts";
 import { redactMessages, redactValue, withSecretRedaction } from "../../src/privacy/apply.ts";
+import { configureSecretRedaction } from "../../src/privacy/index.ts";
 import { OpenRouterReranker } from "../../src/retrieval/rerank.ts";
+import { useSecretRedaction } from "../helpers/secret-redaction.ts";
 
 // Built dynamically so no literal credential sits in test source.
 const ANTHROPIC_KEY = `sk-ant-api03-${"Zy9-".repeat(25)}AA`;
@@ -37,6 +39,8 @@ afterEach(() => {
 		rmSync(tempRoots.pop()!, { recursive: true, force: true });
 	}
 });
+
+useSecretRedaction();
 
 describe("redactMessages", () => {
 	it("masks user text, tool results and tool-call arguments, and reuses untouched messages", () => {
@@ -226,6 +230,29 @@ describe("indexing and retrieval redaction", () => {
 		expect(mirrored).not.toContain(OTP_EN);
 		expect(mirrored).toContain("[REDACTED:aws-access-token]");
 		expect(mirrored).toContain("[REDACTED:otp-code]");
+	});
+
+	it("re-parses an existing mirror when masking is turned on, and leaves it alone while it stays off", async () => {
+		const root = makeTempDir("autorag-privacy-toggle-");
+		const docs = join(root, "docs");
+		mkdirSync(docs, { recursive: true });
+		writeFileSync(join(docs, "notes.txt"), `Deploy notes\nAWS key: ${AWS_KEY}\n`);
+		const registry = createDefaultParserRegistry();
+		configureSecretRedaction(undefined);
+		await syncParsedMirrors({ root, searchPaths: [docs], registry });
+		const entry = loadMirrorIndex(root).entries["/docs/notes.txt"];
+		expect(readFileSync(entry!.outputPath, "utf8")).toContain(AWS_KEY);
+
+		// Still off: nothing to redo.
+		const again = await syncParsedMirrors({ root, searchPaths: [docs], registry });
+		expect(again.written).toBe(0);
+
+		configureSecretRedaction({ redactSecrets: true });
+		const redone = await syncParsedMirrors({ root, searchPaths: [docs], registry });
+		expect(redone.written).toBe(1);
+		const masked = readFileSync(loadMirrorIndex(root).entries["/docs/notes.txt"]!.outputPath, "utf8");
+		expect(masked).not.toContain(AWS_KEY);
+		expect(masked).toContain("[REDACTED:aws-access-token]");
 	});
 
 	it("masks secrets before posting to a remote HTTP embedder", async () => {

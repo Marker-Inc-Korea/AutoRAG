@@ -272,10 +272,60 @@ const RULES: readonly Rule[] = [
 	},
 ];
 
-/** Disables redaction when set to `0`, `false`, or `off`; for debugging only. */
-export function secretRedactionEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+/**
+ * Where AutoRAG is running decides the default. Everywhere (CLI, TUI, library, desktop app) masking is
+ * off, because scanning every chunk costs indexing and query time; the MCP server hands text to a
+ * remote agent, so it masks unless the user turns that off.
+ */
+export type SecretRedactionSurface = "default" | "mcp";
+
+/** The `privacy` section of the config file. Absent keys take the default of their surface. */
+export interface SecretRedactionSettings {
+	/** Mask secrets for the CLI, TUI, library and desktop app. Default `false`. */
+	readonly redactSecrets?: boolean;
+	/** Mask secrets in what the MCP server returns to a remote agent. Default `true`. */
+	readonly redactSecretsMcp?: boolean;
+}
+
+export const DEFAULT_REDACT_SECRETS = false;
+export const DEFAULT_REDACT_SECRETS_MCP = true;
+
+let processSurface: SecretRedactionSurface = "default";
+let configured: SecretRedactionSettings = {};
+
+/** Marks this process as the MCP server, so the paths it shares with the CLI follow the MCP default. */
+export function setSecretRedactionSurface(surface: SecretRedactionSurface): void {
+	processSurface = surface;
+}
+
+/**
+ * Records the `privacy` config section; `undefined` restores the defaults. Called when a config is
+ * resolved, so a reloaded config takes effect without a restart.
+ */
+export function configureSecretRedaction(settings: SecretRedactionSettings | undefined): void {
+	configured = settings ?? {};
+}
+
+function envOverride(env: Readonly<Record<string, string | undefined>>): boolean | undefined {
 	const value = env.AUTORAG_REDACT_SECRETS?.trim().toLowerCase();
-	return !(value === "0" || value === "false" || value === "off");
+	if (value === "0" || value === "false" || value === "off") return false;
+	if (value === "1" || value === "true" || value === "on") return true;
+	return undefined;
+}
+
+/**
+ * Whether secrets are masked on `surface` (default: the surface this process runs as).
+ * `AUTORAG_REDACT_SECRETS=0|false|off` or `=1|true|on` wins over the config file, which wins over the default.
+ */
+export function secretRedactionEnabled(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+	surface: SecretRedactionSurface = processSurface,
+): boolean {
+	const override = envOverride(env);
+	if (override !== undefined) return override;
+	return surface === "mcp"
+		? (configured.redactSecretsMcp ?? DEFAULT_REDACT_SECRETS_MCP)
+		: (configured.redactSecrets ?? DEFAULT_REDACT_SECRETS);
 }
 
 const GLOBAL_FLAGS = (flags: string) => (flags.includes("g") ? flags : `${flags}g`);

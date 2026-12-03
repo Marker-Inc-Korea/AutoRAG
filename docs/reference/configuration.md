@@ -12,7 +12,7 @@ The CLI and the TypeScript API read one JSON config file per run — by default 
 For a given setting, the first source that supplies a value wins:
 
 1. **Command-line flag** (`--search-paths`, `--workspace`, `--memory-path`, `--languages`, `--permission-mode`, `--model-provider`/`--model-id`).
-2. **Environment variable** (`AUTORAG_SEARCH_PATHS`, `AUTORAG_WORKSPACE`, `AUTORAG_MEMORY_PATH`, `AUTORAG_LANGUAGES`, `AUTORAG_PERMISSION_MODE`, `AUTORAG_MODEL_PROVIDER`/`AUTORAG_MODEL_ID`).
+2. **Environment variable** (`AUTORAG_REDACT_SECRETS`, `AUTORAG_SEARCH_PATHS`, `AUTORAG_WORKSPACE`, `AUTORAG_MEMORY_PATH`, `AUTORAG_LANGUAGES`, `AUTORAG_PERMISSION_MODE`, `AUTORAG_MODEL_PROVIDER`/`AUTORAG_MODEL_ID`).
 3. **Config file**.
 4. **Built-in default**.
 
@@ -46,6 +46,7 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `excludePaths` | `string[]` | `[]` | Files/dirs (absolute or workspace-relative, or a glob) omitted from local indexing |
 | `limits` | object | shipped defaults | Hard caps on retrieval, prefetch, and candidate lists |
 | `refresh` | object | shipped defaults | Refresh limits, retry tuning, and the watch schedule |
+| `privacy` | object | `{}` | Secret masking. Off for the CLI, TUI and app; on for the MCP server (see below) |
 | `datasources` | object | `{}` | Datasource skills: name → config or `boolean` |
 
 ### model
@@ -207,6 +208,23 @@ Unknown `limits.*` keys are rejected.
 | `schedule` | object | — | Watch schedule: `{ power, windows, days }` (see [Scheduling and exclusions](../indexing/scheduling-and-exclusions.md)) |
 
 `refresh.schedule` drives `autorag watch`; the `--power`/`--window`/`--days` flags override it. Invalid schedule values raise a `ConfigError` carrying the underlying validation message.
+
+### privacy
+
+Masks API keys, passwords, tokens and one-time codes, replacing each with `[REDACTED:<rule>]` (for example
+`[REDACTED:github-token]`). Surrounding text such as the key name is kept. Scanning every chunk costs indexing and
+query time, so it is off unless you turn it on, except where text leaves for a remote agent.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `redactSecrets` | `boolean` | `false` | Mask for the CLI, TUI, library and desktop app: what the parsed mirror and connector chunks store, and what goes to a model (chat, embedding, rerank, decision, visual parsing) |
+| `redactSecretsMcp` | `boolean` | `true` | Mask what the MCP server returns to a remote agent, and what the server process itself indexes or sends to a model |
+
+`AUTORAG_REDACT_SECRETS=1` (or `true`, `on`) forces masking on and `=0` (or `false`, `off`) forces it off, for every surface,
+ahead of the file. Turning masking on or off re-parses the parsed mirror once, because the stored markdown changes.
+
+Text is masked, not pixels. A page image sent to a vision model (`visualParse`) leaves as is; only the text read from it
+is masked afterwards. Use a local vision model if the images themselves must not leave the machine.
 
 ### parserOptions
 

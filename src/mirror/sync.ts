@@ -431,7 +431,12 @@ function parseFingerprint(options: ParsedMirrorSyncOptions): string {
 	return createHash("sha256")
 		.update(
 			JSON.stringify(
-				stable({ format: 1, redact: secretRedactionEnabled(), parser: outputParserOptions(options.parserOptions) }),
+				// `redact` joins the fingerprint only when on, so an install that never turned it on keeps its mirrors.
+				stable({
+					format: 1,
+					...(secretRedactionEnabled() ? { redact: true } : {}),
+					parser: outputParserOptions(options.parserOptions),
+				}),
 			),
 		)
 		.digest("hex");

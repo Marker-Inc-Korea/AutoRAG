@@ -26,6 +26,7 @@ import { ParserRegistry } from "../../src/parser/registry.ts";
 import { type ParseInput, type ParseOutput, Parser } from "../../src/parser/types.ts";
 import type { VisualPageExtractor } from "../../src/parser/visual-extractor.ts";
 import type { VisualPageGate } from "../../src/parser/visual-gate.ts";
+import { useSecretRedaction } from "../helpers/secret-redaction.ts";
 
 class StubPagedPdfParser extends Parser {
 	readonly name = "stub-pdf";
@@ -64,6 +65,8 @@ beforeEach(() => {
 afterEach(() => {
 	rmSync(root, { recursive: true, force: true });
 });
+
+useSecretRedaction();
 
 describe("visual-rich page gating and multi-mirror incremental sync", () => {
 	it("gates per page, creates a second visual mirror for visually rich pages only, and reuses cache incrementally", async () => {

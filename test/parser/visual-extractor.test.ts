@@ -1,6 +1,7 @@
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vitest";
 import { createOcrVisualPageExtractor, createVlmVisualPageExtractor } from "../../src/parser/visual-extractor.ts";
+import { useSecretRedaction } from "../helpers/secret-redaction.ts";
 
 function fakeVisionChatModel(): Model<Api> {
 	return {
@@ -16,6 +17,8 @@ function fakeVisionChatModel(): Model<Api> {
 		maxTokens: 8192,
 	};
 }
+
+useSecretRedaction();
 
 describe("visual page extractors (VLM & OCR)", () => {
 	const samplePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);

@@ -8,6 +8,7 @@ vi.mock("@earendil-works/pi-ai/compat", async (importOriginal) => ({
 }));
 
 import { createModelVersionDiffCompleter } from "../../src/dupey/version-diff.ts";
+import { useSecretRedaction } from "../helpers/secret-redaction.ts";
 
 const model = {
 	id: "m",
@@ -21,6 +22,8 @@ const model = {
 	contextWindow: 8000,
 	maxTokens: 256,
 } satisfies Model<Api>;
+
+useSecretRedaction();
 
 describe("version-diff summary completer", () => {
 	beforeEach(() => {

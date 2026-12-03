@@ -5,6 +5,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AutoRAGLite } from "../../src/core.ts";
 import { type AutoRAGMcpServerOptions, createAutoRAGMcpServer } from "../../src/mcp/server.ts";
+import { configureSecretRedaction } from "../../src/privacy/index.ts";
 
 const roots: string[] = [];
 
@@ -110,6 +111,8 @@ interface FakeOptions {
 	readonly statusDiagnostics?: readonly unknown[];
 	/** Diagnostics `searchSelected` reports (default: none). */
 	readonly retrievalDiagnostics?: readonly unknown[];
+	/** Text of the one search hit (default: a refund-policy sentence). */
+	readonly hitContent?: string;
 }
 
 function fakeLite(options: FakeOptions): {
@@ -168,7 +171,7 @@ function fakeLite(options: FakeOptions): {
 						source: "docs/refund-policy.md",
 						score: 0.9,
 						metadata: { method: "minsync" },
-						content: "Refund exceptions require director approval before payout.",
+						content: options.hitContent ?? "Refund exceptions require director approval before payout.",
 					},
 				],
 				diagnostics: options.retrievalDiagnostics ?? [],
@@ -1191,5 +1194,62 @@ describe("AutoRAG Lite MCP server", () => {
 			await client.close();
 			await server.close();
 		});
+	});
+});
+
+describe("secret masking in what the MCP server returns", () => {
+	// Built at runtime so no literal credential sits in test source.
+	const GITHUB_KEY = `ghp_${"aB3dE6gH9k".repeat(3)}abcdef`;
+	const hitContent = `deploy notes\nGITHUB_TOKEN=${GITHUB_KEY}\nrefund policy stays the same`;
+	const saved = process.env.AUTORAG_REDACT_SECRETS;
+
+	afterEach(() => {
+		configureSecretRedaction(undefined);
+		if (saved === undefined) delete process.env.AUTORAG_REDACT_SECRETS;
+		else process.env.AUTORAG_REDACT_SECRETS = saved;
+	});
+
+	async function searchOnce(): Promise<{ structured: string; text: string }> {
+		const { lite } = fakeLite({ workspacePath: workspace(true), hitContent });
+		const { client, server } = await connectedServer(lite);
+		try {
+			const result = await client.callTool({ name: "autorag.search", arguments: { query: "refund" } });
+			const text = (result.content as Array<{ type: string; text?: string }>)
+				.map((block) => block.text ?? "")
+				.join("\n");
+			return { structured: JSON.stringify(result.structuredContent), text };
+		} finally {
+			await client.close();
+			await server.close();
+		}
+	}
+
+	it("masks a secret in a hit by default, in the structured result and in the text block alike", async () => {
+		delete process.env.AUTORAG_REDACT_SECRETS;
+		const { structured, text } = await searchOnce();
+		for (const body of [structured, text]) {
+			expect(body).not.toContain(GITHUB_KEY);
+			expect(body).toContain("[REDACTED:github-token]");
+			expect(body).toContain("refund policy stays the same");
+		}
+	});
+
+	it("masks even when the CLI's own switch is off, because the server answers a remote agent", async () => {
+		delete process.env.AUTORAG_REDACT_SECRETS;
+		configureSecretRedaction({ redactSecrets: false });
+		expect((await searchOnce()).structured).not.toContain(GITHUB_KEY);
+	});
+
+	it("returns the text as is when the user turns it off with privacy.redactSecretsMcp", async () => {
+		delete process.env.AUTORAG_REDACT_SECRETS;
+		configureSecretRedaction({ redactSecretsMcp: false });
+		const { structured, text } = await searchOnce();
+		expect(structured).toContain(GITHUB_KEY);
+		expect(text).toContain(GITHUB_KEY);
+	});
+
+	it("returns the text as is when AUTORAG_REDACT_SECRETS=0", async () => {
+		process.env.AUTORAG_REDACT_SECRETS = "0";
+		expect((await searchOnce()).structured).toContain(GITHUB_KEY);
 	});
 });
