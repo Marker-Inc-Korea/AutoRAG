@@ -270,6 +270,7 @@ export class RelayClient {
 					path: message.path,
 					headers: message.headers,
 					body: decodedBody,
+					...(message.principal === undefined ? {} : { principal: message.principal }),
 				}));
 			} catch (error) {
 				status = 500;

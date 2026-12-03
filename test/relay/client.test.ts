@@ -102,4 +102,41 @@ describe("relay client", () => {
 		await expect(agent.client.callPeer("ghost", "t", "m", {})).rejects.toThrow(/not online/);
 		await expect(agent.client.callPeer("gateway", "t", "m", {})).rejects.toThrow("boom");
 	});
+
+	it("hands the relay's principal on a tunnelled request to the HTTP handler", async () => {
+		const relay = new FakeRelay();
+		const { client } = makeClient(relay, "gw");
+		const seen: unknown[] = [];
+		client.onHttpTunnel(async (request) => {
+			seen.push(request.principal);
+			return { status: 200, headers: {}, body: "ok" };
+		});
+		await client.connect();
+		const principal = { kind: "oauth-grant", grantId: "g_1", clientId: "c", clientName: "Claude" };
+		const socket = (client as unknown as { socket: WebSocketLike }).socket;
+		socket.onmessage?.({
+			data: JSON.stringify({
+				type: "tunnel_http_req",
+				reqId: "r1",
+				method: "POST",
+				path: "/mcp",
+				headers: {},
+				bodyBase64: "",
+				principal,
+			}),
+		});
+		socket.onmessage?.({
+			data: JSON.stringify({
+				type: "tunnel_http_req",
+				reqId: "r2",
+				method: "POST",
+				path: "/mcp",
+				headers: {},
+				bodyBase64: "",
+			}),
+		});
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(seen).toEqual([principal, undefined]);
+		client.close();
+	});
 });

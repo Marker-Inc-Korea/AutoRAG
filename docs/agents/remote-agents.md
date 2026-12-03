@@ -118,21 +118,38 @@ agents through an end-to-end encrypted channel. It works in any mode (stdio or `
 needs no inbound port.
 
 ```bash
-autorag-mcp --relay https://<relay> \
-  --relay-account-token <account token> \
-  --relay-agent-token <token the agent presents>
+autorag-mcp --relay https://<relay> --relay-account-token <account token>
 ```
 
 | Flag | Environment variable | Meaning |
 | --- | --- | --- |
 | `--relay URL` | `AUTORAG_RELAY_URL` | The relay to connect to. The other relay options need it. |
 | `--relay-account-token TOKEN` | `AUTORAG_RELAY_ACCOUNT_TOKEN` | Your account's bearer token for the relay. Required. |
-| `--relay-agent-token TOKEN` | `AUTORAG_RELAY_AGENT_TOKEN` | Bearer token a tunneled agent must present to this gateway. Required. |
+| `--relay-agent-token TOKEN` | `AUTORAG_RELAY_AGENT_TOKEN` | Optional. Bearer token an agent presents on the per-gateway `/agent/<gateway id>/mcp` path. |
 | `--relay-gateway-id ID` | `AUTORAG_RELAY_GATEWAY_ID` | The name this gateway is reachable as. Default `autorag-<hostname>`. |
 | `--relay-access-mode MODE` | `AUTORAG_RELAY_ACCESS_MODE` | `pii-redacted` (default) removes personal data from what leaves your machine; `full-access` does not. |
+| `--relay-link-code` | | Print a one-time code that pairs an AI app with the running gateway, then exit. |
 
 A flag wins over its environment variable. The device identity is created on first use and kept
 owner-only at `$AUTORAG_HOME/relay-identity.json`.
+
+#### One address for every AI app
+
+Every AI app adds the same server URL, `https://<relay>/mcp`. The relay is an OAuth 2.1
+authorization server (discovery, dynamic client registration, client ID metadata documents,
+PKCE), so Claude, ChatGPT and Grok detect the sign-in on their own. When the app opens the
+relay's sign-in page, enter a code from the computer you want to connect:
+
+```bash
+# with the gateway above still running
+autorag-mcp --relay https://<relay> --relay-account-token <account token> --relay-link-code
+```
+
+The code lasts ten minutes and binds that app to this gateway. The gateway answers it with its
+own access mode (`pii-redacted` by default), read-only, and only on `/mcp`. While the computer is
+offline the relay still answers the MCP handshake with the last tool list, and tool calls return
+an error that says the computer is offline. `--relay-agent-token` is no longer needed for this
+path.
 
 ## Per agent
 
