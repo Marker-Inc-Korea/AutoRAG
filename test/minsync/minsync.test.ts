@@ -3066,13 +3066,13 @@ describe("MinSync version floor", () => {
 		await expect(resolveMinSyncBinary({ root, install: false })).resolves.toBe(current);
 	});
 
-	it("treats 0.7.6 as outdated: it predates the BM25 index and the bm25-only tier a low-spec machine uses", async () => {
-		const bm25Less = versionedBinary(join(root, "bm25-less-bin"), "0.7.6");
-		const bm25Capable = versionedBinary(join(root, "bm25-capable-bin"), "0.7.7");
-		process.env.PATH = [dirname(bm25Less), dirname(bm25Capable)].join(delimiter);
+	it("treats 0.7.8 as outdated: it predates the audio and video time windows", async () => {
+		const windowless = versionedBinary(join(root, "windowless-bin"), "0.7.8");
+		const windowing = versionedBinary(join(root, "windowing-bin"), "0.7.9");
+		process.env.PATH = [dirname(windowless), dirname(windowing)].join(delimiter);
 
-		await expect(resolveMinSyncBinary({ root, install: false })).resolves.toBe(bm25Capable);
-		expect(MINSYNC_VERSION).toBe("0.7.7");
+		await expect(resolveMinSyncBinary({ root, install: false })).resolves.toBe(windowing);
+		expect(MINSYNC_VERSION).toBe("0.7.9");
 	});
 
 	it("refuses an outdated binary instead of running it, naming its version", async () => {
