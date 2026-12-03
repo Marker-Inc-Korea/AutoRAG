@@ -19,7 +19,7 @@ The fastest path is to hand a prompt to your coding agent: see [Agent skills](..
 | Bun | `>=1.2` | Optional; Bun can install and run the CLI instead of Node. |
 | Rust toolchain | optional | Only needed to auto-install Jikji from crates.io; without it, `jikji-unavailable` and Jikji discovery is skipped. |
 
-No Java is required: document parsing for HWP/HWPX/HWPML, PDF, DOCX, and XLSX/XLS runs in-process through [kordoc](https://github.com/chrisryugj/kordoc).
+No Java is required: HWP/HWPX/HWPML, PDF, and DOCX are parsed in-process by [kordoc](https://github.com/chrisryugj/kordoc), and spreadsheets (XLSX/XLS/ODS) by the built-in SheetJS reader.
 
 Check the runtime before installing:
 
@@ -55,7 +55,7 @@ autorag --help          # prints the command list, exit 0
 autorag setup           # probes runtime and datasources, exit 0 when everything is ready
 ```
 
-`autorag setup` probes MinSync, the embedding backend (a configured remote endpoint, a running `inl serve` daemon, or MinSync's in-process engine), and every known datasource. When no config exists yet it writes a default one first, using `--search-paths` and `--workspace`. It exits 0 when every probe is ready and 1 when something is blocked. Add `--format json` for machine-readable output.
+`autorag setup` probes MinSync, the embedding backend (a configured remote endpoint or the `inl serve` daemon), and every known datasource. When no config exists yet it writes a default one first, using `--search-paths` and `--workspace`. It exits 0 when every probe is ready and 1 when something is blocked. Add `--format json` for machine-readable output.
 
 ```text
 setup: semantic
@@ -64,7 +64,7 @@ embedding: daemon (minsync/Qwen/Qwen3-Embedding-0.6B, 1024d)
   rss: skipped (not configured)
 ```
 
-**Note:** `autorag setup` only probes; it never starts the embedding daemon. Semantic search needs a running `inl serve` daemon or a configured remote `minSync.embedder`. The write-side setup (indexing, model configuration) is covered in [Quickstart](quickstart.md).
+**Note:** Semantic search needs the `inl serve` daemon or a configured remote `minSync.embedder`. When no daemon is running and no remote endpoint is configured, `autorag setup` starts `inl serve` (falling back to `minsync serve`) unless `minSync.autoInstall` is `false`; see [Embedding backends](../indexing/embedding-backends.md). The write-side setup (indexing, model configuration) is covered in [Quickstart](quickstart.md).
 
 ## Platform notes
 

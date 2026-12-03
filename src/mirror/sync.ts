@@ -81,6 +81,10 @@ export const DEFAULT_MIRROR_BATCH_SIZE = 25;
  */
 const PRODUCT_ARTIFACT_FILE_NAMES = new Set([".jikji_agent_map.md"]);
 
+function isOfficeLockFile(name: string): boolean {
+	return name.startsWith("~$");
+}
+
 const SKIP_DIR_NAMES = new Set([
 	".autorag",
 	".git",
@@ -626,7 +630,7 @@ async function syncWithRegistry(
 		diagnostics.push({
 			code: "mass-delete-suppressed",
 			severity: "warning",
-			message: `This refresh would remove ${staleCandidates.size} of ${indexedCount} indexed documents, more than the allowed ${Math.round(maxDeleteRatio * 100)}%; their mirrors were kept. If the sources are really gone, run a forced refresh.`,
+			message: `This refresh would remove ${staleCandidates.size} of ${indexedCount} indexed documents, more than the allowed ${Math.round(maxDeleteRatio * 100)}%; their mirrors were kept. If the sources are really gone, or their search root was removed from the config, set refresh.maxDeleteRatio to 1 for one refresh: it deletes them and re-parses only changed documents. A forced refresh also deletes them, but it re-parses and re-embeds every document.`,
 			source: "parsed-mirror",
 		});
 	const unknown = new Set<string>();
@@ -658,11 +662,16 @@ async function syncWithRegistry(
 		removeVisualMirror(options.root, entry.virtualPath);
 		if (reason === "parser-skipped")
 			await session.skip(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, reason);
-		else
-			await session.fail(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, diagnostic.code, {
+		else {
+			const stageError =
+				diagnostic.code === "source-read-failed" && diagnostic.reason
+					? `${diagnostic.code}:${diagnostic.reason}`
+					: diagnostic.code;
+			await session.fail(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, stageError, {
 				defer: reason === "parser-failed" || reason === "source-unreadable",
 				discard_output: true,
 			});
+		}
 	};
 	try {
 		const plan = await session.open({
@@ -1175,14 +1184,20 @@ export async function detectMirrorStaleness(options: ParsedMirrorSyncOptions): P
 		effectiveOptions.signal,
 	);
 	try {
-		const previous = mirrorIndexFromStage(
-			effectiveOptions.root,
-			await session.inspect({
-				stage: "parse",
-				source_id: "autorag-parsed-mirror",
-				output_root: join(parsedMirrorRoot(effectiveOptions.root), "files"),
-			}),
-		);
+		const inspect = await session.inspect({
+			stage: "parse",
+			source_id: "autorag-parsed-mirror",
+			output_root: join(parsedMirrorRoot(effectiveOptions.root), "files"),
+		});
+		const previous = mirrorIndexFromStage(effectiveOptions.root, inspect);
+		const readFailures = new Map<string, string | undefined>();
+		for (const item of inspect.failed) {
+			if (item.error === "source-read-failed") {
+				readFailures.set(item.key, undefined);
+			} else if (item.error.startsWith("source-read-failed:")) {
+				readFailures.set(item.key, item.error.slice("source-read-failed:".length) || undefined);
+			}
+		}
 		const recordedDuplicates = effectiveOptions.reuseRecordedDuplicateExclusions
 			? recordedDuplicateSources(previous, current)
 			: undefined;
@@ -1208,7 +1223,8 @@ export async function detectMirrorStaleness(options: ParsedMirrorSyncOptions): P
 		);
 		const diagnostics: ParsedMirrorDiagnostic[] = [];
 		for (const entry of current) {
-			const baseWork = work.has(mirrorStageKey(entry.virtualPath));
+			const key = mirrorStageKey(entry.virtualPath);
+			const baseWork = work.has(key);
 			const prev = previous.entries[entry.virtualPath];
 			const visualPending =
 				options.visualParse !== undefined &&
@@ -1218,6 +1234,20 @@ export async function detectMirrorStaleness(options: ParsedMirrorSyncOptions): P
 			const skip = previous.skipped?.[entry.virtualPath];
 			const known =
 				prev ?? (skip?.reason === "user-excluded" || skip?.reason === "source-unreadable" ? undefined : skip);
+			if (known === undefined && readFailures.has(key)) {
+				const readFailureErrno = readFailures.get(key);
+				diagnostics.push({
+					code: "stale-index",
+					severity: "warning",
+					source: entry.virtualPath,
+					reason: "source-read-failed",
+					message:
+						readFailureErrno !== undefined
+							? `Source ${entry.virtualPath} failed to read (${readFailureErrno}) during the last refresh; fix file readability before refreshing.`
+							: `Source ${entry.virtualPath} failed to read during the last refresh; fix file readability before refreshing.`,
+				});
+				continue;
+			}
 			const parser = registry.getForVirtualPath(entry.virtualPath)!;
 			const parserChanged =
 				prev !== undefined &&
@@ -1473,6 +1503,7 @@ async function collectFiles(state: WalkState, directory: string, depth: number):
 				continue;
 			}
 			if (!entry.isFile()) continue;
+			if (isOfficeLockFile(entry.name)) continue;
 			const extension = normalizeExtension(extname(entry.name));
 			if (!state.supportedExtensions.has(extension)) continue;
 			let fileStat: Awaited<ReturnType<typeof stat>>;

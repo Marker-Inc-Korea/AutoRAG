@@ -66,8 +66,8 @@ than latency.
 Start from a provider/model the current runtime can actually call. A Pi-usable
 ChatGPT, Claude, Gemini, or other authenticated subscription is valid; an
 installed CLI or subscription that Pi cannot invoke is not. For custom
-OpenAI-compatible endpoints, record the real wire API, base URL, and credential
-environment-variable name.
+OpenAI-compatible endpoints, record the real wire API and base URL, plus the
+credential environment-variable name when the provider uses one.
 
 Allowed `api` values:
 
@@ -78,7 +78,7 @@ Allowed `api` values:
 - `azure-openai-responses`
 
 If no callable setup can be established, ask the user for the provider, model
-id, API protocol, base URL when custom, and credential environment-variable
+id, API protocol, and any required base URL or credential environment-variable
 name. Do not invent provider identities or model ids.
 
 ## Propose and approve document roots
@@ -94,13 +94,27 @@ approval before indexing:
 | Windows | Documents, Downloads, Desktop shell folders | OneDrive document roots, user-named project docs |
 
 Supported parsed formats are `md`, `markdown`, `txt`, `text`, `pdf`, `docx`,
-`pptx`, `xlsx`, `xlsm`, `xlsb`, `xls`, `ods`, `csv`, `tsv`, `hwp`, `hwpx`, and `eml`. OCR for `jpg`, `jpeg`, `png`, `bmp`,
-and `tiff` is optional (`parserOptions.ocr.enabled`). Do not present legacy
+`pptx`, `xlsx`, `xlsm`, `xlsb`, `xls`, `ods`, `csv`, `tsv`, `hwp`, `hwpx`, and `eml`. OCR for `png`, `jpg`, `jpeg`,
+and `webp` is optional (`parserOptions.ocr.enabled`); `bmp` and `tiff` are not parsed. Do not present legacy
 `.doc` as a supported parsed format.
 
 Keep the first-run set small, usually one to three roots. Present a concrete
 proposal and require `yes`, a narrowed keep-list, a custom list, or `skip`
 before running `refresh`.
+
+### Cloud and network folders
+
+`autorag setup --format json` may list `cloudFolders`: cloud-sync and network
+folders on this machine (`kind` is `file-provider`, `cloud-files`, or
+`network`) that no `searchPaths` entry covers. Offer them as optional roots in
+the same proposal, and add one only after the user approves it.
+
+Each entry's `command` (`autorag init --search-paths <path>`) works only when
+no config exists yet. With an existing config, `init` refuses ("Config file
+already exists"), and `init --force` would replace the whole config with that
+single root. So when a config exists, never run the `command`: add the
+approved entry's `path` to the trusted config's `searchPaths` array, keep
+every existing entry, and then run `autorag refresh`.
 
 ## Initialize
 
@@ -124,8 +138,13 @@ or the local runtime already supplies the intended model. Inspect what pi can
 resolve with `autorag models list` (`--available` shows only providers with
 configured credentials); it never prints credential values.
 
-For a custom endpoint, add `api`, `baseUrl`, and `apiKeyEnv` to the single
-`model` object in the trusted config:
+For a custom endpoint, set `api` and `baseUrl` in the single `model` object in
+the trusted config. Set `apiKeyEnv` when the provider uses an environment
+variable for its API key. For `"provider": "dazzi"`, omit `apiKeyEnv` even with
+a custom endpoint. AutoRAG rejects that field for Dazzi and uses the credential
+saved by `/login`.
+
+This example configures an OpenRouter endpoint.
 
 ```json
 {
@@ -205,15 +224,12 @@ resolves in order:
 
 1. A configured remote endpoint (`minSync.embedder`), used for everything; no
    daemon is started and no local model is loaded.
-2. A running `inl serve` daemon (loopback only).
-   AutoRAG never starts it: run `inl serve --idle-timeout 0` yourself, as
-   a launchd/systemd service (see `docs/indexing/embedding-backends.md`), or press
-   Ctrl+Shift+E in `autorag tui`. `autorag setup` only reports whether it is
-   alive.
-3. MinSync's in-process engine, through the optional Node-API addon
-   `@nomadamas/minsync-native` (same engine and weights, so bit-for-bit
-   identical vectors; not bundled). Without a daemon and without the addon,
-   embedding fails with an error naming the missing package.
+2. The `inl serve` daemon (loopback only). When none is running and
+   `minSync.autoInstall` is not `false`, `autorag setup` starts one (falling
+   back to `minsync serve`) and the shared embedder starts one on demand. You
+   can also run `inl serve --idle-timeout 0` yourself, as a launchd/systemd
+   service (see `docs/indexing/embedding-backends.md`), or press
+   Ctrl+Shift+E in `autorag tui`.
 
 Override the embedder only when intentionally using a remote provider:
 
