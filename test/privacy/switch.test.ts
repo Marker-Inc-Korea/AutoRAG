@@ -29,26 +29,26 @@ describe("secret redaction switch", () => {
 	});
 
 	it("takes each surface's own config key, and the keys do not leak into each other", () => {
-		configureSecretRedaction({ redactSecrets: true });
+		configureSecretRedaction({ redact: true });
 		expect(secretRedactionEnabled({}, "default")).toBe(true);
 		expect(secretRedactionEnabled({}, "mcp")).toBe(true);
-		configureSecretRedaction({ redactSecretsMcp: false });
+		configureSecretRedaction({ redactMcp: false });
 		expect(secretRedactionEnabled({}, "default")).toBe(false);
 		expect(secretRedactionEnabled({}, "mcp")).toBe(false);
-		configureSecretRedaction({ redactSecrets: true, redactSecretsMcp: false });
+		configureSecretRedaction({ redact: true, redactMcp: false });
 		expect(secretRedactionEnabled({}, "default")).toBe(true);
 		expect(secretRedactionEnabled({}, "mcp")).toBe(false);
 	});
 
 	it("restores the defaults when the config no longer sets anything", () => {
-		configureSecretRedaction({ redactSecrets: true, redactSecretsMcp: false });
+		configureSecretRedaction({ redact: true, redactMcp: false });
 		configureSecretRedaction(undefined);
 		expect(secretRedactionEnabled({}, "default")).toBe(false);
 		expect(secretRedactionEnabled({}, "mcp")).toBe(true);
 	});
 
 	it("lets AUTORAG_REDACT_SECRETS override the config in both directions", () => {
-		configureSecretRedaction({ redactSecrets: false, redactSecretsMcp: true });
+		configureSecretRedaction({ redact: false, redactMcp: true });
 		for (const on of ["1", "true", "on", " ON "]) {
 			expect(secretRedactionEnabled({ AUTORAG_REDACT_SECRETS: on }, "default"), on).toBe(true);
 		}

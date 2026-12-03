@@ -217,8 +217,8 @@ query time, so it is off unless you turn it on, except where text leaves for a r
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `redactSecrets` | `boolean` | `false` | Mask for the CLI, TUI, library and desktop app: what the parsed mirror and connector chunks store, and what goes to a model (chat, embedding, rerank, decision, visual parsing) |
-| `redactSecretsMcp` | `boolean` | `true` | Mask what the MCP server returns to a remote agent, and what the server process itself indexes or sends to a model |
+| `redact` | `boolean` | `false` | Mask for the CLI, TUI, library and desktop app: what the parsed mirror and connector chunks store, and what goes to a model (chat, embedding, rerank, decision, visual parsing) |
+| `redactMcp` | `boolean` | `true` | Mask what the MCP server returns to a remote agent, and what the server process itself indexes or sends to a model |
 
 `AUTORAG_REDACT_SECRETS=1` (or `true`, `on`) forces masking on and `=0` (or `false`, `off`) forces it off, for every surface,
 ahead of the file. Turning masking on or off re-parses the parsed mirror once, because the stored markdown changes.

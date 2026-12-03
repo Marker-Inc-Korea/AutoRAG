@@ -6,6 +6,6 @@ import { configureSecretRedaction } from "../../src/privacy/index.ts";
  * Call at the top of a test file or describe block; the defaults come back after each test.
  */
 export function useSecretRedaction(): void {
-	beforeEach(() => configureSecretRedaction({ redactSecrets: true }));
+	beforeEach(() => configureSecretRedaction({ redact: true }));
 	afterEach(() => configureSecretRedaction(undefined));
 }

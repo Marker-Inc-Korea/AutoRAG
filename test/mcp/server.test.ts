@@ -1236,13 +1236,13 @@ describe("secret masking in what the MCP server returns", () => {
 
 	it("masks even when the CLI's own switch is off, because the server answers a remote agent", async () => {
 		delete process.env.AUTORAG_REDACT_SECRETS;
-		configureSecretRedaction({ redactSecrets: false });
+		configureSecretRedaction({ redact: false });
 		expect((await searchOnce()).structured).not.toContain(GITHUB_KEY);
 	});
 
-	it("returns the text as is when the user turns it off with privacy.redactSecretsMcp", async () => {
+	it("returns the text as is when the user turns it off with privacy.redactMcp", async () => {
 		delete process.env.AUTORAG_REDACT_SECRETS;
-		configureSecretRedaction({ redactSecretsMcp: false });
+		configureSecretRedaction({ redactMcp: false });
 		const { structured, text } = await searchOnce();
 		expect(structured).toContain(GITHUB_KEY);
 		expect(text).toContain(GITHUB_KEY);

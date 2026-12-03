@@ -247,7 +247,7 @@ describe("indexing and retrieval redaction", () => {
 		const again = await syncParsedMirrors({ root, searchPaths: [docs], registry });
 		expect(again.written).toBe(0);
 
-		configureSecretRedaction({ redactSecrets: true });
+		configureSecretRedaction({ redact: true });
 		const redone = await syncParsedMirrors({ root, searchPaths: [docs], registry });
 		expect(redone.written).toBe(1);
 		const masked = readFileSync(loadMirrorIndex(root).entries["/docs/notes.txt"]!.outputPath, "utf8");

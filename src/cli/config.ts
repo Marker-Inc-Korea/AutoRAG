@@ -1172,9 +1172,9 @@ export function normalizePrivacyConfig(raw: unknown): PrivacyCliConfig {
 		throw new ConfigError("Config field 'privacy' must be an object");
 	}
 	const record = raw as Record<string, unknown>;
-	const out: { redactSecrets?: boolean; redactSecretsMcp?: boolean } = {};
+	const out: { redact?: boolean; redactMcp?: boolean } = {};
 	for (const [key, value] of Object.entries(record)) {
-		if (key !== "redactSecrets" && key !== "redactSecretsMcp") {
+		if (key !== "redact" && key !== "redactMcp") {
 			throw new ConfigError(`privacy.${key} is not a recognized field`);
 		}
 		if (typeof value !== "boolean") throw new ConfigError(`privacy.${key} must be true or false`);

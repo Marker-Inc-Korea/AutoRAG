@@ -92,7 +92,7 @@ It is:
   the `/mcp` resource, codes are single use and live 60 s, access tokens 1 h, refresh tokens 30 d. The consent page
   throttles wrong owner tokens (5 per minute) and refuses framing (`x-frame-options: DENY`).
 - Request bodies over 1 MiB are refused.
-- Secrets in tool answers (API keys, passwords, one-time codes) are masked as `[REDACTED:<rule>]` before they reach the agent. Set `privacy.redactSecretsMcp` to `false` (or `AUTORAG_REDACT_SECRETS=0`) to turn that off; see [`privacy`](../reference/configuration.md#privacy).
+- Secrets in tool answers (API keys, passwords, one-time codes) are masked as `[REDACTED:<rule>]` before they reach the agent. Set `privacy.redactMcp` to `false` (or `AUTORAG_REDACT_SECRETS=0`) to turn that off; see [`privacy`](../reference/configuration.md#privacy).
 - Tokens are stateless HMACs, so a restart keeps them valid; there is no per-token revocation other than rotating the owner token.
 
 ### Check the URL before you paste it into a vendor dialog

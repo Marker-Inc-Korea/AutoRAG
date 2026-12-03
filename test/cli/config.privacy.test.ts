@@ -35,20 +35,20 @@ describe("privacy config", () => {
 	});
 
 	it("turns masking on for the CLI surface from the file", () => {
-		const config = resolveFrom({ privacy: { redactSecrets: true } });
-		expect(config.privacy).toEqual({ redactSecrets: true });
+		const config = resolveFrom({ privacy: { redact: true } });
+		expect(config.privacy).toEqual({ redact: true });
 		expect(secretRedactionEnabled({}, "default")).toBe(true);
 		expect(secretRedactionEnabled({}, "mcp")).toBe(true);
 	});
 
 	it("lets the user turn masking off for the MCP server", () => {
-		resolveFrom({ privacy: { redactSecretsMcp: false } });
+		resolveFrom({ privacy: { redactMcp: false } });
 		expect(secretRedactionEnabled({}, "mcp")).toBe(false);
 		expect(secretRedactionEnabled({}, "default")).toBe(false);
 	});
 
 	it("drops a setting that is removed from the file when the config is resolved again", () => {
-		resolveFrom({ privacy: { redactSecrets: true, redactSecretsMcp: false } });
+		resolveFrom({ privacy: { redact: true, redactMcp: false } });
 		resolveFrom({});
 		expect(secretRedactionEnabled({}, "default")).toBe(false);
 		expect(secretRedactionEnabled({}, "mcp")).toBe(true);
@@ -57,11 +57,11 @@ describe("privacy config", () => {
 	it("rejects anything but an object of two booleans", () => {
 		expect(() => normalizePrivacyConfig(true)).toThrow(ConfigError);
 		expect(() => normalizePrivacyConfig([])).toThrow(/must be an object/);
-		expect(() => normalizePrivacyConfig({ redactSecrets: "yes" })).toThrow(
-			/privacy.redactSecrets must be true or false/,
+		expect(() => normalizePrivacyConfig({ redact: "yes" })).toThrow(/privacy.redact must be true or false/);
+		expect(() => normalizePrivacyConfig({ redactSecrets: true })).toThrow(
+			/privacy.redactSecrets is not a recognized field/,
 		);
-		expect(() => normalizePrivacyConfig({ redact: true })).toThrow(/privacy.redact is not a recognized field/);
-		expect(() => resolveFrom({ privacy: { redactSecretsMcp: 1 } })).toThrow(ConfigError);
+		expect(() => resolveFrom({ privacy: { redactMcp: 1 } })).toThrow(ConfigError);
 		expect(normalizePrivacyConfig({})).toEqual({});
 	});
 });

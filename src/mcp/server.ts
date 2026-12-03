@@ -301,7 +301,7 @@ export interface AutoRAGMcpServerOptions {
 
 /**
  * Every tool answer leaves through here, on its way to a remote agent. Secrets are masked unless the user
- * turned that off (`privacy.redactSecretsMcp: false` or `AUTORAG_REDACT_SECRETS=0`); the MCP policy applies even
+ * turned that off (`privacy.redactMcp: false` or `AUTORAG_REDACT_SECRETS=0`); the MCP policy applies even
  * when this server is embedded in a process that runs as the CLI.
  */
 function jsonResult<T extends object>(value: T, isError = false) {

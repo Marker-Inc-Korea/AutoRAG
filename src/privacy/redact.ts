@@ -279,12 +279,17 @@ const RULES: readonly Rule[] = [
  */
 export type SecretRedactionSurface = "default" | "mcp";
 
-/** The `privacy` section of the config file. Absent keys take the default of their surface. */
+/**
+ * The `privacy` section of the config file. Absent keys take the default of their surface.
+ *
+ * The keys are named `redact` and `redactMcp`, not `redactSecrets`: the desktop app hides the value of any config key
+ * whose name contains "secret" (it treats it as a credential), which would turn these booleans into a placeholder.
+ */
 export interface SecretRedactionSettings {
 	/** Mask secrets for the CLI, TUI, library and desktop app. Default `false`. */
-	readonly redactSecrets?: boolean;
+	readonly redact?: boolean;
 	/** Mask secrets in what the MCP server returns to a remote agent. Default `true`. */
-	readonly redactSecretsMcp?: boolean;
+	readonly redactMcp?: boolean;
 }
 
 export const DEFAULT_REDACT_SECRETS = false;
@@ -324,8 +329,8 @@ export function secretRedactionEnabled(
 	const override = envOverride(env);
 	if (override !== undefined) return override;
 	return surface === "mcp"
-		? (configured.redactSecretsMcp ?? DEFAULT_REDACT_SECRETS_MCP)
-		: (configured.redactSecrets ?? DEFAULT_REDACT_SECRETS);
+		? (configured.redactMcp ?? DEFAULT_REDACT_SECRETS_MCP)
+		: (configured.redact ?? DEFAULT_REDACT_SECRETS);
 }
 
 const GLOBAL_FLAGS = (flags: string) => (flags.includes("g") ? flags : `${flags}g`);
