@@ -14,8 +14,10 @@ import { statSync } from "node:fs";
  * 0.7.7 is the first release with the BM25 index (`[bm25]`, `--mode bm25`) and the `bm25-only` hardware tier
  * (`embedder = "none"` and `sparse = "none"`, no model at all). 0.7.6 predates both and rejects that workspace, so
  * a low-spec machine, where AutoRAG picks that tier, could not index with it.
+ * 0.7.9 is the first release that indexes audio and video as overlapping time windows (`path#t=START,END`, chunk
+ * types `audio` and `video`). 0.7.8 and older leave those files out of the index, so a search never finds them.
  */
-export const MINSYNC_MIN_VERSION = "0.7.7";
+export const MINSYNC_MIN_VERSION = "0.7.9";
 
 /** `minsync --version` answers instantly; a binary that does not within this is treated as unprobeable. */
 const VERSION_PROBE_TIMEOUT_MS = 5_000;

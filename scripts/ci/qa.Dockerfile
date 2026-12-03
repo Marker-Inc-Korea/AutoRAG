@@ -16,8 +16,8 @@ ARG TARGETARCH
 # with MINSYNC_VERSION in src/minsync/installer.ts; the sha256 is the release asset digest. MinSync 0.6.0 and later
 # link glibc 2.43 (the release job runs on ubuntu-latest), so the base image must carry at least that: on Ubuntu 24.04
 # (glibc 2.39) `minsync` fails to start with "version `GLIBC_2.43' not found".
-ARG MINSYNC_VERSION=0.7.7
-ARG MINSYNC_SHA256=c5b184c4f5a563f8511b0e30034031451fd2ad71d2da506084980b0f362aeec5
+ARG MINSYNC_VERSION=0.7.9
+ARG MINSYNC_SHA256=f8de57637ad9208b904093a3556fc49796ae220f40944817c39cac0a217fa305
 RUN set -eu; \
 	if [ "${TARGETARCH:-amd64}" != "amd64" ]; then \
 		echo "MinSync ${MINSYNC_VERSION} publishes no Linux ${TARGETARCH} build; build this image with QA_PLATFORM=linux/amd64" >&2; \
