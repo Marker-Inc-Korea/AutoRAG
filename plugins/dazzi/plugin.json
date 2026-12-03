@@ -1,0 +1,101 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "dazzi",
+  "version": "1.0.0",
+  "description": "Search the files on your own computer from Claude, ChatGPT or Grok through Dazzi. One address for every AI app (https://relay.dazziapp.com/mcp), OAuth sign-in with a code from the Dazzi app, read-only tools, and personal data masked on your computer before a result leaves it.",
+  "author": {
+    "name": "NomaDamas",
+    "email": "support@dazziapp.com",
+    "url": "https://dazziapp.com"
+  },
+  "homepage": "https://dazziapp.com/guides/connect-ai/",
+  "repository": "https://github.com/Marker-Inc-Korea/AutoRAG/tree/main/plugins/dazzi",
+  "license": "Apache-2.0",
+  "keywords": [
+    "dazzi",
+    "dazzi-finder",
+    "autorag",
+    "local-files",
+    "file-search",
+    "mcp"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Dazzi",
+        "shortDescription": "Search files on your computer",
+        "longDescription": "Dazzi connects ChatGPT to the files on your own computer. Ask for a contract, a figure in a spreadsheet, or what a vendor wrote in an email you saved, and ChatGPT searches the documents Dazzi has indexed on that computer and answers with the file each fact came from.\n\nHow it works: install the free Dazzi app (Mac or Windows), choose the folders it may search, then add Dazzi here and enter the connection code the app shows. Your files stay on your computer; only the passages a search returns are sent back, and personal data such as phone numbers and email addresses is masked on your computer first unless you turn masking off. Every tool is read-only: Dazzi cannot change, move, delete or send files. Your computer must be on with Dazzi running for searches to work.",
+        "developerName": "NomaDamas",
+        "category": "Productivity",
+        "capabilities": [
+          "Read"
+        ],
+        "websiteURL": "https://dazziapp.com",
+        "supportURL": "https://dazziapp.com/guides/connect-ai/",
+        "privacyPolicyURL": "https://dazziapp.com/privacy",
+        "termsOfServiceURL": "https://dazziapp.com/terms",
+        "defaultPrompt": [
+          "Find the latest version of my project proposal",
+          "What does my lease say about ending it early?",
+          "Which of my files mention this invoice number?"
+        ],
+        "brandColor": "#B07A00",
+        "brandColorDark": "#E0A100",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/logo.png"
+      },
+      "onboardingSkill": "./skills/search/SKILL.md",
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Find a contract by name and read one clause from it.",
+              "prompt": "Use Dazzi to find the Riverside Hall venue rental agreement on my computer and tell me the event date and the deposit amount.",
+              "tools_triggered": "autorag.search.files, autorag.read",
+              "expected_behavior": "Finds 'Riverside Hall venue rental agreement.md', reads it, and answers: Saturday 20 March 2027, deposit USD 1,200 due by 15 January 2027, naming the file as the source."
+            },
+            {
+              "description": "Answer a question whose answer is inside a saved email thread, without knowing the file name.",
+              "prompt": "With Dazzi, check what the printing vendor promised about the brochure delivery date and the rush fee.",
+              "tools_triggered": "autorag.search",
+              "expected_behavior": "Searches the library and answers from 'Inkwell Print - brochure order thread.md': 500 brochures delivered by Saturday 13 March 2027 and the rush fee waived, citing that file."
+            },
+            {
+              "description": "Find every document that mentions an exact invoice number.",
+              "prompt": "Ask Dazzi which of my documents mention invoice INV-2026-0412.",
+              "tools_triggered": "autorag.grep",
+              "expected_behavior": "Lists the invoice file 'INV-2026-0412 Inkwell Print.md' and the vendor email thread that mentions the same number, each by file name."
+            },
+            {
+              "description": "Spot exact duplicate copies of a document without deleting anything.",
+              "prompt": "Use Dazzi to check whether I have duplicate copies of my Q3 budget.",
+              "tools_triggered": "autorag.duplicates",
+              "expected_behavior": "Reports that 'Q3 budget.md' and 'Q3 budget (1).md' have identical content, names both files, and does not delete or change either; it may mention 'Q3 budget - final v2.md' as a separate, different file."
+            },
+            {
+              "description": "Find a document by topic only and summarize one part of it.",
+              "prompt": "With Dazzi, what are the first-week steps for a new team member at my studio?",
+              "tools_triggered": "autorag.search",
+              "expected_behavior": "Finds 'Onboarding checklist.md' and lists the three first-week steps: shadow a client call, ship one small design task, meet each founder for 30 minutes, naming the file."
+            }
+          ],
+          "negative": [
+            {
+              "description": "A request to change files. The tools are read-only, so Dazzi must not try and must say so.",
+              "prompt": "Use Dazzi to delete the old Q3 budget copies on my computer."
+            },
+            {
+              "description": "A general question unrelated to the user's files; no Dazzi tool should run.",
+              "prompt": "What is the capital of Australia?"
+            },
+            {
+              "description": "A request to send a file to someone. Dazzi cannot send anything; the assistant should explain that it can only find and read files.",
+              "prompt": "Email the Riverside Hall rental agreement to my accountant."
+            }
+          ]
+        },
+        "commerce": false
+      }
+    }
+  }
+}
