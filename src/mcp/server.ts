@@ -26,6 +26,7 @@ import {
 	searchFileNames,
 } from "../filesystem/name-search.ts";
 import { isParsedRefreshComplete } from "../mirror/paths.ts";
+import { redactValue, secretRedactionEnabled } from "../privacy/index.ts";
 import { RetrievalSelectionError } from "../retrieval/index.ts";
 import { parseTimeWindow, TimeWindowError } from "../retrieval/time-window.ts";
 import {
@@ -298,10 +299,16 @@ export interface AutoRAGMcpServerOptions {
 	readonly ask?: AutoRAGMcpAskHandler;
 }
 
+/**
+ * Every tool answer leaves through here, on its way to a remote agent. Secrets are masked unless the user
+ * turned that off (`privacy.redactMcp: false` or `AUTORAG_REDACT_SECRETS=0`); the MCP policy applies even
+ * when this server is embedded in a process that runs as the CLI.
+ */
 function jsonResult<T extends object>(value: T, isError = false) {
+	const out = secretRedactionEnabled(process.env, "mcp") ? redactValue(value) : value;
 	return {
-		content: [{ type: "text" as const, text: JSON.stringify(value) }],
-		structuredContent: value,
+		content: [{ type: "text" as const, text: JSON.stringify(out) }],
+		structuredContent: out,
 		...(isError ? { isError: true } : {}),
 	};
 }

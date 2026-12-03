@@ -15,6 +15,7 @@ import {
 } from "../cli/config.ts";
 import { resolveAutoRAGHome } from "../config/home.ts";
 import { createAutoRAGLite } from "../core.ts";
+import { setSecretRedactionSurface } from "../privacy/index.ts";
 import { resolveRelayConfig, startRelay } from "../relay/runtime.ts";
 import { startMcpHttpServer } from "./http.ts";
 import { type PreflightResult, runPreflight } from "./preflight.ts";
@@ -181,6 +182,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 		return;
 	}
 	if (values.json === true) throw new Error("--json only applies with --check.");
+	// This process hands text to a remote agent, so the paths it shares with the CLI follow the MCP default
+	// (masking on, `privacy.redactMcp`) instead of the CLI's (off).
+	setSecretRedactionSurface("mcp");
 	const relayConfig = resolveRelayConfig(values, process.env);
 	const tools = parseTools(process.env.AUTORAG_MCP_TOOLS);
 	if (values.http !== true) {
