@@ -298,6 +298,21 @@ describe("AutoRAG Lite MCP server", () => {
 		await server.close();
 	});
 
+	it("states a title and every safety hint as an explicit boolean on each tool (app directory review)", async () => {
+		const { lite } = fakeLite({ workspacePath: workspace(true) });
+		const { client, server } = await connectedServer(lite);
+		const { tools } = await client.listTools();
+		for (const tool of tools) {
+			expect(typeof tool.title, tool.name).toBe("string");
+			for (const hint of ["readOnlyHint", "destructiveHint", "openWorldHint"] as const) {
+				expect(typeof tool.annotations?.[hint], `${tool.name} ${hint}`).toBe("boolean");
+			}
+			if (tool.annotations?.readOnlyHint === true) expect(tool.annotations.destructiveHint, tool.name).toBe(false);
+		}
+		await client.close();
+		await server.close();
+	});
+
 	it("omits mutating tools in read-only mode", async () => {
 		const { lite } = fakeLite({ workspacePath: workspace(true) });
 		const { client, server } = await connectedServer(lite, { readOnly: true });
