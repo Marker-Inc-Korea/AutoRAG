@@ -229,7 +229,24 @@ export class PiDecisionBackend implements JevBackend {
 	async judge(request: BackendRequest): Promise<BackendResponse> {
 		const runtime = this.runtime ?? (await decisionRuntimeFor(this.agentDir ?? getAgentDir()));
 		const catalog = runtime.getModelsOfType("classifier", this.name);
-		const template = catalog[0];
+		const template: ClassifierModel<ClassifierApi> | undefined =
+			catalog[0] ??
+			(this.name === "openrouter"
+				? ({
+						type: "classifier",
+						id: DECISION_PROVIDER_DEFAULT_MODELS.openrouter ?? "typesafe/jev-1.13",
+						name: "Jev 1.13",
+						api: "typesafe-system-one",
+						provider: "openrouter",
+						baseUrl: (this.env?.OPENROUTER_BASE_URL?.trim() || "https://openrouter.ai/api/v1").replace(
+							/\/+$/u,
+							"",
+						),
+						input: ["text", "image"],
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+						contextWindow: 65536,
+					} satisfies ClassifierModel<"typesafe-system-one">)
+				: undefined);
 		if (template === undefined) {
 			throw new BackendError(this.name, `HTTP 404: ${this.name} has no decision models in pi's model catalog`, 404);
 		}
