@@ -16,7 +16,8 @@ export interface RelayConfig {
 	readonly url: string;
 	readonly accountToken: string;
 	readonly gatewayId: string;
-	readonly agentToken: string;
+	/** Optional bearer for the per-gateway `/agent/<id>/` path; AI apps paired by link code need none. */
+	readonly agentToken?: string;
 	readonly accessMode: GatewayAccessMode;
 }
 
@@ -53,11 +54,45 @@ export function resolveRelayConfig(values: RelayFlagValues, env: NodeJS.ProcessE
 	}
 	if (accountToken === undefined)
 		throw new Error("--relay needs --relay-account-token (or AUTORAG_RELAY_ACCOUNT_TOKEN).");
-	if (agentToken === undefined) throw new Error("--relay needs --relay-agent-token (or AUTORAG_RELAY_AGENT_TOKEN).");
 	if (accessMode !== "pii-redacted" && accessMode !== "full-access") {
 		throw new Error(`Invalid --relay-access-mode: ${accessMode} (use pii-redacted or full-access).`);
 	}
-	return { url, accountToken, gatewayId: gatewayId ?? `autorag-${hostname()}`, agentToken, accessMode };
+	return {
+		url,
+		accountToken,
+		gatewayId: gatewayId ?? `autorag-${hostname()}`,
+		...(agentToken === undefined ? {} : { agentToken }),
+		accessMode,
+	};
+}
+
+export interface LinkCode {
+	readonly code: string;
+	/** The one URL every AI app adds: `<relay>/mcp`. */
+	readonly mcpUrl: string;
+	readonly expiresAt: string;
+}
+
+/**
+ * Asks the relay for a short-lived code that pairs an AI app with this gateway. The person types it on the relay's
+ * consent page after adding `<relay>/mcp` to Claude, ChatGPT or Grok. The gateway must be connected already.
+ */
+export async function requestLinkCode(config: RelayConfig, fetchImpl: typeof fetch = fetch): Promise<LinkCode> {
+	const response = await fetchImpl(`${config.url.replace(/\/+$/, "")}/oauth/link-code`, {
+		method: "POST",
+		headers: { authorization: `Bearer ${config.accountToken}`, "content-type": "application/json" },
+		body: JSON.stringify({ gatewayId: config.gatewayId }),
+	});
+	const body = (await response.json().catch(() => ({}))) as Partial<LinkCode> & { error?: string };
+	if (response.status === 403) {
+		throw new Error(
+			`Gateway ${config.gatewayId} is not connected to the relay; start autorag-mcp with --relay first.`,
+		);
+	}
+	if (!response.ok || typeof body.code !== "string" || typeof body.mcpUrl !== "string") {
+		throw new Error(`The relay refused a link code (${response.status} ${body.error ?? ""}).`.trim());
+	}
+	return { code: body.code, mcpUrl: body.mcpUrl, expiresAt: String(body.expiresAt ?? "") };
 }
 
 function loadIdentity(env: NodeJS.ProcessEnv): z.infer<typeof identitySchema> {
@@ -84,7 +119,10 @@ export async function startRelay(
 	const identity = loadIdentity(env);
 	const gateway = createOutboundGateway({
 		lite,
-		tokens: [{ id: config.gatewayId, label: "relay agent", token: config.agentToken, mode: config.accessMode }],
+		tokens:
+			config.agentToken === undefined
+				? []
+				: [{ id: config.gatewayId, label: "relay agent", token: config.agentToken, mode: config.accessMode }],
 		defaultMode: config.accessMode,
 	});
 	const client = new RelayClient({

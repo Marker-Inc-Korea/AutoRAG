@@ -11,6 +11,7 @@ import {
 } from "../agent/decision-backends.ts";
 import { isDazziSignedIn } from "../cloud/credential.ts";
 import { DazziJevBackend, type DazziJevBackendOptions } from "../cloud/jev-backend.ts";
+import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
 import { isStandaloneImagePath } from "./image-metadata.ts";
 import type { VisualImageMimeType } from "./page-render.ts";
 
@@ -244,7 +245,8 @@ function buildStateText(input: VisualGateInput): string {
 			"Decide whether this image should be OCR'd (screenshots, receipts, scanned text, forms) or described by a VLM (photos, charts, diagrams, illustrations, visually rich scenes).",
 		].join("\n");
 	}
-	const text = input.extractedText?.trim() ?? "";
+	const raw = input.extractedText?.trim() ?? "";
+	const text = secretRedactionEnabled() ? redactSecrets(raw) : raw;
 	const snippet = text.length > MAX_STATE_TEXT_CHARS ? `${text.slice(0, MAX_STATE_TEXT_CHARS)}\n…(truncated)` : text;
 	return [
 		`Document: ${basename(input.virtualPath)}`,

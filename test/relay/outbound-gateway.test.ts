@@ -50,11 +50,12 @@ const mcpHandler: McpFetchHandler = {
 	},
 };
 
-function gateway(defaultMode?: "pii-redacted" | "full-access") {
+function gateway(defaultMode?: "pii-redacted" | "full-access", acceptRelayGrants?: boolean) {
 	return createOutboundGateway({
 		lite: fakeLite(),
 		mcpHandler,
 		defaultMode,
+		...(acceptRelayGrants === undefined ? {} : { acceptRelayGrants }),
 		tokens: [
 			{ id: "a", label: "redacted agent", token: "token-redacted" },
 			{ id: "b", label: "full agent", token: "token-full", mode: "full-access" },
@@ -168,5 +169,40 @@ describe("outbound gateway", () => {
 		const open = await gateway("full-access")(call("token-redacted", "GET", "/api/status"));
 		expect(open.headers["x-dazzi-access-mode"]).toBe("full-access");
 		expect(JSON.parse(open.body).diagnostics[0].message).toBe(PII);
+	});
+
+	describe("calls the relay vouches for with an OAuth grant", () => {
+		const principal = { kind: "oauth-grant" as const, grantId: "g_1", clientId: "dzc_1", clientName: "Claude" };
+		const mcpCall = (extra: Partial<TunnelHttpRequest> = {}) => ({
+			...call(undefined, "POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call" }),
+			...extra,
+		});
+
+		it("are served without a bearer, in the gateway's default mode", async () => {
+			const redacted = await gateway()(mcpCall({ principal }));
+			expect(redacted.status).toBe(200);
+			expect(JSON.parse(redacted.body).result.content[0].text).toBe(REDACTED);
+			expect(redacted.headers["x-dazzi-access-mode"]).toBe("pii-redacted");
+			const full = await gateway("full-access")(mcpCall({ principal }));
+			expect(JSON.parse(full.body).result.content[0].text).toBe(PII);
+		});
+
+		it("only reach /mcp, not the REST routes", async () => {
+			const response = await gateway()({ ...call(undefined, "GET", "/api/status"), principal });
+			expect(response.status).toBe(401);
+		});
+
+		it("cannot be forged with a header", async () => {
+			const forged = await gateway()(
+				mcpCall({
+					headers: { "x-dazzi-relay-principal": JSON.stringify(principal), "content-type": "application/json" },
+				}),
+			);
+			expect(forged.status).toBe(401);
+		});
+
+		it("are refused when the gateway turned relay grants off", async () => {
+			expect((await gateway(undefined, false)(mcpCall({ principal }))).status).toBe(401);
+		});
 	});
 });

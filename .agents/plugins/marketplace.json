@@ -7,6 +7,12 @@
       "source": { "source": "local", "path": "./plugins/remote-agents" },
       "policy": { "installation": "AVAILABLE", "authentication": "ON_USE" },
       "category": "Productivity"
+    },
+    {
+      "name": "dazzi",
+      "source": { "source": "local", "path": "./plugins/dazzi" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_USE" },
+      "category": "Productivity"
     }
   ]
 }

@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runSetup } from "../../src/cli/setup.ts";
 import { stopInlDaemon } from "../../src/embedding/daemon.ts";
 import type { ManagedEmbedder } from "../../src/embedding/embedder.ts";
@@ -21,7 +21,8 @@ function fakeCloudProbe(roots: readonly CloudRoot[]): CloudFileProbe {
 
 const roots: string[] = [];
 afterEach(() => {
-	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+	// Windows can briefly hold the fixture executable open after its daemon stops answering.
+	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 });
 function fakeLock() {
 	return { path: "setup.lock", contents: "", assertOwned() {}, release() {} };
@@ -668,19 +669,34 @@ describe("discord native store probe", () => {
 });
 
 describe("setup auto-starts inl daemon when none is running (#2216)", () => {
+	afterEach(() => vi.unstubAllEnvs());
+
 	it("starts inl serve from PATH and reports mode: semantic with backend: daemon", async () => {
 		const root = mkdtempSync(join(tmpdir(), "autorag-setup-inl-"));
 		const bin = mkdtempSync(join(tmpdir(), "autorag-setup-bin-"));
 		roots.push(root, bin);
-		writeFakeInlServe(bin, { name: "inl", dimension: 768 });
+		const previousCwd = process.cwd();
 		const configPath = join(root, "config.json");
 		writeFileSync(configPath, JSON.stringify({ searchPaths: [join(root, "docs")], workspacePath: root }));
 		try {
+			if (process.platform === "win32") {
+				vi.stubEnv("LOCALAPPDATA", join(root, ".cache"));
+				// Windows launches a native inl.exe. Let Node handle its `serve` subcommand in the fixture directory.
+				const script = writeFakeInlServe(bin, { name: "daemon.cjs", dimension: 768 });
+				copyFileSync(process.execPath, join(bin, "inl.exe"));
+				writeFileSync(
+					join(root, "serve"),
+					`process.argv.splice(2, 0, "serve"); require(${JSON.stringify(script)});\n`,
+				);
+				process.chdir(root);
+			} else {
+				writeFakeInlServe(bin, { dimension: 768 });
+			}
 			const report = await runSetup({
 				configPath,
 				workspacePath: root,
 				deps: {
-					env: { ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH ?? ""}` },
+					env: { ...process.env, HOME: root, PATH: bin },
 					executable: () => undefined,
 					pathExists: () => true,
 					acquireLock: fakeLock,
@@ -694,6 +710,7 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 				dimension: 768,
 			});
 		} finally {
+			if (process.platform === "win32") process.chdir(previousCwd);
 			await stopInlDaemon({ home: root });
 		}
 	}, 40_000);
@@ -702,6 +719,7 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 		const root = mkdtempSync(join(tmpdir(), "autorag-setup-no-inl-"));
 		const bin = mkdtempSync(join(tmpdir(), "autorag-setup-empty-bin-"));
 		roots.push(root, bin);
+		if (process.platform === "win32") vi.stubEnv("LOCALAPPDATA", join(root, ".cache"));
 		const configPath = join(root, "config.json");
 		writeFileSync(
 			configPath,

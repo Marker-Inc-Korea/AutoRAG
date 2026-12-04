@@ -1,6 +1,7 @@
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vitest";
 import { createOcrVisualPageExtractor, createVlmVisualPageExtractor } from "../../src/parser/visual-extractor.ts";
+import { useSecretRedaction } from "../helpers/secret-redaction.ts";
 
 function fakeVisionChatModel(): Model<Api> {
 	return {
@@ -16,6 +17,8 @@ function fakeVisionChatModel(): Model<Api> {
 		maxTokens: 8192,
 	};
 }
+
+useSecretRedaction();
 
 describe("visual page extractors (VLM & OCR)", () => {
 	const samplePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -74,6 +77,48 @@ describe("visual page extractors (VLM & OCR)", () => {
 		expect(result.markdown).toContain("| Q4 | 31M |");
 		expect(extractor.fingerprint).toContain("vlm");
 		expect(extractor.fingerprint).toContain("google/gemini-3.5-flash-lite");
+	});
+
+	it("redacts secrets in the base-parser text before it reaches the VLM", async () => {
+		const token = `ghp_${"a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ"}`;
+		const sent: string[] = [];
+		const complete = vi.fn(
+			async (model: Model<Api>, context: { messages: Array<{ content: unknown }> }): Promise<AssistantMessage> => {
+				for (const block of (context.messages[0]?.content ?? []) as Array<{ type: string; text?: string }>) {
+					if (block.type === "text" && block.text !== undefined) sent.push(block.text);
+				}
+				return {
+					role: "assistant",
+					content: [{ type: "text", text: "ok" }],
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					usage: {
+						input: 1,
+						output: 1,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 2,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+					stopReason: "stop",
+					timestamp: Date.now(),
+				};
+			},
+		);
+		const extractor = createVlmVisualPageExtractor({ model: fakeVisionChatModel(), apiKey: "k", complete });
+		await extractor.extract({
+			virtualPath: "/docs/ops.pdf",
+			page: 1,
+			image: { data: samplePng, mimeType: "image/png" },
+			extractedText: `GITHUB_TOKEN=${token}\nYour verification code is 482916\nFigure 2: Revenue, tokenizer: cl100k_base`,
+		});
+		const wire = sent.join("\n");
+		expect(wire).not.toContain(token);
+		expect(wire).not.toContain("482916");
+		expect(wire).toContain("[REDACTED:");
+		expect(wire).toContain("Figure 2: Revenue");
+		expect(wire).toContain("tokenizer: cl100k_base");
 	});
 
 	it("sends one stable sessionId on every page call, as OpenCode-routed models require", async () => {
