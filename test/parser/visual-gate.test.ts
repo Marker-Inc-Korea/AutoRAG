@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ClassifierContext, ClassifierModel, ClassifierResult } from "@earendil-works/pi-ai";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
 	BIVIA_DEFAULT_MODEL,
 	BIVIA_PROVIDER_ID,
@@ -300,12 +303,30 @@ describe("visual page 3-way decision gate (vlm / ocr / plain)", () => {
 		expect(isVisionDecisionModel(fakeClassifierModel("bivia", "dec-1", ["text", "image"]))).toBe(true);
 		expect(isVisionDecisionModel(fakeClassifierModel("opencode", "jev-1.13", ["text"]))).toBe(false);
 
+		// pi-ai falls back to process.env for a key the given env lacks, and a Dazzi login is read from the
+		// agent dir: blank the developer's own keys and point at an empty agent dir.
+		for (const name of [
+			"OPENROUTER_API_KEY",
+			"OPENAI_API_KEY",
+			"TYPESAFE_API_KEY",
+			"CLOUDFLARE_API_KEY",
+			"BIVIA_API_KEY",
+		])
+			vi.stubEnv(name, "");
+		const agentDir = mkdtempSync(join(tmpdir(), "autorag-visual-gate-agent-"));
+		onTestFinished(() => {
+			vi.unstubAllEnvs();
+			rmSync(agentDir, { recursive: true, force: true });
+		});
+
 		const defaultJev = resolveVisualGateBackend({
+			agentDir,
 			env: { OPENROUTER_API_KEY: "or-key", BIVIA_API_KEY: "test-bivia-key" },
 		});
 		expect(defaultJev).toEqual({ backend: "openrouter", model: "typesafe/jev-1.13" });
 
 		const biviaOnly = resolveVisualGateBackend({
+			agentDir,
 			env: { BIVIA_API_KEY: "test-bivia-key" },
 		});
 		expect(biviaOnly).toEqual({ backend: "bivia", model: "dec-1" });

@@ -92,6 +92,8 @@ describe("createEmbeddingControls", () => {
 		home = mkdtempSync(join(tmpdir(), "autorag-controls-home-"));
 		bin = mkdtempSync(join(tmpdir(), "autorag-controls-bin-"));
 		vi.stubEnv("HOME", home);
+		// Only the fake may launch: an `inl` installed on the developer's PATH would otherwise win over it.
+		vi.stubEnv("PATH", bin);
 	});
 	afterEach(() => {
 		vi.unstubAllEnvs();
