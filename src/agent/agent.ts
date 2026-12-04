@@ -198,6 +198,7 @@ import {
 	type FastPhaseParallelState,
 } from "./fast-phase-parallel.ts";
 import { createFSearchSearchTool, FSEARCH_SEARCH_TOOL_NAME } from "./fsearch-search-tool.ts";
+import { readIdentity } from "./identity.ts";
 import {
 	detectPowerSource,
 	evaluateIndexSchedule,
@@ -775,6 +776,8 @@ export interface AutoRAGAgentOptions {
 	searchPaths: string[];
 	languages?: readonly LanguageTag[];
 	memoryPath?: string;
+	/** Load a snapshot of AUTORAG_HOME/IDENTITY.md. Disabled for built-in remote bridges. */
+	loadIdentity?: boolean;
 	workspacePath?: string;
 	tools?: AgentTool[];
 	minSync?: Omit<MinSyncVectorMethodOptions, "root">;
@@ -1297,6 +1300,8 @@ export class AutoRAGAgent {
 
 	constructor(options: AutoRAGAgentOptions) {
 		const { memoryPath } = options;
+		const identityText =
+			options.loadIdentity !== false && !options.discordRemote && !options.telegram ? readIdentity() : undefined;
 		this.configuredModel = options.model;
 		this.discordRemote = options.discordRemote ?? false;
 		this.toolBurstGuard = new ToolBurstGuard(options.toolCallBurstGuard);
@@ -1683,6 +1688,7 @@ export class AutoRAGAgent {
 		this.baseSystemPromptConfig = {
 			...(this.subagents.length > 0 ? { subagentsSection: buildSubagentsPrompt(this.subagents) } : {}),
 			toolNames,
+			identityText,
 			modelId: options.model?.id,
 			datasourceSkills: this.datasourceAgentSkills,
 			jikjiIndexingEnabled: options.jikji !== false,
