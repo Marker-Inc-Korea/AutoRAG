@@ -3,6 +3,15 @@ import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } f
 import { resolveAutoRAGHome, resolveUserHome } from "../config/home.ts";
 import { writeFileAtomic } from "../mirror/atomic-write.ts";
 import { getAutomationProfile, listAutomationProfiles } from "../profiles/automation-profiles.ts";
+import { isInProgressDownloadOrTempFile } from "./temp-file-filter.ts";
+
+export {
+	type FilterSafeAutomationEventsOptions,
+	filterSafeAutomationEvents,
+	IN_PROGRESS_TEMP_EXTENSIONS,
+	isExistingRegularFile,
+	isInProgressDownloadOrTempFile,
+} from "./temp-file-filter.ts";
 
 export type AutomationEventType = "create" | "update" | "delete";
 
@@ -48,8 +57,15 @@ export const DEFAULT_EXCLUDES: readonly string[] = [
 	"**/.git/**",
 	"**/node_modules/**",
 	"**/.autorag/**",
+	"**/.*",
+	"**/.*/**",
 	"**/*.crdownload",
+	"**/*.download",
+	"**/*.download/**",
 	"**/*.part",
+	"**/*.partial",
+	"**/*.opdownload",
+	"**/*.filepart",
 	"**/*.tmp",
 	"**/~$*",
 	"**/.DS_Store",
@@ -320,6 +336,7 @@ function canonicalizePath(target: string): string {
 export function matchesAutomationPath(automation: Automation, watchedRoot: string, filePath: string): boolean {
 	const rel = relative(canonicalizePath(watchedRoot), canonicalizePath(filePath));
 	if (rel.length === 0 || rel === "." || rel.startsWith("..") || isAbsolute(rel)) return false;
+	if (isInProgressDownloadOrTempFile(filePath, watchedRoot)) return false;
 	const relPosix = rel.replaceAll("\\", "/");
 
 	for (const pattern of DEFAULT_EXCLUDES) {

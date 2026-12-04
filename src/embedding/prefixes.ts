@@ -1,6 +1,7 @@
 import { stripNativeEmbedderPrefix } from "../minsync/embedder-config.ts";
 import type { MinSyncEmbedderConfig } from "../minsync/types.ts";
-import { DEFAULT_DAEMON_MODEL } from "./daemon.ts";
+
+const QWEN3_MODEL_NAME = "qwen/qwen3-embedding-0.6b";
 
 /**
  * Qwen3-Embedding is instruction-aware: the query side is `Instruct: {task}\nQuery:{query}` and documents are
@@ -20,19 +21,19 @@ export interface EmbeddingPrefixes {
 	readonly passage: string;
 }
 
-/** True when `minSync.embedder` selects MinSync's own local Qwen3 (no id, or `native:` Qwen3; never an endpoint). */
+/** True when `minSync.embedder` explicitly selects local Qwen3 (`native:Qwen/Qwen3-Embedding-0.6B`). */
 function isLocalQwen3(embedder: MinSyncEmbedderConfig | undefined): boolean {
 	if (embedder?.baseUrl !== undefined) return false;
 	const id = embedder?.id;
-	if (id === undefined) return true;
-	return id.startsWith("native:") && id.slice("native:".length).toLowerCase() === DEFAULT_DAEMON_MODEL.toLowerCase();
+	if (id === undefined) return false;
+	return id.startsWith("native:") && id.slice("native:".length).toLowerCase() === QWEN3_MODEL_NAME;
 }
 
-/** True when `minSync.embedder` selects local EmbeddingGemma 2 (`native:` or `native-multimodal:`). */
+/** True when `minSync.embedder` selects local EmbeddingGemma 2 (default when omitted, or `native:` / `native-multimodal:`). */
 function isLocalEmbeddingGemma2(embedder: MinSyncEmbedderConfig | undefined): boolean {
 	if (embedder?.baseUrl !== undefined) return false;
 	const id = embedder?.id;
-	if (id === undefined) return false;
+	if (id === undefined) return true;
 	if (!id.startsWith("native:") && !id.startsWith("native-multimodal:")) return false;
 	return stripNativeEmbedderPrefix(id).toLowerCase() === "google/embeddinggemma-2";
 }

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
 	copyFileSync,
 	existsSync,
+	linkSync,
 	lstatSync,
 	mkdirSync,
 	readdirSync,
@@ -15,6 +16,7 @@ import { renameWithRetry } from "../mirror/atomic-write.ts";
 import { loadMirrorIndex } from "../mirror/index-store.ts";
 import { parsedVisualOutputPath } from "../mirror/paths.ts";
 import { isStandaloneImagePath } from "../parser/image-metadata.ts";
+import { isStandaloneMediaPath } from "../parser/media-metadata.ts";
 import {
 	MINSYNC_VISUAL_SUFFIX,
 	minSyncDocumentPath,
@@ -25,7 +27,7 @@ import {
 
 const NS_PER_MS = 1_000_000;
 
-export type MinSyncMirrorKind = "text" | "visual" | "image";
+export type MinSyncMirrorKind = "text" | "visual" | "image" | "media";
 
 export interface MinSyncWorkspaceEntry {
 	readonly virtualPath: string;
@@ -86,6 +88,11 @@ export function syncMinSyncWorkspace(
 		 * alongside their parsed mirrors so MinSync embeds image pixels directly into the dense vector space.
 		 */
 		readonly stageRawImages?: boolean;
+		/**
+		 * When true (a multimodal embedder), stage standalone audio and video files so MinSync embeds time
+		 * windows of them. They are hard-linked, not copied, when the staging tree is on the same volume.
+		 */
+		readonly stageRawMedia?: boolean;
 	} = {},
 ): MinSyncWorkspaceSyncResult {
 	const workspacePath = options.workspacePath ?? minSyncWorkspaceRoot(root);
@@ -122,15 +129,17 @@ export function syncMinSyncWorkspace(
 
 		const visualOutputPath = parsedVisualOutputPath(root, entry.virtualPath);
 		const visualStamp = fileStamp(visualOutputPath);
+		const isMedia = options.stageRawMedia === true && isStandaloneMediaPath(entry.virtualPath);
 		const imageStamp =
-			options.stageRawImages === true && isStandaloneImagePath(entry.virtualPath)
+			(options.stageRawImages === true && isStandaloneImagePath(entry.virtualPath)) || isMedia
 				? fileStamp(entry.sourcePath)
 				: undefined;
 		// When a standalone image is tracked via ImageMetadataParser and has either direct multimodal pixel
 		// staging (`imageStamp`) or a Stage-2 OCR/VLM mirror (`visualStamp`), omit the boilerplate metadata `.md`
 		// stub from MinSync so boilerplate tokens ("Format: PNG, Dimensions: ...") never pollute dense or SPLADE RRF.
 		const skipMetadataStub =
-			mirrorEntry.parserName === "image-metadata" && (imageStamp !== undefined || visualStamp !== undefined);
+			(mirrorEntry.parserName === "image-metadata" && (imageStamp !== undefined || visualStamp !== undefined)) ||
+			(mirrorEntry.parserName === "media-metadata" && imageStamp !== undefined);
 
 		if (!skipMetadataStub) {
 			let unchanged: boolean;
@@ -196,7 +205,8 @@ export function syncMinSyncWorkspace(
 					isRegularFile(imageMinSyncPath);
 				if (!imageUnchanged) {
 					ensureManagedDirectory(filesRoot, dirname(imageMinSyncPath));
-					copyFileAtomically(entry.sourcePath, imageMinSyncPath);
+					if (isMedia) linkOrCopyFileAtomically(entry.sourcePath, imageMinSyncPath);
+					else copyFileAtomically(entry.sourcePath, imageMinSyncPath);
 				}
 				stagedEntries.push({
 					virtualPath: entry.virtualPath,
@@ -204,7 +214,7 @@ export function syncMinSyncWorkspace(
 					parsedOutputPath: entry.parsedOutputPath,
 					minSyncPath: imageMinSyncPath,
 					sourceMtimeMs: entry.sourceMtimeMs,
-					mirrorKind: "image",
+					mirrorKind: isMedia ? "media" : "image",
 				});
 				desiredPaths.add(imageMinSyncPath);
 				imageStaged = true;
@@ -305,6 +315,35 @@ function copyFileAtomically(source: string, destination: string): void {
 	}
 }
 
+/**
+ * Put `source` at `destination` as a hard link, so a recording that is hundreds of megabytes is not
+ * stored twice; copy it when a link cannot be made (another volume, a filesystem without links).
+ * Replaces what is at `destination`, atomically.
+ */
+export function linkOrCopyFileAtomically(
+	source: string,
+	destination: string,
+	link: (existing: string, created: string) => void = linkSync,
+): void {
+	const temporaryPath = join(dirname(destination), `.${randomUUID()}.tmp`);
+	try {
+		try {
+			link(source, temporaryPath);
+		} catch (error) {
+			if (isPerDocumentStagingError(error)) throw error;
+			copyFileSync(source, temporaryPath);
+		}
+		renameWithRetry(temporaryPath, destination);
+	} catch (error) {
+		try {
+			rmSync(temporaryPath, { force: true });
+		} catch {
+			// Never let cleanup mask the link/copy error.
+		}
+		throw error;
+	}
+}
+
 function isPerDocumentStagingError(error: unknown): boolean {
 	if (!isRecord(error) || typeof error.code !== "string") return false;
 	return error.code === "ENAMETOOLONG" || error.code === "EINVAL";
@@ -367,7 +406,7 @@ export function buildMinSyncPathMap(
 			byPath.set(`files/${entry.virtualPath.replace(/^\/+/, "")}${MINSYNC_VISUAL_SUFFIX}`, mappedVisual);
 		}
 
-		if (isStandaloneImagePath(entry.virtualPath)) {
+		if (isStandaloneImagePath(entry.virtualPath) || isStandaloneMediaPath(entry.virtualPath)) {
 			const imageMinSyncPath = minSyncImageDocumentPath(workspacePath, entry.virtualPath);
 			const mappedImage: MinSyncWorkspaceEntry = {
 				virtualPath: entry.virtualPath,
@@ -375,7 +414,7 @@ export function buildMinSyncPathMap(
 				parsedOutputPath: entry.outputPath,
 				minSyncPath: imageMinSyncPath,
 				sourceMtimeMs: mapped.sourceMtimeMs,
-				mirrorKind: "image",
+				mirrorKind: isStandaloneMediaPath(entry.virtualPath) ? "media" : "image",
 			};
 			byPath.set(imageMinSyncPath, mappedImage);
 			byPath.set(`files/${entry.virtualPath.replace(/^\/+/, "")}`, mappedImage);

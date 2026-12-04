@@ -1,7 +1,7 @@
 {
   "mode": "cold",
-  "root": "/Volumes/SSD1/4/AutoRAG/scripts/live-e2e",
-  "startedAt": "2026-10-31T14:35:44.401Z",
+  "root": "/e2e-root",
+  "startedAt": "2026-11-29T11:51:34.511Z",
   "commands": [
     {
       "command": [
@@ -9,30 +9,255 @@
         "scripts/live-e2e/runner.mjs",
         "verify-corpus",
         "--root",
-        "/Volumes/SSD1/4/AutoRAG/scripts/live-e2e"
+        "/e2e-root"
       ],
       "exitCode": 0,
       "stdout": "VERIFY_OK: corpus integrity confirmed\n",
       "stderr": ""
+    },
+    {
+      "command": [
+        "bun",
+        "scripts/live-e2e/live-stack.mts",
+        "--root",
+        "/e2e-root",
+        "--workspace",
+        "/workspace/.autorag-e2e/workspace",
+        "--mode",
+        "cold"
+      ],
+      "exitCode": 0,
+      "stdout": "",
+      "stderr": ""
     }
   ],
-  "diagnostics": [
-    "live-e2e-daemon-exited:0"
-  ],
+  "diagnostics": [],
   "datasourceSelection": [
     "local"
   ],
-  "datasourceLanes": [],
+  "datasourceLanes": [
+    {
+      "name": "local",
+      "status": "PASS",
+      "reason": "absolute corpus source is readable",
+      "evidence": {
+        "source": "/e2e-root/corpus/sample.txt",
+        "identity": "local:corpus/sample.txt",
+        "sourceAbsolute": true,
+        "sourceReadable": true,
+        "nativeIdentity": true
+      }
+    }
+  ],
   "commandsSummary": {
-    "core": "PENDING",
-    "datasources": "PENDING"
+    "core": "PASS",
+    "datasources": "PASS_OR_SKIP"
   },
   "cleanup": {
     "lockReleased": true,
     "cloneStateRemoved": false
   },
-  "finishedAt": "2026-10-31T14:35:44.689Z",
-  "exitCode": 1,
+  "preflight": {
+    "verdict": "degraded",
+    "exitCode": 0,
+    "endpoint": "http://127.0.0.1:35949/",
+    "openaiKeyPresent": false,
+    "embedding": {
+      "status": "ready",
+      "expectedModel": "Qwen/Qwen3-Embedding-0.6B",
+      "dimension": 1024
+    },
+    "lanes": {
+      "lazykatok": {
+        "status": "SKIP",
+        "reason": "lazykatok-not-installed"
+      },
+      "discrawl": {
+        "status": "SKIP",
+        "reason": "discrawl-not-installed"
+      },
+      "mailcrawl": {
+        "status": "SKIP",
+        "reason": "mailcrawl-not-installed"
+      },
+      "wombat": {
+        "status": "SKIP",
+        "reason": "wombat-not-installed"
+      },
+      "jikji": {
+        "status": "SKIP",
+        "reason": "jikji-not-installed"
+      },
+      "minsync": {
+        "status": "READY"
+      }
+    }
+  },
+  "refresh": {
+    "parsed": {
+      "scanned": 2,
+      "written": 2,
+      "skipped": 0
+    },
+    "minsync": {
+      "ok": true,
+      "synced": 2,
+      "diagnostics": [
+        {
+          "code": "embedding-identity-mismatch",
+          "severity": "info",
+          "message": "Embedding identity changed; MinSync performed a full reindex.",
+          "source": "minsync"
+        }
+      ]
+    },
+    "minsyncProgress": [
+      {
+        "phase": "minsync",
+        "processed": 0,
+        "total": 2
+      },
+      {
+        "phase": "minsync",
+        "processed": 0,
+        "total": 2
+      },
+      {
+        "phase": "minsync",
+        "processed": 2,
+        "total": 2
+      },
+      {
+        "phase": "minsync",
+        "processed": 2,
+        "total": 2
+      }
+    ],
+    "persistedMinsyncProgress": [
+      {
+        "synced": 0,
+        "total": 2
+      },
+      {
+        "synced": 0,
+        "total": 2
+      },
+      {
+        "synced": 2,
+        "total": 2
+      },
+      {
+        "synced": 2,
+        "total": 2
+      }
+    ]
+  },
+  "cursorPath": "/workspace/.autorag-e2e/workspace/.minsync/cursor.json",
+  "cursorExists": true,
+  "koreanLexical": {
+    "status": "PASS",
+    "query": "인증서",
+    "fixture": "korean-policy.txt"
+  },
+  "hit": {
+    "source": "/e2e-root/corpus/sample.txt",
+    "sourceAbsolute": true,
+    "sourceExists": true,
+    "sourceReadable": true,
+    "score": 1
+  },
+  "status": {
+    "state": "success",
+    "stale": false,
+    "components": {
+      "minsync": "ready",
+      "fsearch": "unavailable"
+    }
+  },
+  "timeWindow": {
+    "status": "PASS",
+    "unwindowedFirst": "refund-july.txt",
+    "excludedByWindow": "refund-july.txt",
+    "windowedResults": [
+      "/workspace/.autorag-e2e/workspace/dated-window/corpus/refund-august.txt"
+    ],
+    "window": {
+      "since": "2026-08-01T00:00:00.000Z",
+      "until": "2026-09-01T00:00:00.000Z",
+      "examined": 3,
+      "matched": 1,
+      "untimed": 0,
+      "ceilingHit": false,
+      "fetchDepth": 50
+    },
+    "emptyRange": {
+      "since": "2025-01-01T00:00:00.000Z",
+      "until": "2026-01-01T00:00:00.000Z",
+      "examined": 3,
+      "matched": 0,
+      "untimed": 0,
+      "ceilingHit": false,
+      "fetchDepth": 50
+    }
+  },
+  "liteRetrieve": {
+    "healthy": {
+      "exitCode": 0,
+      "ok": true,
+      "stale": false,
+      "resultCount": 2,
+      "unsearched": [],
+      "sourceMatched": "/e2e-root/corpus/sample.txt"
+    },
+    "embedderDown": {
+      "exitCode": 0,
+      "ok": true,
+      "unsearched": [
+        {
+          "surface": "minsync",
+          "methods": [
+            "hybrid"
+          ],
+          "reason": "MinSyncQueryError: \u001b[2m2026-11-29T11:53:18.678850Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m1 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n\u001b[2m2026-11-29T11:53:19.119828Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m2 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n\u001b[2m2026-11-29T11:53:20.051439Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m3 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n\u001b[2m2026-11-29T11:53:21.254369Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\nError: embedding failed: retries exhausted after 4 attempts: OpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n"
+        }
+      ],
+      "diagnostics": [
+        {
+          "code": "retrieval-method-failed",
+          "severity": "warning",
+          "message": "Retrieval method \"hybrid\" failed and was answered by its fallback \"sparse\": MinSyncQueryError: \u001b[2m2026-11-29T11:53:18.678850Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m1 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n\u001b[2m2026-11-29T11:53:19.119828Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m2 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n\u001b[2m2026-11-29T11:53:20.051439Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m3 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n\u001b[2m2026-11-29T11:53:21.254369Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\nError: embedding failed: retries exhausted after 4 attempts: OpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n",
+          "source": "hybrid",
+          "reason": "MinSyncQueryError: \u001b[2m2026-11-29T11:53:18.678850Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m1 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n\u001b[2m2026-11-29T11:53:19.119828Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m2 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n\u001b[2m2026-11-29T11:53:20.051439Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m3 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n\u001b[2m2026-11-29T11:53:21.254369Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\nError: embedding failed: retries exhausted after 4 attempts: OpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n"
+        }
+      ],
+      "skippedSurface": "minsync",
+      "skippedMethods": [
+        "hybrid"
+      ],
+      "reasonVerbatim": "MinSyncQueryError: \u001b[2m2026-11-29T11:53:18.678850Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m1 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n\u001b[2m2026-11-29T11:53:19.119828Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m2 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n\u001b[2m2026-11-29T11:53:20.051439Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m3 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n\u001b[2m2026-11-29T11:53:21.254369Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\nError: embedding failed: retries exhausted after 4 attempts: OpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)\n",
+      "humanWarningWithoutDebug": [
+        "warning: not searched: minsync (hybrid): MinSyncQueryError: \u001b[2m2026-11-29T11:53:40.319548Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mminsync::embedder::retry\u001b[0m\u001b[2m:\u001b[0m retryable embedding request failure \u001b[3mattempt\u001b[0m\u001b[2m=\u001b[0m1 \u001b[3mmax_attempts\u001b[0m\u001b[2m=\u001b[0m4 \u001b[3merror\u001b[0m\u001b[2m=\u001b[0mOpenAI request failed: error sending request for url (http://127.0.0.1:43215/v1/embeddings)"
+      ]
+    }
+  },
+  "embedding": {
+    "endpoint": "http://127.0.0.1:35949",
+    "model": "Qwen/Qwen3-Embedding-0.6B",
+    "dimension": 1024,
+    "queryPrefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+    "passagePrefix": "",
+    "loopbackOnly": true
+  },
+  "openaiKeyPresent": false,
+  "incremental": false,
+  "fullSync": true,
+  "datasourceSummary": {
+    "pass": 1,
+    "skip": 0,
+    "fail": 0
+  },
+  "finishedAt": "2026-11-29T11:54:36.025Z",
+  "exitCode": 0,
   "task": "6",
   "scenario": "fixed-live-e2e-environment",
   "cleanupReceipt": "runner lock released; native stores untouched"

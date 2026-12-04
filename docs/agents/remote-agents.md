@@ -92,6 +92,7 @@ It is:
   the `/mcp` resource, codes are single use and live 60 s, access tokens 1 h, refresh tokens 30 d. The consent page
   throttles wrong owner tokens (5 per minute) and refuses framing (`x-frame-options: DENY`).
 - Request bodies over 1 MiB are refused.
+- Secrets in tool answers (API keys, passwords, one-time codes) are masked as `[REDACTED:<rule>]` before they reach the agent. Set `privacy.redactMcp` to `false` (or `AUTORAG_REDACT_SECRETS=0`) to turn that off; see [`privacy`](../reference/configuration.md#privacy).
 - Tokens are stateless HMACs, so a restart keeps them valid; there is no per-token revocation other than rotating the owner token.
 
 ### Check the URL before you paste it into a vendor dialog
@@ -109,6 +110,48 @@ It catches a tunnel pointing at the wrong port or a `--public-url` that does not
 match the tunnel, which a vendor dialog reports only as "couldn't connect". It
 never types the owner token into the consent page and never prints it. Exposed
 write tools are a warning, not a failure.
+
+### Reach it through a Dazzi relay
+
+Instead of a tunnel you run yourself, `autorag-mcp` can dial out to a Dazzi relay and serve
+agents through an end-to-end encrypted channel. It works in any mode (stdio or `--http`) and
+needs no inbound port.
+
+```bash
+autorag-mcp --relay https://<relay> --relay-account-token <account token>
+```
+
+| Flag | Environment variable | Meaning |
+| --- | --- | --- |
+| `--relay URL` | `AUTORAG_RELAY_URL` | The relay to connect to. The other relay options need it. |
+| `--relay-account-token TOKEN` | `AUTORAG_RELAY_ACCOUNT_TOKEN` | Your account's bearer token for the relay. Required. |
+| `--relay-agent-token TOKEN` | `AUTORAG_RELAY_AGENT_TOKEN` | Optional. Bearer token an agent presents on the per-gateway `/agent/<gateway id>/mcp` path. |
+| `--relay-gateway-id ID` | `AUTORAG_RELAY_GATEWAY_ID` | The name this gateway is reachable as. Default `autorag-<hostname>`. |
+| `--relay-access-mode MODE` | `AUTORAG_RELAY_ACCESS_MODE` | `pii-redacted` (default) removes personal data from what leaves your machine; `full-access` does not. |
+| `--relay-link-code` | | Print a one-time code that pairs an AI app with the running gateway, then exit. |
+
+A flag wins over its environment variable. The device identity is created on first use and kept
+owner-only at `$AUTORAG_HOME/relay-identity.json`.
+
+#### One address for every AI app
+
+Every AI app adds the same server URL, `https://<relay>/mcp`. The relay is an OAuth 2.1
+authorization server (discovery, dynamic client registration, client ID metadata documents,
+PKCE), so Claude, ChatGPT and Grok detect the sign-in on their own. On the relay's "Connect to
+Dazzi" page, choose Continue with Dazzi and sign in with the Dazzi account the gateway uses
+(`--relay-account-token`); the page lists that account's online computers, and you pick this one.
+Without signing in there, open "Use a connection code instead" and enter a code from this computer:
+
+```bash
+# with the gateway above still running
+autorag-mcp --relay https://<relay> --relay-account-token <account token> --relay-link-code
+```
+
+A code lasts ten minutes. Either way the app is bound to this one gateway, which answers it with its
+own access mode (`pii-redacted` by default), read-only, and only on `/mcp`. While the computer is
+offline the relay still answers the MCP handshake with the last tool list, and tool calls return
+an error that says the computer is offline. `--relay-agent-token` is no longer needed for this
+path.
 
 ## Per agent
 

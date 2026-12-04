@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { renderLlmsTxt, SITE } from "../../docs/.vitepress/llms.mts";
+import { canonicalUrl, seoHead } from "../../docs/.vitepress/seo.mts";
 import { builtinDatasourceSkillNames } from "../../src/datasource/skills/factory.ts";
 import {
 	allPages,
@@ -335,5 +336,28 @@ describe("docs site: agents and publishing", () => {
 			}
 		}
 		expect(stale).toEqual([]);
+	});
+});
+
+describe("docs site: search metadata", () => {
+	it("gives every published page a canonical URL equal to its sidebar link on the site", () => {
+		for (const { link, file, text } of published) {
+			const head = seoHead(file, text, "d");
+			const canonical = head.find(([tag, attrs]) => tag === "link" && attrs.rel === "canonical");
+			expect(canonical?.[1].href, `${file}: canonical`).toBe(`${SITE}${link}`);
+			const ogUrl = head.find(([tag, attrs]) => tag === "meta" && attrs.property === "og:url");
+			expect(ogUrl?.[1].content, `${file}: og:url`).toBe(canonical?.[1].href);
+		}
+	});
+
+	it("maps the home page to the site root", () => {
+		expect(canonicalUrl("index.md")).toBe(`${SITE}/`);
+	});
+
+	it("publishes a robots.txt that points at the generated sitemap", () => {
+		const robots = readFileSync(join(DOCS_ROOT, "public", "robots.txt"), "utf8");
+		expect(robots).toMatch(/^User-agent: \*$/m);
+		expect(robots).not.toMatch(/^Disallow:\s*\S/m);
+		expect(robots).toContain(`Sitemap: ${SITE}/sitemap.xml`);
 	});
 });
