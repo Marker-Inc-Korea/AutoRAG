@@ -22,6 +22,11 @@ export function isVideoPath(path: string): boolean {
 	return extname(path) !== "" && mediaKindOfPath(path) === "video";
 }
 
+/** Whether `path` names standalone audio the index cuts into windows (`.mp3 .m4a .wav .flac .ogg .opus .aac`). */
+export function isAudioPath(path: string): boolean {
+	return extname(path) !== "" && mediaKindOfPath(path) === "audio";
+}
+
 /**
  * A time as the model writes it: seconds (`90`, `"90"`, `"12.5"`), `m:ss`, or `h:mm:ss`. `undefined` for anything
  * else, so a bad value is reported back instead of silently read as the start of the video.

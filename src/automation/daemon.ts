@@ -3,7 +3,13 @@ import { join, resolve } from "node:path";
 import parcelWatcher from "@parcel/watcher";
 import { resolveAutoRAGHome } from "../config/home.ts";
 import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts";
-import { type Automation, type AutomationEvent, loadAutomations, matchesAutomationPath } from "./config.ts";
+import {
+	type Automation,
+	type AutomationEvent,
+	filterSafeAutomationEvents,
+	loadAutomations,
+	matchesAutomationPath,
+} from "./config.ts";
 import { runRule } from "./dispatch.ts";
 import type { AutomationRunRecord } from "./run.ts";
 
@@ -12,7 +18,21 @@ export const DEFAULT_MAX_RUNS_PER_MINUTE = 20;
 export const DEFAULT_MAX_AGENT_RUNS_PER_MINUTE = 6;
 const RUNAWAY_WINDOW_MS = 60_000;
 const CONFIG_POLL_INTERVAL_MS = 1000;
-const PARCEL_IGNORED_SEGMENTS = ["**/.git/**", "**/node_modules/**", "**/.autorag/**"];
+const PARCEL_IGNORED_SEGMENTS = [
+	"**/.git/**",
+	"**/node_modules/**",
+	"**/.autorag/**",
+	"**/*.crdownload",
+	"**/*.download",
+	"**/*.download/**",
+	"**/*.part",
+	"**/*.partial",
+	"**/*.opdownload",
+	"**/*.filepart",
+	"**/*.tmp",
+	"**/~$*",
+	"**/.DS_Store",
+];
 
 export interface AutomationSubscription {
 	unsubscribe(): Promise<void>;
@@ -37,6 +57,8 @@ export interface AutomationDaemonOptions {
 	readonly runner?: AutomationRunner;
 	readonly maxRunsPerMinute?: number;
 	readonly watchConfigFile?: boolean;
+	/** Verify create/update targets exist as regular files before firing (defaults to true for the real watcher). */
+	readonly verifyRegularFiles?: boolean;
 	readonly onRun?: (automation: Automation, record: AutomationRunRecord) => void;
 	readonly onError?: (message: string) => void;
 }
@@ -98,10 +120,11 @@ function createRuleScheduler(deps: {
 	readonly watcher: AutomationWatcherBackend;
 	readonly runner: AutomationRunner;
 	readonly maxRunsPerMinute: number;
+	readonly verifyRegularFiles: boolean;
 	readonly onRun?: (automation: Automation, record: AutomationRunRecord) => void;
 	readonly onError: (message: string) => void;
 }): Promise<RuleScheduler> {
-	const { automation, home, watcher, runner, onRun, onError } = deps;
+	const { automation, home, watcher, runner, verifyRegularFiles, onRun, onError } = deps;
 	const maxRunsPerMinute =
 		automation.agent === undefined
 			? deps.maxRunsPerMinute
@@ -125,8 +148,11 @@ function createRuleScheduler(deps: {
 	const fire = (): void => {
 		timer = undefined;
 		if (stopped || disabled || inFlight) return;
-		const batch = [...pending.values()].filter((ev) => automation.events.includes(ev.type));
+		const matchedEvents = [...pending.values()].filter((ev) => automation.events.includes(ev.type));
 		pending.clear();
+		const batch = filterSafeAutomationEvents(matchedEvents, automation.paths, {
+			requireExistingRegularFile: verifyRegularFiles,
+		});
 		if (batch.length === 0) return;
 
 		const now = Date.now();
@@ -229,6 +255,7 @@ export async function startAutomationDaemon(options: AutomationDaemonOptions = {
 		options.runner ??
 		((automation, events) => runRule(automation, events, { home, env, selfCommand: options.selfCommand }));
 	const maxRunsPerMinute = options.maxRunsPerMinute ?? DEFAULT_MAX_RUNS_PER_MINUTE;
+	const verifyRegularFiles = options.verifyRegularFiles ?? options.watcher === undefined;
 	const onError = options.onError ?? ((msg: string) => process.stderr.write(`[automate] ${msg}\n`));
 
 	let schedulers: RuleScheduler[] = [];
@@ -245,6 +272,7 @@ export async function startAutomationDaemon(options: AutomationDaemonOptions = {
 					watcher,
 					runner,
 					maxRunsPerMinute,
+					verifyRegularFiles,
 					onRun: options.onRun,
 					onError,
 				}),
