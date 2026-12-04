@@ -154,7 +154,8 @@ describe("gmail channel", () => {
 
 	it("tries again once with a new token when Gmail says the token is bad, because nothing was sent", async () => {
 		const { channel, calls } = await setup((call) => {
-			if (new URL(call.url).host === "oauth2.googleapis.com") return json({ access_token: "ya29.second", expires_in: 3600 });
+			if (new URL(call.url).host === "oauth2.googleapis.com")
+				return json({ access_token: "ya29.second", expires_in: 3600 });
 			return call.auth === "Bearer ya29.live"
 				? json({ error: { code: 401, status: "UNAUTHENTICATED" } }, 401)
 				: sentReply();
