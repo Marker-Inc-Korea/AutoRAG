@@ -96,12 +96,12 @@ describe("access token", () => {
 		const source = createGmailTokenSource({
 			store,
 			email: "me@gmail.com",
-			fetch: async () => json({ access_token: "ya29.after401", expires_in: 3600 }),
+			fetch: async () => json({ access_token: "renewed-after-401", expires_in: 3600 }),
 			now: () => 5_000_000,
 		});
 		await source.save(login());
 		expect(await source.accessToken()).toBe("ya29.fresh");
-		expect(await source.accessToken({ force: true })).toBe("ya29.after401");
+		expect(await source.accessToken({ force: true })).toBe("renewed-after-401");
 	});
 
 	it("asks the person to log in when there is no login, or Google has revoked it", async () => {
