@@ -11,6 +11,7 @@ import { baselineJev } from "../helpers/baseline-jev.ts";
 interface SeenRequest {
 	systemPrompt: string;
 	nonSystemMessages: string;
+	allMessages: string;
 }
 
 let root: string;
@@ -58,6 +59,7 @@ function provider(requestCount: number): { registration: FauxProviderRegistratio
 				// Pi persists system-message deltas; replay them as the provider does.
 				systemPrompt: getCurrentSystemPrompt(context.messages),
 				nonSystemMessages: JSON.stringify(context.messages.filter((message) => message.role !== "system")),
+				allMessages: JSON.stringify(context.messages),
 			});
 			return fauxAssistantMessage("Synthetic answer.");
 		}),
@@ -123,6 +125,23 @@ describe("IDENTITY.md in actual Pi model requests", () => {
 			expect(occurrences(request.systemPrompt, "IDENTITY_SEARCH_1930")).toBe(1);
 			expect(request.nonSystemMessages).not.toContain("IDENTITY_SEARCH_1930");
 		}
+	});
+
+	it("masks identity secrets in answer and verification requests when secret masking is enabled", async () => {
+		vi.stubEnv("AUTORAG_REDACT_SECRETS", "1");
+		const code = "482913";
+		const identity = `IDENTITY_MASK_1930\nOTP: ${code}`;
+		writeFileSync(identityPath, identity);
+		const { registration, seen } = provider(2);
+
+		await createAgent(registration).searchDocuments("Synthetic question");
+
+		expect(seen).toHaveLength(2);
+		for (const request of seen) {
+			expect(request.systemPrompt).toContain("IDENTITY_MASK_1930\nOTP: [REDACTED:otp-code]");
+			expect(request.allMessages).not.toMatch(new RegExp(`\\b${code}\\b`, "u"));
+		}
+		expect(readFileSync(identityPath, "utf8")).toBe(identity);
 	});
 
 	it("preserves raw identity once on initial and follow-up requests without adding conversation messages", async () => {

@@ -37,7 +37,9 @@ custom bridge hosts. This is a runtime option, not a config-file profile schema.
 Skipping automatic injection does not restrict a bridge's existing file-access tools.
 
 Identity text is sent to the configured model as system context and consumes its
-context window. Existing model/context limits still apply; keep the file concise.
+context window. When secret masking is enabled, the model receives placeholders
+for recognized secrets in that text, including one-time codes. See the
+[privacy settings](../reference/configuration.md#privacy). Keep the file concise.
 It is personal background, not a change to retrieval ranking or evidence rules.
 
 Pi's existing session storage records system prompts, including identity text.
