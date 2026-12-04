@@ -38,7 +38,7 @@ async function publishRunningServer(instance: string, health: Record<string, unk
 	writeFileSync(join(dir, "port"), String((server.address() as AddressInfo).port));
 }
 
-const qwenHealth = { kind: "dense", model_id: "Qwen/Qwen3-Embedding-0.6B", dimension: 1024 };
+const defaultHealth = { kind: "dense", model_id: "google/embeddinggemma-2", dimension: 768 };
 
 describe("probeInlDaemon", () => {
 	it("returns nothing when no server has published discovery files", async () => {
@@ -46,9 +46,9 @@ describe("probeInlDaemon", () => {
 	});
 
 	it("returns the url, kind, model and dimension of a server that answers /health", async () => {
-		await publishRunningServer("Qwen-Qwen3-Embedding-0.6B-aaaa", qwenHealth);
+		await publishRunningServer("google-embeddinggemma-2-aaaa", defaultHealth);
 		const found = await probeInlDaemon({ home });
-		expect(found).toMatchObject({ kind: "dense", model: "Qwen/Qwen3-Embedding-0.6B", dimension: 1024 });
+		expect(found).toMatchObject({ kind: "dense", model: "google/embeddinggemma-2", dimension: 768 });
 		expect(found?.baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
 	});
 
@@ -89,8 +89,8 @@ describe("probeInlDaemon", () => {
 	});
 
 	it("refuses a published non-loopback host", async () => {
-		await publishRunningServer("Qwen-Qwen3-Embedding-0.6B-cccc", qwenHealth);
-		writeFileSync(join(stateRoot(), "Qwen-Qwen3-Embedding-0.6B-cccc", "host"), "10.0.0.5");
+		await publishRunningServer("google-embeddinggemma-2-cccc", defaultHealth);
+		writeFileSync(join(stateRoot(), "google-embeddinggemma-2-cccc", "host"), "10.0.0.5");
 		expect(await probeInlDaemon({ home })).toBeUndefined();
 	});
 });
@@ -104,11 +104,11 @@ async function killDaemonChild(pid: number | undefined): Promise<void> {
 
 describe("ensureInlDaemon", () => {
 	it("reuses a running daemon without spawning anything", async () => {
-		await publishRunningServer("Qwen-Qwen3-Embedding-0.6B-aaaa", qwenHealth);
+		await publishRunningServer("google-embeddinggemma-2-aaaa", defaultHealth);
 		// The launcher does not exist, so any attempt to start a second server would reject.
 		const daemon = await ensureInlDaemon({ home, launcher: { path: join(bin, "does-not-exist") } });
 		expect(daemon.started).toBe(false);
-		expect(daemon.dimension).toBe(1024);
+		expect(daemon.dimension).toBe(768);
 	});
 
 	it("prefers `inl` on PATH over `minsync`", async () => {

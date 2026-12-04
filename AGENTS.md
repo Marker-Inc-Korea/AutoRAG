@@ -155,6 +155,26 @@ The repository root includes a `Makefile` for AutoRAG 2.0 validation:
 - `make lint`, `make typecheck`, `make build` — run individual checks.
 - `make ci` — run the normal local lint, typecheck, complete test, and build sequence.
 
+## Test rules (binding)
+
+Assert only what a machine consumes. Never assert that a sentence exists. This binds authors and
+reviewers alike: a pull request that adds a prose assertion is sent back, not merged.
+
+| Allowed (machine-consumed) | Forbidden (prose) |
+|---|---|
+| A routing decision the code branches on | Any sentence, phrase, or paragraph of a prompt, skill, README, or doc |
+| A dispatcher token: tool name, tag (`<agent-identity>`), section marker, CLI command or flag, diagnostic code | A snapshot of rendered prompt, skill, or README prose |
+| Parsed frontmatter fields (`name:`, `description:`) and other YAML/JSON structure, including a routing-bearing fragment of a `description` that a skill router dispatches on | `toContain` / `toMatch` checks of documentation wording |
+| Conditional behavior the code enforces (skill loaded → tool present; `verbose=false` → directive absent) | A `not.toContain("<old wording>")` guard against a sentence that no longer exists |
+| Values that flow through a pipeline: fixture content a retrieval method returns, scope paths, config defaults | Asserting how a doc explains a feature instead of asserting the feature |
+
+- **No machine consumer, no test.** If nothing parses, routes on, or executes the text, write no test
+  for it and say so in the pull request.
+- **A pure prose change ships with no new test** and needs no test change: rewording a prompt, skill,
+  README, or doc must not break a test.
+- **Guard the behavior, not its description.** To keep a documented default honest, assert the code
+  (the constant, the normalized config, the CLI's JSON output), not the sentence that describes it.
+
 ## Fixed live-E2E environment (the supported procedure)
 
 Use the latest checkout's explicit, clone-local environment. Each clone owns its
@@ -249,12 +269,14 @@ embedding service is used only when the operator explicitly configures
 The default product path uses MinSync's Qwen3-Embedding-0.6B engine (1024
 dimensions; queries carry Qwen3's `Instruct: …\nQuery:` header, passages are
 raw). Vectors come from a loopback
-`inl serve` daemon when one answers, otherwise from MinSync's in-process
-engine through the optional `@nomadamas/minsync-native` addon. AutoRAG never
-starts or stops the daemon: the operator runs `inl serve --idle-timeout 0`
-(launchd/systemd, see `docs/indexing/embedding-backends.md`) or presses Ctrl+Shift+E in the
-TUI. `autorag setup` and `autorag status` only report the resolved
-`embedding.backend` (`daemon`, `in-process`, or `remote`) with the provider,
+`inl serve` daemon. When none answers and `minSync.autoInstall` is not
+`false`, `autorag setup` starts one (`inl serve`, falling back to
+`minsync serve`) and the shared embedder starts one on demand;
+`autorag status` only probes. The operator can also run
+`inl serve --idle-timeout 0` (launchd/systemd, see
+`docs/indexing/embedding-backends.md`) or press Ctrl+Shift+E in the TUI.
+`autorag setup` and `autorag status` report the resolved
+`embedding.backend` (`daemon` or `remote`) with the provider,
 model, and dimension, or why none is alive.
 
 Run the isolated experiment. Both AutoRAG variables point inside the temp workspace, so `init --force` cannot reach the shared `~/.autorag` (see the manual-QA rules above):
@@ -286,11 +308,11 @@ The QA gate is not complete until all of the following are observed:
 2. The semantic query returns a hit for the fixture document.
 3. AutoRAG maps that hit to an OS-absolute original `source` path.
 4. `fs.existsSync(source)` and reading `source` succeed.
-5. The run used a local backend (`daemon` or `in-process`), with no remote
+5. The run used a local backend (`daemon`), with no remote
    `minSync.embedder` endpoint configured.
 
-If MinSync is missing, no daemon answers and the in-process addon is absent or
-fails (`embedder-unavailable`), or MinSync reports a semantic failure, report
+If MinSync is missing, no daemon answers and none can be started
+(`embedder-unavailable`), or MinSync reports a semantic failure, report
 the exact blocking diagnostic and do not claim live MinSync verification.
 
 ### Legacy/manual variant (Ollama + TEI adapter)
@@ -517,6 +539,15 @@ AutoRAG is designed for **multi-method retrieval** — different methods for dif
 | Datasource skills | Active | External server-configured sources (e.g. KakaoTalk via `lazykatok`) |
 | Vector (other backends) | Planned | Other dense-document backends, "find similar to X" |
 
+### Single Unified Retrieval & Reranking Core (binding)
+
+CLI/TUI (`AutoRAGAgent`), `AutoRAGLite` (`autorag lite retrieve`), MCP (`autorag.search`), `search_all_documents`, and Spotlight (`find`) **must all share one retrieval and reranking core** so every surface delivers identical retrieval quality:
+
+- **One pipeline (`RetrievalEngine` in `src/retrieval/engine.ts`)**: `retrieve()` and `retrieveSelected()` both execute the exact same pipeline. `AutoRAGAgent.retrieveWithDiagnostics()` and `searchSingleDatasourceDocuments()` delegate to `this.getRetrievalEngine()` (sharing `this.methodRegistry`) rather than duplicating `ParallelRetriever` / `ResultMerger` / reranking loops.
+- **One multi-channel MinSync union (`retrieveMinSyncChannelUnion` in `src/minsync/channel-union.ts`)**: when a reranker is active, both `AutoRAGAgent.prefetchMinSyncCandidates()` and `MinSyncHybridMethod` (`options.forRerank === true`) query the active MinSync channels independently (`vector`, `sparse`, and ready `bm25`) at wide candidate depth (`DEFAULT_RERANK_CANDIDATE_TOP_K`, default 100) and rank-interleave them before reranking instead of pre-cutting via RRF. Without a reranker, MinSync's native `hybrid` RRF runs directly.
+- **One reranking step (`rerankCandidates` / `rerankCandidatesWithFallback` in `src/retrieval/rerank.ts`, backed by `keepDirectHitsAfterRerank` in `src/minsync/media-hit.ts`)**: every reranked surface reorders only candidates that carry prose and preserves every prose-less direct multimodal hit (standalone image without a visual mirror, audio window, or video window) after the reranked text candidates.
+- **No surface-specific divergence**: do not add separate search pipelines, skip reranking silently in `AutoRAGLite` / MCP `autorag.search`, or copy rerank/multimodal preservation logic per surface. Narrowed single-datasource lookups (`searchSingleDatasourceDocuments` and MCP `autorag.search_datasource_<id>`) explicitly pass `rerank: false` through the same engine. Any change to candidate pooling, channel union, reranking, or direct-media preservation must be made once in this shared core.
+
 The `RetrievalMethodRegistry` and `ResultMerger` are live: configured methods are registered and routed through `ParallelRetriever` + `ResultMerger`. New methods implement the `RetrievalMethod` interface and plug into the same pipeline. Plain-directory content search is handled directly through the agent's `bash` tool.
 
 Jikji is intentionally not a retrieval method. It is an optional local-discovery layer: AutoRAG calls `jikji find ROOT "query" --json` through `jikji_find`, parses the upstream answer pack, and exposes `handoff_action`, `tool_call_policy`, and `agent_should_not_rerank` to the librarian. Direct `bash` reading remains available so Jikji never prevents source verification. `prepare`/`refresh` remain for indexing only and do not answer queries directly.
@@ -535,7 +566,7 @@ Model authentication stays with the configured provider or authenticated local r
 
 - **Tool surface** — the librarian owns `bash`, `check_memory`, `jikji_find`, `everything_search` (Windows), `fsearch_search` (macOS/Linux), `search_all_documents`, `semantic_search_local_docs`, one `search_datasource_<id>` tool per configured datasource connection, `load_datasource_skill`, and `scan_duplicate_documents`. There is no answer-emitting tool: the fast first answer and the final answer are ordinary assistant messages.
 - **Parsed mirrors** — `AutoRAGAgent.refresh()` parses supported files from configured source directories into `.autorag/parsed`; MinSync indexes those parsed mirrors (sparse and dense).
-- **Document parsing** — `kordoc` is the default parser for `.hwp`, `.hwpx`, `.hml`, `.hwpml`, `.pdf`, `.docx`, `.xlsx` and `.xls`; it runs in-process (no Java, no subprocess) and keeps nested tables and per-sheet workbook structure. `.pptx`, `.eml` and plain text keep their own parsers. kordoc failures surface as `ParseError` with kordoc's own code and message verbatim, and kordoc warnings become `parser-warning` diagnostics.
+- **Document parsing** — `kordoc` is the default parser for `.hwp`, `.hwpx`, `.hml`, `.hwpml`, `.pdf` and `.docx`; it runs in-process (no Java, no subprocess) and keeps nested tables. Workbooks (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`) go to the SheetJS spreadsheet parser and `.csv`/`.tsv` to the CSV parser, both in-process, and every value stays next to its labels. `.pptx`, `.eml` and plain text keep their own parsers. kordoc failures surface as `ParseError` with kordoc's own code and message verbatim, and kordoc warnings become `parser-warning` diagnostics.
 - **Global language setting** — one `languages` list (config `languages`, `--languages`, or `AUTORAG_LANGUAGES`; default `["ko", "en"]`) describes the corpus. Accepted tags are curated in `src/language.ts` because every tag must map to a Tesseract traineddata code. Format parsing is language-agnostic; `languages` only selects the OCR engine when `parserOptions.ocr.enabled` is true: all-`ko`/`en` uses kordoc's built-in PP-OCRv5, any other tag injects Tesseract (all languages joined, e.g. `kor+jpn`) as kordoc's OCR provider. kordoc is the single owner of scanned PDF pages and `.png .jpg .jpeg .webp` images; image extensions are registered only while OCR is enabled, because kordoc OCRs every image it is handed. `.bmp`/`.tiff` are unsupported by kordoc and not claimed. OCR stays opt-in, so a default refresh downloads no recognition model. Tesseract traineddata is cached under `<workspace>/.autorag/models/tessdata` (`ocr.cachePath` overrides), never the working directory.
 - **MinSync sparse retrieval** — MinSync 0.6 replaced BM25 with SPLADE (`nlpai-lab/KURE-Sparse-nano`); the MinSync methods query `--mode sparse` / `hybrid` / `vector` and need no tokenizer library (Kiwi is gone). `src/minsync/version.ts` sets the floor `MINSYNC_MIN_VERSION = 0.6.0`: an older `minsync` on PATH is skipped, an older cached one is replaced by the installer, and a query with no usable binary fails with `MinSyncRequiredError` naming the version. A BM25-era workspace has its `[lexical]` table removed on the next refresh and MinSync migrates the index in place (dense vectors kept). Exact identifiers among many look-alike documents rank worse than with BM25; the system prompt points the model at a bounded `grep` for those. `minSync.embedder.id: "none"` (`SPARSE_ONLY_EMBEDDER_ID`) is a sparse-only index: `minsync init --embedder none`, every MinSync method (and Obsidian) queries `--mode sparse` and describes itself as `sparse`, `createEmbedderFromConfig` returns an embedder that reports no backend, and no embedder warning is raised; switching between `none` and a dense embedder re-runs `minsync init --force` and a full sync, because the vector column's dimension differs.
 - **Jikji discovery** — `jikji_find` runs `jikji find ROOT "query" --json` and returns the answer pack to the librarian; direct file reading remains available. `prepare`/`refresh` remain for indexing only; AutoRAG-managed prepare runs with `--no-agent-rules` by default so it never rewrites the consumer repo's `AGENTS.md`/`CLAUDE.md`/`.cursorrules`. An explicit `writeAgentRules: true` opt-in re-enables upstream routing-block injection.
@@ -647,7 +678,7 @@ See [docs/retrieval/learning-to-rank.md](docs/retrieval/learning-to-rank.md).
 | `src/retrieval/chunk-location.ts` | `locateChunk`: measured location of a retrieved chunk in its parsed document: `lineStart`/`lineEnd`, nearest `section`, and `pageStart`/`pageEnd` when the document has real pages. Unique match only; a chunk that occurs twice or that the chunker rewrote reports nothing. `describeLocation`/`locationSuffix` render it for `[eN]` lines and CLI output |
 | `src/parser/pages.ts` | Page index of a parsed document (`ParsedPages`: `mode` `"layout"` or `"section"`, `pageCount`, per-page line `spans`). `alignPages` places kordoc's `pages[]` in the markdown tolerating a missing/empty page; `joinPages` builds PPTX markdown and spans together. `"section"` pages are an approximation and are never reported as a page number. Formats without pages (DOCX, text, spreadsheets) have none |
 | `src/mirror/pages-sidecar.ts` | Persists the page index beside each parsed mirror entry (`.autorag/parsed/pages/<hash>.json`, keyed to the SHA-256 of the markdown it was measured on; ignored when that text changed). Written and removed by `syncParsedMirrors`; read by `MinSyncVectorMethod` at result-mapping time |
-| `src/parser/kordoc.ts` | Default document parser (kordoc) for HWP/HWPX/HWPML, PDF, DOCX, XLSX/XLS |
+| `src/parser/kordoc.ts` | Default document parser (kordoc) for HWP/HWPX/HWPML, PDF, DOCX |
 | `src/parser/ocr-engines.ts` | OCR switch options, Tesseract runtime (worker lifecycle, timeout, cache path) and the language → engine split |
 | `src/datasource/` | Datasource skill contracts, scope filtering, polling metadata, diagnostics, and KakaoTalk/lazykatok skill implementation |
 | `src/datasource/connector.ts` | Connector contract + opaque-text/id sanitizers for connector-backed skills |

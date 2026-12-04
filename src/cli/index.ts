@@ -77,6 +77,7 @@ const VALUE_FLAGS = new Set([
 	"profile",
 	"format",
 	"provider",
+	"search",
 	"fast-thinking",
 	"final-thinking",
 	"permission-mode",

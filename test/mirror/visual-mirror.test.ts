@@ -26,6 +26,7 @@ import { ParserRegistry } from "../../src/parser/registry.ts";
 import { type ParseInput, type ParseOutput, Parser } from "../../src/parser/types.ts";
 import type { VisualPageExtractor } from "../../src/parser/visual-extractor.ts";
 import type { VisualPageGate } from "../../src/parser/visual-gate.ts";
+import { useSecretRedaction } from "../helpers/secret-redaction.ts";
 
 class StubPagedPdfParser extends Parser {
 	readonly name = "stub-pdf";
@@ -64,6 +65,8 @@ beforeEach(() => {
 afterEach(() => {
 	rmSync(root, { recursive: true, force: true });
 });
+
+useSecretRedaction();
 
 describe("visual-rich page gating and multi-mirror incremental sync", () => {
 	it("gates per page, creates a second visual mirror for visually rich pages only, and reuses cache incrementally", async () => {
@@ -481,6 +484,53 @@ describe("visual-rich page gating and multi-mirror incremental sync", () => {
 		expect(gatedImages.some((s) => s.includes("CHART_TOKEN"))).toBe(false);
 		// Only genuinely new/changed pages were gated: a p.3, e p.1, g p.1-2, h p.1 = 5 calls total!
 		expect(gateJudge).toHaveBeenCalledTimes(5);
+	});
+
+	it("masks secrets the extractor reads off a page image before the visual mirror and manifest are written", async () => {
+		const token = `ghp_${"a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ"}`;
+		writeFileSync(join(docs, "readme.txt"), "workspace notes");
+		const pdfPath = join(docs, "console.pdf");
+		writeFileSync(pdfPath, "Page 1 console screenshot");
+		const renderer: PageRenderer = {
+			fingerprint: "stub-renderer:v1",
+			supports: (virtualPath) => virtualPath.endsWith(".pdf"),
+			renderPages: vi.fn(async ({ pageNumbers }) =>
+				(pageNumbers ?? [1]).map((p: number) => fakeRenderedPage(p, "chart")),
+			),
+		};
+		const gate: VisualPageGate = {
+			fingerprint: "gate:v1",
+			judge: vi.fn(async () => ({
+				route: "vlm" as const,
+				visuallyRich: true,
+				probability: 0.99,
+				model: "dec-1",
+				backend: "bivia",
+			})),
+		};
+		const extractor: VisualPageExtractor = {
+			kind: "vlm",
+			modelId: "stub/vlm",
+			fingerprint: "vlm:stub:v1",
+			extract: vi.fn(async () => ({
+				markdown: `Console\n\nGITHUB_TOKEN=${token}\nYour verification code is 482916\nRelease date 2026-11-30, tokenizer: cl100k_base`,
+				extractorKind: "vlm" as const,
+				extractorModel: "stub/vlm",
+			})),
+		};
+		const registry = new ParserRegistry([new StubPagedPdfParser()]);
+		await syncParsedMirrors({ root, searchPaths: [docs], registry, visualParse: { renderer, gate, extractor } });
+
+		const virtualPath = "/docs/console.pdf";
+		const mirror = readFileSync(parsedVisualOutputPath(root, virtualPath), "utf8");
+		const manifest = readFileSync(parsedVisualManifestPath(root, virtualPath), "utf8");
+		for (const text of [mirror, manifest]) {
+			expect(text).not.toContain(token);
+			expect(text).not.toContain("482916");
+			expect(text).toContain("[REDACTED:");
+		}
+		expect(mirror).toContain("Release date 2026-11-30");
+		expect(mirror).toContain("tokenizer: cl100k_base");
 	});
 
 	it("coalesces same-page text + visual hits into one slot without crowding out other pages", () => {

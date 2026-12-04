@@ -171,7 +171,7 @@ Prefer to do it yourself? See [Installation](docs/guide/installation.md) and [Ag
 
 ## One engine, every surface
 
-The app is one way in. The same librarian runs on **macOS, Linux, and Windows** across every surface:
+The app is one way in. The same librarian runs on **macOS, Linux, and Windows** across every surface. **Minimum system memory is 8 GB RAM** — machines with less than 8 GB of RAM are not officially supported.
 
 | Surface | Use it for | Start here |
 |---|---|---|
