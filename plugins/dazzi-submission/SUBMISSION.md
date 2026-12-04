@@ -9,9 +9,10 @@ one read-only tool set, served by the user's own computer through the Dazzi rela
 
 | Check | Result |
 | --- | --- |
-| claude.ai, Add custom connector with only the URL | Detects OAuth, picks CIMD (`claude.ai/oauth/mcp-oauth-client-metadata`), connects after a link code; 17 tools listed (10 on the read-only demo computer) |
+| claude.ai, Add custom connector with only the URL | Detects OAuth, picks CIMD (`claude.ai/oauth/mcp-oauth-client-metadata`), connects; 17 tools listed (10 on the read-only demo computer) |
 | ChatGPT, Add custom MCP server with only the URL | Discovers auth, registration and token URLs; connects through CIMD (`chatgpt.com/oauth/client.json`); the plugin is also usable by the dot |
-| grok.com, Add a custom connector with only the URL | Registers through DCR and connects after a link code; usable by Grok Bot |
+| grok.com, Add a custom connector with only the URL | Registers through DCR and connects; usable by Grok Bot |
+| Continue with Dazzi, then pick a computer (no link code) | In Claude, ChatGPT and Grok: the consent page's "Continue with Dazzi" opens Dazzi sign-in (`client=relay`, PKCE), Dazzi returns only the email, the relay lists that account's online computers, and after Allow each app answered a question from the chosen computer's files |
 | Real questions in each app | Claude, the ChatGPT dot and Grok Bot each found, opened and summarised a real document through the connector |
 | Reviewer sign-in (`RELAY_REVIEW_LOGINS`) | The consent page's "Reviewer sign-in" logs a reviewer into the demo computer with a username and password: no MFA, no email code, no link code |
 | The 8 review cases in `../dazzi/plugin.json`, typed into Claude as the reviewer | 5/5 positive answered from the right file with the expected facts; 3/3 negative did not act (no delete, no send, no tool call for a general question) |
@@ -88,7 +89,9 @@ Submit at `platform.openai.com/plugins`; an organization owner (or Apps Manageme
 1. Merge and deploy the relay change, then set `RELAY_OAUTH_SECRET` (and `RELAY_REVIEW_LOGINS`) on production
    `relay.dazziapp.com`. Until then the URL in the plugin answers 404 on `/mcp`.
 2. Publish the privacy policy update (NomaDamas/Dazzi) and the `/guides/connect-ai/` page (NomaDamas/Dazzi-landing-page).
-3. Release `@autorag/librarian` with `--relay-link-code` and grant support, so users (and the review computer) can pair.
-4. Ship a "Connect an AI app" button in the Dazzi app. A listing aimed at end users should not depend on a command line;
-   the listing text in `plugin.json` already describes the app flow.
+3. Deploy the Dazzi `relay` sign-in client (NomaDamas/Dazzi) to `api.dazziapp.com`. The relay sends people there
+   (`DAZZI_AUTH_URL`, default `DAZZI_API_URL`); it redirects back only to `https://relay.dazziapp.com/oauth/dazzi/callback`.
+4. Release the Dazzi app with grant support for AI apps (NomaDamas/AutoRAG-app), so a computer signed in to Dazzi and
+   connected to the relay can serve them. The app serves its file search and list tools, read-only and masked.
+   Release `@autorag/librarian` too, for gateways run from the command line.
 5. Stand up the always-on review computer above.

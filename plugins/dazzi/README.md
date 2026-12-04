@@ -19,14 +19,17 @@ https://relay.dazziapp.com/mcp
 
 ## Connecting
 
-1. Install Dazzi on the computer you want to search, choose the folders it may index, and keep it running.
+1. On the computer you want to search, sign in to Dazzi and connect it to the relay: in the Dazzi app, Settings, Remote,
+   Connect to relay (file-name search and folder listing), or run the AutoRAG gateway, which also searches inside your
+   documents: `autorag-mcp --http --relay https://relay.dazziapp.com --relay-account-token <token>`.
 2. Install this plugin, or add `https://relay.dazziapp.com/mcp` as a custom connector in your AI app.
-3. The app opens the Dazzi sign-in page. Enter a connection code from the computer you want to search:
-   `autorag-mcp --relay https://relay.dazziapp.com --relay-account-token <token> --relay-link-code`. (A "Connect an AI
-   app" button in the Dazzi app is planned.)
+3. The app opens the "Connect to Dazzi" page. Choose Continue with Dazzi, sign in with your Dazzi account, pick your
+   computer from the ones online for that account, and choose Allow.
 
-The code lasts ten minutes and binds that AI app to that one computer. Disconnect it in the AI app, or stop the gateway,
-at any time. Step-by-step instructions are at <https://dazziapp.com/guides/connect-ai/>.
+That binds that AI app to that one computer. Disconnect it in the AI app, or disconnect the computer from the relay, at
+any time. Without signing in on the device where the AI app runs, use "Use a connection code instead" on the same page
+with a code from the computer: `autorag-mcp --relay https://relay.dazziapp.com --relay-account-token <token>
+--relay-link-code` (it lasts ten minutes). Step-by-step instructions are at <https://dazziapp.com/guides/connect-ai/>.
 
 ## Where your data goes
 

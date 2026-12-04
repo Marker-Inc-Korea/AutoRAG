@@ -137,15 +137,17 @@ owner-only at `$AUTORAG_HOME/relay-identity.json`.
 
 Every AI app adds the same server URL, `https://<relay>/mcp`. The relay is an OAuth 2.1
 authorization server (discovery, dynamic client registration, client ID metadata documents,
-PKCE), so Claude, ChatGPT and Grok detect the sign-in on their own. When the app opens the
-relay's sign-in page, enter a code from the computer you want to connect:
+PKCE), so Claude, ChatGPT and Grok detect the sign-in on their own. On the relay's "Connect to
+Dazzi" page, choose Continue with Dazzi and sign in with the Dazzi account the gateway uses
+(`--relay-account-token`); the page lists that account's online computers, and you pick this one.
+Without signing in there, open "Use a connection code instead" and enter a code from this computer:
 
 ```bash
 # with the gateway above still running
 autorag-mcp --relay https://<relay> --relay-account-token <account token> --relay-link-code
 ```
 
-The code lasts ten minutes and binds that app to this gateway. The gateway answers it with its
+A code lasts ten minutes. Either way the app is bound to this one gateway, which answers it with its
 own access mode (`pii-redacted` by default), read-only, and only on `/mcp`. While the computer is
 offline the relay still answers the MCP handshake with the last tool list, and tool calls return
 an error that says the computer is offline. `--relay-agent-token` is no longer needed for this

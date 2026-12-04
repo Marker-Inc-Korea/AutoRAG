@@ -7,7 +7,7 @@ license: Apache-2.0
 # Dazzi search
 
 Dazzi indexes folders on the user's computer, and archives they chose, in place. Through this connector you reach the
-one computer the user paired with a connection code. The tools return ranked, source-labelled passages; they never write
+one computer the user picked when they connected it. The tools return ranked, source-labelled passages; they never write
 the answer. You read the passages and write the answer.
 
 Tool names are written below as `autorag.search`. Your host may add a prefix or change the dots to underscores (for

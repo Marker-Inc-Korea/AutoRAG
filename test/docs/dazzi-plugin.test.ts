@@ -152,6 +152,19 @@ describe("dazzi plugin: skill and README", () => {
 		expect(README).toMatch(/names are not masked/i);
 	});
 
+	it("connects by signing in with Dazzi and picking a computer; a link code is only the fallback", () => {
+		const listing = String(ui.longDescription);
+		for (const text of [README, listing]) {
+			expect(text).toMatch(/sign\s+in\s+with\s+your\s+Dazzi\s+account/i);
+			expect(text).toMatch(/(pick|choose)\s+(your|the|which)\s+computer/i);
+		}
+		expect(listing).not.toMatch(/connection code the app shows/i);
+		expect(README.indexOf("--relay-link-code")).toBeGreaterThan(
+			README.search(/sign\s+in\s+with\s+your\s+Dazzi\s+account/i),
+		);
+		expect(SKILL).not.toMatch(/paired with a connection code/i);
+	});
+
 	it("discloses that search results are read by the connected app's model", () => {
 		expect(README).toMatch(/results[^.]*\bread by the model/i);
 		expect(README).toContain(RELAY_MCP);
