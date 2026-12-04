@@ -31,6 +31,7 @@ import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import { AUTO_RETRIEVER_ID, isSparseOnlyEmbedder } from "../minsync/embedder-config.ts";
 import type { MinSyncEmbedderConfig } from "../minsync/types.ts";
+import { pathEnvValue } from "../process/path-env.ts";
 import { normalizeEmbedder, readRawConfigObject, writeConfigObject } from "./config.ts";
 
 export type SetupDatasourceState = "configured" | "skipped" | "blocked";
@@ -122,6 +123,7 @@ const BUILTIN_BINARIES: Readonly<Record<string, string>> = {
 	lark: "lark-cli",
 	whatsapp: "wacrawl",
 	telegram: "telecrawl",
+	teams: "teamscrawl",
 	slack: "slacrawl",
 	discord: "discrawl",
 	notion: "notcrawl",
@@ -149,7 +151,7 @@ function executableInPath(name: string, env: NodeJS.ProcessEnv): string | undefi
 			return undefined;
 		}
 	}
-	for (const dir of (env.PATH ?? "").split(delimiter)) {
+	for (const dir of (pathEnvValue(env) ?? "").split(delimiter)) {
 		if (!dir) continue;
 		const candidate = join(dir, process.platform === "win32" ? `${name}.exe` : name);
 		try {
@@ -216,6 +218,7 @@ function datasourceNames(config: Record<string, unknown>, platform: NodeJS.Platf
 			...(datasourceSkillSupported("kakao", platform) ? ["kakao"] : []),
 			"lark",
 			"slack",
+			"teams",
 			"telegram",
 			"whatsapp",
 			"mailcrawl",
@@ -441,6 +444,7 @@ export async function runSetup(options: {
 				"discord",
 				"kakao",
 				"slack",
+				"teams",
 				"telegram",
 				"whatsapp",
 				"mailcrawl",

@@ -1,5 +1,6 @@
 import { accessSync, constants, existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { pathEnvValue } from "../process/path-env.ts";
 import { minSyncBinaryMissingError, minSyncInstallFailedError, minSyncOutdatedError } from "./errors.ts";
 import { type EnsureMinSyncBinaryOptions, ensureMinSyncBinary, executableName } from "./installer.ts";
 import { type OutdatedMinSyncBinary, outdatedMinSyncVersion } from "./version.ts";
@@ -20,7 +21,7 @@ export interface ResolveMinSyncBinaryOptions {
  * {@link MINSYNC_MIN_VERSION}. Older ones are skipped and, when `outdated` is given, recorded there.
  */
 export function lookupMinSyncInPath(env: NodeJS.ProcessEnv, outdated?: OutdatedMinSyncBinary[]): string | undefined {
-	const pathEnv = env.PATH;
+	const pathEnv = pathEnvValue(env);
 	if (typeof pathEnv !== "string" || pathEnv.length === 0) return undefined;
 	const execName = executableName(process.platform);
 	for (const dir of pathEnv.split(delimiter)) {
