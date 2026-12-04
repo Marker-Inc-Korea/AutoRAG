@@ -114,6 +114,7 @@ export const SECTIONS: readonly Section[] = [
 				text: "Chat and mail",
 				items: [
 					{ text: "Slack", link: "/datasources/slack" },
+					{ text: "Microsoft Teams", link: "/datasources/teams" },
 					{ text: "Discord", link: "/datasources/discord" },
 					{ text: "Telegram", link: "/datasources/telegram" },
 					{ text: "WhatsApp", link: "/datasources/whatsapp" },

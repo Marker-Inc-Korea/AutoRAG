@@ -197,10 +197,23 @@ const kakao: CrawlerDescriptor = {
 	hierarchy: (metadata) => ["chats", str(metadata.chatName) ?? str(metadata.chatId) ?? "unknown"],
 };
 
+const teams: CrawlerDescriptor = {
+	...chatCrawler("teams"),
+	scopeExpression: "m.account_key",
+	metadata: [
+		{ sql: "m.chat_jid", key: "chatId" },
+		{ sql: "m.chat_name", key: "chatName" },
+		{ sql: "m.sender_name", key: "senderName" },
+		{ sql: "m.account_key", key: "accountKey" },
+		{ sql: "m.ts", key: "timestamp" },
+	],
+};
+
 export const CRAWLER_DESCRIPTORS = {
 	slack,
 	telegram: chatCrawler("telegram"),
 	whatsapp: chatCrawler("whatsapp"),
+	teams,
 	discord: discordDescriptor,
 	kakao,
 } as const satisfies Readonly<Record<string, CrawlerDescriptor>>;
