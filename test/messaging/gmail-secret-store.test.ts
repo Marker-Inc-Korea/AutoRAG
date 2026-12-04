@@ -1,3 +1,6 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { osSecretStore } from "../../src/messaging/gmail/secret-store.ts";
 
@@ -71,9 +74,63 @@ describe("Linux keyring", () => {
 	});
 });
 
-describe("other systems", () => {
-	it("say plainly that there is no secure store here", async () => {
-		const store = osSecretStore({ run: runner(() => ({ ok: true })).run, platform: "win32" });
-		await expect(store.get("svc", "a")).rejects.toThrow(/Windows/);
+describe("Windows DPAPI", () => {
+	/** Stands in for powershell.exe: reads which DPAPI call the encoded script makes and answers with a reversible seal. */
+	function dpapi(fail = false) {
+		return runner((call) => {
+			if (fail) return { ok: false, stderr: "Key not valid for use in specified state." };
+			const script = Buffer.from(call.args.at(-1) ?? "", "base64").toString("utf16le");
+			const input = call.input ?? "";
+			if (script.includes("::Protect(")) return { ok: true, stdout: `SEALED-${Buffer.from(input).toString("hex")}` };
+			const hex = input.replace(/^SEALED-/, "");
+			return { ok: true, stdout: Buffer.from(hex, "hex").toString() };
+		});
+	}
+
+	it("seals through powershell's stdin, keeps only the sealed text on disk, and reads it back", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "autorag-dpapi-"));
+		try {
+			const { run, calls } = dpapi();
+			const store = osSecretStore({ run, platform: "win32", directory });
+			await store.set("svc", "me@gmail.com", '{"refresh":"SECRET-VALUE"}');
+			expect(calls[0]?.command).toBe("powershell.exe");
+			expect(calls[0]?.args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
+			expect(JSON.stringify(calls[0]?.args)).not.toContain("SECRET-VALUE");
+			const files = readdirSync(directory);
+			expect(files).toHaveLength(1);
+			expect(readFileSync(join(directory, files[0] as string), "utf8")).not.toContain("SECRET-VALUE");
+			expect(await store.get("svc", "me@gmail.com")).toBe('{"refresh":"SECRET-VALUE"}');
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	it("says nothing for a login it never kept, and deletes without failing", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "autorag-dpapi-"));
+		try {
+			const { run, calls } = dpapi();
+			const store = osSecretStore({ run, platform: "win32", directory });
+			expect(await store.get("svc", "nobody@gmail.com")).toBeUndefined();
+			await store.set("svc", "me@gmail.com", "v");
+			await store.delete("svc", "me@gmail.com");
+			await store.delete("svc", "me@gmail.com");
+			expect(await store.get("svc", "me@gmail.com")).toBeUndefined();
+			expect(calls).toHaveLength(1);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	it("reports a DPAPI failure without the secret", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "autorag-dpapi-"));
+		try {
+			const error = await osSecretStore({ run: dpapi(true).run, platform: "win32", directory })
+				.set("svc", "me@gmail.com", "SECRET-VALUE")
+				.catch((e: unknown) => e);
+			expect((error as Error).message).toMatch(/DPAPI/);
+			expect((error as Error).message).not.toContain("SECRET-VALUE");
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
 	});
 });

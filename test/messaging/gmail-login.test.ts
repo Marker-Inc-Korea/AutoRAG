@@ -90,14 +90,14 @@ describe("connect gmail", () => {
 	});
 
 	it("keeps every other channel and uses a second key when the name is taken", async () => {
-		const config = tmpConfig({ messaging: { channels: { gmail: { kind: "himalaya", account: "work" } } } });
+		const config = tmpConfig({ messaging: { channels: { gmail: { kind: "gmail", account: "work@gmail.com" } } } });
 		const report = await connectGmail(
 			{ autoragConfig: config, client },
 			{ store: memorySecretStore(), fetch: goodInfo, login: async () => tokens },
 		);
 		expect(report.channel?.key).toBe("gmail-me-gmail-com");
 		const written = JSON.parse(readFileSync(config, "utf8"));
-		expect(written.messaging.channels.gmail).toEqual({ kind: "himalaya", account: "work" });
+		expect(written.messaging.channels.gmail).toEqual({ kind: "gmail", account: "work@gmail.com" });
 	});
 
 	it("refuses a login for another address than the one asked for, and stores nothing", async () => {

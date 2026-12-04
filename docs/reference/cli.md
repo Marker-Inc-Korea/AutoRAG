@@ -380,33 +380,25 @@ With `--json` each line is NDJSON, in completion order: a `groups` line first, o
 ## connect
 
 ```text
-autorag connect mail [--email ADDRESS] [flags]
+autorag connect gmail [--email ADDRESS] [--draft] [--logout] [--no-browser] [--client-json FILE]
 ```
 
-One login for mail, **read and write**. mailcrawl reads mail through a [Himalaya](https://github.com/pimalaya/himalaya) account and the agent sends through the same account, so connecting a mailbox is one step, not two. With `--email` it keeps the app password in the OS keychain (macOS Keychain, Linux libsecret), writes the Himalaya account, proves it against the real IMAP and SMTP servers, and only then adds the `mailcrawl` connection (search) and the `himalaya` send channel to the AutoRAG config. If the login does not work, everything it touched is put back and Himalaya's own error is shown. With no `--email` it wires the Himalaya account you already have (the default one, or `--account NAME`) and asks for nothing.
-
-Gmail, iCloud, Naver, and Yahoo are known; for any other provider pass the servers. Gmail, iCloud, and Yahoo need an app password, and the error says where to create it. The password is read from the terminal with the typing hidden, or from stdin with `--password-stdin`; it is never put on a command line or in a config file. Every message the agent sends is still shown to you, in full, before it goes.
+Log in to Gmail with Google in your browser (OAuth, no app password) so the agent can send mail from it. Google's own page asks for one permission, **sending email**. The login is kept in the OS's protected store (macOS Keychain, Linux libsecret, Windows DPAPI) and a `gmail` channel naming only the address is added to the config. Every message the agent sends is shown to you, in full, before it goes. See [Sending messages](../agents/messaging.md).
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
-| `--email <address>` | string | none | Log in with this address. Omit it to wire an existing Himalaya account |
-| `--account <name>` | string | the provider (`gmail`) | Himalaya account name |
-| `--password-stdin` | boolean | off | Read the app password from stdin instead of asking |
-| `--display-name <name>` | string | none | Name shown on mail you send |
-| `--imap-server <url>` | string | provider's | For a provider AutoRAG does not know, e.g. `imaps://mail.example.org:993` |
-| `--smtp-server <url>` | string | provider's | e.g. `smtp://mail.example.org:587` |
-| `--himalaya-config <file>` | string | Himalaya's own | Himalaya config file to write and use |
-| `--no-send` | boolean | off | Connect search only; no send channel |
-| `--draft` | boolean | off | The send channel only saves drafts to your Drafts mailbox |
+| `--email <address>` | string | none | Open Google on this account; a login as another account is refused |
+| `--draft` | boolean | off | The channel only saves drafts to Gmail and sends nothing |
+| `--logout` | boolean | off | With `--email`: revoke the login at Google and forget it |
+| `--no-browser` | boolean | off | Print the Google address instead of opening a browser (a remote machine) |
+| `--client-json <file>` | string | the environment | The Desktop app OAuth client from Google Cloud; without it, `AUTORAG_GOOGLE_CLIENT_SECRET` (and `AUTORAG_GOOGLE_CLIENT_ID` for a client other than AutoRAG's) |
 
 ```bash
-autorag connect mail --email me@gmail.com           # asks for the app password
-printf '%s' "$APP_PASSWORD" | autorag connect mail --email me@gmail.com --password-stdin
-autorag connect mail                                # wire the Himalaya account you already have
-autorag refresh --method datasources                # then index the mail
+autorag connect gmail --email me@gmail.com           # opens Google in your browser
+autorag connect gmail --logout --email me@gmail.com  # revoke and forget
 ```
 
-Windows cannot log in from the command line yet (there is no keychain command Himalaya can read a password back from); add the account to Himalaya's `config.toml` and run `autorag connect mail --account <name>`. Exit codes: `0` success, `2` usage or config error, `1` when the login or the wiring failed.
+Exit codes: `0` success, `2` usage or config error, `1` when the login failed.
 
 ## attachments
 

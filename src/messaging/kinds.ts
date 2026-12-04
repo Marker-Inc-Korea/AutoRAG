@@ -4,7 +4,6 @@
  */
 
 import { gmailKind } from "./channels/gmail.ts";
-import { himalayaKind } from "./channels/himalaya.ts";
 import { registerChannelKind } from "./registry.ts";
 
 let registered = false;
@@ -12,6 +11,5 @@ let registered = false;
 export function registerBuiltinChannelKinds(): void {
 	if (registered) return;
 	registered = true;
-	registerChannelKind(himalayaKind);
 	registerChannelKind(gmailKind);
 }

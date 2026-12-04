@@ -10,16 +10,8 @@ This page shows how to connect Gmail, IMAP, Maildir, or static `.eml`/`.mbox` em
 ## Prerequisites
 
 - `@nomadamas/mailcrawl@0.3.0` or newer (Node.js 24+). Do not use 0.1.3 or earlier: a no-op sync followed by `index` fails with `text array must be non-empty`.
-- A Himalaya account (`autorag connect mail` creates one), or `connector.source: "files"` with `connector.paths` to index static `.eml` files, `.mbox`/`.mbx` archives, Apple Mail bundles, or directories without Himalaya.
+- A Himalaya account configured separately, or `connector.source: "files"` with `connector.paths` to index static `.eml` files, `.mbox`/`.mbx` archives, Apple Mail bundles, or directories without Himalaya.
 - Email search is the sole mail path; the former `mail-export` connector is retired.
-
-## One-step login
-
-```bash
-autorag connect mail --email me@gmail.com
-```
-
-This logs in once and gives you both halves: **search** (this page) and **sending** (the agent's `himalaya` [channel](../agents/messaging.md), where every message is shown to you before it goes). The app password is kept in the OS keychain, the Himalaya account is written and tried against the real servers, and the config below is written for you. See [`autorag connect`](../reference/cli.md#connect). Everything on the rest of this page is what that command writes, for when you want to do it by hand.
 
 ## Connect
 

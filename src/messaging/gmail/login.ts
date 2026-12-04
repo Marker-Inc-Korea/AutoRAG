@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { readRawConfigObject, writeConfigObject } from "../../cli/config.ts";
-import { type LoginRunner, runLoginCommand } from "../../datasource/skills/mailcrawl/login.ts";
+import { type CommandRunner, runCommand } from "../run-command.ts";
 import type { SecretStore } from "../types.ts";
 import { GMAIL_SEND_SCOPE, type GoogleClient, type GoogleTokens, loginWithBrowser, revokeToken } from "./oauth.ts";
 import { createGmailTokenSource, osSecretStore } from "./tokens.ts";
@@ -78,7 +78,7 @@ export interface ConnectGmailDeps {
 	readonly openUrl?: (url: string) => Promise<void>;
 	readonly platform?: NodeJS.Platform;
 	/** Runs the program that opens the browser. */
-	readonly run?: LoginRunner;
+	readonly run?: CommandRunner;
 }
 
 export interface GmailConnectReport {
@@ -89,7 +89,7 @@ export interface GmailConnectReport {
 	readonly next: readonly string[];
 }
 
-async function openInBrowser(url: string, platform: NodeJS.Platform, run: LoginRunner): Promise<void> {
+async function openInBrowser(url: string, platform: NodeJS.Platform, run: CommandRunner): Promise<void> {
 	const [command, args]: [string, string[]] =
 		platform === "darwin"
 			? ["open", [url]]
@@ -186,7 +186,7 @@ export async function connectGmail(
 			deps.openUrl ??
 			(async (url) => {
 				options.onAuthUrl?.(url);
-				if (options.openBrowser !== false) await openInBrowser(url, platform, deps.run ?? runLoginCommand);
+				if (options.openBrowser !== false) await openInBrowser(url, platform, deps.run ?? runCommand);
 			}),
 		...(options.email === undefined ? {} : { loginHint: options.email }),
 		...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),

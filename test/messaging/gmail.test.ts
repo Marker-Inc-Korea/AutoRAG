@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { gmailKind } from "../../src/messaging/channels/gmail.ts";
-import { MAX_RECIPIENTS } from "../../src/messaging/channels/himalaya.ts";
 import { GMAIL_SEND_SCOPE } from "../../src/messaging/gmail/oauth.ts";
 import { createGmailTokenSource, memorySecretStore, type StoredGmailLogin } from "../../src/messaging/gmail/tokens.ts";
+import { MAX_RECIPIENTS } from "../../src/messaging/mail-common.ts";
 import { MessagingConfigError, MessagingError } from "../../src/messaging/types.ts";
 
 const valid = { kind: "gmail", account: "me@gmail.com" };

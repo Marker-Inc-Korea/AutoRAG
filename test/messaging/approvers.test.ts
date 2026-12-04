@@ -9,7 +9,7 @@ import {
 
 const request: SendApprovalRequest = {
 	channel: "mail",
-	destination: 'email from your own mailbox (Himalaya account "gmail")',
+	destination: "Gmail, from me@gmail.com",
 	to: ["minji@example.com"],
 	subject: "Q3 numbers",
 	text: "Attached.\n두 번째 줄",
@@ -19,7 +19,7 @@ describe("renderDraft", () => {
 	it("shows the channel, where it goes from, the recipients, the subject, and the whole text", () => {
 		const text = renderDraft(request);
 		expect(text).toContain("channel: mail");
-		expect(text).toContain('Himalaya account "gmail"');
+		expect(text).toContain("Gmail, from me@gmail.com");
 		expect(text).toContain("to: minji@example.com");
 		expect(text).toContain("subject: Q3 numbers");
 		expect(text).toContain("Attached.\n두 번째 줄");

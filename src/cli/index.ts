@@ -32,8 +32,6 @@ const BOOLEAN_FLAGS = new Set([
 	"telegram",
 	"discord",
 	"sync-nogon",
-	"password-stdin",
-	"no-send",
 	"draft",
 	"logout",
 	"no-browser",
@@ -88,11 +86,6 @@ const VALUE_FLAGS = new Set([
 	"event",
 	"connection",
 	"email",
-	"account",
-	"display-name",
-	"imap-server",
-	"smtp-server",
-	"himalaya-config",
 	"client-json",
 ]);
 
@@ -157,7 +150,6 @@ Commands:
   duplicates [DIR]     Scan exact/near duplicate document families; never deletes files
   attachments [status|download]
                        Show or fill the Discord attachments folder (--connection NAME)
-  connect mail         One login for mail, read and write (--email ADDRESS, password on stdin or asked)
   connect gmail        Log in to Gmail with Google in your browser; the agent can then send mail (--email ADDRESS)
   tui                  Open an interactive Pi-powered librarian terminal UI
                        (--whatsapp [--whatsapp-group JID]: also take questions from WhatsApp)
