@@ -103,6 +103,7 @@ export {
 	resolveGoogleClient,
 } from "./messaging/gmail/login.ts";
 export { osSecretStore } from "./messaging/gmail/secret-store.ts";
+export type { SendDestination } from "./messaging/types.ts";
 export * from "./minsync/index.ts";
 export * from "./mirror/index.ts";
 export * from "./parser/index.ts";

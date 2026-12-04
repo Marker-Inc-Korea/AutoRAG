@@ -16,6 +16,9 @@ export interface SendReceipt {
  * channel, a webhook), so the model picks only the channel. `recipient` channels (email) take the destination
  * from the call, which is why every send is approved by the user.
  */
+/** Where a channel sends, as data: one variant per built-in kind that has a person-facing place. */
+export type SendDestination = { readonly kind: "gmail"; readonly account: string; readonly mode: "send" | "draft" };
+
 export interface OutboundChannel {
 	readonly id: string;
 	readonly kind: string;
@@ -28,6 +31,8 @@ export interface OutboundChannel {
 	 * Absent: the card falls back to `describe()`.
 	 */
 	whereTo?(): string;
+	/** Where this goes as data, so a host can say it in the person's own language; `whereTo()` is the English line. */
+	where?(): SendDestination;
 	send(message: OutboundMessage, signal?: AbortSignal): Promise<SendReceipt>;
 }
 

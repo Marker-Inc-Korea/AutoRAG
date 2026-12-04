@@ -1596,6 +1596,7 @@ export class AutoRAGAgent {
 							const found = outboundChannels.get(channel);
 							return found === undefined ? undefined : (found.whereTo?.() ?? found.describe());
 						},
+						whereChannel: (channel: string) => outboundChannels.get(channel)?.where?.(),
 					}),
 			// The self-configuration turn edits AutoRAG's own config at the user's request.
 			...(this.selfConfig === undefined ? {} : { trustedPaths: [resolve(this.selfConfig.configPath)] }),

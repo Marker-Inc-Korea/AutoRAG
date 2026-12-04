@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import type { SendDestination } from "./types.ts";
 
 /**
  * How a message is put to the person before it leaves the machine.
@@ -15,6 +16,8 @@ export interface SendApprovalRequest {
 	readonly channel: string;
 	/** One line on where this channel goes and from whom, from the channel itself; absent for an unknown channel. */
 	readonly destination?: string;
+	/** The same place as data, for a host that words it in the person's language; absent for a channel that has none. */
+	readonly where?: SendDestination;
 	readonly to?: readonly string[];
 	readonly subject?: string;
 	readonly text: string;

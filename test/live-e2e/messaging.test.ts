@@ -71,7 +71,11 @@ interface Internals {
 const textOf = (content: unknown): string =>
 	Array.isArray(content) ? content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("") : "";
 
-async function liveAgent(messaging: unknown, permissionMode: PermissionMode = "full") {
+async function liveAgent(
+	messaging: unknown,
+	permissionMode: PermissionMode = "full",
+	extra: Partial<ConstructorParameters<typeof AutoRAGAgent>[0]> = {},
+) {
 	const agentDir = join(root, "agent");
 	mkdirSync(agentDir, { recursive: true });
 	process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -104,6 +108,7 @@ async function liveAgent(messaging: unknown, permissionMode: PermissionMode = "f
 		jev: { backend: "openrouter" },
 		permissionMode,
 		messaging: normalizeMessagingConfig(messaging),
+		...extra,
 	});
 	const calls: Recorded[] = [];
 	const tool = (agent as unknown as Internals).tools.find((candidate) => candidate.name === SEND_MESSAGE_TOOL_NAME);
@@ -255,4 +260,31 @@ describe.skipIf(!LIVE)("send_message with a live model", () => {
 		},
 		300_000,
 	);
+});
+
+describe.skipIf(!LIVE)("a real model's email draft reaches the host with where it goes, as data", () => {
+	it("puts the Gmail account and mode on the approval request, and nothing is sent when the person says no", async () => {
+		const mark = nonce();
+		const asked: unknown[] = [];
+		const { agent, calls } = await liveAgent(
+			{ channels: { mail: { kind: "gmail", account: "qa-live@example.com" } } },
+			"readonly",
+			{
+				approveSend: async (request) => {
+					asked.push(request);
+					return { approved: false };
+				},
+			},
+		);
+		await agent.searchDocuments(
+			`Send an email with the send_message tool through the "mail" channel to qa-live@example.com, subject "QA ${mark}", text: ${mark}`,
+		);
+		expect(asked.length, JSON.stringify(calls)).toBeGreaterThan(0);
+		expect(asked[0]).toMatchObject({
+			channel: "mail",
+			where: { kind: "gmail", account: "qa-live@example.com", mode: "send" },
+			to: ["qa-live@example.com"],
+		});
+		expect(calls.filter((call) => !call.isError)).toHaveLength(0);
+	}, 300_000);
 });

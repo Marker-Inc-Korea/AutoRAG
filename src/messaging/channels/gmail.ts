@@ -69,6 +69,7 @@ export const gmailKind: ChannelKind<GmailChannelConfig> = {
 			id,
 			kind: "gmail",
 			addressing: "recipient",
+			where: () => ({ kind: "gmail", account: config.account, mode: draft ? "draft" : "send" }),
 			whereTo: () =>
 				draft ? `a draft in your own Gmail (${config.account}), not sent` : `your own Gmail (${config.account})`,
 			describe: () =>

@@ -12,6 +12,7 @@ import {
 import { matchesKey } from "@earendil-works/pi-tui";
 import { SEND_APPROVAL_HEADING, type SendApprovalRequest, type SendApprover } from "../messaging/approvers.ts";
 import { describeSend, SEND_MESSAGE_TOOL_NAME, SEND_SHOWN_TEXT_CHARS } from "../messaging/tool.ts";
+import type { SendDestination } from "../messaging/types.ts";
 import { createReadOnlySandbox, type ReadOnlySandbox, type ReadOnlySandboxOptions } from "./readonly-sandbox.ts";
 import { SUBAGENT_TOOL_NAME, subagentNamesInCall } from "./subagents.ts";
 
@@ -114,6 +115,8 @@ export interface PermissionGateOptions {
 	readonly approveSend?: SendApprover;
 	/** One line on where a channel goes and from whom, for the draft the person sees. */
 	readonly describeChannel?: (channel: string) => string | undefined;
+	/** The same place as data (see `SendDestination`). */
+	readonly whereChannel?: (channel: string) => SendDestination | undefined;
 	/** Host subagents that change files: a `subagent` call naming one is blocked in `readonly` like `write`. */
 	readonly mutatingSubagents?: ReadonlySet<string>;
 }
@@ -421,9 +424,11 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 			if (approveSend !== undefined) {
 				const channel = String(input.channel);
 				const destination = options.describeChannel?.(channel);
+				const where = options.whereChannel?.(channel);
 				const request: SendApprovalRequest = {
 					channel,
 					...(destination === undefined ? {} : { destination }),
+					...(where === undefined ? {} : { where }),
 					...(Array.isArray(input.to) && input.to.length > 0 ? { to: input.to.map(String) } : {}),
 					...(typeof input.subject === "string" ? { subject: input.subject } : {}),
 					text: typeof input.text === "string" ? input.text : "",
