@@ -17,6 +17,10 @@ decision model (Jev) and no per-call approval popups. Enforcement happens in the
 | `readonly` (default) | The agent can read, search, and inspect freely, but cannot modify or delete files on disk. Every `bash` command (including TUI `!` escapes, and Windows `powershell`) runs inside an OS-level read-only filesystem sandbox that blocks all disk writes outside a dedicated session temp directory (`$TMPDIR`/`%TEMP%`). Write-capable tools (`write`, `edit`, `convert_files`, and mutating actions of `manage_automations` and `manage_ltr`) are blocked. |
 | `full` | Unrestricted read and write access. Shell commands run directly without the read-only sandbox, and all file-modifying tools are enabled. |
 
+Sending a message with `send_message` is not a disk write, but it cannot be undone, so it has its own
+rule: every send is shown to you and needs your approval, in `readonly` and in `full` alike.
+See [Sending messages](messaging.md).
+
 ## OS-level read-only enforcement
 
 In `readonly` mode, AutoRAG does not rely on command-name parsing or an LLM classifier to guess

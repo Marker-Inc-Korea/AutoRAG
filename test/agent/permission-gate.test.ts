@@ -13,8 +13,14 @@ import {
 	type PermissionMode,
 	parsePermissionMode,
 	READONLY_PROMPT_ADDENDUM,
+	SEND_ALLOW_ONCE,
+	SEND_APPROVAL_HEADING,
+	SEND_DENY,
+	SEND_DENY_WITH_NOTE,
 } from "../../src/agent/permission-gate.ts";
 import type { ReadOnlySandbox } from "../../src/agent/readonly-sandbox.ts";
+import type { SendApprovalRequest, SendApprover } from "../../src/messaging/approvers.ts";
+import { SEND_SHOWN_TEXT_CHARS } from "../../src/messaging/tool.ts";
 
 let root: string;
 
@@ -33,6 +39,10 @@ interface HarnessOptions {
 	readonly hasUI?: boolean;
 	readonly trustedPaths?: readonly string[];
 	readonly answers?: (string | undefined)[];
+	readonly inputAnswer?: string | undefined;
+	readonly activeTools?: readonly string[];
+	readonly approveSend?: SendApprover;
+	readonly describeChannel?: (id: string) => string | undefined;
 	readonly sandbox?: ReadOnlySandbox;
 }
 
@@ -103,20 +113,25 @@ function harness(options: HarnessOptions = {}) {
 			commands.set(name, command);
 		},
 		getSettings: () => ({}),
+		getActiveTools: () => [...(options.activeTools ?? [])],
 	} as unknown as ExtensionAPI;
 
 	const answers = [...(options.answers ?? [])];
 	const terminalListeners = new Set<(data: string) => { consume?: boolean } | undefined>();
 	const statuses: (string | undefined)[] = [];
 	const notices: { message: string; level?: string }[] = [];
-	const select = vi.fn(async () => answers.shift());
+	const dialogs: { title: string; options: string[] }[] = [];
+	const select = vi.fn(async (title: string, opts: string[]) => {
+		dialogs.push({ title, options: opts });
+		return answers.shift();
+	});
 	const ctx = {
 		hasUI: options.hasUI ?? true,
 		cwd: root,
 		ui: {
 			select,
 			confirm: vi.fn(async () => false),
-			input: vi.fn(async () => undefined),
+			input: vi.fn(async () => options.inputAnswer),
 			notify: (message: string, level?: string) => void notices.push({ message, level }),
 			setStatus: (_key: string, text: string | undefined) => void statuses.push(text),
 			onTerminalInput: (listener: (data: string) => { consume?: boolean } | undefined) => {
@@ -129,6 +144,8 @@ function harness(options: HarnessOptions = {}) {
 
 	createPermissionGate({
 		controller,
+		...(options.approveSend === undefined ? {} : { approveSend: options.approveSend }),
+		...(options.describeChannel === undefined ? {} : { describeChannel: options.describeChannel }),
 		...(options.trustedPaths === undefined ? {} : { trustedPaths: options.trustedPaths }),
 		...(options.sandbox === undefined ? {} : { createSandbox: () => options.sandbox as ReadOnlySandbox }),
 	})(pi);
@@ -146,6 +163,7 @@ function harness(options: HarnessOptions = {}) {
 		controller,
 		registeredTools,
 		commands,
+		dialogs,
 		statuses,
 		notices,
 		select,
@@ -369,5 +387,214 @@ describe("createPermissionGate extension", () => {
 
 		await h.shutdown();
 		expect(h.listenerCount()).toBe(0);
+	});
+});
+
+describe("sending a message", () => {
+	const SEND = {
+		channel: "ops",
+		text: "Quarterly numbers are attached.",
+		to: ["cfo@example.com"],
+		subject: "Q3",
+	};
+
+	it("asks the user about every send in readonly mode with the fixed heading and choices", async () => {
+		const h = harness({ mode: "readonly", answers: [SEND_ALLOW_ONCE] });
+		expect(await h.call("send_message", SEND)).toBeUndefined();
+		expect(h.dialogs).toHaveLength(1);
+		expect(h.dialogs[0]?.title.startsWith(SEND_APPROVAL_HEADING)).toBe(true);
+		expect(h.dialogs[0]?.options).toEqual([SEND_ALLOW_ONCE, SEND_DENY, SEND_DENY_WITH_NOTE]);
+	});
+
+	it("shows the channel, the recipients, the subject, and the whole text", async () => {
+		const h = harness({ mode: "readonly", answers: [SEND_ALLOW_ONCE] });
+		await h.call("send_message", SEND);
+		const title = h.dialogs[0]?.title ?? "";
+		expect(title).toContain("ops");
+		expect(title).toContain("cfo@example.com");
+		expect(title).toContain("Q3");
+		expect(title).toContain("Quarterly numbers are attached.");
+	});
+
+	it("asks again for the next send: there is no allow-all for sending", async () => {
+		const h = harness({ mode: "readonly", answers: [SEND_ALLOW_ONCE, SEND_ALLOW_ONCE] });
+		await h.call("send_message", SEND);
+		await h.call("send_message", SEND);
+		expect(h.dialogs).toHaveLength(2);
+		for (const dialog of h.dialogs) expect(dialog.options.join("|")).not.toMatch(/Allow all/i);
+	});
+
+	it("blocks a denied send and tells the model not to retry it", async () => {
+		const h = harness({ mode: "readonly", answers: [SEND_DENY] });
+		const result = await h.call("send_message", SEND);
+		expect(result?.block).toBe(true);
+		expect(result?.reason).toMatch(/not sent|did not send/i);
+		expect(result?.reason).toMatch(/do not retry/i);
+	});
+
+	it("passes the user's note on a denial back to the model", async () => {
+		const h = harness({ mode: "readonly", answers: [SEND_DENY_WITH_NOTE], inputAnswer: "use a copy" });
+		const result = await h.call("send_message", SEND);
+		expect(result?.block).toBe(true);
+		expect(result?.reason).toContain("use a copy");
+	});
+
+	it("blocks every send when nobody can answer, in every mode, and says nothing can unlock it there", async () => {
+		for (const mode of ["readonly", "full"] as const) {
+			const h = harness({ mode, hasUI: false });
+			const result = await h.call("send_message", SEND);
+			expect(result?.block, mode).toBe(true);
+			expect(result?.reason, mode).toMatch(/nobody to ask/i);
+			expect(result?.reason, mode).not.toMatch(/--permission-mode full/);
+			expect(h.select).not.toHaveBeenCalled();
+		}
+	});
+
+	it("still asks in full mode: full lets the agent change files, it is not consent to send", async () => {
+		const h = harness({ mode: "full", answers: [SEND_ALLOW_ONCE] });
+		expect(await h.call("send_message", SEND)).toBeUndefined();
+		expect(h.dialogs).toHaveLength(1);
+		expect(h.dialogs[0]?.title.startsWith(SEND_APPROVAL_HEADING)).toBe(true);
+	});
+
+	it("blocks a denied send in full mode too", async () => {
+		const h = harness({ mode: "full", answers: [SEND_DENY] });
+		const result = await h.call("send_message", SEND);
+		expect(result?.block).toBe(true);
+		expect(result?.reason).toMatch(/do not retry/i);
+	});
+
+	it("switching to full mid-session does not stop the next send from being asked", async () => {
+		const h = harness({ mode: "readonly", answers: [SEND_ALLOW_ONCE, SEND_ALLOW_ONCE] });
+		await h.call("send_message", SEND);
+		h.controller.set("full");
+		await h.call("send_message", SEND);
+		expect(h.dialogs).toHaveLength(2);
+	});
+
+	it("refuses to send a text it cannot show in full: the user approves exactly what leaves", async () => {
+		const h = harness({ mode: "readonly", answers: [SEND_ALLOW_ONCE] });
+		const result = await h.call("send_message", { ...SEND, text: "x".repeat(SEND_SHOWN_TEXT_CHARS + 1) });
+		expect(result?.block).toBe(true);
+		expect(result?.reason).toMatch(/too long to review/i);
+		expect(h.select).not.toHaveBeenCalled();
+	});
+
+	it("tells the model in the prompt that each send needs approval, in full mode as well", async () => {
+		const inFull = (
+			await harness({ mode: "full", activeTools: ["send_message"] }).emit("before_agent_start", {
+				messageType: "user",
+				prompt: "hi",
+				systemPrompt: "BASE",
+			})
+		)?.systemPrompt;
+		expect(inFull).toMatch(/send_message/);
+		expect(inFull).not.toMatch(/READ-ONLY/);
+
+		const withTool = (
+			await harness({ mode: "readonly", activeTools: ["send_message"] }).emit("before_agent_start", {
+				messageType: "user",
+				prompt: "hi",
+				systemPrompt: "BASE",
+			})
+		)?.systemPrompt;
+		expect(withTool).toMatch(/send_message/);
+
+		const withoutTool = (
+			await harness({ mode: "readonly", activeTools: ["bash"] }).emit("before_agent_start", {
+				messageType: "user",
+				prompt: "hi",
+				systemPrompt: "BASE",
+			})
+		)?.systemPrompt;
+		expect(withoutTool).not.toMatch(/send_message/);
+	});
+});
+
+describe("sending a message through a host-supplied approver", () => {
+	const SEND = { channel: "mail", text: "Attached.", to: ["cfo@example.com"], subject: "Q3" };
+	const approver = (decision: Awaited<ReturnType<SendApprover>>) => {
+		const seen: SendApprovalRequest[] = [];
+		const approveSend: SendApprover = async (request) => {
+			seen.push(request);
+			return decision;
+		};
+		return { seen, approveSend };
+	};
+
+	it("asks the host's approver, with the draft and where the channel goes, and sends on a yes", async () => {
+		const { seen, approveSend } = approver({ approved: true });
+		const h = harness({ mode: "readonly", approveSend, describeChannel: (id) => `describes ${id}` });
+		expect(await h.call("send_message", SEND)).toBeUndefined();
+		expect(seen).toEqual([
+			{ channel: "mail", destination: "describes mail", to: ["cfo@example.com"], subject: "Q3", text: "Attached." },
+		]);
+	});
+
+	it("works where there is no terminal dialog at all: that is what the approver is for (search, MCP)", async () => {
+		const { approveSend } = approver({ approved: true });
+		for (const mode of ["readonly", "full"] as const) {
+			const h = harness({ mode, hasUI: false, approveSend });
+			expect(await h.call("send_message", SEND), mode).toBeUndefined();
+		}
+	});
+
+	it("takes precedence over the dialog, so the host's own card is the only thing the person sees", async () => {
+		const { approveSend } = approver({ approved: true });
+		const h = harness({ mode: "readonly", approveSend, answers: ["Deny"] });
+		expect(await h.call("send_message", SEND)).toBeUndefined();
+		expect(h.select).not.toHaveBeenCalled();
+	});
+
+	it("blocks a refusal, tells the model not to retry, and passes the person's note on", async () => {
+		const { approveSend } = approver({ approved: false, note: "shorten it first" });
+		const h = harness({ mode: "readonly", approveSend });
+		const result = await h.call("send_message", SEND);
+		expect(result?.block).toBe(true);
+		expect(result?.reason).toMatch(/not sent/i);
+		expect(result?.reason).toMatch(/do not retry/i);
+		expect(result?.reason).toContain("shorten it first");
+		// The note is the person's own reply to the approval question, not text a tool or a document produced.
+		expect(result?.reason).toMatch(/the user's own reply|user wrote this themselves/i);
+	});
+
+	it("never sends when the approver fails: an error is not a yes", async () => {
+		const approveSend: SendApprover = async () => {
+			throw new Error("the window closed");
+		};
+		const h = harness({ mode: "full", approveSend });
+		const result = await h.call("send_message", SEND);
+		expect(result?.block).toBe(true);
+		expect(result?.reason).toMatch(/could not be asked|not sent/i);
+	});
+
+	it("asks one message at a time", async () => {
+		let open = 0;
+		let overlapped = false;
+		const approveSend: SendApprover = async () => {
+			open += 1;
+			if (open > 1) overlapped = true;
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			open -= 1;
+			return { approved: true };
+		};
+		const h = harness({ mode: "readonly", approveSend });
+		await Promise.all([h.call("send_message", SEND), h.call("send_message", SEND), h.call("send_message", SEND)]);
+		expect(overlapped).toBe(false);
+	});
+
+	it("passes the whole text however long: an approver shows all of it, only the terminal dialog cannot", async () => {
+		const { seen, approveSend } = approver({ approved: true });
+		const h = harness({ mode: "readonly", approveSend });
+		const long = "x".repeat(SEND_SHOWN_TEXT_CHARS * 3);
+		expect(await h.call("send_message", { ...SEND, text: long })).toBeUndefined();
+		expect(seen[0]?.text).toBe(long);
+	});
+
+	it("tells the model nobody can be asked only when there is neither an approver nor a dialog", async () => {
+		const h = harness({ mode: "readonly", hasUI: false });
+		const result = await h.call("send_message", SEND);
+		expect(result?.block).toBe(true);
+		expect(result?.reason).toMatch(/nobody to ask/i);
 	});
 });

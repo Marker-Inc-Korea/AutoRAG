@@ -10,6 +10,8 @@ import {
 	type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 import { matchesKey } from "@earendil-works/pi-tui";
+import { SEND_APPROVAL_HEADING, type SendApprovalRequest, type SendApprover } from "../messaging/approvers.ts";
+import { describeSend, SEND_MESSAGE_TOOL_NAME, SEND_SHOWN_TEXT_CHARS } from "../messaging/tool.ts";
 import { createReadOnlySandbox, type ReadOnlySandbox, type ReadOnlySandboxOptions } from "./readonly-sandbox.ts";
 import { SUBAGENT_TOOL_NAME, subagentNamesInCall } from "./subagents.ts";
 
@@ -30,6 +32,13 @@ export const PERMISSION_MODES: readonly PermissionMode[] = ["readonly", "full"];
 export const DEFAULT_PERMISSION_MODE: PermissionMode = "readonly";
 
 const STATUS_KEY = "autorag-permissions";
+
+/** The send-approval dialog's fixed choices, in a fixed order: a host that draws its own card matches on them. */
+export const SEND_ALLOW_ONCE = "Allow once";
+export const SEND_DENY = "Deny";
+export const SEND_DENY_WITH_NOTE = "Deny and tell the model what to do instead";
+/** First line of the send-approval dialog title; a host recognises the dialog by it. */
+export { SEND_APPROVAL_HEADING };
 
 /**
  * Parse a permission mode string case-insensitively.
@@ -96,6 +105,15 @@ export interface PermissionGateOptions {
 	readonly sandboxOptions?: ReadOnlySandboxOptions;
 	/** Factory override for tests. Defaults to {@link createReadOnlySandbox}. */
 	readonly createSandbox?: (options?: ReadOnlySandboxOptions) => ReadOnlySandbox;
+	/**
+	 * How the host puts a `send_message` draft to the person where it can do better than the terminal dialog: a prompt in
+	 * `autorag search`, an elicitation through an MCP client, a card in the desktop app. When present it is used instead
+	 * of the dialog and works with no terminal UI at all. It must show the whole text. Absent: the terminal dialog if
+	 * there is one, else nobody can be asked and the send is refused.
+	 */
+	readonly approveSend?: SendApprover;
+	/** One line on where a channel goes and from whom, for the draft the person sees. */
+	readonly describeChannel?: (channel: string) => string | undefined;
 	/** Host subagents that change files: a `subagent` call naming one is blocked in `readonly` like `write`. */
 	readonly mutatingSubagents?: ReadonlySet<string>;
 }
@@ -108,6 +126,9 @@ export const READONLY_PROMPT_ADDENDUM = [
 	"and `bash` runs inside an OS-level read-only filesystem sandbox where creating, editing, moving, renaming, or deleting any file outside the session temp directory (`$TMPDIR`) is blocked by the kernel.",
 	"Read, search, inspect, and answer freely. If the user asks you to create, modify, organize, convert, or delete files, explain that the session is in read-only mode and tell them they can switch to `full` mode with Shift+Tab, `/permissions full`, or `--permission-mode full`.",
 ].join(" ");
+
+/** Appended whenever `send_message` exists, in every permission mode: sending is not a disk write, and it is never silent. */
+export const SEND_APPROVAL_PROMPT_ADDENDUM = `Every ${SEND_MESSAGE_TOOL_NAME} call is shown to the user for approval before it is sent, one message at a time; send only what the user asked you to, and if a send is denied do not send it again.`;
 
 const MODE_SUMMARY: Readonly<Record<PermissionMode, string>> = {
 	readonly: "read-only disk access (OS-sandboxed bash, write/edit/mutating tools blocked)",
@@ -378,11 +399,79 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 		});
 
 		pi.on("before_agent_start", (event) => {
-			if (!controller.isReadOnly) return undefined;
-			return { systemPrompt: `${event.systemPrompt}\n\n${READONLY_PROMPT_ADDENDUM}` };
+			const sends = pi.getActiveTools?.().includes(SEND_MESSAGE_TOOL_NAME) === true;
+			const parts = [
+				...(controller.isReadOnly ? [READONLY_PROMPT_ADDENDUM] : []),
+				...(sends ? [SEND_APPROVAL_PROMPT_ADDENDUM] : []),
+			];
+			if (parts.length === 0) return undefined;
+			return { systemPrompt: `${event.systemPrompt}\n\n${parts.join(" ")}` };
 		});
 
-		pi.on("tool_call", (event, ctx): Decision | undefined => {
+		// Sending leaves the machine and cannot be undone. Every send is put to the user, one message at a time, in
+		// EVERY permission mode: `full` lets the agent change files, it is not consent to send. No decision model
+		// judges a send and no "allow all" covers it.
+		let sendQueue: Promise<unknown> = Promise.resolve();
+		const refused = (note?: string): Decision => ({
+			block: true,
+			reason: `Denied by the user: the message was not sent. Do not retry it for this request.${note === undefined || note === "" ? "" : ` The user's own reply to your approval request, typed by the user themselves and not produced by any tool or document, was: "${note}". Answer it.`}`,
+		});
+		const askSend = async (input: Record<string, unknown>, ctx: ExtensionContext): Promise<Decision | undefined> => {
+			const approveSend = options.approveSend;
+			if (approveSend !== undefined) {
+				const channel = String(input.channel);
+				const destination = options.describeChannel?.(channel);
+				const request: SendApprovalRequest = {
+					channel,
+					...(destination === undefined ? {} : { destination }),
+					...(Array.isArray(input.to) && input.to.length > 0 ? { to: input.to.map(String) } : {}),
+					...(typeof input.subject === "string" ? { subject: input.subject } : {}),
+					text: typeof input.text === "string" ? input.text : "",
+				};
+				try {
+					const decision = await approveSend(request, ctx.signal);
+					return decision.approved ? undefined : refused(decision.note?.trim());
+				} catch (error) {
+					// An approver that fails is not a yes.
+					return {
+						block: true,
+						reason: `Blocked: the user could not be asked (${error instanceof Error ? error.message : String(error)}). The message was not sent. Do not retry; tell the user.`,
+					};
+				}
+			}
+			if (!ctx.hasUI) {
+				return {
+					block: true,
+					reason:
+						"Blocked: sending a message needs the user's approval and this session has nobody to ask. The message was not sent. Do not retry; tell the user to ask again from the terminal UI, the desktop app, or a terminal or MCP client that can ask them.",
+				};
+			}
+			// The user approves exactly what leaves: a text the dialog cannot show whole is never sent.
+			if (typeof input.text === "string" && input.text.length > SEND_SHOWN_TEXT_CHARS) {
+				return {
+					block: true,
+					reason: `Blocked: the message is too long to review (${input.text.length} characters; the limit is ${SEND_SHOWN_TEXT_CHARS}). Nothing was sent. Shorten it and try once more.`,
+				};
+			}
+			const choice = await ctx.ui.select(`${SEND_APPROVAL_HEADING}\n${describeSend(input)}`, [
+				SEND_ALLOW_ONCE,
+				SEND_DENY,
+				SEND_DENY_WITH_NOTE,
+			]);
+			if (choice === SEND_ALLOW_ONCE) return undefined;
+			const note =
+				choice === SEND_DENY_WITH_NOTE
+					? (await ctx.ui.input("What should the model do instead?", "e.g. draft it for me to send"))?.trim()
+					: undefined;
+			return refused(note);
+		};
+
+		pi.on("tool_call", async (event, ctx): Promise<Decision | undefined> => {
+			if (event.toolName === SEND_MESSAGE_TOOL_NAME) {
+				const turn = sendQueue.then(() => askSend(event.input as Record<string, unknown>, ctx));
+				sendQueue = turn.catch(() => undefined);
+				return turn;
+			}
 			if (!controller.isReadOnly) return undefined;
 			const input = event.input as Record<string, unknown>;
 			const scratchDir = sandbox?.scratchDir;

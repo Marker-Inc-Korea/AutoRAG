@@ -86,6 +86,14 @@ import { EVIDENCE_SUPPORT_THRESHOLD, type JudgedEvidenceRecord } from "../memory
 import { RetrievalMemory } from "../memory/memory.ts";
 import { RankingLogStore, RankingRunRecorder, rankingLogPath } from "../memory/ranking-log.ts";
 import { memoryVectorStorePath } from "../memory/similar-queries.ts";
+import {
+	buildChannels,
+	createSendMessageTool,
+	type MessagingConfig,
+	SEND_MESSAGE_TOOL_NAME,
+	type SendApprover,
+} from "../messaging/index.ts";
+import type { SecretStore } from "../messaging/types.ts";
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import { type MinSyncChannelEntry, retrieveMinSyncChannelUnion } from "../minsync/channel-union.ts";
 import { MinSyncRequiredError, minSyncBinaryMissingError } from "../minsync/errors.ts";
@@ -809,6 +817,21 @@ export interface AutoRAGAgentOptions {
 	 * tools. The `fetch` sub-option tunes or disables `web_fetch` alone.
 	 */
 	webSearch?: (WebSearchToolOptions & { fetch?: WebFetchToolOptions | false }) | false;
+	/**
+	 * Outbound channels for the `send_message` tool (chats, channels, email). Absent or without channels leaves the
+	 * tool out. Secrets are read from the named environment variables at send time; the user approves each send
+	 * unless the permission mode is `full`.
+	 */
+	messaging?: MessagingConfig;
+	/** Where `send_message` channels keep their logins (the Gmail login). Absent means the OS's protected store. */
+	messagingSecrets?: SecretStore;
+	/**
+	 * How the host puts a `send_message` draft to the person where the terminal dialog is not the way: a prompt in
+	 * `autorag search`, an elicitation through an MCP client, a card in the desktop app. Used instead of the dialog, and
+	 * the only way a session with no terminal UI can send at all. It must show the whole text. Without it and without a
+	 * terminal UI nobody can be asked, so the send is refused.
+	 */
+	approveSend?: SendApprover;
 	/**
 	 * Post-merge reranking, opt-in: it runs only when a rerank `model` is named. A block without a model is treated as
 	 * off and reported once as a `rerank-disabled` diagnostic; absent or `false` is off. With reranking off the fast
@@ -1537,6 +1560,18 @@ export class AutoRAGAgent {
 			train: () => trainLtrModel({ memoryPath: memPath }),
 		});
 		const calculatorTool = createCalculatorTool();
+		const outboundChannels =
+			options.messaging === undefined
+				? undefined
+				: buildChannels(options.messaging, {
+						env: process.env,
+						fetch: (input, init) => globalThis.fetch(input, init),
+						...(options.messagingSecrets === undefined ? {} : { secrets: options.messagingSecrets }),
+					});
+		const sendMessageTool =
+			outboundChannels !== undefined && outboundChannels.size > 0
+				? createSendMessageTool(outboundChannels)
+				: undefined;
 		const reviseAnswerTool = createReviseAnswerTool({
 			session: () => this.revisionSession,
 			announce: (revision) => this.revisionCallback?.(revision),
@@ -1553,6 +1588,15 @@ export class AutoRAGAgent {
 		this.permissionGate = createPermissionGate({
 			controller: this.permissions,
 			mutatingSubagents: mutatingSubagentNames(this.subagents),
+			...(options.approveSend === undefined ? {} : { approveSend: options.approveSend }),
+			...(outboundChannels === undefined
+				? {}
+				: {
+						describeChannel: (channel: string) => {
+							const found = outboundChannels.get(channel);
+							return found === undefined ? undefined : (found.whereTo?.() ?? found.describe());
+						},
+					}),
 			// The self-configuration turn edits AutoRAG's own config at the user's request.
 			...(this.selfConfig === undefined ? {} : { trustedPaths: [resolve(this.selfConfig.configPath)] }),
 		});
@@ -1628,6 +1672,7 @@ export class AutoRAGAgent {
 			CALCULATOR_TOOL_NAME,
 			REVISE_ANSWER_TOOL_NAME,
 			MANAGE_AUTOMATIONS_TOOL_NAME,
+			SEND_MESSAGE_TOOL_NAME,
 			MANAGE_LTR_TOOL_NAME,
 			JEV_TOOL_NAME,
 			WEB_SEARCH_TOOL_NAME,
@@ -1660,6 +1705,7 @@ export class AutoRAGAgent {
 			calculatorTool,
 			reviseAnswerTool,
 			manageAutomationsTool,
+			...(sendMessageTool !== undefined ? [sendMessageTool] : []),
 			manageLtrTool,
 			...(jikjiFindTool !== undefined ? [jikjiFindTool] : []),
 			...(everythingSearchTool !== undefined ? [everythingSearchTool] : []),
