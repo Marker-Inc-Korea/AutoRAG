@@ -1,17 +1,11 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Jev, type JevBackend, type Judgment, type Question, type State } from "jev-use";
 import { type Static, Type } from "typebox";
 import { isDazziSignedIn } from "../cloud/credential.ts";
 import { DazziJevBackend } from "../cloud/jev-backend.ts";
 import { withSecretRedaction } from "../privacy/index.ts";
-import {
-	BIVIA_PROVIDER_ID,
-	DECISION_PROVIDER_ORDER,
-	getBiviaEnvApiKey,
-	PiDecisionBackend,
-} from "./decision-backends.ts";
+import { DECISION_PROVIDER_ORDER, getDecisionEnvApiKey, PiDecisionBackend } from "./decision-backends.ts";
 import { toToolDefinition } from "./pi-session.ts";
 import { SLLM_BACKEND, SllmDecisionBackend, type SllmDecisionModel } from "./sllm-decision.ts";
 
@@ -90,14 +84,10 @@ function resolveBackend(options: JevJudgeOptions): JevBackend {
 	const name =
 		backend ??
 		(isDazziSignedIn(agentDir) ? "dazzi" : undefined) ??
-		DECISION_PROVIDER_ORDER.find((provider) =>
-			provider === BIVIA_PROVIDER_ID
-				? getBiviaEnvApiKey(providerEnv) !== undefined
-				: getEnvApiKey(provider, providerEnv) !== undefined,
-		);
+		DECISION_PROVIDER_ORDER.find((provider) => getDecisionEnvApiKey(provider, providerEnv) !== undefined);
 	if (name === undefined) {
 		throw new Error(
-			"No Jev credentials found: set OPENROUTER_API_KEY, OPENAI_API_KEY, TYPESAFE_API_KEY, AI_GATEWAY_API_KEY, CLOUDFLARE_API_KEY, OPENCODE_API_KEY, or BIVIA_API_KEY (or A8_API_KEY), or sign in to Dazzi Models with /login.",
+			"No Jev credentials found: set OPENROUTER_API_KEY, OPENAI_API_KEY, TYPESAFE_API_KEY, AI_GATEWAY_API_KEY, CLOUDFLARE_API_KEY, OPENCODE_API_KEY, BIVIA_API_KEY (or A8_API_KEY), or ALIBABA_API_KEY (or DASHSCOPE_API_KEY), or sign in to Dazzi Models with /login.",
 		);
 	}
 	if (name === "dazzi") return new DazziJevBackend({ env, agentDir });

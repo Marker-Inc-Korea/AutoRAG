@@ -14,6 +14,7 @@ import {
 	type Provider,
 } from "@earendil-works/pi-ai";
 import { typesafeSystemOneApi } from "@earendil-works/pi-ai/api/typesafe-system-one.lazy";
+import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { getAgentDir, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { BackendError, type BackendRequest, type BackendResponse, type JevBackend, type RawAnswer } from "jev-use";
 import { wireQuestionKeys } from "../cloud/jev-backend.ts";
@@ -22,18 +23,60 @@ import { wireQuestionKeys } from "../cloud/jev-backend.ts";
  * Decision models come from pi's model catalog plus AutoRAG-registered decision providers (such as
  * Articul8 Bivia): pi-ai ships every built-in provider's typed-question ("classifier") models next
  * to its chat models, with the transport for each wire dialect (System One on TypeSafe, OpenRouter,
- * Vercel AI Gateway, Cloudflare Workers AI, OpenCode, and Bivia; OpenAI's Decisions API for GPT-6
+ * Vercel AI Gateway, Cloudflare Workers AI, OpenCode, Bivia, and Alibaba; OpenAI's Decisions API for GPT-6
  * Luna), and pi's runtime adds the credentials in `auth.json` and the provider `baseUrl` overrides
  * in `models.json` (a proxy or gateway speaking the same dialect).
  * {@link PiDecisionBackend} puts one of those models behind jev-use's backend contract, so the
  * jev-use engine (screening, escalation) and every AutoRAG judgment stay unchanged.
  */
 
+/**
+ * A decision provider that speaks the System One dialect (`POST <baseUrl>/systemone`) but is not in pi-ai's
+ * catalog. Adding another one is one entry in {@link SYSTEM_ONE_DECISION_PROVIDERS}: registration, credential
+ * detection, default model, and provider order all derive from the table.
+ */
+export interface SystemOneDecisionProvider {
+	readonly id: string;
+	readonly name: string;
+	readonly baseUrl: string;
+	/** Env var holding a workspace-specific base URL; it wins over `baseUrl` (a `models.json` override wins over both). */
+	readonly baseUrlEnv?: string;
+	/** API key env vars, first non-empty wins. */
+	readonly apiKeyEnvVars: readonly string[];
+	readonly defaultModel: string;
+	readonly modelName: string;
+	readonly contextWindow: number;
+}
+
+export const SYSTEM_ONE_DECISION_PROVIDERS: readonly SystemOneDecisionProvider[] = [
+	{
+		id: "bivia",
+		name: "Bivia",
+		baseUrl: "https://api.articul8.ai/bivia/v1",
+		apiKeyEnvVars: ["BIVIA_API_KEY", "A8_API_KEY"],
+		defaultModel: "dec-1",
+		modelName: "Bivia (dec-1)",
+		contextWindow: 64000,
+	},
+	{
+		// Alibaba Cloud Model Studio's `decision-model`; its endpoint is `<workspace gateway>/compatible-mode/v1/systemone`.
+		id: "alibaba-decision",
+		name: "Alibaba Decision Model",
+		baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+		baseUrlEnv: "ALIBABA_BASE_URL",
+		apiKeyEnvVars: ["ALIBABA_API_KEY", "DASHSCOPE_API_KEY"],
+		defaultModel: "decision-model",
+		modelName: "Alibaba Decision Model",
+		contextWindow: 268288,
+	},
+];
+
 /** Articul8 Bivia System One provider id, default base URL, model id, and API key env vars. */
-export const BIVIA_PROVIDER_ID = "bivia";
-export const BIVIA_BASE_URL = "https://api.articul8.ai/bivia/v1";
-export const BIVIA_DEFAULT_MODEL = "dec-1";
-export const BIVIA_API_KEY_ENV_VARS: readonly string[] = ["BIVIA_API_KEY", "A8_API_KEY"];
+const BIVIA = SYSTEM_ONE_DECISION_PROVIDERS[0] as SystemOneDecisionProvider;
+export const BIVIA_PROVIDER_ID = BIVIA.id;
+export const BIVIA_BASE_URL = BIVIA.baseUrl;
+export const BIVIA_DEFAULT_MODEL = BIVIA.defaultModel;
+export const BIVIA_API_KEY_ENV_VARS = BIVIA.apiKeyEnvVars;
 
 /**
  * The decision model asked on each provider when the config names none. OpenRouter stays on
@@ -46,34 +89,38 @@ export const DECISION_PROVIDER_DEFAULT_MODELS: Readonly<Record<string, string>> 
 	"vercel-ai-gateway": "typesafe-ai/jev-1.13.0",
 	"cloudflare-workers-ai": "typesafe/jev",
 	opencode: "jev-1.13",
-	[BIVIA_PROVIDER_ID]: BIVIA_DEFAULT_MODEL,
+	...Object.fromEntries(SYSTEM_ONE_DECISION_PROVIDERS.map((provider) => [provider.id, provider.defaultModel])),
 };
 
 /** The pi providers tried, in this order, when the caller names no decision backend. */
 export const DECISION_PROVIDER_ORDER: readonly string[] = Object.keys(DECISION_PROVIDER_DEFAULT_MODELS);
 
-/** Build the Articul8 Bivia native pi provider (System One dialect at `POST /v1/systemone`). */
-export function biviaProvider(): Provider {
+/** Build the native pi provider for one System One decision provider. */
+export function systemOneProvider(
+	spec: SystemOneDecisionProvider,
+	env: Record<string, string | undefined> = process.env,
+): Provider {
+	const baseUrl = (spec.baseUrlEnv === undefined ? undefined : env[spec.baseUrlEnv]) || spec.baseUrl;
 	const models: ClassifierModel<"typesafe-system-one">[] = [
 		{
 			type: "classifier",
-			id: BIVIA_DEFAULT_MODEL,
-			name: "Bivia (dec-1)",
+			id: spec.defaultModel,
+			name: spec.modelName,
 			api: "typesafe-system-one",
-			provider: BIVIA_PROVIDER_ID,
-			baseUrl: BIVIA_BASE_URL,
+			provider: spec.id,
+			baseUrl,
 			input: ["text", "image"],
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			contextWindow: 64000,
+			contextWindow: spec.contextWindow,
 			compat: { imageInput: "assets", sendImageOptInHeader: false },
 		},
 	];
 	return createProvider({
-		id: BIVIA_PROVIDER_ID,
-		name: "Bivia",
-		baseUrl: BIVIA_BASE_URL,
+		id: spec.id,
+		name: spec.name,
+		baseUrl,
 		auth: {
-			apiKey: envApiKeyAuth("Bivia API key", BIVIA_API_KEY_ENV_VARS),
+			apiKey: envApiKeyAuth(`${spec.name} API key`, spec.apiKeyEnvVars),
 		},
 		models,
 		classifiers: {
@@ -82,23 +129,43 @@ export function biviaProvider(): Provider {
 	});
 }
 
+/** Build the Articul8 Bivia native pi provider (System One dialect at `POST /v1/systemone`). */
+export function biviaProvider(): Provider {
+	return systemOneProvider(BIVIA);
+}
+
 /**
  * Register AutoRAG's extra decision-model providers on a pi `ModelRuntime`.
  * Skips any provider already shipped by pi-ai so future upstream additions win cleanly.
  */
 export function registerDecisionProviders(runtime: ModelRuntime): void {
-	if (runtime.getModelsOfType("classifier", BIVIA_PROVIDER_ID).length === 0) {
-		runtime.registerNativeProvider(biviaProvider());
+	for (const spec of SYSTEM_ONE_DECISION_PROVIDERS) {
+		if (runtime.getModelsOfType("classifier", spec.id).length === 0) {
+			runtime.registerNativeProvider(systemOneProvider(spec));
+		}
 	}
 }
 
-/** First non-empty env value for a Bivia API key (`BIVIA_API_KEY`, then `A8_API_KEY`). */
-export function getBiviaEnvApiKey(env: Record<string, string | undefined> = process.env): string | undefined {
-	for (const key of BIVIA_API_KEY_ENV_VARS) {
+/**
+ * The API key a decision provider would use from `env`: the first non-empty var of an AutoRAG System One
+ * provider, else pi's own lookup for its built-in providers.
+ */
+export function getDecisionEnvApiKey(
+	provider: string,
+	env: Record<string, string | undefined> = process.env,
+): string | undefined {
+	const spec = SYSTEM_ONE_DECISION_PROVIDERS.find((candidate) => candidate.id === provider);
+	if (spec === undefined) return getEnvApiKey(provider, env as Record<string, string>) || undefined;
+	for (const key of spec.apiKeyEnvVars) {
 		const value = env[key];
 		if (value !== undefined && value.length > 0) return value;
 	}
 	return undefined;
+}
+
+/** First non-empty env value for a Bivia API key (`BIVIA_API_KEY`, then `A8_API_KEY`). */
+export function getBiviaEnvApiKey(env: Record<string, string | undefined> = process.env): string | undefined {
+	return getDecisionEnvApiKey(BIVIA_PROVIDER_ID, env);
 }
 
 /** What {@link PiDecisionBackend} reads from pi's model runtime. pi's `ModelRuntime` is one. */
@@ -112,7 +179,7 @@ export interface DecisionModelRuntime {
 }
 
 export interface PiDecisionBackendOptions {
-	/** pi provider id with decision models: `openrouter`, `openai`, `typesafe`, `vercel-ai-gateway`, `cloudflare-workers-ai`, `opencode`, or `bivia`. */
+	/** pi provider id with decision models: `openrouter`, `openai`, `typesafe`, `vercel-ai-gateway`, `cloudflare-workers-ai`, `opencode`, `bivia`, or `alibaba-decision`. */
 	readonly provider: string;
 	/** Decision model id within the provider. Default: {@link DECISION_PROVIDER_DEFAULT_MODELS}, else the provider's first. */
 	readonly model?: string;

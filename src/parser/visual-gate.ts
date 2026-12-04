@@ -1,13 +1,11 @@
 import { basename } from "node:path";
 import type { ClassifierApi, ClassifierModel, JsonObject } from "@earendil-works/pi-ai";
-import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
-	BIVIA_DEFAULT_MODEL,
-	BIVIA_PROVIDER_ID,
 	type DecisionModelRuntime,
 	decisionRuntimeFor,
-	getBiviaEnvApiKey,
+	getDecisionEnvApiKey,
+	SYSTEM_ONE_DECISION_PROVIDERS,
 } from "../agent/decision-backends.ts";
 import { isDazziSignedIn } from "../cloud/credential.ts";
 import { DazziJevBackend, type DazziJevBackendOptions } from "../cloud/jev-backend.ts";
@@ -42,7 +40,7 @@ export const VISION_DECISION_PROVIDER_DEFAULT_MODELS: Readonly<Record<string, st
 	openai: "gpt-6-luna",
 	typesafe: "jev-latest",
 	"cloudflare-workers-ai": "@cf/cloudflare/clef-omni",
-	[BIVIA_PROVIDER_ID]: BIVIA_DEFAULT_MODEL,
+	...Object.fromEntries(SYSTEM_ONE_DECISION_PROVIDERS.map((provider) => [provider.id, provider.defaultModel])),
 	dazzi: "jev-1.13",
 };
 
@@ -52,7 +50,7 @@ export const VISION_DECISION_PROVIDER_ORDER: readonly string[] = [
 	"openai",
 	"typesafe",
 	"cloudflare-workers-ai",
-	BIVIA_PROVIDER_ID,
+	...SYSTEM_ONE_DECISION_PROVIDERS.map((provider) => provider.id),
 ];
 
 /** True when a pi-ai classifier model declares image input support. */
@@ -175,9 +173,7 @@ function verdictFromChoice(
 }
 
 function hasProviderKey(provider: string, env: Record<string, string>): boolean {
-	if (provider === BIVIA_PROVIDER_ID) return getBiviaEnvApiKey(env) !== undefined;
-	const resolved = getEnvApiKey(provider, env);
-	return typeof resolved === "string" && resolved.length > 0;
+	return getDecisionEnvApiKey(provider, env) !== undefined;
 }
 
 /**
