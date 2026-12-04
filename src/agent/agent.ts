@@ -207,6 +207,12 @@ import {
 } from "./fast-phase-parallel.ts";
 import { createFSearchSearchTool, FSEARCH_SEARCH_TOOL_NAME } from "./fsearch-search-tool.ts";
 import {
+	createGenerateImageTool,
+	GENERATE_IMAGE_TOOL_NAME,
+	type ImageGenerationConfig,
+	type ImageGenerationProgressEvent,
+} from "./image-generation-tool.ts";
+import {
 	detectPowerSource,
 	evaluateIndexSchedule,
 	type IndexSchedule,
@@ -846,6 +852,7 @@ export interface AutoRAGAgentOptions {
 	 * Absent or `false` leaves parsing text-only.
 	 */
 	visualParse?: VisualParseAgentOptions | false;
+	imageGeneration?: ImageGenerationConfig | false;
 	dupey?: DupeyCliOptions | false;
 	/**
 	 * Cloud placeholder probe. Omitted, the platform probe is used (macOS and Windows). A programmatic seam for
@@ -1164,6 +1171,7 @@ export class AutoRAGAgent {
 	private preliminaryCallback: ((response: SearchDocumentsResponse) => void) | undefined;
 	/** Receives each correction the verification phase makes to the preliminary answer the caller already holds. */
 	private revisionCallback: ((revision: Revision) => void) | undefined;
+	private imageGenerationCallback: ((event: ImageGenerationProgressEvent) => void) | undefined;
 	/** The claims of the preliminary answer a caller received, while the verification phase may still correct them. */
 	private revisionSession: AnswerRevisionSession | undefined;
 	/** Per-phase thinking levels of the two-phase search. */
@@ -1653,6 +1661,16 @@ export class AutoRAGAgent {
 			webToolsEnabled && webSearchOption?.fetch !== false
 				? createWebFetchTool(webSearchOption?.fetch ?? {}, this.evidenceLedger)
 				: undefined;
+		const generateImageTool =
+			options.imageGeneration !== false
+				? createGenerateImageTool({
+						config: options.imageGeneration,
+						outputDir: join(this.workspaceProjectRoot, "generated-images"),
+						onProgress: (event) => {
+							this.imageGenerationCallback?.(event);
+						},
+					})
+				: undefined;
 
 		// Reserved AutoRAG tool names the agent always owns. Caller tools with
 		// these names are dropped (reserved wins), never rejected.
@@ -1677,6 +1695,7 @@ export class AutoRAGAgent {
 			JEV_TOOL_NAME,
 			WEB_SEARCH_TOOL_NAME,
 			WEB_FETCH_TOOL_NAME,
+			GENERATE_IMAGE_TOOL_NAME,
 			SUBAGENT_TOOL_NAME,
 		]);
 		const droppedCallerToolNames: string[] = [];
@@ -1699,6 +1718,7 @@ export class AutoRAGAgent {
 			loadDatasourceSkillTool,
 			...(webSearchTool !== undefined ? [webSearchTool] : []),
 			...(webFetchTool !== undefined ? [webFetchTool] : []),
+			...(generateImageTool !== undefined ? [generateImageTool] : []),
 			...(scanDuplicateDocumentsTool !== undefined ? [scanDuplicateDocumentsTool] : []),
 			...(convertFilesTool !== undefined ? [convertFilesTool] : []),
 			...(listFileConversionsTool !== undefined ? [listFileConversionsTool] : []),
@@ -3311,6 +3331,7 @@ export class AutoRAGAgent {
 			this.activeRetrievalOptions = undefined;
 			this.preliminaryCallback = undefined;
 			this.revisionCallback = undefined;
+			this.imageGenerationCallback = undefined;
 			this.revisionSession = undefined;
 			this.activeRun = false;
 			this.memoryContextCache = undefined;
@@ -3373,6 +3394,11 @@ export class AutoRAGAgent {
 		};
 		this.revisionCallback = (revision) => {
 			queue.push({ type: "revision", revision });
+			wake?.();
+			wake = undefined;
+		};
+		this.imageGenerationCallback = (event) => {
+			queue.push({ type: "image-generation", event });
 			wake?.();
 			wake = undefined;
 		};

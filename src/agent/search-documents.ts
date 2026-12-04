@@ -2,6 +2,7 @@ import { normalizeSessionEvidenceRef, type RetrievalMemory, type SessionEvidence
 import type { RetrievalResult } from "../retrieval/types.ts";
 import type { Revision } from "./answer-revision.ts";
 import { assertResultsMappingOneToOne, formatCitationList, stripUnresolvedCitations } from "./citations.ts";
+import type { ImageGenerationProgressEvent } from "./image-generation-tool.ts";
 import type { AutoRAGMappingEntry, AutoRAGResultsDetails } from "./results.ts";
 
 export type SearchDocumentWarning = "empty-query";
@@ -200,6 +201,10 @@ export type SearchDocumentsStreamEvent =
 			readonly sessionId: string;
 			readonly query: string;
 			readonly text: string;
+	  }
+	| {
+			readonly type: "image-generation";
+			readonly event: ImageGenerationProgressEvent;
 	  }
 	| {
 			/**
