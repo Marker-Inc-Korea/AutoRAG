@@ -93,6 +93,7 @@ import {
 	SEND_MESSAGE_TOOL_NAME,
 	type SendApprover,
 } from "../messaging/index.ts";
+import type { SecretStore } from "../messaging/types.ts";
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import { type MinSyncChannelEntry, retrieveMinSyncChannelUnion } from "../minsync/channel-union.ts";
 import { MinSyncRequiredError, minSyncBinaryMissingError } from "../minsync/errors.ts";
@@ -822,6 +823,8 @@ export interface AutoRAGAgentOptions {
 	 * unless the permission mode is `full`.
 	 */
 	messaging?: MessagingConfig;
+	/** Where `send_message` channels keep their logins (the Gmail login). Absent means the OS's protected store. */
+	messagingSecrets?: SecretStore;
 	/**
 	 * How the host puts a `send_message` draft to the person where the terminal dialog is not the way: a prompt in
 	 * `autorag search`, an elicitation through an MCP client, a card in the desktop app. Used instead of the dialog, and
@@ -1563,6 +1566,7 @@ export class AutoRAGAgent {
 				: buildChannels(options.messaging, {
 						env: process.env,
 						fetch: (input, init) => globalThis.fetch(input, init),
+						...(options.messagingSecrets === undefined ? {} : { secrets: options.messagingSecrets }),
 					});
 		const sendMessageTool =
 			outboundChannels !== undefined && outboundChannels.size > 0

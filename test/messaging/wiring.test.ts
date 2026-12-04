@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FauxProviderRegistration, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
 import { buildSystemPrompt } from "../../src/agent/system-prompt.ts";
 import { buildAgentOptions, ConfigError, resolveConfig } from "../../src/cli/config.ts";
+import { GMAIL_KEYCHAIN_SERVICE, memorySecretStore } from "../../src/messaging/gmail/tokens.ts";
 import { registerChannelKind, unregisterChannelKind } from "../../src/messaging/registry.ts";
 import { assertEnvName } from "../../src/messaging/support.ts";
 import { MessagingConfigError } from "../../src/messaging/types.ts";
@@ -181,6 +182,65 @@ describe("agent registration", () => {
 		});
 		await agent.searchDocuments("tell the ops channel the deploy finished");
 		expect(sent).toEqual([]);
+	});
+
+	it("reads a channel's login from the host's messagingSecrets instead of the OS store", async () => {
+		const registration = faux();
+		registration.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("send_message", {
+						channel: "mail",
+						to: ["minji@example.com"],
+						subject: "Q3",
+						text: "numbers",
+					}),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("sent", { stopReason: "stop" }),
+			fauxAssistantMessage("sent", { stopReason: "stop" }),
+		]);
+		const store = memorySecretStore();
+		await store.set(
+			GMAIL_KEYCHAIN_SERVICE,
+			"me@gmail.com",
+			JSON.stringify({
+				version: 1,
+				email: "me@gmail.com",
+				clientId: "client",
+				clientSecret: "secret",
+				refreshToken: "refresh",
+				accessToken: "host-token",
+				expiresAt: Date.now() + 3_600_000,
+				scopes: [],
+			}),
+		);
+		const gmailCalls: { url: string; authorization: string | null }[] = [];
+		const realFetch = globalThis.fetch;
+		vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+			const url = String(input);
+			if (!url.startsWith("https://gmail.googleapis.com/")) return realFetch(input, init);
+			gmailCalls.push({ url, authorization: new Headers(init?.headers).get("authorization") });
+			return new Response(JSON.stringify({ id: "m1", labelIds: ["SENT"] }), { status: 200 });
+		});
+		try {
+			const agent = agentWith(
+				{ channels: { mail: { kind: "gmail", account: "me@gmail.com" } } },
+				registration,
+				"readonly",
+				{
+					approveSend: async () => ({ approved: true }),
+					messagingSecrets: store,
+				},
+			);
+			await agent.searchDocuments("email Minji the numbers");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+		expect(gmailCalls).toEqual([
+			{ url: "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", authorization: "Bearer host-token" },
+		]);
 	});
 
 	it("does not send through a real pi session that has nobody to ask, even in full mode", async () => {
