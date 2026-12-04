@@ -21,7 +21,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="assets/stargazers/stargazer-affiliations.png">
-    <img src="assets/stargazers/stargazer-affiliations.gif" width="900" alt="Selected companies and universities among the 168 identified from self-reported AutoRAG stargazer affiliations on GitHub on December 4, 2026. Stars are personal.">
+    <img src="assets/stargazers/stargazer-affiliations.gif" width="900" alt="Selected companies and universities from self-reported AutoRAG stargazer affiliations on GitHub on December 4, 2026. Stars are personal.">
   </picture>
 </p>
 
