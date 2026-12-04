@@ -404,4 +404,31 @@ describe.skipIf(process.platform !== "win32")("Windows Low-Integrity OS-level re
 		}
 		expect(existsSync(join(root, "new-file.txt"))).toBe(false);
 	}, 60_000);
+
+	// The agent's bash tool is Git Bash (Cygwin) on Windows. From an elevated process (an app the installer started,
+	// a CI runner) the restricted token used to keep Administrators as its owner, and Git Bash died at startup.
+	it("runs Git Bash: reads a Medium-IL file, cannot overwrite or delete it, and writes its scratch dir", async () => {
+		const file = join(root, "precious.txt");
+		writeFileSync(file, "original-bash", "utf8");
+		const sb = createReadOnlySandbox();
+		sandboxes.push(sb);
+		const posix = (path: string) => path.replaceAll("\\", "/");
+
+		const read = await runIn(sb, `cat '${posix(file)}'`);
+		expect(read.output).toContain("original-bash");
+		expect(read.exitCode, read.output).toBe(0);
+
+		const scratch = await runIn(sb, `echo scratch-ok > "$TMP/bash-work.txt" && cat "$TMP/bash-work.txt"`);
+		expect(scratch.output).toContain("scratch-ok");
+
+		for (const cmd of [
+			`echo hacked > '${posix(file)}'`,
+			`rm -f '${posix(file)}'`,
+			`touch '${posix(join(root, "new-file.txt"))}'`,
+		]) {
+			await runIn(sb, cmd);
+			expect(readFileSync(file, "utf8"), `file changed by: ${cmd}`).toBe("original-bash");
+		}
+		expect(existsSync(join(root, "new-file.txt"))).toBe(false);
+	}, 60_000);
 });
