@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { accessSync, constants, readdirSync, readFileSync } from "node:fs";
 import { basename, delimiter, join } from "node:path";
 import { resolveUserHome } from "../config/home.ts";
+import { pathEnvValue } from "../process/path-env.ts";
 
 /** The dense model an `inl serve` instance serves by default; callers pass another to look for that one. */
 export const DEFAULT_DAEMON_MODEL = "google/embeddinggemma-2";
@@ -177,7 +178,7 @@ export interface EnsureDaemonOptions extends ProbeOptions {
 
 /** The first executable named `name` on the environment's PATH, if any. */
 function lookupExecutableInPath(env: NodeJS.ProcessEnv, name: string): string | undefined {
-	const pathEnv = env.PATH;
+	const pathEnv = pathEnvValue(env);
 	if (typeof pathEnv !== "string" || pathEnv.length === 0) return undefined;
 	const execName = process.platform === "win32" ? `${name}.exe` : name;
 	for (const dir of pathEnv.split(delimiter)) {

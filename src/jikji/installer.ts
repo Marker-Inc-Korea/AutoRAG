@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { pathEnvValue } from "../process/path-env.ts";
 
 /**
  * Jikji CLI installer. Jikji ships as the `jikji-cli` crate on crates.io
@@ -28,7 +29,7 @@ export function cachedJikjiBinaryPath(root: string, platform: NodeJS.Platform = 
 
 /** Resolve an executable from PATH directories. Returns the absolute path of the first match or undefined. */
 export function lookupExecutableInPath(executable: string, env: NodeJS.ProcessEnv): string | undefined {
-	const pathEnv = env.PATH;
+	const pathEnv = pathEnvValue(env);
 	if (typeof pathEnv !== "string" || pathEnv.length === 0) return undefined;
 	for (const dir of pathEnv.split(delimiter)) {
 		if (dir.length === 0) continue;

@@ -5,6 +5,7 @@ import { get } from "node:https";
 import { basename, delimiter, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
+import { pathEnvValue } from "../process/path-env.ts";
 import { spawnProcess } from "./process.ts";
 import { MinSyncStageSession } from "./stage.ts";
 import { outdatedMinSyncVersion } from "./version.ts";
@@ -271,7 +272,7 @@ function cargoExecutableName(platform: NodeJS.Platform): string {
 }
 
 function lookupCargo(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
-	const pathEnv = env.PATH;
+	const pathEnv = pathEnvValue(env);
 	if (typeof pathEnv !== "string" || pathEnv.length === 0) return undefined;
 	const execName = cargoExecutableName(platform);
 	for (const dir of pathEnv.split(delimiter)) {
