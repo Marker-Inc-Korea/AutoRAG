@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { QWEN3_QUERY_PREFIX, resolveEmbeddingPrefixes } from "../../src/embedding/prefixes.ts";
+import {
+	EMBEDDINGGEMMA2_PASSAGE_PREFIX,
+	EMBEDDINGGEMMA2_QUERY_PREFIX,
+	QWEN3_QUERY_PREFIX,
+	resolveEmbeddingPrefixes,
+} from "../../src/embedding/prefixes.ts";
 
 describe("QWEN3_QUERY_PREFIX", () => {
 	it("is the model card's get_detailed_instruct header, with no space after Query:", () => {
@@ -10,11 +15,21 @@ describe("QWEN3_QUERY_PREFIX", () => {
 });
 
 describe("resolveEmbeddingPrefixes", () => {
-	it("gives MinSync's default local Qwen3 the query instruction and raw passages", () => {
-		const expected = { query: QWEN3_QUERY_PREFIX, passage: "" };
+	it("defaults to EmbeddingGemma 2 retrieval prompts when omitted or selecting EmbeddingGemma 2", () => {
+		const expected = { query: EMBEDDINGGEMMA2_QUERY_PREFIX, passage: EMBEDDINGGEMMA2_PASSAGE_PREFIX };
 		expect(resolveEmbeddingPrefixes(undefined)).toEqual(expected);
 		expect(resolveEmbeddingPrefixes({})).toEqual(expected);
-		expect(resolveEmbeddingPrefixes({ id: "native:Qwen/Qwen3-Embedding-0.6B", dimension: 1024 })).toEqual(expected);
+		expect(resolveEmbeddingPrefixes({ id: "native:google/embeddinggemma-2", dimension: 768 })).toEqual(expected);
+		expect(resolveEmbeddingPrefixes({ id: "native-multimodal:google/embeddinggemma-2", dimension: 768 })).toEqual(
+			expected,
+		);
+	});
+
+	it("gives explicit local Qwen3 the query instruction and raw passages", () => {
+		expect(resolveEmbeddingPrefixes({ id: "native:Qwen/Qwen3-Embedding-0.6B", dimension: 1024 })).toEqual({
+			query: QWEN3_QUERY_PREFIX,
+			passage: "",
+		});
 	});
 
 	it("lets an operator-set queryPrefix win, including the empty string", () => {
@@ -24,7 +39,7 @@ describe("resolveEmbeddingPrefixes", () => {
 
 	it("lets an operator-set passagePrefix win and leaves the query default alone", () => {
 		expect(resolveEmbeddingPrefixes({ passagePrefix: "passage: " })).toEqual({
-			query: QWEN3_QUERY_PREFIX,
+			query: EMBEDDINGGEMMA2_QUERY_PREFIX,
 			passage: "passage: ",
 		});
 	});

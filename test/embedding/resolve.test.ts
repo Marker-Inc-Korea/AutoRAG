@@ -50,7 +50,7 @@ describe("createManagedEmbedder (local)", () => {
 			expect(await embedder.health()).toMatchObject({ backend: "daemon", alive: true });
 			expect(await embedder.identity()).toEqual({
 				provider: "minsync",
-				model: "Qwen/Qwen3-Embedding-0.6B",
+				model: "google/embeddinggemma-2",
 				dimension: 4,
 			});
 			expect(await embedder.embed(["abc"])).toEqual([[0.03, 0.04, 0.05, 0.06]]);

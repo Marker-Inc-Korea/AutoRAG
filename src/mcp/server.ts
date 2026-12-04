@@ -27,8 +27,22 @@ import {
 } from "../filesystem/name-search.ts";
 import { createElicitationSendApprover, type SendApprover } from "../messaging/approvers.ts";
 import { isParsedRefreshComplete } from "../mirror/paths.ts";
+import { redactValue, secretRedactionEnabled } from "../privacy/index.ts";
 import { RetrievalSelectionError } from "../retrieval/index.ts";
 import { parseTimeWindow, TimeWindowError } from "../retrieval/time-window.ts";
+import {
+	buildCandidateFiles,
+	buildMcpInstructions,
+	DEFAULT_MCP_GREP_LIMIT,
+	DEFAULT_MCP_GREP_MAX_PER_FILE,
+	DEFAULT_MCP_READ_LIMIT,
+	DEFAULT_MCP_SEARCH_TOP_K,
+	DEFAULT_MCP_SNIPPET_CHARS,
+	executeMcpGrep,
+	executeMcpRead,
+	resolveSearchScope,
+	truncateSnippet,
+} from "./mirror-tools.ts";
 
 /** ISO-8601 window bounds, parsed once in the handler so a bad value is returned verbatim, not as a schema error. */
 const windowFields = {
@@ -58,14 +72,119 @@ const objectOutput = z.looseObject({});
 
 const searchInput = z
 	.strictObject({
-		query: z.string().trim().min(1),
-		topK: z.number().int().positive().max(100).optional(),
-		scope: z.string().trim().min(1).optional(),
+		query: z
+			.string()
+			.trim()
+			.min(1)
+			.describe("Semantic and keyword query describing the topic, entity, or fact to find."),
+		topK: z
+			.number()
+			.int()
+			.positive()
+			.max(100)
+			.optional()
+			.describe(`Maximum ranked chunks to return (default ${DEFAULT_MCP_SEARCH_TOP_K}).`),
+		scope: z
+			.string()
+			.trim()
+			.min(1)
+			.optional()
+			.describe(
+				"Optional path/folder/file scope (absolute path, search-root-relative path, unique filename, or virtual datasource scope like '/kakao/default'). Prefer autorag.grep/autorag.read once a specific file is known.",
+			),
 		...windowFields,
 		strict: z.boolean().optional(),
-		datasourceIds: z.array(z.string().trim().min(1)).optional(),
+		datasourceIds: z
+			.array(z.string().trim().min(1))
+			.optional()
+			.describe(
+				"Specific datasource IDs to restrict to. Omit to search all local files and configured datasources (do not pass an empty array).",
+			),
 		methods: z.array(z.string().trim().min(1)).optional(),
 		local: z.boolean().optional(),
+		includeFullContent: z
+			.boolean()
+			.optional()
+			.describe(
+				`When false (default), chunk content is clipped to compact ${DEFAULT_MCP_SNIPPET_CHARS}-char snippets alongside ranked candidateFiles. Pass true only when full raw chunk text is required.`,
+			),
+	})
+	.strict();
+
+const grepInput = z
+	.strictObject({
+		pattern: z
+			.string()
+			.min(1)
+			.describe("Regex or literal search pattern to match inside pre-parsed document mirrors."),
+		path: z
+			.string()
+			.trim()
+			.min(1)
+			.optional()
+			.describe(
+				"Optional file or folder to narrow search (absolute path, path relative to a configured search root, or unique filename). Omit to search all indexed parsed mirrors.",
+			),
+		glob: z
+			.string()
+			.trim()
+			.min(1)
+			.optional()
+			.describe("Optional filename glob filter (e.g. '*.pdf', '*3M*', 'financebench/*')."),
+		ignoreCase: z.boolean().optional().describe("Case-insensitive matching (recommended for prose/financial terms)."),
+		literal: z.boolean().optional().describe("Treat pattern as a fixed literal string instead of a regex."),
+		context: z
+			.number()
+			.int()
+			.min(0)
+			.max(20)
+			.optional()
+			.describe("Number of surrounding lines to show before and after each match (0-20)."),
+		limit: z
+			.number()
+			.int()
+			.positive()
+			.max(200)
+			.optional()
+			.describe(`Maximum matching lines to return across all files (default ${DEFAULT_MCP_GREP_LIMIT}).`),
+		maxMatchesPerFile: z
+			.number()
+			.int()
+			.positive()
+			.max(50)
+			.optional()
+			.describe(`Maximum matches per file (default ${DEFAULT_MCP_GREP_MAX_PER_FILE}).`),
+	})
+	.strict();
+
+const readInput = z
+	.strictObject({
+		path: z
+			.string()
+			.trim()
+			.min(1)
+			.describe(
+				"File path to read (absolute path, path relative to a configured search root, or unique filename). Reads AutoRAG's pre-parsed markdown mirror for PDF/Office/HWP/EML documents.",
+			),
+		offset: z
+			.number()
+			.int()
+			.positive()
+			.optional()
+			.describe("1-based starting line number (matches L# line numbers returned by autorag.grep; default 1)."),
+		limit: z
+			.number()
+			.int()
+			.positive()
+			.max(500)
+			.optional()
+			.describe(
+				`Maximum number of lines to return (default ${DEFAULT_MCP_READ_LIMIT}, max 500; also capped at 24 KB).`,
+			),
+		visual: z
+			.boolean()
+			.optional()
+			.describe("When true, read the Stage-2 visual/OCR extraction mirror if one exists."),
 	})
 	.strict();
 
@@ -186,10 +305,16 @@ export interface AutoRAGMcpServerOptions {
 	readonly ask?: AutoRAGMcpAskHandler;
 }
 
+/**
+ * Every tool answer leaves through here, on its way to a remote agent. Secrets are masked unless the user
+ * turned that off (`privacy.redactMcp: false` or `AUTORAG_REDACT_SECRETS=0`); the MCP policy applies even
+ * when this server is embedded in a process that runs as the CLI.
+ */
 function jsonResult<T extends object>(value: T, isError = false) {
+	const out = secretRedactionEnabled(process.env, "mcp") ? redactValue(value) : value;
 	return {
-		content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
-		structuredContent: value,
+		content: [{ type: "text" as const, text: JSON.stringify(out) }],
+		structuredContent: out,
 		...(isError ? { isError: true } : {}),
 	};
 }
@@ -438,7 +563,16 @@ async function searchConfiguredFileNames(
 }
 
 export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpServerOptions = {}): McpServer {
-	const server = new McpServer({ name: "autorag-lite", version: readPackageVersion() });
+	const instructions = buildMcpInstructions({
+		hasSearch: isToolEnabled("autorag.search", options),
+		hasSearchFiles: isToolEnabled("autorag.search.files", options),
+		hasGrep: isToolEnabled("autorag.grep", options),
+		hasRead: isToolEnabled("autorag.read", options),
+	});
+	const server = new McpServer(
+		{ name: "autorag-lite", version: readPackageVersion() },
+		instructions === undefined ? undefined : { instructions },
+	);
 	const readOnly = options.readOnly === true;
 	const platform = options.platform ?? process.platform;
 
@@ -450,7 +584,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				description: "Return AutoRAG Lite index freshness and health without modifying the corpus.",
 				inputSchema: emptyInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async () => {
 				const status = await lite.getRefreshStatus();
@@ -465,12 +599,12 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Search AutoRAG Lite Corpus",
 				description:
-					"Search selected configured retrieval methods and datasources. Selection narrows execution before any backend is invoked.",
+					"Hybrid semantic + keyword search across indexed local documents and datasources. Returns a ranked, deduplicated `candidateFiles` list plus compact chunk snippets (pass `includeFullContent: true` for full chunks). Inspect `candidateFiles` first, then follow up with `autorag.grep` and `autorag.read` on the exact target file(s) to verify complete tables, numbers, and clauses.",
 				inputSchema: searchInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
-			async ({ query, topK, scope, since, until, strict, datasourceIds, methods, local }) => {
+			async ({ query, topK, scope, since, until, strict, datasourceIds, methods, local, includeFullContent }) => {
 				const window = windowOrError({ since, until }, { query });
 				if (!window.ok) return window.error;
 				const status = await lite.getRefreshStatus();
@@ -495,24 +629,40 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					);
 				}
 				try {
+					const effectiveTopK = topK ?? DEFAULT_MCP_SEARCH_TOP_K;
+					const resolvedScope = resolveSearchScope(
+						scope,
+						lite.config.workspacePath,
+						lite.config.searchPaths,
+						lite.config.excludePaths ?? [],
+					);
 					const retrieved = await lite.searchSelected(
 						query,
 						{ datasourceIds, methods, local },
-						{ topK, scope, ...window.window },
+						{ topK: effectiveTopK, scope: resolvedScope, ...window.window },
 					);
+					const candidateFiles = buildCandidateFiles(retrieved.results);
+					const fullContent = includeFullContent === true;
 					return jsonResult({
 						ok: true,
 						query,
 						stale: status.stale,
 						selection: { datasourceIds, methods, local },
-						results: retrieved.results.map((result, index) => ({
-							number: index + 1,
-							source: result.source,
-							method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
-							score: result.score,
-							metadata: result.metadata,
-							content: result.content,
-						})),
+						candidateFiles,
+						results: retrieved.results.map((result, index) => {
+							const snippet = fullContent
+								? { text: result.content, truncated: false }
+								: truncateSnippet(result.content, DEFAULT_MCP_SNIPPET_CHARS);
+							return {
+								number: index + 1,
+								source: result.source,
+								method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
+								score: result.score,
+								metadata: result.metadata,
+								content: snippet.text,
+								...(snippet.truncated ? { truncated: true } : {}),
+							};
+						}),
 						unsearched: retrieved.unsearched,
 						...(retrieved.window === undefined ? {} : { window: retrieved.window }),
 						diagnostics: capDiagnostics([...status.diagnostics, ...retrieved.diagnostics]),
@@ -523,6 +673,74 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						error instanceof Error ? error.message : String(error),
 						{ retryable: !(error instanceof RetrievalSelectionError) },
 					);
+				}
+			},
+		);
+	}
+
+	if (isToolEnabled("autorag.grep", options)) {
+		server.registerTool(
+			"autorag.grep",
+			{
+				title: "Grep Parsed Document Mirrors",
+				description:
+					"Fast exact or regex ripgrep search directly over AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, visual OCR mirrors, and text files) in milliseconds — avoiding Bash pdftotext/Python or raw PDF reads. Returns original file paths, `L#` line numbers, and page/section locations ready to pass to `autorag.read`.",
+				inputSchema: grepInput,
+				outputSchema: objectOutput,
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+			},
+			async ({ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile }, ctx) => {
+				const status = await lite.getRefreshStatus();
+				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
+					return toolError(
+						"index-not-ready",
+						"Index has not been refreshed. Call autorag.refresh before grepping parsed mirrors.",
+						{ action: "autorag.refresh", pattern },
+					);
+				}
+				try {
+					const response = await executeMcpGrep(
+						lite,
+						{ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile },
+						status.stale,
+						capDiagnostics(status.diagnostics),
+						ctx.mcpReq.signal,
+					);
+					if (!response.ok) {
+						return toolError(response.errorCode, response.message, response.extra ?? {});
+					}
+					return jsonResult(response);
+				} catch (error) {
+					return toolError("grep-failed", error instanceof Error ? error.message : String(error), {
+						retryable: true,
+					});
+				}
+			},
+		);
+	}
+
+	if (isToolEnabled("autorag.read", options)) {
+		server.registerTool(
+			"autorag.read",
+			{
+				title: "Read Parsed Document Mirror",
+				description:
+					"Read line slices from AutoRAG's pre-parsed markdown mirror for PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, and indexed text files (or plain UTF-8 text files inside configured roots) with page/section locations and `L#` line numbers matching `autorag.grep`. Use `offset` and `limit` to inspect complete tables, clauses, or sections cleanly without reading raw PDF binaries.",
+				inputSchema: readInput,
+				outputSchema: objectOutput,
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+			},
+			async ({ path, offset, limit, visual }) => {
+				try {
+					const response = executeMcpRead(lite, { path, offset, limit, visual });
+					if (!response.ok) {
+						return toolError(response.errorCode, response.message, response.extra ?? {});
+					}
+					return jsonResult(response);
+				} catch (error) {
+					return toolError("read-failed", error instanceof Error ? error.message : String(error), {
+						retryable: true,
+					});
 				}
 			},
 		);
@@ -550,7 +768,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"The datasource is server-configured; query, topK, scope, and since/until only narrow the search.",
 				inputSchema: datasourceSearchInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ query, topK, scope, since, until }) => {
 				const window = windowOrError({ since, until }, { query, datasourceId: entry.datasourceId });
@@ -571,7 +789,8 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					const retrieved = await lite.searchSelected(
 						query,
 						{ datasourceIds: [entry.datasourceId], local: false },
-						{ topK, scope, ...window.window },
+						// Match AutoRAGAgent.searchSingleDatasourceDocuments: a narrowed single-datasource query keeps merged order.
+						{ topK, scope, rerank: false, ...window.window },
 					);
 					return jsonResult({
 						ok: true,
@@ -610,7 +829,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"Scan configured search roots with Dupey for exact duplicate files and near-duplicate document families. Review results before moving or deleting anything.",
 				inputSchema: emptyInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async () => {
 				try {
@@ -660,7 +879,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"Search file and folder names under configured roots. Uses Windows Everything on Windows and the existing fsearch-cli/FSearch index on macOS/Linux; only FSearch binary absence degrades to a bounded filesystem walk. Never reads file contents.",
 				inputSchema: fileSearchInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ query, root, matchPath, matchCase, kind, maxResults, offset }) => {
 				const result = await searchConfiguredFileNames(
@@ -681,7 +900,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				description: "List the datasources connected under the server's configuration.",
 				inputSchema: emptyInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async () => jsonResult({ ok: true, datasources: lite.listDatasources() }),
 		);
@@ -696,7 +915,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"Return one configured datasource descriptor without credentials or private configuration metadata.",
 				inputSchema: datasourceGetInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ datasourceId }) => {
 				const datasource = lite.listDatasources().find((entry) => entry.datasourceId === datasourceId);
@@ -751,7 +970,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"List the file formats Filee knows, or what one source format (heic, docx, hwp, mkv) can be converted to, including targets that need an optional engine. Read-only.",
 				inputSchema: convertFormatsInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ from }, ctx) => {
 				try {
@@ -810,7 +1029,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				description: "Return persisted opaque sources and evidence chunks for a curated Lite report session.",
 				inputSchema: evidenceInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ sessionId, resultNumber }) => {
 				const evidence = evidenceFor(lite.getMemorySchema(), sessionId, resultNumber);

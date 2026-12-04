@@ -1,5 +1,5 @@
 export { bm25Scores, tokenize } from "./bm25.ts";
-export { RetrievalEngine, type RetrievalEngineOptions } from "./engine.ts";
+export { DEFAULT_RERANK_CANDIDATE_TOP_K, RetrievalEngine, type RetrievalEngineOptions } from "./engine.ts";
 export { FallbackRetrievalMethod } from "./fallback.ts";
 export type { MergeOptions } from "./merger.ts";
 export { ParallelRetriever, ResultMerger } from "./merger.ts";
@@ -18,7 +18,10 @@ export {
 	type OpenRouterRerankerOptions,
 	type Reranker,
 	type RerankerDescriptor,
+	type RerankFallbackOptions,
 	type RerankOptions,
+	rerankCandidates,
+	rerankCandidatesWithFallback,
 	SUPPORTED_RERANK_PROVIDERS,
 } from "./rerank.ts";
 export {

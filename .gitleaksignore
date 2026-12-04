@@ -1,0 +1,2 @@
+# Synthetic test token in an earlier PR commit (now built at runtime in test/privacy/redact.test.ts).
+b8e3916aa5c0e1b8d4f65616de6e02f2a0351c25:test/privacy/redact.test.ts:generic-api-key:175

@@ -11,6 +11,7 @@ import {
 	AUTORAG_HARDWARE_OVERRIDE_ENV,
 	configuredBm25Config,
 	configuredSparseId,
+	DEFAULT_MINSYNC_EMBEDDER_DIMENSION,
 	DEFAULT_MINSYNC_EMBEDDER_ID,
 	DEFAULT_MINSYNC_SPARSE_ID,
 	evaluateMinSyncHardwareTier,
@@ -157,8 +158,50 @@ describe("MinSync hardware-aware tiering and BM25 support", () => {
 			hardware: highHw,
 		});
 		expect(autoHigh.tier).toBe("full");
-		expect(autoHigh.embedder?.id).toBe(DEFAULT_MINSYNC_EMBEDDER_ID);
+		expect(autoHigh.embedder?.id).toBe("native:google/embeddinggemma-2");
+		expect(autoHigh.embedder?.dimension).toBe(768);
 		expect(autoHigh.sparse?.id).toBe(DEFAULT_MINSYNC_SPARSE_ID);
+		expect(DEFAULT_MINSYNC_EMBEDDER_ID).toBe("native:google/embeddinggemma-2");
+		expect(DEFAULT_MINSYNC_EMBEDDER_DIMENSION).toBe(768);
+	});
+
+	it("applies hardware-aware auto-tiering unconditionally when embedder/sparse are omitted", () => {
+		const lowHw = { platform: "win32", arch: "x64", cores: 4, totalRamBytes: 8 * GIB, cudaGpus: [] };
+		const omittedLow = resolveMinSyncRetrieverPlan({ hardware: lowHw });
+		expect(omittedLow.autoApplied).toBe(true);
+		expect(omittedLow.tier).toBe("bm25-only");
+		expect(omittedLow.embedder?.id).toBe(SPARSE_ONLY_EMBEDDER_ID);
+		expect(omittedLow.sparse?.id).toBe(NONE_SPARSE_ID);
+
+		// Real 16 GB Windows PCs report ~15.99 GiB after firmware reservation -> sparse+bm25, not bm25-only
+		const win16Hw = {
+			platform: "win32",
+			arch: "x64",
+			cores: 4,
+			totalRamBytes: Math.floor(15.99 * GIB),
+			cudaGpus: [],
+		};
+		const omittedMid = resolveMinSyncRetrieverPlan({ hardware: win16Hw });
+		expect(omittedMid.autoApplied).toBe(true);
+		expect(omittedMid.tier).toBe("sparse+bm25");
+		expect(omittedMid.embedder?.id).toBe(SPARSE_ONLY_EMBEDDER_ID);
+		expect(omittedMid.sparse?.id).toBe(DEFAULT_MINSYNC_SPARSE_ID);
+
+		const highHw = { platform: "darwin", arch: "arm64", cores: 10, totalRamBytes: 32 * GIB, cudaGpus: [] };
+		const omittedHigh = resolveMinSyncRetrieverPlan({ hardware: highHw });
+		expect(omittedHigh.autoApplied).toBe(true);
+		expect(omittedHigh.tier).toBe("full");
+		expect(omittedHigh.embedder?.id).toBe("native:google/embeddinggemma-2");
+		expect(omittedHigh.embedder?.dimension).toBe(768);
+		expect(omittedHigh.sparse?.id).toBe(DEFAULT_MINSYNC_SPARSE_ID);
+
+		// Explicit custom baseUrl without id is preserved (not overwritten to "none")
+		const customUrlLow = resolveMinSyncRetrieverPlan({
+			embedder: { baseUrl: "http://127.0.0.1:8080/v1" },
+			hardware: lowHw,
+		});
+		expect(customUrlLow.embedder?.baseUrl).toBe("http://127.0.0.1:8080/v1");
+		expect(customUrlLow.embedder?.id).toBeUndefined();
 	});
 
 	it("honors AUTORAG_HARDWARE_OVERRIDE in probeMinSyncHardware, createEmbedderFromConfig, and AutoRAGAgent", async () => {

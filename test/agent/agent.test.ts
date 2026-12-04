@@ -427,7 +427,11 @@ describe("AutoRAGAgent default method registration", () => {
 			.map((method) => method.describe().name);
 		expect(registered).toContain("hybrid");
 		expect(registered).not.toContain("minsync");
-		expect(agent.getMethodRegistry().getByType("hybrid")).toHaveLength(1);
+		const hybridMethod = agent
+			.getMethodRegistry()
+			.list()
+			.find((method) => method.describe().name === "hybrid");
+		expect(["hybrid", "sparse", "bm25"]).toContain(hybridMethod?.describe().type);
 	});
 
 	it("defaults MinSync autoInstall to true when undefined", () => {

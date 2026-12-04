@@ -21,6 +21,7 @@ import {
 import type { DecompositionModel } from "../agent/query-decomposition.ts";
 import type { SearchDocumentDiagnostic } from "../agent/search-documents.ts";
 import { SLLM_BACKEND, type SllmDecisionModel } from "../agent/sllm-decision.ts";
+import { refreshDazziCatalog } from "../cloud/catalog-refresh.ts";
 import {
 	DAZZI_INPUT_LIMITS,
 	PROVIDER_ID as DAZZI_PROVIDER_ID,
@@ -49,6 +50,13 @@ import {
 	SUPPORTED_MINSYNC_BM25_LANGUAGES,
 } from "../minsync/index.ts";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
+import { configureSecretRedaction, type SecretRedactionSettings } from "../privacy/index.ts";
+import {
+	OPENROUTER_PROVIDER_ID,
+	refreshOpenRouterCatalog,
+	registerOpenRouterDynamicCatalog,
+	registerUpstageProvider,
+} from "../providers/index.ts";
 import { MAX_FUSION_DEPTH, MAX_PER_RECORD, type RecordCutOptions } from "../retrieval/record-cut.ts";
 import {
 	DEFAULT_RERANK_PROVIDER,
@@ -134,6 +142,9 @@ export interface WebSearchCliConfig {
  * `auth.json`, and the hosted Dazzi Models `dazzi` backend uses the credential
  * stored by `/login`.
  */
+/** The `privacy` config section. See {@link SecretRedactionSettings}. */
+export type PrivacyCliConfig = SecretRedactionSettings;
+
 export interface JevCliConfig {
 	/**
 	 * `dazzi`, or a pi provider with decision models: `openrouter`, `openai`, `typesafe`,
@@ -192,7 +203,7 @@ export interface VisualParseGateCliConfig {
 export interface VisualParseExtractorCliConfig {
 	/** Extraction engine for visually-rich pages: `"vlm"` (vision LLM) or `"ocr"` (local OCR). */
 	kind: "vlm" | "ocr";
-	/** Vision chat model reference (required when `kind` is `"vlm"`). */
+	/** Vision chat model reference for `kind: "vlm"`. Default: `dazzi` / `z-ai/glm-5.3-flash` (needs the Dazzi Models sign-in). */
 	model?: AgentModelConfig;
 	/** Local OCR engine when `kind` is `"ocr"` (`"auto"` | `"kordoc"` | `"tesseract"`). */
 	engine?: "auto" | "kordoc" | "tesseract";
@@ -209,7 +220,7 @@ export interface VisualParseOcrCliConfig {
 	 * or `"vlm"` (generic remote vision model used as an OCR transcriber).
 	 */
 	engine?: "auto" | "kordoc" | "tesseract" | "api" | "vlm";
-	/** Remote OCR model reference when `engine` is `"api"` (official OCR API) or `"vlm"` (vision chat model). */
+	/** Remote OCR model reference: required when `engine` is `"api"` (official OCR API); for `"vlm"` (vision chat model) it defaults to the extractor's model, else `dazzi` / `z-ai/glm-5.3-flash`. */
 	model?: AgentModelConfig;
 	/** Document languages for local OCR; inherits global `languages` when omitted. */
 	languages?: LanguageTag[];
@@ -348,6 +359,12 @@ export interface CliConfig {
 	rerank?: RerankConfig | false;
 	/** Opt-in visual-rich page gating (Bivia/Jev vision decision model) + VLM/OCR supplementary mirror extraction. */
 	visualParse?: VisualParseCliConfig | false;
+	/**
+	 * Secret masking (API keys, passwords, one-time codes). Off by default for the CLI, TUI, library and app, because
+	 * scanning costs time; on by default for the MCP server, which hands text to a remote agent.
+	 * `AUTORAG_REDACT_SECRETS=0|1` overrides both.
+	 */
+	privacy?: PrivacyCliConfig;
 	parserOptions?: Record<string, unknown>;
 	dupey?: {
 		enabled?: boolean;
@@ -1156,6 +1173,23 @@ const REFRESH_ALLOWLIST: Record<string, true> = {
 	schedule: true,
 };
 
+/** Validate the `privacy` config section. Both fields are optional booleans. */
+export function normalizePrivacyConfig(raw: unknown): PrivacyCliConfig {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw new ConfigError("Config field 'privacy' must be an object");
+	}
+	const record = raw as Record<string, unknown>;
+	const out: { redact?: boolean; redactMcp?: boolean } = {};
+	for (const [key, value] of Object.entries(record)) {
+		if (key !== "redact" && key !== "redactMcp") {
+			throw new ConfigError(`privacy.${key} is not a recognized field`);
+		}
+		if (typeof value !== "boolean") throw new ConfigError(`privacy.${key} must be true or false`);
+		out[key] = value;
+	}
+	return out;
+}
+
 /** Validate the `refresh` section and map it onto the agent option. */
 export function normalizeRefreshConfig(raw: unknown): AutoRAGRefreshLimits {
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -1284,6 +1318,9 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 	if (fileExcludePaths !== undefined) config.excludePaths = fileExcludePaths;
 	if (file.limits !== undefined) config.limits = normalizeLimitsConfig(file.limits);
 	if (file.refresh !== undefined) config.refresh = normalizeRefreshConfig(file.refresh);
+	if (file.privacy !== undefined) config.privacy = normalizePrivacyConfig(file.privacy);
+	// Masking is process-wide state read deep inside the mirror, embedder and agent, so a resolved config sets it.
+	configureSecretRedaction(config.privacy);
 	const normalized = normalizeIndexingConfig({
 		minSync: file.minSync as MinSyncMethodConfig | false | undefined,
 	});
@@ -1849,9 +1886,6 @@ export function normalizeVisualParseConfig(raw: unknown, path = "visualParse"): 
 			const parsedModel = modelReference(extRecord.model, `${path}.extractor.model`);
 			if (parsedModel !== undefined) extractor.model = parsedModel;
 		}
-		if (extractor.kind === "vlm" && extractor.model === undefined && out.enabled !== false) {
-			throw new ConfigError(`${path}.extractor.model is required when ${path}.extractor.kind is "vlm"`);
-		}
 		if (extRecord.engine !== undefined) {
 			if (typeof extRecord.engine !== "string" || VISUAL_PARSE_LOCAL_OCR_ENGINES[extRecord.engine] !== true) {
 				throw new ConfigError(`${path}.extractor.engine must be "auto", "kordoc", or "tesseract"`);
@@ -1897,7 +1931,7 @@ export function normalizeVisualParseConfig(raw: unknown, path = "visualParse"): 
 				const parsedModel = modelReference(ocrRecord.model, `${path}.ocr.model`);
 				if (parsedModel !== undefined) ocr.model = parsedModel;
 			}
-			if ((ocr.engine === "vlm" || ocr.engine === "api") && ocr.model === undefined && out.enabled !== false) {
+			if (ocr.engine === "api" && ocr.model === undefined && out.enabled !== false) {
 				throw new ConfigError(`${path}.ocr.model is required when ${path}.ocr.engine is "${ocr.engine}"`);
 			}
 			if (ocrRecord.languages !== undefined) {
@@ -2219,12 +2253,15 @@ function getModelRuntime(agentDir: string): Promise<ModelRuntime> {
 	if (cached !== undefined) return cached;
 	const created = (async () => {
 		if (environmentOnly) {
-			return ModelRuntime.create({
+			const envRuntime = await ModelRuntime.create({
 				credentials: new InMemoryCredentialStore(),
 				modelsPath: null,
 				allowModelNetwork: false,
 				refreshOnCreate: false,
 			});
+			await registerOpenRouterDynamicCatalog(envRuntime);
+			await registerUpstageProvider(envRuntime);
+			return envRuntime;
 		}
 		const runtime = await ModelRuntime.create({
 			authPath: join(agentDir, "auth.json"),
@@ -2235,6 +2272,8 @@ function getModelRuntime(agentDir: string): Promise<ModelRuntime> {
 		// resolves; the cache-only refresh below loads the persisted catalog
 		// snapshot and never touches the network.
 		await registerDazziProvider(runtime);
+		await registerOpenRouterDynamicCatalog(runtime);
+		await registerUpstageProvider(runtime);
 		return runtime;
 	})();
 	modelRuntimeCache.set(cacheKey, created);
@@ -2244,6 +2283,35 @@ function getModelRuntime(agentDir: string): Promise<ModelRuntime> {
 	return created;
 }
 
+/**
+ * A hosted-plan model the server added after this runtime loaded its snapshot is not in the cached
+ * catalog, and a long-lived process (the app, the daemon, a TUI) keeps that runtime for its lifetime.
+ * Before reporting it unknown, ask the server for the list once (bounded, throttled; signed out or
+ * offline it asks nothing or falls back to the snapshot). A model the runtime already lists never
+ * costs a request.
+ */
+async function refreshDazziCatalogIfMissing(
+	runtime: ModelRuntime,
+	reference: AgentModelConfig | undefined,
+	agentDir: string,
+): Promise<void> {
+	if (reference === undefined || reference.provider !== DAZZI_PROVIDER_ID) return;
+	// A model with its own `baseUrl` is built from the config, not looked up in the catalog.
+	if (isConfiguredEndpoint(reference)) return;
+	if (runtime.getModel(DAZZI_PROVIDER_ID, reference.id) !== undefined) return;
+	await refreshDazziCatalog(runtime, agentDir);
+}
+
+async function refreshOpenRouterCatalogIfMissing(
+	runtime: ModelRuntime,
+	reference: AgentModelConfig | undefined,
+): Promise<void> {
+	if (reference === undefined || reference.provider !== OPENROUTER_PROVIDER_ID) return;
+	if (isConfiguredEndpoint(reference)) return;
+	if (runtime.getModel(OPENROUTER_PROVIDER_ID, reference.id) !== undefined) return;
+	await refreshOpenRouterCatalog(runtime);
+}
+
 export async function resolveModel(config: CliConfig, options: ResolveAgentModelOptions = {}): Promise<Model<Api>> {
 	if (!config.model) {
 		throw new ConfigError(
@@ -2251,6 +2319,8 @@ export async function resolveModel(config: CliConfig, options: ResolveAgentModel
 		);
 	}
 	const runtime = options.runtime ?? (await getModelRuntime(resolveAgentDir(options)));
+	await refreshDazziCatalogIfMissing(runtime, config.model, resolveAgentDir(options));
+	await refreshOpenRouterCatalogIfMissing(runtime, config.model);
 	return resolveRegisteredModel(runtime, config.model);
 }
 
@@ -2465,6 +2535,8 @@ async function resolveAgentModelCore(
 	const env = options.env ?? process.env;
 	const runtime = options.runtime ?? (await getModelRuntime(resolveAgentDir(options)));
 	const modelRef = config.model;
+	await refreshDazziCatalogIfMissing(runtime, modelRef, resolveAgentDir(options));
+	await refreshOpenRouterCatalogIfMissing(runtime, modelRef);
 
 	// 1. Explicit OpenAI-compatible endpoint in config wins over pi credentials.
 	if (modelRef !== undefined && isConfiguredEndpoint(modelRef)) {
@@ -2777,6 +2849,7 @@ export function writeDefaultConfig(
 	if (partial.excludePaths !== undefined) full.excludePaths = resolveExcludePaths(partial.excludePaths, workspacePath);
 	if (partial.limits !== undefined) full.limits = normalizeLimitsConfig(partial.limits);
 	if (partial.refresh !== undefined) full.refresh = normalizeRefreshConfig(partial.refresh);
+	if (partial.privacy !== undefined) full.privacy = normalizePrivacyConfig(partial.privacy);
 	if (partial.parserOptions) full.parserOptions = partial.parserOptions;
 	if (partial.visualParse !== undefined) {
 		full.visualParse = normalizeVisualParseConfig(partial.visualParse, "visualParse");
