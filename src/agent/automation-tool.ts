@@ -247,6 +247,12 @@ export function createManageAutomationsTool(
 					const matched = supplied.filter((event) =>
 						rule.paths.some((root) => matchesAutomation(rule, root, event)),
 					);
+					if (supplied.length > 0 && matched.length === 0) {
+						return text(
+							`Skipped automation ${id}: none of the ${supplied.length} test event(s) matched (paths/events/include/exclude or built-in temp/download exclusions).`,
+							{ action, id },
+						);
+					}
 					const record = await runRule(rule, matched, { home, env });
 					const lines = [
 						`Ran automation ${id}: ${describeRun(record)} (${supplied.length - matched.length} test event(s) did not match).`,

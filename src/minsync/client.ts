@@ -16,7 +16,11 @@ import {
 	SPARSE_ONLY_EMBEDDER_ID,
 	stripNativeEmbedderPrefix,
 } from "./embedder-config.ts";
-import { minSyncBinaryMissingError } from "./errors.ts";
+import {
+	isWindowsDllNotFoundExitCode,
+	minSyncBinaryMissingError,
+	minSyncWindowsRuntimeMissingError,
+} from "./errors.ts";
 import { resolveMinSyncRetrieverPlan } from "./hardware.ts";
 import { ensureLocalEmbedder } from "./local-embedder.ts";
 import { type ProcessResult, spawnProcess } from "./process.ts";
@@ -38,6 +42,8 @@ export interface MinSyncClientOptions {
 	readonly sparse?: MinSyncSparseConfig;
 	readonly bm25?: MinSyncBm25Config;
 	readonly maxChunkSize?: number;
+	/** `[sync] max_file_bytes` to write into the workspace config on sync (raised for audio and video). */
+	readonly maxFileBytes?: number;
 }
 
 /**
@@ -68,8 +74,11 @@ export class MinSyncQueryError extends Error {
 		retryable: true,
 	};
 
-	constructor(code: number | null, stderr: string) {
-		super(stderr || `MinSync query failed with exit code ${code ?? "unknown"}`);
+	constructor(code: number | null, stderr: string, platform: NodeJS.Platform = process.platform) {
+		const message = isWindowsDllNotFoundExitCode(code, platform)
+			? minSyncWindowsRuntimeMissingError(stderr || undefined).message
+			: stderr || `MinSync query failed with exit code ${code ?? "unknown"}`;
+		super(message);
 		this.name = "MinSyncQueryError";
 		this.code = code;
 		this.stderr = stderr;
@@ -83,6 +92,7 @@ export class MinSyncClient {
 	private readonly sparse: MinSyncSparseConfig | undefined;
 	private readonly bm25: MinSyncBm25Config | undefined;
 	private readonly maxChunkSize: number | undefined;
+	private readonly maxFileBytes: number | undefined;
 
 	constructor(options: MinSyncClientOptions) {
 		this.binaryPath = options.binaryPath;
@@ -96,6 +106,7 @@ export class MinSyncClient {
 		this.sparse = resolved.sparse;
 		this.bm25 = options.bm25 === undefined ? undefined : resolved.bm25;
 		this.maxChunkSize = options.maxChunkSize;
+		this.maxFileBytes = options.maxFileBytes;
 	}
 
 	/**
@@ -218,9 +229,12 @@ export class MinSyncClient {
 				initArgs.push("--embedder", this.embedder.id);
 			}
 			// `[sparse]` and `[bm25]` are written via `rewriteEmbedderConfig` right below so
-			// `minsync init` stays compatible with both 0.7.6 and BM25-capable releases.
+			// `minsync init` stays independent of which retriever tables a release knows.
 			const init = await this.spawn(initArgs, spawnOptions);
 			if (!init.ok || !existsSync(minSyncConfigPath(this.workspacePath))) {
+				if (isWindowsDllNotFoundExitCode(init.code)) {
+					throw minSyncWindowsRuntimeMissingError(init.stderr.trim() || undefined);
+				}
 				return {
 					ok: false,
 					synced: 0,
@@ -243,6 +257,7 @@ export class MinSyncClient {
 		const originalConfig = readConfigSnapshot(configPath);
 		const configRewritten = rewriteEmbedderConfig(this.workspacePath, embedder, {
 			...(this.maxChunkSize === undefined ? {} : { maxChunkSize: this.maxChunkSize }),
+			...(this.maxFileBytes === undefined ? {} : { maxFileBytes: this.maxFileBytes }),
 			...(this.sparse === undefined ? {} : { sparse: this.sparse }),
 			...(this.bm25 === undefined ? {} : { bm25: this.bm25 }),
 		});

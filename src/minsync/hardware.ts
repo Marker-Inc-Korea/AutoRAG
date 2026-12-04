@@ -3,6 +3,7 @@ import { cpus, totalmem } from "node:os";
 import {
 	AUTO_RETRIEVER_ID,
 	DEFAULT_MINSYNC_BM25_LANGUAGE,
+	DEFAULT_MINSYNC_EMBEDDER_DIMENSION,
 	DEFAULT_MINSYNC_EMBEDDER_ID,
 	DEFAULT_MINSYNC_SPARSE_ID,
 	NONE_SPARSE_ID,
@@ -168,13 +169,19 @@ export function probeMinSyncHardware(env: NodeJS.ProcessEnv = process.env): MinS
 	return cachedHostProfile;
 }
 
+/** Real 16/24 GiB Windows/Linux/VM hosts report ~15.5–15.99 GiB after firmware/BIOS reservation. */
+const RAM_FIRMWARE_TOLERANCE_GIB = 0.5;
+
 /** Pure hardware-to-indexing-tier evaluator matching MinSync's `Hardware::recommend`. */
 export function evaluateMinSyncHardwareTier(hardware: MinSyncHardwareProfile): MinSyncHardwareRecommendation {
 	const isAppleSilicon = hardware.platform === "darwin" && hardware.arch === "arm64";
 	const maxCudaVram = hardware.cudaGpus.reduce((best, gpu) => Math.max(best, gpu.vramMib), 0);
 	const hasAccelerator = isAppleSilicon || maxCudaVram > 0;
+	const denseAppleMinBytes = (MINSYNC_DENSE_MIN_APPLE_RAM_GIB - RAM_FIRMWARE_TOLERANCE_GIB) * GIB;
+	const denseCudaHostMinBytes = (MINSYNC_DENSE_MIN_CUDA_HOST_RAM_GIB - RAM_FIRMWARE_TOLERANCE_GIB) * GIB;
+	const spladeMinBytes = (MINSYNC_SPLADE_MIN_RAM_GIB - RAM_FIRMWARE_TOLERANCE_GIB) * GIB;
 
-	if (isAppleSilicon && hardware.totalRamBytes >= MINSYNC_DENSE_MIN_APPLE_RAM_GIB * GIB) {
+	if (isAppleSilicon && hardware.totalRamBytes >= denseAppleMinBytes) {
 		return {
 			tier: "full",
 			embedderId: DEFAULT_MINSYNC_EMBEDDER_ID,
@@ -183,10 +190,7 @@ export function evaluateMinSyncHardwareTier(hardware: MinSyncHardwareProfile): M
 			reason: `Apple Silicon with ${Math.floor(hardware.totalRamBytes / GIB)} GiB unified RAM supports dense + SPLADE + BM25`,
 		};
 	}
-	if (
-		maxCudaVram >= MINSYNC_DENSE_MIN_CUDA_VRAM_MIB &&
-		hardware.totalRamBytes >= MINSYNC_DENSE_MIN_CUDA_HOST_RAM_GIB * GIB
-	) {
+	if (maxCudaVram >= MINSYNC_DENSE_MIN_CUDA_VRAM_MIB && hardware.totalRamBytes >= denseCudaHostMinBytes) {
 		return {
 			tier: "full",
 			embedderId: DEFAULT_MINSYNC_EMBEDDER_ID,
@@ -195,10 +199,7 @@ export function evaluateMinSyncHardwareTier(hardware: MinSyncHardwareProfile): M
 			reason: `CUDA GPU (${Math.floor(maxCudaVram / 1024)} GiB VRAM) + ${Math.floor(hardware.totalRamBytes / GIB)} GiB RAM supports dense + SPLADE + BM25`,
 		};
 	}
-	if (
-		hardware.totalRamBytes >= MINSYNC_SPLADE_MIN_RAM_GIB * GIB &&
-		(hasAccelerator || hardware.cores >= MINSYNC_SPLADE_MIN_CPU_CORES)
-	) {
+	if (hardware.totalRamBytes >= spladeMinBytes && (hasAccelerator || hardware.cores >= MINSYNC_SPLADE_MIN_CPU_CORES)) {
 		return {
 			tier: "sparse+bm25",
 			embedderId: SPARSE_ONLY_EMBEDDER_ID,
@@ -215,15 +216,16 @@ export function evaluateMinSyncHardwareTier(hardware: MinSyncHardwareProfile): M
 		sparseId: NONE_SPARSE_ID,
 		bm25Enabled: true,
 		reason:
-			hardware.totalRamBytes < MINSYNC_SPLADE_MIN_RAM_GIB * GIB
+			hardware.totalRamBytes < spladeMinBytes
 				? `RAM < ${MINSYNC_SPLADE_MIN_RAM_GIB} GiB; running zero-ML BM25 only to avoid desktop memory pressure`
 				: `CPU-only with < ${MINSYNC_SPLADE_MIN_CPU_CORES} cores; running zero-ML BM25 only`,
 	};
 }
 
 /**
- * Resolve `embedder`, `sparse`, and `bm25` configs, expanding `"auto"` via hardware probing while
- * preserving every explicit override (`none`, `native:...`, `tei:...`, `openai:...`).
+ * Resolve `embedder`, `sparse`, and `bm25` configs, applying hardware-probed automatic tiering
+ * unconditionally whenever `id` is omitted or `"auto"` (unless an explicit `baseUrl` is configured),
+ * while preserving every explicit override (`none`, `native:...`, `tei:...`, `openai:...`).
  */
 export function resolveMinSyncRetrieverPlan(input: {
 	readonly embedder?: MinSyncEmbedderConfig;
@@ -233,14 +235,20 @@ export function resolveMinSyncRetrieverPlan(input: {
 }): ResolvedMinSyncRetrieverPlan {
 	const hardware = input.hardware ?? probeMinSyncHardware();
 	const recommendation = evaluateMinSyncHardwareTier(hardware);
-	const embedderIsAuto = input.embedder?.id?.toLowerCase() === AUTO_RETRIEVER_ID;
-	const sparseIsAuto = input.sparse?.id?.toLowerCase() === AUTO_RETRIEVER_ID;
+	const embedderIsAuto =
+		input.embedder?.baseUrl === undefined &&
+		(input.embedder?.id === undefined || input.embedder.id.toLowerCase() === AUTO_RETRIEVER_ID);
+	const sparseIsAuto = input.sparse?.id === undefined || input.sparse.id.toLowerCase() === AUTO_RETRIEVER_ID;
 	const autoApplied = embedderIsAuto || sparseIsAuto;
 
 	const embedder: MinSyncEmbedderConfig | undefined = embedderIsAuto
 		? recommendation.embedderId === SPARSE_ONLY_EMBEDDER_ID
 			? { id: SPARSE_ONLY_EMBEDDER_ID }
-			: { ...input.embedder, id: recommendation.embedderId }
+			: {
+					...input.embedder,
+					id: recommendation.embedderId,
+					dimension: input.embedder?.dimension ?? DEFAULT_MINSYNC_EMBEDDER_DIMENSION,
+				}
 		: input.embedder;
 
 	const sparse: MinSyncSparseConfig | undefined = sparseIsAuto

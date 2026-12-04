@@ -29,11 +29,7 @@ import {
 } from "../filesystem/cloud-placeholder.ts";
 import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts";
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
-import {
-	DEFAULT_MINSYNC_EMBEDDER_DIMENSION,
-	DEFAULT_MINSYNC_EMBEDDER_ID,
-	isSparseOnlyEmbedder,
-} from "../minsync/embedder-config.ts";
+import { AUTO_RETRIEVER_ID, isSparseOnlyEmbedder } from "../minsync/embedder-config.ts";
 import type { MinSyncEmbedderConfig } from "../minsync/types.ts";
 import { normalizeEmbedder, readRawConfigObject, writeConfigObject } from "./config.ts";
 
@@ -470,7 +466,7 @@ export async function runSetup(options: {
 					...rawMinSync,
 					enabled: true,
 					autoInstall: rawMinSync.autoInstall !== false,
-					embedder: { id: DEFAULT_MINSYNC_EMBEDDER_ID, dimension: DEFAULT_MINSYNC_EMBEDDER_DIMENSION },
+					embedder: { id: AUTO_RETRIEVER_ID },
 				},
 			};
 			lock.assertOwned();

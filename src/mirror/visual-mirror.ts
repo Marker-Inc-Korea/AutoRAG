@@ -10,10 +10,15 @@ import { joinPages, type PageMarkdownInput, type ParsedPages } from "../parser/p
 import { normalizeMarkdown } from "../parser/text.ts";
 import type { VisualExtractorKind, VisualPageExtractor } from "../parser/visual-extractor.ts";
 import type { VisualPageGate, VisualPageRoute } from "../parser/visual-gate.ts";
+import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
 import { abortReason } from "../process/abort-reason.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { readPagesSidecar, writePagesSidecar } from "./pages-sidecar.ts";
 import { parsedVisualManifestPath, parsedVisualOutputPath } from "./paths.ts";
+
+function maskSecrets(text: string): string {
+	return secretRedactionEnabled() ? redactSecrets(text) : text;
+}
 
 const VISUAL_MANIFEST_VERSION = 1;
 
@@ -262,7 +267,8 @@ export function renderVisualMirrorMarkdown(manifest: VisualMirrorManifest): {
 				record.extractorKind !== undefined && record.extractorModel !== undefined
 					? `${record.extractorKind}:${record.extractorModel}`
 					: "visual";
-			const body = normalizeMarkdown(record.markdown.trim());
+			// Also masks manifests written before redaction existed.
+			const body = normalizeMarkdown(maskSecrets(record.markdown.trim()));
 			return {
 				page: record.page,
 				markdown: `## Page ${record.page} (Visual Extraction — ${extractorTag})\n\n${body}`,
@@ -491,7 +497,7 @@ export async function syncVisualMirrorForFile(input: {
 					extractorFingerprint: args.targetExtractor.fingerprint,
 					extractorKind: extracted.extractorKind,
 					extractorModel: extracted.extractorModel,
-					markdown: extracted.markdown,
+					markdown: maskSecrets(extracted.markdown),
 					updatedAt: new Date().toISOString(),
 				};
 				// Persist incrementally as visually-rich/OCR pages finish so an abort never wastes completed calls.
@@ -513,7 +519,7 @@ export async function syncVisualMirrorForFile(input: {
 	const screenPage = async (rendered: (typeof renderedPages)[number]): Promise<void> => {
 		if (input.signal?.aborted) throw abortReason(input.signal);
 		const pageKey = String(rendered.page);
-		const extractedText = baseTexts.get(rendered.page) ?? "";
+		const extractedText = maskSecrets(baseTexts.get(rendered.page) ?? "");
 		const baseTextSha256 = sha256Text(extractedText);
 		const cached = previousManifest?.pages[pageKey];
 

@@ -4,7 +4,7 @@ import { basename, delimiter, join } from "node:path";
 import { resolveUserHome } from "../config/home.ts";
 
 /** The dense model an `inl serve` instance serves by default; callers pass another to look for that one. */
-export const DEFAULT_DAEMON_MODEL = "Qwen/Qwen3-Embedding-0.6B";
+export const DEFAULT_DAEMON_MODEL = "google/embeddinggemma-2";
 
 /** The engine kinds an `inl serve` instance can speak, as reported by `GET /health`. */
 export type DaemonKind = "dense" | "sparse" | "multimodal" | "late";

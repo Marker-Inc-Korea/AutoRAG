@@ -68,6 +68,17 @@ export interface RetrievalOptions {
 	 * skill when self-config is enabled; `extra` runs a direct single tool turn).
 	 */
 	routeOverride?: "local" | "organize" | "extra" | "config";
+	/**
+	 * Explicit per-call reranker toggle. Omitted (or `true`) runs the engine's configured reranker through the
+	 * unified retrieval pipeline; `false` skips model reranking (used by narrowed single-datasource lookups).
+	 */
+	rerank?: boolean;
+	/**
+	 * Owned by the unified retrieval pipeline (`RetrievalEngine`), not by callers: set to `true` when fetching
+	 * a wide candidate pool that a reranker will reorder, so multi-channel methods such as MinSync return their
+	 * rank-interleaved channel union instead of pre-cutting via RRF.
+	 */
+	forRerank?: boolean;
 	signal?: AbortSignal;
 	/**
 	 * Owned by the retrieval pipeline, not by callers: invoked when a method answered through a fallback.

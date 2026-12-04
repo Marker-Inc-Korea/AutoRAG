@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { Api, AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
 import { parse as kordocParse } from "kordoc";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
+import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
 import { isStandaloneImagePath } from "./image-metadata.ts";
 import { BUILTIN_OCR_LANGUAGES, createTesseractOcrProvider, type OcrProvider } from "./ocr-engines.ts";
 import type { VisualImageMimeType } from "./page-render.ts";
@@ -86,7 +88,15 @@ const IMAGE_VLM_SYSTEM_PROMPT = [
 export type VlmCompleteFn = (
 	model: Model<Api>,
 	context: Context,
-	options?: { readonly apiKey?: string; readonly maxTokens?: number; readonly signal?: AbortSignal },
+	options?: {
+		readonly apiKey?: string;
+		readonly maxTokens?: number;
+		readonly signal?: AbortSignal;
+		/** Stable per-extractor id; providers such as OpenCode reject a request that carries none. */
+		readonly sessionId?: string;
+		/** Set for reasoning models, some of which reject a call that disables reasoning (Dazzi's GLM 5.3 Flash). */
+		readonly reasoning?: "minimal";
+	},
 ) => Promise<AssistantMessage>;
 
 export interface VlmVisualPageExtractorOptions {
@@ -150,7 +160,8 @@ function buildVlmUserText(input: VisualExtractInput): string {
 			"Generate a detailed, factual, searchable Markdown description of this image (subjects, objects, scene, colors, visible text/data, and concrete search keywords).",
 		].join("\n\n");
 	}
-	const baseText = input.extractedText?.trim() ?? "";
+	const rawBaseText = input.extractedText?.trim() ?? "";
+	const baseText = secretRedactionEnabled() ? redactSecrets(rawBaseText) : rawBaseText;
 	const snippet =
 		baseText.length > MAX_CONTEXT_TEXT_CHARS
 			? `${baseText.slice(0, MAX_CONTEXT_TEXT_CHARS)}\n…(truncated)`
@@ -205,7 +216,12 @@ export function createVlmVisualPageExtractor(options: VlmVisualPageExtractorOpti
 				...(callOptions?.apiKey !== undefined ? { apiKey: callOptions.apiKey } : {}),
 				...(callOptions?.maxTokens !== undefined ? { maxTokens: callOptions.maxTokens } : {}),
 				...(callOptions?.signal !== undefined ? { signal: callOptions.signal } : {}),
+				...(callOptions?.sessionId !== undefined ? { sessionId: callOptions.sessionId } : {}),
+				...(callOptions?.reasoning !== undefined ? { reasoning: callOptions.reasoning } : {}),
 			}));
+	// One id per extractor: providers that route by session (OpenCode, `x-opencode-session`) reject a call without it,
+	// and a stable id keeps a document's pages on one route.
+	const sessionId = `autorag-visual-${randomUUID()}`;
 
 	return {
 		kind: mode,
@@ -256,6 +272,9 @@ export function createVlmVisualPageExtractor(options: VlmVisualPageExtractorOpti
 							...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
 							maxTokens,
 							signal: controller.signal,
+							sessionId,
+							// Page reading needs no deliberation; minimal keeps the token budget for the markdown.
+							...(model.reasoning ? { reasoning: "minimal" as const } : {}),
 						},
 					);
 					return {
