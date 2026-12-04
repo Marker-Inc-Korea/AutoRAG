@@ -1,4 +1,15 @@
 export {
+	type DiscoverImageModelsOptions,
+	discoverImageModels,
+	type FetchImageModelsOptions,
+	fetchDazziImageModels,
+	fetchOpenRouterImageModels,
+	type ImageGenerationProtocol,
+	type ImageModelEntry,
+	protocolForImageProvider,
+	staticImageModelsForProvider,
+} from "./image-catalog.ts";
+export {
 	type FetchOpenRouterModelsOptions,
 	fetchOpenRouterModels,
 	mapOpenRouterModel,

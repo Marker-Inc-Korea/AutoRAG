@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { getAgentDir, readStoredCredential } from "@earendil-works/pi-coding-agent";
@@ -7,6 +8,8 @@ import { Type } from "typebox";
 import { API_PATH, DEFAULT_DAZZI_IMAGE_MODEL_ID, PROVIDER_ID, resolveBaseUrl } from "../cloud/config.ts";
 import { readDazziLoginToken } from "../cloud/credential.ts";
 import { resolveCredentialKey } from "../cloud/models.ts";
+import { type ImageGenerationProtocol, protocolForImageProvider } from "../providers/image-catalog.ts";
+import { OPENROUTER_DEFAULT_BASE_URL, OPENROUTER_PROVIDER_ID } from "../providers/openrouter-catalog.ts";
 
 export const GENERATE_IMAGE_TOOL_NAME = "generate_image";
 
@@ -19,6 +22,13 @@ export type ImageGenerationFormat = (typeof IMAGE_GENERATION_FORMATS)[number];
 export const IMAGE_GENERATION_BACKGROUNDS = ["auto", "transparent", "opaque"] as const;
 export type ImageGenerationBackground = (typeof IMAGE_GENERATION_BACKGROUNDS)[number];
 
+export const DEFAULT_OPENROUTER_IMAGE_MODEL_ID = "openai/gpt-image-2.6-sunburst";
+export const DEFAULT_CODEX_IMAGE_MODEL_ID = "gpt-image-codex";
+export const DEFAULT_GOOGLE_IMAGE_MODEL_ID = "gemini-2.5-flash-image";
+const CODEX_RESPONSES_MODEL = "gpt-5.4";
+const CODEX_DEFAULT_BASE_URL = "https://chatgpt.com/backend-api";
+const GOOGLE_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+
 export interface ImageGenerationConfig {
 	readonly provider?: string;
 	readonly model?: string;
@@ -29,9 +39,11 @@ export interface ImageGenerationConfig {
 
 export interface ImageGenerationBackend {
 	readonly provider: string;
+	readonly protocol?: ImageGenerationProtocol;
 	readonly model: string;
 	readonly baseUrl: string;
 	readonly apiKey: string;
+	readonly accountId?: string;
 }
 
 export interface ImageGenerationProgressEvent {
@@ -120,6 +132,38 @@ function mimeForFormat(format: ImageGenerationFormat): string {
 	return "image/png";
 }
 
+function extractChatGptAccountId(jwt: string): string | undefined {
+	const parts = jwt.split(".");
+	if (parts.length < 2 || !parts[1]) return undefined;
+	try {
+		const decoded = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as Record<string, unknown>;
+		const authClaim = decoded["https://api.openai.com/auth"] as { chatgpt_account_id?: string } | undefined;
+		return typeof authClaim?.chatgpt_account_id === "string" && authClaim.chatgpt_account_id.trim() !== ""
+			? authClaim.chatgpt_account_id.trim()
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function readCodexCliAuth(env: Record<string, string | undefined>): { token: string; accountId?: string } | undefined {
+	if (env.AUTORAG_AUTH_MODE === "environment") return undefined;
+	const codexHome = env.CODEX_HOME?.trim() || join(homedir(), ".codex");
+	const authFile = join(codexHome, "auth.json");
+	if (!existsSync(authFile)) return undefined;
+	try {
+		const parsed = JSON.parse(readFileSync(authFile, "utf8")) as {
+			tokens?: { access_token?: string; account_id?: string };
+		};
+		const token = parsed.tokens?.access_token?.trim();
+		if (!token) return undefined;
+		const accountId = parsed.tokens?.account_id?.trim() || extractChatGptAccountId(token);
+		return accountId ? { token, accountId } : { token };
+	} catch {
+		return undefined;
+	}
+}
+
 function defaultReadProviderToken(providerId: string, agentDir: string): string | undefined {
 	if (process.env.AUTORAG_AUTH_MODE === "environment") return undefined;
 	return resolveCredentialKey(readStoredCredential(providerId, join(agentDir, "auth.json")));
@@ -131,10 +175,16 @@ export function resolveImageGenerationBackend(input: ResolveImageBackendInput = 
 	const readDazzi = input.readDazziToken ?? (() => readDazziLoginToken(agentDir));
 	const readProvider = input.readProviderToken ?? ((id: string) => defaultReadProviderToken(id, agentDir));
 	const configuredProvider = input.config?.provider?.trim();
-	const model = input.config?.model?.trim() || DEFAULT_DAZZI_IMAGE_MODEL_ID;
+	const configuredModel = input.config?.model?.trim();
 
 	const dazziToken = readDazzi();
+	const openRouterKey = env.OPENROUTER_API_KEY?.trim() || readProvider(OPENROUTER_PROVIDER_ID);
 	const openAiKey = env.OPENAI_API_KEY?.trim() || readProvider("openai");
+	const codexStoredToken = readProvider("openai-codex");
+	const codexCli = codexStoredToken ? undefined : input.readProviderToken ? undefined : readCodexCliAuth(env);
+	const codexToken = codexStoredToken || codexCli?.token;
+	const codexAccountId = codexCli?.accountId || (codexToken ? extractChatGptAccountId(codexToken) : undefined);
+	const googleKey = env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim() || readProvider("google");
 
 	if (configuredProvider === PROVIDER_ID) {
 		if (!dazziToken) {
@@ -144,9 +194,47 @@ export function resolveImageGenerationBackend(input: ResolveImageBackendInput = 
 		}
 		return {
 			provider: PROVIDER_ID,
-			model,
+			protocol: "openai-images",
+			model: configuredModel || DEFAULT_DAZZI_IMAGE_MODEL_ID,
 			baseUrl: `${resolveBaseUrl(env)}${API_PATH}`,
 			apiKey: dazziToken,
+		};
+	}
+
+	if (configuredProvider === OPENROUTER_PROVIDER_ID) {
+		if (!openRouterKey) {
+			throw new Error(
+				"OpenRouter API key is required for image generation. Set OPENROUTER_API_KEY or connect OpenRouter in Settings.",
+			);
+		}
+		const baseUrl = (
+			input.config?.baseUrl?.trim() ||
+			env.OPENROUTER_BASE_URL?.trim() ||
+			OPENROUTER_DEFAULT_BASE_URL
+		).replace(/\/+$/u, "");
+		return {
+			provider: OPENROUTER_PROVIDER_ID,
+			protocol: "openrouter-images",
+			model: configuredModel || DEFAULT_OPENROUTER_IMAGE_MODEL_ID,
+			baseUrl,
+			apiKey: openRouterKey,
+		};
+	}
+
+	if (configuredProvider === "openai-codex") {
+		if (!codexToken) {
+			throw new Error(
+				"OpenAI Codex subscription login is required for image generation. Connect OpenAI Codex in Settings or run `codex login`.",
+			);
+		}
+		const baseUrl = (input.config?.baseUrl?.trim() || CODEX_DEFAULT_BASE_URL).replace(/\/+$/u, "");
+		return {
+			provider: "openai-codex",
+			protocol: "openai-codex-responses",
+			model: configuredModel || DEFAULT_CODEX_IMAGE_MODEL_ID,
+			baseUrl,
+			apiKey: codexToken,
+			...(codexAccountId ? { accountId: codexAccountId } : {}),
 		};
 	}
 
@@ -160,12 +248,29 @@ export function resolveImageGenerationBackend(input: ResolveImageBackendInput = 
 			input.config?.baseUrl?.trim() ||
 			env.OPENAI_BASE_URL?.trim() ||
 			"https://api.openai.com/v1"
-		).replace(/\/+$/, "");
+		).replace(/\/+$/u, "");
 		return {
 			provider: "openai",
-			model,
+			protocol: "openai-images",
+			model: configuredModel || DEFAULT_DAZZI_IMAGE_MODEL_ID,
 			baseUrl,
 			apiKey: openAiKey,
+		};
+	}
+
+	if (configuredProvider === "google") {
+		if (!googleKey) {
+			throw new Error(
+				"Google Gemini API key is required for image generation. Set GEMINI_API_KEY or connect Google in Settings.",
+			);
+		}
+		const baseUrl = (input.config?.baseUrl?.trim() || GOOGLE_DEFAULT_BASE_URL).replace(/\/+$/u, "");
+		return {
+			provider: "google",
+			protocol: "google-gemini-image",
+			model: configuredModel || DEFAULT_GOOGLE_IMAGE_MODEL_ID,
+			baseUrl,
+			apiKey: googleKey,
 		};
 	}
 
@@ -179,8 +284,9 @@ export function resolveImageGenerationBackend(input: ResolveImageBackendInput = 
 		}
 		return {
 			provider: configuredProvider,
-			model,
-			baseUrl: baseUrl.replace(/\/+$/, ""),
+			protocol: protocolForImageProvider(configuredProvider),
+			model: configuredModel || DEFAULT_DAZZI_IMAGE_MODEL_ID,
+			baseUrl: baseUrl.replace(/\/+$/u, ""),
 			apiKey: customKey,
 		};
 	}
@@ -188,9 +294,36 @@ export function resolveImageGenerationBackend(input: ResolveImageBackendInput = 
 	if (dazziToken) {
 		return {
 			provider: PROVIDER_ID,
-			model,
+			protocol: "openai-images",
+			model: configuredModel || DEFAULT_DAZZI_IMAGE_MODEL_ID,
 			baseUrl: `${resolveBaseUrl(env)}${API_PATH}`,
 			apiKey: dazziToken,
+		};
+	}
+
+	if (openRouterKey) {
+		const baseUrl = (
+			input.config?.baseUrl?.trim() ||
+			env.OPENROUTER_BASE_URL?.trim() ||
+			OPENROUTER_DEFAULT_BASE_URL
+		).replace(/\/+$/u, "");
+		return {
+			provider: OPENROUTER_PROVIDER_ID,
+			protocol: "openrouter-images",
+			model: configuredModel || DEFAULT_OPENROUTER_IMAGE_MODEL_ID,
+			baseUrl,
+			apiKey: openRouterKey,
+		};
+	}
+
+	if (codexToken) {
+		return {
+			provider: "openai-codex",
+			protocol: "openai-codex-responses",
+			model: configuredModel || DEFAULT_CODEX_IMAGE_MODEL_ID,
+			baseUrl: CODEX_DEFAULT_BASE_URL,
+			apiKey: codexToken,
+			...(codexAccountId ? { accountId: codexAccountId } : {}),
 		};
 	}
 
@@ -199,17 +332,28 @@ export function resolveImageGenerationBackend(input: ResolveImageBackendInput = 
 			input.config?.baseUrl?.trim() ||
 			env.OPENAI_BASE_URL?.trim() ||
 			"https://api.openai.com/v1"
-		).replace(/\/+$/, "");
+		).replace(/\/+$/u, "");
 		return {
 			provider: "openai",
-			model,
+			protocol: "openai-images",
+			model: configuredModel || DEFAULT_DAZZI_IMAGE_MODEL_ID,
 			baseUrl,
 			apiKey: openAiKey,
 		};
 	}
 
+	if (googleKey) {
+		return {
+			provider: "google",
+			protocol: "google-gemini-image",
+			model: configuredModel || DEFAULT_GOOGLE_IMAGE_MODEL_ID,
+			baseUrl: GOOGLE_DEFAULT_BASE_URL,
+			apiKey: googleKey,
+		};
+	}
+
 	throw new Error(
-		"No image generation backend is configured. Sign in to Dazzi Models or set OPENAI_API_KEY and select an image generation model in Settings.",
+		"No image generation backend is configured. Sign in to Dazzi Models, connect OpenRouter or OpenAI Codex, or set OPENAI_API_KEY / GEMINI_API_KEY in Settings.",
 	);
 }
 
@@ -224,6 +368,12 @@ function encodeReferenceFile(filePath: string): string {
 	}
 	const bytes = readFileSync(resolvedPath);
 	return `data:${mime};base64,${bytes.toString("base64")}`;
+}
+
+function parseDataUrl(dataUrl: string): { mimeType: string; data: string } | null {
+	const match = /^data:([^;]+);base64,(.+)$/u.exec(dataUrl);
+	if (!match?.[1] || !match[2]) return null;
+	return { mimeType: match[1], data: match[2] };
 }
 
 async function consumeSseStream(body: ReadableStream<Uint8Array>, onData: (data: string) => void): Promise<void> {
@@ -267,6 +417,291 @@ async function consumeSseStream(body: ReadableStream<Uint8Array>, onData: (data:
 	}
 }
 
+async function parseErrorResponse(response: Response): Promise<string> {
+	const text = await response.text().catch(() => "");
+	let message = `Image generation failed (${response.status})`;
+	try {
+		const parsed = JSON.parse(text) as { error?: { message?: string }; detail?: { message?: string } | string };
+		if (parsed.error?.message) message = parsed.error.message;
+		else if (typeof parsed.detail === "string") message = parsed.detail;
+		else if (parsed.detail?.message) message = parsed.detail.message;
+	} catch {
+		if (text.trim()) message = text.trim().slice(0, 400);
+	}
+	return message;
+}
+
+async function downloadUrlToBase64(url: string, fetchImpl: typeof fetch, signal?: AbortSignal): Promise<string> {
+	const res = await fetchImpl(url, { ...(signal ? { signal } : {}) });
+	if (!res.ok) throw new Error(`Failed to download generated image (${res.status})`);
+	return Buffer.from(await res.arrayBuffer()).toString("base64");
+}
+
+async function runOpenAiOrOpenRouter(
+	protocol: "openai-images" | "openrouter-images",
+	options: GenerateImageOptions,
+	generationId: string,
+	prompt: string,
+	referenceUrls: readonly string[],
+	outputFormat: ImageGenerationFormat,
+	mimeType: string,
+	totalPartials: number,
+	fetchImpl: typeof fetch,
+): Promise<string> {
+	const baseUrl = options.backend.baseUrl.replace(/\/+$/u, "");
+	const isEdit = referenceUrls.length > 0;
+	const endpoint =
+		protocol === "openrouter-images"
+			? `${baseUrl}/images`
+			: `${baseUrl}${isEdit ? "/images/edits" : "/images/generations"}`;
+
+	const requestBody: Record<string, unknown> =
+		protocol === "openrouter-images"
+			? {
+					model: options.backend.model,
+					prompt,
+					stream: true,
+					output_format: outputFormat,
+					...(options.size ? { size: options.size } : {}),
+					...(options.quality ? { quality: options.quality } : {}),
+					...(options.background ? { background: options.background } : {}),
+					...(isEdit
+						? {
+								input_references: referenceUrls.map((url) => ({
+									type: "image_url",
+									image_url: { url },
+								})),
+							}
+						: {}),
+				}
+			: {
+					model: options.backend.model,
+					prompt,
+					stream: true,
+					partial_images: totalPartials,
+					output_format: outputFormat,
+					...(options.size ? { size: options.size } : {}),
+					...(options.quality ? { quality: options.quality } : {}),
+					...(options.background ? { background: options.background } : {}),
+					...(isEdit ? { images: referenceUrls.map((image_url) => ({ image_url })) } : {}),
+				};
+
+	const response = await fetchImpl(endpoint, {
+		method: "POST",
+		headers: {
+			Authorization: `Bearer ${options.backend.apiKey}`,
+			"Content-Type": "application/json",
+		},
+		body: JSON.stringify(requestBody),
+		...(options.signal ? { signal: options.signal } : {}),
+	});
+
+	if (!response.ok) {
+		throw new Error(await parseErrorResponse(response));
+	}
+
+	let finalB64 = "";
+	const contentType = response.headers.get("content-type") ?? "";
+	if (contentType.includes("text/event-stream") && response.body) {
+		let streamError: string | undefined;
+		await consumeSseStream(response.body, (data) => {
+			if (data === "[DONE]") return;
+			let parsed: Record<string, unknown>;
+			try {
+				parsed = JSON.parse(data) as Record<string, unknown>;
+			} catch {
+				return;
+			}
+			const type = typeof parsed.type === "string" ? parsed.type : "";
+			if (type === "image_generation.partial_image" || type === "image_edit.partial_image") {
+				const b64 = typeof parsed.b64_json === "string" ? parsed.b64_json : "";
+				const partialIndex = typeof parsed.partial_image_index === "number" ? parsed.partial_image_index : 0;
+				if (b64) {
+					options.onProgress?.({
+						generationId,
+						stage: "partial",
+						prompt,
+						model: options.backend.model,
+						provider: options.backend.provider,
+						partialIndex,
+						totalPartials,
+						previewDataUrl: `data:${mimeType};base64,${b64}`,
+					});
+				}
+			} else if (type === "image_generation.completed" || type === "image_edit.completed") {
+				const b64 = typeof parsed.b64_json === "string" ? parsed.b64_json : "";
+				if (b64) finalB64 = b64;
+			} else if (type === "error") {
+				const errObj = parsed.error as { message?: string } | undefined;
+				streamError =
+					errObj?.message ?? (typeof parsed.message === "string" ? parsed.message : "Image stream error");
+			}
+		});
+		if (streamError && !finalB64) {
+			throw new Error(streamError);
+		}
+	} else {
+		const json = (await response.json()) as { data?: Array<{ b64_json?: string; url?: string }> };
+		const first = json.data?.[0];
+		if (first?.b64_json) {
+			finalB64 = first.b64_json;
+		} else if (first?.url) {
+			finalB64 = await downloadUrlToBase64(first.url, fetchImpl, options.signal);
+		}
+	}
+	return finalB64;
+}
+
+async function runCodexResponses(
+	options: GenerateImageOptions,
+	generationId: string,
+	prompt: string,
+	referenceUrls: readonly string[],
+	outputFormat: ImageGenerationFormat,
+	mimeType: string,
+	totalPartials: number,
+	fetchImpl: typeof fetch,
+): Promise<string> {
+	const baseUrl = options.backend.baseUrl.replace(/\/+$/u, "");
+	const endpoint = `${baseUrl}/codex/responses`;
+	const accountId = options.backend.accountId || extractChatGptAccountId(options.backend.apiKey);
+
+	const contentParts: Array<Record<string, unknown>> = [{ type: "input_text", text: prompt }];
+	for (const url of referenceUrls.slice(0, 5)) {
+		contentParts.push({ type: "input_image", image_url: url });
+	}
+
+	const toolDef: Record<string, unknown> = {
+		type: "image_generation",
+		output_format: outputFormat === "jpeg" ? "jpeg" : outputFormat === "webp" ? "webp" : "png",
+		partial_images: totalPartials,
+		...(options.size ? { size: options.size } : {}),
+		...(options.quality ? { quality: options.quality } : {}),
+		...(options.background && options.background !== "transparent" ? { background: options.background } : {}),
+	};
+
+	const headers: Record<string, string> = {
+		Authorization: `Bearer ${options.backend.apiKey}`,
+		"OpenAI-Beta": "responses=experimental",
+		originator: "codex_cli_rs",
+		"Content-Type": "application/json",
+		Accept: "text/event-stream",
+		...(accountId ? { "chatgpt-account-id": accountId } : {}),
+	};
+
+	const response = await fetchImpl(endpoint, {
+		method: "POST",
+		headers,
+		body: JSON.stringify({
+			model: CODEX_RESPONSES_MODEL,
+			instructions: "Generate or edit the requested image using the image_generation tool.",
+			input: [{ type: "message", role: "user", content: contentParts }],
+			tools: [toolDef],
+			tool_choice: { type: "image_generation" },
+			store: false,
+			stream: true,
+		}),
+		...(options.signal ? { signal: options.signal } : {}),
+	});
+
+	if (!response.ok) {
+		throw new Error(await parseErrorResponse(response));
+	}
+
+	let finalB64 = "";
+	if (response.body) {
+		let streamError: string | undefined;
+		await consumeSseStream(response.body, (data) => {
+			if (data === "[DONE]") return;
+			let parsed: Record<string, unknown>;
+			try {
+				parsed = JSON.parse(data) as Record<string, unknown>;
+			} catch {
+				return;
+			}
+			const type = typeof parsed.type === "string" ? parsed.type : "";
+			if (type === "response.image_generation_call.partial_image") {
+				const b64 = typeof parsed.partial_image_b64 === "string" ? parsed.partial_image_b64 : "";
+				const partialIndex = typeof parsed.partial_image_index === "number" ? parsed.partial_image_index : 0;
+				if (b64) {
+					options.onProgress?.({
+						generationId,
+						stage: "partial",
+						prompt,
+						model: options.backend.model,
+						provider: options.backend.provider,
+						partialIndex,
+						totalPartials,
+						previewDataUrl: `data:${mimeType};base64,${b64}`,
+					});
+				}
+			} else if (type === "response.completed") {
+				const resp = parsed.response as { output?: Array<{ type?: string; result?: string }> } | undefined;
+				const call = resp?.output?.find(
+					(item) => item.type === "image_generation_call" && typeof item.result === "string",
+				);
+				if (call?.result) finalB64 = call.result;
+			} else if (type === "response.output_item.done") {
+				const item = parsed.item as { type?: string; result?: string } | undefined;
+				if (item?.type === "image_generation_call" && typeof item.result === "string" && item.result) {
+					finalB64 = item.result;
+				}
+			} else if (type === "error" || type === "response.failed") {
+				const errObj = (parsed.error ?? (parsed.response as { error?: { message?: string } } | undefined)?.error) as
+					| { message?: string }
+					| undefined;
+				streamError = errObj?.message ?? "Codex image generation failed";
+			}
+		});
+		if (streamError && !finalB64) {
+			throw new Error(streamError);
+		}
+	}
+	return finalB64;
+}
+
+async function runGoogleGeminiImage(
+	options: GenerateImageOptions,
+	prompt: string,
+	referenceUrls: readonly string[],
+	fetchImpl: typeof fetch,
+): Promise<string> {
+	const baseUrl = options.backend.baseUrl.replace(/\/+$/u, "");
+	const endpoint = `${baseUrl}/models/${encodeURIComponent(options.backend.model)}:generateContent?key=${encodeURIComponent(options.backend.apiKey)}`;
+	const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+	for (const url of referenceUrls) {
+		const parsed = parseDataUrl(url);
+		if (parsed) {
+			parts.push({ inlineData: { mimeType: parsed.mimeType, data: parsed.data } });
+		}
+	}
+	const response = await fetchImpl(endpoint, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			contents: [{ role: "user", parts }],
+			generationConfig: { responseModalities: ["IMAGE", "TEXT"] },
+		}),
+		...(options.signal ? { signal: options.signal } : {}),
+	});
+	if (!response.ok) {
+		throw new Error(await parseErrorResponse(response));
+	}
+	const json = (await response.json()) as {
+		candidates?: Array<{
+			content?: {
+				parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }>;
+			};
+		}>;
+	};
+	for (const part of json.candidates?.[0]?.content?.parts ?? []) {
+		if (typeof part.inlineData?.data === "string" && part.inlineData.data.length > 0) {
+			return part.inlineData.data;
+		}
+	}
+	return "";
+}
+
 export async function generateImage(options: GenerateImageOptions): Promise<ImageGenerationResult> {
 	const prompt = options.prompt.trim();
 	if (prompt.length === 0) {
@@ -277,6 +712,7 @@ export async function generateImage(options: GenerateImageOptions): Promise<Imag
 	const mimeType = mimeForFormat(outputFormat);
 	const totalPartials = Math.max(0, Math.min(3, options.partialImages ?? 3));
 	const fetchImpl = options.fetchImpl ?? fetch;
+	const protocol = options.backend.protocol ?? protocolForImageProvider(options.backend.provider);
 
 	const referenceUrls: string[] = [];
 	for (const refPath of options.referenceImages ?? []) {
@@ -285,9 +721,6 @@ export async function generateImage(options: GenerateImageOptions): Promise<Imag
 	for (const dataUrl of options.referenceDataUrls ?? []) {
 		if (dataUrl.trim().length > 0) referenceUrls.push(dataUrl.trim());
 	}
-
-	const isEdit = referenceUrls.length > 0;
-	const endpoint = `${options.backend.baseUrl.replace(/\/+$/, "")}${isEdit ? "/images/edits" : "/images/generations"}`;
 
 	options.onProgress?.({
 		generationId,
@@ -298,84 +731,33 @@ export async function generateImage(options: GenerateImageOptions): Promise<Imag
 		totalPartials,
 	});
 
-	const requestBody: Record<string, unknown> = {
-		model: options.backend.model,
-		prompt,
-		stream: true,
-		partial_images: totalPartials,
-		output_format: outputFormat,
-		...(options.size ? { size: options.size } : {}),
-		...(options.quality ? { quality: options.quality } : {}),
-		...(options.background ? { background: options.background } : {}),
-		...(isEdit ? { images: referenceUrls.map((image_url) => ({ image_url })) } : {}),
-	};
-
-	let finalB64 = "";
 	try {
-		const response = await fetchImpl(endpoint, {
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${options.backend.apiKey}`,
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify(requestBody),
-			...(options.signal ? { signal: options.signal } : {}),
-		});
-
-		if (!response.ok) {
-			const text = await response.text().catch(() => "");
-			let message = `Image generation failed (${response.status})`;
-			try {
-				const parsed = JSON.parse(text) as { error?: { message?: string } };
-				if (parsed.error?.message) message = parsed.error.message;
-			} catch {
-				if (text.trim()) message = text.trim().slice(0, 400);
-			}
-			throw new Error(message);
-		}
-
-		const contentType = response.headers.get("content-type") ?? "";
-		if (contentType.includes("text/event-stream") && response.body) {
-			let streamError: string | undefined;
-			await consumeSseStream(response.body, (data) => {
-				if (data === "[DONE]") return;
-				let parsed: Record<string, unknown>;
-				try {
-					parsed = JSON.parse(data) as Record<string, unknown>;
-				} catch {
-					return;
-				}
-				const type = typeof parsed.type === "string" ? parsed.type : "";
-				if (type === "image_generation.partial_image" || type === "image_edit.partial_image") {
-					const b64 = typeof parsed.b64_json === "string" ? parsed.b64_json : "";
-					const partialIndex = typeof parsed.partial_image_index === "number" ? parsed.partial_image_index : 0;
-					if (b64) {
-						options.onProgress?.({
-							generationId,
-							stage: "partial",
-							prompt,
-							model: options.backend.model,
-							provider: options.backend.provider,
-							partialIndex,
-							totalPartials,
-							previewDataUrl: `data:${mimeType};base64,${b64}`,
-						});
-					}
-				} else if (type === "image_generation.completed" || type === "image_edit.completed") {
-					const b64 = typeof parsed.b64_json === "string" ? parsed.b64_json : "";
-					if (b64) finalB64 = b64;
-				} else if (type === "error") {
-					const errObj = parsed.error as { message?: string } | undefined;
-					streamError =
-						errObj?.message ?? (typeof parsed.message === "string" ? parsed.message : "Image stream error");
-				}
-			});
-			if (streamError && !finalB64) {
-				throw new Error(streamError);
-			}
+		let finalB64 = "";
+		if (protocol === "openai-codex-responses") {
+			finalB64 = await runCodexResponses(
+				options,
+				generationId,
+				prompt,
+				referenceUrls,
+				outputFormat,
+				mimeType,
+				totalPartials,
+				fetchImpl,
+			);
+		} else if (protocol === "google-gemini-image") {
+			finalB64 = await runGoogleGeminiImage(options, prompt, referenceUrls, fetchImpl);
 		} else {
-			const json = (await response.json()) as { data?: Array<{ b64_json?: string }> };
-			finalB64 = json.data?.[0]?.b64_json ?? "";
+			finalB64 = await runOpenAiOrOpenRouter(
+				protocol,
+				options,
+				generationId,
+				prompt,
+				referenceUrls,
+				outputFormat,
+				mimeType,
+				totalPartials,
+				fetchImpl,
+			);
 		}
 
 		if (!finalB64) {
@@ -484,7 +866,7 @@ export function createGenerateImageTool(
 		name: GENERATE_IMAGE_TOOL_NAME,
 		label: "Generate Image",
 		description:
-			"Generates a new image from a text prompt or edits/combines existing local reference images (PNG, JPEG, WebP). Streams progressive partial previews while rendering and saves the final image to disk. Include the returned outputPath in your answer so the user can view the image.",
+			"Generates a new image from a text prompt or edits/combines existing local reference images (PNG, JPEG, WebP). Supports Dazzi Models, OpenRouter, OpenAI, OpenAI Codex subscription, and Google Gemini. Streams progressive partial previews while rendering and saves the final image to disk. Include the returned outputPath in your answer so the user can view the image.",
 		parameters: generateImageSchema,
 		async execute(_toolCallId, params, signal): Promise<AgentToolResult<GenerateImageDetails>> {
 			const backend =
