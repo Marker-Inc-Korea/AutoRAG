@@ -199,6 +199,8 @@ const kakao: CrawlerDescriptor = {
 
 const teams: CrawlerDescriptor = {
 	...chatCrawler("teams"),
+	liveWhere:
+		"(m.deleted_at is null or m.deleted_at = 0) and coalesce(m.content_type, '') not like 'ThreadActivity/%' and coalesce(m.content_type, '') not like 'Event/%'",
 	scopeExpression: "m.account_key",
 	metadata: [
 		{ sql: "m.chat_jid", key: "chatId" },

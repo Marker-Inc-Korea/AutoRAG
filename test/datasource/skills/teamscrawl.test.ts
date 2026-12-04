@@ -61,6 +61,7 @@ interface SeedRow {
 	readonly chatName: string;
 	readonly senderName: string;
 	readonly text: string;
+	readonly contentType?: string;
 	readonly ts?: number;
 	readonly deletedAt?: number | null;
 }
@@ -97,8 +98,8 @@ function seedTeamsArchive(dbPath: string, rows: readonly SeedRow[]): void {
 		`);
 		const insert = db.prepare(`
 			insert into messages (
-				event_id, account_key, chat_jid, chat_name, message_id, sender_name, text, ts, deleted_at
-			) values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+				event_id, account_key, chat_jid, chat_name, message_id, sender_name, text, content_type, ts, deleted_at
+			) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`);
 		for (const [index, row] of rows.entries()) {
 			insert.run(
@@ -109,6 +110,7 @@ function seedTeamsArchive(dbPath: string, rows: readonly SeedRow[]): void {
 				`m-${index}`,
 				row.senderName,
 				row.text,
+				row.contentType ?? "Text",
 				row.ts ?? 1764849600 + index,
 				row.deletedAt ?? null,
 			);
@@ -266,10 +268,19 @@ describe("TeamscrawlSkill + CrawlerSidecar incremental indexing", () => {
 				senderName: "Chris",
 				text: "Updated hiring headcount plan",
 			},
+			{
+				eventId: "t1|c1|m-sys",
+				chatJid: "c1",
+				chatName: "Finance",
+				senderName: "",
+				text: '{"eventtime":1785396638826}',
+				contentType: "ThreadActivity/MemberJoined",
+			},
 		]);
 		const secondIndex = await skill.index();
 		expect(secondIndex.ok).toBe(true);
 		expect(embeddedTexts).toHaveLength(3);
+		expect(await skill.grep("eventtime")).toEqual([]);
 
 		const semanticMethod = skill.retrievalMethods().find((m) => m.describe().capabilities.includes("semantic"));
 		expect(semanticMethod).toBeDefined();
