@@ -41,6 +41,7 @@ import { type NotcrawlOptions, NotionSkill } from "./notion/index.ts";
 import { type ObsidianMinSyncOptions, ObsidianSkill } from "./obsidian/index.ts";
 import { type RssConnectorOptions, RssSkill } from "./rss/index.ts";
 import { SlackSkill } from "./slack/index.ts";
+import { TeamscrawlSkill } from "./teamscrawl/index.ts";
 import { TelecrawlSkill } from "./telecrawl/index.ts";
 import { WacrawlSkill } from "./wacrawl/index.ts";
 import { type WombatOptions, WombatSkill } from "./wombat/index.ts";
@@ -233,6 +234,25 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 				embedding,
 			),
 		),
+	teams: (config, workspaceRoot, registrationName, embedding) => {
+		const connector = config.connector;
+		const account =
+			typeof connector?.account === "string" && connector.account.length > 0 ? connector.account : undefined;
+		const scopedConfig: DatasourceSkillConfig =
+			account === undefined || typeof connector?.workspace === "string"
+				? config
+				: { ...config, connector: { ...connector, workspace: account } };
+		return new TeamscrawlSkill(
+			chatCrawlerArgs(
+				CRAWLER_DESCRIPTORS.teams,
+				join(homedir(), ".teamscrawl", "teamscrawl.db"),
+				scopedConfig,
+				workspaceRoot,
+				registrationName,
+				embedding,
+			),
+		);
+	},
 	slack: (config, workspaceRoot, registrationName, embedding) =>
 		new SlackSkill(
 			chatCrawlerArgs(

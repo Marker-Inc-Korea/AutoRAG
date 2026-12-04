@@ -444,7 +444,7 @@ setup. Configure datasources directly in trusted config, wizard-style:
 
 1. Probe every datasource for setup feasibility before asking the user
    anything: the backing CLI exists (`lazykatok`, `discrawl`, `slacrawl`,
-   `wacrawl`, `telecrawl`, `notcrawl`, `mailcrawl`, `wombat`, `lark-cli`) and its
+   `wacrawl`, `telecrawl`, `teamscrawl`, `notcrawl`, `mailcrawl`, `wombat`, `lark-cli`) and its
    local store or archive is present. CLI-backed datasources own their own
    archive, index, and authentication, so environment credentials (such as bot
    tokens) are never required or checked for them. Non-CLI connectors
@@ -465,7 +465,7 @@ setup. Configure datasources directly in trusted config, wizard-style:
    skipped.
 
 Datasource skills belong in trusted config. Builtin
-template names are `kakao`, `whatsapp`, `telegram`, `slack`, `discord`,
+template names are `kakao`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
 `clawgallery`, `notion`, `github`, `github-gist`,
 `mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, and `wombat`. Config keys may be connection
 aliases with `"type": "<template>"`. Unknown names are skipped with an

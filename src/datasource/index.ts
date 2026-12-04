@@ -136,6 +136,12 @@ export {
 	type SlacrawlOptions,
 } from "./skills/slack/index.ts";
 export {
+	TeamscrawlClient,
+	type TeamscrawlOptions,
+	TeamscrawlSkill,
+	type TeamscrawlSkillOptions,
+} from "./skills/teamscrawl/index.ts";
+export {
 	TelecrawlClient,
 	type TelecrawlOptions,
 	TelecrawlSkill,
