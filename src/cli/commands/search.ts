@@ -5,6 +5,7 @@ import type { QueryRoute } from "../../agent/query-routing.ts";
 import { parseRouteMode, ROUTE_MODES, routeOverrideForMode } from "../../agent/route-mode.ts";
 import type { SllmDecisionModel } from "../../agent/sllm-decision.ts";
 import { releaseEmbedders } from "../../embedding/index.ts";
+import { createTerminalSendApprover, type SendApprover } from "../../messaging/index.ts";
 import {
 	buildAgentOptions,
 	type CliConfig,
@@ -111,11 +112,25 @@ export function classifySearchHealthHint(error: unknown): SearchHealthHint | und
 }
 
 /**
+ * A message the agent wants to send is shown to the person in the terminal and sent only on their yes. With no
+ * person at the terminal (a pipe, cron) there is nobody to ask, so no approver is supplied and the send is refused.
+ * The prompt goes to stderr so `--json` output on stdout stays machine-readable.
+ */
+function sendApproval(deps: SearchDeps): { approveSend?: SendApprover } {
+	const interactive = deps.isInteractive ?? (() => process.stdin.isTTY === true && process.stderr.isTTY === true);
+	return interactive()
+		? { approveSend: createTerminalSendApprover({ input: process.stdin, output: process.stderr }) }
+		: {};
+}
+
+/**
  * Search-command dependencies. Tests inject `agentFactory` to bypass real
  * model construction and AutoRAGAgent instantiation, returning a stub whose
  * `searchDocumentsStream` yields progress and a canned completion.
  */
 export interface SearchDeps {
+	/** Whether a person is at the terminal who can approve a message the agent wants to send. Default: stdin and stderr are TTYs. */
+	isInteractive?: () => boolean;
 	agentFactory?: (opts: AutoRAGAgentOptions) => Pick<AutoRAGAgent, "searchDocumentsStream">;
 	modelResolver?: (
 		config: CliConfig,
@@ -227,6 +242,7 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 		agent = deps.agentFactory({
 			...buildAgentOptions(config),
 			...(thinking !== undefined ? { thinking } : {}),
+			...sendApproval(deps),
 		});
 	} else {
 		let resolvedModel: ResolvedAgentModel;
@@ -250,6 +266,7 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 			...(decompositionModel !== undefined ? { queryDecomposition: decompositionModel } : {}),
 			...(decisionSllm !== undefined ? { jev: { ...baseOptions.jev, sllm: decisionSllm } } : {}),
 			...(thinking !== undefined ? { thinking } : {}),
+			...sendApproval(deps),
 		};
 		agent = deps.agentFactory ? deps.agentFactory(agentOptions) : new AutoRAGAgent(agentOptions);
 	}

@@ -61,6 +61,7 @@ export const SECTIONS: readonly Section[] = [
 					{ text: "Permission modes", link: "/agents/permissions" },
 					{ text: "Asking you questions", link: "/agents/ask-user" },
 					{ text: "Host subagents", link: "/agents/subagents" },
+					{ text: "Sending messages", link: "/agents/messaging" },
 				],
 			},
 			{

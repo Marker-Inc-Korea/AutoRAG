@@ -40,6 +40,7 @@ import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
 import { LanguageError, type LanguageTag, normalizeLanguages } from "../language.ts";
 import type { LtrSettings } from "../ltr/manager.ts";
+import { type MessagingConfig, MessagingConfigError, normalizeMessagingConfig } from "../messaging/index.ts";
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import {
 	type EnsureMinSyncBinaryOptions,
@@ -328,6 +329,12 @@ export interface CliConfig {
 		  }
 		| false;
 	webSearch?: WebSearchCliConfig;
+	/**
+	 * Outbound channels behind the `send_message` tool: chats, channels, and email addresses the agent may message
+	 * when the user asks. Each channel names the environment variable that holds its secret; the secret itself never
+	 * appears here. Absent means the tool is not offered.
+	 */
+	messaging?: MessagingConfig;
 	/**
 	 * Jev, the required decision model: query routing, the decomposition
 	 * check, the post-fast-answer follow-up check, citation and evidence
@@ -1339,6 +1346,7 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 	}
 	if (file.jev !== undefined) config.jev = normalizeJevConfig(file.jev);
 	if (file.webSearch !== undefined) config.webSearch = file.webSearch;
+	if (file.messaging !== undefined) config.messaging = parseMessagingConfig(file.messaging);
 	config.permissionMode = resolvePermissionMode(
 		flags,
 		env,
@@ -1551,6 +1559,16 @@ function buildJevAgentOption(raw: JevCliConfig | undefined, agentDir: string | u
 	// The sLLM needs its credential resolved; resolveSllmDecisionModel adds it.
 	const { sllm: _sllm, fallback: _fallback, ...fields } = normalizeJevConfig(raw ?? {});
 	return { backend: defaultJevBackend(agentDir), ...fields };
+}
+
+/** Validate the `messaging` section; a bad one is a config error that names the field and never echoes a value. */
+function parseMessagingConfig(raw: unknown): MessagingConfig {
+	try {
+		return normalizeMessagingConfig(raw);
+	} catch (error) {
+		if (error instanceof MessagingConfigError) throw new ConfigError(error.message);
+		throw error;
+	}
 }
 
 /** Validate and map the webSearch config section onto the agent option. */
@@ -1974,6 +1992,7 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 		opts.fsearch = fsearchFields;
 	}
 	opts.webSearch = buildWebSearchAgentOption(config.webSearch);
+	if (config.messaging !== undefined) opts.messaging = config.messaging;
 	opts.jev = buildJevAgentOption(config.jev, agentDir);
 	opts.permissionMode = config.permissionMode;
 	// The Jev `config` branch edits the very file this process resolved, so the

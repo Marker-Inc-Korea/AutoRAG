@@ -166,6 +166,8 @@ Exit codes: `0` answered, `1` search failed, `2` usage or model configuration, `
 autorag search "What are our primary Q3 deliverables?" --top-k 5
 ```
 
+A message the agent wants to send (`send_message`, when you configured `messaging`) is shown in the terminal and goes only if you answer `y`; piped or run from cron it is refused. See [Sending messages](../agents/messaging.md).
+
 ## evidence
 
 ```text
@@ -374,6 +376,29 @@ A model-free whole search for a Cmd+F style launcher: the platform file-name ind
 | `--groups <key,key>` | string, repeatable | every group | Narrow to group keys: `files`, `content`, `source:<datasourceId>` |
 
 With `--json` each line is NDJSON, in completion order: a `groups` line first, one `group` line per surface, then a `done` line.
+
+## connect
+
+```text
+autorag connect gmail [--email ADDRESS] [--draft] [--logout] [--no-browser] [--client-json FILE]
+```
+
+Log in to Gmail with Google in your browser (OAuth, no app password) so the agent can send mail from it. Google's own page asks for one permission, **sending email**. The login is kept in the OS's protected store (macOS Keychain, Linux libsecret, Windows DPAPI) and a `gmail` channel naming only the address is added to the config. Every message the agent sends is shown to you, in full, before it goes. See [Sending messages](../agents/messaging.md).
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--email <address>` | string | none | Open Google on this account; a login as another account is refused |
+| `--draft` | boolean | off | The channel only saves drafts to Gmail and sends nothing |
+| `--logout` | boolean | off | With `--email`: revoke the login at Google and forget it |
+| `--no-browser` | boolean | off | Print the Google address instead of opening a browser (a remote machine) |
+| `--client-json <file>` | string | the environment | The Desktop app OAuth client from Google Cloud; without it, `AUTORAG_GOOGLE_CLIENT_SECRET` (and `AUTORAG_GOOGLE_CLIENT_ID` for a client other than AutoRAG's) |
+
+```bash
+autorag connect gmail --email me@gmail.com           # opens Google in your browser
+autorag connect gmail --logout --email me@gmail.com  # revoke and forget
+```
+
+Exit codes: `0` success, `2` usage or config error, `1` when the login failed.
 
 ## attachments
 

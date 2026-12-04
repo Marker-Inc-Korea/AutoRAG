@@ -25,6 +25,7 @@ import {
 	resolveConfiguredFileSearchRoot,
 	searchFileNames,
 } from "../filesystem/name-search.ts";
+import { createElicitationSendApprover, type SendApprover } from "../messaging/approvers.ts";
 import { isParsedRefreshComplete } from "../mirror/paths.ts";
 import { redactValue, secretRedactionEnabled } from "../privacy/index.ts";
 import { RetrievalSelectionError } from "../retrieval/index.ts";
@@ -283,6 +284,11 @@ export interface AutoRAGMcpAskRequest {
 	readonly since?: number;
 	readonly until?: number;
 	readonly signal?: AbortSignal;
+	/**
+	 * Asks the person, through the MCP client, whether a message the agent wants to send may go. Present only when
+	 * the client declared elicitation, so a client that cannot ask the person never lets the agent send on its own.
+	 */
+	readonly approveSend?: SendApprover;
 }
 
 export type AutoRAGMcpAskHandler = (request: AutoRAGMcpAskRequest) => Promise<SearchDocumentsResponse>;
@@ -1097,6 +1103,12 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					);
 				}
 				const routeOverride = routeOverrideForMode(mode);
+				// A message leaves the machine only after the person says so, and the person is reached through the client.
+				const sendApprover = createElicitationSendApprover(
+					server.server.getClientCapabilities()?.elicitation === undefined
+						? undefined
+						: (params) => server.server.elicitInput({ mode: "form", ...params }, { signal: ctx.mcpReq.signal }),
+				);
 				try {
 					const response = await askHandler({
 						query,
@@ -1106,6 +1118,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						...(scope === undefined ? {} : { scope }),
 						...window.window,
 						signal: ctx.mcpReq.signal,
+						...(sendApprover === undefined ? {} : { approveSend: sendApprover }),
 					});
 					return jsonResult({
 						ok: true,
