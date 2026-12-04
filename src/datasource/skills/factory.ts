@@ -33,6 +33,7 @@ import {
 import { resolveDiscrawlSidecarOptions } from "./discrawl/sidecar.ts";
 import { type GitHubConnectorOptions, GitHubSkill } from "./github/index.ts";
 import { type GitHubGistConnectorOptions, GitHubGistSkill } from "./github-gist/index.ts";
+import { type IMessageOptions, IMessageSkill } from "./imessage/index.ts";
 import { LarkSkill } from "./lark/index.ts";
 import { LazykatokClient, type LazykatokOptions, LazykatokSkill } from "./lazykatok/index.ts";
 import { type MailcrawlOptions, MailcrawlSkill } from "./mailcrawl/index.ts";
@@ -342,6 +343,17 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 			...(sidecar === undefined ? {} : { sidecar }),
 		});
 	},
+	imessage: (config, workspaceRoot, registrationName, embedding) => {
+		const connector = (config.connector ?? {}) as IMessageOptions;
+		return new IMessageSkill({
+			...common(config, workspaceRoot),
+			datasourceId: registrationName,
+			...connector,
+			channelIds: config.channels?.ids,
+			channelNames: config.channels?.names,
+			...(embedding.embedder === undefined ? {} : { embedder: embedding.embedder }),
+		});
+	},
 	github: (config, workspaceRoot, registrationName) =>
 		new GitHubSkill({
 			...common(config, workspaceRoot),
@@ -439,7 +451,7 @@ function wombatSharedMinSync(
 }
 
 /** Skills whose backend runs on one platform only; elsewhere they are neither offered nor built. */
-const PLATFORM_ONLY_SKILLS: Readonly<Record<string, NodeJS.Platform>> = { kakao: "darwin" };
+const PLATFORM_ONLY_SKILLS: Readonly<Record<string, NodeJS.Platform>> = { imessage: "darwin", kakao: "darwin" };
 
 /** Whether the skill's backend exists on `platform`. Names with no platform restriction are always supported. */
 export function datasourceSkillSupported(name: string, platform: NodeJS.Platform = process.platform): boolean {

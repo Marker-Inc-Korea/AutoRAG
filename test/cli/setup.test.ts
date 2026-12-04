@@ -283,8 +283,14 @@ describe("setup orchestration", () => {
 		expect(report.datasources.find((entry) => entry.name === "obsidian")?.state).toBe("configured");
 	});
 
-	describe("macOS-only kakao (#1998)", () => {
-		async function setupOn(platform: NodeJS.Platform, datasources: Record<string, unknown>) {
+	describe("macOS-only datasources (kakao, imessage)", () => {
+		const MACOS_ONLY = new Set(["kakao", "imessage"]);
+
+		async function setupOn(
+			platform: NodeJS.Platform,
+			datasources: Record<string, unknown>,
+			overrides?: { readonly pathReadable?: (path: string) => boolean; readonly alive?: boolean },
+		) {
 			const root = mkdtempSync(join(tmpdir(), "autorag-setup-"));
 			roots.push(root);
 			const configPath = join(root, "config.json");
@@ -300,8 +306,11 @@ describe("setup orchestration", () => {
 					env: { PATH: "/bin", HOME: root },
 					executable: () => undefined,
 					pathExists: () => true,
+					...(overrides?.pathReadable === undefined ? {} : { pathReadable: overrides.pathReadable }),
 					acquireLock: fakeLock,
-					embedder: fakeEmbedder({}),
+					embedder: fakeEmbedder(
+						overrides?.alive === false ? { alive: false, backend: "none", detail: "offline" } : {},
+					),
 				},
 			});
 			return report.datasources;
@@ -310,29 +319,61 @@ describe("setup orchestration", () => {
 		const names = async (platform: NodeJS.Platform, datasources: Record<string, unknown> = {}) =>
 			(await setupOn(platform, datasources)).map((entry) => entry.name);
 
-		it("does not offer kakao on linux or windows when nothing configures it", async () => {
-			expect(await names("linux")).not.toContain("kakao");
-			expect(await names("win32")).not.toContain("kakao");
+		it("does not offer kakao or imessage on linux or windows when nothing configures them", async () => {
+			for (const platform of ["linux", "win32"] as const) {
+				const list = await names(platform);
+				expect(list).not.toContain("kakao");
+				expect(list).not.toContain("imessage");
+			}
 		});
 
-		it("still offers it on darwin, and every other built-in stays offered everywhere", async () => {
+		it("still offers them on darwin, and every other built-in stays offered everywhere", async () => {
 			const darwin = await names("darwin");
 			expect(darwin).toContain("kakao");
-			expect(await names("linux")).toEqual(darwin.filter((name) => name !== "kakao"));
+			expect(darwin).toContain("imessage");
+			expect(await names("linux")).toEqual(darwin.filter((name) => !MACOS_ONLY.has(name)));
 		});
 
-		it("reports a configured kakao connection as unsupported instead of probing it", async () => {
+		it("reports configured kakao and imessage connections as unsupported on linux", async () => {
 			const report = await setupOn("linux", {
 				kakao: { connector: { binaryPath: "/opt/lazykatok" } },
 				"family-kakao": { type: "kakao" },
+				imessage: true,
+				"personal-imessage": { type: "imessage" },
 			});
-			for (const name of ["kakao", "family-kakao"]) {
+			for (const name of ["kakao", "family-kakao", "imessage", "personal-imessage"]) {
 				expect(report.find((entry) => entry.name === name)).toEqual({
 					name,
 					state: "skipped",
 					reason: "not supported on linux",
 				});
 			}
+		});
+
+		it("reports imessage as skipped with Full Disk Access guidance when chat.db exists but is unreadable", async () => {
+			const report = await setupOn("darwin", { imessage: true }, { pathReadable: () => false });
+			expect(report.find((entry) => entry.name === "imessage")).toEqual({
+				name: "imessage",
+				state: "skipped",
+				reason: "Full Disk Access permission required for Messages database",
+			});
+		});
+
+		it("reports imessage as configured when chat.db is readable and embedder is ready, or with semantic: false", async () => {
+			const semanticReady = await setupOn("darwin", { imessage: true }, { pathReadable: () => true });
+			expect(semanticReady.find((entry) => entry.name === "imessage")).toEqual({
+				name: "imessage",
+				state: "configured",
+			});
+			const bm25Only = await setupOn(
+				"darwin",
+				{ imessage: { connector: { semantic: false } } },
+				{ pathReadable: () => true, alive: false },
+			);
+			expect(bm25Only.find((entry) => entry.name === "imessage")).toEqual({
+				name: "imessage",
+				state: "configured",
+			});
 		});
 	});
 

@@ -133,14 +133,18 @@ describe("datasource skill factory", () => {
 	});
 });
 
-describe("macOS-only kakao datasource (#1998)", () => {
-	it("offers kakao only on darwin and every other built-in on every platform", () => {
+describe("macOS-only datasources (kakao, imessage)", () => {
+	const MACOS_ONLY = new Set(["kakao", "imessage"]);
+
+	it("offers kakao and imessage only on darwin and every other built-in on every platform", () => {
 		const darwin = builtinDatasourceSkillNames("darwin");
 		expect(darwin).toContain("kakao");
+		expect(darwin).toContain("imessage");
 		for (const platform of ["linux", "win32"] as const) {
 			const names = builtinDatasourceSkillNames(platform);
 			expect(names).not.toContain("kakao");
-			expect(names).toEqual(darwin.filter((name) => name !== "kakao"));
+			expect(names).not.toContain("imessage");
+			expect(names).toEqual(darwin.filter((name) => !MACOS_ONLY.has(name)));
 		}
 	});
 
@@ -148,26 +152,36 @@ describe("macOS-only kakao datasource (#1998)", () => {
 		expect(BUILTIN_DATASOURCE_SKILL_NAMES).toEqual(builtinDatasourceSkillNames(process.platform));
 	});
 
-	it("builds kakao on darwin", () => {
+	it("builds kakao and imessage on darwin", () => {
 		const { skills, unknown } = withPlatform("darwin", () =>
-			buildDatasourceSkills({ kakao: {}, "family-kakao": { type: "kakao" } }, "/ws"),
+			buildDatasourceSkills(
+				{ kakao: {}, "family-kakao": { type: "kakao" }, imessage: {}, "family-imessage": { type: "imessage" } },
+				"/ws",
+			),
 		);
 		expect(unknown).toEqual([]);
-		expect(skills.map((skill) => skill.describe().name)).toEqual(["kakao", "family-kakao"]);
+		expect(skills.map((skill) => skill.describe().name)).toEqual([
+			"kakao",
+			"family-kakao",
+			"imessage",
+			"family-imessage",
+		]);
 	});
 
-	it.each(["linux", "win32"] as const)("does not build kakao on %s, even when configured", (platform) => {
+	it.each(["linux", "win32"] as const)("does not build kakao or imessage on %s, even when configured", (platform) => {
 		const { skills, unknown } = withPlatform(platform, () =>
 			buildDatasourceSkills(
 				{
 					kakao: { connector: { binaryPath: "/opt/lazykatok" } },
 					"family-kakao": { type: "kakao" },
+					imessage: {},
+					"family-imessage": { type: "imessage" },
 					rss: { connector: { feeds: [{ url: "https://example.com/feed.xml" }] } },
 				},
 				"/ws",
 			),
 		);
-		expect(unknown).toEqual(["kakao", "family-kakao"]);
+		expect(unknown).toEqual(["kakao", "family-kakao", "imessage", "family-imessage"]);
 		expect(skills.map((skill) => skill.describe().name)).toEqual(["rss"]);
 	});
 });

@@ -8,6 +8,7 @@ const REPO_ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 const NATIVE_LANES = Object.freeze([
 	{ name: "lazykatok", binary: "lazykatok", command: "scripts/manual-qa/run-qa-lazykatok-live.ts", identityPattern: /\/kakao\/[^/]+\/chunks\/[^/\s]+/u },
+	{ name: "imessage", binary: "bun", command: "scripts/manual-qa/run-qa-imessage-live.ts", identityPattern: /\/imessage\/[^/\s]+\/chunks\/[^/\s]+/u },
 	{ name: "discrawl", binary: "discrawl", command: "scripts/manual-qa/run-qa-discrawl-live.ts", identityPattern: /\/discord\/[^\s]+/u },
 	{ name: "wacrawl", binary: "wacrawl" },
 	{ name: "telecrawl", binary: "telecrawl" },
@@ -44,6 +45,8 @@ const NATIVE_LANES = Object.freeze([
 // fails loudly if the store is unusable); the probe only decides the default.
 const NATIVE_STORE_PROBES = Object.freeze({
 	lazykatok: () => existsSync(join(homedir(), "Library", "Application Support", "katok", "archive.sqlite3")),
+	// Self-contained on macOS: the harness builds its own chat.db + AddressBook fixture; unsupported elsewhere.
+	imessage: () => process.platform === "darwin",
 	discrawl: () => existsSync(join(homedir(), "Library", "Application Support", "discrawl", "discrawl.db")) || existsSync(join(homedir(), ".discrawl", "discrawl.db")),
 	wacrawl: () => existsSync(join(homedir(), ".wacrawl", "wacrawl.db")),
 	telecrawl: () => existsSync(join(homedir(), ".telecrawl", "telecrawl.db")),
@@ -92,6 +95,7 @@ export function validateNativeIdentity(source, laneName) {
 	// Canonical lazykatok source: /kakao/<instance>/chunks/<chunk>. Opaque slash
 	// hierarchy, not an OS path. Retired kakao:<chat>/<sender>/<chunk> is invalid.
 	if (laneName === "lazykatok") return /^\/kakao\/[^/]+\/chunks\/[^/]+$/u.test(source);
+	if (laneName === "imessage") return /^\/imessage\/[^/]+\/chunks\/[^/]+$/u.test(source);
 	return !source.startsWith("/") && /^[a-z][a-z0-9-]*:.+/u.test(source);
 }
 
