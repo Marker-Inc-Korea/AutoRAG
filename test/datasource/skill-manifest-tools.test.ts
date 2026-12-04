@@ -14,6 +14,7 @@ describe("datasource skill manifests and dedicated search tools", () => {
 	const { skills, unknown } = withPlatform("darwin", () =>
 		buildDatasourceSkills({
 			kakao: true,
+			imessage: true,
 			discord: true,
 			slack: true,
 			notion: true,
@@ -30,7 +31,7 @@ describe("datasource skill manifests and dedicated search tools", () => {
 
 	it("builds every requested built-in skill", () => {
 		expect(unknown).toEqual([]);
-		expect(skills.length).toBe(12);
+		expect(skills.length).toBe(13);
 	});
 
 	it("every manifest names its dedicated tool and references no removed tool", () => {
@@ -58,6 +59,9 @@ describe("datasource skill manifests and dedicated search tools", () => {
 		const obsidian = skills.find((skill) => skill.describe().datasourceId === "obsidian");
 		expect(obsidian?.describe().requiresExternalCli).toBeUndefined();
 		expect(obsidian?.skillManifest().content).not.toContain("## Native CLI");
+		const imessage = skills.find((skill) => skill.describe().datasourceId === "imessage");
+		expect(imessage?.describe().requiresExternalCli).toBeUndefined();
+		expect(imessage?.skillManifest().content).not.toContain("## Native CLI");
 	});
 
 	it("an aliased connection's manifest names the alias's tool, never the template's", () => {

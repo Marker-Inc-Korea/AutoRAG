@@ -95,6 +95,8 @@ export interface SetupDeps {
 	readonly embedder?: ManagedEmbedder;
 	readonly env?: NodeJS.ProcessEnv;
 	readonly pathExists?: (path: string) => boolean;
+	/** Optional readability probe for TCC-protected native stores (e.g. macOS Messages chat.db). */
+	readonly pathReadable?: (path: string) => boolean;
 	readonly executable?: (name: string) => string | undefined;
 	/** Host platform; defaults to `process.platform`. Decides which platform-bound datasources setup offers. */
 	readonly platform?: NodeJS.Platform;
@@ -191,6 +193,7 @@ function storesFor(
 	}
 	if (name === "discord") return discrawlStoreCandidates(workspace, env);
 	if (name === "kakao") return [join(workspace, ".autorag", "datasources", "lazykatok")];
+	if (name === "imessage") return [join(resolveUserHome(env), "Library", "Messages", "chat.db")];
 	return [];
 }
 
@@ -212,8 +215,9 @@ function datasourceNames(config: Record<string, unknown>, platform: NodeJS.Platf
 		...new Set([
 			...configured,
 			"discord",
-			// Platform-bound datasources (kakao: macOS only) are offered only where their backend exists.
+			// Platform-bound datasources (kakao, imessage: macOS only) are offered only where their backend exists.
 			...(datasourceSkillSupported("kakao", platform) ? ["kakao"] : []),
+			...(datasourceSkillSupported("imessage", platform) ? ["imessage"] : []),
 			"lark",
 			"slack",
 			"telegram",
@@ -374,6 +378,18 @@ export async function runSetup(options: {
 		const datasources: SetupDatasourceReport[] = [];
 		const source = (raw.datasources ?? {}) as Record<string, unknown>;
 		const exists = options.deps?.pathExists ?? existsSync;
+		const readable =
+			options.deps?.pathReadable ??
+			(options.deps?.pathExists !== undefined
+				? undefined
+				: (target: string) => {
+						try {
+							accessSync(target, constants.R_OK);
+							return true;
+						} catch {
+							return false;
+						}
+					});
 		const resolveExecutable = options.deps?.executable ?? ((name: string) => executableInPath(name, env));
 		// Nogon was `hister` before v0.22.0 and Homebrew keeps the old program until it relinks, so an install that
 		// has not been upgraded yet still answers to the old name.
@@ -429,8 +445,22 @@ export async function runSetup(options: {
 				options.workspacePath,
 				env,
 			);
-			if (stores.length > 0 && !stores.some((store) => exists(store))) {
+			const presentStores = stores.filter((store) => exists(store));
+			if (stores.length > 0 && presentStores.length === 0) {
 				datasources.push({ name, state: "skipped", reason: "native store is not present" });
+				continue;
+			}
+			if (
+				type === "imessage" &&
+				readable !== undefined &&
+				presentStores.length > 0 &&
+				!presentStores.some(readable)
+			) {
+				datasources.push({
+					name,
+					state: "skipped",
+					reason: "Full Disk Access permission required for Messages database",
+				});
 				continue;
 			}
 			if (value === undefined) {
@@ -439,6 +469,7 @@ export async function runSetup(options: {
 			}
 			const semanticDatasource = new Set([
 				"discord",
+				"imessage",
 				"kakao",
 				"slack",
 				"telegram",
@@ -446,7 +477,12 @@ export async function runSetup(options: {
 				"mailcrawl",
 				"wombat",
 			]);
-			if (semanticDatasource.has(type) && !semantic) {
+			const semanticDisabled =
+				connector?.semantic === false ||
+				(typeof connector?.semantic === "object" &&
+					connector.semantic !== null &&
+					(connector.semantic as { enabled?: unknown }).enabled === false);
+			if (semanticDatasource.has(type) && !semanticDisabled && !semantic) {
 				datasources.push({ name, state: "blocked", reason: "embedding model is unavailable" });
 			} else {
 				datasources.push({ name, state: "configured" });

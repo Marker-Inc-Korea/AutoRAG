@@ -67,6 +67,7 @@ Each CLI owns its archive, so ask the CLI, not AutoRAG. A datasource is only
 | Jikji (discovery) | `jikji doctor` | `autorag refresh --method jikji` |
 | Everything (Windows file names) | `autorag status --json` → `components.everything` | `autorag refresh --method everything --json` |
 | KakaoTalk | `lazykatok doctor` | `lazykatok sync && lazykatok index` |
+| iMessage (macOS) | `autorag setup --format json` (checks `~/Library/Messages/chat.db` readability / Full Disk Access) | `autorag refresh --method datasources`; if corrupt, delete `.autorag/datasources/imessage/<instance>` first |
 | Discord | `discrawl --json metadata` | `discrawl sync` |
 | Slack | `slacrawl --json doctor` | `slacrawl sync` |
 | WhatsApp | `wacrawl --json doctor` | `wacrawl import` |

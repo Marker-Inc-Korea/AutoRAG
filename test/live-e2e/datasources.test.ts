@@ -30,6 +30,28 @@ describe("live-e2e datasource matrix", () => {
 		expect(existsSync(lazykatok?.command ?? "")).toBe(true);
 	});
 
+	it("registers a self-contained macOS imessage lane with canonical /imessage/<instance>/chunks/<chunk> identity", async () => {
+		const imessage = buildDatasourceMatrix().find((lane) => lane.name === "imessage");
+		expect(imessage).toMatchObject({ kind: "native", binary: "bun" });
+		expect(existsSync(imessage?.command ?? "")).toBe(true);
+		expect(validateNativeIdentity("/imessage/default/chunks/imsg-1", "imessage")).toBe(true);
+		expect(validateNativeIdentity("/imessage/default/imsg-1", "imessage")).toBe(false);
+
+		const pass = await runDatasourceMatrix({
+			root: fixtureRoot(),
+			selection: ["imessage"],
+			which: () => true,
+			configured: () => true,
+			run: async () => ({
+				ok: true,
+				stdout: "IMESSAGE_LIVE_QA_PASS source=/imessage/default/chunks/imsg-1",
+				stderr: "",
+				code: 0,
+			}),
+		});
+		expect(pass.lanes[0]).toMatchObject({ name: "imessage", status: "PASS" });
+	});
+
 	it("registers a self-contained obsidian lane that runs on MinSync alone and no longer registers qmd", () => {
 		const lanes = buildDatasourceMatrix();
 		expect(lanes.find((lane) => lane.name === "obsidian")).toMatchObject({ kind: "native", binary: "minsync" });

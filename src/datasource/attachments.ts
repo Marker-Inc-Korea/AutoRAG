@@ -116,6 +116,20 @@ const ATTACHMENT_RESOLVERS: Readonly<Record<string, AttachmentResolver>> = {
 			},
 		];
 	},
+	imessage: (input) => {
+		const configured = stringOption(input.config.connector, "attachmentsPath");
+		return [
+			{
+				id: "attachments",
+				path:
+					configured === undefined
+						? join(input.home, "Library", "Messages", "Attachments")
+						: expandHome(configured, input.home),
+				description:
+					"macOS Messages attachments (photos, PDFs, voice notes, files) stored locally by Messages.app (read-only; requires Full Disk Access).",
+			},
+		];
+	},
 };
 
 /** slacrawl's `cache_dir`: from its TOML config when readable, else `~/.slacrawl/cache`. */

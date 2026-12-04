@@ -35,6 +35,7 @@ No store filters by time on its own, so the pipeline over-fetches when a window 
 | --- | --- | --- |
 | Local files (`minsync`, `hybrid`) | `sourceMtimeMs` (last modified) | post-filter over over-fetch |
 | Slack, Telegram, WhatsApp, Discord, KakaoTalk sidecar (`*-sidecar-bm25`, `*-hybrid`) | `publishedAt` from the crawler's message time | native SQL, before `topK` |
+| iMessage (`imessage-bm25`, `imessage-hybrid`) | `publishedAt` from `chat.db` message timestamp | native SQL, before `topK` |
 | RSS, GitHub, GitHub Gist lexical (connector chunk store) | `publishedAt` | native, before `topK`; chunks with no date rank last and are excluded and reported |
 | GitHub Gist semantic | `publishedAt` | post-filter over over-fetch |
 | Slack / Telegram / WhatsApp / Notion CLI-backed `*-fts` | `publishedAt` from the hit timestamp | post-filter over over-fetch |

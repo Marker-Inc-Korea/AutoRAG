@@ -9,7 +9,16 @@ const embedder = {
 };
 
 /** Every built-in datasource that has a native hybrid search, built the way a default install wires it. */
-const HYBRID_DATASOURCES = ["discord", "mailcrawl", "kakao", "slack", "telegram", "whatsapp", "clawgallery"] as const;
+const HYBRID_DATASOURCES = [
+	"discord",
+	"imessage",
+	"mailcrawl",
+	"kakao",
+	"slack",
+	"telegram",
+	"whatsapp",
+	"clawgallery",
+] as const;
 
 function methodsByDatasource(sidecar: boolean): Map<string, RetrievalMethod[]> {
 	const config = Object.fromEntries(HYBRID_DATASOURCES.map((name) => [name, {}]));
