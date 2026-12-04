@@ -27,6 +27,7 @@ Every name below is a builtin template accepted under `datasources`. `kakao` is 
 | `telegram` | `telecrawl` CLI | all | `telecrawl` (its own archive) | [Telegram](./telegram.md) |
 | `whatsapp` | `wacrawl` CLI | all | `wacrawl` | [WhatsApp](./whatsapp.md) |
 | `slack` | `slacrawl` CLI | all | `slacrawl` (desktop cache or token) | [Slack](./slack.md) |
+| `teams` | `teamscrawl` CLI | all | `teamscrawl` (desktop local cache) | [Microsoft Teams](./teams.md) |
 | `discord` | `discrawl` CLI | all | `discrawl` (token-free wiretap) | [Discord](./discord.md) |
 | `clawgallery` | `clawgallery` CLI | all | `clawgallery` | [ClawGallery](./clawgallery.md) |
 | `notion` | `notcrawl` CLI | all | `notcrawl` | [Notion](./notion.md) |
