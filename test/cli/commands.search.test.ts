@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DecisionModelUnavailableError } from "../../src/agent/decision-model-check.ts";
@@ -9,6 +9,7 @@ import { classifySearchHealthHint, runSearch } from "../../src/cli/commands/sear
 import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { ConfigError } from "../../src/cli/config.ts";
 import { main } from "../../src/cli/index.ts";
+import { writeFakeMinSyncExecutable } from "../helpers/fake-minsync.ts";
 
 let root: string;
 let previousHome: string | undefined;
@@ -540,11 +541,14 @@ describe("autorag lite retrieve", () => {
 		);
 		const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
 		try {
+			writeFakeMinSyncExecutable(root);
+			vi.stubEnv("PATH", `${root}${delimiter}${process.env.PATH ?? ""}`);
 			expect(await main(["lite", "refresh", "--config", configPath, "--json"])).toBe(0);
 			expect(await main(["lite", "retrieve", "anything", "--config", configPath, "--json"])).toBe(0);
 			const output = String(out.mock.calls.at(-1)?.[0] ?? "");
 			expect(JSON.parse(output)).toMatchObject({ ok: true, results: [] });
 		} finally {
+			vi.unstubAllEnvs();
 			vi.restoreAllMocks();
 		}
 	});
