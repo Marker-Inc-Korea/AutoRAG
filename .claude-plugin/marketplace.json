@@ -7,6 +7,11 @@
       "name": "autorag-remote",
       "source": "./plugins/remote-agents",
       "description": "Search your own files and archives with AutoRAG from a cloud agent. Skill only; you register your own server URL."
+    },
+    {
+      "name": "dazzi",
+      "source": "./plugins/dazzi",
+      "description": "Search the documents on your own computer through Dazzi: one OAuth-protected MCP address (relay.dazziapp.com/mcp) for every AI app, read-only, with personal data masked on your computer."
     }
   ]
 }

@@ -93,6 +93,11 @@ ES 1.1.0.38 command-line interface (voidtools)
 License: MIT
 licenses/es-MIT.txt
 
+Ported secret-detection rule patterns (src/privacy/redact.ts):
+Gitleaks (https://github.com/gitleaks/gitleaks, Zachary Rice and Gitleaks contributors)
+License: MIT
+licenses/gitleaks-MIT.txt
+
 Separate programs AutoRAG talks to (not bundled, not distributed, not linked):
 Nogon, formerly Hister (https://github.com/asciimoo/nogon, asciimoo and Nogon contributors)
 License: AGPL-3.0-or-later

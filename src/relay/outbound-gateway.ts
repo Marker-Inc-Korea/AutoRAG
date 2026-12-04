@@ -28,6 +28,11 @@ export interface OutboundGatewayOptions {
 	readonly tokens: readonly GatewayToken[];
 	readonly defaultMode?: GatewayAccessMode;
 	readonly customRedactor?: (text: string) => Promise<string>;
+	/**
+	 * Serve `/mcp` calls the relay authenticated with an OAuth grant (an AI app paired with this machine through a
+	 * link code), in `defaultMode`. Default true. The grant arrives in the tunnel frame, which only the relay writes.
+	 */
+	readonly acceptRelayGrants?: boolean;
 }
 
 interface Principal {
@@ -151,8 +156,14 @@ export function createOutboundGateway(options: OutboundGatewayOptions): HttpTunn
 		return json(result.status, result.body);
 	};
 
+	const isMcp = (request: TunnelHttpRequest): boolean => (request.path.split("?")[0] ?? request.path) === "/mcp";
+
 	return async (request) => {
-		const entry = authenticate(options, request.headers);
+		const grant: GatewayToken | undefined =
+			options.acceptRelayGrants !== false && request.principal?.kind === "oauth-grant" && isMcp(request)
+				? { id: request.principal.grantId, label: request.principal.clientName, token: "" }
+				: undefined;
+		const entry = grant ?? authenticate(options, request.headers);
 		if (entry === undefined) {
 			return json(401, { ok: false, error: "unauthorized" }, { "www-authenticate": 'Bearer realm="autorag"' });
 		}
