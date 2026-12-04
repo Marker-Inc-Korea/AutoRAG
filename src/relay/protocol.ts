@@ -8,6 +8,14 @@ const peerSchema = z.object({
 	gatewayId: z.string().optional(),
 });
 
+/** Set by the relay itself on `/mcp` calls it authenticated with an OAuth grant; never derived from HTTP headers. */
+const principalSchema = z.object({
+	kind: z.literal("oauth-grant"),
+	grantId: z.string(),
+	clientId: z.string(),
+	clientName: z.string(),
+});
+
 const handshakeBase = { sessionId: z.string(), from: z.string(), to: z.string(), nonce: z.string(), sig: z.string() };
 
 const relayWireSchema = z.discriminatedUnion("type", [
@@ -41,6 +49,7 @@ const relayWireSchema = z.discriminatedUnion("type", [
 		headers: z.record(z.string(), z.string()).default({}),
 		bodyBase64: z.string().optional(),
 		body: z.string().optional(),
+		principal: principalSchema.optional(),
 	}),
 	z.object({
 		type: z.literal("tunnel_http_res"),
@@ -56,6 +65,7 @@ const relayWireSchema = z.discriminatedUnion("type", [
 
 export type RelayWire = z.infer<typeof relayWireSchema>;
 export type RelayPeer = z.infer<typeof peerSchema>;
+export type RelayPrincipal = z.infer<typeof principalSchema>;
 
 export interface RpcResponse {
 	readonly kind: "rpc_res";
@@ -79,6 +89,8 @@ export interface TunnelHttpRequest {
 	readonly path: string;
 	readonly headers: Readonly<Record<string, string>>;
 	readonly body?: string;
+	/** Present only when the relay authenticated the caller (an AI app's OAuth grant for this machine). */
+	readonly principal?: RelayPrincipal;
 }
 
 export interface TunnelHttpResponse {

@@ -16,7 +16,7 @@ import {
 import { resolveAutoRAGHome } from "../config/home.ts";
 import { createAutoRAGLite } from "../core.ts";
 import { setSecretRedactionSurface } from "../privacy/index.ts";
-import { resolveRelayConfig, startRelay } from "../relay/runtime.ts";
+import { requestLinkCode, resolveRelayConfig, startRelay } from "../relay/runtime.ts";
 import { startMcpHttpServer } from "./http.ts";
 import { type PreflightResult, runPreflight } from "./preflight.ts";
 import { configSignature, createReloadingLite } from "./reloading-lite.ts";
@@ -68,8 +68,10 @@ Relay (E2EE tunnel to a Dazzi relay, any mode; also AUTORAG_RELAY_URL, _ACCOUNT_
   --relay URL                    relay to connect to
   --relay-account-token TOKEN    account bearer token for the relay
   --relay-gateway-id ID          name this gateway is reachable as (default autorag-<hostname>)
-  --relay-agent-token TOKEN      bearer token tunneled agents must present to this gateway
+  --relay-agent-token TOKEN      optional bearer for the per-gateway /agent/<id>/ path
   --relay-access-mode MODE       pii-redacted (default) or full-access
+  --relay-link-code              print a code that pairs an AI app with the running gateway, then exit
+                                 (add <relay>/mcp to Claude, ChatGPT or Grok and type the code when asked)
 
 Auth: every request needs "Authorization: Bearer <owner token>". The token is AUTORAG_MCP_TOKEN (at least 32
 characters) or, when unset, a random one kept at $AUTORAG_HOME/${TOKEN_FILE} (owner-only).
@@ -167,6 +169,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 			"relay-gateway-id": { type: "string" },
 			"relay-agent-token": { type: "string" },
 			"relay-access-mode": { type: "string" },
+			"relay-link-code": { type: "boolean" },
 			help: { type: "boolean", short: "h" },
 		},
 	});
@@ -186,6 +189,14 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 	// (masking on, `privacy.redactMcp`) instead of the CLI's (off).
 	setSecretRedactionSurface("mcp");
 	const relayConfig = resolveRelayConfig(values, process.env);
+	if (values["relay-link-code"] === true) {
+		if (relayConfig === undefined) throw new Error("--relay-link-code needs --relay <url> (or AUTORAG_RELAY_URL).");
+		const link = await requestLinkCode(relayConfig);
+		process.stdout.write(
+			`Add this MCP server to your AI app: ${link.mcpUrl}\nWhen it asks, enter the code: ${link.code} (valid until ${link.expiresAt})\n`,
+		);
+		return;
+	}
 	const tools = parseTools(process.env.AUTORAG_MCP_TOOLS);
 	if (values.http !== true) {
 		for (const flag of ["host", "port", "public-url", "allow-write"] as const) {
@@ -209,6 +220,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 			process.stderr.write(`autorag-mcp: relay: ${error.message}\n`),
 		);
 		process.stderr.write(`autorag-mcp: relay connected as ${relayConfig.gatewayId} (${relayConfig.accessMode})\n`);
+		process.stderr.write(
+			`autorag-mcp: AI apps connect at ${relayConfig.url.replace(/\/+$/, "")}/mcp; run with --relay-link-code for a pairing code\n`,
+		);
 	};
 	if (values.http !== true) {
 		const server = createAutoRAGMcpServer(lite, { readOnly, tools, ask });

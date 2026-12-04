@@ -578,7 +578,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				description: "Return AutoRAG Lite index freshness and health without modifying the corpus.",
 				inputSchema: emptyInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async () => {
 				const status = await lite.getRefreshStatus();
@@ -596,7 +596,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"Hybrid semantic + keyword search across indexed local documents and datasources. Returns a ranked, deduplicated `candidateFiles` list plus compact chunk snippets (pass `includeFullContent: true` for full chunks). Inspect `candidateFiles` first, then follow up with `autorag.grep` and `autorag.read` on the exact target file(s) to verify complete tables, numbers, and clauses.",
 				inputSchema: searchInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ query, topK, scope, since, until, strict, datasourceIds, methods, local, includeFullContent }) => {
 				const window = windowOrError({ since, until }, { query });
@@ -681,7 +681,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"Fast exact or regex ripgrep search directly over AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, visual OCR mirrors, and text files) in milliseconds — avoiding Bash pdftotext/Python or raw PDF reads. Returns original file paths, `L#` line numbers, and page/section locations ready to pass to `autorag.read`.",
 				inputSchema: grepInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile }, ctx) => {
 				const status = await lite.getRefreshStatus();
@@ -722,7 +722,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"Read line slices from AutoRAG's pre-parsed markdown mirror for PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, and indexed text files (or plain UTF-8 text files inside configured roots) with page/section locations and `L#` line numbers matching `autorag.grep`. Use `offset` and `limit` to inspect complete tables, clauses, or sections cleanly without reading raw PDF binaries.",
 				inputSchema: readInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ path, offset, limit, visual }) => {
 				try {
@@ -762,7 +762,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"The datasource is server-configured; query, topK, scope, and since/until only narrow the search.",
 				inputSchema: datasourceSearchInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ query, topK, scope, since, until }) => {
 				const window = windowOrError({ since, until }, { query, datasourceId: entry.datasourceId });
@@ -823,7 +823,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"Scan configured search roots with Dupey for exact duplicate files and near-duplicate document families. Review results before moving or deleting anything.",
 				inputSchema: emptyInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async () => {
 				try {
@@ -873,7 +873,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"Search file and folder names under configured roots. Uses Windows Everything on Windows and the existing fsearch-cli/FSearch index on macOS/Linux; only FSearch binary absence degrades to a bounded filesystem walk. Never reads file contents.",
 				inputSchema: fileSearchInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ query, root, matchPath, matchCase, kind, maxResults, offset }) => {
 				const result = await searchConfiguredFileNames(
@@ -894,7 +894,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				description: "List the datasources connected under the server's configuration.",
 				inputSchema: emptyInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async () => jsonResult({ ok: true, datasources: lite.listDatasources() }),
 		);
@@ -909,7 +909,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"Return one configured datasource descriptor without credentials or private configuration metadata.",
 				inputSchema: datasourceGetInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ datasourceId }) => {
 				const datasource = lite.listDatasources().find((entry) => entry.datasourceId === datasourceId);
@@ -964,7 +964,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"List the file formats Filee knows, or what one source format (heic, docx, hwp, mkv) can be converted to, including targets that need an optional engine. Read-only.",
 				inputSchema: convertFormatsInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ from }, ctx) => {
 				try {
@@ -1023,7 +1023,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				description: "Return persisted opaque sources and evidence chunks for a curated Lite report session.",
 				inputSchema: evidenceInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ sessionId, resultNumber }) => {
 				const evidence = evidenceFor(lite.getMemorySchema(), sessionId, resultNumber);
