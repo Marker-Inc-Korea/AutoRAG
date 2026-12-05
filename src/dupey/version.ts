@@ -26,8 +26,13 @@
  *   duplicate families with real user documents.
  * - `scan` skips macOS dataless cloud folders (`SF_DATALESS` on a directory) without triggering File Provider fetches.
  * - XLSX extraction reads `inlineStr` cells and decodes XML entity/character references.
+ *
+ * 0.3.3 over 0.3.2:
+ * - `scan --json` omits per-file 128-wide `fuzzy` MinHash arrays by default (`--include-fuzzy` opt-in) and emits
+ *   compact JSON instead of pretty-printed JSON, cutting large-folder stdout by ~6–7x so Node.js callers stay well
+ *   below V8's 512 MiB string cap (`ERR_STRING_TOO_LONG`).
  */
-export const DUPEY_MIN_VERSION = "0.3.2";
+export const DUPEY_MIN_VERSION = "0.3.3";
 
 const VERSION_LINE = /^dupey\s+(\d+\.\d+\.\d+)(?:[-+][^\s]*)?\s*$/mu;
 

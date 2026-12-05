@@ -59,30 +59,30 @@ describe.skipIf(process.platform === "win32")("dupey version floor", () => {
 		return { executable, log };
 	}
 
-	it("refuses a dupey older than 0.3.2 without running the scan", async () => {
+	it("refuses a dupey older than 0.3.3 without running the scan", async () => {
 		const { executable, log } = fakeDupey("0.1.2");
 
 		const scan = scanWithDupey(tmpdir(), { executable });
 
 		await expect(scan).rejects.toBeInstanceOf(DupeyCliError);
-		await expect(scan).rejects.toThrow(/dupey 0\.1\.2 .* older than the 0\.3\.2/);
+		await expect(scan).rejects.toThrow(/dupey 0\.1\.2 .* older than the 0\.3\.3/);
 		expect(readFileSync(log, "utf8")).toBe("");
 	});
 
-	it.each(["0.2.0", "0.3.0", "0.3.1"])(
-		"refuses dupey %s: older releases scan .jikji indexes, misread xlsx inlineStr, or walk dataless cloud folders",
+	it.each(["0.2.0", "0.3.0", "0.3.1", "0.3.2"])(
+		"refuses dupey %s: older releases emit per-file fuzzy MinHash bloat, scan .jikji indexes, or walk dataless cloud folders",
 		async (version) => {
 			const { executable, log } = fakeDupey(version);
 
 			await expect(scanWithDupey(tmpdir(), { executable })).rejects.toThrow(
-				new RegExp(`dupey ${version.replaceAll(".", "\\.")} .* older than the 0\\.3\\.2`),
+				new RegExp(`dupey ${version.replaceAll(".", "\\.")} .* older than the 0\\.3\\.3`),
 			);
 			expect(readFileSync(log, "utf8")).toBe("");
 		},
 	);
 
 	it("runs a dupey at the floor, and newer ones", async () => {
-		const { executable, log } = fakeDupey("0.3.2");
+		const { executable, log } = fakeDupey("0.3.3");
 
 		await scanWithDupey(tmpdir(), { executable });
 		await scanWithDupey(tmpdir(), { executable });
@@ -107,7 +107,7 @@ describe.skipIf(process.platform === "win32")("dupey process output", () => {
 		writeFileSync(
 			executable,
 			`#!/usr/bin/env node
-if (process.argv[2] === "--version") { console.log("dupey 0.3.2"); process.exit(0); }
+if (process.argv[2] === "--version") { console.log("dupey 0.3.3"); process.exit(0); }
 const fs = require("node:fs");
 const bytes = fs.readFileSync(${JSON.stringify(bodyFile)});
 let offset = 0;
