@@ -19,8 +19,15 @@
  *   files here). From 0.3.1 both hash their text.
  * 0.3.0 added images (decoded pixels plus a perceptual hash) and skipping cloud placeholders; those are the
  * reason `scan` output now also lists image files and image families.
+ *
+ * 0.3.2 over 0.3.1:
+ * - `scan` skips `.jikji` index directories and Jikji root agent-map files (`.jikji_agent_map.md`,
+ *   `000_JIKJI_AGENT_MAP.md`) by default so Jikji's extracted `doc_text/*.txt` copies never inflate scans or form
+ *   duplicate families with real user documents.
+ * - `scan` skips macOS dataless cloud folders (`SF_DATALESS` on a directory) without triggering File Provider fetches.
+ * - XLSX extraction reads `inlineStr` cells and decodes XML entity/character references.
  */
-export const DUPEY_MIN_VERSION = "0.3.1";
+export const DUPEY_MIN_VERSION = "0.3.2";
 
 const VERSION_LINE = /^dupey\s+(\d+\.\d+\.\d+)(?:[-+][^\s]*)?\s*$/mu;
 
