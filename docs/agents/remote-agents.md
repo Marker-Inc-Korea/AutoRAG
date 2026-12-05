@@ -212,6 +212,39 @@ A read-only server exposes, among others, `autorag.search`,
 `autorag.convert.formats`. It does not expose `autorag.refresh`, `autorag.report`,
 or `autorag.convert` unless you start it with `--allow-write`.
 
+## Dazzi relay
+
+Instead of waiting behind a tunnel, `autorag-mcp` can connect out to a Dazzi
+relay, in stdio or `--http` mode. Agents then reach a gateway on this machine
+through the relay. `POST /mcp` serves the read-only tools, and four REST routes
+answer from the same index: `GET /api/status`, `POST /api/search`,
+`POST /api/files` (file names), and `POST /api/read` (a file inside a search
+root). The gateway is always read-only and serves every read-only tool:
+`--allow-write`, `--agent`, and `AUTORAG_MCP_TOOLS` do not apply to it.
+
+```bash
+export AUTORAG_RELAY_ACCOUNT_TOKEN=...   # your relay account token
+export AUTORAG_RELAY_AGENT_TOKEN=...     # the token agents must present
+autorag-mcp --relay https://<relay host>
+```
+
+| Flag / env | Effect |
+| --- | --- |
+| `--relay URL` / `AUTORAG_RELAY_URL` | Relay to connect to. Turns relay mode on; the other relay options are refused without it. |
+| `--relay-account-token TOKEN` / `AUTORAG_RELAY_ACCOUNT_TOKEN` | Your account's bearer token for the relay. Required. |
+| `--relay-agent-token TOKEN` / `AUTORAG_RELAY_AGENT_TOKEN` | Bearer token every agent request must carry; anything else gets `401`. Required. |
+| `--relay-gateway-id ID` / `AUTORAG_RELAY_GATEWAY_ID` | Name this gateway is reachable as (default `autorag-<hostname>`). |
+| `--relay-access-mode MODE` / `AUTORAG_RELAY_ACCESS_MODE` | `pii-redacted` (default) runs every response through the PII redactor; `full-access` returns it unchanged. |
+
+A flag wins over its variable. Prefer the variables for the two tokens, because
+a flag's value shows in the process list. On first use the server writes this
+device's relay identity (a device id and key pair) to
+`$AUTORAG_HOME/relay-identity.json` (mode 0600). A request reaches the gateway
+either as an RPC call from a peer that completed the end-to-end encrypted
+handshake with this device, or as an HTTP request the relay forwards for an
+agent that called it over HTTPS. Both pass the agent-token check and the access
+mode.
+
 ## Limits
 
 - The server serves one corpus, yours. There are no per-user accounts: anyone holding the owner token (or a token
