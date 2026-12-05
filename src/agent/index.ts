@@ -36,9 +36,13 @@ export {
 	DECISION_PROVIDER_DEFAULT_MODELS,
 	type DecisionModelRuntime,
 	getBiviaEnvApiKey,
+	getDecisionEnvApiKey,
 	PiDecisionBackend,
 	type PiDecisionBackendOptions,
 	registerDecisionProviders,
+	SYSTEM_ONE_DECISION_PROVIDERS,
+	type SystemOneDecisionProvider,
+	systemOneProvider,
 } from "./decision-backends.ts";
 export {
 	DECISION_MODEL_UNAVAILABLE_CODE,

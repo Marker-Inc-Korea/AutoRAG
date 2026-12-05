@@ -9,8 +9,11 @@ import {
 	BIVIA_PROVIDER_ID,
 	DECISION_PROVIDER_DEFAULT_MODELS,
 	type DecisionModelRuntime,
+	getDecisionEnvApiKey,
 	PiDecisionBackend,
 	registerDecisionProviders,
+	SYSTEM_ONE_DECISION_PROVIDERS,
+	systemOneProvider,
 } from "../../src/agent/decision-backends.ts";
 import { checkDecisionModel, DecisionModelUnavailableError } from "../../src/agent/decision-model-check.ts";
 import { createJevJudge } from "../../src/agent/jev-extension.ts";
@@ -134,6 +137,56 @@ describe("PiDecisionBackend over System One (Bivia)", () => {
 		);
 		expect(autoMissing.reason).toBe("missing-credential");
 		expect(autoMissing.message).toMatch(/BIVIA_API_KEY/u);
+	});
+});
+
+describe("System One decision providers beyond pi's catalog", () => {
+	const alibaba = SYSTEM_ONE_DECISION_PROVIDERS.find((spec) => spec.id === "alibaba-decision");
+
+	it("registers every table entry with its default model", () => {
+		for (const spec of SYSTEM_ONE_DECISION_PROVIDERS) {
+			expect(runtime.getModelsOfType("classifier", spec.id).map((model) => model.id)).toContain(spec.defaultModel);
+			expect(DECISION_PROVIDER_DEFAULT_MODELS[spec.id]).toBe(spec.defaultModel);
+		}
+	});
+
+	it("reads each provider's own credential vars", () => {
+		expect(getDecisionEnvApiKey("alibaba-decision", { DASHSCOPE_API_KEY: "ds" })).toBe("ds");
+		expect(getDecisionEnvApiKey("alibaba-decision", { ALIBABA_API_KEY: "ali", DASHSCOPE_API_KEY: "ds" })).toBe("ali");
+		expect(getDecisionEnvApiKey("alibaba-decision", { BIVIA_API_KEY: "b" })).toBeUndefined();
+		expect(getDecisionEnvApiKey("openrouter", { OPENROUTER_API_KEY: "or" })).toBe("or");
+	});
+
+	it("moves the Alibaba endpoint to the workspace gateway named by ALIBABA_BASE_URL", () => {
+		if (alibaba === undefined) throw new Error("alibaba-decision is missing from the table");
+		const workspace = "https://ws-test.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1";
+		expect(systemOneProvider(alibaba, { ALIBABA_BASE_URL: workspace }).baseUrl).toBe(workspace);
+		expect(systemOneProvider(alibaba, {}).baseUrl).toBe(alibaba.baseUrl);
+	});
+
+	it("asks Alibaba's decision-model over System One with the Alibaba key", async () => {
+		server = await startFakeServer(() => ({
+			body: {
+				model: "decision-model",
+				answers: { refund: { type: "noul", noul: 0.96 } },
+				usage: { input_tokens: 174 },
+			},
+		}));
+		const judge = createJevJudge({
+			backend: new PiDecisionBackend({
+				provider: "alibaba-decision",
+				runtime: pointedAt(server.url),
+				env: { ALIBABA_API_KEY: "ali-key" },
+			}),
+		});
+		const judgment = await judge("I want my money back.", [
+			{ id: "refund", type: "noul", question: "Is the user asking for a refund?" },
+		]);
+		expect(server.requests[0]?.url).toBe("/systemone");
+		expect(server.requests[0]?.headers.authorization).toBe("Bearer ali-key");
+		expect(server.requests[0]?.json).toMatchObject({ model: "decision-model" });
+		expect(judgment.backend).toBe("alibaba-decision");
+		expect(judgment.answers.refund?.answer).toBe(0.96);
 	});
 });
 
