@@ -34,6 +34,7 @@ import {
 import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
 import { parsedOutputPath, parsedVisualOutputPath } from "../mirror/paths.ts";
 import { type ParsedPages, pageRange } from "../parser/pages.ts";
+import { pathEnvValue } from "../process/path-env.ts";
 import { describeLocation } from "../retrieval/chunk-location.ts";
 import type { EvidenceLedger } from "./evidence-ledger.ts";
 import type { SearchDocumentRetrievalTraceResult } from "./search-documents.ts";
@@ -465,7 +466,9 @@ function decodeRgText(data: RgTextField | undefined): string {
 function resolveRipgrepBinary(override?: string): string | undefined {
 	if (override !== undefined) return existsSync(override) ? override : undefined;
 	const names = process.platform === "win32" ? ["rg.exe", "rg"] : ["rg"];
-	const pathEntries = (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":").filter(Boolean);
+	const pathEntries = (pathEnvValue(process.env) ?? "")
+		.split(process.platform === "win32" ? ";" : ":")
+		.filter(Boolean);
 	for (const dir of pathEntries) {
 		for (const name of names) {
 			const candidate = join(dir, name);

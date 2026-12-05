@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { pathEnvValue } from "../../../process/path-env.ts";
 import { portableSpawnCommand } from "../../../process/portable-spawn.ts";
 import { TREE_KILL_GRACE_MS, terminateProcessTree } from "../../../process/terminate-tree.ts";
 import { lazykatokEmbeddingEnv } from "../../embedding-env.ts";
@@ -320,7 +321,7 @@ function commandFor(options: LazykatokOptions, env: NodeJS.ProcessEnv): string {
 
 /** Resolve an executable name against a PATH environment value. */
 function lookupInPath(executable: string, env: NodeJS.ProcessEnv): string | undefined {
-	const pathEnv = env.PATH;
+	const pathEnv = pathEnvValue(env);
 	if (typeof pathEnv !== "string" || pathEnv.length === 0) return undefined;
 	for (const dir of pathEnv.split(delimiter)) {
 		if (dir.length === 0) continue;

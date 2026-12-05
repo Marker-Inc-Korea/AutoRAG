@@ -28,6 +28,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { EvidenceLedger } from "../agent/evidence-ledger.ts";
 import type { SearchDocumentRetrievalTraceResult } from "../agent/search-documents.ts";
+import { pathEnvValue } from "../process/path-env.ts";
 import { datasourceSourcePath, matchesDatasourceScope } from "./scope.ts";
 import type { DatasourceGrepHit, DatasourceGrepOptions, DatasourceSkill } from "./types.ts";
 
@@ -107,7 +108,9 @@ function openReadOnlySqlite(dbPath: string): DatabaseSync | undefined {
 export function resolveRipgrepBinaryForDatasource(override?: string): string | undefined {
 	if (override !== undefined) return existsSync(override) ? override : undefined;
 	const names = process.platform === "win32" ? ["rg.exe", "rg"] : ["rg"];
-	const pathEntries = (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":").filter(Boolean);
+	const pathEntries = (pathEnvValue(process.env) ?? "")
+		.split(process.platform === "win32" ? ";" : ":")
+		.filter(Boolean);
 	for (const dir of pathEntries) {
 		for (const name of names) {
 			const candidate = join(dir, name);
