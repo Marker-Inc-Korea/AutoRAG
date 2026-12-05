@@ -22,7 +22,7 @@ export type ImageGenerationFormat = (typeof IMAGE_GENERATION_FORMATS)[number];
 export const IMAGE_GENERATION_BACKGROUNDS = ["auto", "transparent", "opaque"] as const;
 export type ImageGenerationBackground = (typeof IMAGE_GENERATION_BACKGROUNDS)[number];
 
-export const DEFAULT_OPENROUTER_IMAGE_MODEL_ID = "openai/gpt-image-2.6-sunburst";
+export const DEFAULT_OPENROUTER_IMAGE_MODEL_ID = "openai/gpt-image-2.6-flare";
 export const DEFAULT_CODEX_IMAGE_MODEL_ID = "gpt-image-codex";
 export const DEFAULT_GOOGLE_IMAGE_MODEL_ID = "gemini-2.5-flash-image";
 const CODEX_RESPONSES_MODEL = "gpt-5.4";
@@ -419,14 +419,28 @@ async function consumeSseStream(body: ReadableStream<Uint8Array>, onData: (data:
 
 async function parseErrorResponse(response: Response): Promise<string> {
 	const text = await response.text().catch(() => "");
+	const trimmed = text.trim();
+	const contentType = response.headers.get("content-type") ?? "";
+	if (contentType.includes("text/html") || /^<!doctype\s+html|^<html\b/iu.test(trimmed)) {
+		let host = "";
+		try {
+			host = response.url ? ` on ${new URL(response.url).host}` : "";
+		} catch {
+			host = "";
+		}
+		if (response.status === 404) {
+			return `Image generation endpoint is not available yet${host} (HTTP 404). Select another connected provider (e.g. OpenRouter, OpenAI, Codex, or Google) in Settings → AI Models → Image generation model.`;
+		}
+		return `Image generation endpoint returned an HTML error page${host} (HTTP ${response.status}).`;
+	}
 	let message = `Image generation failed (${response.status})`;
 	try {
-		const parsed = JSON.parse(text) as { error?: { message?: string }; detail?: { message?: string } | string };
+		const parsed = JSON.parse(trimmed) as { error?: { message?: string }; detail?: { message?: string } | string };
 		if (parsed.error?.message) message = parsed.error.message;
 		else if (typeof parsed.detail === "string") message = parsed.detail;
 		else if (parsed.detail?.message) message = parsed.detail.message;
 	} catch {
-		if (text.trim()) message = text.trim().slice(0, 400);
+		if (trimmed) message = trimmed.slice(0, 400);
 	}
 	return message;
 }

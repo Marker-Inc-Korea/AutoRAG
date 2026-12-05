@@ -99,7 +99,7 @@ describe("resolveImageGenerationBackend", () => {
 		expect(orBackend).toEqual({
 			provider: "openrouter",
 			protocol: "openrouter-images",
-			model: "openai/gpt-image-2.6-sunburst",
+			model: "openai/gpt-image-2.6-flare",
 			baseUrl: "https://openrouter.ai/api/v1",
 			apiKey: "sk-or-test",
 		});
