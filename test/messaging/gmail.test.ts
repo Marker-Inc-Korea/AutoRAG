@@ -96,6 +96,8 @@ describe("gmail channel", () => {
 		expect(channel.describe()).toMatch(/"to" and "subject"/);
 		expect(channel.whereTo?.()).toBe("your own Gmail (me@gmail.com)");
 		expect(channel.whereTo?.()).not.toMatch(/needs|"to"|"subject"/);
+		// The structured form a host renders in its own language.
+		expect(channel.where?.()).toEqual({ kind: "gmail", account: "me@gmail.com", mode: "send" });
 	});
 
 	it("sends through the Gmail API with the access token, and the whole message is what the person saw", async () => {
@@ -126,6 +128,7 @@ describe("gmail channel", () => {
 		});
 		expect(channel.whereTo?.()).toMatch(/draft/i);
 		expect(channel.whereTo?.()).toMatch(/not sent/i);
+		expect(channel.where?.()).toEqual({ kind: "gmail", account: "me@gmail.com", mode: "draft" });
 		const receipt = await channel.send(mail);
 		expect(calls).toHaveLength(1);
 		expect(calls[0]?.url).toBe("https://gmail.googleapis.com/gmail/v1/users/me/drafts");

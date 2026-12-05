@@ -217,6 +217,7 @@ describe("agent registration", () => {
 			}),
 		);
 		const gmailCalls: { url: string; authorization: string | null }[] = [];
+		const asked: unknown[] = [];
 		const realFetch = globalThis.fetch;
 		vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
 			const url = String(input);
@@ -230,7 +231,10 @@ describe("agent registration", () => {
 				registration,
 				"readonly",
 				{
-					approveSend: async () => ({ approved: true }),
+					approveSend: async (request: unknown) => {
+						asked.push(request);
+						return { approved: true };
+					},
 					messagingSecrets: store,
 				},
 			);
@@ -240,6 +244,10 @@ describe("agent registration", () => {
 		}
 		expect(gmailCalls).toEqual([
 			{ url: "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", authorization: "Bearer host-token" },
+		]);
+		// The card gets where the message goes as data, so the host can say it in the person's language.
+		expect(asked).toMatchObject([
+			{ channel: "mail", where: { kind: "gmail", account: "me@gmail.com", mode: "send" } },
 		]);
 	});
 
