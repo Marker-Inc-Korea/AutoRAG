@@ -14,7 +14,9 @@ import { join, resolve } from "node:path";
  *    cannot create, modify, rename, or delete any Medium/High Integrity file or folder — even when the
  *    current user owns it and has Full Control, and even via parent `FILE_DELETE_CHILD` (`cmd /c del`).
  * 3. `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE | LUA_TOKEN)` strips all privileges (except
- *    `SeChangeNotifyPrivilege`) and any elevated admin groups before lowering the token to Low IL.
+ *    `SeChangeNotifyPrivilege`) and any elevated admin groups before lowering the token to Low IL. The
+ *    token's owner and default DACL are then set to the user, because a token restricted from an elevated
+ *    one keeps Administrators as its owner and Git Bash (Cygwin) cannot start under it.
  * 4. Only the session's dedicated scratch directory (and any explicitly trusted paths) receives a Low
  *    Integrity mandatory label (`icacls <path> /setintegritylevel (OI)(CI)L`), so temporary files under
  *    `$TMPDIR`/`%TEMP%` keep working while the rest of the disk stays kernel-enforced read-only.
@@ -207,6 +209,77 @@ public static class AutoRAGLowIlLauncher
     [DllImport("advapi32.dll")]
     private static extern uint GetLengthSid(IntPtr pSid);
 
+
+    private const int TokenUser = 1;
+    private const int TokenOwner = 4;
+    private const int TokenDefaultDacl = 6;
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetTokenInformation(IntPtr TokenHandle, int TokenInformationClass, IntPtr TokenInformation, uint TokenInformationLength, out uint ReturnLength);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ConvertSidToStringSidW(IntPtr Sid, out IntPtr StringSid);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string StringSecurityDescriptor, uint StringSDRevision, out IntPtr SecurityDescriptor, out uint SecurityDescriptorSize);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetSecurityDescriptorDacl(IntPtr pSecurityDescriptor, [MarshalAs(UnmanagedType.Bool)] out bool bDaclPresent, out IntPtr pDacl, [MarshalAs(UnmanagedType.Bool)] out bool bDaclDefaulted);
+
+    // An elevated token restricted with LUA_TOKEN keeps BUILTIN\Administrators as its default owner and a default
+    // DACL written for it. Cygwin (Git Bash) rewrites the default DACL at startup and creates its process-tracker
+    // pipe with it; at Low Integrity that fails (0xC0000022, then Win32 error 5). The user owns what the child creates.
+    private static void OwnByUser(IntPtr token)
+    {
+        uint needed;
+        GetTokenInformation(token, TokenUser, IntPtr.Zero, 0, out needed);
+        IntPtr user = Marshal.AllocHGlobal((int)needed);
+        IntPtr sidText = IntPtr.Zero, sd = IntPtr.Zero;
+        try
+        {
+            if (!GetTokenInformation(token, TokenUser, user, needed, out needed))
+                throw new InvalidOperationException("GetTokenInformation(TokenUser) failed: win32=" + Marshal.GetLastWin32Error());
+            IntPtr userSid = Marshal.ReadIntPtr(user);
+            IntPtr owner = Marshal.AllocHGlobal(IntPtr.Size);
+            try
+            {
+                Marshal.WriteIntPtr(owner, userSid);
+                if (!SetTokenInformation(token, TokenOwner, owner, (uint)IntPtr.Size))
+                    throw new InvalidOperationException("SetTokenInformation(TokenOwner) failed: win32=" + Marshal.GetLastWin32Error());
+            }
+            finally { Marshal.FreeHGlobal(owner); }
+
+            if (!ConvertSidToStringSidW(userSid, out sidText))
+                throw new InvalidOperationException("ConvertSidToStringSidW failed: win32=" + Marshal.GetLastWin32Error());
+            string sddl = "D:(A;;GA;;;" + Marshal.PtrToStringUni(sidText) + ")(A;;GA;;;SY)";
+            uint sdSize;
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out sd, out sdSize))
+                throw new InvalidOperationException("ConvertStringSecurityDescriptorToSecurityDescriptorW failed: win32=" + Marshal.GetLastWin32Error());
+            bool present, defaulted;
+            IntPtr dacl;
+            if (!GetSecurityDescriptorDacl(sd, out present, out dacl, out defaulted) || !present)
+                throw new InvalidOperationException("GetSecurityDescriptorDacl failed: win32=" + Marshal.GetLastWin32Error());
+            IntPtr holder = Marshal.AllocHGlobal(IntPtr.Size);
+            try
+            {
+                Marshal.WriteIntPtr(holder, dacl);
+                if (!SetTokenInformation(token, TokenDefaultDacl, holder, (uint)IntPtr.Size))
+                    throw new InvalidOperationException("SetTokenInformation(TokenDefaultDacl) failed: win32=" + Marshal.GetLastWin32Error());
+            }
+            finally { Marshal.FreeHGlobal(holder); }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(user);
+            if (sidText != IntPtr.Zero) LocalFree(sidText);
+            if (sd != IntPtr.Zero) LocalFree(sd);
+        }
+    }
+
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetTokenInformation(
@@ -382,6 +455,8 @@ public static class AutoRAGLowIlLauncher
                     throw new InvalidOperationException("CreateRestrictedToken failed: win32=" + Marshal.GetLastWin32Error());
                 }
             }
+
+            OwnByUser(restrictedToken);
 
             if (!ConvertStringSidToSidW("S-1-16-4096", out lowSid))
             {
