@@ -71,7 +71,7 @@
     "@modelcontextprotocol/server": "^2.4.0",
     "@parcel/watcher": "2.6.0",
     "chardet": "^2.2.0",
-    "discord.js": "14.27.0",
+    "discord.js": "14.28.1",
     "fast-xml-parser": "^5.12.1",
     "gpt-tokenizer": "^4.1.0",
     "iconv-lite": "^0.7.3",
