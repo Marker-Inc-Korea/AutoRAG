@@ -224,6 +224,7 @@ describe.skipIf(!ffmpegAvailable())("AudioTranscriptionParser + mirror + MinSync
 		});
 
 		const registry = createDefaultParserRegistry({
+			media: true,
 			audio: { transcriber, model: DEFAULT_AUDIO_TRANSCRIPTION_MODEL },
 		});
 		expect(registry.getForVirtualPath("/docs/talk.wav")).toBeInstanceOf(AudioTranscriptionParser);

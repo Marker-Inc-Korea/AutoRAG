@@ -95,6 +95,8 @@ export function createDefaultParserRegistry(options: DefaultParserRegistryOption
 			: {}),
 	};
 
+	const audioParser = options.audio !== undefined ? new AudioTranscriptionParser(options.audio) : undefined;
+	const audioCoversAllMedia = audioParser !== undefined && options.audio?.includeVideo !== false;
 	const parsers = [
 		new PlainTextParser(),
 		new KordocParser(kordocOptions),
@@ -103,8 +105,8 @@ export function createDefaultParserRegistry(options: DefaultParserRegistryOption
 		new PptxParser(),
 		new EmlParser(),
 		...(!ocrEnabled && options.images === true ? [new ImageMetadataParser()] : []),
-		...(options.audio !== undefined ? [new AudioTranscriptionParser(options.audio)] : []),
-		...(options.media === true ? [new MediaMetadataParser()] : []),
+		...(audioParser !== undefined ? [audioParser] : []),
+		...(options.media === true && !audioCoversAllMedia ? [new MediaMetadataParser()] : []),
 	];
 	return new ParserRegistry(parsers);
 }
