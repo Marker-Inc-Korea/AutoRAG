@@ -3,15 +3,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolveAudioParserOptions } from "../../src/agent/audio-parse-runtime.ts";
 import { normalizeAudioParseConfig } from "../../src/cli/config.ts";
 import { ffmpegAvailable, ffmpegBinaries } from "../../src/minsync/media-support.ts";
 import { syncMinSyncWorkspace } from "../../src/minsync/workspace.ts";
 import { syncParsedMirrors } from "../../src/mirror/sync.ts";
 import {
 	AudioTranscriptionParser,
+	audioTranscriptionModelsFor,
 	createHttpAudioTranscriber,
 	DEFAULT_AUDIO_TRANSCRIPTION_MODEL,
 	formatAudioTimestamp,
+	isAudioTranscriptionModelId,
 	parseSilenceDetectStderr,
 } from "../../src/parser/audio-transcribe.ts";
 import { createDefaultParserRegistry } from "../../src/parser/defaults.ts";
@@ -124,7 +127,57 @@ describe("audioParse config normalization", () => {
 			includeVideo: true,
 			vad: { enabled: true },
 		});
+		expect(normalizeAudioParseConfig({ provider: "groq", model: "whisper-large-v3-turbo" })).toMatchObject({
+			provider: "groq",
+			model: "whisper-large-v3-turbo",
+		});
 		expect(() => normalizeAudioParseConfig("yes")).toThrow(/audioParse/);
+	});
+
+	it("recognizes multi-provider audio models via curated specs and shared discovery rules", () => {
+		expect(audioTranscriptionModelsFor("dazzi").map((m) => m.id)).toEqual([
+			"qwen/qwen3-asr-1.7b",
+			"google/stt-v2-standard",
+		]);
+		expect(audioTranscriptionModelsFor("openrouter").map((m) => m.id)).toContain("nvidia/nemotron-3.5-transcribe");
+		expect(audioTranscriptionModelsFor("openai").map((m) => m.id)).toContain("gpt-4o-mini-transcribe");
+		expect(audioTranscriptionModelsFor("groq").map((m) => m.id)).toContain("whisper-large-v3-turbo");
+		expect(audioTranscriptionModelsFor("mistral").map((m) => m.id)).toContain("voxtral-mini-latest");
+
+		const discovered = audioTranscriptionModelsFor("openrouter", [
+			{ id: "qwen/qwen3-asr-1.7b", name: "Duplicate" },
+			{ id: "vendor/custom-speech-1", name: "Custom Speech", outputModalities: ["transcription"] },
+			{ id: "vendor/new-asr-2b", name: "New ASR 2B" },
+			{ id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet" },
+		]);
+		expect(discovered.map((m) => m.id)).toContain("vendor/custom-speech-1");
+		expect(discovered.map((m) => m.id)).toContain("vendor/new-asr-2b");
+		expect(discovered.map((m) => m.id)).not.toContain("anthropic/claude-sonnet-5.5");
+		expect(isAudioTranscriptionModelId("openai/whisper-large-v3-turbo")).toBe(true);
+		expect(isAudioTranscriptionModelId("qwen/qwen4-35b-a3b")).toBe(false);
+	});
+
+	it("resolves OpenAI, Groq, Mistral, OpenRouter, and custom providers with model-versioned parser revision", () => {
+		const groq = resolveAudioParserOptions({
+			audioParse: { provider: "groq" },
+			env: { GROQ_API_KEY: "gsk_test" },
+		});
+		expect(groq?.model).toBe("whisper-large-v3-turbo");
+
+		const custom = resolveAudioParserOptions({
+			audioParse: {
+				provider: "my-stt",
+				model: "my-asr-v1",
+				baseUrl: "https://stt.example.com/v1",
+				apiKeyEnv: "MY_STT_KEY",
+			},
+			env: { MY_STT_KEY: "secret" },
+		});
+		expect(custom?.model).toBe("my-asr-v1");
+
+		const p1 = new AudioTranscriptionParser({ transcriber: vi.fn(), model: "qwen/qwen3-asr-1.7b" });
+		const p2 = new AudioTranscriptionParser({ transcriber: vi.fn(), model: "nvidia/nemotron-3.5-transcribe" });
+		expect(p1.version).not.toBe(p2.version);
 	});
 });
 

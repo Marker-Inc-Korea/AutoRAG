@@ -1819,10 +1819,10 @@ export function normalizeAudioParseConfig(raw: unknown, path = "audioParse"): Au
 	const provider =
 		obj.provider === undefined
 			? undefined
-			: obj.provider === "dazzi" || obj.provider === "openrouter"
-				? obj.provider
+			: typeof obj.provider === "string" && obj.provider.trim() !== ""
+				? obj.provider.trim()
 				: (() => {
-						throw new ConfigError(`Config field '${path}.provider' must be "dazzi" or "openrouter"`);
+						throw new ConfigError(`Config field '${path}.provider' must be a non-empty string`);
 					})();
 	const model =
 		obj.model === undefined

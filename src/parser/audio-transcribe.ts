@@ -11,6 +11,110 @@ export const DEFAULT_AUDIO_MAX_DURATION_SEC = 14_400;
 export const DEFAULT_AUDIO_SEGMENT_CONCURRENCY = 3;
 export const DEFAULT_AUDIO_HTTP_TIMEOUT_MS = 120_000;
 
+export interface AudioTranscriptionModelSpec {
+	readonly provider: string;
+	readonly id: string;
+	readonly label: string;
+}
+
+export interface AudioTranscriptionProviderSpec {
+	readonly id: string;
+	readonly defaultBaseUrl: string;
+	readonly defaultApiKeyEnv?: string;
+	readonly sendZdr?: boolean;
+	readonly models: readonly AudioTranscriptionModelSpec[];
+}
+
+export const AUDIO_TRANSCRIPTION_PROVIDERS: Readonly<Record<string, AudioTranscriptionProviderSpec>> = {
+	dazzi: {
+		id: "dazzi",
+		defaultBaseUrl: "https://api.dazziapp.com/v1",
+		models: [
+			{ provider: "dazzi", id: "qwen/qwen3-asr-1.7b", label: "Qwen3 ASR 1.7B" },
+			{ provider: "dazzi", id: "google/stt-v2-standard", label: "Google STT V2 Standard" },
+		],
+	},
+	openrouter: {
+		id: "openrouter",
+		defaultBaseUrl: "https://openrouter.ai/api/v1",
+		defaultApiKeyEnv: "OPENROUTER_API_KEY",
+		sendZdr: true,
+		models: [
+			{ provider: "openrouter", id: "qwen/qwen3-asr-1.7b", label: "Qwen3 ASR 1.7B" },
+			{ provider: "openrouter", id: "qwen/qwen3-asr-0.6b", label: "Qwen3 ASR 0.6B" },
+			{ provider: "openrouter", id: "nvidia/nemotron-3.5-transcribe", label: "Nemotron 3.5 Transcribe" },
+			{ provider: "openrouter", id: "microsoft/mai-transcribe-2.5", label: "MAI-Transcribe 2.5" },
+			{ provider: "openrouter", id: "mistralai/voxtral-small-transcribe-3-0", label: "Voxtral Small Transcribe 3" },
+			{ provider: "openrouter", id: "mistralai/voxtral-mini-transcribe-3-0", label: "Voxtral Mini Transcribe 3" },
+			{ provider: "openrouter", id: "elevenlabs/scribe-v2", label: "ElevenLabs Scribe v2" },
+			{ provider: "openrouter", id: "openai/whisper-large-v3-turbo", label: "Whisper Large v3 Turbo" },
+			{ provider: "openrouter", id: "openai/whisper-large-v3", label: "Whisper Large v3" },
+			{ provider: "openrouter", id: "deepgram/nova-3", label: "Deepgram Nova-3" },
+		],
+	},
+	openai: {
+		id: "openai",
+		defaultBaseUrl: "https://api.openai.com/v1",
+		defaultApiKeyEnv: "OPENAI_API_KEY",
+		models: [
+			{ provider: "openai", id: "gpt-4o-mini-transcribe", label: "GPT-4o Mini Transcribe" },
+			{ provider: "openai", id: "gpt-4o-transcribe", label: "GPT-4o Transcribe" },
+			{ provider: "openai", id: "whisper-1", label: "Whisper 1" },
+		],
+	},
+	groq: {
+		id: "groq",
+		defaultBaseUrl: "https://api.groq.com/openai/v1",
+		defaultApiKeyEnv: "GROQ_API_KEY",
+		models: [
+			{ provider: "groq", id: "whisper-large-v3-turbo", label: "Whisper Large v3 Turbo" },
+			{ provider: "groq", id: "whisper-large-v3", label: "Whisper Large v3" },
+		],
+	},
+	mistral: {
+		id: "mistral",
+		defaultBaseUrl: "https://api.mistral.ai/v1",
+		defaultApiKeyEnv: "MISTRAL_API_KEY",
+		models: [
+			{ provider: "mistral", id: "voxtral-mini-latest", label: "Voxtral Mini Transcribe" },
+			{ provider: "mistral", id: "voxtral-small-latest", label: "Voxtral Small Transcribe" },
+		],
+	},
+};
+
+const AUDIO_TRANSCRIPTION_MODEL_ID_PATTERN =
+	/(?:^|[/_-])(?:whisper|asr|transcribe|scribe-v\d|parakeet|chirp|stt|nova-3)(?:$|[/_.-])/iu;
+
+export function isAudioTranscriptionModelId(modelId: string): boolean {
+	return AUDIO_TRANSCRIPTION_MODEL_ID_PATTERN.test(modelId.trim());
+}
+
+export function audioTranscriptionProviderSpec(providerId: string): AudioTranscriptionProviderSpec | undefined {
+	return AUDIO_TRANSCRIPTION_PROVIDERS[providerId];
+}
+
+export function audioTranscriptionModelsFor(
+	providerId: string,
+	discoveredModels: readonly {
+		readonly id: string;
+		readonly name?: string;
+		readonly outputModalities?: readonly string[];
+	}[] = [],
+): readonly AudioTranscriptionModelSpec[] {
+	const curated = AUDIO_TRANSCRIPTION_PROVIDERS[providerId]?.models ?? [];
+	const seen = new Set(curated.map((m) => m.id));
+	const out: AudioTranscriptionModelSpec[] = [...curated];
+	for (const candidate of discoveredModels) {
+		if (seen.has(candidate.id)) continue;
+		const isTranscriptionOutput = candidate.outputModalities?.includes("transcription") === true;
+		if (isTranscriptionOutput || isAudioTranscriptionModelId(candidate.id)) {
+			seen.add(candidate.id);
+			out.push({ provider: providerId, id: candidate.id, label: candidate.name ?? candidate.id });
+		}
+	}
+	return out;
+}
+
 export interface AudioVadOptions {
 	readonly enabled?: boolean;
 	readonly noiseDb?: number;
@@ -460,7 +564,7 @@ export async function transcribeMediaFile(
 
 export class AudioTranscriptionParser extends Parser {
 	readonly name = "audio-transcription";
-	readonly version = "1";
+	override readonly version: string;
 	readonly extensions: readonly string[];
 	override readonly readsBytes = false;
 	private readonly options: AudioTranscriptionParserOptions;
@@ -468,6 +572,9 @@ export class AudioTranscriptionParser extends Parser {
 	constructor(options: AudioTranscriptionParserOptions) {
 		super();
 		this.options = options;
+		const modelId = options.model ?? DEFAULT_AUDIO_TRANSCRIPTION_MODEL;
+		const vadFlag = options.vad?.enabled === false ? "novad" : "vad";
+		this.version = `1:${modelId}:${vadFlag}`;
 		this.extensions =
 			options.includeVideo === false
 				? [...STANDALONE_AUDIO_EXTENSIONS]
