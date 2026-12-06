@@ -136,7 +136,6 @@ function buildAgent(options: Partial<AutoRAGAgentOptions> & { rerankUrl: AutoRAG
 		memoryPath: join(root, "memory.json"),
 		workspacePath: root,
 		minSync: { autoInstall: false },
-		jikji: false,
 		memoryEmbedder: false,
 		jev: baselineJev(),
 		model,

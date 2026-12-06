@@ -122,7 +122,7 @@ model = lgb.train({"objective": "lambdarank", "metric": "ndcg", "eval_at": [1, 3
 
 - Labels come from one model's citations and one judge; they inherit both models' biases. `judgments` records when Jev
   did not judge so those runs can be filtered.
-- Local files the model opened with `bash` and Jikji path hints are not candidates: they carry no channel score.
+- Local files the model opened with `bash` are not candidates: they carry no channel score.
 - Per-channel features are only as rich as each backend reports. MinSync `hybrid` (used by `search_all_documents`)
   reports one fused score; dense and SPLADE are separate only where they are queried separately.
 - The serving model is trained only on the features that exist right after the baseline rerank (see below), so it

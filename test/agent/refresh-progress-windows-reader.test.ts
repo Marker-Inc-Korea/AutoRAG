@@ -29,7 +29,6 @@ describe.runIf(process.platform === "win32")("refresh() with a concurrent reader
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			minSync: { autoInstall: false },

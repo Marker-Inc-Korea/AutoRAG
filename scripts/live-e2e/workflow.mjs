@@ -18,9 +18,6 @@ export function buildLiveStackOptions(root, workspace) {
 		searchPaths: [join(resolve(root), "corpus")],
 		workspacePath: resolve(workspace),
 		memoryPath: join(resolve(workspace), "memory.json"),
-		// Never let E2E write .jikji state into the shared corpus root or
-		// trigger a jikji/cargo install mid-run: the corpus root is immutable.
-		jikji: false,
 		// AutoRAG owns no embedding model. MinSync's native Qwen3 does the embedding: through a running
 		// im-not-llm `inl serve` daemon when one answers (a compatible `minsync serve` works too), in-process otherwise.
 		minSync: {

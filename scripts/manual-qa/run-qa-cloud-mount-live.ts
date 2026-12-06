@@ -260,7 +260,6 @@ async function runWindows(): Promise<void> {
 			everything: false,
 			fsearch: false,
 			// Same placeholder-unaware readers the macOS branch turns off (issue #2043 item 4).
-			jikji: false,
 			excludeExactDuplicates: false,
 		});
 		const first = await agent.refresh(true, { methods: ["parsed", "minsync"] });

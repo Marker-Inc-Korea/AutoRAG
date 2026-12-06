@@ -28,7 +28,6 @@ describe("lite report bridge", () => {
 					workspacePath: root,
 					memoryPath,
 					minSync: { autoInstall: false },
-					jikji: false,
 				}),
 			);
 			writeFileSync(reportPath, "{not-json");
@@ -67,7 +66,6 @@ describe("lite report bridge", () => {
 					workspacePath: root,
 					memoryPath,
 					minSync: { autoInstall: false },
-					jikji: false,
 				}),
 			);
 			writeFileSync(

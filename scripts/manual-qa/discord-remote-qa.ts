@@ -120,7 +120,6 @@ async function orchestrate(): Promise<number> {
 			workspacePath: root,
 			memoryPath: join(autoragHome, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			jev: { backend: "openrouter" },
 			model: { provider: "qamodel", id: "qa-model", baseUrl: `http://127.0.0.1:${modelPort}/v1`, apiKeyEnv: "QAMODEL_API_KEY" },
 		}),

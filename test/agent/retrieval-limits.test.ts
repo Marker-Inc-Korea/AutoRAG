@@ -11,8 +11,6 @@ import type { RetrievalMethod, RetrievalOptions, RetrievalResult } from "../../s
 /** Bench-only view of the agent's private baseline builder, registry, and MinSync method. */
 type AgentInternals = {
 	minSyncMethod: unknown;
-	jikjiClient: unknown;
-	findJikji: (query: string, opts?: { readonly topK?: number }) => Promise<unknown>;
 	getMethodRegistry: () => { register(method: RetrievalMethod): void };
 	getRetrievalEngine: () => {
 		retrieve(query: string, options?: RetrievalOptions): Promise<{ results: RetrievalResult[] }>;
@@ -58,7 +56,6 @@ function agentWith(limits?: AutoRAGRetrievalLimits, extra: Partial<AutoRAGAgentO
 		workspacePath: root,
 		memoryPath: join(root, "memory.json"),
 		minSync: { autoInstall: false },
-		jikji: false,
 		...(limits === undefined ? {} : { limits }),
 		...extra,
 	});
@@ -157,21 +154,14 @@ describe("AutoRAGAgent retrieval limits", () => {
 	});
 
 	describe("without a reranker the fast-answer baseline asks every source for its own top 10", () => {
-		it("asks Jikji, MinSync, and a datasource for 10 hits each", async () => {
+		it("asks MinSync and a datasource for 10 hits each", async () => {
 			const internals = agentWith(undefined, { datasourceSkills: [fakeSkill("ds1", 30, 1)] });
 			const seenMinSyncTopK: number[] = [];
-			const seenJikjiTopK: number[] = [];
 			injectMinSync(internals, 30, seenMinSyncTopK);
-			internals.jikjiClient = {};
-			internals.findJikji = async (_query, opts) => {
-				seenJikjiTopK.push(opts?.topK ?? 0);
-				return { answerPack: { answerPaths: ["/p/1"] } };
-			};
 
 			const context = await internals.prefetchInitialRetrievalContext("query", ["query"], {}, ["ds1"]);
 
 			expect(seenMinSyncTopK).toEqual([10]);
-			expect(seenJikjiTopK).toEqual([10]);
 			const datasourceSection = context.split(/\n\n(?=\S)/u).find((part) => part.startsWith("Datasource initial"));
 			expect((datasourceSection?.match(/^\[e\d+\]/gmu) ?? []).length).toBe(10);
 		});
@@ -241,7 +231,6 @@ describe("AutoRAGAgent retrieval limits", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				jikji: false,
 				rerank: { provider: "dazzi" },
 			});
 
@@ -260,7 +249,6 @@ describe("AutoRAGAgent retrieval limits", () => {
 					workspacePath: root,
 					memoryPath: join(root, "memory.json"),
 					minSync: { autoInstall: false },
-					jikji: false,
 					...(rerank === undefined ? {} : { rerank }),
 				});
 
@@ -361,20 +349,6 @@ describe("AutoRAGAgent retrieval limits", () => {
 
 		expect(specs).toHaveLength(1);
 		expect(specs[0]?.instanceScopes).toHaveLength(2);
-	});
-
-	it("forwards prefetch.jikjiTopK to Jikji find", async () => {
-		const internals = agentWith({ prefetch: { jikjiTopK: 12 } });
-		const seenTopK: number[] = [];
-		internals.jikjiClient = {};
-		internals.findJikji = async (_query, opts) => {
-			seenTopK.push(opts?.topK ?? 0);
-			return { answerPack: { answerPaths: ["/p/1", "/p/2"] } };
-		};
-
-		await internals.prefetchInitialRetrievalContext("query", ["query"], {});
-
-		expect(seenTopK).toEqual([12]);
 	});
 
 	it("passes mergedEvidenceCeiling to the standalone retrieval engine", async () => {

@@ -49,7 +49,6 @@ function makeAgent(): AutoRAGAgent {
 		searchPaths: [docs],
 		memoryPath: join(root, "memory.json"),
 		workspacePath: root,
-		jikji: false,
 		everything: false,
 		fsearch: false,
 		minSync: { autoInstall: false },

@@ -127,7 +127,7 @@ export async function runIndex(ctx: CommandContext): Promise<number> {
  * - `minsync` → reset MINSYNC_SUBDIR, refresh with minsync (+ parsed)
  * - `parsed` → reset PARSED_MIRROR_SUBDIR, refresh with parsed only
  * - `all` or undefined → all three dirs + full refresh
- * - `datasources`/`jikji` → no dirs to reset, but included in refresh methods
+ * - `datasources` → no dirs to reset, but included in refresh methods
  */
 function resolveResetScope(methods: readonly RefreshMethod[] | undefined): {
 	targetNames: readonly string[];
@@ -156,7 +156,7 @@ function resolveResetScope(methods: readonly RefreshMethod[] | undefined): {
 		} else if (m === "minsync") {
 			addTarget("minsync", MINSYNC_SUBDIR);
 		}
-		// datasources/jikji have no reset dir but are valid refresh methods.
+		// datasources has no reset dir but is a valid refresh method.
 	}
 	return {
 		targetNames: names,

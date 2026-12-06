@@ -103,7 +103,6 @@ try {
 		workspacePath: tmpRoot,
 		memoryPath: join(autoragHome, "memory.json"),
 		minSync: { autoInstall: false },
-		jikji: false,
 		everything: false,
 		fsearch: false,
 	});

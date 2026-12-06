@@ -26,7 +26,6 @@ function makeAgent(): AutoRAGAgent {
 		workspacePath: tmpDir,
 		memoryPath: join(tmpDir, "memory.json"),
 		minSync: { autoInstall: false },
-		jikji: false,
 		webSearch: false,
 	});
 }

@@ -47,7 +47,6 @@ describe("AutoRAGAgent searchDocuments", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
-			jikji: false,
 			jev: baselineJev(),
 		});
 
@@ -85,7 +84,6 @@ describe("AutoRAGAgent searchDocuments", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
-			jikji: false,
 			jev: baselineJev(),
 		});
 
@@ -100,7 +98,6 @@ describe("AutoRAGAgent searchDocuments", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
-			jikji: false,
 			jev: baselineJev(),
 		});
 
@@ -115,7 +112,6 @@ describe("AutoRAGAgent searchDocuments", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
-			jikji: false,
 			jev: baselineJev(),
 		});
 
@@ -128,7 +124,6 @@ describe("AutoRAGAgent searchDocuments", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
-			jikji: false,
 			jev: baselineJev(),
 			startupDiagnostics: [
 				{
@@ -173,7 +168,6 @@ describe("AutoRAGAgent searchDocuments", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
-			jikji: false,
 			jev: baselineJev(),
 		});
 
@@ -206,7 +200,6 @@ describe("AutoRAGAgent searchDocuments", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
-			jikji: false,
 			jev: baselineJev(),
 		});
 

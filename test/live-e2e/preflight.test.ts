@@ -21,7 +21,6 @@ const optionalBinaries = Object.freeze({
 	discrawl: false,
 	mailcrawl: false,
 	wombat: false,
-	jikji: false,
 	minsync: false,
 });
 

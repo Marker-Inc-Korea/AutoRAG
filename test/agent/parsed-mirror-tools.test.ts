@@ -513,7 +513,6 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 			workspacePath: workspace,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			jev: { backend: jev },
 		});
 

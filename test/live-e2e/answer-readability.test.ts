@@ -78,7 +78,6 @@ describe.skipIf(!LIVE)("answer readability, live model", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false, binaryPath: realMinSync() },
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			webSearch: false,

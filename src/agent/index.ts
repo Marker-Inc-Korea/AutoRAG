@@ -57,15 +57,6 @@ export {
 	JEV_TOOL_NAME,
 	type JevToolOptions,
 } from "./jev-extension.ts";
-export {
-	createJikjiFindTool,
-	JIKJI_FIND_TOOL_NAME,
-	type JikjiFindDetails,
-	type JikjiFindPerRootPolicy,
-	type JikjiFindProvider,
-	type JikjiFindProviderResult,
-	type MergedJikjiPolicy,
-} from "./jikji-find-tool.ts";
 export type {
 	AutoRAGEmittedResult,
 	AutoRAGMappingEntry,

@@ -123,7 +123,6 @@ describe.skipIf(!LIVE)("learning-to-rank training and serving, live stack", () =
 					minSync: { autoInstall: false, binaryPath: realMinSync() },
 					jev: { backend: "openrouter" },
 					rerank: { provider: "openrouter", model: RERANK_MODEL },
-					jikji: false,
 					everything: false,
 					fsearch: false,
 					webSearch: false,

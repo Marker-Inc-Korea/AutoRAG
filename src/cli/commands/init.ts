@@ -136,7 +136,6 @@ export async function runInit(ctx: CommandContext): Promise<number> {
 			partial.model ??= legacy.model;
 			partial.languages ??= legacy.languages;
 			partial.minSync ??= legacy.minSync;
-			partial.jikji ??= legacy.jikji;
 			partial.parserOptions ??= legacy.parserOptions;
 			partial.dupey ??= legacy.dupey;
 			partial.excludeExactDuplicates ??= legacy.excludeExactDuplicates;

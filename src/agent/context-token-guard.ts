@@ -17,7 +17,6 @@ export const MAX_OUTPUT_TOKENS = 32_000;
 const GUARD_MARKER = "[AutoRAG context guard: omitted context to stay within the model context budget.]";
 const RETRIEVAL_TOOL_PREFIX = "search_datasource_";
 const RETRIEVAL_TOOL_NAMES: Record<string, true> = {
-	jikji_find: true,
 	search_all_documents: true,
 	semantic_search_local_docs: true,
 	search_single_datasource_documents: true,
@@ -372,12 +371,6 @@ function parseCandidateSection(message: AgentMessage, text: string): CandidateSe
 	const isRetrieval =
 		RETRIEVAL_TOOL_NAMES[message.toolName] === true || message.toolName.startsWith(RETRIEVAL_TOOL_PREFIX);
 	if (!isRetrieval) return undefined;
-	if (message.toolName === "jikji_find") {
-		const directiveStart = text.indexOf("\n\ndirective:");
-		return splitCandidates(text, 0, directiveStart >= 0 ? directiveStart : text.length, {
-			pattern: /^- [^\n]*(?:\n|$)/gmu,
-		});
-	}
 	const diagnosticsStart = text.indexOf("\n\nDiagnostics:");
 	return splitCandidates(text, 0, diagnosticsStart >= 0 ? diagnosticsStart : text.length);
 }
@@ -392,7 +385,7 @@ function findBaselineSectionEnd(text: string, startIndex: number): number {
 }
 
 /**
- * A baseline that was not reranked lists each source (Jikji, MinSync, datasources,
+ * A baseline that was not reranked lists each source (MinSync, datasources,
  * web) under its own "... initial candidates:" heading, every list in its own
  * retrieval order. The heading ends the previous chunk's text; it belongs to the next list.
  */

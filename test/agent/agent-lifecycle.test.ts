@@ -31,7 +31,6 @@ describe("AutoRAGAgent lifecycle", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
-			jikji: false,
 			jev: baselineJev(),
 		});
 		const events: string[] = [];

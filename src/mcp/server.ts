@@ -221,7 +221,7 @@ const refreshInput = z
 	.strictObject({
 		force: z.boolean().optional(),
 		methods: z
-			.array(z.enum(["parsed", "minsync", "datasources", "jikji", "everything", "fsearch"]))
+			.array(z.enum(["parsed", "minsync", "datasources", "everything", "fsearch"]))
 			.min(1)
 			.optional(),
 	})

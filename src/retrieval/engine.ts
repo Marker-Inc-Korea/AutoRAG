@@ -108,7 +108,7 @@ export interface RetrievalEngineOptions {
  *   results  = merger.merge(filtered, { topK, dedup, recordCut })
  * ```
  *
- * The engine does NOT handle refresh lifecycle, MinSync sync, Jikji, or
+ * The engine does NOT handle refresh lifecycle, MinSync sync, or
  * agent-level concerns. It is purely the single shared retrieval composition core.
  */
 export class RetrievalEngine {

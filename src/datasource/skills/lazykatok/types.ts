@@ -12,9 +12,8 @@ import type { EmbeddingEndpointSource } from "../../embedding-env.ts";
 export type LazykatokSearchMode = "semantic" | "keyword" | "hybrid";
 
 /**
- * Configuration for {@link LazykatokClient}. All fields optional; sensible defaults
- * mirror the jikji client. The client spawns the `lazykatok` binary as a child
- * process — it never opens the KakaoTalk database directly.
+ * Configuration for {@link LazykatokClient}. All fields optional. The client
+ * spawns the `lazykatok` binary as a child process — it never opens the KakaoTalk database directly.
  */
 export interface LazykatokOptions {
 	/** Explicit path to the `lazykatok` binary. Defaults to a bare `lazykatok` PATH lookup. */

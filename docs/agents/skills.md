@@ -127,5 +127,4 @@ and add its URL.
 Safety rules every skill states: setup, indexing, and refresh never move, rename,
 edit, or delete source documents; never permanently delete (OS trash only); never
 print or leak credential values (record environment-variable names instead); and
-index artifacts go only under the workspace `.autorag/` directory and Jikji's
-central store.
+index artifacts go only under the workspace `.autorag/` directory.

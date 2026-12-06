@@ -59,7 +59,6 @@ function writeConfig(minSync: unknown = { autoInstall: false }): void {
 		searchPaths: ["docs"],
 		workspacePath: root,
 		memoryPath: join(root, "memory.json"),
-		jikji: false,
 		everything: false,
 		fsearch: false,
 	};

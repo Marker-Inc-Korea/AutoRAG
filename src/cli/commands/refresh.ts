@@ -6,7 +6,7 @@ import type { CommandContext } from "./types.ts";
 
 /**
  * `autorag refresh` — parse configured search paths and resync every active
- * index (parsed mirror, MinSync, datasources, jikji, and Everything on Windows). Model-free: no LLM
+ * index (parsed mirror, MinSync, datasources, Everything on Windows, and FSearch on macOS/Linux). Model-free: no LLM
  * is constructed. Output is rendered through the path-opaque refresh renderer;
  * the raw result (which carries absolute `indexPath`) is never printed.
  *
@@ -41,16 +41,7 @@ export async function runRefresh(ctx: CommandContext): Promise<number> {
 }
 
 /** All method names accepted by `--method`. `visual` is Stage 2 opt-in and never included in `all`. */
-const ALL_METHOD_NAMES = [
-	"all",
-	"minsync",
-	"parsed",
-	"visual",
-	"datasources",
-	"jikji",
-	"everything",
-	"fsearch",
-] as const;
+const ALL_METHOD_NAMES = ["all", "minsync", "parsed", "visual", "datasources", "everything", "fsearch"] as const;
 
 /**
  * Parse a `--method` CSV flag into a sorted set of `RefreshMethod` values.
@@ -72,18 +63,10 @@ export function parseMethodFlag(flag: string | boolean | undefined): readonly Re
 		}
 	}
 	if (entries.includes("all")) {
-		return ["parsed", "minsync", "datasources", "jikji", "everything", "fsearch"] as const;
+		return ["parsed", "minsync", "datasources", "everything", "fsearch"] as const;
 	}
 	// Preserve canonical order, deduplicate.
-	const order: readonly RefreshMethod[] = [
-		"parsed",
-		"visual",
-		"minsync",
-		"datasources",
-		"jikji",
-		"everything",
-		"fsearch",
-	];
+	const order: readonly RefreshMethod[] = ["parsed", "visual", "minsync", "datasources", "everything", "fsearch"];
 	const seen = new Set<RefreshMethod>();
 	for (const m of order) {
 		if (entries.includes(m)) seen.add(m);

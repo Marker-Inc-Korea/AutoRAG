@@ -115,11 +115,11 @@ autorag setup --format json
 autorag refresh [flags]
 ```
 
-Parses configured search paths, then resyncs the parsed mirror, MinSync, datasources, Jikji, and the platform file-name index. Model-free: no LLM is constructed.
+Parses configured search paths, then resyncs the parsed mirror, MinSync, datasources, and the platform file-name index. Model-free: no LLM is constructed.
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
-| `--method <csv>` | `minsync,parsed,datasources,jikji,everything,fsearch,all` | all | Restrict the run; `all` expands to every method |
+| `--method <csv>` | `minsync,parsed,datasources,everything,fsearch,all` | all | Restrict the run; `all` expands to every method |
 | `--force` | boolean | off | Re-index even when the mirror looks unchanged |
 | `--retry-failed` | boolean | off | Retry files whose parse or read failed earlier, once, even if unchanged |
 

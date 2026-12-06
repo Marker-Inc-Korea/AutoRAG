@@ -42,7 +42,6 @@ function makeAgent(options: {
 		searchPaths: [docs],
 		memoryPath: join(root, "memory.json"),
 		workspacePath: root,
-		jikji: false,
 		everything: false,
 		fsearch: false,
 		minSync: { binaryPath: options.binary, workspacePath: options.workspacePath, autoInstall: false },

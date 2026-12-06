@@ -53,7 +53,6 @@ async function openSession(mode: PermissionMode, responses: FauxResponseStep[]) 
 		workspacePath: root,
 		memoryPath: join(root, "memory.json"),
 		minSync: { autoInstall: false },
-		jikji: false,
 		piAgentDir: agentDir,
 		piSessionDir: join(root, "sessions"),
 		permissionMode: mode,

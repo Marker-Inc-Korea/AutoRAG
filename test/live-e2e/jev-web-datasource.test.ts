@@ -86,7 +86,6 @@ describe.skipIf(!LIVE)("live: Jev offers the public web as a datasource and pref
 			minSync: { autoInstall: false },
 			everything: false,
 			fsearch: false,
-			jikji: false,
 		});
 	});
 	afterAll(() => rmSync(root, { recursive: true, force: true }));

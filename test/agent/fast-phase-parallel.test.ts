@@ -57,7 +57,6 @@ function agentOptions(
 		memoryPath: join(root, "memory.json"),
 		model,
 		jev: baselineJev(),
-		jikji: false,
 		everything: false,
 		fsearch: false,
 		dupey: false,

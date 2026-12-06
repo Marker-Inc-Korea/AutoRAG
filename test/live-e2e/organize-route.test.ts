@@ -66,7 +66,6 @@ describe.skipIf(!LIVE)("live: Jev routes file organization and other actions, an
 			jev: { backend: "openrouter" },
 			everything: false,
 			fsearch: false,
-			jikji: false,
 			webSearch: false,
 		} as never);
 	});

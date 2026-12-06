@@ -91,7 +91,6 @@ async function telegramAgent(answer: string) {
 		workspacePath: root,
 		memoryPath: join(root, "memory.json"),
 		minSync: { autoInstall: false },
-		jikji: false,
 		piAgentDir: agentDir,
 		piSessionDir: join(root, "sessions"),
 		telegram: true,
@@ -170,7 +169,6 @@ describe("Telegram remote control of the librarian", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory-off.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			piAgentDir: agentDir,
 			piSessionDir: join(root, "sessions-off"),
 		});
