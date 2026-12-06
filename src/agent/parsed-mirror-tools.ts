@@ -912,49 +912,79 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 	const traceResults: SearchDocumentRetrievalTraceResult[] = [];
 	let linesTruncated = false;
 
-	for (const [blockIndex, block] of blocks.entries()) {
-		if (!matchedSources.has(block.sourcePath)) {
-			matchedSources.add(block.sourcePath);
-			if (isMirrorStale(block.sourcePath, block.mirrorPath)) staleSources.add(block.sourcePath);
+	const groupedBySource = new Map<string, typeof blocks>();
+	for (const block of blocks) {
+		const list = groupedBySource.get(block.sourcePath);
+		if (list !== undefined) list.push(block);
+		else groupedBySource.set(block.sourcePath, [block]);
+	}
+
+	let globalBlockIndex = 0;
+	for (const [sourcePath, fileBlocks] of groupedBySource) {
+		if (!matchedSources.has(sourcePath)) {
+			matchedSources.add(sourcePath);
+			const firstMirrorPath = fileBlocks[0]?.mirrorPath;
+			if (firstMirrorPath !== undefined && isMirrorStale(sourcePath, firstMirrorPath)) {
+				staleSources.add(sourcePath);
+			}
 		}
-		const firstLine = block.rows[0]?.lineNumber ?? 1;
-		const lastLine = block.rows[block.rows.length - 1]?.lineNumber ?? firstLine;
-		const matchedRows = block.rows.filter((row) => row.isMatch);
-		const matchStart = matchedRows[0]?.lineNumber ?? firstLine;
-		const matchEnd = matchedRows[matchedRows.length - 1]?.lineNumber ?? lastLine;
-		const loc = options.mapper.locateLine(block.mirrorPath, matchStart, matchEnd);
-		const snippet = block.rows.map((row) => row.text).join("\n");
-		const evidenceId = options.ledger?.register({
-			method: "grep",
-			source: block.sourcePath,
-			content: snippet,
-			lineNumber: firstLine,
-			lineEnd: lastLine,
-			...(loc?.pageStart !== undefined && loc?.pageEnd !== undefined
-				? { pageStart: loc.pageStart, pageEnd: loc.pageEnd }
-				: {}),
-			...(loc?.section !== undefined ? { section: loc.section } : {}),
-		});
-		traceResults.push({
-			source: block.sourcePath,
-			excerpt: snippet.slice(0, 400),
-			score: 1 / (blockIndex + 1),
-		});
-		const locLabel = describeLocation({
-			...(loc?.pageStart !== undefined ? { pageStart: loc.pageStart, pageEnd: loc.pageEnd } : {}),
-			...(loc?.section !== undefined ? { section: loc.section } : {}),
-		});
-		const headerParts = [
-			...(evidenceId !== undefined ? [`[${evidenceId}]`] : []),
-			block.sourcePath,
-			...(locLabel !== undefined ? [`(${locLabel})`] : []),
-		];
-		outputLines.push(headerParts.join(" "));
-		for (const row of block.rows) {
-			const { text, wasTruncated } = truncateLine(row.text, GREP_MAX_LINE_LENGTH);
-			if (wasTruncated) linesTruncated = true;
-			const sepChar = row.isMatch ? ":" : "-";
-			outputLines.push(`  L${row.lineNumber}${sepChar} ${text}`);
+
+		const isGroupedFile = fileBlocks.length > 1;
+		if (isGroupedFile) outputLines.push(sourcePath);
+		let prevLocLabel: string | undefined;
+
+		for (const block of fileBlocks) {
+			const blockIndex = globalBlockIndex++;
+			const firstLine = block.rows[0]?.lineNumber ?? 1;
+			const lastLine = block.rows[block.rows.length - 1]?.lineNumber ?? firstLine;
+			const matchedRows = block.rows.filter((row) => row.isMatch);
+			const matchStart = matchedRows[0]?.lineNumber ?? firstLine;
+			const matchEnd = matchedRows[matchedRows.length - 1]?.lineNumber ?? lastLine;
+			const loc = options.mapper.locateLine(block.mirrorPath, matchStart, matchEnd);
+			const snippet = block.rows.map((row) => row.text).join("\n");
+			const evidenceId = options.ledger?.register({
+				method: "grep",
+				source: block.sourcePath,
+				content: snippet,
+				lineNumber: firstLine,
+				lineEnd: lastLine,
+				...(loc?.pageStart !== undefined && loc?.pageEnd !== undefined
+					? { pageStart: loc.pageStart, pageEnd: loc.pageEnd }
+					: {}),
+				...(loc?.section !== undefined ? { section: loc.section } : {}),
+			});
+			traceResults.push({
+				source: block.sourcePath,
+				excerpt: snippet.slice(0, 400),
+				score: 1 / (blockIndex + 1),
+			});
+			const locLabel = describeLocation({
+				...(loc?.pageStart !== undefined ? { pageStart: loc.pageStart, pageEnd: loc.pageEnd } : {}),
+				...(loc?.section !== undefined ? { section: loc.section } : {}),
+			});
+			if (isGroupedFile) {
+				const showLoc = locLabel !== undefined && locLabel !== prevLocLabel;
+				const subHeaderParts = [
+					...(evidenceId !== undefined ? [`[${evidenceId}]`] : []),
+					...(showLoc ? [`(${locLabel})`] : []),
+				];
+				if (subHeaderParts.length > 0) outputLines.push(`  ${subHeaderParts.join(" ")}`);
+				prevLocLabel = locLabel;
+			} else {
+				const headerParts = [
+					...(evidenceId !== undefined ? [`[${evidenceId}]`] : []),
+					block.sourcePath,
+					...(locLabel !== undefined ? [`(${locLabel})`] : []),
+				];
+				outputLines.push(headerParts.join(" "));
+			}
+			const lineIndent = isGroupedFile ? "    " : "  ";
+			for (const row of block.rows) {
+				const { text, wasTruncated } = truncateLine(row.text, GREP_MAX_LINE_LENGTH);
+				if (wasTruncated) linesTruncated = true;
+				const sepChar = row.isMatch ? ":" : "-";
+				outputLines.push(`${lineIndent}L${row.lineNumber}${sepChar} ${text}`);
+			}
 		}
 	}
 

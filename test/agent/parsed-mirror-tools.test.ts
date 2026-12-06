@@ -306,6 +306,63 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 		expect(derived.details.mapping.map((m) => m.source).sort()).toEqual([resolve(pdf), resolve(hwp)].sort());
 	});
 
+	it("groups multiple non-contiguous matches from the same file under one absolute path header", async () => {
+		const pdf = join(docs, "contracts", "long-agreement-with-repeated-matches.pdf");
+		writeFileSync(pdf, Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00]));
+		stageMirror(
+			[docs],
+			pdf,
+			[
+				"# Master Agreement",
+				"## Section A",
+				"First payroll clause here.",
+				"filler 1",
+				"filler 2",
+				"filler 3",
+				"Second payroll clause in same section.",
+				"filler 4",
+				"filler 5",
+				"## Section B",
+				"Third payroll clause in section B.",
+			].join("\n"),
+			{
+				mode: "layout",
+				pageCount: 2,
+				spans: [
+					{ page: 1, lineStart: 1, lineEnd: 9 },
+					{ page: 2, lineStart: 10, lineEnd: 11 },
+				],
+			},
+		);
+
+		const ledger = new EvidenceLedger();
+		const tools = registerExtensionTools(
+			createParsedMirrorToolsExtension({
+				workspaceRoot: workspace,
+				searchPaths: [docs],
+				ledger,
+			}),
+		);
+		const grepTool = tools.get("grep");
+		expect(grepTool).toBeDefined();
+
+		const res = await grepTool!.execute("call-group", { pattern: "payroll" }, undefined, undefined, {
+			cwd: workspace,
+		} as never);
+		const text = res.content.find((c) => c.type === "text")?.text ?? "";
+		const absPdf = resolve(pdf);
+		const occurrences = text.split(absPdf).length - 1;
+		expect(occurrences).toBe(1);
+		expect(text).toContain("[e1]");
+		expect(text).toContain("[e2]");
+		expect(text).toContain("[e3]");
+		expect(text).toContain("L3: First payroll clause here.");
+		expect(text).toContain("L7: Second payroll clause in same section.");
+		expect(text).toContain("L11: Third payroll clause in section B.");
+		expect(text).toContain('section "Section A"');
+		expect(text).toContain('section "Section B"');
+	});
+
 	it("filters by original extension glob (*.pdf) on parsed mirrors", async () => {
 		const pdf = join(docs, "contracts", "one.pdf");
 		const hwp = join(docs, "contracts", "two.hwp");
