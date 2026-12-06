@@ -299,10 +299,14 @@ export class EverythingClient {
 			const wait = !this.trusted;
 			if (wait && (await this.ping(binaries.esPath)).code !== 0) return this.notRunning();
 			const timeoutMs = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-			const outcome =
+			const attempt = (waitForDatabase: boolean): Promise<EverythingSearchResult> =>
 				(this.options.excludeFolders?.length ?? 0) > 0
-					? await this.searchWithExclusions(binaries.esPath, request, timeoutMs, wait)
-					: await this.searchOnce(binaries.esPath, request, timeoutMs, wait);
+					? this.searchWithExclusions(binaries.esPath, request, timeoutMs, waitForDatabase)
+					: this.searchOnce(binaries.esPath, request, timeoutMs, waitForDatabase);
+			let outcome = await attempt(wait);
+			// No hits from a trusted instance may be one an outside restart left reloading its database, which ES answers
+			// with an empty list unless it is told to wait. It answered, so ask once more the waiting way; no ping needed.
+			if (!wait && outcome.ok && outcome.results.length === 0) outcome = await attempt(true);
 			this.trusted = outcome.ok;
 			return outcome;
 		});

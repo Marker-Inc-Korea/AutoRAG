@@ -350,13 +350,9 @@ describe("EverythingClient", () => {
 	});
 
 	it("pings once and trusts a verified instance for later searches", async () => {
-		const { client, calls } = fakeClient([
-			{ code: 0, stdout: "1.4.1.1032\r\n" },
-			{ code: 0, stdout: "[]" },
-			{ code: 0, stdout: "[]" },
-			{ code: 0, stdout: "[]" },
-		]);
-		for (let i = 0; i < 3; i++) expect(await client.search({ query: "a" })).toEqual({ ok: true, results: [] });
+		const hit = { code: 0, stdout: '[{"filename":"C:\\\\docs\\\\a.txt"}]' };
+		const { client, calls } = fakeClient([{ code: 0, stdout: "1.4.1.1032\r\n" }, hit, hit, hit]);
+		for (let i = 0; i < 3; i++) expect(await client.search({ query: "a" })).toMatchObject({ ok: true });
 		const pings = calls.filter((call) => call.args.includes("-get-everything-version"));
 		expect(pings).toHaveLength(1);
 		expect(calls).toHaveLength(4);
@@ -365,6 +361,27 @@ describe("EverythingClient", () => {
 		expect(searches[0]!.args).toContain("-timeout");
 		expect(searches[1]!.args).not.toContain("-timeout");
 		expect(searches[2]!.args).not.toContain("-timeout");
+	});
+
+	it("asks a trusted instance again, waiting for its database, when it finds nothing", async () => {
+		const hit = { code: 0, stdout: '[{"filename":"C:\\\\docs\\\\a.txt"}]' };
+		const { client, calls } = fakeClient([
+			{ code: 0, stdout: "1.4.1.1032\r\n" },
+			hit,
+			{ code: 0, stdout: "[]" },
+			hit,
+		]);
+		expect(await client.search({ query: "a" })).toMatchObject({ ok: true });
+		// The instance was restarted behind the client's back and is still loading: ES answers [] unless it waits.
+		const reloaded = await client.search({ query: "a" });
+		expect(reloaded).toMatchObject({ ok: true });
+		if (!reloaded.ok) throw new Error("expected success");
+		expect(reloaded.results).toHaveLength(1);
+		const searches = calls.filter((call) => call.args.includes("-json"));
+		expect(searches).toHaveLength(3);
+		expect(searches[1]!.args).not.toContain("-timeout");
+		expect(searches[2]!.args).toContain("-timeout");
+		expect(calls.filter((call) => call.args.includes("-get-everything-version"))).toHaveLength(1);
 	});
 
 	it("verifies the instance again after a failed search", async () => {
