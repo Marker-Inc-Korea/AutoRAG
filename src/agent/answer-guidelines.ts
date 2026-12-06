@@ -7,7 +7,7 @@
 
 /** A markdown image embed pointing at a real retrieved image source. */
 export const ANSWER_IMAGE_EMBED_RULE =
-	"**Images**: when a retrieved result is an image file (png, jpg, jpeg, gif, webp, svg, bmp, avif, heic, tiff) and showing it answers the question, embed it on its own line as `![short description](<absolute source path>) [eN]`. Use only real retrieved paths — never invent paths, use relative paths, or embed remote URLs.";
+	"**Images**: embed an image on its own line as `![short description](<absolute source path>) [eN]` only when displaying the picture itself answers the question; otherwise cite it normally (`[eN]` or path) without embedding. Images created by `image_generate` are already displayed automatically — state their saved path once without re-embedding `![...]`. Use only real local paths; never invent paths, use relative paths, or embed remote URLs.";
 
 /** Delta (verification) answers must not re-embed an image the first answer already showed. */
 export const ANSWER_IMAGE_DELTA_RULE = "Do not re-embed an image already shown in the first answer.";
