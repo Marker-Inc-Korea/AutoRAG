@@ -62,7 +62,6 @@ async function tui(responses: FauxResponseStep[]) {
 		workspacePath: root,
 		memoryPath: join(root, "memory.json"),
 		minSync: { autoInstall: false },
-		jikji: false,
 		piAgentDir: agentDir,
 		piSessionDir: join(root, "sessions"),
 		// The extra route sends the question straight to the model: no retrieval backend is involved.
@@ -268,7 +267,6 @@ describe("external MCP servers in headless AutoRAG searches", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			piAgentDir: agentDir,
 			piSessionDir: join(root, "sessions"),
 			jev: {

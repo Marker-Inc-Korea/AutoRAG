@@ -175,7 +175,6 @@ function agentWith(options: Partial<AutoRAGAgentOptions> & Pick<AutoRAGAgentOpti
 		memoryPath: join(root, "memory.json"),
 		workspacePath: root,
 		minSync: { autoInstall: false },
-		jikji: false,
 		memoryEmbedder: false,
 		persistPiSessions: false,
 		jev: baselineJev(),

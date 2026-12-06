@@ -63,7 +63,6 @@ async function session(script: Scripted) {
 		workspacePath: root,
 		memoryPath: join(root, "memory.json"),
 		minSync: { autoInstall: false },
-		jikji: false,
 		everything: false,
 		fsearch: false,
 		webSearch: false,

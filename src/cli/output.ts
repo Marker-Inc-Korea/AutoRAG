@@ -177,7 +177,6 @@ function renderStatusHuman(status: AutoRAGRefreshStatus, debug: boolean): string
 	const comps = status.components;
 	const compParts: string[] = [];
 	if (comps.minsync) compParts.push(`minsync=${comps.minsync}`);
-	if (comps.jikji) compParts.push(`jikji=${comps.jikji}`);
 	if (comps.datasources) compParts.push(`datasources=${comps.datasources}`);
 	if (comps.everything) compParts.push(`everything=${comps.everything}`);
 	if (comps.fsearch) compParts.push(`fsearch=${comps.fsearch}`);

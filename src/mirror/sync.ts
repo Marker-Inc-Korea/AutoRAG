@@ -75,9 +75,8 @@ export const DEFAULT_MAX_WALK_DEPTH = 64;
 export const DEFAULT_MIRROR_BATCH_SIZE = 25;
 
 /**
- * Files AutoRAG's own tooling writes into a search root. They are product output,
- * not corpus sources: Jikji rewrites its agent map after the parsed phase, so
- * indexing it made an otherwise untouched corpus report as stale forever.
+ * Legacy or third-party tool artifact files that may exist in a search root.
+ * They are tool output, not corpus sources, so the mirror walk skips them.
  */
 const PRODUCT_ARTIFACT_FILE_NAMES = new Set([".jikji_agent_map.md"]);
 

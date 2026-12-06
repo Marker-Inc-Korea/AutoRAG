@@ -29,7 +29,6 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `languages` | `string[]` | `["ko","en"]` | OCR and parser languages |
 | `model` | `AgentModelConfig` | none | Librarian chat model (see below) |
 | `minSync` | object \| `false` | `{enabled:true,autoInstall:true}` | MinSync indexing. `false` and `enabled:false` are rejected — MinSync is required |
-| `jikji` | object \| `false` | `{}` | Jikji find-first discovery; `false` disables |
 | `everything` | object \| `false` | enabled on Windows | Windows-only Everything file-name search; `false` disables |
 | `fsearch` | object \| `false` | enabled on macOS/Linux | `fsearch-cli` file-name search; `false` disables |
 | `webSearch` | object | enabled | `web_search` + `web_fetch` tools |
@@ -178,10 +177,8 @@ The default chain is credential-free: model-native providers reuse the agent's o
 | `minSyncTopK` | integer > 0 | shipped | MinSync result cap |
 | `minSyncScopedQueryTopK` | integer > 0 | shipped | MinSync cap for a scoped query |
 | `toolDescriptionInstanceScopes` | integer > 0 | shipped | Instance scopes listed per tool description |
-| `prefetch.jikjiTopK` | integer > 0 | shipped | Jikji prefetch cap |
 | `prefetch.minSyncTopK` | integer > 0 | shipped | MinSync prefetch cap |
 | `prefetch.datasourceTopK` | integer > 0 | shipped | Datasource prefetch cap |
-| `prefetch.jikjiPathLimit` | integer > 0 | shipped | Jikji path cap |
 | `prefetch.sectionLimit` | integer > 0 | shipped | Section cap |
 | `recordCut.enabled` | `boolean` | shipped | Toggle record cutting |
 | `recordCut.depth` | integer 1–max | shipped | Fusion depth |
@@ -301,7 +298,6 @@ Secrets never appear in the config: a connector references a credential by envir
     }
   },
 
-  "jikji": { "autoInstall": true, "timeoutMs": 60000 },
   "everything": { "enabled": true },
   "fsearch": { "enabled": true, "watch": true },
   "webSearch": { "enabled": true, "provider": "auto", "timeoutSeconds": 60 },

@@ -10,7 +10,6 @@ const agent = new AutoRAGAgent({
 	workspacePath: ws,
 	memoryPath: `${ws}/memory.json`,
 	minSync: { binaryPath: ms, workspacePath: `${ws}/.minsync`, autoInstall: false },
-	jikji: false,
 });
 
 const log: unknown[] = [];

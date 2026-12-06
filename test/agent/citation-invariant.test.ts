@@ -58,7 +58,6 @@ function agentOptions(model: Model<string>): AutoRAGAgentOptions {
 		memoryPath: join(root, "memory.json"),
 		workspacePath: root,
 		minSync: { autoInstall: false },
-		jikji: false,
 		jev: baselineJev(),
 	};
 }
@@ -109,7 +108,6 @@ describe("answer citations resolve to results (#1788)", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				jikji: false,
 				fsearch: false,
 			}),
 		);

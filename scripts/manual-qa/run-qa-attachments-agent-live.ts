@@ -257,7 +257,6 @@ async function runOne(caseIndex: number, arm: Arm, run: number): Promise<Row> {
 		workspacePath: workspace,
 		memoryPath: join(workspace, "memory.json"),
 		minSync: { autoInstall: false, binaryPath: minsyncBinary },
-		jikji: false,
 		everything: false,
 		fsearch: false,
 		webSearch: false,

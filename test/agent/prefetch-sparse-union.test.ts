@@ -101,7 +101,6 @@ function agentWith(extra: Partial<AutoRAGAgentOptions> = {}): AgentInternals {
 		workspacePath: root,
 		memoryPath: join(root, "memory.json"),
 		minSync: { autoInstall: false },
-		jikji: false,
 		...extra,
 	});
 	return agent as unknown as AgentInternals;

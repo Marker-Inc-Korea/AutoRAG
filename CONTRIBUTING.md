@@ -55,7 +55,7 @@ Requirements:
 - `git`, `make`, and a POSIX shell. On Windows, run the Make targets from Git
   Bash/MSYS2 (`make test-windows` verifies that path) or call the underlying
   `bun run …` scripts directly.
-- Optional: the Rust toolchain — only needed when you build MinSync/Jikji from source
+- Optional: the Rust toolchain — only needed when you build MinSync from source
   or run the live end-to-end lanes.
 
 ```bash

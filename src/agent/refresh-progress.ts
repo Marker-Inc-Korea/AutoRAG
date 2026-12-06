@@ -5,14 +5,7 @@ import { refreshProgressPath } from "../mirror/paths.ts";
 /** Persist display progress every 25 files; this is not the engine's recovery checkpoint. */
 export const REFRESH_PROGRESS_EVERY = 25;
 
-export type RefreshProgressPhase =
-	| "parsed"
-	| "minsync"
-	| "datasources"
-	| "jikji"
-	| "everything"
-	| "fsearch"
-	| "finalizing";
+export type RefreshProgressPhase = "parsed" | "minsync" | "datasources" | "everything" | "fsearch" | "finalizing";
 
 export interface RefreshProgressCounts {
 	readonly scanned: number;
@@ -106,7 +99,6 @@ function isRefreshProgressPhase(value: unknown): value is RefreshProgressPhase {
 		value === "parsed" ||
 		value === "minsync" ||
 		value === "datasources" ||
-		value === "jikji" ||
 		value === "everything" ||
 		value === "fsearch" ||
 		value === "finalizing"

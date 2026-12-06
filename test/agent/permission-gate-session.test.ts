@@ -217,7 +217,6 @@ describe("permission gate inside AutoRAGAgent interactive TUI runtime", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			piAgentDir: agentDir,
 			piSessionDir: join(root, "sessions"),
 			permissionMode: "readonly",

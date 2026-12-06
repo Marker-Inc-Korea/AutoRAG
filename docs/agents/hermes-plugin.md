@@ -152,7 +152,7 @@ stored model credentials, Pi model/settings files, and Codex config discovery ar
 disabled, so the plugin does not reuse a Pi/Dazzi subscription login. It never
 reads `.env` files, keychains, browser profiles, or another tool's token files.
 The plugin itself writes only under `$HERMES_HOME/plugin-data/autorag`, the
-workspace `.autorag/` directory, Jikji's data directory, and `~/.autorag` (config,
+workspace `.autorag/` directory, and `~/.autorag` (config,
 memory, report sessions). It never writes to your documents.
 
 ## Develop and verify

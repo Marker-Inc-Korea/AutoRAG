@@ -26,7 +26,6 @@ console.log(`built ${skills.length} datasource skills; unknown: ${unknown.join("
 const agent = new AutoRAGAgent({
 	searchPaths: [],
 	workspacePath: join(resolveAutoRAGHome(), "workspace"),
-	jikji: false,
 	everything: false,
 	fsearch: false,
 	minSync: { autoInstall: false },

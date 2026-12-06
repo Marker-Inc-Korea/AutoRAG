@@ -171,8 +171,8 @@ export interface CloudScope {
 }
 
 /**
- * Classify a search root against the machine's non-physical roots. Jikji `prepare`, the dupey exact-duplicate
- * scan, and the cloud fingerprints all use this: a root inside a cloud or network folder is skipped entirely
+ * Classify a search root against the machine's non-physical roots. The dupey exact-duplicate
+ * scan and the cloud fingerprints use this: a root inside a cloud or network folder is skipped entirely
  * (reading a cloud placeholder downloads it; a network file is re-read over the wire), and folders nested
  * inside a root are excluded. Both sides are canonicalized, so a search root or a mount reported at its real
  * path (`/private/var/…`) still matches; paths that do not exist compare as given.
@@ -201,7 +201,7 @@ export interface CloudFileProbe {
 	 * search roots that are UNC paths on Windows). `searchRoots` are the roots a refresh is about to walk, so a
 	 * folder provider that is not under a known mount (iCloud Desktop/Documents) can be found through the
 	 * `com.apple.file-provider-domain-id` xattr. Listing reads directory metadata only, never file contents.
-	 * Readers that open originals — Jikji's prepare pass, the dupey exact-duplicate scan, and the cloud
+	 * Readers that open originals — the dupey exact-duplicate scan and the cloud
 	 * fingerprints — use this to skip or exclude them.
 	 */
 	cloudRoots(searchRoots: readonly string[]): Promise<readonly CloudRoot[]>;

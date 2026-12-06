@@ -89,7 +89,6 @@ describe.skipIf(!LIVE)("search progress widget, live model", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false, binaryPath: realMinSync() },
-			jikji: false,
 			// Machine-wide finders would search the developer's real disk, not the fixture corpus.
 			everything: false,
 			fsearch: false,

@@ -153,7 +153,6 @@ function agentWith(options: Partial<AutoRAGAgentOptions> & Pick<AutoRAGAgentOpti
 		workspacePath: root,
 		piAgentDir: join(root, "pi-agent"),
 		minSync: { autoInstall: false },
-		jikji: false,
 		webSearch: false,
 		...options,
 	});

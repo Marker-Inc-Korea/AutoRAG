@@ -44,7 +44,6 @@ function writeConfig(): void {
 		memoryPath: join(root, "memory.json"),
 		bm25: { enabled: true },
 		minSync: { autoInstall: false },
-		jikji: false,
 		everything: false,
 		fsearch: false,
 	};

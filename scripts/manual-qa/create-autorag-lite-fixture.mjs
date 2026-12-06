@@ -16,7 +16,7 @@
  *   - workspace/src/           Sample source code
  *
  * The fixture is deterministic, non-interactive, requires no network,
- * MinSync, Jikji, or Ollama, and contains no secrets.
+ * MinSync, or Ollama, and contains no secrets.
  *
  * Usage:
  *   node scripts/manual-qa/create-autorag-lite-fixture.mjs
@@ -75,7 +75,7 @@ AutoRAG-lite retrieval and indexing behavior.
 ## Project Context
 
 The AutoRAG-lite module is a loop-free facade that reuses existing
-refresh, retrieval, datasource, MinSync, Jikji, and evidence
+refresh, retrieval, datasource, MinSync, and evidence
 contracts without requiring a model or agent loop.
 
 ## Notes
@@ -83,8 +83,7 @@ contracts without requiring a model or agent loop.
 - All paths in config.json are relative to this fixture root.
 - The "missing-cli" datasource entry deliberately sets vaultPath to
   a non-existent folder to test diagnostics.
-- This fixture requires no network access, MinSync server, Jikji index,
-  or Ollama instance.
+- This fixture requires no network access, MinSync server, or Ollama instance.
 `;
 
 const NOTES_TXT = `project-todo.txt
@@ -133,7 +132,6 @@ function buildConfig(baseRoot) {
 		minSync: {
 			autoInstall: false,
 		},
-		jikji: false,
 	};
 }
 
@@ -205,7 +203,6 @@ const unrefreshedConfig = {
 	minSync: {
 		autoInstall: false,
 	},
-	jikji: false,
 };
 
 const unrefreshedJson = JSON.stringify(unrefreshedConfig, null, 2) + "\n";

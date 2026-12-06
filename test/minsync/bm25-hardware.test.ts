@@ -238,7 +238,6 @@ describe("MinSync hardware-aware tiering and BM25 support", () => {
 			workspacePath: workDir,
 			memoryPath: join(workDir, "memory.json"),
 			minSync: { autoInstall: false, embedder: { id: "auto" }, sparse: { id: "auto" } },
-			jikji: false,
 		});
 		const registered = agent
 			.getMethodRegistry()

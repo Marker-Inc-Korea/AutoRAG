@@ -18,7 +18,6 @@ export interface SystemPromptConfig {
 	toolNames: string[];
 	modelId?: string;
 	memoryEntries?: readonly unknown[];
-	jikjiIndexingEnabled?: boolean;
 	datasourceSkills?: readonly DatasourceAgentSkill[];
 	retrievedContentGuard?: boolean;
 	/**
@@ -34,9 +33,7 @@ function toolAvailable(config: SystemPromptConfig, name: string): boolean {
 
 export function buildSystemPrompt(config: SystemPromptConfig): string {
 	const modelId = config.modelId ?? "the configured model";
-	const discoveryTools = ["jikji_find", "everything_search", "fsearch_search"].filter((name) =>
-		toolAvailable(config, name),
-	);
+	const discoveryTools = ["everything_search", "fsearch_search"].filter((name) => toolAvailable(config, name));
 	const discoveryList = discoveryTools.map((name) => `\`${name}\``).join(" / ");
 	const datasourceSkills = buildDatasourceSkillsPrompt(config.datasourceSkills ?? []);
 

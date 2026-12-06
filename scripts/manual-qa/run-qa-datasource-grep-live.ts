@@ -324,7 +324,6 @@ try {
 		memoryPath: join(autoragHome, "memory.json"),
 		minSync: { autoInstall: false, embedder: { id: "none" } },
 		datasourceSkills: [wombatSkill, mailSkill, tgSkill, dcSkill, notionSkill],
-		jikji: false,
 		everything: false,
 		fsearch: false,
 		dupey: false,

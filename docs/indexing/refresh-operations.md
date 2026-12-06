@@ -89,7 +89,7 @@ A write failure that makes the workspace itself unusable (`ENOSPC`, `EDQUOT`, `E
 
 ## Cancelling a refresh
 
-`SIGINT` and `SIGTERM` abort a refresh. The signal is forwarded to the MinSync `init`, `check`, and `sync` processes: the running `minsync` and every descendant it started are stopped (SIGTERM to the process group, SIGKILL after 5 seconds), the `config.toml` this run rewrote is restored, and `refresh` rejects with the signal's reason. On POSIX each MinSync process leads its own process group, so the host also reaps it on `SIGINT`, `SIGTERM`, `SIGHUP`, and exit; Windows uses `taskkill /t`. Only the MinSync phase observes the signal so far; parse, datasource, and Jikji phases do not.
+`SIGINT` and `SIGTERM` abort a refresh. The signal is forwarded to the MinSync `init`, `check`, and `sync` processes: the running `minsync` and every descendant it started are stopped (SIGTERM to the process group, SIGKILL after 5 seconds), the `config.toml` this run rewrote is restored, and `refresh` rejects with the signal's reason. On POSIX each MinSync process leads its own process group, so the host also reaps it on `SIGINT`, `SIGTERM`, `SIGHUP`, and exit; Windows uses `taskkill /t`. Only the MinSync phase observes the signal so far; parse and datasource phases do not.
 
 A `minsync` run that outlives its host (for example after the host is `SIGKILL`ed, which no handler can catch) keeps `.minsync/lock`. The next `check` or `sync` exits 3, which AutoRAG reports as the retryable `minsync-lock-held` diagnostic instead of a generic failure.
 

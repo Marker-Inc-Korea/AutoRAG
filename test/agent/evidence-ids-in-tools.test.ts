@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EvidenceLedger } from "../../src/agent/evidence-ledger.ts";
-import { createJikjiFindTool } from "../../src/agent/jikji-find-tool.ts";
 import { createSearchAllDocumentsTool } from "../../src/agent/search-all-tool.ts";
 import { createSearchMinSyncDocumentsTool } from "../../src/agent/search-minsync-tool.ts";
 import { createSingleDatasourceSearchTools } from "../../src/agent/search-single-datasource-tool.ts";
@@ -108,31 +107,6 @@ describe("retrieval tools issue evidence ids", () => {
 		);
 		await tool.execute("c1", { query: "q" });
 		expect(resolve(ledger, "e1")).toBeUndefined();
-	});
-
-	it("jikji_find registers each answer path so it can be cited", async () => {
-		const tool = createJikjiFindTool(
-			{
-				findJikji: async () => ({
-					answerPack: {
-						answerPaths: ["/docs/refund.txt"],
-						paths: ["/docs/refund.txt"],
-						candidates: [{ path: "/docs/refund.txt", nextRead: "original", label: "Refund policy" }],
-						evidencePack: [{ path: "/docs/refund.txt", nextRead: "original" }],
-						handoffAction: "raw_fallback_after_retry",
-					},
-					policy: undefined,
-					diagnostics: [],
-					perRoot: [],
-				}),
-			} as never,
-			ledger,
-		);
-
-		const out = await tool.execute("c1", { query: "refund" });
-
-		expect(textOf(out)).toContain("[e1] /docs/refund.txt");
-		expect(resolve(ledger, "e1")).toMatchObject({ source: "/docs/refund.txt", method: "jikji_find" });
 	});
 
 	it("web_search prints an id per source and records the url as the source", async () => {

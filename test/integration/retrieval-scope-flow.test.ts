@@ -35,7 +35,6 @@ describe("AutoRAG retrieval scope flow", () => {
 		const agent = new AutoRAGAgent({
 			searchPaths: [link],
 			workspacePath: workspace,
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			minSync: { binaryPath: fake, autoInstall: false },
@@ -64,7 +63,6 @@ describe("AutoRAG retrieval scope flow", () => {
 		const preparingAgent = new AutoRAGAgent({
 			searchPaths: [prepared],
 			workspacePath: prepared,
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			minSync: { binaryPath: fake, autoInstall: false },
@@ -77,7 +75,6 @@ describe("AutoRAG retrieval scope flow", () => {
 		const relocatedAgent = new AutoRAGAgent({
 			searchPaths: [relocated],
 			workspacePath: relocated,
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			minSync: { binaryPath: relocatedFake, autoInstall: false },
@@ -103,7 +100,6 @@ describe("AutoRAG retrieval scope flow", () => {
 		const agent = new AutoRAGAgent({
 			searchPaths: [source],
 			workspacePath: workspace,
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			minSync: { binaryPath: fake, autoInstall: false },

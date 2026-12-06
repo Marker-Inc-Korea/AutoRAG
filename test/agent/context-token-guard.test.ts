@@ -73,30 +73,6 @@ describe("context token guard", () => {
 
 		expect(resultText(guarded[0])).toContain("AutoRAG context guard");
 	});
-	it("guards Jikji answer paths as whole candidates", () => {
-		const messages: AgentMessage[] = [
-			{
-				role: "toolResult",
-				toolCallId: "call-jikji",
-				toolName: "jikji_find",
-				content: [
-					{
-						type: "text",
-						text: `answer_paths:\n- /docs/first.md ${"hint ".repeat(200)}\n- /docs/second.md ${"hint ".repeat(200)}\n\ndirective: direct_use`,
-					},
-				],
-				isError: false,
-				timestamp: Date.now(),
-			},
-		];
-
-		const guarded = guardAgentContextMessages({ ...model, contextWindow: 500, maxTokens: 100 }, messages);
-		const text = resultText(guarded[0]);
-
-		expect(text).toContain("/docs/first.md");
-		expect(text).not.toContain("/docs/second.md");
-		expect(text).toContain("AutoRAG context guard");
-	});
 
 	it("guards baseline retrieval embedded in a user prompt", () => {
 		const messages: AgentMessage[] = [

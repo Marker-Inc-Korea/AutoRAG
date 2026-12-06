@@ -1,14 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-	chmodSync,
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	realpathSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/pi-ai";
@@ -56,29 +47,6 @@ function extractUserText(context: Context): string {
 	return chunks.join("\n");
 }
 
-function writeFakeJikji(binaryPath: string): void {
-	writeFileSync(
-		binaryPath,
-		`#!/usr/bin/env node
-const args = process.argv.slice(2);
-if (args[0] === "find") {
-	console.log(JSON.stringify({
-		answer_paths: ["refund-policy.txt"],
-		paths: ["refund-policy.txt"],
-		candidates: [{ path: "refund-policy.txt", next_read: "original", label: "refund" }],
-		evidence_pack: [{ path: "refund-policy.txt", next_read: "original" }],
-		handoff_action: "raw_fallback_after_retry",
-		tool_call_policy: { stop_after_find: false, forbidden_tools: [], allowed_followups: [] },
-		agent_should_not_rerank: false,
-	}));
-} else {
-	console.log(JSON.stringify({ prepared: true }));
-}
-`,
-	);
-	chmodSync(binaryPath, 0o755);
-}
-
 function emitModel(onPrompt?: (text: string) => void) {
 	const registration = registerFauxProvider({ api: `faux-${randomUUID()}`, models: [{ id: "prefetch-model" }] });
 	// The model cites evidence by id; this local ref is the absolute path of a
@@ -104,7 +72,6 @@ function emitModel(onPrompt?: (text: string) => void) {
 
 describe("AutoRAGAgent prefetchInitialRetrievalContext", () => {
 	it("injects MinSync source paths into the first search prompt", async () => {
-		writeFakeJikji(join(root, "fake-jikji.mjs"));
 		writeFakeMinSync(join(root, "fake-minsync.mjs"));
 		const source = realpathSync(join(docs, "refund-policy.txt"));
 		const prompts: string[] = [];
@@ -114,7 +81,6 @@ describe("AutoRAGAgent prefetchInitialRetrievalContext", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { binaryPath: join(root, "fake-minsync.mjs"), autoInstall: false },
-			jikji: { binaryPath: join(root, "fake-jikji.mjs") },
 			everything: false,
 			fsearch: false,
 			jev: baselineJev(),
@@ -125,47 +91,10 @@ describe("AutoRAGAgent prefetchInitialRetrievalContext", () => {
 		expect(prompts.join("\n")).toContain(source);
 	});
 
-	it("hands Jikji's files to the verification prompt as starting points, not to the fast answer", async () => {
-		writeFakeJikji(join(root, "fake-jikji.mjs"));
-		writeFakeMinSync(join(root, "fake-minsync.mjs"));
-		const source = realpathSync(join(docs, "refund-policy.txt"));
-		const prompts: string[] = [];
-		const agent = new AutoRAGAgent({
-			model: emitModel((text) => prompts.push(text)),
-			searchPaths: [docs],
-			workspacePath: root,
-			memoryPath: join(root, "memory.json"),
-			minSync: { binaryPath: join(root, "fake-minsync.mjs"), autoInstall: false },
-			jikji: { binaryPath: join(root, "fake-jikji.mjs") },
-			everything: false,
-			fsearch: false,
-			jev: baselineJev(),
-		});
-		await agent.refresh(true);
-		await agent.searchDocuments("refund director approval");
-
-		expect(prompts).toHaveLength(2);
-		expect(prompts[0]).not.toContain(`- ${source}`);
-		expect(prompts[1]).toContain(`- ${source}`);
-	});
-
 	it("never indexes or prepares during a query, even on a never-refreshed workspace", async () => {
 		// Inference must only read prebuilt indexes. Index builds belong to
 		// `autorag refresh` / `watch`, never to the turn a user is waiting on.
-		const jikjiLog = join(root, "jikji.log");
 		const minSyncLog = join(root, "minsync.log");
-		writeFileSync(
-			join(root, "fake-jikji.mjs"),
-			`#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
-appendFileSync(${JSON.stringify(jikjiLog)}, process.argv[2] + "\\n");
-console.log(JSON.stringify(process.argv[2] === "find"
-	? { answer_paths: [], paths: [], candidates: [], evidence_pack: [], handoff_action: "raw_fallback_after_retry",
-		tool_call_policy: { stop_after_find: false, forbidden_tools: [], allowed_followups: [] }, agent_should_not_rerank: false }
-	: { prepared: true }));
-`,
-		);
-		chmodSync(join(root, "fake-jikji.mjs"), 0o755);
 		writeFakeMinSync(join(root, "fake-minsync.mjs"), minSyncLog);
 		const agent = new AutoRAGAgent({
 			model: emitModel(),
@@ -173,7 +102,6 @@ console.log(JSON.stringify(process.argv[2] === "find"
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { binaryPath: join(root, "fake-minsync.mjs"), autoInstall: false },
-			jikji: { binaryPath: join(root, "fake-jikji.mjs"), autoInstall: false },
 			everything: false,
 			fsearch: false,
 			jev: baselineJev(),
@@ -188,22 +116,11 @@ console.log(JSON.stringify(process.argv[2] === "find"
 		const readLog = (path: string): string[] =>
 			existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean) : [];
 		const minSyncCommands = readLog(minSyncLog).map((line) => (JSON.parse(line) as { args: string[] }).args[0]);
-		expect(readLog(jikjiLog).filter((command) => command !== "find")).toEqual([]);
 		expect(minSyncCommands.filter((command) => command !== "query")).toEqual([]);
 	});
 
-	it("indexes MinSync incrementally and prepares every Jikji root on refresh", async () => {
-		const jikjiLog = join(root, "jikji.log");
+	it("indexes MinSync incrementally on refresh", async () => {
 		const minSyncLog = join(root, "minsync.log");
-		writeFileSync(
-			join(root, "fake-jikji.mjs"),
-			`#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
-appendFileSync(${JSON.stringify(jikjiLog)}, process.argv[2] + " " + process.argv[3] + "\\n");
-console.log(JSON.stringify({ prepared: true }));
-`,
-		);
-		chmodSync(join(root, "fake-jikji.mjs"), 0o755);
 		writeFakeMinSync(join(root, "fake-minsync.mjs"), minSyncLog);
 		const second = join(root, "notes");
 		mkdirSync(second, { recursive: true });
@@ -213,7 +130,6 @@ console.log(JSON.stringify({ prepared: true }));
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { binaryPath: join(root, "fake-minsync.mjs"), autoInstall: false },
-			jikji: { binaryPath: join(root, "fake-jikji.mjs"), autoInstall: false },
 			everything: false,
 			fsearch: false,
 		});
@@ -229,11 +145,6 @@ console.log(JSON.stringify({ prepared: true }));
 		expect(syncs).toHaveLength(2);
 		// The first refresh builds the index; the second only syncs changes.
 		expect(syncs[1]).not.toContain("--full");
-		const prepares = readFileSync(jikjiLog, "utf8").trim().split("\n");
-		expect(prepares.filter((line) => line.startsWith("prepare"))).toHaveLength(4);
-		expect(new Set(prepares.map((line) => line.split(" ")[1]))).toEqual(
-			new Set([realpathSync(docs), realpathSync(second)]),
-		);
 	});
 	it("collapses duplicate MinSync chunks without dropping distinct candidates", async () => {
 		// CDC chunking can surface the same (source, content) pair more than once.
@@ -244,7 +155,6 @@ console.log(JSON.stringify({ prepared: true }));
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			everything: false,
 			fsearch: false,
 		});
@@ -282,7 +192,6 @@ console.log(JSON.stringify({ prepared: true }));
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			everything: false,
 			fsearch: false,
 		});
@@ -305,25 +214,5 @@ console.log(JSON.stringify({ prepared: true }));
 		const context = await internals.prefetchInitialRetrievalContext("refund", ["refund"], {});
 
 		expect(context).toContain(longContent);
-	});
-
-	it("still emits structured results when Jikji prefetch throws", async () => {
-		const agent = new AutoRAGAgent({
-			model: emitModel(),
-			searchPaths: [docs],
-			workspacePath: root,
-			memoryPath: join(root, "memory.json"),
-			minSync: { autoInstall: false },
-			jikji: { binaryPath: join(root, "missing-jikji") },
-			everything: false,
-			fsearch: false,
-			jev: baselineJev(),
-		});
-		(agent as unknown as { findJikji: () => Promise<never> }).findJikji = async () => {
-			throw new Error("jikji prefetch boom");
-		};
-		await expect(agent.searchDocuments("refund director approval")).resolves.toMatchObject({
-			results: [{ number: 1 }],
-		});
 	});
 });

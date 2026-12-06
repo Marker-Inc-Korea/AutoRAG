@@ -158,7 +158,6 @@ async function main(): Promise<void> {
 		workspacePath: root,
 		memoryPath: join(root, "memory.json"),
 		minSync: { binaryPath: minsyncBinary, autoInstall: false },
-		jikji: false,
 		everything: false,
 		fsearch: false,
 	});

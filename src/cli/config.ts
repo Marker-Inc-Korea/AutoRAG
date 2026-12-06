@@ -314,7 +314,6 @@ export interface CliConfig {
 	languages?: string[];
 	model?: AgentModelConfig;
 	minSync?: MinSyncMethodConfig;
-	jikji?: Record<string, unknown> | false;
 	/** Windows-only bundled Everything file-name search. Default enabled on Windows; `false` disables. */
 	everything?: { enabled?: boolean; timeoutMs?: number; startupTimeoutMs?: number; indexTimeoutMs?: number } | false;
 	/** macOS/Linux fsearch-cli file-name search. Default enabled on macOS/Linux; `false` disables. */
@@ -1044,10 +1043,8 @@ const LIMITS_RECORD_CUT_ALLOWLIST: Record<string, true> = {
 };
 
 const LIMITS_PREFETCH_ALLOWLIST: Record<string, true> = {
-	jikjiTopK: true,
 	minSyncTopK: true,
 	datasourceTopK: true,
-	jikjiPathLimit: true,
 	sectionLimit: true,
 };
 
@@ -1136,16 +1133,12 @@ export function normalizeLimitsConfig(raw: unknown): AutoRAGRetrievalLimits {
 				throw new ConfigError(`limits.prefetch.${key} is not a recognized field`);
 			}
 		}
-		const jikjiTopK = positiveLimitField(prefetchRecord, "jikjiTopK", "limits.prefetch");
 		const prefetchMinSyncTopK = positiveLimitField(prefetchRecord, "minSyncTopK", "limits.prefetch");
 		const datasourceTopK = positiveLimitField(prefetchRecord, "datasourceTopK", "limits.prefetch");
-		const jikjiPathLimit = positiveLimitField(prefetchRecord, "jikjiPathLimit", "limits.prefetch");
 		const sectionLimit = positiveLimitField(prefetchRecord, "sectionLimit", "limits.prefetch");
 		prefetch = {
-			...(jikjiTopK !== undefined ? { jikjiTopK } : {}),
 			...(prefetchMinSyncTopK !== undefined ? { minSyncTopK: prefetchMinSyncTopK } : {}),
 			...(datasourceTopK !== undefined ? { datasourceTopK } : {}),
-			...(jikjiPathLimit !== undefined ? { jikjiPathLimit } : {}),
 			...(sectionLimit !== undefined ? { sectionLimit } : {}),
 		};
 	}
@@ -1325,7 +1318,6 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 		minSync: file.minSync as MinSyncMethodConfig | false | undefined,
 	});
 	config.minSync = normalized.minSync;
-	config.jikji = file.jikji === false ? false : (file.jikji ?? {});
 	if (file.everything !== undefined) {
 		if (
 			file.everything !== false &&
@@ -1978,7 +1970,6 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 	// MinSync is required, so options are always passed; `enabled` is config-only.
 	const { enabled: _omitMinSyncEnabled, ...minSyncFields } = config.minSync ?? {};
 	opts.minSync = minSyncFields;
-	opts.jikji = config.jikji === false ? false : (config.jikji ?? {});
 	if (config.everything === false || config.everything?.enabled === false) {
 		opts.everything = false;
 	} else if (config.everything !== undefined) {
@@ -2841,9 +2832,6 @@ export function writeDefaultConfig(
 		minSync: partial.minSync as MinSyncMethodConfig | false | undefined,
 	});
 	full.minSync = normalizedMethods.minSync;
-	// Jikji find-first discovery is enabled by default for new configs; the CLI
-	// auto-installs the jikji binary on first use when cargo is available.
-	full.jikji = partial.jikji ?? {};
 	full.dupey = partial.dupey ?? { enabled: true };
 	full.excludeExactDuplicates = partial.excludeExactDuplicates ?? true;
 	if (partial.excludePaths !== undefined) full.excludePaths = resolveExcludePaths(partial.excludePaths, workspacePath);

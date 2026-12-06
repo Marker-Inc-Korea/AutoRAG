@@ -44,7 +44,6 @@ const agent = new AutoRAGAgent({
 	workspacePath: workspace,
 	memoryPath: join(workspace, "memory.json"),
 	minSync: { autoInstall: false },
-	jikji: false,
 	webSearch: false,
 });
 const instance = new EverythingClient({ root: workspace, folders: [] }).instanceName;

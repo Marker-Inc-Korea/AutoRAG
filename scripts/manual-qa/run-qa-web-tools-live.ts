@@ -69,8 +69,7 @@ try {
 		searchPaths: [join(root, "docs")],
 		workspacePath: join(root, "workspace"),
 		memoryPath: join(root, "memory.json"),
-		minSync: { enabled: false } as const,
-		jikji: false as const,
+		minSync: { enabled: false } as const as const,
 	};
 	const resolvedModel = await resolveAgentModel(isolated);
 	const agent = new AutoRAGAgent({

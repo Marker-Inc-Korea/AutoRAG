@@ -72,7 +72,6 @@ async function sendThroughSession(mode: PermissionMode, answer: string | undefin
 		workspacePath: root,
 		memoryPath: join(root, "memory.json"),
 		minSync: { autoInstall: false },
-		jikji: false,
 		webSearch: false,
 		piAgentDir: agentDir,
 		piSessionDir: join(root, "sessions"),

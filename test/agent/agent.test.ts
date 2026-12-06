@@ -99,7 +99,6 @@ describe("AutoRAGAgent run duration", () => {
 				model: fakeModel(),
 				searchPaths: [FIXTURE_DIR],
 				memoryPath: join(tmpDir, "memory.json"),
-				jikji: false,
 				minSync: { autoInstall: false },
 				jev: baselineJev(),
 			});
@@ -155,7 +154,6 @@ describe("AutoRAGAgent", () => {
 				searchPaths: [FIXTURE_DIR],
 				memoryPath: join(tmpDir, "memory.json"),
 				toolCallBurstGuard,
-				jikji: false,
 				minSync: { autoInstall: false },
 				jev: baselineJev(),
 			});
@@ -256,7 +254,6 @@ describe("AutoRAGAgent", () => {
 			memoryPath: join(tmpDir, "memory.json"),
 			workspacePath: tmpDir,
 			minSync: { autoInstall: false },
-			jikji: false,
 		});
 		const tool = internals(agent).tools.find((entry) => entry.name === "semantic_search_local_docs");
 		expect(tool).toBeDefined();

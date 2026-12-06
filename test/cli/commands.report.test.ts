@@ -83,7 +83,6 @@ function writeConfig(): void {
 			workspacePath: root,
 			memoryPath,
 			minSync: { autoInstall: false },
-			jikji: false,
 		}),
 	);
 }

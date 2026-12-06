@@ -47,7 +47,7 @@ describe("limits config normalization", () => {
 				minSyncTopK: 40,
 				minSyncScopedQueryTopK: 200,
 				toolDescriptionInstanceScopes: 3,
-				prefetch: { jikjiTopK: 12, minSyncTopK: 250, datasourceTopK: 15, jikjiPathLimit: 40, sectionLimit: 30 },
+				prefetch: { minSyncTopK: 250, datasourceTopK: 15, sectionLimit: 30 },
 			},
 		});
 
@@ -57,7 +57,7 @@ describe("limits config normalization", () => {
 			minSyncTopK: 40,
 			minSyncScopedQueryTopK: 200,
 			toolDescriptionInstanceScopes: 3,
-			prefetch: { jikjiTopK: 12, minSyncTopK: 250, datasourceTopK: 15, jikjiPathLimit: 40, sectionLimit: 30 },
+			prefetch: { minSyncTopK: 250, datasourceTopK: 15, sectionLimit: 30 },
 		});
 	});
 

@@ -35,7 +35,7 @@ A descriptor carries:
 
 Datasources that can serve a hybrid chain register one `FallbackRetrievalMethod` per connection (the hybrid when it works, a component only when it does not), so the pipeline sees a single method per datasource rather than double-counting a hybrid and its own component.
 
-Jikji (`jikji_find`), file-name search (`everything_search`, `fsearch_search`), and web search (`web_search`, `web_fetch`) are agent tools, not registry methods. See [../indexing/overview.md](../indexing/overview.md) for indexing and [../datasources/overview.md](../datasources/overview.md) for datasource methods.
+File-name search (`everything_search`, `fsearch_search`) and web search (`web_search`, `web_fetch`) are agent tools, not registry methods. See [../indexing/overview.md](../indexing/overview.md) for indexing and [../datasources/overview.md](../datasources/overview.md) for datasource methods.
 
 ## Merging and deduplication
 
@@ -73,10 +73,8 @@ Other retrieval caps (`limits`, positive integers, omitted means the default) ar
 | `minSyncTopK` | `50` | MinSync retrieval default `topK` |
 | `minSyncScopedQueryTopK` | `100` | MinSync fetch cap when a `scope` narrows the query |
 | `toolDescriptionInstanceScopes` | `8` | Instance scopes listed in one datasource tool description |
-| `prefetch.jikjiTopK` | `30` with a reranker, else `10` | Jikji find candidate count for the first answer |
 | `prefetch.minSyncTopK` | `100` with a reranker, else `10` | MinSync candidate count for the first answer |
 | `prefetch.datasourceTopK` | `20` with a reranker, else `10` | Hits requested from each selected datasource |
-| `prefetch.jikjiPathLimit` | `100` | Jikji answer paths handed to the verification prompt |
 | `prefetch.sectionLimit` | `100` | Results rendered per baseline section |
 
 ## Scope and time window
@@ -109,7 +107,7 @@ The librarian agent gets the merged pool with evidence ids:
 - `search_all_documents` takes `{ query, topK?, scope?, since?, until? }` and returns every distinct chunk from every registered method, with an `[eN]` evidence id beside each result. Extra model-provided properties are never forwarded.
 - `search_datasource_<id>` searches one connection only and is **not** model-reranked; its merged order is kept.
 - `semantic_search_local_docs` runs MinSync vector retrieval over the parsed mirrors.
-- `jikji_find`, `everything_search` (Windows), `fsearch_search` (macOS/Linux) locate files by name; `web_search` / `web_fetch` reach the public internet.
+- `everything_search` (Windows) and `fsearch_search` (macOS/Linux) locate files by name; `web_search` / `web_fetch` reach the public internet.
 
 There is no `lexical_search_local_docs` tool: BM25-style lexical search runs inside the datasource chunk store and inside retrieval memory's similar-question search, and MinSync's lexical leg is SPLADE. Every retrieval tool prints `[eN]` ids; see [evidence-and-citations.md](evidence-and-citations.md).
 

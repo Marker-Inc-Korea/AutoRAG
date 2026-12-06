@@ -68,7 +68,7 @@ const versionChecks = new Map<string, Promise<void>>();
 
 /**
  * Refuse a dupey below {@link DUPEY_MIN_VERSION}: its hashes disagree with the ones AutoRAG stores. A version line
- * AutoRAG cannot read is let through, as Jikji's gate does. Test doubles (`run`) are never probed.
+ * AutoRAG cannot read is let through. Test doubles (`run`) are never probed.
  */
 function checkDupeyVersion(executable: string, options: DupeyCliOptions): Promise<void> {
 	const cached = versionChecks.get(executable);
