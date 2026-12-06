@@ -43,7 +43,7 @@ describe("portableSpawnCommand", () => {
 	it("executes extensionless Node shebang fixtures with Node on Windows", () => {
 		const root = mkdtempSync(join(tmpdir(), "autorag-portable-spawn-"));
 		tempDirs.push(root);
-		const script = join(root, "fake-jikji");
+		const script = join(root, "fake-tool");
 		writeFileSync(script, "#!/usr/bin/env node\nprocess.exit(0);\n", "utf8");
 		chmodSync(script, 0o755);
 
