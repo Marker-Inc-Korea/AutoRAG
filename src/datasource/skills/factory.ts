@@ -33,6 +33,7 @@ import {
 import { resolveDiscrawlSidecarOptions } from "./discrawl/sidecar.ts";
 import { type GitHubConnectorOptions, GitHubSkill } from "./github/index.ts";
 import { type GitHubGistConnectorOptions, GitHubGistSkill } from "./github-gist/index.ts";
+import { ImsgcrawlSkill } from "./imsgcrawl/index.ts";
 import { LarkSkill } from "./lark/index.ts";
 import { LazykatokClient, type LazykatokOptions, LazykatokSkill } from "./lazykatok/index.ts";
 import { type MailcrawlOptions, MailcrawlSkill } from "./mailcrawl/index.ts";
@@ -234,6 +235,27 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 				embedding,
 			),
 		),
+	imessage: (config, workspaceRoot, registrationName, embedding) => {
+		const connector = config.connector;
+		const archivePath =
+			typeof connector?.archivePath === "string" && connector.archivePath.length > 0
+				? connector.archivePath
+				: undefined;
+		const normalizedConfig: DatasourceSkillConfig =
+			archivePath === undefined || typeof connector?.databasePath === "string"
+				? config
+				: { ...config, connector: { ...connector, databasePath: archivePath } };
+		return new ImsgcrawlSkill(
+			chatCrawlerArgs(
+				CRAWLER_DESCRIPTORS.imessage,
+				join(homedir(), ".imsgcrawl", "archive.db"),
+				normalizedConfig,
+				workspaceRoot,
+				registrationName,
+				embedding,
+			),
+		);
+	},
 	teams: (config, workspaceRoot, registrationName, embedding) => {
 		const connector = config.connector;
 		const account =
@@ -459,7 +481,10 @@ function wombatSharedMinSync(
 }
 
 /** Skills whose backend runs on one platform only; elsewhere they are neither offered nor built. */
-const PLATFORM_ONLY_SKILLS: Readonly<Record<string, NodeJS.Platform>> = { kakao: "darwin" };
+const PLATFORM_ONLY_SKILLS: Readonly<Record<string, NodeJS.Platform>> = {
+	kakao: "darwin",
+	imessage: "darwin",
+};
 
 /** Whether the skill's backend exists on `platform`. Names with no platform restriction are always supported. */
 export function datasourceSkillSupported(name: string, platform: NodeJS.Platform = process.platform): boolean {
