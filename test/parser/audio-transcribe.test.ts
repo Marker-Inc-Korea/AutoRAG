@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveAudioParserOptions } from "../../src/agent/audio-parse-runtime.ts";
+import { parseMethodFlag } from "../../src/cli/commands/refresh.ts";
 import { normalizeAudioParseConfig } from "../../src/cli/config.ts";
 import { ffmpegAvailable, ffmpegBinaries } from "../../src/minsync/media-support.ts";
 import { syncMinSyncWorkspace } from "../../src/minsync/workspace.ts";
@@ -178,6 +179,12 @@ describe("audioParse config normalization", () => {
 		const p1 = new AudioTranscriptionParser({ transcriber: vi.fn(), model: "qwen/qwen3-asr-1.7b" });
 		const p2 = new AudioTranscriptionParser({ transcriber: vi.fn(), model: "nvidia/nemotron-3.5-transcribe" });
 		expect(p1.version).not.toBe(p2.version);
+	});
+
+	it("keeps audio transcription in Stage 2 (excluded from 'all', accepted by '--method audio')", () => {
+		expect(parseMethodFlag("all")).not.toContain("audio");
+		expect(parseMethodFlag("audio")).toEqual(["audio"]);
+		expect(parseMethodFlag("audio,minsync")).toEqual(["audio", "minsync"]);
 	});
 });
 

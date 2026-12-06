@@ -46,6 +46,7 @@ const ALL_METHOD_NAMES = [
 	"minsync",
 	"parsed",
 	"visual",
+	"audio",
 	"datasources",
 	"jikji",
 	"everything",
@@ -78,6 +79,7 @@ export function parseMethodFlag(flag: string | boolean | undefined): readonly Re
 	const order: readonly RefreshMethod[] = [
 		"parsed",
 		"visual",
+		"audio",
 		"minsync",
 		"datasources",
 		"jikji",
