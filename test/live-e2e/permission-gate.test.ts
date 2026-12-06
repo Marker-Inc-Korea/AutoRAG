@@ -186,6 +186,40 @@ describe.skipIf(process.platform !== "darwin")("live E2E: OS-level read-only per
 			await t.dispose();
 		}
 	}, 30_000);
+
+	it("skips binary files on recursive bash grep and nudges the LLM when grep exceeds timeout", async () => {
+		const corpus = join(root, "corpus");
+		mkdirSync(corpus, { recursive: true });
+		writeFileSync(join(corpus, "doc.txt"), "match-live-token\n", "utf8");
+		writeFileSync(
+			join(corpus, "clip.mp4"),
+			Buffer.concat([Buffer.from([0x00, 0x01, 0x02]), Buffer.from("match-live-token")]),
+		);
+
+		const t = await openSession("readonly", [
+			bash(`grep -r "match-live-token" "${corpus}"`),
+			bash(`mkfifo "$TMPDIR/stall.txt" && AUTORAG_BASH_GREP_TIMEOUT_SEC=1 grep "needle" "$TMPDIR/stall.txt"`),
+			say("done"),
+		]);
+		try {
+			await t.session.prompt("Search the corpus", { source: "interactive" });
+			await t.agent.waitForIdle();
+
+			const bashResults = t.session.messages.filter(
+				(m): m is Extract<typeof m, { role: "toolResult" }> => m.role === "toolResult" && m.toolName === "bash",
+			);
+			expect(bashResults.length).toBeGreaterThanOrEqual(2);
+
+			const recText = JSON.stringify(bashResults[0]?.content ?? "");
+			expect(recText).toContain("doc.txt");
+			expect(recText).not.toContain("clip.mp4");
+
+			const timeoutText = JSON.stringify(bashResults[1]?.content ?? "");
+			expect(timeoutText).toContain("[autorag] grep timed out after 1s");
+		} finally {
+			await t.dispose();
+		}
+	}, 30_000);
 });
 
 describe.skipIf(process.platform !== "win32")("live E2E (Windows): OS-level Low-IL read-only permission gate", () => {
