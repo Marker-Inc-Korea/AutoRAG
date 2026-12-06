@@ -160,6 +160,7 @@ import {
 } from "./answer-guidelines.ts";
 import { AnswerRevisionSession, type Revision, type RevisionCitations, splitClaims } from "./answer-revision.ts";
 import { ASK_USER_TOOL_NAME, resolveAskUserExtensionPath } from "./ask-user.ts";
+import { type AudioParseAgentOptions, resolveAudioParserOptions } from "./audio-parse-runtime.ts";
 import { createManageAutomationsTool, MANAGE_AUTOMATIONS_TOOL_NAME } from "./automation-tool.ts";
 import { CALCULATOR_FAST_PHASE_RULE, CALCULATOR_TOOL_NAME, createCalculatorTool } from "./calculator-tool.ts";
 import { createCitationLinks } from "./citation-links.ts";
@@ -846,6 +847,8 @@ export interface AutoRAGAgentOptions {
 	 * Absent or `false` leaves parsing text-only.
 	 */
 	visualParse?: VisualParseAgentOptions | false;
+	/** Opt-in audio/video transcription indexing (default model: `qwen/qwen3-asr-1.7b`, local VAD enabled). */
+	audioParse?: AudioParseAgentOptions | false;
 	dupey?: DupeyCliOptions | false;
 	/**
 	 * Cloud placeholder probe. Omitted, the platform probe is used (macOS and Windows). A programmatic seam for
@@ -1211,6 +1214,7 @@ export class AutoRAGAgent {
 	private readonly datasourceAgentSkills: readonly DatasourceAgentSkill[];
 	private readonly parserOptions: DefaultParserRegistryOptions | undefined;
 	private readonly visualParseOptions: VisualParseAgentOptions | false | undefined;
+	private readonly audioParseOptions: AudioParseAgentOptions | false | undefined;
 	private readonly jevOptions: JevToolOptions | undefined;
 	private readonly dupeyOptions: DupeyCliOptions | false;
 	private readonly fileeOptions: FileeCliOptions | false;
@@ -1389,6 +1393,7 @@ export class AutoRAGAgent {
 			this.workspaceProjectRoot,
 		);
 		this.visualParseOptions = options.visualParse;
+		this.audioParseOptions = options.audioParse;
 		this.jevOptions = options.jev;
 		this.dupeyOptions = options.dupey ?? {};
 		this.fileeOptions = options.filee ?? {};
@@ -5097,6 +5102,11 @@ export class AutoRAGAgent {
 					agentDir: this.piAgentDir,
 				})
 			: undefined;
+		const audio = resolveAudioParserOptions({
+			audioParse: this.audioParseOptions,
+			agentDir: this.piAgentDir,
+		});
+		const effectiveParserOptions = audio !== undefined ? { ...this.parserOptions, audio } : this.parserOptions;
 		return syncParsedMirrors({
 			...syncOpts,
 			...this.refreshLimits,
@@ -5104,7 +5114,7 @@ export class AutoRAGAgent {
 			searchPaths: this.searchPaths,
 			minSyncBinaryPath: await this.minSyncMethod.resolveBinary(),
 			force,
-			parserOptions: this.parserOptions,
+			parserOptions: effectiveParserOptions,
 			...(visualParse !== undefined ? { visualParse } : {}),
 			excludeSourcePaths: duplicateFilter.excluded,
 			userExcludedSourcePaths: new Set(this.excludePaths),

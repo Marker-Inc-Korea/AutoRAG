@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
+import { AudioTranscriptionParser, type AudioTranscriptionParserOptions } from "./audio-transcribe.ts";
 import { CsvParser } from "./csv.ts";
 import { EmlParser } from "./eml.ts";
 import { ImageMetadataParser } from "./image-metadata.ts";
@@ -26,6 +27,8 @@ export interface DefaultParserRegistryOptions {
 	 * embedder MinSync then embeds time windows of the staged originals. Independent of `ocr`.
 	 */
 	readonly media?: boolean;
+	/** Opt-in audio/video transcription indexing with local VAD preprocessing. */
+	readonly audio?: AudioTranscriptionParserOptions;
 	/** Global document languages; selects the OCR engine when OCR is enabled. */
 	readonly languages?: readonly LanguageTag[];
 	/**
@@ -100,6 +103,7 @@ export function createDefaultParserRegistry(options: DefaultParserRegistryOption
 		new PptxParser(),
 		new EmlParser(),
 		...(!ocrEnabled && options.images === true ? [new ImageMetadataParser()] : []),
+		...(options.audio !== undefined ? [new AudioTranscriptionParser(options.audio)] : []),
 		...(options.media === true ? [new MediaMetadataParser()] : []),
 	];
 	return new ParserRegistry(parsers);

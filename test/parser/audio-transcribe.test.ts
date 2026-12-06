@@ -1,0 +1,194 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { normalizeAudioParseConfig } from "../../src/cli/config.ts";
+import { ffmpegAvailable, ffmpegBinaries } from "../../src/minsync/media-support.ts";
+import { syncMinSyncWorkspace } from "../../src/minsync/workspace.ts";
+import { syncParsedMirrors } from "../../src/mirror/sync.ts";
+import {
+	AudioTranscriptionParser,
+	createHttpAudioTranscriber,
+	DEFAULT_AUDIO_TRANSCRIPTION_MODEL,
+	formatAudioTimestamp,
+	parseSilenceDetectStderr,
+} from "../../src/parser/audio-transcribe.ts";
+import { createDefaultParserRegistry } from "../../src/parser/defaults.ts";
+
+const tempDirs: string[] = [];
+function makeTempDir(prefix: string): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	tempDirs.push(dir);
+	return dir;
+}
+
+afterEach(() => {
+	while (tempDirs.length > 0) {
+		rmSync(tempDirs.pop()!, { recursive: true, force: true });
+	}
+});
+
+describe("audio VAD silence parsing", () => {
+	it("returns no speech segments when the entire clip is silent", () => {
+		const stderr = [
+			"[silencedetect @ 0x1] silence_start: 0",
+			"[silencedetect @ 0x1] silence_end: 12.0 | silence_duration: 12.0",
+		].join("\n");
+		expect(parseSilenceDetectStderr(stderr, 12)).toEqual([]);
+	});
+
+	it("extracts padded speech intervals, merges close ones, and drops tiny noise blips", () => {
+		const stderr = [
+			"[silencedetect @ 0x1] silence_start: 0",
+			"[silencedetect @ 0x1] silence_end: 2.0 | silence_duration: 2.0",
+			"[silencedetect @ 0x1] silence_start: 5.0",
+			"[silencedetect @ 0x1] silence_end: 8.0 | silence_duration: 3.0",
+			"[silencedetect @ 0x1] silence_start: 8.1",
+			"[silencedetect @ 0x1] silence_end: 10.0 | silence_duration: 1.9",
+			"[silencedetect @ 0x1] silence_start: 14.0",
+		].join("\n");
+		const segments = parseSilenceDetectStderr(stderr, 16, {
+			minSpeechSec: 0.25,
+			padSec: 0.15,
+			maxChunkSec: 180,
+		});
+		expect(segments).toEqual([
+			{ startSec: 1.85, endSec: 5.15 },
+			{ startSec: 9.85, endSec: 14.15 },
+		]);
+	});
+
+	it("splits long continuous speech into chunks bounded by maxChunkSec", () => {
+		const segments = parseSilenceDetectStderr("", 400, { maxChunkSec: 180 });
+		expect(segments).toEqual([
+			{ startSec: 0, endSec: 180 },
+			{ startSec: 180, endSec: 360 },
+			{ startSec: 360, endSec: 400 },
+		]);
+	});
+
+	it("formats timestamps as MM:SS and HH:MM:SS", () => {
+		expect(formatAudioTimestamp(0)).toBe("00:00");
+		expect(formatAudioTimestamp(65.4)).toBe("01:05");
+		expect(formatAudioTimestamp(3661)).toBe("01:01:01");
+	});
+});
+
+describe("HTTP audio transcriber", () => {
+	it("posts multipart FormData with qwen/qwen3-asr-1.7b default and ZDR when requested", async () => {
+		const fetchMock = vi.fn(
+			async () =>
+				new Response(JSON.stringify({ text: "hello from qwen", usage: { seconds: 2.5 } }), { status: 200 }),
+		);
+		const transcriber = createHttpAudioTranscriber({
+			baseUrl: "https://openrouter.ai/api/v1",
+			apiKey: "or_key",
+			sendZdr: true,
+			fetchImpl: fetchMock as unknown as typeof fetch,
+		});
+		const out = await transcriber({
+			audio: new Uint8Array([82, 73, 70, 70]),
+			fileName: "clip.wav",
+			mimeType: "audio/wav",
+		});
+		expect(out).toEqual({ text: "hello from qwen", durationSec: 2.5 });
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe("https://openrouter.ai/api/v1/audio/transcriptions");
+		const form = init.body as FormData;
+		expect(form.get("model")).toBe(DEFAULT_AUDIO_TRANSCRIPTION_MODEL);
+		expect(JSON.parse(String(form.get("provider")))).toEqual({ zdr: true });
+		expect(form.get("language")).toBeNull();
+	});
+
+	it("throws when the upstream returns a non-2xx response", async () => {
+		const fetchMock = vi.fn(async () => new Response("bad audio", { status: 400 }));
+		const transcriber = createHttpAudioTranscriber({
+			baseUrl: "https://api.dazziapp.com/v1",
+			apiKey: "dz_key",
+			fetchImpl: fetchMock as unknown as typeof fetch,
+		});
+		await expect(
+			transcriber({ audio: new Uint8Array([1, 2]), fileName: "clip.wav", mimeType: "audio/wav" }),
+		).rejects.toThrow(/400/);
+	});
+});
+
+describe("audioParse config normalization", () => {
+	it("defaults model to qwen/qwen3-asr-1.7b, VAD on, and includeVideo on", () => {
+		expect(normalizeAudioParseConfig(false)).toBe(false);
+		expect(normalizeAudioParseConfig({})).toEqual({
+			enabled: true,
+			model: "qwen/qwen3-asr-1.7b",
+			includeVideo: true,
+			vad: { enabled: true },
+		});
+		expect(() => normalizeAudioParseConfig("yes")).toThrow(/audioParse/);
+	});
+});
+
+describe.skipIf(!ffmpegAvailable())("AudioTranscriptionParser + mirror + MinSync integration (real ffmpeg)", () => {
+	it("skips pure-silence audio with 0 STT calls and transcribes speech-band segments into MinSync", async () => {
+		const root = makeTempDir("autorag-audio-idx-");
+		const docs = join(root, "docs");
+		mkdirSync(docs, { recursive: true });
+		const { ffmpeg } = ffmpegBinaries();
+
+		const silentPath = join(docs, "silent.wav");
+		execFileSync(ffmpeg, ["-y", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "2", silentPath], {
+			stdio: "ignore",
+		});
+
+		const speechPath = join(docs, "talk.wav");
+		execFileSync(
+			ffmpeg,
+			[
+				"-y",
+				"-f",
+				"lavfi",
+				"-i",
+				"anullsrc=r=16000:cl=mono:d=1.2",
+				"-f",
+				"lavfi",
+				"-i",
+				"sine=frequency=500:sample_rate=16000:duration=1.5",
+				"-f",
+				"lavfi",
+				"-i",
+				"anullsrc=r=16000:cl=mono:d=1.2",
+				"-filter_complex",
+				"[0:a][1:a][2:a]concat=n=3:v=0:a=1",
+				speechPath,
+			],
+			{ stdio: "ignore" },
+		);
+
+		const calls: Array<{ fileName: string; wavMagic: string }> = [];
+		const transcriber = vi.fn(async ({ audio, fileName }) => {
+			calls.push({ fileName, wavMagic: Buffer.from(audio.subarray(0, 4)).toString("ascii") });
+			return { text: "Quarterly revenue grew twenty percent.", durationSec: 1.5 };
+		});
+
+		const registry = createDefaultParserRegistry({
+			audio: { transcriber, model: DEFAULT_AUDIO_TRANSCRIPTION_MODEL },
+		});
+		expect(registry.getForVirtualPath("/docs/talk.wav")).toBeInstanceOf(AudioTranscriptionParser);
+
+		const sync1 = await syncParsedMirrors({ root, searchPaths: [docs], registry });
+		expect(sync1.written).toBe(2);
+		expect(transcriber).toHaveBeenCalledTimes(1);
+		expect(calls[0]?.wavMagic).toBe("RIFF");
+
+		const staged = syncMinSyncWorkspace(root);
+		const talkEntry = staged.entries.find((e) => e.virtualPath === "/docs/talk.wav");
+		expect(talkEntry).toBeDefined();
+		const talkMd = readFileSync(talkEntry!.minSyncPath, "utf8");
+		expect(talkMd).toContain("Quarterly revenue grew twenty percent.");
+		expect(talkMd).toMatch(/\[\d{2}:\d{2}\s*-\s*\d{2}:\d{2}\]/);
+
+		const sync2 = await syncParsedMirrors({ root, searchPaths: [docs], registry });
+		expect(sync2.written).toBe(0);
+		expect(transcriber).toHaveBeenCalledTimes(1);
+	});
+});

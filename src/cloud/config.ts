@@ -26,6 +26,9 @@ export const DEFAULT_DAZZI_VLM_MODEL_ID = "z-ai/glm-5.3-flash";
  */
 export const DEFAULT_DAZZI_QUERY_DECOMPOSITION_MODEL_ID = "openai/gpt-6-luna";
 
+/** Default audio/video transcription model served by Dazzi Models (`/v1/audio/transcriptions`). */
+export const DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID = "qwen/qwen3-asr-1.7b";
+
 /** Server root, e.g. `https://api.dazziapp.com`. The API lives under `<root>/v1`. */
 export const DEFAULT_BASE_URL = "https://api.dazziapp.com";
 
@@ -34,6 +37,7 @@ export const AUTORAG_BASE_URL_ENV = "AUTORAG_BASE_URL";
 /** Server paths appended to the normalized server root. */
 export const API_PATH = "/v1";
 export const MODELS_PATH = "/v1/models";
+export const TRANSCRIPTIONS_PATH = "/v1/audio/transcriptions";
 export const AUTHORIZE_PATH = "/desktop/authorize";
 export const TOKEN_PATH = "/api/desktop/token";
 
