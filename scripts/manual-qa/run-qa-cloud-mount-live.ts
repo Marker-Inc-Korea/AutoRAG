@@ -110,9 +110,8 @@ async function runDarwin(dirs: readonly string[]): Promise<void> {
 			const dataless = await probe.datalessAmong(files);
 			check(`${dir}: all fixtures are data-less placeholders`, dataless.size === files.length);
 
-			// Jikji and the dupey exact-duplicate exclusion stay ON (their defaults): Jikji skips a search root
-			// inside a cloud folder, and dupey judges cloud files from the fingerprints recorded during this
-			// refresh instead of reading them, so neither re-downloads a released placeholder.
+			// The dupey exact-duplicate exclusion stays ON (its default): dupey judges cloud files from the fingerprints
+			// recorded during this refresh instead of reading them, so it never re-downloads a released placeholder.
 			const agent = new AutoRAGAgent({
 				searchPaths: [fixtureDir],
 				workspacePath: workspace,

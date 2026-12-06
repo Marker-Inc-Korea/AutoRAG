@@ -2,10 +2,10 @@
  * Live manual QA for the cloud-or-network root handling (#2043).
  *
  * macOS: rclone serves a temp source folder over WebDAV on a loopback port and `mount_webdav` mounts it in a
- * temp folder. A real AutoRAG refresh runs with Jikji and the dupey exact-duplicate exclusion ON in two
+ * temp folder. A real AutoRAG refresh runs with the dupey exact-duplicate exclusion ON in two
  * layouts — the search root is the mount, and the search root is a temp folder holding the mount as a nested
- * folder plus a local file. The rclone request log proves how often each mount file is read: Jikji and dupey
- * read none of them, the refresh reads each changed file once for the parsed mirror and once for its
+ * folder plus a local file. The rclone request log proves how often each mount file is read: dupey
+ * reads none of them, the refresh reads each changed file once for the parsed mirror and once for its
  * fingerprint (macOS webdavfs serves the second read from its own content cache, so the network sees one read
  * per changed file — measured), an unchanged refresh reads nothing, and the duplicate is excluded on the next
  * refresh without a read. The mount is unmounted and remounted before every measured refresh, because
@@ -219,14 +219,12 @@ async function runProductChecks(options: {
 	readonly mountRoot: string;
 	/** Snapshot of the server's content reads so far; absent on a host without a request log. */
 	readonly reads?: () => readonly string[];
-	/** The search root itself is inside a cloud or network root, so Jikji must be skipped whole. */
-	readonly jikjiSkipped: boolean;
 	/** The search root itself is inside such a root, so dupey must not scan it at all (no scan result). */
 	readonly dupeySkipped: boolean;
 	/** Drop the client's file-content cache before a measured call (macOS: unmount and mount again). */
 	readonly remount?: () => Promise<void>;
 }): Promise<void> {
-	const { label, searchPaths, mountRoot, reads, jikjiSkipped, dupeySkipped, remount } = options;
+	const { label, searchPaths, mountRoot, reads, dupeySkipped, remount } = options;
 	const fixtureNames = FIXTURE_FILES.map((fixture) => fixture.name);
 	const workspace = mkdtempSync(join(qaRoot, "ws-"));
 	const sizesBefore = fixtureNames.map((name) => statSync(join(mountRoot, name)).size);
@@ -247,30 +245,7 @@ async function runProductChecks(options: {
 			fsearch: false,
 		});
 
-		// Read every mount file once with no other reader, then isolate each such reader on its own: the counts
-		// are the direct proof that neither opens a mount file (`PROPFIND` is metadata and never a `GET`).
-		let jikjiResults: Awaited<ReturnType<AutoRAGAgent["prepareJikji"]>>;
-		const jikjiReads = await measure(async () => {
-			jikjiResults = await agent.prepareJikji();
-		});
-		if (reads !== undefined) {
-			check(`${label}: Jikji read no mount file`, jikjiReads.every((count) => count === 0), jikjiReads.join(", "));
-		}
-		const results = jikjiResults;
-		if (jikjiSkipped) {
-			check(
-				`${label}: Jikji skipped the network root whole`,
-				results !== undefined && results.every((result) => result.ok === false && result.reason === "cloud-root-skipped"),
-				JSON.stringify(results),
-			);
-		} else {
-			check(
-				`${label}: Jikji ran over the root and excluded the nested network folder`,
-				results !== undefined && results.every((result) => result.ok),
-				JSON.stringify(results),
-			);
-		}
-
+		// Isolate dupey on its own: the counts prove it never opens a mount file (`PROPFIND` is metadata, never `GET`).
 		let scanCount = -1;
 		const dupeyReads = await measure(async () => {
 			const details = await agent.scanDuplicateDocuments();
@@ -284,7 +259,7 @@ async function runProductChecks(options: {
 		}
 
 		const firstReads = await measure(async () => {
-			const first = await agent.refresh(true, { methods: ["parsed", "minsync", "jikji"] });
+			const first = await agent.refresh(true, { methods: ["parsed", "minsync"] });
 			const codes = first.diagnostics.map((diagnostic) => `${diagnostic.code}:${diagnostic.severity}`);
 			check(`${label}: refresh indexed every fixture`, first.written >= fixtureNames.length, `written=${first.written} ${codes.join(" ")}`);
 		});
@@ -319,7 +294,7 @@ async function runProductChecks(options: {
 
 		let secondOk = false;
 		const secondReads = await measure(async () => {
-			const second = await agent.refresh(false, { methods: ["parsed", "minsync", "jikji"] });
+			const second = await agent.refresh(false, { methods: ["parsed", "minsync"] });
 			secondOk =
 				second.deleted === 1 && second.diagnostics.some((diagnostic) => diagnostic.code === "duplicate-excluded");
 		});
@@ -330,7 +305,7 @@ async function runProductChecks(options: {
 
 		let thirdWritten = -1;
 		const thirdReads = await measure(async () => {
-			const third = await agent.refresh(false, { methods: ["parsed", "minsync", "jikji"] });
+			const third = await agent.refresh(false, { methods: ["parsed", "minsync"] });
 			thirdWritten = third.written;
 		});
 		check(`${label}: unchanged refresh wrote nothing`, thirdWritten === 0, `written=${thirdWritten}`);
@@ -387,7 +362,6 @@ async function runDarwin(): Promise<void> {
 			searchPaths: [mountDir],
 			mountRoot: mountDir,
 			reads: () => webdavReads(logPath),
-			jikjiSkipped: true,
 			dupeySkipped: true,
 			remount: () => remountWebdav(webdav, mountDir),
 		});
@@ -398,8 +372,6 @@ async function runDarwin(): Promise<void> {
 			searchPaths: [holderDir],
 			mountRoot: mountDir,
 			reads: () => webdavReads(logPath),
-			// The mount is nested under this root, so Jikji runs and must exclude it rather than skip the root.
-			jikjiSkipped: false,
 			dupeySkipped: false,
 			remount: () => remountWebdav(webdav, mountDir),
 		});
@@ -471,14 +443,12 @@ async function runWindows(): Promise<void> {
 			label: "search root = the mapped drive",
 			searchPaths: [`${drive}:\\`],
 			mountRoot: `${drive}:\\`,
-			jikjiSkipped: true,
 			dupeySkipped: true,
 		});
 		await runProductChecks({
 			label: "search root = the UNC path",
 			searchPaths: [unc],
 			mountRoot: unc,
-			jikjiSkipped: true,
 			dupeySkipped: true,
 		});
 	} catch (error) {
