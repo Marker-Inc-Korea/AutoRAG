@@ -211,11 +211,60 @@ const teams: CrawlerDescriptor = {
 	],
 };
 
+const imessage: CrawlerDescriptor = {
+	id: "imessage",
+	keyExpression: "cast(m.source_rowid as text)",
+	chunkId: (key) => key,
+	fromClause:
+		"messages m " +
+		"left join (select message_rowid, min(chat_rowid) as chat_rowid from chat_messages where deleted_at is null group by message_rowid) cm on cm.message_rowid = m.source_rowid " +
+		"left join chats c on c.source_rowid = cm.chat_rowid and c.deleted_at is null " +
+		"left join handles h on h.source_rowid = m.handle_rowid and h.deleted_at is null",
+	liveWhere: "m.deleted_at is null and m.date_retracted = 0 and trim(coalesce(m.text, '')) <> ''",
+	textExpression: "m.text",
+	titleExpression:
+		"coalesce(nullif(trim(c.display_name), ''), nullif(trim(c.room_name), ''), nullif(trim(c.chat_identifier), ''), c.guid, '')",
+	epochSecondsExpression:
+		"case when m.date is null or m.date = 0 then null " +
+		"when abs(m.date) >= 100000000000000 then (cast(m.date as real) / 1000000000.0) + 978307200.0 " +
+		"when abs(m.date) >= 100000000000 then (cast(m.date as real) / 1000000.0) + 978307200.0 " +
+		"else cast(m.date as real) + 978307200.0 end",
+	fts: {
+		table: "messages_fts",
+		joinOn: "messages_fts.source_rowid = m.source_rowid",
+	},
+	metadata: [
+		{ sql: "case when cm.chat_rowid is not null then cast(cm.chat_rowid as text) else '' end", key: "chatId" },
+		{
+			sql: "coalesce(nullif(trim(c.display_name), ''), nullif(trim(c.room_name), ''), nullif(trim(c.chat_identifier), ''), c.guid, '')",
+			key: "chatName",
+		},
+		{
+			sql: "case when m.is_from_me != 0 then 'me' else coalesce(nullif(trim(h.handle), ''), nullif(trim(c.display_name), ''), '') end",
+			key: "senderName",
+		},
+		{ sql: "coalesce(m.service, '')", key: "service" },
+		{
+			sql:
+				"case when m.date is null or m.date = 0 then '' " +
+				"when abs(m.date) >= 100000000000000 then strftime('%Y-%m-%dT%H:%M:%SZ', (m.date / 1000000000) + 978307200, 'unixepoch') " +
+				"when abs(m.date) >= 100000000000 then strftime('%Y-%m-%dT%H:%M:%SZ', (m.date / 1000000) + 978307200, 'unixepoch') " +
+				"else strftime('%Y-%m-%dT%H:%M:%SZ', m.date + 978307200, 'unixepoch') end",
+			key: "timestamp",
+		},
+	],
+	channelIdExpression: "cast(cm.chat_rowid as text)",
+	channelNameExpression:
+		"coalesce(nullif(trim(c.display_name), ''), nullif(trim(c.room_name), ''), nullif(trim(c.chat_identifier), ''), c.guid, '')",
+	hierarchy: (metadata) => ["chats", str(metadata.chatName) ?? str(metadata.chatId) ?? "unknown"],
+};
+
 export const CRAWLER_DESCRIPTORS = {
 	slack,
 	telegram: chatCrawler("telegram"),
 	whatsapp: chatCrawler("whatsapp"),
 	teams,
+	imessage,
 	discord: discordDescriptor,
 	kakao,
 } as const satisfies Readonly<Record<string, CrawlerDescriptor>>;

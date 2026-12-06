@@ -120,6 +120,7 @@ const REMEDIATION =
 	"Semantic search needs an embedding backend: run `inl serve --idle-timeout 0` as a service (docs/indexing/embedding-backends.md), or point `minSync.embedder` at a remote endpoint, then run `autorag setup` again.";
 const BUILTIN_BINARIES: Readonly<Record<string, string>> = {
 	kakao: "lazykatok",
+	imessage: "imsgcrawl",
 	lark: "lark-cli",
 	whatsapp: "wacrawl",
 	telegram: "telecrawl",
@@ -214,8 +215,9 @@ function datasourceNames(config: Record<string, unknown>, platform: NodeJS.Platf
 		...new Set([
 			...configured,
 			"discord",
-			// Platform-bound datasources (kakao: macOS only) are offered only where their backend exists.
+			// Platform-bound datasources (kakao, imessage: macOS only) are offered only where their backend exists.
 			...(datasourceSkillSupported("kakao", platform) ? ["kakao"] : []),
+			...(datasourceSkillSupported("imessage", platform) ? ["imessage"] : []),
 			"lark",
 			"slack",
 			"teams",
@@ -442,6 +444,7 @@ export async function runSetup(options: {
 			}
 			const semanticDatasource = new Set([
 				"discord",
+				"imessage",
 				"kakao",
 				"slack",
 				"teams",

@@ -8,6 +8,7 @@ const REPO_ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 const NATIVE_LANES = Object.freeze([
 	{ name: "lazykatok", binary: "lazykatok", command: "scripts/manual-qa/run-qa-lazykatok-live.ts", identityPattern: /\/kakao\/[^/]+\/chunks\/[^/\s]+/u },
+	{ name: "imsgcrawl", binary: "imsgcrawl", runtime: "node", command: "scripts/manual-qa/run-qa-imessage-live.ts", identityPattern: /\/imessage\/[^/]+\/chunks\/[^/\s]+/u },
 	{ name: "discrawl", binary: "discrawl", command: "scripts/manual-qa/run-qa-discrawl-live.ts", identityPattern: /\/discord\/[^\s]+/u },
 	{ name: "wacrawl", binary: "wacrawl" },
 	{ name: "telecrawl", binary: "telecrawl" },
@@ -44,6 +45,8 @@ const NATIVE_LANES = Object.freeze([
 // fails loudly if the store is unusable); the probe only decides the default.
 const NATIVE_STORE_PROBES = Object.freeze({
 	lazykatok: () => existsSync(join(homedir(), "Library", "Application Support", "katok", "archive.sqlite3")),
+	// Self-contained on macOS: the harness synthesizes its own Messages fixture and runs the real imsgcrawl binary.
+	imsgcrawl: () => process.platform === "darwin",
 	discrawl: () => existsSync(join(homedir(), "Library", "Application Support", "discrawl", "discrawl.db")) || existsSync(join(homedir(), ".discrawl", "discrawl.db")),
 	wacrawl: () => existsSync(join(homedir(), ".wacrawl", "wacrawl.db")),
 	telecrawl: () => existsSync(join(homedir(), ".telecrawl", "telecrawl.db")),
@@ -153,7 +156,7 @@ async function runNativeLane(lane, root, which, configured, run) {
 	if (!commandAvailable(lane.binary, which)) return { name: lane.name, status: "SKIP", reason: `${lane.binary}-not-installed` };
 	if (!configured(lane.name)) return { name: lane.name, status: "SKIP", reason: `${lane.name}-native-store-not-configured` };
 	if (lane.command === undefined) return { name: lane.name, status: "SKIP", reason: `${lane.binary}-live-harness-not-registered` };
-	const result = await run("bun", [resolve(REPO_ROOT, lane.command)], root);
+	const result = await run(lane.runtime ?? "bun", [resolve(REPO_ROOT, lane.command)], root);
 	// The identity is matched against the raw output: redacting it first would erase an OS-absolute source
 	// (a cloud-mount path under /Users), which is exactly the identity some lanes must verify. Only the
 	// sanitized copy is stored in evidence.

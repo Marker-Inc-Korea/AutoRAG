@@ -111,7 +111,7 @@ A datasource setup UI is not shipped in this build — do not recommend it for d
 setup. Configure datasources directly in trusted config, wizard-style:
 
 1. Probe every datasource for setup feasibility before asking the user
-   anything: the backing CLI exists (`lazykatok`, `discrawl`, `slacrawl`,
+   anything: the backing CLI exists (`lazykatok`, `imsgcrawl`, `discrawl`, `slacrawl`,
    `wacrawl`, `telecrawl`, `teamscrawl`, `notcrawl`, `mailcrawl`, `wombat`) and its
    local store or archive is present. CLI-backed datasources own their own
    archive, index, and authentication, so environment credentials (such as bot
@@ -134,7 +134,7 @@ setup. Configure datasources directly in trusted config, wizard-style:
 
 Datasource skills belong in trusted config.
 
-Config keys may be builtin template names (`kakao`, `whatsapp`, `telegram`, `teams`,
+Config keys may be builtin template names (`kakao`, `imessage`, `whatsapp`, `telegram`, `teams`,
 `slack`, `discord`, `clawgallery`, `notion`, `github`,
 `mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, `wombat`) or connection
 aliases with `"type": "<template>"`. Unknown names are skipped with an

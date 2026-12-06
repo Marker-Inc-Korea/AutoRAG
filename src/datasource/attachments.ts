@@ -116,6 +116,19 @@ const ATTACHMENT_RESOLVERS: Readonly<Record<string, AttachmentResolver>> = {
 			},
 		];
 	},
+	imessage: (input) => {
+		const configured = stringOption(input.config.connector, "attachmentsPath");
+		return [
+			{
+				id: "attachments",
+				path:
+					configured === undefined
+						? join(input.home, "Library", "Messages", "Attachments")
+						: expandHome(configured, input.home),
+				description: "Apple Messages attachments folder, read-only (requires Full Disk Access on macOS).",
+			},
+		];
+	},
 };
 
 /** slacrawl's `cache_dir`: from its TOML config when readable, else `~/.slacrawl/cache`. */
@@ -215,5 +228,9 @@ export class AttachmentRootsSkill implements DatasourceSkill {
 		return this.roots.length === 0
 			? manifest
 			: { ...manifest, content: `${manifest.content}\n\n${manifestSection(this.roots)}` };
+	}
+
+	close(): void {
+		(this.inner as { close?(): void }).close?.();
 	}
 }
