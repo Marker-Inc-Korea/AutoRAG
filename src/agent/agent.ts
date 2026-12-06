@@ -129,6 +129,7 @@ import {
 } from "./answer-guidelines.ts";
 import { AnswerRevisionSession, type Revision, type RevisionCitations, splitClaims } from "./answer-revision.ts";
 import { ASK_USER_TOOL_NAME, resolveAskUserExtensionPath } from "./ask-user.ts";
+import { type AudioParseAgentOptions, resolveAudioParserOptions } from "./audio-parse-runtime.ts";
 import { createManageAutomationsTool, MANAGE_AUTOMATIONS_TOOL_NAME } from "./automation-tool.ts";
 import { CALCULATOR_FAST_PHASE_RULE, CALCULATOR_TOOL_NAME, createCalculatorTool } from "./calculator-tool.ts";
 import { createCitationLinks } from "./citation-links.ts";
@@ -566,7 +567,7 @@ export interface AutoRefreshOptions {
  *   `visual` only runs when explicitly included in `methods` or when `visualParse.enabled` is configured and
  *   `skipVisual` is not set (onboarding passes `methods: ["parsed", "minsync"]` without `"visual"`, or `skipVisual: true`).
  */
-export type RefreshMethod = "parsed" | "visual" | "minsync" | "datasources" | "everything" | "fsearch";
+export type RefreshMethod = "parsed" | "visual" | "audio" | "minsync" | "datasources" | "everything" | "fsearch";
 
 /**
  * Progress of a refresh phase that can count its work. `parsed` counts source files
@@ -602,6 +603,7 @@ export interface AutoRAGRefreshOptions {
 	 * in config — used by initial onboarding / fast refresh so Stage 1 finishes quickly before optional Stage 2 runs.
 	 */
 	readonly skipVisual?: boolean;
+	readonly skipAudio?: boolean;
 }
 
 export interface AutoRAGMinSyncRefreshResult {
@@ -791,6 +793,7 @@ export interface AutoRAGAgentOptions {
 	 * Absent or `false` leaves parsing text-only.
 	 */
 	visualParse?: VisualParseAgentOptions | false;
+	audioParse?: AudioParseAgentOptions | false;
 	imageGeneration?: ImageGenerationConfig | false;
 	dupey?: DupeyCliOptions | false;
 	/**
@@ -1141,6 +1144,7 @@ export class AutoRAGAgent {
 	private readonly datasourceAgentSkills: readonly DatasourceAgentSkill[];
 	private readonly parserOptions: DefaultParserRegistryOptions | undefined;
 	private readonly visualParseOptions: VisualParseAgentOptions | false | undefined;
+	private readonly audioParseOptions: AudioParseAgentOptions | false | undefined;
 	private readonly jevOptions: JevToolOptions | undefined;
 	private readonly dupeyOptions: DupeyCliOptions | false;
 	private readonly fileeOptions: FileeCliOptions | false;
@@ -1310,6 +1314,7 @@ export class AutoRAGAgent {
 			this.workspaceProjectRoot,
 		);
 		this.visualParseOptions = options.visualParse;
+		this.audioParseOptions = options.audioParse;
 		this.jevOptions = options.jev;
 		this.dupeyOptions = options.dupey ?? {};
 		this.fileeOptions = options.filee ?? {};
@@ -4348,9 +4353,10 @@ export class AutoRAGAgent {
 		//   (`methods: ["parsed", "minsync"]`) or fast default refreshes when `skipVisual: true`.
 		const wantsVisual =
 			opts?.skipVisual !== true && methods !== undefined && (methods as readonly RefreshMethod[]).includes("visual");
-		// Parsed mirror is required when MinSync or Stage-2 visual enrichment runs.
-		const needsParsed = allMethods || wants("parsed") || wants("minsync") || wantsVisual;
-		const needsMinSync = allMethods || wants("minsync") || wantsVisual;
+		const wantsAudio =
+			opts?.skipAudio !== true && methods !== undefined && (methods as readonly RefreshMethod[]).includes("audio");
+		const needsParsed = allMethods || wants("parsed") || wants("minsync") || wantsVisual || wantsAudio;
+		const needsMinSync = allMethods || wants("minsync") || wantsVisual || wantsAudio;
 		const runId = randomUUID();
 		const startedAt = new Date().toISOString();
 		let progress: PersistedRefreshProgress = {
@@ -4461,6 +4467,7 @@ export class AutoRAGAgent {
 						...(opts?.retrySkipped === true ? { retrySkipped: true } : {}),
 						...(signal === undefined ? {} : { signal }),
 						includeVisual: wantsVisual,
+						includeAudio: wantsAudio,
 						...(pipeline === undefined
 							? {}
 							: {
@@ -4928,9 +4935,10 @@ export class AutoRAGAgent {
 		options: Pick<ParsedMirrorSyncOptions, "signal" | "onProgress" | "retrySkipped" | "onBatch" | "batchSize"> & {
 			/** Run Stage 2 (visual-rich VLM + OCR enrichment) on top of Stage 1 base mirrors. Default false (Stage 1 only). */
 			readonly includeVisual?: boolean;
+			readonly includeAudio?: boolean;
 		} = {},
 	): Promise<ParsedMirrorSyncResult> {
-		const { includeVisual = false, ...syncOpts } = options;
+		const { includeVisual = false, includeAudio = false, ...syncOpts } = options;
 		const duplicateFilter = await this.exactDuplicateExclusions();
 		const visualParse = includeVisual
 			? await resolveVisualParseSyncOptions({
@@ -4941,6 +4949,13 @@ export class AutoRAGAgent {
 					agentDir: this.piAgentDir,
 				})
 			: undefined;
+		const audio = includeAudio
+			? resolveAudioParserOptions({
+					audioParse: this.audioParseOptions,
+					agentDir: this.piAgentDir,
+				})
+			: undefined;
+		const effectiveParserOptions = audio !== undefined ? { ...this.parserOptions, audio } : this.parserOptions;
 		return syncParsedMirrors({
 			...syncOpts,
 			...this.refreshLimits,
@@ -4948,7 +4963,7 @@ export class AutoRAGAgent {
 			searchPaths: this.searchPaths,
 			minSyncBinaryPath: await this.minSyncMethod.resolveBinary(),
 			force,
-			parserOptions: this.parserOptions,
+			parserOptions: effectiveParserOptions,
 			...(visualParse !== undefined ? { visualParse } : {}),
 			excludeSourcePaths: duplicateFilter.excluded,
 			userExcludedSourcePaths: new Set(this.excludePaths),
@@ -4970,6 +4985,13 @@ export class AutoRAGAgent {
 		opts?: Omit<AutoRAGRefreshOptions, "methods" | "skipVisual">,
 	): Promise<AutoRAGRefreshResult> {
 		return this.refresh(force, { ...opts, methods: ["visual", "minsync"] });
+	}
+
+	refreshAudio(
+		force = false,
+		opts?: Omit<AutoRAGRefreshOptions, "methods" | "skipAudio">,
+	): Promise<AutoRAGRefreshResult> {
+		return this.refresh(force, { ...opts, methods: ["audio", "minsync"] });
 	}
 
 	/**

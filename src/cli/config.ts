@@ -5,6 +5,7 @@ import { type Api, InMemoryCredentialStore, type Model } from "@earendil-works/p
 import { findEnvKeys, getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AutoRAGAgentOptions, AutoRAGRefreshLimits, AutoRAGRetrievalLimits } from "../agent/agent.ts";
+import type { AudioParseAgentOptions } from "../agent/audio-parse-runtime.ts";
 import {
 	IMAGE_GENERATION_QUALITIES,
 	type ImageGenerationConfig,
@@ -32,6 +33,7 @@ import {
 	PROVIDER_ID as DAZZI_PROVIDER_ID,
 	DEFAULT_DAZZI_CHAT_MODEL_ID,
 	DEFAULT_DAZZI_QUERY_DECOMPOSITION_MODEL_ID,
+	DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID,
 } from "../cloud/config.ts";
 import { isDazziSignedIn, readDazziLoginToken } from "../cloud/credential.ts";
 import { registerDazziProvider } from "../cloud/provider.ts";
@@ -363,6 +365,7 @@ export interface CliConfig {
 	rerank?: RerankConfig | false;
 	/** Opt-in visual-rich page gating (Bivia/Jev vision decision model) + VLM/OCR supplementary mirror extraction. */
 	visualParse?: VisualParseCliConfig | false;
+	audioParse?: AudioParseAgentOptions | false;
 	imageGeneration?: ImageGenerationConfig | false;
 	/**
 	 * Secret masking (API keys, passwords, one-time codes). Off by default for the CLI, TUI, library and app, because
@@ -1384,6 +1387,7 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 	}
 	if (file.rerank !== undefined) config.rerank = normalizeRerankConfig(file.rerank, "rerank");
 	if (file.visualParse !== undefined) config.visualParse = normalizeVisualParseConfig(file.visualParse, "visualParse");
+	if (file.audioParse !== undefined) config.audioParse = normalizeAudioParseConfig(file.audioParse, "audioParse");
 	if (file.imageGeneration !== undefined) {
 		config.imageGeneration = normalizeImageGenerationConfig(file.imageGeneration, "imageGeneration");
 	}
@@ -1804,6 +1808,55 @@ const VISUAL_PARSE_OCR_ENGINES: Readonly<Record<string, true>> = {
 	vlm: true,
 };
 
+export function normalizeAudioParseConfig(raw: unknown, path = "audioParse"): AudioParseAgentOptions | false {
+	if (raw === false) return false;
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw new ConfigError(`Config field '${path}' must be false or an object`);
+	}
+	const obj = raw as Record<string, unknown>;
+	const enabled = obj.enabled === undefined ? true : Boolean(obj.enabled);
+	if (!enabled) return false;
+	const provider =
+		obj.provider === undefined
+			? undefined
+			: typeof obj.provider === "string" && obj.provider.trim() !== ""
+				? obj.provider.trim()
+				: (() => {
+						throw new ConfigError(`Config field '${path}.provider' must be a non-empty string`);
+					})();
+	const model =
+		obj.model === undefined
+			? DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID
+			: typeof obj.model === "string" && obj.model.trim() !== ""
+				? obj.model.trim()
+				: (() => {
+						throw new ConfigError(`Config field '${path}.model' must be a non-empty string`);
+					})();
+	const includeVideo = obj.includeVideo === undefined ? true : Boolean(obj.includeVideo);
+	const vadObj =
+		obj.vad === undefined
+			? { enabled: true }
+			: typeof obj.vad === "object" && obj.vad !== null && !Array.isArray(obj.vad)
+				? { enabled: true, ...(obj.vad as Record<string, unknown>) }
+				: (() => {
+						throw new ConfigError(`Config field '${path}.vad' must be an object`);
+					})();
+	return {
+		enabled: true,
+		...(provider !== undefined ? { provider } : {}),
+		model,
+		...(typeof obj.baseUrl === "string" && obj.baseUrl.trim() !== "" ? { baseUrl: obj.baseUrl.trim() } : {}),
+		...(typeof obj.apiKeyEnv === "string" && obj.apiKeyEnv.trim() !== "" ? { apiKeyEnv: obj.apiKeyEnv.trim() } : {}),
+		...(typeof obj.language === "string" && obj.language.trim() !== "" ? { language: obj.language.trim() } : {}),
+		includeVideo,
+		vad: vadObj,
+		...(typeof obj.concurrency === "number" && obj.concurrency >= 1 ? { concurrency: obj.concurrency } : {}),
+		...(typeof obj.maxDurationSec === "number" && obj.maxDurationSec > 0
+			? { maxDurationSec: obj.maxDurationSec }
+			: {}),
+	};
+}
+
 export function normalizeImageGenerationConfig(raw: unknown, path = "imageGeneration"): ImageGenerationConfig | false {
 	if (raw === false) return false;
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -2068,6 +2121,7 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 					};
 	}
 	if (config.parserOptions) opts.parserOptions = config.parserOptions;
+	if (config.audioParse !== undefined) opts.audioParse = config.audioParse;
 	if (config.visualParse !== undefined) {
 		opts.visualParse =
 			config.visualParse === false || config.visualParse.enabled === false
