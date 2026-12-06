@@ -1,16 +1,3 @@
-/**
- * Browser web-history datasource backed by a running Nogon server.
- *
- * Nogon (https://github.com/asciimoo/nogon, AGPL-3.0-or-later) is a separate program. It captures the pages a
- * Chromium or Firefox browser visits (through its own extension), keeps the full text, and owns the lexical and
- * semantic indexes, incremental updates, and credentials. AutoRAG only sends search requests to its public HTTP
- * API and maps the answers. It does not link, embed, bundle, copy, or modify Nogon, and never hides that Nogon
- * is the backend: the manifest names it, its license, and its source.
- *
- * Web pages only: every query is confined to `type:web`, and any document Nogon reports with another type
- * (watched local files, remote file snapshots) is dropped. Local directory indexing in Nogon is never used.
- */
-
 import type {
 	RetrievalMethod,
 	RetrievalMethodDescriptor,
@@ -46,10 +33,6 @@ export interface NogonSkillOptions extends NogonClientOptions {
 	readonly instanceId?: string;
 	readonly instances?: readonly string[];
 	readonly tags?: readonly string[];
-	/**
-	 * Also register Nogon's semantic search. Requires `semantic_search.enable` and an embedding endpoint in the
-	 * Nogon server config; Nogon embeds the query text through the endpoint the operator chose there.
-	 */
 	readonly semantic?: boolean;
 }
 
@@ -62,7 +45,6 @@ export class NogonSkill implements DatasourceSkill {
 	private readonly tags: readonly string[];
 	private readonly semantic: boolean;
 	private readonly client: NogonClient | undefined;
-	/** A bad `baseUrl` or token setup is reported through `index()`/search, never thrown out of config loading. */
 	private readonly configError: string | undefined;
 	private lastIndexedAt: number | undefined;
 	private lastError: string | undefined;
@@ -120,11 +102,6 @@ export class NogonSkill implements DatasourceSkill {
 		};
 	}
 
-	/**
-	 * Nogon indexes pages itself the moment the browser extension sends them, so there is nothing to copy.
-	 * `index()` is a read-only probe: reachability, authentication, how many web pages are searchable, and whether
-	 * Nogon also holds non-web documents that this datasource will never return.
-	 */
 	async index(options?: DatasourceIndexOptions): Promise<DatasourceIndexResult> {
 		if (this.client === undefined)
 			return this.fail("datasource-unavailable", this.configError ?? "nogon is not configured");
@@ -273,7 +250,6 @@ export class NogonSkill implements DatasourceSkill {
 		return hits;
 	}
 
-	/** Opaque, stable identity: `/<id>/<instance>/pages/<domain>/<hash of the URL>`. */
 	private sourceFor(hit: NogonHit): string {
 		const domain = hit.domain.toLowerCase().replace(/[^a-z0-9.-]+/gu, "_");
 		return normalizeVirtualPath(`/${this.datasourceId}/${this.instanceId}/pages/${domain}/${pageId(hit.url)}`);
@@ -305,7 +281,6 @@ export class NogonSkill implements DatasourceSkill {
 		};
 	}
 
-	/** Does the scope reach this datasource at all, and can it be pushed down to Nogon as `domain:`? */
 	private scopeTarget(scope: string | undefined): { readonly applies: boolean; readonly domain?: string } {
 		if (scope === undefined || scope.trim().length === 0) return { applies: true };
 		const normalized = normalizeVirtualPath(scope);

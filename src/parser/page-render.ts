@@ -11,13 +11,10 @@ const execFileAsync = promisify(execFile);
 
 export type VisualImageMimeType = "image/png" | "image/jpeg" | "image/webp";
 
-/** One rendered page image ready for a visual decision gate or VLM/OCR extractor. */
 export interface RenderedPage {
-	/** 1-based page number. */
 	readonly page: number;
 	readonly data: Uint8Array;
 	readonly mimeType: VisualImageMimeType;
-	/** SHA-256 of `data`, used for page-level incremental caching. */
 	readonly sha256: string;
 	readonly width?: number;
 	readonly height?: number;
@@ -27,7 +24,6 @@ export interface PageRenderInput {
 	readonly virtualPath: string;
 	readonly sourcePath?: string;
 	readonly bytes: Uint8Array;
-	/** Optional 1-based page subset to render; omitted renders up to `maxPagesPerFile`. */
 	readonly pageNumbers?: readonly number[];
 	readonly maxPagesPerFile?: number;
 	readonly maxWidthPx?: number;
@@ -35,17 +31,13 @@ export interface PageRenderInput {
 }
 
 export interface PageRenderer {
-	/** Stable identity for incremental cache validation. */
 	readonly fingerprint: string;
 	supports(virtualPath: string): boolean;
 	renderPages(input: PageRenderInput): Promise<readonly RenderedPage[]>;
 }
 
-/** Default cap on pages rendered per document during visual gating. */
 export const DEFAULT_VISUAL_MAX_PAGES_PER_FILE = 50;
-/** Default max rendered image width in pixels; sharp enough for charts and tables while keeping token cost low. */
 export const DEFAULT_VISUAL_MAX_WIDTH_PX = 1024;
-/** Maximum pixel area per rendered page to keep memory bounded on poster-sized PDFs. */
 const MAX_RENDER_PIXELS = 4_000_000;
 
 const IMAGE_MIME_BY_EXT: Readonly<Record<string, VisualImageMimeType>> = {
@@ -57,7 +49,6 @@ const IMAGE_MIME_BY_EXT: Readonly<Record<string, VisualImageMimeType>> = {
 
 const KORDOC_RENDER_EXTENSIONS = new Set([".hwp", ".hwpx"]);
 
-/** Formats the built-in visual page renderer can rasterize into per-page images. */
 export function supportsVisualPageRendering(virtualPath: string): boolean {
 	const ext = extname(virtualPath).toLowerCase();
 	return ext === ".pdf" || KORDOC_RENDER_EXTENSIONS.has(ext) || Object.hasOwn(IMAGE_MIME_BY_EXT, ext);
@@ -118,7 +109,6 @@ async function tryDynamicImport<T>(specifier: string): Promise<T | undefined> {
 	}
 }
 
-/** PDFium outputs BGRA pixels; swap R and B channels in-place into RGBA for sharp. */
 function bgraToRgba(bgra: Uint8Array): Uint8Array {
 	const rgba = new Uint8Array(bgra.length);
 	for (let i = 0; i + 3 < bgra.length; i += 4) {
@@ -272,7 +262,6 @@ async function renderHwpPages(
 	return pages.sort((a, b) => a.page - b.page);
 }
 
-/** Built-in document page renderer covering PDF (PDFium/sharp with pdftoppm fallback), HWP/HWPX (kordoc), and standalone images. */
 export function createDefaultPageRenderer(
 	defaults: { readonly maxPagesPerFile?: number; readonly maxWidthPx?: number } = {},
 ): PageRenderer {

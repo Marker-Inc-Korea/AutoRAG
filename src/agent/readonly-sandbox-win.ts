@@ -2,46 +2,10 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-/**
- * Windows OS-level read-only filesystem sandbox backed by Win32 Mandatory Integrity Control (MIC) +
- * Restricted Tokens (`CreateRestrictedToken` + `SetTokenInformation(TokenIntegrityLevel)` = Low IL
- * `S-1-16-4096`) + Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`).
- *
- * Why this works without admin privileges on any Windows 10/11 machine:
- * 1. Every normal file and directory on NTFS defaults to Medium Integrity (unlabeled objects are treated
- *    as Medium by the Windows Security Reference Monitor).
- * 2. Windows evaluates Mandatory Integrity Control (No-Write-Up) BEFORE DACLs. A Low Integrity process
- *    cannot create, modify, rename, or delete any Medium/High Integrity file or folder — even when the
- *    current user owns it and has Full Control, and even via parent `FILE_DELETE_CHILD` (`cmd /c del`).
- * 3. `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE | LUA_TOKEN)` strips all privileges (except
- *    `SeChangeNotifyPrivilege`) and any elevated admin groups before lowering the token to Low IL. The
- *    token's owner and default DACL are then set to the user, because a token restricted from an elevated
- *    one keeps Administrators as its owner and Git Bash (Cygwin) cannot start under it.
- * 4. Only the session's dedicated scratch directory (and any explicitly trusted paths) receives a Low
- *    Integrity mandatory label (`icacls <path> /setintegritylevel (OI)(CI)L`), so temporary files under
- *    `$TMPDIR`/`%TEMP%` keep working while the rest of the disk stays kernel-enforced read-only.
- * 5. The child is launched via `CreateProcessAsUserW` inheriting the outer PowerShell helper's console
- *    (`CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT`, never `CREATE_NO_WINDOW` or `CREATE_NEW_CONSOLE`,
- *    which trigger `0xC0000142` `STATUS_DLL_INIT_FAILED` under restricted tokens, and never
- *    `DETACHED_PROCESS`, which causes nested Windows PowerShell to drop piped stdout) with redirected
- *    anonymous pipes for stdout/stderr, bound to a Job Object that kills the entire process tree when the
- *    helper exits.
- *
- * Implementation note: the Win32 launcher is compiled once per session scratch directory as a tiny
- * PowerShell-hosted C# (`Add-Type`) runner using only Windows built-in `powershell.exe` / `pwsh.exe`
- * and `icacls.exe` — zero native npm addons, zero admin elevation, zero external downloads.
- */
+// Win32 Low-IL (S-1-16-4096) restricted token sandbox: CreateProcessAsUserW must use CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT — CREATE_NO_WINDOW/CREATE_NEW_CONSOLE trigger 0xC0000142 (STATUS_DLL_INIT_FAILED) and DETACHED_PROCESS drops nested PowerShell piped stdout.
 
 export const WINDOWS_LOW_INTEGRITY_SID = "S-1-16-4096";
 
-/**
- * PowerShell launcher script that compiles a minimal Win32 P/Invoke helper (`AutoRAGLowIlLauncher`)
- * and spawns the target command line under a Low-Integrity, privilege-stripped primary token with
- * stdout/stderr forwarded verbatim and a kill-on-close Job Object guarding the child tree.
- *
- * Arguments are passed through environment variables (`AUTORAG_WIN_SB_EXE`, `AUTORAG_WIN_SB_ARGS_JSON`,
- * `AUTORAG_WIN_SB_CWD`) to avoid PowerShell/CreateProcess quoting ambiguity.
- */
 export const WINDOWS_SANDBOX_LAUNCHER_PS1 = String.raw`
 $ErrorActionPreference = 'Stop'
 
@@ -615,7 +579,6 @@ export interface WindowsSandboxPrepareOptions {
 	readonly scratchDir: string;
 	readonly extraWritablePaths: readonly string[];
 	readonly probeBinary: (name: string) => string | undefined;
-	/** Test seam for running `icacls` / probe commands. */
 	readonly runCommand?: (
 		bin: string,
 		args: readonly string[],
@@ -632,29 +595,18 @@ function defaultRunCommand(bin: string, args: readonly string[]) {
 	};
 }
 
-/** Resolve Windows `powershell.exe` or `pwsh.exe` via probe or standard System32 location. */
 export function resolveWindowsPowerShell(probeBinary: (name: string) => string | undefined): string | undefined {
 	const systemRoot = process.env.SystemRoot || "C:\\Windows";
 	const windowsPs = join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 	return probeBinary(windowsPs) ?? probeBinary("powershell.exe") ?? probeBinary("pwsh.exe");
 }
 
-/** Resolve Windows `icacls.exe` via probe or standard System32 location. */
 export function resolveWindowsIcacls(probeBinary: (name: string) => string | undefined): string | undefined {
 	const systemRoot = process.env.SystemRoot || "C:\\Windows";
 	const systemIcacls = join(systemRoot, "System32", "icacls.exe");
 	return probeBinary(systemIcacls) ?? probeBinary("icacls.exe");
 }
 
-/**
- * Prepare the Windows Low-Integrity read-only sandbox:
- * 1. Locate `powershell.exe`/`pwsh.exe` and `icacls.exe`.
- * 2. Label `scratchDir` with Low Integrity `(OI)(CI)L` so Low-IL processes can write temporary files
- *    there while every unlabeled (Medium-IL) path on NTFS rejects writes and deletes at the kernel level.
- * 3. Label any explicit `extraWritablePaths` (e.g. self-config file) with Low Integrity `L`.
- * 4. Write the PowerShell launcher script into a parent-owned location outside the writable scratch dir
- *    (or mark it read-only) so the Low-IL child cannot tamper with it.
- */
 export function prepareWindowsReadOnlySandbox(options: WindowsSandboxPrepareOptions): WindowsSandboxSetupResult {
 	const run = options.runCommand ?? defaultRunCommand;
 	const powershellPath = resolveWindowsPowerShell(options.probeBinary);
@@ -675,20 +627,14 @@ export function prepareWindowsReadOnlySandbox(options: WindowsSandboxPrepareOpti
 		};
 	}
 
-	// Keep the launcher script in a dedicated sibling directory that stays Medium Integrity (unlabeled),
-	// so the Low-IL child process can read it if needed but can never overwrite it.
 	const launcherDir = join(options.scratchDir, "..", `autorag-win-launcher-${Date.now()}-${process.pid}`);
 	mkdirSync(launcherDir, { recursive: true });
 	const launcherScriptPath = resolve(launcherDir, "run-low-il.ps1");
 	writeFileSync(launcherScriptPath, WINDOWS_SANDBOX_LAUNCHER_PS1, "utf8");
 	try {
 		chmodSync(launcherScriptPath, 0o444);
-	} catch {
-		// Best-effort read-only attribute.
-	}
+	} catch {}
 
-	// Apply Low Integrity mandatory label `(OI)(CI)L` to the scratch directory so Low-IL processes
-	// can create/edit/delete temp files inside scratchDir ONLY.
 	const labelScratch = run(icaclsPath, [options.scratchDir, "/setintegritylevel", "(OI)(CI)L"]);
 	if (labelScratch.error !== undefined || labelScratch.status !== 0) {
 		const detail =
@@ -724,7 +670,6 @@ export function prepareWindowsReadOnlySandbox(options: WindowsSandboxPrepareOpti
 	};
 }
 
-/** Build the PowerShell invocation + env overrides that launch `shell + shellArgs + command` at Low Integrity. */
 export function buildWindowsLowIlInvocation(
 	powershellPath: string,
 	launcherScriptPath: string,

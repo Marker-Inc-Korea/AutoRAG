@@ -45,11 +45,6 @@ export interface VisualParseExtractorModelRef {
 	readonly maxTokens?: number;
 }
 
-/**
- * The vision model used when `visualParse.extractor.kind` is `"vlm"` (or `visualParse.ocr.engine` is `"vlm"`) and no
- * model is configured: GLM 5.3 Flash on the hosted Dazzi Models plan, which accepts image input. Any other vision
- * model in a pi provider catalog works by naming it in `extractor.model`.
- */
 export const DEFAULT_VISUAL_VLM_MODEL_REF: VisualParseExtractorModelRef = {
 	provider: DAZZI_PROVIDER_ID,
 	id: DEFAULT_DAZZI_VLM_MODEL_ID,
@@ -70,19 +65,10 @@ export interface VisualParseExtractorAgentConfig {
 }
 
 export interface VisualParseOcrAgentConfig {
-	/**
-	 * `"auto"` (PP-OCRv5 for ko/en else Tesseract), `"kordoc"` (PP-OCRv5), `"tesseract"`,
-	 * `"api"` (official provider OCR/document-parsing API: Mistral OCR, NVIDIA Nemotron Parse, Upstage Document Parse, Z.AI GLM-OCR),
-	 * or `"vlm"` (generic remote vision-model OCR).
-	 */
 	readonly engine?: LocalOcrEngine | "api" | "vlm";
-	/** Official provider OCR API provider id when `engine === "api"` (e.g. `"mistral"`, `"nvidia"`, `"upstage"`, `"zai"`). */
 	readonly provider?: string;
-	/** Remote OCR model id (`engine === "api"`) or vision model reference (`engine === "vlm"`). */
 	readonly model?: string | VisualParseExtractorModelRef | VisualParseResolvedModel;
-	/** Optional base URL override for official remote OCR APIs. */
 	readonly baseUrl?: string;
-	/** Optional API key env var override for official remote OCR APIs. */
 	readonly apiKeyEnv?: string;
 	readonly languages?: readonly LanguageTag[];
 	readonly timeoutMs?: number;
@@ -90,15 +76,11 @@ export interface VisualParseOcrAgentConfig {
 }
 
 export interface VisualParseAgentOptions {
-	/** Opt-in switch. Absent means enabled when a visualParse block is supplied; `false` disables it. */
 	readonly enabled?: boolean;
-	/** Calibrated probability cutoff for the unified decision model (`jev`). Default 0.6. */
 	readonly threshold?: number;
 	readonly gate?: VisualParseGateAgentConfig | VisualPageGate;
 	readonly extractor?: VisualParseExtractorAgentConfig | VisualPageExtractor;
-	/** Independent OCR configuration for `ocr`-routed pages (local PP-OCRv5/Tesseract, remote OCR model, or `false` to disable OCR). */
 	readonly ocr?: VisualParseOcrAgentConfig | false;
-	/** Optional dedicated OCR extractor seam when `extractor` is VLM (defaults to local auto PP-OCRv5/Tesseract OCR). */
 	readonly ocrExtractor?: VisualPageExtractor;
 	readonly renderer?: PageRenderer;
 	readonly maxPagesPerFile?: number;
@@ -129,7 +111,6 @@ function envKeyNameForProvider(provider: string): string {
 	return `${provider.replace(/[^A-Za-z0-9_]/gu, "_").toUpperCase()}_API_KEY`;
 }
 
-/** The credential string in what `ModelRuntime.getAuth` returns: a plain key, an OAuth access token, or the nested `{ auth: { apiKey | access } }` form. */
 function credentialFromAuth(auth: unknown): string | undefined {
 	if (typeof auth !== "object" || auth === null) return undefined;
 	const record = auth as { key?: unknown; access?: unknown; auth?: { apiKey?: unknown; access?: unknown } };
@@ -205,9 +186,7 @@ async function resolveVlmModelRef(
 		if (apiKey === undefined) {
 			try {
 				apiKey = credentialFromAuth(await runtime.getAuth(ref.provider));
-			} catch {
-				// Leave apiKey undefined; the provider call will report auth errors cleanly.
-			}
+			} catch {}
 		}
 	}
 
@@ -242,16 +221,10 @@ async function resolveProviderApiKey(input: {
 			allowModelNetwork: false,
 		});
 		return credentialFromAuth(await runtime.getAuth(input.provider));
-	} catch {
-		// Fall through; caller reports missing API key clearly.
-	}
+	} catch {}
 	return undefined;
 }
 
-/**
- * Resolve `visualParse` agent options into concrete `VisualMirrorSyncOptions` (gate + extractor + renderer).
- * Returns `undefined` when visual parsing is disabled or unconfigured.
- */
 export async function resolveVisualParseSyncOptions(input: {
 	readonly visualParse: VisualParseAgentOptions | false | undefined;
 	readonly workspaceRoot: string;
@@ -401,7 +374,6 @@ export async function resolveVisualParseSyncOptions(input: {
 			...(resolved.apiKey !== undefined ? { apiKey: resolved.apiKey } : {}),
 			...(visualParse.extractor.timeoutMs !== undefined ? { timeoutMs: visualParse.extractor.timeoutMs } : {}),
 		});
-		// When VLM mode is configured, `ocr`-routed pages use the configured OCR engine/model (or local auto OCR unless `ocr: false`).
 		ocrExtractor = await resolveOcrConfig(visualParse.ocr, undefined);
 	}
 	if (vlmExtractor === undefined && ocrExtractor === undefined) {

@@ -1,4 +1,3 @@
-// Live two-phase progressive-answer e2e with full event instrumentation.
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
 
 const ws = process.env.LIVE_WS;
@@ -10,7 +9,6 @@ const agent = new AutoRAGAgent({
 	workspacePath: ws,
 	memoryPath: `${ws}/memory.json`,
 	minSync: { binaryPath: ms, workspacePath: `${ws}/.minsync`, autoInstall: false },
-	jikji: false,
 });
 
 const log: unknown[] = [];

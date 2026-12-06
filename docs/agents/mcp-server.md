@@ -195,7 +195,7 @@ or the deployment is read-only.
 | `autorag lite report <query>` | Persist a structured report from external curation. | `--input`, `--json`, `--debug` |
 | `autorag lite find <query>` | Whole search without a model; streams NDJSON one group per surface. | `--top-k`, `--groups`, `--json`, `--debug` |
 
-The `--method` value accepts `parsed`, `minsync`, `datasources`, `jikji`,
+The `--method` value accepts `parsed`, `minsync`, `datasources`,
 `everything`, `fsearch`, and `all`; MCP `methods` accepts the same individual
 values but not `all`. For setup and index-building steps, see
 [Installation](../guide/installation.md) and

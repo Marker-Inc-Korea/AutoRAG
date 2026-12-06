@@ -13,7 +13,7 @@ AutoRAG is published as the `@autorag/librarian` package with three entry points
 
 | Import specifier | Source | Contents |
 |---|---|---|
-| `@autorag/librarian` | `dist/index.js` | Everything below plus all node/backend exports (`cloud`, `convert`, `datasource`, `dupey`, `everything`, `fsearch`, `jikji`, `memory`, `minsync`, `mirror`, `parser`, `retrieval`) |
+| `@autorag/librarian` | `dist/index.js` | Everything below plus all node/backend exports (`cloud`, `convert`, `datasource`, `dupey`, `everything`, `fsearch`, `memory`, `minsync`, `mirror`, `parser`, `retrieval`) |
 | `@autorag/librarian/core` | `dist/core.js` | The model-free runtime facade, config loaders, and model resolution |
 | `@autorag/librarian/profiles` | `dist/profiles.js` | Agent profiles for helper features (smart indexing, file-triggered automations) |
 
@@ -93,7 +93,7 @@ await run;
 
 ## Refresh and cancellation
 
-`refresh` accepts an `AbortSignal` and an `onProgress` callback. The signal is checked between files and between phases, kills an in-flight parse worker, and terminates the MinSync, Jikji, and datasource child processes (and their descendants); the refresh then rejects with the signal's reason and is recorded as `failed`.
+`refresh` accepts an `AbortSignal` and an `onProgress` callback. The signal is checked between files and between phases, kills an in-flight parse worker, and terminates the MinSync and datasource child processes (and their descendants); the refresh then rejects with the signal's reason and is recorded as `failed`.
 
 ```ts
 const controller = new AbortController();
@@ -135,7 +135,7 @@ Key members:
 | `config` | The resolved `CliConfig` |
 | `refresh(force?, options?)` / `index(force?, options?)` | Refresh configured indexes; `index` is an alias |
 | `getRefreshStatus()` / `status()` | Freshness/health snapshot |
-| `syncParsedMirrors(force?)`, `syncMinSync()`, `prepareJikji(options?)` | Run a single indexing method |
+| `syncParsedMirrors(force?)`, `syncMinSync()` | Run a single indexing method |
 | `startWatchRefresh(options?)` | Incremental filesystem watcher |
 | `listDatasources()` | Configured datasources |
 | `retrieve(query, options?)` / `retrieveByMethod(query, options?)` | Merged, or per-method, retrieval |

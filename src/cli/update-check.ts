@@ -1,12 +1,3 @@
-/**
- * AutoRAG's own update check. Pi's interactive host reports its own version and
- * changelog; this module answers "is a newer `@autorag/librarian` published?"
- * so the CLI and TUI can notify on AutoRAG's terms.
- *
- * The check is best-effort: any network/parse failure yields `status: "error"`
- * and never throws, so a launch is never blocked or failed by the lookup.
- */
-
 export const AUTORAG_PACKAGE_NAME = "@autorag/librarian";
 export const AUTORAG_UPDATE_COMMAND = `bun install -g ${AUTORAG_PACKAGE_NAME}`;
 export const AUTORAG_LATEST_VERSION_URL = `https://registry.npmjs.org/${encodeURIComponent(AUTORAG_PACKAGE_NAME)}/latest`;
@@ -25,9 +16,7 @@ export interface AutoRAGUpdateResult {
 }
 
 export interface CheckAutoRAGUpdateOptions {
-	/** The running package version to compare against the registry. */
 	readonly currentVersion: string;
-	/** Registry endpoint override; primarily a test/QA seam. */
 	readonly url?: string;
 	readonly timeoutMs?: number;
 	readonly fetchImpl?: typeof fetch;
@@ -52,7 +41,6 @@ function parseVersion(value: string): ParsedVersion | undefined {
 	};
 }
 
-/** Semver precedence by numeric core, then release-over-prerelease. `undefined` when either side is unparsable. */
 export function comparePackageVersions(left: string, right: string): number | undefined {
 	const a = parseVersion(left);
 	const b = parseVersion(right);
@@ -63,8 +51,6 @@ export function comparePackageVersions(left: string, right: string): number | un
 	if (a.prerelease === b.prerelease) return 0;
 	if (a.prerelease === undefined) return 1;
 	if (b.prerelease === undefined) return -1;
-	// Two distinct prereleases: treat as equal so a pre-release train never
-	// triggers a spurious "update available" notice.
 	return 0;
 }
 
@@ -101,7 +87,6 @@ export async function checkAutoRAGUpdate(options: CheckAutoRAGUpdateOptions): Pr
 	}
 }
 
-/** One-line TUI/CLI notice, or `undefined` when there is nothing to announce. */
 export function renderAutoRAGUpdateNotice(result: AutoRAGUpdateResult): string | undefined {
 	if (result.status !== "available" || result.latestVersion === undefined) return undefined;
 	return `AutoRAG v${result.latestVersion} is available (you have v${result.currentVersion}). Update with \`${result.installCommand}\`.`;

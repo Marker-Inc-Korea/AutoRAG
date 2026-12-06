@@ -28,48 +28,36 @@ import { toToolDefinition } from "./pi-session.ts";
 
 export const SUBAGENT_TOOL_NAME = "subagent";
 
-/** Parallel tasks one call may run, and how many run at once (pi's example uses the same limits). */
 export const MAX_SUBAGENT_PARALLEL_TASKS = 8;
 export const MAX_SUBAGENT_CONCURRENCY = 4;
-/** Longest output handed back to the model per task; the rest is cut with a note. */
 export const MAX_SUBAGENT_OUTPUT_CHARS = 16_000;
 
 const NAME_PATTERN = /^[a-z][a-z0-9-]{1,39}$/u;
 
 export interface SubagentTask {
-	/** What to do, in the user's words plus whatever the orchestrator learned. */
 	readonly task: string;
-	/** Absolute paths the task is about (may be empty). */
 	readonly files: readonly string[];
 }
 
 export interface SubagentRunContext {
 	readonly signal?: AbortSignal;
-	/** Streams a short progress line (shown while the subagent works). */
 	readonly onUpdate?: (text: string) => void;
 }
 
 export interface SubagentResult {
-	/** The subagent's answer to the orchestrator: what it did, or why it could not. */
 	readonly output: string;
 	readonly isError?: boolean;
-	/** Files the run changed, when it knows. */
 	readonly changedFiles?: readonly string[];
 }
 
 export interface SubagentDefinition {
-	/** Lowercase id the model passes as `agent`, e.g. `pdf-editor`. */
 	readonly name: string;
-	/** One line: what it does and what to pass. Part of the cached tool description; keep it stable. */
 	readonly description: string;
-	/** Optional stable guidance added to the system prompt (when to delegate, what to include). */
 	readonly guidance?: string;
-	/** True when the subagent writes files: it is then blocked in read-only permission mode. */
 	readonly mutatesFiles?: boolean;
 	run(input: SubagentTask, context: SubagentRunContext): Promise<SubagentResult>;
 }
 
-/** Valid definitions sorted by name (stable prompt and schema); throws on a bad or duplicate name. */
 export function normalizeSubagents(
 	definitions: readonly SubagentDefinition[] | undefined,
 ): readonly SubagentDefinition[] {
@@ -88,14 +76,12 @@ export function normalizeSubagents(
 	return list.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-/** The names of subagents that write files. */
 export function mutatingSubagentNames(definitions: readonly SubagentDefinition[]): ReadonlySet<string> {
 	return new Set(
 		definitions.filter((definition) => definition.mutatesFiles === true).map((definition) => definition.name),
 	);
 }
 
-/** Every agent name a `subagent` tool call refers to, across the three modes. */
 export function subagentNamesInCall(input: Readonly<Record<string, unknown>>): string[] {
 	const names: string[] = [];
 	if (typeof input.agent === "string") names.push(input.agent);
@@ -111,7 +97,6 @@ export function subagentNamesInCall(input: Readonly<Record<string, unknown>>): s
 	return names;
 }
 
-/** The system-prompt section for the registered subagents; empty when there are none. */
 export function buildSubagentsPrompt(definitions: readonly SubagentDefinition[]): string {
 	if (definitions.length === 0) return "";
 	const lines = [
@@ -197,7 +182,6 @@ async function mapConcurrent<T, R>(
 	return results;
 }
 
-/** The `subagent` tool over `definitions` (already normalized). */
 export function createSubagentTool(
 	definitions: readonly SubagentDefinition[],
 ): AgentTool<typeof SubagentParams, Details> {
@@ -357,7 +341,6 @@ export function createSubagentTool(
 	};
 }
 
-/** A pi extension registering the `subagent` tool; nothing when there are no subagents. */
 export function createSubagentExtension(definitions: readonly SubagentDefinition[]): ExtensionFactory {
 	return (pi) => {
 		if (definitions.length === 0) return;

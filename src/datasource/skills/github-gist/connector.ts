@@ -1,15 +1,3 @@
-/**
- * GitHub Gist connector (issue #1588).
- *
- * Indexes the authenticated account's gists (public + secret, bounded by the
- * token's scopes) through the GitHub REST API. Incremental: the gist list
- * endpoint returns `id` + `updated_at` cheaply, so a persisted cursor map
- * (`state.json`) decides which gists need a full content fetch and which
- * disappeared (reported via `deletedDocIds`). Token resolution order:
- * explicit `token` > `tokenEnv` (default `GITHUB_TOKEN`) > `gh auth token`
- * when the gh CLI fallback is enabled. Never throws.
- */
-
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -17,19 +5,13 @@ import type { ConnectorDocument, ConnectorFetchResult, DatasourceConnector } fro
 import { asArray, asRecord, asString, httpJson, parseEpochMs, resolveToken } from "../../http.ts";
 
 export interface GitHubGistConnectorOptions {
-	/** GitHub REST base; override to point at a mock server in tests. */
 	readonly baseUrl?: string;
-	/** Personal access token; explicit value wins over {@link tokenEnv}. */
 	readonly token?: string;
-	/** Env var name holding the token. Default `GITHUB_TOKEN`. */
 	readonly tokenEnv?: string;
-	/** When true (default), fall back to `gh auth token` for auth. */
 	readonly ghCliFallback?: boolean;
-	/** Injectable gh-token resolver (tests); defaults to spawning `gh auth token`. */
 	readonly ghTokenRunner?: () => Promise<string | undefined>;
 	readonly timeoutMs?: number;
 	readonly fetchImpl?: typeof fetch;
-	/** Persisted incremental cursor; omitted ⇒ every fetch is a full sync. */
 	readonly statePath?: string;
 	readonly maxPages?: number;
 	readonly maxGists?: number;
@@ -92,7 +74,6 @@ export class GitHubGistConnector implements DatasourceConnector {
 		const maxPages = this.options.maxPages ?? DEFAULT_MAX_PAGES;
 		const maxGists = this.options.maxGists ?? DEFAULT_MAX_GISTS;
 
-		// 1. List gists (cheap: id + updated_at only used for the diff).
 		const listed = new Map<string, { updatedAt: string }>();
 		for (let page = 1; page <= maxPages && listed.size < maxGists; page += 1) {
 			const url = `${baseUrl}/gists?per_page=100&page=${page}`;
@@ -117,7 +98,6 @@ export class GitHubGistConnector implements DatasourceConnector {
 			if (items.length < 100) break;
 		}
 
-		// 2. Diff against the persisted cursor.
 		const previous = this.loadState();
 		const changedIds: string[] = [];
 		for (const [id, entry] of listed) {
@@ -125,7 +105,6 @@ export class GitHubGistConnector implements DatasourceConnector {
 		}
 		const deletedDocIds = Object.keys(previous.gists).filter((id) => !listed.has(id));
 
-		// 3. Fetch full content only for new/changed gists.
 		const documents: ConnectorDocument[] = [];
 		const warnings: string[] = [];
 		const failedIds = new Set<string>();
@@ -140,9 +119,6 @@ export class GitHubGistConnector implements DatasourceConnector {
 			if (document !== undefined) documents.push(document);
 		}
 
-		// 4. Persist the new cursor only when the list completed. Gists whose full
-		// fetch failed stay out of the cursor so the next sync retries them
-		// instead of silently skipping the content until the gist changes again.
 		this.saveState({
 			version: STATE_VERSION,
 			gists: Object.fromEntries(
@@ -192,9 +168,7 @@ export class GitHubGistConnector implements DatasourceConnector {
 		try {
 			mkdirSync(dirname(statePath), { recursive: true });
 			writeFileSync(statePath, `${JSON.stringify(state)}\n`, "utf8");
-		} catch {
-			// Cursor persistence is best-effort; a lost cursor degrades to a full re-sync.
-		}
+		} catch {}
 	}
 }
 

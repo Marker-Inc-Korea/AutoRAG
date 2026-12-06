@@ -37,18 +37,12 @@ export interface WombatSkillOptions extends WombatOptions {
 	readonly connectorOptions?: WombatOptions;
 }
 
-/** An instance id becomes a path segment of every source, so it must be one safe segment. */
 export function validateWombatInstanceId(instanceId: string): void {
 	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(instanceId)) {
 		throw new Error("wombat instanceId must be a safe single path segment");
 	}
 }
 
-/**
- * Coding-agent session history (Codex, Claude Code, OpenCode, pi, omp, and the other agents in `WOMBAT_AGENTS`) indexed by the external `wombat` CLI.
- * wombat parses each agent's own log format, keeps only the user and assistant conversation, and lets MinSync
- * index it incrementally; AutoRAG never reads those logs or the MinSync store itself.
- */
 export class WombatSkill implements DatasourceSkill {
 	private readonly client: WombatSyncClient;
 	private readonly instanceId: string;
@@ -114,7 +108,6 @@ export class WombatSkill implements DatasourceSkill {
 					source: "wombat",
 				});
 			}
-			// The workspace exists once a sync has run; the instruction only changes how queries are embedded.
 			applyWombatQueryPrefix(wombatMirrorDir(this.connectorOptions));
 			const chunkCount = result.data.chunkCount ?? result.data.totalMessages;
 			if (result.data.totalSessions === 0) {
@@ -140,18 +133,12 @@ export class WombatSkill implements DatasourceSkill {
 		}
 	}
 
-	/** Hybrid first; SPLADE keyword search when the dense side is unavailable (for example, no embedder yet). */
 	retrievalMethods(): readonly RetrievalMethod[] {
 		const hybrid = new WombatMethod(this.client, "hybrid", this.instanceId, this.tags, this.agents);
 		const keyword = new WombatMethod(this.client, "keyword", this.instanceId, this.tags, this.agents);
 		return [new FallbackRetrievalMethod(hybrid, [keyword])];
 	}
 
-	/**
-	 * The one filter wombat offers: which coding agent's sessions to search. Ids are what the index holds now, narrowed to
-	 * the connector's own list, so the model names an agent that exists. Empty when the index has no sessions or cannot be
-	 * read (a missing CLI shows up through indexing, not as an empty filter).
-	 */
 	async searchFilters(): Promise<readonly SearchFilterSpec[]> {
 		const listed = await this.client.indexedAgents?.();
 		if (listed === undefined || !listed.ok) return [];
@@ -172,7 +159,6 @@ export class WombatSkill implements DatasourceSkill {
 		];
 	}
 
-	/** Exact substring/regex grep over wombat's parsed markdown session mirror via ripgrep (zero model/MinSync calls). */
 	async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
 		if (pattern.length === 0) return [];
 		const mirrorDir = wombatMirrorDir(this.connectorOptions);
@@ -346,9 +332,7 @@ function parseWombatMirrorHeader(absPath: string, relPath: string): ParsedWombat
 				turnStartLines.push({ line: i + 1, turn: Number(match[1]) });
 			}
 		}
-	} catch {
-		// Fall back to relative-path metadata if unreadable.
-	}
+	} catch {}
 	return {
 		agent,
 		sessionId,

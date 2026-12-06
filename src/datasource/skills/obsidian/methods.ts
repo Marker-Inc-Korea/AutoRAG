@@ -14,7 +14,6 @@ export interface ObsidianMethodOptions {
 
 const COMMON_CAPABILITIES = ["scoped", "incremental", "path-opaque-sources"] as const;
 
-/** One MinSync query mode over one vault. A failure reaches the pipeline verbatim and is reported as unsearched. */
 class ObsidianMinSyncMethod implements RetrievalMethod {
 	private readonly index: ObsidianVaultIndex;
 	private readonly tags: readonly string[];

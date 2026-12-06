@@ -6,6 +6,11 @@ import { findEnvKeys, getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AutoRAGAgentOptions, AutoRAGRefreshLimits, AutoRAGRetrievalLimits } from "../agent/agent.ts";
 import type { AudioParseAgentOptions } from "../agent/audio-parse-runtime.ts";
+import {
+	IMAGE_GENERATION_QUALITIES,
+	type ImageGenerationConfig,
+	type ImageGenerationQuality,
+} from "../agent/image-generation-tool.ts";
 import { type IndexSchedule, validateIndexSchedule } from "../agent/index-schedule.ts";
 import type { JevToolOptions } from "../agent/jev-extension.ts";
 import {
@@ -316,7 +321,6 @@ export interface CliConfig {
 	languages?: string[];
 	model?: AgentModelConfig;
 	minSync?: MinSyncMethodConfig;
-	jikji?: Record<string, unknown> | false;
 	/** Windows-only bundled Everything file-name search. Default enabled on Windows; `false` disables. */
 	everything?: { enabled?: boolean; timeoutMs?: number; startupTimeoutMs?: number; indexTimeoutMs?: number } | false;
 	/** macOS/Linux fsearch-cli file-name search. Default enabled on macOS/Linux; `false` disables. */
@@ -361,8 +365,8 @@ export interface CliConfig {
 	rerank?: RerankConfig | false;
 	/** Opt-in visual-rich page gating (Bivia/Jev vision decision model) + VLM/OCR supplementary mirror extraction. */
 	visualParse?: VisualParseCliConfig | false;
-	/** Opt-in audio/video transcription indexing (default model: `qwen/qwen3-asr-1.7b`, local VAD enabled). */
 	audioParse?: AudioParseAgentOptions | false;
+	imageGeneration?: ImageGenerationConfig | false;
 	/**
 	 * Secret masking (API keys, passwords, one-time codes). Off by default for the CLI, TUI, library and app, because
 	 * scanning costs time; on by default for the MCP server, which hands text to a remote agent.
@@ -1048,10 +1052,8 @@ const LIMITS_RECORD_CUT_ALLOWLIST: Record<string, true> = {
 };
 
 const LIMITS_PREFETCH_ALLOWLIST: Record<string, true> = {
-	jikjiTopK: true,
 	minSyncTopK: true,
 	datasourceTopK: true,
-	jikjiPathLimit: true,
 	sectionLimit: true,
 };
 
@@ -1140,16 +1142,12 @@ export function normalizeLimitsConfig(raw: unknown): AutoRAGRetrievalLimits {
 				throw new ConfigError(`limits.prefetch.${key} is not a recognized field`);
 			}
 		}
-		const jikjiTopK = positiveLimitField(prefetchRecord, "jikjiTopK", "limits.prefetch");
 		const prefetchMinSyncTopK = positiveLimitField(prefetchRecord, "minSyncTopK", "limits.prefetch");
 		const datasourceTopK = positiveLimitField(prefetchRecord, "datasourceTopK", "limits.prefetch");
-		const jikjiPathLimit = positiveLimitField(prefetchRecord, "jikjiPathLimit", "limits.prefetch");
 		const sectionLimit = positiveLimitField(prefetchRecord, "sectionLimit", "limits.prefetch");
 		prefetch = {
-			...(jikjiTopK !== undefined ? { jikjiTopK } : {}),
 			...(prefetchMinSyncTopK !== undefined ? { minSyncTopK: prefetchMinSyncTopK } : {}),
 			...(datasourceTopK !== undefined ? { datasourceTopK } : {}),
-			...(jikjiPathLimit !== undefined ? { jikjiPathLimit } : {}),
 			...(sectionLimit !== undefined ? { sectionLimit } : {}),
 		};
 	}
@@ -1329,7 +1327,6 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 		minSync: file.minSync as MinSyncMethodConfig | false | undefined,
 	});
 	config.minSync = normalized.minSync;
-	config.jikji = file.jikji === false ? false : (file.jikji ?? {});
 	if (file.everything !== undefined) {
 		if (
 			file.everything !== false &&
@@ -1391,6 +1388,9 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 	if (file.rerank !== undefined) config.rerank = normalizeRerankConfig(file.rerank, "rerank");
 	if (file.visualParse !== undefined) config.visualParse = normalizeVisualParseConfig(file.visualParse, "visualParse");
 	if (file.audioParse !== undefined) config.audioParse = normalizeAudioParseConfig(file.audioParse, "audioParse");
+	if (file.imageGeneration !== undefined) {
+		config.imageGeneration = normalizeImageGenerationConfig(file.imageGeneration, "imageGeneration");
+	}
 	return config;
 }
 
@@ -1857,6 +1857,57 @@ export function normalizeAudioParseConfig(raw: unknown, path = "audioParse"): Au
 	};
 }
 
+export function normalizeImageGenerationConfig(raw: unknown, path = "imageGeneration"): ImageGenerationConfig | false {
+	if (raw === false) return false;
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw new ConfigError(`Config field '${path}' must be an object or false`);
+	}
+	const obj = raw as Record<string, unknown>;
+	const out: {
+		provider?: string;
+		model?: string;
+		quality?: ImageGenerationQuality;
+		size?: string;
+		baseUrl?: string;
+	} = {};
+	if (obj.provider !== undefined) {
+		if (typeof obj.provider !== "string" || obj.provider.trim().length === 0) {
+			throw new ConfigError(`Config field '${path}.provider' must be a non-empty string`);
+		}
+		out.provider = obj.provider.trim();
+	}
+	if (obj.model !== undefined) {
+		if (typeof obj.model !== "string" || obj.model.trim().length === 0) {
+			throw new ConfigError(`Config field '${path}.model' must be a non-empty string`);
+		}
+		out.model = obj.model.trim();
+	}
+	if (obj.quality !== undefined) {
+		if (
+			typeof obj.quality !== "string" ||
+			!IMAGE_GENERATION_QUALITIES.includes(obj.quality as ImageGenerationQuality)
+		) {
+			throw new ConfigError(
+				`Config field '${path}.quality' must be one of: ${IMAGE_GENERATION_QUALITIES.join(", ")}`,
+			);
+		}
+		out.quality = obj.quality as ImageGenerationQuality;
+	}
+	if (obj.size !== undefined) {
+		if (typeof obj.size !== "string" || obj.size.trim().length === 0) {
+			throw new ConfigError(`Config field '${path}.size' must be a non-empty string`);
+		}
+		out.size = obj.size.trim();
+	}
+	if (obj.baseUrl !== undefined) {
+		if (typeof obj.baseUrl !== "string" || obj.baseUrl.trim().length === 0) {
+			throw new ConfigError(`Config field '${path}.baseUrl' must be a non-empty string`);
+		}
+		out.baseUrl = obj.baseUrl.trim();
+	}
+	return out;
+}
+
 export function normalizeVisualParseConfig(raw: unknown, path = "visualParse"): VisualParseCliConfig | false {
 	if (raw === false) return false;
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -2032,7 +2083,6 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 	// MinSync is required, so options are always passed; `enabled` is config-only.
 	const { enabled: _omitMinSyncEnabled, ...minSyncFields } = config.minSync ?? {};
 	opts.minSync = minSyncFields;
-	opts.jikji = config.jikji === false ? false : (config.jikji ?? {});
 	if (config.everything === false || config.everything?.enabled === false) {
 		opts.everything = false;
 	} else if (config.everything !== undefined) {
@@ -2099,6 +2149,9 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 							? { fileConcurrency: config.visualParse.fileConcurrency }
 							: {}),
 					};
+	}
+	if (config.imageGeneration !== undefined) {
+		opts.imageGeneration = config.imageGeneration;
 	}
 	if (config.dupey?.enabled === false) {
 		opts.dupey = false;
@@ -2896,9 +2949,6 @@ export function writeDefaultConfig(
 		minSync: partial.minSync as MinSyncMethodConfig | false | undefined,
 	});
 	full.minSync = normalizedMethods.minSync;
-	// Jikji find-first discovery is enabled by default for new configs; the CLI
-	// auto-installs the jikji binary on first use when cargo is available.
-	full.jikji = partial.jikji ?? {};
 	full.dupey = partial.dupey ?? { enabled: true };
 	full.excludeExactDuplicates = partial.excludeExactDuplicates ?? true;
 	if (partial.excludePaths !== undefined) full.excludePaths = resolveExcludePaths(partial.excludePaths, workspacePath);
@@ -2908,6 +2958,9 @@ export function writeDefaultConfig(
 	if (partial.parserOptions) full.parserOptions = partial.parserOptions;
 	if (partial.visualParse !== undefined) {
 		full.visualParse = normalizeVisualParseConfig(partial.visualParse, "visualParse");
+	}
+	if (partial.imageGeneration !== undefined) {
+		full.imageGeneration = normalizeImageGenerationConfig(partial.imageGeneration, "imageGeneration");
 	}
 	// Reranking is opt-in and sends text to a remote model, so a new config carries no `rerank` block.
 	if (partial.rerank !== undefined) full.rerank = partial.rerank;

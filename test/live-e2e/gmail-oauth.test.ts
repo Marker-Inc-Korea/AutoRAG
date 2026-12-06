@@ -85,7 +85,6 @@ describe.skipIf(!LIVE)("autorag connect gmail, live", () => {
 			workspacePath: join(root, "ws"),
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			webSearch: false,

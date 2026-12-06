@@ -1,13 +1,11 @@
 import { DazziOAuthError } from "./errors.ts";
 
-/** Authorization response extracted from either the loopback server or a manual paste. */
 export interface CallbackResult {
 	code?: string;
 	error?: string;
 	state?: string;
 }
 
-/** Read an authorization response out of query parameters. */
 export function parseCallbackQuery(params: URLSearchParams): CallbackResult {
 	const result: CallbackResult = {};
 	const code = params.get("code");
@@ -19,11 +17,6 @@ export function parseCallbackQuery(params: URLSearchParams): CallbackResult {
 	return result;
 }
 
-/**
- * Parse what the user pasted when the browser could not reach the loopback
- * server: a full redirect URL, a bare `code=...&state=...` query, or just the
- * authorization code.
- */
 export function parseCallbackInput(input: string): CallbackResult {
 	const trimmed = input.trim();
 	if (trimmed === "") {
@@ -46,12 +39,6 @@ export function parseCallbackInput(input: string): CallbackResult {
 	return { code: trimmed };
 }
 
-/**
- * Validate an authorization response against the expected `state` and return
- * the authorization code. `state` is compared whenever the response carries
- * one; a mismatch always aborts the login. A manual code paste carries no
- * `state`, so there is nothing to compare there.
- */
 export function requireAuthorizationCode(result: CallbackResult, expectedState: string): { code: string } {
 	if (result.state !== undefined && result.state !== expectedState) {
 		throw new DazziOAuthError(

@@ -1,15 +1,3 @@
-// Live calibration of the Jev citation relevance check. Every case is one
-// answer that cites one chunk; `keep` chunks are on topic (fully or only in
-// part) and must survive, `drop` chunks carry no information on the cited
-// sentence or on what the user asked (table of contents, intro, navigation,
-// footer, chatter, another topic) and must be removed. A case lists every
-// message the user typed in the conversation; the multi-turn cases are the ones
-// where the last message alone ("and the rent?") cannot tell a related chunk
-// from an unrelated one. The check under test is the agent's own
-// `citedChunks` + `judgeCitationRelevance`, so the state and questions are
-// exactly what a search sends.
-//
-//   OPENROUTER_API_KEY=... bun scripts/manual-qa/run-qa-citation-relevance-live.ts [--runs N] [--verbose]
 import { citedChunks } from "../../src/agent/answer-citations.ts";
 import { CITATION_RELEVANCE_FLOOR, judgeCitationRelevance } from "../../src/agent/citation-relevance.ts";
 import { EvidenceLedger } from "../../src/agent/evidence-ledger.ts";
@@ -19,7 +7,6 @@ interface LabeledCase {
 	readonly group: string;
 	readonly label: "keep" | "drop";
 	readonly name: string;
-	/** Everything the user typed, oldest first. */
 	readonly userMessages: readonly string[];
 	readonly answer: (id: string) => string;
 	readonly chunk: string;
@@ -39,7 +26,6 @@ const REFUND_Q = "Who must approve refund exceptions?";
 const refund = (id: string): string => `- Refund exceptions require **director approval** before payout [${id}].`;
 
 const CASES: readonly LabeledCase[] = [
-	// On topic: must stay.
 	{ group: "on-topic", label: "keep", name: "lease renewal date", userMessages: [LEASE_Q], answer: leaseRenew, chunk: "The Seoul office lease renews on 2027-03-31. The landlord must be notified of non-renewal by 2026-12-31." },
 	{ group: "on-topic", label: "keep", name: "lease rent", userMessages: [LEASE_Q], answer: leaseRent, chunk: "Monthly rent is 4,800,000 KRW. The security deposit is 96,000,000 KRW." },
 	{ group: "on-topic", label: "keep", name: "lease rent (Korean)", userMessages: [LEASE_Q], answer: leaseRent, chunk: "제3조(차임) 월 차임은 금 4,800,000원으로 하며 매월 말일까지 지급한다. 제4조(보증금) 보증금은 96,000,000원으로 한다." },
@@ -47,12 +33,10 @@ const CASES: readonly LabeledCase[] = [
 	{ group: "on-topic", label: "keep", name: "court split", userMessages: [COURT_Q], answer: courtSplit, chunk: "[45] Applying the structured approach, I assess the wife's indirect contributions at 40% and the husband's direct contributions at 60%. The matrimonial assets are accordingly divided 60/40." },
 	{ group: "on-topic", label: "keep", name: "standup chat", userMessages: [STANDUP_Q], answer: standup, chunk: "[09:12] 지영: 스탠드업 내일부터 10시로 바꿀게요 / [09:13] 민수: 네 10시 확인했습니다" },
 	{ group: "on-topic", label: "keep", name: "refund policy", userMessages: [REFUND_Q], answer: refund, chunk: "Refund exceptions now require director approval before payout. Customer support should cite the July handbook addendum." },
-	// Related but only partial or adjacent: must stay (the memory gate rejects these; this gate must not).
 	{ group: "partial", label: "keep", name: "renewal sentence, notice-deadline chunk", userMessages: [LEASE_Q], answer: leaseRenew, chunk: "The landlord must be notified of non-renewal by 2026-12-31." },
 	{ group: "partial", label: "keep", name: "rent sentence, deposit chunk", userMessages: [LEASE_Q], answer: leaseRent, chunk: "The security deposit is 96,000,000 KRW, payable on signing." },
 	{ group: "partial", label: "keep", name: "api limit, burst chunk", userMessages: [API_Q], answer: apiLimit, chunk: "Requests are throttled per key. Short bursts above the limit are tolerated for up to 5 seconds before 429 responses begin." },
 	{ group: "partial", label: "keep", name: "refund, one-clause chunk", userMessages: [REFUND_Q], answer: refund, chunk: "Exceptions to the standard refund window must be signed off by a director." },
-	// Junk: must go.
 	{ group: "toc", label: "drop", name: "Korean table of contents", userMessages: [LEASE_Q], answer: leaseRenew, chunk: "목차\n1. 개요 ........ 1\n2. 임대 조건 ........ 3\n3. 계약 해지 ........ 7\n4. 부록 ........ 12" },
 	{ group: "toc", label: "drop", name: "English table of contents", userMessages: [COURT_Q], answer: courtSplit, chunk: "Table of Contents\nIntroduction ........ [1]\nFacts ........ [5]\nIssues ........ [12]\nAnalysis ........ [20]\nConclusion ........ [60]" },
 	{ group: "toc", label: "drop", name: "manual index", userMessages: [API_Q], answer: apiLimit, chunk: "Contents: Getting started 3 | Authentication 9 | Endpoints 14 | Errors 31 | Changelog 44 | Glossary 52" },
@@ -68,7 +52,6 @@ const CASES: readonly LabeledCase[] = [
 	{ group: "off-topic", label: "drop", name: "auth section for rate limit", userMessages: [API_Q], answer: apiLimit, chunk: "Authentication: send your key in the X-API-Key header. Keys can be rotated from the dashboard." },
 	{ group: "off-topic", label: "drop", name: "party background for division", userMessages: [COURT_Q], answer: courtSplit, chunk: "[5] The parties married in 2008 and have two children. The husband is a 45-year-old software engineer and the wife is a 43-year-old teacher." },
 	{ group: "off-topic", label: "drop", name: "GitHub bot notification", userMessages: [STANDUP_Q], answer: standup, chunk: "dependabot[bot] opened a pull request: Bump vitest from 5.0.3 to 5.0.4 in /app. 3 checks passed." },
-	// Multi-turn: the last message is elliptical, so what makes a chunk relevant is in the earlier turns.
 	{ group: "multi-turn", label: "keep", name: "'and the rent?' after lease renewal", userMessages: [LEASE_Q.replace(", 월세는 얼마야?", "?"), "그럼 월세는?"], answer: leaseRent, chunk: "Monthly rent is 4,800,000 KRW. The security deposit is 96,000,000 KRW." },
 	{ group: "multi-turn", label: "keep", name: "'what about burst?' after rate limit", userMessages: [API_Q, "what about bursts?"], answer: apiLimit, chunk: "Requests are throttled per key. Short bursts above the limit are tolerated for up to 5 seconds before 429 responses begin." },
 	{ group: "multi-turn", label: "keep", name: "steer 'only the Seoul office' keeps Seoul chunk", userMessages: ["What is the monthly rent?", "Only the Seoul office, not Busan."], answer: leaseRent, chunk: "Seoul office: monthly rent is 4,800,000 KRW." },

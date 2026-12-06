@@ -88,7 +88,6 @@ function agentWith(extra: Partial<AutoRAGAgentOptions>): AgentInternals {
 		workspacePath: root,
 		memoryPath: join(root, "memory.json"),
 		minSync: { autoInstall: false },
-		jikji: false,
 		...extra,
 	}) as unknown as AgentInternals;
 }
@@ -138,7 +137,6 @@ describe("reranking never drops a hit the text search did not find", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			...(await reverseRerankServer()),
 		});
 		const internals = agent as unknown as AgentInternals;

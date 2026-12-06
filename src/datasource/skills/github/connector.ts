@@ -1,23 +1,10 @@
-/**
- * GitHub Issues/PRs connector (issue #1303).
- *
- * Fetches issues and pull requests for a trusted list of `owner/repo`
- * targets through the GitHub REST API. A token is optional (public repos
- * work unauthenticated). Per-repo 404s degrade to warnings; 401 fails as
- * auth and rate limiting fails the whole fetch. Never throws.
- */
-
 import type { ConnectorDocument, ConnectorFetchResult, DatasourceConnector } from "../../connector.ts";
 import { asArray, asNumber, asRecord, asString, httpJson, parseEpochMs, resolveToken } from "../../http.ts";
 
 export interface GitHubConnectorOptions {
-	/** GitHub REST base; override to point at a mock server in tests. */
 	readonly baseUrl?: string;
-	/** Optional token; explicit value wins over {@link tokenEnv}. */
 	readonly token?: string;
-	/** Env var name holding the token. Default `GITHUB_TOKEN`. */
 	readonly tokenEnv?: string;
-	/** Repositories to index as `owner/repo`. Required trusted configuration. */
 	readonly repos?: readonly string[];
 	readonly timeoutMs?: number;
 	readonly fetchImpl?: typeof fetch;
@@ -71,7 +58,6 @@ export class GitHubConnector implements DatasourceConnector {
 				if (!result.ok) {
 					if (result.reason === "auth") return { ok: false, reason: "auth", message: "github: unauthorized" };
 					if (result.reason === "rate-limited" || result.reason === "permission") {
-						// GitHub reports primary rate limiting as 403; treat both as rate-limited.
 						return { ok: false, reason: "rate-limited", message: "github: rate limited or forbidden" };
 					}
 					warnings.push(`repo ${owner}-${name} fetch failed: ${result.message}`);

@@ -82,7 +82,6 @@ function renderEvidence(view: ReturnType<typeof evidenceFor>, json: boolean): st
 	return lines.join("\n");
 }
 
-/** Show the persisted source/chunk evidence attached to a search session. */
 export async function runEvidence(ctx: CommandContext): Promise<number> {
 	const sessionId = ctx.positionals[0]?.trim();
 	if (!sessionId) {

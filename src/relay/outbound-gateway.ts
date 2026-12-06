@@ -12,7 +12,6 @@ export interface GatewayToken {
 	readonly id: string;
 	readonly label: string;
 	readonly token: string;
-	/** Falls back to the gateway's `defaultMode`. */
 	readonly mode?: GatewayAccessMode;
 	readonly languages?: readonly PiiLanguage[];
 }
@@ -23,15 +22,10 @@ export interface McpFetchHandler {
 
 export interface OutboundGatewayOptions {
 	readonly lite: AutoRAGLite;
-	/** Local Streamable HTTP MCP handler; defaults to a read-only AutoRAG MCP server over `lite`. */
 	readonly mcpHandler?: McpFetchHandler;
 	readonly tokens: readonly GatewayToken[];
 	readonly defaultMode?: GatewayAccessMode;
 	readonly customRedactor?: (text: string) => Promise<string>;
-	/**
-	 * Serve `/mcp` calls the relay authenticated with an OAuth grant (an AI app paired with this machine through a
-	 * link code), in `defaultMode`. Default true. The grant arrives in the tunnel frame, which only the relay writes.
-	 */
 	readonly acceptRelayGrants?: boolean;
 }
 
@@ -99,9 +93,7 @@ async function redactBody(
 		try {
 			const redacted = await redactJsonAsync(JSON.parse(body) as unknown, principal.options);
 			return { body: JSON.stringify(redacted.value), count: redacted.totalRedacted };
-		} catch {
-			// Mislabelled JSON falls through to plain-text redaction.
-		}
+		} catch {}
 	}
 	const redacted = await redactTextAsync(body, principal.options);
 	return { body: redacted.text, count: redacted.totalRedacted };

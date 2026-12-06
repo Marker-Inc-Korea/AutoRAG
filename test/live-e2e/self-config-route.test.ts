@@ -84,7 +84,6 @@ describe.skipIf(!LIVE)("live: Jev configures AutoRAG with the setup skill and no
 			jev: { backend: "openrouter" },
 			everything: false,
 			fsearch: false,
-			jikji: false,
 			webSearch: false,
 			// The host's validator is the CLI's; this test only checks that the turn
 			// writes the file and skips retrieval, so no rollback hook is needed.

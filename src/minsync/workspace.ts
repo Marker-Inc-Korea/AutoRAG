@@ -34,27 +34,14 @@ export interface MinSyncWorkspaceEntry {
 	readonly sourcePath: string;
 	readonly parsedOutputPath: string;
 	readonly minSyncPath: string;
-	/** The source file's last-modified time (epoch ms) as the mirror index recorded it; not when it was authored. */
 	readonly sourceMtimeMs: number;
-	/** Which parsed mirror of the source file this staged document came from. */
 	readonly mirrorKind?: MinSyncMirrorKind;
 }
 
 export interface MinSyncWorkspaceSyncResult {
 	readonly workspacePath: string;
 	readonly entries: readonly MinSyncWorkspaceEntry[];
-	/**
-	 * Parsed-mirror ids that could not be staged: no canonical source-id form
-	 * or a missing parsed output. Callers report these instead of dropping
-	 * them silently.
-	 */
 	readonly excluded: readonly string[];
-	/**
-	 * Parsed-mirror ids that could not be materialized in the staging tree
-	 * because the filesystem rejected the path length or name (e.g.
-	 * `ENAMETOOLONG` or Windows `EINVAL`). Isolated per document so one long
-	 * path never aborts the refresh for other files.
-	 */
 	readonly stagingFailed: readonly string[];
 }
 
@@ -83,15 +70,7 @@ export function syncMinSyncWorkspace(
 	options: {
 		readonly workspacePath?: string;
 		readonly minSyncBinaryPath?: string;
-		/**
-		 * When true (e.g., `native-multimodal:google/embeddinggemma-2`), stage raw standalone image files
-		 * alongside their parsed mirrors so MinSync embeds image pixels directly into the dense vector space.
-		 */
 		readonly stageRawImages?: boolean;
-		/**
-		 * When true (a multimodal embedder), stage standalone audio and video files so MinSync embeds time
-		 * windows of them. They are hard-linked, not copied, when the staging tree is on the same volume.
-		 */
 		readonly stageRawMedia?: boolean;
 	} = {},
 ): MinSyncWorkspaceSyncResult {
@@ -134,9 +113,6 @@ export function syncMinSyncWorkspace(
 			(options.stageRawImages === true && isStandaloneImagePath(entry.virtualPath)) || isMedia
 				? fileStamp(entry.sourcePath)
 				: undefined;
-		// When a standalone image is tracked via ImageMetadataParser and has either direct multimodal pixel
-		// staging (`imageStamp`) or a Stage-2 OCR/VLM mirror (`visualStamp`), omit the boilerplate metadata `.md`
-		// stub from MinSync so boilerplate tokens ("Format: PNG, Dimensions: ...") never pollute dense or SPLADE RRF.
 		const skipMetadataStub =
 			(mirrorEntry.parserName === "image-metadata" && (imageStamp !== undefined || visualStamp !== undefined)) ||
 			(mirrorEntry.parserName === "media-metadata" && imageStamp !== undefined);
@@ -232,9 +208,6 @@ export function syncMinSyncWorkspace(
 		};
 	}
 
-	// `desiredPaths` is driven by the whole mirror index, not by one parse batch,
-	// so a caller that stages once per batch never drops a not-yet-reached
-	// document: only entries the mirror no longer holds leave the staged tree.
 	removeUnexpectedStagedFiles(filesRoot, desiredPaths);
 	saveStagingState(workspacePath, { version: 1, entries: currentState });
 
@@ -308,18 +281,11 @@ function copyFileAtomically(source: string, destination: string): void {
 	} catch (error) {
 		try {
 			rmSync(temporaryPath, { force: true });
-		} catch {
-			// Never let cleanup mask the copy/rename error (e.g. ENAMETOOLONG on lstat).
-		}
+		} catch {}
 		throw error;
 	}
 }
 
-/**
- * Put `source` at `destination` as a hard link, so a recording that is hundreds of megabytes is not
- * stored twice; copy it when a link cannot be made (another volume, a filesystem without links).
- * Replaces what is at `destination`, atomically.
- */
 export function linkOrCopyFileAtomically(
 	source: string,
 	destination: string,
@@ -337,9 +303,7 @@ export function linkOrCopyFileAtomically(
 	} catch (error) {
 		try {
 			rmSync(temporaryPath, { force: true });
-		} catch {
-			// Never let cleanup mask the link/copy error.
-		}
+		} catch {}
 		throw error;
 	}
 }

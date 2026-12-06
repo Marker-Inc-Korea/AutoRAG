@@ -81,7 +81,7 @@ describe("create-autorag-lite-fixture", () => {
 		expect(config.workspacePath).toContain(TEST_ROOT);
 		expect(config.memoryPath).toContain(TEST_ROOT);
 		expect(config.minSync.autoInstall).toBe(false);
-		expect(config.jikji).toBe(false);
+		expect(config.jikji).toBeUndefined();
 		expect(config.datasources["missing-cli"].type).toBe("obsidian");
 		expect(config.datasources["missing-cli"].connector.vaultPath).toBe("/definitely/missing/autorag-lite-vault");
 		expect(config.datasources["missing-cli"].connector.binaryPath).toBeUndefined();

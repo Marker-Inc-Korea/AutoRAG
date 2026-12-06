@@ -1,16 +1,5 @@
 import { DMatrix, XGBoost } from "@bubblyworld/xgboost-ts";
 
-/**
- * Trains the learning-to-rank model with XGBoost compiled to WebAssembly (`@bubblyworld/xgboost-ts`): no Python, no
- * native addon, nothing to install at run time. The ranker defaults to `rank:ndcg` (LambdaMART, directly optimizing
- * top-heavy nDCG over graded labels) with early stopping on the validation queries' nDCG@10, and the result is the
- * same XGBoost JSON model `parseXgboostModel` serves.
- * The package does not document ranking groups. It exposes the C API's `XGDMatrixSetFloatInfo`, and XGBoost accepts a
- * per-row `qid` through it, which is how a row is assigned to its query here. `test/ltr/wasm-trainer.test.ts` pins
- * this against numbers produced by the Python xgboost library, so an upgrade that changes the behavior fails there.
- */
-
-/** One split of the data: feature rows (NaN = missing), a graded label per row, and the rows per query in row order. */
 export interface RankingMatrix {
 	readonly rows: readonly (readonly number[])[];
 	readonly labels: readonly number[];
@@ -19,7 +8,6 @@ export interface RankingMatrix {
 
 export type LtrObjective = "rank:ndcg" | "rank:pairwise";
 
-/** Default XGBoost ranking objective: LambdaMART optimizing nDCG over graded labels. */
 export const DEFAULT_LTR_OBJECTIVE: LtrObjective = "rank:ndcg";
 
 export interface TrainRankerInput {
@@ -31,17 +19,11 @@ export interface TrainRankerInput {
 }
 
 export interface TrainedRanker {
-	/** XGBoost JSON model holding exactly the first {@link rounds} trees. */
 	readonly modelJson: string;
-	/** XGBoost ranking objective used to fit the model. */
 	readonly objective: LtrObjective;
-	/** Boosting rounds kept: the best validation round. */
 	readonly rounds: number;
-	/** Rounds actually run, including the ones that waited for early stopping to give up. */
 	readonly roundsRun: number;
-	/** Validation nDCG@10 at the best round. */
 	readonly validNdcg10: number;
-	/** xgboost version compiled into the WASM binary. */
 	readonly xgboostVersion: string;
 }
 const MAX_ROUNDS = 600;
@@ -59,7 +41,6 @@ function trainParams(seed: number, objective: LtrObjective): Readonly<Record<str
 		lambda: "1",
 		seed: String(seed),
 		tree_method: "hist",
-		// One thread: the result must not depend on how many cores the machine has.
 		nthread: "1",
 	};
 }
@@ -98,14 +79,12 @@ function validNdcg10(report: string): number {
 	return value;
 }
 
-/** Fit a ranking model with early stopping and return it as a servable XGBoost JSON model. */
 export async function trainRanker(input: TrainRankerInput): Promise<TrainedRanker> {
 	const { train, valid, featureNames, seed } = input;
 	const objective = input.objective ?? DEFAULT_LTR_OBJECTIVE;
 	check("training", train, featureNames.length);
 	check("validation", valid, featureNames.length);
 
-	// An isolated module per run: boosters and matrices are freed below, and the instance itself is reclaimed with it.
 	const xgb = await XGBoost.create();
 	const matrices: DMatrix[] = [];
 	const boosters: number[] = [];
@@ -140,8 +119,6 @@ export async function trainRanker(input: TrainRankerInput): Promise<TrainedRanke
 			}
 		}
 
-		// The same seed grows the same trees, so growing exactly `bestRound` of them reproduces the early-stopped model
-		// without the trailing rounds that only waited for validation to stop improving.
 		const kept = newBooster([dtrain]);
 		for (let round = 0; round < bestRound; round += 1) xgb.updateOneIter(kept, round, dtrain.handle);
 		xgb.setBoosterStrFeatureInfo(kept, "feature_name", [...featureNames]);
@@ -176,11 +153,6 @@ function asRecord(value: unknown, what: string): Record<string, unknown> {
 	return value as Record<string, unknown>;
 }
 
-/**
- * Merge several XGBoost JSON models of the same features into one whose margin is the mean of theirs. Leaves are
- * scaled by 1/k and the trees concatenated, so a seed ensemble is still one ordinary model that
- * `parseXgboostModel` serves; nothing outside this file knows it is an ensemble.
- */
 export function averageRankers(modelJsons: readonly string[]): string {
 	const [first] = modelJsons;
 	if (first === undefined) throw new Error("no models to average");

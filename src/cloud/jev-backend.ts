@@ -1,18 +1,3 @@
-/**
- * Jev backend for the hosted Dazzi Models plan.
- *
- * The server answers Jev's native dialect at `POST <root>/v1/jev` behind the
- * Dazzi login token (stored by `/login`), returning the same `answers` map the
- * TypeSafe and OpenRouter backends do. `jev-use`'s package index does not
- * export its native-dialect helpers, so the small mapping and the retrying JSON
- * transport are reimplemented here against that documented dialect (covered by
- * tests against a local HTTP server).
- *
- * Failures surface as `BackendError(name, "HTTP <status>: <message>", status)`
- * so the engine degrades to an escalation with a readable hint instead of
- * blocking the loop.
- */
-
 import {
 	BackendError,
 	type BackendRequest,
@@ -27,20 +12,15 @@ import { Value } from "typebox/value";
 import { API_PATH, MODELS_PATH, normalizeBaseUrl, resolveBaseUrl } from "./config.ts";
 import { DAZZI_LOGIN_REQUIRED_MESSAGE, readDazziLoginToken } from "./credential.ts";
 
-/** API path appended to the normalized server root. */
 export const JEV_PATH = `${API_PATH}/jev`;
 
-/** Live Jev model id on the hosted Dazzi Models plan. */
 export const DAZZI_DEFAULT_JEV_MODEL = "jev-1.13";
 
-/** Abort one attempt after this long, matching `jev-use`'s remote backends. */
 const DEFAULT_TIMEOUT_MS = 10_000;
-/** Retries on 408/429/5xx and network failures, matching `jev-use`. */
 const DEFAULT_MAX_RETRIES = 2;
 const RETRY_BASE_MS = 500;
 const RETRY_MAX_MS = 5_000;
 
-/** One decision model the hosted plan serves at `POST <root>/v1/jev`. */
 export interface DazziDecisionModel {
 	readonly id: string;
 	readonly description?: string;
@@ -50,10 +30,6 @@ const decisionModelListSchema = Type.Object({
 	data: Type.Array(Type.Object({ id: Type.String({ minLength: 1 }), description: Type.Optional(Type.String()) })),
 });
 
-/**
- * `GET <root>/v1/models?operation=jev`: the decision models the hosted plan serves, in its order. Throws on a
- * network failure, a non-2xx answer, or a body that is not a model list.
- */
 export async function listDazziDecisionModels(options: {
 	readonly baseUrl: string;
 	readonly apiKey: string;
@@ -74,23 +50,14 @@ export async function listDazziDecisionModels(options: {
 	return body.data.map(({ id, description }) => (description === undefined ? { id } : { id, description }));
 }
 
-/** Options for {@link DazziJevBackend}. */
 export interface DazziJevBackendOptions {
-	/** Environment holding `AUTORAG_BASE_URL`. Default `process.env`. */
 	readonly env?: Record<string, string | undefined>;
-	/** Pi agent home whose `auth.json` holds the `/login` credential. Default: Pi's agent dir. */
 	readonly agentDir?: string;
-	/** Explicit bearer token (test seam); when omitted, the stored login token is used. */
 	readonly apiKey?: string;
-	/** Override the server root (test seam); defaults to `resolveBaseUrl(env)`. */
 	readonly baseUrl?: string;
-	/** Model used when a call names none. @default DAZZI_DEFAULT_JEV_MODEL */
 	readonly defaultModel?: string;
-	/** Abort one attempt after this long. @default 10_000 */
 	readonly timeoutMs?: number;
-	/** Retries on 408/429/5xx and network failures. @default 2 */
 	readonly maxRetries?: number;
-	/** Injection seam for tests. */
 	readonly fetchImpl?: typeof fetch;
 }
 
@@ -115,13 +82,11 @@ type NativeWireQuestion =
 	| { type: "choice"; instructions: string; criteria: Record<string, string> }
 	| { type: "score"; instructions: string; criteria: string[] };
 
-/** One multimodal `image_url` part accepted by the Dazzi `/v1/jev` endpoint. */
 export interface DazziJevImagePart {
 	readonly type: "image_url";
 	readonly image_url: { readonly url: string };
 }
 
-/** Multimodal state array accepted by Dazzi `/v1/jev`: `image_url` parts plus text in order. */
 export type DazziJevWireState = string | readonly (string | DazziJevImagePart)[];
 
 interface NativeBody {
@@ -130,13 +95,6 @@ interface NativeBody {
 	questions: Record<string, NativeWireQuestion>;
 }
 
-/**
- * Jev backend served by the hosted Dazzi Models plan.
- *
- * The constructor throws a named error when no account key is configured — a
- * missing credential must be loud, never a silent fake judgment — and the retry
- * policy mirrors `jev-use`'s own remote backends (408/429/5xx, `Retry-After`).
- */
 export class DazziJevBackend implements JevBackend {
 	readonly name = "dazzi";
 	private readonly apiKey: string;
@@ -176,7 +134,6 @@ export class DazziJevBackend implements JevBackend {
 		};
 	}
 
-	/** POST JSON with a per-attempt timeout and jev-use's retry policy. */
 	private async postJson(url: string, body: unknown): Promise<unknown> {
 		const doFetch = this.fetchImpl ?? fetch;
 		let lastError: BackendError | undefined;
@@ -229,10 +186,6 @@ function isMultimodalStatePart(part: unknown): part is string | DazziJevImagePar
 	return typeof (record.image_url as Record<string, unknown>).url === "string";
 }
 
-/**
- * The state as the server requires it: a string, or a multimodal part list (`image_url` parts and strings)
- * kept intact for vision decision models; any other JSON value is JSON-encoded as a string.
- */
 function serializeState(state: State): DazziJevWireState {
 	if (typeof state === "string") return state;
 	if (
@@ -246,7 +199,6 @@ function serializeState(state: State): DazziJevWireState {
 	return JSON.stringify(state);
 }
 
-/** Translate one question into the server's native dialect. */
 function toNativeQuestion(question: Question): NativeWireQuestion {
 	switch (question.type) {
 		case "noul":
@@ -276,12 +228,6 @@ function toNativeQuestion(question: Question): NativeWireQuestion {
 const WIRE_QUESTION_KEY = /^[A-Za-z0-9_.-]{1,100}$/u;
 const WIRE_QUESTION_KEY_MAX_LENGTH = 100;
 
-/**
- * The key each question goes out under, in question order. An id that is already a valid key keeps
- * it; any other, such as `datasource:web` or a long `evidence:...` id, has every other character
- * replaced with `_`, is cut to 100 characters, and takes a numeric suffix when that key is taken.
- * Answers are read back under the same keys, so each stays with its own question.
- */
 export function wireQuestionKeys(ids: readonly string[]): string[] {
 	const taken = new Set(ids.filter((id) => WIRE_QUESTION_KEY.test(id)));
 	return ids.map((id) => {
@@ -297,7 +243,6 @@ export function wireQuestionKeys(ids: readonly string[]): string[] {
 	});
 }
 
-/** Build the whole request body: model, a string state, and the questions by {@link wireQuestionKeys}. */
 export function toNativeBody(state: State, questions: (Question & { id: string })[], model: string): NativeBody {
 	const keys = wireQuestionKeys(questions.map((question) => question.id));
 	return {
@@ -307,11 +252,6 @@ export function toNativeBody(state: State, questions: (Question & { id: string }
 	};
 }
 
-/**
- * Read the provider's answer map back into raw answers, in question order, under the keys
- * {@link toNativeBody} sent. Anything missing or mistyped is a `BackendError` — a silently dropped
- * answer would read as a low-confidence judgment.
- */
 export function parseNativeAnswers(
 	backend: string,
 	answers: unknown,
@@ -325,7 +265,6 @@ export function parseNativeAnswers(
 	return questions.map((question, index) => parseNativeAnswer(backend, question, byKey[keys[index] ?? question.id]));
 }
 
-/** Shape one provider answer into a raw answer for its question's primitive. */
 function parseNativeAnswer(
 	backend: string,
 	question: Question & { id: string },
@@ -356,7 +295,6 @@ function parseNativeAnswer(
 	}
 }
 
-/** Normalize choice options to label → meaning (labels-only become their own meaning). */
 function optionEntries(options: string[] | Record<string, string>): [string, string][] {
 	return Array.isArray(options) ? options.map((label) => [label, ""] as [string, string]) : Object.entries(options);
 }
@@ -376,7 +314,7 @@ function stringOrThrow(backend: string, id: string, value: unknown): string {
 }
 
 function isRetryable(status?: number): boolean {
-	if (status === undefined) return true; // network / timeout
+	if (status === undefined) return true;
 	return status === 408 || status === 429 || status >= 500;
 }
 
@@ -394,7 +332,6 @@ function parseRetryAfter(response: Response): number | undefined {
 	return undefined;
 }
 
-/** Dig the provider's own message out of an OpenAI-shaped error body. */
 async function extractErrorMessage(response: Response): Promise<string> {
 	try {
 		const data = (await response.json()) as Record<string, unknown>;
@@ -417,6 +354,5 @@ async function extractErrorMessage(response: Response): Promise<string> {
 }
 
 function sleep(ms: number): Promise<void> {
-	// tsconfig lib is ES2022, which predates Promise.withResolvers.
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }

@@ -2,7 +2,6 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { BackendRequest, BackendResponse, JevBackend } from "jev-use";
 import { redactSecrets, secretRedactionEnabled } from "./redact.ts";
 
-/** Keys carrying opaque protocol identifiers or binary payloads, never secret prose. */
 const SKIP_KEYS = new Set([
 	"type",
 	"role",
@@ -20,7 +19,6 @@ const SKIP_KEYS = new Set([
 	"stopReason",
 ]);
 
-/** `data` is opaque only on a binary block (`{ type: "image", data, mimeType }`); elsewhere it is ordinary payload. */
 function isBinaryBlock(record: Record<string, unknown>): boolean {
 	return typeof record.data === "string" && typeof record.mimeType === "string";
 }
@@ -30,10 +28,6 @@ function isPlainObject(value: object): boolean {
 	return proto === Object.prototype || proto === null;
 }
 
-/**
- * Recursively masks secrets in strings inside an arbitrary JSON-like value. Returns the original
- * reference untouched when nothing changed.
- */
 export function redactValue<T>(value: T): T {
 	if (typeof value === "string") return redactSecrets(value) as T;
 	if (value === null || typeof value !== "object") return value;
@@ -48,7 +42,6 @@ export function redactValue<T>(value: T): T {
 		}
 		return (changed ? next : value) as T;
 	}
-	// Buffers, typed arrays, dates and class instances are not prose; walking them is slow and would flatten them.
 	if (!isPlainObject(value)) return value;
 	const record = value as Record<string, unknown>;
 	const binary = isBinaryBlock(record);
@@ -63,10 +56,6 @@ export function redactValue<T>(value: T): T {
 	return (changed ? next : value) as T;
 }
 
-/**
- * Masks secrets in agent messages before they reach a model provider. Untouched messages are
- * returned by reference so the session history is never mutated.
- */
 export function redactMessages(messages: AgentMessage[]): AgentMessage[] {
 	if (!secretRedactionEnabled() || messages.length === 0) return messages;
 	let changed = false;
@@ -80,7 +69,6 @@ export function redactMessages(messages: AgentMessage[]): AgentMessage[] {
 	return changed ? next : messages;
 }
 
-/** Wraps a `jev-use` decision backend so neither `state` nor `questions` ever carry raw secrets. */
 export function withSecretRedaction(backend: JevBackend): JevBackend {
 	return {
 		get name() {

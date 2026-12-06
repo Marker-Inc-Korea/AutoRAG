@@ -1,16 +1,4 @@
-/**
- * Shared OpenAI-Responses-API web search transport.
- *
- * Both `codex` (api.openai.com) and `xai` (api.x.ai) speak the Responses API
- * shape with a hosted `web_search` tool, so their transports share one
- * implementation parameterized by provider id, base URL, and default model.
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT) `web/search/providers/codex.ts`
- * and `xai.ts`. Dropped: oh-my-pi's ChatGPT-backend SSE stream (it speaks an
- * undocumented request shape tied to ChatGPT OAuth) — AutoRAG uses the
- * documented non-streaming Responses API with a plain API key via
- * `../model-auth.ts`.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 import { type ModelNativeSearchProviderId, resolveModelNativeCredential } from "../model-auth.ts";
 import { formatQuery, GOOGLE_QUERY_SYNTAX, parseSearchQuery } from "../query.ts";
 import { SearchProviderError, type SearchResponse, type SearchSource } from "../types.ts";
@@ -47,7 +35,6 @@ interface ResponsesApiResponse {
 	usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
 }
 
-/** Strip prose punctuation and unmatched closing delimiters from extracted URLs. */
 function normalizeExtractedUrl(candidate: string): string | undefined {
 	let url = candidate.trim();
 	const countChar = (target: string) => url.split(target).length - 1;
@@ -83,7 +70,6 @@ function addSource(sources: SearchSource[], source: SearchSource): void {
 	sources.push({ ...source, url: normalized });
 }
 
-/** Extract citation sources from markdown links and bare URLs when annotations are absent. */
 function extractTextSources(text: string): SearchSource[] {
 	const sources: SearchSource[] = [];
 	for (const match of text.matchAll(/\[([^\]]*)\]\((https?:\/\/[^)]+)\)/g)) {
@@ -131,7 +117,6 @@ function parseOutput(data: ResponsesApiResponse): { answer: string; sources: Sea
 }
 
 export interface ResponsesApiSearchOptions {
-	/** Search provider id ("codex" | "xai") for credential resolution and errors. */
 	readonly providerId: Extract<ModelNativeSearchProviderId, "codex" | "xai">;
 	readonly defaultBaseUrl: string;
 	readonly defaultModel: string;
@@ -139,7 +124,6 @@ export interface ResponsesApiSearchOptions {
 	readonly missingCredentialMessage: string;
 }
 
-/** Execute a Responses-API web search for the given provider configuration. */
 export async function searchResponsesApi(
 	options: ResponsesApiSearchOptions,
 	params: SearchParams,

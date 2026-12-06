@@ -3,28 +3,16 @@ import { accessSync, constants, existsSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { portableSpawnCommand } from "../process/portable-spawn.ts";
 
-/**
- * Conversions can legitimately take a long time (video transcodes, big PDFs,
- * HWP → PDF), so the default budget is generous. Callers may lower it per call.
- */
 export const DEFAULT_FILEE_TIMEOUT_MS = 30 * 60 * 1000;
 
 export interface FileeConvertRequest {
-	/** Files, folders or wildcards. Relative paths are resolved against `cwd`. Any location is allowed. */
 	readonly inputs: readonly string[];
-	/** Target format id or extension (`pdf`, `docx`, `webp`, `mp3`, ...). See {@link listFileeFormats}. */
 	readonly to: string;
-	/** Save here instead of next to each source. */
 	readonly outputDir?: string;
-	/** Include sub folders of folder inputs. */
 	readonly recursive?: boolean;
-	/** 1-100, for lossy image formats. */
 	readonly quality?: number;
-	/** Replace an existing output file. Without it (and without `skipExisting`) a number is added to the new name. */
 	readonly overwrite?: boolean;
-	/** Leave an existing output file alone. */
 	readonly skipExisting?: boolean;
-	/** Give the output the modified time of its source. */
 	readonly keepDates?: boolean;
 }
 
@@ -52,19 +40,12 @@ export interface FileeCliRun {
 }
 
 export interface FileeCliOptions {
-	/** Path to `filee` (or `filee-cli`). Default: found on PATH. */
 	readonly executable?: string;
 	readonly cwd?: string;
 	readonly timeoutMs?: number;
 	readonly signal?: AbortSignal;
-	/**
-	 * Folder for Filee's settings and downloaded engines (`FILEE_DATA_DIR`), so a
-	 * run neither reads nor writes the user's own Filee app settings.
-	 */
 	readonly dataDir?: string;
-	/** `false` never downloads filee-cli when none is found. Default true. See `resolveFileeOptions`. */
 	readonly autoInstall?: boolean;
-	/** Test seam: replaces the spawn. */
 	readonly run?: (args: readonly string[]) => Promise<FileeCliRun>;
 }
 
@@ -75,11 +56,6 @@ export class FileeCliError extends Error {
 	}
 }
 
-/**
- * Convert files with the `filee` command. Exit 0 (all converted) and 1 (some
- * failed) both return the per-file report; wrong arguments, an unknown format,
- * a missing input and "nothing to convert" throw {@link FileeCliError}.
- */
 export async function convertWithFilee(
 	request: FileeConvertRequest,
 	options: FileeCliOptions = {},
@@ -97,7 +73,6 @@ export async function convertWithFilee(
 	return parsed;
 }
 
-/** `filee formats [format]`: every format, or what one format converts to. */
 export async function listFileeFormats(format?: string, options: FileeCliOptions = {}): Promise<string> {
 	const run = await runFilee(format === undefined ? ["formats"] : ["formats", format], options);
 	if (run.exitCode !== 0) throw failure(run);
@@ -177,7 +152,6 @@ function spawnFilee(executable: string, args: readonly string[], options: FileeC
 			env,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
-		// Decode once at the end: a multibyte character can straddle two chunks.
 		const stdout: Buffer[] = [];
 		const stderr: Buffer[] = [];
 		let settled = false;
@@ -234,15 +208,12 @@ export function resolveFileeExecutable(
 			try {
 				accessSync(candidate, constants.X_OK);
 				return candidate;
-			} catch {
-				// not here, keep looking
-			}
+			} catch {}
 		}
 	}
 	return undefined;
 }
 
-/** `filee-cli.exe` in `dir` (portable folder), or one level up when `dir` holds the `filee.cmd` shim. */
 function windowsCandidates(dir: string): string[] {
 	const candidates = [join(dir, "filee-cli.exe")];
 	if (existsSync(join(dir, "filee.cmd"))) candidates.push(join(dirname(dir), "filee-cli.exe"));

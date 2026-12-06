@@ -1,8 +1,6 @@
 import { detect } from "chardet";
 import iconv from "iconv-lite";
 
-// Text decoding and normalization applied to mirror content before BM25 chunking: the stored
-// artifact contains exactly the text produced here, so a change invalidates every stored index.
 const WINDOWS_949_LABELS = new Set(["EUC-KR", "ISO-2022-KR", "windows-949", "CP949"]);
 
 export function decodeText(bytes: Uint8Array): string {

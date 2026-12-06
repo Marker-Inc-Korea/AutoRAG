@@ -29,10 +29,6 @@ function failure(message: string): AgentToolResult<SendMessageDetails> {
 	return { content: [{ type: "text", text: message }], details: {}, isError: true };
 }
 
-/**
- * The model's way to send a message outside the machine: to a chat, a channel, or an email address the user
- * configured. Every call is approved by the user first (see the permission gate), and nothing is retried.
- */
 export function createSendMessageTool(
 	channels: ReadonlyMap<string, OutboundChannel>,
 ): AgentTool<typeof sendMessageSchema, SendMessageDetails> {
@@ -83,7 +79,6 @@ export function createSendMessageTool(
 	};
 }
 
-/** The dialog body for a send: everything that will leave the machine, so the user approves what is really sent. */
 export const SEND_SHOWN_TEXT_CHARS = 8000;
 
 export function describeSend(input: Readonly<Record<string, unknown>>): string {

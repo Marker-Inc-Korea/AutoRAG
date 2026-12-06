@@ -219,6 +219,23 @@ describe.skipIf(process.platform !== "darwin")("macOS Seatbelt OS-level read-onl
 		expect(res.output.trim()).toBe("scratch-ok");
 	});
 
+	it("allows bash here-documents and here-strings while still blocking arbitrary writes under /tmp", async () => {
+		const sb = createReadOnlySandbox();
+		sandboxes.push(sb);
+
+		const heredoc = await runIn(sb, "cat <<'EOF'\nHEREDOC_LINE_OK\nEOF");
+		expect(heredoc.exitCode).toBe(0);
+		expect(heredoc.output).toContain("HEREDOC_LINE_OK");
+
+		const herestring = await runIn(sb, "cat <<< 'HERESTRING_OK'");
+		expect(herestring.exitCode).toBe(0);
+		expect(herestring.output).toContain("HERESTRING_OK");
+
+		const blocked = await runIn(sb, "echo hacked > /tmp/autorag-seatbelt-must-block.txt");
+		expect(blocked.exitCode).not.toBe(0);
+		expect(existsSync("/tmp/autorag-seatbelt-must-block.txt")).toBe(false);
+	});
+
 	it("blocks shell redirect, append, rm, mv, mkdir, touch, chmod, and symlink creation outside scratch dir", async () => {
 		const file = join(root, "precious.txt");
 		writeFileSync(file, "original-content", "utf8");

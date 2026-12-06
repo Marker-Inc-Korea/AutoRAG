@@ -1,13 +1,3 @@
-/**
- * RSS/news datasource skill (issue #1316).
- *
- * Thin composition of RssConnector with the shared
- * {@link ConnectorDatasourceSkill} base: descriptor, polling metadata,
- * ok/fail indexing with path/PII-opaque diagnostics, lexical retrieval via
- * the shared pipeline, opaque `/rss/<instance>/…` sources, and a
- * progressive-disclosure agent-skill manifest.
- */
-
 import {
 	ConnectorDatasourceSkill,
 	type ConnectorSkillDefinition,
@@ -28,10 +18,8 @@ export const RSS_SKILL_DEFINITION: ConnectorSkillDefinition = {
 };
 
 export interface RssSkillOptions extends Omit<ConnectorSkillOptions, "connector"> {
-	/** Trusted connector configuration; a pre-built connector wins. */
 	readonly connector?: RssConnector;
 	readonly connectorOptions?: RssConnectorOptions;
-	/** Dedupe window for re-delivered feed items. Default 24 hours. */
 	readonly dedupeWindowMs?: number;
 }
 

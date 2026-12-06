@@ -1,16 +1,5 @@
 import type { CommandName } from "./index.ts";
 
-/**
- * Command-level `--help` text for every command except `lite`, which owns its
- * own renderer (`src/cli/commands/lite.ts`). `main()` prints the entry for the
- * invoked command instead of the global command list, so
- * `autorag setup --help` answers "what does setup take?" directly.
- *
- * The record is typed against `CommandName`, so adding a command to the router
- * without help text is a compile error rather than a silent fallback to the
- * global usage.
- */
-
 const GLOBAL_FLAGS = `Global flags (accepted for every command):
   --json                    Emit machine-readable JSON
   --debug                   Reveal opaque internal diagnostics (never filesystem paths)
@@ -87,10 +76,10 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"Usage: autorag refresh [flags]",
 		"",
 		"Parses configured search paths, then resyncs the parsed mirror, MinSync,",
-		"datasources, and Jikji. Model-free: no LLM is constructed.",
+		"datasources, and native name search. Model-free: no LLM is constructed.",
 		"",
 		"Flags:",
-		"  --method <csv>  Restrict the run: minsync,parsed,datasources,jikji,everything,fsearch,all",
+		"  --method <csv>  Restrict the run: minsync,parsed,datasources,everything,fsearch,all",
 		"  --force         Re-index even when the mirror looks unchanged",
 		"  --retry-failed  Retry files whose parse or read failed earlier, once, even if they are unchanged",
 	]),

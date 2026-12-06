@@ -63,7 +63,6 @@ describe("provider transcript", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
-			jikji: false,
 			minSync: { autoInstall: false },
 			jev: baselineJev(),
 		});

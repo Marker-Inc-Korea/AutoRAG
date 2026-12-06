@@ -1,12 +1,3 @@
-/**
- * `web_fetch` agent tool — read a public web page as text/markdown.
- *
- * LLM-facing wrapper around the oh-my-pi-style render pipeline in
- * `src/web/fetch/`: content-negotiation (markdown alternates, `.md` suffix,
- * llms.txt), feed/JSON/text handling, and HTML rendered to markdown through
- * the reader-backend chain. Output is head-truncated like oh-my-pi's
- * read-url integration so one page cannot flood the context.
- */
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { renderUrl } from "../web/fetch/render.ts";
@@ -14,7 +5,6 @@ import { EvidenceLedger } from "./evidence-ledger.ts";
 
 export const WEB_FETCH_TOOL_NAME = "web_fetch";
 
-/** Mirror of oh-my-pi's read-url output bounds. */
 const FETCH_DEFAULT_MAX_LINES = 300;
 const FETCH_MAX_OUTPUT_BYTES = 50 * 1024;
 
@@ -26,7 +16,6 @@ const webFetchSchema = Type.Object({
 });
 
 export interface WebFetchToolOptions {
-	/** Total fetch/render timeout in seconds (default 30). */
 	readonly timeoutSeconds?: number;
 }
 
@@ -46,7 +35,6 @@ interface HeadTruncation {
 	truncated: boolean;
 }
 
-/** Head-truncate tool output by lines and bytes, keeping the leading context. */
 function truncateHead(output: string, maxBytes: number, maxLines: number): HeadTruncation {
 	const lines = output.split("\n");
 	let content = lines.length > maxLines ? `${lines.slice(0, maxLines).join("\n")}\n` : output;

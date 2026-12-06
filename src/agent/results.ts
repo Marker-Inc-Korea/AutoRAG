@@ -72,14 +72,6 @@ const curatedResultFields = {
 	confidence: Type.Number({ description: "Confidence in this result, 0..1", minimum: 0, maximum: 1 }),
 };
 
-/**
- * Report schema with the explicit number -> source mapping. This is the
- * persisted/typed shape and the input contract of `autorag report` and the MCP
- * report tool, where an external agent curated the evidence and no harness
- * ledger exists. The librarian itself never produces this shape from the
- * model: it writes a plain answer and the harness derives the results from the
- * evidence ids the answer cites.
- */
 export const reportSchema = Type.Object({
 	answer: answerSchema,
 	results: Type.Array(Type.Object(curatedResultFields), { description: "Numbered curated knowledge units." }),
@@ -103,19 +95,12 @@ export const reportSchema = Type.Object({
 export interface AutoRAGEmittedEvidence {
 	readonly excerpt: string;
 	readonly lineNumber?: number;
-	/** Last line of the chunk; with {@link lineNumber} the exact range in the parsed document. */
 	readonly lineEnd?: number;
-	/** First page of the chunk, measured by the parser for a document with real pages. */
 	readonly pageStart?: number;
-	/** Last page of the chunk; differs from {@link pageStart} when the chunk spans a page break. */
 	readonly pageEnd?: number;
-	/** Start time in seconds for an audio or video window hit. */
 	readonly startSec?: number;
-	/** End time in seconds for an audio or video window hit. */
 	readonly endSec?: number;
-	/** Whether the hit is an audio or video window. */
 	readonly mediaKind?: "audio" | "video";
-	/** Article or heading the chunk sits in. */
 	readonly section?: string;
 }
 
@@ -124,7 +109,6 @@ export interface AutoRAGEmittedResult {
 	readonly title: string;
 	readonly summary: string;
 	readonly evidence: readonly AutoRAGEmittedEvidence[];
-	/** Absent for results the harness derived from cited evidence: nothing measured a confidence. */
 	readonly confidence?: number;
 }
 

@@ -12,10 +12,6 @@ import type {
 	SourceDescription,
 } from "./types.ts";
 
-/**
- * Adds operator-authored context to a configured datasource without changing
- * its backend, access identity, or retrieval methods.
- */
 export class DescribedDatasourceSkill implements DatasourceSkill {
 	private readonly skill: DatasourceSkill;
 	private readonly description: string;

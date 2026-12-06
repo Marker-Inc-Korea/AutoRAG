@@ -8,25 +8,13 @@ import { type AutoRAGMcpAskHandler, createAutoRAGMcpServer } from "./server.ts";
 
 export interface McpHttpOptions {
 	readonly lite: AutoRAGLite;
-	/** Interface to bind. Anything but loopback needs `publicUrl`, because it exposes the corpus to a network. */
 	readonly host?: string;
-	/** `0` picks a free port. */
 	readonly port?: number;
 	readonly path?: string;
-	/**
-	 * The HTTPS origin remote agents reach this server at (a tunnel or reverse proxy). Setting it turns on the OAuth
-	 * endpoints connector-only clients need (ChatGPT, Claude connectors, Meta Muse) and widens the Host/Origin allowlist.
-	 */
 	readonly publicUrl?: string;
-	/**
-	 * The one secret that opens everything: sent as `Authorization: Bearer`, typed on the OAuth consent page, and the key
-	 * every issued token is signed with. Rotating it revokes every token.
-	 */
 	readonly ownerToken: string;
-	/** Default `true`: a remote agent gets search and evidence, never refresh, report or convert. */
 	readonly readOnly?: boolean;
 	readonly tools?: readonly string[];
-	/** Optional model-backed librarian handler exposing `autorag.ask` over HTTP MCP. */
 	readonly ask?: AutoRAGMcpAskHandler;
 	readonly maxBodyBytes?: number;
 	readonly now?: () => number;
@@ -34,9 +22,7 @@ export interface McpHttpOptions {
 }
 
 export interface McpHttpServer {
-	/** The MCP endpoint on the local listener. */
 	readonly url: string;
-	/** The MCP endpoint remote agents are given, when `publicUrl` is set. */
 	readonly publicMcpUrl?: string;
 	readonly close: () => Promise<void>;
 }
@@ -81,7 +67,6 @@ function digest(value: string): Buffer {
 	return createHash("sha256").update(value).digest();
 }
 
-/** Compares secrets through fixed-length digests so neither length nor content leaks through timing. */
 function secretsEqual(a: string, b: string): boolean {
 	return timingSafeEqual(digest(a), digest(b));
 }
@@ -130,7 +115,6 @@ function htmlResponse(status: number, body: string): Response {
 			"cache-control": "no-store",
 			"x-frame-options": "DENY",
 			"referrer-policy": "same-origin",
-			// Submitting the consent form redirects to the client's callback, which the form-action directive also governs.
 			"content-security-policy":
 				"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https: http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'",
 		},

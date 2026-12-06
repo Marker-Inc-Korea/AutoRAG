@@ -10,11 +10,6 @@ export interface PortableSpawnCommand {
 	readonly args: readonly string[];
 }
 
-/**
- * Windows does not execute Unix shebang files or extensionless scripts through
- * child_process.spawn. Resolve test/dev script entrypoints through their
- * interpreter while leaving native executables untouched.
- */
 export function portableSpawnCommand(
 	command: string,
 	args: readonly string[],
@@ -67,9 +62,7 @@ function readShebangLine(path: string): string | null {
 		if (fd !== undefined) {
 			try {
 				closeSync(fd);
-			} catch {
-				// ignore close errors
-			}
+			} catch {}
 		}
 	}
 }

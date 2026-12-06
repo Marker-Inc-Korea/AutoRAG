@@ -1,11 +1,3 @@
-/**
- * Minimal HTTP helper shared by the API-backed datasource connectors.
- *
- * Every request is bounded by a timeout, honors an optional outer abort
- * signal, and maps failures onto the coarse {@link ConnectorFailureReason}
- * union with short, path/PII-opaque messages (never URLs, tokens, or bodies).
- */
-
 import type { ConnectorFailureReason } from "./connector.ts";
 
 export interface HttpRequestOptions {
@@ -32,7 +24,6 @@ function combineSignals(timeoutMs: number, outer?: AbortSignal): AbortSignal {
 	return outer === undefined ? timeout : AbortSignal.any([timeout, outer]);
 }
 
-/** Map an HTTP status code onto a connector failure reason. */
 export function statusToReason(status: number): ConnectorFailureReason {
 	if (status === 401) return "auth";
 	if (status === 403) return "permission";
@@ -66,12 +57,10 @@ async function requestText(url: string, options: HttpRequestOptions): Promise<Ht
 	return { ok: true, status: response.status, text };
 }
 
-/** GET/POST a URL and return the body text; never throws. */
 export function httpText(url: string, options: HttpRequestOptions = {}): Promise<HttpTextResult> {
 	return requestText(url, options);
 }
 
-/** GET/POST a URL and parse the body as JSON; never throws. */
 export async function httpJson(url: string, options: HttpRequestOptions = {}): Promise<HttpJsonResult> {
 	const result = await requestText(url, options);
 	if (!result.ok) return result;
@@ -82,7 +71,6 @@ export async function httpJson(url: string, options: HttpRequestOptions = {}): P
 	}
 }
 
-/** Narrowing helpers for defensive JSON traversal. */
 export function asRecord(value: unknown): Record<string, unknown> | undefined {
 	return typeof value === "object" && value !== null && !Array.isArray(value)
 		? (value as Record<string, unknown>)
@@ -101,14 +89,12 @@ export function asNumber(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-/** Parse a date-ish string to epoch ms, or undefined. */
 export function parseEpochMs(value: unknown): number | undefined {
 	if (typeof value !== "string" || value.length === 0) return undefined;
 	const parsed = Date.parse(value);
 	return Number.isNaN(parsed) ? undefined : parsed;
 }
 
-/** Resolve an auth token from explicit config or an environment variable name. */
 export function resolveToken(token: string | undefined, tokenEnv: string | undefined): string | undefined {
 	if (token !== undefined && token.length > 0) return token;
 	if (tokenEnv !== undefined && tokenEnv.length > 0) {

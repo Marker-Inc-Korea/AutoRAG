@@ -34,7 +34,7 @@ One engine, several ways in. The desktop app is the polished entry point; everyt
 ```text
 Agent Tools                 AutoRAGAgent (customized Pi agent)
 ┌──────────────────┐        ┌──────────────────────────────────┐
-│ bash / jikji_find │        │ Retrieval Memory (judged evidence)│
+│ bash / name search │        │ Retrieval Memory (judged evidence)│
 │ search_all_docs   │  ────▶ │ Curation Layer (model extraction) │
 │ semantic_search   │        │ check_memory (advisory reference) │
 │ search_datasource │        │ Datasource Skills (external stores)│

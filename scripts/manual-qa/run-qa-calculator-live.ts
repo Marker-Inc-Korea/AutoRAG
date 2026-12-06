@@ -1,19 +1,3 @@
-/**
- * Live manual QA for the `calculator` agent tool.
- *
- * Drives a real AutoRAGAgent (same option path as the CLI, via buildAgentOptions) with a real model and an
- * isolated corpus, asks arithmetic, date, time, and time-zone questions, and records for every question which
- * calculator calls the model made, what the tool printed, and the final answer. Each case lists substrings the
- * answer must carry (from an independent reference) and the operations the model is expected to have used.
- *
- * Prerequisites: a resolvable model (OPENROUTER_API_KEY), and an isolated AUTORAG_HOME/AUTORAG_CONFIG that
- * already has MinSync in `<workspace>/.autorag/bin` (run `autorag refresh --method minsync` there first).
- *
- * Usage:
- *   AUTORAG_CALC_QA_ROOT=<isolated root> AUTORAG_CALC_QA_MODEL=anthropic/claude-haiku-5.5 \
- *     bun scripts/manual-qa/run-qa-calculator-live.ts
- *   AUTORAG_CALC_QA_EVIDENCE=.omo/evidence/qa-calculator-live.json  (default)
- */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
@@ -31,17 +15,11 @@ const only = process.env.AUTORAG_CALC_QA_ONLY?.split(",").map(Number);
 interface Case {
 	readonly name: string;
 	readonly query: string;
-	/** Operations the model should have called. */
 	readonly operations: readonly string[];
-	/** Every one must appear in the answer. */
 	readonly answerHas: readonly RegExp[];
-	/** Must appear in the calculator output, proving the figure came from the tool. */
 	readonly toolHas: readonly string[];
-	/** Must appear in the first line of the answer. */
 	readonly leadHas?: readonly RegExp[];
-	/** Must not appear in the first line of the answer. */
 	readonly leadLacks?: readonly RegExp[];
-	/** No calculator call may carry a `timeZone` matching this. */
 	readonly forbidZoneArg?: RegExp;
 }
 
@@ -49,7 +27,6 @@ interface Case {
 function leadOf(answer: string): string {
 	return answer.split("\n").find((line) => line.trim() !== "") ?? "";
 }
-/** Expected values that depend on the clock, computed independently of the calculator with plain Date arithmetic. */
 const TODAY = (() => {
 	const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" })
 		.format(new Date())
@@ -171,8 +148,6 @@ const CASES: readonly Case[] = [
 		toolHas: [],
 	},
 	{
-		// In July the Pacific region is on PDT (UTC-7), so "PST" (UTC-8, all year) and America/Los_Angeles differ by an hour.
-		// The model must pass the offset PST stands for, never swap in a region that follows daylight saving.
 		name: "summer PST: an abbreviation is a fixed offset, never swapped for a daylight-saving region",
 		query: "PST 2026-07-01 오후 3시를 한국 시간으로 바꿔줘.",
 		operations: ["convert_timezone"],
@@ -240,12 +215,10 @@ for (const [index, testCase] of CASES.entries()) {
 	const used = [...new Set(calls.map((call) => String(call.args.operation)))];
 	const toolText = calls.map((call) => call.output).join("\n");
 	const checks = {
-		// A case that lists no operations is a control: the model must answer without the calculator.
 		calledCalculator: testCase.operations.length === 0 ? calls.length === 0 : calls.length > 0,
 		usedExpectedOperation: testCase.operations.length === 0 || testCase.operations.some((operation) => used.includes(operation)),
 		toolHasFigure: testCase.toolHas.every((needle) => toolText.includes(needle)),
 		answerHasFigure: testCase.answerHas.every((pattern) => pattern.test(answer)),
-		// The first line is what the reader takes away; an alternative mentioned further down must not rescue a wrong headline.
 		leadHasFigure: (testCase.leadHas ?? []).every((pattern) => pattern.test(leadOf(answer))),
 		leadLacksWrongFigure: (testCase.leadLacks ?? []).every((pattern) => !pattern.test(leadOf(answer))),
 		noForbiddenZoneArg: testCase.forbidZoneArg === undefined || calls.every((call) => !testCase.forbidZoneArg?.test(String(call.args.timeZone ?? ""))),

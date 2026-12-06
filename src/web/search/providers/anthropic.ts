@@ -1,16 +1,4 @@
-/**
- * Anthropic model-native web search provider.
- *
- * Calls the Messages API with the built-in `web_search_20250305` tool using
- * the model credential AutoRAG already resolves (injected agent credential or
- * ANTHROPIC_API_KEY) — no search-specific key or signup.
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT)
- * `web/search/providers/anthropic.ts`. Dropped: oh-my-pi's AuthStorage/OAuth
- * broker, Claude-Code billing fingerprints, and catalog-based sampling
- * restrictions — AutoRAG uses the plain API-key request shape via
- * `../model-auth.ts`.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 import { envCredential } from "../credentials.ts";
 import { resolveModelNativeCredential } from "../model-auth.ts";
 import { formatQuery, parseSearchQuery, type QuerySyntax, type StructuredQuery } from "../query.ts";
@@ -26,11 +14,6 @@ const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_ERROR_BYTES = 8 * 1024;
 const WEB_SEARCH_TOOL_TYPE = "web_search_20250305";
 
-/**
- * Claude's search backend understands common Google-style operators, so most
- * directives are re-emitted as query text. `site:` maps onto the tool's
- * native allowed/blocked domains instead.
- */
 const ANTHROPIC_QUERY_SYNTAX: QuerySyntax = {
 	phrases: true,
 	negation: true,
@@ -47,7 +30,6 @@ interface AnthropicQueryPlan {
 	blockedDomains?: string[];
 }
 
-/** Map `site:`/`-site:` directives onto native domain filters; re-emit the rest as query syntax. */
 function planQuery(rawQuery: string, parsed: StructuredQuery): AnthropicQueryPlan {
 	if (!parsed.hasDirectives) return { query: rawQuery };
 	const hosts = (sites: readonly string[]) => {
@@ -68,7 +50,6 @@ function planQuery(rawQuery: string, parsed: StructuredQuery): AnthropicQueryPla
 	};
 }
 
-/** Parse a human-readable page age ("2 days ago") into seconds. */
 function parsePageAge(pageAge: string | null | undefined): number | undefined {
 	if (!pageAge) return undefined;
 	const match = pageAge.match(/^(\d+)\s*(s|sec|second|m|min|minute|h|hour|d|day|w|week|mo|month|y|year)s?\s*(ago)?$/i);

@@ -310,23 +310,29 @@ describe("setup orchestration", () => {
 		const names = async (platform: NodeJS.Platform, datasources: Record<string, unknown> = {}) =>
 			(await setupOn(platform, datasources)).map((entry) => entry.name);
 
-		it("does not offer kakao on linux or windows when nothing configures it", async () => {
-			expect(await names("linux")).not.toContain("kakao");
-			expect(await names("win32")).not.toContain("kakao");
+		it("does not offer kakao or imessage on linux or windows when nothing configures them", async () => {
+			for (const platform of ["linux", "win32"] as const) {
+				const offered = await names(platform);
+				expect(offered).not.toContain("kakao");
+				expect(offered).not.toContain("imessage");
+			}
 		});
 
-		it("still offers it on darwin, and every other built-in stays offered everywhere", async () => {
+		it("still offers them on darwin, and every other built-in stays offered everywhere", async () => {
 			const darwin = await names("darwin");
 			expect(darwin).toContain("kakao");
-			expect(await names("linux")).toEqual(darwin.filter((name) => name !== "kakao"));
+			expect(darwin).toContain("imessage");
+			expect(await names("linux")).toEqual(darwin.filter((name) => name !== "kakao" && name !== "imessage"));
 		});
 
-		it("reports a configured kakao connection as unsupported instead of probing it", async () => {
+		it("reports configured kakao or imessage connections as unsupported instead of probing them", async () => {
 			const report = await setupOn("linux", {
 				kakao: { connector: { binaryPath: "/opt/lazykatok" } },
 				"family-kakao": { type: "kakao" },
+				imessage: { connector: { binaryPath: "/opt/imsgcrawl" } },
+				"family-imessage": { type: "imessage" },
 			});
-			for (const name of ["kakao", "family-kakao"]) {
+			for (const name of ["kakao", "family-kakao", "imessage", "family-imessage"]) {
 				expect(report.find((entry) => entry.name === name)).toEqual({
 					name,
 					state: "skipped",

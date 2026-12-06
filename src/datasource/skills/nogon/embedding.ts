@@ -1,21 +1,5 @@
-/**
- * Sharing AutoRAG's embedding backend with Nogon.
- *
- * Nogon keeps its own vector store and embeds with whatever `semantic_search` in its config.yml names, so the
- * only way the two can use one model is to copy the shared endpoint (the `inl serve` daemon by default) into
- * that block. Mismatched models are not an error anywhere: the vectors simply do not line up and results degrade
- * silently. This module derives the block from {@link ResolvedEmbeddingEndpoint}, reads what Nogon currently has,
- * and rewrites only the six keys involved. Nogon itself is never modified; its config.yml is its documented
- * interface.
- *
- * `yaml` is a dev dependency of this package, so the file is edited line by line. Only the `semantic_search`
- * block's own keys are touched and every other byte is preserved; the tests compare the result with a real YAML
- * parser.
- */
-
 import type { ResolvedEmbeddingEndpoint } from "../../embedding-env.ts";
 
-/** The `semantic_search` keys that must agree with the shared embedding backend. */
 export interface NogonSemanticSettings {
 	readonly enable: boolean;
 	readonly embedding_endpoint: string;
@@ -36,10 +20,6 @@ const KEYS: readonly NogonSemanticKey[] = [
 	"document_prefix",
 ];
 
-/**
- * What Nogon uses when its config does not say (v0.20.0 `config.go`): semantic search off, an Ollama endpoint, and
- * a `query: ` prefix. Used only to report a missing key; the apply step always writes every key.
- */
 export const NOGON_SEMANTIC_DEFAULTS: NogonSemanticSettings = {
 	enable: false,
 	embedding_endpoint: "http://localhost:11434/v1/embeddings",
@@ -49,10 +29,6 @@ export const NOGON_SEMANTIC_DEFAULTS: NogonSemanticSettings = {
 	document_prefix: "",
 };
 
-/**
- * Keys whose change makes Nogon's stored vectors stale. Nogon fingerprints the endpoint, model, dimensions and
- * document prefix (not the query prefix) and reports `Embedding settings differ ... run nogon reindex`.
- */
 const FINGERPRINTED: readonly NogonSemanticKey[] = [
 	"enable",
 	"embedding_endpoint",
@@ -65,11 +41,6 @@ export type DeriveResult =
 	| { readonly ok: true; readonly settings: NogonSemanticSettings }
 	| { readonly ok: false; readonly reason: string };
 
-/**
- * The settings that make Nogon embed exactly like AutoRAG does. Refuses what Nogon cannot do faithfully:
- * - a TEI endpoint (Nogon only calls the OpenAI `/v1/embeddings` route);
- * - a remote endpoint (browsing text would leave the machine, and Nogon's config would have to hold the key).
- */
 export function deriveNogonSemanticSettings(endpoint: ResolvedEmbeddingEndpoint): DeriveResult {
 	if (endpoint.protocol !== "openai") {
 		return { ok: false, reason: "Nogon only speaks the OpenAI embeddings route; this embedding backend uses TEI" };
@@ -106,22 +77,13 @@ export function reindexRequired(changed: readonly NogonSemanticKey[]): boolean {
 	return changed.some((key) => FINGERPRINTED.includes(key));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// config.yml reading and editing
-// ---------------------------------------------------------------------------------------------------------------
-
 const BLOCK = "semantic_search";
 
 interface Located {
-	/** Index of the `semantic_search:` line. */
 	readonly header: number;
-	/** First line after the block (exclusive end). */
 	readonly end: number;
-	/** Indentation of the block's keys. */
 	readonly indent: string;
-	/** Each key's line range inside the block, `[start, end)`. */
 	readonly entries: ReadonlyMap<string, { readonly start: number; readonly end: number }>;
-	/** True for `semantic_search: {}` / `{ }`, which has no lines of its own. */
 	readonly emptyFlow: boolean;
 }
 
@@ -138,10 +100,6 @@ function isBlank(line: string): boolean {
 	return trimmed === "" || trimmed.startsWith("#");
 }
 
-/**
- * Whether a single- or double-quoted YAML scalar is still open at the end of `line`. Only the value part of a
- * `key: value` line, or a continuation line, can open or close one; `'` inside a plain word is just a character.
- */
 function quoteStateAfter(line: string, open: "'" | '"' | undefined): "'" | '"' | undefined {
 	let state = open;
 	let text = line;
@@ -186,8 +144,6 @@ function locate(lines: readonly string[]): Locate {
 			reason: `${BLOCK} in flow style or with an inline value cannot be edited safely; rewrite it as an indented block`,
 		};
 	}
-	// A top-level key ends the block. A column-0 line while a quoted scalar is still open is that scalar's
-	// continuation, which Nogon's YAML parser folds (a hand edit produced exactly this shape).
 	let end = header + 1;
 	let indent: string | undefined;
 	let open: "'" | '"' | undefined;
@@ -224,7 +180,6 @@ function locate(lines: readonly string[]): Locate {
 	return { ok: true, found: { header, end, indent: indent ?? "    ", entries, emptyFlow: false } };
 }
 
-/** Unfold the YAML scalar that starts on `lines[0]` (after `key:`) and continues on `lines[1..]`. */
 function scalarOf(first: string, continuation: readonly string[]): string {
 	const value = first.replace(/^[^:]*:\s*/u, "");
 	const trimmed = value.trim();
@@ -273,7 +228,6 @@ export type ReadResult =
 	| {
 			readonly ok: true;
 			readonly settings: NogonSemanticSettings;
-			/** Keys the file sets itself; the rest are Nogon's defaults. */
 			readonly explicit: readonly NogonSemanticKey[];
 	  }
 	| { readonly ok: false; readonly reason: string };
@@ -297,7 +251,6 @@ export function readNogonSemanticSettings(text: string): ReadResult {
 	return { ok: true, settings, explicit };
 }
 
-/** A YAML double-quoted scalar: always valid for any text, including a newline, which Nogon's prefix needs. */
 function doubleQuoted(value: string): string {
 	return JSON.stringify(value);
 }
@@ -312,7 +265,6 @@ export type ApplyResult =
 	| { readonly ok: true; readonly text: string }
 	| { readonly ok: false; readonly reason: string };
 
-/** Set every {@link KEYS} entry inside `semantic_search`, creating the block when it is absent. */
 export function applyNogonSemanticSettings(text: string, settings: NogonSemanticSettings): ApplyResult {
 	const newline = text.includes("\r\n") ? "\r\n" : "\n";
 	const lines = text.split(/\r?\n/u);
@@ -332,7 +284,6 @@ export function applyNogonSemanticSettings(text: string, settings: NogonSemantic
 		lines.splice(found.header, 1, ...expanded);
 		return { ok: true, text: lines.join(newline) + (trailing ? newline : "") };
 	}
-	// Work from the bottom so earlier line numbers stay valid.
 	const missing: string[] = [];
 	const edits: { start: number; end: number; replacement: string }[] = [];
 	for (const key of KEYS) {

@@ -133,7 +133,6 @@ describe("AutoRAGAgent Everything wiring", () => {
 			workspacePath: tmpDir,
 			memoryPath: join(tmpDir, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			webSearch: false,
 			everything: {
 				platform: "win32",
@@ -183,7 +182,6 @@ describe("AutoRAGAgent Everything wiring", () => {
 			workspacePath: tmpDir,
 			memoryPath: join(tmpDir, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			everything: { platform: "darwin" },
 			fsearch: false,
 		});
@@ -194,7 +192,6 @@ describe("AutoRAGAgent Everything wiring", () => {
 			workspacePath: tmpDir,
 			memoryPath: join(tmpDir, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			everything: false,
 			fsearch: false,
 		});
@@ -215,7 +212,6 @@ describe("AutoRAGAgent Everything wiring", () => {
 			workspacePath: tmpDir,
 			memoryPath: join(tmpDir, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			webSearch: false,
 			everything: {
 				platform: "win32",
@@ -243,7 +239,6 @@ describe("AutoRAGAgent Everything wiring", () => {
 			workspacePath: tmpDir,
 			memoryPath: join(tmpDir, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			everything: {
 				platform: "win32",
 				resolveBinaries: async () => ({

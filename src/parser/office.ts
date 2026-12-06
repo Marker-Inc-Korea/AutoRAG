@@ -11,7 +11,6 @@ const PRESENTATION_PART =
 	/^ppt\/(?:presentation\.xml|_rels\/presentation\.xml\.rels|slides\/_rels\/slide\d+\.xml\.rels)$/;
 const SLIDE_PART = /^ppt\/slides\/slide\d+\.xml$/;
 const SLIDE_AND_NOTES = /^ppt\/(?:slides\/slide\d+|notesSlides\/notesSlide\d+)\.xml$/;
-/** Structure parts are small and one per slide; they do not count against the text-part limit. */
 const MAX_STRUCTURE_PARTS = 2_200;
 
 interface Relationship {
@@ -29,7 +28,6 @@ function attribute(node: unknown, name: string): string | undefined {
 	return typeof value === "string" ? value : undefined;
 }
 
-/** `dir` joined with a relationship target, with `.`/`..` resolved against the archive root. */
 function resolvePart(dir: string, target: string): string {
 	const parts = target.startsWith("/") ? [] : dir.split("/").filter((part) => part.length > 0);
 	for (const segment of target.split("/")) {
@@ -53,11 +51,6 @@ function relationships(source: string | undefined, dir: string): ReadonlyMap<str
 	return map;
 }
 
-/**
- * Slide parts in presentation order and the notes part each carries, from `ppt/presentation.xml`. Undefined
- * when the deck names no slide order: the slide file number is not the slide number once a deck is reordered,
- * so a page is never derived from it.
- */
 async function slideOrder(
 	bytes: Uint8Array,
 ): Promise<readonly { readonly slide: string; readonly notes?: string }[] | undefined> {
@@ -90,15 +83,9 @@ async function slideOrder(
 	return ordered.length === 0 ? undefined : ordered;
 }
 
-/**
- * PPTX stays on AutoRAG's own reader. kordoc parses a deck too, but this reader keeps every `a:t` text run
- * and its slide boundaries come straight from the presentation's slide list, so a slide number is the
- * slide's position in the deck, never a file name.
- */
 export class PptxParser extends Parser {
 	readonly name = "pptx";
 	readonly extensions = [".pptx"] as const;
-	/** 2: slides are read in presentation order and the output carries the slide index. */
 	override readonly version = "2";
 
 	async parse(input: ParseInput): Promise<ParseOutput> {

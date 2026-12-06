@@ -1,20 +1,3 @@
-/**
- * Live Discord QA (#1413): index a REAL Discord archive through the external
- * `discrawl` CLI and search it with FTS, semantic, and hybrid retrieval.
- *
- * The archive is discrawl's own native store, imported from the local Discord
- * Desktop cache — AutoRAG needs no Discord credential of any kind for this.
- *
- * Setup:
- *   1. brew install openclaw/tap/discrawl
- *   2. Have the Discord desktop app installed and signed in at least once.
- *   3. (semantic) brew install ollama && ollama serve && ollama pull embeddinggemma
- *
- * Usage:
- *   bun scripts/manual-qa/run-qa-discrawl-live.ts                      # sample queries
- *   bun scripts/manual-qa/run-qa-discrawl-live.ts "질의" ["질의2" ...]  # custom queries
- */
-
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

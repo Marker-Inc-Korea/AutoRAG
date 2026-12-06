@@ -1,34 +1,8 @@
 #!/usr/bin/env node
-/**
- * create-autorag-lite-fixture.mjs
- *
- * Repository-owned deterministic fixture generator for AutoRAG-lite QA.
- *
- * Creates a hermetic fixture tree under `--root` (default: /tmp/autorag-lite-fixture)
- * with:
- *   - docs/README.md           Sample local documents (the indexable content)
- *   - config.json              Trusted AutoRAG config (workspace, search paths,
- *                              a datasource with a deliberately missing binary)
- *   - unrefreshed-config.json  Same shape but with different description
- *                              (simulates a fresh, never-refreshed project)
- *   - workspace/               Isolated workspace directory
- *   - workspace/data/          Small data files for indexing
- *   - workspace/src/           Sample source code
- *
- * The fixture is deterministic, non-interactive, requires no network,
- * MinSync, Jikji, or Ollama, and contains no secrets.
- *
- * Usage:
- *   node scripts/manual-qa/create-autorag-lite-fixture.mjs
- *   node scripts/manual-qa/create-autorag-lite-fixture.mjs --root /tmp/my-fixture
- *   node scripts/manual-qa/create-autorag-lite-fixture.mjs --root /tmp/my-fixture --print-json
- *   node scripts/manual-qa/create-autorag-lite-fixture.mjs --root /tmp/my-fixture --cleanup
- */
 
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// ── CLI argument parsing ────────────────────────────────────────────────
 const args = process.argv.slice(2);
 
 let root = "/tmp/autorag-lite-fixture";
@@ -66,7 +40,6 @@ for (let i = 0; i < args.length; i++) {
 	}
 }
 
-// ── Deterministic file contents ─────────────────────────────────────────
 const DOCS_README = `# AutoRAG-lite QA Fixture
 
 This directory contains deterministic test documents for verifying
@@ -75,7 +48,7 @@ AutoRAG-lite retrieval and indexing behavior.
 ## Project Context
 
 The AutoRAG-lite module is a loop-free facade that reuses existing
-refresh, retrieval, datasource, MinSync, Jikji, and evidence
+refresh, retrieval, datasource, MinSync, and evidence
 contracts without requiring a model or agent loop.
 
 ## Notes
@@ -83,8 +56,7 @@ contracts without requiring a model or agent loop.
 - All paths in config.json are relative to this fixture root.
 - The "missing-cli" datasource entry deliberately sets vaultPath to
   a non-existent folder to test diagnostics.
-- This fixture requires no network access, MinSync server, Jikji index,
-  or Ollama instance.
+- This fixture requires no network access, MinSync server, or Ollama instance.
 `;
 
 const NOTES_TXT = `project-todo.txt
@@ -113,7 +85,6 @@ export function add(a: number, b: number): number {
 }
 `;
 
-/** Build the trusted config section. */
 function buildConfig(baseRoot) {
 	return {
 		searchPaths: [join(baseRoot, "docs"), join(baseRoot, "workspace", "data")],
@@ -133,11 +104,8 @@ function buildConfig(baseRoot) {
 		minSync: {
 			autoInstall: false,
 		},
-		jikji: false,
 	};
 }
-
-// ── Run ─────────────────────────────────────────────────────────────────
 
 function error(msg) {
 	const full = `error: ${msg}`;
@@ -148,7 +116,6 @@ function error(msg) {
 	}
 }
 
-// Cleanup mode
 if (cleanup) {
 	if (!existsSync(root)) {
 		if (printJson) {
@@ -167,13 +134,11 @@ if (cleanup) {
 	process.exit(0);
 }
 
-// Reject pre-existing state
 if (existsSync(root)) {
 	error(`fixture root already exists: ${root}`);
 	process.exit(1);
 }
 
-// Build fixture tree
 mkdirSync(join(root, "docs"), { recursive: true });
 mkdirSync(join(root, "workspace", "data"), { recursive: true });
 mkdirSync(join(root, "workspace", "src"), { recursive: true });
@@ -182,7 +147,6 @@ writeFileSync(join(root, "docs", "README.md"), DOCS_README);
 writeFileSync(join(root, "workspace", "data", "notes.txt"), NOTES_TXT);
 writeFileSync(join(root, "workspace", "src", "main.ts"), SOURCE_CODE);
 
-// Same config with different description for "unrefreshed" variant
 const config = buildConfig(root);
 const configJson = JSON.stringify(config, null, 2) + "\n";
 writeFileSync(join(root, "config.json"), configJson);
@@ -205,13 +169,11 @@ const unrefreshedConfig = {
 	minSync: {
 		autoInstall: false,
 	},
-	jikji: false,
 };
 
 const unrefreshedJson = JSON.stringify(unrefreshedConfig, null, 2) + "\n";
 writeFileSync(join(root, "unrefreshed-config.json"), unrefreshedJson);
 
-// ── Output ──────────────────────────────────────────────────────────────
 const output = {
 	ok: true,
 	root,

@@ -1,16 +1,6 @@
-/**
- * LLM-facing formatting for web search responses.
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT) `web/search/index.ts`
- * (formatForLLM) and its prompts/tools + prompts/system web-search markdown.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 import type { SearchResponse } from "./types.ts";
 
-/**
- * System prompt passed to LLM-mediated providers. Kept for forward
- * compatibility — every provider AutoRAG ships today returns sources
- * directly, but the SearchParams contract carries it.
- */
 export const WEB_SEARCH_SYSTEM_PROMPT = `Web research assistant: accurate, well-sourced, comprehensive answers.
 
 <priorities>
@@ -37,10 +27,6 @@ export const WEB_SEARCH_SYSTEM_PROMPT = `Web research assistant: accurate, well-
 - Cite sources inline using provided search results.
 </format>`;
 
-/**
- * Tool description shared by the `web_search` agent tool and CLI surfaces.
- * Ported from oh-my-pi prompts/tools/web-search.md.
- */
 export const WEB_SEARCH_TOOL_DESCRIPTION = `Web search: current information beyond knowledge cutoff.
 
 - SHOULD prefer primary sources (papers, official docs); corroborate key claims with multiple sources.
@@ -48,7 +34,6 @@ export const WEB_SEARCH_TOOL_DESCRIPTION = `Web search: current information beyo
 - NEVER use for programmatically accessible content or known URLs (GitHub repos/issues, known arXiv papers, Wikipedia pages, official docs) — use web_fetch on the URL directly.
 - \`query\`: every provider supports Google-style \`site:\`/\`-site:\`, \`after:\`/\`before:\` (YYYY-MM-DD), \`inurl:\`, \`intitle:\`, \`filetype:\`, \`"exact phrase"\`, \`-term\`, \`OR\`. Map constraints to native filters when available; otherwise results are filtered leniently. If a constraint matches nothing, it is relaxed and reported; zero results are never forced.`;
 
-/** Format an age in seconds as a compact relative string ("45s", "2h", "3d"). */
 export function formatAge(ageSeconds: number | undefined): string {
 	if (ageSeconds === undefined || !Number.isFinite(ageSeconds) || ageSeconds < 0) return "";
 	if (ageSeconds < 90) return `${Math.round(ageSeconds)}s ago`;
@@ -63,7 +48,6 @@ export function formatAge(ageSeconds: number | undefined): string {
 	return `${Math.round(days / 365)}y ago`;
 }
 
-/** Truncate text for tool output */
 function truncateText(text: string, maxLen: number): string {
 	if (text.length <= maxLen) return text;
 	return `${text.slice(0, Math.max(0, maxLen - 1))}…`;
@@ -73,10 +57,6 @@ function formatCount(label: string, count: number): string {
 	return `${count} ${label}${count === 1 ? "" : "s"}`;
 }
 
-/**
- * Format response for LLM consumption. `notes` lead the output (e.g. relaxed-constraint warnings).
- * `sourceLabels` replaces the positional `[n]` of each source (e.g. `e3`) so the model can cite it by id.
- */
 export function formatForLLM(
 	response: SearchResponse,
 	notes: readonly string[] = [],
@@ -134,13 +114,6 @@ export function formatForLLM(
 	return parts.join("\n");
 }
 
-/**
- * `true` when the response carries an actual result the caller can read: an
- * answer, a source, or a citation. Search-attempt metadata (`searchQueries`,
- * `relatedQuestions`) is an annotation on a real result, never a result — a
- * provider that only reports "I ran a search" must not win the chain while a
- * healthy fallback would have returned sources.
- */
 export function hasRenderableSearchContent(response: SearchResponse): boolean {
 	if (response.answer?.trim()) return true;
 	if (response.sources.length > 0) return true;

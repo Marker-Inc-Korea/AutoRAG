@@ -85,7 +85,6 @@ describe.skipIf(!LIVE)("learning-to-rank log, live stack", () => {
 			memoryPath,
 			minSync: { autoInstall: false, binaryPath: realMinSync() },
 			jev: { backend: "openrouter" },
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			webSearch: false,

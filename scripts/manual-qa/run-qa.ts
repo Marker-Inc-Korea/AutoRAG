@@ -1,17 +1,3 @@
-/**
- * Manual QA harness for connector-backed datasource skills
- * (#1300 #1301 #1302 #1303 #1304 #1305 #1314 #1316).
- *
- * Spins up a local mock of every external API (plus a real filesystem
- * fixture for Obsidian), builds all skills through the
- * trusted config factory, registers them on a real AutoRAGAgent, then walks
- * the checklist in docs/contributing/manual-qa.md: setup -> refresh/index ->
- * skill announcement -> load_datasource_skill -> per-connection
- * search_datasource_<id> tools -> optional scope narrowing.
- *
- * Run: npx tsx scripts/manual-qa/run-qa.ts  (or bun scripts/manual-qa/run-qa.ts)
- */
-
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,19 +25,16 @@ const { server, port } = (await startMockServices()) as { server: import("node:h
 const base = `http://127.0.0.1:${port}`;
 
 try {
-	// --- filesystem fixtures (obsidian vault + mail exports) ---
 	const vault = join(tmpRoot, "vault");
 	mkdirSync(join(vault, "projects"), { recursive: true });
 	writeFileSync(
 		join(vault, "projects", "roadmap.md"),
 		"---\ntags: [planning]\n---\n# Roadmap\nThe mobile app beta launches in October.",
 	);
-	// Static .eml/.mbox mailboxes now belong to mailcrawl 0.3.0 (`--source files`), tested in run-qa-mailcrawl-live.ts.
 	const docsDir = join(tmpRoot, "docs");
 	mkdirSync(docsDir, { recursive: true });
 	writeFileSync(join(docsDir, "readme.txt"), "Local corpus placeholder.");
 
-	// --- 1. Setup: build connector-backed skills from trusted config (factory path) ---
 	const { skills, unknown } = buildDatasourceSkills(
 		{
 			github: { connector: { baseUrl: `${base}/github`, repos: ["qa-org/qa-repo"] } },
@@ -69,7 +52,6 @@ try {
 		datasourceSkills: skills,
 	});
 
-	// --- 2. Indexing through agent refresh ---
 	const refresh = await agent.refresh(true, { methods: ["datasources"] });
 	const indexed = refresh.datasources ?? [];
 	for (const result of indexed) {
@@ -80,7 +62,6 @@ try {
 		);
 	}
 
-	// --- 3. Progressive disclosure: skills announced + loadable ---
 	const prompt = agent.getSystemPrompt();
 	const names = ["github", "obsidian", "rss"];
 	check(
@@ -95,7 +76,6 @@ try {
 	const loaded = await loadTool.execute("qa-load", { name: "datasource-github" });
 	check("skill: load_datasource_skill returns instructions", loaded.details.loaded === true);
 
-	// --- 4. Search via each connection's own generated tool ---
 	const agentTools = (agent as unknown as { tools: readonly AgentTool[] }).tools;
 	const generatedToolNames = agentTools
 		.map((tool) => tool.name)
@@ -122,7 +102,6 @@ try {
 		check(`search: ${skillName} returns scoped hit`, hit !== undefined, hit ?? "no hit");
 	}
 
-	// --- 5. Optional scope narrowing (query filter only) ---
 	const githubTool = agentTools.find((tool) => tool.name === singleDatasourceToolName("github"));
 	const narrowed = await githubTool?.execute("qa-narrow", {
 		query: "Korean queries tokenized ranking",
@@ -133,7 +112,6 @@ try {
 		narrowed !== undefined && narrowed.details.sources.every((source: string) => source.startsWith("/github/")),
 	);
 
-	// --- summary ---
 	const failed = results.filter((result) => !result.pass);
 	console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
 	if (failed.length > 0) {

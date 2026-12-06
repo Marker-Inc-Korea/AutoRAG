@@ -43,11 +43,6 @@ export interface LazykatokSkillOptions {
 	readonly lastIndexedAt?: number;
 	readonly channelIds?: readonly string[];
 	readonly channelNames?: readonly string[];
-	/**
-	 * Opt-in read-only sidecar over lazykatok's own SQLite archive (`archive.sqlite3`):
-	 * adds BM25-ranked, semantic and hybrid methods backed by AutoRAG's shared embedder
-	 * without running `lazykatok index`'s native fastembed pipeline.
-	 */
 	readonly sidecar?: CrawlerSidecarOptions;
 }
 
@@ -145,8 +140,6 @@ export class LazykatokSkill implements DatasourceSkill {
 				diagnostics: [],
 			};
 		} catch (error) {
-			// The unexpected failure reaches the operator verbatim: no placeholder,
-			// no swallowed message.
 			return this.fail("datasource-unavailable", {
 				ok: false,
 				reason: "spawn-error",
@@ -157,12 +150,10 @@ export class LazykatokSkill implements DatasourceSkill {
 		}
 	}
 
-	/** Release the sidecar's database handles. Safe to call repeatedly; later use reopens them. */
 	close(): void {
 		this.sidecar?.close();
 	}
 
-	/** Exact substring/regex grep over lazykatok's read-only SQLite archive via sidecar or native CLI. */
 	async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
 		if (pattern.length === 0) return [];
 		options?.signal?.throwIfAborted();
@@ -240,7 +231,6 @@ export class LazykatokSkill implements DatasourceSkill {
 		return out;
 	}
 
-	/** One method: sidecar hybrid when a sidecar is configured, else the CLI's hybrid; BM25 is the fallback either way. */
 	retrievalMethods(): readonly RetrievalMethod[] {
 		const methodOptions = { client: this.client, instanceId: this.instanceId, tags: this.tags };
 		const cliBm25 = new LazykatokBm25Method(methodOptions);
@@ -365,8 +355,6 @@ export class LazykatokSkill implements DatasourceSkill {
 	): DatasourceIndexResult {
 		const base =
 			result.stderr.length > 0 ? `${result.reason}: ${result.stderr.trim().slice(0, 4000)}` : result.reason;
-		// A sync/index step killed by the timeout restarts from scratch next
-		// refresh; doctor/search failures keep their bare reason.
 		const message =
 			code === "datasource-index-failed" && result.reason === "timeout"
 				? `${base} — ${connectorSyncTimeoutHint()}`
@@ -401,6 +389,3 @@ function syncChunkCount(sync: LazykatokSyncResult): number {
 	if ("messageCount" in sync.data && typeof sync.data.messageCount === "number") return sync.data.messageCount;
 	return 0;
 }
-
-// The lazykatok CLI's stderr reaches the operator verbatim, paths included — the
-// client bounds length; nothing is replaced with a placeholder.

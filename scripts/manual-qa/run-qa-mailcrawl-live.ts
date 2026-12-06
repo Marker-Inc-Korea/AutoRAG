@@ -1,26 +1,3 @@
-/**
- * Live mailcrawl 0.3.0 QA (#1496 / #1499 / mailcrawl#41, refreshed for the 0.3.0 contract).
- *
- * Prerequisites:
- *   npm install -g @nomadamas/mailcrawl@0.3.0
- *   Node.js 24+
- *
- * Fixture sync needs no Himalaya account or credentials. Since 0.2.0 the
- * default embedder is the in-process native Qwen3-Embedding-0.6B model, so a
- * cold Hugging Face cache makes the first `index` download ONNX weights and
- * re-embed the archive; that run legitimately outlives an interactive timeout.
- * Set `MAILCRAWL_EMBEDDER=mock` to exercise the same CLI contract with a hash
- * embedder when only the interface is under test. 0.1.3 and earlier fail the
- * second index after a no-op sync with `text array must be non-empty`.
- *
- * 0.2.0 also moved semantic vectors from JSON-in-SQLite to a LanceDB table
- * (`<data-dir>/semantic.lance` + `semantic.identity.json`) and replaced the
- * index report with `{ embedded, reused, archiveRevision, rebuilt, embedder }`.
- *
- * Usage:
- *   bun scripts/manual-qa/run-qa-mailcrawl-live.ts
- *   MAILCRAWL_BINARY=/path/to/mailcrawl bun scripts/manual-qa/run-qa-mailcrawl-live.ts
- */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,7 +112,6 @@ try {
 		throw new Error(`skill source mapping failed: ${retrieved?.[0]?.source ?? "none"}`);
 	}
 
-	// mailcrawl 0.3.0 `--source files`: static .eml + .mbox mailboxes (retires the former mail-export connector).
 	const filesDataDir = join(root, "files-data");
 	const exportDir = join(root, "exports");
 	mkdirSync(filesDataDir, { recursive: true });

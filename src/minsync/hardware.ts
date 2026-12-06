@@ -13,14 +13,6 @@ import type { MinSyncBm25Config, MinSyncEmbedderConfig, MinSyncSparseConfig } fr
 
 const GIB = 1024 ** 3;
 
-/**
- * Hardware thresholds empirically calibrated in desktop VM experiments (8 / 16 / 24 GiB RAM
- * with ~30 Chrome tabs + IDE + chat/editor running) and aligned with MinSync's `src/hardware.rs`:
- *
- * - RAM < 16 GiB (or CPU-only with < 4 cores) -> `bm25-only` (zero ML inference)
- * - RAM >= 16 GiB (with Apple Silicon, CUDA GPU, or >= 4 CPU cores) -> `sparse+bm25`
- * - Apple Silicon with >= 24 GiB unified RAM, OR NVIDIA CUDA >= 8 GB VRAM + >= 16 GiB RAM -> `full`
- */
 export const MINSYNC_DENSE_MIN_APPLE_RAM_GIB = 24;
 export const MINSYNC_DENSE_MIN_CUDA_HOST_RAM_GIB = 16;
 export const MINSYNC_DENSE_MIN_CUDA_VRAM_MIB = 8_000;
@@ -62,7 +54,6 @@ export interface ResolvedMinSyncRetrieverPlan {
 	readonly autoApplied: boolean;
 }
 
-/** Parse `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits` output. */
 export function parseNvidiaSmiOutput(output: string): readonly CudaGpuInfo[] {
 	const gpus: CudaGpuInfo[] = [];
 	for (const line of output.split(/\r?\n/u)) {
@@ -93,9 +84,7 @@ function probeCudaGpus(platform: string): readonly CudaGpuInfo[] {
 			});
 			const parsed = parseNvidiaSmiOutput(stdout);
 			if (parsed.length > 0) return parsed;
-		} catch {
-			// Driver absent or nvidia-smi unavailable; try next candidate.
-		}
+		} catch {}
 	}
 	return [];
 }
@@ -106,7 +95,6 @@ function parseOverride(raw: string | undefined): MinSyncHardwareProfile | undefi
 	try {
 		const obj = JSON.parse(trimmed) as Record<string, unknown>;
 		if (typeof obj !== "object" || obj === null) return undefined;
-		// Accept both AutoRAG camelCase and MinSync Rust snake_case JSON overrides.
 		const platformRaw = typeof obj.platform === "string" ? obj.platform : typeof obj.os === "string" ? obj.os : "";
 		const platform = platformRaw === "macos" ? "darwin" : platformRaw === "windows" ? "win32" : platformRaw;
 		const archRaw = typeof obj.arch === "string" ? obj.arch : "";
@@ -153,7 +141,6 @@ function parseOverride(raw: string | undefined): MinSyncHardwareProfile | undefi
 
 let cachedHostProfile: MinSyncHardwareProfile | undefined;
 
-/** Probe the current host's RAM, CPU cores, and CUDA GPUs (honoring env override for tests). */
 export function probeMinSyncHardware(env: NodeJS.ProcessEnv = process.env): MinSyncHardwareProfile {
 	const override = parseOverride(env[AUTORAG_HARDWARE_OVERRIDE_ENV] ?? env[MINSYNC_HARDWARE_OVERRIDE_ENV]);
 	if (override !== undefined) return override;
@@ -169,10 +156,8 @@ export function probeMinSyncHardware(env: NodeJS.ProcessEnv = process.env): MinS
 	return cachedHostProfile;
 }
 
-/** Real 16/24 GiB Windows/Linux/VM hosts report ~15.5–15.99 GiB after firmware/BIOS reservation. */
 const RAM_FIRMWARE_TOLERANCE_GIB = 0.5;
 
-/** Pure hardware-to-indexing-tier evaluator matching MinSync's `Hardware::recommend`. */
 export function evaluateMinSyncHardwareTier(hardware: MinSyncHardwareProfile): MinSyncHardwareRecommendation {
 	const isAppleSilicon = hardware.platform === "darwin" && hardware.arch === "arm64";
 	const maxCudaVram = hardware.cudaGpus.reduce((best, gpu) => Math.max(best, gpu.vramMib), 0);
@@ -222,11 +207,6 @@ export function evaluateMinSyncHardwareTier(hardware: MinSyncHardwareProfile): M
 	};
 }
 
-/**
- * Resolve `embedder`, `sparse`, and `bm25` configs, applying hardware-probed automatic tiering
- * unconditionally whenever `id` is omitted or `"auto"` (unless an explicit `baseUrl` is configured),
- * while preserving every explicit override (`none`, `native:...`, `tei:...`, `openai:...`).
- */
 export function resolveMinSyncRetrieverPlan(input: {
 	readonly embedder?: MinSyncEmbedderConfig;
 	readonly sparse?: MinSyncSparseConfig;

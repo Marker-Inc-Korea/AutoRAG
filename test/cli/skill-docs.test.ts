@@ -191,7 +191,7 @@ describe("parent-agent skill docs", () => {
 
 	it("documents the lite refresh method values and force flags", () => {
 		const setup = readSkill("autorag-lite-setup");
-		for (const method of ["parsed", "minsync", "datasources", "jikji", "all"]) {
+		for (const method of ["parsed", "minsync", "datasources", "all"]) {
 			expect(setup).toContain(method);
 		}
 		expect(setup).toContain("--full");

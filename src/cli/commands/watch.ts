@@ -11,7 +11,6 @@ function parsePositiveInt(value: string | boolean | undefined, fallback: number)
 	return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-/** CLI schedule flags (`--power`, `--window`, `--days`); undefined when none given so the config schedule applies. */
 function scheduleFromFlags(ctx: CommandContext): IndexSchedule | undefined {
 	const windows = ctx.repeatedFlags?.window ?? (typeof ctx.flags.window === "string" ? [ctx.flags.window] : undefined);
 	const power = ctx.flags.power;
@@ -28,17 +27,7 @@ function scheduleFromFlags(ctx: CommandContext): IndexSchedule | undefined {
 	}
 }
 
-/**
- * `autorag watch` — keep parsed/MinSync indexes current.
- *
- * - default: long-running recursive fs watch with debounced refresh
- * - `--once`: single refresh tick (for cron / launchd / Task Scheduler)
- *
- * Exit codes: 0 on success, 2 on config error, 1 on runtime error, 130/143 when a one-shot tick is stopped by
- * SIGINT/SIGTERM. The long-running watch handles those signals itself and exits 0.
- */
 export async function runWatch(ctx: CommandContext): Promise<number> {
-	// Only a tick that ends on its own needs the abort: the watch loop waits on the signals it handles below.
 	const stop: SignalAbort | undefined = ctx.flags.once === true ? abortOnSignal() : undefined;
 	try {
 		const config = resolveConfig({ flags: ctx.flags, cwd: ctx.cwd });
@@ -81,7 +70,6 @@ export async function runWatch(ctx: CommandContext): Promise<number> {
 			force,
 			...(flagSchedule !== undefined ? { schedule: flagSchedule } : {}),
 		});
-		// A refresh deferred by a closed schedule is queued; the watcher runs it once the schedule opens.
 		if (immediate && !decision.allowed) handle.trigger();
 		const started = {
 			mode: "watch",
@@ -102,7 +90,6 @@ export async function runWatch(ctx: CommandContext): Promise<number> {
 
 		await new Promise<void>((resolve) => {
 			let stopped = false;
-			// Watchers and timers are unref'd, so without a ref'd handle the process would exit right after start.
 			const keepAlive = setInterval(() => {}, 1 << 30);
 			const stop = () => {
 				if (stopped) return;

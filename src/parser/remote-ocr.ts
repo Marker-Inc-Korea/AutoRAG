@@ -2,15 +2,6 @@ import { createHash } from "node:crypto";
 import { normalizeMarkdown } from "./text.ts";
 import type { VisualExtractInput, VisualExtractResult, VisualPageExtractor } from "./visual-extractor.ts";
 
-/**
- * Official dedicated remote OCR / document-parsing providers supported natively via their provider APIs.
- *
- * Unlike general chat LLMs, these are purpose-built OCR / document parsing APIs:
- * - `mistral`: Mistral OCR (`POST /v1/ocr`) — `mistral-ocr-latest`, `mistral-ocr-2512`
- * - `nvidia`: NVIDIA NIM Nemotron Parse (`POST /v1/chat/completions` with `markdown_no_bbox` tool) — `nvidia/nemotron-parse`
- * - `upstage`: Upstage Document Parse (`POST /v1/document-digitization` multipart) — `document-parse`, `ocr`
- * - `zai`: Z.AI GLM-OCR Layout Parsing (`POST /api/paas/v4/layout_parsing`) — `glm-ocr`
- */
 export type RemoteOcrProviderId = "mistral" | "nvidia" | "upstage" | "zai";
 
 export interface OfficialRemoteOcrModelSpec {
@@ -175,7 +166,6 @@ function resolveUpstageEndpoint(baseUrl?: string): string {
 function resolveZaiEndpoint(baseUrl?: string): string {
 	const root = trimTrailingSlash(baseUrl ?? "https://api.z.ai");
 	if (root.endsWith("/layout_parsing")) return root;
-	// pi-ai's zai provider baseUrl is https://api.z.ai/api/coding/paas/v4 — layout_parsing lives on /api/paas/v4/layout_parsing.
 	const origin = new URL(root).origin;
 	return `${origin}/api/paas/v4/layout_parsing`;
 }
@@ -421,10 +411,6 @@ async function performRemoteOcrRequest(
 	return extractZaiMarkdown(payload);
 }
 
-/**
- * Create a dedicated remote OCR API extractor for official provider OCR / document-parsing endpoints
- * (Mistral OCR, NVIDIA Nemotron Parse, Upstage Document Parse, Z.AI GLM-OCR).
- */
 export function createRemoteApiOcrExtractor(options: RemoteApiOcrExtractorOptions): VisualPageExtractor {
 	const modelId = `${options.provider}/${options.model}`;
 	const timeoutMs = options.timeoutMs ?? DEFAULT_REMOTE_OCR_TIMEOUT_MS;

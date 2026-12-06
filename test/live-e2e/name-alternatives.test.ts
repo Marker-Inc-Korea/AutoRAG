@@ -52,7 +52,6 @@ describe.skipIf(!LIVE)("live: fsearch_search takes several candidate names in on
 			jev: { backend: "openrouter" },
 			minSync: { autoInstall: false },
 			everything: false,
-			jikji: false,
 			webSearch: false,
 		});
 		await agent.refresh(false, { methods: ["fsearch"] });

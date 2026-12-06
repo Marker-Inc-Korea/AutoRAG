@@ -5,14 +5,6 @@ import { abortOnSignal, SIGNAL_EXIT_CODES } from "../signal-abort.ts";
 import { parseMethodFlag } from "./refresh.ts";
 import type { CommandContext } from "./types.ts";
 
-/**
- * `autorag lite refresh` — model-free index refresh using AutoRAGLite.
- *
- * Delegates to the agent's refresh pipeline (parsed mirrors, MinSync,
- * datasources, Jikji) without requiring any model configuration.
- *
- * Exit codes: 0 on success, 2 on config error, 1 on runtime error, 130/143 when stopped by SIGINT/SIGTERM.
- */
 export async function runLiteRefresh(ctx: CommandContext): Promise<number> {
 	const stop = abortOnSignal();
 	try {

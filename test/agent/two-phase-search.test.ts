@@ -179,7 +179,6 @@ function agentOptions(model: ReturnType<typeof fauxModel>): AutoRAGAgentOptions 
 		memoryPath: join(root, "memory.json"),
 		workspacePath: root,
 		minSync: { autoInstall: false },
-		jikji: false,
 		jev: baselineJev(),
 	};
 }

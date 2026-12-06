@@ -7,16 +7,10 @@ import type { DefaultParserRegistryOptions } from "./defaults.ts";
 import { ParseError, ParseIsolationError } from "./errors.ts";
 import type { ParseInput, ParseOutput } from "./types.ts";
 
-/** Per-file parse deadline when `parserOptions.fileTimeoutMs` is not set. */
 export const DEFAULT_PARSE_FILE_TIMEOUT_MS = 120_000;
 
-/**
- * Parsers that run third-party or format-parsing code which can spin, exhaust
- * the heap, or crash on a hostile file. Plain text decoding stays in-process.
- */
 export const ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set(["kordoc", "spreadsheet", "csv", "pptx", "eml"]);
 
-/** The structured-cloneable subset of {@link DefaultParserRegistryOptions} a worker can rebuild its registry from. */
 export interface WorkerParserOptions {
 	readonly languages?: DefaultParserRegistryOptions["languages"];
 	readonly ocr?: DefaultParserRegistryOptions["ocr"];
@@ -50,11 +44,6 @@ export type ParseWorkerResponse =
 			readonly stack?: string;
 	  };
 
-/**
- * Parser options a worker thread can receive, or `undefined` when they hold a
- * function (an injected `kordoc.parse` or OCR provider) that cannot cross the
- * thread boundary. Such options stay in-process.
- */
 export function workerParserOptions(options: DefaultParserRegistryOptions): WorkerParserOptions | undefined {
 	const kordoc = options.kordoc;
 	if (kordoc?.parse !== undefined || typeof kordoc?.ocr === "function") return undefined;
@@ -66,7 +55,6 @@ export function workerParserOptions(options: DefaultParserRegistryOptions): Work
 	};
 }
 
-/** Rejects a non-positive or non-finite `fileTimeoutMs` / `maxHeapMb` before any file is parsed. */
 export function validateIsolationOptions(
 	options: Pick<DefaultParserRegistryOptions, "fileTimeoutMs" | "maxHeapMb">,
 ): void {
@@ -81,23 +69,10 @@ export function validateIsolationOptions(
 export interface IsolatedParseRunnerOptions {
 	readonly parserOptions: WorkerParserOptions;
 	readonly fileTimeoutMs?: number;
-	/** V8 `resourceLimits.maxOldGenerationSizeMb` for the worker. Unset keeps Node's default. */
 	readonly maxHeapMb?: number;
-	/** Override the worker entry (tests). */
 	readonly workerUrl?: URL;
 }
 
-/**
- * Runs parsers inside a worker thread so one file can be hard-killed. A
- * `Promise.race` deadline cannot interrupt a synchronous spin, but
- * `Worker.terminate()` can; a heap limit turns an out-of-memory parse into a
- * catchable worker error instead of a host crash.
- *
- * One worker serves files in sequence and is reused until it is lost (deadline,
- * out of memory, crash, abort); the next file then gets a fresh worker. Every
- * worker-side loss rejects with a {@link ParseError} whose cause is a
- * {@link ParseIsolationError}, so the caller's existing per-file skip applies.
- */
 export class IsolatedParseRunner {
 	readonly #options: IsolatedParseRunnerOptions;
 	readonly #fileTimeoutMs: number;
@@ -110,7 +85,6 @@ export class IsolatedParseRunner {
 		this.#fileTimeoutMs = options.fileTimeoutMs ?? DEFAULT_PARSE_FILE_TIMEOUT_MS;
 	}
 
-	/** Parse one file. Rejects with the signal's reason when `signal` aborts, after killing the worker. */
 	parse(parserName: string, input: ParseInput, signal?: AbortSignal): Promise<ParseOutput> {
 		const run = this.#tail.then(() => this.#run(parserName, input, signal));
 		this.#tail = run.then(
@@ -120,7 +94,6 @@ export class IsolatedParseRunner {
 		return run;
 	}
 
-	/** Terminate the worker, if one is alive. The runner stays usable and spawns a fresh worker on demand. */
 	async close(): Promise<void> {
 		const worker = this.#worker;
 		this.#worker = undefined;
@@ -128,7 +101,6 @@ export class IsolatedParseRunner {
 	}
 
 	#run(parserName: string, input: ParseInput, signal: AbortSignal | undefined): Promise<ParseOutput> {
-		// Executor form: the ES2022 lib this package targets has no Promise.withResolvers.
 		return new Promise((resolve, reject) => {
 			if (signal?.aborted) {
 				reject(abortReason(signal));
@@ -216,8 +188,6 @@ export class IsolatedParseRunner {
 				? {}
 				: { resourceLimits: { maxOldGenerationSizeMb: this.#options.maxHeapMb } }),
 		});
-		// An idle worker must not keep the host alive, and an error with no parse in
-		// flight must not surface as an unhandled 'error' event.
 		worker.unref();
 		const forget = (): void => {
 			if (this.#worker === worker) this.#worker = undefined;
@@ -234,7 +204,6 @@ export class IsolatedParseRunner {
 	}
 }
 
-/** The worker entry: `parse-worker.ts` beside this module in source, `parser/parse-worker.js` in a built bundle. */
 function defaultWorkerUrl(): URL {
 	const here = dirname(fileURLToPath(import.meta.url));
 	for (const candidate of [

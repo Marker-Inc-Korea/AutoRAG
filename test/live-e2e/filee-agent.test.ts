@@ -55,7 +55,6 @@ describe.skipIf(!LIVE)("live: a real model converts files through the agent", ()
 			workspacePath: root,
 			everything: false,
 			fsearch: false,
-			jikji: false,
 		} as never);
 
 		// The tools call these provider methods, so wrapping them records what the model actually sent.

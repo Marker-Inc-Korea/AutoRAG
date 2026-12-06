@@ -19,7 +19,6 @@ function writeConfig(root: string, configPath: string, model = false): void {
 			memoryPath: join(root, "memory.json"),
 			...(model ? { model: { provider: "invalid-provider", id: "invalid-model" } } : {}),
 			minSync: { autoInstall: false },
-			jikji: false,
 			everything: false,
 			fsearch: false,
 		}),

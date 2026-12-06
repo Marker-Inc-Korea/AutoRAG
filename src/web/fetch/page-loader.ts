@@ -1,11 +1,4 @@
-/**
- * Page loader and output finalization — ported from oh-my-pi's
- * `packages/coding-agent/src/web/scrapers/types.ts` (MIT licensed).
- *
- * Provides: loadPage (UA rotation, 429 Retry-After backoff, streaming
- * maxBytes cap, charset-aware decodeBody), finalizeOutput, looksLikeHtml,
- * decodeHtmlEntities, MAX_BYTES, MAX_OUTPUT_CHARS, RenderResult types.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 
 const USER_AGENTS = [
 	"curl/8.0",
@@ -29,12 +22,10 @@ export interface RenderResult {
 export const MAX_OUTPUT_CHARS = 500_000;
 export const MAX_BYTES = 50 * 1024 * 1024;
 
-/** Transport signature accepted for injection (tests, proxies). */
 export type FetchImpl = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 export interface LoadPageOptions {
 	timeout?: number;
-	/** Transport injection; defaults to global fetch. */
 	fetch?: FetchImpl;
 	headers?: Record<string, string>;
 	method?: string;
@@ -100,9 +91,7 @@ function decodeBody(bytes: Buffer, contentTypeHeader: string): string {
 	if (label && !/^utf-?8$/i.test(label)) {
 		try {
 			return new TextDecoder(label).decode(bytes);
-		} catch {
-			// Unknown/unsupported label — fall back to UTF-8.
-		}
+		} catch {}
 	}
 	return bytes.toString("utf-8");
 }
@@ -112,9 +101,6 @@ function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): Abo
 	return AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
 }
 
-/**
- * Fetch a page with timeout and size limit.
- */
 export async function loadPage(url: string, options: LoadPageOptions = {}): Promise<LoadPageResult> {
 	const { timeout = 20, headers = {}, maxBytes = MAX_BYTES, signal, method = "GET", body } = options;
 	const fetchImpl = options.fetch ?? fetch;
@@ -220,9 +206,6 @@ export async function loadPage(url: string, options: LoadPageOptions = {}): Prom
 	return { content: "", contentType: "", finalUrl: url, ok: false, error: lastError };
 }
 
-/**
- * Check if content looks like HTML by inspecting the leading tag.
- */
 export function looksLikeHtml(content: string): boolean {
 	const trimmed = content.trim().toLowerCase();
 	return (
@@ -233,8 +216,4 @@ export function looksLikeHtml(content: string): boolean {
 	);
 }
 
-/**
- * Decode common HTML entities. Single-pass: an entity produced by decoding
- * is never re-decoded (see `../entities.ts`).
- */
 export { decodeHtmlEntities } from "../entities.ts";

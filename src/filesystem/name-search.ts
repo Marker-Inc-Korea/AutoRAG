@@ -2,31 +2,11 @@ import { type Dirent, realpathSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-/**
- * Literal (never regex) file-name search over configured filesystem roots.
- *
- * This is a discovery-only backend: it walks directories directly and never
- * consults a parsed mirror/index, so a name can be found before any refresh
- * has run. It never opens file contents — only directory listings are read.
- *
- * Path safety is the whole point of this module:
- * - configured roots are `realpath`-pinned; missing roots degrade to a
- *   diagnostic instead of an exception;
- * - `request.root` may only select a configured root or a real subdirectory
- *   *inside* one (realpath containment), so it can never widen scope;
- * - child symlinks are never followed, so a symlink inside a root cannot leak
- *   results from outside it;
- * - when nothing can be searched, the result is an empty page plus a warning
- *   diagnostic, never an arbitrary global `/` scan.
- */
-
-/** A single matched entry, with its canonical absolute filesystem path. */
 export interface FileNameSearchMatch {
 	readonly path: string;
 	readonly type: "file" | "folder";
 }
 
-/** A non-fatal problem encountered while resolving or walking roots. */
 export interface FileNameSearchDiagnostic {
 	readonly code: string;
 	readonly severity: "warning";
@@ -36,11 +16,8 @@ export interface FileNameSearchDiagnostic {
 
 export interface FileNameSearchRequest {
 	readonly query: string;
-	/** Configured root or subdirectory (absolute or root-relative) to limit the walk to. */
 	readonly root?: string;
-	/** Match the query against the path relative to the search root instead of the file name. */
 	readonly matchPath?: boolean;
-	/** Case-sensitive matching. Defaults to case-insensitive. */
 	readonly matchCase?: boolean;
 	readonly kind?: "files" | "folders";
 	readonly maxResults?: number;
@@ -56,7 +33,6 @@ export interface FileNameSearchResult {
 	readonly diagnostics: readonly FileNameSearchDiagnostic[];
 }
 
-/** Directory names owned by AutoRAG/git/tooling, never corpus content. */
 const SKIP_DIR_NAMES: Record<string, true> = {
 	".git": true,
 	".autorag": true,
@@ -82,18 +58,11 @@ function fsErrorCode(error: unknown): string | undefined {
 	return typeof code === "string" ? code : undefined;
 }
 
-/** Exact-prefix containment on canonical real paths: `/a` contains `/a` and `/a/b`, not `/a-b`. */
 function isContained(childReal: string, parentReal: string): boolean {
 	const prefix = parentReal.endsWith(sep) ? parentReal : `${parentReal}${sep}`;
 	return childReal === parentReal || childReal.startsWith(prefix);
 }
 
-/**
- * Canonicalize an exclusion the same way walked entries are built: pin the
- * parent chain (`realpath`) but keep the final component literal, so excluding
- * a symlinked file still matches the literal name the walker reports. Missing
- * paths keep their resolved form (excluding a not-yet-existing path is legal).
- */
 function pinExcludedPath(path: string): string {
 	const resolvedPath = resolve(path);
 	try {
@@ -150,7 +119,6 @@ async function walkDirectory(context: WalkContext, directory: string): Promise<v
 			return;
 		}
 		const code = fsErrorCode(error);
-		// A raced-away directory is not a problem worth surfacing; anything else is.
 		if (code === "ENOENT") return;
 		context.diagnostics.push({
 			code: code === "EACCES" || code === "EPERM" ? "permission-denied" : "read-error",
@@ -160,14 +128,12 @@ async function walkDirectory(context: WalkContext, directory: string): Promise<v
 		});
 		return;
 	}
-	// Deterministic traversal: sort each listing by name (code-unit order) before walking.
 	entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 	for (const entry of entries) {
 		if (isCancelled(context)) {
 			context.stopped = true;
 			return;
 		}
-		// Never follow symlinks: a child link could point outside the root.
 		if (entry.isSymbolicLink()) continue;
 		const absPath = join(directory, entry.name);
 		if (entry.isDirectory()) {
@@ -196,7 +162,6 @@ async function walkDirectory(context: WalkContext, directory: string): Promise<v
 	}
 }
 
-/** Pin configured roots to canonical real paths, dropping missing ones with a diagnostic. */
 async function pinConfiguredRoots(
 	roots: readonly string[],
 	diagnostics: FileNameSearchDiagnostic[],
@@ -222,7 +187,6 @@ async function pinConfiguredRoots(
 		seen.add(real);
 		pinned.push(real);
 	}
-	// Drop roots nested inside another pinned root: their entries are already covered.
 	const outermost = pinned
 		.slice()
 		.sort((a, b) => a.length - b.length)
@@ -230,10 +194,6 @@ async function pinConfiguredRoots(
 	return outermost;
 }
 
-/**
- * Resolve `request.root` to real directories contained in a configured root.
- * Returns `undefined` when the request selects nothing in scope.
- */
 async function resolveRequestRoots(requestRoot: string, pinnedRoots: readonly string[]): Promise<string[] | undefined> {
 	const candidates = isAbsolute(requestRoot) ? [requestRoot] : pinnedRoots.map((root) => resolve(root, requestRoot));
 	const allowed: string[] = [];
@@ -250,7 +210,6 @@ async function resolveRequestRoots(requestRoot: string, pinnedRoots: readonly st
 	return allowed.length === 0 ? undefined : allowed;
 }
 
-/** Resolve one requested root inside the configured roots for backend routing. */
 export async function resolveConfiguredFileSearchRoot(
 	roots: readonly string[],
 	requestRoot: string,
@@ -261,10 +220,6 @@ export async function resolveConfiguredFileSearchRoot(
 	return resolvedRoots?.length === 1 ? resolvedRoots[0] : undefined;
 }
 
-/**
- * Keep provider-returned file-name hits inside configured roots and exclusions.
- * Revalidates lstat/realpath so an external index cannot widen MCP scope.
- */
 export async function filterFileNameSearchMatches(
 	roots: readonly string[],
 	candidates: readonly FileNameSearchMatch[],
@@ -330,7 +285,6 @@ export async function searchFileNames(
 		}
 		searchRoots = resolvedRoots;
 	}
-	// A root inside a user exclusion is not searched at all.
 	searchRoots = searchRoots.filter((root) => !isExcluded(root, excluded));
 
 	const matches: FileNameSearchMatch[] = [];
@@ -363,8 +317,6 @@ export async function searchFileNames(
 		});
 	}
 
-	// `limit` carries one lookahead slot, so seeing past `offset + maxResults`
-	// proves the page is truncated without a second pass.
 	const truncated = matches.length > offset + maxResults;
 	const results = matches.slice(offset, offset + maxResults);
 	return { ok: true, backend: "filesystem", results, truncated, diagnostics };

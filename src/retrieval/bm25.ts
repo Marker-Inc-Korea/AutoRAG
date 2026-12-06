@@ -1,31 +1,10 @@
-/**
- * Lightweight BM25-style lexical scorer shared by retrieval surfaces.
- *
- * Terms match document tokens exactly or as a prefix (min 2 chars), so
- * agglutinative suffixes — Korean particles/endings (인증서 → 인증서를) and
- * English inflections (index → indexing) — still rank. Prefix hits are
- * slightly discounted against exact hits (0.75 weight).
- */
-
-/**
- * Lowercase `text` and split on anything that is not a letter, digit, or
- * Hangul syllable, discarding empty tokens.
- */
 export function tokenize(text: string): string[] {
-	return (
-		text
-			.toLowerCase()
-			// Split on anything that is not a letter, digit, or Hangul syllable.
-			.split(/[^\p{L}\p{N}]+/u)
-			.filter((token) => token.length > 0)
-	);
+	return text
+		.toLowerCase()
+		.split(/[^\p{L}\p{N}]+/u)
+		.filter((token) => token.length > 0);
 }
 
-/**
- * Score each entry of `documents` against `query` with a BM25-style formula.
- * Returns one score per document, in the same order; unmatched documents
- * score 0. Empty query terms or zero documents yield an array of zeros.
- */
 export function bm25Scores(query: string, documents: readonly string[]): number[] {
 	const docCount = documents.length;
 	if (docCount === 0) return [];
@@ -36,7 +15,6 @@ export function bm25Scores(query: string, documents: readonly string[]): number[
 	const tokenized = documents.map((document) => tokenize(document));
 	const avgLength = tokenized.reduce((sum, tokens) => sum + tokens.length, 0) / docCount || 1;
 
-	// Weighted term frequency per (term, doc): exact = 1, prefix = 0.75.
 	const termFrequency = (term: string, tokens: readonly string[]): number => {
 		let tf = 0;
 		for (const token of tokens) {

@@ -9,11 +9,9 @@ export interface DiscrawlStatusClient {
 }
 
 export interface DiscrawlSidecarOptions extends Omit<CrawlerSidecarOptions, "crawlerDbPath" | "embedder"> {
-	/** Explicit archive path; omitted to discover it through the native client's status command. */
 	readonly crawlerDbPath?: string;
 }
 
-/** Discord reuses its native embeddings; its sidecar provides lexical ranking only. */
 export function resolveDiscrawlSidecarOptions(
 	input: Omit<ResolveSidecarInput, "descriptor" | "defaultCrawlerDb">,
 ): DiscrawlSidecarOptions | undefined {
@@ -25,7 +23,6 @@ export function resolveDiscrawlSidecarOptions(
 	const resolved = resolveSidecarOptions({
 		...input,
 		descriptor: CRAWLER_DESCRIPTORS.discord,
-		// An empty path defers discovery to the same native client's `status` command.
 		defaultCrawlerDb: "",
 		connector: {
 			...input.connector,
@@ -38,7 +35,6 @@ export function resolveDiscrawlSidecarOptions(
 	return { ...lexical, ...(crawlerDbPath.length > 0 ? { crawlerDbPath } : {}) };
 }
 
-/** Resolves the native archive on first search, without requiring indexing or a second vector store. */
 export class DiscrawlSidecar {
 	private readonly options: DiscrawlSidecarOptions;
 	private readonly client: DiscrawlStatusClient;
@@ -65,7 +61,6 @@ export class DiscrawlSidecar {
 			}
 			crawlerDbPath = result.data.databasePath;
 		}
-		// Cache only successful discovery; failures and cancelled requests remain retryable.
 		this.sidecar ??= new CrawlerSidecar({ ...this.options, crawlerDbPath, embedder: undefined });
 		return this.sidecar;
 	}

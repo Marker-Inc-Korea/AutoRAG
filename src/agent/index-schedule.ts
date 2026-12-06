@@ -1,16 +1,3 @@
-/**
- * Index schedule policy: decides whether a *background* refresh (auto-refresh
- * tick, fs-watch refresh, `autorag watch`) may run right now, from the power
- * source and the local day/time. Explicit `autorag refresh` is never gated.
- *
- * Invariants:
- *  - Pure decision: {@link evaluateIndexSchedule} takes the clock and power
- *    source as arguments, so it is deterministic.
- *  - Fail open on `power: "ac"` when the power source cannot be read (a
- *    desktop or a failed probe must not silently stop indexing).
- *  - A window is `[start, end)` in local time; `start > end` wraps midnight and
- *    belongs to the day it starts on.
- */
 import { execFile } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -20,11 +7,8 @@ export type PowerSource = "ac" | "battery" | "unknown";
 export type ScheduleDay = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
 
 export interface IndexSchedule {
-	/** `any` (default) ignores power; `ac` pauses while on battery and runs only when plugged in. */
 	readonly power?: PowerPolicy;
-	/** Local-time windows `HH:MM-HH:MM`; indexing is allowed inside any of them. Omitted = all day. */
 	readonly windows?: readonly string[];
-	/** Local weekdays indexing is allowed on. Omitted = every day. */
 	readonly days?: readonly ScheduleDay[];
 }
 
@@ -48,7 +32,6 @@ function parseWindow(window: string): { start: number; end: number } {
 	return { start, end };
 }
 
-/** Validate and normalize a raw `refresh.schedule` value. Throws a plain Error naming the field. */
 export function validateIndexSchedule(raw: unknown): IndexSchedule {
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
 		throw new Error("refresh.schedule must be an object");
@@ -89,7 +72,6 @@ export function validateIndexSchedule(raw: unknown): IndexSchedule {
 	};
 }
 
-/** Decide whether a background refresh may run at `now` given the detected `source`. */
 export function evaluateIndexSchedule(
 	schedule: IndexSchedule | undefined,
 	now: Date,
@@ -117,7 +99,6 @@ export function evaluateIndexSchedule(
 	return { allowed: false, reason: "outside-window" };
 }
 
-/** Map raw probe output to a power source. Returns `unknown` for anything unrecognized. */
 export function parsePowerSourceOutput(platform: string, output: string): PowerSource {
 	if (platform === "darwin") {
 		if (/Now drawing from 'AC Power'/i.test(output)) return "ac";
@@ -136,7 +117,6 @@ const execFileAsync = promisify(execFile);
 
 export interface PowerProbeDeps {
 	readonly platform?: NodeJS.Platform;
-	/** Run a command and return stdout. */
 	readonly run?: (command: string, args: readonly string[]) => Promise<string>;
 	readonly read?: (path: string) => Promise<string>;
 	readonly list?: (dir: string) => Promise<string[]>;
@@ -170,7 +150,6 @@ async function detectLinuxPowerSource(
 	return hasMains || batteryDischarging ? "battery" : "unknown";
 }
 
-/** Detect the current power source. Never throws: any probe failure yields `unknown`. */
 export async function detectPowerSource(deps: PowerProbeDeps = {}): Promise<PowerSource> {
 	const platform = deps.platform ?? process.platform;
 	try {
@@ -204,16 +183,9 @@ export async function detectPowerSource(deps: PowerProbeDeps = {}): Promise<Powe
 
 export interface CheckIndexScheduleOptions {
 	readonly now?: Date;
-	/** Replaces the platform power probe (tests). */
 	readonly detect?: () => Promise<PowerSource>;
 }
 
-/**
- * Decide from a raw config object (`refresh.schedule`) whether a background refresh may run now. For hosts
- * that run their own scheduler, such as the desktop app's OS job. Probes the power source only when the policy
- * asks for AC. A malformed schedule fails open: a bad edit must not silently stop indexing, and the config
- * loader already rejects it loudly where the user can see it.
- */
 export async function checkIndexSchedule(
 	rawConfig: Record<string, unknown>,
 	options: CheckIndexScheduleOptions = {},

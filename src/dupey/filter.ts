@@ -8,19 +8,11 @@ export interface ExactDuplicateFilterResult {
 	readonly errors: readonly string[];
 }
 
-/** A cloud or network file's stored dupey identity: its exact hash and the document's own modified time (if any). */
 export interface ExactDuplicateFingerprint {
 	readonly exact: string;
 	readonly modified: string | null;
 }
 
-/** Selects the newest copy for each exact canonical-text hash.
- *
- * Uses dupey's own latest-copy ranking — the most recent internal document
- * modification time, falling back to filesystem mtime when a document records
- * none — so AutoRAG and dupey never disagree about which copy is newest.
- * Filesystem mtime is consulted only when dupey supplies no ranking.
- */
 export async function selectExactDuplicateExclusions(
 	root: string,
 	scan: DupeyScanResult,
@@ -35,8 +27,6 @@ export async function selectExactDuplicateExclusions(
 		group.push(path);
 		byHash.set(file.content_hash, group);
 	}
-	// Cloud files are never scanned (their placeholders must not be read), so their stored fingerprints join
-	// the same hash groups here; a scanned copy elsewhere and a cloud copy then resolve to one keeper.
 	const fingerprintModified = new Map<string, string | null>();
 	for (const [path, fingerprint] of fingerprints ?? []) {
 		if (fingerprint.exact.length === 0) continue;
@@ -52,8 +42,6 @@ export async function selectExactDuplicateExclusions(
 	for (const paths of byHash.values()) {
 		if (paths.length < 2) continue;
 		const ranked = await rankExactCandidates(paths, dupeyRanking, fingerprintModified, errors);
-		// User-excluded copies are handled by the caller's own exclusion pass; they
-		// must not win keeper selection and drag the remaining copies out of the index.
 		const candidates = isUnavailable === undefined ? ranked : ranked.filter((path) => !isUnavailable(path));
 		const keeper = candidates[0];
 		if (!keeper) continue;
@@ -63,7 +51,6 @@ export async function selectExactDuplicateExclusions(
 	return { excluded, keepers, errors };
 }
 
-/** Absolute path → rank index derived from dupey's exact-family latest-copy picks. */
 function dupeyExactRanking(scan: DupeyScanResult): Map<string, number> {
 	const ranking = new Map<string, number>();
 	for (const family of scan.families) {
@@ -91,8 +78,6 @@ async function rankExactCandidates(
 	}
 	const ranked = await Promise.all(
 		paths.map(async (path) => {
-			// A stored cloud fingerprint carries the document's own modified time, so a released placeholder is
-			// ranked without being read; `stat` on a placeholder reports metadata and never hydrates it.
 			const modified = fingerprintModified.get(path);
 			const fromFingerprint = modified === null || modified === undefined ? NaN : Date.parse(modified);
 			if (Number.isFinite(fromFingerprint)) return { path, mtimeMs: fromFingerprint };

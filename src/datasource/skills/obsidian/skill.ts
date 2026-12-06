@@ -36,9 +36,7 @@ export interface ObsidianSkillOptions {
 	readonly pollingIntervalMs?: number;
 	readonly tags?: readonly string[];
 	readonly lastIndexedAt?: number;
-	/** Where `.autorag/datasources/obsidian/<instance>` is kept. Required to index or search. */
 	readonly workspaceRoot?: string;
-	/** The install's MinSync binary, embedder and chunking, shared with the local-file index. */
 	readonly minSync?: ObsidianMinSyncOptions;
 	readonly connectorOptions?: { readonly vaultPath?: string };
 }
@@ -47,11 +45,6 @@ const DEFAULT_INSTANCE_ID = "default";
 const DEFAULT_POLLING_INTERVAL_MS = 15 * 60 * 1000;
 const DEFAULT_OBSIDIAN_TAGS = ["obsidian", "notes"] as const;
 
-/**
- * An Obsidian vault as a datasource: its markdown notes are indexed by MinSync (BM25 and
- * semantic) in a workspace of their own, and a note's source is its vault-relative path, so a
- * folder is an ordinary `scope`.
- */
 export class ObsidianSkill implements DatasourceSkill {
 	private readonly vaultIndex: ObsidianVaultIndex;
 	private readonly instanceId: string;
@@ -154,13 +147,11 @@ export class ObsidianSkill implements DatasourceSkill {
 
 	retrievalMethods(): readonly RetrievalMethod[] {
 		const methodOptions = { index: this.vaultIndex, tags: this.tags };
-		// A sparse-only index has no dense vectors to search.
 		return this.sparseOnly
 			? [new ObsidianSparseMethod(methodOptions)]
 			: [new ObsidianSparseMethod(methodOptions), new ObsidianSemanticMethod(methodOptions)];
 	}
 
-	/** Exact substring/regex grep over staged Obsidian vault markdown notes via ripgrep. */
 	async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
 		if (pattern.length === 0 || this.workspaceRoot === undefined) return [];
 		const filesDir = join(obsidianMinSyncWorkspace(this.workspaceRoot, this.instanceId), "files");

@@ -118,6 +118,7 @@ export const SECTIONS: readonly Section[] = [
 					{ text: "Discord", link: "/datasources/discord" },
 					{ text: "Telegram", link: "/datasources/telegram" },
 					{ text: "WhatsApp", link: "/datasources/whatsapp" },
+					{ text: "iMessage", link: "/datasources/imessage" },
 					{ text: "KakaoTalk", link: "/datasources/kakao" },
 					{ text: "Lark / Feishu", link: "/datasources/lark" },
 					{ text: "Mail (mailcrawl)", link: "/datasources/mailcrawl" },

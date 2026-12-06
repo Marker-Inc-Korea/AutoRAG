@@ -69,7 +69,7 @@ describe("runInit", () => {
 		expect(code).toBe(0);
 		const config = JSON.parse(readFileSync(homeConfigPath(), "utf8"));
 		expect(config.model).toBeUndefined();
-		expect(config.jikji).toEqual({});
+		expect(config.jikji).toBeUndefined();
 		expect(config.excludeExactDuplicates).toBe(true);
 		expect(config.excludePaths).toBeUndefined();
 	});

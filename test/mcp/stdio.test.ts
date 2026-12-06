@@ -41,7 +41,6 @@ function makeFixture() {
 				workspacePath: join(root, ".autorag", "minsync"),
 				autoInstall: false,
 			},
-			jikji: false,
 			everything: false,
 			// `watch: false` keeps the fake from becoming a live daemon: the fixture
 			// must never leave a `fsearch-cli watch` process (or its timer) behind.

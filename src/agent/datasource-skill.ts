@@ -5,19 +5,10 @@ import { formatSkillInvocation } from "./skill-invocation.ts";
 
 export const LOAD_DATASOURCE_SKILL_TOOL_NAME = "load_datasource_skill";
 
-/**
- * A datasource skill as the agent sees it: name and description for the
- * system-prompt listing, full `content` loaded on demand, and an opaque
- * `datasource://` location. pi's own `Skill` is file-backed (`baseDir`,
- * `sourceInfo`) and has no `content`, so datasource skills, which have no
- * backing file, use this shape instead.
- */
 export interface DatasourceAgentSkill {
 	readonly name: string;
 	readonly description: string;
-	/** Full skill instructions, returned by `load_datasource_skill`. */
 	readonly content: string;
-	/** Opaque `datasource://<name>` location; never a real filesystem path. */
 	readonly filePath: string;
 }
 
@@ -30,7 +21,6 @@ function escapeXml(value: string): string {
 		.replace(/'/g, "&apos;");
 }
 
-/** The `<available_skills>` listing, in pi's progressive-disclosure format. */
 function formatSkillsListing(skills: readonly DatasourceAgentSkill[]): string {
 	const lines = [
 		"Load a skill with `load_datasource_skill` when the task matches its description.",
@@ -48,20 +38,10 @@ function formatSkillsListing(skills: readonly DatasourceAgentSkill[]): string {
 	return lines.join("\n");
 }
 
-/**
- * Opaque, path-free location used as the `filePath` of a datasource skill.
- * Datasource skills have no real backing file, and AutoRAG must never
- * expose real filesystem paths, so we use a `datasource://<name>` scheme.
- */
 export function datasourceSkillLocation(name: string): string {
 	return `datasource://${name}`;
 }
 
-/**
- * Map a datasource skill manifest onto the agent-skill shape. The resulting
- * skill is listed in the system prompt (name/description/location) for
- * progressive disclosure and its `content` is loaded on demand.
- */
 export function toDatasourceAgentSkill(manifest: DatasourceSkillManifest): DatasourceAgentSkill {
 	return {
 		name: manifest.name,
@@ -71,21 +51,11 @@ export function toDatasourceAgentSkill(manifest: DatasourceSkillManifest): Datas
 	};
 }
 
-/**
- * Render the `<available_skills>` progressive-disclosure block for the
- * configured datasource skills, in the same format pi uses for file-backed
- * agent skills, so datasource skills sit on the same layer.
- */
 export function buildDatasourceSkillsPrompt(skills: readonly DatasourceAgentSkill[]): string {
 	if (skills.length === 0) return "";
 	return formatSkillsListing(skills);
 }
 
-/**
- * Format the full instructions for a loaded datasource skill in the shared
- * `<skill …>` invocation shape, with a path-opaque location (no real
- * filesystem reference, so no "references are relative to …" line).
- */
 export function formatDatasourceSkillInvocation(skill: DatasourceAgentSkill): string {
 	return formatSkillInvocation({ name: skill.name, location: skill.filePath, content: skill.content });
 }
@@ -96,10 +66,6 @@ export interface LoadDatasourceSkillDetails {
 }
 
 export interface DatasourceSkillProvider {
-	/**
-	 * Resolve a configured datasource skill by model-visible name. Returns
-	 * `undefined` when the name is unknown or not configured.
-	 */
 	loadDatasourceSkill(name: string): DatasourceAgentSkill | undefined;
 }
 

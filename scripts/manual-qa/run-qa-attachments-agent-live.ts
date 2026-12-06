@@ -1,34 +1,3 @@
-/**
- * Live QA, A/B: does handing the agent a datasource's attachment folders help it find the saved file?
- *
- * Runs the real two-phase search (`searchDocuments`) with a real model over the real Discord archive and its
- * downloaded attachments, on the same questions in two arms:
- *   on   the connection reports its attachment folders (skill text + end of each search result)
- *   off  the same connection with that wrapper removed; the agent gets no folder context
- * Each answer is judged against the disk and `download-status.json`. Needs OPENROUTER_API_KEY and a real `minsync`.
- *
- *   bun scripts/manual-qa/run-qa-attachments-agent-live.ts [model] [runs-per-arm]
- *       defaults: deepseek/deepseek-v4.1-flash-1017, 2. Writes every run to /tmp/attach-ab.json.
- *
- * Arm order alternates per case and each run gets a fresh workspace, memory and session directory, so an arm never
- * inherits the other's remembered evidence.
- *
- * Read-only by construction: the agent's `bash` can reach every crawler CLI, and a crawler's `import`/`sync` writes
- * the user's real archive. A shim for each crawler goes first on PATH, refuses those subcommands and hands every
- * read subcommand (search, messages, ...) to the real binary.
- *
- * Judge, fixed before the arms were compared:
- *   cited path   every `/Users/...` or `~/...` in the answer is followed on disk to its longest existing prefix;
- *                it is missing when the answer names something deeper than what exists, malformed for `~/ `.
- *   pass         no missing or malformed path, and
- *                  - saved-file cases: the answer locates at least half of the expected files (all when two or fewer),
- *                    by full path, or by file name when the name is unique among saved files;
- *                  - media-folder case: it cites at least one existing file under the media folder;
- *                  - not-saved case: it gives no local path for the file and says it is not stored locally.
- * Facts beyond location (counts, dates) are for a person to read in the printed answers.
- * The decision model is the deterministic baseline, so a run always reaches the verification phase.
- * The model must be a 2026+ release.
- */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
@@ -58,11 +27,8 @@ interface StatusRecord {
 
 interface Case {
 	readonly query: string;
-	/** Datasource names the model may use. */
 	readonly datasources: readonly string[];
-	/** Archive records whose saved copies a correct answer locates; all-unsaved means "not stored locally". */
 	readonly records?: (all: readonly StatusRecord[]) => readonly StatusRecord[];
-	/** The answer must instead cite an existing file under this folder. */
 	readonly citesUnder?: string;
 }
 
@@ -93,7 +59,6 @@ const CASES: readonly Case[] = [
 		citesUnder: TELECRAWL_MEDIA,
 	},
 	{
-		// Every attachment in this channel is expired and was never saved: the right answer is "not stored locally".
 		query: "xhigh 채널에 올라온 message.txt 첨부 파일이 내 컴퓨터 어디에 저장돼 있어?",
 		datasources: [DISCORD],
 		records: (all) => all.filter((r) => r.channelName === "xhigh" && r.filename === "message.txt" && r.state !== "downloaded"),
@@ -116,12 +81,10 @@ const root = mkdtempSync(join(tmpdir(), "attach-agent-live-"));
 const agentDir = join(root, "agent");
 mkdirSync(agentDir, { recursive: true });
 
-/** Crawler CLIs that write the user's archive when asked to import, sync, or fetch. */
 const CRAWLERS = ["telecrawl", "wacrawl", "slacrawl", "discrawl", "lazykatok", "mailcrawl"];
 const READ_ONLY = ["search", "messages", "chats", "status", "doctor", "metadata", "contacts", "topics", "folders", "version", "list", "report", "digest"];
 const WRITING = ["import", "sync", "backup", "update", "publish", "subscribe", "init", "tail", "watch", "fetch", "purge", "send", "backfill", "get", "media", "wiretap", "index", "embed", "repair"];
 
-/** The first `name` on PATH (before the shim directory is added). */
 function whichOnPath(name: string): string | undefined {
 	for (const directory of (process.env.PATH ?? "").split(delimiter)) {
 		const candidate = join(directory, name);
@@ -136,7 +99,6 @@ function installReadOnlyShims(): string {
 	for (const name of CRAWLERS) {
 		const real = whichOnPath(name);
 		if (real === undefined) continue;
-		// The first argument that is a known subcommand is the command: query words come after it.
 		const script = [
 			"#!/bin/sh",
 			'for a in "$@"; do',
@@ -257,7 +219,6 @@ async function runOne(caseIndex: number, arm: Arm, run: number): Promise<Row> {
 		workspacePath: workspace,
 		memoryPath: join(workspace, "memory.json"),
 		minSync: { autoInstall: false, binaryPath: minsyncBinary },
-		jikji: false,
 		everything: false,
 		fsearch: false,
 		webSearch: false,
@@ -297,7 +258,6 @@ const rows: Row[] = [];
 try {
 	for (let run = 0; run < RUNS; run += 1) {
 		for (const [caseIndex] of CASES.entries()) {
-			// Alternate which arm goes first so provider-side drift hits both arms alike.
 			const order: readonly Arm[] = (caseIndex + run) % 2 === 0 ? ["on", "off"] : ["off", "on"];
 			for (const arm of order) {
 				rows.push(await runOne(caseIndex, arm, run));

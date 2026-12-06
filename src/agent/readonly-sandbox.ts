@@ -10,29 +10,6 @@ import {
 	type WindowsSandboxPrepareOptions,
 } from "./readonly-sandbox-win.ts";
 
-/**
- * OS-level read-only filesystem enforcement for `bash` (and Windows `powershell`) commands in `readonly`
- * permission mode.
- *
- * The goal is a real kernel boundary, not a command-name denylist: any program a shell spawns
- * (shell redirects, `rm`, `mv`, `sed -i`, `python3`, `perl`, `node`, `/usr/bin/trash`, `cmd /c del`,
- * compiled binaries) is prevented from modifying or deleting files on disk, except inside a dedicated
- * scratch temp directory (plus standard virtual devices such as `/dev/null`).
- *
- * Platform backends:
- * - macOS (`darwin`): `/usr/bin/sandbox-exec` (Seatbelt) with `(deny file-write*)` and explicit
- *   `(allow file-write* (subpath <scratchDir>))` + `/dev/null`, `/dev/zero`, `/dev/tty`, `/dev/fd/*`, `/dev/ttys*`.
- * - Linux (`linux`): `bwrap` (bubblewrap) with `--ro-bind / /`, `--dev /dev`, `--proc /proc`, and
- *   `--bind <scratchDir> <scratchDir>` (recursively read-only root with writable scratch dir).
- * - Windows (`win32`): Win32 Mandatory Integrity Control (Low Integrity `S-1-16-4096`) + Restricted Token
- *   (`CreateRestrictedToken(DISABLE_MAX_PRIVILEGE | LUA_TOKEN)`) + Job Object (`KILL_ON_JOB_CLOSE`), with
- *   only the session scratch directory (and any trusted paths) labeled Low Integrity `(OI)(CI)L` via
- *   `icacls.exe`. Windows evaluates No-Write-Up before DACLs, blocking writes and deletes to all Medium/High
- *   Integrity files and folders without admin privileges.
- * - Hosts without an available OS read-only sandbox: fail closed — refuse unsandboxed shell execution in
- *   `readonly` mode with an explicit diagnostic explaining why and how to switch to `full` mode.
- */
-
 export type ReadOnlySandboxBackend = "seatbelt" | "bwrap" | "windows-low-il" | "unavailable";
 
 export interface ReadOnlySandboxInfo {
@@ -43,47 +20,28 @@ export interface ReadOnlySandboxInfo {
 
 export interface ReadOnlySandbox {
 	readonly backend: ReadOnlySandboxBackend;
-	/** Dedicated temp directory the sandbox allows writes into (and sets `TMPDIR`/`TEMP`/`TMP` to). */
 	readonly scratchDir: string;
-	/** Present when {@link backend} is `"unavailable"`. */
 	readonly unavailableReason?: string;
-	/** Execute a bash command under the read-only filesystem boundary. */
 	readonly operations: BashOperations;
-	/** Execute a PowerShell command under the read-only filesystem boundary (Windows). */
 	readonly powerShellOperations: BashOperations;
-	/** Remove the dedicated scratch directory (and any helper files). Safe to call multiple times. */
 	dispose(): void;
 }
 
 export interface ReadOnlySandboxOptions {
-	/** Override platform for tests. Default: `process.platform`. */
 	readonly platform?: NodeJS.Platform;
-	/** Override scratch directory (must exist or be creatable). Default: a fresh dir under `os.tmpdir()`. */
 	readonly scratchDir?: string;
-	/** Override shell binary path (passed through to the inner shell). */
 	readonly shellPath?: string;
-	/** Override binary lookup for tests (e.g. simulating missing `sandbox-exec`, `bwrap`, `powershell.exe`, `icacls.exe`). */
 	readonly probeBinary?: (name: string) => string | undefined;
-	/** Override command runner for Windows `icacls` setup in tests. */
 	readonly runWindowsSetupCommand?: WindowsSandboxPrepareOptions["runCommand"];
-	/**
-	 * Extra writable file/dir paths (for example trusted config files). Kept empty by default so
-	 * `readonly` truly blocks every disk write outside the scratch dir.
-	 */
 	readonly extraWritablePaths?: readonly string[];
 }
 
 const SEATBELT_BIN = "/usr/bin/sandbox-exec";
 
-/** Escape a path for a Seatbelt SBPL string literal (`"..."`). */
 export function escapeSeatbeltString(value: string): string {
 	return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
 }
 
-/**
- * Build the macOS Seatbelt profile that denies all filesystem writes except into `writableDirs`
- * (real paths, plus their symlink aliases when different) and standard character devices.
- */
 export function buildSeatbeltProfile(writableDirs: readonly string[], writableFiles: readonly string[] = []): string {
 	const rules: string[] = [
 		"(version 1)",
@@ -91,6 +49,8 @@ export function buildSeatbeltProfile(writableDirs: readonly string[], writableFi
 		"(deny file-write*)",
 		'(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
 		'(allow file-write* (regex #"^/dev/fd/") (regex #"^/dev/ttys"))',
+		'(allow file-write-data (literal "/private/tmp"))',
+		'(allow file-write* (regex #"^/private/tmp/sh-thd-[0-9]+$"))',
 	];
 	const seenDirs = new Set<string>();
 	for (const raw of writableDirs) {
@@ -118,14 +78,11 @@ function canonicalVariants(path: string): string[] {
 		const real = realpathSync(resolved);
 		if (real !== resolved) out.push(real);
 	} catch {
-		// Path may not exist yet (e.g. a file to be created); also check parent realpath.
 		try {
 			const parentReal = realpathSync(dirname(resolved));
 			const joined = join(parentReal, resolved.slice(dirname(resolved).length + 1));
 			if (joined !== resolved) out.push(joined);
-		} catch {
-			// Ignore if parent does not exist either.
-		}
+		} catch {}
 	}
 	return out;
 }
@@ -334,9 +291,7 @@ function killProcessTree(pid: number): void {
 				String(pid),
 			]);
 			child.once("error", () => undefined);
-		} catch {
-			// Ignore.
-		}
+		} catch {}
 		return;
 	}
 	try {
@@ -344,19 +299,10 @@ function killProcessTree(pid: number): void {
 	} catch {
 		try {
 			process.kill(pid, "SIGKILL");
-		} catch {
-			// Already exited.
-		}
+		} catch {}
 	}
 }
 
-/**
- * Create a session-scoped OS read-only filesystem sandbox for shell execution (`bash` and Windows `powershell`).
- *
- * A fresh temp directory is allocated (unless `scratchDir` is provided) and exported as `TMPDIR`/`TEMP`/`TMP`
- * inside the sandboxed process so pipelines and tools that need temporary files keep working while every
- * other path on disk rejects writes and deletes at the kernel level.
- */
 export function createReadOnlySandbox(options: ReadOnlySandboxOptions = {}): ReadOnlySandbox {
 	const platform = options.platform ?? process.platform;
 	const probeBinary = options.probeBinary ?? defaultProbeBinary;
@@ -470,16 +416,12 @@ export function createReadOnlySandbox(options: ReadOnlySandboxOptions = {}): Rea
 			for (const extraPath of resolved.cleanupPaths ?? []) {
 				try {
 					rmSync(extraPath, { recursive: true, force: true });
-				} catch {
-					// Best-effort helper cleanup.
-				}
+				} catch {}
 			}
 			if (ownedScratch) {
 				try {
 					rmSync(scratchDir, { recursive: true, force: true });
-				} catch {
-					// Best-effort scratch cleanup.
-				}
+				} catch {}
 			}
 		},
 	};

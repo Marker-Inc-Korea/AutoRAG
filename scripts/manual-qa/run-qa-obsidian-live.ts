@@ -1,17 +1,3 @@
-/**
- * Live manual QA for the Obsidian vault datasource: a real vault fixture on disk, the real `minsync`
- * binary, and MinSync's own embedding engine (a running `inl serve` daemon, started by the shared
- * embedder when none runs). Nothing is mocked and no remote embedder is contacted.
- *
- * It walks the user-visible path: factory-built skill -> `agent.refresh` -> BM25 and semantic
- * search -> folder scope -> incremental re-index (edit, add, delete) -> hidden/attachment skipping.
- * The vault is built in a temp directory, so it needs no existing Obsidian install.
- *
- * Prerequisites: the `minsync` binary on PATH (0.4.12 or newer).
- *
- * Run: bun scripts/manual-qa/run-qa-obsidian-live.ts
- */
-
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -115,8 +101,6 @@ try {
 		sources(special.results).join(", "),
 	);
 
-	// A vector search always returns its nearest notes, so "nothing hidden" means no hit comes from a hidden
-	// path and none carries the hidden text, not an empty result list.
 	const hidden = await search("hiddenmarker obsidian settings trash attachment");
 	check(
 		"hidden folders and attachments are never indexed",
@@ -126,7 +110,6 @@ try {
 		sources(hidden.results).join(", "),
 	);
 
-	// Incremental: edit one note, add one, delete one.
 	note("Projects/Roadmap.md", "# Roadmap\nThe mobile app beta slipped to November because of the payments review.");
 	note("Projects/New.md", "# New\nKubernetes migration runbook for the staging cluster.");
 	rmSync(join(vault, "Projects", "Budget.md"));

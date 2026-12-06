@@ -145,7 +145,6 @@ describe("calculator through a real agent session", () => {
 			model: registration.getModel(),
 			apiKey: "test-key",
 			minSync: { autoInstall: false },
-			jikji: false,
 			piAgentDir: agentDir,
 			piSessionDir: join(root, "sessions"),
 			jev: baselineJev(),

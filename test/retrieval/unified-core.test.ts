@@ -347,7 +347,6 @@ describe("unified retrieval and reranking core", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				jikji: false,
 				rerank: {
 					provider: "openrouter",
 					model: "test-rerank",

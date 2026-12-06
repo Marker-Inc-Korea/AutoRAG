@@ -147,8 +147,6 @@ function spawnCli(
 		const portable = portableSpawnCommand(binary, args);
 		const child = spawn(portable.command, [...portable.args], {
 			env,
-			// POSIX: lead our own process group so terminateProcessTree reaches descendants that inherited
-			// the pipes. Windows keeps the parent/child chain that `taskkill /t` walks.
 			detached: process.platform !== "win32",
 			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
@@ -213,8 +211,6 @@ function spawnCli(
 				reason: error.code === "ENOENT" ? "binary-missing" : "spawn-error",
 			});
 		});
-		// A descendant that inherited the stdio pipes keeps `close` from firing after the direct child
-		// exits. Reap the whole group and bound the wait so the promise can never stay pending.
 		child.on("exit", () => {
 			if (settled) return;
 			terminateProcessTree(child, "SIGKILL");
@@ -278,11 +274,6 @@ function failure(result: ProcessResult, reason?: ClawGalleryFailure["reason"]): 
 	};
 }
 
-/**
- * clawgallery stderr reaches the operator as the CLI wrote it — paths
- * included, because that is what makes a failed search debuggable. Only the
- * length is bounded so one runaway process cannot flood a diagnostic.
- */
 function boundDiagnosticText(value: string): string {
 	if (value.length === 0) return "";
 	return value.trim().slice(0, 4000);

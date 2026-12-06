@@ -4,7 +4,6 @@ import type { DupeyScanFamily, DupeyScanResult } from "../dupey/index.ts";
 
 export const SCAN_DUPLICATE_DOCUMENTS_TOOL_NAME = "scan_duplicate_documents";
 
-/** Caps keep a pathological scan from flooding the model's context. */
 const MAX_RENDERED_FAMILIES = 200;
 const MAX_RENDERED_MEMBERS = 50;
 
@@ -39,11 +38,6 @@ export function createScanDuplicateDocumentsTool(
 	};
 }
 
-/**
- * Model-facing report. `details` is UI/log-only in pi-agent-core, so the family
- * members, relation, scores, and dupey's selected candidate must be rendered into
- * the text the model actually reads.
- */
 function renderScanReport(details: ScanDuplicateDocumentsDetails): string {
 	const errors = details.scans.reduce((count, scan) => count + scan.errors.length, 0);
 	const lines = [
@@ -87,7 +81,6 @@ function renderFamily(family: DupeyScanFamily): string[] {
 	return lines;
 }
 
-/** dupey's rank-1 candidate for the family, with its score and selection reasons. */
 function selectedCandidate(family: DupeyScanFamily): string | undefined {
 	const ranked: unknown = family.pick?.ranked;
 	if (!Array.isArray(ranked)) return undefined;

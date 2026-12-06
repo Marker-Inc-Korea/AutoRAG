@@ -1,15 +1,4 @@
-/**
- * Perplexity web search provider — anonymous ask endpoint.
- *
- * Perplexity's consumer `perplexity_ask` endpoint accepts anonymous
- * browser-style requests, so this provider is always available with zero
- * credentials: the strongest always-on route in the credential-free chain.
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT)
- * `web/search/providers/perplexity.ts`. Dropped: oh-my-pi's OAuth session /
- * cookie / API-key paths (they need oh-my-pi's auth broker or a user-issued
- * key) — AutoRAG ships the anonymous route only.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 import { formatQuery, parseSearchQuery, type QuerySyntax } from "../query.ts";
 import { SearchProviderError, type SearchResponse, type SearchSource } from "../types.ts";
 import { dateToAgeSeconds } from "../utils.ts";
@@ -27,7 +16,6 @@ const MAX_SSE_STREAM_BYTES = 16 * 1024 * 1024;
 const ANONYMOUS_USER_AGENT =
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-/** The ask endpoint's backend understands common Google-style operators. */
 const PERPLEXITY_QUERY_SYNTAX: QuerySyntax = {
 	phrases: true,
 	negation: true,
@@ -92,9 +80,7 @@ async function* readSseJson(body: ReadableStream<Uint8Array>, signal?: AbortSign
 		if (data === "[DONE]" || data.length === 0) return;
 		try {
 			yield JSON.parse(data) as unknown;
-		} catch {
-			// Tolerate partial JSON lines from chunk boundaries.
-		}
+		} catch {}
 	};
 	try {
 		for (;;) {
@@ -140,7 +126,6 @@ async function* readSseJson(body: ReadableStream<Uint8Array>, signal?: AbortSign
 	}
 }
 
-/** Merge incremental block snapshots keyed by intended_usage (markdown chunks merge by offset). */
 function mergeBlocks(
 	existing: readonly PerplexityStreamBlock[],
 	incoming: readonly PerplexityStreamBlock[],
@@ -210,7 +195,6 @@ export class PerplexityProvider extends SearchProvider {
 	readonly id = "perplexity" as const;
 	readonly label = "Perplexity";
 
-	/** The anonymous ask endpoint needs no credential of any kind. */
 	isAvailable(): boolean {
 		return true;
 	}
@@ -248,8 +232,6 @@ export class PerplexityProvider extends SearchProvider {
 					search_recency_filter: params.recency ?? null,
 					is_incognito: true,
 					use_schematized_api: true,
-					// Force retrieval: the ask backend may otherwise answer from
-					// memory, which is not a search result.
 					skip_search_enabled: false,
 					always_search_override: true,
 					prompt_source: "user",
@@ -266,9 +248,6 @@ export class PerplexityProvider extends SearchProvider {
 			signal: withHardTimeout(params.signal, params.timeoutMs),
 		};
 
-		// The consumer ask endpoint intermittently drops the socket before
-		// sending an HTTP response; retry the transport exactly once. Once an
-		// HTTP response exists the outcome is final (no retrying real 4xx/5xx).
 		let response: Response;
 		try {
 			response = await fetchImpl(PERPLEXITY_ASK_URL, requestInit);
@@ -326,12 +305,6 @@ export class PerplexityProvider extends SearchProvider {
 		}
 
 		const sources = [...sourcesByUrl.values()];
-		// Anonymous soft wall: the backend answers deflections like "Sign up
-		// and repeat your request" with a 200 stream, zero sources, and text
-		// localized to the caller's IP, so no keyword list can recognize it.
-		// A response without a single web source has nothing the evidence
-		// ledger can register and is not a search result — fail so the chain
-		// advances to the next provider.
 		if (sources.length === 0) {
 			throw new SearchProviderError(
 				"perplexity",

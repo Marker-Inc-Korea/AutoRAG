@@ -1,15 +1,3 @@
-/**
- * Live manual QA for the Lark/Feishu remote-search datasource (issue #1672).
- *
- * Requires `lark-cli` on PATH and a completed `lark-cli auth login`.
- * Prints opaque `/lark/...` identities. Does not write tenant content into
- * the repository. Exits non-zero when the CLI is missing, logged out, or
- * returns no hits — an empty search is not a pass.
- *
- * Run: bun scripts/manual-qa/run-qa-lark-live.ts "<query>"
- * Or:  E2E_LARK_QUERY="<query>" bun scripts/manual-qa/run-qa-lark-live.ts
- */
-
 import { buildDatasourceSkills } from "../../src/datasource/skills/factory.ts";
 
 const query = process.env.E2E_LARK_QUERY ?? process.argv[2];

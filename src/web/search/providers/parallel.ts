@@ -1,14 +1,4 @@
-/**
- * Parallel web search provider — keyless public MCP endpoint.
- *
- * Parallel exposes its web search as a public MCP server
- * (`https://search.parallel.ai/mcp`, JSON-RPC `tools/call` `web_search`)
- * that needs no key or signup, so this provider is always available.
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT)
- * `web/search/providers/parallel.ts`. Dropped: oh-my-pi's keyed REST beta
- * path and AuthStorage wiring — AutoRAG ships the keyless MCP route only.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 import { formatQuery, parseSearchQuery, type QuerySyntax } from "../query.ts";
 import { SearchProviderError, type SearchResponse, type SearchSource } from "../types.ts";
 import { dateToAgeSeconds } from "../utils.ts";
@@ -22,7 +12,6 @@ const MAX_NUM_RESULTS = 40;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_ERROR_BYTES = 8 * 1024;
 
-/** The public MCP accepts search operators in `search_queries` (natural-language objective). */
 const PARALLEL_MCP_QUERY_SYNTAX: QuerySyntax = { phrases: true, negation: true, or: true, site: true, dateRange: true };
 
 interface ParallelMcpResult {
@@ -66,7 +55,6 @@ export class ParallelProvider extends SearchProvider {
 	readonly id = "parallel" as const;
 	readonly label = "Parallel";
 
-	/** The public MCP endpoint needs no credential of any kind. */
 	isAvailable(): boolean {
 		return true;
 	}
@@ -115,8 +103,6 @@ export class ParallelProvider extends SearchProvider {
 		}
 
 		const raw = await readLimitedText(response, "parallel", MAX_RESPONSE_BYTES);
-		// MCP over HTTP may answer with a bare JSON-RPC response or an SSE
-		// stream carrying one; handle both.
 		let message: JsonRpcResponse;
 		try {
 			const dataLine = raw
@@ -143,15 +129,12 @@ export class ParallelProvider extends SearchProvider {
 
 		let sources = toSources(result?.structuredContent?.results ?? []);
 		if (sources.length === 0) {
-			// Fallback: some MCP servers return JSON-encoded text content.
 			const text = result?.content?.find((part) => part.type === "text")?.text;
 			if (text) {
 				try {
 					const parsedText = JSON.parse(text) as { results?: ParallelMcpResult[] };
 					sources = toSources(parsedText.results ?? []);
-				} catch {
-					// Plain-text content carries no structured results.
-				}
+				} catch {}
 			}
 		}
 

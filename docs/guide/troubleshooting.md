@@ -21,11 +21,11 @@ autorag health --json          # model resolution + one live completion probe
 autorag setup --format json    # resolves the embedding backend and reports it
 ```
 
-- `status` reports `state`, `stale`, `diagnostics`, and per-component state for `minsync`, `jikji`, and `datasources`. `stale: true` or any `stale-index` diagnostic means the corpus changed since the last successful refresh.
+- `status` reports `state`, `stale`, `diagnostics`, and per-component state for `minsync` and `datasources`. `stale: true` or any `stale-index` diagnostic means the corpus changed since the last successful refresh.
 - `health` resolves the single search model and does one live completion probe. `--skip-probes` proves config shape only — never claim a healthy model from it.
 - `setup --format json` reports `embedding.backend` (`remote` or `daemon`) with the resolved provider/model/dimension, or `embedding.reason` plus a `remediation` when none is alive. When no daemon is running and no remote endpoint is configured, it starts `inl serve` first (falling back to `minsync serve`) unless `minSync.autoInstall` is `false`; `status` only probes.
 
-Config lives at `--config`, `AUTORAG_CONFIG`, `$AUTORAG_HOME/config.json`, or `~/.autorag/config.json`. Read `searchPaths`, `workspacePath`, `minSync`, `jikji`, and `datasources` before changing anything.
+Config lives at `--config`, `AUTORAG_CONFIG`, `$AUTORAG_HOME/config.json`, or `~/.autorag/config.json`. Read `searchPaths`, `workspacePath`, `minSync`, and `datasources` before changing anything.
 
 Then prove searchability through the model-free MCP server, which isolates retrieval from model failures:
 
@@ -50,7 +50,6 @@ Each CLI owns its archive, so ask the CLI, not AutoRAG. A datasource is `active`
 | Datasource | Native check | Re-sync when empty or stale |
 |---|---|---|
 | MinSync (local docs) | `minsync status`, `minsync check`, `minsync verify` | `autorag refresh --method minsync` |
-| Jikji (discovery) | `jikji doctor` | `autorag refresh --method jikji` |
 | Everything (Windows file names) | `autorag status --json` → `components.everything` | `autorag refresh --method everything --json` |
 | KakaoTalk | `lazykatok doctor` | `lazykatok sync && lazykatok index` |
 | Discord | `discrawl --json metadata` | `discrawl sync` |
@@ -84,10 +83,6 @@ Native stores stay owned by their CLIs — AutoRAG never rebuilds them. Fix a br
 | `embedder-unavailable` | No remote endpoint answered and no `inl serve` daemon could start | Run `inl serve` by hand to read its error, install im-not-llm (`cargo install inl-server --locked`) or MinSync (`cargo install minsync`), or configure a remote `minSync.embedder` |
 | `embedding-identity-mismatch` | Indexed vectors use a different embedder | `autorag index rebuild --method minsync` |
 | `embedding-unavailable` | A datasource sidecar could not embed (same cause as `embedder-unavailable`) | Start the daemon, then re-sync that datasource |
-| `jikji-unavailable` | Jikji binary missing or install failed | Check the Rust toolchain, retry `autorag refresh --method jikji` |
-| `jikji-unsupported-version` | A `jikji` older than the pinned version was found and not run; the message names the version and path | `autorag refresh --method jikji` installs the pinned build, or upgrade it yourself |
-| `jikji-prepare-failed` | Jikji prepare of a root failed (e.g. per-root timeout); the refresh still finishes and other roots index | Bound the per-file/root budget (`jikji.timeoutMs`, `jikji.prepareTimeoutMsPerFile`), then retry |
-| `jikji-discover-failed` | A `jikji_find` miss whose retry step failed; the message carries the CLI exit status and stderr verbatim | Read the quoted stderr; the failed root is dropped and healthy roots still answer |
 | `everything-index-failed` | Windows Everything instance could not start or index; the message carries the ES exit code and stderr | Fix the reported cause, then `autorag refresh --method everything --json` |
 | `fsearch-index-failed` | The macOS/Linux fsearch-cli index could not be built | Check `fsearch-cli`, then `autorag refresh --method fsearch` |
 | `datasource-index-failed` | Backing CLI failed to index | Run that CLI's own doctor from the table above |

@@ -58,6 +58,13 @@ describe("resolveAttachmentRoots", () => {
 		expect(resolve("kakao", { workspacePath: join(home, "k") })[0]?.path).toBe(join(home, "k", "media"));
 	});
 
+	it("imessage: Apple Messages attachments folder, honoring connector.attachmentsPath", () => {
+		expect(resolve("imessage")[0]?.path).toBe(join(home, "Library", "Messages", "Attachments"));
+		expect(resolve("imessage", { attachmentsPath: join(home, "custom-attachments") })[0]?.path).toBe(
+			join(home, "custom-attachments"),
+		);
+	});
+
 	it("datasources without attachment files report none", () => {
 		for (const template of ["mailcrawl", "github", "rss", "notion", "unknown-thing"]) {
 			expect(resolve(template)).toEqual([]);

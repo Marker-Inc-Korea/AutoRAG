@@ -1,13 +1,6 @@
 import { MINSYNC_VERSION } from "./installer.ts";
 import { MINSYNC_MIN_VERSION, type OutdatedMinSyncBinary } from "./version.ts";
 
-/**
- * MinSync is the only retrieval method that searches document content
- * semantically, so AutoRAG treats it as required: when it cannot be used there
- * is no degraded mode that answers from other retrieval paths. This error is
- * the one failure that is never swallowed per-method; it ends the operation and
- * reaches the operator with the reason attached.
- */
 export class MinSyncRequiredError extends Error {
 	constructor(message: string) {
 		super(message);
@@ -15,7 +8,6 @@ export class MinSyncRequiredError extends Error {
 	}
 }
 
-/** Raised when the `minsync` executable cannot be resolved. Path-free on purpose. */
 export function minSyncBinaryMissingError(): MinSyncRequiredError {
 	return new MinSyncRequiredError(
 		"MinSync is required but the `minsync` binary was not found on PATH or in the workspace .autorag/bin cache. " +
@@ -23,7 +15,6 @@ export function minSyncBinaryMissingError(): MinSyncRequiredError {
 	);
 }
 
-/** Raised when every `minsync` found is older than {@link MINSYNC_MIN_VERSION} and none may be installed now. */
 export function minSyncOutdatedError(found: readonly OutdatedMinSyncBinary[]): MinSyncRequiredError {
 	const list = found.map((binary) => `${binary.version} at ${binary.path}`).join(", ");
 	return new MinSyncRequiredError(
@@ -41,7 +32,6 @@ export const WINDOWS_VCREDIST_WINGET_COMMAND = "winget install Microsoft.VCRedis
 
 const WINDOWS_DLL_NOT_FOUND_MESSAGE_PATTERN = /(?:3221225781|-1073741515|0x?c0000135|STATUS_DLL_NOT_FOUND)/i;
 
-/** True when `code` is Windows `STATUS_DLL_NOT_FOUND` (0xC0000135) on win32. */
 export function isWindowsDllNotFoundExitCode(
 	code: number | null | undefined,
 	platform: NodeJS.Platform = process.platform,
@@ -50,7 +40,6 @@ export function isWindowsDllNotFoundExitCode(
 	return code === WINDOWS_STATUS_DLL_NOT_FOUND_UNSIGNED || code === WINDOWS_STATUS_DLL_NOT_FOUND_SIGNED;
 }
 
-/** True when `cause` indicates `minsync.exe` failed to load required Windows runtime DLLs (0xC0000135). */
 export function isWindowsDllNotFoundError(cause: unknown, platform: NodeJS.Platform = process.platform): boolean {
 	if (platform !== "win32") return false;
 	if (typeof cause === "object" && cause !== null) {
@@ -65,7 +54,6 @@ export function isWindowsDllNotFoundError(cause: unknown, platform: NodeJS.Platf
 const WINDOWS_RUNTIME_MISSING_PREFIX =
 	"MinSync failed to start on Windows with exit code 0xC0000135 (STATUS_DLL_NOT_FOUND)";
 
-/** Raised on Windows when `minsync.exe` exits with `0xC0000135` (`STATUS_DLL_NOT_FOUND`). */
 export function minSyncWindowsRuntimeMissingError(detail?: string): MinSyncRequiredError {
 	if (detail !== undefined && detail.startsWith(WINDOWS_RUNTIME_MISSING_PREFIX)) {
 		return new MinSyncRequiredError(detail);
@@ -79,7 +67,6 @@ export function minSyncWindowsRuntimeMissingError(detail?: string): MinSyncRequi
 	);
 }
 
-/** Raised when auto-install ran and failed; carries the installer's own message. */
 export function minSyncInstallFailedError(
 	cause: unknown,
 	platform: NodeJS.Platform = process.platform,

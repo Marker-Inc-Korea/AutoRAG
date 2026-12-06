@@ -44,7 +44,6 @@ describe("single-model CLI config", () => {
 		expect(config.searchPaths).toEqual(["docs", "notes"]);
 		expect(config.minSync?.enabled).toBe(true);
 		expect(config.minSync?.autoInstall).toBe(true);
-		expect(config.jikji).toEqual({});
 		expect(config.excludeExactDuplicates).toBe(true);
 	});
 
@@ -148,16 +147,6 @@ describe("single-model CLI config", () => {
 		).toThrow(/Unsupported language/);
 	});
 
-	it("preserves explicit Jikji opt-out in resolved agent options", () => {
-		const config = resolveConfig({
-			flags: {},
-			env: { HOME: root },
-			cwd: root,
-		});
-		const optedOut = { ...config, jikji: false as const };
-		expect(buildAgentOptions(optedOut).jikji).toBe(false);
-	});
-
 	it("rejects partial model flags", () => {
 		expect(() => resolveConfig({ flags: { "model-provider": "openai" }, env: {}, cwd: root })).toThrow(
 			/model requires both provider and id/i,
@@ -190,13 +179,11 @@ describe("single-model CLI config", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: {},
 			parserOptions: { pdf: true },
 			dupey: { enabled: false },
 			excludeExactDuplicates: false,
 		});
 		expect(opts.minSync).toEqual({ autoInstall: false });
-		expect(opts.jikji).toEqual({});
 		expect(opts.parserOptions).toEqual({ pdf: true });
 		expect(opts.dupey).toBe(false);
 		expect(opts.excludeExactDuplicates).toBe(false);

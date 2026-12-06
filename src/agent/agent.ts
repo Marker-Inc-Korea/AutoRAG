@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, watch as fsWatch, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Agent, AgentEvent, AgentMessage, AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Api, ImageContent, Model, TextContent } from "@earendil-works/pi-ai";
 import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
@@ -36,13 +36,7 @@ import {
 	type EverythingSearchRequest,
 	type EverythingSearchResult,
 } from "../everything/index.ts";
-import {
-	type CloudFileProbe,
-	type CloudRoot,
-	canonicalPath,
-	cloudScope,
-	defaultCloudProbe,
-} from "../filesystem/cloud-placeholder.ts";
+import { type CloudFileProbe, type CloudRoot, cloudScope, defaultCloudProbe } from "../filesystem/cloud-placeholder.ts";
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
 import {
 	FSearchClient,
@@ -51,31 +45,6 @@ import {
 	type FSearchSearchRequest,
 	type FSearchSearchResult,
 } from "../fsearch/index.ts";
-import {
-	jikjiDiscoverDiagnostic,
-	jikjiFindDiagnostic,
-	jikjiPrepareDiagnostic,
-	jikjiUnusableRetryDiagnostic,
-} from "../jikji/diagnostics.ts";
-import {
-	type JikjiAnswerPack,
-	type JikjiCandidate,
-	JikjiClient,
-	type JikjiDiagnostic,
-	type JikjiEvidence,
-	type JikjiFailureReason,
-	type JikjiFindOptions,
-	type JikjiFindResult,
-	type JikjiHandoffAction,
-	type JikjiOptions,
-	type JikjiPrepareOptions,
-	type JikjiPrepareResult,
-	type JikjiSourceRoot,
-	mergeJikjiConfidence,
-	normalizeJikjiAnswerPath,
-	outermostJikjiRoots,
-	planJikjiSourceRoots,
-} from "../jikji/index.ts";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
 import { applyLtrPatch, type LtrSettings, runAutoTrain } from "../ltr/manager.ts";
 import { createLtrScorer } from "../ltr/scorer.ts";
@@ -208,6 +177,12 @@ import {
 } from "./fast-phase-parallel.ts";
 import { createFSearchSearchTool, FSEARCH_SEARCH_TOOL_NAME } from "./fsearch-search-tool.ts";
 import {
+	createGenerateImageTool,
+	GENERATE_IMAGE_TOOL_NAME,
+	type ImageGenerationConfig,
+	type ImageGenerationProgressEvent,
+} from "./image-generation-tool.ts";
+import {
 	detectPowerSource,
 	evaluateIndexSchedule,
 	type IndexSchedule,
@@ -217,13 +192,6 @@ import {
 } from "./index-schedule.ts";
 import { intentOfMessage } from "./intent-tracing.ts";
 import { createJevExtension, JEV_TOOL_NAME, type JevJudge, type JevToolOptions } from "./jev-extension.ts";
-import {
-	createJikjiFindTool,
-	JIKJI_FIND_TOOL_NAME,
-	type JikjiFindPerRootPolicy,
-	type JikjiFindProviderResult,
-	type MergedJikjiPolicy,
-} from "./jikji-find-tool.ts";
 import { loadLocalAutoRAGModel } from "./local-model.ts";
 import { createManageLtrTool, MANAGE_LTR_TOOL_NAME } from "./ltr-tool.ts";
 import { loadPackagedSkill, ORGANIZE_SKILL_NAME, type PackagedAgentSkill, SETUP_SKILL_NAME } from "./packaged-skill.ts";
@@ -320,7 +288,6 @@ const MINSYNC_BATCH_FAILURE_LIMIT = 100;
 const SEARCH_TOOLS = [
 	SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME,
 	SEARCH_ALL_DOCUMENTS_TOOL_NAME,
-	JIKJI_FIND_TOOL_NAME,
 	EVERYTHING_SEARCH_TOOL_NAME,
 	FSEARCH_SEARCH_TOOL_NAME,
 ] as const;
@@ -416,14 +383,10 @@ export interface AutoRAGRetrievalLimits {
 	 * model the pool is wide (the reranker picks the best); without one every source contributes its own top 10.
 	 */
 	readonly prefetch?: {
-		/** Jikji find candidate count. Default 30 with a reranker, else 10. */
-		readonly jikjiTopK?: number;
 		/** MinSync retrieve candidate count. Default 100 with a reranker, else 10. */
 		readonly minSyncTopK?: number;
 		/** Hits requested from each selected datasource. Default `singleDatasourceTopK` (20) with a reranker, else 10. */
 		readonly datasourceTopK?: number;
-		/** Max Jikji answer paths handed to the verification prompt as starting points. Default 100. */
-		readonly jikjiPathLimit?: number;
 		/** Max results rendered per baseline section. Default 100. */
 		readonly sectionLimit?: number;
 	};
@@ -443,18 +406,17 @@ const DEFAULT_RETRIEVAL_LIMITS = {
 	minSyncTopK: 50,
 	minSyncScopedQueryTopK: 100,
 	toolDescriptionInstanceScopes: 8,
-	jikjiPathLimit: 100,
 	sectionLimit: 100,
 } as const;
 
 /**
  * Per-source fetch counts for the fast-answer baseline. A reranker picks the best of a wide pool; without one the pool
- * is the answer, so each source (Jikji, MinSync, every selected datasource) contributes its own top 10 and the prompt
+ * is the answer, so each source (MinSync, every selected datasource) contributes its own top 10 and the prompt
  * stays small. An operator can still widen either side through `limits.prefetch`.
  */
 const PREFETCH_TOP_K = {
-	reranked: { jikjiTopK: 30, minSyncTopK: 100, datasourceTopK: DEFAULT_RETRIEVAL_LIMITS.singleDatasourceTopK },
-	unranked: { jikjiTopK: 10, minSyncTopK: 10, datasourceTopK: 10 },
+	reranked: { minSyncTopK: 100, datasourceTopK: DEFAULT_RETRIEVAL_LIMITS.singleDatasourceTopK },
+	unranked: { minSyncTopK: 10, datasourceTopK: 10 },
 } as const;
 
 type ResolvedRetrievalLimits = {
@@ -464,16 +426,14 @@ type ResolvedRetrievalLimits = {
 	readonly minSyncScopedQueryTopK: number;
 	readonly toolDescriptionInstanceScopes: number;
 	readonly prefetch: {
-		readonly jikjiTopK: number;
 		readonly minSyncTopK: number;
 		readonly datasourceTopK: number;
-		readonly jikjiPathLimit: number;
 		readonly sectionLimit: number;
 	};
 	readonly recordCut: RecordCut | undefined;
 };
 
-/** What the local branch searches alongside Jikji and MinSync: Jev's datasource ids and, when selected, the web. */
+/** What the local branch searches alongside MinSync: Jev's datasource ids and, when selected, the web. */
 interface SearchDatasourceChoice {
 	readonly datasources: readonly string[];
 	readonly web: boolean;
@@ -577,18 +537,12 @@ function resolveRetrievalLimits(
 			"limits.toolDescriptionInstanceScopes",
 		),
 		prefetch: {
-			jikjiTopK: positiveLimit(prefetch?.jikjiTopK, perSource.jikjiTopK, "limits.prefetch.jikjiTopK"),
 			minSyncTopK: positiveLimit(prefetch?.minSyncTopK, perSource.minSyncTopK, "limits.prefetch.minSyncTopK"),
 			datasourceTopK: positiveLimit(
 				prefetch?.datasourceTopK,
 				// A wide pool follows the operator's single-datasource cap; the unranked top 10 does not.
 				reranking ? (limits?.singleDatasourceTopK ?? perSource.datasourceTopK) : perSource.datasourceTopK,
 				"limits.prefetch.datasourceTopK",
-			),
-			jikjiPathLimit: positiveLimit(
-				prefetch?.jikjiPathLimit,
-				DEFAULT_RETRIEVAL_LIMITS.jikjiPathLimit,
-				"limits.prefetch.jikjiPathLimit",
 			),
 			sectionLimit: positiveLimit(
 				prefetch?.sectionLimit,
@@ -607,21 +561,13 @@ export interface AutoRefreshOptions {
 
 /**
  * Methods that `refresh` can selectively run.
- * - Stage 1 (default fast parsing): `parsed` + `minsync` (+ datasources/jikji/everything/fsearch).
+ * - Stage 1 (default fast parsing): `parsed` + `minsync` (+ datasources/everything/fsearch).
  * - Stage 2 (opt-in advanced VLM/OCR parsing): `visual` runs on top of the base parsed mirrors, enriching
  *   visually-rich pages (VLM) and scanned/missing-text pages (OCR) into supplementary mirrors and syncing MinSync.
  *   `visual` only runs when explicitly included in `methods` or when `visualParse.enabled` is configured and
  *   `skipVisual` is not set (onboarding passes `methods: ["parsed", "minsync"]` without `"visual"`, or `skipVisual: true`).
  */
-export type RefreshMethod =
-	| "parsed"
-	| "visual"
-	| "audio"
-	| "minsync"
-	| "datasources"
-	| "jikji"
-	| "everything"
-	| "fsearch";
+export type RefreshMethod = "parsed" | "visual" | "audio" | "minsync" | "datasources" | "everything" | "fsearch";
 
 /**
  * Progress of a refresh phase that can count its work. `parsed` counts source files
@@ -646,7 +592,7 @@ export interface AutoRAGRefreshOptions {
 	readonly retrySkipped?: boolean;
 	/**
 	 * Cancels the refresh. It is checked between files and between phases, and it kills an in-flight parse
-	 * worker and the MinSync, Jikji and datasource child processes. `refresh` then rejects with the signal's
+	 * worker and the MinSync and datasource child processes. `refresh` then rejects with the signal's
 	 * reason and records the run as failed; mirror entries written before the abort are kept.
 	 */
 	readonly signal?: AbortSignal;
@@ -658,12 +604,6 @@ export interface AutoRAGRefreshOptions {
 	 */
 	readonly skipVisual?: boolean;
 	readonly skipAudio?: boolean;
-	/**
-	 * Per-root `jikji prepare` controls: a hard `timeoutMs` wall per root and a
-	 * `parseTimeout` (seconds, forwarded to `--parse-timeout`). Unset values fall
-	 * back to the `jikji` client options. Cancel through the refresh `signal`.
-	 */
-	readonly jikjiPrepare?: Omit<JikjiPrepareOptions, "signal">;
 }
 
 export interface AutoRAGMinSyncRefreshResult {
@@ -704,7 +644,6 @@ export interface AutoRAGFSearchRefreshResult {
 
 export interface AutoRAGRefreshComponentStatus {
 	readonly minsync?: string;
-	readonly jikji?: string;
 	readonly datasources?: string;
 	readonly everything?: string;
 	readonly fsearch?: string;
@@ -757,7 +696,6 @@ interface RefreshState {
 	lastOutcome: "never" | "success" | "failed";
 	counts?: { scanned: number; written: number; deleted: number; skipped: number };
 	mirrorDiagnostics: readonly ParsedMirrorDiagnostic[];
-	jikjiDiagnostics: readonly JikjiDiagnostic[];
 	minsync?: MinSyncSyncResult;
 	datasources: readonly DatasourceIndexResult[];
 	everything?: AutoRAGEverythingRefreshResult;
@@ -796,7 +734,6 @@ export interface AutoRAGAgentOptions {
 	workspacePath?: string;
 	tools?: AgentTool[];
 	minSync?: Omit<MinSyncVectorMethodOptions, "root">;
-	jikji?: JikjiOptions | false;
 	/**
 	 * Windows-only instant file/folder name search through the bundled
 	 * voidtools Everything (portable, user-level, folder-only index over
@@ -856,8 +793,8 @@ export interface AutoRAGAgentOptions {
 	 * Absent or `false` leaves parsing text-only.
 	 */
 	visualParse?: VisualParseAgentOptions | false;
-	/** Opt-in audio/video transcription indexing (default model: `qwen/qwen3-asr-1.7b`, local VAD enabled). */
 	audioParse?: AudioParseAgentOptions | false;
+	imageGeneration?: ImageGenerationConfig | false;
 	dupey?: DupeyCliOptions | false;
 	/**
 	 * Cloud placeholder probe. Omitted, the platform probe is used (macOS and Windows). A programmatic seam for
@@ -1062,19 +999,6 @@ export interface AutoRAGSearchSession {
 	dispose(): void | Promise<void>;
 }
 
-export type AutoRAGJikjiPrepareResult =
-	| {
-			readonly ok: true;
-			readonly code: number;
-			readonly diagnostics: readonly string[];
-	  }
-	| {
-			readonly ok: false;
-			readonly reason: JikjiFailureReason;
-			readonly code: number | null;
-			readonly diagnostics: readonly string[];
-	  };
-
 export class AutoRAGAgent {
 	private readonly innerAgent: {
 		readonly state: {
@@ -1176,6 +1100,7 @@ export class AutoRAGAgent {
 	private preliminaryCallback: ((response: SearchDocumentsResponse) => void) | undefined;
 	/** Receives each correction the verification phase makes to the preliminary answer the caller already holds. */
 	private revisionCallback: ((revision: Revision) => void) | undefined;
+	private imageGenerationCallback: ((event: ImageGenerationProgressEvent) => void) | undefined;
 	/** The claims of the preliminary answer a caller received, while the verification phase may still correct them. */
 	private revisionSession: AnswerRevisionSession | undefined;
 	/** Per-phase thinking levels of the two-phase search. */
@@ -1187,15 +1112,12 @@ export class AutoRAGAgent {
 		inFlight: false,
 		lastOutcome: "never",
 		mirrorDiagnostics: [],
-		jikjiDiagnostics: [],
 		datasources: [],
 		watchLimited: false,
 		watchFailed: false,
 	};
 
 	private readonly searchPaths: string[];
-	/** Roots handed to Jikji: duplicates and roots nested in another root are dropped (see `outermostJikjiRoots`). */
-	private readonly jikjiRoots: readonly string[];
 	private readonly configuredSearchPaths: readonly string[];
 	readonly languages: readonly LanguageTag[];
 	private retrievalScopeBindings: readonly RetrievalScopeBinding[];
@@ -1212,7 +1134,6 @@ export class AutoRAGAgent {
 	private readonly minSyncBm25Method: MinSyncVectorMethod | undefined;
 	private readonly minSyncEmbedderConfig: MinSyncEmbedderConfig | undefined;
 	private readonly minSyncBinaryPath: string | undefined;
-	private readonly jikjiClient: JikjiClient | undefined;
 	private readonly everythingClient: EverythingClient | undefined;
 	private readonly fsearchClient: FSearchClient | undefined;
 	private readonly datasourceSkills: readonly DatasourceSkill[];
@@ -1299,14 +1220,6 @@ export class AutoRAGAgent {
 	private rankingRun: RankingRunRecorder | undefined;
 	/** Every retrieval result of the in-flight run with the query/method that surfaced it. */
 	private readonly evidenceOrigins = new EvidenceOriginIndex();
-	/**
-	 * Files Jikji found for the current search's queries, in Jikji's order. The baseline prefetch sets it;
-	 * only the verification prompt uses it, as places to start exploring. The fast answer never sees them:
-	 * a path says nothing about what a file contains, and the reranker cannot judge one.
-	 */
-	private jikjiStartingPoints: readonly string[] = [];
-	/** Settles once Jikji's find for every query of the current search is done. Never rejects. */
-	private jikjiDiscovery: Promise<void> = Promise.resolve();
 	/** Search-tool queries by tool call id, read back when the call ends. */
 	private readonly searchToolQueries = new Map<string, string>();
 	/** The window each in-flight search tool call asked for, by tool-call id, so the trace can show it. */
@@ -1377,7 +1290,6 @@ export class AutoRAGAgent {
 		this.configuredSearchPaths = options.searchPaths.map((searchPath) => resolve(searchPath));
 		this.languages = options.languages ?? DEFAULT_LANGUAGES;
 		this.searchPaths = options.searchPaths.map(pinSearchRoot);
-		this.jikjiRoots = outermostJikjiRoots(this.searchPaths);
 		this.workspaceProjectRoot = options.workspacePath ?? process.cwd();
 		this.retrievalScopeBindings = buildRetrievalScopeBindings(
 			this.workspaceProjectRoot,
@@ -1471,12 +1383,6 @@ export class AutoRAGAgent {
 				registeredDatasourceIds.add(datasourceId);
 			}
 			for (const method of skill.retrievalMethods()) this.methodRegistry.register(method);
-		}
-		if (options.jikji !== false) {
-			this.jikjiClient = new JikjiClient({
-				...(options.jikji ?? {}),
-				root: this.workspaceProjectRoot,
-			});
 		}
 		if (options.everything !== false) {
 			const everythingClient = new EverythingClient({
@@ -1651,7 +1557,6 @@ export class AutoRAGAgent {
 							: {}),
 					};
 
-		const jikjiFindTool = this.jikjiClient !== undefined ? createJikjiFindTool(this, this.evidenceLedger) : undefined;
 		const everythingSearchTool = this.everythingClient !== undefined ? createEverythingSearchTool(this) : undefined;
 		const fsearchSearchTool = this.fsearchClient !== undefined ? createFSearchSearchTool(this) : undefined;
 
@@ -1668,6 +1573,16 @@ export class AutoRAGAgent {
 			webToolsEnabled && webSearchOption?.fetch !== false
 				? createWebFetchTool(webSearchOption?.fetch ?? {}, this.evidenceLedger)
 				: undefined;
+		const generateImageTool =
+			options.imageGeneration !== false
+				? createGenerateImageTool({
+						config: options.imageGeneration,
+						outputDir: join(this.workspaceProjectRoot, "generated-images"),
+						onProgress: (event) => {
+							this.imageGenerationCallback?.(event);
+						},
+					})
+				: undefined;
 
 		// Reserved AutoRAG tool names the agent always owns. Caller tools with
 		// these names are dropped (reserved wins), never rejected.
@@ -1678,7 +1593,6 @@ export class AutoRAGAgent {
 			LOAD_DATASOURCE_SKILL_TOOL_NAME,
 			SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME,
 			SEARCH_ALL_DOCUMENTS_TOOL_NAME,
-			JIKJI_FIND_TOOL_NAME,
 			EVERYTHING_SEARCH_TOOL_NAME,
 			FSEARCH_SEARCH_TOOL_NAME,
 			SCAN_DUPLICATE_DOCUMENTS_TOOL_NAME,
@@ -1692,6 +1606,7 @@ export class AutoRAGAgent {
 			JEV_TOOL_NAME,
 			WEB_SEARCH_TOOL_NAME,
 			WEB_FETCH_TOOL_NAME,
+			GENERATE_IMAGE_TOOL_NAME,
 			SUBAGENT_TOOL_NAME,
 		]);
 		const droppedCallerToolNames: string[] = [];
@@ -1714,6 +1629,7 @@ export class AutoRAGAgent {
 			loadDatasourceSkillTool,
 			...(webSearchTool !== undefined ? [webSearchTool] : []),
 			...(webFetchTool !== undefined ? [webFetchTool] : []),
+			...(generateImageTool !== undefined ? [generateImageTool] : []),
 			...(scanDuplicateDocumentsTool !== undefined ? [scanDuplicateDocumentsTool] : []),
 			...(convertFilesTool !== undefined ? [convertFilesTool] : []),
 			...(listFileConversionsTool !== undefined ? [listFileConversionsTool] : []),
@@ -1722,7 +1638,6 @@ export class AutoRAGAgent {
 			manageAutomationsTool,
 			...(sendMessageTool !== undefined ? [sendMessageTool] : []),
 			manageLtrTool,
-			...(jikjiFindTool !== undefined ? [jikjiFindTool] : []),
 			...(everythingSearchTool !== undefined ? [everythingSearchTool] : []),
 			...(fsearchSearchTool !== undefined ? [fsearchSearchTool] : []),
 		];
@@ -1746,7 +1661,6 @@ export class AutoRAGAgent {
 			toolNames,
 			modelId: options.model?.id,
 			datasourceSkills: this.datasourceAgentSkills,
-			jikjiIndexingEnabled: options.jikji !== false,
 			retrievedContentGuard: false,
 		};
 		const systemPrompt = buildSystemPrompt(this.currentSystemPromptConfig());
@@ -3143,9 +3057,6 @@ export class AutoRAGAgent {
 				const preliminary = fastText === undefined ? undefined : await this.deriveAnswer(fastText);
 				if (preliminary !== undefined) {
 					emitPreliminary(preliminary);
-					// Jikji's find has run alongside the fast answer; its files are needed only from here on, so it
-					// must be done before the follow-up check and never held the fast answer back.
-					await this.jikjiDiscovery;
 					// A fast answer that needs no correction, clarification, or
 					// further research ends the run here. A steer means the search
 					// is going wrong, so it always verifies. Publishing waits for
@@ -3169,8 +3080,6 @@ export class AutoRAGAgent {
 					}
 					publishPreliminary(preliminary);
 				}
-				// Without a fast answer there was no follow-up check to wait before.
-				await this.jikjiDiscovery;
 				setThinking(this.finalThinkingLevel);
 				// Only a preliminary consumer actually received may turn the final answer into a delta.
 				const fastAnswerDelivered = preliminary !== undefined && this.preliminaryCallback !== undefined;
@@ -3189,7 +3098,6 @@ export class AutoRAGAgent {
 							fastText,
 							fastAnswerDelivered,
 							this.interactive.steers,
-							this.jikjiStartingPoints,
 							uninjectedBaseline,
 						),
 					),
@@ -3326,6 +3234,7 @@ export class AutoRAGAgent {
 			this.activeRetrievalOptions = undefined;
 			this.preliminaryCallback = undefined;
 			this.revisionCallback = undefined;
+			this.imageGenerationCallback = undefined;
 			this.revisionSession = undefined;
 			this.activeRun = false;
 			this.memoryContextCache = undefined;
@@ -3388,6 +3297,11 @@ export class AutoRAGAgent {
 		};
 		this.revisionCallback = (revision) => {
 			queue.push({ type: "revision", revision });
+			wake?.();
+			wake = undefined;
+		};
+		this.imageGenerationCallback = (event) => {
+			queue.push({ type: "image-generation", event });
 			wake?.();
 			wake = undefined;
 		};
@@ -3880,53 +3794,11 @@ export class AutoRAGAgent {
 	}
 
 	/**
-	 * Start Jikji's find for every search query without waiting for it. The fast answer never sees Jikji's
-	 * files (a path says nothing about what a file contains), so nothing in the baseline depends on this; it
-	 * runs alongside the fast answer and `searchDocuments` waits for it only before the follow-up check, to
-	 * hand the files to the verification prompt. It stops with the run, not with a steer: a steer makes the
-	 * run verify anyway, which is when the files are used. A failed find contributes no files.
-	 */
-	private discoverJikjiFiles(searchQueries: readonly string[]): Promise<void> {
-		if (this.jikjiClient === undefined) return Promise.resolve();
-		const signal = this.activeRunAbort?.signal;
-		return Promise.all(
-			searchQueries.map(async (searchQuery) => {
-				const found = await this.searchProgress
-					.track(
-						"jikji",
-						"Jikji file discovery",
-						this.findJikji(searchQuery, {
-							topK: this.limits.prefetch.jikjiTopK,
-							...(signal === undefined ? {} : { signal }),
-						}),
-						{ count: (result) => result.answerPack?.answerPaths.length ?? 0 },
-					)
-					.catch(() => undefined);
-				return { searchQuery, paths: found?.answerPack?.answerPaths ?? [] };
-			}),
-		).then((perQuery) => {
-			for (const { searchQuery, paths } of perQuery) {
-				for (const path of paths) {
-					this.evidenceOrigins.add({
-						query: searchQuery,
-						method: JIKJI_FIND_TOOL_NAME,
-						source: path,
-						content: "",
-					});
-				}
-			}
-			const files = [...new Set(interleave(perQuery.map((entry) => entry.paths)))];
-			this.jikjiStartingPoints = files.slice(0, this.limits.prefetch.jikjiPathLimit);
-		});
-	}
-
-	/**
 	 * Baseline local evidence for the fast answer. MinSync, every
 	 * Jev-selected datasource, and (when Jev selected it) one web search run for
 	 * every search query in parallel (MinSync itself queues per workspace), the
 	 * per-query hits are interleaved and deduplicated into one pool, and that
-	 * pool is reranked against the original question. Jikji is started here too
-	 * (see `discoverJikjiFiles`) but is not awaited and adds nothing to the pool.
+	 * pool is reranked against the original question.
 	 */
 	private async prefetchInitialRetrievalContext(
 		query: string,
@@ -3939,8 +3811,6 @@ export class AutoRAGAgent {
 		// whatever already returned plus the steer, instead of waiting on a slow source.
 		const signal = this.interactive.steerInterrupt.signal;
 		const retrieveOptions = { topK: this.limits.prefetch.minSyncTopK, scope: options.scope, signal };
-		this.jikjiStartingPoints = [];
-		this.jikjiDiscovery = this.discoverJikjiFiles(searchQueries);
 		// Queries only read the prebuilt MinSync index; an unbuilt workspace makes
 		// `minsync query` fail fast and this source contributes nothing.
 		const formatSearchQueries = (list: readonly string[]): string =>
@@ -4436,16 +4306,11 @@ export class AutoRAGAgent {
 		fastAnswer: string | undefined,
 		fastAnswerDelivered: boolean,
 		steers: readonly string[] = [],
-		jikjiStartingPoints: readonly string[] = [],
 		deferredBaseline?: string,
 	): string {
 		const limit = typeof options.topK === "number" ? ` Cite at most ${options.topK} sources.` : "";
 		const scope = options.scope ? ` Restrict scope to ${options.scope}.` : "";
 		const firstAnswer = formatFirstAnswerContext(fastAnswer, fastAnswerDelivered);
-		const jikjiBlock =
-			jikjiStartingPoints.length === 0
-				? ""
-				: `Jikji candidate files (unverified starting points):\n${jikjiStartingPoints.map((path) => `- ${path}`).join("\n")}\n\n`;
 		const baselineBlock =
 			deferredBaseline === undefined || deferredBaseline.trim() === ""
 				? ""
@@ -4462,7 +4327,6 @@ export class AutoRAGAgent {
 			`Original query: ${query}${limit}${scope}\n\n` +
 			`${firstAnswer}\n\n` +
 			formatSteerContext(steers) +
-			jikjiBlock +
 			baselineBlock +
 			`Goal: rigorously verify the answer against primary sources, fill any evidence gaps with your tools, resolve conflicts in favor of the freshest facts, and verify any numbers or dates with \`${CALCULATOR_TOOL_NAME}\`.\n\n` +
 			`${modeInstructions}`
@@ -4647,7 +4511,7 @@ export class AutoRAGAgent {
 				: await this.scanMirrorStaleness();
 			signal?.throwIfAborted();
 			progress = updateRefreshProgress(progress, {
-				phase: wants("datasources") ? "datasources" : wants("jikji") ? "jikji" : "finalizing",
+				phase: wants("datasources") ? "datasources" : "finalizing",
 				sourceFiles: { total: summary.scanned },
 				parsedCounts: {
 					scanned: summary.scanned,
@@ -4673,16 +4537,10 @@ export class AutoRAGAgent {
 			const datasources = wants("datasources") ? await this.indexDatasources(signal, emitProgress) : [];
 			if (wants("datasources")) {
 				progress = updateRefreshProgress(progress, {
-					phase: wants("jikji") || allMethods ? "jikji" : "finalizing",
+					phase: "finalizing",
 				});
 				writeRefreshProgress(this.workspaceProjectRoot, progress);
 			}
-			// A MinSync refresh also establishes Jikji's local discovery artifacts:
-			// both indexes are first-class parts of the default local corpus.
-			const jikji =
-				allMethods || wants("jikji") || wants("minsync")
-					? await this.executeJikjiPrepare({ ...opts?.jikjiPrepare, ...(signal === undefined ? {} : { signal }) })
-					: undefined;
 			signal?.throwIfAborted();
 			// On Windows, the bundled Everything instance indexes the same local
 			// roots by name so the agent can locate files instantly.
@@ -4716,9 +4574,6 @@ export class AutoRAGAgent {
 				this.configuredSearchPaths,
 				this.minSyncBinaryPath,
 			);
-			const jikjiDiagnostics = (jikji ?? [])
-				.map((result) => jikjiPrepareDiagnostic(result))
-				.filter((diag): diag is JikjiDiagnostic => diag !== undefined);
 			this.refreshState = {
 				...this.refreshState,
 				lastOutcome: "success",
@@ -4729,7 +4584,6 @@ export class AutoRAGAgent {
 					skipped: summary.skipped,
 				},
 				mirrorDiagnostics: summary.diagnostics,
-				jikjiDiagnostics,
 				minsync,
 				datasources,
 				everything,
@@ -4794,12 +4648,6 @@ export class AutoRAGAgent {
 					...fileSkippedDiagnostics(minsync?.filesFailed),
 					...everythingDiagnostics,
 					...fsearchDiagnostics,
-					...jikjiDiagnostics.map((d) => ({
-						code: d.code,
-						severity: d.severity,
-						message: d.message,
-						source: d.source,
-					})),
 				],
 				minsync: publicMinsync,
 				datasources,
@@ -4895,12 +4743,6 @@ export class AutoRAGAgent {
 			...staleDiagnostics.map(toSearchDiagnostic),
 			...(protocolDiagnostic === undefined ? [] : [protocolDiagnostic]),
 			...(await this.embeddingDiagnostics()),
-			...this.refreshState.jikjiDiagnostics.map((d) => ({
-				code: d.code,
-				severity: d.severity,
-				message: d.message,
-				source: d.source,
-			})),
 		];
 		for (const result of this.refreshState.datasources) {
 			diagnostics.push(...mapDatasourceDiagnostics(result.diagnostics));
@@ -4983,13 +4825,12 @@ export class AutoRAGAgent {
 	}
 
 	/**
-	 * Synchronous per-component readiness snapshot (minsync/jikji/datasources/everything).
+	 * Synchronous per-component readiness snapshot (minsync/datasources/everything/fsearch).
 	 * `minsync` is "ready" only after a successful sync wrote its cursor;
 	 * "configured" means the binary resolved but no index exists yet.
 	 */
 	refreshComponentStatus(): AutoRAGRefreshComponentStatus {
-		const status: { minsync?: string; jikji?: string; datasources?: string; everything?: string; fsearch?: string } =
-			{};
+		const status: { minsync?: string; datasources?: string; everything?: string; fsearch?: string } = {};
 		status.minsync = this.minSyncMethod.isBinaryMissing()
 			? "unavailable"
 			: this.refreshState.minsync?.ok === false
@@ -4997,12 +4838,6 @@ export class AutoRAGAgent {
 				: this.minSyncMethod.isReady()
 					? "ready"
 					: "configured";
-		if (this.jikjiClient !== undefined) {
-			// An informational diagnostic (a cloud root skipped on purpose) is not a degraded Jikji run.
-			status.jikji = this.refreshState.jikjiDiagnostics.some((diagnostic) => diagnostic.severity !== "info")
-				? "degraded"
-				: "configured";
-		}
 		if (this.datasourceSkills.length > 0) {
 			status.datasources = this.refreshState.datasources.some((result) => !result.ok) ? "degraded" : "configured";
 		}
@@ -5161,7 +4996,7 @@ export class AutoRAGAgent {
 
 	/**
 	 * Lightweight stat-only staleness scan used by status and when `refresh` is called with
-	 * methods that exclude parsed mirrors (e.g. only `datasources` or `jikji`).
+	 * methods that exclude parsed mirrors (e.g. only `datasources`).
 	 * Returns a zero-count `ParsedMirrorSyncResult` carrying fresh diagnostics
 	 * so the refresh result and status remain consistent.
 	 *
@@ -5297,294 +5132,6 @@ export class AutoRAGAgent {
 	 */
 	async stopFsearch(): Promise<void> {
 		await this.fsearchClient?.stop();
-	}
-
-	async prepareJikji(options?: JikjiPrepareOptions): Promise<readonly AutoRAGJikjiPrepareResult[] | undefined> {
-		const results = await this.executeJikjiPrepare(options);
-		return results?.map((result) => this.sanitizeJikjiPrepareResult(result));
-	}
-
-	/**
-	 * Build or incrementally update every root's Jikji index. Called only by
-	 * refresh/watch (and the explicit `prepareJikji()` API), never by a query:
-	 * `jikji prepare` reuses unchanged documents. Roots are submitted together
-	 * but `JikjiClient` runs them one at a time, because every root shares one
-	 * central SQLite file that fails with "database is locked" under concurrent
-	 * writers. Nested and duplicate roots are skipped: upstream rejects
-	 * overlapping roots and the outer root's index already covers them. A failed
-	 * or timed-out root is a degraded result (reported as a diagnostic), never a
-	 * rejection, so the refresh still finishes. `jikji.parseTimeout` /
-	 * `jikji.timeoutMs` / `jikji.prepareTimeoutMsPerFile` apply to every root.
-	 */
-	private async executeJikjiPrepare(
-		options: JikjiPrepareOptions = {},
-	): Promise<readonly JikjiPrepareResult[] | undefined> {
-		const client = this.jikjiClient;
-		if (client === undefined) return undefined;
-		const cloudRoots = await this.cloudRoots();
-		return Promise.all(
-			this.jikjiRoots.map(async (sourcePath): Promise<JikjiPrepareResult> => {
-				const scope = cloudScope(sourcePath, cloudRoots);
-				// Jikji's prepare pass opens file contents (it hashes them), which downloads a released
-				// placeholder and re-reads a network file; a root inside such a folder is skipped whole and the
-				// skip is reported.
-				if (scope.insideCloudRoot) {
-					return { ok: false, reason: "cloud-root-skipped", stdout: "", stderr: "", code: null };
-				}
-				// Cloud or network folders nested under the root are excluded by their relative path so jikji
-				// never walks them; measured with jikji 0.2.1: a relative multi-segment `--exclude` removes the
-				// whole subtree. The nested roots are canonical (a mount point is reported at its real path), so
-				// the root path they are made relative to is canonicalized too.
-				const canonicalSourcePath = canonicalPath(sourcePath);
-				const exclude = scope.nestedCloudRoots
-					.map((root) => relative(canonicalSourcePath, root.path).split(sep).join("/"))
-					.filter((pattern) => pattern !== "" && !pattern.startsWith(".."));
-				return client.prepare(sourcePath, { ...options, ...(exclude.length === 0 ? {} : { exclude }) });
-			}),
-		);
-	}
-
-	private sanitizeJikjiPrepareResult(result: JikjiPrepareResult): AutoRAGJikjiPrepareResult {
-		if (result.ok) {
-			return {
-				ok: true,
-				code: result.code,
-				diagnostics: [],
-			};
-		}
-		return {
-			ok: false,
-			reason: result.reason,
-			code: result.code,
-			diagnostics: [],
-		};
-	}
-
-	/**
-	 * Provider method for the jikji_find tool. Runs JikjiClient.find over all
-	 * configured search roots, normalizes answer paths against planned source
-	 * roots, and merges per-root answer packs using least-privilege
-	 * (restrictive-wins) semantics. Jikji policy metadata remains visible to the
-	 * model, but it does not gate the librarian's direct file-reading tools.
-	 */
-	async findJikji(
-		query: string,
-		opts?: { readonly topK?: number; readonly first?: boolean; readonly signal?: AbortSignal },
-	): Promise<JikjiFindProviderResult> {
-		if (this.jikjiClient === undefined) {
-			return { answerPack: undefined, policy: undefined, diagnostics: [], roots: [], perRoot: [] };
-		}
-		const sourceRoots = planJikjiSourceRoots(this.jikjiRoots);
-		const findOpts: JikjiFindOptions = {
-			topK: opts?.topK,
-			first: opts?.first,
-			...(opts?.signal === undefined ? {} : { signal: opts.signal }),
-		};
-		const diagnostics: JikjiDiagnostic[] = [];
-		const okPacks: { pack: JikjiAnswerPack; root: string }[] = [];
-		const searchResults = await Promise.all(
-			this.jikjiRoots.map(async (sourcePath) => ({
-				sourcePath,
-				...(await this.findJikjiRoot(this.jikjiClient!, sourcePath, query, findOpts)),
-			})),
-		);
-		for (const { sourcePath, pack, diagnostic } of searchResults) {
-			if (pack !== undefined) okPacks.push({ pack, root: sourcePath });
-			if (diagnostic !== undefined) diagnostics.push(diagnostic);
-		}
-
-		if (okPacks.length === 0) {
-			return { answerPack: undefined, policy: undefined, diagnostics, roots: this.jikjiRoots, perRoot: [] };
-		}
-
-		// Per-root policy summaries, captured BEFORE the least-privilege merge.
-		const perRoot: JikjiFindPerRootPolicy[] = okPacks.map((entry) => ({
-			root: entry.root,
-			handoffAction: entry.pack.handoffAction,
-			stopAfterFind: entry.pack.toolCallPolicy.stopAfterFind,
-			forbiddenTools: [...entry.pack.toolCallPolicy.forbiddenTools],
-			allowedFollowups: [...entry.pack.toolCallPolicy.allowedFollowups],
-			agentShouldNotRerank: entry.pack.agentShouldNotRerank,
-		}));
-
-		const policy = this.mergePolicy(okPacks.map((entry) => entry.pack));
-		const merged = this.mergeAnswerPacks(okPacks, sourceRoots, policy);
-		return { answerPack: merged, policy, diagnostics, roots: this.jikjiRoots, perRoot };
-	}
-
-	/**
-	 * One root's find, followed by jikji's recovery step. When `find` answers
-	 * `jikji_retry`, run the `discover` command it named with the proof it
-	 * issued for this root and rewritten query (re-running `find` with the proof
-	 * does not advance jikji, only `discover` does). One step per find: whatever
-	 * discover answers is final for the root, so the protocol cannot loop. A
-	 * failed discover drops the root and reports the CLI failure verbatim.
-	 */
-	private async findJikjiRoot(
-		client: JikjiClient,
-		sourcePath: string,
-		query: string,
-		findOpts: JikjiFindOptions,
-	): Promise<{ readonly pack?: JikjiAnswerPack; readonly diagnostic?: JikjiDiagnostic }> {
-		const found: JikjiFindResult = await client.find(sourcePath, query, findOpts);
-		if (!found.ok) {
-			const diagnostic = jikjiFindDiagnostic(found);
-			return diagnostic === undefined ? {} : { diagnostic };
-		}
-		const pack = found.answerPack;
-		if (pack.handoffAction !== "jikji_retry") return { pack };
-		const commands = pack.nextCommands ?? [];
-		if (pack.retry === undefined || (pack.maxJikjiRetries ?? 1) < 1) {
-			// Nothing runnable: keep jikji's own answer; flag a command we refused to run.
-			return commands.length > 0 ? { pack, diagnostic: jikjiUnusableRetryDiagnostic(commands) } : { pack };
-		}
-		const discovered = await client.discover(sourcePath, pack.retry, {
-			...(findOpts.signal === undefined ? {} : { signal: findOpts.signal }),
-		});
-		if (discovered.ok) return { pack: discovered.answerPack };
-		const diagnostic = jikjiDiscoverDiagnostic(discovered);
-		return diagnostic === undefined ? {} : { diagnostic };
-	}
-
-	/**
-	 * Merge per-root answer packs into one. Concatenates answer_paths/candidates
-	 * preserving per-root order; dedupes by normalized path. Does NOT cross-root
-	 * rerank when any root has agentShouldNotRerank=true.
-	 *
-	 * Honours `excludePaths` at the retrieval boundary: Jikji indexes the source
-	 * folders directly, bypassing the parsed mirror, so an excluded source still
-	 * appears in the on-disk `.jikji_agent_map.md`. Dropping excluded paths here
-	 * keeps them out of the agent-facing answer pack (the `jikji_find` tool and
-	 * the baseline prefetch) while leaving the shared map artifact complete.
-	 * Excluded paths remain reachable through direct file reads, as Jikji never
-	 * blocks source verification.
-	 */
-	private mergeAnswerPacks(
-		entries: readonly { pack: JikjiAnswerPack; root: string }[],
-		sourceRoots: readonly JikjiSourceRoot[],
-		policy: MergedJikjiPolicy,
-	): JikjiAnswerPack {
-		const excluded = new Set(this.excludePaths);
-		const seenPaths = new Set<string>();
-		const answerPaths: string[] = [];
-		const candidates: JikjiCandidate[] = [];
-		const evidencePack: JikjiEvidence[] = [];
-		const allPaths: string[] = [];
-
-		for (const entry of entries) {
-			// Root-provenance: normalize each entry's paths ONLY against that
-			// entry's ORIGIN root, so a relative path from root B never resolves
-			// against root A. If the origin root can't be resolved, skip the
-			// entry's paths entirely. Global dedupe by normalized path remains.
-			const originRoot = sourceRoots.find((sr) => sr.rootPath === resolve(entry.root));
-			if (originRoot === undefined) continue;
-			const originRoots = [originRoot];
-			for (const rawPath of entry.pack.answerPaths) {
-				const norm = normalizeJikjiAnswerPath(rawPath, originRoots);
-				if (norm !== undefined && !isPathExcluded(norm, excluded) && !seenPaths.has(norm)) {
-					seenPaths.add(norm);
-					answerPaths.push(norm);
-				}
-			}
-			for (const rawPath of entry.pack.paths) {
-				const norm = normalizeJikjiAnswerPath(rawPath, originRoots);
-				if (norm !== undefined && !isPathExcluded(norm, excluded) && !allPaths.includes(norm)) {
-					allPaths.push(norm);
-				}
-			}
-			for (const cand of entry.pack.candidates) {
-				const norm = normalizeJikjiAnswerPath(cand.path, originRoots);
-				if (norm !== undefined && !isPathExcluded(norm, excluded) && !candidates.some((c) => c.path === norm)) {
-					candidates.push({
-						path: norm,
-						nextRead: cand.nextRead,
-						...(cand.label !== undefined ? { label: cand.label } : {}),
-						...(cand.score !== undefined ? { score: cand.score } : {}),
-					});
-				}
-			}
-			for (const ev of entry.pack.evidencePack) {
-				const norm = normalizeJikjiAnswerPath(ev.path, originRoots);
-				if (norm !== undefined && !isPathExcluded(norm, excluded) && !evidencePack.some((e) => e.path === norm)) {
-					evidencePack.push({ path: norm, nextRead: ev.nextRead });
-				}
-			}
-		}
-
-		const confidence = mergeJikjiConfidence(entries.map((entry) => entry.pack.confidence));
-		// Concatenation preserves per-root candidate order; no cross-root rerank.
-		return {
-			answerPaths,
-			paths: allPaths,
-			candidates,
-			evidencePack,
-			handoffAction: policy.handoffAction,
-			toolCallPolicy: {
-				stopAfterFind: policy.stopAfterFind,
-				forbiddenTools: policy.forbiddenTools,
-				allowedFollowups: policy.allowedFollowups,
-			},
-			agentShouldNotRerank: policy.agentShouldNotRerank,
-			rawFallbackAllowed: policy.rawFallbackAllowed,
-			...(policy.maxRawFallbackCommands === undefined
-				? {}
-				: { maxRawFallbackCommands: policy.maxRawFallbackCommands }),
-			...(confidence !== undefined ? { confidence } : {}),
-		};
-	}
-
-	/**
-	 * Least-privilege (restrictive-wins) merge of per-root policies.
-	 * - forbiddenTools: UNION
-	 * - allowedFollowups: INTERSECTION
-	 * - stopAfterFind: OR
-	 * - agentShouldNotRerank: OR
-	 * - handoffAction: MOST RESTRICTIVE (direct_use < jikji_retry < raw_fallback_after_retry)
-	 * - rawFallbackAllowed: handoffAction===raw_fallback_after_retry and every root's raw_fallback_allowed
-	 * - maxRawFallbackCommands: MIN over the roots that report one
-	 */
-	private mergePolicy(packs: readonly JikjiAnswerPack[]): MergedJikjiPolicy {
-		const HANDOFF_RANK: Record<JikjiHandoffAction, number> = {
-			direct_use: 0,
-			jikji_retry: 1,
-			raw_fallback_after_retry: 2,
-		};
-		let handoff: JikjiHandoffAction = "raw_fallback_after_retry";
-		let stopAfterFind = false;
-		let agentShouldNotRerank = false;
-		const forbidden = new Set<string>();
-		let allowedFollowups: Set<string> | undefined;
-		for (const pack of packs) {
-			if (HANDOFF_RANK[pack.handoffAction] < HANDOFF_RANK[handoff]) {
-				handoff = pack.handoffAction;
-			}
-			stopAfterFind = stopAfterFind || pack.toolCallPolicy.stopAfterFind;
-			agentShouldNotRerank = agentShouldNotRerank || pack.agentShouldNotRerank;
-			for (const tool of pack.toolCallPolicy.forbiddenTools) forbidden.add(tool);
-			if (allowedFollowups === undefined) {
-				allowedFollowups = new Set(pack.toolCallPolicy.allowedFollowups);
-			} else {
-				const next = new Set<string>();
-				for (const f of pack.toolCallPolicy.allowedFollowups) {
-					if (allowedFollowups.has(f)) next.add(f);
-				}
-				allowedFollowups = next;
-			}
-		}
-		const rawFallbackAllowed =
-			handoff === "raw_fallback_after_retry" && packs.every((pack) => pack.rawFallbackAllowed);
-		const rawCommandLimits = packs.flatMap((pack) =>
-			pack.maxRawFallbackCommands === undefined ? [] : [pack.maxRawFallbackCommands],
-		);
-		return {
-			handoffAction: handoff,
-			stopAfterFind,
-			forbiddenTools: [...forbidden],
-			allowedFollowups: allowedFollowups ? [...allowedFollowups] : [],
-			agentShouldNotRerank,
-			rawFallbackAllowed,
-			...(rawCommandLimits.length === 0 ? {} : { maxRawFallbackCommands: Math.min(...rawCommandLimits) }),
-		};
 	}
 
 	/**

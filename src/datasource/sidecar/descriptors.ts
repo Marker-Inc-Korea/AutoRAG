@@ -1,67 +1,22 @@
-/**
- * Declarative description of a crawler's read-only SQLite schema. The sidecar
- * engine (index.ts) is crawler-agnostic: everything that differs between
- * slacrawl, telecrawl, wacrawl and discrawl is expressed here as SQL fragments.
- *
- * Every SQL fragment is a trusted constant authored in this file. User input
- * (the search query, workspace id) is only ever bound as a parameter.
- *
- * The crawler database is opened read-only and ATTACHed; the sidecar owns a
- * separate database file, so a crawler that rebuilds, migrates, purges or
- * vacuums its own file can never lose or corrupt sidecar state.
- */
-
 export interface CrawlerDescriptor {
 	readonly id: string;
-	/**
-	 * True when the crawler's own TOML config (`connector.configPath`) can relocate its archive via
-	 * `db_path`. The sidecar then follows that setting instead of assuming the default archive.
-	 */
 	readonly archivePathInConfig?: boolean;
-	/** `message_key` stored in the sidecar for each row; unique per message within one crawler DB. */
 	readonly keyExpression: string;
-	/**
-	 * Public chunk id for a stored key. MUST equal the id the crawler's CLI client derives for the
-	 * same message (see each skill's `parseHits`), so the retrieval merger deduplicates a message
-	 * found by both the CLI-backed and the sidecar methods.
-	 */
 	readonly chunkId: (key: string, metadata: Readonly<Record<string, string>>) => string;
-	/** FROM + JOINs exposing alias `m` (message-like row) and any lookup aliases used below. */
 	readonly fromClause: string;
-	/** Row visibility predicate: excludes soft-deleted rows. May reference a `:scope` parameter when `scopeColumn` is set. */
 	readonly liveWhere: string;
-	/** Column that the optional workspace/account scope filters on; omitted when the crawler has one account per DB. */
 	readonly scopeExpression?: string;
-	/** SQL returning the embeddable/displayed body of the row. */
 	readonly textExpression: string;
-	/** Optional extra text prepended to the embedding input (title, channel). */
 	readonly titleExpression?: string;
-	/** Seconds-since-epoch expression used for `publishedAt`; omitted when unknown. */
 	readonly epochSecondsExpression?: string;
-	/**
-	 * FTS5 relation joined to the message row. `joinOn` ties the FTS row to alias `m`;
-	 * `table` is the FTS table (also the argument to bm25()).
-	 */
 	readonly fts: {
 		readonly table: string;
 		readonly joinOn: string;
-		/**
-		 * Optional tokenizer-specific FTS tables the crawler maintains alongside the base index
-		 * (discrawl's `message_fts_<lang>`). Each table that exists in the attached archive is
-		 * searched and reciprocal-rank fused with the base table, so rows only the language
-		 * tokenizer can match still reach the lexical candidate list. Absent tables are ignored.
-		 */
 		readonly extraTables?: readonly { readonly table: string; readonly joinOn: string }[];
 	};
-	/** Extra result columns mapped into hit metadata: a SQL expression and the metadata key it fills. */
 	readonly metadata: readonly { readonly sql: string; readonly key: string }[];
-	/**
-	 * SQL for the chat/channel id and name the allowlist (`channels.ids/names`) matches. Pushed into the
-	 * row predicate, so excluded chats are never searched, embedded, or kept in the sidecar.
-	 */
 	readonly channelIdExpression: string;
 	readonly channelNameExpression: string;
-	/** Path-opaque label for the hierarchy: ["workspaces", ws, "channels", name] etc. */
 	readonly hierarchy: (metadata: Readonly<Record<string, unknown>>) => readonly string[];
 }
 
@@ -71,7 +26,6 @@ const slack: CrawlerDescriptor = {
 	id: "slack",
 	archivePathInConfig: true,
 	keyExpression: "m.channel_id || '|' || m.ts",
-	// slacrawl search emits no message id; the CLI client derives `<channel>-<ts with dots as dashes>`.
 	chunkId: (_key, metadata) => `${metadata.channelId ?? ""}-${(metadata.timestamp ?? "").replaceAll(".", "-")}`,
 	fromClause:
 		"messages m left join channels c on c.id = m.channel_id and c.workspace_id = m.workspace_id " +
@@ -100,7 +54,6 @@ const slack: CrawlerDescriptor = {
 	],
 };
 
-/** discrawl's FTS row refers to the stable Discord message id, independent of SQLite rowid. */
 export const discordDescriptor: CrawlerDescriptor = {
 	id: "discord",
 	keyExpression: "m.id",
@@ -114,9 +67,6 @@ export const discordDescriptor: CrawlerDescriptor = {
 	fts: {
 		table: "message_fts",
 		joinOn: "message_fts.message_id = m.id",
-		// discrawl's `search.lexical.languages` adds tokenizer-specific indexes; each is fused with
-		// the base index only when present, so a row the base tokenizer splits differently (for
-		// example an inflected Korean message) is still ranked lexically.
 		extraTables: [
 			{ table: "message_fts_ko", joinOn: "message_fts_ko.message_id = m.id" },
 			{ table: "message_fts_ja", joinOn: "message_fts_ja.message_id = m.id" },
@@ -149,12 +99,10 @@ export const discordDescriptor: CrawlerDescriptor = {
 	],
 };
 
-/** telecrawl and wacrawl share one message schema (`messages` + external-content `messages_fts` keyed by rowid). */
 function chatCrawler(id: string): CrawlerDescriptor {
 	return {
 		id,
 		keyExpression: "m.event_id",
-		// event_id is the archive's unique message id (msg_id is only unique per chat); the CLI clients use it too.
 		chunkId: (key) => key,
 		fromClause: "messages m",
 		liveWhere: "(m.deleted_at is null or m.deleted_at = 0)",
@@ -211,11 +159,60 @@ const teams: CrawlerDescriptor = {
 	],
 };
 
+const imessage: CrawlerDescriptor = {
+	id: "imessage",
+	keyExpression: "cast(m.source_rowid as text)",
+	chunkId: (key) => key,
+	fromClause:
+		"messages m " +
+		"left join (select message_rowid, min(chat_rowid) as chat_rowid from chat_messages where deleted_at is null group by message_rowid) cm on cm.message_rowid = m.source_rowid " +
+		"left join chats c on c.source_rowid = cm.chat_rowid and c.deleted_at is null " +
+		"left join handles h on h.source_rowid = m.handle_rowid and h.deleted_at is null",
+	liveWhere: "m.deleted_at is null and m.date_retracted = 0 and trim(coalesce(m.text, '')) <> ''",
+	textExpression: "m.text",
+	titleExpression:
+		"coalesce(nullif(trim(c.display_name), ''), nullif(trim(c.room_name), ''), nullif(trim(c.chat_identifier), ''), c.guid, '')",
+	epochSecondsExpression:
+		"case when m.date is null or m.date = 0 then null " +
+		"when abs(m.date) >= 100000000000000 then (cast(m.date as real) / 1000000000.0) + 978307200.0 " +
+		"when abs(m.date) >= 100000000000 then (cast(m.date as real) / 1000000.0) + 978307200.0 " +
+		"else cast(m.date as real) + 978307200.0 end",
+	fts: {
+		table: "messages_fts",
+		joinOn: "messages_fts.source_rowid = m.source_rowid",
+	},
+	metadata: [
+		{ sql: "case when cm.chat_rowid is not null then cast(cm.chat_rowid as text) else '' end", key: "chatId" },
+		{
+			sql: "coalesce(nullif(trim(c.display_name), ''), nullif(trim(c.room_name), ''), nullif(trim(c.chat_identifier), ''), c.guid, '')",
+			key: "chatName",
+		},
+		{
+			sql: "case when m.is_from_me != 0 then 'me' else coalesce(nullif(trim(h.handle), ''), nullif(trim(c.display_name), ''), '') end",
+			key: "senderName",
+		},
+		{ sql: "coalesce(m.service, '')", key: "service" },
+		{
+			sql:
+				"case when m.date is null or m.date = 0 then '' " +
+				"when abs(m.date) >= 100000000000000 then strftime('%Y-%m-%dT%H:%M:%SZ', (m.date / 1000000000) + 978307200, 'unixepoch') " +
+				"when abs(m.date) >= 100000000000 then strftime('%Y-%m-%dT%H:%M:%SZ', (m.date / 1000000) + 978307200, 'unixepoch') " +
+				"else strftime('%Y-%m-%dT%H:%M:%SZ', m.date + 978307200, 'unixepoch') end",
+			key: "timestamp",
+		},
+	],
+	channelIdExpression: "cast(cm.chat_rowid as text)",
+	channelNameExpression:
+		"coalesce(nullif(trim(c.display_name), ''), nullif(trim(c.room_name), ''), nullif(trim(c.chat_identifier), ''), c.guid, '')",
+	hierarchy: (metadata) => ["chats", str(metadata.chatName) ?? str(metadata.chatId) ?? "unknown"],
+};
+
 export const CRAWLER_DESCRIPTORS = {
 	slack,
 	telegram: chatCrawler("telegram"),
 	whatsapp: chatCrawler("whatsapp"),
 	teams,
+	imessage,
 	discord: discordDescriptor,
 	kakao,
 } as const satisfies Readonly<Record<string, CrawlerDescriptor>>;

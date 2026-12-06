@@ -18,13 +18,9 @@ export interface EvidenceContext {
 	readonly documentType?: string;
 	readonly documentArea?: string;
 	readonly evidenceType?: string;
-	/** Last line of the chunk in its parsed document; the first line is the ref's `lineNumber`. */
 	readonly lineEnd?: number;
-	/** First page of the chunk, measured by the parser; always set together with `pageEnd`. */
 	readonly pageStart?: number;
-	/** Last page of the chunk. */
 	readonly pageEnd?: number;
-	/** Article or heading the chunk sits in. */
 	readonly section?: string;
 	readonly confidence?: number;
 }
@@ -49,7 +45,6 @@ export interface CuratedResultRecord {
 	readonly createdAt: number;
 }
 
-/** A long-term lesson summarized from a batch of judged evidence about one kind of question. */
 export interface RetrievalInsight {
 	readonly id: string;
 	readonly clusterKey: string;
@@ -63,7 +58,6 @@ export interface RetrievalInsight {
 	updatedAt: number;
 }
 
-/** Summarizes one batch of judged evidence into insights. */
 export type InsightExtractor = (records: readonly JudgedEvidenceRecord[], now: number) => RetrievalInsight[];
 
 export interface MemoryWarning {
@@ -76,11 +70,9 @@ export interface MemorySchema {
 	readonly version: 5;
 	curatedResults: CuratedResultRecord[];
 	evidenceChunks: EvidenceChunkRecord[];
-	/** Every piece of evidence Jev judged to support the question it was cited for. Never evicted. */
 	judgedEvidence: JudgedEvidenceRecord[];
 	warnings: MemoryWarning[];
 	insights: RetrievalInsight[];
-	/** Ids of judged evidence not yet summarized into insights; summarized 100 at a time. */
 	pendingInsightEntries: string[];
 }
 
@@ -112,7 +104,6 @@ export interface SessionRecordInput {
 
 const MAX_WARNINGS = 50;
 const INSIGHT_BATCH_SIZE = 100;
-/** A cluster needs this many judged evidence records, from at least {@link MIN_INSIGHT_RUNS} search runs, to become an insight. */
 const MIN_INSIGHT_SUPPORT = 5;
 const MIN_INSIGHT_RUNS = 2;
 const MAX_CONTEXT_LABEL_LENGTH = 120;
@@ -157,7 +148,6 @@ function warningKey(warning: MemoryWarning): string {
 
 const warningSchema = z.object({ code: z.string(), message: z.string(), timestamp: z.number() });
 
-// v4 also stored the user's verdict and a remote-peer tag on each result; parsing drops both.
 const curatedResultSchema = z.object({
 	resultId: z.string(),
 	sessionId: z.string(),
@@ -198,7 +188,6 @@ const judgedEvidenceSchema = z.object({
 	createdAt: z.number(),
 });
 
-// v4 insights counted `supportingSignalCount`; they carry over as evidence counts.
 const insightSchema = z
 	.object({
 		id: z.string(),
@@ -232,7 +221,6 @@ const persistedSchema = z.object({
 	pendingInsightEntries: z.array(z.unknown()).optional(),
 });
 
-/** The items of a persisted list that match `schema`; a malformed item is dropped, never the whole file. */
 function parseItems<T>(schema: z.ZodType<T>, items: readonly unknown[] = []): T[] {
 	return items.flatMap((item) => {
 		const parsed = schema.safeParse(item);
@@ -240,7 +228,6 @@ function parseItems<T>(schema: z.ZodType<T>, items: readonly unknown[] = []): T[
 	});
 }
 
-/** Parse a memory file of either version into the current schema, or undefined when it is neither. */
 function parsePersisted(raw: unknown): MemorySchema | undefined {
 	const file = persistedSchema.safeParse(raw);
 	if (!file.success) return undefined;
@@ -323,7 +310,6 @@ function normalizeEvidenceChunkRecord(record: EvidenceChunkRecord): EvidenceChun
 		pageEnd: _pageEnd,
 		section: _section,
 		confidence: _confidence,
-		// Memory files written before #1692 carry this removed free-text field; drop it on load.
 		evidenceLocation: _evidenceLocation,
 		...base
 	} = record as EvidenceChunkRecord & { readonly evidenceLocation?: unknown };
@@ -365,12 +351,6 @@ function insightMatches(insight: RetrievalInsight, query: string): boolean {
 	return overlap >= Math.min(2, insightTokens.size) && overlap / insightTokens.size >= 0.6;
 }
 
-/**
- * Groups a batch of judged evidence by question topic and keeps the topics
- * that recur: enough evidence, from more than one search run, so one lucky
- * search does not become a lesson. The lesson names the methods and sources
- * that keep supplying evidence for that topic; it is advisory only.
- */
 function defaultInsightExtractor(records: readonly JudgedEvidenceRecord[], now: number): RetrievalInsight[] {
 	const clusters = new Map<
 		string,
@@ -427,12 +407,6 @@ function defaultInsightExtractor(records: readonly JudgedEvidenceRecord[], now: 
 		);
 }
 
-/**
- * Long-term retrieval memory: the evidence Jev judged to genuinely support the
- * question it was cited for, plus the curated results and evidence chunks of
- * past searches. Nothing is evicted; every 100 judged records are summarized
- * into long-term insights.
- */
 export class RetrievalMemory {
 	private readonly storagePath: string;
 	private readonly insightExtractor: InsightExtractor;
@@ -484,7 +458,6 @@ export class RetrievalMemory {
 		return this.data.judgedEvidence;
 	}
 
-	/** Everything judged during one conversation, oldest first. */
 	getConversationEvidence(conversationId: string): JudgedEvidenceRecord[] {
 		return this.data.judgedEvidence
 			.filter((record) => record.conversationId === conversationId)
@@ -518,7 +491,6 @@ export class RetrievalMemory {
 		}
 	}
 
-	/** Remember judged evidence. A record already stored under the same id is left as it was. */
 	recordJudgedEvidence(records: readonly JudgedEvidenceRecord[]): void {
 		const known = new Set(this.data.judgedEvidence.map((record) => record.id));
 		for (const record of records) {
@@ -573,10 +545,6 @@ export class RetrievalMemory {
 		});
 	}
 
-	/**
-	 * Fold what this instance added since it last loaded or saved into the file
-	 * as it is now, so processes saving independently never overwrite each other.
-	 */
 	private mergeWithPersisted(persisted: MemorySchema): MemorySchema {
 		const merged = cloneMemory(persisted);
 		const baselineResults = new Map(this.persistedData.curatedResults.map((record) => [record.resultId, record]));
@@ -670,11 +638,6 @@ export class RetrievalMemory {
 		return merged;
 	}
 
-	/**
-	 * Every full group of 100 pending judged records is summarized into
-	 * insights; the remainder waits for the next batch. A failing extractor never
-	 * blocks the save, and the batch it failed on is not retried.
-	 */
 	private summarizeCompleteBatches(): void {
 		const pending = this.data.pendingInsightEntries;
 		const completeBatchCount = Math.floor(pending.length / INSIGHT_BATCH_SIZE);

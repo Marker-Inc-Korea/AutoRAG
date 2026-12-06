@@ -2,35 +2,16 @@ import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "@earendil
 import { matchesKey } from "@earendil-works/pi-tui";
 import type { QueryRoute } from "./query-routing.ts";
 
-/**
- * Interactive / CLI / MCP route selection mode.
- *
- * - `auto` (default): Jev classifies each Turn-1 query into `local`, `organize`,
- *   `extra`, or `config`.
- * - `local`: explicit search / summarize mode — skips Jev's branch classification
- *   and runs the local + datasource retrieval pipeline directly.
- * - `organize`: explicit file-organization mode — skips Jev's branch classification
- *   and runs a direct file-organization turn with the packaged organize skill.
- * - `extra`: explicit direct-task / general-answer mode — skips Jev's branch
- *   classification and runs one tool-capable turn without retrieval.
- * - `config`: explicit AutoRAG configuration / automation mode — skips Jev's
- *   branch classification and runs a self-config turn with the setup skill.
- */
 export type RouteMode = "auto" | QueryRoute;
 
-/** Canonical order Ctrl+P cycles through when self-config is enabled. */
 export const ROUTE_MODES: readonly RouteMode[] = ["auto", "local", "organize", "extra", "config"];
 
-/** Route modes available when self-config (`config` branch) is disabled. */
 export const BASE_ROUTE_MODES: readonly RouteMode[] = ["auto", "local", "organize", "extra"];
 
-/** Default route mode for CLI, TUI, and MCP: Jev decides. */
 export const DEFAULT_ROUTE_MODE: RouteMode = "auto";
 
-/** Key that cycles the active route mode in the TUI. */
 export const ROUTE_MODE_CYCLE_KEY = "ctrl+p";
 
-/** Footer slot for the active route mode indicator. */
 export const ROUTE_MODE_STATUS_KEY = "autorag-route-mode";
 
 const ROUTE_MODE_ALIASES: Readonly<Record<string, RouteMode>> = {
@@ -64,13 +45,6 @@ const MODE_LABEL: Readonly<Record<RouteMode, string>> = {
 	config: "mode: config",
 };
 
-/**
- * Parse a route mode string case-insensitively.
- *
- * Accepts canonical values (`auto`, `local`, `organize`, `extra`, `config`) and
- * Dazzi-app / user-friendly aliases (`find`, `search`, `summarize`, `explore`,
- * `direct`, `automate`, `jev`). Returns `undefined` for unrecognized values.
- */
 export function parseRouteMode(value: unknown): RouteMode | undefined {
 	if (typeof value !== "string") return undefined;
 	const normalized = value.trim().toLowerCase();
@@ -78,11 +52,6 @@ export function parseRouteMode(value: unknown): RouteMode | undefined {
 	return ROUTE_MODE_ALIASES[normalized];
 }
 
-/**
- * Convert a {@link RouteMode} into the Turn-1 {@link QueryRoute} override passed
- * to `AutoRAGAgent.searchDocuments` / `searchDocumentsStream`. `auto` maps to
- * `undefined` so Jev performs branch routing as usual.
- */
 export function routeOverrideForMode(mode: RouteMode): QueryRoute | undefined {
 	return mode === "auto" ? undefined : mode;
 }
@@ -107,11 +76,6 @@ export function routeModeStatusLabel(mode: RouteMode): string {
 
 type RouteModeListener = (mode: RouteMode) => void;
 
-/**
- * Session-wide route mode state (`auto` or an explicit {@link QueryRoute}).
- * Shared across the TUI controls (`Ctrl+P` / `/mode`) and `AutoRAGAgent` so
- * switching mode takes effect immediately for the next submitted turn.
- */
 export class RouteModeController {
 	private current: RouteMode;
 	private readonly selfConfigEnabled: boolean;
@@ -156,14 +120,6 @@ export interface RouteModeControlsOptions {
 	readonly controller: RouteModeController;
 }
 
-/**
- * pi extension that displays the active route mode in the TUI footer and lets
- * the user switch between `auto` (Jev routing) and explicit routes (`local`,
- * `organize`, `extra`, `config`) via `Ctrl+P` or `/mode [auto|local|organize|extra|config]`.
- *
- * Uses `ui.onTerminalInput` to intercept `Ctrl+P` before pi's editor-global
- * `app.model.cycleForward` binding (which is reserved against `registerShortcut`).
- */
 export function createRouteModeControls(options: RouteModeControlsOptions): ExtensionFactory {
 	const { controller } = options;
 

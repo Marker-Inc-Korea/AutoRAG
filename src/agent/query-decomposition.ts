@@ -2,13 +2,10 @@ import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
 import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
 
-/** Hard cap on search queries one question may decompose into. */
 export const MAX_DECOMPOSED_QUERIES = 5;
 
-/** Prompt in, raw completion text out. The seam the decomposer calls. */
 export type DecompositionCompleter = (prompt: string) => Promise<string>;
 
-/** A pi-ai model plus the credential used only for decomposition calls. */
 export interface DecompositionModel {
 	readonly model: Model<Api>;
 	readonly apiKey?: string;
@@ -47,18 +44,11 @@ function parseJsonStrings(text: string): string[] | undefined {
 		try {
 			const parsed = stringsFrom(JSON.parse(text.slice(start, end + 1)));
 			if (parsed !== undefined) return parsed;
-		} catch {
-			// Not JSON in this bracket pair; try the next shape.
-		}
+		} catch {}
 	}
 	return undefined;
 }
 
-/**
- * Parse the model's reply into at most {@link MAX_DECOMPOSED_QUERIES} unique,
- * non-empty queries. Accepts `{"queries": [...]}`, a bare array (optionally
- * fenced or wrapped in prose), or one query per line as a last resort.
- */
 export function parseDecomposedQueries(text: string): string[] {
 	const candidates =
 		parseJsonStrings(text) ??
@@ -79,17 +69,11 @@ export function parseDecomposedQueries(text: string): string[] {
 	return queries;
 }
 
-/**
- * Decompose one question into up to {@link MAX_DECOMPOSED_QUERIES} search
- * queries. A reply with no usable query falls back to the original question,
- * so the caller always has something to search.
- */
 export async function decomposeQuery(complete: DecompositionCompleter, query: string): Promise<string[]> {
 	const queries = parseDecomposedQueries(await complete(buildDecompositionPrompt(query)));
 	return queries.length > 0 ? queries : [query];
 }
 
-/** Completer over a pi-ai model: one user turn, minimal thinking, short output. */
 export function createModelDecompositionCompleter(
 	target: DecompositionModel,
 	signal?: AbortSignal,

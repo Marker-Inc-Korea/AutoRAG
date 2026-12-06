@@ -4,38 +4,17 @@ import { BackendError, type BackendRequest, type BackendResponse, type JevBacken
 import { type TSchema, Type } from "typebox";
 import { wireQuestionKeys } from "../cloud/jev-backend.ts";
 
-/**
- * The decision model's fallback: a small chat LLM (sLLM) answering Jev's typed questions. It is
- * used only when the session check finds Jev unavailable. A chat model's probabilities are its own
- * estimate, not a calibrated decision head, so a session on it is reported as degraded.
- *
- * Every request builds its own answer format: a tool whose arguments are one required key per
- * question (the wire-safe key of its id), holding `yes` for a yes/no question or one named
- * probability per option or level for a choice or score question, plus a confidence. The tool asks
- * for JSON-schema constrained sampling, which providers that support it enforce; the prompt carries
- * the same format as an example reply for the rest. The reply is read from the tool call, or else
- * from the JSON the text holds, leniently. Answers that are missing or malformed are asked again
- * once, alone; whatever is still unanswered then goes back to Jev's engine as unanswered, and the
- * answers that were read are kept.
- */
-
-/** The small LLM and the credential used only for fallback decisions. */
 export interface SllmDecisionModel {
 	readonly model: Model<Api>;
 	readonly apiKey?: string;
 }
 
-/** `jev.backend` value, and the backend name, of the small LLM deciding in Jev's place. */
 export const SLLM_BACKEND = "sllm";
 
-/** The tool the small LLM answers through. */
 export const SLLM_DECISION_TOOL_NAME = "submit_decisions";
 
-/** A chat model takes longer than a decision head; one attempt gets this long. */
 const TIMEOUT_MS = 30_000;
-/** Room for the whole reply: a few dozen tokens per question, with reasoning off. */
 const MAX_TOKENS = 4096;
-/** Requests per call: the first, and one more for the answers it left out or got wrong. */
 const ATTEMPTS = 2;
 
 const SYSTEM_PROMPT = [
@@ -47,11 +26,9 @@ const SYSTEM_PROMPT = [
 
 type BackendQuestion = BackendRequest["questions"][number];
 
-/** One question as this request sends it: the wire-safe key, and the fields its answer must name. */
 interface Asked {
 	readonly question: BackendQuestion;
 	readonly key: string;
-	/** choice: option labels; score: level indexes as strings; noul: empty. */
 	readonly labels: readonly string[];
 }
 
@@ -70,7 +47,6 @@ function labelsOf(question: BackendQuestion): string[] {
 
 const probability = (description: string) => Type.Number({ description });
 
-/** The answer object one question must get, every field required. */
 function answerSchema(asked: Asked): TSchema {
 	const confidence = probability("How sure you are of this answer, from 0 to 1.");
 	if (asked.question.type === "noul") {
@@ -89,7 +65,6 @@ function answerSchema(asked: Asked): TSchema {
 	);
 }
 
-/** The tool for exactly these questions: one required answer key per question. */
 function decisionTool(asked: readonly Asked[]): Tool {
 	return {
 		name: SLLM_DECISION_TOOL_NAME,
@@ -106,7 +81,6 @@ function decisionTool(asked: readonly Asked[]): Tool {
 	};
 }
 
-/** The question as the small LLM reads it. */
 function describeQuestion(asked: Asked): Record<string, unknown> {
 	const { question, key } = asked;
 	switch (question.type) {
@@ -140,7 +114,6 @@ function describeQuestion(asked: Asked): Record<string, unknown> {
 	}
 }
 
-/** A reply in the exact format, with even probabilities: the shape is the point, not the numbers. */
 function exampleReply(asked: readonly Asked[]): string {
 	const answers = Object.fromEntries(
 		asked.map((entry) => {
@@ -170,7 +143,6 @@ function promptFor(state: BackendRequest["state"], asked: readonly Asked[]): str
 	].join("\n");
 }
 
-/** A number a chat model wrote: numbers, numeric strings, and percentages (as fractions) are read. */
 function readNumber(value: unknown): number | undefined {
 	let parsed: number | undefined;
 	if (typeof value === "number") parsed = value;
@@ -181,7 +153,6 @@ function readNumber(value: unknown): number | undefined {
 	return parsed !== undefined && Number.isFinite(parsed) ? parsed : undefined;
 }
 
-/** A probability in [0, 1]. */
 function readProbability(value: unknown): number | undefined {
 	const parsed = readNumber(value);
 	return parsed === undefined ? undefined : Math.min(1, Math.max(0, parsed));
@@ -192,7 +163,6 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 		: undefined;
 }
 
-/** Parse JSON a chat model wrote: fences, surrounding prose, and trailing commas are tolerated. */
 function parseLooseJson(text: string): unknown {
 	const unfenced = text.replace(/```(?:json)?/giu, "");
 	const start = unfenced.indexOf("{");
@@ -202,14 +172,11 @@ function parseLooseJson(text: string): unknown {
 	for (const candidate of [body, body.replace(/,\s*([}\]])/gu, "$1")]) {
 		try {
 			return JSON.parse(candidate);
-		} catch {
-			// try the next repair
-		}
+		} catch {}
 	}
 	return undefined;
 }
 
-/** The answer map a reply carries, by wire key: the tool call's `answers`, else the text's JSON. */
 function replyAnswers(message: AssistantMessage): Record<string, unknown> {
 	const call = message.content.find((part) => part.type === "toolCall" && part.name === SLLM_DECISION_TOOL_NAME);
 	const reply =
@@ -218,18 +185,15 @@ function replyAnswers(message: AssistantMessage): Record<string, unknown> {
 			: parseLooseJson(message.content.map((part) => (part.type === "text" ? part.text : "")).join(""));
 	const root = asRecord(reply);
 	if (root === undefined) return {};
-	// A reply that drops the `answers` wrapper is the answer map itself.
 	return asRecord(root.answers) ?? root;
 }
 
-/** Shares scaled to sum to one, negatives dropped; undefined when they carry no mass. */
 function normalized(shares: readonly number[]): number[] | undefined {
 	const clamped = shares.map((share) => Math.max(0, share));
 	const total = clamped.reduce((sum, share) => sum + share, 0);
 	return total > 0 ? clamped.map((share) => share / total) : undefined;
 }
 
-/** One question's answer, or undefined when the reply's entry is missing or malformed. */
 function readAnswer(asked: Asked, entry: unknown): RawAnswer | undefined {
 	const answer = asRecord(entry);
 	if (answer === undefined) return undefined;
@@ -258,7 +222,6 @@ function readAnswer(asked: Asked, entry: unknown): RawAnswer | undefined {
 	};
 }
 
-/** The small-LLM fallback behind jev-use's backend contract. */
 export class SllmDecisionBackend implements JevBackend {
 	readonly name = SLLM_BACKEND;
 	private readonly target: SllmDecisionModel;
@@ -294,7 +257,6 @@ export class SllmDecisionBackend implements JevBackend {
 			throw new BackendError(this.name, "the small LLM's replies held no usable decision answers");
 		}
 		return {
-			// A question still unanswered gets no entry, and jev-use hands it back as unanswered.
 			answers: asked.map((entry) => answers.get(entry.key)) as RawAnswer[],
 			model: `${model.provider}/${model.id}`,
 			latencyMs: Date.now() - started,
@@ -302,7 +264,6 @@ export class SllmDecisionBackend implements JevBackend {
 		};
 	}
 
-	/** One request for `pending`: its own tool and example, temperature 0, reasoning off. */
 	private async ask(state: BackendRequest["state"], pending: readonly Asked[]): Promise<AssistantMessage> {
 		const { model, apiKey } = this.target;
 		const message = await completeSimple(

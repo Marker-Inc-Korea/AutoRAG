@@ -26,8 +26,16 @@ export const DEFAULT_DAZZI_VLM_MODEL_ID = "z-ai/glm-5.3-flash";
  */
 export const DEFAULT_DAZZI_QUERY_DECOMPOSITION_MODEL_ID = "openai/gpt-6-luna";
 
-/** Default audio/video transcription model served by Dazzi Models (`/v1/audio/transcriptions`). */
 export const DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID = "qwen/qwen3-asr-1.7b";
+
+export const DEFAULT_DAZZI_IMAGE_MODEL_ID = "gpt-image-2.6-flare";
+
+export const DAZZI_IMAGE_MODEL_IDS = [
+	"gpt-image-2.6-flare",
+	"gpt-image-2.6-sunburst",
+	"gpt-image-2.5-flare",
+	"gpt-image-2.5-sunburst",
+] as const;
 
 /** Server root, e.g. `https://api.dazziapp.com`. The API lives under `<root>/v1`. */
 export const DEFAULT_BASE_URL = "https://api.dazziapp.com";

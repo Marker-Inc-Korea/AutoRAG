@@ -42,12 +42,10 @@ export interface AutomationServiceOptions {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly selfCommand?: readonly string[];
 	readonly exec?: ServiceCommandExec;
-	/** How long install waits for the daemon to hold its lock. Default 15000. */
 	readonly waitForRunningMs?: number;
 }
 
 export interface AutomationServiceInstallResult extends AutomationServiceDescriptor {
-	/** Whether the daemon was observed running before install returned. */
 	readonly running: boolean;
 }
 

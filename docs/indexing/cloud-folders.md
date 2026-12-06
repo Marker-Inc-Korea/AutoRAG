@@ -9,7 +9,7 @@ This page explains how AutoRAG treats cloud sync folders, network shares, and vi
 
 ## How cloud and network folders are treated
 
-AutoRAG treats every location that is not a local, physical volume as a folder it must not open on its own: a cloud sync folder, a network share, or a virtual filesystem. A refresh reads each such file once — a cloud placeholder is downloaded within the budget below, a network file is read over the wire — releases the cloud placeholder it downloaded, and takes the file's dupey fingerprint on that same read. The Jikji `prepare` pass and the dupey exact-duplicate scan open file contents themselves, so both are kept away from these folders.
+AutoRAG treats every location that is not a local, physical volume as a folder it must not open on its own: a cloud sync folder, a network share, or a virtual filesystem. A refresh reads each such file once — a cloud placeholder is downloaded within the budget below, a network file is read over the wire — releases the cloud placeholder it downloaded, and takes the file's dupey fingerprint on that same read. The dupey exact-duplicate scan opens file contents itself, so it is kept away from these folders.
 
 Every refresh detects this machine's non-physical roots from directory metadata only, never from file contents. A helper that fails (no `mount`, no `xattr`, an unmounted share) contributes no roots rather than failing the refresh. Both sides of every comparison are canonicalized, so a mount macOS reports at its real path still matches the search root the user configured.
 
@@ -28,7 +28,6 @@ Every refresh detects this machine's non-physical roots from directory metadata 
 
 Behaviour:
 
-- Jikji is never run over a search root that is a cloud or network folder (or lies inside one): the root is skipped whole and reported once as the informational `jikji-cloud-root-skipped` diagnostic, and its documents are already indexed through the parsed mirror. A folder nested under a search root is excluded from the Jikji run by its relative path (`--exclude`).
 - dupey never scans a search root inside such a folder and excludes a nested one by its name (`--exclude-dir`). Files in these folders join the exact-duplicate exclusion through stored fingerprints.
 - A network file is read normally: no download budget and no release.
 - A cloud or network file is read once per change and fingerprinted on that same read; an unchanged file is never read again.

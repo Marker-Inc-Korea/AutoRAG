@@ -1,7 +1,4 @@
-/**
- * URL fetch/render pipeline — self-contained module backing the future
- * `web_fetch` agent tool. Ported from oh-my-pi (MIT licensed).
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 
 export { type BinaryFetchResult, type ConvertResult, convertBinaryPayload, fetchBinary } from "./convert.ts";
 export {

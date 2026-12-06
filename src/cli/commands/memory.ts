@@ -9,19 +9,8 @@ import type { CommandContext } from "./types.ts";
 
 const USAGE = "Usage: autorag memory <inspect|export-ltr> [--output <dir>] [--valid-fraction <0..1>]";
 
-/** Share of the newest runs held out for validation when `--valid-fraction` is omitted. */
 const DEFAULT_VALID_FRACTION = 0.2;
 
-/**
- * `autorag memory inspect` — render a path-opaque snapshot of the retrieval
- * memory (judged evidence, curated results, evidence chunks, insights).
- * Model-free. The memory file is resolved from config and loaded read-only;
- * only the rendered schema is emitted, never the storage path.
- *
- * `autorag memory export-ltr --output <dir>` — turn the learning-to-rank log
- * beside the memory file into LightGBM LambdaRank files (see
- * docs/retrieval/learning-to-rank.md). Model-free and read-only on the log.
- */
 export async function runMemory(ctx: CommandContext): Promise<number> {
 	const subcommand = ctx.positionals[0];
 	if (subcommand === "export-ltr") return exportLtr(ctx);
@@ -64,7 +53,6 @@ function exportLtr(ctx: CommandContext): number {
 	try {
 		const config = resolveConfig({ flags: ctx.flags, cwd: ctx.cwd });
 		const logPath = rankingLogPath(config.memoryPath);
-		// Exporting never creates the log: no searches yet is an empty dataset, not a new file in the user's home.
 		let runs: Parameters<typeof buildLtrDataset>[0] = [];
 		let skippedRecords = 0;
 		if (existsSync(logPath)) {

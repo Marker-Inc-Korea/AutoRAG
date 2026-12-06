@@ -53,12 +53,6 @@ import {
 	probeVideoDuration,
 } from "./video-frames.ts";
 
-/**
- * Binary/compound document extensions that cannot be read or grepped directly as UTF-8 text.
- * Reading any of these through `read` transparently serves its parsed markdown mirror (with
- * line/page metadata) when one exists, and avoids downloading cloud placeholders or dumping
- * binary bytes into the model context.
- */
 const PARSED_DOCUMENT_READ_EXTENSIONS = new Set([
 	".pdf",
 	".hwp",
@@ -76,7 +70,6 @@ const PARSED_DOCUMENT_READ_EXTENSIONS = new Set([
 	".eml",
 ]);
 
-/** Korean statute headings (`제5조(…)`, `제2장 …`) and markdown headings (matches `chunk-location.ts`). */
 const ARTICLE_LINE = /^제\s*\d+(?:의\d+)?\s*[조장절관](?:\s|\(|$)/u;
 const MARKDOWN_HEADING = /^#{1,6}\s+(.+?)\s*#*$/u;
 const MAX_SECTION_CHARS = 80;
@@ -87,7 +80,6 @@ const GREP_MAX_LINE_LENGTH = 500;
 export interface ParsedMirrorMapperOptions {
 	readonly workspaceRoot: string;
 	readonly searchPaths: readonly string[];
-	/** Optional override for cloud roots; a file inside a cloud root prefers its mirror on `read` too. */
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
 }
 
@@ -96,9 +88,7 @@ export interface MirrorFileMapping {
 	readonly virtualPath: string;
 	readonly mirrorPath: string;
 	readonly pagesMirrorPath: string;
-	/** Staged visual-extraction mirror path when the file has visually-rich pages extracted. */
 	readonly visualMirrorPath?: string;
-	/** True when the original source file exists and has a strictly newer mtime than the staged mirror. */
 	readonly stale: boolean;
 }
 
@@ -134,15 +124,10 @@ export interface MirrorLineLocation {
 export interface ParsedMirrorMapper {
 	readonly filesRoot: string;
 	readonly sourceRoots: readonly SourceRoot[];
-	/** Resolve an original local file path to its staged `.md` mirror, if it exists under searchPaths. */
 	toMirrorFile(sourceFile: string): MirrorFileMapping | undefined;
-	/** Resolve a file, directory, or omitted/workspace path to the matching mirror target. */
 	toMirrorTarget(requestedPath: string | undefined, cwd?: string): MirrorTarget | undefined;
-	/** Reverse-map a path inside `.autorag/minsync/files` back to its real OS source path. */
 	toSourcePath(mirrorFilePath: string): MirrorSourceResolution | undefined;
-	/** Measure the page (layout-only) and nearest section heading for a 1-based line in a mirror file. */
 	locateLine(mirrorFilePath: string, lineNumber: number, lineEnd?: number): MirrorLineLocation | undefined;
-	/** True when `sourcePath` lies inside a known cloud or network root. */
 	isUnderCloudRoot(sourcePath: string): Promise<boolean>;
 }
 
@@ -213,31 +198,19 @@ function isMirrorStale(sourcePath: string, mirrorPath: string): boolean {
 	}
 }
 
-/**
- * Whether `read` should prefer the parsed markdown mirror over the original file.
- * Parsed document formats (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML) are binary or structured
- * containers that raw text reading cannot inspect meaningfully; plain text, code, and images
- * continue reading from the original file (unless the original is a cloud placeholder).
- */
 export function shouldPreferMirrorForRead(filePath: string): boolean {
 	return PARSED_DOCUMENT_READ_EXTENSIONS.has(extname(filePath).toLowerCase());
 }
 
-/**
- * Adapt a user/model glob written for original filenames (e.g. `*.pdf`, `contracts/**\/*.hwp`)
- * so it matches the mirror tree where every staged document is named `<original>.md`.
- */
 export function rewriteMirrorGlob(glob: string): string {
 	const cleaned = glob.replace(/^(!?)(?:\.\/)+/, "$1");
 	if (cleaned.length === 0) return cleaned;
 	const negated = cleaned.startsWith("!");
 	const body = negated ? cleaned.slice(1) : cleaned;
-	// Globs ending with a wildcard or directory slash already match `<anything>.md`.
 	if (body.endsWith("*") || body.endsWith("/")) return cleaned;
 	return `${negated ? "!" : ""}${body}.md`;
 }
 
-/** Companion glob matching supplementary visual-extraction mirrors (`<original>.autorag-visual.md`). */
 export function rewriteVisualMirrorGlob(glob: string): string {
 	const cleaned = glob.replace(/^(!?)(?:\.\/)+/, "$1");
 	if (cleaned.length === 0) return cleaned;
@@ -257,7 +230,6 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		realRoot: safeRealpath(root.rootPath),
 		prefixSegment: root.prefix.replace(/^\/+/, ""),
 	}));
-	// Longest containing root wins when one search root is nested under another.
 	const bySpecificity = [...bindings].sort((a, b) => b.resolvedRoot.length - a.resolvedRoot.length);
 	const byPrefix = new Map(bindings.map((binding) => [binding.prefixSegment, binding]));
 
@@ -308,7 +280,6 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		if (!isDirectoryPath(filesRoot)) return undefined;
 		const trimmed = requestedPath?.trim();
 		if (trimmed === undefined || trimmed === "" || trimmed === ".") {
-			// When cwd is inside a search root, narrow to that directory; otherwise search the whole mirror corpus.
 			if (cwd !== undefined) {
 				const cwdOwner = findOwner(cwd);
 				if (cwdOwner !== undefined) {
@@ -326,7 +297,6 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		}
 
 		const abs = resolveUserPath(trimmed, cwd ?? workspaceRoot);
-		// Explicit workspace root searches the entire parsed corpus across all searchPaths.
 		if (abs === workspaceRoot || safeRealpath(abs) === safeRealpath(workspaceRoot)) {
 			const wsOwner = findOwner(abs);
 			if (wsOwner === undefined) {
@@ -337,7 +307,6 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		const owner = findOwner(abs);
 		if (owner === undefined) return undefined;
 
-		// Check mirror directory first when the requested path is a directory (or corresponds to a mirror dir).
 		const rel = relative(owner.binding.resolvedRoot, owner.resolved);
 		const mirrorDir =
 			rel === "" ? join(filesRoot, owner.binding.prefixSegment) : join(filesRoot, owner.binding.prefixSegment, rel);
@@ -414,9 +383,6 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		for (let index = lineNumber - 1; index >= 0 && section === undefined; index -= 1) {
 			section = sectionLabel(doc.lines[index] ?? "");
 		}
-		// Blank separator lines between pages are not in any page span; narrow the range to
-		// non-blank content lines when computing layout pages so surrounding blank context lines
-		// never erase a valid page number.
 		let contentStart = lineNumber;
 		let contentEnd = Math.min(lineEnd, doc.lines.length);
 		while (contentStart < contentEnd && (doc.lines[contentStart - 1]?.trim() ?? "") === "") contentStart += 1;
@@ -475,23 +441,16 @@ function resolveRipgrepBinary(override?: string): string | undefined {
 			if (isRegularFile(candidate)) return candidate;
 		}
 	}
-	// Check pi's managed tool bin directory (where pi downloads rg if not on PATH).
 	try {
 		const piBinDir = join(getAgentDir(), "bin");
 		for (const name of names) {
 			const candidate = join(piBinDir, name);
 			if (isRegularFile(candidate)) return candidate;
 		}
-	} catch {
-		// Ignore if agent dir cannot be resolved.
-	}
+	} catch {}
 	return undefined;
 }
 
-/**
- * Pure-JS fallback for searching mirror markdown files when `rg` is not installed.
- * Supports literal/regex, ignoreCase, context lines, per-file cap, and overall limit.
- */
 function runJsMirrorGrep(options: {
 	readonly mapper: ParsedMirrorMapper;
 	readonly target: MirrorTarget;
@@ -617,7 +576,6 @@ function compileSimpleGlob(glob: string): (relPosix: string, fileName: string) =
 	const negated = glob.startsWith("!");
 	const pattern = negated ? glob.slice(1) : glob;
 	const hasSlash = pattern.includes("/");
-	// Convert simple glob (*, **, ?, {a,b}) into a RegExp.
 	let regexStr = "^";
 	for (let i = 0; i < pattern.length; i += 1) {
 		const ch = pattern[i] as string;
@@ -885,7 +843,6 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 		};
 	}
 
-	// Group contiguous blocks per file so each match block registers one clean evidence id with context.
 	const blocks: {
 		readonly mirrorPath: string;
 		readonly sourcePath: string;
@@ -912,49 +869,79 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 	const traceResults: SearchDocumentRetrievalTraceResult[] = [];
 	let linesTruncated = false;
 
-	for (const [blockIndex, block] of blocks.entries()) {
-		if (!matchedSources.has(block.sourcePath)) {
-			matchedSources.add(block.sourcePath);
-			if (isMirrorStale(block.sourcePath, block.mirrorPath)) staleSources.add(block.sourcePath);
+	const groupedBySource = new Map<string, typeof blocks>();
+	for (const block of blocks) {
+		const list = groupedBySource.get(block.sourcePath);
+		if (list !== undefined) list.push(block);
+		else groupedBySource.set(block.sourcePath, [block]);
+	}
+
+	let globalBlockIndex = 0;
+	for (const [sourcePath, fileBlocks] of groupedBySource) {
+		if (!matchedSources.has(sourcePath)) {
+			matchedSources.add(sourcePath);
+			const firstMirrorPath = fileBlocks[0]?.mirrorPath;
+			if (firstMirrorPath !== undefined && isMirrorStale(sourcePath, firstMirrorPath)) {
+				staleSources.add(sourcePath);
+			}
 		}
-		const firstLine = block.rows[0]?.lineNumber ?? 1;
-		const lastLine = block.rows[block.rows.length - 1]?.lineNumber ?? firstLine;
-		const matchedRows = block.rows.filter((row) => row.isMatch);
-		const matchStart = matchedRows[0]?.lineNumber ?? firstLine;
-		const matchEnd = matchedRows[matchedRows.length - 1]?.lineNumber ?? lastLine;
-		const loc = options.mapper.locateLine(block.mirrorPath, matchStart, matchEnd);
-		const snippet = block.rows.map((row) => row.text).join("\n");
-		const evidenceId = options.ledger?.register({
-			method: "grep",
-			source: block.sourcePath,
-			content: snippet,
-			lineNumber: firstLine,
-			lineEnd: lastLine,
-			...(loc?.pageStart !== undefined && loc?.pageEnd !== undefined
-				? { pageStart: loc.pageStart, pageEnd: loc.pageEnd }
-				: {}),
-			...(loc?.section !== undefined ? { section: loc.section } : {}),
-		});
-		traceResults.push({
-			source: block.sourcePath,
-			excerpt: snippet.slice(0, 400),
-			score: 1 / (blockIndex + 1),
-		});
-		const locLabel = describeLocation({
-			...(loc?.pageStart !== undefined ? { pageStart: loc.pageStart, pageEnd: loc.pageEnd } : {}),
-			...(loc?.section !== undefined ? { section: loc.section } : {}),
-		});
-		const headerParts = [
-			...(evidenceId !== undefined ? [`[${evidenceId}]`] : []),
-			block.sourcePath,
-			...(locLabel !== undefined ? [`(${locLabel})`] : []),
-		];
-		outputLines.push(headerParts.join(" "));
-		for (const row of block.rows) {
-			const { text, wasTruncated } = truncateLine(row.text, GREP_MAX_LINE_LENGTH);
-			if (wasTruncated) linesTruncated = true;
-			const sepChar = row.isMatch ? ":" : "-";
-			outputLines.push(`  L${row.lineNumber}${sepChar} ${text}`);
+
+		const isGroupedFile = fileBlocks.length > 1;
+		if (isGroupedFile) outputLines.push(sourcePath);
+		let prevLocLabel: string | undefined;
+
+		for (const block of fileBlocks) {
+			const blockIndex = globalBlockIndex++;
+			const firstLine = block.rows[0]?.lineNumber ?? 1;
+			const lastLine = block.rows[block.rows.length - 1]?.lineNumber ?? firstLine;
+			const matchedRows = block.rows.filter((row) => row.isMatch);
+			const matchStart = matchedRows[0]?.lineNumber ?? firstLine;
+			const matchEnd = matchedRows[matchedRows.length - 1]?.lineNumber ?? lastLine;
+			const loc = options.mapper.locateLine(block.mirrorPath, matchStart, matchEnd);
+			const snippet = block.rows.map((row) => row.text).join("\n");
+			const evidenceId = options.ledger?.register({
+				method: "grep",
+				source: block.sourcePath,
+				content: snippet,
+				lineNumber: firstLine,
+				lineEnd: lastLine,
+				...(loc?.pageStart !== undefined && loc?.pageEnd !== undefined
+					? { pageStart: loc.pageStart, pageEnd: loc.pageEnd }
+					: {}),
+				...(loc?.section !== undefined ? { section: loc.section } : {}),
+			});
+			traceResults.push({
+				source: block.sourcePath,
+				excerpt: snippet.slice(0, 400),
+				score: 1 / (blockIndex + 1),
+			});
+			const locLabel = describeLocation({
+				...(loc?.pageStart !== undefined ? { pageStart: loc.pageStart, pageEnd: loc.pageEnd } : {}),
+				...(loc?.section !== undefined ? { section: loc.section } : {}),
+			});
+			if (isGroupedFile) {
+				const showLoc = locLabel !== undefined && locLabel !== prevLocLabel;
+				const subHeaderParts = [
+					...(evidenceId !== undefined ? [`[${evidenceId}]`] : []),
+					...(showLoc ? [`(${locLabel})`] : []),
+				];
+				if (subHeaderParts.length > 0) outputLines.push(`  ${subHeaderParts.join(" ")}`);
+				prevLocLabel = locLabel;
+			} else {
+				const headerParts = [
+					...(evidenceId !== undefined ? [`[${evidenceId}]`] : []),
+					block.sourcePath,
+					...(locLabel !== undefined ? [`(${locLabel})`] : []),
+				];
+				outputLines.push(headerParts.join(" "));
+			}
+			const lineIndent = isGroupedFile ? "    " : "  ";
+			for (const row of block.rows) {
+				const { text, wasTruncated } = truncateLine(row.text, GREP_MAX_LINE_LENGTH);
+				if (wasTruncated) linesTruncated = true;
+				const sepChar = row.isMatch ? ":" : "-";
+				outputLines.push(`${lineIndent}L${row.lineNumber}${sepChar} ${text}`);
+			}
 		}
 	}
 
@@ -1056,7 +1043,6 @@ export interface ParsedMirrorToolsExtensionOptions {
 	readonly ledger?: EvidenceLedger;
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
 	readonly rgPath?: string;
-	/** Configured datasource skills whose parsed mirrors/archives can be grepped via `/<datasourceId>` or `/datasources`. */
 	readonly datasourceSkills?: readonly DatasourceSkill[];
 }
 
@@ -1067,19 +1053,13 @@ const textResult = (text: string): { content: [{ type: "text"; text: string }]; 
 
 const clock = (seconds: number): string => formatVideoTime(seconds);
 
-/** An optional tool argument the model left out: absent, `null`, or an empty string. */
 const given = (value: unknown): unknown => (value === null || value === "" ? undefined : value);
 
-/** The model behind this run takes images, or nothing says it does not. */
 function modelAcceptsImages(ctx: unknown): boolean {
 	const input = (ctx as { model?: { input?: readonly string[] } } | undefined)?.model?.input;
 	return input === undefined || input.includes("image");
 }
 
-/**
- * `read` on an audio file. The model cannot hear, and there is no transcript, so the bytes would only fill its context
- * with noise: say so, give the length, and keep the citation so the search hit's time range can still be cited.
- */
 async function readAudioNote(
 	abs: string,
 	params: { readonly start?: unknown; readonly duration?: unknown },
@@ -1120,10 +1100,6 @@ async function readAudioNote(
 	);
 }
 
-/**
- * `read` on a video: still frames of one time range, as images the model looks at. The bytes of a video are no use
- * as text, and the index only holds embeddings of 30 s windows, so a search hit names a range and this opens it.
- */
 async function readVideoRange(
 	abs: string,
 	params: { readonly start?: unknown; readonly duration?: unknown; readonly frames?: unknown },
@@ -1201,19 +1177,6 @@ async function readVideoRange(
 	return { content, details: undefined };
 }
 
-/**
- * pi extension that transparently routes `grep` and `read` through AutoRAG's parsed markdown mirror
- * (`.autorag/minsync/files`) when targeting configured search folders or parsed document formats:
- *
- * - `grep`: searches the local parsed markdown mirror with ripgrep — covering PDF, HWP/HWPX, DOCX,
- *   XLSX, PPTX, EML and plain text in milliseconds without touching cloud placeholders, maps results
- *   back to original absolute paths with page/section locations, and registers `[eN]` ids in the
- *   run's EvidenceLedger. Paths outside `searchPaths` or without mirrors fall back to pi's native `grep`.
- * - `read`: serves the parsed markdown mirror (with line/page/section header and `[eN]` id) for
- *   parsed document formats (PDF, HWP, DOCX, XLSX, PPTX, EML) and for cloud-hosted files that have a
- *   mirror, so `grep` → `read(offset=L#)` works seamlessly without dumping binary bytes or hydrating
- *   cloud placeholders. Plain text, code, and images fall back to pi's native `read`.
- */
 export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExtensionOptions): ExtensionFactory {
 	const mapper = createParsedMirrorMapper({
 		workspaceRoot: options.workspaceRoot,
@@ -1289,8 +1252,6 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 				const cwd = ctx?.cwd || options.workspaceRoot;
 				const target = mapper.toMirrorTarget(params.path, cwd);
 				if (target !== undefined) {
-					// For a single non-document plain-text file whose original is newer than its mirror (and not in a cloud root),
-					// prefer raw grep so newly edited text files are never missed.
 					if (
 						target.kind === "file" &&
 						!shouldPreferMirrorForRead(target.mapping.sourcePath) &&
@@ -1361,7 +1322,6 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 						const textBlock = mirrorResult.content.find((item) => item.type === "text");
 						if (textBlock !== undefined && textBlock.type === "text") {
 							const startLine = params.offset ? Math.max(1, Math.floor(params.offset)) : 1;
-							// Strip pi's trailing continuation/truncation footer before counting displayed content lines.
 							const contentBody = textBlock.text.replace(
 								/\n\n\[(?:Showing lines|(?:\d+) more lines)[^\]]*\]$/u,
 								"",
@@ -1401,8 +1361,6 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 						}
 						return mirrorResult;
 					}
-					// Local standalone image with a Stage-2 visual/OCR mirror: read the real image pixels via pi's native
-					// reader AND append the OCR/VLM mirror excerpt with an [eN] citation id so both vision and text reasoning work.
 					if (mapping.visualMirrorPath !== undefined && isRegularFile(mapping.visualMirrorPath)) {
 						const imageResult = await baseRead.execute(toolCallId, params, signal, onUpdate, ctx);
 						try {
@@ -1422,9 +1380,7 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 									content: [...imageResult.content, { type: "text" as const, text: `${header}\n${excerpt}` }],
 								};
 							}
-						} catch {
-							// Keep native image read result when visual mirror cannot be read.
-						}
+						} catch {}
 						return imageResult;
 					}
 				}
@@ -1437,9 +1393,6 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 	};
 }
 
-/**
- * Helper for tests and diagnostics: returns the basename label of a mirror file's original path.
- */
 export function displaySourceName(sourcePath: string): string {
 	return basename(sourcePath);
 }

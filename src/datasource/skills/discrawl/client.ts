@@ -31,15 +31,6 @@ import type {
 } from "./types.ts";
 import { DEFAULT_DISCRAWL_BINARY, DEFAULT_DISCRAWL_MAX_BUFFER_BYTES, DEFAULT_DISCRAWL_TIMEOUT_MS } from "./types.ts";
 
-/**
- * Environment keys that would hand the CLI a Discord *user* token. Automating
- * a user account violates Discord's Community Guidelines (rule 14) and can
- * result in account termination, so these are rejected before spawn rather
- * than forwarded.
- *
- * No Discord credential is forwarded at all: AutoRAG reads discrawl's native
- * archive, and the CLI owns its own authentication.
- */
 const USER_TOKEN_KEYS: ReadonlySet<string> = new Set([
 	"discord_user_token",
 	"discord_token",
@@ -47,7 +38,6 @@ const USER_TOKEN_KEYS: ReadonlySet<string> = new Set([
 	"discord_account_token",
 ]);
 
-/** `discrawl --json attachments --all` prints about 1 KB per row; a large archive outgrows the 1 MiB default. */
 const ATTACHMENT_LIST_MAX_BUFFER_BYTES = 256 * 1024 * 1024;
 const SAFE_INHERITED_ENV_KEYS = new Set(["HOME", "LANG", "LC_ALL", "PATH", "TMPDIR", "TMP", "TEMP", "INL_CACHE_DIR"]);
 const SAFE_DISCRAWL_ENV_PREFIX = "DISCRAWL_";
@@ -75,16 +65,6 @@ type SpawnRequest = {
 	readonly cwd?: string;
 };
 
-/**
- * Thin external `discrawl` CLI wrapper. Every method spawns the `discrawl`
- * binary as a child process, parses JSON from stdout, and returns a
- * discriminated ok/fail union. No method throws for expected failures (missing
- * binary, rejected user token, CLI nonzero exit, timeout, oversized output, or
- * invalid JSON). The client never opens the Discord archive database directly.
- *
- * `--json` is a *global* discrawl flag and must precede the subcommand;
- * `discrawl search --json` is rejected by the CLI as an unknown flag.
- */
 export class DiscrawlClient {
 	private readonly options: DiscrawlOptions;
 	constructor(options: DiscrawlOptions = {}) {
@@ -166,12 +146,6 @@ export class DiscrawlClient {
 		return data === undefined ? toFailure(result, "invalid-shape") : ok(data, result);
 	}
 
-	/**
-	 * Imports new messages from the local Discord Desktop cache through
-	 * `discrawl wiretap`. AutoRAG never drives discrawl's bot sync — that path
-	 * belongs to the CLI, which owns its own credential — so no Discord token is
-	 * involved in an AutoRAG refresh.
-	 */
 	async sync(signal?: AbortSignal): Promise<DiscrawlSyncResult> {
 		const result = await this.runJson(["wiretap"], signal);
 		if (!result.ok) return toFailure(result);
@@ -206,11 +180,6 @@ export class DiscrawlClient {
 		return hits === undefined ? toFailure(result, "invalid-shape") : searchOk(hits, result);
 	}
 
-	/**
-	 * Lists every archived attachment with discrawl's fetch bookkeeping. `configPath` is the
-	 * attachments-only config that points discrawl's `cache_dir` at AutoRAG's attachments folder; it
-	 * replaces the operator/managed config for this call only.
-	 */
 	async listAttachments(
 		configPath: string,
 		guildId?: string,
@@ -225,7 +194,6 @@ export class DiscrawlClient {
 		return rows === undefined ? toFailure(result, "invalid-shape") : ok(rows, result);
 	}
 
-	/** Downloads the attachments of one message into the config's `cache_dir` while their signed links live. */
 	async fetchAttachments(
 		configPath: string,
 		messageId: string,
@@ -263,7 +231,6 @@ export class DiscrawlClient {
 		});
 	}
 
-	/** Runs with an explicit `--config` and no embedding runtime: attachment commands never embed. */
 	private async runWithConfig(
 		configPath: string,
 		args: readonly string[],
@@ -287,12 +254,6 @@ export function discrawlWorkspace(options: DiscrawlOptions): string | undefined 
 	return options.workspacePath;
 }
 
-/**
- * Global discrawl flags. discrawl exposes `--config` as a global option and
- * AutoRAG never forces an AutoRAG-managed config on it — without an explicit
- * `configPath`, discrawl uses its own default store
- * (`~/Library/Application Support/discrawl` on macOS).
- */
 function commonArgs(options: DiscrawlOptions, useManagedConfig: boolean): readonly string[] {
 	if (options.configPath !== undefined) return ["--config", options.configPath];
 	const workspace = options.workspacePath ?? options.root;
@@ -415,11 +376,6 @@ function parseManagedEmbedding(config: string): { provider?: string; model?: str
 	};
 }
 
-/**
- * The child gets an allowlisted environment plus, for a remote embedding endpoint, exactly the one variable
- * the operator's `minSync.embedder.apiKeyEnv` names: discrawl reads its bearer token from the variable its
- * managed config points at, and no other credential in the parent environment reaches it.
- */
 function controlledEnv(
 	configuredEnv: Readonly<Record<string, string | undefined>> | undefined,
 	embedding?: DiscrawlEmbeddingRuntime,
@@ -453,7 +409,6 @@ function findUserTokenKey(env: NodeJS.ProcessEnv): string | undefined {
 	return undefined;
 }
 
-/** Path-opaque stderr replacement (the raw Node error leaks the binary path). */
 function describeSpawnFailure(reason: "binary-missing" | "spawn-error"): string {
 	return reason === "binary-missing"
 		? "the discrawl binary could not be found"
@@ -481,7 +436,6 @@ function parseJsonObject(stdout: string): Record<string, unknown> | undefined {
 	return parsed as Record<string, unknown>;
 }
 
-/** `doctor` and `embed` emit `key=value` lines rather than JSON. */
 function parseKeyValueLines(stdout: string): Record<string, string> {
 	const out: Record<string, string> = {};
 	for (const line of stdout.split("\n")) {
@@ -595,7 +549,6 @@ function normalizeEmbed(raw: Record<string, string>): DiscrawlEmbedInfo | undefi
 	};
 }
 
-/** `discrawl --json attachments` prints an array of rows (`null` when nothing matched). */
 function normalizeAttachmentRows(stdout: string): readonly DiscrawlAttachmentRow[] | undefined {
 	let parsed: unknown;
 	try {
@@ -658,11 +611,6 @@ function normalizeFetchStats(raw: Record<string, unknown>): DiscrawlAttachmentFe
 	};
 }
 
-/**
- * `discrawl --json search` emits either an array of hits or an object wrapping
- * one under `results`/`messages`/`hits`. Both shapes are accepted; anything
- * else is reported as invalid rather than silently returning no hits.
- */
 function normalizeHits(stdout: string): readonly DiscrawlSearchHit[] | undefined {
 	const trimmed = stdout.trim();
 	if (trimmed.length === 0) return [];
@@ -672,8 +620,6 @@ function normalizeHits(stdout: string): readonly DiscrawlSearchHit[] | undefined
 	} catch {
 		return undefined;
 	}
-	// discrawl prints a bare `null` for a search that matched nothing. That is an
-	// empty result, not a malformed answer, so it must not become a search failure.
 	if (parsed === null) return [];
 	const rows = Array.isArray(parsed)
 		? parsed
@@ -737,11 +683,6 @@ function toFailure(result: ProcessResult, reason?: DiscrawlFailure["reason"]): D
 	};
 }
 
-/**
- * discrawl stderr reaches the operator as the CLI wrote it — paths included,
- * because that is what makes a failed archive lookup debuggable. Only the length
- * is bounded so one runaway process cannot flood a diagnostic.
- */
 function boundDiagnosticText(value: string): string {
 	if (value.length === 0) return "";
 	return value.trim().slice(0, 4000);

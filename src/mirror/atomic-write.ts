@@ -12,22 +12,15 @@ const DEFAULT_RENAME_RETRIES = 5;
 const DEFAULT_RENAME_BACKOFF_MS = 25;
 
 export interface RenameRetryOptions {
-	/** Retries after the first attempt. Default 5, so six attempts in total. */
 	readonly retries?: number;
-	/** First wait in milliseconds; it doubles each retry (25/50/100/200/400 by default). */
 	readonly backoffMs?: number;
 }
 
-/** True for a rename error that a short wait can clear (`EPERM`, `EACCES`, `EBUSY`). */
 export function isRetryableRenameError(error: unknown): boolean {
 	if (typeof error !== "object" || error === null || !("code" in error)) return false;
 	return typeof error.code === "string" && Object.hasOwn(RETRYABLE_RENAME_CODES, error.code);
 }
 
-/**
- * `renameSync` that waits and retries while the destination is transiently held (see
- * {@link RETRYABLE_RENAME_CODES}). Any other error, and the last retryable one, is rethrown unchanged.
- */
 export function renameWithRetry(from: string, to: string, options: RenameRetryOptions = {}): void {
 	const retries = options.retries ?? DEFAULT_RENAME_RETRIES;
 	const backoffMs = options.backoffMs ?? DEFAULT_RENAME_BACKOFF_MS;
@@ -47,13 +40,6 @@ function sleepSync(milliseconds: number): void {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 }
 
-/**
- * Write `content` to `path` through a sibling temp file and an atomic rename.
- * A destination that stays held through every rename retry is overwritten in place instead: replacing by
- * rename needs delete rights on the destination, writing to an existing file does not.
- * On any other failure the temp file is removed before the error is rethrown, so a full
- * disk or an I/O error never leaves `*.tmp` orphans in the mirror.
- */
 export function writeFileAtomic(path: string, content: string): void {
 	mkdirSync(dirname(path), { recursive: true });
 	const tmp = `${path}.${randomUUID()}.tmp`;
@@ -69,9 +55,7 @@ export function writeFileAtomic(path: string, content: string): void {
 	} catch (error) {
 		try {
 			rmSync(tmp, { force: true });
-		} catch {
-			// Best effort: the original write error is the one worth reporting.
-		}
+		} catch {}
 		throw error;
 	}
 }

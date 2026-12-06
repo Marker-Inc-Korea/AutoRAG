@@ -45,7 +45,7 @@ Check `--config`, `AUTORAG_CONFIG`, `$AUTORAG_HOME/config.json`, or
 
 - `searchPaths`, `workspacePath`, and `memoryPath`
 - `model.provider`, `model.id`, `model.api`, `model.baseUrl`, `model.apiKeyEnv`
-- `bm25`, `minSync`, and `jikji`
+- `bm25` and `minSync`
 - `limits` (retrieval, baseline-prefetch, and model-facing candidate caps)
 - `datasources` and `ui`
 
@@ -173,36 +173,17 @@ replace the implicit `~/.autorag/config.json`. Legacy cwd
 
 ### Retrieval defaults
 
-MinSync and Jikji are enabled by default. Leave them enabled unless the
+MinSync is enabled by default. Leave it enabled unless the
 user explicitly asks otherwise. Indexing never happens while answering: a
 question only reads indexes that `autorag refresh` (or `autorag watch`) built,
 so run a refresh after setup and whenever documents change. A never-refreshed
-workspace still answers, but without MinSync/Jikji evidence.
+workspace still answers, but without MinSync evidence.
 
-Refresh (never a query) auto-installs the binaries: MinSync installs a verified
+Refresh (never a query) auto-installs the MinSync binary: a verified
 GitHub release into `<workspace>/.autorag/bin` (`minSync.autoInstall` defaults
-to true), and Jikji installs the pinned `jikji-cli` 0.2.1 through cargo (`jikji.autoInstall`
-defaults to true; requires the Rust toolchain). A `jikji` older than 0.2.0 on PATH
-or in the cache is skipped and replaced by that build on refresh. Set `"autoInstall": false` only
+to true). Set `"autoInstall": false` only
 when managing the binary yourself. Refresh is incremental: MinSync syncs only
-changed parsed mirrors, and `jikji prepare` reuses unchanged documents. Jikji
-roots prepare one at a time (they share one central SQLite file that rejects
-concurrent writers). A search root nested inside, or duplicating, another root
-is skipped for Jikji because the outer root's index already covers it.
-
-Jikji keeps its prepared corpus (search index, parsed text, wiki, routes) in one
-central store, not inside your documents: `<OS data dir>/jikji/index.sqlite`
-plus `<OS data dir>/jikji/roots/<id>/` (macOS `~/Library/Application Support`,
-Linux `$XDG_DATA_HOME` or `~/.local/share`, Windows `%LOCALAPPDATA%`; override
-with the `JIKJI_DATA_DIR` environment variable). The only file `refresh` adds
-inside an approved document root is the `.jikji_agent_map.md` guide. Tell the
-user that before the first `refresh`, and never delete or edit Jikji's central
-store by hand; removing it only forces a full Jikji re-prepare on the next
-refresh. Jikji 0.1.x wrote a `<root>/.jikji` directory instead; such a
-leftover is now unused and safe for the user to delete. Jikji 0.2.0 and newer
-refuse to index a root nested inside, or containing, an already indexed root
-(`prepare root overlaps existing indexed root`), which is why overlapping search
-roots are collapsed to the outermost one before Jikji runs.
+changed parsed mirrors.
 
 Exact duplicate exclusion is enabled by default. AutoRAG invokes the external
 `dupey` CLI before parsed-mirror indexing, keeps the newest filesystem copy for
@@ -343,17 +324,15 @@ resolution.
 | `minSyncTopK` | 50 | MinSync semantic default `topK` |
 | `minSyncScopedQueryTopK` | 100 | MinSync fetch cap applied when a scope narrows the query |
 | `toolDescriptionInstanceScopes` | 8 | Instance scopes listed in one datasource tool description |
-| `prefetch.jikjiTopK` | 10 (30 with a rerank model) | Jikji find candidate count |
 | `prefetch.minSyncTopK` | 10 (100 with a rerank model) | MinSync retrieve candidate count |
 | `prefetch.datasourceTopK` | 10 (20 with a rerank model) | Hits requested from each selected datasource |
-| `prefetch.jikjiPathLimit` | 100 | Max Jikji answer paths rendered into the baseline |
 | `prefetch.sectionLimit` | 100 | Max results rendered per baseline section |
 
 ```json
 {
   "limits": {
     "mergedEvidenceCeiling": 1000,
-    "prefetch": { "jikjiTopK": 12, "sectionLimit": 30 }
+    "prefetch": { "minSyncTopK": 100, "sectionLimit": 30 }
   }
 }
 ```
@@ -361,11 +340,11 @@ resolution.
 The baseline renders each prefetched result's full chunk content (not a
 per-result excerpt) so the model can see where the hit came from. Bound baseline
 size with `prefetch.sectionLimit` / `prefetch.minSyncTopK` /
-`prefetch.datasourceTopK` / `prefetch.jikjiPathLimit`, not with a per-result
+`prefetch.datasourceTopK`, not with a per-result
 content truncation.
 
 The `prefetch.*TopK` defaults depend on reranking. Reranking is opt-in and runs
-only when `rerank.model` names a model; then the pool is wide (Jikji 30, MinSync
+only when `rerank.model` names a model; then the pool is wide (MinSync
 100, each datasource 20) and the reranker picks the best. Without it (the
 default) each source contributes its own top 10 to the first answer. An explicit
 value always wins.
@@ -443,7 +422,7 @@ A datasource setup UI is not shipped in this build — do not recommend it for d
 setup. Configure datasources directly in trusted config, wizard-style:
 
 1. Probe every datasource for setup feasibility before asking the user
-   anything: the backing CLI exists (`lazykatok`, `discrawl`, `slacrawl`,
+   anything: the backing CLI exists (`lazykatok`, `imsgcrawl`, `discrawl`, `slacrawl`,
    `wacrawl`, `telecrawl`, `teamscrawl`, `notcrawl`, `mailcrawl`, `wombat`, `lark-cli`) and its
    local store or archive is present. CLI-backed datasources own their own
    archive, index, and authentication, so environment credentials (such as bot
@@ -465,7 +444,7 @@ setup. Configure datasources directly in trusted config, wizard-style:
    skipped.
 
 Datasource skills belong in trusted config. Builtin
-template names are `kakao`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
+template names are `kakao`, `imessage`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
 `clawgallery`, `notion`, `github`, `github-gist`,
 `mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, and `wombat`. Config keys may be connection
 aliases with `"type": "<template>"`. Unknown names are skipped with an
@@ -575,9 +554,9 @@ autorag search "summarize the collection" --top-k 3 --json --debug
   performs one live completion probe.
 - `health --skip-probes` is only for intentionally offline validation and does
   not prove live provider access.
-- `refresh` syncs parsed mirrors, MinSync, Jikji, configured datasources, and
-  on Windows the bundled Everything file-name index. `--method <csv>` may
-  deliberately narrow it (`parsed,minsync,datasources,jikji,everything,all`).
+- `refresh` syncs parsed mirrors, MinSync, configured datasources, and
+  native file-name indexes. `--method <csv>` may
+  deliberately narrow it (`parsed,minsync,datasources,everything,fsearch,all`).
 - Use `refresh --force` for a full resync only when incremental refresh is not
   enough. Keep destructive reset/rebuild operations scoped to workspace
   `.autorag` indexes, never source documents.

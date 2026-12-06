@@ -1,18 +1,3 @@
-/**
- * Manual QA for the bundled Windows Everything integration. Run on a real
- * Windows host from the repository root:
- *
- *   bun scripts/manual-qa/run-qa-everything-windows.ts
- *
- * It uses the vendored portable Everything + ES, a temporary corpus with
- * Korean and space-containing names, and the real AutoRAGAgent:
- *   1. refresh --method everything starts a private user-level instance and indexes the corpus
- *   2. everything_search finds files by Korean name, ext:, path, folder kind, regex, sort
- *   3. a file created after indexing is found (live folder monitoring)
- *   4. the instance runs un-elevated, without the Everything service, with only the corpus folder indexed
- *   5. the agent tool is registered and the system prompt carries the Everything section
- * It prints one JSON evidence object and exits non-zero on any failed check.
- */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,13 +29,11 @@ const agent = new AutoRAGAgent({
 	workspacePath: workspace,
 	memoryPath: join(workspace, "memory.json"),
 	minSync: { autoInstall: false },
-	jikji: false,
 	webSearch: false,
 });
 const instance = new EverythingClient({ root: workspace, folders: [] }).instanceName;
 
 try {
-	// The system prompt lists exactly the registered tools as `- **name**:` lines.
 	const systemPrompt = agent.getSystemPrompt();
 	check("tool registered", systemPrompt.includes(`- **${EVERYTHING_SEARCH_TOOL_NAME}**:`), EVERYTHING_SEARCH_TOOL_NAME);
 	check(
@@ -121,9 +104,6 @@ try {
 		"ini flags",
 	);
 
-	// Privilege-free probe (works from a standard Medium-integrity session).
-	// A UAC prompt or `-admin` relaunch would replace the direct child with a
-	// consent.exe/elevated relaunch, so the instance must be AutoRAG's own child.
 	const processInfo = execFileSync(
 		"powershell",
 		[

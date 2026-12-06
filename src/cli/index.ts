@@ -9,7 +9,6 @@ import type { CommandContext } from "./commands/types.ts";
 import { renderError } from "./output.ts";
 import { readPackageVersion } from "./version.ts";
 
-/** Flags that were renamed: the old spelling is still accepted and sets the new flag. */
 const DEPRECATED_FLAG_ALIASES: Readonly<Record<string, string>> = { "sync-hister": "sync-nogon" };
 
 const BOOLEAN_FLAGS = new Set([
@@ -35,7 +34,6 @@ const BOOLEAN_FLAGS = new Set([
 	"draft",
 	"logout",
 	"no-browser",
-	/** Deprecated spelling of `sync-nogon` (Nogon was Hister until v0.22.0). */
 	"sync-hister",
 ]);
 const VALUE_FLAGS = new Set([
@@ -159,7 +157,7 @@ Commands:
 
 Setup:
   autorag init --search-paths /path/to/docs,/path/to/notes   # choose folders
-  autorag refresh                                            # parsed + MinSync + datasources + Jikji
+  autorag refresh                                            # parsed + MinSync + datasources + name search
   autorag watch --once                                       # single index refresh tick (cron)
   autorag search "your question"                             # curated answer
 
@@ -178,7 +176,7 @@ Global flags:
   --power <any|ac>     For watch: with ac, index only while plugged in (overrides refresh.schedule.power)
   --window <HH:MM-HH:MM>    For watch: index only inside this local-time window (repeatable)
   --days <csv>         For watch: index only on these weekdays (mon,tue,...)
-  --method <csv>       For refresh/index: minsync,parsed,datasources,jikji,everything,fsearch,all
+  --method <csv>       For refresh/index: minsync,parsed,datasources,everything,fsearch,all
   --skip-probes        For health: skip the network completion probe (auth checks still run)
   --timeout-ms <n>     For health: per-probe timeout in ms (default 10000)
   --version, -V        Print the package version
@@ -339,7 +337,6 @@ export async function main(argv: readonly string[]): Promise<number> {
 	}
 	if (flags.help === true || command === undefined || command === "help") {
 		if (command === "lite") {
-			// Defer to lite dispatch for subcommand-specific help.
 		} else {
 			process.stdout.write(commandUsage(command) ?? USAGE);
 			return 0;
@@ -368,9 +365,6 @@ export async function main(argv: readonly string[]): Promise<number> {
 		process.stderr.write(`${renderError(error, { json, debug })}\n`);
 		return 1;
 	} finally {
-		// MinSync's in-process model runs native threads that would keep the process alive after its answer
-		// is on stdout. Unload it here, where every command is covered; an `inl serve` daemon is its own
-		// process and is left to stop itself when idle.
 		await releaseEmbedders();
 	}
 }

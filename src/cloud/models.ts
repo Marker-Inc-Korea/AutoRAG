@@ -3,31 +3,22 @@ import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 import { DAZZI_INPUT_LIMITS, MODELS_PATH, normalizeBaseUrl } from "./config.ts";
 import { DazziHttpError, DazziOAuthError, extractErrorPayload } from "./errors.ts";
 
-/** Used when the server omits `context_window` / `max_output_tokens`. */
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
 export const DEFAULT_MAX_TOKENS = 16_384;
 
 export interface FetchModelsOptions {
-	/** Server root, e.g. `https://api.dazziapp.com`. */
 	baseUrl: string;
-	/** Bearer token from the stored `/login` credential. */
 	apiKey: string;
 	signal?: AbortSignal;
 	fetchImpl?: typeof fetch;
 }
 
-/** Pick the bearer token out of a stored Pi credential. */
 export function resolveCredentialKey(credential: Credential | undefined): string | undefined {
 	if (credential === undefined) return undefined;
 	const value = credential.type === "oauth" ? credential.access : credential.key;
 	return typeof value === "string" && value !== "" ? value : undefined;
 }
 
-/**
- * `GET <root>/v1/models` -> Pi chat model definitions.
- *
- * Pricing is USD per million tokens, matching Pi's cost model directly.
- */
 export async function fetchModels(options: FetchModelsOptions): Promise<ProviderModelConfig[]> {
 	const doFetch = options.fetchImpl ?? fetch;
 	let response: Response;
@@ -56,7 +47,6 @@ export async function fetchModels(options: FetchModelsOptions): Promise<Provider
 	return mapServerModels(body);
 }
 
-/** Map a failed `/v1/models` response; 401 means the token is invalid or revoked. */
 export function mapModelsError(status: number, body: unknown): DazziHttpError {
 	const payload = extractErrorPayload(body);
 	if (status === 401) {
@@ -74,7 +64,6 @@ export function mapModelsError(status: number, body: unknown): DazziHttpError {
 	});
 }
 
-/** Map an OpenAI-shaped `{ object: "list", data: [...] }` catalog body. */
 export function mapServerModels(payload: unknown): ProviderModelConfig[] {
 	if (typeof payload !== "object" || payload === null) return [];
 	const data = (payload as Record<string, unknown>).data;
@@ -88,7 +77,6 @@ export function mapServerModels(payload: unknown): ProviderModelConfig[] {
 	return models;
 }
 
-/** Map a single Dazzi Models record; returns `undefined` when it has no usable id. */
 export function mapServerModel(entry: Record<string, unknown>): ProviderModelConfig | undefined {
 	const id = readString(entry.id);
 	if (id === undefined) return undefined;
@@ -105,7 +93,6 @@ export function mapServerModel(entry: Record<string, unknown>): ProviderModelCon
 	};
 }
 
-/** Snapshot the live catalog for offline startup. */
 export function buildStoreEntry(
 	models: readonly ProviderModelConfig[],
 	providerId: string,
@@ -131,7 +118,6 @@ export function buildStoreEntry(
 	return { models: stored, checkedAt: Date.now() };
 }
 
-/** Restore chat model definitions from a persisted catalog snapshot. */
 export function modelsFromStore(stored: ModelsStoreEntry | undefined): ProviderModelConfig[] {
 	if (stored === undefined) return [];
 	const models: ProviderModelConfig[] = [];
@@ -146,7 +132,6 @@ export function modelsFromStore(stored: ModelsStoreEntry | undefined): ProviderM
 			reasoning: entry.reasoning,
 			contextWindow: entry.contextWindow,
 			maxTokens: entry.maxTokens,
-			// Limits belong to the server, not the snapshot: older snapshots lack them.
 			inputLimits: DAZZI_INPUT_LIMITS,
 		});
 	}
