@@ -13,20 +13,41 @@ import { buildRetrievalScopeBindings, resolveRetrievalScope } from "../retrieval
 import type { RetrievalResult } from "../retrieval/types.ts";
 
 export const DEFAULT_MCP_SEARCH_TOP_K = 8;
-export const DEFAULT_MCP_SNIPPET_CHARS = 360;
-export const DEFAULT_MCP_PREVIEW_CHARS = 180;
+export const DEFAULT_MCP_SNIPPET_CHARS = 300;
 export const DEFAULT_MCP_GREP_LIMIT = 40;
 export const DEFAULT_MCP_GREP_MAX_PER_FILE = 10;
-export const DEFAULT_MCP_READ_LIMIT = 120;
-export const MAX_MCP_READ_BYTES = 24_576;
+export const DEFAULT_MCP_READ_LIMIT = 150;
+export const MAX_MCP_READ_LIMIT = 600;
+export const MAX_MCP_READ_BYTES = 32_768;
+
+/** Internal MinSync plumbing keys omitted from MCP search results to cut response token waste. */
+const INTERNAL_SEARCH_METADATA_KEYS = new Set([
+	"minsyncChunkId",
+	"minsyncPath",
+	"virtualPath",
+	"retrievalMethods",
+	"sourceChunkCount",
+	"sourceMtimeMs",
+]);
+
+export function sanitizeSearchMetadata(metadata: Record<string, unknown> | undefined): Record<string, unknown> {
+	if (metadata === undefined) return {};
+	const out: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(metadata)) {
+		if (!INTERNAL_SEARCH_METADATA_KEYS.has(key) && value !== undefined) {
+			out[key] = value;
+		}
+	}
+	return out;
+}
 
 export interface CandidateFileSummary {
 	readonly source: string;
 	readonly score: number;
 	readonly hits: number;
 	readonly pages?: readonly number[];
+	readonly lines?: readonly number[];
 	readonly sections?: readonly string[];
-	readonly preview: string;
 }
 
 export interface SnippetResult {
@@ -38,11 +59,6 @@ export function truncateSnippet(text: string, maxChars: number): SnippetResult {
 	if (text.length <= maxChars) return { text, truncated: false };
 	const clipped = text.slice(0, Math.max(1, maxChars - 1)).trimEnd();
 	return { text: `${clipped}…`, truncated: true };
-}
-
-function compactPreview(text: string, maxChars = DEFAULT_MCP_PREVIEW_CHARS): string {
-	const singleLine = text.replace(/\s+/g, " ").trim();
-	return truncateSnippet(singleLine, maxChars).text;
 }
 
 function extractPages(metadata: Record<string, unknown>): number[] {
@@ -64,10 +80,14 @@ function extractPages(metadata: Record<string, unknown>): number[] {
 	return pages;
 }
 
+function extractStartLine(metadata: Record<string, unknown>): number | undefined {
+	const value = metadata.lineNumber ?? metadata.lineStart;
+	return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
 /**
  * Aggregate ranked retrieval chunks into a compact, deduplicated file-level candidate list
- * so calling agents can inspect exact candidate files with `autorag.grep` / `autorag.read`
- * before synthesizing an answer.
+ * (with hit pages, starting `L#` lines for direct `autorag.read` jumps, and sections).
  */
 export function buildCandidateFiles(results: readonly RetrievalResult[]): CandidateFileSummary[] {
 	interface Acc {
@@ -75,17 +95,20 @@ export function buildCandidateFiles(results: readonly RetrievalResult[]): Candid
 		score: number;
 		hits: number;
 		pages: Set<number>;
+		lines: Set<number>;
 		sections: Set<string>;
-		preview: string;
 	}
 	const bySource = new Map<string, Acc>();
 	for (const result of results) {
 		const meta = result.metadata ?? {};
 		const pages = extractPages(meta);
+		const line = extractStartLine(meta);
 		const section = typeof meta.section === "string" && meta.section.trim() !== "" ? meta.section.trim() : undefined;
 		const existing = bySource.get(result.source);
 		if (existing === undefined) {
 			const pageSet = new Set<number>(pages);
+			const lineSet = new Set<number>();
+			if (line !== undefined) lineSet.add(line);
 			const sectionSet = new Set<string>();
 			if (section !== undefined) sectionSet.add(section);
 			bySource.set(result.source, {
@@ -93,16 +116,14 @@ export function buildCandidateFiles(results: readonly RetrievalResult[]): Candid
 				score: result.score,
 				hits: 1,
 				pages: pageSet,
+				lines: lineSet,
 				sections: sectionSet,
-				preview: compactPreview(result.content),
 			});
 		} else {
 			existing.hits += 1;
-			if (result.score > existing.score) {
-				existing.score = result.score;
-				existing.preview = compactPreview(result.content);
-			}
+			if (result.score > existing.score) existing.score = result.score;
 			for (const p of pages) existing.pages.add(p);
+			if (line !== undefined && existing.lines.size < 6) existing.lines.add(line);
 			if (section !== undefined && existing.sections.size < 4) existing.sections.add(section);
 		}
 	}
@@ -111,14 +132,15 @@ export function buildCandidateFiles(results: readonly RetrievalResult[]): Candid
 		.sort((a, b) => b.score - a.score || b.hits - a.hits)
 		.map((acc) => {
 			const sortedPages = [...acc.pages].sort((a, b) => a - b);
+			const sortedLines = [...acc.lines].sort((a, b) => a - b);
 			const sections = [...acc.sections];
 			return {
 				source: acc.source,
 				score: acc.score,
 				hits: acc.hits,
 				...(sortedPages.length > 0 ? { pages: sortedPages } : {}),
+				...(sortedLines.length > 0 ? { lines: sortedLines } : {}),
 				...(sections.length > 0 ? { sections } : {}),
-				preview: acc.preview,
 			};
 		});
 }
@@ -315,9 +337,9 @@ export function resolveConfiguredSourcePath(
  * `MinSyncRetrievalMethod` (`matchesVirtualPathScope`):
  * - Virtual datasource/local scopes starting with `/` that do not map to a physical search root
  *   pass through verbatim (e.g. `"/kakao/default"`).
- * - Physical absolute paths, search-root-relative subpaths (`"financebench/3M_2022_10K.pdf"`),
- *   and unique bare filenames (`"3M_2022_10K.pdf"`) map to their virtual path
- *   (`"/docs/financebench/3M_2022_10K.pdf"`).
+ * - Physical absolute paths, search-root-relative subpaths (`"reports/q4-summary.pdf"`),
+ *   and unique bare filenames (`"q4-summary.pdf"`) map to their virtual path
+ *   (`"/docs/reports/q4-summary.pdf"`).
  */
 export function resolveSearchScope(
 	scope: string | undefined,
@@ -378,6 +400,7 @@ export interface McpGrepParams {
 	readonly context?: number;
 	readonly limit?: number;
 	readonly maxMatchesPerFile?: number;
+	readonly filesOnly?: boolean;
 }
 
 export type McpGrepResponse =
@@ -434,6 +457,7 @@ export async function executeMcpGrep(
 		};
 	}
 
+	const filesOnly = params.filesOnly === true;
 	const result = await runMirrorGrep({
 		mapper,
 		target,
@@ -441,9 +465,9 @@ export async function executeMcpGrep(
 		...(params.glob !== undefined ? { glob: params.glob } : {}),
 		...(params.ignoreCase !== undefined ? { ignoreCase: params.ignoreCase } : {}),
 		...(params.literal !== undefined ? { literal: params.literal } : {}),
-		...(params.context !== undefined ? { context: params.context } : {}),
-		limit: params.limit ?? DEFAULT_MCP_GREP_LIMIT,
-		maxMatchesPerFile: params.maxMatchesPerFile ?? DEFAULT_MCP_GREP_MAX_PER_FILE,
+		...(filesOnly ? {} : params.context !== undefined ? { context: params.context } : {}),
+		limit: params.limit ?? (filesOnly ? 200 : DEFAULT_MCP_GREP_LIMIT),
+		maxMatchesPerFile: filesOnly ? 1 : (params.maxMatchesPerFile ?? DEFAULT_MCP_GREP_MAX_PER_FILE),
 		...(signal !== undefined ? { signal } : {}),
 	});
 
@@ -455,13 +479,12 @@ export async function executeMcpGrep(
 	const truncated = Boolean(
 		result.details.truncation?.truncated ||
 			result.details.matchLimitReached !== undefined ||
-			result.details.perFileCapped,
+			(!filesOnly && result.details.perFileCapped),
 	);
 
-	const output = result.output.replace(
-		"pass offset=L# to `read` on the original path",
-		"pass offset=L# to `autorag.read` on the original path",
-	);
+	// Strip the repeated parsed-mirror usage footer (already stated once in MCP server instructions).
+	const strippedOutput = result.output.replace(/\n\n\[Searched parsed markdown mirrors[^\]]*\]$/u, "").trimEnd();
+	const output = filesOnly ? filteredSources.join("\n") : strippedOutput;
 
 	return {
 		ok: true,
@@ -714,35 +737,27 @@ export interface McpInstructionsFlags {
  * AutoRAG's fast parsed-mirror grep/read and lean candidate-file search efficiently.
  */
 export function buildMcpInstructions(flags: McpInstructionsFlags): string | undefined {
-	const steps: string[] = [];
+	const bullets: string[] = [];
 	if (flags.hasSearch) {
-		const fileHint = flags.hasSearchFiles
-			? " (or `autorag.search.files` when you already know part of a filename)"
-			: "";
-		steps.push(
-			`1. Find candidate files: call \`autorag.search\` when the target file or exact wording is unknown${fileHint}. Inspect \`candidateFiles\` first to choose the exact document(s) to examine and ignore cross-document noise. Omit \`datasourceIds\` to search all configured sources.`,
+		const files = flags.hasSearchFiles ? " (or `autorag.search.files` by filename)" : "";
+		bullets.push(
+			`- Unknown file/wording → \`autorag.search\`${files}; pick target file(s) from \`candidateFiles\` (check \`lines\`/\`pages\`). Omit \`datasourceIds\` to search all.`,
 		);
 	} else if (flags.hasSearchFiles) {
-		steps.push("1. Find candidate files: call `autorag.search.files` to locate files by name.");
+		bullets.push("- Locate files by name → `autorag.search.files`.");
 	}
 	if (flags.hasGrep) {
-		steps.push(
-			`${steps.length + 1}. Pinpoint exact lines: call \`autorag.grep\` on a candidate file/folder (or the whole corpus for exact terms, figures, tickers, or clauses) to search AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, text) in milliseconds — much faster and lighter than running pdftotext/Python in Bash or opening raw PDFs.`,
+		bullets.push(
+			"- Exact term/number/clause → `autorag.grep` over pre-parsed markdown mirrors (`filesOnly: true` for broad scans; returns `L#` lines).",
 		);
 	}
 	if (flags.hasRead) {
-		const grepRef = flags.hasGrep ? " (using `offset` matching `L#` from `autorag.grep`)" : "";
-		steps.push(
-			`${steps.length + 1}. Verify full context: call \`autorag.read\`${grepRef} to inspect the full table, clause, or section before concluding — never rely solely on truncated search snippets for exact numbers, signs, or multi-part rules.`,
-		);
+		const ref = flags.hasGrep ? " (`offset: L#`)" : "";
+		bullets.push(`- Full table/section → \`autorag.read\`${ref}; verify exact details before answering.`);
 	}
-	if (steps.length === 0) return undefined;
-	steps.push(
-		`${steps.length + 1}. Original-file fallback: parsed mirrors contain extracted text (not PDF font colors, unindexed images, or skipped oversized binaries). Whenever a question depends on visual layout, colors, images, or files missing a mirror, fall back directly to native Read/Glob/Bash on the original file.`,
+	if (bullets.length === 0) return undefined;
+	bullets.push(
+		"- Colors, unindexed images, or missing mirrors → fall back to native Read/Glob/Bash on the original file.",
 	);
-	return (
-		"AutoRAG indexes local documents (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, text) and connected datasources into pre-parsed markdown mirrors and hybrid search indexes.\n\n" +
-		"Recommended workflow (fast, exact, low-token):\n" +
-		steps.join("\n")
-	);
+	return `AutoRAG pre-parses local documents (PDF/Office/HWP/EML/text) into markdown mirrors and hybrid indexes:\n${bullets.join("\n")}`;
 }

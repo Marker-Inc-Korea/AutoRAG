@@ -143,11 +143,12 @@ function payload(result: ToolResponse): Record<string, unknown> {
 }
 
 describe("MCP server instructions", () => {
-	it("publishes concise workflow instructions referencing search, grep, read, and fallback", async () => {
+	it("publishes concise deduplicated workflow instructions referencing search, grep, read, and fallback", async () => {
 		const f = createFixture();
 		const client = await connect(f.lite, { readOnly: true });
 		const instructions = client.getInstructions();
 		expect(typeof instructions).toBe("string");
+		expect(instructions!.length).toBeLessThan(800);
 		expect(instructions).toContain("autorag.search");
 		expect(instructions).toContain("candidateFiles");
 		expect(instructions).toContain("autorag.grep");
@@ -203,7 +204,20 @@ describe("MCP autorag.grep over parsed mirrors", () => {
 		expect(String(allData.output)).toContain("L4");
 		expect(String(allData.output)).toContain("pages 1-2");
 		expect(String(allData.output)).toContain('section "Dividends"');
-		expect(String(allData.output)).toContain("autorag.read");
+		// Repeated boilerplate footer is omitted (covered once in server instructions).
+		expect(String(allData.output)).not.toContain("[Searched parsed markdown mirrors");
+
+		// filesOnly mode returns matched files without line bodies
+		const filesOnlyRes = await client.callTool({
+			name: "autorag.grep",
+			arguments: { pattern: "2022", filesOnly: true },
+		});
+		expect(filesOnlyRes.isError).not.toBe(true);
+		const foData = payload(filesOnlyRes);
+		expect(foData.ok).toBe(true);
+		expect(foData.matchedSources).toHaveLength(2);
+		expect(String(foData.output)).not.toContain("Effective tax rate");
+		expect(String(foData.output)).toContain("BOEING_2022_10K.pdf");
 
 		// Relative path narrowed to a single file
 		const relRes = await client.callTool({
@@ -389,7 +403,19 @@ describe("MCP autorag.search candidateFiles, lean snippets, and scope resolution
 				id: "1",
 				source: ulta,
 				score: 0.95,
-				metadata: { method: "minsync", pageStart: 4, section: "SG&A" },
+				metadata: {
+					method: "minsync-hybrid",
+					pageStart: 4,
+					lineNumber: 412,
+					lineEnd: 430,
+					section: "SG&A",
+					minsyncChunkId: "minsync:/docs/financebench/ULTA_2023Q4.pdf:deadbeef",
+					minsyncPath: "files/docs/financebench/ULTA_2023Q4.pdf.md",
+					virtualPath: "/docs/financebench/ULTA_2023Q4.pdf",
+					retrievalMethods: ["hybrid"],
+					sourceChunkCount: 3,
+					sourceMtimeMs: 1791646859000,
+				},
 				content: longBodyA,
 			},
 			{ id: "2", source: amcor, score: 0.72, metadata: { method: "minsync", page: 12 }, content: shortBodyC },
@@ -397,7 +423,7 @@ describe("MCP autorag.search candidateFiles, lean snippets, and scope resolution
 				id: "3",
 				source: ulta,
 				score: 0.88,
-				metadata: { method: "minsync", pageStart: 7, section: "Margins" },
+				metadata: { method: "minsync", pageStart: 7, lineNumber: 805, section: "Margins" },
 				content: longBodyB,
 			},
 		);
@@ -415,8 +441,9 @@ describe("MCP autorag.search candidateFiles, lean snippets, and scope resolution
 			score: number;
 			hits: number;
 			pages?: number[];
+			lines?: number[];
 			sections?: string[];
-			preview: string;
+			preview?: string;
 		}[];
 		expect(candidates).toHaveLength(2);
 		expect(candidates[0]).toMatchObject({
@@ -424,14 +451,23 @@ describe("MCP autorag.search candidateFiles, lean snippets, and scope resolution
 			score: 0.95,
 			hits: 2,
 			pages: [4, 7],
+			lines: [412, 805],
 			sections: ["SG&A", "Margins"],
 		});
-		expect(candidates[0]!.preview.length).toBeLessThanOrEqual(200);
+		expect(candidates[0]!.preview).toBeUndefined();
 		expect(candidates[1]).toMatchObject({ source: amcor, score: 0.72, hits: 1, pages: [12] });
 
-		const results = lean.results as { content: string; truncated?: boolean }[];
+		const results = lean.results as { content: string; truncated?: boolean; metadata: Record<string, unknown> }[];
 		expect(results[0]!.truncated).toBe(true);
 		expect(results[0]!.content.length).toBeLessThan(longBodyA.length);
+		// Internal MinSync plumbing keys are stripped while location keys remain intact.
+		expect(results[0]!.metadata).toMatchObject({ pageStart: 4, lineNumber: 412, lineEnd: 430, section: "SG&A" });
+		expect(results[0]!.metadata).not.toHaveProperty("minsyncChunkId");
+		expect(results[0]!.metadata).not.toHaveProperty("minsyncPath");
+		expect(results[0]!.metadata).not.toHaveProperty("virtualPath");
+		expect(results[0]!.metadata).not.toHaveProperty("retrievalMethods");
+		expect(results[0]!.metadata).not.toHaveProperty("sourceChunkCount");
+		expect(results[0]!.metadata).not.toHaveProperty("sourceMtimeMs");
 		expect(results[1]!.content).toBe(shortBodyC);
 		expect(results[1]!.truncated).toBeUndefined();
 
