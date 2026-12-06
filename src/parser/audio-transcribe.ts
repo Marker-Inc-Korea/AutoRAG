@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { basename, extname } from "node:path";
-import { DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID } from "../cloud/config.ts";
+import { DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID, normalizeBaseUrl } from "../cloud/config.ts";
 import { ffmpegBinaries } from "../minsync/media-support.ts";
 import { ParseError } from "./errors.ts";
 import { mediaKindOfPath, STANDALONE_AUDIO_EXTENSIONS, STANDALONE_VIDEO_EXTENSIONS } from "./media-metadata.ts";
@@ -330,7 +330,7 @@ export interface HttpAudioTranscriberOptions {
 }
 
 export function createHttpAudioTranscriber(options: HttpAudioTranscriberOptions): AudioTranscriber {
-	const baseUrl = options.baseUrl.replace(/\/+$/u, "");
+	const baseUrl = normalizeBaseUrl(options.baseUrl);
 	const model = options.model ?? DEFAULT_AUDIO_TRANSCRIPTION_MODEL;
 	const timeoutMs = options.timeoutMs ?? DEFAULT_AUDIO_HTTP_TIMEOUT_MS;
 	const doFetch = options.fetchImpl ?? fetch;
