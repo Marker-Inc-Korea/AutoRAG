@@ -131,6 +131,8 @@ const DEFAULT_MAX_RESULTS = 100;
 const MAX_FILTER_CANDIDATES = 1000;
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const VERSION_PATTERN = /^\d+\.\d+\.\d+\.\d+$/;
+/** ES's exit status when no Everything instance answers its IPC window. */
+const ES_EXIT_IPC_NOT_FOUND = 8;
 
 /** Stable, workspace-scoped Everything instance name. */
 export function everythingInstanceName(root: string): string {
@@ -260,6 +262,11 @@ export class EverythingClient {
 	private readonly stateDir: string;
 	private readonly isExcludedPath: (path: string) => boolean;
 	private binaries: EnsureEverythingBinariesResult | undefined;
+	/**
+	 * The instance answered a search, so the next one skips the liveness ping: each ES process costs ~60 ms to spawn on
+	 * Windows, and the ping alone doubled every query. A failed search, `index()` and `stop()` clear it.
+	 */
+	private trusted = false;
 	private readonly queue = new SharedExclusiveQueue();
 
 	constructor(options: EverythingClientOptions) {
@@ -286,29 +293,55 @@ export class EverythingClient {
 		return this.queue.shared(async () => {
 			const binaries = await this.resolveBinaries("cached");
 			if (!binaries.ok) return binaries;
-			const ping = await this.ping(binaries.esPath);
-			if (ping.code !== 0) {
-				return {
-					ok: false,
-					reason: "not-running",
-					message: `Everything instance ${this.instanceName} is not running; run \`autorag refresh\` to start and index it.`,
-				};
-			}
-			const es = { ok: true as const, esPath: binaries.esPath };
+			// -timeout makes ES wait out the whole timeout for an instance that is not there, so an instance not yet seen
+			// answering is pinged first and fails fast as not-running. One seen answering (its database loaded) is searched
+			// without -timeout: if it has since exited, ES exits 8 at once instead of holding the query for the timeout.
+			const wait = !this.trusted;
+			if (wait && (await this.ping(binaries.esPath)).code !== 0) return this.notRunning();
 			const timeoutMs = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-			if ((this.options.excludeFolders?.length ?? 0) > 0) {
-				return this.searchWithExclusions(es.esPath, request, timeoutMs);
-			}
-			const args = buildEverythingSearchArgs(this.instanceName, request, timeoutMs);
-			// ES needs a moment beyond its own -timeout to print the error.
-			const result = await this.run(es.esPath, args, timeoutMs + 5_000);
-			if (result.code !== 0) return this.failure("search-failed", es.esPath, args, result);
-			try {
-				return { ok: true, results: parseEverythingJson(result.stdout) };
-			} catch (error) {
-				return { ok: false, reason: "search-failed", message: (error as Error).message };
-			}
+			const attempt = (waitForDatabase: boolean): Promise<EverythingSearchResult> =>
+				(this.options.excludeFolders?.length ?? 0) > 0
+					? this.searchWithExclusions(binaries.esPath, request, timeoutMs, waitForDatabase)
+					: this.searchOnce(binaries.esPath, request, timeoutMs, waitForDatabase);
+			let outcome = await attempt(wait);
+			// No hits from a trusted instance may be one an outside restart left reloading its database, which ES answers
+			// with an empty list unless it is told to wait. It answered, so ask once more the waiting way; no ping needed.
+			if (!wait && outcome.ok && outcome.results.length === 0) outcome = await attempt(true);
+			this.trusted = outcome.ok;
+			return outcome;
 		});
+	}
+
+	private async searchOnce(
+		esPath: string,
+		request: EverythingSearchRequest,
+		timeoutMs: number,
+		wait: boolean,
+	): Promise<EverythingSearchResult> {
+		const args = buildEverythingSearchArgs(this.instanceName, request, wait ? timeoutMs : undefined);
+		// ES needs a moment beyond its own -timeout to print the error.
+		const result = await this.run(esPath, args, timeoutMs + 5_000);
+		if (result.code !== 0) return this.searchFailure(esPath, args, result);
+		try {
+			return { ok: true, results: parseEverythingJson(result.stdout) };
+		} catch (error) {
+			return { ok: false, reason: "search-failed", message: (error as Error).message };
+		}
+	}
+
+	private notRunning(): EverythingFailure {
+		return {
+			ok: false,
+			reason: "not-running",
+			message: `Everything instance ${this.instanceName} is not running; run \`autorag refresh\` to start and index it.`,
+		};
+	}
+
+	/** ES exits 8 when no Everything IPC window answers: the instance is gone, not the query wrong. */
+	private searchFailure(esPath: string, args: readonly string[], result: EverythingRunResult): EverythingFailure {
+		return result.code === ES_EXIT_IPC_NOT_FOUND
+			? this.notRunning()
+			: this.failure("search-failed", esPath, args, result);
 	}
 
 	/** Filter stale index hits and individual files before applying the requested page. */
@@ -316,6 +349,7 @@ export class EverythingClient {
 		esPath: string,
 		request: EverythingSearchRequest,
 		timeoutMs: number,
+		wait: boolean,
 	): Promise<EverythingSearchResult> {
 		const deadline = Date.now() + timeoutMs;
 		const offset = request.offset ?? 0;
@@ -334,10 +368,10 @@ export class EverythingClient {
 			const args = buildEverythingSearchArgs(
 				this.instanceName,
 				{ ...request, offset: nativeOffset, maxResults: MAX_FILTER_CANDIDATES },
-				remainingMs,
+				wait ? remainingMs : undefined,
 			);
 			const response = await this.run(esPath, args, remainingMs + 5_000);
-			if (response.code !== 0) return this.failure("search-failed", esPath, args, response);
+			if (response.code !== 0) return this.searchFailure(esPath, args, response);
 			if (Date.now() >= deadline) return timedOut();
 			let entries: EverythingEntry[];
 			try {
@@ -365,6 +399,7 @@ export class EverythingClient {
 	 */
 	index(): Promise<EverythingIndexResult> {
 		return this.queue.exclusive(async () => {
+			this.trusted = false;
 			const es = await this.ensureRunning(true);
 			if (!es.ok) return es;
 			const timeoutMs = this.options.indexTimeoutMs ?? DEFAULT_INDEX_TIMEOUT_MS;
@@ -385,6 +420,7 @@ export class EverythingClient {
 	/** Exit this workspace's Everything instance if it is running. Never installs binaries. */
 	stop(): Promise<void> {
 		return this.queue.exclusive(async () => {
+			this.trusted = false;
 			const binaries = await this.resolveBinaries("cached");
 			if (!binaries.ok) return;
 			await this.run(

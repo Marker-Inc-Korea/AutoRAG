@@ -349,6 +349,81 @@ describe("EverythingClient", () => {
 		expect(searchArgs[searchArgs.indexOf("-timeout") + 1]).toBe("30000");
 	});
 
+	it("pings once and trusts a verified instance for later searches", async () => {
+		const hit = { code: 0, stdout: '[{"filename":"C:\\\\docs\\\\a.txt"}]' };
+		const { client, calls } = fakeClient([{ code: 0, stdout: "1.4.1.1032\r\n" }, hit, hit, hit]);
+		for (let i = 0; i < 3; i++) expect(await client.search({ query: "a" })).toMatchObject({ ok: true });
+		const pings = calls.filter((call) => call.args.includes("-get-everything-version"));
+		expect(pings).toHaveLength(1);
+		expect(calls).toHaveLength(4);
+		// Waiting for the database is for an instance not yet seen answering; a trusted one that is gone must fail at once.
+		const searches = calls.filter((call) => call.args.includes("-json"));
+		expect(searches[0]!.args).toContain("-timeout");
+		expect(searches[1]!.args).not.toContain("-timeout");
+		expect(searches[2]!.args).not.toContain("-timeout");
+	});
+
+	it("asks a trusted instance again, waiting for its database, when it finds nothing", async () => {
+		const hit = { code: 0, stdout: '[{"filename":"C:\\\\docs\\\\a.txt"}]' };
+		const { client, calls } = fakeClient([
+			{ code: 0, stdout: "1.4.1.1032\r\n" },
+			hit,
+			{ code: 0, stdout: "[]" },
+			hit,
+		]);
+		expect(await client.search({ query: "a" })).toMatchObject({ ok: true });
+		// The instance was restarted behind the client's back and is still loading: ES answers [] unless it waits.
+		const reloaded = await client.search({ query: "a" });
+		expect(reloaded).toMatchObject({ ok: true });
+		if (!reloaded.ok) throw new Error("expected success");
+		expect(reloaded.results).toHaveLength(1);
+		const searches = calls.filter((call) => call.args.includes("-json"));
+		expect(searches).toHaveLength(3);
+		expect(searches[1]!.args).not.toContain("-timeout");
+		expect(searches[2]!.args).toContain("-timeout");
+		expect(calls.filter((call) => call.args.includes("-get-everything-version"))).toHaveLength(1);
+	});
+
+	it("verifies the instance again after a failed search", async () => {
+		const { client, calls } = fakeClient([
+			{ code: 0, stdout: "1.4.1.1032\r\n" },
+			{ code: 4, stderr: "Error 4: Expected switch parameter." },
+			{ code: 8, stderr: "Error 8: Everything IPC not found." },
+		]);
+		expect(await client.search({ query: "a" })).toMatchObject({ ok: false, reason: "search-failed" });
+		expect(await client.search({ query: "a" })).toMatchObject({ ok: false, reason: "not-running" });
+		const pings = calls.filter((call) => call.args.includes("-get-everything-version"));
+		expect(pings).toHaveLength(2);
+		expect(calls).toHaveLength(3);
+	});
+
+	it("reports not-running when a trusted instance has since exited", async () => {
+		const { client } = fakeClient([
+			{ code: 0, stdout: "1.4.1.1032\r\n" },
+			{ code: 0, stdout: "[]" },
+			{ code: 8, stderr: "Error 8: Everything IPC not found." },
+			{ code: 8, stderr: "Error 8: Everything IPC not found." },
+		]);
+		expect(await client.search({ query: "a" })).toEqual({ ok: true, results: [] });
+		expect(await client.search({ query: "a" })).toMatchObject({ ok: false, reason: "not-running" });
+		expect(await client.search({ query: "a" })).toMatchObject({ ok: false, reason: "not-running" });
+	});
+
+	it("verifies the instance again after stop", async () => {
+		const { client, calls } = fakeClient([
+			{ code: 0, stdout: "1.4.1.1032\r\n" },
+			{ code: 0, stdout: "[]" },
+			{ code: 0 },
+			{ code: 0, stdout: "1.4.1.1032\r\n" },
+			{ code: 0, stdout: "[]" },
+		]);
+		await client.search({ query: "a" });
+		await client.stop();
+		await client.search({ query: "a" });
+		const pings = calls.filter((call) => call.args.includes("-get-everything-version"));
+		expect(pings).toHaveLength(2);
+	});
+
 	it("runs concurrent searches at the same time", async () => {
 		const releases: Array<() => void> = [];
 		let inFlight = 0;
