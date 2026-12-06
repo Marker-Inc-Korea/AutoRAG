@@ -198,6 +198,7 @@ describe.skipIf(process.platform !== "darwin")("live E2E: OS-level read-only per
 		const t = await openSession("readonly", [
 			bash(`grep -r "match-live-token" "${corpus}"`),
 			bash(`mkfifo "$TMPDIR/stall.txt" && AUTORAG_BASH_GREP_TIMEOUT_SEC=1 grep "needle" "$TMPDIR/stall.txt"`),
+			bash("python3 - <<'EOF'\nprint('LIVE_HEREDOC_OK')\nEOF"),
 			say("done"),
 		]);
 		try {
@@ -207,7 +208,7 @@ describe.skipIf(process.platform !== "darwin")("live E2E: OS-level read-only per
 			const bashResults = t.session.messages.filter(
 				(m): m is Extract<typeof m, { role: "toolResult" }> => m.role === "toolResult" && m.toolName === "bash",
 			);
-			expect(bashResults.length).toBeGreaterThanOrEqual(2);
+			expect(bashResults.length).toBeGreaterThanOrEqual(3);
 
 			const recText = JSON.stringify(bashResults[0]?.content ?? "");
 			expect(recText).toContain("doc.txt");
@@ -215,6 +216,9 @@ describe.skipIf(process.platform !== "darwin")("live E2E: OS-level read-only per
 
 			const timeoutText = JSON.stringify(bashResults[1]?.content ?? "");
 			expect(timeoutText).toContain("[autorag] grep timed out after 1s");
+
+			const heredocText = JSON.stringify(bashResults[2]?.content ?? "");
+			expect(heredocText).toContain("LIVE_HEREDOC_OK");
 		} finally {
 			await t.dispose();
 		}

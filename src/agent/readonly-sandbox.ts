@@ -91,6 +91,8 @@ export function buildSeatbeltProfile(writableDirs: readonly string[], writableFi
 		"(deny file-write*)",
 		'(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
 		'(allow file-write* (regex #"^/dev/fd/") (regex #"^/dev/ttys"))',
+		'(allow file-write-data (literal "/private/tmp"))',
+		'(allow file-write* (regex #"^/private/tmp/sh-thd-[0-9]+$"))',
 	];
 	const seenDirs = new Set<string>();
 	for (const raw of writableDirs) {
