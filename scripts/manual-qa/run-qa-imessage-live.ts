@@ -102,7 +102,7 @@ try {
 			: createHttpEmbedder({
 					protocol: "openai",
 					baseUrl: daemon.baseUrl,
-					model: daemon.modelId,
+					model: daemon.model,
 					dimension: daemon.dimension,
 					provider: "inl-serve",
 				});
