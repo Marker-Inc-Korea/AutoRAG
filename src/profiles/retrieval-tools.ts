@@ -11,14 +11,10 @@ import {
 } from "../agent/search-single-datasource-tool.ts";
 import { buildAgentOptions, type CliConfig } from "../cli/config.ts";
 
-/** Instance roots shown in a datasource tool description; matches the AutoRAG agent's own cap. */
 const MAX_INSTANCE_SCOPES = 8;
 
-/** Which of AutoRAG's retrieval tools a profile session is offered, on top of its own tools. */
 export interface RetrievalToolOptions {
-	/** `search_all_documents`: fan-out across every configured retrieval method. */
 	readonly searchAll?: boolean;
-	/** Datasource ids to offer one `search_datasource_<id>` tool for each. */
 	readonly datasources?: readonly string[];
 }
 
@@ -31,16 +27,6 @@ export function hasRetrievalTools(options: RetrievalToolOptions | undefined): bo
 	return options !== undefined && (options.searchAll === true || (options.datasources?.length ?? 0) > 0);
 }
 
-/**
- * Retrieval tools for a profile session, backed by the configured indexes.
- *
- * Retrieval memory is never connected: the backing agent is pointed at a
- * throwaway memory file with the memory embedder off, so nothing the profile
- * searches is read from or recorded into the user's real `memory.json`. Only
- * the search tools are handed out; the backing agent's other surfaces (web,
- * Everything, FSearch, duplicate scan) stay off. Its decision model is built
- * lazily and never asked: the tools search without the two-phase pipeline.
- */
 export async function createRetrievalToolkit(
 	config: CliConfig,
 	options: RetrievalToolOptions,

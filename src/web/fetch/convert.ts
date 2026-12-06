@@ -1,13 +1,4 @@
-/**
- * Binary download and conversion — adapted from oh-my-pi's
- * `packages/coding-agent/src/web/scrapers/utils.ts` (MIT licensed).
- *
- * `convertBinaryPayload` uses AutoRAG's parser registry for PDF/DOCX/PPTX/XLSX.
- * EPUB and other unsupported extensions fall through to the binary-notice
- * fallback, since AutoRAG's default registry has no EPUB parser. This is a
- * deliberate deviation from oh-my-pi (which uses markit for all convertible
- * types including EPUB) — see the report for rationale.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -61,9 +52,6 @@ async function readResponseWithLimit(response: Response, maxBytes: number, signa
 	return new Uint8Array(Buffer.concat(chunks, totalBytes));
 }
 
-/**
- * Fetch binary content from a URL with a size limit.
- */
 export async function fetchBinary(
 	url: string,
 	timeout: number = 20,
@@ -113,10 +101,6 @@ export interface ConvertResult {
 	error?: string;
 }
 
-/**
- * Convert a binary payload to markdown using AutoRAG's parser registry.
- * Falls back to the binary-notice string when no parser handles the extension.
- */
 export async function convertBinaryPayload(
 	buffer: Uint8Array,
 	extension: string,

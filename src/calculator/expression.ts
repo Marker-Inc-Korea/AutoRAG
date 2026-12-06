@@ -30,10 +30,8 @@ import {
 import { CalculatorError } from "./errors.ts";
 
 export const MAX_EXPRESSION_LENGTH = 4096;
-/** Deepest chain of nested parentheses, lists, calls and unary operators. */
 const MAX_DEPTH = 64;
 const MAX_FACTORIAL = 1000;
-/** Angles beyond this lose every digit in a double. */
 const MAX_TRIG_INPUT = 1e15;
 
 const PI = parseDecimal("3.14159265358979323846264338327950288419716939937510582097494");
@@ -44,7 +42,6 @@ const HALF_TURN = fromInteger(180);
 export interface ExpressionResult {
 	readonly expression: string;
 	readonly value: string | string[];
-	/** False when any step rounded or approximated, so the digits are the best 40-digit answer rather than the exact one. */
 	readonly exact: boolean;
 }
 
@@ -102,7 +99,6 @@ function scalar(value: Value, what: string): Dec {
 	return value;
 }
 
-/** Every number among the arguments; a list argument contributes its members. */
 function members(args: readonly Value[], name: string, minimum = 1): Dec[] {
 	const values = args.flatMap((arg) => (Array.isArray(arg) ? arg : [arg]));
 	if (values.length < minimum) {
@@ -132,7 +128,6 @@ function factorial(value: Dec, precision: Precision): Dec {
 	return result;
 }
 
-/** Mantissa in [1, 10) and decimal exponent, so logarithms never overflow a double. */
 function mantissaAndExponent(value: Dec): { mantissa: number; exponent: number } {
 	const digits = (value.n < 0n ? -value.n : value.n).toString();
 	return { mantissa: Number(`${digits[0]}.${digits.slice(1, 21)}`), exponent: digits.length - 1 + value.e };
@@ -142,7 +137,6 @@ function requirePositive(value: Dec, name: string): void {
 	if (sign(value) <= 0) throw new CalculatorError(`${name} needs a positive number.`);
 }
 
-/** Natural, base-10 or base-2 logarithm. A value that fits a double is logged directly; the mantissa split only serves huge or tiny ones, where it would otherwise overflow. */
 function logarithm(value: Dec, name: string, base: "e" | 10 | 2, precision: Precision): Dec {
 	requirePositive(value, name);
 	const direct = toDouble(value);
@@ -171,17 +165,12 @@ function angle(value: Dec, name: string): number {
 	return radians;
 }
 
-/** An angle this close to a whole number of quarter turns is that multiple: the input was a rounded π, not a real offset. */
 const QUARTER_TURN_TOLERANCE = parseDecimal("1e-30");
 
 function abs(value: Dec): Dec {
 	return sign(value) < 0 ? negate(value) : value;
 }
 
-/**
- * sin, cos and tan. At whole quarter turns (`exact` indexed by quarter turns mod 4, `undefined` where the
- * function does not exist) the answer is exact; a double cannot hold π, so Math.sin(π) is 1.2e-16, not 0.
- */
 function trigFunction(
 	name: string,
 	run: (x: number) => number,
@@ -217,7 +206,6 @@ const doubleFunction =
 	(args, { precision }) =>
 		fromDouble(run(input(scalar(args[0] as Value, name))), precision, name);
 
-/** Rounding functions give the defined result, so they never mark the answer inexact. */
 function roundedTo(value: Dec, exponent: number, mode: "half-away" | "floor" | "ceil" | "trunc"): Dec {
 	return roundAtExponent(value, exponent, mode, { inexact: false });
 }
@@ -411,7 +399,6 @@ const FUNCTIONS: ReadonlyMap<string, FunctionSpec> = new Map<string, FunctionSpe
 	],
 ]);
 
-/** Standard deviation; `freedom` 0 divides by n (population), 1 by n - 1 (sample). */
 function deviation(values: readonly Dec[], freedom: 0 | 1, precision: Precision): Dec {
 	const mean = divide(sumExact(values, precision), fromInteger(values.length), precision);
 	const squares = values.map((value) => {
@@ -421,7 +408,6 @@ function deviation(values: readonly Dec[], freedom: 0 | 1, precision: Precision)
 	return squareRoot(divide(sumExact(squares, precision), fromInteger(values.length - freedom), precision), precision);
 }
 
-/** Maps, not records: keys are model-typed, and `constructor` or `__proto__` must not resolve through the prototype. */
 const CONSTANTS: ReadonlyMap<string, Dec> = new Map([
 	["pi", PI],
 	["e", E],
@@ -507,7 +493,6 @@ class Parser {
 		return result;
 	}
 
-	/** Unary minus binds looser than `^`, so -2^2 is -4. */
 	private parseUnary(): Value {
 		this.enter();
 		try {
@@ -520,7 +505,6 @@ class Parser {
 		}
 	}
 
-	/** `^` is right-associative and its exponent may carry a sign: 2^3^2 is 512, 2^-2 is 0.25. */
 	private parsePower(): Value {
 		const base = this.parsePostfix();
 		if (this.accept("^") === undefined) return base;
@@ -599,7 +583,6 @@ function finalize(value: Dec, precision: Precision): string {
 	return formatDecimal(roundSignificant(value, RESULT_DIGITS, precision));
 }
 
-/** Evaluates one expression, or one flat `[a, b, …]` list of expressions, with exact decimal arithmetic. */
 export function evaluateExpression(source: string): ExpressionResult {
 	const expression = source.trim();
 	if (expression === "") throw new CalculatorError("Expression is empty.");

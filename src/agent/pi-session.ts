@@ -35,12 +35,6 @@ import { estimateTextTokens } from "./token-count.ts";
 import { createWelcomeHeader } from "./welcome-header.ts";
 export const PI_BUILTIN_TOOL_NAMES = ["read", "bash", "edit", "write", "grep", "find", "ls"] as const;
 
-/**
- * Terminal UI mode for AutoRAG's interactive session. pi 1.0 switched its own default to
- * fullscreen; AutoRAG shipped on pi's scrollback UI, so that stays the default. A `tuiMode` the
- * user saved in pi's global or project settings still wins, and `InteractiveMode` accepts the
- * result directly (its constructor otherwise falls back to pi's fullscreen default).
- */
 export function resolveInteractiveTuiMode(settingsManager: SettingsManager): TuiMode {
 	const saved = settingsManager.getProjectSettings().tuiMode ?? settingsManager.getGlobalSettings().tuiMode;
 	return saved ?? "regular";
@@ -57,70 +51,29 @@ export interface AutoRAGPiSessionOptions {
 	readonly providerApiKeys?: Readonly<Record<string, string>>;
 	readonly getSystemPrompt: () => string;
 	readonly customTools: readonly AgentTool[];
-	/**
-	 * Extra pi extensions to load alongside AutoRAG's own prompt/context
-	 * extension. Each factory registers its tools, commands, and events with pi.
-	 */
 	readonly extensionFactories?: readonly ExtensionFactory[];
-	/** Extension entry files (e.g. an installed pi package's extension) loaded into the interactive session. */
 	readonly extensionPaths?: readonly string[];
-	/** CLI-style flag values for the flags those extensions register (`--name` / `--name value`). */
 	readonly extensionFlags?: Readonly<Record<string, string | boolean>>;
-	/**
-	 * Tool names registered by {@link extensionFactories}. pi's `tools`
-	 * allow-list keeps only named tools active, so every extension tool that
-	 * should be callable must appear here too.
-	 */
 	readonly extensionToolNames?: readonly string[];
 	readonly contextTransform?: (messages: AgentMessage[]) => Promise<AgentMessage[]>;
 }
-/**
- * How AutoRAG takes one interactive input. `steer` while a pi turn streams
- * returns the text pi should queue as steering (pi delivers it before the
- * turn's next model request); every other outcome is fully handled by AutoRAG.
- */
 export type AutoRAGInputDisposition = { readonly kind: "handled" } | { readonly kind: "steer"; readonly text: string };
 
 export interface AutoRAGInteractiveInput {
 	readonly text: string;
 	readonly images: readonly ImageContent[] | undefined;
-	/** pi's delivery for input typed while a turn streams; undefined when no turn streams. */
 	readonly streamingBehavior: "steer" | "followUp" | undefined;
 }
 
-/** A TUI key AutoRAG acts on itself while a search runs, even when no pi turn streams. */
 export type AutoRAGInteractiveKey = "interrupt" | "followUp";
 
 export interface AutoRAGPiInteractiveRuntimeOptions extends Omit<AutoRAGPiSessionOptions, "model"> {
 	readonly model?: Model<Api>;
 	readonly inactiveToolNames?: readonly string[];
-	/**
-	 * Routes one interactive input: a new query, a steer of the running search,
-	 * or a follow-up queued behind it. Must not wait for a search to finish:
-	 * pi's TUI reads the next input only after this returns.
-	 */
 	readonly onInput: (input: AutoRAGInteractiveInput, pi: ExtensionAPI) => AutoRAGInputDisposition;
-	/** Whether a search is running: while it is, every interactive input belongs to it. */
 	readonly isSearchRunning?: () => boolean;
-	/**
-	 * Called for pi's interrupt (Esc) and follow-up (Alt+Enter) keys while a
-	 * search runs. pi acts on them only while a turn streams, but a search also
-	 * spends time between turns (routing, prefetch, checks). Return true to
-	 * consume the key; pi then never sees it.
-	 */
 	readonly onKey?: (key: AutoRAGInteractiveKey) => boolean;
-	/**
-	 * Optional best-effort provider for a startup update notice. Resolves to the
-	 * notice text, or `undefined` when there is nothing to announce. Called once
-	 * per session; failures are swallowed so the check never blocks or fails a
-	 * launch.
-	 */
 	readonly updateNotice?: () => Promise<string | undefined>;
-	/**
-	 * AutoRAG version shown on the welcome banner. Set only by the TUI: when present,
-	 * every session start (launch, `/new`, `/resume`, `/reload`) replaces pi's startup
-	 * header with the AutoRAG banner and hides pi's loaded-resource listing.
-	 */
 	readonly welcomeVersion?: string;
 }
 
@@ -128,18 +81,12 @@ export interface AutoRAGPiSession {
 	readonly session: AgentSession;
 	readonly baseToolNames: readonly string[];
 	readonly sessionFile: string | undefined;
-	/** Stops what extensions started (MCP server processes), then disposes the session. */
 	readonly dispose: () => Promise<void>;
 }
 
-/** A tool that also says how pi's terminal UI draws its call and its result; every other surface ignores both. */
 export type TerminalTool<TParameters extends TSchema = TSchema, TDetails = any> = AgentTool<TParameters, TDetails> &
 	Partial<Pick<ToolDefinition<TParameters, TDetails>, "renderCall" | "renderResult">>;
 
-/**
- * Adapts a pi-agent-core {@link AgentTool} to pi's extension {@link ToolDefinition}. A tool that carries terminal
- * renderers keeps its own schema and details types, so the renderers see typed arguments and results.
- */
 export function toToolDefinition<TParameters extends TSchema, TDetails>(
 	tool: TerminalTool<TParameters, TDetails>,
 ): ToolDefinition;
@@ -147,8 +94,6 @@ export function toToolDefinition(tool: AgentTool<any, any>): ToolDefinition;
 export function toToolDefinition<TParameters extends TSchema, TDetails>(
 	tool: TerminalTool<TParameters, TDetails>,
 ): ToolDefinition {
-	// Both tool shapes use the same TypeBox schema; the casts are the adapter boundary between their structurally
-	// identical generics, which TypeScript cannot unify across the registry's erased `ToolDefinition`.
 	const adapted: ToolDefinition<TParameters, TDetails> = {
 		name: tool.name,
 		label: tool.label,
@@ -209,18 +154,10 @@ async function configureModelRuntime(
 	const keys = new Map<string, string>();
 	if (model !== undefined && apiKey !== undefined) keys.set(model.provider, apiKey);
 	for (const [provider, key] of Object.entries(providerApiKeys ?? {})) keys.set(provider, key);
-	// Dazzi Models is OAuth-only: its token is the stored `/login` credential, and Pi resolves it from
-	// auth.json. A runtime API key would replace that credential with an api_key one the provider has
-	// no auth for, so every request then fails with "No API key found for dazzi".
 	keys.delete(DAZZI_PROVIDER_ID);
 	for (const [provider, key] of keys) await modelRuntime.setRuntimeApiKey(provider, key);
 }
 
-/**
- * Keeps every model request within the session model's declared input limits.
- * Registered after AutoRAG's own context transform, so it sizes the final
- * transcript the provider receives.
- */
 function enforceRequestLimits(pi: ExtensionAPI): void {
 	pi.on("context", (event, ctx) => {
 		const messages = fitRequestLimits(event.messages, ctx.model?.inputLimits);
@@ -228,17 +165,11 @@ function enforceRequestLimits(pi: ExtensionAPI): void {
 	});
 }
 
-/**
- * Runs AutoRAG's context transform, then keeps the aggregate retrieval payload
- * within the active model's context window by dropping whole lower-ranked
- * candidates. Registered before {@link enforceRequestLimits}.
- */
 function guardContext(
 	pi: ExtensionAPI,
 	contextTransform: ((messages: AgentMessage[]) => Promise<AgentMessage[]>) | undefined,
 ): void {
 	pi.on("context", async (event, ctx) => {
-		// Not part of event.messages, yet sent with every request.
 		const activeTools = new Set(pi.getActiveTools());
 		const toolDeclarations = pi
 			.getAllTools()
@@ -271,11 +202,6 @@ function createAutoRAGExtension(
 		registerIntentTracing(pi);
 	};
 }
-/**
- * The AutoRAG key `data` presses: pi's interrupt or follow-up binding. pi's TUI
- * installs its keybindings (user remaps included) as pi-tui's global set; with
- * none installed, pi's defaults apply.
- */
 function interactiveKeyOf(data: string): AutoRAGInteractiveKey | undefined {
 	const bindings = getKeybindings();
 	const keysOf = (action: "app.interrupt" | "app.message.followUp", fallback: KeyId): readonly KeyId[] => {
@@ -291,24 +217,10 @@ function interactiveKeyOf(data: string): AutoRAGInteractiveKey | undefined {
 	return undefined;
 }
 
-/**
- * Prefix `@llblab/pi-telegram` puts on every prompt it injects from a Telegram
- * chat. The bridge hands them to pi through `pi.sendUserMessage`, so pi tags
- * them `source: "extension"`, the same source AutoRAG's own phase prompts use.
- * The prefix is what tells a person typing on a phone from AutoRAG talking to
- * itself.
- */
 export const TELEGRAM_INPUT_PREFIX = "[telegram]";
 
-/** `whatsapp-pi` frames every inbound chat message as `Message from <name> (<number>)`. */
 export const WHATSAPP_INPUT_PREFIX = "Message from ";
 
-/**
- * The user's own words from a bridged Telegram prompt: the bridge's `[telegram]`
- * prefix and its `[time]` line are envelope, not the question, so a Telegram
- * question reaches the librarian exactly as the same text typed in the TUI.
- * Attachment blocks stay: they are part of what the user sent.
- */
 export function stripTelegramEnvelope(text: string): string {
 	return text
 		.replace(/^\s*\[telegram\]\s?/u, "")
@@ -316,10 +228,6 @@ export function stripTelegramEnvelope(text: string): string {
 		.trim();
 }
 
-/**
- * The text of a user input (terminal, or a chat bridge such as Telegram or WhatsApp), or `undefined`
- * for AutoRAG's own phase prompts (`source: "rpc"`) and pi's own extension prompts.
- */
 function userInputText(event: { readonly source: string; readonly text: string }): string | undefined {
 	if (event.source === "interactive") return event.text.trim();
 	if (event.source === "extension" && event.text.trimStart().startsWith(TELEGRAM_INPUT_PREFIX)) {
@@ -373,18 +281,11 @@ function createAutoRAGInteractiveExtension(
 		pi.on("input", (event) => {
 			const text = userInputText(event);
 			if (text === undefined || text.length === 0) return undefined;
-			// A "/" line is pi's (commands, skills, templates), except during a search:
-			// handed back to pi then, it would start pi's own prompt on the bound
-			// session outside the search. Registered commands never reach this
-			// handler; pi runs them first.
 			if (text.startsWith("/") && isSearchRunning?.() !== true) return undefined;
 			let disposition: AutoRAGInputDisposition;
 			try {
 				disposition = onInput({ text, images: event.images, streamingBehavior: event.streamingBehavior }, pi);
 			} catch (error) {
-				// Display-only: while a turn streams, pi's default delivery steers a
-				// custom message into it as a user message, and the model would
-				// answer this notice instead of the user.
 				pi.sendMessage(
 					{
 						customType: "autorag.error",
@@ -406,7 +307,6 @@ function createAutoRAGInteractiveExtension(
 	};
 }
 
-/** Creates a pi session with AutoRAG's tools and prompt. */
 export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): Promise<AutoRAGPiSession> {
 	const agentDir = options.agentDir ?? getAgentDir();
 	const settingsManager = SettingsManager.create(options.cwd, agentDir);
@@ -423,8 +323,6 @@ export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): 
 	await configureModelRuntime(modelRuntime, options.model, options.apiKey, options.providerApiKeys);
 	const customTools = [...options.customTools];
 	const extensionToolNames = [...(options.extensionToolNames ?? [])];
-	// pi's MCP extension fills the `mcp_servers` prompt section in its own before_agent_start
-	// handler; AutoRAG's handler forces the prompt, so it has to run after that one.
 	const mcp = createAutoRAGMcpClient(agentDir);
 	const resourceLoader = new DefaultResourceLoader({
 		cwd: options.cwd,
@@ -460,9 +358,6 @@ export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): 
 	});
 	const initialToolNames = [...new Set([...session.getActiveToolNames(), ...customToolNames, ...extensionToolNames])];
 	session.setActiveToolsByName(initialToolNames);
-	// pi connects MCP servers on `session_start`, which only a bind emits and no TUI hosts this
-	// session. Binding is limited to sessions that have servers so every other headless search
-	// keeps running without extension lifecycle events.
 	if (mcp !== undefined) await session.bindExtensions({});
 	return {
 		session,
@@ -508,7 +403,6 @@ export async function createAutoRAGPiInteractiveRuntime(
 		sessionManager: runtimeSessionManager,
 		sessionStartEvent,
 	}) => {
-		// Built per runtime: /new, /resume, and fork each start a fresh session whose servers connect anew.
 		const mcp = createAutoRAGMcpClient(runtimeAgentDir);
 		const services = await createAgentSessionServices({
 			cwd,

@@ -18,10 +18,6 @@ function encodeSubject(subject: string): string {
 	return /^[\x20-\x7e]*$/.test(subject) ? subject : `=?UTF-8?B?${Buffer.from(subject, "utf8").toString("base64")}?=`;
 }
 
-/**
- * An RFC 5322 message as the Gmail API wants it: base64url of the whole mail. Plain UTF-8 text, base64 body, CRLF
- * line ends. No From (Gmail uses the logged-in account), no Cc, no Bcc: only what the person saw on the card.
- */
 export function buildRawMessage(mail: RawMail): string {
 	if (/[\r\n]/.test(mail.subject)) throw new MessagingError("An email subject must be one line.");
 	for (const address of mail.to) {

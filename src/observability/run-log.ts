@@ -14,7 +14,6 @@ export type AutoRAGRunEvent =
 			timestamp: string;
 			sessionId: string;
 			resultCount: number;
-			/** True when the run ended without a final answer message and fell back to a degraded response. */
 			degraded?: boolean;
 	  }
 	| {
@@ -43,7 +42,6 @@ export class AutoRAGRunLogger {
 			mkdirSync(dirname(this.path), { recursive: true });
 			appendFileSync(this.path, `${JSON.stringify(event)}\n`, "utf8");
 		} catch (error) {
-			// Run logging is diagnostic only; never change search behavior for logger failures.
 			void error;
 		}
 	}

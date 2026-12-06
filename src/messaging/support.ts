@@ -1,14 +1,8 @@
 import { MessagingConfigError, MessagingError } from "./types.ts";
 
-/** Upper-case only: a pasted key such as `am_us_AbC123` is mixed case and must not pass for a variable name. */
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 const REDACTED = "[redacted]";
 
-/**
- * Config stores the name of the variable that holds a secret, never the secret. A value that is not an
- * upper-case variable name is almost certainly the secret itself pasted into the wrong field, so it is refused
- * without being echoed.
- */
 export function assertEnvName(value: unknown, path: string): string {
 	if (typeof value !== "string" || !ENV_NAME.test(value)) {
 		throw new MessagingConfigError(
@@ -34,10 +28,6 @@ export function scrubSecrets(text: string, secrets: readonly string[]): string {
 	return out;
 }
 
-/**
- * Cuts `text` into parts of at most `limit` UTF-16 units, breaking at a newline, else a space, else mid-word,
- * and never inside a surrogate pair. The whitespace a part breaks on is dropped.
- */
 export function splitText(text: string, limit: number): string[] {
 	if (limit < 2) throw new RangeError("splitText limit must be at least 2");
 	if (text.length <= limit) return [text];
@@ -61,12 +51,10 @@ export function splitText(text: string, limit: number): string[] {
 }
 
 export interface PostJsonRequest {
-	/** Provider name for error messages. */
 	readonly label: string;
 	readonly url: string;
 	readonly headers?: Readonly<Record<string, string>>;
 	readonly body: unknown;
-	/** Values to scrub from any error text (tokens, webhook URLs). */
 	readonly secrets: readonly string[];
 	readonly signal?: AbortSignal;
 	readonly timeoutMs?: number;
@@ -75,7 +63,6 @@ export interface PostJsonRequest {
 export const DEFAULT_SEND_TIMEOUT_MS = 20_000;
 const ERROR_BODY_CHARS = 300;
 
-/** POSTs JSON and returns the parsed reply (or the text when it is not JSON). Every failure is a scrubbed {@link MessagingError}. */
 export async function postJson(fetchImpl: typeof fetch, request: PostJsonRequest): Promise<unknown> {
 	const { label, secrets } = request;
 	const timeoutMs = request.timeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;

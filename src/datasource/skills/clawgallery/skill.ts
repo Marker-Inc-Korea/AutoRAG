@@ -144,10 +144,6 @@ export class ClawGallerySkill implements DatasourceSkill {
 			diagnostics,
 		};
 	}
-	/**
-	 * Hybrid RRF-fuses every channel the index has, so it runs alone and keyword search stands in only
-	 * when hybrid fails. A mode the operator pinned explicitly runs by itself with no fallback.
-	 */
 	retrievalMethods(): readonly RetrievalMethod[] {
 		const { client } = this.options;
 		const method = (mode: ClawGallerySearchMode): ClawGalleryMethod =>

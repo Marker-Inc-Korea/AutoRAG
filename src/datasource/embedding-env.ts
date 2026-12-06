@@ -1,13 +1,5 @@
 import type { EmbedderEndpoint, ManagedEmbedder } from "../embedding/embedder.ts";
 
-/**
- * Pointing an external CLI that embeds for itself (mailcrawl, lazykatok) at the same backend as the rest of
- * AutoRAG. The CLI keeps ownership of its archive and vector store; AutoRAG only tells it where the vectors
- * come from, through the environment variables the CLI documents. A remote key travels as the value of the
- * variable the operator's `minSync.embedder.apiKeyEnv` names, to that one child only.
- */
-
-/** An endpoint whose vector length is known; the CLIs require it up front. */
 export interface ResolvedEmbeddingEndpoint extends EmbedderEndpoint {
 	readonly dimension: number;
 }
@@ -24,7 +16,6 @@ function isLoopback(baseUrl: string): boolean {
 	}
 }
 
-/** The bearer token a remote endpoint needs, or a clear error: a CLI left keyless would only answer 401. */
 function apiKeyValue(endpoint: EmbedderEndpoint, parentEnv: NodeJS.ProcessEnv): string | undefined {
 	if (endpoint.apiKeyEnv === undefined) return undefined;
 	const key = parentEnv[endpoint.apiKeyEnv];
@@ -34,10 +25,6 @@ function apiKeyValue(endpoint: EmbedderEndpoint, parentEnv: NodeJS.ProcessEnv): 
 	return key;
 }
 
-/**
- * The shared embedder as an endpoint source. Probes only: it never starts a daemon. `undefined` means the
- * embedder would run in-process, which an external CLI cannot reach.
- */
 export function embeddingEndpointSource(embedder: ManagedEmbedder): EmbeddingEndpointSource {
 	return async () => {
 		const endpoint = await embedder.describeEndpoint();
@@ -47,12 +34,6 @@ export function embeddingEndpointSource(embedder: ManagedEmbedder): EmbeddingEnd
 	};
 }
 
-/**
- * mailcrawl's `openai` and `tei` providers (0.2.2+). Identity is provider + model + dimension, so moving a
- * server keeps its vectors, while switching backend rebuilds the index on the next `mailcrawl index`.
- * mailcrawl accepts a non-loopback endpoint only over https with an explicit opt-in, which is set here
- * because the operator configured that remote themselves.
- */
 export function mailcrawlEmbeddingEnv(
 	endpoint: ResolvedEmbeddingEndpoint,
 	parentEnv: NodeJS.ProcessEnv = process.env,
@@ -64,7 +45,6 @@ export function mailcrawlEmbeddingEnv(
 		MAILCRAWL_EMBED_DIM: String(endpoint.dimension),
 	};
 	if (endpoint.backend === "remote" && !isLoopback(endpoint.baseUrl)) env.MAILCRAWL_EMBED_ALLOW_REMOTE = "1";
-	// mailcrawl prefixes its own query and passage text, because the server embeds text as sent.
 	if (endpoint.queryPrefix) env.MAILCRAWL_QUERY_PREFIX = endpoint.queryPrefix;
 	if (endpoint.passagePrefix) env.MAILCRAWL_PASSAGE_PREFIX = endpoint.passagePrefix;
 	const key = apiKeyValue(endpoint, parentEnv);
@@ -75,10 +55,6 @@ export function mailcrawlEmbeddingEnv(
 	return env;
 }
 
-/**
- * lazykatok's OpenAI-compatible embedder (0.3.3+). It speaks `POST /v1/embeddings` only, so a TEI endpoint
- * cannot be offered and lazykatok keeps its own embedder, as discrawl does.
- */
 export function lazykatokEmbeddingEnv(
 	endpoint: ResolvedEmbeddingEndpoint,
 	parentEnv: NodeJS.ProcessEnv = process.env,

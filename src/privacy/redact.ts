@@ -12,24 +12,18 @@
  * `[REDACTED:<rule>]` and keeps the surrounding text (key names, `Bearer`, URL host).
  */
 
-/** Rule ids appear in the replacement marker and in reports. */
 export type RedactionFindings = Record<string, number>;
 
 export interface RedactionResult {
 	readonly text: string;
-	/** Count of masked secrets per rule id. Never contains secret material. */
 	readonly findings: RedactionFindings;
 }
 
 interface Rule {
 	readonly id: string;
-	/** Case-sensitive substrings; the rule is skipped unless one occurs. */
 	readonly keywords?: readonly string[];
-	/** Lowercase substrings checked against the lowercased text. */
 	readonly keywordsLower?: readonly string[];
-	/** Group `sec` is replaced when present, else the whole match. */
 	readonly regex: RegExp;
-	/** Return false to keep a candidate (placeholder, identifier, low-entropy value). */
 	readonly accept?: (secret: string) => boolean;
 }
 
@@ -54,14 +48,13 @@ function isPlaceholder(value: string): boolean {
 }
 
 const NOT_A_SECRET_SHAPE = [
-	/^(?:[~.]{0,2}\/|[a-z][a-z0-9+.-]*:\/\/|[a-z]:\\)/iu, // path or URL
-	/^\d{4}-\d{2}-\d{2}(?:[T\s]|$)/u, // date or timestamp
-	/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/u, // ENV_VAR_NAME
-	/^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+$/u, // snake_case / kebab-case identifier
+	/^(?:[~.]{0,2}\/|[a-z][a-z0-9+.-]*:\/\/|[a-z]:\\)/iu,
+	/^\d{4}-\d{2}-\d{2}(?:[T\s]|$)/u,
+	/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/u,
+	/^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+$/u,
 	/^(?:true|false|null|undefined|none)$/iu,
 ];
 
-/** A key=value credential: not a placeholder, and shaped like a secret rather than an identifier. */
 function looksLikeCredential(value: string): boolean {
 	if (isPlaceholder(value)) return false;
 	if (NOT_A_SECRET_SHAPE.some((shape) => shape.test(value))) return false;
@@ -70,9 +63,7 @@ function looksLikeCredential(value: string): boolean {
 	return (mixed && bits >= 2.5) || (value.length >= 24 && bits >= 3.5);
 }
 
-// A value ends at whitespace, a quote, or a closing bracket, so JSON/YAML/markdown structure survives masking.
 const PASSWORD_VALUE = String.raw`[^\s"'\x60,;)\]}>]`;
-/** `secret`, `secrets`, `client_secret_key`, `access_token_value`: the key ends at the credential word, not a longer identifier. */
 const KEY_TAIL = "(?:s|[_-]?(?:access[_-]?)?(?:key|token|value|string))?";
 
 const OTP_WORDS = [
@@ -272,23 +263,10 @@ const RULES: readonly Rule[] = [
 	},
 ];
 
-/**
- * Where AutoRAG is running decides the default. Everywhere (CLI, TUI, library, desktop app) masking is
- * off, because scanning every chunk costs indexing and query time; the MCP server hands text to a
- * remote agent, so it masks unless the user turns that off.
- */
 export type SecretRedactionSurface = "default" | "mcp";
 
-/**
- * The `privacy` section of the config file. Absent keys take the default of their surface.
- *
- * The keys are named `redact` and `redactMcp`, not `redactSecrets`: the desktop app hides the value of any config key
- * whose name contains "secret" (it treats it as a credential), which would turn these booleans into a placeholder.
- */
 export interface SecretRedactionSettings {
-	/** Mask secrets for the CLI, TUI, library and desktop app. Default `false`. */
 	readonly redact?: boolean;
-	/** Mask secrets in what the MCP server returns to a remote agent. Default `true`. */
 	readonly redactMcp?: boolean;
 }
 
@@ -298,15 +276,10 @@ export const DEFAULT_REDACT_SECRETS_MCP = true;
 let processSurface: SecretRedactionSurface = "default";
 let configured: SecretRedactionSettings = {};
 
-/** Marks this process as the MCP server, so the paths it shares with the CLI follow the MCP default. */
 export function setSecretRedactionSurface(surface: SecretRedactionSurface): void {
 	processSurface = surface;
 }
 
-/**
- * Records the `privacy` config section; `undefined` restores the defaults. Called when a config is
- * resolved, so a reloaded config takes effect without a restart.
- */
 export function configureSecretRedaction(settings: SecretRedactionSettings | undefined): void {
 	configured = settings ?? {};
 }
@@ -318,10 +291,6 @@ function envOverride(env: Readonly<Record<string, string | undefined>>): boolean
 	return undefined;
 }
 
-/**
- * Whether secrets are masked on `surface` (default: the surface this process runs as).
- * `AUTORAG_REDACT_SECRETS=0|false|off` or `=1|true|on` wins over the config file, which wins over the default.
- */
 export function secretRedactionEnabled(
 	env: Readonly<Record<string, string | undefined>> = process.env,
 	surface: SecretRedactionSurface = processSurface,
@@ -356,7 +325,6 @@ function applies(rule: Rule, text: string, lower: () => string): boolean {
 
 const MIN_LENGTH = 6;
 
-/** Masks secrets in `text` and reports what was found. Returns the same string when nothing matched. */
 export function redactSecretsWithReport(text: string): RedactionResult {
 	if (text.length < MIN_LENGTH) return { text, findings: {} };
 	let current = text;
@@ -398,7 +366,6 @@ export function redactSecretsWithReport(text: string): RedactionResult {
 	return { text: current, findings: findings ?? {} };
 }
 
-/** Masks secrets in `text`. Returns the same string when nothing matched. */
 export function redactSecrets(text: string): string {
 	return redactSecretsWithReport(text).text;
 }

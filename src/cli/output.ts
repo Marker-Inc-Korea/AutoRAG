@@ -33,20 +33,10 @@ function diagnosticProjection(d: {
 	return out;
 }
 
-/**
- * A refresh is only `ok` when every index it touched succeeded. A failed
- * MinSync sync, a failed datasource index, or any error-severity diagnostic
- * makes the run a failure, so callers cannot read a green envelope over a
- * semantic index that never updated. A missing optional fsearch-cli is not a
- * failed index.
- */
 function refreshOk(result: AutoRAGRefreshResult): boolean {
 	const minsyncOk = result.minsync === undefined || result.minsync.ok;
 	const datasourcesOk = !result.datasources || result.datasources.every((ds) => ds.ok);
 	const everythingOk = result.everything === undefined || result.everything.ok;
-	// fsearch-cli is an optional user install (#1763): when it is missing,
-	// file-name search falls back to a filesystem walk and refresh reports a
-	// warning, so it must not turn an otherwise successful refresh into a failure.
 	const fsearchOk = result.fsearch === undefined || result.fsearch.ok || result.fsearch.reason === "binary-missing";
 	const hasErrorDiagnostics = (result.diagnostics ?? []).some((d) => d.severity === "error");
 	return minsyncOk && datasourcesOk && everythingOk && fsearchOk && !hasErrorDiagnostics;
@@ -74,8 +64,6 @@ function refreshEnvelope(result: AutoRAGRefreshResult) {
 		if (result.minsync.diagnostics && result.minsync.diagnostics.length > 0) {
 			minsyncObj.diagnostics = result.minsync.diagnostics.map(diagnosticProjection);
 		}
-		// The per-document diagnostics already name each excluded source; the
-		// count makes the gap scannable without reading the list.
 		if (result.minsync.stagingExcludedCount !== undefined) {
 			minsyncObj.stagingExcludedCount = result.minsync.stagingExcludedCount;
 		}
@@ -205,7 +193,6 @@ interface MeasuredLocation {
 	readonly section?: string;
 }
 
-/** The distinct measured locations of a result's evidence, in evidence order; none when nothing was measured. */
 function measuredLocations(result: SearchDocumentsResponse["results"][number]): MeasuredLocation[] {
 	const seen = new Set<string>();
 	const locations: MeasuredLocation[] = [];
@@ -311,11 +298,6 @@ export function renderSearch(resp: SearchDocumentsResponse, opts: RenderOptions)
 	return renderSearchHuman(resp, opts.debug ?? false);
 }
 
-/**
- * Render the two-phase search's immediate first answer. Kept distinct from
- * the final response so callers can show "fast answer → verified answer"
- * progression; the JSON shape wraps the normal search envelope.
- */
 export function renderPreliminary(resp: SearchDocumentsResponse, opts: RenderOptions): string {
 	if (opts.json) {
 		return JSON.stringify({ type: "preliminary", response: searchEnvelope(resp, opts.debug ?? false) }, null, 2);
@@ -323,10 +305,6 @@ export function renderPreliminary(resp: SearchDocumentsResponse, opts: RenderOpt
 	return `fast answer (still verifying):\n${renderSearchHuman(resp, opts.debug ?? false)}`;
 }
 
-/**
- * Render one correction of the first answer the caller already holds. JSON carries the revision as is; the human form
- * is a headline with the reason, the original as `− ` lines (U+2212: a claim that is a bullet starts with `- ` itself), and the replacement as `+ ` lines.
- */
 export function renderRevision(revision: Revision, opts: RenderOptions): string {
 	if (opts.json) return JSON.stringify({ type: "revision", revision }, null, 2);
 	const subject = revision.claimId === undefined ? "" : ` ${revision.claimId}`;
@@ -353,8 +331,6 @@ function renderMemoryHuman(schema: MemorySchema, debug: boolean): string {
 
 export function renderMemory(schema: MemorySchema, opts: RenderOptions): string {
 	if (opts.json) {
-		// Memory is fully path-opaque (queries, opaque evidence ids, method names)
-		// so the whole schema is safe to emit for automation.
 		return JSON.stringify(schema, null, 2);
 	}
 	return renderMemoryHuman(schema, opts.debug ?? false);
@@ -399,14 +375,10 @@ export function renderIndex(
 
 export function renderError(err: unknown, opts: RenderOptions): string {
 	const error = err instanceof Error ? err : new Error(String(err));
-	// Never emit error.stack: Node stack traces embed absolute filesystem paths,
-	// which would violate the CLI path-opacity contract even under --debug. The
-	// error name/message from library errors is already path-opaque.
 	const message = error.message || error.name;
 	const hint = opts.hint;
 	if (opts.json) {
 		const envelope: Record<string, unknown> = { ok: false, error: message };
-		// A decision model that cannot answer makes AutoRAG unusable; hosts branch on its stable code.
 		if (error instanceof DecisionModelUnavailableError) {
 			envelope.code = error.code;
 			envelope.reason = error.reason;
@@ -430,17 +402,6 @@ export function renderError(err: unknown, opts: RenderOptions): string {
 	return lines.join("\n");
 }
 
-// ---------------------------------------------------------------------------
-// Health report rendering (healthSchemaVersion: 1)
-// ---------------------------------------------------------------------------
-
-/**
- * Render a {@link HealthReportV1} as stable JSON or safe human text.
- *
- * The JSON envelope is the full report object; the health command already
- * sanitizes all messages, base URLs, and metadata, so nothing here re-parses
- * for secrets/paths. Human output stays path/secret/stack-free.
- */
 export function renderHealth(report: HealthReportV1, opts: RenderOptions): string {
 	if (opts.json) {
 		return JSON.stringify(report, null, 2);

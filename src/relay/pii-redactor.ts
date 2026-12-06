@@ -3,12 +3,10 @@ import { PII_RULES, type PiiLanguage, type PiiRule } from "./pii-rules.ts";
 export type { PiiLanguage } from "./pii-rules.ts";
 
 export interface RedactOptions {
-	/** Languages whose rules apply on top of the universal rules. Default `["auto"]` applies every language. */
 	readonly languages?: readonly PiiLanguage[];
 }
 
 export interface AsyncRedactOptions extends RedactOptions {
-	/** Local NER/LLM augmentation run after the rule pass; return the text with remaining PII removed. */
 	readonly customRedactor?: (text: string) => Promise<string>;
 }
 
@@ -56,7 +54,6 @@ function mergeCounts(into: Record<string, number>, from: RedactionCounts): void 
 	for (const [label, count] of Object.entries(from)) into[label] = (into[label] ?? 0) + count;
 }
 
-/** Redacts every string value (never keys) in arbitrary JSON, preserving structure and non-string leaves. */
 export function redactJson<T>(value: T, options: RedactOptions = {}): RedactJsonResult<T> {
 	const counts: Record<string, number> = {};
 	const walk = (node: unknown): unknown => {

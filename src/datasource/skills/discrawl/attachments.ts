@@ -22,35 +22,18 @@ import type {
 	DiscrawlStatusResult,
 } from "./types.ts";
 
-/** Per-connection status file kept at the top of the attachments folder. */
 export const DISCORD_ATTACHMENT_STATUS_FILENAME = "download-status.json";
 const STATUS_VERSION = 1;
-/** discrawl's private config and download cache inside the attachments folder. */
 const INTERNAL_DIRNAME = ".discrawl";
 const LOCK_DIRNAME = ".lock";
-/** A link this close to its `ex` deadline counts as expired: the download would race the signature. */
 const LINK_EXPIRY_MARGIN_MS = 60_000;
-/** Lets a fetch row that discrawl stamped a moment before AutoRAG's clock still count as this run's. */
 const CLOCK_SKEW_MS = 5_000;
 const MAX_FILENAME_CHARS = 150;
 
-/**
- * Where a Discord connection's attachments are saved: `<AUTORAG_HOME>/attachments/discord/<connection>`.
- * That is `~/.autorag/attachments/discord/<connection>` for every user on macOS, Linux, and Windows, unless
- * `AUTORAG_HOME` moves the whole AutoRAG home.
- */
 export function discordAttachmentsRoot(connection: string, env: NodeJS.ProcessEnv = process.env): string {
 	return join(resolveAutoRAGHome(env), "attachments", "discord", sanitizeIdSegment(connection));
 }
 
-/**
- * - `downloaded`: the saved file is still byte-identical to what Discord served.
- * - `not-downloaded`: never saved.
- * - `changed`: the saved file was edited. It stays as the user's own file; the original is fetched again.
- * - `missing`: the saved file was deleted, moved, or renamed; the original is fetched again.
- * - `failed`: the last download attempt failed (`error` says why).
- * - `skipped`: discrawl refused the file (for example `too_large`) and it is not retried.
- */
 export type DiscordAttachmentState = "downloaded" | "not-downloaded" | "changed" | "missing" | "failed" | "skipped";
 
 export interface DiscordAttachmentRecord {
@@ -66,11 +49,8 @@ export interface DiscordAttachmentRecord {
 	readonly contentType?: string;
 	readonly size: number;
 	readonly state: DiscordAttachmentState;
-	/** True when the file is not saved intact and Discord's signed link still works. */
 	readonly downloadable: boolean;
-	/** When the signed link stops working (Discord signs attachment links for 24 hours). */
 	readonly linkExpiresAt?: string;
-	/** Saved file, relative to the attachments folder, with `/` separators. */
 	readonly path?: string;
 	readonly sha256?: string;
 	readonly bytes?: number;
@@ -87,13 +67,10 @@ export interface DiscordAttachmentSummary {
 	readonly missing: number;
 	readonly failed: number;
 	readonly skipped: number;
-	/** Not saved intact and still downloadable now. */
 	readonly downloadable: number;
-	/** Not saved intact and the link already expired: these can no longer be downloaded. */
 	readonly expired: number;
 }
 
-/** What one sync downloaded. */
 export interface DiscordAttachmentRun {
 	readonly attempted: number;
 	readonly fetched: number;
@@ -120,12 +97,10 @@ export interface DiscordAttachmentSyncFail {
 export type DiscordAttachmentSyncResult = DiscordAttachmentSyncOk | DiscordAttachmentSyncFail;
 
 export interface DiscordAttachmentSyncOptions {
-	/** Download every attachment that is not saved intact and whose link still works. */
 	readonly download: boolean;
 	readonly signal?: AbortSignal;
 }
 
-/** The discrawl calls the store needs; `DiscrawlClient` implements them. */
 export interface DiscordAttachmentClient {
 	status(signal?: AbortSignal): Promise<DiscrawlStatusResult>;
 	listAttachments(configPath: string, guildId?: string, signal?: AbortSignal): Promise<DiscrawlAttachmentListResult>;
@@ -136,7 +111,6 @@ export interface DiscordAttachmentClient {
 	): Promise<DiscrawlAttachmentFetchResult>;
 }
 
-/** What the Discord skill calls after each import; `DiscordAttachmentStore` implements it. */
 export interface DiscordAttachmentSyncer {
 	readonly root: string;
 	sync(options: DiscordAttachmentSyncOptions): Promise<DiscordAttachmentSyncResult>;
@@ -144,7 +118,6 @@ export interface DiscordAttachmentSyncer {
 
 export interface DiscordAttachmentStoreOptions {
 	readonly client: DiscordAttachmentClient;
-	/** Attachments folder; see {@link discordAttachmentsRoot}. */
 	readonly root: string;
 	readonly guildId?: string;
 	readonly channelIds?: readonly string[];
@@ -152,10 +125,8 @@ export interface DiscordAttachmentStoreOptions {
 	readonly now?: () => number;
 }
 
-/** A record before its `downloadable` flag is computed for the current time. */
 type TrackedRecord = Omit<DiscordAttachmentRecord, "downloadable">;
 
-/** What a previous run's status file contributes: where the file was saved and how the last try ended. */
 interface SavedEntry {
 	readonly state: DiscordAttachmentState;
 	readonly path?: string;
@@ -175,17 +146,6 @@ const STATES: Readonly<Record<DiscordAttachmentState, true>> = {
 	skipped: true,
 };
 
-/**
- * Saves Discord attachments into one folder and keeps `download-status.json` beside them.
- *
- * discrawl does the downloading; AutoRAG never talks to Discord itself. AutoRAG hands discrawl a private
- * config whose `cache_dir` is `.discrawl/` inside the folder, asks it to fetch one message's attachments at a
- * time, and then moves each file to `<server>/<channel>/<original name>`. A saved file is identified by its
- * SHA-256: when the file at the recorded path is gone or its bytes differ, it no longer counts as the
- * attachment. An edited file is left in place as the user's own and the original is saved again beside it
- * under a free name, as long as Discord's signed link still works. Nothing in the folder is ever overwritten
- * or deleted.
- */
 export class DiscordAttachmentStore implements DiscordAttachmentSyncer {
 	readonly root: string;
 	private readonly client: DiscordAttachmentClient;
@@ -265,7 +225,6 @@ export class DiscordAttachmentStore implements DiscordAttachmentSyncer {
 		return { ok: true, root: this.root, statusPath: this.statusPath, summary, run, records: finalRecords };
 	}
 
-	/** discrawl keeps reading the operator's archive but stores downloads in this folder's private cache. */
 	private writeDiscrawlConfig(databasePath: string): string {
 		const internal = join(this.root, INTERNAL_DIRNAME);
 		const configPath = join(internal, "config.toml");
@@ -296,7 +255,6 @@ export class DiscordAttachmentStore implements DiscordAttachmentSyncer {
 		return Date.parse(record.linkExpiresAt) - LINK_EXPIRY_MARGIN_MS > this.now();
 	}
 
-	/** Re-checks a saved file. Unchanged size and mtime is trusted; anything else is hashed. */
 	private async verify(row: DiscrawlAttachmentRow, previous: SavedEntry | undefined): Promise<TrackedRecord> {
 		const base = recordFromRow(row);
 		if (previous?.path === undefined || previous.sha256 === undefined) {
@@ -357,15 +315,12 @@ export class DiscordAttachmentStore implements DiscordAttachmentSyncer {
 		let skipped = 0;
 		let bytes = 0;
 		const fail = (target: TrackedRecord, error: string): void => {
-			// A failed re-download keeps the reason the file needed one, so `changed`/`missing` stay visible.
 			const state = target.state === "changed" || target.state === "missing" ? target.state : "failed";
 			records.set(target.attachmentId, { ...target, state, error });
 			failed += 1;
 		};
 		for (const target of targets) {
 			const row = after.get(target.attachmentId);
-			// discrawl reports a file it finds intact in its cache as `reused` without restamping the row, so a
-			// file left behind by an interrupted run is picked up whatever its timestamp says.
 			const cached =
 				row?.fetchStatus === "fetched" && row.mediaPath !== undefined
 					? cachedMediaPath(cacheDir, row.mediaPath)
@@ -384,7 +339,6 @@ export class DiscordAttachmentStore implements DiscordAttachmentSyncer {
 			if (row === undefined || !attemptedNow) {
 				fail(target, fetchErrors.get(target.messageId) ?? "discrawl did not attempt this attachment");
 			} else if (row.fetchStatus === "fetched") {
-				// discrawl stores identical bytes under one cache file, so a sibling attachment may have moved it.
 				const twin = [...records.values()].find(
 					(record) => record.state === "downloaded" && record.sha256 === row.contentSha256 && record.path,
 				);
@@ -403,13 +357,10 @@ export class DiscordAttachmentStore implements DiscordAttachmentSyncer {
 				skipped += 1;
 			}
 		}
-		// Every file this run needs has been moved out. What is left are duplicates discrawl fetched for
-		// attachments already saved (`--missing` checks its own cache, which AutoRAG empties).
 		rmSync(join(cacheDir, "media"), { recursive: true, force: true });
 		return { attempted: targets.length, fetched, failed, skipped, bytes };
 	}
 
-	/** Puts a downloaded file at `<server>/<channel>/<name>`, never over an existing file. */
 	private async place(target: TrackedRecord, source: string, mode: "move" | "copy" = "move"): Promise<TrackedRecord> {
 		const relativeDir = posix.join(
 			safeFilename(target.guildId === "@me" ? "DM" : target.guildName || target.guildId, target.guildId),
@@ -458,7 +409,6 @@ function recordFromRow(row: DiscrawlAttachmentRow): Omit<TrackedRecord, "state">
 	};
 }
 
-/** Discord signs attachment links with `ex=<hex unix seconds>`. */
 export function signedLinkExpiry(url: string | undefined): string | undefined {
 	if (url === undefined) return undefined;
 	let ex: string | null;
@@ -488,7 +438,6 @@ function summarize(records: readonly DiscordAttachmentRecord[]): DiscordAttachme
 	};
 }
 
-/** Reads only what a later run relies on; anything malformed is ignored and simply re-verified. */
 function readStatusFile(path: string): Map<string, SavedEntry> {
 	const out = new Map<string, SavedEntry>();
 	let parsed: unknown;
@@ -518,13 +467,11 @@ function readStatusFile(path: string): Map<string, SavedEntry> {
 	return out;
 }
 
-/** A recorded path must stay inside the folder; a hand-edited `../` entry is ignored. */
 function isContainedRelative(path: string): boolean {
 	if (path.length === 0 || path.startsWith("/") || /^[A-Za-z]:/.test(path) || path.includes("\\")) return false;
 	return path.split("/").every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
 }
 
-/** discrawl's `media_path` is relative to `<cache_dir>/media`; anything escaping it is rejected. */
 function cachedMediaPath(cacheDir: string, mediaPath: string): string | undefined {
 	return isContainedRelative(mediaPath) ? join(cacheDir, "media", ...mediaPath.split("/")) : undefined;
 }
@@ -537,7 +484,6 @@ function isFile(path: string): boolean {
 	}
 }
 
-/** The original Discord file name, made safe for macOS, Linux, and Windows. */
 export function safeFilename(name: string, attachmentId: string): string {
 	let cleaned = name
 		.normalize("NFC")
@@ -550,7 +496,6 @@ export function safeFilename(name: string, attachmentId: string): string {
 	return `${cleaned.slice(0, MAX_FILENAME_CHARS - extension.length)}${extension}`;
 }
 
-/** `name`, or `name (2)`, `name (3)`, ... when something already sits at that path. */
 function freeName(directory: string, name: string): string {
 	const extension = extname(name);
 	const stem = name.slice(0, name.length - extension.length);

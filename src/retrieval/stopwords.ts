@@ -1,25 +1,3 @@
-/**
- * Query stopwords for keyword (lexical) retrieval, in the languages AutoRAG supports.
- *
- * A keyword engine ranks by term weight, and a natural-language question ("where did I read about the inverted
- * index") puts function words next to the one word that matters. When the question is sent as alternatives, the
- * function words match nearly every page, so they swamp the rare term: on a 1,600-page Nogon index the page that
- * contained the rare word ranked 24th. Dropping them before the query is built removes that noise.
- *
- * The lists are curated function words (articles, pronouns, prepositions, auxiliaries, question words, and in Korean
- * and Japanese the request forms "찾아줘" / "教えて"), not a full linguistics stopword set. They are not a dependency:
- * a new runtime dependency needs its own review.
- *
- * Two rules keep this safe:
- * - A script that identifies its language (Hangul, kana, Han, Cyrillic, Arabic, Devanagari, Thai) is filtered token
- *   by token against that language's list.
- * - Latin script does not: German `die` / `war` and French `son` are ordinary English words. So one Latin language is
- *   chosen from the query as a whole, only when at least two of its unambiguous stopwords appear, and only that
- *   language's list is applied. A short or mixed query that proves nothing is left alone.
- *
- * A query is never emptied: if every term is a stopword, the original terms are returned.
- */
-
 export type StopwordLanguage =
 	| "ar"
 	| "de"
@@ -121,10 +99,6 @@ const ZH = words(
 		"說 會 著 沒有 這 什麼 怎麼 哪裡 誰 為什麼 嗎 請 幫 搜尋 關於 我們 你們 他們 它",
 );
 
-/**
- * Words that are ordinary English content words. A non-English list that holds one (German `die`, `war`; French
- * `son`; Italian `come`) must not count it as evidence that the query is in that language.
- */
 const ENGLISH_CONTENT_WORDS = new Set(
 	words("die war son come once bin hat kind gift art pain sale rat fin rest bad".replace(/\s+/gu, " ")),
 );
@@ -132,10 +106,6 @@ const ENGLISH_CONTENT_WORDS = new Set(
 const LATIN_ORDER = ["en", "fr", "de", "es", "it", "pt", "vi"] as const;
 type LatinLanguage = (typeof LATIN_ORDER)[number];
 
-/**
- * Lowercased, NFKC; Latin letters also lose their accents so `donde` matches `dónde`. Not used for Vietnamese, where
- * the tone marks tell words apart (`chỉ` "only" and `chị` "older sister" would collapse into one).
- */
 function fold(token: string): string {
 	return token.normalize("NFKC").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC");
 }
@@ -157,13 +127,8 @@ const LATIN_LISTS: Readonly<Record<LatinLanguage, ReadonlySet<string>>> = {
 	vi: plainSet(VI),
 };
 
-/** How a term is looked up in a language's list: accent-folded, except Vietnamese, which is matched exactly. */
 const keyFor = (language: LatinLanguage, term: string): string => (language === "vi" ? lower(term) : fold(term));
 
-/**
- * What counts as proof of a language: its list minus words that are also English stopwords or common English words.
- * English itself counts its whole list.
- */
 const LATIN_EVIDENCE: Readonly<Record<LatinLanguage, ReadonlySet<string>>> = Object.fromEntries(
 	LATIN_ORDER.map((language): [LatinLanguage, ReadonlySet<string>] => [
 		language,
@@ -202,7 +167,6 @@ export const STOPWORD_LANGUAGES: readonly StopwordLanguage[] = [
 	"zh",
 ];
 
-/** A language is chosen for Latin text only with at least this many of its unambiguous stopwords in the query. */
 const MIN_LATIN_EVIDENCE = 2;
 
 const HANGUL = /\p{Script=Hangul}/u;
@@ -226,7 +190,6 @@ function isScriptStopword(token: string): boolean {
 	return false;
 }
 
-/** The one Latin language this query is written in, or undefined when it does not show enough to say. */
 function detectLatinLanguage(terms: readonly string[]): LatinLanguage | undefined {
 	const latin = terms.filter((term) => LATIN_WORD.test(term));
 	if (latin.length < MIN_LATIN_EVIDENCE) return undefined;
@@ -243,10 +206,6 @@ function detectLatinLanguage(terms: readonly string[]): LatinLanguage | undefine
 	return best;
 }
 
-/**
- * `terms` without their stopwords, in the original order and casing. Returns `terms` unchanged when that would leave
- * nothing, so a question made only of function words still searches for something.
- */
 export function removeQueryStopwords(terms: readonly string[]): string[] {
 	const latin = detectLatinLanguage(terms);
 	const kept = terms.filter((term) => {

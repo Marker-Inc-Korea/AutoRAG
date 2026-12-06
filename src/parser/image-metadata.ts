@@ -2,23 +2,8 @@ import { basename, extname } from "node:path";
 import { KORDOC_IMAGE_EXTENSIONS } from "./kordoc.ts";
 import { type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
-/** Standalone raster image formats indexed as files alongside documents. */
 export const STANDALONE_IMAGE_EXTENSIONS = KORDOC_IMAGE_EXTENSIONS;
 
-/**
- * Lightweight parser for standalone raster images (`.png`, `.jpg`, `.jpeg`, `.webp`).
- *
- * Used when standalone image indexing is enabled without eager Stage-1 OCR (e.g., multimodal
- * embeddings like `native-multimodal:google/embeddinggemma-2`, or Stage-2 opt-in visual parsing
- * with VLM/OCR routing). Emits a minimal metadata markdown mirror naming the image so the file
- * enters the parsed-mirror index immediately in Stage 1 without blocking on OCR or VLM calls:
- *
- * - Under a multimodal embedder, `syncMinSyncWorkspace` also stages the original image file next
- *   to the mirror so MinSync embeds the pixels directly into the shared dense vector space.
- * - Under Stage-2 `visualParse` (`--method visual,minsync`), the vision decision gate inspects the
- *   image and routes screenshots/text images to OCR and visually-rich images to VLM description,
- *   materializing the supplementary `.autorag-visual.md` mirror indexed by dense + SPLADE.
- */
 export class ImageMetadataParser extends Parser {
 	readonly name = "image-metadata";
 	readonly version = "1";
@@ -45,13 +30,11 @@ export class ImageMetadataParser extends Parser {
 	}
 }
 
-/** True when `virtualPath` names one of the supported standalone raster image formats. */
 export function isStandaloneImagePath(virtualPath: string): boolean {
 	const ext = extname(virtualPath).toLowerCase();
 	return (STANDALONE_IMAGE_EXTENSIONS as readonly string[]).includes(ext);
 }
 
-/** Best-effort header-only dimension probe (PNG / JPEG / WebP) with zero native dependencies. */
 export function readImageDimensions(
 	bytes: Uint8Array,
 ): { readonly width: number; readonly height: number } | undefined {

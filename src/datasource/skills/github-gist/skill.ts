@@ -1,13 +1,3 @@
-/**
- * GitHub Gist datasource skill (issue #1588).
- *
- * Composition: {@link GitHubGistConnector} incrementally mirrors the
- * authenticated account's gists into the shared chunk store (lexical BM25),
- * and a {@link GistSemanticIndex} vector sidecar adds semantic retrieval
- * through the loopback embedding gateway. Embedding failures degrade to a
- * `semantic-unavailable` warning — indexing and lexical retrieval continue.
- */
-
 import { join } from "node:path";
 import type { Embedder } from "../../../embedding/embedder.ts";
 import type { RetrievalMethod } from "../../../retrieval/types.ts";
@@ -41,16 +31,12 @@ export function gistDatasourceDir(workspaceRoot: string, skillName: string, inst
 }
 
 export interface GitHubGistSemanticOptions {
-	/** Set false to run lexical-only. Default true. */
 	readonly enabled?: boolean;
-	/** The embedder shared with the rest of AutoRAG. Without one the gist index is lexical-only. */
 	readonly embedder?: Embedder;
-	/** Vector sidecar path override; defaults under `.autorag/datasources/…`. */
 	readonly statePath?: string;
 }
 
 export interface GitHubGistSkillOptions extends Omit<ConnectorSkillOptions, "connector"> {
-	/** Trusted connector configuration; a pre-built connector wins. */
 	readonly connector?: GitHubGistConnector;
 	readonly connectorOptions?: GitHubGistConnectorOptions;
 	readonly semantic?: GitHubGistSemanticOptions;

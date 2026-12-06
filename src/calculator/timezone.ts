@@ -1,20 +1,13 @@
 import { civilFromDays, daysFromCivil, floorDiv, MS_PER_DAY, mod, pad } from "./civil.ts";
 import { CalculatorError } from "./errors.ts";
 
-/** A UTC offset in force at every instant (`fixed`, seconds), or an IANA zone whose offset changes over time. */
 export interface Zone {
 	readonly name: string;
 	readonly fixed?: number;
 }
 
-/** Zones without daylight saving whose abbreviation names exactly one place. */
 const UNAMBIGUOUS_ABBREVIATIONS: Readonly<Record<string, string>> = { KST: "Asia/Seoul", JST: "Asia/Tokyo" };
 
-/**
- * US abbreviations whose offset never changes with the date: PST is UTC-8 in July too, while the region it is
- * usually quoted for (America/Los_Angeles) is on UTC-7 then. The tool still refuses them, but it names the offset so the
- * caller passes that, instead of swapping in a region that follows daylight saving.
- */
 const US_ABBREVIATION_OFFSETS: Readonly<Record<string, string>> = {
 	PST: "-08:00",
 	PDT: "-07:00",
@@ -82,7 +75,6 @@ export function parseZone(input: string): Zone {
 	return ianaZone(text);
 }
 
-/** Seconds east of UTC in force at `epochMs`. */
 export function offsetAt(zone: Zone, epochMs: number): number {
 	if (zone.fixed !== undefined) return zone.fixed;
 	let formatter = formatters.get(zone.name);
@@ -103,15 +95,10 @@ export function offsetAt(zone: Zone, epochMs: number): number {
 	return naiveSeconds - seconds;
 }
 
-/** Wall-clock time in the zone, as milliseconds counted from 1970-01-01T00:00 with no zone attached. */
 export function toNaive(zone: Zone, epochMs: number): number {
 	return epochMs + offsetAt(zone, epochMs) * 1000;
 }
 
-/**
- * The instant a wall-clock time denotes. A time that occurs twice (clocks turn back) is its first
- * occurrence; a time that never occurs (clocks jump ahead) moves forward by the length of the gap.
- */
 export function fromNaive(zone: Zone, naiveMs: number): number {
 	if (zone.fixed !== undefined) return naiveMs - zone.fixed * 1000;
 	const before = offsetAt(zone, naiveMs - MS_PER_DAY);
@@ -123,7 +110,6 @@ export function fromNaive(zone: Zone, naiveMs: number): number {
 	return instants.length > 0 ? Math.min(...instants) : naiveMs - before * 1000;
 }
 
-/** `YYYY-MM-DDTHH:MM:SS[.mmm]±HH:MM` for an instant in the zone. */
 export function formatIso(zone: Zone, epochMs: number): string {
 	const naive = toNaive(zone, epochMs);
 	const days = floorDiv(naive, MS_PER_DAY);

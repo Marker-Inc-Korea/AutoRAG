@@ -1,19 +1,4 @@
-/**
- * Ecosia serves a server-rendered Vue/Nuxt results page (no `__NUXT_DATA__`
- * JSON island — probed 2026-07), so both load paths parse the same markup:
- * `<article data-test-id="organic-result">` blocks whose title anchor carries
- * the final target URL directly (no redirect wrapper). The site fronts search
- * with Cloudflare. Requests start with a browser-profiled fetch and escalate
- * to the shared stealth browser only when the response is blocked or fails.
- *
- * Recency is ignored: Ecosia's web results expose no date filter in the UI
- * and the legacy Bing-era `freshness` param is a server-side no-op (verified
- * live), so per the {@link SearchParams.recency} contract the field must not
- * be approximated.
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT)
- * `packages/coding-agent/src/web/search/providers/ecosia.ts`.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 
 import { decodeHtmlEntities } from "../../entities.ts";
 import type { LoadedHtmlPage } from "../browser-page.ts";
@@ -63,7 +48,6 @@ function parseHtmlResults(html: string): ParsedResult[] {
 		const block = articleMatch[1];
 		const headingMatch = /<h2\b[^>]*\bdata-test-id="result-title"[^>]*>([\s\S]*?)<\/h2>/i.exec(block);
 		if (!headingMatch) continue;
-		// Find the enclosing <a> for the heading
 		const beforeHeading = block.slice(0, headingMatch.index);
 		const anchorMatch = /<a\b[^>]*\bhref="([^"]+)"[^>]*>\s*$/i.exec(
 			beforeHeading.slice(beforeHeading.lastIndexOf("<a ")),
@@ -135,7 +119,6 @@ async function callEcosiaHtml(params: SearchParams): Promise<string> {
 	return page.html;
 }
 
-/** Execute an Ecosia web search and parse the server-rendered result page. */
 export async function searchEcosia(params: SearchParams): Promise<SearchResponse> {
 	const numResults = clampNumResults(params.numSearchResults ?? params.limit, DEFAULT_NUM_RESULTS, MAX_NUM_RESULTS);
 	const html = await callEcosiaHtml(params);
@@ -153,7 +136,6 @@ export async function searchEcosia(params: SearchParams): Promise<SearchResponse
 	return { provider: "ecosia", sources };
 }
 
-/** Search provider for Ecosia (no API key required). */
 export class EcosiaProvider extends SearchProvider {
 	readonly id = "ecosia" as SearchProviderId;
 	readonly label = "Ecosia";

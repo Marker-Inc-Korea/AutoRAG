@@ -1,8 +1,4 @@
-/**
- * Shared helpers for web search providers.
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT) `web/search/providers/utils.ts`.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 import {
 	DEFAULT_WEB_SEARCH_TIMEOUT_SECONDS,
 	SEARCH_PROVIDER_LABELS,
@@ -12,26 +8,13 @@ import {
 } from "../types.ts";
 import { dateToAgeSeconds } from "../utils.ts";
 
-/**
- * The 60-second default tolerates legitimate slow LLM-mediated responses
- * while bounding stalls when the runtime's `AbortSignal` fails to propagate.
- */
 export const SEARCH_HARD_TIMEOUT_MS = DEFAULT_WEB_SEARCH_TIMEOUT_SECONDS * 1_000;
 
-/**
- * Compose a caller-supplied {@link AbortSignal} with a hard timeout so an
- * outbound `fetch()` is guaranteed to settle within `ms` even when the
- * runtime fails to propagate cancellation to the underlying transport.
- */
 export function withHardTimeout(signal: AbortSignal | undefined, ms: number = SEARCH_HARD_TIMEOUT_MS): AbortSignal {
 	const timeout = AbortSignal.timeout(ms);
 	return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-/**
- * Map a provider's raw source list to the unified SearchSource shape,
- * clamped to the requested result count and annotated with ageSeconds.
- */
 export function toSearchSources(
 	sources: ReadonlyArray<{
 		title: string;
@@ -50,14 +33,6 @@ export function toSearchSources(
 	}));
 }
 
-/**
- * Quota/auth signals across providers. Map those into compact,
- * provider-tagged messages so the orchestrator can chain-advance cleanly and
- * the final summary stays legible when every provider rejects the request.
- *
- * Returns `null` when the response does not match a known quota/auth signal,
- * leaving the caller to throw its provider-specific fallback error.
- */
 const CREDIT_BODY_PATTERN = /credits?\s*(?:exhausted|exceeded)|quota|insufficient/i;
 
 export function classifyProviderHttpError(
@@ -80,21 +55,12 @@ export function classifyProviderHttpError(
 	return null;
 }
 
-/**
- * Collapse runs of whitespace in a loosely-typed provider field, returning
- * `undefined` for missing/non-string/blank values. Shared so tab/newline
- * folding cannot drift between providers.
- */
 export function normalizeSearchText(value: unknown): string | undefined {
 	if (typeof value !== "string") return undefined;
 	const text = value.replace(/\s+/g, " ").trim();
 	return text.length > 0 ? text : undefined;
 }
 
-/**
- * Read a provider response body up to a byte cap, truncating or throwing when
- * the limit is exceeded. Shared so streaming-cap fixes land in one place.
- */
 export async function readLimitedText(
 	response: Response,
 	provider: SearchProviderId,

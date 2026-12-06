@@ -9,15 +9,12 @@ export interface PreflightStep {
 }
 
 export interface PreflightResult {
-	/** False when any step failed. Warnings and skipped steps do not fail a run. */
 	readonly ok: boolean;
 	readonly steps: readonly PreflightStep[];
 }
 
 export interface PreflightOptions {
-	/** The owner token. Without it the authenticated steps are skipped, so a URL can be checked before a secret is handy. */
 	readonly token?: string;
-	/** Test seam. */
 	readonly fetch?: typeof fetch;
 }
 
@@ -35,7 +32,6 @@ const registration = z.object({ client_id: z.string() });
 
 const toolsResult = z.object({ tools: z.array(z.object({ name: z.string() })) });
 
-/** The JSON-RPC reply in a response body: a plain JSON document, or the first `data:` event of an SSE stream. */
 function replyPayload(contentType: string, body: string): unknown {
 	if (!contentType.includes("text/event-stream")) return JSON.parse(body);
 	for (const line of body.split("\n")) {
@@ -44,10 +40,6 @@ function replyPayload(contentType: string, body: string): unknown {
 	throw new Error("the event stream carried no message");
 }
 
-/**
- * `initialize` then `tools/list` over streamable HTTP with plain `fetch`. The preflight must run from a published
- * install, and the MCP client package is a development dependency there, so it speaks the three messages itself.
- */
 async function listToolNames(endpoint: URL, token: string, doFetch: typeof fetch): Promise<string[]> {
 	const headers: Record<string, string> = {
 		"content-type": "application/json",
@@ -84,15 +76,6 @@ function normalize(value: string): string {
 	return value.replace(/\/+$/, "");
 }
 
-/**
- * Replays what a connector-only agent (ChatGPT/dots, Claude Duet, Meta Muse, Grok Bot) does before it ever calls a
- * tool: provoke the 401 challenge, follow it to the protected-resource metadata, read the authorization server's
- * metadata, register a client, open the consent page, and finally list tools with the owner token. It talks to the
- * URL exactly as a vendor cloud would, so it catches a tunnel pointing at the wrong port, a `--public-url` that does
- * not match the tunnel, and a proxy that strips headers, before the vendor's connect dialog does with a vaguer error.
- *
- * It never completes the consent form (that needs the owner token typed by a person) and never prints the token.
- */
 export async function runPreflight(mcpUrl: string, options: PreflightOptions = {}): Promise<PreflightResult> {
 	let endpoint: URL;
 	try {

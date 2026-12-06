@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-/**
- * Self-contained live QA harness for the `imessage` (`imsgcrawl`) datasource.
- *
- * Runs the real `imsgcrawl` binary against a synthetic Apple Messages SQLite fixture
- * (or operator-supplied `IMSGCRAWL_DB` / `IMSGCRAWL_ARCHIVE`) in an isolated temp workspace
- * without touching `~/.autorag` or the user's real `~/Library/Messages/chat.db`.
- *
- * When a local `inl serve` / `minsync serve` embedding daemon is reachable, it also verifies
- * live incremental sidecar vector embedding + hybrid retrieval; otherwise it verifies live
- * `imsgcrawl sync`, BM25 retrieval, channel allowlist, time-window filtering, and exact `grep`.
- */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -149,7 +138,6 @@ try {
 			process.exit(1);
 		}
 
-		// Incremental sync check on synthetic fixture
 		if (customSourceDb === undefined) {
 			const dec6Ns = BigInt(Date.parse("2026-12-06T10:00:00Z") / 1000 - 978_307_200) * 1_000_000_000n;
 			createSyntheticMessagesDb(sourcePath, [

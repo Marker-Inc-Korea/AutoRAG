@@ -1,13 +1,3 @@
-/**
- * HTML entity decoding shared by the web search providers and the fetch
- * pipeline.
- *
- * Single-pass by construction: one alternation regex decodes each entity
- * exactly once, so an entity produced by decoding (`&amp;lt;` → `&lt;`) is
- * never re-decoded into markup (CodeQL js/double-escaping). Unknown entities
- * and bare ampersands pass through untouched.
- */
-
 const ENTITY_PATTERN = /&(#x?[0-9a-f]+|[a-z][a-z0-9]+);/gi;
 
 export function decodeHtmlEntities(value: string): string {

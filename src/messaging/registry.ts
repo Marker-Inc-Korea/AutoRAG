@@ -1,6 +1,5 @@
 import { type ChannelRuntime, MessagingConfigError, MessagingError, type OutboundChannel } from "./types.ts";
 
-/** A channel as it appears in `config.json`: a kind plus that kind's own fields. */
 export interface ChannelConfig {
 	readonly kind: string;
 }
@@ -9,10 +8,8 @@ export interface MessagingConfig {
 	readonly channels: Readonly<Record<string, ChannelConfig>>;
 }
 
-/** One way to send. The registry knows nothing about any kind; each kind validates and builds itself. */
 export interface ChannelKind<C extends ChannelConfig = ChannelConfig> {
 	readonly kind: C["kind"];
-	/** Rejects unknown fields and secrets in the wrong place; returns the normalized config. */
 	validate(raw: Record<string, unknown>, path: string): C;
 	create(id: string, config: C, runtime: ChannelRuntime): OutboundChannel;
 }
@@ -38,7 +35,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Validates the `messaging` config section. Absent means no channels. */
 export function normalizeMessagingConfig(raw: unknown): MessagingConfig {
 	if (raw === undefined) return { channels: {} };
 	if (!isRecord(raw)) throw new MessagingConfigError("Config field 'messaging' must be an object");
@@ -68,7 +64,6 @@ export function normalizeMessagingConfig(raw: unknown): MessagingConfig {
 	return { channels };
 }
 
-/** Builds every configured channel, in config order. Secrets are read lazily, at send time. */
 export function createChannels(config: MessagingConfig, runtime: ChannelRuntime): Map<string, OutboundChannel> {
 	const out = new Map<string, OutboundChannel>();
 	for (const [id, channelConfig] of Object.entries(config.channels)) {

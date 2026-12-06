@@ -5,14 +5,6 @@ import { contextOverflowCeiling, recordRequestEstimate } from "../cloud/context-
 import { estimateTextTokens, tokensBeyondCharGuess } from "./token-count.ts";
 
 const CONTEXT_HEADROOM = 1.2;
-/**
- * Most output tokens ever held back from the input budget, and the most a
- * session request may ask for. pi clamps each request's `max_tokens` to the room
- * its own estimate says is left in the window, but that estimate omits the system
- * prompt and tool declarations, so a catalog `maxTokens` that approaches the
- * window (OpenRouter and Fireworks list many such models) overshoots it. Holding
- * the model to this cap keeps the request the guard budgeted for.
- */
 export const MAX_OUTPUT_TOKENS = 32_000;
 const GUARD_MARKER = "[AutoRAG context guard: omitted context to stay within the model context budget.]";
 const RETRIEVAL_TOOL_PREFIX = "search_datasource_";
@@ -26,10 +18,8 @@ const RETRIEVAL_TOOL_NAMES: Record<string, true> = {
 
 type ContextTokenGuardModel = Model<any> | (() => Model<any> | undefined) | undefined;
 
-/** One retrieved chunk as it appears in the text, with its position in the list it came from. */
 interface CandidateBlock {
 	readonly text: string;
-	/** 0 for the best chunk of its own ranked list, 1 for the next. */
 	readonly rank: number;
 }
 
@@ -39,12 +29,6 @@ interface CandidateSection {
 	readonly blocks: readonly CandidateBlock[];
 }
 
-/**
- * Compose an optional context transform with the aggregate token guard. The
- * guard runs on the final transcript immediately before each provider request,
- * so it sees the system prompt, tool declarations, user query, memory context,
- * and every prior tool result.
- */
 export function createContextTokenGuardedTransform(
 	model: ContextTokenGuardModel,
 	base?: (messages: AgentMessage[]) => Promise<AgentMessage[]>,
@@ -57,20 +41,11 @@ export function createContextTokenGuardedTransform(
 	};
 }
 
-/** The model with its output limit held to {@link MAX_OUTPUT_TOKENS}; the same model when already within it, or when absent. */
 export function withBoundedOutput<T extends Model<any> | undefined>(model: T): T {
 	if (model === undefined || (Number.isFinite(model.maxTokens) && model.maxTokens <= MAX_OUTPUT_TOKENS)) return model;
 	return { ...model, maxTokens: MAX_OUTPUT_TOKENS };
 }
 
-/**
- * Keep the request inside the model budget by dropping retrieval chunks only: the
- * lowest-ranked ones go first, across every ranked list in the transcript (every
- * list's best chunk stays before any list's second), each with an explicit marker.
- * The user's query, earlier turns, and the system prompt are never edited. When no
- * chunk is left to drop, only the newest tool result is shortened; anything still
- * too large is left for the provider to reject and pi's compaction to recover.
- */
 export function guardAgentContextMessages(
 	model: Model<any> | undefined,
 	messages: AgentMessage[],
@@ -105,16 +80,11 @@ function guardWithinBudget(
 		MAX_OUTPUT_TOKENS,
 		Number.isFinite(model.maxTokens) ? Math.max(0, model.maxTokens) : 0,
 	);
-	// After an overflow the model's own estimate proved too low for this transcript, so the
-	// request is held to a fraction of the size that failed.
 	const overflowCeiling = contextOverflowCeiling(model);
 	const inputBudget = Math.min(
 		Math.max(0, usableContext - outputReserve),
 		overflowCeiling ?? Number.POSITIVE_INFINITY,
 	);
-	// The context event's messages exclude the system prompt and tool declarations, and
-	// provider-reported usage counts them while a plain estimate does not. Every
-	// post-edit estimate is a plain one, so the overhead comes off the budget.
 	const budget = Math.max(0, inputBudget - fixedOverheadTokens);
 	const reported = useReportedUsage && findLastAssistantUsage(messages) !== undefined;
 	if (estimateContextMessageTokens(messages, useReportedUsage) <= (reported ? inputBudget : budget)) {
@@ -140,10 +110,8 @@ function guardWithinBudget(
 			section.blocks.map((block, blockIndex) => ({ block, sectionIndex, blockIndex })),
 		);
 		const omissionMarker = (count: number): string => `\n\n${GUARD_MARKER} Retrieval candidates omitted: ${count}.\n`;
-		// Every message that loses a chunk carries its own marker, so each one is reserved.
 		const markerTokens = candidates.length * Math.ceil(omissionMarker(entries.length).length / 4);
 		let remaining = Math.max(0, budget - estimateContextMessageTokens(base, false) - markerTokens);
-		// Best chunk of every list first, then the second of every list; the older result wins a tie.
 		entries.sort(
 			(a, b) => a.block.rank - b.block.rank || a.sectionIndex - b.sectionIndex || a.blockIndex - b.blockIndex,
 		);
@@ -175,13 +143,6 @@ function guardWithinBudget(
 	return fitNewestToolResult(guarded, budget);
 }
 
-/**
- * Estimate the current transcript: pi-coding-agent's chars/4 counter as the
- * floor, raised by a real BPE count for text that chars/4 undercounts (see
- * `token-count.ts`). `useReportedUsage` adds the last assistant turn's
- * provider-reported usage for the settled prefix; pass false when the messages
- * were just edited.
- */
 export function estimateContextMessageTokens(messages: readonly AgentMessage[], useReportedUsage = false): number {
 	if (useReportedUsage) {
 		const usage = findLastAssistantUsage(messages);
@@ -195,13 +156,6 @@ export function estimateContextMessageTokens(messages: readonly AgentMessage[], 
 	return messages.reduce((total, message) => total + estimateMessageTokens(message), 0);
 }
 
-/**
- * Last resort once every droppable chunk is gone and the request still does not fit:
- * shorten the newest tool result, the one that just arrived, so pi's compact-and-retry
- * has something smaller to send. Nothing else is edited: the query, earlier turns, and
- * the system prompt stay whole, and when they alone exceed the budget the request is
- * left as it is for the provider to reject and pi's compaction to summarise.
- */
 function fitNewestToolResult(messages: AgentMessage[], inputBudget: number): AgentMessage[] {
 	const lastIndex = messages.length - 1;
 	const last = messages[lastIndex];
@@ -215,16 +169,12 @@ function fitNewestToolResult(messages: AgentMessage[], inputBudget: number): Age
 	return fitted === last ? messages : [...messages.slice(0, lastIndex), fitted];
 }
 
-/** Re-measure at most this many times after sizing an excerpt before giving up and keeping only the marker. */
 const MAX_FIT_ATTEMPTS = 6;
 
 function fitMessageToTokens(message: AgentMessage, maxTokens: number): AgentMessage {
 	const original = textContent(message);
 	if (original === undefined) return message;
 	const marker = `\n\n${GUARD_MARKER}\n`;
-	// Counting every probe of a binary search is far too slow for megabytes of dense text, so the
-	// excerpt is sized from the message's own tokens per character and then confirmed with a real
-	// count, shrinking while it still overshoots (head and tail can be denser than the average).
 	const overhead = estimateMessageTokens(replaceTextContent(message, ""));
 	const density = Math.max(0, estimateMessageTokens(message) - overhead) / Math.max(1, original.length);
 	let chars = density > 0 ? Math.floor((maxTokens - overhead) / density) : original.length;
@@ -271,7 +221,6 @@ function estimateSystemMessageTokens(message: SystemMessage): number {
 	return Math.ceil(chars / 4) + tokensBeyondCharGuess(parts);
 }
 
-/** The text pi's chars/4 estimate counts for a non-system message, one string per piece. */
 function messageTextParts(message: AgentMessage): string[] {
 	switch (message.role) {
 		case "user":
@@ -384,11 +333,6 @@ function findBaselineSectionEnd(text: string, startIndex: number): number {
 	return positions.length > 0 ? Math.min(...positions) : text.length;
 }
 
-/**
- * A baseline that was not reranked lists each source (MinSync, datasources,
- * web) under its own "... initial candidates:" heading, every list in its own
- * retrieval order. The heading ends the previous chunk's text; it belongs to the next list.
- */
 const LIST_HEADING_TAIL = /\n[^\n]*initial candidates[^\n]*:\n$/u;
 
 function splitCandidates(
@@ -410,7 +354,6 @@ function splitCandidates(
 		const raw = region.slice(start, end);
 		const tail = options.lists === true ? LIST_HEADING_TAIL.exec(raw) : null;
 		blocks.push({ text: heading + (tail === null ? raw : raw.slice(0, tail.index)), rank });
-		// The next list starts over at rank 0 and keeps its heading with its best chunk.
 		rank = tail === null ? rank + 1 : 0;
 		heading = tail === null ? "" : tail[0];
 	}

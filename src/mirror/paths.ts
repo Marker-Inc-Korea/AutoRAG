@@ -18,13 +18,11 @@ export function parsedOutputPath(root: string, virtualPath: string): string {
 	return join(parsedMirrorRoot(root), PARSED_FILES_SUBDIR, `${digest}.md`);
 }
 
-/** Supplementary visual-extraction mirror holding VLM/OCR output for visually-rich pages of `virtualPath`. */
 export function parsedVisualOutputPath(root: string, virtualPath: string): string {
 	const digest = createHash("sha256").update(virtualPath).digest("hex");
 	return join(parsedMirrorRoot(root), PARSED_VISUAL_SUBDIR, `${digest}.md`);
 }
 
-/** Per-page incremental visual gate + extraction manifest for `virtualPath`. */
 export function parsedVisualManifestPath(root: string, virtualPath: string): string {
 	const digest = createHash("sha256").update(virtualPath).digest("hex");
 	return join(parsedMirrorRoot(root), PARSED_VISUAL_PAGES_SUBDIR, `${digest}.json`);
@@ -37,11 +35,6 @@ export function refreshReadinessPath(root: string): string {
 export function refreshProgressPath(root: string): string {
 	return join(root, ".autorag", REFRESH_PROGRESS_FILE);
 }
-/**
- * Whether a parsed-mirror refresh has completed at least once for the given
- * workspace. Reads the persisted readiness marker so a separate process (CLI,
- * MCP server) reaches the same verdict as the process that ran the refresh.
- */
 export function isParsedRefreshComplete(workspacePath: string): boolean {
 	const markerPath = refreshReadinessPath(workspacePath);
 	if (!existsSync(markerPath)) return false;

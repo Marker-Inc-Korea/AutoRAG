@@ -22,53 +22,39 @@ export const DEFAULT_MINSYNC_EMBEDDER_CONFIG: MinSyncEmbedderConfig = {
 	dimension: DEFAULT_MINSYNC_EMBEDDER_DIMENSION,
 };
 
-/** Local multimodal (text + image) EmbeddingGemma 2 id (768 dimensions). */
 export const MULTIMODAL_EMBEDDINGGEMMA2_ID = "native-multimodal:google/embeddinggemma-2";
 export const MULTIMODAL_EMBEDDINGGEMMA2_DIMENSION = 768;
 
-/**
- * `minSync.embedder.id` for a workspace without dense vectors (SPLADE + BM25, or BM25-only when
- * `minSync.sparse.id` is also `"none"`).
- */
 export const SPARSE_ONLY_EMBEDDER_ID = "none";
 
-/** Reserved id for hardware-probed automatic retriever selection (`embedder.id` or `sparse.id`). */
 export const AUTO_RETRIEVER_ID = "auto";
 
-/** Reserved `minSync.sparse.id` that disables SPLADE encoding (zero-ML BM25-only when combined with `embedder.id: "none"`). */
 export const NONE_SPARSE_ID = "none";
 
-/** Default SPLADE model used by MinSync when sparse retrieval is enabled. */
 export const DEFAULT_MINSYNC_SPARSE_ID = "native:nlpai-lab/KURE-Sparse-nano";
 
-/** Default BM25 tokenizer language preset. */
 export const DEFAULT_MINSYNC_BM25_LANGUAGE = "multilingual";
 
 export const SUPPORTED_MINSYNC_BM25_LANGUAGES = ["multilingual", "simple", "ko", "ja", "zh", "ar"] as const;
 
-/** True when the configured embedder disables dense vectors (`embedder.id === "none"`). */
 export function isSparseOnlyEmbedder(embedder: MinSyncEmbedderConfig | undefined): boolean {
 	return embedder?.id === SPARSE_ONLY_EMBEDDER_ID;
 }
 
-/** True when the configured embedder runs natively via im-not-llm (`native:` or `native-multimodal:`). */
 export function isNativeEmbedderId(id: string | undefined): boolean {
 	return id !== undefined && (id.startsWith("native:") || id.startsWith("native-multimodal:"));
 }
 
-/** True when the configured embedder supports direct multimodal image embeddings (`native-multimodal:`). */
 export function isMultimodalEmbedder(embedder: MinSyncEmbedderConfig | undefined): boolean {
 	return embedder?.baseUrl === undefined && embedder?.id?.startsWith("native-multimodal:") === true;
 }
 
-/** Strip `native:` / `native-multimodal:` from a native embedder id. */
 export function stripNativeEmbedderPrefix(id: string): string {
 	if (id.startsWith("native-multimodal:")) return id.slice("native-multimodal:".length);
 	if (id.startsWith("native:")) return id.slice("native:".length);
 	return id;
 }
 
-/** Default output dimension for well-known native embedder ids. */
 export function defaultNativeEmbedderDimension(id: string): number {
 	const model = stripNativeEmbedderPrefix(id).toLowerCase();
 	if (model === "google/embeddinggemma-2") return MULTIMODAL_EMBEDDINGGEMMA2_DIMENSION;
@@ -76,12 +62,10 @@ export function defaultNativeEmbedderDimension(id: string): number {
 	return DEFAULT_MINSYNC_EMBEDDER_DIMENSION;
 }
 
-/** True when SPLADE sparse encoding is explicitly disabled (`sparse.id === "none"`). */
 export function isSparseDisabled(sparse: MinSyncSparseConfig | undefined): boolean {
 	return sparse?.id === NONE_SPARSE_ID;
 }
 
-/** True when both dense and SPLADE are disabled: zero-ML BM25-only workspace. */
 export function isBm25OnlyConfig(
 	embedder: MinSyncEmbedderConfig | undefined,
 	sparse: MinSyncSparseConfig | undefined,
@@ -89,12 +73,10 @@ export function isBm25OnlyConfig(
 	return isSparseOnlyEmbedder(embedder) && isSparseDisabled(sparse);
 }
 
-/** True when BM25 is enabled (defaults to true when omitted). */
 export function isBm25Enabled(bm25: MinSyncBm25Config | undefined): boolean {
 	return bm25?.enabled !== false;
 }
 
-/** The `[sparse].id` an initialized workspace was built with, or undefined when absent. */
 export function configuredSparseId(workspacePath: string): string | undefined {
 	let raw: string;
 	try {
@@ -108,7 +90,6 @@ export function configuredSparseId(workspacePath: string): string | undefined {
 	return typeof id === "string" ? id : undefined;
 }
 
-/** The `[bm25]` section an initialized workspace was built with, or undefined when absent. */
 export function configuredBm25Config(workspacePath: string): MinSyncBm25Config | undefined {
 	let raw: string;
 	try {
@@ -125,7 +106,6 @@ export function configuredBm25Config(workspacePath: string): MinSyncBm25Config |
 	};
 }
 
-/** The `[embedder].id` an initialized workspace was built with, or undefined when there is no config. */
 export function configuredEmbedderId(workspacePath: string): string | undefined {
 	let raw: string;
 	try {
@@ -139,11 +119,6 @@ export function configuredEmbedderId(workspacePath: string): string | undefined 
 	return typeof id === "string" ? id : undefined;
 }
 
-/**
- * MinSync config.toml lives at `<workspace>/.minsync/config.toml`.
- * After `minsync init` runs, we rewrite allowlisted embedder fields so
- * the caller's configuration wins over init defaults.
- */
 export const MINSYNC_CONFIG_DIR = ".minsync";
 export const MINSYNC_CONFIG_FILE = "config.toml";
 
@@ -187,20 +162,6 @@ export function configuredVectorDimension(workspacePath: string): number | undef
 	return typeof dimension === "number" ? dimension : undefined;
 }
 
-/**
- * Atomically rewrite allowlisted embedder fields in MinSync config.toml.
- * Reads the existing file, merges the allowlisted fields from `embedder`,
- * and writes the result back. Only fields present on `embedder` are applied;
- * absent fields are left untouched.
- *
- * Allowlisted [embedder] fields: id, base_url, query_prefix, passage_prefix,
- * batch_size, max_retries, max_concurrent, timeout_seconds (from timeoutMs / 1000 ceil).
- * Dimension is written under [vectorstore.options] as `dimension`.
- * `managed.maxChunkSize` goes to [chunker.options]. The `[lexical]` table of a BM25-era workspace is removed: MinSync
- * 0.6 replaced BM25 with SPLADE sparse retrieval and migrates such an index in place on its next sync.
- *
- * Returns true if the file was rewritten, false if the file does not exist.
- */
 export function rewriteEmbedderConfig(
 	workspacePath: string,
 	embedder: MinSyncEmbedderConfig,
@@ -208,7 +169,6 @@ export function rewriteEmbedderConfig(
 		readonly maxChunkSize?: number;
 		readonly sparse?: MinSyncSparseConfig;
 		readonly bm25?: MinSyncBm25Config;
-		/** `[sync] max_file_bytes`: the largest file MinSync reads or hashes (its default is 64 MiB). */
 		readonly maxFileBytes?: number;
 	} = {},
 ): boolean {

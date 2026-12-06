@@ -42,27 +42,18 @@ export interface MinSyncClientOptions {
 	readonly sparse?: MinSyncSparseConfig;
 	readonly bm25?: MinSyncBm25Config;
 	readonly maxChunkSize?: number;
-	/** `[sync] max_file_bytes` to write into the workspace config on sync (raised for audio and video). */
 	readonly maxFileBytes?: number;
 }
 
-/**
- * MinSync's native query modes: dense vector, learned-sparse (SPLADE), Okapi BM25
- * (`bm25-index.inv`), and hybrid fusion. For arbitrary combinations of all three
- * retrievers, use {@link MinSyncClient.queryWithRetrievers}.
- */
 export type MinSyncQueryMode = "vector" | "sparse" | "bm25" | "hybrid";
 
 const API_KEY_ENV_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** `minsync sync` exits 3 with "another sync is in progress" while another run holds `.minsync/lock`. */
 const MINSYNC_LOCK_HELD_EXIT_CODE = 3;
 
-/** `minsync check` exits 4 when the vector store preflight fails, and 5 when the embedder preflight fails. */
 const MINSYNC_VECTORSTORE_UNHEALTHY_EXIT_CODE = 4;
 const MINSYNC_EMBEDDER_UNHEALTHY_EXIT_CODE = 5;
 
-/** `minsync sync` exits 6 when it completed but skipped files it could not read, chunk, or embed (`partial: true`). */
 const MINSYNC_PARTIAL_SYNC_EXIT_CODE = 6;
 
 export class MinSyncQueryError extends Error {
@@ -109,13 +100,6 @@ export class MinSyncClient {
 		this.maxFileBytes = options.maxFileBytes;
 	}
 
-	/**
-	 * What MinSync is told to embed with. No `id`, or a `native:` id, is MinSync's own Qwen3 engine, which
-	 * MinSync provisions and runs (in-process, or through an im-not-llm `inl serve` daemon it finds on its own).
-	 * {@link SPARSE_ONLY_EMBEDDER_ID} is a sparse-only index: only the id is passed on, since a dimension or an
-	 * endpoint left over from a dense setup would describe vectors MinSync no longer builds.
-	 * Anything else is an endpoint the operator configured, passed through untouched.
-	 */
 	private effectiveEmbedder(): { config: MinSyncEmbedderConfig; identity?: MinSyncEmbeddingIdentity } {
 		const configured = this.embedder;
 		if (isSparseOnlyEmbedder(configured)) return { config: { id: SPARSE_ONLY_EMBEDDER_ID } };
@@ -124,7 +108,6 @@ export class MinSyncClient {
 		if (!isNative) return { config: configured ?? {} };
 		const id = configured?.id ?? DEFAULT_MINSYNC_EMBEDDER_ID;
 		const dimension = configured?.dimension ?? defaultNativeEmbedderDimension(id);
-		// An operator value, including "", wins; otherwise the model's own default applies (Qwen3 / EmbeddingGemma 2).
 		const prefixes = resolveEmbeddingPrefixes(configured);
 		const isMultimodal = id.startsWith("native-multimodal:");
 		return {
@@ -165,7 +148,6 @@ export class MinSyncClient {
 	private identityMismatch(identity: MinSyncEmbeddingIdentity): boolean {
 		const previous = this.readIdentity();
 		if (previous === undefined) return true;
-		// Document vectors do not depend on the query prefix, so changing it alone must not force a re-embed.
 		const { queryPrefix: _previousQuery, ...previousDocuments } = previous;
 		const { queryPrefix: _currentQuery, ...currentDocuments } = identity;
 		return JSON.stringify(previousDocuments) !== JSON.stringify(currentDocuments);
@@ -206,18 +188,8 @@ export class MinSyncClient {
 				};
 			}
 		}
-		// The embedder `timeoutMs` is a per-request embedding timeout: it is
-		// written to MinSync's config.toml as `timeout_seconds` and governs
-		// individual embedding HTTP requests inside the MinSync binary. It must
-		// never double as a process-wide kill timer: a full reindex legitimately
-		// runs for minutes or hours, and a small embedder timeout previously
-		// SIGTERM'd `minsync sync` mid-run. Spawn init, check, and sync without a
-		// process timeout so a long sync always runs to completion; only the
-		// caller's `signal` can stop them, and it takes the whole process tree.
 		const spawnOptions = signal === undefined ? {} : { signal };
 		const initialized = existsSync(minSyncConfigPath(this.workspacePath));
-		// A dense index cannot become sparse-only in place (or back): the vector column's dimension differs, so
-		// MinSync refuses the store. Switching re-initializes the workspace and rebuilds it from the staged files.
 		const sparseOnly = isSparseOnlyEmbedder(this.embedder);
 		const modeSwitched =
 			initialized && (configuredEmbedderId(this.workspacePath) === SPARSE_ONLY_EMBEDDER_ID) !== sparseOnly;
@@ -228,8 +200,6 @@ export class MinSyncClient {
 			if (this.embedder?.id) {
 				initArgs.push("--embedder", this.embedder.id);
 			}
-			// `[sparse]` and `[bm25]` are written via `rewriteEmbedderConfig` right below so
-			// `minsync init` stays independent of which retriever tables a release knows.
 			const init = await this.spawn(initArgs, spawnOptions);
 			if (!init.ok || !existsSync(minSyncConfigPath(this.workspacePath))) {
 				if (isWindowsDllNotFoundExitCode(init.code)) {
@@ -245,10 +215,8 @@ export class MinSyncClient {
 						: { diagnostic: { code: "sync-failed" as const, message: init.stderr.trim(), retryable: true } }),
 				};
 			}
-			// The dense vectors this file describes are gone with the old store.
 			if (modeSwitched) rmSync(minSyncEmbeddingIdentityPath(this.workspacePath), { force: true });
 		}
-		// Read before the rewrite below: the rewrite changes what these report.
 		const chunkSizeChanged =
 			this.maxChunkSize !== undefined && configuredMaxChunkSize(this.workspacePath) !== this.maxChunkSize;
 		const dimensionChanged =
@@ -273,7 +241,6 @@ export class MinSyncClient {
 				onProgress,
 			);
 		} catch (error) {
-			// An aborted run must not leave this run's embedder settings in the managed config.
 			restoreConfig();
 			throw error;
 		}
@@ -303,7 +270,6 @@ export class MinSyncClient {
 		const spawnOptions = signal === undefined ? {} : { signal };
 		const cursorPath = join(this.workspacePath, ".minsync", "cursor.json");
 		const check = await this.spawn(["check", "--format", "json"], spawnOptions);
-		// MinSync takes the workspace lock for `check` as well as `sync`, so a held lock surfaces at either stage.
 		if (!check.ok && check.code === MINSYNC_LOCK_HELD_EXIT_CODE) {
 			restoreConfig();
 			return this.lockHeldResult(check.stderr);
@@ -321,8 +287,6 @@ export class MinSyncClient {
 				workspacePath: this.workspacePath,
 				reason,
 				diagnostic: {
-					// Only an embedder preflight failure is an embedder problem; a vector store or generic
-					// preflight failure is not.
 					code: isEmbedder ? "embedder-unavailable" : "sync-failed",
 					message: stderrMessage || checkFailure || "MinSync check failed.",
 					retryable: true,
@@ -345,9 +309,7 @@ export class MinSyncClient {
 							if (update === undefined) return;
 							try {
 								onProgress(update);
-							} catch {
-								// Progress is observational; a host callback must not interrupt the sync.
-							}
+							} catch {}
 						},
 					}),
 		});
@@ -407,10 +369,6 @@ export class MinSyncClient {
 		return parseQueryHits(result.stdout);
 	}
 
-	/**
-	 * Query MinSync using independent retriever on/off switches (`--vector`, `--sparse`, `--bm25`),
-	 * enabling arbitrary multi-retriever combinations (including all three for LTR feature capture).
-	 */
 	async queryWithRetrievers(
 		text: string,
 		topK: number,
@@ -441,11 +399,6 @@ export class MinSyncClient {
 		return spawnProcess(this.binaryPath, args, this.workspacePath, { ...options, env: this.childEnv() });
 	}
 
-	/**
-	 * MinSync's `openai:` embedder reads its bearer token from `OPENAI_API_KEY` only. The operator names the
-	 * variable that holds their key with `apiKeyEnv`, so that value is what the child receives as
-	 * `OPENAI_API_KEY`. A local `native:` embedder needs no key and the environment is left as it is.
-	 */
 	private childEnv(): NodeJS.ProcessEnv | undefined {
 		const name = this.embedder?.apiKeyEnv;
 		if (name === undefined || !API_KEY_ENV_PATTERN.test(name)) return undefined;

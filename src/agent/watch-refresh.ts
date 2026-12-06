@@ -1,16 +1,3 @@
-/**
- * Filesystem watch scheduler for incremental refresh. Deliberately dependency-
- * injected (via {@link WatcherFactory}) so it is unit-testable without real
- * filesystem timing, and so the agent can pass a real `fs.watch`-backed factory.
- *
- * Invariants:
- *  - Debounced: a burst of change events collapses into one refresh.
- *  - Backpressure: at most one refresh in flight plus at most one pending rerun.
- *  - Stoppable: after stop() no further refresh is scheduled and every watcher
- *    is closed; late events are ignored.
- *  - Bounded: never creates more than `maxWatchers` watchers.
- */
-
 export interface WatchWatcher {
 	close(): void;
 }
@@ -23,12 +10,10 @@ export interface WatchRefreshDeps {
 	readonly maxWatchers: number;
 	readonly watcherFactory: WatcherFactory;
 	readonly runRefresh: () => Promise<void>;
-	/** Called once when the number of directories exceeds `maxWatchers`. */
 	readonly onLimit?: () => void;
 }
 
 export interface WatchRefreshHandle {
-	/** Schedule a (debounced) refresh as if a change had been seen, e.g. for a deferred initial refresh. */
 	trigger(): void;
 	stop(): void;
 }
@@ -57,9 +42,7 @@ export function createWatchRefresh(deps: WatchRefreshDeps): WatchRefreshHandle {
 		inFlight = true;
 		void deps
 			.runRefresh()
-			.catch(() => {
-				// Refresh failures are captured by the refresh-status layer, not here.
-			})
+			.catch(() => {})
 			.finally(() => {
 				inFlight = false;
 				if (pending && !stopped) {

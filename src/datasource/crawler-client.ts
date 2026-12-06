@@ -114,8 +114,6 @@ function spawnCrawler(
 		const child = spawn(portable.command, [...portable.args], {
 			env,
 			...(cwd === undefined ? {} : { cwd }),
-			// POSIX: lead our own process group so terminateProcessTree reaches descendants that inherited
-			// the pipes. Windows keeps the parent/child chain that `taskkill /t` walks.
 			detached: process.platform !== "win32",
 			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
@@ -184,8 +182,6 @@ function spawnCrawler(
 				code: null,
 			});
 		});
-		// A descendant that inherited the stdio pipes keeps `close` from firing after the direct child
-		// exits. Reap the whole group and bound the wait so the promise can never stay pending.
 		child.on("exit", () => {
 			if (settled) return;
 			terminateProcessTree(child, "SIGKILL");
@@ -237,12 +233,6 @@ function toFailure(result: ProcessResult, reason?: CrawlerFailure["reason"]): Cr
 	};
 }
 
-/**
- * A crawler CLI's stderr reaches the operator as the CLI wrote it — paths
- * included, because that is what makes a failed archive lookup debuggable.
- * Only the length is bounded so one runaway process cannot flood a
- * diagnostic. Stdout is the fallback when the CLI said nothing on stderr.
- */
 function boundDiagnosticText(result: ProcessResult): string {
 	if (result.stderr.length > 0) return result.stderr.trim().slice(0, 4000);
 	if (result.stdout.length > 0) return result.stdout.trim().slice(0, 4000);

@@ -64,11 +64,6 @@ function extractPages(metadata: Record<string, unknown>): number[] {
 	return pages;
 }
 
-/**
- * Aggregate ranked retrieval chunks into a compact, deduplicated file-level candidate list
- * so calling agents can inspect exact candidate files with `autorag.grep` / `autorag.read`
- * before synthesizing an answer.
- */
 export function buildCandidateFiles(results: readonly RetrievalResult[]): CandidateFileSummary[] {
 	interface Acc {
 		source: string;
@@ -151,16 +146,13 @@ function isInsideAnyRoot(candidate: string, searchPaths: readonly string[]): boo
 	for (const root of searchPaths) {
 		const resolvedRoot = resolve(root);
 		const realRoot = safeRealpath(resolvedRoot);
-		// Both lexical and realpath must stay inside a configured root (blocks symlink escapes).
 		if (isPathInside(resolvedCandidate, resolvedRoot) && isPathInside(realCandidate, realRoot)) {
 			return true;
 		}
-		// Allow symlinked root paths (e.g. /Volumes/SSD1/... -> /Volumes/SSD2/...) when target realpath is inside root realpath.
 		if (isPathInside(realCandidate, realRoot) && !existsSync(resolvedCandidate)) {
 			return true;
 		}
 	}
-	// If the search root itself is a symlink, lexical candidate may use realRoot while root uses symlink (or vice versa).
 	for (const root of searchPaths) {
 		const realRoot = safeRealpath(root);
 		if (isPathInside(realCandidate, realRoot)) {
@@ -175,10 +167,6 @@ function isLexicallyContained(candidate: string, root: string): boolean {
 	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-/**
- * Find a unique original source path whose basename matches `fileName` inside the staged mirror tree.
- * Returns undefined when zero or multiple files share that basename.
- */
 function findUniqueBasenameInMirrors(
 	workspacePath: string,
 	searchPaths: readonly string[],
@@ -223,10 +211,6 @@ export type ResolvedConfiguredPath =
 	| { readonly ok: true; readonly path: string }
 	| { readonly ok: false; readonly errorCode: "path-out-of-scope" | "file-not-found"; readonly message: string };
 
-/**
- * Resolve an MCP caller-supplied path (absolute, search-root-relative, or unique bare filename)
- * strictly within `searchPaths` and outside `excludePaths`.
- */
 export function resolveConfiguredSourcePath(
 	requestedPath: string,
 	workspacePath: string,
@@ -250,7 +234,6 @@ export function resolveConfiguredSourcePath(
 		return { ok: true, path: resolved };
 	}
 
-	// Relative path: reject any root-escaping traversal immediately.
 	const existingMatches: string[] = [];
 	const mapper = createParsedMirrorMapper({ workspaceRoot: workspacePath, searchPaths });
 	for (const root of searchPaths) {
@@ -267,7 +250,6 @@ export function resolveConfiguredSourcePath(
 			existingMatches.push(candidate);
 			continue;
 		}
-		// Support cloud-placeholder / mirror-only files that exist in the staged mirror.
 		if (mapper.toMirrorFile(candidate) !== undefined || mapper.toMirrorTarget(candidate) !== undefined) {
 			if (!isExcludedPath(candidate, excludePaths)) existingMatches.push(candidate);
 		}
@@ -277,7 +259,6 @@ export function resolveConfiguredSourcePath(
 		return { ok: true, path: existingMatches[0]! };
 	}
 
-	// Explicit traversal attempt (e.g. "../secret") must always fail as out-of-scope, not file-not-found.
 	const normalizedSegments = trimmed.replace(/\\/g, "/").split("/");
 	if (normalizedSegments.includes("..")) {
 		return {
@@ -287,7 +268,6 @@ export function resolveConfiguredSourcePath(
 		};
 	}
 
-	// Bare filename fallback (no slash): match uniquely across staged mirrors.
 	if (!trimmed.includes("/") && !trimmed.includes("\\")) {
 		const unique = findUniqueBasenameInMirrors(workspacePath, searchPaths, trimmed);
 		if (unique !== undefined && isInsideAnyRoot(unique, searchPaths) && !isExcludedPath(unique, excludePaths)) {
@@ -295,7 +275,6 @@ export function resolveConfiguredSourcePath(
 		}
 	}
 
-	// Single-root unresolved relative path stays bounded inside that root so callers get a crisp not-found error.
 	if (searchPaths.length === 1) {
 		const candidate = resolve(searchPaths[0]!, trimmed);
 		if (isLexicallyContained(candidate, searchPaths[0]!)) {
@@ -310,15 +289,6 @@ export function resolveConfiguredSourcePath(
 	};
 }
 
-/**
- * Normalize a caller's `scope` for `autorag.search` into the virtual path form expected by
- * `MinSyncRetrievalMethod` (`matchesVirtualPathScope`):
- * - Virtual datasource/local scopes starting with `/` that do not map to a physical search root
- *   pass through verbatim (e.g. `"/kakao/default"`).
- * - Physical absolute paths, search-root-relative subpaths (`"financebench/3M_2022_10K.pdf"`),
- *   and unique bare filenames (`"3M_2022_10K.pdf"`) map to their virtual path
- *   (`"/docs/financebench/3M_2022_10K.pdf"`).
- */
 export function resolveSearchScope(
 	scope: string | undefined,
 	workspacePath: string,
@@ -549,7 +519,6 @@ function sliceNumberedLines(
 			break;
 		}
 		if (out.length === 0 && lineBytes > MAX_MCP_READ_BYTES) {
-			// Single line exceeds byte budget: clip it cleanly so we still return useful content.
 			const clipped = `${lineText.slice(0, Math.floor(MAX_MCP_READ_BYTES / 2))}… [line truncated]`;
 			out.push(clipped);
 			actualEndIdx = i + 1;
@@ -618,7 +587,6 @@ export function executeMcpRead(lite: AutoRAGLite, params: McpReadParams): McpRea
 		};
 	}
 
-	// Prefer the parsed mirror when one exists (required for PDF/Office/HWP/EML, and safe for cloud placeholders).
 	if (mapping !== undefined) {
 		const text = readFileSync(mapping.mirrorPath, "utf8");
 		const allLines = text.length === 0 ? [] : text.split(/\r?\n/);
@@ -644,7 +612,6 @@ export function executeMcpRead(lite: AutoRAGLite, params: McpReadParams): McpRea
 		};
 	}
 
-	// No parsed mirror: fall back to direct plain-text read if the file exists inside searchPaths and is UTF-8 text.
 	if (!existsSync(resolved.path)) {
 		return {
 			ok: false,
@@ -709,10 +676,6 @@ export interface McpInstructionsFlags {
 	readonly hasRead: boolean;
 }
 
-/**
- * Build concise MCP server instructions injected into the host agent's prompt so it uses
- * AutoRAG's fast parsed-mirror grep/read and lean candidate-file search efficiently.
- */
 export function buildMcpInstructions(flags: McpInstructionsFlags): string | undefined {
 	const steps: string[] = [];
 	if (flags.hasSearch) {

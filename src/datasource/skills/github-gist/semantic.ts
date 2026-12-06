@@ -1,15 +1,3 @@
-/**
- * Semantic retrieval for the github-gist datasource (issue #1588).
- *
- * A small persisted vector sidecar (`vectors.json`) mirrors the chunk store:
- * entries are keyed by chunk id with a content hash so unchanged chunks are
- * never re-embedded, removed chunks are pruned, and an embedding-identity
- * change (provider/model/dimension) forces a full re-embed. The embedder is
- * the one AutoRAG shares with every consumer (MinSync's daemon or in-process
- * engine, or the configured remote endpoint). Every failure degrades —
- * indexing stays lexical-only and retrieval returns [].
- */
-
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -25,7 +13,6 @@ import { datasourceSourcePath, matchesDatasourceScope } from "../../scope.ts";
 
 export interface GistSemanticSyncOk {
 	readonly ok: true;
-	/** Number of chunks (re-)embedded in this sync. */
 	readonly embedded: number;
 }
 
@@ -73,7 +60,6 @@ function cosine(a: readonly number[], b: readonly number[]): number {
 	return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
-/** Persisted per-instance vector sidecar mirroring the chunk store. */
 export class GistSemanticIndex {
 	private readonly statePath: string | undefined;
 	private identity: EmbeddingIdentity | undefined;
@@ -84,10 +70,6 @@ export class GistSemanticIndex {
 		this.statePath = options.statePath;
 	}
 
-	/**
-	 * Embed new/changed chunks, prune removed ones, and persist. Never throws;
-	 * an embedder failure leaves prior entries intact and reports ok:false.
-	 */
 	async sync(chunks: readonly StoredChunk[], embedder: Embedder): Promise<GistSemanticSyncOk | GistSemanticSyncFail> {
 		this.ensureLoaded();
 		let identity: EmbeddingIdentity;
@@ -132,10 +114,6 @@ export class GistSemanticIndex {
 		return { ok: true, embedded: pending.length };
 	}
 
-	/**
-	 * Cosine-ranked chunk ids for a query vector. When a current chunk snapshot
-	 * is supplied, exclude missing or changed chunks before ranking and limiting.
-	 */
 	searchByVector(
 		queryVector: readonly number[],
 		topK: number,
@@ -166,9 +144,7 @@ export class GistSemanticIndex {
 			if (typeof parsed.identity?.dimension !== "number") return;
 			this.identity = parsed.identity;
 			this.entries = { ...parsed.entries };
-		} catch {
-			// Corrupt sidecar: start empty; the next sync re-embeds.
-		}
+		} catch {}
 	}
 
 	private persist(): void {
@@ -182,9 +158,7 @@ export class GistSemanticIndex {
 				entries: this.entries,
 			};
 			writeFileSync(this.statePath, `${JSON.stringify(payload)}\n`, "utf8");
-		} catch {
-			// Persistence is best-effort; in-memory entries stay authoritative.
-		}
+		} catch {}
 	}
 }
 
@@ -200,7 +174,6 @@ export interface GitHubGistSemanticMethodOptions {
 
 const DEFAULT_TOP_K = 20;
 
-/** Cosine similarity retrieval over the gist vector sidecar. Never throws. */
 export class GitHubGistSemanticMethod implements RetrievalMethod {
 	private readonly options: GitHubGistSemanticMethodOptions;
 

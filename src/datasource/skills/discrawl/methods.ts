@@ -10,10 +10,6 @@ import { matchesDatasourceScope } from "../../scope.ts";
 import { discrawlSourcePath } from "./paths.ts";
 import type { DiscrawlSearchHit, DiscrawlSearchMode, DiscrawlSearchOptions, DiscrawlSearchResult } from "./types.ts";
 
-/**
- * Narrow client surface required by the Discord retrieval methods. The real
- * {@link DiscrawlClient} satisfies this structurally; tests may stub it.
- */
 export interface DiscrawlSearchClient {
 	search(mode: DiscrawlSearchMode, query: string, options?: DiscrawlSearchOptions): Promise<DiscrawlSearchResult>;
 }
@@ -28,11 +24,6 @@ const DISCORD_DATASOURCE_ID = "discord";
 const DEFAULT_DISCORD_TAGS = ["discord", "chat", "pii"] as const;
 const DEFAULT_TOP_K = 20;
 
-/**
- * Lexical (SQLite FTS5) retrieval over a Discord archive via the external
- * `discrawl` CLI. All client failures collapse to an empty result set;
- * retrieval never throws.
- */
 export class DiscrawlFtsMethod implements RetrievalMethod {
 	private readonly client: DiscrawlSearchClient;
 	private readonly instanceId: string;
@@ -61,12 +52,6 @@ export class DiscrawlFtsMethod implements RetrievalMethod {
 	}
 }
 
-/**
- * Semantic (vector) retrieval over a Discord archive via the external
- * `discrawl` CLI. Requires a configured embedding provider and a completed
- * `discrawl embed` pass; when either is missing the CLI exits non-zero and
- * this method returns no results rather than throwing.
- */
 export class DiscrawlSemanticMethod implements RetrievalMethod {
 	private readonly client: DiscrawlSearchClient;
 	private readonly instanceId: string;
@@ -95,12 +80,6 @@ export class DiscrawlSemanticMethod implements RetrievalMethod {
 	}
 }
 
-/**
- * Hybrid retrieval (FTS5 + semantic, deduplicated by message id). This is the
- * preferred Discord method: discrawl's FTS index welds words across newlines
- * into one token, so semantic recall is what covers terms FTS cannot reach.
- * See AutoRAG issue #1413.
- */
 export class DiscrawlHybridMethod implements RetrievalMethod {
 	private readonly client: DiscrawlSearchClient;
 	private readonly instanceId: string;
@@ -142,9 +121,6 @@ async function retrieveDiscrawl(
 	if (trimmed.length === 0) return [];
 	const topK = options.topK ?? DEFAULT_TOP_K;
 
-	// discrawl failures reach the caller verbatim: the pipeline reports Discord as
-	// unsearched with the CLI's own error text. Hybrid still degrades to FTS first,
-	// and only a failing fallback surfaces the error.
 	let result: DiscrawlSearchResult = await client.search(mode, trimmed, { ...options, topK });
 	if (!result.ok) {
 		if (mode !== "hybrid") throw datasourceCliError(DISCORD_DATASOURCE_ID, `search --mode ${mode}`, result);

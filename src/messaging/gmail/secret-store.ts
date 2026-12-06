@@ -14,14 +14,9 @@ type Run = (
 export interface OsSecretStoreOptions {
 	readonly run?: Run;
 	readonly platform?: NodeJS.Platform;
-	/** Windows only: where the encrypted files live. Defaults to `%LOCALAPPDATA%\AutoRAG\secrets`. */
 	readonly directory?: string;
 }
 
-/**
- * The OS's own protected store for a login, read both ways: macOS Keychain, Linux libsecret, and on Windows a file per
- * login encrypted with DPAPI for the current user (what Credential Manager and Electron's safeStorage use).
- */
 export function osSecretStore(options: OsSecretStoreOptions = {}): SecretStore {
 	const run = options.run ?? runCommand;
 	const platform = options.platform ?? process.platform;
@@ -36,7 +31,6 @@ export function osSecretStore(options: OsSecretStoreOptions = {}): SecretStore {
 function macStore(run: Run): SecretStore {
 	return {
 		async set(service, account, value) {
-			// `security -i` reads its commands from stdin, so the value is never on a command line; hex avoids quoting.
 			const hex = Buffer.from(value, "utf8").toString("hex");
 			const result = await run("security", ["-i"], {
 				input: `add-generic-password -U -a "${account}" -s "${service}" -X ${hex}\n`,
@@ -61,10 +55,6 @@ function macStore(run: Run): SecretStore {
 	};
 }
 
-/**
- * Windows PowerShell 5.1 ships with every Windows and can call DPAPI. The script travels as -EncodedCommand and the value
- * on stdin, both base64 of UTF-8 text, so nothing secret is on a command line and no console code page touches it.
- */
 const DPAPI_SCRIPT = (direction: "Protect" | "Unprotect"): string => {
 	const script = [
 		"$ErrorActionPreference = 'Stop'",

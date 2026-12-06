@@ -12,20 +12,13 @@ export class GmailLoginError extends Error {
 	}
 }
 
-/** The "Dazzi Desktop (mail)" OAuth client of the Dazzi Google project. An identifier, not a secret. */
 export const DEFAULT_GOOGLE_CLIENT_ID = "1030537912084-73cmeviucui4sudu47evbjp0hmdos2bk.apps.googleusercontent.com";
 
 export interface ResolveClientOptions {
 	readonly env: Readonly<Record<string, string | undefined>>;
-	/** Google's "Download JSON" of a Desktop app client. */
 	readonly clientJson?: string;
 }
 
-/**
- * Which Google client the login uses: the one in Google's downloaded JSON, else the environment. The secret of a
- * Desktop app client is not confidential to Google, but it is still not shipped in the repository, so a build or a
- * user supplies it.
- */
 export function resolveGoogleClient(options: ResolveClientOptions): GoogleClient {
 	if (options.clientJson !== undefined) {
 		let parsed: { installed?: { client_id?: string; client_secret?: string }; web?: unknown };
@@ -57,15 +50,10 @@ export function resolveGoogleClient(options: ResolveClientOptions): GoogleClient
 export interface ConnectGmailOptions {
 	readonly autoragConfig: string;
 	readonly client: GoogleClient;
-	/** Open Google on this account (a hint); a login that ends on another address is refused. */
 	readonly email?: string;
-	/** The send channel only saves drafts. */
 	readonly draft?: boolean;
-	/** Instead of logging in: revoke and forget the login of this address. */
 	readonly logout?: string;
-	/** `false`: do not launch a browser, only hand the address to `onAuthUrl` (a remote machine, or a QA run). */
 	readonly openBrowser?: boolean;
-	/** Shows the person the page that is being opened, in case no browser opens by itself. */
 	readonly onAuthUrl?: (url: string) => void;
 	readonly timeoutMs?: number;
 	readonly signal?: AbortSignal;
@@ -77,7 +65,6 @@ export interface ConnectGmailDeps {
 	readonly login?: typeof loginWithBrowser;
 	readonly openUrl?: (url: string) => Promise<void>;
 	readonly platform?: NodeJS.Platform;
-	/** Runs the program that opens the browser. */
 	readonly run?: CommandRunner;
 }
 
@@ -98,16 +85,13 @@ async function openInBrowser(url: string, platform: NodeJS.Platform, run: Comman
 				: ["xdg-open", [url]];
 	try {
 		await run(command, args, { timeoutMs: 10_000 });
-	} catch {
-		// The URL is printed as well; the person can open it by hand.
-	}
+	} catch {}
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Adds the gmail channel to the AutoRAG config, keeping everything else as it is. */
 function wireChannel(path: string, email: string, draft: boolean) {
 	const config: Record<string, unknown> = existsSync(path) ? readRawConfigObject(path) : { searchPaths: [] };
 	const messaging = isRecord(config.messaging) ? { ...config.messaging } : {};
@@ -117,7 +101,6 @@ function wireChannel(path: string, email: string, draft: boolean) {
 	);
 	let channel: { key: string; created: boolean; mode: "send" | "draft" };
 	if (same !== undefined) {
-		// An existing channel keeps its mode: logging in again must never turn a draft channel into a sending one.
 		channel = {
 			key: same[0],
 			created: false,
@@ -136,7 +119,6 @@ function wireChannel(path: string, email: string, draft: boolean) {
 	return channel;
 }
 
-/** Google's own check of an access token: which account it belongs to and what it may do. */
 async function tokenInfo(fetchImpl: typeof fetch, accessToken: string): Promise<{ email?: string; scopes: string[] }> {
 	const response = await fetchImpl("https://oauth2.googleapis.com/tokeninfo", {
 		method: "POST",
@@ -242,7 +224,6 @@ export async function connectGmail(
 	};
 }
 
-/** Whether a login is kept for this address. Never hands out a token. */
 export async function gmailLoginStatus(
 	email: string,
 	deps: { readonly store?: SecretStore; readonly fetch?: typeof fetch } = {},

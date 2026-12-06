@@ -1,12 +1,3 @@
-/**
- * Text helpers for the whole-search groups: the relevance gate's deterministic
- * lexical pass, the one-line snippet, and the platform file-name regexes.
- *
- * The lexical pass is ported from the Finder's `matchesQueryLexicallyOrApprox`
- * with the approximate edit-distance step dropped, so it stays dependency-free.
- */
-
-/** Passed text a hit carries, capped at this many characters. */
 export const SEARCH_HIT_CONTENT_LIMIT = 2000;
 const SNIPPET_LENGTH = 160;
 
@@ -15,8 +6,6 @@ const ASCII_ONLY = /^[\x00-\x7f]*$/u;
 const ASCII_WORD = /^[a-z0-9]+$/u;
 const ASCII_ALNUM_CHAR = /[a-z0-9]/u;
 
-// Built with Object.fromEntries, not an object literal: a literal `then` key would
-// make the table a thenable (biome `noThenProperty`).
 const ENGLISH_STOPWORDS: Readonly<Record<string, true>> = Object.fromEntries(
 	(
 		"a an and are as at be by do for from had has have he her his how if in into is it its me my no not of on onto or our she so " +
@@ -32,10 +21,8 @@ const KOREAN_QUERY_STOPWORDS: Readonly<Record<string, true>> = Object.fromEntrie
 		.map((word): [string, true] => [word, true]),
 );
 
-/** Common Korean trailing postpositions (조사) stripped from multi-syllable Hangul nouns. */
 const KOREAN_POSTPOSITIONS = /(?:에서|으로|부터|까지|이랑|하고|은|는|이|가|을|를|의|에|로|과|와|도|만)$/u;
 
-/** The passage as one line, cut to {@link SNIPPET_LENGTH} around the first query term that appears in it. */
 export function contentSnippet(text: string, query: string): string {
 	const flat = text.replace(/\s+/gu, " ").trim();
 	if (flat.length <= SNIPPET_LENGTH) return flat;
@@ -51,7 +38,6 @@ export function contentSnippet(text: string, query: string): string {
 	return `${start > 0 ? "…" : ""}${flat.slice(start, end).trim()}${end < flat.length ? "…" : ""}`;
 }
 
-/** The passage flattened to one line and capped at {@link SEARCH_HIT_CONTENT_LIMIT} characters. */
 export function capContent(text: string): string {
 	const flat = text.replace(/\s+/gu, " ").trim();
 	return flat.length <= SEARCH_HIT_CONTENT_LIMIT ? flat : `${flat.slice(0, SEARCH_HIT_CONTENT_LIMIT - 1)}…`;
@@ -82,13 +68,6 @@ function koreanStem(token: string): string | null {
 	return stripped.length >= 2 && stripped !== token ? stripped : null;
 }
 
-/**
- * Fast deterministic pass-through before Jev: exact query word match (NFKC
- * case-folded, ASCII boundary-aware so `_`/`-`/Hangul neighbors work while
- * partial stems like `art` in `start` do not, plus Korean postposition
- * stripping like `비행기를` → `비행기`). The approximate edit-distance step the
- * Finder had is intentionally dropped: this is dependency-free.
- */
 export function matchesQueryLexically(query: string, candidateText: string): boolean {
 	const normQuery = query.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim();
 	const normCandidate = candidateText.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim();
@@ -117,7 +96,6 @@ export function matchesQueryLexically(query: string, candidateText: string): boo
 	return qKey.length >= 2 && cKey.includes(qKey);
 }
 
-/** Escape a literal query so an index's regex mode matches it as a substring. */
 export function escapeSearchRegex(text: string): string {
 	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -136,11 +114,6 @@ export function fsearchRegexQuery(text: string): string {
 	return `(?:${forms.map(escapeSearchRegex).join("|")})`;
 }
 
-/**
- * Everything's `regex:` search function is the working regex surface on the
- * bundled ES build. A bare space ends the function's argument, so spaces become
- * `\x20` to keep a literal substring.
- */
 export function everythingRegexQuery(text: string): string {
 	return `regex:${escapeSearchRegex(text.trim()).replace(/ /g, "\\x20")}`;
 }

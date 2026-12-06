@@ -22,20 +22,17 @@ export interface AutomationEvent {
 	readonly path: string;
 }
 
-/** Which retrieval tools an agent rule's session is offered; retrieval memory is never connected. */
 export interface AutomationAgentRetrieval {
 	readonly searchAll: boolean;
 	readonly datasources: readonly string[];
 }
 
-/** What an agent rule runs: a registered agent profile, spawned in-process on each batch of events. */
 export interface AutomationAgent {
 	readonly profile: string;
 	readonly task: string;
 	readonly retrieval: AutomationAgentRetrieval;
 }
 
-/** A rule runs exactly one of `run` (a command) or `agent` (a profile session). */
 export interface Automation {
 	readonly id: string;
 	readonly enabled: boolean;
@@ -283,11 +280,6 @@ export function loadAutomations(
 	return parseAutomations({ automations: readRawAutomations(configPath) }, env);
 }
 
-/**
- * Insert or replace the rule with `id`, keeping every other rule as written. The
- * whole file is validated before it is written, so an invalid rule never lands
- * on disk and the running daemon never reloads a broken file.
- */
 export function saveAutomation(
 	configPath: string,
 	id: string,

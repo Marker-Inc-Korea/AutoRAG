@@ -10,9 +10,7 @@ import type { CommandContext } from "./types.ts";
 
 export interface ConnectDeps {
 	readonly connectGmail: (options: ConnectGmailOptions) => Promise<GmailConnectReport>;
-	/** The environment the Google client is read from. */
 	readonly env: Readonly<Record<string, string | undefined>>;
-	/** The AutoRAG config file this run wires. */
 	readonly autoragConfigPath: (ctx: CommandContext) => string;
 }
 
@@ -29,12 +27,6 @@ function flagText(ctx: CommandContext, name: string): string | undefined {
 	return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 }
 
-/**
- * `autorag connect gmail` - Google's login in the browser (OAuth), then the agent can send from that Gmail after you
- * approve each message. `--logout --email ADDRESS` revokes the login instead.
- *
- * Exit codes: 0 on success, 2 on a usage error, 1 when the login failed.
- */
 export async function runConnect(ctx: CommandContext, overrides: Partial<ConnectDeps> = {}): Promise<number> {
 	const deps = { ...DEFAULTS, ...overrides };
 	const service = ctx.positionals[0];

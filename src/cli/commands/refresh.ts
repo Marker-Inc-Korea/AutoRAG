@@ -4,19 +4,6 @@ import { renderError, renderRefresh } from "../output.ts";
 import { abortOnSignal, SIGNAL_EXIT_CODES } from "../signal-abort.ts";
 import type { CommandContext } from "./types.ts";
 
-/**
- * `autorag refresh` — parse configured search paths and resync every active
- * index (parsed mirror, MinSync, datasources, Everything on Windows, and FSearch on macOS/Linux). Model-free: no LLM
- * is constructed. Output is rendered through the path-opaque refresh renderer;
- * the raw result (which carries absolute `indexPath`) is never printed.
- *
- * `--method minsync,parsed` restricts which methods run. When omitted, all
- * methods run. Parsed mirrors are always synced when MinSync is selected.
- *
- * SIGINT and SIGTERM abort the refresh: the MinSync and parser children are stopped, the run is recorded as
- * failed, and the command exits 130 or 143 like any process a signal ended. A long first index can run for
- * hours, so an operator or a service manager needs to be able to stop it.
- */
 export async function runRefresh(ctx: CommandContext): Promise<number> {
 	const stop = abortOnSignal();
 	try {
@@ -40,14 +27,8 @@ export async function runRefresh(ctx: CommandContext): Promise<number> {
 	}
 }
 
-/** All method names accepted by `--method`. `visual` is Stage 2 opt-in and never included in `all`. */
 const ALL_METHOD_NAMES = ["all", "minsync", "parsed", "visual", "datasources", "everything", "fsearch"] as const;
 
-/**
- * Parse a `--method` CSV flag into a sorted set of `RefreshMethod` values.
- * Returns `undefined` when the flag is missing (meaning Stage 1 fast refresh: all methods except opt-in `visual`).
- * `all` expands to Stage 1 methods; pass `--method visual` (or `--method parsed,visual,minsync`) to run Stage 2 VLM/OCR parsing.
- */
 export function parseMethodFlag(flag: string | boolean | undefined): readonly RefreshMethod[] | undefined {
 	if (flag === undefined || flag === true || flag === false) return undefined;
 	const raw = flag as string;
@@ -65,7 +46,6 @@ export function parseMethodFlag(flag: string | boolean | undefined): readonly Re
 	if (entries.includes("all")) {
 		return ["parsed", "minsync", "datasources", "everything", "fsearch"] as const;
 	}
-	// Preserve canonical order, deduplicate.
 	const order: readonly RefreshMethod[] = ["parsed", "visual", "minsync", "datasources", "everything", "fsearch"];
 	const seen = new Set<RefreshMethod>();
 	for (const m of order) {

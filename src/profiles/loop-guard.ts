@@ -1,6 +1,5 @@
 import { DEFAULT_EXCLUDES } from "../automation/config.ts";
 
-/** The part of an automation rule the loop guard describes to the agent. */
 export interface LoopGuardRule {
 	readonly id: string;
 	readonly paths: readonly string[];
@@ -9,10 +8,6 @@ export interface LoopGuardRule {
 	readonly exclude: readonly string[];
 }
 
-/**
- * File extensions a rule's include globs name (`**\/*.pdf`, `*.{md,txt}`), lower-case with the dot.
- * Empty when some glob names no extension (`**`, `docs/**`): the rule then fires on every file type.
- */
 export function includedExtensions(include: readonly string[]): readonly string[] {
 	const extensions = new Set<string>();
 	for (const pattern of include) {
@@ -32,26 +27,10 @@ export function includedExtensions(include: readonly string[]): readonly string[
 	return [...extensions];
 }
 
-/** True when an include pattern accepts every path, so the rule fires for every file type. */
 function includesEverything(include: readonly string[]): boolean {
 	return include.some((pattern) => pattern === "**" || pattern === "**/*" || pattern === "*");
 }
 
-/**
- * The system-prompt section every agent run started by an automation carries.
- *
- * The automation runner appends it to the profile's own prompt; a profile cannot
- * leave it out. An agent that may write files could otherwise change a file the
- * rule watches, which fires the rule again and starts another run of the agent:
- * an endless loop.
- *
- * The section states the one invariant (no change of this run may fire the rule
- * again) and gives the agent the rule's exact decision procedure, so it can check
- * its own plan instead of obeying a list of banned operations. A rename, a move or
- * a write is allowed whenever the events it causes would not be picked up. The
- * agent refuses only when the task cannot be done without a loop, and then
- * proposes a softer variant.
- */
 export function loopGuardPrompt(rule: LoopGuardRule): string {
 	const extensions = includedExtensions(rule.include);
 	const everything = includesEverything(rule.include);

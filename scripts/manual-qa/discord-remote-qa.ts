@@ -1,16 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Manual QA for `autorag tui --discord`: runs the real TUI process against a
- * local fake Discord (REST + gateway) and a fake OpenAI-compatible model.
- *
- * Usage (from the repo root; needs a pty because the TUI is interactive):
- *   bun scripts/manual-qa/discord-remote-qa.ts
- *
- * The script spawns `bun --preload <this file> src/cli/index.ts tui --discord`
- * with an isolated HOME / AUTORAG_HOME / pi agent dir. Inside that process this
- * file (loaded as the preload) starts the fakes, plays a Discord user who asks a
- * question, and writes the observed Discord traffic to RESULT_PATH.
- */
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -25,10 +13,6 @@ const ALLOWED = "42";
 const STRANGER = "99";
 const ANSWER = "QA-ANSWER: the handbook lives in docs/.";
 
-/**
- * The fake decision model's answer to one question: the local route, verification after the fast answer
- * (so the fast answer is posted first), every citation kept, and "no" to everything else.
- */
 function fakeDecision(id: string, question: { type?: string; criteria?: unknown }): Record<string, unknown> {
 	if (question.type === "choice") {
 		const options = typeof question.criteria === "object" && question.criteria !== null ? Object.keys(question.criteria) : [];
@@ -40,7 +24,6 @@ function fakeDecision(id: string, question: { type?: string; criteria?: unknown 
 	return { type: "noul", noul: yes ? 1 : 0 };
 }
 
-/** Starts the fakes (awaited by the preload, so they exist before the TUI boots) and returns the driver. */
 async function startFakes(): Promise<() => Promise<void>> {
 	const resultPath = process.env.QA_RESULT_PATH as string;
 	const result: Record<string, unknown> = {};
@@ -50,7 +33,6 @@ async function startFakes(): Promise<() => Promise<void>> {
 			body += chunk.toString();
 		});
 		req.on("end", () => {
-			// Jev is required: the same port serves the decision model's native dialect.
 			if (req.url?.includes("decisions") || req.url?.includes("systemone")) {
 				const request = JSON.parse(body) as { questions: Record<string, { type?: string; criteria?: unknown }> };
 				const answers = Object.fromEntries(
@@ -84,7 +66,6 @@ async function startFakes(): Promise<() => Promise<void>> {
 		result.reply = reply.content;
 		result.pingedAsker = reply.content.includes(`<@${ALLOWED}>`);
 		const answers = fake.posted.filter((post) => post.content.includes("QA-ANSWER"));
-		// The earlier phase shows up first, without the ping; the final answer pings the asker.
 		result.fastAnswerShownFirst = answers.length === 2 && !answers[0]?.content.includes(`<@${ALLOWED}>`);
 		result.posts = fake.posted.map((post) => post.content);
 	} catch (error) {
@@ -126,14 +107,11 @@ async function orchestrate(): Promise<number> {
 	);
 	if (!config.startsWith(root)) throw new Error("refusing to run: config is outside the QA root");
 	const resultPath = join(root, "result.json");
-	// Pi's TUI picks its model from the agent dir's settings; pin the fake one.
 	writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "qamodel", defaultModel: "qa-model" }));
-	// Jev on OpenRouter, moved to the fake model port: pi's models.json base URL reaches built-in decision models too.
 	writeFileSync(
 		join(agentDir, "models.json"),
 		JSON.stringify({ providers: { openrouter: { baseUrl: `http://127.0.0.1:${modelPort}/api/v1` } } }),
 	);
-	// Never inherit real credentials: pass only what a shell needs, so no real provider can be reached.
 	const env = {
 		PATH: process.env.PATH,
 		TERM: "xterm-256color",
@@ -143,14 +121,12 @@ async function orchestrate(): Promise<number> {
 		PI_CODING_AGENT_DIR: agentDir,
 		AUTORAG_NO_UPDATE_CHECK: "1",
 		QAMODEL_API_KEY: "qa-key",
-		// Jev answers from the fake model port (see models.json above); no real provider can be reached.
 		OPENROUTER_API_KEY: "qa-key",
 		QA_RESULT_PATH: resultPath,
 		QA_MODEL_PORT: String(modelPort),
 		AUTORAG_DISCORD_QA_INNER: "1",
 	};
 	const scriptPath = fileURLToPath(import.meta.url);
-	// pty.spawn allocates the pseudo-terminal the interactive TUI needs; a pipe stdin is fine.
 	const argv = ["bun", "--preload", scriptPath, "src/cli/index.ts", "tui", "--discord", "--config", config];
 	const child = spawn("python3", ["-c", "import pty,sys; sys.exit(pty.spawn(sys.argv[1:]) >> 8)", ...argv], {
 		env,

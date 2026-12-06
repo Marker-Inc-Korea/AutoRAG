@@ -32,7 +32,6 @@ type BoundedOutput = {
 
 const DEFAULT_BINARY = "wombat";
 const DEFAULT_SEARCH_TIMEOUT_MS = 60_000;
-/** `sync --index` encodes embeddings and SPLADE vectors; a first run over years of sessions takes a long time. */
 const DEFAULT_INDEX_TIMEOUT_MS = DEFAULT_CONNECTOR_SYNC_TIMEOUT_MS;
 const DEFAULT_MAX_BUFFER_BYTES = 8 * 1_048_576;
 const SAFE_ENV_KEYS: Readonly<Record<string, true>> = {
@@ -46,14 +45,12 @@ const SAFE_ENV_KEYS: Readonly<Record<string, true>> = {
 	TEMP: true,
 	NO_COLOR: true,
 };
-/** Variables wombat and the MinSync it spawns document; nothing else from the parent environment is forwarded. */
 const SAFE_WOMBAT_ENV_KEYS: Readonly<Record<string, true>> = {
 	WOMBAT_DATA_DIR: true,
 	WOMBAT_CONFIG: true,
 	WOMBAT_MINSYNC_BIN: true,
 	WOMBAT_EMBEDDER: true,
 	WOMBAT_CHUNKER: true,
-	// Where each coding agent keeps its sessions when the user relocated it (wombat's `SourceRoots::default_from_env`).
 	CODEX_HOME: true,
 	CLAUDE_CONFIG_DIR: true,
 	XDG_DATA_HOME: true,
@@ -72,16 +69,11 @@ const SAFE_WOMBAT_ENV_KEYS: Readonly<Record<string, true>> = {
 	INL_CACHE_DIR: true,
 	MINSYNC_SERVER: true,
 };
-/** An embedder id or endpoint that would ship session text off the machine is refused before the CLI starts. */
 const REMOTE_EMBEDDER_PREFIXES = ["openai:", "tei:"];
 
-/** A coding agent's id as wombat prints it: lower-case words joined by `-` or `_`. */
 const AGENT_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
-/** One catalog row is about 700 bytes; this holds tens of thousands of sessions. */
 const AGENT_LIST_MAX_BYTES = 64 * 1_048_576;
-/** Several agents: ask the CLI for this many times topK and filter afterwards. */
 const MULTI_AGENT_OVERFETCH = 12;
-/** The CLI clamps the number of hits it will consider to this. */
 const MAX_SEARCH_LIMIT = 300;
 
 export interface WombatSearchClient {
@@ -89,7 +81,6 @@ export interface WombatSearchClient {
 }
 
 export interface WombatSyncClient extends WombatSearchClient {
-	/** The agents holding indexed sessions (read-only). Absent on a client that cannot list them. */
 	indexedAgents?(signal?: AbortSignal): Promise<WombatAgentsResult>;
 	doctor(signal?: AbortSignal): Promise<WombatDoctorResult>;
 	sync(signal?: AbortSignal): Promise<WombatSyncResult>;
@@ -103,7 +94,6 @@ export class WombatClient implements WombatSyncClient {
 	}
 
 	async doctor(signal?: AbortSignal): Promise<WombatDoctorResult> {
-		// `doctor` only runs as the first step of an index, so it may install MinSync like the sync after it.
 		const result = await this.run(
 			["doctor", "--json"],
 			signal,
@@ -129,7 +119,6 @@ export class WombatClient implements WombatSyncClient {
 		);
 	}
 
-	/** Parse new and changed sessions into the mirror, then let MinSync index it incrementally. */
 	async sync(signal?: AbortSignal): Promise<WombatSyncResult> {
 		const args = ["sync", "--index", "--json"];
 		for (const agent of this.options.agents ?? []) args.push("--agent", agent);
@@ -165,10 +154,6 @@ export class WombatClient implements WombatSyncClient {
 		);
 	}
 
-	/**
-	 * Which coding agents have sessions in the index, most sessions first. Reads the session catalog through
-	 * `wombat sessions --json`: no sync, no embedding, a few hundred milliseconds even for thousands of sessions.
-	 */
 	async indexedAgents(signal?: AbortSignal): Promise<WombatAgentsResult> {
 		const result = await this.run(
 			["sessions", "--json", "--limit", "1000000"],
@@ -183,7 +168,6 @@ export class WombatClient implements WombatSyncClient {
 		const counts = new Map<string, number>();
 		for (const row of parsed) {
 			const agent = row !== null && typeof row === "object" ? (row as Record<string, unknown>).agent : undefined;
-			// A catalog row is data, not instruction: an id that is not a plain agent id never reaches a tool description.
 			if (typeof agent !== "string" || !AGENT_ID.test(agent)) continue;
 			counts.set(agent, (counts.get(agent) ?? 0) + 1);
 		}
@@ -240,7 +224,6 @@ export class WombatClient implements WombatSyncClient {
 		if (query.trim().length === 0) return { ok: true, hits: [], stdout: "", stderr: "", code: 0 };
 		const topK = options?.topK ?? 20;
 		const agents = options?.agents ?? this.options.agents;
-		// The CLI filters one agent itself. For several, ask for more and filter here, so topK survives the filter.
 		const wanted = agents !== undefined && agents.length > 1 ? new Set(agents) : undefined;
 		const args = [
 			"search",
@@ -289,8 +272,6 @@ export class WombatClient implements WombatSyncClient {
 				return { ok: false, reason: "remote-embedding-rejected", stdout: "", stderr: "", code: null };
 			}
 		}
-		// The MinSync AutoRAG resolved, so wombat does not run a second or older copy. A sync may install it; a
-		// query only looks, and falls back to wombat's own PATH lookup when there is none.
 		let minSyncArgs: string[] = [];
 		if (this.options.minSyncBinary !== undefined) {
 			try {
@@ -307,7 +288,6 @@ export class WombatClient implements WombatSyncClient {
 				}
 			}
 		}
-		// Global flags precede the subcommand: wombat declares them on the top-level command.
 		const globals = [
 			...minSyncArgs,
 			...(this.options.embedder === undefined ? [] : ["--embedder", this.options.embedder]),
@@ -405,8 +385,6 @@ function spawnWombat(
 				code: null,
 			});
 		});
-		// A descendant that inherited the stdio pipes (MinSync serve) keeps `close` from firing after the
-		// direct child exits. Reap the group and bound the wait so the promise can never stay pending.
 		child.on("exit", () => {
 			if (settled) return;
 			terminateProcessTree(child, "SIGKILL");
@@ -510,9 +488,7 @@ function truncateUtf8(value: string, maxBytes: number): string {
 	for (let end = Math.min(maxBytes, bytes.length); end >= 0; end -= 1) {
 		try {
 			return decoder.decode(bytes.subarray(0, end));
-		} catch {
-			// Try the next shorter UTF-8 prefix.
-		}
+		} catch {}
 	}
 	return "";
 }

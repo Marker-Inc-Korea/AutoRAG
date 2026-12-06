@@ -11,19 +11,6 @@ import {
 	ensureEverythingBinaries,
 } from "./bundle.ts";
 
-/**
- * Drives a private, user-level Everything instance per AutoRAG workspace.
- *
- * Permission model: the instance indexes only the configured search folders
- * (Everything "folder indexing"), which needs no administrator rights. It never
- * requests elevation, never installs the Everything service, never indexes
- * whole NTFS/ReFS volumes, and never enables the HTTP/ETP servers. Settings and
- * the database live under `<workspace>/.autorag/everything/`, and the named
- * instance keeps it isolated from any Everything the user already runs.
- *
- * Search goes through the bundled ES CLI over Everything's IPC window.
- */
-
 export interface EverythingEntry {
 	readonly path: string;
 	readonly type: "file" | "folder";
@@ -42,14 +29,12 @@ export type EverythingSort =
 	| "date-modified-descending";
 
 export interface EverythingSearchRequest {
-	/** Everything search syntax (wildcards, `ext:`, `dm:`, `size:`, `|`, `!`, quotes for phrases). */
 	readonly query: string;
 	readonly regex?: boolean;
 	readonly matchCase?: boolean;
 	readonly matchPath?: boolean;
 	readonly wholeWord?: boolean;
 	readonly kind?: "files" | "folders";
-	/** Restrict to items under this absolute folder. */
 	readonly path?: string;
 	readonly sort?: EverythingSort;
 	readonly offset?: number;
@@ -94,29 +79,17 @@ export type EverythingRunner = (
 export type EverythingLauncher = (command: string, args: readonly string[]) => void;
 
 export interface EverythingOptions {
-	/** Set false to disable Everything on Windows. */
 	readonly enabled?: boolean;
-	/** Per ES invocation timeout. Default 30s. */
 	readonly timeoutMs?: number;
-	/** How long to wait for a freshly launched instance to answer IPC. Default 20s. */
 	readonly startupTimeoutMs?: number;
-	/** How long indexing waits for the database to finish loading. Default 10 minutes. */
 	readonly indexTimeoutMs?: number;
 }
 
 export interface EverythingClientOptions extends EverythingOptions {
-	/** Workspace root; state lives under `<root>/.autorag/everything`. */
 	readonly root: string;
-	/** Folders Everything indexes (the configured search paths). */
 	readonly folders: readonly string[];
-	/** Exact file paths or directory subtrees omitted from search results. */
 	readonly excludeFolders?: readonly string[];
 	readonly platform?: NodeJS.Platform;
-	/**
-	 * Resolve the bundled executables. `"cached"` (queries and stop) must
-	 * return only already extracted, hash-verified binaries; `"install"`
-	 * (refresh/index) may extract them. Defaults to `ensureEverythingBinaries`.
-	 */
 	readonly resolveBinaries?: (mode: EverythingBinaryResolutionMode) => Promise<EnsureEverythingBinariesResult>;
 	readonly run?: EverythingRunner;
 	readonly launch?: EverythingLauncher;
@@ -131,18 +104,12 @@ const DEFAULT_MAX_RESULTS = 100;
 const MAX_FILTER_CANDIDATES = 1000;
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const VERSION_PATTERN = /^\d+\.\d+\.\d+\.\d+$/;
-/** ES's exit status when no Everything instance answers its IPC window. */
 const ES_EXIT_IPC_NOT_FOUND = 8;
 
-/** Stable, workspace-scoped Everything instance name. */
 export function everythingInstanceName(root: string): string {
 	return `autorag-${createHash("sha256").update(resolve(root).toLowerCase()).digest("hex").slice(0, 12)}`;
 }
 
-/**
- * Everything.ini that confines indexing to the given folders. List values are
- * double-quoted with `\` escaped, per the Everything INI list syntax.
- */
 export function buildEverythingIni(input: {
 	readonly folders: readonly string[];
 	readonly excludeFolders: readonly string[];
@@ -183,12 +150,6 @@ export function buildEverythingIni(input: {
 	].join("\r\n");
 }
 
-/**
- * ES argv for one search. `-argv` makes ES split arguments exactly like
- * CommandLineToArgvW, which is how Node quotes child-process arguments, so a
- * query's own double quotes survive as Everything phrase quotes. The query is
- * placed after `--` so a leading dash is never parsed as an ES switch.
- */
 export function buildEverythingSearchArgs(
 	instance: string,
 	request: EverythingSearchRequest,
@@ -207,8 +168,6 @@ export function buildEverythingSearchArgs(
 		"-date-format",
 		"1",
 	];
-	// Without -timeout, ES returns zero results when the instance is still
-	// starting or rebuilding its index instead of waiting for a real answer.
 	if (timeoutMs !== undefined) args.push("-timeout", String(timeoutMs));
 	if (request.matchCase) args.push("-case");
 	if (request.matchPath) args.push("-match-path");
@@ -219,14 +178,11 @@ export function buildEverythingSearchArgs(
 	if (request.sort !== undefined) args.push("-sort", request.sort);
 	if (request.offset !== undefined && request.offset > 0) args.push("-offset", String(request.offset));
 	args.push("-n", String(request.maxResults ?? DEFAULT_MAX_RESULTS));
-	// -regex is a mode switch; the query still goes after -- so a pattern
-	// starting with a dash is never parsed as another ES switch.
 	if (request.regex) args.push("-regex", "--", request.query);
 	else args.push("--", request.query);
 	return args;
 }
 
-/** Parse `es -json -full-path-and-name -size -date-modified` output. */
 export function parseEverythingJson(stdout: string): EverythingEntry[] {
 	const text = stdout.trim();
 	if (text.length === 0) return [];
@@ -262,10 +218,6 @@ export class EverythingClient {
 	private readonly stateDir: string;
 	private readonly isExcludedPath: (path: string) => boolean;
 	private binaries: EnsureEverythingBinariesResult | undefined;
-	/**
-	 * The instance answered a search, so the next one skips the liveness ping: each ES process costs ~60 ms to spawn on
-	 * Windows, and the ping alone doubled every query. A failed search, `index()` and `stop()` clear it.
-	 */
 	private trusted = false;
 	private readonly queue = new SharedExclusiveQueue();
 
@@ -283,19 +235,10 @@ export class EverythingClient {
 		return this.platform === "win32";
 	}
 
-	/**
-	 * Search the running instance. Read-only: never starts Everything, waits
-	 * for it to index, or installs its binaries (refresh does that), so a query
-	 * never pays startup or extraction cost. A cold cache reports
-	 * `not-installed` with a refresh hint instead.
-	 */
 	search(request: EverythingSearchRequest): Promise<EverythingSearchResult> {
 		return this.queue.shared(async () => {
 			const binaries = await this.resolveBinaries("cached");
 			if (!binaries.ok) return binaries;
-			// -timeout makes ES wait out the whole timeout for an instance that is not there, so an instance not yet seen
-			// answering is pinged first and fails fast as not-running. One seen answering (its database loaded) is searched
-			// without -timeout: if it has since exited, ES exits 8 at once instead of holding the query for the timeout.
 			const wait = !this.trusted;
 			if (wait && (await this.ping(binaries.esPath)).code !== 0) return this.notRunning();
 			const timeoutMs = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -304,8 +247,6 @@ export class EverythingClient {
 					? this.searchWithExclusions(binaries.esPath, request, timeoutMs, waitForDatabase)
 					: this.searchOnce(binaries.esPath, request, timeoutMs, waitForDatabase);
 			let outcome = await attempt(wait);
-			// No hits from a trusted instance may be one an outside restart left reloading its database, which ES answers
-			// with an empty list unless it is told to wait. It answered, so ask once more the waiting way; no ping needed.
 			if (!wait && outcome.ok && outcome.results.length === 0) outcome = await attempt(true);
 			this.trusted = outcome.ok;
 			return outcome;
@@ -319,7 +260,6 @@ export class EverythingClient {
 		wait: boolean,
 	): Promise<EverythingSearchResult> {
 		const args = buildEverythingSearchArgs(this.instanceName, request, wait ? timeoutMs : undefined);
-		// ES needs a moment beyond its own -timeout to print the error.
 		const result = await this.run(esPath, args, timeoutMs + 5_000);
 		if (result.code !== 0) return this.searchFailure(esPath, args, result);
 		try {
@@ -337,14 +277,12 @@ export class EverythingClient {
 		};
 	}
 
-	/** ES exits 8 when no Everything IPC window answers: the instance is gone, not the query wrong. */
 	private searchFailure(esPath: string, args: readonly string[], result: EverythingRunResult): EverythingFailure {
 		return result.code === ES_EXIT_IPC_NOT_FOUND
 			? this.notRunning()
 			: this.failure("search-failed", esPath, args, result);
 	}
 
-	/** Filter stale index hits and individual files before applying the requested page. */
 	private async searchWithExclusions(
 		esPath: string,
 		request: EverythingSearchRequest,
@@ -393,10 +331,6 @@ export class EverythingClient {
 		}
 	}
 
-	/**
-	 * (Re)write the folder configuration, restart the instance so Everything
-	 * loads it, and wait until the database finished indexing.
-	 */
 	index(): Promise<EverythingIndexResult> {
 		return this.queue.exclusive(async () => {
 			this.trusted = false;
@@ -417,7 +351,6 @@ export class EverythingClient {
 		});
 	}
 
-	/** Exit this workspace's Everything instance if it is running. Never installs binaries. */
 	stop(): Promise<void> {
 		return this.queue.exclusive(async () => {
 			this.trusted = false;
@@ -431,13 +364,6 @@ export class EverythingClient {
 		});
 	}
 
-	/**
-	 * Resolve the ES + Everything executables. `"cached"` reads only the
-	 * already extracted, hash-verified workspace cache and never writes;
-	 * `"install"` (refresh/index) may extract from the bundled ZIPs. Only a
-	 * verified resolution is memoized, so a cached-mode miss never poisons the
-	 * install-mode resolution that refresh depends on.
-	 */
 	private async resolveBinaries(mode: EverythingBinaryResolutionMode): Promise<EnsureEverythingBinariesResult> {
 		if (!this.isSupported()) {
 			return {
@@ -465,7 +391,6 @@ export class EverythingClient {
 		let ping = await this.ping(binaries.esPath);
 		if (ping.code === 0 && !reconfigure) return { ok: true, esPath: binaries.esPath };
 		if (ping.code === 0) {
-			// Everything rewrites its ini on exit, so stop it before writing ours.
 			const exitArgs = ["-instance", this.instanceName, "-exit"];
 			const exited = await this.run(binaries.esPath, exitArgs, timeoutMs);
 			if (exited.code !== 0) return this.failure("startup-failed", binaries.esPath, exitArgs, exited);
@@ -518,7 +443,6 @@ export class EverythingClient {
 		};
 	}
 
-	/** Exit code 0 only when the instance answered with its version. */
 	private async ping(esPath: string): Promise<EverythingRunResult> {
 		const result = await this.run(
 			esPath,
@@ -543,7 +467,6 @@ export class EverythingClient {
 }
 
 function runProcess(command: string, args: readonly string[], timeoutMs: number): Promise<EverythingRunResult> {
-	// tsconfig lib is ES2022, which predates Promise.withResolvers.
 	let resolvePromise!: (result: EverythingRunResult) => void;
 	const promise = new Promise<EverythingRunResult>((resolve) => {
 		resolvePromise = resolve;
@@ -587,8 +510,6 @@ function runProcess(command: string, args: readonly string[], timeoutMs: number)
 
 function launchDetached(command: string, args: readonly string[]): void {
 	const child = spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true });
-	child.on("error", () => {
-		// The startup poll reports the instance as unreachable with ES's error.
-	});
+	child.on("error", () => {});
 	child.unref();
 }

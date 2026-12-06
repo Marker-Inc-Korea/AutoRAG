@@ -1,11 +1,3 @@
-/**
- * KakaoTalk datasource skill barrel.
- *
- * Re-exports the retrieval methods and skill plus the underlying client/types
- * from sibling modules. Public source paths are path-opaque virtual paths of
- * the form `/kakao/<instance-id>/chunks/<chunk-id>`.
- */
-
 export { LazykatokClient } from "./client.ts";
 export {
 	LazykatokBm25Method,

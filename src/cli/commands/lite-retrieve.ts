@@ -12,39 +12,19 @@ import type {
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
-// ---------------------------------------------------------------------------
-// Lite retrieve envelope types
-// ---------------------------------------------------------------------------
-
 export interface LiteRetrieveEnvelope {
 	readonly ok: true;
 	readonly query: string;
-	/**
-	 * True when the last refresh does not cover the current sources. Retrieval still
-	 * runs; the caller decides whether to trust the result or refresh first.
-	 */
 	readonly stale: boolean;
 	readonly results: readonly LiteRetrieveResultItem[];
-	/**
-	 * Retrieval surfaces that did not run for this query. A consumer that only
-	 * reads `results` can check `unsearched.length > 0` to learn the answer is
-	 * partial — for example local MinSync files skipped while an index sync holds
-	 * the workspace lock, leaving only datasource hits.
-	 */
 	readonly unsearched: readonly LiteRetrieveUnsearched[];
-	/**
-	 * Present only when `--since`/`--until` was given: what the window did to the candidates, so an empty `results`
-	 * can be told apart as "nothing in that range" (and whether the over-fetch ceiling was hit) from a failed search.
-	 */
 	readonly window?: LiteRetrieveWindow;
 
 	readonly diagnostics: readonly LiteRetrieveDiagnostic[];
 }
 
 export interface LiteRetrieveWindow {
-	/** ISO-8601 instant, inclusive. Absent for an open bound. */
 	readonly since?: string;
-	/** ISO-8601 instant, exclusive. Absent for an open bound. */
 	readonly until?: string;
 	readonly examined: number;
 	readonly matched: number;
@@ -54,11 +34,8 @@ export interface LiteRetrieveWindow {
 }
 
 export interface LiteRetrieveUnsearched {
-	/** Surface label: "minsync" for local files, or the datasource id. */
 	readonly surface: string;
-	/** Retrieval method names on this surface that did not run. */
 	readonly methods: readonly string[];
-	/** The underlying failure verbatim, including CLI stderr and exit status. */
 	readonly reason: string;
 }
 
@@ -76,15 +53,9 @@ export interface LiteRetrieveDiagnostic {
 	readonly severity: string;
 	readonly message: string;
 	readonly source?: string;
-	/** Why a source is considered stale, e.g. `mtime-and-size-changed`. */
 	readonly reason?: string;
-	/** Suggested recovery action, e.g. `refresh`. */
 	readonly action?: string;
 }
-
-// ---------------------------------------------------------------------------
-// Internal envelope for the pre-refresh state (ok: false)
-// ---------------------------------------------------------------------------
 
 interface IndexNotReadyEnvelope {
 	readonly ok: false;
@@ -99,18 +70,10 @@ interface IndexNotReadyEnvelope {
 	}[];
 }
 
-// ---------------------------------------------------------------------------
-// Rejection envelope for bad-top-k etc.
-// ---------------------------------------------------------------------------
-
 interface RejectionEnvelope {
 	readonly ok: false;
 	readonly error: string;
 }
-
-// ---------------------------------------------------------------------------
-// Parsed options
-// ---------------------------------------------------------------------------
 
 interface LiteRetrieveOptions {
 	topK?: number;
@@ -134,11 +97,6 @@ function buildRetrieveOptions(flags: CommandContext["flags"]): LiteRetrieveOptio
 	return options;
 }
 
-/**
- * Parse --top-k with strict validation.
- * Returns the parsed value when valid, or a rejection error string.
- * Returns `undefined` when unset (pass-through).
- */
 function parseTopK(
 	value: string | boolean | undefined,
 ): { readonly kind: "ok"; readonly value: number | undefined } | { readonly kind: "reject"; readonly error: string } {
@@ -152,10 +110,6 @@ function parseTopK(
 	}
 	return { kind: "ok", value: parsed };
 }
-
-// ---------------------------------------------------------------------------
-// Diagnostic projection
-// ---------------------------------------------------------------------------
 
 function diagnosticProjection(d: {
 	readonly code: string;
@@ -182,11 +136,6 @@ function diagnosticProjection(d: {
 	return out;
 }
 
-/**
- * Project the retrieval pipeline's skip report into the envelope. The reason is
- * copied through untouched so the caller sees the failure the retrieval method
- * actually hit.
- */
 function windowProjection(report: RetrievalWindowReport): LiteRetrieveWindow {
 	return {
 		...(report.since === undefined ? {} : { since: new Date(report.since).toISOString() }),
@@ -203,10 +152,6 @@ function unsearchedProjection(entry: RetrievalUnsearchedSurface): LiteRetrieveUn
 	return { surface: entry.surface, methods: [...entry.methods], reason: entry.reason };
 }
 
-// ---------------------------------------------------------------------------
-// Render helpers
-// ---------------------------------------------------------------------------
-
 function renderLiteRetrieveJson(envelope: LiteRetrieveEnvelope | IndexNotReadyEnvelope | RejectionEnvelope): string {
 	return JSON.stringify(envelope, null, 2);
 }
@@ -220,12 +165,10 @@ function renderLiteRetrieveHuman(envelope: LiteRetrieveEnvelope | IndexNotReadyE
 		}
 		return lines.join("\n");
 	}
-	// ok: true case
 	const okEnvelope = envelope;
 	if (okEnvelope.stale) {
 		lines.push("warning: index may be stale; run `autorag lite refresh` or pass --refresh to rebuild it");
 	}
-	// Skipped surfaces are reported without --debug: the results below are partial.
 	for (const entry of okEnvelope.unsearched) {
 		lines.push(`warning: not searched: ${entry.surface} (${entry.methods.join(", ")}): ${entry.reason}`);
 	}
@@ -263,10 +206,6 @@ function renderLiteRetrieveHuman(envelope: LiteRetrieveEnvelope | IndexNotReadyE
 	}
 	return lines.join("\n");
 }
-/**
- * Turn refresh's stale-source diagnostics into the retrieve envelope's shape.
- * `severity` stays a warning: stale sources are reported, not blocked.
- */
 function staleSourceDiagnostics(
 	stale: readonly { readonly source: string; readonly reason?: string }[],
 ): LiteRetrieveDiagnostic[] {
@@ -280,14 +219,9 @@ function staleSourceDiagnostics(
 	}));
 }
 
-/**
- * Report a MinSync refresh that did not complete during `--refresh`, quoting the
- * reason MinSync gave so the caller can act on it instead of re-running blind.
- */
 function refreshFailureDiagnostic(result: AutoRAGRefreshResult): LiteRetrieveDiagnostic | undefined {
 	if (result.minsync === undefined || result.minsync.ok !== false) return undefined;
 	const reason = result.minsync.reason;
-	// A held lock is retryable and has its own code; "lock-held" alone tells the caller nothing.
 	const lockHeld = result.minsync.diagnostics?.find((diagnostic) => diagnostic.code === "minsync-lock-held");
 	if (lockHeld !== undefined) {
 		return {
@@ -308,21 +242,6 @@ function refreshFailureDiagnostic(result: AutoRAGRefreshResult): LiteRetrieveDia
 	};
 }
 
-// ---------------------------------------------------------------------------
-// Public entry point
-// ---------------------------------------------------------------------------
-
-/**
- * Run the `autorag lite retrieve` command.
- *
- * Returns exit code 2 for:
- *  - Empty query
- *  - Config resolution failure
- *  - Index not ready (never refreshed)
- *
- * Returns exit code 0 on successful retrieval (results may be empty).
- * Returns exit code 1 for runtime errors.
- */
 export async function runLiteRetrieve(ctx: CommandContext): Promise<number> {
 	const query = ctx.positionals.join(" ").trim();
 	if (query.length === 0) {
@@ -338,7 +257,6 @@ export async function runLiteRetrieve(ctx: CommandContext): Promise<number> {
 		return 2;
 	}
 
-	// Validate --top-k before spending cycles on config resolution.
 	const topKResult = parseTopK(ctx.flags["top-k"]);
 	if (topKResult.kind === "reject") {
 		const envelope: RejectionEnvelope = { ok: false, error: topKResult.error };
@@ -346,7 +264,6 @@ export async function runLiteRetrieve(ctx: CommandContext): Promise<number> {
 		return 2;
 	}
 
-	// An invalid --since/--until is a usage error: its message is printed verbatim and nothing is searched.
 	let window: { readonly since?: number; readonly until?: number };
 	try {
 		window =
@@ -381,7 +298,6 @@ export async function runLiteRetrieve(ctx: CommandContext): Promise<number> {
 		return 2;
 	}
 
-	// Readiness is a persisted refresh marker shared by separate CLI processes.
 	const workspacePath = lite.config.workspacePath;
 	const parsedReady = isParsedRefreshComplete(workspacePath);
 	if (!parsedReady) {
@@ -401,9 +317,6 @@ export async function runLiteRetrieve(ctx: CommandContext): Promise<number> {
 		return 2;
 	}
 
-	// `--refresh` updates the parsed mirrors (and configured indexes) before
-	// answering, so the caller can ask for a current corpus without a second
-	// command. The default path never writes: staleness is reported, not acted on.
 	let refreshFailure: LiteRetrieveDiagnostic | undefined;
 	if (ctx.flags.refresh === true) {
 		try {
@@ -442,7 +355,6 @@ export async function runLiteRetrieve(ctx: CommandContext): Promise<number> {
 		return 2;
 	}
 
-	// Perform retrieval
 	const options = buildRetrieveOptions(ctx.flags);
 	let retrievalResult: {
 		results: RetrievalResult[];
@@ -461,7 +373,6 @@ export async function runLiteRetrieve(ctx: CommandContext): Promise<number> {
 		return 1;
 	}
 
-	// Build the envelope
 	const staleEnvelopeDiagnostics = staleSourceDiagnostics(staleDiagnostics);
 	const diagnostics = [
 		...(refreshFailure ? [refreshFailure] : []),

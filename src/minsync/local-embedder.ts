@@ -23,11 +23,6 @@ export interface LocalEmbedderPreflightOptions {
 	readonly start?: () => Promise<void>;
 }
 
-/**
- * Ensure a directly configured Ollama OpenAI-compatible endpoint is available.
- * TEI endpoints remain caller-managed because AutoRAG cannot assume an adapter
- * executable is installed in a published package.
- */
 export async function ensureLocalEmbedder(options: LocalEmbedderPreflightOptions): Promise<void> {
 	const baseUrl = options.baseUrl;
 	if (baseUrl === undefined || !isDirectOllamaUrl(baseUrl)) return;

@@ -1,16 +1,5 @@
 import type { CommandName } from "./index.ts";
 
-/**
- * Command-level `--help` text for every command except `lite`, which owns its
- * own renderer (`src/cli/commands/lite.ts`). `main()` prints the entry for the
- * invoked command instead of the global command list, so
- * `autorag setup --help` answers "what does setup take?" directly.
- *
- * The record is typed against `CommandName`, so adding a command to the router
- * without help text is a compile error rather than a silent fallback to the
- * global usage.
- */
-
 const GLOBAL_FLAGS = `Global flags (accepted for every command):
   --json                    Emit machine-readable JSON
   --debug                   Reveal opaque internal diagnostics (never filesystem paths)

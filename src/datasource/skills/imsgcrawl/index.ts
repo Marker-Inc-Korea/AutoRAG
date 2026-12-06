@@ -6,11 +6,9 @@ import {
 } from "../../crawler-skill.ts";
 import type { CrawlerCliOptions, CrawlerHit, CrawlerProfile } from "../../crawler-types.ts";
 
-/** Seconds between Unix epoch (1970-01-01) and Apple Core Data epoch (2001-01-01). */
 const APPLE_EPOCH_OFFSET_SECONDS = 978_307_200;
 
 export interface ImsgcrawlOptions extends CrawlerCliOptions {
-	/** Alias for `databasePath`, matching imsgcrawl's `--archive` flag. */
 	readonly archivePath?: string;
 }
 
@@ -102,11 +100,8 @@ function parseHits(stdout: string): readonly CrawlerHit[] | undefined {
 	const hits: CrawlerHit[] = [];
 	for (const [index, row] of rows.entries()) {
 		if (!isRecord(row)) return undefined;
-		// message_id first: matches `cast(m.source_rowid as text)` in CRAWLER_DESCRIPTORS.imessage so CLI and
-		// sidecar results deduplicate into one chunk.
 		const id = stringValue(row, ["message_id", "guid", "id"]);
 		if (id === undefined) return undefined;
-		// Prefer full unbracketed text over truncated snippet; skip empty rows.
 		const content = stringValue(row, ["text", "snippet", "content"]);
 		if (content === undefined) continue;
 		const chatId = stringValue(row, ["chat_id"]);
@@ -137,10 +132,6 @@ function parseHits(stdout: string): readonly CrawlerHit[] | undefined {
 	return hits;
 }
 
-/**
- * Converts an Apple Core Data timestamp (seconds, microseconds, or nanoseconds since 2001-01-01T00:00:00Z)
- * to Unix epoch milliseconds. Returns undefined for missing or zero values.
- */
 function appleDateToEpochMs(raw: unknown): number | undefined {
 	if (typeof raw !== "number" || !Number.isFinite(raw) || raw === 0) return undefined;
 	const abs = Math.abs(raw);

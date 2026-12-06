@@ -18,8 +18,6 @@ export function buildLiveStackOptions(root, workspace) {
 		searchPaths: [join(resolve(root), "corpus")],
 		workspacePath: resolve(workspace),
 		memoryPath: join(resolve(workspace), "memory.json"),
-		// AutoRAG owns no embedding model. MinSync's native Qwen3 does the embedding: through a running
-		// im-not-llm `inl serve` daemon when one answers (a compatible `minsync serve` works too), in-process otherwise.
 		minSync: {
 			workspacePath: resolve(workspace),
 			autoInstall: true,
@@ -29,11 +27,6 @@ export function buildLiveStackOptions(root, workspace) {
 }
 export function assertAbsoluteReadableSource(source) { if (!isAbsolute(source)) throw new Error("source-not-absolute"); accessSync(source, constants.R_OK); return realpathSync(source); }
 
-/**
- * `minsync query --mode sparse --format json` for a bare Korean stem. The fixture only contains suffixed forms of the
- * stem (인증서를, 인증서는), so a retriever blind to Korean inflection finds nothing; reaching the fixture proves the
- * index the agent built ranks Korean through MinSync's SPLADE encoder.
- */
 export function assertKoreanLexicalHit(stdout, fixtureName) {
 	let parsed;
 	try {
@@ -49,11 +42,6 @@ export function assertKoreanLexicalHit(stdout, fixtureName) {
 	return true;
 }
 
-/**
- * A healthy `autorag lite retrieve --json` run: the envelope answers, and it
- * states that nothing was skipped. `unsearched` must be present even when empty
- * — that is the field a caller checks before trusting the result set.
- */
 export function assertLiteRetrieveHealthy(envelope, expectedSource) {
 	if (envelope.ok !== true) throw new Error("lite-retrieve-not-ok");
 	if (!Array.isArray(envelope.unsearched)) throw new Error("lite-retrieve-unsearched-missing");
@@ -64,11 +52,6 @@ export function assertLiteRetrieveHealthy(envelope, expectedSource) {
 	return true;
 }
 
-/**
- * A time-windowed `autorag lite retrieve --json` run (#1958): without the window `excludedSource` must rank first
- * (otherwise excluding it proves nothing); with it, `excludedSource` is gone, `keptSource` remains, and the envelope
- * carries the `window` report that says what the window did.
- */
 export function assertLiteRetrieveWindowExcludes(unwindowed, windowed, excludedSource, keptSource) {
 	if (unwindowed.ok !== true || windowed.ok !== true) throw new Error("lite-retrieve-not-ok");
 	if (unwindowed.results[0]?.source !== excludedSource) throw new Error("lite-retrieve-window-excluded-not-first");
@@ -80,12 +63,6 @@ export function assertLiteRetrieveWindowExcludes(unwindowed, windowed, excludedS
 	return true;
 }
 
-/**
- * A degraded run: local MinSync could not answer, so the envelope still returns
- * (`ok: true`) but names the skipped surface and carries the real error text
- * behind it. An empty or placeholder reason is a failure: the operator has to be
- * able to debug the component from this output alone.
- */
 export function assertLiteRetrieveReportsSkippedSurface(envelope, surface) {
 	if (envelope.ok !== true) throw new Error("lite-retrieve-not-ok");
 	if (!Array.isArray(envelope.unsearched)) throw new Error("lite-retrieve-unsearched-missing");
@@ -125,9 +102,6 @@ export async function runWorkflow({ root, mode, evidenceDir }) {
 			OPENAI_API_KEY: "",
 			AUTORAG_OPENAI_API_KEY: "",
 		};
-		// The run owns its daemon: start the shared im-not-llm embedding daemon here (`minsync serve` is a
-		// compatible launcher), prove it answers /health as the pinned model,
-		// then let the stack under test discover it exactly as a user's refresh would.
 		const started = await startMinSyncDaemon(childEnv);
 		daemonPid = started.pid;
 		childEnv.AUTORAG_EMBED_ENDPOINT = started.endpoint;
@@ -172,16 +146,12 @@ export async function runWorkflow({ root, mode, evidenceDir }) {
 	} finally {
 		lock.release?.();
 		evidence.cleanup.lockReleased = true;
-		// The daemon belongs to MinSync and would stop itself when idle; stop it now so the run leaves nothing behind.
-		if (daemonPid) { try { process.kill(daemonPid, "SIGTERM"); } catch { /* already gone */ } }
+		if (daemonPid) { try { process.kill(daemonPid, "SIGTERM"); } catch {} }
 	}
 	return finish(evidence, diagnostic, evidencePath, exitCode);
 }
 
 async function startMinSyncDaemon(env) {
-	// The daemon reports its endpoint as one JSON line on stdout, then keeps running while the stack under test
-	// blocks this process in synchronous spawns. Nothing may keep reading its pipes after readiness (an
-	// unread pipe, or a closed one, would stall or kill it), so the report goes through a file instead.
 	const reportPath = join(E2E_DIR, "daemon-ready.json");
 	rmSync(reportPath, { force: true });
 	const out = openSync(reportPath, "w");
@@ -197,7 +167,7 @@ async function startMinSyncDaemon(env) {
 			try {
 				const event = JSON.parse(line);
 				if (event.status === "ok" && typeof event.url === "string") return { pid: event.pid ?? child.pid, endpoint: event.url };
-			} catch { /* partial line */ }
+			} catch {}
 		}
 		await new Promise((resolve) => setTimeout(resolve, 200));
 	}

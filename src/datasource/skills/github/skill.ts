@@ -1,13 +1,3 @@
-/**
- * GitHub Issues/PRs datasource skill (issue #1303).
- *
- * Thin composition of GitHubConnector with the shared
- * {@link ConnectorDatasourceSkill} base: descriptor, polling metadata,
- * ok/fail indexing with path/PII-opaque diagnostics, lexical retrieval via
- * the shared pipeline, opaque `/github/<instance>/…` sources, and a
- * progressive-disclosure agent-skill manifest.
- */
-
 import {
 	ConnectorDatasourceSkill,
 	type ConnectorSkillDefinition,
@@ -30,7 +20,6 @@ export const GITHUB_SKILL_DEFINITION: ConnectorSkillDefinition = {
 };
 
 export interface GitHubSkillOptions extends Omit<ConnectorSkillOptions, "connector"> {
-	/** Trusted connector configuration; a pre-built connector wins. */
 	readonly connector?: GitHubConnector;
 	readonly connectorOptions?: GitHubConnectorOptions;
 }

@@ -18,7 +18,6 @@ const mirrorSourceSchema = z.object({
 	sourceVersion: z.string().optional(),
 });
 
-/** A read-only application view of MinSync-owned committed source metadata. */
 export interface ParsedMirrorEntry {
 	readonly virtualPath: string;
 	readonly sourcePath: string;
@@ -39,7 +38,6 @@ export type ParsedMirrorSkipReason =
 	| "parser-failed"
 	| "source-unreadable";
 
-/** Projected from engine outcomes; never stored or used to schedule work by the host. */
 export interface ParsedMirrorSkipEntry {
 	readonly virtualPath: string;
 	readonly sourcePath: string;
@@ -55,7 +53,6 @@ export interface ParsedMirrorIndex {
 	readonly version: 1;
 	readonly entries: Readonly<Record<string, ParsedMirrorEntry>>;
 	readonly skipped?: Readonly<Record<string, ParsedMirrorSkipEntry>>;
-	/** All engine-held identities, including missing outputs and ordinary failures; never reusable outputs. */
 	readonly known?: readonly string[];
 }
 
@@ -88,7 +85,6 @@ export function loadMirrorIndex(
 	);
 }
 
-/** Decode only the host's own opaque source payload, never the engine's disk format. */
 export function mirrorSourceMetadata(
 	version: string | null,
 ): Omit<ParsedMirrorEntry, "outputPath" | "updatedAt"> | undefined {
