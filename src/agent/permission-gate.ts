@@ -13,6 +13,7 @@ import { matchesKey } from "@earendil-works/pi-tui";
 import { SEND_APPROVAL_HEADING, type SendApprovalRequest, type SendApprover } from "../messaging/approvers.ts";
 import { describeSend, SEND_MESSAGE_TOOL_NAME, SEND_SHOWN_TEXT_CHARS } from "../messaging/tool.ts";
 import type { SendDestination } from "../messaging/types.ts";
+import { type BashGrepWrapper, createBashGrepWrapper } from "./bash-grep-wrapper.ts";
 import { createReadOnlySandbox, type ReadOnlySandbox, type ReadOnlySandboxOptions } from "./readonly-sandbox.ts";
 import { SUBAGENT_TOOL_NAME, subagentNamesInCall } from "./subagents.ts";
 
@@ -235,6 +236,7 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 		let unsubscribeKeys: (() => void) | undefined;
 		let unsubscribeMode: (() => void) | undefined;
 		let sandbox: ReadOnlySandbox | undefined;
+		let grepWrapper: BashGrepWrapper | undefined;
 		let localOps: BashOperations | undefined;
 		let localShellPath: string | undefined;
 		let localPowerShellOps: BashOperations | undefined;
@@ -285,15 +287,28 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 			return localPowerShellOps;
 		};
 
+		const ensureGrepWrapper = (): BashGrepWrapper => {
+			if (grepWrapper === undefined) {
+				grepWrapper = createBashGrepWrapper({
+					...(options.sandboxOptions?.platform === undefined ? {} : { platform: options.sandboxOptions.platform }),
+				});
+			}
+			return grepWrapper;
+		};
+
 		// Mode-aware BashOperations shared by the overridden `bash` tool and `user_bash`.
 		const modeAwareBashOps: BashOperations = {
 			exec: (command, cwd, execOptions) => {
 				const prefix = getShellSettings().shellCommandPrefix;
 				const fullCommand = prefix ? `${prefix}\n${command}` : command;
+				const wrappedExecOptions = {
+					...execOptions,
+					env: ensureGrepWrapper().prependToPath(execOptions.env),
+				};
 				if (controller.isReadOnly) {
-					return ensureSandbox().operations.exec(fullCommand, cwd, execOptions);
+					return ensureSandbox().operations.exec(fullCommand, cwd, wrappedExecOptions);
 				}
-				return getLocalOps().exec(fullCommand, cwd, execOptions);
+				return getLocalOps().exec(fullCommand, cwd, wrappedExecOptions);
 			},
 		};
 
@@ -364,6 +379,8 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 			boundUi = undefined;
 			sandbox?.dispose();
 			sandbox = undefined;
+			grepWrapper?.dispose();
+			grepWrapper = undefined;
 		});
 
 		pi.registerCommand("permissions", {

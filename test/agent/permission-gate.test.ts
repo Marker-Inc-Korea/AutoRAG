@@ -598,3 +598,41 @@ describe("sending a message through a host-supplied approver", () => {
 		expect(result?.reason).toMatch(/nobody to ask/i);
 	});
 });
+
+describe.skipIf(process.platform === "win32")("createPermissionGate bash grep wrapper wiring", () => {
+	it("prepends the grep wrapper bin directory to PATH in readonly mode and disposes it on session_shutdown", async () => {
+		const seenPaths: (string | undefined)[] = [];
+		const sb: ReadOnlySandbox = {
+			backend: "seatbelt",
+			scratchDir: root,
+			operations: {
+				exec: async (_command, _cwd, execOptions) => {
+					seenPaths.push(execOptions.env?.PATH);
+					return { exitCode: 0 };
+				},
+			},
+			powerShellOperations: {
+				exec: async () => ({ exitCode: 0 }),
+			},
+			dispose() {},
+		};
+
+		const h = harness({ mode: "readonly", sandbox: sb });
+		const bashTool = h.registeredTools.get("bash");
+		expect(bashTool).toBeDefined();
+
+		await bashTool!.execute("call-1", { command: "grep --version" }, undefined, undefined, {
+			...h.ctx,
+			sessionManager: { getSessionId: () => "test-session", getSessionFile: () => undefined },
+		} as never);
+
+		expect(seenPaths).toHaveLength(1);
+		const firstEntry = seenPaths[0]?.split(":")[0];
+		expect(firstEntry).toBeDefined();
+		expect(firstEntry).toContain("autorag-bash-bin-");
+
+		await h.shutdown();
+		const { existsSync } = await import("node:fs");
+		expect(existsSync(firstEntry!)).toBe(false);
+	});
+});
