@@ -1,10 +1,3 @@
-/**
- * The group runners behind `autorag lite find`: one model-free search per
- * surface — the platform file-name index, local document content, and each
- * connected datasource, each asked on its own so a slow one never blocks the
- * rest.
- */
-
 import { basename } from "node:path";
 import { MINSYNC_SURFACE } from "../retrieval/skip.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
@@ -12,7 +5,6 @@ import { createRelevanceGate, type RelevanceCandidate, type SearchRelevanceGate 
 import { capContent, contentSnippet, everythingRegexQuery, fsearchRegexQuery, matchesQueryLexically } from "./text.ts";
 import type { FindGroupDescriptor, FindGroupStatus, FindHit, FindJudge, FindRuntime } from "./types.ts";
 
-/** The result of running one group. */
 export interface FindGroupOutcome {
 	readonly status: FindGroupStatus;
 	readonly hits: readonly FindHit[];
@@ -31,15 +23,11 @@ export interface BuildGroupRunnersOptions {
 	readonly runtime: FindRuntime;
 	readonly judge?: FindJudge;
 	readonly platform?: NodeJS.Platform;
-	/** Whether the platform file-name index is enabled in config (default true). */
 	readonly fileSearchEnabled?: boolean;
-	/** Whether local semantic search is enabled in config (default true). */
 	readonly semanticEnabled?: boolean;
-	/** The enabled, registered datasources, in config order. */
 	readonly datasources?: readonly FindGroupDescriptor[];
 }
 
-/** Filename-index failures that mean "no usable index" rather than a search error. */
 const UNAVAILABLE_REASONS: Readonly<Record<string, true>> = {
 	"binary-missing": true,
 	"index-failed": true,
@@ -50,7 +38,6 @@ const UNAVAILABLE_REASONS: Readonly<Record<string, true>> = {
 	"startup-failed": true,
 };
 
-/** Chunks asked for per file shown: several chunks of one document usually rank together. */
 const CHUNKS_PER_HIT = 3;
 
 function text(value: unknown): string | null {
@@ -78,12 +65,10 @@ function lineOf(result: RetrievalResult): number | null {
 	return typeof line === "number" && Number.isInteger(line) && line > 0 ? line : null;
 }
 
-/** A retrieval result as a datasource hit; exported for tests. */
 export function sourceHit(result: RetrievalResult, query: string): FindHit {
 	return {
 		id: result.id,
 		kind: "message",
-		// Each source names it differently: KakaoTalk `chatName`, Slack/Discord `channelName`, mail `subject`, pages `title`.
 		title:
 			text(result.metadata.subject) ??
 			text(result.metadata.chatName) ??
@@ -258,7 +243,6 @@ export function buildGroupRunners(options: BuildGroupRunnersOptions): FindGroupR
 	return [files, content, ...sources].map(guardRunner);
 }
 
-/** Any throwing group becomes an `error` outcome so one failure never affects the others. */
 function guardRunner(runner: FindGroupRunner): FindGroupRunner {
 	return {
 		...runner,

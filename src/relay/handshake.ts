@@ -44,7 +44,6 @@ export function beginHandshake(self: LocalIdentity, peerId: string): { state: In
 	return { state, message: { type: "handshake_init", ...transcript, sig } };
 }
 
-/** Verifies the initiator's signature, then derives the responder session and the signed ack. */
 export function acceptHandshake(
 	self: LocalIdentity,
 	peer: RelayPeer,
@@ -82,7 +81,6 @@ export function acceptHandshake(
 	return { session, ack: { type: "handshake_ack", ...transcript, sig } };
 }
 
-/** Verifies the responder's signature and that the ack answers our init, then derives the initiator session. */
 export function finishHandshake(
 	self: LocalIdentity,
 	peer: RelayPeer,

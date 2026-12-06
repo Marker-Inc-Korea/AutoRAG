@@ -8,11 +8,6 @@ import type { CommandContext } from "./types.ts";
 const USAGE =
 	"Usage: autorag ltr <status|list|train|enable|disable|use <model|latest>|auto-train <on|off> [--min-new-runs <n>]|delete <model>>";
 
-/**
- * `autorag ltr` — manage the opt-in learning-to-rank reorder of search results: train a model from the ranking log,
- * pick which model serves, and turn serving and automatic retraining on or off. The `ltr` block of the active config
- * file is the only thing a setting subcommand writes, and only the fields it changes.
- */
 export async function runLtr(ctx: CommandContext): Promise<number> {
 	const [subcommand, argument] = ctx.positionals;
 	try {
@@ -89,7 +84,6 @@ function usageError(ctx: CommandContext, message: string): number {
 	return 2;
 }
 
-/** Apply `patch` to the `ltr` block of the config file on disk, leaving every other field as the user wrote it. */
 function patchConfig(ctx: CommandContext, configPath: string | undefined, patch: LtrPatch): number {
 	if (configPath === undefined) throw new Error("no config file to update");
 	const raw = readRawConfigObject(configPath);

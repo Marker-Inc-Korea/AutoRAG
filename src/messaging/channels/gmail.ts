@@ -6,14 +6,8 @@ import type { ChannelKind } from "../registry.ts";
 import { scrubSecrets } from "../support.ts";
 import { MessagingConfigError, MessagingError, type OutboundChannel } from "../types.ts";
 
-/**
- * The user's own Gmail, through Google's OAuth and the Gmail API. `autorag connect gmail` does the login (the
- * browser, Google's own page); the tokens live in the OS keychain and never in this config, which names only the
- * mailbox. `send` mode sends the message; `draft` mode only saves it to Drafts for the user to send.
- */
 export interface GmailChannelConfig {
 	readonly kind: "gmail";
-	/** The Gmail address that was logged in. */
 	readonly account: string;
 	readonly mode: "send" | "draft";
 }
@@ -114,7 +108,6 @@ export const gmailKind: ChannelKind<GmailChannelConfig> = {
 				let response: Response;
 				try {
 					response = await attempt(false);
-					// A 401 means Gmail did not look at the message at all, so one retry with a new token cannot send twice.
 					if (response.status === 401) {
 						await response.text().catch(() => undefined);
 						response = await attempt(true);

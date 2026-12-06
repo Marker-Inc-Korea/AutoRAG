@@ -7,7 +7,6 @@ import { EVIDENCE_CONTENT_CHARS } from "../retrieval/evidence-id.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
 import type { AutoRAGEvidenceRef } from "./results.ts";
 
-/** Stored content per evidence entry (shared with citation keys); a huge chunk must not bloat the run or the memory file. */
 const MAX_CONTENT_CHARS = EVIDENCE_CONTENT_CHARS;
 
 export interface LedgerEvidenceInput {
@@ -30,12 +29,10 @@ export interface LedgerEvidenceInput {
 	readonly evidenceType?: string;
 }
 
-/** Custom session entry type under which a conversation persists its evidence ledger. */
 export const EVIDENCE_ENTRY_TYPE = "autorag.evidence";
 
 const ledgerEntrySchema = Type.Object({
 	id: Type.String({ pattern: "^e[1-9][0-9]*$" }),
-	/** Source plus a digest of the full chunk: the same chunk retrieved again keeps its id. */
 	key: Type.String(),
 	method: Type.String(),
 	source: Type.String(),
@@ -57,23 +54,15 @@ const ledgerEntrySchema = Type.Object({
 	evidenceType: Type.Optional(Type.String()),
 });
 
-/** One recorded piece of evidence: what a retrieval tool returned, under the id it printed. */
 export type LedgerEntry = Static<typeof ledgerEntrySchema>;
 
-/** What a session persists under {@link EVIDENCE_ENTRY_TYPE}. */
 const persistedEvidenceSchema = Type.Object({ entries: Type.Array(Type.Unknown()) });
 
-/**
- * Entries a session persisted under {@link EVIDENCE_ENTRY_TYPE}. A malformed
- * entry is skipped: its id then resolves to nothing and the citation is
- * dropped with a diagnostic, never mis-resolved.
- */
 export function parseLedgerEntries(data: unknown): LedgerEntry[] {
 	if (!Value.Check(persistedEvidenceSchema, data)) return [];
 	return data.entries.filter((entry): entry is LedgerEntry => Value.Check(ledgerEntrySchema, entry));
 }
 
-/** Highest evidence id ordinal among `entries` (`e12` is 12); 0 when there are none. */
 export function highestOrdinal(entries: readonly LedgerEntry[]): number {
 	let highest = 0;
 	for (const entry of entries) highest = Math.max(highest, Number(entry.id.slice(1)));
@@ -81,7 +70,6 @@ export function highestOrdinal(entries: readonly LedgerEntry[]): number {
 }
 
 export interface LookupEvidenceOptions {
-	/** False in remote sessions: only evidence a tool returned this run may be cited. */
 	readonly allowLocalFiles: boolean;
 }
 
@@ -103,7 +91,6 @@ export function isRegularFile(path: string): boolean {
 	}
 }
 
-/** First chars of a local file the model opened itself; the path when it is not readable text. */
 function readFileExcerpt(path: string): string {
 	let descriptor: number | undefined;
 	try {
@@ -142,83 +129,44 @@ function toEvidenceRef(entry: LedgerEntry): AutoRAGEvidenceRef {
 	};
 }
 
-/** Receives one retrieval tool's ranked result list and the query it answered. */
 export type EvidenceResultsObserver = (tool: string, query: string, results: readonly RetrievalResult[]) => void;
 
-/**
- * Record of every piece of evidence the retrieval tools returned in one
- * conversation.
- *
- * Tools hand the model a short id (`e1`, `e2`, ...) next to each result. The
- * model cites evidence by id; the harness resolves the id back to the exact
- * source, method, content, and chunk metadata it recorded. The model never
- * retypes a path or a chunk, so it cannot misquote or invent one, and the
- * stable evidence id stored in memory is always derived from real evidence.
- *
- * Ids count up for as long as the process lives and are never reissued, so an
- * id the model saw in any earlier turn keeps naming the chunk it named. The
- * hosting session persists what {@link takeUnsaved} returns and rebuilds the
- * ledger with {@link restore} when a conversation is resumed.
- */
 export class EvidenceLedger {
 	private entries: LedgerEntry[] = [];
 	private readonly byKey = new Map<string, LedgerEntry>();
 	private readonly byId = new Map<string, LedgerEntry>();
-	/** Entries recorded or changed since the last {@link takeUnsaved}. */
 	private readonly unsaved = new Set<LedgerEntry>();
-	/**
-	 * Ordinal of the last issued id. Survives {@link clear} and {@link restore}:
-	 * a conversation keeps earlier turns' tool output in context, so restarting
-	 * at e1 would let a stale id silently resolve to a different chunk.
-	 */
 	private lastOrdinal = 0;
-	/** Sees every ranked list a retrieval tool records; the agent feeds its learning-to-rank log from it. */
 	private resultsObserver: EvidenceResultsObserver | undefined;
 
-	/** Observe every ranked list {@link registerResults} records; `undefined` stops observing. */
 	observeResults(observer: EvidenceResultsObserver | undefined): void {
 		this.resultsObserver = observer;
 	}
 
-	/**
-	 * Record a retrieval tool's ranked result list for `query` and return the ids, in order. The observer sees the
-	 * list exactly as the tool returned it, so ranks and scores are the ones the model was shown.
-	 */
 	registerResults(tool: string, query: string, results: readonly RetrievalResult[]): string[] {
 		const ids = results.map((result) => this.registerResult(tool, result));
 		this.resultsObserver?.(tool, query, results);
 		return ids;
 	}
 
-	/** Ids whose text a search tool already put in front of the model during the current run. */
 	private readonly shown = new Set<string>();
 
-	/** Whether a search already showed this evidence's text in the current run. */
 	hasShown(id: string): boolean {
 		return this.shown.has(id);
 	}
 
-	/** Record that this evidence's text reached the model; returns whether it had already. */
 	markShown(id: string): boolean {
 		const had = this.shown.has(id);
 		this.shown.add(id);
 		return had;
 	}
 
-	/**
-	 * Start a run: nothing has been shown yet. A new question may follow a compaction that dropped the
-	 * earlier tool output, so a repeat is only ever "already shown" within one run.
-	 */
 	beginRun(): void {
 		this.shown.clear();
 	}
 
-	/** Record evidence and return its id. The same chunk always gets the same id. */
 	register(input: LedgerEvidenceInput): string {
 		const content = input.content.slice(0, MAX_CONTENT_CHARS);
-		// Key on the full normalized chunk, not the capped stored content: two
-		// distinct chunks sharing their first MAX_CONTENT_CHARS must keep their
-		// own ids and metadata instead of merging into the first one.
 		const digest = createHash("sha256").update(input.content.replace(/\s+/gu, " ").trim()).digest("hex");
 		const key = `${input.source}\0${digest}`;
 		const existing = this.byKey.get(key);
@@ -243,7 +191,6 @@ export class EvidenceLedger {
 		return entry.id;
 	}
 
-	/** Record one retrieval result as returned by `tool`; backend metadata is carried over. */
 	registerResult(tool: string, result: RetrievalResult): string {
 		const metadata = result.metadata;
 		const chunkIndex = metadataNumber(metadata, "chunkIndex");
@@ -279,13 +226,6 @@ export class EvidenceLedger {
 		});
 	}
 
-	/**
-	 * Resolve one cited reference to recorded evidence. A ref is an evidence id
-	 * (`e3` or `[e3]`), the exact source a tool returned (a URL, a datasource
-	 * id, a path), or the absolute path of a real local file the model opened
-	 * itself. Returns an empty list when nothing matches: the caller drops the
-	 * citation instead of failing the run.
-	 */
 	lookup(raw: string, options: LookupEvidenceOptions): AutoRAGEvidenceRef[] {
 		const trimmed = raw.trim();
 		const ref = trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1).trim() : trimmed;
@@ -299,7 +239,6 @@ export class EvidenceLedger {
 		return [];
 	}
 
-	/** Forget every recorded entry. Ids are never reissued, so a previous conversation's id stays unresolvable. */
 	clear(): void {
 		this.entries = [];
 		this.byKey.clear();
@@ -308,20 +247,12 @@ export class EvidenceLedger {
 		this.shown.clear();
 	}
 
-	/** Entries recorded or changed since the last call, for the hosting session to persist. */
 	takeUnsaved(): LedgerEntry[] {
 		const entries = [...this.unsaved];
 		this.unsaved.clear();
 		return entries;
 	}
 
-	/**
-	 * Rebuild the ledger from persisted entries, such as the ones on the resumed
-	 * conversation branch; a later entry with the same id replaces an earlier
-	 * one. Ids keep counting past every restored id and past `ordinalFloor`, the
-	 * highest id issued anywhere in the conversation (other branches included),
-	 * so a restored ledger never reissues an id a transcript may still show.
-	 */
 	restore(entries: readonly LedgerEntry[], ordinalFloor = 0): void {
 		this.clear();
 		const latest = new Map<string, LedgerEntry>();

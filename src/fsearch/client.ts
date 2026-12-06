@@ -7,26 +7,6 @@ import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
 import { SharedExclusiveQueue } from "../filesystem/shared-exclusive-queue.ts";
 import { walkFileSearch } from "./walk.ts";
 
-/**
- * Drives the user's fsearch-cli (FSearch) as a separate process per AutoRAG
- * workspace.
- *
- * License model: FSearch and fsearch-cli are GPL-2.0-or-later and are NOT
- * bundled with AutoRAG. The user installs fsearch-cli separately
- * (`brew install NomaDamas/tap/fsearch-cli`, or the Linux build from
- * https://github.com/NomaDamas/fsearch-mac) and AutoRAG only spawns it,
- * communicating over its CLI and daemon socket — mere aggregation per the
- * FSF FAQ, never a combined work.
- *
- * Permission model: the database indexes only the configured search folders
- * and lives under `<workspace>/.autorag/fsearch/`, isolated from any FSearch
- * app database the user keeps. A `fsearch-cli watch` daemon per workspace
- * keeps the index live from FSEvents (macOS) or inotify/fanotify (Linux) and
- * serves searches over its socket; without the daemon, `fsearch-cli search`
- * loads the database file directly. When fsearch-cli is not installed,
- * searches degrade to a bounded slow filesystem walk over the same folders.
- */
-
 export interface FSearchEntry {
 	readonly path: string;
 	readonly name: string;
@@ -46,13 +26,11 @@ export type FSearchSort =
 	| "date-modified-descending";
 
 export interface FSearchSearchRequest {
-	/** FSearch query syntax (wildcards, AND/OR/NOT, `ext:`, `size:`, `path:`). */
 	readonly query: string;
 	readonly regex?: boolean;
 	readonly matchCase?: boolean;
 	readonly matchPath?: boolean;
 	readonly kind?: "files" | "folders";
-	/** Restrict to items under this absolute folder (client-side prefix filter). */
 	readonly path?: string;
 	readonly sort?: FSearchSort;
 	readonly offset?: number;
@@ -67,7 +45,6 @@ export interface FSearchFailure {
 	readonly message: string;
 }
 
-/** Which backend answered a search: the fsearch-cli index or the slow walk. */
 export type FSearchBackend = "fsearch-cli" | "walk";
 
 export type FSearchSearchResult =
@@ -75,10 +52,8 @@ export type FSearchSearchResult =
 			readonly ok: true;
 			readonly backend: FSearchBackend;
 			readonly results: readonly FSearchEntry[];
-			/** Total matches reported by fsearch-cli before client-side filtering. */
 			readonly total?: number;
 			readonly truncated?: boolean;
-			/** Degradation note, e.g. why the slow walk answered instead. */
 			readonly note?: string;
 	  }
 	| FSearchFailure;
@@ -88,7 +63,6 @@ export type FSearchIndexResult =
 			readonly ok: true;
 			readonly indexedFolders: readonly string[];
 			readonly indexedItems: number;
-			/** Whether the live watch daemon serves the database after indexing. */
 			readonly watchLive?: boolean;
 	  }
 	| FSearchFailure;
@@ -100,30 +74,20 @@ export interface FSearchRunResult {
 }
 
 export type FSearchRunner = (command: string, args: readonly string[], timeoutMs: number) => Promise<FSearchRunResult>;
-/** Launches a detached daemon; returns its pid when known. */
 export type FSearchLauncher = (command: string, args: readonly string[]) => number | undefined;
 
 export interface FSearchOptions {
-	/** Set false to disable FSearch on macOS/Linux. */
 	readonly enabled?: boolean;
-	/** fsearch-cli binary to spawn; defaults to PATH lookup. */
 	readonly binaryPath?: string;
-	/** Per fsearch-cli invocation timeout. Default 30s. */
 	readonly timeoutMs?: number;
-	/** How long indexing waits for the watch daemon to serve. Default 10s. */
 	readonly startupTimeoutMs?: number;
-	/** How long an index run may take. Default 10 minutes. */
 	readonly indexTimeoutMs?: number;
-	/** Keep a `fsearch-cli watch` daemon live after indexing. Default true. */
 	readonly watch?: boolean;
 }
 
 export interface FSearchClientOptions extends FSearchOptions {
-	/** Workspace root; state lives under `<root>/.autorag/fsearch`. */
 	readonly root: string;
-	/** Folders FSearch indexes (the configured search paths). */
 	readonly folders: readonly string[];
-	/** Exact files or directory subtrees omitted from search results. */
 	readonly excludeFolders?: readonly string[];
 	readonly platform?: NodeJS.Platform;
 	readonly run?: FSearchRunner;
@@ -131,7 +95,6 @@ export interface FSearchClientOptions extends FSearchOptions {
 	readonly isProcessAlive?: (pid: number) => boolean;
 	readonly killProcess?: (pid: number) => void;
 	readonly pollIntervalMs?: number;
-	/** Slow-walk bounds used when fsearch-cli is missing. */
 	readonly walkMaxVisited?: number;
 	readonly walkDeadlineMs?: number;
 }
@@ -144,12 +107,6 @@ const DEFAULT_POLL_INTERVAL_MS = 250;
 const DEFAULT_MAX_RESULTS = 100;
 const MAX_RESULTS_CAP = 1000;
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
-/**
- * Upper bound on argv bytes passed to `fsearch-cli index` so huge developer trees
- * with thousands of excluded folders never overflow OS `ARG_MAX` (`spawn E2BIG`).
- * Any exclusions omitted from native `--exclude-path` are still enforced client-side
- * by `this.isExcludedPath` on every search response.
- */
 const MAX_INDEX_ARGV_BYTES = 256 * 1024;
 
 const SORT_KEYS: Record<FSearchSort, readonly [key: string, descending: boolean]> = {
@@ -163,15 +120,6 @@ const SORT_KEYS: Record<FSearchSort, readonly [key: string, descending: boolean]
 	"date-modified-descending": ["mtime", true],
 };
 
-/**
- * Short, stable daemon socket path for a database. fsearch-cli's default
- * `<db>.sock` overflows the 104-byte unix sun_path limit for deep workspace
- * paths — the daemon then binds a truncated name its own clients cannot
- * derive, and daemon/client rendezvous silently breaks (observed on macOS
- * with `/private/var/folders/...` workspaces). An explicit short path keyed
- * by the database's realpath keeps the daemon, stats, and search rendezvous
- * consistent regardless of which symlinked spelling a caller used.
- */
 export function fsearchSocketPath(dbPath: string): string {
 	let canonical: string;
 	try {
@@ -183,12 +131,6 @@ export function fsearchSocketPath(dbPath: string): string {
 	return `/tmp/autorag-fsearch-${process.getuid?.() ?? 0}-${hash}.sock`;
 }
 
-/**
- * fsearch-cli argv for one search. The query goes after `--` so a leading
- * dash is never parsed as a switch. fsearch-cli has no offset flag, so the
- * caller fetches offset+maxResults (or the cap when a path filter needs
- * client-side prefix filtering) and pages locally.
- */
 export function buildFSearchSearchArgs(dbPath: string, socketPath: string, request: FSearchSearchRequest): string[] {
 	const args = ["search", "--db", dbPath, "--socket", socketPath, "--json"];
 	if (request.regex) args.push("-r");
@@ -209,7 +151,6 @@ export function buildFSearchSearchArgs(dbPath: string, socketPath: string, reque
 	return args;
 }
 
-/** fsearch-cli argv for one index build over the given folders. */
 export function buildFSearchIndexArgs(
 	dbPath: string,
 	folders: readonly string[],
@@ -261,7 +202,6 @@ function isUnknownExcludeFromOption(result: FSearchRunResult): boolean {
 	return /--exclude-from/i.test(output) && /(unknown|unrecognized|invalid)\s+option/i.test(output);
 }
 
-/** Parse `fsearch-cli search --json` JSON-lines output, dropping the trailing done line. */
 export function parseFSearchJsonLines(stdout: string): { entries: FSearchEntry[]; total: number | undefined } {
 	const entries: FSearchEntry[] = [];
 	let total: number | undefined;
@@ -297,7 +237,6 @@ export function parseFSearchJsonLines(stdout: string): { entries: FSearchEntry[]
 	return { entries, total };
 }
 
-/** Parse `fsearch-cli stats` JSON output. */
 export function parseFSearchStats(stdout: string): { files: number; folders: number; live: boolean } {
 	let record: { files?: unknown; folders?: unknown; live?: unknown };
 	try {
@@ -343,11 +282,6 @@ export class FSearchClient {
 		return this.platform === "darwin" || this.platform === "linux";
 	}
 
-	/**
-	 * Search the prebuilt workspace database. Read-only: a missing database is
-	 * never built here (refresh does that), so a query never pays for indexing.
-	 * Without fsearch-cli or a database, it walks the configured folders.
-	 */
 	search(request: FSearchSearchRequest): Promise<FSearchSearchResult> {
 		return this.queue.shared(async () => {
 			const unsupported = this.unsupportedFailure();
@@ -359,7 +293,6 @@ export class FSearchClient {
 					? "the fsearch database has not been built yet (run `autorag refresh`)"
 					: undefined;
 			if (unavailable !== undefined || !binary.ok) {
-				// Issue #1763 graceful fallback: bounded slow walk.
 				try {
 					const walked = await walkFileSearch(this.options.folders, request, {
 						excludeFolders: this.options.excludeFolders,
@@ -378,8 +311,6 @@ export class FSearchClient {
 				}
 			}
 			const hasExclusions = (this.options.excludeFolders?.length ?? 0) > 0;
-			// Native --exclude-path only excludes directories. Fetch the same bounded
-			// pool as a path-filtered search, then exclude files before paging locally.
 			const nativeRequest = hasExclusions ? { ...request, offset: 0, maxResults: MAX_RESULTS_CAP } : request;
 			const args = buildFSearchSearchArgs(this.dbPath, this.socketPath(), nativeRequest);
 			const result = await this.run(binary.path, args, this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -407,7 +338,6 @@ export class FSearchClient {
 				backend: "fsearch-cli",
 				results: entries,
 				total: parsed.total,
-				// A full page is an exact prefix of the ordered matches; only a short page can miss later candidates.
 				...(hasExclusions &&
 				parsed.total !== undefined &&
 				parsed.total > parsed.entries.length &&
@@ -421,7 +351,6 @@ export class FSearchClient {
 		});
 	}
 
-	/** (Re)build the database over the configured folders and keep the watch daemon live. */
 	index(): Promise<FSearchIndexResult> {
 		return this.queue.exclusive(async () => {
 			const unsupported = this.unsupportedFailure();
@@ -432,7 +361,6 @@ export class FSearchClient {
 		});
 	}
 
-	/** Terminate this workspace's watch daemon when it is running. No-op otherwise. */
 	stop(): Promise<void> {
 		return this.queue.exclusive(async () => {
 			const pid = this.readWatchPid();
@@ -454,9 +382,6 @@ export class FSearchClient {
 		let indexArgs: string[];
 		let indexed: FSearchRunResult;
 		if (excludeArgsExceedBudget(this.dbPath, this.options.folders, allExcludes)) {
-			// Pass the full exclusion list through --exclude-from so every path is excluded
-			// at index time without overflowing OS ARG_MAX. Paths containing newlines cannot
-			// be represented in the line-delimited file and stay covered by client-side filtering.
 			const excludeFilePath = join(this.stateDir, "excludes.txt");
 			const lineSafeExcludes = allExcludes.filter((path) => !path.includes("\n") && !path.includes("\r"));
 			writeFileSync(excludeFilePath, `${lineSafeExcludes.join("\n")}\n`, "utf8");
@@ -468,8 +393,6 @@ export class FSearchClient {
 			} finally {
 				rmSync(excludeFilePath, { force: true });
 			}
-			// Fall back to bounded --exclude-path only when talking to an older fsearch-cli
-			// binary that predates --exclude-from.
 			if (isUnknownExcludeFromOption(indexed)) {
 				indexArgs = buildFSearchIndexArgs(this.dbPath, this.options.folders, allExcludes);
 				indexed = await this.run(binaryPath, indexArgs, timeoutMs);
@@ -497,30 +420,16 @@ export class FSearchClient {
 		};
 	}
 
-	/**
-	 * Restart the live watch daemon against the freshly indexed database.
-	 * Index-time always recycles the tracked daemon (Everything parity: a
-	 * config-changed index must be the one served); a daemon that serves the
-	 * socket without a pid file is adopted, not replaced, because it cannot be
-	 * signaled. Searches work without any daemon (fsearch-cli loads the
-	 * database file), so a daemon that never serves degrades answer latency,
-	 * not correctness.
-	 */
 	private async ensureWatch(binaryPath: string): Promise<boolean> {
 		const pollMs = this.options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
 		const tracked = this.readWatchPid();
 		if (tracked !== undefined) {
 			if (this.isAlive(tracked)) this.kill(tracked);
 			rmSync(this.pidPath, { force: true });
-			// Wait for the socket to be released so the relaunch does not exit on contention.
 			const stopDeadline = Date.now() + STOP_TIMEOUT_MS;
 			while ((await this.serving(binaryPath)) && Date.now() < stopDeadline) await sleep(pollMs);
 		}
-		// A daemon that already serves this database without a pid file (e.g.
-		// the workspace was recreated without stopFsearch) outranks a launch:
-		// spawning another watch would exit on socket contention anyway.
 		if (await this.serving(binaryPath)) return true;
-		// Clear a stale socket file from a dead daemon so the bind cannot fail.
 		rmSync(this.socketPath(), { force: true });
 		const pid = this.launch(binaryPath, ["watch", "--db", this.dbPath, "--socket", this.socketPath(), "--quiet"]);
 		if (pid === undefined) return false;
@@ -529,7 +438,6 @@ export class FSearchClient {
 		for (;;) {
 			if (await this.serving(binaryPath)) return true;
 			if (Date.now() >= deadline) {
-				// Never point the pid file at a daemon that already exited.
 				if (!this.isAlive(pid)) rmSync(this.pidPath, { force: true });
 				return false;
 			}
@@ -537,7 +445,6 @@ export class FSearchClient {
 		}
 	}
 
-	/** True when a watch daemon answers searches for this database over its socket. */
 	private async serving(binaryPath: string): Promise<boolean> {
 		const stats = await this.run(
 			binaryPath,
@@ -552,7 +459,6 @@ export class FSearchClient {
 		}
 	}
 
-	/** Computed per call: the database realpath only exists after indexing ran. */
 	private socketPath(): string {
 		return fsearchSocketPath(this.dbPath);
 	}
@@ -578,7 +484,6 @@ export class FSearchClient {
 				};
 	}
 
-	/** The probe is shared: searches run concurrently, and the first few must not each spawn `--version`. */
 	private resolveBinary(): Promise<{ readonly ok: true; readonly path: string } | FSearchFailure> {
 		this.binary ??= this.probeBinary();
 		return this.binary;
@@ -613,7 +518,6 @@ export class FSearchClient {
 }
 
 function runProcess(command: string, args: readonly string[], timeoutMs: number): Promise<FSearchRunResult> {
-	// tsconfig lib is ES2022, which predates Promise.withResolvers.
 	let resolvePromise!: (result: FSearchRunResult) => void;
 	const promise = new Promise<FSearchRunResult>((resolve) => {
 		resolvePromise = resolve;
@@ -672,9 +576,7 @@ function launchDetached(command: string, args: readonly string[]): number | unde
 	} catch {
 		return undefined;
 	}
-	child.on("error", () => {
-		// The stats poll reports the daemon as not serving; searches still load the database file.
-	});
+	child.on("error", () => {});
 	child.unref();
 	return child.pid;
 }

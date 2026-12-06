@@ -178,7 +178,6 @@ function persistedScopeRoots(
 	try {
 		index = loadMirrorIndex(workspaceRoot, { minSyncBinaryPath });
 	} catch (error) {
-		// Scope aliases are optional at startup; execution/status still reports the engine failure.
 		if (
 			error instanceof MinSyncRequiredError ||
 			(error instanceof MinSyncStageError && error.code === "unsupported_protocol")

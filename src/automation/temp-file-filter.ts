@@ -41,11 +41,6 @@ function relativeInsideRoot(watchedRoot: string, filePath: string): string | nul
 	return rel.replaceAll("\\", "/");
 }
 
-/**
- * Inspects segments relative to `watchedRoot` when given so hidden directories above
- * the watched root (e.g. `~/.inbox`) do not suppress normal files inside it, while
- * nested dotfiles and Safari `.download` bundles inside the root are excluded.
- */
 export function isInProgressDownloadOrTempFile(filePath: string, watchedRoot?: string): boolean {
 	if (filePath.trim().length === 0) return true;
 

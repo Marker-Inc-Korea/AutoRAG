@@ -1,14 +1,3 @@
-/**
- * Manual-QA mock server emulating the external APIs the datasource skills
- * talk to: Slack, Notion, GitHub, and an RSS
- * feed. Started by run-qa.ts on an ephemeral port.
- *
- * Auth behavior mirrors the real services closely enough for QA:
- *  - Slack expects  Authorization: Bearer qa-slack-token
- *  - Notion expects its Bearer token
- *  - wrong/missing tokens produce the service's native auth failure shape
- */
-
 import { createServer } from "node:http";
 
 
@@ -26,7 +15,6 @@ export function startMockServices() {
 			res.end(body);
 		};
 
-		// ---- Slack ----
 		if (path === "/slack/conversations.list") {
 			if (auth !== "Bearer qa-slack-token") return json({ ok: false, error: "invalid_auth" });
 			return json({
@@ -52,7 +40,6 @@ export function startMockServices() {
 			});
 		}
 
-		// ---- Notion ----
 		if (path === "/notion/search") {
 			if (auth !== "Bearer qa-notion-token") return text("unauthorized", 401);
 			return json({
@@ -79,7 +66,6 @@ export function startMockServices() {
 			});
 		}
 
-		// ---- GitHub ----
 		if (path === "/github/repos/qa-org/qa-repo/issues") {
 			return json([
 				{
@@ -93,7 +79,6 @@ export function startMockServices() {
 			]);
 		}
 
-		// ---- RSS ----
 		if (path === "/rss/feed.xml") {
 			return text(
 				`<?xml version="1.0"?><rss version="2.0"><channel><title>QA Times</title>` +

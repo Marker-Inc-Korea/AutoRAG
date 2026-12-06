@@ -1,13 +1,4 @@
-// Lazy registry of web search providers.
-//
-// Each provider is loaded on first use; importing this module loads zero
-// provider implementations. Provider modules are heavy (each pulls in
-// fetch/parse/format helpers) and only one — at most — is needed per session,
-// so eager construction was wasted work at startup.
-//
 // Ported from oh-my-pi (can1357/oh-my-pi, MIT) `web/search/provider.ts`,
-// trimmed to the providers AutoRAG ships and extended with an explicit
-// instance-registration seam (host embeddings + tests).
 
 import type { SearchAvailabilityContext, SearchProvider, SearchProviderContract } from "./providers/base.ts";
 import { SEARCH_PROVIDER_LABELS, SEARCH_PROVIDER_ORDER, SearchProviderError, type SearchProviderId } from "./types.ts";
@@ -27,7 +18,6 @@ interface ProviderMeta {
 	load: () => Promise<SearchProviderContract>;
 }
 
-/** Lazy factories. Each `load()` dynamic-imports its provider module on first call. */
 const PROVIDER_META: Record<SearchProviderId, ProviderMeta> = {
 	gemini: {
 		id: "gemini",
@@ -98,12 +88,10 @@ const PROVIDER_META: Record<SearchProviderId, ProviderMeta> = {
 
 const instanceCache = new Map<SearchProviderId, SearchProviderContract>();
 
-/** Cheap, sync metadata accessor — never triggers a provider load. */
 export function getSearchProviderLabel(id: SearchProviderId): string {
 	return PROVIDER_META[id]?.label ?? id;
 }
 
-/** Format one provider failure for the user-facing fallback summary. */
 export function formatSearchProviderFailure(error: unknown, provider: Pick<SearchProvider, "id" | "label">): string {
 	if (error instanceof SearchProviderError) {
 		if (error.status === 401 || error.status === 403) {
@@ -115,19 +103,12 @@ export function formatSearchProviderFailure(error: unknown, provider: Pick<Searc
 	return `Unknown error from ${provider.label}`;
 }
 
-/** Format the ordered provider fallback failures for terminal/tool output. */
 export function formatSearchProviderFailures(
 	failures: readonly { provider: Pick<SearchProvider, "id" | "label">; error: unknown }[],
 ): string {
 	return failures.map((f) => `${f.provider.id}: ${formatSearchProviderFailure(f.error, f.provider)}`).join("; ");
 }
 
-/**
- * Resolve and cache a provider instance. First call for a given id loads the
- * underlying module; subsequent calls return the cached singleton.
- * Instances registered through {@link registerSearchProvider} take
- * precedence over lazy module loads (host embedding, tests).
- */
 export async function getSearchProvider(id: SearchProviderId): Promise<SearchProviderContract> {
 	const cached = instanceCache.get(id);
 	if (cached) return cached;
@@ -140,35 +121,20 @@ export async function getSearchProvider(id: SearchProviderId): Promise<SearchPro
 	return provider;
 }
 
-/**
- * Register (or replace) a provider instance, bypassing the lazy module load.
- * Test seam and host-embedding hook; production provider modules register
- * nothing themselves.
- */
 export function registerSearchProvider(provider: SearchProviderContract): void {
 	instanceCache.set(provider.id, provider);
 }
 
-/** Drop every registered/cached provider instance (tests). */
 export function clearRegisteredSearchProviders(): void {
 	instanceCache.clear();
 }
 
-/**
- * Per-request routing. Configuration never mutates module state: the caller
- * (agent tool, CLI) owns its own routing and passes it down, so two agents
- * in one process cannot rewrite each other's provider order or exclusions.
- */
 export interface SearchProviderRouting {
-	/** Prioritized providers; unlisted providers keep their built-in relative order. */
 	readonly order?: readonly SearchProviderId[];
-	/** Providers this request must never use, including fallbacks. */
 	readonly exclude?: readonly SearchProviderId[];
-	/** Terminal-first provider that bypasses exclusion (an explicit `provider` argument). */
 	readonly forcedProvider?: SearchProviderId;
 }
 
-/** `true` when `routing` excludes `id` from web search (auto chain and the Public Web fan-out). */
 export function isSearchProviderExcluded(id: SearchProviderId, exclude: readonly SearchProviderId[] = []): boolean {
 	return exclude.includes(id);
 }
@@ -178,12 +144,6 @@ export interface SearchProviderCandidate {
 	explicit: boolean;
 }
 
-/**
- * Return provider candidates in fallback order without loading their modules.
- * `routing.forcedProvider` is terminal-first and bypasses exclusion; providers
- * the caller listed in `routing.order` are treated as explicit selections and
- * resolve through `isExplicitlyAvailable`. Invalid ids are ignored defensively.
- */
 export function resolveProviderCandidates(routing: SearchProviderRouting = {}): SearchProviderCandidate[] {
 	const { forcedProvider, exclude = [] } = routing;
 	const prioritized = new Set((routing.order ?? []).filter((id) => SEARCH_PROVIDER_ORDER.includes(id)));
@@ -203,12 +163,6 @@ export function resolveProviderCandidates(routing: SearchProviderRouting = {}): 
 	return candidates;
 }
 
-/**
- * Resolve the complete available provider chain.
- *
- * This compatibility helper loads every candidate. Search execution should use
- * {@link resolveProviderCandidates} so fallback modules load only when reached.
- */
 export async function resolveProviderChain(
 	routing: SearchProviderRouting = {},
 	context?: SearchAvailabilityContext,

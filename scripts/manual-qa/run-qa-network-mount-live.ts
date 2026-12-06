@@ -1,26 +1,3 @@
-/**
- * Live manual QA for the cloud-or-network root handling (#2043).
- *
- * macOS: rclone serves a temp source folder over WebDAV on a loopback port and `mount_webdav` mounts it in a
- * temp folder. A real AutoRAG refresh runs with the dupey exact-duplicate exclusion ON in two
- * layouts — the search root is the mount, and the search root is a temp folder holding the mount as a nested
- * folder plus a local file. The rclone request log proves how often each mount file is read: dupey
- * reads none of them, the refresh reads each changed file once for the parsed mirror and once for its
- * fingerprint (macOS webdavfs serves the second read from its own content cache, so the network sees one read
- * per changed file — measured), an unchanged refresh reads nothing, and the duplicate is excluded on the next
- * refresh without a read. The mount is unmounted and remounted before every measured refresh, because
- * webdavfs keeps a file's contents cached for the life of a mount.
- *
- * Windows: a temp folder is shared over SMB and mapped to a free drive letter, and the same folder is also
- * addressed through its UNC path. The checks that are observable without a server log run against both
- * layouts.
- *
- * Opt-in: AUTORAG_E2E_NETWORK_MOUNT=1
- *   (Windows) an account allowed to create an SMB share and map a drive is required.
- *
- *   bun scripts/manual-qa/run-qa-network-mount-live.ts
- */
-
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import {
 	accessSync,
@@ -48,7 +25,6 @@ import {
 } from "../../src/filesystem/cloud-placeholder.ts";
 import { loadCloudFingerprints } from "../../src/mirror/index.ts";
 
-// Isolate before anything constructs the agent: never touch the maintainer's real ~/.autorag.
 const qaRoot = mkdtempSync(join(tmpdir(), "autorag-network-mount-live-"));
 process.env.AUTORAG_HOME = join(qaRoot, ".autorag-home");
 process.env.AUTORAG_CONFIG = join(process.env.AUTORAG_HOME, "config.json");
@@ -56,11 +32,6 @@ mkdirSync(process.env.AUTORAG_HOME, { recursive: true });
 
 const TOKEN = `netmount${Date.now().toString(36)}`;
 
-/**
- * How often one changed mount file crosses the wire during a refresh: measured on macOS 26 with rclone 1.75.2.
- * The refresh reads the file twice (the parsed mirror, then its dupey fingerprint) and macOS webdavfs serves
- * the second read from the file content it cached for the mount, so the server logs one `GET` per file.
- */
 const MOUNT_NETWORK_READS_PER_CHANGED_FILE = 1;
 
 const DUPLICATE_BODY = `Indexed network fixture alpha, project codename ${TOKEN}.\n`;
@@ -81,7 +52,6 @@ function writeFixtures(directory: string): void {
 	for (const fixture of FIXTURE_FILES) writeFileSync(join(directory, fixture.name), fixture.body);
 }
 
-/** Paths of every WebDAV `GET` rclone has logged so far — a content read; `PROPFIND` is metadata only. */
 function webdavReads(logPath: string): readonly string[] {
 	let log: string;
 	try {
@@ -100,7 +70,6 @@ function webdavReads(logPath: string): readonly string[] {
 	return paths;
 }
 
-/** How many times each logged read names `name`; macOS also reads implicit files like `.DS_Store`. */
 function readCount(paths: readonly string[], name: string): number {
 	return paths.filter((path) => path === name || path.endsWith(`/${name}`)).length;
 }
@@ -111,7 +80,6 @@ interface WebdavServer {
 	readonly logPath: string;
 }
 
-/** Start `rclone serve webdav` on a free loopback port and wait until it reports its address. */
 async function startWebdav(sourceDir: string, logPath: string): Promise<WebdavServer> {
 	for (let attempt = 0; attempt < 12; attempt += 1) {
 		rmSync(logPath, { force: true });
@@ -167,7 +135,6 @@ function unmountWebdav(mountDir: string): void {
 	spawnSync("/sbin/umount", [mountDir], { encoding: "utf8" });
 }
 
-/** Unmount and mount again, then wait for the listing: webdavfs caches file contents for a mount's life. */
 async function remountWebdav(server: WebdavServer, mountDir: string): Promise<void> {
 	unmountWebdav(mountDir);
 	await sleep(300);
@@ -175,10 +142,6 @@ async function remountWebdav(server: WebdavServer, mountDir: string): Promise<vo
 	await waitForMount(mountDir);
 }
 
-/**
- * Wait until the mount lists its entries. Checked with `readdir` (metadata) and never with a file read: macOS
- * webdavfs caches file contents for the life of a mount, so the first read of a file must be the one under test.
- */
 async function waitForMount(mountDir: string): Promise<void> {
 	const deadline = Date.now() + 15_000;
 	let last = "no entries";
@@ -195,11 +158,9 @@ async function waitForMount(mountDir: string): Promise<void> {
 	throw new Error(`the WebDAV mount at ${mountDir} never became readable (${last})`);
 }
 
-/** The retrieval hit under `root` whose content carries the token, or undefined. */
 async function findHit(agent: AutoRAGAgent, root: string): Promise<{ readonly source: string } | undefined> {
 	const { results } = await agent.searchAllDocuments(TOKEN, { topK: 10 });
 	const resolvedRoot = realpathSync(root);
-	// `realpath` already ends with a separator for a drive or share root on Windows, so never double it.
 	const canonicalRoot = resolvedRoot.endsWith(sep) ? resolvedRoot : `${resolvedRoot}${sep}`;
 	for (const result of results) {
 		if (typeof result.source !== "string" || !result.content.includes(TOKEN)) continue;
@@ -212,23 +173,18 @@ async function findHit(agent: AutoRAGAgent, root: string): Promise<{ readonly so
 	return undefined;
 }
 
-/** Every product check that needs no server log, shared by the macOS and Windows layouts. */
 async function runProductChecks(options: {
 	readonly label: string;
 	readonly searchPaths: readonly string[];
 	readonly mountRoot: string;
-	/** Snapshot of the server's content reads so far; absent on a host without a request log. */
 	readonly reads?: () => readonly string[];
-	/** The search root itself is inside such a root, so dupey must not scan it at all (no scan result). */
 	readonly dupeySkipped: boolean;
-	/** Drop the client's file-content cache before a measured call (macOS: unmount and mount again). */
 	readonly remount?: () => Promise<void>;
 }): Promise<void> {
 	const { label, searchPaths, mountRoot, reads, dupeySkipped, remount } = options;
 	const fixtureNames = FIXTURE_FILES.map((fixture) => fixture.name);
 	const workspace = mkdtempSync(join(qaRoot, "ws-"));
 	const sizesBefore = fixtureNames.map((name) => statSync(join(mountRoot, name)).size);
-	/** Run `action` after a cache-clearing remount and return how often each fixture was read over the wire. */
 	const measure = async (action: () => Promise<void>): Promise<readonly number[]> => {
 		await remount?.();
 		const before = (reads?.() ?? []).length;
@@ -245,7 +201,6 @@ async function runProductChecks(options: {
 			fsearch: false,
 		});
 
-		// Isolate dupey on its own: the counts prove it never opens a mount file (`PROPFIND` is metadata, never `GET`).
 		let scanCount = -1;
 		const dupeyReads = await measure(async () => {
 			const details = await agent.scanDuplicateDocuments();
@@ -346,8 +301,6 @@ async function runDarwin(): Promise<void> {
 		mounted = true;
 		await waitForMount(mountDir);
 
-		// The mount is reported at its real path while the search root is the path we passed, so detection must
-		// canonicalize both sides (`/private/var/...` for a `/var/...` mount).
 		const networkRoots = await probe.cloudRoots([mountDir]);
 		const mountRealPath = realpathSync(mountDir);
 		check(
@@ -356,7 +309,6 @@ async function runDarwin(): Promise<void> {
 			networkRoots.map((root) => `${root.kind}:${root.path}`).join(" "),
 		);
 
-		// Layout (a): the search root is the mount itself.
 		await runProductChecks({
 			label: "search root = the mount",
 			searchPaths: [mountDir],
@@ -366,7 +318,6 @@ async function runDarwin(): Promise<void> {
 			remount: () => remountWebdav(webdav, mountDir),
 		});
 
-		// Layout (b): the search root is a temp folder holding the mount as a nested folder plus a local file.
 		await runProductChecks({
 			label: "search root = a folder holding the mount",
 			searchPaths: [holderDir],
@@ -384,13 +335,11 @@ async function runDarwin(): Promise<void> {
 	}
 }
 
-/** Whether two Windows paths name the same location: `realpath` may add a trailing separator to a share root. */
 function sameWindowsPath(left: string, right: string): boolean {
 	const normalize = (value: string): string => value.replaceAll("/", "\\").replace(/\\+$/u, "").toLowerCase();
 	return normalize(left) === normalize(right);
 }
 
-/** A drive letter that is not currently used. */
 function freeDriveLetter(): string {
 	for (let index = 0; index < 8; index += 1) {
 		const letter = String.fromCharCode("Y".charCodeAt(0) - index);

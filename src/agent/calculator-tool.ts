@@ -10,15 +10,11 @@ import {
 
 export const CALCULATOR_TOOL_NAME = "calculator";
 
-/** Standing rule for calculation accuracy. */
 export const CALCULATOR_PROMPT_RULE = `Use ${CALCULATOR_TOOL_NAME} for all arithmetic, date, time, and time-zone calculations rather than mental math, and report its output unchanged.`;
 
-/** Fast-phase carve-out for the calculator tool. */
 export const CALCULATOR_FAST_PHASE_RULE = `${CALCULATOR_TOOL_NAME} is allowed for any arithmetic, date, time, or time-zone calculation.`;
 export interface CalculatorToolOptions {
-	/** The instant "now" and "today" mean. Tests pin it; the default reads the system clock on every call. */
 	readonly now?: () => Date;
-	/** Zone used when a call names none. Defaults to the host's zone. */
 	readonly hostTimeZone?: string;
 }
 
@@ -82,10 +78,6 @@ const calculatorSchema = Type.Object({
 
 export type CalculatorDetails = Record<string, string | number | boolean>;
 
-/**
- * The model's calculator: exact decimal arithmetic and calendar/clock math. Language models miscount days,
- * drop digits and forget daylight saving, so every numeric or date answer comes from this tool, not from the model.
- */
 export function createCalculatorTool(
 	options: CalculatorToolOptions = {},
 ): AgentTool<typeof calculatorSchema, CalculatorDetails> {

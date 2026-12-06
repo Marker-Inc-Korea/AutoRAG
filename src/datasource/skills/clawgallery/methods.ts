@@ -58,8 +58,6 @@ export class ClawGalleryMethod implements RetrievalMethod {
 	async retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
 		const trimmed = query.trim();
 		if (!trimmed) return [];
-		// clawgallery failures reach the caller verbatim: the pipeline reports this
-		// datasource as unsearched with the CLI's own error text.
 		const result: ClawGallerySearchResult = await this.client.search(this.mode, trimmed, {
 			...options,
 			topK: options.topK ?? 20,

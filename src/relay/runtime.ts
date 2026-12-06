@@ -16,7 +16,6 @@ export interface RelayConfig {
 	readonly url: string;
 	readonly accountToken: string;
 	readonly gatewayId: string;
-	/** Optional bearer for the per-gateway `/agent/<id>/` path; AI apps paired by link code need none. */
 	readonly agentToken?: string;
 	readonly accessMode: GatewayAccessMode;
 }
@@ -38,7 +37,6 @@ const identitySchema = z.object({
 const nonEmpty = (value: string | undefined): string | undefined =>
 	value === undefined || value.trim() === "" ? undefined : value.trim();
 
-/** Flags win over the environment. Returns `undefined` when relay mode is not requested at all. */
 export function resolveRelayConfig(values: RelayFlagValues, env: NodeJS.ProcessEnv): RelayConfig | undefined {
 	const url = nonEmpty(values.relay) ?? nonEmpty(env.AUTORAG_RELAY_URL);
 	const accountToken = nonEmpty(values["relay-account-token"]) ?? nonEmpty(env.AUTORAG_RELAY_ACCOUNT_TOKEN);
@@ -68,15 +66,10 @@ export function resolveRelayConfig(values: RelayFlagValues, env: NodeJS.ProcessE
 
 export interface LinkCode {
 	readonly code: string;
-	/** The one URL every AI app adds: `<relay>/mcp`. */
 	readonly mcpUrl: string;
 	readonly expiresAt: string;
 }
 
-/**
- * Asks the relay for a short-lived code that pairs an AI app with this gateway. The person types it on the relay's
- * consent page after adding `<relay>/mcp` to Claude, ChatGPT or Grok. The gateway must be connected already.
- */
 export async function requestLinkCode(config: RelayConfig, fetchImpl: typeof fetch = fetch): Promise<LinkCode> {
 	const response = await fetchImpl(`${config.url.replace(/\/+$/, "")}/oauth/link-code`, {
 		method: "POST",
@@ -109,7 +102,6 @@ function loadIdentity(env: NodeJS.ProcessEnv): z.infer<typeof identitySchema> {
 	}
 }
 
-/** Connects this AutoRAG to the relay and serves tunneled HTTP and E2EE RPC calls through the outbound gateway. */
 export async function startRelay(
 	config: RelayConfig,
 	lite: AutoRAGLite,

@@ -1,4 +1,3 @@
-// Live two-phase progressive-answer e2e with full event instrumentation.
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
 
 const ws = process.env.LIVE_WS;

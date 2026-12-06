@@ -6,11 +6,6 @@ import { ParseError } from "./errors.ts";
 import { alignPages, type PageMode } from "./pages.ts";
 import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
-/**
- * The installed kordoc release. Its `exports` map hides `package.json`, so the manifest is read
- * next to the resolved entry point (`<pkg>/dist/index.*`). Upgrading kordoc is exactly when a
- * previously failed file deserves another attempt.
- */
 function installedKordocVersion(): string {
 	try {
 		const entry = createRequire(import.meta.url).resolve("kordoc");
@@ -19,22 +14,14 @@ function installedKordocVersion(): string {
 			version?: unknown;
 		};
 		if (manifest.name === "kordoc" && typeof manifest.version === "string") return manifest.version;
-	} catch {
-		// Fall through: an unreadable manifest only makes the stamp coarser.
-	}
+	} catch {}
 	return "unknown";
 }
 
 const KORDOC_VERSION = installedKordocVersion();
 
-/** Image mime types kordoc hands to an injected OCR provider. */
 export type KordocOcrMimeType = "image/png" | "image/jpeg" | "image/webp";
 
-/**
- * OCR seam kordoc calls per page that needs recognition. AutoRAG injects a
- * tesseract-backed provider so recognition follows the configured languages
- * instead of kordoc's Korean+Latin built-in model.
- */
 export type KordocOcrProvider = (
 	pageImage: Uint8Array,
 	pageNumber: number,
@@ -46,7 +33,6 @@ export interface KordocWarning {
 	readonly message: string;
 }
 
-/** One page of kordoc's per-page markdown (`ParseSuccess.pages`); `pageNumber` is 1-based. */
 export interface KordocPageMarkdown {
 	readonly pageNumber: number;
 	readonly markdown: string;
@@ -56,7 +42,6 @@ export interface KordocParseSuccess {
 	readonly success: true;
 	readonly fileType?: string;
 	readonly markdown: string;
-	/** Per-page markdown. Can hold fewer entries than `metadata.pageCount`; absent for formats without pages. */
 	readonly pages?: readonly KordocPageMarkdown[];
 	readonly metadata?: { readonly pageCount?: number; readonly pageMode?: string };
 	readonly blocks?: readonly unknown[];
@@ -76,38 +61,24 @@ export interface KordocParseCallOptions {
 	readonly ocr?: boolean | "force" | KordocOcrProvider;
 }
 
-/** Injection seam: the real kordoc `parse`, or a stub in tests. */
 export type KordocParseFn = (bytes: Uint8Array, options: KordocParseCallOptions) => Promise<KordocParseResult>;
 
 export interface KordocParserOptions {
-	/** OCR mode handed to kordoc: off, built-in engine, or an injected provider. */
 	readonly ocr?: boolean | "force" | KordocOcrProvider;
-	/** Also claim standalone image files; kordoc OCRs them whenever it parses them, so this follows the OCR switch. */
 	readonly images?: boolean;
 	readonly parse?: KordocParseFn;
 }
 
-/**
- * Document extensions kordoc parses. `.pptx` and `.eml` stay on their own parsers, and workbooks
- * (`.xlsx`, `.xls`, …) go to the spreadsheet parser, which keeps every value next to its labels.
- */
 export const KORDOC_EXTENSIONS = [".hwp", ".hwpx", ".hml", ".hwpml", ".pdf", ".docx"] as const;
 
-/**
- * Standalone image formats kordoc OCRs directly. `.bmp` and `.tiff` return
- * `UNSUPPORTED_FORMAT` from kordoc, so they are deliberately not claimed.
- */
 export const KORDOC_IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp"] as const;
 
-/** kordoc accepts Buffer/ArrayBuffer/string; wrap without copying when possible. */
 function toKordocInput(bytes: Uint8Array): Buffer {
 	return Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
 const defaultParse: KordocParseFn = async (bytes, options) => {
 	const result = await kordocParse(toKordocInput(bytes), {
-		// Plain markdown keeps heading/list/table structure while dropping image
-		// placeholders and inline styling: kordoc's documented indexing/RAG profile.
 		plain: true,
 		...(options.ocr === undefined ? {} : { ocr: options.ocr }),
 	});
@@ -124,19 +95,8 @@ const defaultParse: KordocParseFn = async (bytes, options) => {
 	return { success: false, fileType: result.fileType, error: result.error, code: result.code };
 };
 
-/**
- * Parses HWP/HWPX/HWPML, PDF and DOCX through the kordoc library.
- *
- * kordoc reports failures as a result object; AutoRAG's contract is a thrown
- * `ParseError`, so the code and message are forwarded verbatim (AGENTS.md error
- * transparency) and warnings become `parser-warning` diagnostics.
- */
 export class KordocParser extends Parser {
 	readonly name = "kordoc";
-	/**
-	 * The kordoc release plus the revision of AutoRAG's own output. `pages1`: the output carries the page
-	 * index, so mirrors parsed before it re-parse and gain pages.
-	 */
 	readonly version = `${KORDOC_VERSION}+pages1`;
 	readonly extensions: readonly string[];
 
@@ -185,11 +145,6 @@ export class KordocParser extends Parser {
 
 const PAGE_MODES: ReadonlySet<string> = new Set<PageMode>(["layout", "section"]);
 
-/**
- * The page index of a kordoc result, placed against the text the mirror stores (NFC, as the mirror writes
- * it). Only a result that states its `pageMode` has one: without it nothing says how far the page
- * boundaries can be trusted, so no page is reported.
- */
 function kordocPages(result: KordocParseSuccess): ParseOutput["pages"] {
 	const mode = result.metadata?.pageMode;
 	if (result.pages === undefined || mode === undefined || !PAGE_MODES.has(mode)) return undefined;

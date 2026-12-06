@@ -12,13 +12,8 @@ function readReportInput(input: string | boolean | undefined): string {
 	return readFileSync(0, "utf8");
 }
 
-/** Keep a pathological input from producing unbounded error text. */
 const MAX_REPORTED_SCHEMA_ERRORS = 8;
 
-/**
- * Names every field that failed schema validation, so a curator learns which
- * property is missing or malformed instead of only that the report was invalid.
- */
 function describeSchemaErrors(value: unknown): string {
 	const errors = Value.Errors(reportSchema, value);
 	if (errors.length === 0) return "";
@@ -29,7 +24,6 @@ function describeSchemaErrors(value: unknown): string {
 	return hidden > 0 ? `${described.join("; ")}; (+${hidden} more)` : described.join("; ");
 }
 
-/** Validate a curated report payload against the `autorag report` contract (explicit number -> source mapping). */
 export function validateReport(value: unknown): AutoRAGResultsDetails {
 	if (!Value.Check(reportSchema, value)) {
 		const details = describeSchemaErrors(value);
@@ -103,7 +97,6 @@ function renderReportError(error: unknown, json: boolean, debug: boolean): strin
 	return JSON.stringify({ ok: false, error: message });
 }
 
-/** Persist a structured report submitted by an external curator. */
 export async function runReport(ctx: CommandContext): Promise<number> {
 	const query = ctx.positionals.join(" ").trim();
 	if (query.length === 0) {

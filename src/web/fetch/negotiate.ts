@@ -1,14 +1,8 @@
-/**
- * Content negotiation and LLM endpoint discovery — ported from oh-my-pi's
- * `packages/coding-agent/src/tools/fetch.ts` (MIT licensed).
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 
 import { type FetchImpl, type LoadPageResult, loadPage, looksLikeHtml } from "./page-loader.ts";
 import { normalizeMime } from "./url-target.ts";
 
-/**
- * Build llms.txt / llms.md candidates scoped to the requested URL.
- */
 export function buildLlmEndpointCandidates(url: string): string[] {
 	try {
 		const parsed = new URL(url);
@@ -32,9 +26,6 @@ export function buildLlmEndpointCandidates(url: string): string[] {
 	}
 }
 
-/**
- * Try fetching URL with .md appended (llms.txt convention).
- */
 export async function tryMdSuffix(
 	url: string,
 	timeout: number,
@@ -75,9 +66,6 @@ export async function tryMdSuffix(
 	return null;
 }
 
-/**
- * Try to fetch LLM-friendly endpoints (llms.txt, llms.md).
- */
 export async function tryLlmEndpoints(
 	url: string,
 	timeout: number,
@@ -106,9 +94,6 @@ export async function tryLlmEndpoints(
 	return null;
 }
 
-/**
- * Try content negotiation for markdown/plain.
- */
 export async function tryContentNegotiation(
 	url: string,
 	timeout: number,

@@ -12,12 +12,6 @@ interface ExactGroup {
 	readonly files: readonly string[];
 }
 
-/**
- * `autorag duplicates` — scan configured roots for exact and near duplicate
- * document families. Never deletes or moves source files.
- *
- * Exit codes: 0 on success, 2 on config error, 1 on runtime error.
- */
 export async function runDuplicates(
 	ctx: CommandContext,
 	scanner: DuplicateScanner = (path) => scanWithDupey(path),

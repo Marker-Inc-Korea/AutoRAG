@@ -2,7 +2,6 @@ import type { JudgedEvidenceRecord } from "./judged-evidence.ts";
 import type { RetrievalInsight } from "./memory.ts";
 import type { SimilarQuestion } from "./similar-queries.ts";
 
-/** Most recent judged records shown verbatim from one conversation; older ones are summarized. */
 export const CURRENT_CONVERSATION_RECORD_LIMIT = 50;
 
 const CURRENT_EXCERPT_LIMIT = 300;
@@ -31,14 +30,12 @@ function recordLine(record: JudgedEvidenceRecord, excerptLimit: number): string 
 	return `- ${parts.join(" | ")}`;
 }
 
-/** One question heading plus its JSON-quoted record bullets, excerpt-bounded. */
 function renderGroup(question: string, records: readonly JudgedEvidenceRecord[], excerptLimit: number): string {
 	const lines = [`### ${JSON.stringify(question)}`, ""];
 	lines.push(...records.map((record) => recordLine(record, excerptLimit)));
 	return lines.join("\n");
 }
 
-/** Renders records grouped by consecutive question, preserving run order within each group. */
 function renderGroups(records: readonly JudgedEvidenceRecord[], excerptLimit: number): string {
 	const groups: { question: string; records: JudgedEvidenceRecord[] }[] = [];
 	for (const record of records) {
@@ -49,7 +46,6 @@ function renderGroups(records: readonly JudgedEvidenceRecord[], excerptLimit: nu
 	return groups.map((group) => renderGroup(group.question, group.records, excerptLimit)).join("\n\n");
 }
 
-/** Pipes, backslashes, and newlines must be escaped inside a markdown cell. */
 function escapeCell(value: string): string {
 	return value.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, "\\n");
 }
@@ -65,11 +61,6 @@ function renderInsights(insights: readonly RetrievalInsight[]): string {
 ${rows.join("\n")}`;
 }
 
-/**
- * Renders retrieval memory as advisory markdown for the librarian agent. Empty
- * sections are omitted. Questions and evidence are JSON-quoted; insight table
- * cells escape backslashes, pipes, and newlines to preserve the table structure.
- */
 export function renderMemoryContext(sections: MemoryContextSections): string {
 	const { current, similar, insights } = sections;
 	if (current.length === 0 && similar.length === 0 && insights.length === 0) {

@@ -1,22 +1,3 @@
-/**
- * Live manual QA for the Nogon browser-history datasource.
- *
- * Runs the full agent path against a REAL Nogon server that a REAL browser extension has been feeding:
- * refresh (probe), retrieval through `AutoRAGAgent.searchSingleDatasourceDocuments` (the method behind the
- * generated `search_datasource_<id>` tool), scope push-down, the web-only guarantee, and error transparency.
- * Nothing is faked: the server, its index, and the captured pages come from `nogon listen` plus the Nogon
- * Chrome/Firefox extension.
- *
- * Prerequisites (see docs/datasources/nogon.md):
- *   1. `nogon listen` is running (default http://127.0.0.1:4433).
- *   2. The Nogon extension captured the pages named in NOGON_QA_EXPECT (comma-separated `url|token`).
- *
- * Run: NOGON_QA_EXPECT='http://host/a.html|tokenA,http://host/b.html|tokenB' \
- *      NOGON_QA_FORBIDDEN_TOKEN=tokenOfAnExcludedPage bun scripts/manual-qa/run-qa-nogon-live.ts
- *
- * State isolation: the workspace lives in a temp dir; the real ~/.autorag is never read or written.
- */
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,7 +65,6 @@ try {
 		);
 	}
 
-	// A config written before the Hister -> Nogon rename (`type: "hister"`, connection id `hister`) must keep answering.
 	const legacy = buildDatasourceSkills({ hister: { type: "hister", connector: { baseUrl } } }, tmpRoot);
 	check("legacy `type: hister` still builds a skill", legacy.skills.length === 1 && legacy.unknown.length === 0);
 	if (legacy.skills[0] !== undefined && expected[0] !== undefined) {
@@ -128,7 +108,6 @@ try {
 	const miss = await agent.searchSingleDatasourceDocuments("browser", "zzqqxxnomatchtoken", { topK: 5 });
 	check("a query with no match returns nothing", miss.results.length === 0);
 
-	// Regression: a natural-language question must not match every page that merely contains the word "or"/"the".
 	const question = `where did I read about ${expected[0]?.token ?? ""} and also zzqqxxnomatchtoken`;
 	const asked = await agent.searchSingleDatasourceDocuments("browser", question, { topK: 5 });
 	const lexicalTop = asked.results.find((hit) => String(hit.metadata.method).endsWith("-lexical"));

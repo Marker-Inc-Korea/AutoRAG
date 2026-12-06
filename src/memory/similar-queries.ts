@@ -6,43 +6,30 @@ import type { Embedder, EmbeddingIdentity } from "../embedding/embedder.ts";
 import { bm25Scores } from "../retrieval/bm25.ts";
 import type { JudgedEvidenceRecord } from "./judged-evidence.ts";
 
-/** How many similar past questions memory brings back for one question. */
 export const SIMILAR_QUESTION_LIMIT = 25;
 
-/**
- * Cosine similarity below this is not a semantic match. Embedding models give
- * unrelated short texts a clearly positive cosine, so a bare "top N by
- * cosine" would always return something.
- */
 export const VECTOR_MIN_SIMILARITY = 0.5;
 
-/** Reciprocal-rank-fusion constant: how fast a lower rank stops mattering. */
 const RRF_K = 60;
 const VECTOR_STORE_VERSION = 1;
 
-/** A past question and the evidence Jev kept for it, best evidence first. */
 export interface SimilarQuestion {
 	readonly question: string;
-	/** Fused BM25 + vector rank score; only meaningful for ordering. */
 	readonly score: number;
 	readonly records: readonly JudgedEvidenceRecord[];
 }
 
 export interface SimilarQuestionsOptions {
 	readonly limit?: number;
-	/** Adds semantic matching; without it only BM25 ranks. */
 	readonly embedder?: Embedder;
-	/** Where question vectors are cached; unset keeps them in memory for this call only. */
 	readonly vectorStorePath?: string;
 }
 
 export interface SimilarQuestionsResult {
 	readonly questions: readonly SimilarQuestion[];
-	/** Why semantic matching was skipped (verbatim error); absent when it ran or no embedder was given. */
 	readonly fallbackReason?: string;
 }
 
-/** The vector cache lives beside the memory file it indexes. */
 export function memoryVectorStorePath(memoryPath: string): string {
 	return `${memoryPath}.vectors.db`;
 }
@@ -65,12 +52,6 @@ function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
 	return normA === 0 || normB === 0 ? 0 : dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
-/**
- * Question vectors persisted in a SQLite file: one little-endian Float32 BLOB
- * per question, keyed by the question's hash. A row is written the moment it
- * is embedded, so concurrent processes never overwrite each other's vectors
- * and a question is embedded at most once per embedding model.
- */
 class VectorStore {
 	private readonly db: DatabaseSync;
 
@@ -78,11 +59,6 @@ class VectorStore {
 		this.db = db;
 	}
 
-	/**
-	 * Opens (creating if needed) the store and empties it when it was built by a
-	 * different embedding model. A file that is not a SQLite database is
-	 * replaced: the cache is rebuilt from the questions on the next lookup.
-	 */
 	static open(path: string, identity: EmbeddingIdentity): VectorStore {
 		mkdirSync(dirname(path), { recursive: true });
 		try {
@@ -116,7 +92,6 @@ CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, vector BLOB NOT NULL) 
 		}
 	}
 
-	/** Every stored vector whose size matches the embedding dimension. */
 	load(dimension: number): Map<string, Float32Array> {
 		const vectors = new Map<string, Float32Array>();
 		const rows = this.db.prepare("SELECT key, vector FROM vectors").all() as {
@@ -150,7 +125,6 @@ CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, vector BLOB NOT NULL) 
 	}
 }
 
-/** Question indexes whose embedding is close enough to the query, closest first. */
 async function rankByVector(
 	questions: readonly string[],
 	query: string,
@@ -158,20 +132,15 @@ async function rankByVector(
 	vectorStorePath: string | undefined,
 ): Promise<number[]> {
 	const identity = await embedder.identity();
-	// Without a path the vectors live for this call only.
 	let store: VectorStore | undefined;
 	if (vectorStorePath !== undefined) {
 		try {
 			store = VectorStore.open(vectorStorePath, identity);
-		} catch {
-			// An unusable cache only costs re-embedding; the lookup itself carries on.
-		}
+		} catch {}
 	}
 	try {
 		const vectors = store?.load(identity.dimension) ?? new Map<string, Float32Array>();
 		const missing = questions.filter((question) => !vectors.has(questionKey(question)));
-		// Question-to-question matching is symmetric: the query and the stored questions are embedded the same
-		// way (raw, document role), not as a search query against passages.
 		const embedded = await embedder.embed([query, ...missing], { role: "document" });
 		const queryVector = embedded[0];
 		if (queryVector === undefined || embedded.length !== missing.length + 1) {
@@ -187,9 +156,7 @@ async function rankByVector(
 		}
 		try {
 			if (fresh.length > 0) store?.save(fresh);
-		} catch {
-			// The vector cache is best-effort: a failed write only means re-embedding next time.
-		}
+		} catch {}
 		return questions
 			.map((question, index) => ({
 				index,
@@ -203,14 +170,6 @@ async function rankByVector(
 	}
 }
 
-/**
- * Past questions that resemble `query`, with the evidence Jev judged to
- * support each. Keyword (BM25) and semantic (vector) rankings are fused by
- * reciprocal rank, so a question found by both outranks one found by either
- * alone, and a rephrasing that shares no word with the query is still found
- * semantically. Never throws: a failed embedder degrades to keywords only and
- * says why.
- */
 export async function findSimilarQuestions(
 	records: readonly JudgedEvidenceRecord[],
 	query: string,

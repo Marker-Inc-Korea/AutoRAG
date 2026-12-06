@@ -1,6 +1,3 @@
-// Rewrite relative `.ts` specifiers in emitted declaration files to `.js`.
-// tsc emits d.ts with the original `.ts` extensions (allowImportingTsExtensions);
-// shipped packages only contain .js/.d.ts, so the specifiers must point at .js.
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 

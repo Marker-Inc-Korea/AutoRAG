@@ -19,11 +19,6 @@ function messageFrom(cause: unknown): string {
 
 export type ParseIsolationFailureCode = "PARSE_TIMEOUT" | "WORKER_OOM" | "WORKER_CRASHED";
 
-/**
- * Why an isolated parse worker was lost. Carried as the `cause` of a
- * {@link ParseError} so a timeout, an out-of-memory kill, and a crash stay
- * distinguishable from a parser's own failure.
- */
 export class ParseIsolationError extends Error {
 	readonly code: ParseIsolationFailureCode;
 

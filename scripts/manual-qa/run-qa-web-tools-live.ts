@@ -1,21 +1,3 @@
-/**
- * Live manual QA for the `web_search` + `web_fetch` agent tools.
- *
- * Drives a real AutoRAGAgent with the operator's configured model (via
- * AUTORAG_CONFIG or the default ~/.autorag/config.json) and an isolated
- * empty corpus, asking a question that requires current public web
- * information. The agent must actively call the web tools: the harness
- * wraps global fetch and records every outbound HTTP request, then asserts
- * that (a) at least one request hit a search-provider endpoint and (b) the
- * curated answer carries a public http(s) source URL.
- *
- * Prerequisites: a resolvable agent model (same as `autorag search`).
- *
- * Usage:
- *   bun scripts/manual-qa/run-qa-web-tools-live.ts
- *   WEB_QA_QUERY="latest AutoRAG release" bun scripts/manual-qa/run-qa-web-tools-live.ts
- *   WEB_QA_EVIDENCE=.omo/evidence/qa-web-tools-live.json bun scripts/manual-qa/run-qa-web-tools-live.ts
- */
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +9,6 @@ const query =
 	"What is the latest published release of the AutoRAG project on GitHub? Search the public web and read the release page.";
 const evidencePath = process.env.WEB_QA_EVIDENCE ?? join(".omo", "evidence", "qa-web-tools-live.json");
 
-/** Search-provider hosts the QA recognizes as web_search traffic. */
 const SEARCH_PROVIDER_HOSTS = [
 	"html.duckduckgo.com",
 	"duckduckgo.com",

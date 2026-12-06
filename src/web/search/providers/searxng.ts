@@ -1,22 +1,4 @@
-/**
- * SearXNG Web Search Provider
- *
- * Calls a SearXNG instance's JSON search API and maps results into the
- * unified SearchResponse shape. Supports bearer token and RFC 7617 Basic
- * authentication. Configuration via environment variables:
- *   SEARXNG_ENDPOINT        — Base URL (required)
- *   SEARXNG_TOKEN           — Optional bearer token
- *   SEARXNG_BASIC_USERNAME  — Optional Basic auth username
- *   SEARXNG_BASIC_PASSWORD  — Optional Basic auth password
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT)
- * `packages/coding-agent/src/web/search/providers/searxng.ts`.
- * Dropped: the settings-backed configuration paths (`settings.get(...)`
- * overrides for endpoint, token, basic auth, categories, safesearch, engines,
- * language) — AutoRAG uses environment variables only. Engine shortcut
- * resolution via `/config` is kept since it is endpoint-driven, not
- * settings-driven.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 import { envCredential } from "../credentials.ts";
 import { formatScraperQuery, parseSearchQuery, type StructuredQuery } from "../query.ts";
 import { SearchProviderError, type SearchResponse, type SearchSource } from "../types.ts";

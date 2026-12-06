@@ -1,13 +1,3 @@
-/**
- * `autorag setup` support for the Nogon datasource: is Nogon installed and running, and does it embed with the
- * same model as the rest of AutoRAG?
- *
- * Detection never writes anything. Writing Nogon's config and restarting its service only happen when the operator
- * passes `--sync-nogon`, because that file and that login item belong to Nogon and its operator. Nogon is never
- * modified; this only edits its documented config.yml, keeps a backup first, and restarts the service the same way
- * the operator would.
- */
-
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -26,15 +16,10 @@ import {
 } from "./embedding.ts";
 
 export interface NogonSetupEmbedding {
-	/** Nogon's config already matches the shared embedding backend. */
 	readonly inSync: boolean;
-	/** `semantic_search` keys that differ from the shared backend, sorted. */
 	readonly differs: readonly NogonSemanticKey[];
-	/** Nogon's config file was rewritten by this run. */
 	readonly applied: boolean;
-	/** Nogon must be restarted to read the new config (it was not, or could not be). */
 	readonly restartRequired?: boolean;
-	/** Existing pages must be re-embedded (`nogon reindex`) and that was not done. */
 	readonly reindexRequired?: boolean;
 	readonly reason?: string;
 }
@@ -46,34 +31,25 @@ export interface NogonSetupReport {
 	readonly configPath?: string;
 	readonly embedding?: NogonSetupEmbedding;
 	readonly reason?: string;
-	/** What the operator (or an agent) should run next. */
 	readonly remediation?: string;
 }
 
 export interface NogonServiceDeps {
-	/** Nogon's config.yml path, or undefined when it cannot be determined. */
 	readonly configPath?: () => string | undefined;
-	/** `GET /api/config` against the datasource's baseUrl. */
 	readonly health?: (baseUrl: string) => Promise<{
 		readonly reachable: boolean;
 		readonly semanticEnabled?: boolean;
 		readonly reason?: string;
 	}>;
-	/** Reload a running Nogon server's config (`nogon reload`, v0.21.0+). Preferred over restarting the service. */
 	readonly reload?: (baseUrl: string) => Promise<{ readonly ok: boolean; readonly reason?: string }>;
-	/** Restart the Nogon service. Omitted means the operator must do it. */
 	readonly restart?: () => Promise<{ readonly ok: boolean; readonly reason?: string }>;
-	/** `nogon reindex` against the running server. Omitted means the operator must do it. */
 	readonly reindex?: (baseUrl: string) => Promise<{ readonly ok: boolean; readonly reason?: string }>;
 	readonly now?: () => number;
-	/** Pause between polls while a restarted server comes up. Tests replace it. */
 	readonly sleep?: (ms: number) => Promise<void>;
-	/** How long to wait for a restarted server before giving up on the reindex. Default 30s. */
 	readonly waitMs?: number;
 }
 
 const INSTALL = "brew install nogon   (other platforms: https://github.com/asciimoo/nogon/releases)";
-/** Homebrew names its service after the formula; a not-yet-upgraded install still has the old `hister` one. */
 const startCommand = (service: string): string => `brew services start ${service}`;
 const restartCommand = (service: string): string => `brew services restart ${service}`;
 const SHARE_DAEMON =
@@ -86,17 +62,12 @@ interface NogonEntry {
 	readonly tokenEnv?: string;
 }
 
-/**
- * The Homebrew service that runs `binary`. `hister` only for a program still named that (Nogon before v0.22.0, until
- * Homebrew relinks it); everything else, including an unknown binary, is `nogon`.
- */
 export function nogonServiceName(binary: string | undefined): string {
 	if (binary === undefined) return "nogon";
 	const name = basename(binary.replace(/\\/gu, "/")).replace(/\.exe$/iu, "");
 	return name === "hister" ? "hister" : "nogon";
 }
 
-/** The first configured `nogon` datasource (by template `type` or by name), with its connector options. */
 export function findNogonEntries(raw: Record<string, unknown>): readonly NogonEntry[] {
 	const datasources = (raw.datasources ?? {}) as Record<string, unknown>;
 	const out: NogonEntry[] = [];
@@ -118,11 +89,6 @@ export function findNogonEntries(raw: Record<string, unknown>): readonly NogonEn
 	return out;
 }
 
-/**
- * Where Nogon reads its config on this platform, in the order Nogon itself searches: `NOGON_CONFIG`, then the legacy
- * `HISTER_CONFIG`, then for each of the `nogon` and (before v0.22.0) `hister` names the platform's config directories.
- * An upgraded install keeps its `hister` directory, and Nogon reads it until a `nogon` one exists.
- */
 export function defaultNogonConfigPath(
 	env: NodeJS.ProcessEnv,
 	exists: (path: string) => boolean = existsSync,
@@ -155,7 +121,6 @@ function commandRun(
 	args: readonly string[],
 	timeoutMs: number,
 ): Promise<{ ok: boolean; reason?: string }> {
-	// tsconfig lib is ES2022, which predates Promise.withResolvers.
 	return new Promise((resolve) => {
 		let stderr = "";
 		const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"] });
@@ -181,7 +146,6 @@ function commandRun(
 	});
 }
 
-/** The real service deps. Restart is only offered where a service manager is known: Homebrew on macOS/Linux. */
 export function systemNogonDeps(env: NodeJS.ProcessEnv, nogon: string | undefined): NogonServiceDeps {
 	return {
 		configPath: () => defaultNogonConfigPath(env),
@@ -214,10 +178,6 @@ async function endpointOf(embedder: ManagedEmbedder): Promise<ResolvedEmbeddingE
 	return { ...endpoint, dimension };
 }
 
-/**
- * Probe Nogon for every configured `nogon` datasource. Writes only when `sync` is true, and then only Nogon's own
- * config.yml (after a backup), followed by the service restart and reindex the change needs.
- */
 export async function setupNogon(options: {
 	readonly entries: readonly NogonEntry[];
 	readonly embedder: ManagedEmbedder;
@@ -382,7 +342,6 @@ async function syncEmbedding(args: {
 const DEFAULT_WAIT_MS = 30_000;
 const POLL_MS = 500;
 
-/** `brew services restart` returns before the server listens, so poll until it answers (or the wait runs out). */
 async function waitForServer(
 	baseUrl: string,
 	deps: NogonServiceDeps,

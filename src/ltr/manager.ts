@@ -13,10 +13,8 @@ import {
 import { createLtrScorer } from "./scorer.ts";
 import { shouldRetrain, type TrainResult, trainLtrModel } from "./trainer.ts";
 
-/** New logged runs since the last attempt before auto-training runs again, when the config does not say. */
 export const DEFAULT_AUTO_TRAIN_MIN_NEW_RUNS = 200;
 
-/** The `ltr` config section as the management layer reads it. */
 export interface LtrSettings {
 	readonly enabled?: boolean;
 	readonly model?: string;
@@ -25,22 +23,18 @@ export interface LtrSettings {
 
 export interface LtrStatus {
 	readonly enabled: boolean;
-	/** The configured model selection: an id or `latest`. */
 	readonly selection: string;
-	/** What a search would do right now. */
 	readonly serving:
 		| { readonly status: "disabled" }
 		| { readonly status: "active"; readonly modelId: string }
 		| { readonly status: "no-model"; readonly reason: string }
 		| { readonly status: "unusable"; readonly modelId: string; readonly reason: string };
 	readonly loggedRuns: number;
-	/** Every readable model, newest first. */
 	readonly models: readonly LtrModelMeta[];
 	readonly state: LtrState;
 	readonly autoTrain: { readonly enabled: boolean; readonly minNewRuns: number; readonly due: boolean };
 }
 
-/** Everything `autorag ltr status` and the agent's `manage_ltr` report; read-only and never creates a file. */
 export function getLtrStatus(input: {
 	readonly memoryPath: string;
 	readonly config: LtrSettings | undefined;
@@ -76,15 +70,10 @@ export function getLtrStatus(input: {
 
 export interface LtrPatch {
 	readonly enabled?: boolean;
-	/** A model id, or `latest` to drop any pin. */
 	readonly model?: string;
 	readonly autoTrain?: { readonly enabled?: boolean; readonly minNewRuns?: number };
 }
 
-/**
- * The `ltr` config section after applying `patch`. Only the fields the patch names change; selecting `latest` removes
- * the model pin (that is the default). Validates what it is given, so a caller cannot write an invalid section.
- */
 export function applyLtrPatch(current: LtrSettings | undefined, patch: LtrPatch): LtrSettings {
 	let next: LtrSettings = { ...current };
 	if (patch.enabled !== undefined) next = { ...next, enabled: patch.enabled };
@@ -107,7 +96,6 @@ export function applyLtrPatch(current: LtrSettings | undefined, patch: LtrPatch)
 	return next;
 }
 
-/** A training claim older than this is a crashed process's and may be taken over (training times out well before). */
 export const AUTO_TRAIN_CLAIM_MS = 15 * 60 * 1000;
 
 export interface AutoTrainOptions {
@@ -116,12 +104,6 @@ export interface AutoTrainOptions {
 	readonly signal?: AbortSignal;
 }
 
-/**
- * Retrain when the agent's own settings ask for it and the log has grown enough since the last attempt. Returns
- * `undefined` when nothing was due or another process is already training; otherwise the training result. A claim
- * lock beside the models keeps several agent processes sharing one memory directory from training at once, and every
- * attempt (including a rejected or failed one) is recorded so the next search does not start another straight away.
- */
 export async function runAutoTrain(options: AutoTrainOptions): Promise<TrainResult | undefined> {
 	const { memoryPath, settings } = options;
 	if (settings?.autoTrain?.enabled !== true) return undefined;

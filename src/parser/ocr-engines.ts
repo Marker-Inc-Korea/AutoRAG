@@ -20,23 +20,11 @@ const TESSERACT_LANGUAGES: Record<LanguageTag, string> = {
 	hi: "hin",
 };
 
-/**
- * Languages kordoc's built-in PP-OCRv5 model reads reliably. Its recognizer
- * dictionary is Korean plus basic Latin: it has no kana, han, Cyrillic, Thai,
- * Arabic or Devanagari, and on rendered text it drops diacritics (accented
- * character recall fr 0.64, de 0.82, es 0.45 versus Tesseract 1.00, 0.91, 1.00).
- * Any configured language outside this set switches OCR to Tesseract.
- */
 export const BUILTIN_OCR_LANGUAGES: ReadonlySet<LanguageTag> = new Set<LanguageTag>(["ko", "en"]);
 
-/** OCR switch and Tesseract settings. `enabled` is the single opt-in for image files and scanned pages. */
 export interface OcrOptions {
 	readonly enabled: boolean;
 	readonly timeoutMs?: number;
-	/**
-	 * Directory where Tesseract stores downloaded traineddata. tesseract.js
-	 * falls back to the process working directory when unset.
-	 */
 	readonly cachePath?: string;
 }
 
@@ -62,10 +50,8 @@ export interface TesseractOcrProviderOptions {
 
 const DEFAULT_TESSERACT_TIMEOUT_MS = 30_000;
 
-/** Leptonica will not scale an image whose width or height is below this. */
 const MIN_LEPTONICA_SIDE_PIXELS = 3;
 
-/** Traineddata codes for the configured languages, order preserved and deduplicated. */
 export function tesseractLanguageListFor(tags: readonly LanguageTag[]): string[] {
 	const languages = [...new Set(tags)].map((tag) => TESSERACT_LANGUAGES[tag]);
 	if (languages.length === 0) {
@@ -102,7 +88,6 @@ interface TesseractRecognition {
 
 interface OcrOperation {
 	readonly result: Promise<string>;
-	/** Settles once the worker is terminated, so a timeout never leaks a live worker. */
 	readonly cleanup: Promise<void>;
 }
 
@@ -115,7 +100,6 @@ function recognizeWithTesseract(recognition: TesseractRecognition): Promise<stri
 function startTesseract(recognition: TesseractRecognition, signal: AbortSignal): OcrOperation {
 	let cleanupResolve: () => void = () => undefined;
 	let cleanupReject: (reason: unknown) => void = () => undefined;
-	// tsconfig lib is ES2022, which predates Promise.withResolvers.
 	const cleanup = new Promise<void>((resolve, reject) => {
 		cleanupResolve = resolve;
 		cleanupReject = reject;
@@ -144,7 +128,6 @@ async function runTesseract(
 	};
 	signal.addEventListener("abort", abort, { once: true });
 	try {
-		// Header-only. A truncated or unrecognized image still goes to Tesseract; errorHandler contains that failure.
 		const tooSmall = ocrImageTooSmallMessage(recognition.bytes);
 		if (tooSmall !== undefined) throw new Error(tooSmall);
 		const { cachePath } = recognition;
@@ -164,17 +147,8 @@ async function runTesseract(
 	}
 }
 
-/**
- * tesseract.js already rejected the in-flight job with the worker payload.
- * Rethrowing here runs outside that promise and kills the process.
- */
 function containTesseractWorkerError(_payload: unknown): void {}
 
-/**
- * PNG, JPEG, or WebP whose header decodes both sides and either side is below
- * leptonica's minimum. Undefined when the header is truncated, unrecognized,
- * or both sides are at least 3 pixels.
- */
 export function ocrImageTooSmallMessage(bytes: Uint8Array): string | undefined {
 	const size = readImagePixelSize(bytes);
 	if (size === undefined || (size.width >= MIN_LEPTONICA_SIDE_PIXELS && size.height >= MIN_LEPTONICA_SIDE_PIXELS)) {
@@ -245,7 +219,6 @@ function readJpegSize(bytes: Uint8Array): ImagePixelSize | undefined {
 	return undefined;
 }
 
-/** SOF markers carry width and height. DHT (C4), JPG (C8), and DAC (CC) do not. */
 function isJpegStartOfFrame(marker: number): boolean {
 	return marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
 }
@@ -304,7 +277,6 @@ function asciiAt(bytes: Uint8Array, offset: number, text: string): boolean {
 }
 
 function withTimeout(operation: OcrOperation, timeoutMs: number, onTimeout: () => void): Promise<string> {
-	// tsconfig lib is ES2022, which predates Promise.withResolvers.
 	return new Promise((resolve, reject) => {
 		const timeout = setTimeout(() => {
 			onTimeout();

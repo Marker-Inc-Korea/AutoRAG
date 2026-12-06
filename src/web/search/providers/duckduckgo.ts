@@ -1,13 +1,4 @@
-/**
- * DuckDuckGo's no-JS HTML search frontend. POST `q=…` to receive a static
- * results page we can parse without a real browser. The Instant Answer API
- * (`api.duckduckgo.com`) was tried first but it only returns content for
- * Wikipedia/Wolfram-Alpha-style topics — empty for the vast majority of
- * agent queries (see #3799).
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT)
- * `packages/coding-agent/src/web/search/providers/duckduckgo.ts`.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 
 import { decodeHtmlEntities } from "../../entities.ts";
 import { browserFetch } from "../browser-page.ts";

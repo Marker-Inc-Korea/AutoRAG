@@ -3,7 +3,6 @@ import { type GoogleClient, GoogleOAuthError, RELOGIN_HINT, refreshAccessToken }
 
 export { osSecretStore } from "./secret-store.ts";
 
-/** One keychain service for every Gmail login; the account is the address, so two mailboxes never collide. */
 export const GMAIL_KEYCHAIN_SERVICE = "autorag-gmail-oauth";
 
 export interface StoredGmailLogin {
@@ -13,7 +12,6 @@ export interface StoredGmailLogin {
 	readonly clientSecret: string;
 	readonly refreshToken: string;
 	readonly accessToken?: string;
-	/** Epoch milliseconds. */
 	readonly expiresAt?: number;
 	readonly scopes: readonly string[];
 }
@@ -45,13 +43,11 @@ export interface GmailTokenSource {
 	read(): Promise<StoredGmailLogin | undefined>;
 	save(login: StoredGmailLogin): Promise<void>;
 	forget(): Promise<void>;
-	/** A token that is good for at least a minute; `force` asks Google for a new one first. */
 	accessToken(options?: { readonly force?: boolean }): Promise<string>;
 }
 
 const MARGIN_MS = 60_000;
 
-/** The stored login for one mailbox, and a way to get a working access token from it (refreshing, one request at a time). */
 export function createGmailTokenSource(options: GmailTokenSourceOptions): GmailTokenSource {
 	const { store, email } = options;
 	const now = options.now ?? Date.now;

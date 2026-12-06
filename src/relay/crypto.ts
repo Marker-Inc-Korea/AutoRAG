@@ -18,7 +18,6 @@ const IV_BYTES = 12;
 
 export type E2eeCryptoErrorCode = "bad_signature" | "bad_ciphertext" | "replay" | "bad_frame";
 
-/** Thrown for every cryptographic failure in the relay protocol. */
 export class E2eeCryptoError extends Error {
 	readonly code: E2eeCryptoErrorCode;
 	constructor(code: E2eeCryptoErrorCode, message: string) {
@@ -28,7 +27,6 @@ export class E2eeCryptoError extends Error {
 	}
 }
 
-/** Keys are base64url DER: SPKI for public keys, PKCS8 for private keys. */
 export interface KeyPair {
 	readonly publicKey: string;
 	readonly privateKey: string;
@@ -97,7 +95,6 @@ export function randomNonce(): string {
 	return randomBytes(16).toString("base64url");
 }
 
-/** Stable, human-comparable identifier of an identity public key (SHA-256 of its DER, hex). */
 export function fingerprint(idPub: string): string {
 	return createHash("sha256").update(Buffer.from(idPub, "base64url")).digest("hex");
 }
@@ -114,7 +111,6 @@ export function signTranscript(transcript: string, idPriv: string): string {
 	return sign(null, Buffer.from(transcript, "utf8"), privateKeyOf(idPriv)).toString("base64url");
 }
 
-/** Throws {@link E2eeCryptoError} (`bad_signature`) unless `signature` was made over `transcript` by `idPub`. */
 export function verifyTranscript(transcript: string, signature: string, idPub: string): void {
 	let ok = false;
 	try {
@@ -150,7 +146,6 @@ export interface E2eeSessionOptions {
 const aad = (sessionId: string, from: string, to: string, seq: number): Buffer =>
 	Buffer.from(`${PROTOCOL}|cipher|${sessionId}|${from}|${to}|${seq}`, "utf8");
 
-/** One direction-pair AES-256-GCM channel with a monotonic send counter and replay-protected receive counter. */
 export class E2eeSession {
 	readonly sessionId: string;
 	private readonly localId: string;
@@ -204,7 +199,6 @@ export class E2eeSession {
 	}
 }
 
-/** Builds the session for one side: the initiator sends with `i2rKey`, the responder with `r2iKey`. */
 export function createSession(
 	role: "initiator" | "responder",
 	input: { sessionId: string; localId: string; peerId: string; keys: SessionKeys },

@@ -1,20 +1,3 @@
-/**
- * Live manual QA for the wombat coding-agent-session datasource: real `wombat`, real `minsync`, and MinSync's own
- * SPLADE + Qwen3-Embedding models. Nothing is mocked and no remote embedder is contacted.
- *
- * Isolation: the run gets its own HOME, its own wombat data dir and `--source` roots pinned to fixtures, so wombat
- * never reads the operator's real agent logs and never writes `~/.wombat` or `~/.autorag`. The model cache
- * (`~/.cache/im-not-llm/models`) is linked in read-only terms: it is only read.
- *
- * It walks the user-visible path: factory-built skill -> `agent.refresh` -> SPLADE keyword, dense semantic and hybrid
- * search -> agent narrowing -> incremental append (only the new turns are embedded) -> no-op re-sync (nothing is
- * embedded) -> delete -> local-index exclusion of the mirror.
- *
- * Prerequisites: `wombat` (>= 0.1.3) and `minsync` (>= 0.7.9) on PATH or at WOMBAT_BINARY / MINSYNC_BINARY.
- *
- * Run: bun scripts/manual-qa/run-qa-wombat-live.ts
- */
-
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,7 +14,6 @@ const binaryPath = process.env.WOMBAT_BINARY ?? "wombat";
 const minsyncBinary = process.env.MINSYNC_BINARY;
 const autoragHome = join(root, "autorag-home");
 
-// Every spawned process, and the agent itself, sees only this environment.
 process.env.HOME = home;
 process.env.AUTORAG_HOME = autoragHome;
 process.env.AUTORAG_CONFIG = join(autoragHome, "config.json");
@@ -111,7 +93,6 @@ try {
 		["postgres table keeps growing even after deletes", "Autovacuum is falling behind; tune its cost limit and run VACUUM on the hot table."],
 	]);
 	codexSession("codex-sess-01", "zephyr_quasar_protocol 핸드셰이크 버그를 고쳐줘", "zephyr_quasar_protocol 타임아웃 재시도 로직을 수정했습니다.");
-	// A local document the local-file index must still own.
 	mkdirSync(join(root, "docs"), { recursive: true });
 	writeFileSync(join(root, "docs", "note.txt"), "Quarterly planning note about the warehouse move.");
 
@@ -182,14 +163,12 @@ try {
 	check("Korean query finds the Codex session", korean.results.slice(0, 3).some((result) => result.content.includes("zephyr_quasar_protocol")));
 	check("thinking blocks are never indexed", !(await search("HIDDENTHOUGHTMARKER")).results.some((result) => result.content.includes("HIDDENTHOUGHTMARKER")));
 
-	// A direct wombat run, to see each mode independently of the fallback chain.
 	const client = new WombatClient({ binaryPath, dataDir, sources: { "claude-code": [claudeRoot], codex: [codexRoot] }, env: process.env });
 	const modes = await Promise.all(
 		(["keyword", "semantic", "hybrid"] as const).map(async (mode) => [mode, await client.search(mode, "postgres autovacuum", { topK: 3 })] as const),
 	);
 	for (const [mode, result] of modes) check(`wombat --mode ${mode} answers`, result.ok && result.hits.length > 0);
 
-	// Incremental: append one turn to an existing session, add nothing else.
 	const before = await client.sync();
 	check("no-op re-sync embeds nothing", before.ok && before.data.written === 0, JSON.stringify(before.ok ? before.data : before));
 	appendFileSync(
@@ -204,13 +183,11 @@ try {
 	const unchanged = await search("baryon_lattice_cache");
 	check("incremental: the untouched turns still answer", unchanged.results[0]?.content.includes("baryon_lattice_cache") === true);
 
-	// Delete a session: it must disappear from the index.
 	rmSync(join(codexRoot, "rollout-2026-10-15T12-00-00-codex-sess-01.jsonl"));
 	await agent.refresh(true, { methods: ["datasources"] });
 	const gone = await search("zephyr_quasar_protocol");
 	check("delete: a removed session no longer answers", !gone.results.some((result) => result.content.includes("zephyr_quasar_protocol")));
 
-	// The local index still owns real documents and does not see the mirror.
 	await agent.refresh(true, { methods: ["parsed", "minsync"] }).catch(() => undefined);
 	const local = await agent.searchDocuments?.("baryon_lattice_cache", { topK: 5 }).catch(() => undefined);
 	check(

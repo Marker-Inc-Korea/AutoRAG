@@ -1,17 +1,3 @@
-/**
- * Live manual QA & E2E verification for exact-match datasource `grep` across:
- * 1. Real `wombat` binary (`wombat sync` + `wombat grep --json` + AutoRAG `WombatSkill.grep` via `grep(path="/wombat")`)
- * 2. Real `mailcrawl` CLI (`mailcrawl sync` + `mailcrawl grep --json` + AutoRAG `MailcrawlSkill.grep` via `grep(path="/mailcrawl")`)
- * 3. Real read-only SQLite sidecars (`telegram`, `discord` aliased as `nomadamas`, `slack`, `whatsapp`, `kakao`, `notion`)
- * 4. Real `ObsidianSkill` staged mirror + `ConnectorDatasourceSkill` chunk store + `/datasources` fan-out
- * 5. Full `AutoRAGAgent` session executing `grep` calls on virtual datasource paths and registering `[eN]` citations
- *
- * Isolation: every path (`AUTORAG_HOME`, `AUTORAG_CONFIG`, workspace, datasource dirs) lives
- * under a fresh temp directory. Real `~/.autorag/config.json` SHA-1 is verified unchanged before and after.
- *
- * Run: bun scripts/manual-qa/run-qa-datasource-grep-live.ts
- */
-
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -65,7 +51,6 @@ const wombatBin = process.env.WOMBAT_BIN ?? "wombat";
 const mailcrawlCli = process.env.MAILCRAWL_CLI;
 
 try {
-	// 1. Live wombat binary sync + grep
 	const wombatData = join(tmpRoot, "wombat-data");
 	const claudeSessions = join(tmpRoot, "claude-sessions/proj-qa");
 	mkdirSync(claudeSessions, { recursive: true });
@@ -136,7 +121,6 @@ try {
 		check("wombat binary present", false, `missing ${wombatBin}`);
 	}
 
-	// 2. Live mailcrawl CLI sync + grep
 	const mailData = join(tmpRoot, "mailcrawl-data");
 	const fixturePath = join(tmpRoot, "mail-fixture.json");
 	writeFileSync(
@@ -191,7 +175,6 @@ try {
 		);
 	}
 
-	// 3. Read-only SQLite sidecar archives (Telegram, Discord aliased as nomadamas, Notion)
 	const tgDbPath = join(tmpRoot, "telecrawl.db");
 	{
 		const db = new DatabaseSync(tgDbPath);
@@ -232,7 +215,6 @@ try {
 		db.close();
 	}
 
-	// 4. Full AutoRAGAgent session executing `grep` on `/wombat`, `/mailcrawl`, `/telegram`, `/nomadamas`, `/notion`, `/datasources`
 	const wombatSkill = new WombatSkill({
 		dataDir: wombatData,
 		binaryPath: wombatBin,
@@ -362,7 +344,6 @@ try {
 		reg.unregister();
 	}
 
-	// 5. Read-only live probe on real host archives (zero writes, strictly read-only)
 	const realWombatMirror = join(homedir(), ".wombat", "mirror");
 	if (existsSync(realWombatMirror) && wombatHasGrep) {
 		const t0 = Date.now();

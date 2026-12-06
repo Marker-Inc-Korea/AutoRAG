@@ -20,10 +20,6 @@ export interface SystemPromptConfig {
 	memoryEntries?: readonly unknown[];
 	datasourceSkills?: readonly DatasourceAgentSkill[];
 	retrievedContentGuard?: boolean;
-	/**
-	 * The `## Subagents` section for host-registered subagents (see `buildSubagentsPrompt`). Built once per agent
-	 * and identical every turn; omitted (the prompt is unchanged) when the host registers none.
-	 */
 	subagentsSection?: string;
 }
 
@@ -72,7 +68,6 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 		const utilGroup = pick(["web_search", "web_fetch", "calculator", "jev", "ask_user", "revise_answer"]);
 		const opsGroup = pick(["manage_automations", "manage_ltr"]);
 		const messagingGroup = pick(["send_message"]);
-		// `subagent` gets its own section below rather than a line among the additional tools.
 		const known = new Set([
 			...searchGroup,
 			...perDatasource,

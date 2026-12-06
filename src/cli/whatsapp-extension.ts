@@ -1,10 +1,5 @@
 import { DefaultPackageManager, getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 
-/**
- * The most-installed pi package that drives a session from WhatsApp (QR pairing, allow-listed
- * contacts/groups, inbound messages become prompts, assistant replies go back). Pinned so a
- * published update never changes what runs unattended.
- */
 export const WHATSAPP_PI_SOURCE = "npm:whatsapp-pi@1.0.70";
 
 export interface WhatsAppExtension {
@@ -14,7 +9,6 @@ export interface WhatsAppExtension {
 
 export interface WhatsAppExtensionInput {
 	readonly flags: Readonly<Record<string, string | boolean | undefined>>;
-	/** Installs (if missing) the pi package sources and returns their extension entry files. */
 	readonly resolveSources?: (sources: string[]) => Promise<string[]>;
 	readonly cwd?: string;
 }
@@ -30,10 +24,6 @@ async function installWithPi(cwd: string, sources: string[]): Promise<string[]> 
 	return resolved.extensions.filter((entry) => entry.enabled).map((entry) => entry.path);
 }
 
-/**
- * Resolves `autorag tui --whatsapp [--whatsapp-group JID]` into the extension entry files and flag
- * values the interactive session loads, or `undefined` when WhatsApp control was not requested.
- */
 export async function resolveWhatsAppExtension(input: WhatsAppExtensionInput): Promise<WhatsAppExtension | undefined> {
 	const group = input.flags["whatsapp-group"];
 	if (input.flags.whatsapp !== true) {

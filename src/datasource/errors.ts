@@ -1,13 +1,3 @@
-/**
- * Datasource retrieval errors.
- *
- * A CLI-backed datasource that cannot answer must say why. Its retrieval method
- * throws this error instead of returning an empty result set, so the retrieval
- * pipeline reports the surface as unsearched and hands the operator the CLI's
- * own words: failure kind, exit status, and stderr verbatim.
- */
-
-/** The failure payload every datasource CLI client returns (lazykatok, discrawl, mailcrawl, …). */
 export interface DatasourceCliFailure {
 	readonly reason: string;
 	readonly stderr?: string;
@@ -15,7 +5,6 @@ export interface DatasourceCliFailure {
 	readonly code?: number | null;
 }
 
-/** Error thrown by a datasource retrieval method when its CLI failed. */
 export class DatasourceCliError extends Error {
 	readonly datasourceId: string;
 	readonly command: string;
@@ -37,7 +26,6 @@ export class DatasourceCliError extends Error {
 	}
 }
 
-/** Build the error a datasource retrieval method throws for a failed CLI call. */
 export function datasourceCliError(
 	datasourceId: string,
 	command: string,

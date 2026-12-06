@@ -1,34 +1,27 @@
 import type { ExtensionFactory, ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 
-/** Where pi shows the progress widget: its own slot above the editor, where the submitted question lands. */
 export const SEARCH_PROGRESS_WIDGET_KEY = "autorag-search-progress";
 
-/** Frame interval of the spinner and of the elapsed-time redraw. */
 const REFRESH_INTERVAL_MS = 100;
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
-/** Header plus step lines; keeps the widget from pushing the chat out of a short terminal. */
 const MAX_LINES = 8;
 
 export type SearchProgressStatus = "running" | "done" | "failed";
 
-/** One unit of work the search is doing (routing, one retrieval source, a model phase, …). */
 export interface SearchProgressStep {
 	readonly id: string;
 	readonly label: string;
 	readonly status: SearchProgressStatus;
-	/** Outcome text: the result count, the route, or the failure's own message. */
 	readonly detail?: string;
 	readonly startedAt: number;
 	readonly endedAt?: number;
 }
 
-/** An immutable view of the running search, handed to subscribers on every change. */
 export interface SearchProgressSnapshot {
 	readonly active: boolean;
 	readonly query: string;
 	readonly startedAt: number;
-	/** A model turn streams: pi's own working loader is on screen then. */
 	readonly modelStreaming: boolean;
 	readonly steps: readonly SearchProgressStep[];
 }
@@ -40,7 +33,6 @@ interface MutableStep {
 	detail?: string;
 	startedAt: number;
 	endedAt?: number;
-	/** Concurrent tracked jobs (one per search query) still in flight on this step. */
 	pending: number;
 	successes: number;
 	failures: number;
@@ -49,24 +41,15 @@ interface MutableStep {
 	firstError?: string;
 }
 
-/** Options of {@link SearchProgressTracker.track}. */
 export interface TrackOptions<T> {
-	/** How many hits a settled job returned; the step reports the sum. */
 	readonly count?: (value: T) => number;
 }
 
-/**
- * What the running search is doing right now, in the user's terms. The agent
- * reports into it; the TUI renders it so a silent first retrieval is visibly
- * alive. Reports outside a begun search are ignored, so the library path
- * (`searchDocuments()` with no UI) pays nothing.
- */
 export class SearchProgressTracker {
 	private active = false;
 	private query = "";
 	private startedAt = 0;
 	private modelStreaming = false;
-	/** Bumped by every {@link begin}: a job that settles after its search ended must not touch the next one. */
 	private run = 0;
 	private steps: MutableStep[] = [];
 	private readonly listeners = new Set<(snapshot: SearchProgressSnapshot) => void>();
@@ -100,7 +83,6 @@ export class SearchProgressTracker {
 		this.emit();
 	}
 
-	/** Starts (or restarts) a step that the caller closes with {@link endStep}. */
 	beginStep(id: string, label: string): void {
 		if (!this.active) return;
 		this.open(id, label);
@@ -118,10 +100,6 @@ export class SearchProgressTracker {
 		this.emit();
 	}
 
-	/**
-	 * Removes a step that turned out not to belong to this search: speculative work whose branch was not taken.
-	 * A job still running under that id settles into nothing, so the step does not come back.
-	 */
 	discardStep(id: string): void {
 		if (!this.active) return;
 		const index = this.steps.findIndex((entry) => entry.id === id);
@@ -130,11 +108,6 @@ export class SearchProgressTracker {
 		this.emit();
 	}
 
-	/**
-	 * Runs `work` as step `id`: running while it is in flight, done with
-	 * `detail(value)` when it resolves, failed with the error's own message when
-	 * it rejects (the rejection still propagates).
-	 */
 	async step<T>(
 		id: string,
 		label: string,
@@ -153,11 +126,6 @@ export class SearchProgressTracker {
 		}
 	}
 
-	/**
-	 * Follows one job as part of step `id`. Jobs sharing an id (the same source
-	 * searched for several queries) form one step that ends when the last one
-	 * settles. The job's result and rejection pass through untouched.
-	 */
 	track<T>(id: string, label: string, work: Promise<T>, options: TrackOptions<T> = {}): Promise<T> {
 		if (!this.active) return work;
 		const run = this.run;
@@ -224,7 +192,6 @@ export class SearchProgressTracker {
 		};
 	}
 
-	/** Notified after every change. Not called on subscribe: read {@link snapshot} for the current state. */
 	subscribe(listener: (snapshot: SearchProgressSnapshot) => void): () => void {
 		this.listeners.add(listener);
 		return () => {
@@ -234,7 +201,6 @@ export class SearchProgressTracker {
 
 	private open(id: string, label: string, tracked = false): MutableStep {
 		const existing = this.steps.find((entry) => entry.id === id);
-		// A tracked step that is still running keeps collecting jobs; anything else starts over.
 		if (existing !== undefined && tracked && existing.status === "running") return existing;
 		const fresh: MutableStep = {
 			id,
@@ -259,14 +225,12 @@ export class SearchProgressTracker {
 	}
 }
 
-/** `7s` under a minute, `1:01` after. */
 export function formatElapsed(ms: number): string {
 	const seconds = Math.max(0, Math.floor(ms / 1000));
 	if (seconds < 60) return `${seconds}s`;
 	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/** Colour hooks for {@link renderSearchProgress}; pi's theme supplies them, tests pass identity. */
 export interface SearchProgressPalette {
 	readonly accent: (text: string) => string;
 	readonly muted: (text: string) => string;
@@ -274,11 +238,6 @@ export interface SearchProgressPalette {
 	readonly error: (text: string) => string;
 }
 
-/**
- * The widget's lines at time `now`. Pure so the TUI and the tests render the
- * same thing: a spinner header with the elapsed time, then one line per step.
- * More steps than fit keep every running step and the newest finished ones.
- */
 export function renderSearchProgress(
 	snapshot: SearchProgressSnapshot,
 	now: number,
@@ -323,11 +282,6 @@ export function renderSearchProgress(
 	return lines.map((line) => truncateToWidth(line, width));
 }
 
-/**
- * Binds the tracker to pi's widget slot: the widget appears when a search
- * begins and disappears when it ends. `isCurrent` lets a replaced session's
- * late notifications be dropped.
- */
 export function bindSearchProgressWidget(
 	ui: Pick<ExtensionUIContext, "setWidget">,
 	tracker: SearchProgressTracker,
@@ -348,7 +302,6 @@ export function bindSearchProgressWidget(
 				success: (text) => theme.fg("success", text),
 				error: (text) => theme.fg("error", text),
 			};
-			// pi redraws only on events; a search that is merely waiting emits none, so tick.
 			const timer = setInterval(() => tui.requestRender(), REFRESH_INTERVAL_MS);
 			timer.unref();
 			const unsubscribe = tracker.subscribe(() => tui.requestRender());
@@ -374,11 +327,6 @@ export function bindSearchProgressWidget(
 	};
 }
 
-/**
- * pi extension that shows the tracker as a widget while a search runs. The
- * widget slot is rebound on every `session_start` (resume, `/new`, fork) and
- * released on shutdown, so a replaced session is never written to.
- */
 export function createSearchProgressExtension(
 	tracker: SearchProgressTracker,
 	interruptKey: () => string,
@@ -393,7 +341,6 @@ export function createSearchProgressExtension(
 			release?.();
 			release = undefined;
 		});
-		// pi's own working loader owns the screen while a model turn streams.
 		pi.on("agent_start", () => tracker.setModelStreaming(true));
 		pi.on("agent_end", () => tracker.setModelStreaming(false));
 	};

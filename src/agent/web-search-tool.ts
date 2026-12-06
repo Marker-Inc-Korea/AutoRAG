@@ -1,14 +1,3 @@
-/**
- * `web_search` agent tool — internet web search for the librarian agent.
- *
- * LLM-facing wrapper around the oh-my-pi-style provider chain in
- * `src/web/search/`: credential-free end to end (model-native search on the
- * agent's own model credential, Parallel's keyless MCP, DuckDuckGo, then
- * the anonymous Perplexity ask endpoint and the other scraped engines), where quota/auth/bot
- * failures automatically fall back down the chain. The model only supplies
- * `query` plus optional hints; provider selection and credentials are never
- * exposed through tool arguments.
- */
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { WEB_SEARCH_TOOL_DESCRIPTION } from "../web/search/format.ts";
@@ -34,19 +23,10 @@ const webSearchSchema = Type.Object({
 });
 
 export interface WebSearchToolOptions {
-	/** Force one provider (default: walk the configured chain). */
 	readonly provider?: SearchProviderId;
-	/** Prioritize these providers; unlisted providers keep their built-in relative order. */
 	readonly order?: readonly SearchProviderId[];
-	/** Providers never used by web search, including fallbacks. */
 	readonly exclude?: readonly SearchProviderId[];
-	/** Per-provider transport hard timeout in seconds (default 60, max 300). */
 	readonly timeoutSeconds?: number;
-	/**
-	 * Agent model credential for the model-native providers, read per call so
-	 * the tool follows its own agent's session model and never another
-	 * agent's. Returning undefined leaves the env-key fallback in charge.
-	 */
 	readonly modelAuth?: () => ModelNativeSearchAuth | undefined;
 }
 
@@ -81,9 +61,6 @@ export function createWebSearchTool(
 					},
 				};
 			}
-			// The model never picks a provider: routing always goes through the
-			// auto chain (a forced provider remains an operator-only config
-			// option), so quota/auth/challenge failures always fall back.
 			const forcedProvider = options.provider;
 			const result = await executeWebSearch(
 				{
@@ -96,8 +73,6 @@ export function createWebSearchTool(
 				{
 					signal,
 					timeoutMs: options.timeoutSeconds !== undefined ? options.timeoutSeconds * 1_000 : undefined,
-					// Routing and credentials stay on this tool instance: two
-					// agents in one process must not rewrite each other's chain.
 					...(options.order !== undefined ? { order: options.order } : {}),
 					...(options.exclude !== undefined ? { exclude: options.exclude } : {}),
 					...(options.modelAuth?.() !== undefined ? { modelAuth: options.modelAuth() } : {}),

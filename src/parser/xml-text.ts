@@ -14,11 +14,9 @@ const MAX_XML_BYTES = 5_000_000;
 const MAX_TEXT_CHUNKS = 20_000;
 
 export interface ZipXmlReadOptions {
-	/** Matching entries allowed before the archive is rejected. Default {@link MAX_XML_FILES}. */
 	readonly maxFiles?: number;
 }
 
-/** The XML of every archive entry whose name matches, in natural name order, under the archive budgets. */
 export async function readZipXmlFiles(
 	bytes: Uint8Array,
 	pathPattern: RegExp,
@@ -49,7 +47,6 @@ export async function readZipXmlFiles(
 	return parts;
 }
 
-/** The text chunks of every matching entry, each entry's chunks kept together under its name. */
 export async function readZipXmlTextParts(
 	bytes: Uint8Array,
 	pathPattern: RegExp,

@@ -1,17 +1,3 @@
-/**
- * Live manual QA for parsed-mirror `grep` and `read` (Option A).
- *
- * Uses a real mixed-format corpus (PDF, DOCX, XLSX, PPTX, TXT), real `kordoc`/parser
- * refresh, real `minsync` staging/indexing, real `rg`, and the real `AutoRAGAgent`
- * session with the parsed-mirror extension wired in.
- *
- * Isolation: every path (`AUTORAG_HOME`, `AUTORAG_CONFIG`, workspace, corpus) lives
- * under a fresh temp directory, and the real `~/.autorag/config.json` hash is checked
- * before and after.
- *
- * Run: bun scripts/manual-qa/run-qa-parsed-mirror-grep-live.ts
- */
-
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";

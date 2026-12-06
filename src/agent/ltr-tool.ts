@@ -28,12 +28,9 @@ const manageLtrSchema = Type.Object({
 	),
 });
 
-/** What the tool needs from the agent's host: where state lives, how to save settings, how to train. */
 export interface LtrToolHost {
 	readonly memoryPath: string;
-	/** The `ltr` settings in effect. */
 	settings(): LtrSettings | undefined;
-	/** Persist a settings change and return the new `ltr` settings; throws when the session has no config file. */
 	update(patch: LtrPatch): LtrSettings;
 	train(): Promise<TrainResult>;
 }

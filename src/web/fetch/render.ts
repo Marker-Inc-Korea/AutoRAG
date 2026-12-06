@@ -1,13 +1,4 @@
-/**
- * renderUrl — the full URL-fetch/render pipeline — ported from oh-my-pi's
- * `packages/coding-agent/src/tools/fetch.ts` (MIT licensed).
- *
- * Special site handlers (step 1), images, sqlite, archives, and notebooks
- * are NOT ported. Binary payloads (zip, pdf, etc.) return a textual binary
- * notice. The markit conversion step uses AutoRAG's parser registry for
- * PDF/DOCX/PPTX/XLSX; EPUB and other unsupported types fall through to the
- * binary-notice fallback.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 
 import { convertBinaryPayload, fetchBinary } from "./convert.ts";
 import { extractDocumentLinks, formatJson, parseAlternateLinks, parseFeedToMarkdown } from "./feeds.ts";
@@ -32,7 +23,6 @@ export interface RenderUrlOptions {
 	jinaApiKey?: string;
 }
 
-/** MIME types that are always binary (never text-renderable). */
 const BINARY_MIMES = new Set([
 	"application/zip",
 	"application/x-zip-compressed",
@@ -65,9 +55,6 @@ function formatBytes(bytes: number): string {
 	return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
-/**
- * Fetch and render a URL to markdown or text.
- */
 export async function renderUrl(url: string, options: RenderUrlOptions = {}): Promise<RenderResult> {
 	const { timeoutSeconds = 30, raw = false, signal, fetch: fetchImpl, firecrawlApiKey, jinaApiKey } = options;
 
@@ -79,10 +66,8 @@ export async function renderUrl(url: string, options: RenderUrlOptions = {}): Pr
 		throw new Error("aborted");
 	}
 
-	// Step 0: Normalize URL
 	url = normalizeUrl(url);
 
-	// Step 2: Fetch page
 	const load = (target: string, extra: { headers?: Record<string, string> } = {}) =>
 		loadPage(target, { timeout, signal, ...(fetchImpl ? { fetch: fetchImpl } : {}), ...extra });
 
@@ -125,7 +110,6 @@ export async function renderUrl(url: string, options: RenderUrlOptions = {}): Pr
 	const mime = normalizeMime(response.contentType);
 	const extHint = getExtensionHint(finalUrl);
 
-	// Step 3: Handle convertible binary files (PDF, DOCX, etc.)
 	if (!raw && isConvertible(mime, extHint)) {
 		const binary = await fetchBinary(finalUrl, timeout, signal, fetchImpl);
 		if (binary.ok) {
@@ -157,7 +141,6 @@ export async function renderUrl(url: string, options: RenderUrlOptions = {}): Pr
 		}
 	}
 
-	// Step 3b: Binary notice for binary content (non-convertible or conversion-failed)
 	const looksBinary = sampleLooksBinary(rawContent) || BINARY_MIMES.has(mime);
 	if (looksBinary) {
 		const output = finalizeOutput(buildBinaryNotice(finalUrl, mime));
@@ -173,14 +156,12 @@ export async function renderUrl(url: string, options: RenderUrlOptions = {}): Pr
 		};
 	}
 
-	// Step 4: Handle non-HTML text content
 	const isHtml = mime.includes("html") || mime.includes("xhtml");
 	const isJson = mime.includes("json");
 	const isXml = mime.includes("xml") && !isHtml;
 	const isText = mime.includes("text/plain") || mime.includes("text/markdown");
 	const isFeed = mime.includes("rss") || mime.includes("atom") || mime.includes("feed");
 
-	// Raw mode: return the response body verbatim
 	if (raw) {
 		const output = finalizeOutput(rawContent);
 		return {
@@ -238,9 +219,7 @@ export async function renderUrl(url: string, options: RenderUrlOptions = {}): Pr
 		};
 	}
 
-	// Step 5: For HTML, try digestible formats first
 	if (isHtml && !raw) {
-		// 5A: Check for page-specific markdown alternate
 		const alternates = parseAlternateLinks(rawContent, finalUrl);
 		const markdownAlt = alternates.find((alt) => alt.endsWith(".md") || alt.includes("markdown"));
 		if (markdownAlt) {
@@ -262,7 +241,6 @@ export async function renderUrl(url: string, options: RenderUrlOptions = {}): Pr
 			}
 		}
 
-		// 5B: Try URL.md suffix
 		const mdSuffix = await tryMdSuffix(finalUrl, timeout, signal, fetchImpl);
 		if (mdSuffix) {
 			notes.push("Found .md suffix version");
@@ -279,7 +257,6 @@ export async function renderUrl(url: string, options: RenderUrlOptions = {}): Pr
 			};
 		}
 
-		// 5C: Content negotiation
 		const negotiated = await tryContentNegotiation(url, timeout, signal, fetchImpl);
 		if (negotiated) {
 			notes.push(`Content negotiation returned ${negotiated.type}`);
@@ -296,7 +273,6 @@ export async function renderUrl(url: string, options: RenderUrlOptions = {}): Pr
 			};
 		}
 
-		// 5D: Check for feed alternates
 		const feedAlternates = alternates.filter((alt) => !alt.endsWith(".md") && !alt.includes("markdown"));
 		for (const altUrl of feedAlternates.slice(0, 2)) {
 			const resolved = altUrl.startsWith("http") ? altUrl : new URL(altUrl, finalUrl).href;
@@ -322,7 +298,6 @@ export async function renderUrl(url: string, options: RenderUrlOptions = {}): Pr
 			throw new Error("aborted");
 		}
 
-		// 5E: Render HTML via the reader-backend chain
 		const htmlResult = await renderHtmlToText(finalUrl, rawContent, {
 			timeoutSeconds: timeout,
 			signal,
@@ -362,7 +337,6 @@ export async function renderUrl(url: string, options: RenderUrlOptions = {}): Pr
 			};
 		}
 
-		// Step 6: If rendered output is low quality, try more targeted fallbacks
 		if (isLowQualityOutput(htmlResult.content)) {
 			const docLinks = extractDocumentLinks(rawContent, finalUrl);
 			if (docLinks.length > 0) {
@@ -427,7 +401,6 @@ export async function renderUrl(url: string, options: RenderUrlOptions = {}): Pr
 		};
 	}
 
-	// Fallback: return raw content
 	const output = finalizeOutput(rawContent);
 	return {
 		url,

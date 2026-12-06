@@ -8,7 +8,6 @@ export interface CommandResult {
 	readonly code: number | null;
 }
 
-/** Runs a program with no shell. `input` goes to its stdin. A missing program rejects with `code: "ENOENT"`. */
 export type CommandRunner = (
 	command: string,
 	args: readonly string[],

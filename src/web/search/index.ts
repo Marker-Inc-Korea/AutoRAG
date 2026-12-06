@@ -1,16 +1,4 @@
-/**
- * Unified Web Search execution.
- *
- * Walks the configured provider chain with automatic fallback (quota,
- * auth, bot-challenge, and transport failures advance to the next provider),
- * post-filters results against structured query constraints, and formats the
- * winning response for LLM consumption.
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT) `web/search/index.ts`,
- * adapted to AutoRAG: credentials come from environment variables (see
- * `credentials.ts`), ordering/exclusion come from `provider.ts` setters
- * instead of a settings singleton, and there is no TUI rendering layer.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 import { formatForLLM, hasRenderableSearchContent, WEB_SEARCH_SYSTEM_PROMPT } from "./format.ts";
 import type { ModelNativeSearchAuth } from "./model-auth.ts";
 import {
@@ -54,27 +42,12 @@ export interface WebSearchExecuteResult {
 
 export interface WebSearchExecuteOptions {
 	signal?: AbortSignal;
-	/** Per-provider transport hard timeout in milliseconds (default 60s, capped at 300s). */
 	timeoutMs?: number;
-	/**
-	 * Budget for the whole fallback chain in milliseconds (default: twice the
-	 * per-provider timeout). Without it a chain of stalled providers costs one
-	 * per-provider timeout each and the tool call looks hung.
-	 */
 	totalTimeoutMs?: number;
-	/** Prioritized providers for this request; unlisted providers keep their built-in order. */
 	order?: readonly SearchProviderId[];
-	/** Providers this request must never use, including fallbacks. */
 	exclude?: readonly SearchProviderId[];
-	/** Agent model credential for the model-native providers (per request, never global). */
 	modelAuth?: ModelNativeSearchAuth;
-	/** Transport injection for tests/proxies; forwarded to providers that accept it. */
 	fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
-	/**
-	 * Called with the sources that survived filtering, just before formatting.
-	 * Returns one label per source (e.g. an evidence id) that replaces its
-	 * positional `[n]` in the output the model reads.
-	 */
 	labelSources?: (sources: readonly SearchSource[]) => readonly string[];
 }
 
@@ -85,7 +58,6 @@ function resolveTimeoutMs(timeoutMs: number | undefined): number {
 	return Math.min(timeoutMs, MAX_WEB_SEARCH_TIMEOUT_SECONDS * 1_000);
 }
 
-/** The whole chain gets twice one provider's budget unless the caller sets its own. */
 const TOTAL_TIMEOUT_MULTIPLIER = 2;
 
 function resolveTotalTimeoutMs(totalTimeoutMs: number | undefined, perProviderMs: number): number {
@@ -95,7 +67,6 @@ function resolveTotalTimeoutMs(totalTimeoutMs: number | undefined, perProviderMs
 	return totalTimeoutMs;
 }
 
-/** Execute a web search through the provider fallback chain. */
 export async function executeWebSearch(
 	params: WebSearchQueryParams,
 	options: WebSearchExecuteOptions = {},
@@ -107,8 +78,6 @@ export async function executeWebSearch(
 	if (explicitProvider && explicitProvider !== "auto") {
 		candidates = [{ id: explicitProvider, explicit: true }];
 	} else {
-		// `auto` and the default both walk the caller's chain;
-		// exclusions still apply.
 		candidates = resolveProviderCandidates(routing);
 	}
 
@@ -134,8 +103,6 @@ export async function executeWebSearch(
 		}
 		try {
 			provider = await getSearchProvider(candidate.id);
-			// Plain-object providers (test fakes, host embeddings) may skip the
-			// `isExplicitlyAvailable` override; it defaults to `isAvailable`.
 			const available = candidate.explicit
 				? ((await provider.isExplicitlyAvailable?.(availabilityContext)) ??
 					(await provider.isAvailable(availabilityContext)))
@@ -166,10 +133,6 @@ export async function executeWebSearch(
 				...(options.exclude !== undefined ? { excludedProviders: options.exclude } : {}),
 			});
 
-			// Lenient constraint pass over whatever the provider returned: enforce
-			// site:/inurl:/intitle:/filetype:/date directives the provider could
-			// not (or only partially) honor natively, relaxing any dimension that
-			// would wipe out every result. Citations/answer text stay untouched.
 			let finalResponse = response;
 			const constraintNotes: string[] = [];
 			if (parsedQuery.hasConstraints && response.sources.length > 0) {
@@ -193,8 +156,6 @@ export async function executeWebSearch(
 				details: { response: finalResponse },
 			};
 		} catch (error) {
-			// Surface user-initiated cancellation immediately so the caller sees
-			// a clean abort instead of a generic "all providers failed" message.
 			if (signal?.aborted) {
 				throw new DOMException("The operation was aborted.", "AbortError");
 			}

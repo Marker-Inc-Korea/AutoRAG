@@ -19,20 +19,11 @@ import {
 	parseLedgerEntries,
 } from "./evidence-ledger.ts";
 
-/** The part of pi's session manager the ledger is rebuilt from. */
 interface SessionEntries {
 	getBranch(): SessionEntry[];
 	getEntries(): SessionEntry[];
 }
 
-/**
- * Rebuild `ledger`, `numbers`, and `queries` for the conversation branch `session` is on.
- * Evidence and result numbers from other branches stay out of reach (their
- * transcripts are not in context), but their ids and numbers still count: new
- * evidence and new results never reuse one issued anywhere in the conversation.
- * What the user typed follows the branch exactly: a query typed on a branch the
- * user left is not part of the conversation in view.
- */
 export function restoreConversationState(
 	ledger: EvidenceLedger,
 	numbers: CitationNumbers,
@@ -64,16 +55,6 @@ export function restoreConversationState(
 	queries.restore(queriesOnBranch);
 }
 
-/**
- * pi extension that keeps the conversation's evidence ledger, result numbers,
- * and typed queries in the session file, next to the transcript that shows the
- * model its `[eN]` ids and the user its `[n]` results. Evidence is appended as
- * the tools return it, result numbers as answers are derived, and queries as
- * they are typed; switching, resuming, forking, or navigating the session tree
- * rebuilds all three from the branch now in view. An id the model saw therefore
- * resolves, and an id or result number is never reissued, whatever turns, tool
- * calls, resumes, or restarts happened in between.
- */
 export function createEvidencePersistence(
 	ledger: EvidenceLedger,
 	numbers: CitationNumbers,

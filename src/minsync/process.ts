@@ -12,12 +12,6 @@ export interface ProcessResult {
 	readonly timedOut?: boolean;
 }
 
-/**
- * Grace between the polite SIGTERM to the process group and the SIGKILL that
- * follows when something in the tree ignores it. Long enough for MinSync to
- * release its `.minsync/lock` on a graceful stop, short enough that an abort
- * never leaves a caller waiting on a wedged descendant.
- */
 const TERMINATE_GRACE_MS = 5_000;
 
 export function spawnProcess(
@@ -31,7 +25,6 @@ export function spawnProcess(
 		readonly onStdoutLine?: (line: string) => void;
 	} = {},
 ): Promise<ProcessResult> {
-	// Executor form: the ES2022 lib this package targets has no Promise.withResolvers.
 	return new Promise((resolve, reject) => {
 		const { signal } = options;
 		if (signal?.aborted) {
@@ -43,9 +36,6 @@ export function spawnProcess(
 		const child = spawn(portable.command, [...portable.args], {
 			cwd,
 			...(options.env === undefined ? {} : { env: options.env }),
-			// POSIX: lead a process group so terminateProcessTree reaches every
-			// descendant with kill(-pid). Windows: keep the parent/child chain
-			// that `taskkill /t` walks.
 			detached: posix,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
@@ -82,7 +72,6 @@ export function spawnProcess(
 						terminate();
 					}, options.timeoutMs)
 				: undefined;
-		// The caller gave up on the result: stop the process tree instead of letting it run on.
 		signal?.addEventListener("abort", terminate, { once: true });
 		const settle = (): void => {
 			clearTimeout(timer);

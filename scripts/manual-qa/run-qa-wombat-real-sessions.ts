@@ -1,17 +1,3 @@
-/**
- * Manual QA of the wombat datasource against the operator's REAL coding-agent sessions, through the AutoRAG agent.
- *
- * Isolation: wombat gets its own data dir (`WOMBAT_QA_DATA_DIR`, already indexed with
- * `wombat --data-dir <dir> sync --index`), so `~/.wombat` is neither read nor written. The AutoRAG config is a temp
- * file; `~/.autorag` is never touched. Session logs are only read.
- *
- * It checks, in order: the datasource is listed and has retrieval methods; every configured retrieval path
- * (`search_all_documents`, the single-datasource tool, the three wombat modes) finds the same real session by a phrase
- * taken from it; hits carry the session label and an opaque source; and, with a decision model signed in, Jev's
- * datasource check picks wombat for a question about a past session and skips it for an unrelated one.
- *
- * Run: WOMBAT_BINARY=... WOMBAT_QA_DATA_DIR=/tmp/wqa/data bun scripts/manual-qa/run-qa-wombat-real-sessions.ts [--jev]
- */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,7 +36,6 @@ try {
 	const listed = agent.listDatasources();
 	check("wombat is a configured datasource", listed.map((entry) => entry.datasourceId).includes("wombat"));
 
-	// Real queries: take a distinctive turn from the index itself, so the expected session is known.
 	const client = new WombatClient({ binaryPath, dataDir });
 	const probes = [
 		"release patch main sync",
@@ -93,7 +78,6 @@ try {
 		);
 	}
 
-	// Meaning-based: no keyword from the session appears in the question.
 	const semantic = await agent.searchSingleDatasourceDocuments("wombat", "how did we ship a new version of the tool", {
 		topK: 8,
 	});
@@ -107,8 +91,6 @@ try {
 	);
 
 	if (withJev) {
-		// The operator's real setup always has other datasources, and a lone candidate is judged against nothing, so the
-		// check runs wombat next to two realistic decoys and reports each probability.
 		const wombat = listed.find((entry) => entry.datasourceId === "wombat");
 		if (wombat === undefined) throw new Error("wombat is not listed");
 		const candidates = [

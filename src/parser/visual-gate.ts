@@ -15,28 +15,17 @@ import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
 import { isStandaloneImagePath } from "./image-metadata.ts";
 import type { VisualImageMimeType } from "./page-render.ts";
 
-/** Default calibrated probability cutoff for escalating a page to `vlm` or `ocr` extraction. */
 export const DEFAULT_VISUAL_GATE_THRESHOLD = 0.6;
 
-/** Prompt revision baked into the gate fingerprint so prompt updates invalidate stale decisions. */
 const VISUAL_GATE_PROMPT_VERSION = "v3-3way-images";
 
-/** Route chosen by the vision decision gate for one page. */
 export type VisualPageRoute = "vlm" | "ocr" | "plain";
 
-/** Maximum characters of base-extracted page text sent alongside the page image to keep state compact. */
 const MAX_STATE_TEXT_CHARS = 4_000;
 
-/** One attempt timeout for a visual decision call. */
 const VISUAL_GATE_TIMEOUT_MS = 20_000;
 const VISUAL_GATE_MAX_RETRIES = 2;
 
-/**
- * Vision-capable default decision model per provider. Every entry here accepts image input
- * (`input: ["text", "image"]`) and answers typed yes/no questions over a page image + text state.
- * Defaults match AutoRAG's unified decision model (`jev`), keeping Jev (`jev-1.13` / `typesafe/jev-1.13`)
- * as the single default across both search routing and visual-rich page gating.
- */
 export const VISION_DECISION_PROVIDER_DEFAULT_MODELS: Readonly<Record<string, string>> = {
 	openrouter: "typesafe/jev-1.13",
 	openai: "gpt-6-luna",
@@ -46,7 +35,6 @@ export const VISION_DECISION_PROVIDER_DEFAULT_MODELS: Readonly<Record<string, st
 	dazzi: "jev-1.13",
 };
 
-/** Provider resolution order when no explicit visual gate backend is named (matches DECISION_PROVIDER_ORDER, Jev first). */
 export const VISION_DECISION_PROVIDER_ORDER: readonly string[] = [
 	"openrouter",
 	"openai",
@@ -55,7 +43,6 @@ export const VISION_DECISION_PROVIDER_ORDER: readonly string[] = [
 	BIVIA_PROVIDER_ID,
 ];
 
-/** True when a pi-ai classifier model declares image input support. */
 export function isVisionDecisionModel(model: Pick<ClassifierModel<ClassifierApi>, "input">): boolean {
 	return model.input.includes("image");
 }
@@ -64,47 +51,32 @@ export interface VisualGateInput {
 	readonly virtualPath: string;
 	readonly page: number;
 	readonly image: { readonly data: Uint8Array; readonly mimeType: VisualImageMimeType };
-	/** Base parser's extracted text for this page, if available. */
 	readonly extractedText?: string;
 	readonly signal?: AbortSignal;
 }
 
 export interface VisualGateVerdict {
-	/** 3-way route: `vlm` (genuinely visually rich), `ocr` (scanned/handwritten/missing text), or `plain` (base parser is enough). */
 	readonly route: VisualPageRoute;
-	/** True when `route` is `vlm` or `ocr` (i.e. this page needs a visual/OCR enrichment entry). */
 	readonly visuallyRich: boolean;
-	/** Probability of the chosen route (or P(escalate) when routed to `vlm`/`ocr`), in [0, 1]. */
 	readonly probability: number;
-	/** Per-route probability distribution when returned by the decision model. */
 	readonly probabilities?: Readonly<Record<VisualPageRoute, number>>;
 	readonly model: string;
 	readonly backend: string;
 }
 
-/** Gate deciding whether a rendered document page needs VLM/OCR visual enrichment. */
 export interface VisualPageGate {
-	/** Stable identity string for incremental page caching. */
 	readonly fingerprint: string;
 	judge(input: VisualGateInput): Promise<VisualGateVerdict>;
 }
 
 export interface VisualGateOptions {
-	/** Decision backend id: `bivia`, `openrouter`, `openai`, `typesafe`, `cloudflare-workers-ai`, or `dazzi`. */
 	readonly backend?: string;
-	/** Decision model id within `backend`. Defaults to {@link VISION_DECISION_PROVIDER_DEFAULT_MODELS}. */
 	readonly model?: string;
-	/** Escalate pages whose P(visually_rich) >= threshold. Default {@link DEFAULT_VISUAL_GATE_THRESHOLD}. */
 	readonly threshold?: number;
-	/** Optional inherited `jev` config used when `backend` is omitted and the inherited backend supports vision. */
 	readonly inheritedJev?: { readonly backend?: string; readonly model?: string };
-	/** Programmatic runtime seam (tests / shared runtime). */
 	readonly runtime?: DecisionModelRuntime;
-	/** Dazzi backend seam (tests / custom baseUrl). */
 	readonly dazzi?: DazziJevBackendOptions;
-	/** Pi agent home (`auth.json`, `models.json`). */
 	readonly agentDir?: string;
-	/** Environment variables checked ahead of `process.env`. */
 	readonly env?: Record<string, string | undefined>;
 }
 
@@ -125,7 +97,6 @@ const IMAGE_ROUTE_OPTIONS: Readonly<Record<VisualPageRoute, string>> = {
 	plain: "Image is blank, corrupted, a tiny generic spacer/divider, or carries no meaningful visual or textual content worth indexing.",
 };
 
-/** Resolve a 3-way choice answer into a calibrated {@link VisualGateVerdict}. */
 function verdictFromChoice(
 	choice: string,
 	distribution: Readonly<Record<string, number>> | undefined,
@@ -159,7 +130,6 @@ function verdictFromChoice(
 		route = "ocr";
 		probability = pOcr;
 	} else if ((choice === "vlm" || choice === "ocr") && pVlm + pOcr >= threshold) {
-		// Combined visual/OCR signal exceeds threshold even if probability splits between vlm and ocr.
 		route = pVlm >= pOcr ? "vlm" : "ocr";
 		probability = route === "vlm" ? pVlm : pOcr;
 	}
@@ -180,11 +150,6 @@ function hasProviderKey(provider: string, env: Record<string, string>): boolean 
 	return typeof resolved === "string" && resolved.length > 0;
 }
 
-/**
- * Resolve which vision-capable decision backend and model will gate pages.
- * Prefers explicit `backend`/`model`, then inherits `jev` if its backend supports vision,
- * then picks signed-in Dazzi or the first vision decision provider with credentials.
- */
 export function resolveVisualGateBackend(options: {
 	readonly backend?: string;
 	readonly model?: string;
@@ -260,10 +225,6 @@ function toBase64(bytes: Uint8Array): string {
 	return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 }
 
-/**
- * Create a visual decision gate backed by a vision-capable decision model (Bivia, Jev, GPT-6 Luna Decisions,
- * Clef Omni, or hosted Dazzi `/v1/jev`).
- */
 export function createVisualPageGate(options: VisualGateOptions = {}): VisualPageGate {
 	const threshold = options.threshold ?? DEFAULT_VISUAL_GATE_THRESHOLD;
 	if (!Number.isFinite(threshold) || threshold <= 0 || threshold > 1) {

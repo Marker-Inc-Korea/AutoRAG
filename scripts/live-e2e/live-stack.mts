@@ -53,8 +53,6 @@ if (
 	throw new Error("minsync-progress-persistence-mismatch");
 }
 if (!existsSync(cursorPath)) throw new Error("minsync-cursor-missing");
-// The Korean fixture holds only suffixed forms of 인증서 (인증서를, 인증서는). Its bare stem has to reach the fixture
-// through MinSync's SPLADE sparse retrieval, which needs no tokenizer library on the host.
 {
 	const minsyncExecutable = process.platform === "win32" ? "minsync.exe" : "minsync";
 	const cachedMinsync = join(workspace, ".autorag", "bin", minsyncExecutable);
@@ -72,9 +70,6 @@ if (!hit) throw new Error("semantic-hit-source-mismatch");
 if (!existsSync(hit.source)) throw new Error("source-missing");
 const content = readFileSync(hit.source, "utf8");
 if (content.length === 0) throw new Error("source-empty");
-// ---------------------------------------------------------------------------
-// `autorag lite retrieve --json` — the machine contract skills consume.
-// ---------------------------------------------------------------------------
 
 const QUERY = "semantic question about the sample corpus";
 
@@ -89,7 +84,6 @@ function writeConfig(path: string, embedderOverride: Record<string, unknown> = {
 	return path;
 }
 
-/** Starts the stub in its own process (see openai-stub.mjs) and resolves once it is listening. */
 async function startOpenAiStub(dimension: number) {
 	const child = spawn("node", [join(REPO_ROOT, "scripts", "live-e2e", "openai-stub.mjs"), String(dimension)], {
 		stdio: ["ignore", "pipe", "inherit"],
@@ -107,7 +101,6 @@ async function startOpenAiStub(dimension: number) {
 	});
 	return {
 		baseUrl: `http://127.0.0.1:${port}`,
-		/** Stops the stub and returns how many embedding requests it served. */
 		stop: () =>
 			new Promise<number>((resolveStop) => {
 				child.removeAllListeners("exit");
@@ -152,20 +145,12 @@ let embedderDown:
 	  }
 	| undefined;
 
-// A remote endpoint is a first-class backend, and `minsync query` reads the embedder recorded in the
-// workspace's own config, so "the embedder is down" has to be tested on a workspace that was SYNCED through
-// that endpoint. Build one against a loopback OpenAI-compatible stub, then stop the stub: retrieval must
-// still answer, name the skipped surface, and hand back the real error instead of a generic sentence.
 const remoteWorkspace = join(workspace, "remote-embedder");
 const remoteCorpus = join(remoteWorkspace, "corpus");
-// The fixture corpus is read-only, and a copy keeps that mode, so a warm run could not overwrite the previous
-// run's copy. Write the content instead of the mode.
 mkdirSync(remoteCorpus, { recursive: true });
 rmSync(join(remoteCorpus, "sample.txt"), { force: true });
 writeFileSync(join(remoteCorpus, "sample.txt"), readFileSync(source));
 const stub = await startOpenAiStub(1024);
-// The key is a placeholder under an operator-chosen variable name: the stub ignores it, and the run proves the
-// name is mapped to the OPENAI_API_KEY that `minsync` reads.
 process.env.AUTORAG_LIVE_E2E_REMOTE_KEY = "live-e2e-placeholder";
 const remoteEmbedder = {
 	id: "openai:stub-embedding",
@@ -180,8 +165,6 @@ const remoteOptions = {
 	minSync: { workspacePath: remoteWorkspace, autoInstall: true, embedder: remoteEmbedder },
 };
 const remoteConfig = join(remoteWorkspace, "config.json");
-// The runner points this process at the main workspace through AUTORAG_* variables, and the environment wins
-// over a config file. This lane has its own workspace and corpus, so those variables are dropped for its calls.
 const remoteEnv: NodeJS.ProcessEnv = { ...process.env };
 for (const name of ["AUTORAG_WORKSPACE", "AUTORAG_SEARCH_PATHS", "AUTORAG_MEMORY_PATH", "AUTORAG_CONFIG"]) delete remoteEnv[name];
 writeFileSync(remoteConfig, `${JSON.stringify(remoteOptions, null, 2)}\n`);
@@ -199,7 +182,6 @@ if (degradedRun.exitCode !== 0) throw new Error(`lite-retrieve-degraded-exit-${d
 const degradedEnvelope = JSON.parse(degradedRun.stdout);
 const skipped = assertLiteRetrieveReportsSkippedSurface(degradedEnvelope, "minsync");
 
-// The same skip must reach human output without --debug.
 const degradedHuman = runLiteRetrieve(remoteConfig, [], remoteEnv);
 if (!degradedHuman.stdout.includes("warning: not searched: minsync")) {
 	throw new Error("lite-retrieve-human-skip-missing");
@@ -217,9 +199,6 @@ embedderDown = {
 		.filter((line: string) => line.startsWith("warning: not searched:")),
 };
 
-// Time window (#1958): files dated across months, one of which would rank first without a window. The fixed corpus is
-// digest-pinned and undated, so this lane writes its own dated copy inside the workspace and refreshes it through the
-// same native embedder. Local files are dated by last modification.
 const datedWorkspace = join(workspace, "dated-window");
 const datedCorpus = join(datedWorkspace, "corpus");
 rmSync(datedWorkspace, { recursive: true, force: true });
@@ -258,7 +237,6 @@ const runDated = (extra: readonly string[]) => {
 };
 const datedUnwindowed = runDated([]);
 const datedWindowed = runDated(["--since", "2026-08-01", "--until", "2026-09-01"]);
-// refund-july has the most matching text, so it ranks first until the window excludes it.
 const datedExcluded = realpathSync(join(datedCorpus, "refund-july.txt"));
 const datedKept = realpathSync(join(datedCorpus, "refund-august.txt"));
 assertLiteRetrieveWindowExcludes(datedUnwindowed, datedWindowed, datedExcluded, datedKept);

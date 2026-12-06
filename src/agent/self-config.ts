@@ -2,20 +2,9 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { PackagedAgentSkill } from "./packaged-skill.ts";
 import { formatSkillInvocation } from "./skill-invocation.ts";
 
-/**
- * Host opt-in for agent self-configuration: the Jev `config` branch, where the
- * agent edits its own settings with the full `autorag-setup` skill in hand.
- */
 export interface SelfConfigOptions {
-	/** The active AutoRAG config file the agent may read and edit. */
 	readonly configPath: string;
-	/** Override for the packaged `autorag-setup` skill file; defaults to the packaged skill. */
 	readonly skillPath?: string;
-	/**
-	 * Check the config file after a config turn changed it. Resolves to a
-	 * problem description when the file no longer works, or `undefined` when it
-	 * is fine. A reported problem restores the pre-turn file.
-	 */
 	readonly validate?: (configPath: string) => Promise<string | undefined>;
 }
 
@@ -23,24 +12,14 @@ export interface SelfConfigPromptInput {
 	readonly query: string;
 	readonly configPath: string;
 	readonly agentDir: string;
-	/** The loaded `autorag-setup` skill, embedded as a `<skill …>` invocation. */
 	readonly skill: PackagedAgentSkill;
-	/** True when `manage_automations` is available: file-triggered automations are then in scope. */
 	readonly automations?: boolean;
 }
 
-/** The config file's current text, or `undefined` when it does not exist. */
 export function snapshotConfigFile(configPath: string): string | undefined {
 	return existsSync(configPath) ? readFileSync(configPath, "utf8") : undefined;
 }
 
-/**
- * After a config turn: when the model changed the file and the host's
- * `validate` says the result no longer works, put the pre-turn text back.
- * Returns the problem that triggered the rollback, or `undefined` when the
- * file is unchanged, valid, or the host supplied no validator. An unchanged
- * file is never touched, even if it was already invalid before the turn.
- */
 export async function rollbackIfBroken(
 	options: SelfConfigOptions,
 	before: string | undefined,
@@ -59,11 +38,6 @@ export async function rollbackIfBroken(
 	return problem;
 }
 
-/**
- * The turn prompt for the `config` branch: the whole setup skill, where this
- * run's config lives, the safety rules for editing it, and the user's request.
- * The turn ends with the model's plain final message; there is no fast answer.
- */
 export function buildSelfConfigPrompt(input: SelfConfigPromptInput): string {
 	const automationRule =
 		input.automations === true

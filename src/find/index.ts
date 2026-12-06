@@ -1,9 +1,3 @@
-/**
- * `autorag lite find`: a model-free whole search across the platform file-name
- * index, local document content, and every connected datasource. Pure and
- * injectable (runtime, judge); the CLI wires the real ones and prints NDJSON.
- */
-
 export {
 	type BuildGroupRunnersOptions,
 	buildGroupRunners,

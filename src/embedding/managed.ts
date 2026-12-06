@@ -10,7 +10,6 @@ import { createHttpEmbedder, type EmbeddingProtocol } from "./http-embedder.ts";
 import type { InProcessEmbedder } from "./in-process.ts";
 import type { EmbeddingPrefixes } from "./prefixes.ts";
 
-/** An operator-configured remote endpoint. When present, AutoRAG never looks for the local daemon. */
 export interface RemoteEmbedderSettings {
 	readonly baseUrl: string;
 	readonly model: string;
@@ -19,35 +18,19 @@ export interface RemoteEmbedderSettings {
 	readonly apiKeyEnv?: string;
 	readonly batchSize?: number;
 	readonly timeoutMs?: number;
-	/** Reported as the identity provider; defaults to the protocol name. */
 	readonly provider?: string;
 }
 
 export interface ManagedEmbedderOptions {
 	readonly remote?: RemoteEmbedderSettings;
-	/**
-	 * Prepended to every input by role: `query` for `role: "query"`, `passage` otherwise. Applied here, on the
-	 * client, for every backend, because neither the daemon nor a remote server is asked to prefix.
-	 */
 	readonly prefixes?: EmbeddingPrefixes;
-	/** User home that holds im-not-llm's server state. */
 	readonly home?: string;
 	readonly env?: NodeJS.ProcessEnv;
-	/** Engine kind of the daemon to use (`"dense"` or `"multimodal"`). Defaults to `"dense"`. */
 	readonly kind?: "dense" | "multimodal";
-	/** Model of the daemon to use. Defaults to im-not-llm's default Qwen3 embedder. */
 	readonly model?: string;
-	/**
-	 * When true, start `inl serve` (falling back to `minsync serve`) on demand when no daemon is running.
-	 * Defaults to false for direct `createManagedEmbedder` callers so read-only probes never spawn a daemon
-	 * unexpectedly; `createEmbedderFromConfig` enables it by default unless opted out.
-	 */
 	readonly autoStart?: boolean;
-	/** Explicit launcher override for `autoStart` (used by embedded callers and tests). */
 	readonly launcher?: { readonly path: string; readonly kind?: DaemonLauncher };
-	/** Resolves the `minsync` fallback launcher for `autoStart` when `inl` is not on PATH. */
 	readonly resolveMinSyncBinary?: () => Promise<string>;
-	/** Optional in-process embedder seam (used by tests or custom hosts; no default Node-API addon is loaded). */
 	readonly inProcess?: () => Promise<InProcessEmbedder>;
 	readonly fetchImpl?: typeof fetch;
 }
@@ -59,11 +42,6 @@ function message(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-/**
- * `GET /health` of a remote endpoint's server root. TEI and `inl serve` answer it, and so do most
- * OpenAI-compatible servers (vLLM, llama.cpp); a hosted API that has no such route answers 404, which still
- * proves the host is reachable, so only a network failure or a 5xx counts as down.
- */
 async function probeRemote(remote: RemoteEmbedderSettings, fetchImpl: typeof fetch): Promise<EmbedderHealth> {
 	const root = remote.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
 	try {
@@ -75,17 +53,6 @@ async function probeRemote(remote: RemoteEmbedderSettings, fetchImpl: typeof fet
 	}
 }
 
-/**
- * The one embedder every AutoRAG consumer shares. AutoRAG owns no embedding model and never starts or stops
- * a process: the operator runs `inl serve` (see docs/indexing/embedding-backends.md) or points at a remote endpoint.
- *
- * - **remote**: a configured endpoint is used as is; nothing local is looked for or loaded.
- * - **daemon**: a running `inl serve` is preferred, because it keeps one warm copy of the model for every
- *   process. It is looked up again on every call, so one started or stopped while AutoRAG runs is noticed.
- * - **in-process**: MinSync's own engine, used when no daemon answers. Daemon and in-process vectors are
- *   identical for the same model and device, so both report one identity and stores never re-embed
- *   because the daemon came or went.
- */
 export function createManagedEmbedder(options: ManagedEmbedderOptions): ManagedEmbedder {
 	const fetchImpl = options.fetchImpl ?? fetch;
 	const wantedKind = options.kind ?? "dense";
@@ -172,7 +139,6 @@ export function createManagedEmbedder(options: ManagedEmbedderOptions): ManagedE
 			);
 		}
 		inProcess ??= loader();
-		// A failed load is not cached: a host may recover while running.
 		inProcess.catch(() => {
 			inProcess = undefined;
 		});
@@ -218,7 +184,6 @@ export function createManagedEmbedder(options: ManagedEmbedderOptions): ManagedE
 				return await source.embed(inputs);
 			} catch (error) {
 				if (!viaDaemon) throw error;
-				// The daemon exited (idle timeout, crash) since it was found: forget it and retry once.
 				daemon = undefined;
 				const next = await active();
 				if (next.viaDaemon && options.autoStart !== true) throw error;
@@ -244,7 +209,6 @@ export function createManagedEmbedder(options: ManagedEmbedderOptions): ManagedE
 			};
 		},
 		async describeEndpoint() {
-			// Probes only, so a daemon that has exited is not reported.
 			const found = await probe();
 			if (found === undefined) {
 				daemon = undefined;

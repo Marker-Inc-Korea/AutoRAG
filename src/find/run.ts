@@ -1,9 +1,3 @@
-/**
- * Orchestrates a whole search: emit the group list immediately, run every group
- * in parallel, stream one group line per group in completion order, and finish
- * with the done line. One group throwing never affects the others.
- */
-
 import { buildGroupRunners, type FindGroupRunner } from "./groups.ts";
 import type { FindGroupDescriptor, FindGroupLine, FindJudge, FindLine, FindRuntime } from "./types.ts";
 
@@ -15,11 +9,8 @@ export interface FindRunOptions {
 	readonly platform?: NodeJS.Platform;
 	readonly fileSearchEnabled?: boolean;
 	readonly semanticEnabled?: boolean;
-	/** The enabled, registered datasources, in config order. */
 	readonly datasources?: readonly FindGroupDescriptor[];
-	/** `--groups` narrowing: run only these keys. */
 	readonly groups?: readonly string[];
-	/** Emit the `groups` line before running. Pass false when the caller already announced it. */
 	readonly announce?: boolean;
 	readonly emit: (line: FindLine) => void;
 	readonly now?: () => number;

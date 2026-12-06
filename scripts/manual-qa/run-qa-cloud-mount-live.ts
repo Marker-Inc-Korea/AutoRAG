@@ -1,26 +1,3 @@
-/**
- * Live manual QA for the cloud-mount release path (#2043).
- *
- * macOS walks the real user-visible path: fixture documents are written into a throwaway folder inside a
- * cloud mount (iCloud Drive, Google Drive, OneDrive, Dropbox under `~/Library/CloudStorage` / `~/Library/Mobile
- * Documents`), released so they are data-less placeholders, then indexed through a real AutoRAG refresh and
- * found again through a real search — with an OS-absolute, readable source under the mount. It then proves the
- * refresh released them a second time and that an unchanged refresh writes nothing and hydrates nothing.
- * Opt-in and destructive on macOS: it writes into the user's real cloud, so it only runs when
- * `AUTORAG_E2E_CLOUD_DIRS` is a `:`-delimited list of existing writable parent folders inside cloud mounts. In
- * each it creates exactly one `autorag-e2e-<hex>/` folder and deletes only that folder.
- *
- * Windows runs the same checks against a synthetic Cloud Files provider
- * (`windows-cloud-files-provider.ps1`) that this harness registers in its own temp folder and always
- * unregisters; it never touches a real sync root. Opt in with `AUTORAG_E2E_CLOUD_SYNTHETIC=1`. Windows denies
- * downloads to third-party processes that cannot show its download prompt (error 395, e.g. over SSH in session
- * 0), so run it in an interactive desktop session.
- *
- * Run: AUTORAG_E2E_CLOUD_DIRS="$HOME/Library/CloudStorage/GoogleDrive-x/My Drive:..." \
- *        bun scripts/manual-qa/run-qa-cloud-mount-live.ts
- *      (Windows) set AUTORAG_E2E_CLOUD_SYNTHETIC=1 && bun scripts/manual-qa/run-qa-cloud-mount-live.ts
- */
-
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import {
 	accessSync,
@@ -47,8 +24,6 @@ import {
 	WindowsCloudProbe,
 } from "../../src/filesystem/cloud-placeholder.ts";
 
-// Isolate before anything constructs the agent: never touch the maintainer's real ~/.autorag. No imported
-// module reads these at import time, so setting them in the module body (after the imports) is enough.
 const qaRoot = mkdtempSync(join(tmpdir(), "autorag-cloud-mount-live-"));
 process.env.AUTORAG_HOME = join(qaRoot, ".autorag-home");
 process.env.AUTORAG_CONFIG = join(process.env.AUTORAG_HOME, "config.json");
@@ -62,7 +37,6 @@ function check(name: string, pass: boolean, note?: string): void {
 	console.log(`${pass ? "PASS" : "FAIL"}  ${name}${note ? ` — ${note}` : ""}`);
 }
 
-/** Poll the release helper until the provider has uploaded the just-written file and accepts the release. */
 async function releaseWhenUploaded(probe: DarwinCloudProbe, file: string): Promise<string> {
 	const deadline = Date.now() + 180_000;
 	let result = await probe.evict(file);
@@ -82,8 +56,6 @@ async function runDarwin(dirs: readonly string[]): Promise<void> {
 
 	for (const dir of dirs) {
 		const fixtureDir = join(dir, `autorag-e2e-${Math.random().toString(16).slice(2, 10)}`);
-		// notes-a and notes-dup carry identical content on purpose: the exact-duplicate exclusion must collapse
-		// them to one keeper on the refresh after the one that fingerprinted them, without reading either again.
 		const files = [
 			join(fixtureDir, "notes-a.txt"),
 			join(fixtureDir, "notes-b.txt"),
@@ -102,16 +74,11 @@ async function runDarwin(dirs: readonly string[]): Promise<void> {
 				const refusal = await releaseWhenUploaded(probe, file);
 				check(`${dir} (${basename(file)}): released to a placeholder`, refusal === "", refusal);
 			}
-			// Settle the placeholder the way a cloud file that has synced already is settled: the first hydrate of a
-			// file written on this Mac rounds its mtime to the cloud's precision (measured ~100 ns), after which it is
-			// stable. Without this, the next refresh re-downloads the file once (see docs/indexing/embedding-backends.md).
 			for (const file of files) readFileSync(file, "utf8");
 			for (const file of files) await releaseWhenUploaded(probe, file);
 			const dataless = await probe.datalessAmong(files);
 			check(`${dir}: all fixtures are data-less placeholders`, dataless.size === files.length);
 
-			// The dupey exact-duplicate exclusion stays ON (its default): dupey judges cloud files from the fingerprints
-			// recorded during this refresh instead of reading them, so it never re-downloads a released placeholder.
 			const agent = new AutoRAGAgent({
 				searchPaths: [fixtureDir],
 				workspacePath: workspace,
@@ -123,8 +90,6 @@ async function runDarwin(dirs: readonly string[]): Promise<void> {
 			check(`${dir}: refresh indexed the placeholders`, first.written === files.length, `written=${first.written}`);
 
 			const { results } = await agent.searchAllDocuments(TOKEN, { topK: 10 });
-			// Compare canonically: the retrieval source and the fixture path can differ in symlink resolution and
-			// Unicode normalization (the OneDrive mount name is Korean), so a raw prefix test is fragile.
 			const fixtureRoot = `${realpathSync(fixtureDir)}${sep}`;
 			const hit = results.find(
 				(result) =>
@@ -142,7 +107,6 @@ async function runDarwin(dirs: readonly string[]): Promise<void> {
 					readable = false;
 				}
 			}
-			// Checked with access, never a read: reading the source would hydrate the placeholder we just released.
 			check(
 				`${dir}: search returns the token with an absolute readable source under the mount`,
 				hit !== undefined && readable,
@@ -152,8 +116,6 @@ async function runDarwin(dirs: readonly string[]): Promise<void> {
 			const releasedAfterRefresh = await probe.datalessAmong(files);
 			check(`${dir}: refresh released the files again`, releasedAfterRefresh.size === files.length);
 
-			// The following refresh collapses the two identical cloud files to one keeper using the fingerprints the
-			// first refresh stored; the loser's mirror is dropped and neither file is read, so nothing hydrates.
 			const second = await agent.refresh(false, { methods: ["parsed", "minsync"] });
 			const afterSecond = await probe.datalessAmong(files);
 			const secondSizesUnchanged = files.every((file) => statSync(file).size === before.get(file));
@@ -178,7 +140,6 @@ async function runDarwin(dirs: readonly string[]): Promise<void> {
 		} catch (error) {
 			check(`${dir}: harness completed`, false, error instanceof Error ? error.message : String(error));
 		} finally {
-			// Delete only the folder this harness created; deleting inside a mount deletes it from the cloud.
 			rmSync(fixtureDir, { recursive: true, force: true });
 			rmSync(workspace, { recursive: true, force: true });
 		}
@@ -186,7 +147,6 @@ async function runDarwin(dirs: readonly string[]): Promise<void> {
 	await releaseEmbedders();
 }
 
-/** Sync roots currently registered for this user, read the way the probe reads them. */
 function registeredSyncRoots(): string[] {
 	const stdout = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", buildWindowsSyncRootsScript()], {
 		encoding: "utf8",
@@ -194,7 +154,6 @@ function registeredSyncRoots(): string[] {
 	return parseWindowsSyncRoots(stdout).map((root) => root.path.toLowerCase().replace(/\\+$/u, ""));
 }
 
-/** Start the synthetic provider and wait until it has registered the root and created the placeholders. */
 async function startSyntheticProvider(syncRoot: string, sourceDir: string): Promise<ChildProcess> {
 	const providerScript = fileURLToPath(new URL("./windows-cloud-files-provider.ps1", import.meta.url));
 	const child = spawn(
@@ -225,10 +184,6 @@ async function stopSyntheticProvider(child: ChildProcess | undefined): Promise<v
 	if (child.exitCode === null) child.kill();
 }
 
-/**
- * Windows: the same product checks as macOS against a synthetic Cloud Files sync root registered in this run's
- * temp folder, plus the two refusals the platform enforces on release (unsynced changes, pinned file).
- */
 async function runWindows(): Promise<void> {
 	if (process.env.AUTORAG_E2E_CLOUD_SYNTHETIC !== "1") {
 		check("AUTORAG_E2E_CLOUD_SYNTHETIC=1 is set for Windows Cloud Files QA", false);
@@ -258,7 +213,6 @@ async function runWindows(): Promise<void> {
 			minSync: { autoInstall: false },
 			everything: false,
 			fsearch: false,
-			// Same placeholder-unaware readers the macOS branch turns off (issue #2043 item 4).
 			excludeExactDuplicates: false,
 		});
 		const first = await agent.refresh(true, { methods: ["parsed", "minsync"] });
@@ -285,7 +239,6 @@ async function runWindows(): Promise<void> {
 		check("unchanged refresh wrote nothing", second.written === 0, `written=${second.written}`);
 		check("unchanged refresh hydrated nothing", (await probe.datalessAmong(files)).size === files.length);
 
-		// Platform refusals, through the real release call. A local edit leaves the file out of sync with the cloud.
 		appendFileSync(unsynced, "local edit the provider has not synced\n");
 		const editedBytes = readFileSync(unsynced, "utf8");
 		const unsyncedResult = await probe.evict(unsynced);

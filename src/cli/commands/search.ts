@@ -20,19 +20,8 @@ import {
 import { renderError, renderPreliminary, renderRevision, renderSearch } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
-/** Exit status of a search whose session decision model cannot answer: AutoRAG is unusable until it can. */
 export const DECISION_MODEL_UNAVAILABLE_EXIT_CODE = 3;
 
-// ---------------------------------------------------------------------------
-// Search health hints (Issue #49)
-// ---------------------------------------------------------------------------
-
-/**
- * A recoverable health hint surfaced when `autorag search` fails for a reason
- * that `autorag health` can diagnose. The classifier only produces hints for
- * model/provider failures — never for retrieval, index, datasource,
- * or empty-query errors.
- */
 export interface SearchHealthHint {
 	command: "autorag health";
 	reason: "model_resolution" | "auth_missing" | "provider_unreachable" | "timeout";
@@ -61,16 +50,10 @@ const PROVIDER_PATTERNS: readonly string[] = [
 	"socket hang up",
 ];
 
-/**
- * Classify a search error into an optional {@link SearchHealthHint}.
- * Returns `undefined` for errors outside the allowlist (empty query,
- * retrieval/index/datasource failures, generic errors).
- */
 export function classifySearchHealthHint(error: unknown): SearchHealthHint | undefined {
 	const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
 	const name = error instanceof Error ? error.name : "";
 
-	// 1. ConfigError / unknown model / no model configured → model_resolution.
 	if (error instanceof ConfigError || name === "ConfigError") {
 		return { command: "autorag health", reason: "model_resolution", message: HEALTH_HINT_MESSAGE };
 	}
@@ -78,14 +61,12 @@ export function classifySearchHealthHint(error: unknown): SearchHealthHint | und
 		return { command: "autorag health", reason: "model_resolution", message: HEALTH_HINT_MESSAGE };
 	}
 
-	// 2. Auth / API key / 401 / 403 → auth_missing.
 	for (const pattern of AUTH_PATTERNS) {
 		if (message.includes(pattern)) {
 			return { command: "autorag health", reason: "auth_missing", message: HEALTH_HINT_MESSAGE };
 		}
 	}
 
-	// 3. Network / provider unreachable → provider_unreachable.
 	if (typeof error === "object" && error !== null && "code" in error) {
 		const code = (error as { code?: unknown }).code;
 		if (code === "ENOTFOUND" || code === "ECONNREFUSED" || code === "ETIMEDOUT") {
@@ -98,7 +79,6 @@ export function classifySearchHealthHint(error: unknown): SearchHealthHint | und
 		}
 	}
 
-	// 4. AbortError / timeout → timeout.
 	if (
 		name === "AbortError" ||
 		message.includes("abort") ||
@@ -111,11 +91,6 @@ export function classifySearchHealthHint(error: unknown): SearchHealthHint | und
 	return undefined;
 }
 
-/**
- * A message the agent wants to send is shown to the person in the terminal and sent only on their yes. With no
- * person at the terminal (a pipe, cron) there is nobody to ask, so no approver is supplied and the send is refused.
- * The prompt goes to stderr so `--json` output on stdout stays machine-readable.
- */
 function sendApproval(deps: SearchDeps): { approveSend?: SendApprover } {
 	const interactive = deps.isInteractive ?? (() => process.stdin.isTTY === true && process.stderr.isTTY === true);
 	return interactive()
@@ -123,23 +98,13 @@ function sendApproval(deps: SearchDeps): { approveSend?: SendApprover } {
 		: {};
 }
 
-/**
- * Search-command dependencies. Tests inject `agentFactory` to bypass real
- * model construction and AutoRAGAgent instantiation, returning a stub whose
- * `searchDocumentsStream` yields progress and a canned completion.
- */
 export interface SearchDeps {
-	/** Whether a person is at the terminal who can approve a message the agent wants to send. Default: stdin and stderr are TTYs. */
 	isInteractive?: () => boolean;
 	agentFactory?: (opts: AutoRAGAgentOptions) => Pick<AutoRAGAgent, "searchDocumentsStream">;
 	modelResolver?: (
 		config: CliConfig,
 		options?: ResolveAgentModelOptions,
 	) => ResolvedAgentModel | Promise<ResolvedAgentModel>;
-	/**
-	 * Unloads MinSync's in-process embedding model so the process can exit. Without this the model's
-	 * native threads keep the event loop alive after the search completes and the CLI never exits.
-	 */
 	releaseEmbedders?: () => Promise<void>;
 }
 
@@ -156,11 +121,6 @@ function parseThinkingLevel(value: string | boolean | undefined): AutoRAGThinkin
 	return (THINKING_LEVELS as readonly string[]).includes(value) ? (value as AutoRAGThinkingLevel) : undefined;
 }
 
-/**
- * Per-phase thinking flags for the two-phase (fast → verification) search.
- * `--fast-thinking` and `--final-thinking` set the levels (default: minimal/high).
- * An unrecognized level rejects with exit 2.
- */
 function buildThinkingFlags(flags: CommandContext["flags"]): AutoRAGAgentOptions["thinking"] | undefined {
 	const fastProvided = flags["fast-thinking"] !== undefined;
 	const finalProvided = flags["final-thinking"] !== undefined;
@@ -198,10 +158,6 @@ function buildSearchOptions(flags: CommandContext["flags"]): SearchOptions {
 	return options;
 }
 
-/**
- * Run the `autorag search` command. Returns exit code 0 on success, 2 for
- * usage/config errors (empty query, missing model), 1 for runtime errors.
- */
 export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Promise<number> {
 	const query = ctx.positionals.join(" ").trim();
 	if (query.length === 0) {
@@ -221,7 +177,6 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 
 	let config: CliConfig;
 	try {
-		// Default to read-only disk access; pass --permission-mode full (or config/env) to allow writes.
 		config = resolveConfig({ flags: ctx.flags, cwd: ctx.cwd });
 	} catch (error) {
 		ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
@@ -292,8 +247,6 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 		}
 		return 0;
 	} catch (error) {
-		// The decision model is required: its own code, exit status, and remedy, and no `autorag health`
-		// hint, since health does not check it.
 		if (error instanceof DecisionModelUnavailableError) {
 			ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
 			return DECISION_MODEL_UNAVAILABLE_EXIT_CODE;

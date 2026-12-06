@@ -4,15 +4,6 @@ import { type CliConfig, ConfigError, resolveConfig } from "../config.ts";
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
-/**
- * `autorag attachments [status|download]` — show or fill each Discord connection's attachments folder.
- *
- * `status` re-checks every saved file (a deleted, renamed, or edited file is no longer counted as downloaded)
- * and rewrites `download-status.json`. `download` additionally saves every attachment whose signed link still
- * works, even when `connector.downloadAttachments` is `false`.
- *
- * Exit codes: 0 on success, 2 on config/usage error, 1 when a connection could not be checked.
- */
 export async function runAttachments(
 	ctx: CommandContext,
 	connections: (config: CliConfig) => readonly DiscordAttachmentConnection[] = (config) =>

@@ -19,18 +19,12 @@ const NATIVE_LANES = Object.freeze([
 	{ name: "mailcrawl", binary: "mailcrawl", command: "scripts/manual-qa/run-qa-mailcrawl-live.ts", identityPattern: /\/mailcrawl\/[^\s]+/u },
 	{ name: "wombat", binary: "wombat", command: "scripts/manual-qa/run-qa-wombat-live.ts", identityPattern: /\/wombat\/[^/\s]+\/chunks\/[^/\s]+/u },
 	{ name: "nogon", binary: "nogon", command: "scripts/manual-qa/run-qa-nogon-live.ts", identityPattern: /\/browser\/[^\s]+\/pages\/[^\s]+/u },
-	// Opt-in. macOS writes into the user's real cloud mounts (AUTORAG_E2E_CLOUD_DIRS names the parent folders);
-	// Windows registers its own synthetic Cloud Files provider in a temp folder (AUTORAG_E2E_CLOUD_SYNTHETIC=1).
-	// Its identity is an OS-absolute source under the throwaway `autorag-e2e-<hex>` folder the harness creates.
 	{
 		name: "cloud-mount",
 		binary: process.platform === "win32" ? "powershell.exe" : "osascript",
 		command: "scripts/manual-qa/run-qa-cloud-mount-live.ts",
 		identityPattern: /[\\/]autorag-e2e-[0-9a-f]+[\\/]/u,
 	},
-	// Opt-in. macOS starts its own rclone WebDAV server on a loopback port and mounts it in a temp folder;
-	// Windows shares a temp folder over SMB and maps it to a free drive letter plus its UNC path. Nothing the
-	// user owns is touched, and every mount, share, mapping, server and temp folder is removed again.
 	{
 		name: "network-mount",
 		binary: process.platform === "win32" ? "powershell.exe" : "rclone",
@@ -39,32 +33,21 @@ const NATIVE_LANES = Object.freeze([
 	},
 ]);
 
-// Native-store presence probes: a lane runs for real when its CLI's own
-// default store exists on this host. An explicit
-// E2E_DATASOURCE_<NAME>_CONFIGURED=1 still forces a lane on (the harness then
-// fails loudly if the store is unusable); the probe only decides the default.
 const NATIVE_STORE_PROBES = Object.freeze({
 	lazykatok: () => existsSync(join(homedir(), "Library", "Application Support", "katok", "archive.sqlite3")),
-	// Self-contained on macOS: the harness synthesizes its own Messages fixture and runs the real imsgcrawl binary.
 	imsgcrawl: () => process.platform === "darwin",
 	discrawl: () => existsSync(join(homedir(), "Library", "Application Support", "discrawl", "discrawl.db")) || existsSync(join(homedir(), ".discrawl", "discrawl.db")),
 	wacrawl: () => existsSync(join(homedir(), ".wacrawl", "wacrawl.db")),
 	telecrawl: () => existsSync(join(homedir(), ".telecrawl", "telecrawl.db")),
 	slacrawl: () => existsSync(join(homedir(), ".slacrawl", "config.toml")),
 	notcrawl: () => existsSync(join(homedir(), ".notcrawl", "notcrawl.db")),
-	// Self-contained: the harness builds its own vault fixture, so the lane needs `minsync` and nothing else.
 	obsidian: () => true,
 	mailcrawl: () => existsSync(join(homedir(), ".mailcrawl")),
-	// Self-contained: the harness builds its own session fixtures, so the lane needs `wombat` and `minsync` only.
 	wombat: () => true,
-	// Opt-in: macOS writes to the user's real cloud, so it runs only when the operator names the parent folders;
-	// Windows runs only when the synthetic provider is requested. Otherwise the lane is SKIP.
 	"cloud-mount": () =>
 		process.platform === "win32"
 			? process.env.AUTORAG_E2E_CLOUD_SYNTHETIC === "1"
 			: (process.env.AUTORAG_E2E_CLOUD_DIRS ?? "").trim().length > 0,
-	// Opt-in: the harness builds and removes its own loopback WebDAV mount / temp SMB share, so it runs only
-	// when the operator asks for it.
 	"network-mount": () => process.env.AUTORAG_E2E_NETWORK_MOUNT === "1",
 });
 
@@ -83,17 +66,12 @@ export function buildDatasourceMatrix() {
 	return [{ name: "local", kind: "local" }, ...NATIVE_LANES.map((lane) => ({ ...lane, kind: "native" }))];
 }
 
-// Default: run every registered lane (local + all native datasources). Native
-// lanes without a binary or a configured native store still report SKIP with a
-// reason; E2E_DATASOURCES only ever narrows this default.
 export function parseDatasourceSelection(value = process.env.E2E_DATASOURCES || "local,configured") {
 	return [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))];
 }
 
 export function validateNativeIdentity(source, laneName) {
 	if (typeof source !== "string") return false;
-	// Canonical lazykatok source: /kakao/<instance>/chunks/<chunk>. Opaque slash
-	// hierarchy, not an OS path. Retired kakao:<chat>/<sender>/<chunk> is invalid.
 	if (laneName === "lazykatok") return /^\/kakao\/[^/]+\/chunks\/[^/]+$/u.test(source);
 	return !source.startsWith("/") && /^[a-z][a-z0-9-]*:.+/u.test(source);
 }
@@ -157,9 +135,6 @@ async function runNativeLane(lane, root, which, configured, run) {
 	if (!configured(lane.name)) return { name: lane.name, status: "SKIP", reason: `${lane.name}-native-store-not-configured` };
 	if (lane.command === undefined) return { name: lane.name, status: "SKIP", reason: `${lane.binary}-live-harness-not-registered` };
 	const result = await run(lane.runtime ?? "bun", [resolve(REPO_ROOT, lane.command)], root);
-	// The identity is matched against the raw output: redacting it first would erase an OS-absolute source
-	// (a cloud-mount path under /Users), which is exactly the identity some lanes must verify. Only the
-	// sanitized copy is stored in evidence.
 	const output = sanitizeDiagnostic(result.stdout).slice(-2000);
 	if (result.ok && lane.identityPattern?.test(result.stdout)) return { name: lane.name, status: "PASS", reason: "native-store harness passed with verified native identity", evidence: { binary: lane.binary, nativeStorePreserved: true, output, nativeIdentity: true } };
 	if (result.ok) return { name: lane.name, status: "FAIL", reason: `${lane.name} native identity unverified`, evidence: { binary: lane.binary, nativeStorePreserved: true, output, nativeIdentity: false } };

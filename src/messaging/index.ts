@@ -36,13 +36,11 @@ export {
 	type SendReceipt,
 } from "./types.ts";
 
-/** Validates the `messaging` config section with every built-in kind registered. */
 export function normalizeMessagingConfig(raw: unknown): MessagingConfig {
 	registerBuiltinChannelKinds();
 	return normalize(raw);
 }
 
-/** Builds the configured channels with every built-in kind registered. */
 export function buildChannels(config: MessagingConfig, runtime: ChannelRuntime): Map<string, OutboundChannel> {
 	registerBuiltinChannelKinds();
 	return createChannels(config, runtime);

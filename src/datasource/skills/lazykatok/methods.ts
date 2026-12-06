@@ -9,10 +9,6 @@ import { datasourceCliError } from "../../errors.ts";
 import { lazykatokSourcePath } from "./paths.ts";
 import type { LazykatokHit, LazykatokSearchMode, LazykatokSearchOptions, LazykatokSearchResult } from "./types.ts";
 
-/**
- * Narrow client surface required by the KakaoTalk retrieval methods.
- * The real {@link LazykatokClient} satisfies this structurally; tests may stub it.
- */
 export interface LazykatokSearchClient {
 	search(mode: LazykatokSearchMode, query: string, options?: LazykatokSearchOptions): Promise<LazykatokSearchResult>;
 }
@@ -27,12 +23,6 @@ const KAKAO_DATASOURCE_ID = "kakao";
 const DEFAULT_KAKAO_TAGS = ["kakaotalk", "personal", "pii"] as const;
 const DEFAULT_TOP_K = 20;
 
-/**
- * Lexical (BM25) retrieval over a KakaoTalk datasource via the external
- * `lazykatok` CLI in keyword mode. Lazykatok does not expose source scopes; access is
- * controlled at the datasource/tag level. All client failures collapse to an
- * empty result set; retrieval never throws.
- */
 export class LazykatokBm25Method implements RetrievalMethod {
 	private readonly client: LazykatokSearchClient;
 	private readonly instanceId: string;
@@ -61,12 +51,6 @@ export class LazykatokBm25Method implements RetrievalMethod {
 	}
 }
 
-/**
- * Hybrid retrieval over a KakaoTalk datasource via the external `lazykatok` CLI in hybrid mode
- * (BM25 and semantic rankings fused by reciprocal rank fusion inside the CLI). Lazykatok does not
- * expose source scopes; access is controlled at the datasource/tag level. Client failures reach the
- * caller verbatim so the pipeline can fall back to {@link LazykatokBm25Method}.
- */
 export class LazykatokHybridMethod implements RetrievalMethod {
 	private readonly client: LazykatokSearchClient;
 	private readonly instanceId: string;
@@ -108,8 +92,6 @@ async function retrieveLazykatok(
 	const topK = options.topK ?? DEFAULT_TOP_K;
 	const searchOptions: LazykatokSearchOptions = { topK, signal: options.signal };
 
-	// lazykatok failures reach the caller verbatim: the pipeline reports this
-	// datasource as unsearched with the CLI's own error text.
 	const result: LazykatokSearchResult = await client.search(mode, trimmed, searchOptions);
 	if (!result.ok) throw datasourceCliError(KAKAO_DATASOURCE_ID, `search --mode ${mode}`, result);
 
@@ -145,7 +127,6 @@ function toRetrievalResult(
 			instanceId,
 			mode,
 			chunkId: hit.chunkId,
-			// A chat chunk spans a window; its start is when the conversation it belongs to began.
 			...publishedAtFrom(hit.metadata?.startedAt),
 		},
 	};

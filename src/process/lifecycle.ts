@@ -3,11 +3,6 @@ import { terminateProcessTree } from "./terminate-tree.ts";
 
 const HOST_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
-/**
- * Children still running. A POSIX child leads its own process group, so it no
- * longer receives the terminal's Ctrl-C or the host's group-wide signals; the
- * host takes the tree down with it instead of orphaning a lock-holding sync.
- */
 const liveChildren = new Set<ChildProcess>();
 const hostSignalHandlers = new Map<NodeJS.Signals, () => void>();
 
@@ -51,7 +46,6 @@ export function trackLiveChild(child: ChildProcess): void {
 	installHostCleanup();
 }
 
-/** Stop tracking a child that has exited; the host handlers go with the last one. */
 export function untrackLiveChild(child: ChildProcess): void {
 	liveChildren.delete(child);
 	if (liveChildren.size === 0) removeHostCleanup();

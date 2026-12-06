@@ -122,13 +122,11 @@ export class MailcrawlSkill implements DatasourceSkill {
 			return this.fail("datasource-unavailable", "mailcrawl sync failed unexpectedly");
 		}
 	}
-	/** Hybrid search first; BM25 only when mailcrawl cannot run hybrid (for example, no usable semantic index). */
 	retrievalMethods(): readonly RetrievalMethod[] {
 		const hybrid = new MailcrawlMethod(this.client, "hybrid", this.instanceId, this.tags, this.account, this.mailbox);
 		const bm25 = new MailcrawlMethod(this.client, "bm25", this.instanceId, this.tags, this.account, this.mailbox);
 		return [new FallbackRetrievalMethod(hybrid, [bm25])];
 	}
-	/** Exact substring/regex grep over mailcrawl's parsed email chunks via read-only SQLite sidecar. */
 	async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
 		if (pattern.length === 0) return [];
 		options?.signal?.throwIfAborted();

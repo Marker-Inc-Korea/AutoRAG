@@ -1,5 +1,3 @@
-/** Local-only im-not-llm `inl serve` embedding daemon and optional datasource preflight. */
-
 import { execFileSync } from "node:child_process";
 
 export const DATASOURCE_BINARIES = Object.freeze([
@@ -33,7 +31,6 @@ function laneStatus(binary, available, configured) {
   return configured ? { status: "FAIL", reason: `${binary}-unavailable` } : { status: "SKIP", reason: `${binary}-not-installed` };
 }
 
-/** @param {object} options */
 export async function runPreflight(options = {}) {
   const endpoint = options.endpoint ?? process.env.AUTORAG_EMBED_ENDPOINT ?? "http://127.0.0.1:0";
   const hasOpenaiKey = options.openaiKey !== undefined || Boolean(process.env.OPENAI_API_KEY || process.env.AUTORAG_OPENAI_API_KEY);
