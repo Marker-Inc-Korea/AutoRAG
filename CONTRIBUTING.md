@@ -28,7 +28,7 @@ Rules for the split:
 - Root CI (`build`, `compatibility (…)`) runs for root paths. The legacy suite
   (`.github/workflows/test.yml`) runs only for `legacy/**` diffs. Some jobs skipping
   on your pull request is expected, not a failure.
-- Legacy setup and commands: `legacy/README.md` and `.github/copilot-instructions.md`.
+- Legacy setup and commands: `legacy/README.md` and `legacy/AGENTS.md`.
 
 ## Before you start
 
