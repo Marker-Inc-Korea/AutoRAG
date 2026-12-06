@@ -5,6 +5,11 @@ import { type Api, InMemoryCredentialStore, type Model } from "@earendil-works/p
 import { findEnvKeys, getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AutoRAGAgentOptions, AutoRAGRefreshLimits, AutoRAGRetrievalLimits } from "../agent/agent.ts";
+import {
+	IMAGE_GENERATION_QUALITIES,
+	type ImageGenerationConfig,
+	type ImageGenerationQuality,
+} from "../agent/image-generation-tool.ts";
 import { type IndexSchedule, validateIndexSchedule } from "../agent/index-schedule.ts";
 import type { JevToolOptions } from "../agent/jev-extension.ts";
 import {
@@ -358,6 +363,7 @@ export interface CliConfig {
 	rerank?: RerankConfig | false;
 	/** Opt-in visual-rich page gating (Bivia/Jev vision decision model) + VLM/OCR supplementary mirror extraction. */
 	visualParse?: VisualParseCliConfig | false;
+	imageGeneration?: ImageGenerationConfig | false;
 	/**
 	 * Secret masking (API keys, passwords, one-time codes). Off by default for the CLI, TUI, library and app, because
 	 * scanning costs time; on by default for the MCP server, which hands text to a remote agent.
@@ -1378,6 +1384,9 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 	}
 	if (file.rerank !== undefined) config.rerank = normalizeRerankConfig(file.rerank, "rerank");
 	if (file.visualParse !== undefined) config.visualParse = normalizeVisualParseConfig(file.visualParse, "visualParse");
+	if (file.imageGeneration !== undefined) {
+		config.imageGeneration = normalizeImageGenerationConfig(file.imageGeneration, "imageGeneration");
+	}
 	return config;
 }
 
@@ -1795,6 +1804,57 @@ const VISUAL_PARSE_OCR_ENGINES: Readonly<Record<string, true>> = {
 	vlm: true,
 };
 
+export function normalizeImageGenerationConfig(raw: unknown, path = "imageGeneration"): ImageGenerationConfig | false {
+	if (raw === false) return false;
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw new ConfigError(`Config field '${path}' must be an object or false`);
+	}
+	const obj = raw as Record<string, unknown>;
+	const out: {
+		provider?: string;
+		model?: string;
+		quality?: ImageGenerationQuality;
+		size?: string;
+		baseUrl?: string;
+	} = {};
+	if (obj.provider !== undefined) {
+		if (typeof obj.provider !== "string" || obj.provider.trim().length === 0) {
+			throw new ConfigError(`Config field '${path}.provider' must be a non-empty string`);
+		}
+		out.provider = obj.provider.trim();
+	}
+	if (obj.model !== undefined) {
+		if (typeof obj.model !== "string" || obj.model.trim().length === 0) {
+			throw new ConfigError(`Config field '${path}.model' must be a non-empty string`);
+		}
+		out.model = obj.model.trim();
+	}
+	if (obj.quality !== undefined) {
+		if (
+			typeof obj.quality !== "string" ||
+			!IMAGE_GENERATION_QUALITIES.includes(obj.quality as ImageGenerationQuality)
+		) {
+			throw new ConfigError(
+				`Config field '${path}.quality' must be one of: ${IMAGE_GENERATION_QUALITIES.join(", ")}`,
+			);
+		}
+		out.quality = obj.quality as ImageGenerationQuality;
+	}
+	if (obj.size !== undefined) {
+		if (typeof obj.size !== "string" || obj.size.trim().length === 0) {
+			throw new ConfigError(`Config field '${path}.size' must be a non-empty string`);
+		}
+		out.size = obj.size.trim();
+	}
+	if (obj.baseUrl !== undefined) {
+		if (typeof obj.baseUrl !== "string" || obj.baseUrl.trim().length === 0) {
+			throw new ConfigError(`Config field '${path}.baseUrl' must be a non-empty string`);
+		}
+		out.baseUrl = obj.baseUrl.trim();
+	}
+	return out;
+}
+
 export function normalizeVisualParseConfig(raw: unknown, path = "visualParse"): VisualParseCliConfig | false {
 	if (raw === false) return false;
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -2035,6 +2095,9 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 							? { fileConcurrency: config.visualParse.fileConcurrency }
 							: {}),
 					};
+	}
+	if (config.imageGeneration !== undefined) {
+		opts.imageGeneration = config.imageGeneration;
 	}
 	if (config.dupey?.enabled === false) {
 		opts.dupey = false;
@@ -2841,6 +2904,9 @@ export function writeDefaultConfig(
 	if (partial.parserOptions) full.parserOptions = partial.parserOptions;
 	if (partial.visualParse !== undefined) {
 		full.visualParse = normalizeVisualParseConfig(partial.visualParse, "visualParse");
+	}
+	if (partial.imageGeneration !== undefined) {
+		full.imageGeneration = normalizeImageGenerationConfig(partial.imageGeneration, "imageGeneration");
 	}
 	// Reranking is opt-in and sends text to a remote model, so a new config carries no `rerank` block.
 	if (partial.rerank !== undefined) full.rerank = partial.rerank;

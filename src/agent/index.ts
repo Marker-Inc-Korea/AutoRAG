@@ -53,6 +53,26 @@ export {
 	type ScanDuplicateDocumentsProvider,
 } from "./dupey-tool.ts";
 export {
+	createGenerateImageTool,
+	GENERATE_IMAGE_TOOL_NAME,
+	type GenerateImageDetails,
+	type GenerateImageOptions,
+	type GenerateImageToolOptions,
+	generateImage,
+	IMAGE_GENERATION_BACKGROUNDS,
+	IMAGE_GENERATION_FORMATS,
+	IMAGE_GENERATION_QUALITIES,
+	type ImageGenerationBackend,
+	type ImageGenerationBackground,
+	type ImageGenerationConfig,
+	type ImageGenerationFormat,
+	type ImageGenerationProgressEvent,
+	type ImageGenerationQuality,
+	type ImageGenerationResult,
+	type ResolveImageBackendInput,
+	resolveImageGenerationBackend,
+} from "./image-generation-tool.ts";
+export {
 	createJevExtension,
 	JEV_TOOL_NAME,
 	type JevToolOptions,
