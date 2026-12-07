@@ -333,9 +333,20 @@ describe("formatDatasourceResults", () => {
 			["E1"],
 		);
 
+		const expectedTime = new Intl.DateTimeFormat(undefined, {
+			year: "numeric",
+			month: "short",
+			day: "numeric",
+			hour: "numeric",
+			minute: "2-digit",
+		})
+			.format(new Date(1_722_345_678_123))
+			.replace(/\s+/gu, " ")
+			.trim();
+
 		expect(text).toContain('chat: "releases"');
 		expect(text).toContain('from: "Ada"');
-		expect(text).toContain(`at: ${new Date(1_722_345_678_123).toISOString()}`);
+		expect(text).toContain(`at: ${JSON.stringify(expectedTime)}`);
 	});
 });
 

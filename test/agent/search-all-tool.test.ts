@@ -235,9 +235,20 @@ describe("search_all_documents tool", () => {
 
 		const text = textOf(await tool.execute("call-context", { query: "deploy" }));
 
+		const expectedTime = new Intl.DateTimeFormat(undefined, {
+			year: "numeric",
+			month: "short",
+			day: "numeric",
+			hour: "numeric",
+			minute: "2-digit",
+		})
+			.format(new Date("2026-08-30T19:12:00+09:00"))
+			.replace(/\s+/gu, " ")
+			.trim();
+
 		expect(text).toContain('chat: "Project Falcon"');
 		expect(text).toContain('from: "Ada"');
-		expect(text).toContain("at: 2026-08-30T10:12:00.000Z");
+		expect(text).toContain(`at: ${JSON.stringify(expectedTime)}`);
 	});
 });
 

@@ -119,8 +119,19 @@ describe("semantic_search_local_docs tool", () => {
 
 		const text = textOf(await tool.execute("call-context", { query: "renewal" }));
 
+		const expectedTime = new Intl.DateTimeFormat(undefined, {
+			year: "numeric",
+			month: "short",
+			day: "numeric",
+			hour: "numeric",
+			minute: "2-digit",
+		})
+			.format(new Date("2026-08-30T10:00:00Z"))
+			.replace(/\s+/gu, " ")
+			.trim();
+
 		expect(text).toContain('from: "legal@example.com"');
-		expect(text).toContain("at: 2026-08-30T10:00:00.000Z");
+		expect(text).toContain(`at: ${JSON.stringify(expectedTime)}`);
 		expect(text).toContain('subject: "Contract renewal"');
 	});
 

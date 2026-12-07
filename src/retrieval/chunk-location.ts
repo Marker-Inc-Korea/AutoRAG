@@ -13,10 +13,18 @@ const MARKDOWN_HEADING = /^#{1,6}\s+(.+?)\s*#*$/u;
 const MAX_SECTION_CHARS = 80;
 const MAX_CONTEXT_CHARS = 120;
 const MAX_CONTEXT_VALUE_CHARS = 32;
+const EPOCH_SECONDS_THRESHOLD = 100_000_000_000;
+const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/u;
+const NUMERIC_TIMESTAMP_PATTERN = /^[+-]?\d+(?:\.\d+)?$/u;
 
 const CHAT_KEYS = ["chatName", "channelName", "guildName"] as const;
 const SENDER_KEYS = ["senderNickname", "senderName", "userName", "authorName", "from"] as const;
 const TIME_KEYS = ["startedAt", "publishedAt", "timestamp", "date", "createdAt"] as const;
+
+export interface ResultContextFormatOptions {
+	readonly locale?: string;
+	readonly timeZone?: string;
+}
 
 function sectionLabel(line: string): string | undefined {
 	const text = line.trim();
@@ -96,15 +104,12 @@ export function locationSuffix(metadata: Readonly<Record<string, unknown>>): str
 	return described === undefined ? "" : ` (${described})`;
 }
 
-/**
- * ` (lines 7-8; chat: "…", from: "…", at: 2026-…, subject: "…")` for an agent-facing
- * result row. Location is measured by the retrieval backend; the remaining values
- * come from a small source-metadata allowlist and are bounded so one row cannot
- * flood the model's context. Unknown metadata is deliberately ignored.
- */
-export function resultContextSuffix(metadata: Readonly<Record<string, unknown>>): string {
+export function resultContextSuffix(
+	metadata: Readonly<Record<string, unknown>>,
+	options?: ResultContextFormatOptions,
+): string {
 	const location = describeMeasuredLocation(metadata);
-	const sourceContext = describeSourceMetadata(metadata);
+	const sourceContext = describeSourceMetadata(metadata, options);
 	const parts = [location, sourceContext].filter((part): part is string => part !== undefined);
 	return parts.length === 0 ? "" : ` (${parts.join("; ")})`;
 }
@@ -124,7 +129,10 @@ function describeMeasuredLocation(metadata: Readonly<Record<string, unknown>>): 
 	});
 }
 
-function describeSourceMetadata(metadata: Readonly<Record<string, unknown>>): string | undefined {
+function describeSourceMetadata(
+	metadata: Readonly<Record<string, unknown>>,
+	options?: ResultContextFormatOptions,
+): string | undefined {
 	const parts: string[] = [];
 	const chat = firstText(metadata, CHAT_KEYS);
 	if (chat !== undefined) parts.push(`chat: ${quoted(chat)}`);
@@ -132,8 +140,8 @@ function describeSourceMetadata(metadata: Readonly<Record<string, unknown>>): st
 	const sender = firstText(metadata, SENDER_KEYS);
 	if (sender !== undefined) parts.push(`from: ${quoted(sender)}`);
 
-	const time = firstTime(metadata, TIME_KEYS);
-	if (time !== undefined) parts.push(`at: ${time}`);
+	const time = firstTime(metadata, TIME_KEYS, options);
+	if (time !== undefined) parts.push(`at: ${quoted(time)}`);
 
 	const subject = firstText(metadata, ["subject"] as const);
 	if (subject !== undefined) parts.push(`subject: ${quoted(subject)}`);
@@ -151,34 +159,77 @@ function firstText(metadata: Readonly<Record<string, unknown>>, keys: readonly s
 	return undefined;
 }
 
-function firstTime(metadata: Readonly<Record<string, unknown>>, keys: readonly string[]): string | undefined {
+function firstTime(
+	metadata: Readonly<Record<string, unknown>>,
+	keys: readonly string[],
+	options?: ResultContextFormatOptions,
+): string | undefined {
 	for (const key of keys) {
-		const normalized = normalizeTimestamp(metadata[key]);
+		const normalized = normalizeTimestamp(metadata[key], options);
 		if (normalized !== undefined) return normalized;
 	}
 	return undefined;
 }
 
-function normalizeTimestamp(value: unknown): string | undefined {
-	if (typeof value === "number" && Number.isFinite(value)) return isoTime(value);
+function normalizeTimestamp(value: unknown, options?: ResultContextFormatOptions): string | undefined {
+	if (typeof value === "number" && Number.isFinite(value)) {
+		return formatDateTime(toEpochMilliseconds(value), options);
+	}
 	if (typeof value !== "string") return undefined;
 	const text = value.trim();
 	if (text.length === 0) return undefined;
 
-	// Slack timestamps are decimal epoch seconds; mail and chat timestamps are
-	// normally ISO strings. Normalize every parseable value to an ISO instant.
-	if (/^[+-]?\d+(?:\.\d+)?$/u.test(text)) {
+	const dateOnly = DATE_ONLY_PATTERN.exec(text);
+	if (dateOnly !== null) {
+		const formatted = formatDateOnly(Number(dateOnly[1]), Number(dateOnly[2]), Number(dateOnly[3]), options?.locale);
+		if (formatted !== undefined) return formatted;
+	}
+
+	if (NUMERIC_TIMESTAMP_PATTERN.test(text)) {
 		const numeric = Number(text);
 		if (!Number.isFinite(numeric)) return undefined;
-		return isoTime(Math.abs(numeric) < 100_000_000_000 ? numeric * 1_000 : numeric);
+		return formatDateTime(toEpochMilliseconds(numeric), options);
 	}
+
 	const parsed = Date.parse(text);
-	return Number.isFinite(parsed) ? isoTime(parsed) : compactText(text, MAX_CONTEXT_VALUE_CHARS);
+	return Number.isFinite(parsed) ? formatDateTime(parsed, options) : compactText(text, MAX_CONTEXT_VALUE_CHARS);
 }
 
-function isoTime(milliseconds: number): string | undefined {
+function toEpochMilliseconds(value: number): number {
+	return Math.abs(value) < EPOCH_SECONDS_THRESHOLD ? value * 1_000 : value;
+}
+
+function formatDateTime(milliseconds: number, options?: ResultContextFormatOptions): string | undefined {
 	const date = new Date(milliseconds);
-	return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+	if (!Number.isFinite(date.getTime())) return undefined;
+	const formatted = new Intl.DateTimeFormat(options?.locale, {
+		year: "numeric",
+		month: "short",
+		day: "numeric",
+		hour: "numeric",
+		minute: "2-digit",
+		...(options?.timeZone !== undefined ? { timeZone: options.timeZone } : {}),
+	}).format(date);
+	return compactText(formatted, MAX_CONTEXT_VALUE_CHARS);
+}
+
+function formatDateOnly(year: number, month: number, day: number, locale?: string): string | undefined {
+	const date = new Date(Date.UTC(year, month - 1, day));
+	if (
+		!Number.isFinite(date.getTime()) ||
+		date.getUTCFullYear() !== year ||
+		date.getUTCMonth() !== month - 1 ||
+		date.getUTCDate() !== day
+	) {
+		return undefined;
+	}
+	const formatted = new Intl.DateTimeFormat(locale, {
+		year: "numeric",
+		month: "short",
+		day: "numeric",
+		timeZone: "UTC",
+	}).format(date);
+	return compactText(formatted, MAX_CONTEXT_VALUE_CHARS);
 }
 
 function quoted(value: string): string {

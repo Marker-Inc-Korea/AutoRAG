@@ -92,40 +92,72 @@ describe("locationSuffix", () => {
 });
 
 describe("resultContextSuffix", () => {
-	it("adds a bounded, normalized source context without dropping the measured location", () => {
-		expect(
-			resultContextSuffix({
-				lineNumber: 3,
-				lineEnd: 3,
-				chatName: "Project Falcon",
-				senderNickname: "Ada",
-				startedAt: "2026-08-30T19:12:00+09:00",
-				subject: "Quote review",
-			}),
-		).toBe(' (line 3; chat: "Project Falcon", from: "Ada", at: 2026-08-30T10:12:00.000Z, subject: "Quote review")');
+	it("formats timestamps to minute precision according to locale without dropping the measured location", () => {
+		const metadata = {
+			lineNumber: 3,
+			lineEnd: 3,
+			chatName: "Project Falcon",
+			senderNickname: "Ada",
+			startedAt: "2026-08-30T19:12:45+09:00",
+			subject: "Quote review",
+		};
+
+		expect(resultContextSuffix(metadata, { locale: "ko-KR", timeZone: "Asia/Seoul" })).toBe(
+			' (line 3; chat: "Project Falcon", from: "Ada", at: "2026년 8월 30일 오후 7:12", subject: "Quote review")',
+		);
+		expect(resultContextSuffix(metadata, { locale: "en-US", timeZone: "UTC" })).toBe(
+			' (line 3; chat: "Project Falcon", from: "Ada", at: "Aug 30, 2026, 10:12 AM", subject: "Quote review")',
+		);
+		expect(resultContextSuffix(metadata, { locale: "ja-JP", timeZone: "Asia/Tokyo" })).toBe(
+			' (line 3; chat: "Project Falcon", from: "Ada", at: "2026年8月30日 19:12", subject: "Quote review")',
+		);
 	});
 
-	it("normalizes Slack epoch seconds and recognizes its sender/channel keys", () => {
-		const timestamp = 1_722_345_678.123;
+	it("formats string and numeric epoch timestamps (seconds and milliseconds) to minute precision", () => {
+		const epochSeconds = 1_722_345_678;
+		const options = { locale: "en-US", timeZone: "UTC" };
+		const expected = ' (chat: "releases", from: "Ada Lovelace", at: "Jul 30, 2024, 1:21 PM")';
+
 		expect(
-			resultContextSuffix({
-				channelName: "releases",
-				userName: "Ada Lovelace",
-				timestamp: String(timestamp),
-			}),
-		).toBe(` (chat: "releases", from: "Ada Lovelace", at: ${new Date(timestamp * 1_000).toISOString()})`);
+			resultContextSuffix(
+				{ channelName: "releases", userName: "Ada Lovelace", timestamp: `${epochSeconds}.123` },
+				options,
+			),
+		).toBe(expected);
+		expect(
+			resultContextSuffix({ channelName: "releases", userName: "Ada Lovelace", timestamp: epochSeconds }, options),
+		).toBe(expected);
+		expect(
+			resultContextSuffix(
+				{ channelName: "releases", userName: "Ada Lovelace", timestamp: epochSeconds * 1_000 + 456 },
+				options,
+			),
+		).toBe(expected);
+	});
+
+	it("keeps date-only values as locale-formatted dates without shifting across time zones", () => {
+		expect(resultContextSuffix({ date: "2026-08-30" }, { locale: "ko-KR", timeZone: "America/Los_Angeles" })).toBe(
+			' (at: "2026년 8월 30일")',
+		);
+		expect(resultContextSuffix({ date: "2026-08-30" }, { locale: "en-US", timeZone: "America/Los_Angeles" })).toBe(
+			' (at: "Aug 30, 2026")',
+		);
 	});
 
 	it("surfaces mail sender, date, and subject while ignoring unrelated metadata", () => {
-		const suffix = resultContextSuffix({
-			from: "legal@example.com",
-			date: "2026-08-30T10:00:00Z",
-			subject: "Contract renewal",
-			internalScoreFeature: 0.42,
-		});
+		const suffix = resultContextSuffix(
+			{
+				from: "legal@example.com",
+				date: "2026-08-30T10:00:59Z",
+				subject: "Contract renewal",
+				internalScoreFeature: 0.42,
+			},
+			{ locale: "en-US", timeZone: "UTC" },
+		);
 
 		expect(suffix).toContain('from: "legal@example.com"');
-		expect(suffix).toContain("at: 2026-08-30T10:00:00.000Z");
+		expect(suffix).toContain('at: "Aug 30, 2026, 10:00 AM"');
+		expect(suffix).not.toContain(":59");
 		expect(suffix).toContain('subject: "Contract renewal"');
 		expect(suffix).not.toContain("internalScoreFeature");
 	});
