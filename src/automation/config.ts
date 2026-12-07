@@ -50,6 +50,19 @@ export interface Automation {
 export const DEFAULT_DEBOUNCE_MS = 1000;
 export const DEFAULT_TIMEOUT_MS = 600_000;
 
+export const PACKAGE_BUNDLE_EXCLUDES: readonly string[] = [
+	"**/*.app/**",
+	"**/*.pkg/**",
+	"**/*.mpkg/**",
+	"**/*.bundle/**",
+	"**/*.framework/**",
+	"**/*.plugin/**",
+	"**/*.appex/**",
+	"**/*.xpc/**",
+	"**/*.kext/**",
+	"**/*.photoslibrary/**",
+];
+
 export const DEFAULT_EXCLUDES: readonly string[] = [
 	"**/.git/**",
 	"**/node_modules/**",
@@ -66,6 +79,7 @@ export const DEFAULT_EXCLUDES: readonly string[] = [
 	"**/*.tmp",
 	"**/~$*",
 	"**/.DS_Store",
+	...PACKAGE_BUNDLE_EXCLUDES,
 ];
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;

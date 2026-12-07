@@ -9,6 +9,7 @@ import {
 	filterSafeAutomationEvents,
 	loadAutomations,
 	matchesAutomationPath,
+	PACKAGE_BUNDLE_EXCLUDES,
 } from "./config.ts";
 import { runRule } from "./dispatch.ts";
 import type { AutomationRunRecord } from "./run.ts";
@@ -31,6 +32,7 @@ const PARCEL_IGNORED_SEGMENTS = [
 	"**/*.tmp",
 	"**/~$*",
 	"**/.DS_Store",
+	...PACKAGE_BUNDLE_EXCLUDES,
 ];
 
 export interface AutomationSubscription {
