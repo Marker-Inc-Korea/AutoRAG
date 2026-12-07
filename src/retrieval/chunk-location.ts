@@ -11,6 +11,20 @@ export interface ChunkLocation {
 const ARTICLE_LINE = /^제\s*\d+(?:의\d+)?\s*[조장절관](?:\s|\(|$)/u;
 const MARKDOWN_HEADING = /^#{1,6}\s+(.+?)\s*#*$/u;
 const MAX_SECTION_CHARS = 80;
+const MAX_CONTEXT_CHARS = 120;
+const MAX_CONTEXT_VALUE_CHARS = 32;
+const EPOCH_SECONDS_THRESHOLD = 100_000_000_000;
+const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/u;
+const NUMERIC_TIMESTAMP_PATTERN = /^[+-]?\d+(?:\.\d+)?$/u;
+
+const CHAT_KEYS = ["chatName", "channelName", "guildName"] as const;
+const SENDER_KEYS = ["senderNickname", "senderName", "userName", "authorName", "from"] as const;
+const TIME_KEYS = ["startedAt", "publishedAt", "timestamp", "date", "createdAt"] as const;
+
+export interface ResultContextFormatOptions {
+	readonly locale?: string;
+	readonly timeZone?: string;
+}
 
 function sectionLabel(line: string): string | undefined {
 	const text = line.trim();
@@ -86,17 +100,160 @@ export function describeLocation(location: {
 }
 
 export function locationSuffix(metadata: Readonly<Record<string, unknown>>): string {
+	const described = describeMeasuredLocation(metadata);
+	return described === undefined ? "" : ` (${described})`;
+}
+
+export function resultContextSuffix(
+	metadata: Readonly<Record<string, unknown>>,
+	options?: ResultContextFormatOptions,
+): string {
+	const location = describeMeasuredLocation(metadata);
+	const sourceContext = describeSourceMetadata(metadata, options);
+	const parts = [location, sourceContext].filter((part): part is string => part !== undefined);
+	return parts.length === 0 ? "" : ` (${parts.join("; ")})`;
+}
+
+function describeMeasuredLocation(metadata: Readonly<Record<string, unknown>>): string | undefined {
 	const lineStart = typeof metadata.lineNumber === "number" ? metadata.lineNumber : undefined;
 	const lineEnd = typeof metadata.lineEnd === "number" ? metadata.lineEnd : undefined;
 	const pageStart = typeof metadata.pageStart === "number" ? metadata.pageStart : undefined;
 	const pageEnd = typeof metadata.pageEnd === "number" ? metadata.pageEnd : undefined;
 	const section = typeof metadata.section === "string" && metadata.section.length > 0 ? metadata.section : undefined;
-	const described = describeLocation({
+	return describeLocation({
 		...(lineStart !== undefined ? { lineStart } : {}),
 		...(lineEnd !== undefined ? { lineEnd } : {}),
 		...(pageStart !== undefined ? { pageStart } : {}),
 		...(pageEnd !== undefined ? { pageEnd } : {}),
 		...(section !== undefined ? { section } : {}),
 	});
-	return described === undefined ? "" : ` (${described})`;
+}
+
+function describeSourceMetadata(
+	metadata: Readonly<Record<string, unknown>>,
+	options?: ResultContextFormatOptions,
+): string | undefined {
+	const parts: string[] = [];
+	const chat = firstText(metadata, CHAT_KEYS);
+	if (chat !== undefined) parts.push(`chat: ${quoted(chat)}`);
+
+	const sender = firstText(metadata, SENDER_KEYS);
+	if (sender !== undefined) parts.push(`from: ${quoted(sender)}`);
+
+	const time = firstTime(metadata, TIME_KEYS, options);
+	if (time !== undefined) parts.push(`at: ${quoted(time)}`);
+
+	const subject = firstText(metadata, ["subject"] as const);
+	if (subject !== undefined) parts.push(`subject: ${quoted(subject)}`);
+
+	return boundedParts(parts);
+}
+
+function firstText(metadata: Readonly<Record<string, unknown>>, keys: readonly string[]): string | undefined {
+	for (const key of keys) {
+		const value = metadata[key];
+		if (typeof value !== "string") continue;
+		const compact = compactText(value, MAX_CONTEXT_VALUE_CHARS);
+		if (compact.length > 0) return compact;
+	}
+	return undefined;
+}
+
+function firstTime(
+	metadata: Readonly<Record<string, unknown>>,
+	keys: readonly string[],
+	options?: ResultContextFormatOptions,
+): string | undefined {
+	for (const key of keys) {
+		const normalized = normalizeTimestamp(metadata[key], options);
+		if (normalized !== undefined) return normalized;
+	}
+	return undefined;
+}
+
+function normalizeTimestamp(value: unknown, options?: ResultContextFormatOptions): string | undefined {
+	if (typeof value === "number" && Number.isFinite(value)) {
+		return formatDateTime(toEpochMilliseconds(value), options);
+	}
+	if (typeof value !== "string") return undefined;
+	const text = value.trim();
+	if (text.length === 0) return undefined;
+
+	const dateOnly = DATE_ONLY_PATTERN.exec(text);
+	if (dateOnly !== null) {
+		const formatted = formatDateOnly(Number(dateOnly[1]), Number(dateOnly[2]), Number(dateOnly[3]), options?.locale);
+		if (formatted !== undefined) return formatted;
+	}
+
+	if (NUMERIC_TIMESTAMP_PATTERN.test(text)) {
+		const numeric = Number(text);
+		if (!Number.isFinite(numeric)) return undefined;
+		return formatDateTime(toEpochMilliseconds(numeric), options);
+	}
+
+	const parsed = Date.parse(text);
+	return Number.isFinite(parsed) ? formatDateTime(parsed, options) : compactText(text, MAX_CONTEXT_VALUE_CHARS);
+}
+
+function toEpochMilliseconds(value: number): number {
+	return Math.abs(value) < EPOCH_SECONDS_THRESHOLD ? value * 1_000 : value;
+}
+
+function formatDateTime(milliseconds: number, options?: ResultContextFormatOptions): string | undefined {
+	const date = new Date(milliseconds);
+	if (!Number.isFinite(date.getTime())) return undefined;
+	const formatted = new Intl.DateTimeFormat(options?.locale, {
+		year: "numeric",
+		month: "short",
+		day: "numeric",
+		hour: "numeric",
+		minute: "2-digit",
+		...(options?.timeZone !== undefined ? { timeZone: options.timeZone } : {}),
+	}).format(date);
+	return compactText(formatted, MAX_CONTEXT_VALUE_CHARS);
+}
+
+function formatDateOnly(year: number, month: number, day: number, locale?: string): string | undefined {
+	const date = new Date(Date.UTC(year, month - 1, day));
+	if (
+		!Number.isFinite(date.getTime()) ||
+		date.getUTCFullYear() !== year ||
+		date.getUTCMonth() !== month - 1 ||
+		date.getUTCDate() !== day
+	) {
+		return undefined;
+	}
+	const formatted = new Intl.DateTimeFormat(locale, {
+		year: "numeric",
+		month: "short",
+		day: "numeric",
+		timeZone: "UTC",
+	}).format(date);
+	return compactText(formatted, MAX_CONTEXT_VALUE_CHARS);
+}
+
+function quoted(value: string): string {
+	return JSON.stringify(value);
+}
+
+function compactText(value: string, maxChars: number): string {
+	const compact = value.replace(/\s+/gu, " ").trim();
+	if (compact.length <= maxChars) return compact;
+	return `${compact.slice(0, Math.max(0, maxChars - 1))}…`;
+}
+
+function boundedParts(parts: readonly string[]): string | undefined {
+	if (parts.length === 0) return undefined;
+	const shown: string[] = [];
+	for (const part of parts) {
+		const candidate = [...shown, part].join(", ");
+		if (candidate.length <= MAX_CONTEXT_CHARS) {
+			shown.push(part);
+			continue;
+		}
+		if (shown.length === 0) return `${part.slice(0, MAX_CONTEXT_CHARS - 1)}…`;
+		break;
+	}
+	const omitted = shown.length < parts.length;
+	return `${shown.join(", ")}${omitted ? "…" : ""}`.slice(0, MAX_CONTEXT_CHARS);
 }

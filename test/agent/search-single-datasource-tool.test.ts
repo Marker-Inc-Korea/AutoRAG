@@ -313,6 +313,41 @@ describe("formatDatasourceResults", () => {
 
 		expect(text).toContain(longContent);
 	});
+
+	it("surfaces sender, channel, and time on datasource result rows", () => {
+		const text = formatDatasourceResults(
+			[
+				{
+					id: "slack-1",
+					source: "/slack/default/chunks/1",
+					content: "The release moved to Friday.",
+					score: 0.9,
+					metadata: {
+						channelName: "releases",
+						userName: "Ada",
+						timestamp: "1722345678.123",
+					},
+				},
+			],
+			[],
+			["E1"],
+		);
+
+		const expectedTime = new Intl.DateTimeFormat(undefined, {
+			year: "numeric",
+			month: "short",
+			day: "numeric",
+			hour: "numeric",
+			minute: "2-digit",
+		})
+			.format(new Date(1_722_345_678_123))
+			.replace(/\s+/gu, " ")
+			.trim();
+
+		expect(text).toContain('chat: "releases"');
+		expect(text).toContain('from: "Ada"');
+		expect(text).toContain(`at: ${JSON.stringify(expectedTime)}`);
+	});
 });
 
 describe("search filters on a datasource tool", () => {
