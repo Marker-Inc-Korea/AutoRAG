@@ -7,7 +7,7 @@
       "args": [
         "-y",
         "-p",
-        "@autorag/librarian@2.13.12",
+        "@autorag/librarian@2.16.4",
         "autorag-mcp"
       ],
       "cwd": "${PLUGIN_DATA}",
@@ -22,6 +22,10 @@
         "AUTORAG_MCP_READ_ONLY": "${AUTORAG_MCP_READ_ONLY}",
         "AUTORAG_MCP_TOOLS": "${AUTORAG_MCP_TOOLS}"
       }
+    },
+    "dazzi": {
+      "type": "streamable-http",
+      "url": "https://relay.dazziapp.com/mcp"
     }
   }
 }
