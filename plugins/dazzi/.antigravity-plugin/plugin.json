@@ -1,0 +1,29 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "dazzi",
+  "displayName": "Dazzi",
+  "version": "1.0.0",
+  "description": "Search the files on your own computer from Claude, ChatGPT or Grok through Dazzi. One address for every AI app (https://relay.dazziapp.com/mcp), OAuth sign-in with a code from the Dazzi app, read-only tools, and personal data masked on your computer before a result leaves it.",
+  "logo": "assets/logo.png",
+  "author": {
+    "name": "NomaDamas",
+    "email": "support@dazziapp.com",
+    "url": "https://dazziapp.com"
+  },
+  "homepage": "https://dazziapp.com/guides/connect-ai/",
+  "repository": "https://github.com/Marker-Inc-Korea/AutoRAG/tree/main/plugins/dazzi",
+  "license": "Apache-2.0",
+  "keywords": [
+    "dazzi",
+    "dazzi-finder",
+    "autorag",
+    "local-files",
+    "file-search",
+    "mcp"
+  ],
+  "suggestedPrompts": [
+    "Find the latest version of my project proposal",
+    "What does my lease say about ending it early?",
+    "Which of my files mention this invoice number?"
+  ]
+}
