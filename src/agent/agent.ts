@@ -101,6 +101,13 @@ import { AutoRAGRunLogger } from "../observability/run-log.ts";
 import { type DefaultParserRegistryOptions, resolveParserOptions } from "../parser/index.ts";
 import { resultContextSuffix } from "../retrieval/chunk-location.ts";
 import { RetrievalEngine } from "../retrieval/engine.ts";
+import {
+	compressRetrievalResults,
+	type IBPackGrepStats,
+	type IBPackOptions,
+	type IBPackRetrievalStats,
+	isRetrievalCompressionEnabled,
+} from "../retrieval/ib-pack.ts";
 import { type RecordCut, type RecordCutOptions, recordCutFromOptions } from "../retrieval/record-cut.ts";
 import { RetrievalMethodRegistry } from "../retrieval/registry.ts";
 import { createReranker, DEFAULT_RERANK_TOP_N, type Reranker, rerankCandidates } from "../retrieval/rerank.ts";
@@ -971,6 +978,12 @@ export interface AutoRAGAgentOptions {
 	 * sequential prefetch.
 	 */
 	parallelFastPhase?: FastPhaseParallelPrefetchOptions | boolean;
+	contextCompression?: IBPackOptions;
+	onCompressionStats?: (
+		event:
+			| { readonly kind: "grep"; readonly stats: IBPackGrepStats }
+			| { readonly kind: "retrieval"; readonly surface: string; readonly stats: IBPackRetrievalStats },
+	) => void;
 }
 
 /** Post-merge reranking options. Mirrors the CLI `RerankConfig` (secrets via env). */
@@ -1164,6 +1177,9 @@ export class AutoRAGAgent {
 	private readonly parallelFastPhaseMode: "auto" | "always" | "never";
 	private readonly fastPhaseToolCap: number;
 	private activeFastPhaseState: FastPhaseParallelState | undefined;
+	private activeQuery: string | undefined;
+	private readonly contextCompression: IBPackOptions | undefined;
+	private readonly onCompressionStats: AutoRAGAgentOptions["onCompressionStats"];
 	/** Jev and its sLLM fallback: the session check picks which one {@link jevJudge} asks. */
 	private readonly decisionModels: DecisionModels;
 	/** Jev judge shared by the `jev` tool, the query router, the judgments, and the permission gate. */
@@ -1452,14 +1468,24 @@ export class AutoRAGAgent {
 		);
 		this.searchToolNames = new Set([...SEARCH_TOOLS, ...singleDatasourceTools.map((tool) => tool.name)]);
 
+		this.contextCompression = options.contextCompression;
+		this.onCompressionStats = options.onCompressionStats;
 		const searchMinSyncTool = createSearchMinSyncDocumentsTool(
 			() => this.remoteFilteredRetrievalMethod(this.minSyncMethod),
 			(scope) => this.resolveRetrievalScope(scope),
 			this.evidenceLedger,
-			{ recordCut: this.limits.recordCut },
+			{
+				recordCut: this.limits.recordCut,
+				contextCompression: this.contextCompression,
+				onRetrievalCompression: (stats) =>
+					this.onCompressionStats?.({ kind: "retrieval", surface: "semantic_search_local_docs", stats }),
+			},
 		);
 		const searchAllTool = createSearchAllDocumentsTool(this, this.evidenceLedger, {
 			recordCut: this.limits.recordCut,
+			contextCompression: this.contextCompression,
+			onRetrievalCompression: (stats) =>
+				this.onCompressionStats?.({ kind: "retrieval", surface: "search_all_documents", stats }),
 		});
 		const loadDatasourceSkillTool = createLoadDatasourceSkillTool(this);
 		const scanDuplicateDocumentsTool =
@@ -1537,6 +1563,9 @@ export class AutoRAGAgent {
 			ledger: this.evidenceLedger,
 			cloudRoots: () => this.cloudRoots(),
 			datasourceSkills: this.datasourceSkills,
+			getActiveQuery: () => this.activeQuery,
+			contextCompression: this.contextCompression,
+			onGrepCompression: (stats) => this.onCompressionStats?.({ kind: "grep", stats }),
 		});
 		this.parallelFastPhaseMode =
 			options.parallelFastPhase === false ? "never" : options.parallelFastPhase === undefined ? "auto" : "always";
@@ -2710,6 +2739,7 @@ export class AutoRAGAgent {
 		// branch directly on this turn.
 		const conversational = this.isConversationTurn() && routeOverride === undefined;
 		this.activeRun = true;
+		this.activeQuery = trimmedQuery;
 		// Progress is up the moment the question is submitted, before any network call.
 		this.searchProgress.begin(trimmedQuery);
 		// The decision model is required: the first question of a session checks
@@ -2732,6 +2762,7 @@ export class AutoRAGAgent {
 			} catch (error) {
 				this.searchProgress.end();
 				this.activeRun = false;
+				this.activeQuery = undefined;
 				throw error;
 			}
 			this.decisionModelCheckedSession = decisionSession;
@@ -3237,6 +3268,7 @@ export class AutoRAGAgent {
 			this.imageGenerationCallback = undefined;
 			this.revisionSession = undefined;
 			this.activeRun = false;
+			this.activeQuery = undefined;
 			this.memoryContextCache = undefined;
 		}
 	}
@@ -3936,6 +3968,9 @@ export class AutoRAGAgent {
 			const baseline = formatRerankedBaseline(
 				reranked,
 				reranked.map((result) => this.evidenceLedger.registerResult("baseline", result)),
+				query,
+				this.contextCompression,
+				(stats) => this.onCompressionStats?.({ kind: "retrieval", surface: "baseline_reranked", stats }),
 			);
 			return searchQueries.length > 1 ? `${formatSearchQueries(searchQueries)}\n\n${baseline}` : baseline;
 		}
@@ -3975,14 +4010,30 @@ export class AutoRAGAgent {
 			results: [...shownMinSync, ...shownDatasource, ...shownWeb],
 		});
 		if (shownMinSync.length > 0) {
-			sections.push(
-				`MinSync semantic initial candidates:\n${shownMinSync
-					.map(
-						(result) =>
-							`[${idFor(result)}] ${result.source}${resultContextSuffix(result.metadata)}\n${result.content.replace(/\s+/gu, " ")}`,
-					)
-					.join("\n")}`,
-			);
+			const minSyncIds = shownMinSync.map((result) => idFor(result));
+			if (isRetrievalCompressionEnabled(this.contextCompression)) {
+				const packed = compressRetrievalResults(shownMinSync, minSyncIds, query, this.contextCompression!);
+				this.onCompressionStats?.({ kind: "retrieval", surface: "baseline_minsync", stats: packed.stats });
+				const metadataMode = this.contextCompression!.metadataMode ?? "mdpt";
+				const lines = packed.items.map((item) => {
+					if (metadataMode === "handle") return `[${item.evidenceId}] ${item.content}`;
+					if (metadataMode === "mdpt") {
+						const tag = packed.mdptTags.get(item.result.source) ?? item.result.source;
+						return `[${item.evidenceId}|${tag}] ${item.content}`;
+					}
+					return `[${item.evidenceId}] ${item.result.source}${resultContextSuffix(item.result.metadata)}\n${item.content}`;
+				});
+				sections.push(`MinSync semantic initial candidates:\n${lines.join("\n")}`);
+			} else {
+				sections.push(
+					`MinSync semantic initial candidates:\n${shownMinSync
+						.map(
+							(result, index) =>
+								`[${minSyncIds[index]}] ${result.source}${resultContextSuffix(result.metadata)}\n${result.content.replace(/\s+/gu, " ")}`,
+						)
+						.join("\n")}`,
+				);
+			}
 		}
 		if (shownDatasource.length > 0) {
 			sections.push(
@@ -5343,7 +5394,32 @@ function interleave<T>(lists: readonly (readonly T[])[]): T[] {
  * the evidence id the fast answer cites it by, so a source never has to be
  * retyped and never collides with a result citation number.
  */
-function formatRerankedBaseline(results: readonly RetrievalResult[], evidenceIds: readonly string[]): string {
+function formatRerankedBaseline(
+	results: readonly RetrievalResult[],
+	evidenceIds: readonly string[],
+	query?: string,
+	contextCompression?: IBPackOptions,
+	onStats?: (stats: IBPackRetrievalStats) => void,
+): string {
+	if (isRetrievalCompressionEnabled(contextCompression) && results.length > 0 && query !== undefined) {
+		const packed = compressRetrievalResults(results, evidenceIds, query, contextCompression!);
+		onStats?.(packed.stats);
+		const metadataMode = contextCompression!.metadataMode ?? "mdpt";
+		const lines = packed.items.map((item) => {
+			if (metadataMode === "handle") return `[${item.evidenceId}] ${item.content}`;
+			if (metadataMode === "mdpt") {
+				const tag = packed.mdptTags.get(item.result.source) ?? item.result.source;
+				const loc = resultContextSuffix(item.result.metadata);
+				return `[${item.evidenceId}|${tag}${loc}] ${item.content}`;
+			}
+			return `[${item.evidenceId}] ${item.result.source}${resultContextSuffix(item.result.metadata)}\n${item.content}`;
+		});
+		const hint =
+			metadataMode === "full"
+				? ""
+				: ' Pass any handle to read(path="eN") if you need the full file path or surrounding lines.';
+		return `Reranked initial candidates (ordered by relevance to the query; cite evidence by its [eN] id.${hint}):\n${lines.join("\n")}`;
+	}
 	const lines = results.map(
 		(result, index) =>
 			`[${evidenceIds[index]}] ${result.source}${resultContextSuffix(result.metadata)}\n${result.content.replace(/\s+/gu, " ")}`,

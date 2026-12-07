@@ -1,3 +1,9 @@
+import {
+	compressRetrievalResults,
+	type IBPackOptions,
+	type IBPackRetrievalStats,
+	isRetrievalCompressionEnabled,
+} from "../retrieval/ib-pack.ts";
 import type { RecordCut } from "../retrieval/record-cut.ts";
 import { planReadBudget } from "../retrieval/record-cut.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
@@ -66,6 +72,8 @@ export function renderEvidenceRows(rows: readonly EvidenceRow[], recordCut: Reco
 
 export interface RecordCutToolOptions {
 	readonly recordCut?: RecordCut;
+	readonly contextCompression?: IBPackOptions;
+	readonly onRetrievalCompression?: (stats: IBPackRetrievalStats) => void;
 }
 
 export function registerAndRender(
@@ -75,8 +83,34 @@ export function registerAndRender(
 	results: readonly RetrievalResult[],
 	header: (result: RetrievalResult) => string,
 	recordCut: RecordCut | undefined,
+	contextCompression?: IBPackOptions,
+	onRetrievalCompression?: (stats: IBPackRetrievalStats) => void,
 ): { readonly evidenceIds: string[]; readonly text: string } {
 	const evidenceIds = ledger.registerResults(tool, query, results);
+	if (isRetrievalCompressionEnabled(contextCompression) && results.length > 0) {
+		const packed = compressRetrievalResults(results, evidenceIds, query, contextCompression!);
+		onRetrievalCompression?.(packed.stats);
+		const metadataMode = contextCompression!.metadataMode ?? "mdpt";
+		const lines = packed.items.map((item) => {
+			if (recordCut !== undefined && ledger.hasShown(item.evidenceId)) {
+				return `[${item.evidenceId}] ${REPEAT_NOTE}`;
+			}
+			if (recordCut !== undefined) ledger.markShown(item.evidenceId);
+			if (metadataMode === "handle") {
+				return `[${item.evidenceId}] ${item.content}`;
+			}
+			if (metadataMode === "mdpt") {
+				const tag = packed.mdptTags.get(item.result.source) ?? item.result.source;
+				return `[${item.evidenceId}|${tag}] ${item.content}`;
+			}
+			return `[${item.evidenceId}] ${header(item.result)}\n${item.content}`;
+		});
+		const footer =
+			metadataMode === "full"
+				? ""
+				: '\n\n[Compact evidence view; pass any handle like read(path="e1") to inspect full file path & surrounding context.]';
+		return { evidenceIds, text: `${lines.join("\n")}${footer}` };
+	}
 	const rendered = renderEvidenceRows(
 		results.map((result, index) => ({
 			id: evidenceIds[index]!,

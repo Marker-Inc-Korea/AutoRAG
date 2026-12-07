@@ -36,6 +36,14 @@ import { parsedOutputPath, parsedVisualOutputPath } from "../mirror/paths.ts";
 import { type ParsedPages, pageRange } from "../parser/pages.ts";
 import { pathEnvValue } from "../process/path-env.ts";
 import { describeLocation } from "../retrieval/chunk-location.ts";
+import {
+	compressGrepHits,
+	DEFAULT_GREP_SCAN_LIMIT,
+	DEFAULT_GREP_TRIGGER_MATCHES,
+	type IBPackGrepStats,
+	type IBPackOptions,
+	isGrepCompressionEnabled,
+} from "../retrieval/ib-pack.ts";
 import type { EvidenceLedger } from "./evidence-ledger.ts";
 import type { SearchDocumentRetrievalTraceResult } from "./search-documents.ts";
 import {
@@ -631,6 +639,7 @@ export interface MirrorGrepExecutionResult {
 		readonly sources: readonly string[];
 		readonly results: readonly SearchDocumentRetrievalTraceResult[];
 		readonly perFileCapped?: boolean;
+		readonly compressionStats?: IBPackGrepStats;
 	};
 }
 
@@ -647,6 +656,9 @@ export interface RunMirrorGrepOptions {
 	readonly ledger?: EvidenceLedger;
 	readonly rgPath?: string;
 	readonly signal?: AbortSignal;
+	readonly activeQuery?: string;
+	readonly contextCompression?: IBPackOptions;
+	readonly onGrepCompression?: (stats: IBPackGrepStats) => void;
 }
 
 export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<MirrorGrepExecutionResult> {
@@ -654,9 +666,14 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 	const rgPath = resolveRipgrepBinary(options.rgPath);
 
 	const isDir = options.target.kind !== "file";
+	const compressionEnabled = isGrepCompressionEnabled(options.contextCompression);
 	const contextValue =
 		options.context !== undefined && options.context > 0 ? Math.min(Math.floor(options.context), 20) : 0;
-	const effectiveLimit = Math.max(1, Math.floor(options.limit ?? DEFAULT_GREP_LIMIT));
+	const requestedLimit = Math.max(1, Math.floor(options.limit ?? DEFAULT_GREP_LIMIT));
+	const effectiveLimit =
+		compressionEnabled && isDir && options.limit === undefined
+			? Math.max(requestedLimit, options.contextCompression?.grepScanLimit ?? DEFAULT_GREP_SCAN_LIMIT)
+			: requestedLimit;
 	const maxPerFile = Math.max(1, Math.floor(options.maxMatchesPerFile ?? DEFAULT_PER_FILE_MATCH_CAP));
 
 	const hits =
@@ -839,6 +856,88 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 				matchCount: 0,
 				sources: [],
 				results: [],
+			},
+		};
+	}
+
+	const triggerMatches = options.contextCompression?.grepTriggerMatches ?? DEFAULT_GREP_TRIGGER_MATCHES;
+	if (compressionEnabled && isDir && hits.matchCount > triggerMatches) {
+		const mirrorReadCache = new Map<string, string | undefined>();
+		const readMirrorText = (mirrorPath: string): string | undefined => {
+			if (mirrorReadCache.has(mirrorPath)) return mirrorReadCache.get(mirrorPath);
+			try {
+				const text = readFileSync(mirrorPath, "utf8");
+				mirrorReadCache.set(mirrorPath, text);
+				return text;
+			} catch {
+				mirrorReadCache.set(mirrorPath, undefined);
+				return undefined;
+			}
+		};
+		const packed = compressGrepHits(hits.rows, {
+			pattern: options.pattern,
+			query: options.activeQuery,
+			options: options.contextCompression!,
+			readMirrorText,
+		});
+		options.onGrepCompression?.(packed.stats);
+
+		const metadataMode = options.contextCompression!.metadataMode ?? "mdpt";
+		const outLines: string[] = [];
+		const matchedSources = new Set<string>();
+		const traceResults: SearchDocumentRetrievalTraceResult[] = [];
+		for (let i = 0; i < packed.blocks.length; i++) {
+			const block = packed.blocks[i]!;
+			matchedSources.add(block.sourcePath);
+			const loc = options.mapper.locateLine(block.mirrorPath, block.lineStart, block.lineEnd);
+			const evidenceId = options.ledger?.register({
+				method: "grep",
+				source: block.sourcePath,
+				content: block.snippet,
+				lineNumber: block.lineStart,
+				lineEnd: block.lineEnd,
+				...(loc?.pageStart !== undefined && loc?.pageEnd !== undefined
+					? { pageStart: loc.pageStart, pageEnd: loc.pageEnd }
+					: {}),
+				...(loc?.section !== undefined ? { section: loc.section } : {}),
+			});
+			traceResults.push({
+				source: block.sourcePath,
+				excerpt: block.snippet.slice(0, 400),
+				score: 1 / (i + 1),
+			});
+			const idTag = evidenceId ?? `g${i + 1}`;
+			const lineRef =
+				block.lineStart === block.lineEnd ? `L${block.lineStart}` : `L${block.lineStart}-${block.lineEnd}`;
+			const foldSuffix = block.foldedCount > 0 ? ` (+${block.foldedCount} similar)` : "";
+			const body = block.snippet.replace(/\s+/gu, " ").trim();
+			if (metadataMode === "handle") {
+				outLines.push(`[${idTag}:${lineRef}] ${body}${foldSuffix}`);
+			} else if (metadataMode === "mdpt") {
+				const pathTag = packed.mdptTags.get(block.sourcePath) ?? basename(block.sourcePath);
+				outLines.push(`[${idTag}|${pathTag}:${lineRef}] ${body}${foldSuffix}`);
+			} else {
+				outLines.push(`[${idTag}] ${block.sourcePath} (${lineRef})\n  ${body}${foldSuffix}`);
+			}
+		}
+		if (packed.bucketSketch !== undefined) {
+			outLines.push("", packed.bucketSketch);
+		}
+		const compressedOutput = outLines.join("\n");
+		return {
+			output: compressedOutput,
+			matchCount: hits.matchCount,
+			matchedSources: [...matchedSources],
+			details: {
+				method: "grep",
+				source: "parsed-mirror",
+				resultCount: traceResults.length,
+				matchCount: hits.matchCount,
+				sources: [...matchedSources],
+				results: traceResults,
+				compressionStats: packed.stats,
+				...(hits.matchLimitReached ? { matchLimitReached: effectiveLimit } : {}),
+				...(hits.perFileCapped ? { perFileCapped: true } : {}),
 			},
 		};
 	}
@@ -1044,6 +1143,9 @@ export interface ParsedMirrorToolsExtensionOptions {
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
 	readonly rgPath?: string;
 	readonly datasourceSkills?: readonly DatasourceSkill[];
+	readonly getActiveQuery?: () => string | undefined;
+	readonly contextCompression?: IBPackOptions;
+	readonly onGrepCompression?: (stats: IBPackGrepStats) => void;
 }
 
 const textResult = (text: string): { content: [{ type: "text"; text: string }]; details: undefined } => ({
@@ -1272,6 +1374,9 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 						ledger: options.ledger,
 						rgPath: options.rgPath,
 						signal,
+						activeQuery: options.getActiveQuery?.(),
+						contextCompression: options.contextCompression,
+						onGrepCompression: options.onGrepCompression,
 					});
 					return {
 						content: [{ type: "text", text: result.output }],
@@ -1290,6 +1395,95 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 				'Read the contents of a file. For parsed documents (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML) and cloud-hosted indexed files, reads AutoRAG\'s parsed markdown mirror directly with page/section context and an [eN] citation id — matching line numbers returned by `grep`. Supports plain text, code, and images (jpg, png, gif, webp, bmp) directly from disk. Use offset/limit for large files. For video files (mp4, m4v, mov, mkv, webm) it returns still frames of one time range as images: pass start (seconds or m:ss), duration and frames to look at the range a search hit names (e.g. "Video file: a.mp4, 1:15–1:45") or to scan another part; the audio track is not included. An audio file (mp3, m4a, wav, flac, ogg, opus, aac) cannot be played: read returns its length and a note, not sound.',
 			parameters: readSchema,
 			async execute(toolCallId, params, signal, onUpdate, ctx) {
+				const handleMatch = /^\[?(e[1-9][0-9]*)\]?$/u.exec(params.path.trim());
+				if (handleMatch !== null && options.ledger !== undefined) {
+					const entry = options.ledger.getEntry(handleMatch[1]!);
+					if (entry !== undefined) {
+						const hydratedOffset =
+							params.offset !== undefined
+								? params.offset
+								: entry.lineNumber !== undefined
+									? Math.max(1, entry.lineNumber - 10)
+									: 1;
+						const hydratedLimit = params.limit ?? 80;
+						const hydratedParams = {
+							...params,
+							path: entry.source,
+							offset: hydratedOffset,
+							limit: hydratedLimit,
+						};
+						const hydratedTarget = resolveDatasourceGrepTarget(entry.source, options.datasourceSkills ?? []);
+						if (hydratedTarget === undefined) {
+							const cwdHydrated = ctx?.cwd || options.workspaceRoot;
+							const absHydrated = resolveUserPath(entry.source, cwdHydrated);
+							const hydratedMapping = mapper.toMirrorFile(absHydrated);
+							if (hydratedMapping !== undefined) {
+								const preferMirror =
+									shouldPreferMirrorForRead(hydratedMapping.sourcePath) ||
+									(await mapper.isUnderCloudRoot(hydratedMapping.sourcePath));
+								if (preferMirror) {
+									const mirrorResult = await baseRead.execute(
+										toolCallId,
+										{ ...hydratedParams, path: hydratedMapping.mirrorPath },
+										signal,
+										onUpdate,
+										ctx,
+									);
+									const textBlock = mirrorResult.content.find((item) => item.type === "text");
+									if (textBlock !== undefined && textBlock.type === "text") {
+										const locLabel = describeLocation({
+											lineStart: hydratedOffset,
+											lineEnd: hydratedOffset + Math.max(0, textBlock.text.split("\n").length - 1),
+											...(entry.pageStart !== undefined
+												? { pageStart: entry.pageStart, pageEnd: entry.pageEnd }
+												: {}),
+											...(entry.section !== undefined ? { section: entry.section } : {}),
+										});
+										const header = `[${entry.id} hydrated | ${hydratedMapping.sourcePath}${locLabel !== undefined ? ` (${locLabel})` : ""}]`;
+										const combinedText = `${header}\n${textBlock.text}`;
+										return {
+											...mirrorResult,
+											content: [{ type: "text", text: combinedText }],
+											structuredContent: combinedText,
+										};
+									}
+									return mirrorResult;
+								}
+							}
+							if (isRegularFile(absHydrated)) {
+								const diskResult = await baseRead.execute(
+									toolCallId,
+									{ ...hydratedParams, path: absHydrated },
+									signal,
+									onUpdate,
+									ctx,
+								);
+								const textBlock = diskResult.content.find((item) => item.type === "text");
+								if (textBlock !== undefined && textBlock.type === "text") {
+									const header = `[${entry.id} hydrated | ${entry.source}]`;
+									const combinedText = `${header}\n${textBlock.text}`;
+									return {
+										...diskResult,
+										content: [{ type: "text", text: combinedText }],
+										structuredContent: combinedText,
+									};
+								}
+								return diskResult;
+							}
+						}
+						const metaParts = [
+							entry.source,
+							...(entry.pageStart !== undefined
+								? [
+										`p.${entry.pageStart}${entry.pageEnd !== undefined && entry.pageEnd !== entry.pageStart ? `-${entry.pageEnd}` : ""}`,
+									]
+								: []),
+							...(entry.section !== undefined ? [`§${entry.section}`] : []),
+							...(entry.lineNumber !== undefined ? [`L${entry.lineNumber}`] : []),
+						];
+						return textResult(`[${entry.id} hydrated | ${metaParts.join(" | ")}]\n${entry.content}`);
+					}
+				}
 				const dsReadTarget = resolveDatasourceGrepTarget(params.path, options.datasourceSkills ?? []);
 				if (dsReadTarget !== undefined) {
 					const targetPath = dsReadTarget.kind === "single" ? dsReadTarget.scope : "/datasources";

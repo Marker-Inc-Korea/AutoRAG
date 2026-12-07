@@ -226,6 +226,12 @@ export class EvidenceLedger {
 		});
 	}
 
+	getEntry(raw: string): LedgerEntry | undefined {
+		const trimmed = raw.trim();
+		const ref = trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1).trim() : trimmed;
+		return this.byId.get(ref);
+	}
+
 	lookup(raw: string, options: LookupEvidenceOptions): AutoRAGEvidenceRef[] {
 		const trimmed = raw.trim();
 		const ref = trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1).trim() : trimmed;

@@ -57,6 +57,8 @@ export function createSearchMinSyncDocumentsTool(
 				results,
 				(result) => `${result.source} score=${result.score.toFixed(4)}${resultContextSuffix(result.metadata)}`,
 				options.recordCut,
+				options.contextCompression,
+				options.onRetrievalCompression,
 			);
 			return {
 				content: [
