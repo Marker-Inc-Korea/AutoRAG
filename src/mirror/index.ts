@@ -17,6 +17,7 @@ export {
 export type { ParsedMirrorEntry, ParsedMirrorIndex } from "./index-store.ts";
 export { emptyMirrorIndex, loadMirrorIndex } from "./index-store.ts";
 export { pagesSidecarPath, readPagesSidecar, writePagesSidecar } from "./pages-sidecar.ts";
+export type { PersistedDuplicateScanWarning } from "./paths.ts";
 export {
 	isParsedRefreshComplete,
 	PARSED_VISUAL_PAGES_SUBDIR,
@@ -25,7 +26,9 @@ export {
 	parsedOutputPath,
 	parsedVisualManifestPath,
 	parsedVisualOutputPath,
+	readPersistedDuplicateScanWarnings,
 	refreshReadinessPath,
+	writeParsedRefreshReadiness,
 } from "./paths.ts";
 export type {
 	ParsedMirrorDiagnostic,
