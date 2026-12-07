@@ -17,7 +17,6 @@ export interface VisualExtractInput {
 	readonly virtualPath: string;
 	readonly page: number;
 	readonly image: { readonly data: Uint8Array; readonly mimeType: VisualImageMimeType };
-	/** Base parser's extracted text for this page, as context so identifiers and units stay faithful. */
 	readonly extractedText?: string;
 	readonly signal?: AbortSignal;
 }
@@ -28,13 +27,10 @@ export interface VisualExtractResult {
 	readonly extractorModel: string;
 }
 
-/** Pluggable extractor turning a visually-rich document page image into searchable Markdown. */
 export interface VisualPageExtractor {
 	readonly kind: VisualExtractorKind;
 	readonly modelId: string;
-	/** True when this extractor calls a remote API (so it runs in the high-concurrency HTTP lane rather than local CPU OCR lane). */
 	readonly remote?: boolean;
-	/** Stable identity for incremental caching; changes trigger re-extraction of visually rich pages. */
 	readonly fingerprint: string;
 	extract(input: VisualExtractInput): Promise<VisualExtractResult>;
 }
@@ -92,9 +88,7 @@ export type VlmCompleteFn = (
 		readonly apiKey?: string;
 		readonly maxTokens?: number;
 		readonly signal?: AbortSignal;
-		/** Stable per-extractor id; providers such as OpenCode reject a request that carries none. */
 		readonly sessionId?: string;
-		/** Set for reasoning models, some of which reject a call that disables reasoning (Dazzi's GLM 5.3 Flash). */
 		readonly reasoning?: "minimal";
 	},
 ) => Promise<AssistantMessage>;
@@ -104,15 +98,10 @@ export interface VlmVisualPageExtractorOptions {
 	readonly apiKey?: string;
 	readonly timeoutMs?: number;
 	readonly maxTokens?: number;
-	/** `"vlm"` for visually rich charts/diagrams (default), or `"ocr"` for remote vision-model OCR transcription. */
 	readonly mode?: VisualExtractorKind;
-	/** Transient 429 / 5xx / timeout retry count per page call (default 2). */
 	readonly maxRetries?: number;
-	/** Initial backoff in ms before retrying a rate-limited/transient VLM call (default 750ms). */
 	readonly retryBaseMs?: number;
-	/** Programmatic seam for tests or custom transports. */
 	readonly complete?: VlmCompleteFn;
-	/** Optional sleep seam for retry tests. */
 	readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
@@ -190,10 +179,6 @@ function cleanExtractedMarkdown(raw: string): string {
 	);
 }
 
-/**
- * Create a VLM-backed visual page extractor over any vision-capable pi-ai chat model
- * (OpenRouter, OpenAI, Anthropic, Google, Dazzi Models, or local OpenAI-compatible VLM servers).
- */
 export function createVlmVisualPageExtractor(options: VlmVisualPageExtractorOptions): VisualPageExtractor {
 	const { model } = options;
 	if (!model.input.includes("image")) {
@@ -219,8 +204,6 @@ export function createVlmVisualPageExtractor(options: VlmVisualPageExtractorOpti
 				...(callOptions?.sessionId !== undefined ? { sessionId: callOptions.sessionId } : {}),
 				...(callOptions?.reasoning !== undefined ? { reasoning: callOptions.reasoning } : {}),
 			}));
-	// One id per extractor: providers that route by session (OpenCode, `x-opencode-session`) reject a call without it,
-	// and a stable id keeps a document's pages on one route.
 	const sessionId = `autorag-visual-${randomUUID()}`;
 
 	return {
@@ -273,7 +256,6 @@ export function createVlmVisualPageExtractor(options: VlmVisualPageExtractorOpti
 							maxTokens,
 							signal: controller.signal,
 							sessionId,
-							// Page reading needs no deliberation; minimal keeps the token budget for the markdown.
 							...(model.reasoning ? { reasoning: "minimal" as const } : {}),
 						},
 					);
@@ -298,12 +280,10 @@ export function createVlmVisualPageExtractor(options: VlmVisualPageExtractorOpti
 }
 
 export interface OcrVisualPageExtractorOptions {
-	/** Local OCR engine: `"auto"` (PP-OCRv5 for ko/en, Tesseract otherwise), `"kordoc"` (PP-OCRv5), or `"tesseract"`. */
 	readonly engine?: LocalOcrEngine;
 	readonly languages?: readonly LanguageTag[];
 	readonly timeoutMs?: number;
 	readonly cachePath?: string;
-	/** Programmatic seam for tests or custom OCR engines. */
 	readonly ocrProvider?: OcrProvider;
 }
 
@@ -318,13 +298,6 @@ function createKordocBuiltinOcrProvider(): OcrProvider {
 	};
 }
 
-/**
- * Create a local OCR-backed visual page extractor.
- * - `engine: "auto"` (default when omitted in runtime) uses kordoc's built-in PP-OCRv5 when all languages are Korean/English,
- *   and Tesseract otherwise.
- * - `engine: "kordoc"` forces kordoc's built-in PP-OCRv5.
- * - `engine: "tesseract"` forces local Tesseract (`tesseract.js`).
- */
 export function createOcrVisualPageExtractor(options: OcrVisualPageExtractorOptions = {}): VisualPageExtractor {
 	const languages = options.languages && options.languages.length > 0 ? options.languages : DEFAULT_LANGUAGES;
 	const langKey = [...new Set(languages)].sort().join("+");

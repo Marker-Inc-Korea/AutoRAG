@@ -5,6 +5,7 @@ import { get } from "node:https";
 import { basename, delimiter, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
+import { pathEnvValue } from "../process/path-env.ts";
 import { spawnProcess } from "./process.ts";
 import { MinSyncStageSession } from "./stage.ts";
 import { outdatedMinSyncVersion } from "./version.ts";
@@ -37,9 +38,7 @@ export interface EnsureMinSyncBinaryOptions {
 	readonly arch?: NodeJS.Architecture;
 	readonly releaseProvider?: () => Promise<MinSyncRelease>;
 	readonly assetInstaller?: (asset: MinSyncReleaseAsset, destination: string) => Promise<void>;
-	/** Test seam: cargo-first installer. Return undefined to fall back to GitHub. */
 	readonly cargoInstaller?: (destination: string) => Promise<InstalledMinSyncBinary | undefined>;
-	/** Test seam: locate cargo on PATH. */
 	readonly cargoLocator?: (env: NodeJS.ProcessEnv) => string | undefined;
 	readonly env?: NodeJS.ProcessEnv;
 }
@@ -47,7 +46,6 @@ export interface EnsureMinSyncBinaryOptions {
 export async function ensureMinSyncBinary(options: EnsureMinSyncBinaryOptions): Promise<InstalledMinSyncBinary> {
 	const binaryPath = join(options.root, ".autorag", "bin", executableName(options.platform ?? process.platform));
 	if (existsSync(binaryPath)) {
-		// A cached build older than the floor speaks the retired BM25 surface; it is replaced, never run.
 		if (outdatedMinSyncVersion(binaryPath) === undefined) {
 			await verifyInstalledBinary(binaryPath, options.root);
 			return { binaryPath, version: "cached" };
@@ -66,10 +64,6 @@ export async function ensureMinSyncBinary(options: EnsureMinSyncBinaryOptions): 
 	} catch (error) {
 		if (!(error instanceof MinSyncReleaseError)) throw error;
 	}
-	// Same rule as the cargo path: a bun/vitest suite must never reach the
-	// network. Without this, any test that refreshes with the default config
-	// downloads a real MinSync release and blows the test timeout instead of
-	// degrading. Installer tests inject `releaseProvider`/`assetInstaller`.
 	if (isIsolatedTestRuntime() && options.releaseProvider === undefined) {
 		throw new MinSyncReleaseError(
 			"MinSync auto-install is disabled in the test runtime; inject a releaseProvider to exercise the installer",
@@ -104,8 +98,6 @@ async function installMinSyncFromCargoIfAvailable(
 	options: EnsureMinSyncBinaryOptions,
 	destination: string,
 ): Promise<InstalledMinSyncBinary | undefined> {
-	// bun/vitest suites must not compile minsync from crates.io unless a test
-	// injects cargoLocator/cargoInstaller. Production auto-install stays cargo-first.
 	if (isIsolatedTestRuntime() && options.cargoLocator === undefined) return undefined;
 	const env = options.env ?? process.env;
 	const cargoLocator =
@@ -271,7 +263,7 @@ function cargoExecutableName(platform: NodeJS.Platform): string {
 }
 
 function lookupCargo(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
-	const pathEnv = env.PATH;
+	const pathEnv = pathEnvValue(env);
 	if (typeof pathEnv !== "string" || pathEnv.length === 0) return undefined;
 	const execName = cargoExecutableName(platform);
 	for (const dir of pathEnv.split(delimiter)) {

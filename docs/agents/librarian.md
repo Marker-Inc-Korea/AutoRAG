@@ -139,7 +139,6 @@ are not registered.
 | `search_all_documents` | `query`, `topK?`, `scope?`, `since?`, `until?` | Fan out across every configured retrieval method and merge/rank candidates. |
 | `semantic_search_local_docs` | `query`, `topK?`, `scope?` | MinSync semantic/vector retrieval over parsed mirrors. |
 | `search_datasource_<id>` | `query`, `topK?`, `scope?`, `since?`, `until?` | One generated tool per configured datasource connection; searches only that connection. |
-| `jikji_find` | `query`, `topK?`, `first?` | Local discovery through Jikji answer packs. |
 | `everything_search` | `query`, `alternatives?`, `regex?`, `matchCase?`, `matchPath?`, `wholeWord?`, `kind?`, `path?`, `sort?`, `offset?`, `maxResults?` | Windows-only file/folder name search over the configured roots. |
 | `fsearch_search` | `query`, `alternatives?`, `regex?`, `matchCase?`, `matchPath?`, `kind?`, `path?`, `sort?`, `offset?`, `maxResults?` | macOS/Linux file/folder name search; falls back to a bounded filesystem walk. |
 | `load_datasource_skill` | `name` | Load instructions for a configured datasource skill. |
@@ -172,7 +171,7 @@ See [Jev routing and decisions](../retrieval/jev.md).
 
 A local search then runs in two phases:
 
-1. **Fast answer.** Baseline MinSync and Jikji retrieval is gathered up front; the model writes a
+1. **Fast answer.** Baseline MinSync retrieval is gathered up front; the model writes a
    complete, self-contained first answer from that evidence with minimal thinking, without calling
    local search, retrieval, datasource, or file-reading tools. The `calculator`, `web_search` /
    `web_fetch`, and `ask_user` tools are the named exceptions.

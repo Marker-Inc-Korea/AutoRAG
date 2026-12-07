@@ -37,11 +37,11 @@ autorag lite init --search-paths "$QA_ROOT/autorag-demo" --workspace "$QA_ROOT/w
 ### Build the indexes
 
 ```bash
-autorag refresh --json      # parses sources, then syncs MinSync, datasources, Jikji
+autorag refresh --json      # parses sources, then syncs MinSync, datasources, and name search
 autorag status --json       # freshness and per-component health (model-free, path-opaque)
 ```
 
-`autorag refresh` is model-free and exits 0 on success. A never-refreshed workspace still answers, but with no MinSync or Jikji evidence. `autorag status` reports `stale`, `state`, `diagnostics`, and per-component state for `minsync`, `jikji`, and `datasources`.
+`autorag refresh` is model-free and exits 0 on success. A never-refreshed workspace still answers, but with no MinSync evidence. `autorag status` reports `stale`, `state`, `diagnostics`, and per-component state for `minsync` and `datasources`.
 
 ### Retrieve
 

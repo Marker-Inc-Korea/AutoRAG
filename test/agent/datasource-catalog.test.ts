@@ -93,7 +93,6 @@ function makeAgent(skills: readonly DatasourceSkill[]): AutoRAGAgent {
 	return new AutoRAGAgent({
 		searchPaths: ["test/fixtures/sample-project"],
 		workspacePath: tmpDir,
-		jikji: false,
 		minSync: { autoInstall: false },
 		datasourceSkills: skills,
 	});

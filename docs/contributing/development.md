@@ -29,7 +29,7 @@ Requirements:
 - Node.js 24 or newer (`package.json` declares `engines.node >= 24.0.0`).
 - [Bun](https://bun.sh) — package manager, test runner, and build tool.
 - `git`, `make`, and a POSIX shell. On Windows, run the Make targets from Git Bash/MSYS2 (`make test-windows` verifies that path) or call the underlying `bun run …` scripts directly.
-- Optional: the Rust toolchain, only to build MinSync/Jikji from source or run the live end-to-end lanes.
+- Optional: the Rust toolchain, only to build MinSync from source or run the live end-to-end lanes.
 
 ```bash
 git clone https://github.com/Marker-Inc-Korea/AutoRAG.git

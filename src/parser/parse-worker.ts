@@ -3,11 +3,6 @@ import { createDefaultParserRegistry } from "./defaults.ts";
 import { ParseError } from "./errors.ts";
 import type { ParseWorkerRequest, ParseWorkerResponse, WorkerParserOptions } from "./isolated.ts";
 
-/**
- * Worker-thread entry for {@link IsolatedParseRunner}. It rebuilds the default
- * parser registry from the cloneable options in `workerData`, then parses one
- * request at a time and posts back either the output or the failure.
- */
 const registry = createDefaultParserRegistry(workerData as WorkerParserOptions);
 
 function describe(error: unknown): { readonly message: string; readonly stack?: string } {

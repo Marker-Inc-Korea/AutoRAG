@@ -1,28 +1,18 @@
 import { createServer } from "node:http";
 import { DazziOAuthError } from "./errors.ts";
 
-/** Path the browser is redirected to on the loopback listener. */
 export const CALLBACK_PATH = "/callback";
 
-/** Loopback listeners are ephemeral; abandon a login nobody completes. */
 export const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
 
 export interface CallbackServer {
-	/** `http://127.0.0.1:<ephemeral port>/callback`. */
 	redirectUri: string;
-	/** Resolves with the first callback's query parameters. */
 	waitForCallback(): Promise<URLSearchParams>;
-	/** Stop listening and abandon any pending wait. */
 	close(): void;
 }
 
 export interface CallbackServerOptions {
-	/** Loopback interface to bind. Defaults to `127.0.0.1`. */
 	host?: string;
-	/**
-	 * Expected OAuth `state`. A browser callback is only accepted when it
-	 * echoes this value, so a stray or forged request cannot win the race.
-	 */
 	state: string;
 	timeoutMs?: number;
 	signal?: AbortSignal;
@@ -64,14 +54,6 @@ function renderCallbackPage(failed: boolean): string {
 	].join("\n");
 }
 
-/**
- * Start a loopback HTTP listener for the OAuth redirect.
- *
- * The server closes itself as soon as the first valid callback — a request
- * that echoes {@link CallbackServerOptions.state} and carries a `code` or
- * `error` — arrives; malformed or forged requests get a `400` and are ignored.
- * It also closes on abort and on timeout. Requests to other paths are ignored.
- */
 export function startCallbackServer(options: CallbackServerOptions): Promise<CallbackServer> {
 	const host = options.host ?? "127.0.0.1";
 	const timeoutMs = options.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS;
@@ -79,7 +61,6 @@ export function startCallbackServer(options: CallbackServerOptions): Promise<Cal
 	const server = createServer();
 	const started = createDeferred<CallbackServer>();
 	const callback = createDeferred<URLSearchParams>();
-	// The wait may be attached after an early abort/timeout; keep that rejection handled.
 	callback.promise.catch(() => {});
 
 	let finished = false;
@@ -116,10 +97,6 @@ export function startCallbackServer(options: CallbackServerOptions): Promise<Cal
 			res.end("Callback already handled");
 			return;
 		}
-		// Only a well-formed authorization response that echoes the state we
-		// started with may consume the pending callback: a stray request, a
-		// forged response, or a missing/empty `code`/`error` must leave the
-		// listener open for the genuine redirect.
 		const params = url.searchParams;
 		const code = params.get("code");
 		const oauthError = params.get("error");

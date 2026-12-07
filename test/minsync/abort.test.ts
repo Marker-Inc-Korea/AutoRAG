@@ -387,7 +387,6 @@ posixOnly("refresh cancellation", () => {
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
 			minSync: { binaryPath: binary, autoInstall: false },
-			jikji: false,
 			fsearch: false,
 		});
 		const controller = new AbortController();
@@ -407,7 +406,6 @@ posixOnly("refresh cancellation", () => {
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
 			minSync: { binaryPath: binary, autoInstall: false },
-			jikji: false,
 			fsearch: false,
 		});
 
@@ -444,7 +442,6 @@ process.exit(6);
 			searchPaths: [join(root, "docs")],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			jikji: false,
 			everything: false,
 			minSync: { binaryPath: binary, autoInstall: false, embedder: { id: "native:Qwen/Qwen3-Embedding-0.6B" } },
 			fsearch: false,

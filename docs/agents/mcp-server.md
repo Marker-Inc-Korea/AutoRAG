@@ -113,6 +113,10 @@ Discover the live set with `tools/list`; do not assume a fixed count.
 | `autorag.refresh` | Refresh configured indexes; never modifies source documents. | `force`, `methods` | mutating |
 | `autorag.ask` | Run the model-backed librarian agent (opt-in via `--agent` / `AUTORAG_MCP_AGENT=1` or `ask` option). `mode` defaults to `auto` (Jev routing); pass `local`, `organize`, `extra`, or `config` (or aliases `find`/`summarize`/`automate`) to skip Jev routing. | `query`, `mode`, `topK`, `scope`, `since`, `until` | depends on `mode` (`organize`/`config` blocked when read-only) |
 
+`autorag.ask` can send a message through a channel you configured under `messaging` (see [Sending messages](messaging.md)),
+and only after **you** approve the draft: the server asks your MCP client to put it to you (MCP elicitation). A client that
+does not declare elicitation cannot ask you, so a send through it is refused; the message is never approved by the model.
+
 `autorag.convert` is also on unless `"filee": { "enabled": false }` in the
 config; `autorag.convert.formats` is offered whenever Filee is on. `autorag.report`
 and `autorag.refresh` are omitted in read-only mode. `autorag.convert` is omitted
@@ -191,7 +195,7 @@ or the deployment is read-only.
 | `autorag lite report <query>` | Persist a structured report from external curation. | `--input`, `--json`, `--debug` |
 | `autorag lite find <query>` | Whole search without a model; streams NDJSON one group per surface. | `--top-k`, `--groups`, `--json`, `--debug` |
 
-The `--method` value accepts `parsed`, `minsync`, `datasources`, `jikji`,
+The `--method` value accepts `parsed`, `minsync`, `datasources`,
 `everything`, `fsearch`, and `all`; MCP `methods` accepts the same individual
 values but not `all`. For setup and index-building steps, see
 [Installation](../guide/installation.md) and

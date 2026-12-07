@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { resolveAutoRAGHome, resolveUserHome } from "../config/home.ts";
+import { pathEnvValue } from "../process/path-env.ts";
 import { type Automation, loadAutomations } from "./config.ts";
 import { isAutomationDaemonRunning } from "./daemon.ts";
 import { type AutomationRunRecord, autoragCliCommand, readLastAutomationRun } from "./run.ts";
@@ -41,12 +42,10 @@ export interface AutomationServiceOptions {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly selfCommand?: readonly string[];
 	readonly exec?: ServiceCommandExec;
-	/** How long install waits for the daemon to hold its lock. Default 15000. */
 	readonly waitForRunningMs?: number;
 }
 
 export interface AutomationServiceInstallResult extends AutomationServiceDescriptor {
-	/** Whether the daemon was observed running before install returned. */
 	readonly running: boolean;
 }
 
@@ -280,7 +279,7 @@ export async function installAutomationService(
 	const desc = automationServiceDescriptor({ ...options, home, env });
 	const { nodePath, cliEntry } = resolveSelfNodeAndCli(options.selfCommand);
 	const exec = options.exec ?? defaultExec;
-	const pathEnv = env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
+	const pathEnv = pathEnvValue(env) ?? "/usr/local/bin:/usr/bin:/bin";
 	const configPath = env.AUTORAG_CONFIG?.trim();
 
 	mkdirSync(dirname(desc.envFilePath), { recursive: true });

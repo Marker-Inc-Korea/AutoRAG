@@ -2,10 +2,8 @@ import { daysFromCivil, floorDiv, isRealDate, MS_PER_DAY } from "./civil.ts";
 import { CalculatorError } from "./errors.ts";
 import { fixedZone, fromNaive, parseZone, toNaive, type Zone } from "./timezone.ts";
 
-/** A date with no time of day, or one instant on the timeline. */
 export type Temporal =
 	| { readonly kind: "date"; readonly days: number }
-	/** `zoneless` marks a wall-clock time that was placed in the zone by assumption, not by its own offset. */
 	| { readonly kind: "instant"; readonly epochMs: number; readonly zoneless: boolean };
 
 const DATE_FORMS = [
@@ -61,12 +59,10 @@ function parseClock(text: string, rest: string, days: number, zone: Zone): Tempo
 	return { kind: "instant", epochMs: naive - (explicit.fixed as number) * 1000, zoneless: false };
 }
 
-/** Calendar day of a value: a date as is, an instant as the date on the wall clock in `zone`. */
 export function dayOf(value: Temporal, zone: Zone): number {
 	return value.kind === "date" ? value.days : floorDiv(toNaive(zone, value.epochMs), MS_PER_DAY);
 }
 
-/** The instant of a value: a date means midnight in `zone`. */
 export function instantOf(value: Temporal, zone: Zone): number {
 	return value.kind === "instant" ? value.epochMs : fromNaive(zone, value.days * MS_PER_DAY);
 }

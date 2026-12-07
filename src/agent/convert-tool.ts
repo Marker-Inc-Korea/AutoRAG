@@ -5,7 +5,6 @@ import type { ConvertAndRelateResult, ConvertedCopyLink, FileeConvertRequest } f
 export const CONVERT_FILES_TOOL_NAME = "convert_files";
 export const LIST_FILE_CONVERSIONS_TOOL_NAME = "list_file_conversions";
 
-/** Caps keep a huge batch from flooding the model's context. */
 const MAX_RENDERED_FILES = 200;
 
 export type ConvertFilesDetails = ConvertAndRelateResult;
@@ -89,10 +88,6 @@ export function createListFileConversionsTool(
 	};
 }
 
-/**
- * Model-facing report. `details` is UI/log-only in pi-agent-core, so every
- * output path, failure and dupey verdict is rendered into the text the model reads.
- */
 function renderConvertReport(details: ConvertFilesDetails): string {
 	const { result, links } = details;
 	const lines = [
@@ -139,7 +134,6 @@ function describeRelation(link: ConvertedCopyLink): string {
 	}
 }
 
-/** Two pictures are judged by their decoded pixels and a perceptual hash, never by text. */
 function describeImageRelation(relation: {
 	readonly relation: string;
 	readonly similarity: number;

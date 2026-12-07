@@ -1,15 +1,3 @@
-/**
- * Pure-TypeScript scorer for XGBoost ranking models saved as JSON (`Booster.save_model("x.json")`).
- *
- * Training runs XGBoost compiled to WebAssembly (`wasm-trainer.ts`); serving does not need it. A trained model is a few
- * hundred small decision trees that this file walks directly, so the search path stays in-process: no WASM, no native
- * addon, no network.
- *
- * Only what AutoRAG trains is accepted: the `gbtree` booster with a `rank:*` objective (the margin is the ranking
- * score, there is no link function) and numerical splits. Anything else is rejected at load time with the reason,
- * because a model that cannot be evaluated exactly must never be used to reorder results.
- */
-
 const RANK_OBJECTIVES: Readonly<Record<string, true>> = { "rank:pairwise": true, "rank:ndcg": true, "rank:map": true };
 const LEAF = -1;
 
@@ -17,7 +5,6 @@ interface Tree {
 	readonly left: Int32Array;
 	readonly right: Int32Array;
 	readonly feature: Int32Array;
-	/** Split threshold for internal nodes, leaf value for leaves. float32 like the library stores it. */
 	readonly value: Float32Array;
 	readonly defaultLeft: Uint8Array;
 }
@@ -25,7 +12,6 @@ interface Tree {
 export interface XgboostModel {
 	readonly featureNames: readonly string[];
 	readonly treeCount: number;
-	/** The ranking margin for one feature row; NaN marks a missing value. Higher ranks first. */
 	predict(features: ArrayLike<number>): number;
 }
 
@@ -44,7 +30,6 @@ function numberArray(value: unknown, what: string): number[] {
 }
 
 function parseBaseScore(raw: unknown): number {
-	// XGBoost 3 writes "[3.08E-9]"; 1.x/2.x write "0.5".
 	const text = String(raw ?? "").replace(/[[\]]/gu, "");
 	const value = Number(text);
 	if (!Number.isFinite(value)) throw new Error(`XGBoost model has an invalid base_score: ${String(raw)}`);
@@ -77,7 +62,6 @@ function parseTree(raw: unknown, index: number): Tree {
 	};
 }
 
-/** Parse an XGBoost JSON model; throws with the reason when AutoRAG cannot evaluate it exactly. */
 export function parseXgboostModel(json: string): XgboostModel {
 	let parsed: unknown;
 	try {

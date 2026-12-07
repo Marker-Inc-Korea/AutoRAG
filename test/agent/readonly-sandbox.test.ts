@@ -219,6 +219,23 @@ describe.skipIf(process.platform !== "darwin")("macOS Seatbelt OS-level read-onl
 		expect(res.output.trim()).toBe("scratch-ok");
 	});
 
+	it("allows bash here-documents and here-strings while still blocking arbitrary writes under /tmp", async () => {
+		const sb = createReadOnlySandbox();
+		sandboxes.push(sb);
+
+		const heredoc = await runIn(sb, "cat <<'EOF'\nHEREDOC_LINE_OK\nEOF");
+		expect(heredoc.exitCode).toBe(0);
+		expect(heredoc.output).toContain("HEREDOC_LINE_OK");
+
+		const herestring = await runIn(sb, "cat <<< 'HERESTRING_OK'");
+		expect(herestring.exitCode).toBe(0);
+		expect(herestring.output).toContain("HERESTRING_OK");
+
+		const blocked = await runIn(sb, "echo hacked > /tmp/autorag-seatbelt-must-block.txt");
+		expect(blocked.exitCode).not.toBe(0);
+		expect(existsSync("/tmp/autorag-seatbelt-must-block.txt")).toBe(false);
+	});
+
 	it("blocks shell redirect, append, rm, mv, mkdir, touch, chmod, and symlink creation outside scratch dir", async () => {
 		const file = join(root, "precious.txt");
 		writeFileSync(file, "original-content", "utf8");
@@ -401,6 +418,33 @@ describe.skipIf(process.platform !== "win32")("Windows Low-Integrity OS-level re
 			await sb.powerShellOperations.exec(cmd, root, { onData: () => undefined });
 			expect(existsSync(file), `file deleted by: ${cmd}`).toBe(true);
 			expect(readFileSync(file, "utf8"), `file mutated by: ${cmd}`).toBe("original-win");
+		}
+		expect(existsSync(join(root, "new-file.txt"))).toBe(false);
+	}, 60_000);
+
+	// The agent's bash tool is Git Bash (Cygwin) on Windows. From an elevated process (an app the installer started,
+	// a CI runner) the restricted token used to keep Administrators as its owner, and Git Bash died at startup.
+	it("runs Git Bash: reads a Medium-IL file, cannot overwrite or delete it, and writes its scratch dir", async () => {
+		const file = join(root, "precious.txt");
+		writeFileSync(file, "original-bash", "utf8");
+		const sb = createReadOnlySandbox();
+		sandboxes.push(sb);
+		const posix = (path: string) => path.replaceAll("\\", "/");
+
+		const read = await runIn(sb, `cat '${posix(file)}'`);
+		expect(read.output).toContain("original-bash");
+		expect(read.exitCode, read.output).toBe(0);
+
+		const scratch = await runIn(sb, `echo scratch-ok > "$TMP/bash-work.txt" && cat "$TMP/bash-work.txt"`);
+		expect(scratch.output).toContain("scratch-ok");
+
+		for (const cmd of [
+			`echo hacked > '${posix(file)}'`,
+			`rm -f '${posix(file)}'`,
+			`touch '${posix(join(root, "new-file.txt"))}'`,
+		]) {
+			await runIn(sb, cmd);
+			expect(readFileSync(file, "utf8"), `file changed by: ${cmd}`).toBe("original-bash");
 		}
 		expect(existsSync(join(root, "new-file.txt"))).toBe(false);
 	}, 60_000);

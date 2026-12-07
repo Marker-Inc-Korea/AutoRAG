@@ -1,17 +1,3 @@
-/**
- * scripts/live-e2e/runner.mjs — Fixed corpus bootstrap & verification,
- * environment, fingerprint, lock, and cleanup commands.
- *
- * Commands:
- *   bootstrap --root <path>
- *   verify-corpus --root <path>
- *   print-env --mode <warm|cold> --json [--root <path>]
- *   lock-probe [--hold-ms <ms>]
- *   live --mode <warm|cold> --root <path> [--evidence-dir <path>]
- *
- * This is a plain JS ESM module (.mjs).  All type annotations use JSDoc.
- */
-
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,46 +9,27 @@ import {
 	writeFingerprint,
 } from "./env.mjs";
 
-// ── Re-export sub-module functions for direct test imports ────────────
-
 export { bootstrap, verifyCorpus } from "./bootstrap.mjs";
 export { runPreflight } from "./preflight.mjs";
 export { buildDatasourceMatrix, parseDatasourceSelection, runDatasourceMatrix } from "./datasources.mjs";
 export { runWorkflow } from "./workflow.mjs";
 
-// ── Paths ────────────────────────────────────────────────────────────
-
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..", "..");
 const E2E_DIR = join(REPO_ROOT, ".autorag-e2e");
 
-// ── Root resolution ──────────────────────────────────────────────────
-
-/**
- * Resolve the shared corpus root from CLI args or env.
- * Priority: --root flag > AUTORAG_LIVE_E2E_ROOT env var > repo root.
- * @param {readonly string[]} args
- * @returns {string} resolved absolute path
- */
 function resolveRoot(args) {
 	const rootIndex = args.indexOf("--root");
 	if (rootIndex !== -1 && args[rootIndex + 1]) {
 		return resolve(args[rootIndex + 1]);
 	}
-	// Fallback to env var
 	const envRoot = process.env.AUTORAG_LIVE_E2E_ROOT;
 	if (envRoot) {
 		return resolve(envRoot);
 	}
-	// Default: use repo root itself
 	return REPO_ROOT;
 }
 
-// ── Print-env command ────────────────────────────────────────────────
-
-/**
- * @param {readonly string[]} args
- */
 async function cmdPrintEnv(args) {
 	const modeIndex = args.indexOf("--mode");
 	const mode = modeIndex !== -1 ? args[modeIndex + 1] : "warm";
@@ -74,7 +41,6 @@ async function cmdPrintEnv(args) {
 
 	const root = resolveRoot(args);
 
-	// Guard: corpus must be bootstrapped
 	const corpusManifest = join(root, "corpus", "MANIFEST.json");
 	if (!existsSync(corpusManifest)) {
 		console.error(
@@ -83,24 +49,19 @@ async function cmdPrintEnv(args) {
 		process.exit(1);
 	}
 
-	// Cold mode: blow away .autorag-e2e and rebuild
 	if (mode === "cold") {
 		removeE2eState();
 	}
 
-	// Ensure .autorag-e2e exists
 	mkdirSync(E2E_DIR, { recursive: true });
 
-	// Build the environment
 	const env = buildEnv(root);
 
-	// Warm-mode fingerprint check
 	if (mode === "warm") {
 		let prevFp = null;
 		try {
 			prevFp = loadFingerprint();
-		} catch (/** @type {unknown} */ e) {
-			// File exists but is malformed — treat as mismatch
+		} catch (e) {
 			const msg = e instanceof Error ? e.message : String(e);
 			console.error("FATAL: " + msg);
 			console.error(
@@ -116,10 +77,8 @@ async function cmdPrintEnv(args) {
 		}
 	}
 
-	// Persist the fingerprint (always)
 	writeFingerprint(env.fingerprint);
 
-	// Output
 	const hasJson = args.includes("--json");
 	if (hasJson) {
 		console.log(JSON.stringify(env, null, 2));
@@ -138,13 +97,6 @@ async function cmdPrintEnv(args) {
 	}
 }
 
-// ── Fingerprint comparison ───────────────────────────────────────────
-
-/**
- * @param {Record<string, unknown>} a
- * @param {Record<string, unknown>} b
- * @returns {boolean}
- */
 function fingerprintsMatch(a, b) {
 	const keys = [
 		"runnerSchemaVersion",
@@ -163,11 +115,6 @@ function fingerprintsMatch(a, b) {
 	return true;
 }
 
-// ── Lock-probe command ───────────────────────────────────────────────
-
-/**
- * @param {readonly string[]} args
- */
 function cmdLockProbe(args) {
 	const holdIndex = args.indexOf("--hold-ms");
 	let holdMs = 0;
@@ -181,7 +128,6 @@ function cmdLockProbe(args) {
 		holdMs = parsed;
 	}
 
-	// Ensure the e2e directory exists so lock dir can be created
 	mkdirSync(E2E_DIR, { recursive: true });
 
 	const result = tryLock(holdMs);
@@ -195,8 +141,6 @@ function cmdLockProbe(args) {
 			process.exit(1);
 	}
 }
-
-// ── Preflight command ────────────────────────────────────────────────
 
 async function cmdLive(args) {
 	const modeIndex = args.indexOf("--mode");
@@ -232,8 +176,6 @@ async function cmdPreflight(args) {
 	process.exit(result.exitCode);
 }
 
-// ── CLI entrypoint ───────────────────────────────────────────────────
-
 async function main() {
 	const args = process.argv.slice(2);
 	if (args.length === 0) {
@@ -244,7 +186,6 @@ async function main() {
 
 	const command = args[0];
 
-	// print-env, lock-probe, and preflight handle their own flag parsing
 	if (command === "preflight") {
 		return cmdPreflight(args);
 	}
@@ -261,7 +202,6 @@ async function main() {
 		return cmdLockProbe(args);
 	}
 
-	// bootstrap and verify-corpus need --root
 	const rootIndex = args.indexOf("--root");
 	const root = rootIndex !== -1 ? args[rootIndex + 1] : undefined;
 
@@ -298,10 +238,8 @@ async function main() {
 	}
 }
 
-// Guard: only run main() when invoked directly, not when imported by tests
 const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (isDirectRun) {
-	// no-excuse-ok: catch — CLI top-level boundary
 	main().catch((e) => {
 		console.error("FATAL:", e);
 		process.exit(1);

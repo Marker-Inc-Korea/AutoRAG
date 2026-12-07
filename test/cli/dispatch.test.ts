@@ -26,7 +26,7 @@ describe("lite refresh forwarding", () => {
 		const output: string[] = [];
 		const context: CommandContext = {
 			positionals: [],
-			flags: { config: join(root, "config.json"), method: "minsync,jikji,datasources", full: true },
+			flags: { config: join(root, "config.json"), method: "minsync,fsearch,datasources", full: true },
 			json: true,
 			debug: false,
 			cwd: root,
@@ -36,7 +36,7 @@ describe("lite refresh forwarding", () => {
 
 		expect(await runLiteRefresh(context)).toBe(0);
 		expect(received?.force).toBe(true);
-		expect(received?.options?.methods).toEqual(["minsync", "datasources", "jikji"]);
+		expect(received?.options?.methods).toEqual(["minsync", "datasources", "fsearch"]);
 		// SIGINT/SIGTERM reach the refresh through this signal; `runLiteRefresh` must always hand one over.
 		expect(received?.options?.signal).toBeInstanceOf(AbortSignal);
 		expect(JSON.parse(output[0] ?? "{}").ok).toBe(true);
@@ -145,11 +145,11 @@ describe("parseArgs", () => {
 	});
 
 	it("accepts the lite full-refresh and report-input flags", () => {
-		const refresh = parseArgs(["lite", "refresh", "--full", "--method", "minsync,jikji"]);
+		const refresh = parseArgs(["lite", "refresh", "--full", "--method", "minsync,fsearch"]);
 		expect("error" in refresh).toBe(false);
 		if ("error" in refresh) return;
 		expect(refresh.flags.full).toBe(true);
-		expect(refresh.flags.method).toBe("minsync,jikji");
+		expect(refresh.flags.method).toBe("minsync,fsearch");
 
 		const report = parseArgs(["lite", "report", "helper query", "--input", "/tmp/report.json"]);
 		expect("error" in report).toBe(false);
@@ -162,7 +162,7 @@ describe("parseMethodFlag", () => {
 	it("accepts everything and fsearch and includes them in all", () => {
 		expect(parseMethodFlag("everything,parsed")).toEqual(["parsed", "everything"]);
 		expect(parseMethodFlag("fsearch")).toEqual(["fsearch"]);
-		expect(parseMethodFlag("all")).toEqual(["parsed", "minsync", "datasources", "jikji", "everything", "fsearch"]);
+		expect(parseMethodFlag("all")).toEqual(["parsed", "minsync", "datasources", "everything", "fsearch"]);
 		expect(() => parseMethodFlag("evrything")).toThrow(/everything/);
 	});
 });

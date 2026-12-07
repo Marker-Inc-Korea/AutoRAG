@@ -1,18 +1,7 @@
-/**
- * The relevance gate for the `content` and `source:*` groups.
- *
- * A deterministic lexical pass auto-keeps obvious hits; everything else goes to
- * the decision model as batched `noul` questions, and only candidates with
- * P(relevant) at or above {@link JEV_RELEVANCE_THRESHOLD} survive, ordered by
- * probability. When no decision model can answer — the judge throws, or returns
- * no numeric verdicts — every candidate is kept unfiltered (fail open).
- */
-
 import { check, type Question } from "jev-use";
 import { matchesQueryLexically } from "./text.ts";
 import type { FindJudge, FindVerdict } from "./types.ts";
 
-/** Minimum judged probability `P(relevant)` required for a non-lexical hit to be shown. */
 export const JEV_RELEVANCE_THRESHOLD = 0.5;
 
 const MAX_CANDIDATE_CHARS = 600;
@@ -51,7 +40,6 @@ function formatCandidate(item: RelevanceCandidate): string {
 	return parts.join("\n");
 }
 
-/** One slice's numeric scores, parallel-indexed to the slice's questions (null when unjudged). */
 async function judgeSlice(judge: FindJudge, state: string, questions: Question[]): Promise<(number | null)[] | null> {
 	let verdicts: readonly FindVerdict[];
 	try {
@@ -133,7 +121,6 @@ export function createRelevanceGate(deps: RelevanceGateDeps): SearchRelevanceGat
 			});
 			await Promise.all(workers);
 
-			// Offline / unconfigured fail-open: preserve retrieval hits rather than blanking the group.
 			if (!anyJudged) return [...autoKept, ...pending.map((entry) => entry.item)];
 
 			const keptJudged = pending

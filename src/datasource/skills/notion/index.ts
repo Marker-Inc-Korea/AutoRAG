@@ -16,8 +16,6 @@ const NOTCRAWL_PROFILE: CrawlerProfile = {
 	binaryName: "notcrawl",
 	allowedEnvPrefixes: ["NOTCRAWL_"],
 	syncArgs: (options) => [...globalArgs(options), "sync"],
-	// notcrawl search has no --json flag (checked through v0.6.10): it prints one
-	// tab-separated `kind\tid\ttitle\ttext` row per hit, so parse that instead.
 	searchArgs: (options, query, topK) => [...globalArgs(options), "search", query, "--limit", String(topK)],
 	parseSyncCount: parseCount,
 	parseHits,
@@ -62,7 +60,6 @@ export class NotionSkill extends CrawlerDatasourceSkill {
 		this.notionInstanceId = skillOptions.instanceId ?? "default";
 	}
 
-	/** Exact substring/regex grep over notcrawl's read-only SQLite archive (`pages` + `blocks`). */
 	override async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
 		if (pattern.length === 0) return [];
 		options?.signal?.throwIfAborted();
@@ -82,7 +79,6 @@ function globalArgs(options: CrawlerCliOptions): readonly string[] {
 
 function parseCount(stdout: string): number | undefined {
 	const trimmed = stdout.trim();
-	// notcrawl sync prints a text summary like `desktop: pages=3 blocks=...`
 	if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
 		const textMatch = /\bpages=(\d+)/.exec(trimmed);
 		return textMatch ? Number(textMatch[1]) : 0;

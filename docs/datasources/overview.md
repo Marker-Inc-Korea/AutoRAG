@@ -20,19 +20,21 @@ Each skill also returns `describeSources()` (what data exists) and a progressive
 
 ## Builtin datasources
 
-Every name below is a builtin template accepted under `datasources`. `kakao` is built only on macOS; every other name is available wherever its backing program runs.
+Every name below is a builtin template accepted under `datasources`. `kakao` and `imessage` are built only on macOS; every other name is available wherever its backing program runs.
 
 | Name | Backend | Platform | Authentication owner | Page |
 |---|---|---|---|---|
 | `telegram` | `telecrawl` CLI | all | `telecrawl` (its own archive) | [Telegram](./telegram.md) |
 | `whatsapp` | `wacrawl` CLI | all | `wacrawl` | [WhatsApp](./whatsapp.md) |
 | `slack` | `slacrawl` CLI | all | `slacrawl` (desktop cache or token) | [Slack](./slack.md) |
+| `teams` | `teamscrawl` CLI | all | `teamscrawl` (desktop local cache) | [Microsoft Teams](./teams.md) |
 | `discord` | `discrawl` CLI | all | `discrawl` (token-free wiretap) | [Discord](./discord.md) |
 | `clawgallery` | `clawgallery` CLI | all | `clawgallery` | [ClawGallery](./clawgallery.md) |
 | `notion` | `notcrawl` CLI | all | `notcrawl` | [Notion](./notion.md) |
 | `lark` | `lark-cli` (official) | all | `lark-cli` keychain | [Lark / Feishu](./lark.md) |
 | `nogon` | Nogon server (HTTP) | all | Nogon (`tokenEnv`) | [Browser history (Nogon)](./nogon.md) |
 | `kakao` | `lazykatok` CLI | macOS only | `lazykatok` | [KakaoTalk](./kakao.md) |
+| `imessage` | `imsgcrawl` CLI | macOS only | `imsgcrawl` (Full Disk Access) | [iMessage](./imessage.md) |
 | `github` | GitHub REST API | all | AutoRAG (`GITHUB_TOKEN`) | [GitHub](./github.md) |
 | `github-gist` | GitHub REST API | all | AutoRAG (`tokenEnv`, `gh` fallback) | [GitHub Gists](./github-gist.md) |
 | `mailcrawl` | `mailcrawl` CLI | all | `mailcrawl` (Himalaya or files) | [Mail (mailcrawl)](./mailcrawl.md) |

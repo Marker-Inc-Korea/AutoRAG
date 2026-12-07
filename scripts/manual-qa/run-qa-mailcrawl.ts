@@ -34,7 +34,6 @@ else process.stdout.write(JSON.stringify([{ chunkId: "msg-1:latest:0", messageId
 		fauxAssistantMessage("Initial pass: checking the mailcrawl archive.", { stopReason: "stop" }),
 		fauxAssistantMessage([fauxToolCall("load_datasource_skill", { name: "datasource-mailcrawl" })], { stopReason: "toolUse" }),
 		fauxAssistantMessage([fauxToolCall("search_datasource_mailcrawl", { query: "refund approval", topK: 5, scope: "/mailcrawl/personal/**" })], { stopReason: "toolUse" }),
-		// Cite the evidence id the search tool printed, read back from its tool result.
 		(context) => {
 			let evidenceId: string | undefined;
 			for (const message of context.messages) {

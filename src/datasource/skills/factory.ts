@@ -1,13 +1,3 @@
-/**
- * Config-driven factory for the built-in connector-backed datasource skills.
- *
- * The CLI/server layer passes the trusted `datasources` section of
- * `config.json`; this factory materializes one skill per configured entry.
- * Model/tool arguments never reach this factory — it is part of the trusted
- * configuration path. Unknown skill names and disabled entries are skipped
- * and reported so setup surfaces actionable (but path-opaque) feedback.
- */
-
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { resolveUserHome } from "../../config/home.ts";
@@ -33,6 +23,7 @@ import {
 import { resolveDiscrawlSidecarOptions } from "./discrawl/sidecar.ts";
 import { type GitHubConnectorOptions, GitHubSkill } from "./github/index.ts";
 import { type GitHubGistConnectorOptions, GitHubGistSkill } from "./github-gist/index.ts";
+import { ImsgcrawlSkill } from "./imsgcrawl/index.ts";
 import { LarkSkill } from "./lark/index.ts";
 import { LazykatokClient, type LazykatokOptions, LazykatokSkill } from "./lazykatok/index.ts";
 import { type MailcrawlOptions, MailcrawlSkill } from "./mailcrawl/index.ts";
@@ -41,23 +32,19 @@ import { type NotcrawlOptions, NotionSkill } from "./notion/index.ts";
 import { type ObsidianMinSyncOptions, ObsidianSkill } from "./obsidian/index.ts";
 import { type RssConnectorOptions, RssSkill } from "./rss/index.ts";
 import { SlackSkill } from "./slack/index.ts";
+import { TeamscrawlSkill } from "./teamscrawl/index.ts";
 import { TelecrawlSkill } from "./telecrawl/index.ts";
 import { WacrawlSkill } from "./wacrawl/index.ts";
 import { type WombatOptions, WombatSkill } from "./wombat/index.ts";
 
-/** One configured datasource entry (the trusted `datasources.<name>` value). */
 export interface DatasourceSkillConfig {
 	readonly enabled?: boolean;
-	/** Operator-authored context shown to the agent for this connection. */
 	readonly description?: string;
-	/** Built-in datasource template used when the config key is a connection alias. */
 	readonly type?: string;
 	readonly instanceId?: string;
 	readonly pollingIntervalMs?: number;
 	readonly tags?: readonly string[];
-	/** Connector-specific options (token env names, repos, feeds, paths, …). */
 	readonly connector?: Record<string, unknown>;
-	/** Optional chat/channel allowlist; absent means all channels. */
 	readonly channels?: {
 		readonly ids?: readonly string[];
 		readonly names?: readonly string[];
@@ -66,28 +53,18 @@ export interface DatasourceSkillConfig {
 
 export { canonicalDatasourceTemplate } from "../template-aliases.ts";
 
-/** The trusted `datasources` config section: skill name → config. */
 export type DatasourcesConfig = Readonly<Record<string, DatasourceSkillConfig | boolean>>;
 
 export interface BuildDatasourceSkillsResult {
 	readonly skills: readonly DatasourceSkill[];
-	/** Names that were configured but not recognized. */
 	readonly unknown: readonly string[];
-	/** Configured names whose skill type was removed; they are skipped, not built. */
 	readonly retired: readonly string[];
 }
 
-/**
- * What the shared embedding backend gives a datasource. AutoRAG-owned semantic stores (chat sidecars, the
- * gist vector index) call the `embedder`; an external CLI that embeds for itself (discrawl) is pointed at the
- * same backend through `discrawl`.
- */
 export interface DatasourceEmbeddingOptions {
 	readonly embedder?: Embedder;
 	readonly discrawl?: DiscrawlEmbeddingRuntime | (() => Promise<DiscrawlEmbeddingRuntime | undefined>);
-	/** For CLIs that embed for themselves through env (mailcrawl, lazykatok): where the shared backend is. */
 	readonly cliEndpoint?: EmbeddingEndpointSource;
-	/** MinSync binary, embedder and chunking shared with the local-file index; vault indexes run on it too. */
 	readonly minSync?: ObsidianMinSyncOptions;
 }
 
@@ -98,10 +75,6 @@ type SkillBuilder = (
 	embedding: DatasourceEmbeddingOptions,
 ) => DatasourceSkill | undefined;
 
-/**
- * Chat crawlers (telegram, whatsapp, slack) share one construction shape: the CLI
- * client options, the channel allowlist, and the optional read-only sidecar.
- */
 function chatCrawlerArgs(
 	descriptor: CrawlerDescriptor,
 	defaultCrawlerDb: string,
@@ -182,15 +155,10 @@ function discordAttachmentStore(
 
 export interface DiscordAttachmentConnection {
 	readonly name: string;
-	/** Whether refreshes download automatically (`connector.downloadAttachments !== false`, default on). */
 	readonly autoDownload: boolean;
 	readonly store: DiscordAttachmentStore;
 }
 
-/**
- * Every enabled Discord connection's attachments folder, built exactly as a refresh builds it, so
- * `autorag attachments` and the refresh always agree on where files live.
- */
 export function discordAttachmentConnections(
 	config: DatasourcesConfig | undefined,
 	workspaceRoot?: string,
@@ -233,6 +201,46 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 				embedding,
 			),
 		),
+	imessage: (config, workspaceRoot, registrationName, embedding) => {
+		const connector = config.connector;
+		const archivePath =
+			typeof connector?.archivePath === "string" && connector.archivePath.length > 0
+				? connector.archivePath
+				: undefined;
+		const normalizedConfig: DatasourceSkillConfig =
+			archivePath === undefined || typeof connector?.databasePath === "string"
+				? config
+				: { ...config, connector: { ...connector, databasePath: archivePath } };
+		return new ImsgcrawlSkill(
+			chatCrawlerArgs(
+				CRAWLER_DESCRIPTORS.imessage,
+				join(homedir(), ".imsgcrawl", "archive.db"),
+				normalizedConfig,
+				workspaceRoot,
+				registrationName,
+				embedding,
+			),
+		);
+	},
+	teams: (config, workspaceRoot, registrationName, embedding) => {
+		const connector = config.connector;
+		const account =
+			typeof connector?.account === "string" && connector.account.length > 0 ? connector.account : undefined;
+		const scopedConfig: DatasourceSkillConfig =
+			account === undefined || typeof connector?.workspace === "string"
+				? config
+				: { ...config, connector: { ...connector, workspace: account } };
+		return new TeamscrawlSkill(
+			chatCrawlerArgs(
+				CRAWLER_DESCRIPTORS.teams,
+				join(homedir(), ".teamscrawl", "teamscrawl.db"),
+				scopedConfig,
+				workspaceRoot,
+				registrationName,
+				embedding,
+			),
+		);
+	},
 	slack: (config, workspaceRoot, registrationName, embedding) =>
 		new SlackSkill(
 			chatCrawlerArgs(
@@ -349,9 +357,6 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 			connectorOptions: config.connector as GitHubConnectorOptions,
 		}),
 	"github-gist": (config, workspaceRoot, registrationName, embedding) => {
-		// `connector.semantic: false` (or `{ enabled: false }`) keeps the gist lexical-only: no
-		// vector index is built and no semantic method is registered. It is a skill option, not a
-		// connector option, so it is taken out before the connector sees the rest.
 		const { semantic, ...connectorOptions } = (config.connector ?? {}) as GitHubGistConnectorOptions & {
 			readonly semantic?: unknown;
 		};
@@ -402,13 +407,6 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 	},
 };
 
-/**
- * wombat indexes through MinSync like the local-file index does, so it runs the MinSync AutoRAG resolved (one binary,
- * one version, one auto-install) instead of whichever `minsync` its own PATH holds. The shared `minSync.embedder`
- * reaches it only as far as it keeps session text on this machine: a sparse-only (`none`) or `native:` model. A remote
- * endpoint is never handed over, because conversations are private and wombat's own local default applies instead.
- * Anything the operator set in `connector` wins.
- */
 function wombatSharedMinSync(
 	connector: WombatOptions,
 	workspaceRoot: string | undefined,
@@ -438,20 +436,19 @@ function wombatSharedMinSync(
 	};
 }
 
-/** Skills whose backend runs on one platform only; elsewhere they are neither offered nor built. */
-const PLATFORM_ONLY_SKILLS: Readonly<Record<string, NodeJS.Platform>> = { kakao: "darwin" };
+const PLATFORM_ONLY_SKILLS: Readonly<Record<string, NodeJS.Platform>> = {
+	kakao: "darwin",
+	imessage: "darwin",
+};
 
-/** Whether the skill's backend exists on `platform`. Names with no platform restriction are always supported. */
 export function datasourceSkillSupported(name: string, platform: NodeJS.Platform = process.platform): boolean {
 	return (PLATFORM_ONLY_SKILLS[name] ?? platform) === platform;
 }
 
-/** Skill names this factory can build on `platform`. */
 export function builtinDatasourceSkillNames(platform: NodeJS.Platform = process.platform): readonly string[] {
 	return Object.keys(BUILDERS).filter((name) => datasourceSkillSupported(name, platform));
 }
 
-/** Skill names this factory can build on the running platform. */
 export const BUILTIN_DATASOURCE_SKILL_NAMES: readonly string[] = builtinDatasourceSkillNames();
 
 function larkConnectorOptions(connector: Record<string, unknown> | undefined): {
@@ -476,16 +473,8 @@ function common(config: DatasourceSkillConfig, workspaceRoot: string | undefined
 	};
 }
 
-/** Skill templates that were removed. A config entry using one is skipped with a dedicated warning. */
 const RETIRED_TEMPLATES: Readonly<Record<string, true>> = { spotlight: true };
 
-/**
- * Build datasource skills from the trusted config section. `false` or
- * `{ enabled: false }` entries are skipped silently; entries naming a removed
- * template are collected in `retired` and ignored; other unrecognized names are
- * collected in `unknown` (never thrown) so callers can surface setup
- * feedback without failing agent construction.
- */
 export function buildDatasourceSkills(
 	config: DatasourcesConfig | undefined,
 	workspaceRoot?: string,
@@ -502,7 +491,6 @@ export function buildDatasourceSkills(
 		}
 		const entry: DatasourceSkillConfig = raw === true ? {} : raw;
 		if (entry.enabled === false) continue;
-		// A renamed template (`hister` -> `nogon`) still builds; the operator's connection id is kept as written.
 		const requestedTemplate = entry.type ?? name;
 		const templateName = canonicalDatasourceTemplate(requestedTemplate);
 		if (Object.hasOwn(RETIRED_TEMPLATES, templateName)) {
@@ -524,8 +512,6 @@ export function buildDatasourceSkills(
 			unknown.push(name);
 			continue;
 		}
-		// Lark applies chat ids as a message-search flag. The generic alias
-		// filter would drop document hits, which have no chat id.
 		const larkOwnsChannels = templateName === "lark";
 		const hasChannelFilter =
 			!larkOwnsChannels && ((entry.channels?.ids?.length ?? 0) > 0 || (entry.channels?.names?.length ?? 0) > 0);

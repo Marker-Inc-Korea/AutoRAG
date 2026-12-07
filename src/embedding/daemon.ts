@@ -2,14 +2,12 @@ import { spawn } from "node:child_process";
 import { accessSync, constants, readdirSync, readFileSync } from "node:fs";
 import { basename, delimiter, join } from "node:path";
 import { resolveUserHome } from "../config/home.ts";
+import { pathEnvValue } from "../process/path-env.ts";
 
-/** The dense model an `inl serve` instance serves by default; callers pass another to look for that one. */
 export const DEFAULT_DAEMON_MODEL = "google/embeddinggemma-2";
 
-/** The engine kinds an `inl serve` instance can speak, as reported by `GET /health`. */
 export type DaemonKind = "dense" | "sparse" | "multimodal" | "late";
 
-/** The model each kind serves when the caller names none (inl `engines.rs`). */
 const DEFAULT_KIND_MODELS: Readonly<Record<DaemonKind, string>> = {
 	dense: DEFAULT_DAEMON_MODEL,
 	sparse: "nlpai-lab/KURE-Sparse-nano",
@@ -17,11 +15,6 @@ const DEFAULT_KIND_MODELS: Readonly<Record<DaemonKind, string>> = {
 	late: "perplexity-ai/pplx-embed-v2-late-0.6b",
 };
 
-/**
- * Which executable starts the daemon. `inl` (im-not-llm) owns the weights and the state root; `minsync`
- * stays a compatible launcher for dense/sparse because it links the same `inl-server` and writes the same
- * discovery files.
- */
 export type DaemonLauncher = "inl" | "minsync";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -32,16 +25,12 @@ const STDERR_LIMIT = 4_000;
 const STOP_TIMEOUT_MS = 15_000;
 
 export interface InlDaemon {
-	/** `http://127.0.0.1:<port>`; the OpenAI route lives under `/v1`, TEI at `/embed`. */
 	readonly baseUrl: string;
-	/** Engine kind the server reports (`dense`, `sparse`, `multimodal`, `late`). */
 	readonly kind: DaemonKind;
 	readonly model: string;
 	readonly dimension: number;
 	readonly instance: string;
-	/** True when {@link ensureInlDaemon} spawned it. */
 	readonly started: boolean;
-	/** Which launcher spawned it; set only when {@link ensureInlDaemon} started it. */
 	readonly launcher?: DaemonLauncher;
 	readonly pid?: number;
 }
@@ -54,21 +43,12 @@ export class InlDaemonError extends Error {
 }
 
 export interface ProbeOptions {
-	/** User home; im-not-llm keeps its server state under `<home>/.cache/im-not-llm/serve`. */
 	readonly home?: string;
-	/** Engine kind to accept. Defaults to `"dense"`. */
 	readonly kind?: DaemonKind;
-	/** Model to accept; defaults to the kind's own default model. */
 	readonly model?: string;
 	readonly fetchImpl?: typeof fetch;
 }
 
-/**
- * `inl serve` publishes `host`/`port` (and `pid`) per model instance under
- * `~/.cache/im-not-llm/serve/<instance>/` (`%LOCALAPPDATA%\im-not-llm\serve` on Windows) and removes them on
- * a clean stop. A leftover file from a crashed server is harmless because every candidate must answer
- * `GET /health` as a loopback `status: ok` server of the wanted kind and model before it is used.
- */
 export function inlServeStateRoot(home: string = resolveUserHome()): string {
 	if (process.platform === "win32") {
 		const local = process.env.LOCALAPPDATA ?? join(home, "AppData", "Local");
@@ -103,7 +83,6 @@ async function probeStateDir(
 		if (!response.ok) return undefined;
 		const health = (await response.json()) as Health;
 		if (health.status !== "ok") return undefined;
-		// A missing kind means dense (older servers); a missing model_id can never match.
 		if ((health.kind ?? "dense") !== wantedKind) return undefined;
 		if (typeof health.model_id !== "string" || health.model_id.toLowerCase() !== wantedModel.toLowerCase())
 			return undefined;
@@ -118,17 +97,10 @@ async function probeStateDir(
 			...(typeof health.pid === "number" ? { pid: health.pid } : {}),
 		};
 	} catch {
-		// Stale discovery files: nothing is listening there any more.
 		return undefined;
 	}
 }
 
-/**
- * The running `inl serve` server of the wanted kind and model, discovered by reading `port`/`host` under the
- * shared serve root and confirming the answer with `GET /health`. Matching is on the server's own `kind` and
- * `model_id` (case-insensitive), never on a directory name: instance keys encode device/dtype/attention, which
- * a consumer does not know.
- */
 export async function probeInlDaemon(options: ProbeOptions = {}): Promise<InlDaemon | undefined> {
 	const root = inlServeStateRoot(options.home);
 	const wantedKind = options.kind ?? "dense";
@@ -157,27 +129,15 @@ function readText(path: string): string | undefined {
 
 export interface EnsureDaemonOptions extends ProbeOptions {
 	readonly env?: NodeJS.ProcessEnv;
-	/** Working directory of the spawned server. */
 	readonly cwd?: string;
-	/** How long to wait for the server to publish and answer; the first start may download the model. */
 	readonly readyTimeoutMs?: number;
-	/** Idle seconds before the daemon exits and frees the model (`--idle-timeout`). */
 	readonly idleTimeoutSeconds?: number;
-	/**
-	 * A launcher to use as given instead of resolving one from PATH. `kind` chooses the argument shape; when
-	 * omitted it is inferred from the executable's base name. Used by embedded callers and tests.
-	 */
 	readonly launcher?: { readonly path: string; readonly kind?: DaemonLauncher };
-	/**
-	 * Resolves the `minsync` fallback launcher (it may install one), called only when `inl` is not on PATH.
-	 * When absent, `minsync` is looked up on PATH.
-	 */
 	readonly resolveMinSyncBinary?: () => Promise<string>;
 }
 
-/** The first executable named `name` on the environment's PATH, if any. */
 function lookupExecutableInPath(env: NodeJS.ProcessEnv, name: string): string | undefined {
-	const pathEnv = env.PATH;
+	const pathEnv = pathEnvValue(env);
 	if (typeof pathEnv !== "string" || pathEnv.length === 0) return undefined;
 	const execName = process.platform === "win32" ? `${name}.exe` : name;
 	for (const dir of pathEnv.split(delimiter)) {
@@ -186,9 +146,7 @@ function lookupExecutableInPath(env: NodeJS.ProcessEnv, name: string): string | 
 		try {
 			accessSync(candidate, constants.X_OK);
 			return candidate;
-		} catch {
-			// not executable in this dir
-		}
+		} catch {}
 	}
 	return undefined;
 }
@@ -200,10 +158,6 @@ function inferLauncherKind(path: string): DaemonLauncher {
 	return name.includes("minsync") ? "minsync" : "inl";
 }
 
-/**
- * The launcher to start the daemon with: an explicit one, else `inl` when it is on PATH, else the `minsync`
- * fallback (resolved by the caller, or found on PATH). Throws {@link InlDaemonError} when neither exists.
- */
 async function resolveLauncher(
 	options: EnsureDaemonOptions,
 	env: NodeJS.ProcessEnv,
@@ -224,7 +178,6 @@ async function resolveLauncher(
 	);
 }
 
-/** The argv that starts `kind`'s server, per launcher. */
 function launcherArgs(kind: DaemonLauncher, options: EnsureDaemonOptions): readonly string[] {
 	if (kind === "inl") {
 		const args = ["serve"];
@@ -249,11 +202,6 @@ function launcherArgs(kind: DaemonLauncher, options: EnsureDaemonOptions): reado
 	return args;
 }
 
-/**
- * The running `inl serve` daemon of the wanted kind and model, starting one detached when none answers. im-not-llm
- * owns the model weights, the cache, and the idle shutdown. Concurrent starters are safe because both `inl serve`
- * and `minsync serve` adopt an already-running server of the same (kind, model) instead of loading a second copy.
- */
 export async function ensureInlDaemon(options: EnsureDaemonOptions): Promise<InlDaemon> {
 	const running = await probeInlDaemon(options);
 	if (running !== undefined) return running;
@@ -300,8 +248,6 @@ export async function ensureInlDaemon(options: EnsureDaemonOptions): Promise<Inl
 				};
 			}
 			if (exit !== undefined) {
-				// A launcher that found a running server for the same kind and model prints it and exits 0, and
-				// that server answers the probe above. Exiting with nothing answering means nothing is serving.
 				const answered = await probeInlDaemon(options);
 				if (answered !== undefined) return { ...answered, started: false };
 				throw new InlDaemonError(
@@ -322,15 +268,9 @@ export async function ensureInlDaemon(options: EnsureDaemonOptions): Promise<Inl
 }
 
 export interface StopDaemonOptions extends ProbeOptions {
-	/** How long to wait for the server to remove its discovery files and stop answering. */
 	readonly timeoutMs?: number;
 }
 
-/**
- * Stops the running `inl serve` daemon with SIGTERM, which it handles by removing its discovery files and
- * exiting. The pid comes from the server's own `GET /health` answer, so only a live loopback server of the
- * wanted kind and model is ever signalled. Returns the stopped daemon, or undefined when none ran.
- */
 export async function stopInlDaemon(options: StopDaemonOptions = {}): Promise<InlDaemon | undefined> {
 	const running = await probeInlDaemon(options);
 	if (running === undefined) return undefined;

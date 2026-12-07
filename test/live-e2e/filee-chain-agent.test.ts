@@ -68,7 +68,6 @@ describe.skipIf(!LIVE)("live: a real model chains conversions and the agent inst
 			dupey: false,
 			everything: false,
 			fsearch: false,
-			jikji: false,
 		} as never);
 
 		const calls: Array<{ name: string; args: unknown }> = [];

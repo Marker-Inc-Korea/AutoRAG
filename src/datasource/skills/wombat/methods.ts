@@ -18,7 +18,6 @@ const METHOD_TYPE: Readonly<Record<WombatSearchMode, "bm25" | "vector" | "hybrid
 	hybrid: "hybrid",
 };
 
-/** Retrieval over indexed coding-agent sessions (any agent in `WOMBAT_AGENTS`) through the external wombat CLI. */
 export class WombatMethod implements RetrievalMethod {
 	private readonly client: WombatSearchClient;
 	private readonly mode: WombatSearchMode;
@@ -56,14 +55,12 @@ export class WombatMethod implements RetrievalMethod {
 		if (!query.trim()) return [];
 		const topK = options.topK ?? 20;
 		const agents = this.effectiveAgents(options.filters?.agents);
-		// The filter and the connector's list leave no agent in common: nothing to search, and nothing past the operator's list.
 		if (agents !== undefined && agents.length === 0) return [];
 		const result = await this.client.search(this.mode, query, {
 			topK,
 			...(agents === undefined ? {} : { agents }),
 			signal: options.signal,
 		});
-		// A wombat failure reaches the caller verbatim: the pipeline reports this datasource as unsearched.
 		if (!result.ok) throw datasourceCliError("wombat", `search --mode ${this.mode}`, result);
 		return result.hits
 			.filter((hit) => {
@@ -97,26 +94,16 @@ export class WombatMethod implements RetrievalMethod {
 			.slice(0, topK);
 	}
 
-	/**
-	 * The agents this search covers: the per-search choice, narrowed to the connector's own list. A choice only narrows,
-	 * so an agent outside the list is dropped rather than searched. Undefined: every agent.
-	 */
 	private effectiveAgents(chosen: readonly string[] | undefined): readonly string[] | undefined {
 		if (chosen === undefined || chosen.length === 0) return this.agents;
 		return this.agents === undefined ? chosen : chosen.filter((agent) => this.agents?.includes(agent) === true);
 	}
 }
 
-/** A value placed in the one-line label: no line breaks, so a title or path cannot add lines to a result. */
 function oneLine(value: string): string {
 	return value.replace(/\s+/gu, " ").trim();
 }
 
-/**
- * The first line of every hit: which session the snippet came from. It carries what `wombat show` and
- * `wombat trace` take (`<agent>:<session id>`), the turn range to pass to `--turn`, and enough context
- * (date, title, project) to tell two sessions apart. Parts the CLI did not report are left out.
- */
 function sessionLabel(hit: WombatSearchHit): string {
 	const turns =
 		hit.startTurn === undefined

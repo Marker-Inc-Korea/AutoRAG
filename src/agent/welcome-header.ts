@@ -1,7 +1,6 @@
 import type { ExtensionFactory, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
-/** Logos from widest to narrowest. The first whose block fits the terminal is drawn. */
 const LOGOS: readonly (readonly string[])[] = [
 	[
 		" █████╗ ██╗   ██╗████████╗ ██████╗ ██████╗  █████╗  ██████╗ ",
@@ -21,10 +20,6 @@ const LOGOS: readonly (readonly string[])[] = [
 
 const WORDMARK = "AutoRAG";
 
-/**
- * One is shown per session, picked at random. Each fits on one line of an
- * 80-column terminal after the `Tip · ` label, and is true of the TUI as shipped.
- */
 export const WELCOME_TIPS: readonly string[] = [
 	"Ask in plain language; answers cite the files they came from.",
 	"Press Enter during a search to steer it, Alt+Enter to queue a follow-up.",
@@ -40,22 +35,14 @@ export interface WelcomeBannerOptions {
 	readonly width: number;
 	readonly version: string;
 	readonly theme: Pick<Theme, "fg" | "bold">;
-	/** Source of the rotating tip offset. Default `Math.random`. */
 	readonly random?: () => number;
 }
 
-/** Centers one already-styled line; a line wider than the terminal is cut. */
 function center(styled: string, width: number): string {
 	const fitted = truncateToWidth(styled, width);
 	return " ".repeat(Math.max(0, Math.floor((width - visibleWidth(fitted)) / 2))) + fitted;
 }
 
-/**
- * The first screen of `autorag tui`: the logo, the version, and one random tip,
- * centered on `width`. The logo is centered as one block so its shape holds;
- * the version and the tip are centered on their own. The tip is always one line
- * and is cut with `...` when the terminal is narrower than it.
- */
 export function renderWelcomeBanner({ width, version, theme, random = Math.random }: WelcomeBannerOptions): string[] {
 	const logo = LOGOS.find((rows) => Math.max(...rows.map((row) => row.length)) <= width);
 	const lines: string[] = [""];
@@ -72,7 +59,6 @@ export function renderWelcomeBanner({ width, version, theme, random = Math.rando
 	return lines;
 }
 
-/** The slice of pi's settings the banner reads and adjusts. */
 type WelcomeSettings = Pick<
 	SettingsManager,
 	"applyOverrides" | "getGlobalSettings" | "getProjectSettings" | "getQuietStartup"
@@ -84,31 +70,18 @@ export interface WelcomeHeaderOptions {
 	readonly random?: () => number;
 }
 
-/**
- * Gives AutoRAG's startup the `"header"` quiet level (header on, pi's loaded
- * skills/prompts/extensions listing off) unless the user saved their own
- * `quietStartup` in pi's global or project settings. pi rebuilds its settings
- * from disk on `/reload`, dropping overrides, so this runs on every session start.
- */
 function applyQuietDefault(settings: WelcomeSettings): void {
 	if (settings.getProjectSettings().quietStartup !== undefined) return;
 	if (settings.getGlobalSettings().quietStartup !== undefined) return;
 	settings.applyOverrides({ quietStartup: "header" });
 }
 
-/**
- * Replaces pi's startup header (its logo, key hints) with the AutoRAG banner on
- * every session start: launch, `/new`, `/resume`, `/fork`, `/reload`. pi
- * restores its built-in header before each session start, so there is nothing
- * to clean up. A user who saved `quietStartup: true` gets no banner.
- */
 export function createWelcomeHeader(options: WelcomeHeaderOptions): ExtensionFactory {
 	return (pi) => {
 		pi.on("session_start", (_event, ctx) => {
 			if (!ctx.hasUI) return;
 			applyQuietDefault(options.settings);
 			if (options.settings.getQuietStartup() === true) return;
-			// Fixed per session so a resize re-centers the same tips instead of reshuffling them.
 			const offset = (options.random ?? Math.random)();
 			ctx.ui.setHeader(
 				(_tui, theme): Component => ({

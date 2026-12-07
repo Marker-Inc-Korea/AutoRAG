@@ -8,17 +8,10 @@ const SIDECAR_VERSION = 1;
 
 interface PagesSidecar {
 	readonly version: typeof SIDECAR_VERSION;
-	/** SHA-256 of the markdown the spans were measured on; a sidecar for any other text is ignored. */
 	readonly markdownSha256: string;
 	readonly pages: ParsedPages;
 }
 
-/**
- * The page index of a parsed mirror entry:
- * - base text mirror: `parsed/files/<hash>.md` → `parsed/pages/<hash>.json`
- * - visual-extraction mirror: `parsed/visual/<hash>.md` → `parsed/visual-pages/<hash>.pages.json`
- * Both sit beside `files/`, not in it: that directory is MinSync's stage output root and holds only parsed markdown.
- */
 export function pagesSidecarPath(mirrorPath: string): string {
 	const hash = basename(mirrorPath).replace(/\.md$/u, "");
 	const parentDir = dirname(mirrorPath);
@@ -32,10 +25,6 @@ function digest(markdown: string): string {
 	return createHash("sha256").update(markdown).digest("hex");
 }
 
-/**
- * Persist the page index measured on `markdown`, the exact text written to `mirrorPath`; no pages removes
- * a previous sidecar so a re-parse that lost its pages never leaves the old ones behind.
- */
 export function writePagesSidecar(mirrorPath: string, markdown: string, pages: ParsedPages | undefined): void {
 	const path = pagesSidecarPath(mirrorPath);
 	if (pages === undefined) {
@@ -76,10 +65,6 @@ function parsePages(value: unknown): ParsedPages | undefined {
 	return { mode: pages.mode, ...(pageCount !== undefined ? { pageCount } : {}), spans };
 }
 
-/**
- * The page index for the mirror entry whose text is `markdown`. Undefined when there is none, it is
- * unreadable or malformed, or it was measured on different text: a page is never reported from a guess.
- */
 export function readPagesSidecar(mirrorPath: string, markdown: string): ParsedPages | undefined {
 	let raw: unknown;
 	try {

@@ -1,24 +1,3 @@
-/**
- * Live tenant QA for the credential-gated skills: Slack (#1300),
- * Notion (#1302).
- *
- * Detects which tokens are present in the environment and live-tests each
- * available skill against the REAL service through the full agent path
- * (refresh -> index -> each connection's own search_datasource_<id> tool).
- * Skills without a token are skipped with setup instructions.
- *
- * Tokens (set any subset):
- *  - SLACK_BOT_TOKEN     https://api.slack.com/apps → Create App → OAuth &
- *    Permissions → Bot Token Scopes: channels:read, channels:history,
- *    groups:read, groups:history → Install to Workspace → copy xoxb- token.
- *    Then /invite the bot into at least one channel.
- *  - NOTION_TOKEN        https://www.notion.so/my-integrations → New
- *    integration → copy secret. Then share ≥1 page with the integration
- *    (page ⋯ menu → Connections → your integration).
- *
- * Run:  bun scripts/manual-qa/run-qa-tenant-live.ts ["query1" "query2" ...]
- */
-
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

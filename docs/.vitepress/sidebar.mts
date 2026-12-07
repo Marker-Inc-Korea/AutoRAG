@@ -61,6 +61,7 @@ export const SECTIONS: readonly Section[] = [
 					{ text: "Permission modes", link: "/agents/permissions" },
 					{ text: "Asking you questions", link: "/agents/ask-user" },
 					{ text: "Host subagents", link: "/agents/subagents" },
+					{ text: "Sending messages", link: "/agents/messaging" },
 				],
 			},
 			{
@@ -113,9 +114,11 @@ export const SECTIONS: readonly Section[] = [
 				text: "Chat and mail",
 				items: [
 					{ text: "Slack", link: "/datasources/slack" },
+					{ text: "Microsoft Teams", link: "/datasources/teams" },
 					{ text: "Discord", link: "/datasources/discord" },
 					{ text: "Telegram", link: "/datasources/telegram" },
 					{ text: "WhatsApp", link: "/datasources/whatsapp" },
+					{ text: "iMessage", link: "/datasources/imessage" },
 					{ text: "KakaoTalk", link: "/datasources/kakao" },
 					{ text: "Lark / Feishu", link: "/datasources/lark" },
 					{ text: "Mail (mailcrawl)", link: "/datasources/mailcrawl" },

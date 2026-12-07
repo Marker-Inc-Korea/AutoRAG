@@ -70,7 +70,6 @@ describe.skipIf(!LIVE)("citation relevance, live Jev", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			memoryEmbedder: false,
 			webSearch: false,
 			jev: { backend: "openrouter" },

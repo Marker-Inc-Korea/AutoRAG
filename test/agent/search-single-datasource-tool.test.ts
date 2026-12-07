@@ -194,7 +194,6 @@ describe("AutoRAGAgent single-datasource retrieval", () => {
 		const agent = new AutoRAGAgent({
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
-			jikji: false,
 			minSync: { autoInstall: false },
 			datasourceSkills: [
 				makeSpySkill("kakao", [result("a", "/kakao/default/chunks/a")], kakaoCalls),
@@ -214,7 +213,6 @@ describe("AutoRAGAgent single-datasource retrieval", () => {
 		const agent = new AutoRAGAgent({
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
-			jikji: false,
 			minSync: { autoInstall: false },
 			datasourceSkills: [makeSpySkill("kakao", [result("a", "/kakao/default/chunks/a")], kakaoCalls)],
 		});
@@ -245,7 +243,6 @@ describe("every configured datasource connection stays individually callable", (
 		const agent = new AutoRAGAgent({
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
-			jikji: false,
 			minSync: { autoInstall: false },
 			datasourceSkills: [
 				makeSpySkill("kakao", [result("a", "/kakao/default/chunks/a")], kakaoCalls),
@@ -287,7 +284,6 @@ describe("every configured datasource connection stays individually callable", (
 		const agent = new AutoRAGAgent({
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
-			jikji: false,
 			minSync: { autoInstall: false },
 			datasourceSkills: skills,
 		});

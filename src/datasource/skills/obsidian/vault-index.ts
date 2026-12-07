@@ -20,7 +20,6 @@ import {
 } from "./paths.ts";
 import { listVaultNotes, loadStagingState, stageNotes, VaultUnavailableError } from "./staging.ts";
 
-/** The MinSync settings a vault shares with the rest of the install: binary, embedder, sparse, bm25, chunking. */
 export type ObsidianMinSyncOptions = Pick<
 	MinSyncVectorMethodOptions,
 	"binaryPath" | "autoInstall" | "installer" | "embedder" | "sparse" | "bm25" | "maxChunkSize"
@@ -46,16 +45,10 @@ export type VaultSyncOutcome =
 	| { readonly ok: false; readonly code: DatasourceDiagnosticCode; readonly message: string };
 
 const DEFAULT_TOP_K = 20;
-/** A folder scope cannot be pushed into MinSync, so the fetch grows until enough in-scope notes turn up. */
 const MIN_SCOPED_FETCH = 50;
 const MAX_SCOPED_FETCH = 1000;
 const QUERY_MODES: Readonly<Record<ObsidianSearchMode, MinSyncQueryMode>> = { sparse: "sparse", semantic: "vector" };
 
-/**
- * One vault, indexed by MinSync in a workspace of its own. Notes are staged under the workspace's
- * `files/` folder (see `staging.ts`), `minsync sync` embeds and indexes them incrementally, and a
- * query runs against that index and maps each chunk back to its note.
- */
 export class ObsidianVaultIndex {
 	private readonly instanceId: string;
 	private readonly vaultPath: string | undefined;
@@ -69,7 +62,6 @@ export class ObsidianVaultIndex {
 		this.minSync = options.minSync ?? {};
 	}
 
-	/** Mirror the vault's notes into the MinSync workspace and sync it. Never throws except on abort. */
 	sync(signal?: AbortSignal): Promise<VaultSyncOutcome> {
 		const { vaultPath, workspaceRoot } = this;
 		if (vaultPath === undefined) {
@@ -83,8 +75,6 @@ export class ObsidianVaultIndex {
 			);
 		}
 		const workspace = obsidianMinSyncWorkspace(workspaceRoot, this.instanceId);
-		// The whole run holds the workspace, listing included, so a query issued while it runs is refused
-		// instead of reading notes that are half staged.
 		return runWorkspaceSync(workspace, () => this.syncLocked(vaultPath, workspaceRoot, workspace, signal));
 	}
 
@@ -97,8 +87,6 @@ export class ObsidianVaultIndex {
 		try {
 			signal?.throwIfAborted();
 			const listing = await listVaultNotes(vaultPath);
-			// A vault that lists nothing is far more likely moved, unmounted, or unreadable than emptied on
-			// purpose; syncing it would wipe the index, so the previous one is kept.
 			if (listing.notes.size === 0) {
 				return failure("datasource-empty", "the Obsidian vault has no markdown notes; the previous index was kept");
 			}
@@ -162,7 +150,6 @@ export class ObsidianVaultIndex {
 		}
 	}
 
-	/** Search the indexed vault. Rejects, with the reason, when the vault was never indexed or a sync is running. */
 	async query(
 		mode: ObsidianSearchMode,
 		text: string,
@@ -173,7 +160,6 @@ export class ObsidianVaultIndex {
 		const workspaceRoot = this.workspaceRoot;
 		if (workspaceRoot === undefined) throw new Error("no workspace is configured to hold the vault index");
 		const workspace = obsidianMinSyncWorkspace(workspaceRoot, this.instanceId);
-		// A vault answers only from a completed sync (`cursor.json`), so it keeps the exact "another sync is in progress" during its first.
 		return runWorkspaceQuery(workspace, () => this.queryLocked(mode, query, options, workspaceRoot, workspace), {
 			duringFirstSync: false,
 		});
@@ -191,7 +177,6 @@ export class ObsidianVaultIndex {
 				`The Obsidian vault "${this.instanceId}" is not indexed yet: run \`autorag refresh --method datasources\` first.`,
 			);
 		}
-		// Queries never install: they use an existing binary or fail, so a turn never waits on a download.
 		const binaryPath = await resolveMinSyncBinary({
 			root: workspaceRoot,
 			binaryPath: this.minSync.binaryPath,
@@ -240,13 +225,11 @@ export class ObsidianVaultIndex {
 						file: relativePath,
 						title: basename(relativePath, extname(relativePath)),
 						path: note.sourcePath,
-						// The window's time for a note: when it was last modified, as recorded when it was staged.
 						sourceMtimeMs: Number(BigInt(note.mtimeNs) / 1_000_000n),
 					},
 				});
 				if (results.length >= topK) break;
 			}
-			// MinSync cannot filter by folder, so a narrow scope may find too few notes in the first window.
 			if (results.length >= topK || scope === undefined || hits.length < fetch || fetch >= MAX_SCOPED_FETCH) {
 				return results;
 			}

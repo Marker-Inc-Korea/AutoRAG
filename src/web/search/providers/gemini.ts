@@ -1,16 +1,4 @@
-/**
- * Gemini model-native web search provider.
- *
- * Calls the Gemini developer API's `generateContent` with Google Search
- * grounding enabled, using the model credential AutoRAG already resolves
- * (injected agent credential or GEMINI_API_KEY/GOOGLE_API_KEY) — no
- * search-specific key or signup.
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT)
- * `web/search/providers/gemini.ts`. Dropped: oh-my-pi's OAuth Cloud Code
- * Assist path, antigravity endpoints, and retry budget — AutoRAG uses the
- * plain developer API key shape via `../model-auth.ts`.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 import { envCredential } from "../credentials.ts";
 import { resolveModelNativeCredential } from "../model-auth.ts";
 import { formatQuery, GOOGLE_QUERY_SYNTAX, parseSearchQuery } from "../query.ts";

@@ -15,6 +15,7 @@ export {
 	type AutoRAGResultsDetails,
 	availableRouteModes,
 	BASE_ROUTE_MODES,
+	createGenerateImageTool,
 	createRouteModeControls,
 	cycleRouteMode,
 	DECISION_MODEL_UNAVAILABLE_CODE,
@@ -22,7 +23,23 @@ export {
 	type DecisionModelFailureReason,
 	DecisionModelUnavailableError,
 	describeRouteMode,
+	GENERATE_IMAGE_TOOL_NAME,
+	type GenerateImageDetails,
+	type GenerateImageOptions,
+	type GenerateImageToolOptions,
+	generateImage,
+	IMAGE_GENERATION_BACKGROUNDS,
+	IMAGE_GENERATION_FORMATS,
+	IMAGE_GENERATION_QUALITIES,
+	type ImageGenerationBackend,
+	type ImageGenerationBackground,
+	type ImageGenerationConfig,
+	type ImageGenerationFormat,
+	type ImageGenerationProgressEvent,
+	type ImageGenerationQuality,
+	type ImageGenerationResult,
 	parseRouteMode,
+	type ResolveImageBackendInput,
 	type Revision,
 	type RevisionOp,
 	ROUTE_MODE_CYCLE_KEY,
@@ -32,6 +49,7 @@ export {
 	RouteModeController,
 	type RouteModeControlsOptions,
 	reportSchema,
+	resolveImageGenerationBackend,
 	routeModeStatusLabel,
 	routeOverrideForMode,
 	type SearchDocumentDiagnostic,
@@ -83,7 +101,6 @@ export * from "./datasource/index.ts";
 export * from "./dupey/index.ts";
 export * from "./everything/index.ts";
 export * from "./fsearch/index.ts";
-export * from "./jikji/index.ts";
 export {
 	type AutoRAGMcpAskHandler,
 	type AutoRAGMcpAskRequest,
@@ -91,6 +108,19 @@ export {
 	createAutoRAGMcpServer,
 } from "./mcp/server.ts";
 export * from "./memory/index.ts";
+export type { SendApprovalDecision, SendApprovalRequest, SendApprover } from "./messaging/approvers.ts";
+export {
+	type ConnectGmailDeps,
+	type ConnectGmailOptions,
+	connectGmail,
+	DEFAULT_GOOGLE_CLIENT_ID,
+	type GmailConnectReport,
+	GmailLoginError,
+	gmailLoginStatus,
+	resolveGoogleClient,
+} from "./messaging/gmail/login.ts";
+export { osSecretStore } from "./messaging/gmail/secret-store.ts";
+export type { SendDestination } from "./messaging/types.ts";
 export * from "./minsync/index.ts";
 export * from "./mirror/index.ts";
 export * from "./parser/index.ts";

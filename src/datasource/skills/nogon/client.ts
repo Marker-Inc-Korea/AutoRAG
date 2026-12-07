@@ -1,29 +1,17 @@
-/**
- * HTTP client for a running Nogon server (https://github.com/asciimoo/nogon, AGPL-3.0).
- *
- * Nogon is a separate program. AutoRAG never links, embeds, copies, or modifies its code: this file speaks
- * Nogon's public `GET /search` and `GET /api/config` JSON endpoints over HTTP, exactly like Nogon's own
- * `nogon search` CLI. Nogon owns its index, its browser-extension capture, its credentials, and its embeddings.
- */
-
 import { createHash } from "node:crypto";
 import { removeQueryStopwords } from "../../../retrieval/stopwords.ts";
 import { asArray, asNumber, asRecord, asString } from "../../http.ts";
 
-/** Nogon `document.DocType`: 0 web page, 1 watched local file, 2 remote file snapshot. */
 const DOC_TYPE_WEB = 0;
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:4433";
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_TOP_K = 20;
-/** Nogon rejects a search with more terms than it can parse; keep a natural-language question bounded. */
 const MAX_TERMS = 24;
 const WEB_ONLY = "type:web";
 
 export interface NogonClientOptions {
-	/** Nogon server, default `http://127.0.0.1:4433`. */
 	readonly baseUrl?: string;
-	/** Name of the environment variable holding Nogon's `app.access_token`. The token itself is never configured. */
 	readonly tokenEnv?: string;
 	readonly timeoutMs?: number;
 	readonly fetchImpl?: typeof fetch;
@@ -34,10 +22,8 @@ export interface NogonHit {
 	readonly url: string;
 	readonly domain: string;
 	readonly title: string;
-	/** Highlighted-mark-free snippet (or the matched semantic chunk). */
 	readonly snippet: string;
 	readonly score: number;
-	/** Epoch ms of the last visit/update. */
 	readonly updatedAt: number | undefined;
 	readonly addedAt: number | undefined;
 	readonly language: string | undefined;
@@ -49,7 +35,6 @@ export type NogonFailureKind = "unavailable" | "auth" | "http" | "invalid-output
 export interface NogonFailure {
 	readonly ok: false;
 	readonly kind: NogonFailureKind;
-	/** Verbatim: HTTP status and body, or the connection error. */
 	readonly message: string;
 }
 
@@ -58,7 +43,6 @@ export type NogonResult<T> = { readonly ok: true; readonly value: T } | NogonFai
 export interface NogonSearchOptions {
 	readonly topK?: number;
 	readonly signal?: AbortSignal;
-	/** Restrict to one domain (exact match, Nogon `domain:`). */
 	readonly domain?: string;
 }
 
@@ -92,7 +76,6 @@ export class NogonClient {
 		this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
 	}
 
-	/** Lexical search over web pages only. */
 	async searchLexical(query: string, options: NogonSearchOptions = {}): Promise<NogonResult<readonly NogonHit[]>> {
 		const text = buildWebQuery(query, options.domain);
 		if (text === undefined) return { ok: true, value: [] };
@@ -104,10 +87,6 @@ export class NogonClient {
 		return { ok: true, value: webDocuments(response.value.documents) };
 	}
 
-	/**
-	 * Semantic search. Nogon embeds the query itself through the endpoint the operator configured on the server;
-	 * AutoRAG sends only the question text. `semantic_hits` carry the matched chunk and similarity.
-	 */
 	async searchSemantic(query: string, options: NogonSearchOptions = {}): Promise<NogonResult<readonly NogonHit[]>> {
 		const question = buildSemanticQuery(query);
 		if (question === undefined) return { ok: true, value: [] };
@@ -138,8 +117,6 @@ export class NogonClient {
 			const docId = asString(hit.doc_id);
 			const similarity = asNumber(hit.similarity);
 			if (docId === undefined || similarity === undefined) continue;
-			// Nogon only returns the full document for semantic-only hits; a keyword overlap is resolved from
-			// `documents`. A hit whose type cannot be established is dropped rather than assumed to be a web page.
 			const document = asRecord(hit.document) ?? byUrl.get(docId);
 			if (document === undefined || asNumber(document.type) !== DOC_TYPE_WEB) continue;
 			const mapped = toHit(document, similarity, asString(hit.matched_chunk));
@@ -148,13 +125,11 @@ export class NogonClient {
 		return { ok: true, value: hits };
 	}
 
-	/** Count documents matching a Nogon query. */
 	async count(text: string, signal?: AbortSignal): Promise<NogonResult<number>> {
 		const response = await this.search({ text, limit: 1, semantic_enabled: false }, signal);
 		return response.ok ? { ok: true, value: response.value.total } : response;
 	}
 
-	/** Reachability and authentication probe. Returns Nogon's `/api/config` body. */
 	async config(signal?: AbortSignal): Promise<NogonResult<Record<string, unknown>>> {
 		const response = await this.request("/api/config", signal);
 		if (!response.ok) return response;
@@ -199,7 +174,6 @@ export class NogonClient {
 
 	private async request(path: string, signal: AbortSignal | undefined): Promise<NogonResult<unknown>> {
 		const headers: Record<string, string> = {
-			// Nogon answers a request without this header with a bare 500.
 			Accept: "application/json",
 		};
 		if (this.tokenEnv !== undefined) {
@@ -249,19 +223,6 @@ export class NogonClient {
 	}
 }
 
-/**
- * Wrap a free-text question as a Nogon query confined to web pages.
- *
- * Nogon ANDs bare terms, so a natural-language question would match almost nothing. Plain words become one
- * alternation group `(a|b|c)`, while uppercase `AND`/`OR`/`NOT` tokens in natural-language questions are stripped by
- * {@link normalizeTerm} so Nogon 0.21+'s boolean operator parser never rejects casual English phrasing. Stopwords
- * (`the`, `where`, `의`, `について`, ... in every language AutoRAG supports) are dropped first, see
- * {@link removeQueryStopwords}: nogon ranks with TF-IDF and weights a title match twelve times a body match, so a
- * function word in a page title would otherwise outrank the rare word in the body. Nogon's own
- * syntax (quoted phrases, `field:value`, wildcards, negation) passes through untouched, and a query using any of it is
- * sent with its plain words ANDed, exactly as written. A `sort:` directive is hoisted out of the group because Nogon
- * only honours it at the top level.
- */
 export function buildWebQuery(question: string, domain?: string): string | undefined {
 	const tokens = tokenize(question);
 	let sort: string | undefined;
@@ -273,8 +234,6 @@ export function buildWebQuery(question: string, domain?: string): string | undef
 	const terms = words.map(normalizeTerm).filter((term): term is NormalizedTerm => term !== undefined);
 	const structured = terms.some((term) => term.operator);
 	const termWords = terms.flatMap((term) => term.parts);
-	// Function words match nearly every page and outrank the one rare term, so a plain-word question loses them first
-	// and only then hits the term limit. A query written in Nogon syntax is sent as written, stopwords included.
 	const flat = (structured ? termWords : removeQueryStopwords(termWords)).slice(0, MAX_TERMS);
 	let group: string;
 	if (structured) group = flat.join(" ");
@@ -288,16 +247,7 @@ export function buildWebQuery(question: string, domain?: string): string | undef
 	return parts.join(" ");
 }
 
-/**
- * The text of a semantic search: the question as a plain sentence.
- *
- * Nogon reads even a semantic query with its keyword query parser before it embeds what is left, so a question is not
- * free text to it. An unclosed `(` or `"`, a leading `AND` or a trailing `OR` is rejected with HTTP 400, and the
- * questions that are accepted can still change meaning: `title: what is x` becomes a filter on the title and
- * `-draft notes` excludes a word. A model embeds words, so the syntax characters are removed (`( ) | " \\`, a leading
- * `-`, a bare `AND`/`OR`/`NOT`) and a `field:` prefix has its colon escaped, which is also what keeps `https://...` whole.
- * Everything else, punctuation included, reaches the model as written. Returns undefined when no words are left.
- */
+// Nogon parses even semantic queries with its keyword parser (HTTP 400 on unclosed parens/quotes or bare boolean ops); strip syntax operators and escape field colons while keeping URLs intact.
 export function buildSemanticQuery(question: string): string | undefined {
 	const words = question
 		.replace(/[()|"\\]+/gu, " ")
@@ -307,10 +257,6 @@ export function buildSemanticQuery(question: string): string | undefined {
 	return words.length === 0 ? undefined : words.join(" ");
 }
 
-/**
- * Split on whitespace, keeping a double-quoted phrase (optionally field-prefixed and/or negated, like
- * `title:"a b"` or `-"a b"`) in one token. A linear scan, so no input can make it slow.
- */
 function tokenize(input: string): string[] {
 	const tokens: string[] = [];
 	let i = 0;
@@ -323,7 +269,6 @@ function tokenize(input: string): string[] {
 		let quoted = false;
 		while (i < input.length && !/\s/u.test(input[i] ?? "")) {
 			if (input[i] === '"') {
-				// A quote is only a phrase when it is the token's first character or follows an optional `-` and field prefix.
 				if (!quoted && isPhraseStart(input, start, i)) {
 					const close = input.indexOf('"', i + 1);
 					if (close !== -1) {
@@ -340,11 +285,6 @@ function tokenize(input: string): string[] {
 	return tokens;
 }
 
-/**
- * True when the `"` at `quote` opens a phrase, i.e. the token so far is exactly one of `"`, `-"`, `field:"`,
- * `-field:"`, `field:-"` or `-field:-"`, where `field` is one or more of `A-Za-z_.`. Same language as the original
- * regular expression `(?:-?[A-Za-z_.]+:)?-?"[^"]*"`, without its backtracking.
- */
 function isPhraseStart(input: string, start: number, quote: number): boolean {
 	let j = start;
 	if (input[j] === "-") j += 1;
@@ -365,7 +305,6 @@ function trimTrailingSlashes(text: string): string {
 }
 
 interface NormalizedTerm {
-	/** True for Nogon syntax (phrase, `field:value`, negation) that must reach the server unchanged. */
 	readonly operator: boolean;
 	readonly parts: readonly string[];
 }
@@ -376,8 +315,6 @@ function normalizeTerm(token: string): NormalizedTerm | undefined {
 	}
 	const upper = token.toUpperCase();
 	if (upper === "AND" || upper === "OR" || upper === "NOT") return undefined;
-	// Strip punctuation that is meaningless to Nogon's tokenizer, and that would break its `(a|b)` grammar when it is
-	// `|` or a parenthesis. A hyphenated word becomes its parts.
 	const cleaned = token.replace(/[^\p{L}\p{N}*_]+/gu, " ").trim();
 	if (cleaned.length === 0) return undefined;
 	return { operator: false, parts: cleaned.split(/\s+/u) };
@@ -388,7 +325,6 @@ function webDocuments(documents: readonly unknown[]): NogonHit[] {
 	for (const raw of documents) {
 		const record = asRecord(raw);
 		if (record === undefined) continue;
-		// The query already says type:web; this is the second, independent barrier against local files.
 		if (asNumber(record.type) !== DOC_TYPE_WEB) continue;
 		const score = asNumber(record.score) ?? 0;
 		const hit = toHit(record, score, undefined);
@@ -425,7 +361,6 @@ function hostOf(url: string): string {
 	}
 }
 
-/** Nogon snippets carry `<mark>` highlights and HTML entities; the model reads plain text. */
 export function plainSnippet(snippet: string): string {
 	return snippet
 		.replace(/<\/?mark>/giu, "")
@@ -439,7 +374,6 @@ export function plainSnippet(snippet: string): string {
 		.trim();
 }
 
-/** Stable, opaque id for one page: the same URL always maps to the same chunk id. */
 export function pageId(url: string): string {
 	return createHash("sha256").update(url).digest("hex").slice(0, 16);
 }

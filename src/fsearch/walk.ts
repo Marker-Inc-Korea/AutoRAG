@@ -4,22 +4,10 @@ import { basename, join, sep } from "node:path";
 import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
 import type { FSearchEntry, FSearchSearchRequest, FSearchSort } from "./client.ts";
 
-/**
- * Graceful-degradation backend for hosts without fsearch-cli: a bounded,
- * slow filesystem walk over the configured search folders. It supports a
- * deliberate subset of the fsearch-cli surface — substring (or regex) name
- * matching, kind/path filters, and in-memory sorting — and skips AutoRAG
- * state directories (`.autorag`) the same way the index excludes them.
- */
-
 export interface FSearchWalkOptions {
-	/** Exact file paths or directory subtrees omitted from traversal and results. */
 	readonly excludeFolders?: readonly string[];
-	/** Directory entries to visit before giving up. Default 500k. */
 	readonly maxVisited?: number;
-	/** Wall-clock budget. Default 20s. */
 	readonly deadlineMs?: number;
-	/** Matches to collect before giving up. Default 10k. */
 	readonly maxMatches?: number;
 }
 
@@ -117,17 +105,13 @@ export async function walkFileSearch(
 					size: info.isDirectory() ? undefined : info.size,
 					dateModified: info.mtime.toISOString(),
 				});
-			} catch {
-				// Vanished or unreadable between readdir and stat; skip it.
-			}
+			} catch {}
 			if (collected.length >= maxMatches) {
 				truncated = true;
 				break outer;
 			}
 		}
 	}
-	// The root folders themselves are candidates too (fsearch-cli indexes the
-	// included roots), but they carry no parent dirent, so test them here.
 	for (const folder of folders) {
 		if (isExcluded(folder)) continue;
 		if (!underPath(folder) || !matches(folder)) continue;
@@ -142,9 +126,7 @@ export async function walkFileSearch(
 				size: undefined,
 				dateModified: info.mtime.toISOString(),
 			});
-		} catch {
-			// Unreadable root; skip it.
-		}
+		} catch {}
 	}
 	if (request.sort !== undefined) collected.sort(SORT_ORDERS[request.sort]);
 	const offset = request.offset ?? 0;

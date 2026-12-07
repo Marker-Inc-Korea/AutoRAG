@@ -17,7 +17,7 @@ The fastest path is to hand a prompt to your coding agent: see [Agent skills](..
 | System memory | `>= 8 GB RAM` | Minimum required system memory. Machines with less than 8 GB of RAM are not officially supported. |
 | Node.js | `>=24.0.0` | The package's `engines` field requires Node 24. |
 | Bun | `>=1.2` | Optional; Bun can install and run the CLI instead of Node. |
-| Rust toolchain | optional | Only needed to auto-install Jikji from crates.io; without it, `jikji-unavailable` and Jikji discovery is skipped. |
+| Rust toolchain | optional | Only needed to build MinSync from source or run live end-to-end lanes. |
 
 No Java is required: HWP/HWPX/HWPML, PDF, and DOCX are parsed in-process by [kordoc](https://github.com/chrisryugj/kordoc), and spreadsheets (XLSX/XLS/ODS) by the built-in SheetJS reader.
 
@@ -69,8 +69,6 @@ embedding: daemon (minsync/Qwen/Qwen3-Embedding-0.6B, 1024d)
 ## Platform notes
 
 **MinSync (all platforms).** MinSync is required and auto-installs into `<workspace>/.autorag/bin`, from crates.io (`cargo install minsync`) or, when cargo is unavailable, a verified GitHub release asset. It shares im-not-llm's model cache at `~/.cache/im-not-llm/models`. There is no supported way to disable MinSync.
-
-**Jikji (all platforms, optional).** AutoRAG auto-installs the pinned `jikji-cli` through cargo when a Rust toolchain exists. A `jikji` on `PATH` older than the pinned version is skipped and replaced by the cached build on the next refresh.
 
 **filee-cli (all platforms, automatic).** `autorag setup` and the TUI download the pinned filee-cli release (SHA-256 verified) into `<AUTORAG_HOME>/tools/filee-cli/<version>/` so the agent can convert between formats offline. A `filee`/`filee-cli` already on `PATH` is used instead. Set `"filee": { "autoInstall": false }` to forbid the download.
 

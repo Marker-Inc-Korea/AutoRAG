@@ -14,33 +14,20 @@ import { opendir, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { renameWithRetry } from "../../../mirror/atomic-write.ts";
 
-/**
- * Vault walking and staging.
- *
- * MinSync indexes whatever markdown sits under `<workspace>/files`, so the vault is mirrored there:
- * only notes, only what changed, and never the vault itself (it is read, not written). A staging
- * record remembers what was copied, which is how an unchanged note is skipped, a removed note is
- * deleted from the index, and a staged path is mapped back to the note it came from.
- */
-
 const NOTE_EXTENSIONS: ReadonlySet<string> = new Set([".md", ".markdown"]);
 const SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set(["node_modules"]);
 const MAX_WALK_DEPTH = 64;
 
 export interface VaultNote {
-	/** Vault-relative path, NFC-normalized, `/`-separated. */
 	readonly relativePath: string;
 	readonly sourcePath: string;
 	readonly size: number;
-	/** Exact nanosecond mtime as a decimal string (it exceeds a double's integer range). */
 	readonly mtimeNs: string;
 }
 
 export interface VaultListing {
 	readonly notes: ReadonlyMap<string, VaultNote>;
-	/** Folders (vault-relative) that could not be read; their staged notes are kept as they were. */
 	readonly unreadableFolders: readonly string[];
-	/** Notes dropped because another note has the same NFC-normalized path. */
 	readonly collisions: readonly string[];
 }
 
@@ -59,11 +46,6 @@ function errnoCode(error: unknown): string {
 	return typeof code === "string" ? code : "UNKNOWN";
 }
 
-/**
- * List the vault's notes. Dot-prefixed folders and files (`.obsidian`, `.trash`, `.git`),
- * `node_modules`, and symlinks are not part of the vault's knowledge and are skipped.
- * Throws {@link VaultUnavailableError} when the vault root itself cannot be read.
- */
 export async function listVaultNotes(vaultPath: string): Promise<VaultListing> {
 	try {
 		if (!(await stat(vaultPath)).isDirectory()) throw new VaultUnavailableError("ENOTDIR");
@@ -103,7 +85,6 @@ export async function listVaultNotes(vaultPath: string): Promise<VaultListing> {
 			try {
 				fileStat = await stat(path, { bigint: true });
 			} catch (error) {
-				// A note deleted mid-walk is simply gone; anything else keeps its previous copy.
 				if (errnoCode(error) !== "ENOENT") unreadableFolders.push(toRelative(vaultPath, directory));
 				continue;
 			}
@@ -151,9 +132,7 @@ export function loadStagingState(statePath: string): StagingState {
 		) {
 			return parsed as StagingState;
 		}
-	} catch {
-		// Missing or unreadable: the next stage copies everything.
-	}
+	} catch {}
 	return { version: 1, entries: {} };
 }
 
@@ -172,7 +151,6 @@ export interface StageResult {
 	readonly staged: number;
 	readonly copied: number;
 	readonly removed: number;
-	/** Notes that could not be copied this time; an earlier staged copy, if any, was kept. */
 	readonly failed: readonly string[];
 }
 
@@ -180,10 +158,6 @@ function isUnder(relativePath: string, folder: string): boolean {
 	return folder === "" || relativePath === folder || relativePath.startsWith(`${folder}/`);
 }
 
-/**
- * Bring `<filesRoot>` in line with the vault: copy new and changed notes, delete notes that no
- * longer exist, and leave notes under an unreadable folder exactly as they were.
- */
 export function stageNotes(
 	filesRoot: string,
 	statePath: string,
@@ -238,7 +212,6 @@ function copyAtomically(source: string, destination: string): void {
 	}
 }
 
-/** Delete staged files that are not wanted and the folders they leave empty. Returns the files removed. */
 function removeUnexpected(filesRoot: string, directory: string, wanted: ReadonlySet<string>): number {
 	let removed = 0;
 	for (const entry of readdirSync(directory, { withFileTypes: true })) {

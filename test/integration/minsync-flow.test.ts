@@ -149,7 +149,6 @@ describe("AutoRAGAgent MinSync integration", () => {
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			minSync: {
@@ -180,7 +179,6 @@ describe("AutoRAGAgent MinSync integration", () => {
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			minSync: {
@@ -203,7 +201,6 @@ describe("AutoRAGAgent MinSync integration", () => {
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			minSync: { binaryPath: missingBinary, workspacePath: minsyncWorkspace },

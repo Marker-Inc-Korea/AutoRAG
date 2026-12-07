@@ -209,7 +209,6 @@ describe("AutoRAGAgent FSearch wiring", () => {
 			workspacePath: tmpDir,
 			memoryPath: join(tmpDir, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			everything: false,
 			webSearch: false,
 			fsearch: {
@@ -242,7 +241,6 @@ describe("AutoRAGAgent FSearch wiring", () => {
 			workspacePath: tmpDir,
 			memoryPath: join(tmpDir, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			fsearch: false,
 		});
 		expect(toolNames(disabled)).not.toContain(FSEARCH_SEARCH_TOOL_NAME);

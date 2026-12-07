@@ -1,17 +1,3 @@
-/**
- * Live manual QA for the github-gist datasource (issue #1588): the real
- * GitHub REST API with the gh CLI's authenticated token, incremental
- * re-index, lexical search, and semantic search through MinSync's Qwen3
- * (a running `inl serve` daemon, started here when none runs). The token
- * is never printed or persisted by this script; embeddings stay on the local
- * machine.
- *
- * Prerequisites: `gh auth login` with the `gist` scope and the `minsync`
- * binary on PATH. MinSync downloads the embedding model on first use.
- *
- * Run: bun scripts/manual-qa/run-qa-github-gist-live.ts
- */
-
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,7 +19,6 @@ function check(name: string, pass: boolean, note?: string): void {
 }
 
 try {
-	// Auth comes from the gh CLI; never echo the token itself.
 	let ghAuthed = true;
 	try {
 		execFileSync("gh", ["auth", "token"], { stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 });
@@ -43,7 +28,6 @@ try {
 	check("gh CLI authenticated (token resolves)", ghAuthed);
 	if (!ghAuthed) throw new Error("gh auth token failed; run gh auth login with the gist scope");
 
-	// The same embedder `refresh` would use: it starts the daemon here and falls back to in-process.
 	const embedder = createEmbedderFromConfig({ root: tmpRoot });
 	const ready = await embedder.ensureReady();
 	console.log(`embedding backend: ${ready.backend}${ready.daemonError ? ` (daemon: ${ready.daemonError})` : ""}`);
@@ -80,9 +64,6 @@ try {
 		`${firstChunks} -> ${secondChunks}`,
 	);
 
-	// The retired fan-out `search_datasource_documents` tool was replaced by the
-	// per-connection `search_datasource_<id>` tools; QA exercises the same lexical
-	// retrieval method those tools route to.
 	const lexicalMethod = skill.retrievalMethods().find((method) => method.describe().name === "github-gist-lexical");
 	check("lexical method registered", lexicalMethod !== undefined);
 	if (lexicalMethod !== undefined) {
@@ -94,7 +75,6 @@ try {
 		);
 	}
 
-	// Semantic path through MinSync Qwen3 (daemon preferred, in-process otherwise).
 	const semantic = skill.retrievalMethods().find((method) => method.describe().name === "github-gist-semantic");
 	check("semantic method registered", semantic !== undefined);
 	if (semantic !== undefined) {

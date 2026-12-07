@@ -20,7 +20,6 @@ function describe(result: AutoRAGUpdateResult): string {
 	}
 }
 
-/** `autorag update-check`: compare the running package against the npm registry. */
 export async function runUpdateCheck(ctx: CommandContext, deps: UpdateCheckDeps = {}): Promise<number> {
 	const currentVersion = deps.currentVersion ?? readPackageVersion();
 	const check = deps.check ?? ((version: string) => checkAutoRAGUpdate({ currentVersion: version }));

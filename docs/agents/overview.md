@@ -15,7 +15,7 @@ a coding agent install and configure AutoRAG for you.
 | --- | --- | --- | --- |
 | Lite MCP server | `autorag-mcp`, a stdio MCP server with no search model; it returns ranked chunks | A coding agent (Claude Code, Codex, Cursor, Pi) should search your files with its own model | [MCP server (Lite)](mcp-server.md) |
 | Agent skills | Markdown skills under `skills/` that teach an agent to install, configure, and repair AutoRAG | The agent must bootstrap or repair AutoRAG, not just query it | [Agent skills](skills.md) |
-| Full librarian | The model-backed `autorag` CLI and TUI, with MinSync/Jikji retrieval and Jev routing | You want a curated answer (a synthesized, cited reply) rather than raw chunks | [Quickstart](../guide/quickstart.md) |
+| Full librarian | The model-backed `autorag` CLI and TUI, with MinSync retrieval and Jev routing | You want a curated answer (a synthesized, cited reply) rather than raw chunks | [Quickstart](../guide/quickstart.md) |
 | Remote agents | `autorag-mcp --http` behind an HTTPS tunnel, for agents that run in a vendor cloud | An always-on cloud agent (Claude Duet, OpenAI dots, Grok Bot, Meta Muse) should reach your index by URL | [Always-on cloud agents](remote-agents.md) |
 | Hermes plugin | A portable Agent Plugins v1 package that runs the Lite MCP server inside Hermes | You use Hermes and want retrieval plus a search pane | [Hermes plugin](hermes-plugin.md) |
 

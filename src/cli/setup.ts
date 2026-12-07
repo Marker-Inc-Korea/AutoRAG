@@ -31,6 +31,7 @@ import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import { AUTO_RETRIEVER_ID, isSparseOnlyEmbedder } from "../minsync/embedder-config.ts";
 import type { MinSyncEmbedderConfig } from "../minsync/types.ts";
+import { pathEnvValue } from "../process/path-env.ts";
 import { normalizeEmbedder, readRawConfigObject, writeConfigObject } from "./config.ts";
 
 export type SetupDatasourceState = "configured" | "skipped" | "blocked";
@@ -40,29 +41,18 @@ export interface SetupDatasourceReport {
 	readonly reason?: string;
 }
 export interface SetupEmbeddingReport {
-	/** Where text is embedded: a configured remote endpoint, the `inl serve` daemon, or MinSync in-process. */
 	readonly backend?: Exclude<EmbeddingBackend, "none">;
 	readonly provider?: string;
 	readonly model?: string;
 	readonly dimension?: number;
-	/** Why no embedding backend is available. */
 	readonly reason?: string;
 }
 export type SetupFileeState = "installed" | "cached" | "path" | "configured" | "skipped" | "failed";
-/**
- * One cloud or network folder detected on this machine that no `searchPaths`
- * entry covers. The path is the folder's own absolute location; the command is
- * the exact `autorag init` invocation that adds it to the config's
- * `searchPaths`. Detection reads directory metadata only (never file
- * contents) and a probe that fails is dropped, never fatal.
- */
 export interface SetupCloudFolderReport {
 	readonly path: string;
 	readonly kind: CloudRootKind;
-	/** Exact command that adds this folder to `searchPaths` on a fresh config. */
 	readonly command: string;
 }
-/** The Filee command line behind `convert_files`; setup installs it unless the operator opted out. */
 export interface SetupFileeReport {
 	readonly state: SetupFileeState;
 	readonly path?: string;
@@ -75,41 +65,24 @@ export interface SetupReport {
 	readonly embedding: SetupEmbeddingReport;
 	readonly datasources: readonly SetupDatasourceReport[];
 	readonly remediation?: string;
-	/** One entry per configured `nogon` datasource; absent when none is configured. */
 	readonly nogon?: NogonSetupReport;
-	/** Every configured `nogon` datasource, when there is more than one. */
 	readonly nogons?: readonly NogonSetupReport[];
-	/** Present on every run; `skipped` when `filee.enabled` or `filee.autoInstall` is false. */
 	readonly filee?: SetupFileeReport;
-	/**
-	 * Cloud and network folders this machine has that no `searchPaths` entry
-	 * covers, each with the command that adds it. Absent when there are none or
-	 * on a platform without a probe. Never affects `ok`.
-	 */
 	readonly cloudFolders?: readonly SetupCloudFolderReport[];
 	readonly changed: boolean;
 }
 
 export interface SetupDeps {
-	/** Embedding backend probe; defaults to the one built from the config's `minSync.embedder`. */
 	readonly embedder?: ManagedEmbedder;
 	readonly env?: NodeJS.ProcessEnv;
 	readonly pathExists?: (path: string) => boolean;
 	readonly executable?: (name: string) => string | undefined;
-	/** Host platform; defaults to `process.platform`. Decides which platform-bound datasources setup offers. */
 	readonly platform?: NodeJS.Platform;
 	readonly acquireLock?: (path: string) => FileLockHandle;
-	/** Nogon's config path, health, restart and reindex; defaults to the real programs. */
 	readonly nogon?: NogonServiceDeps;
-	/** Finds or installs filee-cli; defaults to the pinned release download. */
 	readonly filee?: (
 		options: Pick<ResolveFileeBinaryOptions, "executable" | "autoInstall">,
 	) => Promise<ResolvedFileeBinary>;
-	/**
-	 * Cloud/network root probe; defaults to the platform probe (`DarwinCloudProbe`
-	 * on macOS, `WindowsCloudProbe` on Windows, none elsewhere). Injected by
-	 * tests so they need no real cloud mounts.
-	 */
 	readonly cloudProbe?: CloudFileProbe;
 }
 
@@ -119,9 +92,11 @@ const REMEDIATION =
 	"Semantic search needs an embedding backend: run `inl serve --idle-timeout 0` as a service (docs/indexing/embedding-backends.md), or point `minSync.embedder` at a remote endpoint, then run `autorag setup` again.";
 const BUILTIN_BINARIES: Readonly<Record<string, string>> = {
 	kakao: "lazykatok",
+	imessage: "imsgcrawl",
 	lark: "lark-cli",
 	whatsapp: "wacrawl",
 	telegram: "telecrawl",
+	teams: "teamscrawl",
 	slack: "slacrawl",
 	discord: "discrawl",
 	notion: "notcrawl",
@@ -129,17 +104,11 @@ const BUILTIN_BINARIES: Readonly<Record<string, string>> = {
 	nogon: "nogon",
 	wombat: "wombat",
 };
-/**
- * Connectors AutoRAG authenticates itself. Every other built-in datasource is
- * CLI-backed: the external CLI owns its archive, its index, and its
- * credentials, so the probe never requires an env token for one.
- */
 const DEFAULT_CREDENTIALS: Readonly<Record<string, readonly string[]>> = {
 	github: ["GITHUB_TOKEN"],
 };
 
 function executableInPath(name: string, env: NodeJS.ProcessEnv): string | undefined {
-	// `cargo install wombat-sessions` lands in ~/.cargo/bin, which a desktop app's PATH often omits.
 	if (name === "wombat") return findWombatBinary(env);
 	if (name.includes("/") || name.includes("\\")) {
 		try {
@@ -149,7 +118,7 @@ function executableInPath(name: string, env: NodeJS.ProcessEnv): string | undefi
 			return undefined;
 		}
 	}
-	for (const dir of (env.PATH ?? "").split(delimiter)) {
+	for (const dir of (pathEnvValue(env) ?? "").split(delimiter)) {
 		if (!dir) continue;
 		const candidate = join(dir, process.platform === "win32" ? `${name}.exe` : name);
 		try {
@@ -173,13 +142,6 @@ function configuredCredentialNames(entry: Record<string, unknown> | undefined, d
 	}
 	return [...new Set(names)];
 }
-/**
- * Native-store locations a datasource may use; the store counts as present
- * when any of them exists. An explicit connector path wins. Discord reads
- * discrawl's own default store (the client never forces an AutoRAG-managed
- * config unless the operator configures one), so every documented discrawl
- * default is accepted, plus the AutoRAG-managed workspace store.
- */
 function storesFor(
 	name: string,
 	entry: Record<string, unknown> | undefined,
@@ -196,7 +158,6 @@ function storesFor(
 
 function discrawlStoreCandidates(workspace: string, env: NodeJS.ProcessEnv): readonly string[] {
 	const home = resolveUserHome(env);
-	// XDG_DATA_HOME must be absolute; a relative value is ignored per the spec.
 	const xdgDataHome = env.XDG_DATA_HOME;
 	return [
 		...(xdgDataHome && isAbsolute(xdgDataHome) ? [join(xdgDataHome, "discrawl", "discrawl.db")] : []),
@@ -212,10 +173,11 @@ function datasourceNames(config: Record<string, unknown>, platform: NodeJS.Platf
 		...new Set([
 			...configured,
 			"discord",
-			// Platform-bound datasources (kakao: macOS only) are offered only where their backend exists.
 			...(datasourceSkillSupported("kakao", platform) ? ["kakao"] : []),
+			...(datasourceSkillSupported("imessage", platform) ? ["imessage"] : []),
 			"lark",
 			"slack",
+			"teams",
 			"telegram",
 			"whatsapp",
 			"mailcrawl",
@@ -228,14 +190,12 @@ function datasourceNames(config: Record<string, unknown>, platform: NodeJS.Platf
 	];
 }
 
-/** A probe for this machine's non-physical roots; none on a platform AutoRAG does not detect them on. */
 function defaultCloudProbe(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): CloudFileProbe | undefined {
 	if (platform === "darwin") return new DarwinCloudProbe({ home: resolveUserHome(env) });
 	if (platform === "win32") return new WindowsCloudProbe();
 	return undefined;
 }
 
-/** Absolute search paths a raw config's `searchPaths` resolves to; relative entries resolve against the workspace. */
 function resolvedSearchPaths(raw: Record<string, unknown>, workspacePath: string): string[] {
 	const paths = Array.isArray(raw.searchPaths)
 		? raw.searchPaths.filter((path): path is string => typeof path === "string" && path.length > 0)
@@ -243,19 +203,10 @@ function resolvedSearchPaths(raw: Record<string, unknown>, workspacePath: string
 	return paths.map((path) => (isAbsolute(path) ? path : resolve(workspacePath, path)));
 }
 
-/**
- * Quote a path for a copy-pasteable `autorag ... --search-paths` command. A folder name is user-controlled, so it
- * is single-quoted, which keeps quotes, backslashes, `$(...)` and backticks literal: POSIX shells end and reopen
- * the quote around an embedded `'` (`'\''`); PowerShell, Windows' default terminal, doubles it (`''`).
- */
 function quoteCommandArg(value: string, platform: NodeJS.Platform): string {
 	return platform === "win32" ? `'${value.replaceAll("'", "''")}'` : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-/**
- * Cloud and network folders this machine has that no search path covers, each with the command that adds it.
- * Reads directory metadata only and never fails setup: a probe error contributes no folders.
- */
 async function detectCloudFolders(
 	raw: Record<string, unknown>,
 	workspacePath: string,
@@ -283,7 +234,6 @@ async function detectCloudFolders(
 export async function runSetup(options: {
 	configPath: string;
 	workspacePath: string;
-	/** Write Nogon's `semantic_search` to the shared embedding model (and restart/reindex it). Off by default. */
 	syncNogon?: boolean;
 	deps?: SetupDeps;
 }): Promise<SetupReport> {
@@ -324,7 +274,6 @@ export async function runSetup(options: {
 					}),
 			});
 		let embedding: SetupEmbeddingReport;
-		// A sparse-only index asked for no dense embedder, so none is probed and its absence is not a fault.
 		try {
 			let health: EmbedderHealth = sparseOnly
 				? { backend: "none", alive: false, detail: "sparse-only index: no dense embedder is configured" }
@@ -335,7 +284,6 @@ export async function runSetup(options: {
 				options.deps?.embedder === undefined &&
 				rawMinSync.autoInstall !== false
 			) {
-				// Auto-start `inl serve` (or `minsync serve`) on setup when no daemon is running (#2216).
 				const identity: EmbeddingIdentity = await embedder.identity();
 				health = await embedder.health();
 				if (health.alive && health.backend !== "none") {
@@ -362,12 +310,9 @@ export async function runSetup(options: {
 					dimension: identity.dimension,
 				};
 			} else {
-				// The way out is the report's own `remediation` field; the reason is only what was observed.
 				embedding = { reason: safeReason(health.detail ?? "no embedding backend answers") };
 			}
 		} catch (error) {
-			// Embedding is independent from datasource probes: the report stays useful in sparse mode, but the
-			// failure reason must reach the caller instead of being discarded.
 			embedding = { reason: safeReason(error) };
 		}
 		const semantic = embedding.backend !== undefined;
@@ -375,8 +320,6 @@ export async function runSetup(options: {
 		const source = (raw.datasources ?? {}) as Record<string, unknown>;
 		const exists = options.deps?.pathExists ?? existsSync;
 		const resolveExecutable = options.deps?.executable ?? ((name: string) => executableInPath(name, env));
-		// Nogon was `hister` before v0.22.0 and Homebrew keeps the old program until it relinks, so an install that
-		// has not been upgraded yet still answers to the old name.
 		const executable = (name: string): string | undefined =>
 			resolveExecutable(name) ?? (name === "nogon" ? resolveExecutable("hister") : undefined);
 		const platform = options.deps?.platform ?? process.platform;
@@ -407,9 +350,6 @@ export async function runSetup(options: {
 				continue;
 			}
 			const connector = entry?.connector as Record<string, unknown> | undefined;
-			// A CLI-backed datasource owns its own credentials (native store,
-			// keychain, tool config), so an env credential is never a requirement for
-			// it — the probe must mirror what a refresh actually needs.
 			if (binary === undefined) {
 				const missingCredential = configuredCredentialNames(connector, type).find(
 					(key) => env[key] === undefined || env[key] === "",
@@ -439,8 +379,10 @@ export async function runSetup(options: {
 			}
 			const semanticDatasource = new Set([
 				"discord",
+				"imessage",
 				"kakao",
 				"slack",
+				"teams",
 				"telegram",
 				"whatsapp",
 				"mailcrawl",
@@ -453,8 +395,6 @@ export async function runSetup(options: {
 			}
 		}
 		let changed = false;
-		// An existing embedder block is operator-owned, including remote endpoints and dimensions. Only an
-		// absent one is created, and it names MinSync's own local default rather than any AutoRAG runtime.
 		if (
 			semantic &&
 			Object.keys(rawMinSync.embedder && typeof rawMinSync.embedder === "object" ? rawMinSync.embedder : {})
@@ -492,8 +432,6 @@ export async function runSetup(options: {
 			raw.filee,
 			options.deps?.filee ?? ((o) => resolveFileeBinary({ ...o, env })),
 		);
-		// Cloud/network folders the user has not pointed `searchPaths` at: pure metadata detection, reported so
-		// a mounted share (or a retired cloud datasource) can move to the folder-based path.
 		const cloudFolders = await detectCloudFolders(
 			raw,
 			options.workspacePath,
@@ -514,12 +452,10 @@ export async function runSetup(options: {
 		};
 	} finally {
 		lock.release();
-		// A caller-supplied embedder belongs to the caller; one built here is released with the process.
 		if (options.deps?.embedder === undefined) await embedder?.close();
 	}
 }
 
-/** Install filee-cli unless disabled; a failed install is reported, never fatal, because conversion is optional. */
 async function setupFilee(rawFilee: unknown, resolve: NonNullable<SetupDeps["filee"]>): Promise<SetupFileeReport> {
 	const filee = rawFilee !== null && typeof rawFilee === "object" ? (rawFilee as Record<string, unknown>) : {};
 	if (filee.enabled === false) return { state: "skipped", reason: "disabled by operator (filee.enabled)" };

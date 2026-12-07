@@ -25,6 +25,7 @@ import {
 	resolveConfiguredFileSearchRoot,
 	searchFileNames,
 } from "../filesystem/name-search.ts";
+import { createElicitationSendApprover, type SendApprover } from "../messaging/approvers.ts";
 import { isParsedRefreshComplete } from "../mirror/paths.ts";
 import { redactValue, secretRedactionEnabled } from "../privacy/index.ts";
 import { RetrievalSelectionError } from "../retrieval/index.ts";
@@ -43,7 +44,6 @@ import {
 	truncateSnippet,
 } from "./mirror-tools.ts";
 
-/** ISO-8601 window bounds, parsed once in the handler so a bad value is returned verbatim, not as a schema error. */
 const windowFields = {
 	since: z
 		.string()
@@ -220,7 +220,7 @@ const refreshInput = z
 	.strictObject({
 		force: z.boolean().optional(),
 		methods: z
-			.array(z.enum(["parsed", "minsync", "datasources", "jikji", "everything", "fsearch"]))
+			.array(z.enum(["parsed", "minsync", "datasources", "everything", "fsearch"]))
 			.min(1)
 			.optional(),
 	})
@@ -229,8 +229,6 @@ const refreshInput = z
 const datasourceGetInput = z.strictObject({ datasourceId: z.string().trim().min(1) });
 const reportInput = z.strictObject({
 	query: z.string().trim().min(1),
-	// Detailed report validation stays in validateReport so malformed reports
-	// return a stable tool error rather than protocol-level invalid params.
 	report: z.unknown(),
 });
 const evidenceInput = z.strictObject({
@@ -238,8 +236,6 @@ const evidenceInput = z.strictObject({
 	resultNumber: z.number().int().positive().optional(),
 });
 
-// `overwrite`/`skipExisting` are deliberately not offered: through MCP a conversion never replaces a file.
-// Filee numbers a colliding output name instead, so nothing is lost.
 const convertInput = z.strictObject({
 	inputs: z.array(z.string().trim().min(1)).min(1).max(500),
 	to: z.string().trim().min(1),
@@ -250,7 +246,6 @@ const convertInput = z.strictObject({
 });
 const convertFormatsInput = z.strictObject({ from: z.string().trim().min(1).optional() });
 
-/** Per-file rows past this are summarised, so a huge batch cannot flood the model's context. */
 const MAX_CONVERT_FILES = 200;
 
 interface ExactDuplicateGroup {
@@ -271,18 +266,16 @@ function exactGroupsFromScan(scan: DupeyScanResult): ExactDuplicateGroup[] {
 		.map(([hash, files]) => ({ hash, files: [...files].sort() }));
 }
 
-/** Request handed to {@link AutoRAGMcpAskHandler} when a caller invokes `autorag.ask`. */
 export interface AutoRAGMcpAskRequest {
 	readonly query: string;
-	/** Effective normalized route mode (`auto` when omitted). */
 	readonly mode: RouteMode;
-	/** Explicit Turn-1 route override (`undefined` when `mode === "auto"`). */
 	readonly routeOverride?: QueryRoute;
 	readonly topK?: number;
 	readonly scope?: string;
 	readonly since?: number;
 	readonly until?: number;
 	readonly signal?: AbortSignal;
+	readonly approveSend?: SendApprover;
 }
 
 export type AutoRAGMcpAskHandler = (request: AutoRAGMcpAskRequest) => Promise<SearchDocumentsResponse>;
@@ -290,20 +283,10 @@ export type AutoRAGMcpAskHandler = (request: AutoRAGMcpAskRequest) => Promise<Se
 export interface AutoRAGMcpServerOptions {
 	readonly readOnly?: boolean;
 	readonly tools?: readonly string[];
-	/** Test/embedded override; defaults to the current Node platform. */
 	readonly platform?: NodeJS.Platform;
-	/**
-	 * Optional model-backed librarian runner that enables the `autorag.ask` MCP tool.
-	 * When omitted, the server exposes only the model-free Lite tool set.
-	 */
 	readonly ask?: AutoRAGMcpAskHandler;
 }
 
-/**
- * Every tool answer leaves through here, on its way to a remote agent. Secrets are masked unless the user
- * turned that off (`privacy.redactMcp: false` or `AUTORAG_REDACT_SECRETS=0`); the MCP policy applies even
- * when this server is embedded in a process that runs as the CLI.
- */
 function jsonResult<T extends object>(value: T, isError = false) {
 	const out = secretRedactionEnabled(process.env, "mcp") ? redactValue(value) : value;
 	return {
@@ -313,7 +296,6 @@ function jsonResult<T extends object>(value: T, isError = false) {
 	};
 }
 
-/** The parsed window, or the tool error carrying the parse message verbatim. */
 function windowOrError(
 	input: { readonly since?: string | undefined; readonly until?: string | undefined },
 	extra: Record<string, unknown>,
@@ -332,7 +314,6 @@ function toolError(code: string, message: string, extra: Record<string, unknown>
 	return jsonResult({ ok: false, errorCode: code, message, ...extra }, true);
 }
 
-/** Entries of one code kept verbatim; the rest of that code are summarized in one entry. */
 const DIAGNOSTIC_EXAMPLES_PER_CODE = 3;
 
 interface DiagnosticLike {
@@ -343,13 +324,6 @@ interface DiagnosticLike {
 	readonly reason?: string;
 }
 
-/**
- * Keep an MCP response small when one code repeats once per file. A corpus whose parser changed reports one
- * `stale-index` entry per source (1,100 of them, about 750 KB, on a real 160k-file index), which the model then has to
- * read through on every search and status call. Each code keeps its first few entries verbatim and one summary entry
- * says how many more there were and how they split by `reason`, so "why is it stale" survives and a different code is
- * never hidden behind a flood of this one. Short lists pass through unchanged.
- */
 export function capDiagnostics<T extends DiagnosticLike>(diagnostics: readonly T[]): (T | DiagnosticLike)[] {
 	const byCode = new Map<string, T[]>();
 	for (const entry of diagnostics) {
@@ -382,11 +356,6 @@ export function capDiagnostics<T extends DiagnosticLike>(diagnostics: readonly T
 	return out;
 }
 
-/**
- * Shape a conversion for the model: one row per source with its outputs and error, plus the Dupey verdict per
- * output. Nothing converted is an error that still carries the per-file reasons, since "why" is what the model
- * needs next.
- */
 function convertResult(details: ConvertAndRelateResult) {
 	const { result, links } = details;
 	const files = result.files.slice(0, MAX_CONVERT_FILES).map((file) => ({
@@ -425,9 +394,7 @@ function readPackageVersion(): string {
 		) {
 			return manifest.version;
 		}
-	} catch {
-		// Development fallback when the package manifest is unavailable.
-	}
+	} catch {}
 	return "0.0.0-dev";
 }
 
@@ -783,7 +750,6 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					const retrieved = await lite.searchSelected(
 						query,
 						{ datasourceIds: [entry.datasourceId], local: false },
-						// Match AutoRAGAgent.searchSingleDatasourceDocuments: a narrowed single-datasource query keeps merged order.
 						{ topK, scope, rerank: false, ...window.window },
 					);
 					return jsonResult({
@@ -920,7 +886,6 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 		);
 	}
 
-	// Conversion is on unless the config turns Filee off (the same switch that removes the agent's convert_files).
 	const convertEnabled = lite.config.filee?.enabled !== false;
 
 	if (convertEnabled && !readOnly && isToolEnabled("autorag.convert", options)) {
@@ -1097,6 +1062,11 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					);
 				}
 				const routeOverride = routeOverrideForMode(mode);
+				const sendApprover = createElicitationSendApprover(
+					server.server.getClientCapabilities()?.elicitation === undefined
+						? undefined
+						: (params) => server.server.elicitInput({ mode: "form", ...params }, { signal: ctx.mcpReq.signal }),
+				);
 				try {
 					const response = await askHandler({
 						query,
@@ -1106,6 +1076,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						...(scope === undefined ? {} : { scope }),
 						...window.window,
 						signal: ctx.mcpReq.signal,
+						...(sendApprover === undefined ? {} : { approveSend: sendApprover }),
 					});
 					return jsonResult({
 						ok: true,

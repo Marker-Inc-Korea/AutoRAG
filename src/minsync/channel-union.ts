@@ -1,18 +1,15 @@
 import type { RetrievalOptions, RetrievalResult } from "../retrieval/types.ts";
 import { MinSyncRequiredError } from "./errors.ts";
 
-/** Ranked results of one MinSync query mode (`vector` or `sparse`), best first. */
 export interface MinSyncChannelResults {
 	readonly channel: string;
 	readonly results: readonly RetrievalResult[];
 }
 
 export interface UnionChannelOptions {
-	/** Keep at most this many chunks after interleaving. Unset keeps the whole union. */
 	readonly limit?: number;
 }
 
-/** One active MinSync channel participating in a multi-channel candidate pool. */
 export interface MinSyncChannelEntry {
 	readonly id: string;
 	readonly channel: "vector" | "sparse" | "bm25";
@@ -29,26 +26,11 @@ export interface MinSyncChannelFailureEvent {
 
 export interface RetrieveMinSyncChannelUnionOptions {
 	readonly retrievalOptions: RetrievalOptions;
-	/** Cap the interleaved union after combining channels. Unset keeps the whole union. */
 	readonly limit?: number;
-	/** Optional progress hook wrapping each channel's promise (used by AutoRAGAgent progress tracking). */
 	readonly track?: (entry: MinSyncChannelEntry, run: Promise<RetrievalResult[]>) => Promise<RetrievalResult[]>;
-	/** Called when a channel fails while another channel is active. */
 	readonly onChannelFailure?: (event: MinSyncChannelFailureEvent) => void;
 }
 
-/**
- * Query every active MinSync channel (`vector`, `sparse`, `bm25`) independently and interleave their
- * results via {@link unionChannelResults}. Shared by `AutoRAGAgent`, `MinSyncHybridMethod` (for-rerank
- * pool mode), `AutoRAGLite`, and MCP so every surface feeds the reranker the exact same candidate pool.
- *
- * Failure isolation matches the single MinSync contract:
- *  - {@link MinSyncRequiredError} always rethrows immediately (MinSync is required).
- *  - When multiple channels are active and a subset fail, each failure is reported through
- *    `onChannelFailure` and the surviving channels still answer.
- *  - When every active channel fails, the primary channel's error is rethrown (unless `rethrowWhenAllFail`
- *    is false, which keeps the agent prefetch behavior of reporting per-channel diagnostics and returning `[]`).
- */
 export async function retrieveMinSyncChannelUnion(
 	channels: readonly MinSyncChannelEntry[],
 	query: string,
@@ -85,18 +67,6 @@ export async function retrieveMinSyncChannelUnion(
 	return unionChannelResults(outcomes, options.limit === undefined ? {} : { limit: options.limit });
 }
 
-/**
- * Union of independently ranked MinSync channels, built for a reranker that decides the final order.
- *
- * Channels are interleaved by rank (rank 1 of each channel, then rank 2, ...) so a limit never cuts one
- * channel's head to keep the other's tail, and a chunk found by several channels appears once, at its
- * best interleaved position. Scores are left as the first channel reported them: dense and SPLADE scores
- * are not comparable and nothing here ranks across them. Each chunk records which channels found it and
- * at what 1-based rank (`minsyncChannels`, `minsyncChannelRanks`).
- *
- * Identity is `source` + `id`, the same key the cross-method merger uses, so two chunks of one document
- * stay distinct while the same chunk reached by two channels collapses.
- */
 export function unionChannelResults(
 	channels: readonly MinSyncChannelResults[],
 	options: UnionChannelOptions = {},

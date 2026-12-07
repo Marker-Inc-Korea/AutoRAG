@@ -1,16 +1,3 @@
-/**
- * What `filee-cli` can convert, grouped so the model can plan any conversion
- * without a tool call. Generated from `filee-cli formats <format>` for every
- * source format (v2.5.0); `test/live-e2e/filee-matrix.test.ts` re-checks every
- * claim against the real binary, so a Filee upgrade that changes a route fails
- * there instead of silently misleading the model.
- *
- * A route `source family -> group` means EVERY format in the source family can
- * become EVERY format in the group (a format never converts to itself). Some
- * targets need an engine that Filee downloads on first use (LibreOffice, Pandoc,
- * Ghostscript, FFmpeg, calibre); the guide says so instead of listing them apart.
- */
-
 export const SOURCE_FAMILIES: Readonly<Record<string, readonly string[]>> = {
 	image: [
 		"png",
@@ -504,12 +491,10 @@ export const ROUTES: Readonly<
 	subtitle: { groups: ["subtitle"], formats: ["txt"] },
 };
 
-/** Every format in `family`, or undefined for an unknown family. */
 export function familyMembers(family: string): readonly string[] | undefined {
 	return SOURCE_FAMILIES[family];
 }
 
-/** Every target a source family can reach: its groups expanded, plus its single formats. */
 export function reachableTargets(family: string): readonly string[] {
 	const route = ROUTES[family];
 	if (route === undefined) return [];
@@ -518,10 +503,6 @@ export function reachableTargets(family: string): readonly string[] {
 	return [...targets];
 }
 
-/**
- * Compact conversion guide for the system prompt: families, target groups, the
- * route table, and the rules that decide whether a chain is needed.
- */
 export function renderConversionGuide(): string {
 	const lines: string[] = [];
 	lines.push("Source families (format ids; a family is one row in the route table):");

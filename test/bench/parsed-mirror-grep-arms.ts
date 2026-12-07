@@ -106,7 +106,6 @@ try {
 		workspacePath: workspaceDir,
 		memoryPath: join(autoragHome, "memory.json"),
 		minSync: { autoInstall: false, embedder: { id: "none" } },
-		jikji: false,
 		everything: false,
 		fsearch: false,
 	});

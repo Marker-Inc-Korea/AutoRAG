@@ -1,25 +1,12 @@
 import type { AgentProfile } from "./agent-factory.ts";
 
-/**
- * Agent profiles an automation rule can name (`"agent": { "profile": "<id>" }`).
- *
- * A rule only carries the id, never a prompt or a tool list: what an agent may
- * do is decided here, in code, so a rules file (which the librarian agent can
- * itself edit) cannot grant `bash` or `write` to an agent that was meant to read.
- * The runner appends the mandatory loop guard (`loop-guard.ts`) to every
- * profile's prompt, writing profiles included.
- */
-
-/** What a profile builder is told about the run it serves. */
 export interface AutomationProfileInput {
-	/** The rule's own instruction for this run; a profile folds it into its prompt. */
 	readonly task: string;
 }
 
 export interface AutomationProfileDefinition {
 	readonly id: string;
 	readonly description: string;
-	/** True when the profile may change files (offers `bash`, `edit` or `write`). */
 	readonly writes: boolean;
 	build(input: AutomationProfileInput): AgentProfile;
 }

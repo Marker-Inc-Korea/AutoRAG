@@ -1,15 +1,3 @@
-/**
- * Live manual QA against real external systems that need no provisioned
- * credentials: the public GitHub REST API (#1303) and a real RSS feed
- * (#1316), flowing through the full agent path (setup -> refresh -> search).
- *
- * Skills requiring tenant credentials (Slack, Discord, Notion, Drive)
- * are covered by run-qa.ts against protocol-accurate mocks, and the
- * filesystem skills (obsidian) run on real files there too.
- *
- * Run: bun scripts/manual-qa/run-qa-live.ts
- */
-
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

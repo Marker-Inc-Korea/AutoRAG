@@ -53,7 +53,6 @@ export interface DocumentVersionDiff {
 export interface VersionHistoryInputMember {
 	readonly path: string;
 	readonly relation?: DupeyRelation | "latest";
-	/** Optional override for last-modified time (epoch ms); falls back to fs.stat mtimeMs. */
 	readonly mtimeMs?: number;
 }
 
@@ -68,7 +67,6 @@ export interface VersionHistoryEntry {
 }
 
 export interface VersionHistoryResult {
-	/** Ordered newest-first by last modified timestamp. */
 	readonly versions: readonly VersionHistoryEntry[];
 }
 
@@ -94,7 +92,6 @@ const DEFAULT_MAX_LINES_PER_SIDE = 4_000;
 const DEFAULT_MAX_HIGHLIGHTS = 3;
 const DEFAULT_MAX_LINE_LENGTH = 84;
 const DEFAULT_MAX_FILE_BYTES = 25 * 1024 * 1024;
-/** Cap on Myers edit distance before switching to a bounded fast fallback. */
 const MYERS_MAX_D = 1_500;
 
 interface EditOp {
@@ -112,10 +109,6 @@ function splitNormalizedLines(text: string): string[] {
 	return trimmed.split("\n");
 }
 
-/**
- * Myers O((N+M)D) line diff with prefix/suffix trimming and bounded fallback.
- * Deterministic and dependency-free.
- */
 function computeLineEdits(prev: readonly string[], curr: readonly string[]): EditOp[] {
 	let start = 0;
 	while (start < prev.length && start < curr.length && prev[start] === curr[start]) {
@@ -206,7 +199,6 @@ function myersEdits(a: readonly string[], b: readonly string[], prevOffset: numb
 	}
 
 	if (foundD === -1) {
-		// Beyond edit-distance cap: report clean replace block without quadratic blowup.
 		const removed: EditOp[] = a.map((text, i) => ({
 			kind: "removed",
 			text,
@@ -313,7 +305,6 @@ export function diffTextLines(previousText: string, currentText: string, options
 		return { identical: true, addedCount: 0, removedCount: 0, hunks: [], truncated };
 	}
 
-	// Merge adjacent change windows separated by at most 2 * contextLines.
 	const ranges: Array<{ start: number; end: number }> = [];
 	for (const idx of changeIndices) {
 		const start = Math.max(0, idx - contextLines);
@@ -364,15 +355,11 @@ export function diffTextLines(previousText: string, currentText: string, options
 	};
 }
 
-/** Strip lightweight markdown prefixes (headings, bullets, blockquotes) so a short highlight reads cleanly. */
 function cleanHighlightLine(raw: string, maxLen: number): string | null {
 	let text = raw.trim();
 	if (text.length === 0) return null;
-	// Skip markdown horizontal rules, table divider lines, or bare fence markers.
 	if (/^([-*_]{3,}|[:|\-\s]+|```[\w-]*)$/.test(text)) return null;
-	// Strip leading markdown markers (headings, list bullets, quotes).
 	text = text.replace(/^(#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, "").trim();
-	// Strip inline markdown emphasis/code wrappers cleanly without mangling inner text.
 	text = text
 		.replace(/\*\*(.+?)\*\*/g, "$1")
 		.replace(/`([^`]+)`/g, "$1")
@@ -490,10 +477,6 @@ function failedDiff(
 	};
 }
 
-/**
- * Compare two document versions (`previousPath` → `currentPath`) by extracting their
- * text through AutoRAG's parser registry and computing a structured line diff + concise summary.
- */
 export async function compareDocumentVersions(
 	previousPath: string,
 	currentPath: string,
@@ -524,13 +507,6 @@ export async function compareDocumentVersions(
 	};
 }
 
-/**
- * Build a chronological version history for a dupey family.
- *
- * Members are ordered newest-first by last modified timestamp (`mtimeMs`, with path
- * tie-breaking), so the newest file is flagged `isLatest: true`. Each version is
- * compared against its immediate chronological predecessor (or `null` for the oldest base version).
- */
 export async function buildVersionHistory(
 	members: readonly VersionHistoryInputMember[],
 	options: CompareDocumentVersionsOptions = {},
@@ -540,7 +516,6 @@ export async function buildVersionHistory(
 	const registry = options.registry ?? getDefaultRegistry();
 	const maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
 
-	// Deduplicate by resolved path and collect mtimeMs.
 	const seen = new Set<string>();
 	const resolvedMembers: Array<{
 		readonly path: string;
@@ -570,10 +545,8 @@ export async function buildVersionHistory(
 		}),
 	);
 
-	// Sort newest-first by mtimeMs, deterministic tie-break by path.
 	resolvedMembers.sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));
 
-	// Extract each member's text once so adjacent pairs reuse parsed output.
 	const extractedMap = new Map<string, ExtractedTextResult>();
 	await Promise.all(
 		resolvedMembers.map(async (member) => {
@@ -631,7 +604,6 @@ export async function buildVersionHistory(
 	return { versions };
 }
 
-/** Prompt + minimal system instruction in, short plain-text summary out. */
 export type VersionDiffCompleter = (input: {
 	readonly systemPrompt: string;
 	readonly userPrompt: string;
@@ -648,9 +620,7 @@ export interface SummarizeDiffWithLlmInput {
 	readonly addedCount: number;
 	readonly removedCount: number;
 	readonly hunks: readonly VersionDiffHunk[];
-	/** UI language hint (e.g. "ko", "en", "ja", "zh"). Defaults to matching the diff's language. */
 	readonly language?: string;
-	/** Max character budget for diff lines included in the prompt. Defaults to 3500. */
 	readonly maxDiffChars?: number;
 }
 
@@ -664,14 +634,12 @@ const LANGUAGE_LABELS: Readonly<Record<string, string>> = {
 	zh: "Simplified Chinese",
 };
 
-/** Keep the system prompt ultra-short for fast, low-token sLLM inference. */
 export function buildVersionDiffSystemPrompt(language?: string): string {
 	const lang = language !== undefined ? LANGUAGE_LABELS[language] : undefined;
 	const langRule = lang !== undefined ? ` Reply in ${lang}.` : " Match the document language.";
 	return `Summarize the document diff in 1-2 ultra-short sentences covering key additions and removals. Plain text only, no bullets or preamble.${langRule}`;
 }
 
-/** Format compact diff hunks within a tight character budget for the sLLM. */
 export function formatCompactDiffForLlm(
 	hunks: readonly VersionDiffHunk[],
 	maxChars: number = DEFAULT_LLM_DIFF_CHARS,
@@ -701,7 +669,6 @@ export function buildVersionDiffUserPrompt(input: SummarizeDiffWithLlmInput): st
 	return `${input.previousName} -> ${input.currentName} (+${input.addedCount}/-${input.removedCount})\n${diffBody}`;
 }
 
-/** Clean model output into a tight, single-block 1–2 sentence summary. */
 export function cleanVersionDiffSummary(raw: string): string | null {
 	let text = raw
 		.replace(/```[\s\S]*?```/g, " ")
@@ -716,10 +683,6 @@ export function cleanVersionDiffSummary(raw: string): string | null {
 	return `${text.slice(0, MAX_LLM_SUMMARY_CHARS - 1).trimEnd()}…`;
 }
 
-/**
- * Summarize a document version diff into 1–2 short sentences using a small chat LLM
- * (e.g. the query-decomposition sLLM). Returns `null` if there are no diff lines or empty output.
- */
 export async function summarizeVersionDiffWithLlm(
 	complete: VersionDiffCompleter,
 	input: SummarizeDiffWithLlmInput,
@@ -733,7 +696,6 @@ export async function summarizeVersionDiffWithLlm(
 	return cleanVersionDiffSummary(raw);
 }
 
-/** Completer over a pi-ai model (reusing the query-decomposition sLLM): minimal thinking, tiny output budget. */
 export function createModelVersionDiffCompleter(
 	target: VersionDiffSummaryModel,
 	signal?: AbortSignal,

@@ -1,15 +1,4 @@
-/**
- * xAI model-native web search provider.
- *
- * Calls xAI's Responses-compatible API with the hosted `web_search` tool
- * using the model credential AutoRAG already resolves (injected agent
- * credential or XAI_API_KEY) — no search-specific key or signup. Transport
- * lives in `responses-api.ts`, shared with OpenAI.
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT) `web/search/providers/xai.ts`.
- * Dropped: oh-my-pi's OAuth path and collections/agent-tools support —
- * AutoRAG ships the plain API-key web_search path only.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 import { resolveModelNativeCredential } from "../model-auth.ts";
 import type { SearchResponse } from "../types.ts";
 import type { SearchAvailabilityContext, SearchParams } from "./base.ts";

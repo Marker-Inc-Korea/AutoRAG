@@ -1,17 +1,3 @@
-/**
- * Live ClawGallery QA for issue #1477.
- *
- * Prerequisites:
- *   - `cargo install clawgallery`
- *   - a local folder containing at least one supported image
- *
- * Usage:
- *   bun scripts/manual-qa/run-qa-clawgallery-live.ts /path/to/images "login error"
- *
- * The script uses a temporary ClawGallery config directory and only performs
- * bootstrap plus read-only keyword search. Set CLAWGALLERY_VDR_BACKEND=vsplade
- * to also run the trusted V-SPLADE sync when its runtime is installed.
- */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

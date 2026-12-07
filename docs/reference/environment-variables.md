@@ -116,8 +116,8 @@ AutoRAG also reads conventional variables for platform and home discovery — th
 | Variable | Read where | Effect |
 |---|---|---|
 | `HOME`, `USERPROFILE` | `src/config/home.ts`, `src/embedding/daemon.ts` | Base for `~/.autorag` and im-not-llm's daemon state root `~/.cache/im-not-llm/serve`; an absolute `HOME`/`USERPROFILE` wins, else `os.homedir()` |
-| `PATH` | binary resolution in `src/minsync`, `src/jikji`, `src/cli/setup.ts`, `src/automation/service.ts` | Locates `minsync`, `jikji`, crawler CLIs, and the automation service |
-| `CARGO_HOME` | `src/datasource/skills/wombat/binary.ts`, jikji installer | cargo install location when auto-installing a Rust tool |
+| `PATH` | binary resolution in `src/minsync`, `src/cli/setup.ts`, `src/automation/service.ts` | Locates `minsync`, crawler CLIs, and the automation service |
+| `CARGO_HOME` | `src/datasource/skills/wombat/binary.ts` | cargo install location when auto-installing a Rust tool |
 | `XDG_DATA_HOME`, `XDG_CONFIG_HOME` | `src/cli/setup.ts`, `src/automation/service.ts`, `src/datasource/skills/nogon/setup.ts` | XDG paths for tools and the automation service on Linux |
 | `LOCALAPPDATA`, `APPDATA` | `src/embedding/daemon.ts`, `src/datasource/skills/nogon/setup.ts` | Windows per-user data locations |
 | `NODE_ENV` | installers in `src/convert`, `src/minsync` | Installer behavior in non-production runs |

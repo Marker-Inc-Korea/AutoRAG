@@ -140,17 +140,17 @@ variable names, never values.
   dependencies). The first `autorag_refresh` (or `autorag lite refresh`) then
   provisions local helpers: `minsync` (`cargo install` when Rust is present,
   otherwise a sha256-verified GitHub release asset from NomaDamas/MinSync),
-  `jikji` (`cargo install`), and the local models into
+  and the local models into
   `~/.cache/im-not-llm/models` from Hugging Face: Qwen3-Embedding-0.6B (about
   1.2 GB) and KURE-Sparse-nano (about 290 MB). `dupey` is used when installed.
   Downloads happen during refresh, never during a search.
 - **Reads outside the plugin's own data.** It reads the folders in your AutoRAG
   config and, for each datasource you configure, the local archive of that
   crawler CLI (for example `~/.slacrawl`, `~/.telecrawl`). It never writes to
-  your documents. It writes indexes under the workspace's `.autorag/` directory,
-  Jikji's data directory, and `~/.autorag` (config, memory, and report sessions).
+  your documents. It writes indexes under the workspace's `.autorag/` directory
+  and `~/.autorag` (config, memory, and report sessions).
 - **Child processes.** `autorag-mcp` runs as a long-lived stdio child of Hermes.
-  Refresh spawns local helpers: `minsync`, `jikji`, `dupey`, `fsearch-cli` (or
+  Refresh spawns local helpers: `minsync`, `dupey`, `fsearch-cli` (or
   Spotlight/Everything where applicable), and the crawler CLIs you configured.
 - **Where your data goes.** AutoRAG itself does not upload documents. But the
   chunks a search returns are read by your Hermes model, so they go wherever

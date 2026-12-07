@@ -31,7 +31,6 @@ function makeAgent(overrides: Record<string, unknown> = {}) {
 		searchPaths: [docs],
 		memoryPath: join(root, "memory.json"),
 		workspacePath: root,
-		jikji: false,
 		everything: false,
 		fsearch: false,
 		minSync: { autoInstall: false },
@@ -304,37 +303,6 @@ describe("AutoRAGRefreshOptions.signal", () => {
 
 		expect(await settled).toBe(reason);
 		expect(secondRan).toBe(false);
-	});
-
-	it("kills an in-flight Jikji prepare and rejects with the reason", async () => {
-		const binary = join(root, "hanging-jikji.mjs");
-		const pidPath = join(root, "jikji.pid");
-		writeFileSync(
-			binary,
-			`#!/usr/bin/env node
-import { writeFileSync } from "node:fs";
-writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));
-setInterval(() => {}, 1000);
-`,
-		);
-		chmodSync(binary, 0o755);
-		const controller = new AbortController();
-		const reason = new Error("stop jikji");
-		const refresh = makeAgent({ jikji: { binaryPath: binary, autoInstall: false } }).refresh(true, {
-			methods: ["jikji"],
-			signal: controller.signal,
-		});
-		const settled = refresh.then(
-			() => "resolved",
-			(error: unknown) => error,
-		);
-
-		await waitFor(() => existsSync(pidPath), "jikji prepare to start");
-		const pid = Number(readFileSync(pidPath, "utf8"));
-		controller.abort(reason);
-
-		expect(await settled).toBe(reason);
-		await waitFor(() => !isAlive(pid), "jikji child to exit");
 	});
 });
 

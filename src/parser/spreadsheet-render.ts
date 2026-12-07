@@ -1,36 +1,11 @@
-/**
- * Renders decoded spreadsheet grids as retrieval-ready text.
- *
- * Every spreadsheet row becomes one line that names its sheet, cell range and table caption and
- * pairs each value with its column label:
- *
- *   [예산총괄!A4:F4 · 2026년 연구개발비 편성표 (단위: 천원)] 구분: 직접비 | 비목: 인건비 | 편성액: 742,000
- *
- * Chunkers split mirror text between lines, so a value never reaches a chunk without its labels.
- * A row too long for one retrieval chunk is split into several lines that each repeat the row key.
- *
- * Structure is inferred per block of consecutive non-empty rows:
- * - leading rows holding a single value (titles such as "… (단위: 천원)") become the block caption,
- *   and a title block directly above a table captions that table;
- * - the first remaining row is the header only when the evidence is strong: a two-level header under
- *   horizontally merged group cells, or a text header above at least three data rows with a column
- *   whose values are mostly numbers, dates or formulas. Otherwise the rows are kept as written, so a
- *   form-style label/value block is never relabelled with invented column names;
- * - a block without its own header that continues the previous table's columns reuses that header;
- * - a one-column vertical merge repeats its value on every covered row; horizontal merges and
- *   blocks merged across rows and columns (side notes) are shown once.
- */
-
 export type CellKind = "text" | "number" | "date" | "boolean" | "error" | "formula";
 
 export interface SheetCell {
-	/** Display text as the spreadsheet shows it; may contain line breaks. */
 	readonly text: string;
 	readonly kind: CellKind;
 	readonly comment?: string;
 }
 
-/** A merged range, 0-based and inclusive. */
 export interface SheetMerge {
 	readonly top: number;
 	readonly left: number;
@@ -41,20 +16,14 @@ export interface SheetMerge {
 export interface SheetGrid {
 	readonly name: string;
 	readonly hidden?: boolean;
-	/** Row-major cells. Rows and cells may be missing. */
 	readonly rows: readonly (readonly (SheetCell | undefined)[] | undefined)[];
 	readonly merges?: readonly SheetMerge[];
 }
 
-/**
- * Upper bound on a rendered line, in MinSync's `estimate_tokens_upper` units. It keeps several lines
- * per chunk under both MinSync's 4096-character recursive chunks and the 2048-token embedder budget.
- */
 export const MAX_LINE_TOKENS = 768;
 
 const MIN_HEADER_DATA_ROWS = 3;
 const MIN_TYPED_SHARE = 0.8;
-/** Excel's column limit (XFD). */
 const MAX_COLUMNS = 16_384;
 const MAX_HEADER_CELL_CHARS = 60;
 const MAX_CAPTION_CHARS = 120;
@@ -66,7 +35,6 @@ const NUMBER_TEXT =
 const DATE_TEXT = /^\d{4}[-./]\d{1,2}(?:[-./]\d{1,2})?\.?$/;
 const YEAR_TEXT = /^(?:19|20)\d{2}$/;
 
-/** MinSync's `estimate_tokens_upper`: half-tokens 1 per ASCII char, 2 per 2-byte, 4 per wider char. */
 export function estimateLineTokens(text: string): number {
 	let halves = 0;
 	for (const char of text) {
@@ -76,7 +44,6 @@ export function estimateLineTokens(text: string): number {
 	return Math.ceil(halves / 2);
 }
 
-/** Kind of a value that arrived as text: numbers and dates typed as strings still count as data. */
 export function classifyText(text: string): CellKind {
 	const trimmed = text.trim();
 	if (NUMBER_TEXT.test(trimmed)) return "number";
@@ -104,7 +71,6 @@ interface Band {
 
 interface Header {
 	readonly labels: ReadonlyMap<number, string>;
-	/** Columns whose data is mostly typed (numbers, dates, formulas); used to recognise continuations. */
 	readonly typedColumns: readonly number[];
 }
 
@@ -130,7 +96,6 @@ class SheetView {
 		this.#grid = grid;
 		this.rowCount = grid.rows.length;
 		const widest = grid.rows.reduce((max, row) => Math.max(max, row?.length ?? 0), 0);
-		// A merged box reaches past the last stored cell when its other cells are empty (G2:H6 with H unset).
 		const merges = (grid.merges ?? []).filter((merge) => merge.top < this.rowCount && merge.left < widest);
 		this.colCount = merges.reduce((max, merge) => Math.max(max, Math.min(merge.right, MAX_COLUMNS - 1) + 1), widest);
 		for (const merge of merges) {
@@ -142,7 +107,6 @@ class SheetView {
 		}
 	}
 
-	/** The value shown at a position: its own cell, or the top-left cell of the merged range covering it. */
 	resolve(row: number, col: number): Resolved | undefined {
 		const merge = this.#merges.get(row * COLUMN_STRIDE + col);
 		const anchorRow = merge?.top ?? row;
@@ -233,7 +197,6 @@ function findBands(view: SheetView): Band[] {
 	return bands;
 }
 
-/** Distinct values shown in a row, keyed by the cell (or merged range) that owns them. */
 function rowValues(view: SheetView, row: number, band: Band): Resolved[] {
 	const values: Resolved[] = [];
 	const seen = new Set<number>();
@@ -248,7 +211,6 @@ function rowValues(view: SheetView, row: number, band: Band): Resolved[] {
 	return values;
 }
 
-/** The text of a row that shows exactly one value (a title, unit line or note), else undefined. */
 function singleValue(view: SheetView, row: number, band: Band): string | undefined {
 	const values = rowValues(view, row, band);
 	return values.length === 1 ? clean((values[0] as Resolved).cell.text) : undefined;
@@ -305,7 +267,6 @@ function labelAt(view: SheetView, row: number, col: number): string {
 	return resolved === undefined ? "" : clean(resolved.cell.text);
 }
 
-/** Columns whose non-empty values in `rows` are mostly typed data (not free text). */
 function typedColumns(view: SheetView, band: Band, rows: readonly number[], share: number, minimum: number): number[] {
 	const columns: number[] = [];
 	for (let col = band.left; col <= band.right; col++) {
@@ -354,7 +315,6 @@ function renderRow(
 		);
 	}
 	if (items.length === 0) return [];
-	// A lone value merged across columns is a note ("※ 부가세 포함"), not a value of its first column.
 	const [only] = items;
 	if (items.length === 1 && only !== undefined && only.col === spanning)
 		items[0] = { col: only.col, value: only.value };
@@ -365,7 +325,6 @@ function renderRow(
 	return splitRow(items, prefix);
 }
 
-/** Splits an over-long row into lines that each start with the row key (its first value). */
 function splitRow(items: readonly Item[], prefix: (left: number, right: number) => string): string[] {
 	const [key, ...rest] = items as [Item, ...Item[]];
 	const keyText = itemText(key);
@@ -393,7 +352,6 @@ function splitRow(items: readonly Item[], prefix: (left: number, right: number) 
 	return lines;
 }
 
-/** Cuts one value that cannot fit a line on its own into parts that each keep the column label. */
 function fitItem(item: Item, prefix: (left: number, right: number) => string, keyText: string): Item[] {
 	const overhead = estimateLineTokens(`${prefix(item.col, item.col)}${keyText} | ${item.label ?? ""}: `);
 	const budget = Math.max(16, MAX_LINE_TOKENS - overhead);
@@ -411,10 +369,6 @@ function fitItem(item: Item, prefix: (left: number, right: number) => string, ke
 	return parts;
 }
 
-/**
- * A one-column vertical merge is a row key shared by the rows it spans (`구분: 직접비`), so every row
- * repeats it. A block merged across several columns is a note or picture box; it is shown once.
- */
 function fillsDown(merge: SheetMerge | undefined): boolean {
 	return merge !== undefined && merge.left === merge.right;
 }
@@ -429,12 +383,6 @@ function captionText(captions: readonly string[]): string {
 	return ` · ${joined.length > MAX_CAPTION_CHARS ? `${joined.slice(0, MAX_CAPTION_CHARS - 1)}…` : joined}`;
 }
 
-/**
- * One line per value: line breaks become " / ", tabs a space, and other control characters (NUL picked up
- * from extracted text, BEL, DEL, C1 controls) are dropped; MinSync's Korean tokenizer rejects a whole file
- * that contains NUL. Everything else stays verbatim; the lines are not Markdown tables, so a literal "|" or
- * "\" in a cell needs no escaping.
- */
 function clean(text: string): string {
 	return text
 		.trim()
@@ -448,7 +396,6 @@ function cellRange(left: number, right: number, row: number): string {
 	return left === right ? start : `${start}:${columnName(right)}${row + 1}`;
 }
 
-/** Spreadsheet column letters: 0 → A, 25 → Z, 26 → AA. */
 function columnName(col: number): string {
 	let name = "";
 	for (let rest = col + 1; rest > 0; rest = Math.floor((rest - 1) / 26)) {

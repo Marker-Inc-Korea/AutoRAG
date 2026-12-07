@@ -267,7 +267,6 @@ describe("AutoRAGAgent with host subagents", () => {
 				model: registration.getModel(),
 				searchPaths: [searchDir],
 				memoryPath: join(root, "memory.json"),
-				jikji: false,
 				minSync: { autoInstall: false },
 				jev: baselineJev(),
 				...(subagents === undefined ? {} : { subagents }),

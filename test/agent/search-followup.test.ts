@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentEvent, AgentTool } from "@earendil-works/pi-agent-core";
@@ -8,15 +8,12 @@ import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
 import { createEverythingSearchTool } from "../../src/agent/everything-search-tool.ts";
-import { createJikjiFindTool, type JikjiFindDetails } from "../../src/agent/jikji-find-tool.ts";
 import { createSearchAllDocumentsTool } from "../../src/agent/search-all-tool.ts";
 import type { SearchDocumentRetrievalTraceEntry } from "../../src/agent/search-documents.ts";
 import { createSearchMinSyncDocumentsTool } from "../../src/agent/search-minsync-tool.ts";
 import { createSingleDatasourceSearchTools } from "../../src/agent/search-single-datasource-tool.ts";
 import type { ToolBurstGuardOptions } from "../../src/agent/tool-burst-guard.ts";
 import type { DatasourceSkill } from "../../src/datasource/types.ts";
-import { jikjiFindDiagnostic } from "../../src/jikji/diagnostics.ts";
-import type { JikjiAnswerPack, JikjiDiagnostic, JikjiFindResult } from "../../src/jikji/index.ts";
 import type { MinSyncVectorMethod } from "../../src/minsync/method.ts";
 import type { RetrievalDiagnostic, RetrievalResult } from "../../src/retrieval/types.ts";
 import { baselineJev } from "../helpers/baseline-jev.ts";
@@ -83,8 +80,6 @@ interface Internals {
 	tools: AgentTool[];
 	retrievalTrace: SearchDocumentRetrievalTraceEntry[];
 	activeSession?: { abort(): Promise<void> };
-	jikjiReady: boolean;
-	jikjiClient?: { find(root: string): Promise<JikjiFindResult> };
 }
 
 function setup(
@@ -101,7 +96,6 @@ function setup(
 		memoryPath: join(root, "memory.json"),
 		jev: baselineJev(),
 		minSync: { autoInstall: false },
-		jikji: false,
 		everything: false,
 		webSearch: false,
 		datasourceSkills: [skill],
@@ -148,30 +142,6 @@ function minSyncTool(results: RetrievalResult[], failure = false) {
 	);
 }
 
-function jikjiTool(paths: string[] | undefined, diagnostics: readonly JikjiDiagnostic[] = []) {
-	return createJikjiFindTool({
-		findJikji: async () => ({
-			answerPack:
-				paths === undefined
-					? undefined
-					: {
-							answerPaths: paths,
-							paths,
-							candidates: paths.map((path) => ({ path, nextRead: "original" as const })),
-							evidencePack: [],
-							handoffAction: "direct_use",
-							toolCallPolicy: { stopAfterFind: false, forbiddenTools: [], allowedFollowups: [] },
-							agentShouldNotRerank: false,
-							rawFallbackAllowed: false,
-						},
-			policy: undefined,
-			diagnostics,
-			roots: [root],
-			perRoot: [],
-		}),
-	});
-}
-
 const cases: { name: string; tool: () => AgentTool; blank?: boolean; error?: boolean }[] = [
 	{ name: "merged evidence", tool: () => allTool([hit]) },
 	{ name: "empty merged search", tool: () => allTool([]) },
@@ -205,13 +175,6 @@ const cases: { name: string; tool: () => AgentTool; blank?: boolean; error?: boo
 	{ name: "semantic evidence", tool: () => minSyncTool([hit]) },
 	{ name: "empty semantic search", tool: () => minSyncTool([]) },
 	{ name: "failed semantic search", tool: () => minSyncTool([], true), error: true },
-	{
-		name: "legacy Jikji details without diagnostics",
-		tool: () => ({ ...metadataTool({ answerCount: 1, sources: [hit.source] }), name: "jikji_find" }),
-	},
-	{ name: "Jikji answer paths", tool: () => jikjiTool([hit.source]) },
-	{ name: "empty Jikji answer pack", tool: () => jikjiTool([]) },
-	{ name: "unavailable Jikji", tool: () => jikjiTool(undefined) },
 	{
 		name: "Everything evidence",
 		tool: () =>
@@ -307,97 +270,6 @@ describe("records the retrieval trace for search tools", () => {
 			]);
 		}
 	});
-});
-
-it("preserves Jikji provider diagnostics for empty packs and unavailable providers", async () => {
-	const diagnostics: readonly JikjiDiagnostic[] = [
-		{ code: "jikji-unavailable", severity: "warning", source: "jikji", message: "Original provider diagnostic" },
-	];
-	for (const paths of [undefined, []]) {
-		const tool = jikjiTool(paths, diagnostics);
-		const result = await tool.execute("fixture", { query });
-		expect(result.details.answerCount).toBe(0);
-		expect(result.details.diagnostics).toBe(diagnostics);
-		expect(result.details.diagnostics?.[0]).toBe(diagnostics[0]);
-		if (paths === undefined) {
-			expect(result.content).toEqual([
-				{ type: "text", text: `jikji-unavailable; use bash to explore.\n${diagnostics[0]?.message}` },
-			]);
-		}
-	}
-	const blank = await jikjiTool([hit.source], diagnostics).execute("fixture", { query: " " });
-	expect(blank.details.diagnostics).toEqual([]);
-	expect(blank.details.answerCount).toBe(0);
-});
-
-// Keep aggregation and the production wrapper in the path: a synthetic details
-// object alone cannot catch a wrapper that discards failed-root diagnostics.
-describe("multi-root Jikji diagnostics via recordSearchToolEvent", () => {
-	it.each(["spawn-error", "nonzero-exit", "aborted", "success"] as const)(
-		"preserves healthy evidence with second root outcome %s",
-		async (outcome) => {
-			const healthyRoot = join(root, "healthy");
-			const otherRoot = join(root, "other");
-			mkdirSync(healthyRoot);
-			mkdirSync(otherRoot);
-			writeFileSync(join(healthyRoot, "refund.txt"), hit.content);
-			const { agent, internal, registration, tool } = setup(createJikjiFindTool, undefined, [
-				healthyRoot,
-				otherRoot,
-			]);
-			const pack: JikjiAnswerPack = {
-				answerPaths: ["refund.txt"],
-				paths: ["refund.txt"],
-				candidates: [{ path: "refund.txt", nextRead: "original", label: "Refund", score: 1 }],
-				evidencePack: [{ path: "refund.txt", nextRead: "original" }],
-				handoffAction: "direct_use",
-				toolCallPolicy: { stopAfterFind: false, forbiddenTools: ["bash"], allowedFollowups: [] },
-				agentShouldNotRerank: true,
-				rawFallbackAllowed: false,
-			};
-			const healthy: JikjiFindResult = { ok: true, answerPack: pack, stdout: "", stderr: "", code: 0 };
-			const other: JikjiFindResult =
-				outcome === "success"
-					? { ...healthy, answerPack: { ...pack, answerPaths: [], paths: [], candidates: [], evidencePack: [] } }
-					: { ok: false, reason: outcome, stdout: "", stderr: "fixture failure", code: null };
-			const expectedDiagnostic = jikjiFindDiagnostic(other);
-			const find = vi.fn(async (sourceRoot: string) => (sourceRoot === healthyRoot ? healthy : other));
-			internal.jikjiClient = { find };
-			internal.jikjiReady = true;
-			// A spy calls through to the actual multi-root aggregation and captures
-			// the original diagnostic objects for identity checks after wrapping.
-			const aggregate = vi.spyOn(agent, "findJikji");
-			registration.setResponses([
-				fauxAssistantMessage([fauxToolCall(tool.name, { query })], { stopReason: "toolUse" }),
-				fauxAssistantMessage("Done", { stopReason: "stop" }),
-				fauxAssistantMessage("Done", { stopReason: "stop" }),
-			]);
-			const ends: Extract<AgentEvent, { type: "tool_execution_end" }>[] = [];
-			const collect = (event: AgentEvent) => {
-				if (event.type === "tool_execution_end" && event.toolName === tool.name) ends.push(event);
-			};
-			agent.subscribe(collect);
-			await agent.searchDocuments(query);
-			expect(ends).toHaveLength(1);
-			expect(ends[0]?.isError).toBe(false);
-			const details = ends[0]?.result.details as JikjiFindDetails;
-			const provider = await aggregate.mock.results.at(-1)!.value;
-			expect(new Set(find.mock.calls.map(([sourceRoot]) => sourceRoot))).toEqual(new Set([healthyRoot, otherRoot]));
-			expect(details.answerCount).toBe(1);
-			expect(details.sources).toEqual([join(healthyRoot, "refund.txt")]);
-			expect(details.candidates).toEqual([{ ...pack.candidates[0], path: join(healthyRoot, "refund.txt") }]);
-			expect(details.evidencePack).toEqual(provider.answerPack?.evidencePack);
-			expect(details.perRoot).toEqual(provider.perRoot);
-			expect(details.handoffAction).toBe(provider.policy?.handoffAction);
-			expect(details.stopAfterFind).toBe(provider.policy?.stopAfterFind);
-			expect(details.rawFallbackAllowed).toBe(provider.policy?.rawFallbackAllowed);
-			expect(details.forbiddenTools).toEqual(provider.policy?.forbiddenTools);
-			expect(details.allowedFollowups).toEqual(provider.policy?.allowedFollowups);
-			expect(details.diagnostics).toEqual(expectedDiagnostic ? [expectedDiagnostic] : []);
-			expect(details.diagnostics).toBe(provider.diagnostics);
-			if (expectedDiagnostic) expect(details.diagnostics?.[0]).toBe(provider.diagnostics[0]);
-		},
-	);
 });
 
 it("aborts a runaway tool loop and preserves the retrieval trace", async () => {

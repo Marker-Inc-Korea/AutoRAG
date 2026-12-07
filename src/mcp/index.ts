@@ -78,11 +78,6 @@ characters) or, when unset, a random one kept at $AUTORAG_HOME/${TOKEN_FILE} (ow
 --check exits 1 if any step fails. It reads the owner token from AUTORAG_MCP_TOKEN (or the token file) and never prints it.
 Env: AUTORAG_MCP_TOOLS, AUTORAG_MCP_READ_ONLY (stdio), AUTORAG_MCP_AGENT, AUTORAG_CONFIG, AUTORAG_HOME.`;
 
-/**
- * Create the `autorag.ask` handler backed by the configured `AutoRAGAgent`.
- * Resolves the active config and model fresh per call so config edits take effect
- * without restarting the MCP server, mirroring {@link createReloadingLite}.
- */
 export function createMcpAskHandler(
 	options: { readonly env?: NodeJS.ProcessEnv; readonly readOnly?: boolean } = {},
 ): AutoRAGMcpAskHandler {
@@ -101,6 +96,7 @@ export function createMcpAskHandler(
 			...(decompositionModel !== undefined ? { queryDecomposition: decompositionModel } : {}),
 			...(decisionSllm !== undefined ? { jev: { ...baseOptions.jev, sllm: decisionSllm } } : {}),
 			...(options.readOnly === true ? { permissionMode: "readonly" } : {}),
+			...(request.approveSend === undefined ? {} : { approveSend: request.approveSend }),
 		};
 		const agent = new AutoRAGAgent(agentOptions);
 		return agent.searchDocuments(request.query, {
@@ -114,7 +110,6 @@ export function createMcpAskHandler(
 	};
 }
 
-/** The owner token from the environment, or a random one persisted owner-only so restarts keep issued tokens valid. */
 function resolveOwnerToken(env: NodeJS.ProcessEnv): { token: string; file?: string } {
 	const fromEnv = env.AUTORAG_MCP_TOKEN?.trim();
 	if (fromEnv !== undefined && fromEnv !== "") return { token: fromEnv };
@@ -123,9 +118,7 @@ function resolveOwnerToken(env: NodeJS.ProcessEnv): { token: string; file?: stri
 	try {
 		const existing = readFileSync(file, "utf8").trim();
 		if (existing !== "") return { token: existing, file };
-	} catch {
-		// First run: no token yet.
-	}
+	} catch {}
 	mkdirSync(home, { recursive: true });
 	const token = randomBytes(32).toString("base64url");
 	writeFileSync(file, `${token}\n`, { mode: 0o600, flag: "wx" });
@@ -133,7 +126,6 @@ function resolveOwnerToken(env: NodeJS.ProcessEnv): { token: string; file?: stri
 	return { token, file };
 }
 
-/** The owner token an operator already has: the environment, else the file a previous `--http` run wrote. Never creates one. */
 function existingOwnerToken(env: NodeJS.ProcessEnv): string | undefined {
 	const fromEnv = env.AUTORAG_MCP_TOKEN?.trim();
 	if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
@@ -185,8 +177,6 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 		return;
 	}
 	if (values.json === true) throw new Error("--json only applies with --check.");
-	// This process hands text to a remote agent, so the paths it shares with the CLI follow the MCP default
-	// (masking on, `privacy.redactMcp`) instead of the CLI's (off).
 	setSecretRedactionSurface("mcp");
 	const relayConfig = resolveRelayConfig(values, process.env);
 	if (values["relay-link-code"] === true) {
@@ -210,7 +200,6 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 	const lite = createReloadingLite({
 		create: () => createAutoRAGLite({ env: process.env, readOnly }),
 		signature: () => configSignature(process.env),
-		// stdout is the protocol channel; a config that stopped loading is only worth a stderr line.
 		onError: (error) =>
 			process.stderr.write(`autorag-mcp: keeping the previous config, the new one failed: ${error.message}\n`),
 	});

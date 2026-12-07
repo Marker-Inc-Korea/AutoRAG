@@ -22,17 +22,9 @@ function maskSecrets(text: string): string {
 
 const VISUAL_MANIFEST_VERSION = 1;
 
-/**
- * Default parallel API workers for per-page visual gating and VLM extraction within one file.
- * Decoupled from local OCR concurrency so remote HTTP calls (decision gate + VLM) fly in parallel
- * while CPU-heavy local Tesseract OCR stays bounded.
- */
 export const DEFAULT_VISUAL_PAGE_CONCURRENCY = 8;
-/** Default parallel workers for the lightweight vision decision gate. */
 export const DEFAULT_VISUAL_GATE_CONCURRENCY = 12;
-/** Default parallel workers for local CPU-bound OCR extraction (Tesseract). */
 export const DEFAULT_VISUAL_OCR_CONCURRENCY = 2;
-/** Default parallel file workers when enriching multiple documents in one Stage 2 visual pass. */
 export const DEFAULT_VISUAL_FILE_CONCURRENCY = 3;
 
 export class AsyncSemaphore {
@@ -60,7 +52,6 @@ export class AsyncSemaphore {
 	}
 }
 
-/** Shared cross-file concurrency pools so parallel files still obey global gate/VLM/OCR API limits. */
 export interface VisualMirrorSharedLimiters {
 	readonly gate: AsyncSemaphore;
 	readonly vlm: AsyncSemaphore;
@@ -86,14 +77,12 @@ export function createVisualMirrorSharedLimiters(options: VisualMirrorSyncOption
 	};
 }
 
-/** Per-page cached visual-gating and VLM/OCR extraction record. */
 export interface VisualPageRecord {
 	readonly page: number;
 	readonly imageSha256: string;
 	readonly baseTextSha256: string;
 	readonly gateFingerprint: string;
 	readonly gateProbability: number;
-	/** 3-way route (`vlm`, `ocr`, or `plain`); older manifests without `route` infer from `visuallyRich`. */
 	readonly route?: VisualPageRoute;
 	readonly visuallyRich: boolean;
 	readonly extractorFingerprint?: string;
@@ -103,7 +92,6 @@ export interface VisualPageRecord {
 	readonly updatedAt: string;
 }
 
-/** Durable per-file manifest accumulating visual gate decisions and VLM/OCR extractions by page. */
 export interface VisualMirrorManifest {
 	readonly version: typeof VISUAL_MANIFEST_VERSION;
 	readonly virtualPath: string;
@@ -112,33 +100,24 @@ export interface VisualMirrorManifest {
 	readonly pageCount: number;
 	readonly rendererFingerprint: string;
 	readonly gateFingerprint: string;
-	/** Combined fingerprint of active VLM and OCR extractors. */
 	readonly extractorFingerprint: string;
 	readonly maxPagesPerFile: number;
 	readonly maxWidthPx: number;
-	/** Keyed by 1-based page number string (`"1"`, `"2"`, …). */
 	readonly pages: Readonly<Record<string, VisualPageRecord>>;
 	readonly updatedAt: string;
 }
 
 export interface VisualMirrorSyncOptions {
 	readonly gate: VisualPageGate;
-	/** Primary extractor (legacy single-extractor seam, or VLM extractor when `vlmExtractor` is omitted). */
 	readonly extractor?: VisualPageExtractor;
-	/** Dedicated VLM extractor for pages routed to `vlm` (charts, diagrams, complex tables, visual annotations). */
 	readonly vlmExtractor?: VisualPageExtractor;
-	/** Dedicated OCR extractor for pages routed to `ocr` (scans, handwriting, text missed by base parser). */
 	readonly ocrExtractor?: VisualPageExtractor;
 	readonly renderer?: PageRenderer;
 	readonly maxPagesPerFile?: number;
 	readonly maxWidthPx?: number;
-	/** Max concurrent VLM/page extraction API calls per file (default {@link DEFAULT_VISUAL_PAGE_CONCURRENCY}). */
 	readonly concurrency?: number;
-	/** Max concurrent vision decision-gate API calls (default max(concurrency, {@link DEFAULT_VISUAL_GATE_CONCURRENCY})). */
 	readonly gateConcurrency?: number;
-	/** Max concurrent local OCR workers (default {@link DEFAULT_VISUAL_OCR_CONCURRENCY}). */
 	readonly ocrConcurrency?: number;
-	/** Max files visually enriched concurrently across a batch (default {@link DEFAULT_VISUAL_FILE_CONCURRENCY}). */
 	readonly fileConcurrency?: number;
 }
 
@@ -177,7 +156,6 @@ export interface VisualMirrorDiagnostic {
 }
 
 export interface VisualMirrorFileOutcome {
-	/** True when the visual mirror file was written, updated, or removed on disk. */
 	readonly changed: boolean;
 	readonly pagesRendered: number;
 	readonly pagesGated: number;
@@ -191,7 +169,6 @@ function sha256Text(text: string): string {
 	return createHash("sha256").update(text).digest("hex");
 }
 
-/** Read a persisted visual manifest for `virtualPath`, or undefined when absent/corrupt. */
 export function loadVisualManifest(root: string, virtualPath: string): VisualMirrorManifest | undefined {
 	const path = parsedVisualManifestPath(root, virtualPath);
 	if (!existsSync(path)) return undefined;
@@ -215,7 +192,6 @@ export function saveVisualManifest(root: string, virtualPath: string, manifest: 
 	);
 }
 
-/** Remove the visual mirror markdown, its layout pages sidecar, and its incremental manifest. */
 export function removeVisualMirror(root: string, virtualPath: string): boolean {
 	const visualPath = parsedVisualOutputPath(root, virtualPath);
 	const manifestPath = parsedVisualManifestPath(root, virtualPath);
@@ -226,10 +202,6 @@ export function removeVisualMirror(root: string, virtualPath: string): boolean {
 	return existed;
 }
 
-/**
- * Slice the base mirror's markdown into per-page snippets using its verified layout pages sidecar.
- * Pages without a layout span return empty string; the gate still sees the full page image.
- */
 export function extractBasePageTexts(baseMirrorPath: string): ReadonlyMap<number, string> {
 	const byPage = new Map<number, string>();
 	if (!existsSync(baseMirrorPath)) return byPage;
@@ -252,7 +224,6 @@ export function extractBasePageTexts(baseMirrorPath: string): ReadonlyMap<number
 	return byPage;
 }
 
-/** Render all visually-rich pages accumulated in `manifest` into one deterministic Markdown mirror + layout page spans. */
 export function renderVisualMirrorMarkdown(manifest: VisualMirrorManifest): {
 	readonly markdown: string;
 	readonly pages: ParsedPages | undefined;
@@ -267,7 +238,6 @@ export function renderVisualMirrorMarkdown(manifest: VisualMirrorManifest): {
 				record.extractorKind !== undefined && record.extractorModel !== undefined
 					? `${record.extractorKind}:${record.extractorModel}`
 					: "visual";
-			// Also masks manifests written before redaction existed.
 			const body = normalizeMarkdown(maskSecrets(record.markdown.trim()));
 			return {
 				page: record.page,
@@ -283,7 +253,6 @@ export function renderVisualMirrorMarkdown(manifest: VisualMirrorManifest): {
 	return { markdown: normalizeMarkdown(joined.markdown), pages: joined.pages };
 }
 
-/** True when a source file's visual manifest already covers this exact source version and gate/extractor settings. */
 export function isVisualMirrorUpToDate(
 	root: string,
 	virtualPath: string,
@@ -319,7 +288,6 @@ export function isVisualMirrorUpToDate(
 	return hasRich ? existsSync(visualPath) : !existsSync(visualPath);
 }
 
-/** Write (or remove) the visual mirror markdown + pages sidecar from `manifest`; returns whether on-disk content changed. */
 function materializeVisualMirror(
 	root: string,
 	virtualPath: string,
@@ -345,11 +313,6 @@ function materializeVisualMirror(
 	return { changed: !unchanged, exists: true };
 }
 
-/**
- * Incrementally gate and visually extract pages for one source file into its dedicated visual mirror.
- * Unchanged pages (identical rendered `imageSha256`, base text hash, and gate/extractor fingerprints)
- * are reused from the manifest with zero model calls.
- */
 export async function syncVisualMirrorForFile(input: {
 	readonly root: string;
 	readonly virtualPath: string;
@@ -458,11 +421,6 @@ export async function syncVisualMirrorForFile(input: {
 	const ocrLimiter = limiters.ocr;
 	const extractPromises: Promise<void>[] = [];
 
-	// Two-lane pipeline:
-	// 1) Gate lane runs fast vision-classifier calls at `gateConcurrency` (default 12), and as soon as a page is
-	//    classified as `vlm` or `ocr`, immediately enqueues its extraction into the VLM (default 8) or OCR (default 2)
-	//    lane without blocking gate workers from screening the remaining pages.
-	// 2) Both lanes overlap completely, so slow VLM/OCR pages never stall gate screening for the rest of the document.
 	const scheduleExtraction = (args: {
 		readonly rendered: (typeof renderedPages)[number];
 		readonly pageKey: string;
@@ -500,7 +458,6 @@ export async function syncVisualMirrorForFile(input: {
 					markdown: maskSecrets(extracted.markdown),
 					updatedAt: new Date().toISOString(),
 				};
-				// Persist incrementally as visually-rich/OCR pages finish so an abort never wastes completed calls.
 				persistPartial(`${input.sourceVersion}:in-progress`);
 			} catch (error) {
 				if (input.signal?.aborted) throw abortReason(input.signal);
@@ -614,8 +571,6 @@ export async function syncVisualMirrorForFile(input: {
 	await Promise.all(renderedPages.map((rendered) => screenPage(rendered)));
 	await Promise.all(extractPromises);
 
-	// Keep the final sourceVersion only when every rendered page completed, so a transient page error retries next run
-	// while still reusing every already-succeeded page from the manifest.
 	const finalManifest = persistPartial(hadPageFailure ? `${input.sourceVersion}:partial` : input.sourceVersion);
 	const materialized = materializeVisualMirror(input.root, input.virtualPath, finalManifest);
 
@@ -630,10 +585,6 @@ export async function syncVisualMirrorForFile(input: {
 	};
 }
 
-/**
- * Targeted incremental accumulation: extract specific pages (e.g. `[2, 4]`) via VLM/OCR and merge them into
- * the document's existing visual mirror without discarding previously accumulated pages.
- */
 export async function accumulateVisualPages(input: {
 	readonly root: string;
 	readonly virtualPath: string;

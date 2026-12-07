@@ -1,18 +1,3 @@
-/**
- * Turns a datasource's `connector.sidecar` config into {@link CrawlerSidecarOptions}.
- *
- * On by default for every datasource that has a crawler descriptor; opt out with
- *
- *   "connector": { "sidecar": false }
- *
- * or tune it:
- *
- *   "connector": { "sidecar": { "crawlerDbPath": "~/.slacrawl/slacrawl.db", "semantic": false } }
- *
- * The sidecar's own database always lives under the AutoRAG workspace, one file
- * per datasource instance, never next to (or inside) the crawler's archive.
- */
-
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -28,9 +13,7 @@ export interface ResolveSidecarInput {
 	readonly workspaceRoot: string | undefined;
 	readonly registrationName: string;
 	readonly instanceId: string;
-	/** Where the crawler keeps its archive when the user did not say. */
 	readonly defaultCrawlerDb: string;
-	/** The embedder shared with the rest of AutoRAG. Without one the sidecar is lexical-only. */
 	readonly embedder?: Embedder;
 }
 
@@ -65,11 +48,6 @@ export function resolveSidecarOptions(input: ResolveSidecarInput): CrawlerSideca
 	};
 }
 
-/**
- * The archive a crawler's own config relocates to (`db_path`), when its descriptor says the config can.
- * Relative paths resolve against the config's directory. Any problem (no configPath, unreadable file,
- * malformed TOML, no `db_path`) means "use the default archive", never an error.
- */
 function archivePathFromCrawlerConfig(input: ResolveSidecarInput): string | undefined {
 	const configPath = input.connector?.configPath;
 	if (input.descriptor.archivePathInConfig !== true || typeof configPath !== "string" || configPath.length === 0) {
@@ -86,7 +64,6 @@ function archivePathFromCrawlerConfig(input: ResolveSidecarInput): string | unde
 	}
 }
 
-/** Expands a leading `~` or `~/` (`~\` on Windows) to the home directory, joined with platform separators. */
 function expandHome(path: string): string {
 	if (path === "~") return homedir();
 	const prefixed = path.startsWith("~/") || (sep === "\\" && path.startsWith("~\\"));

@@ -1,24 +1,17 @@
 import { CalculatorError } from "./errors.ts";
 
-/** Significant digits every intermediate result keeps. */
 export const WORK_DIGITS = 60;
-/** Significant digits a final result keeps. */
 export const RESULT_DIGITS = 40;
-/** Decimal exponents beyond this (either sign) are refused: they only come from runaway powers. */
 const MAX_ADJUSTED_EXPONENT = 100_000;
-/** An addend further than this many digits below the other cannot change a WORK_DIGITS result. */
 const NEGLIGIBLE_GAP = WORK_DIGITS + 70;
-/** Widest span `sumExact` aligns, so one huge exponent cannot allocate a huge integer. */
 const MAX_SUM_SPAN = 2_000;
 export const MAX_INTEGER_EXPONENT = 10_000;
 
-/** `n × 10^e`. Normalized: no trailing zeros in `n`, and zero is `{0n, 0}`. */
 export interface Dec {
 	readonly n: bigint;
 	readonly e: number;
 }
 
-/** Whether any step rounded or approximated, so the answer is not the exact mathematical value. */
 export interface Precision {
 	inexact: boolean;
 }
@@ -63,7 +56,6 @@ export function fromInteger(value: number): Dec {
 	return normalize(BigInt(value), 0);
 }
 
-/** A finite double rounded to 15 significant digits: transcendental results are only that accurate. */
 export function fromDouble(value: number, precision: Precision, name: string): Dec {
 	if (!Number.isFinite(value)) throw new CalculatorError(`${name} has no finite result for that input.`);
 	precision.inexact = true;
@@ -88,12 +80,10 @@ export function isInteger(value: Dec): boolean {
 	return value.e >= 0;
 }
 
-/** Exponent of the leading digit: 1234.5 → 3, 0.05 → -2. */
 function adjustedExponent(value: Dec): number {
 	return digitCount(value.n) - 1 + value.e;
 }
 
-/** `|a| / divisor` truncated, with how the dropped part compares to half the divisor. */
 function divideMagnitude(a: bigint, divisor: bigint): { quotient: bigint; remainder: bigint; half: -1 | 0 | 1 } {
 	const quotient = a / divisor;
 	const remainder = a % divisor;
@@ -101,7 +91,6 @@ function divideMagnitude(a: bigint, divisor: bigint): { quotient: bigint; remain
 	return { quotient, remainder, half: doubled < divisor ? -1 : doubled === divisor ? 0 : 1 };
 }
 
-/** Drops every digit below `10^target`, rounding as `mode` says. */
 export function roundAtExponent(value: Dec, target: number, mode: RoundingMode, precision: Precision): Dec {
 	if (value.e >= target) return value;
 	const drop = target - value.e;
@@ -129,7 +118,6 @@ export function roundAtExponent(value: Dec, target: number, mode: RoundingMode, 
 	return normalize(negative ? -quotient : quotient, target);
 }
 
-/** Rounds to `digits` significant digits, half away from zero. */
 export function roundSignificant(value: Dec, digits: number, precision: Precision): Dec {
 	const count = digitCount(value.n);
 	if (count <= digits) return value;
@@ -183,7 +171,6 @@ export function divide(a: Dec, b: Dec, precision: Precision): Dec {
 	const quotient = numerator / b.n;
 	if (numerator % b.n !== 0n) {
 		precision.inexact = true;
-		// A sticky digit keeps a truncated quotient from rounding as if it were exactly on a half boundary.
 		return roundSignificant(
 			normalize(quotient * 10n + (quotient < 0n ? -1n : 1n), a.e - b.e - shift - 1),
 			WORK_DIGITS,
@@ -193,7 +180,6 @@ export function divide(a: Dec, b: Dec, precision: Precision): Dec {
 	return roundSignificant(normalize(quotient, a.e - b.e - shift), WORK_DIGITS, precision);
 }
 
-/** `a mod b` with the sign of `a`, like JavaScript's `%` but exact. */
 export function remainder(a: Dec, b: Dec, precision: Precision): Dec {
 	if (b.n === 0n) throw new CalculatorError("Division by zero.");
 	if (a.n === 0n) return ZERO;
@@ -205,7 +191,6 @@ export function remainder(a: Dec, b: Dec, precision: Precision): Dec {
 	return roundSignificant(normalize(result, low), WORK_DIGITS, precision);
 }
 
-/** Exact total of every term; only the final result is rounded. */
 export function sumExact(terms: readonly Dec[], precision: Precision): Dec {
 	const nonZero = terms.filter((term) => term.n !== 0n);
 	if (nonZero.length === 0) return ZERO;
@@ -237,7 +222,6 @@ function integerCubeRoot(value: bigint): bigint {
 	}
 }
 
-/** Square root to WORK_DIGITS digits; exact when the root is a terminating decimal. */
 export function squareRoot(value: Dec, precision: Precision): Dec {
 	if (value.n < 0n) throw new CalculatorError("sqrt of a negative number is not a real number.");
 	if (value.n === 0n) return ZERO;
@@ -270,7 +254,6 @@ export function cubeRoot(value: Dec, precision: Precision): Dec {
 	return negative ? negate(result) : result;
 }
 
-/** `base ^ exponent`. Integer exponents are exact up to WORK_DIGITS; fractional ones are double precision. */
 export function power(base: Dec, exponent: Dec, precision: Precision): Dec {
 	if (exponent.n === 0n) return ONE;
 	if (base.n === 0n && exponent.n < 0n) throw new CalculatorError("Division by zero.");
@@ -296,7 +279,6 @@ export function power(base: Dec, exponent: Dec, precision: Precision): Dec {
 	return fromDouble(toDouble(base) ** toDouble(exponent), precision, "pow");
 }
 
-/** Plain digits up to 10^40, scientific notation beyond (and below 1e-7), trailing zeros trimmed. */
 export function formatDecimal(value: Dec): string {
 	if (value.n === 0n) return "0";
 	const negative = value.n < 0n;

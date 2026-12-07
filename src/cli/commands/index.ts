@@ -13,13 +13,6 @@ import type { CommandContext } from "./types.ts";
 const ALL_RESET_TARGETS = [PARSED_MIRROR_SUBDIR, MINSYNC_SUBDIR] as const;
 const ALL_RESET_TARGET_NAMES = ["parsed", "minsync"] as const;
 
-/**
- * Run the `autorag index` command. `reset` removes the parsed mirror
- * and MinSync indexes
- * (preserving `bin`, `datasources`, and the memory file). `rebuild` resets then re-runs a forced
- * refresh. Returns 0 on success, 2 for usage/decline errors, 1 for runtime
- * errors including path-escape guard violations, and 130/143 when a rebuild is stopped by SIGINT/SIGTERM.
- */
 export async function runIndex(ctx: CommandContext): Promise<number> {
 	const sub = ctx.positionals[0];
 	if (sub !== "reset" && sub !== "rebuild") {
@@ -35,16 +28,12 @@ export async function runIndex(ctx: CommandContext): Promise<number> {
 		return 2;
 	}
 
-	// Determine scoped reset targets from --method. Default: all three.
 	const methods = parseMethodFlag(ctx.flags.method);
 	const { targetNames, targetSubdirs, refreshMethods } = resolveResetScope(methods);
 
 	const autoragDir = resolve(config.workspacePath, ".autorag");
 	const targets = targetSubdirs.map((subdir) => resolve(config.workspacePath, subdir));
 
-	// Guard 1: `.autorag` and each index dir must be real directories owned by
-	// autorag. A symlink here could redirect rmSync outside the workspace, so
-	// refuse rather than follow it (lexical containment alone cannot catch this).
 	for (const dir of [autoragDir, ...targets]) {
 		if (existsSync(dir) && lstatSync(dir).isSymbolicLink()) {
 			ctx.stderr(
@@ -56,8 +45,6 @@ export async function runIndex(ctx: CommandContext): Promise<number> {
 		}
 	}
 
-	// Guard 2: every target must resolve inside the .autorag directory so a
-	// mis-resolved workspacePath can never delete outside it.
 	for (const target of targets) {
 		if (!isWithin(target, autoragDir)) {
 			ctx.stderr(renderError(new Error(`Refusing to reset target outside .autorag: ${target}`), { json: ctx.json }));
@@ -65,7 +52,6 @@ export async function runIndex(ctx: CommandContext): Promise<number> {
 		}
 	}
 
-	// Confirmation: --yes bypasses; otherwise require an interactive yes.
 	if (!ctx.flags.yes) {
 		if (ctx.promptYesNo) {
 			const ok = await ctx.promptYesNo(
@@ -83,7 +69,6 @@ export async function runIndex(ctx: CommandContext): Promise<number> {
 		}
 	}
 
-	// Remove each existing target. force:true makes this idempotent.
 	for (const target of targets) {
 		rmSync(target, { recursive: true, force: true });
 	}
@@ -97,8 +82,6 @@ export async function runIndex(ctx: CommandContext): Promise<number> {
 		return 0;
 	}
 
-	// rebuild: re-run a forced refresh with a model-free agent, scoped to methods. The reset above already
-	// removed the old index, so a stop signal leaves a partial one: the next `refresh` completes it.
 	const stop = abortOnSignal();
 	let rebuilt: AutoRAGRefreshResult;
 	try {
@@ -118,17 +101,6 @@ export async function runIndex(ctx: CommandContext): Promise<number> {
 	return 0;
 }
 
-/**
- * Resolve which index directories to reset and which refresh methods to run,
- * based on the parsed `--method` flag. When `methods` is undefined (no flag),
- * all three index dirs are reset and a full refresh runs.
- *
- * Mapping:
- * - `minsync` → reset MINSYNC_SUBDIR, refresh with minsync (+ parsed)
- * - `parsed` → reset PARSED_MIRROR_SUBDIR, refresh with parsed only
- * - `all` or undefined → all three dirs + full refresh
- * - `datasources`/`jikji` → no dirs to reset, but included in refresh methods
- */
 function resolveResetScope(methods: readonly RefreshMethod[] | undefined): {
 	targetNames: readonly string[];
 	targetSubdirs: readonly string[];
@@ -156,7 +128,6 @@ function resolveResetScope(methods: readonly RefreshMethod[] | undefined): {
 		} else if (m === "minsync") {
 			addTarget("minsync", MINSYNC_SUBDIR);
 		}
-		// datasources/jikji have no reset dir but are valid refresh methods.
 	}
 	return {
 		targetNames: names,

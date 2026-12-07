@@ -72,7 +72,6 @@ function makeAgent(extra: Omit<AutoRAGAgentOptions, "searchPaths">): AutoRAGAgen
 		searchPaths: [docs],
 		memoryPath: join(root, "memory.json"),
 		workspacePath: root,
-		jikji: false,
 		everything: false,
 		fsearch: false,
 		minSync: { autoInstall: false },
@@ -105,7 +104,6 @@ describe("dupey and cloud folders", () => {
 			searchPaths: [local],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			minSync: { autoInstall: false },
@@ -132,17 +130,6 @@ describe("dupey and cloud folders", () => {
 
 		expect(details.scans).toEqual([]);
 		expect(dupey.calls).toEqual([]);
-	});
-});
-
-describe("jikji and cloud folders", () => {
-	it("skips Jikji for a search root inside a cloud root and reports it", async () => {
-		writeFileSync(join(docs, "note.txt"), "hello\n");
-		const agent = makeAgent({ cloudProbe: new FakeProbe([{ path: docs, kind: "file-provider" }]), jikji: {} });
-
-		const results = await agent.prepareJikji();
-
-		expect(results?.[0]).toMatchObject({ ok: false, reason: "cloud-root-skipped" });
 	});
 });
 
@@ -177,16 +164,7 @@ describe("cloud fingerprints across refreshes", () => {
 	});
 });
 
-describe("jikji and dupey on network roots", () => {
-	it("skips Jikji for a search root inside a network root and reports it", async () => {
-		writeFileSync(join(docs, "note.txt"), "hello\n");
-		const agent = makeAgent({ cloudProbe: new FakeProbe([{ path: docs, kind: "network" }]), jikji: {} });
-
-		const results = await agent.prepareJikji();
-
-		expect(results?.[0]).toMatchObject({ ok: false, reason: "cloud-root-skipped" });
-	});
-
+describe("dupey on network roots", () => {
 	it("never scans a search root inside a network root with dupey", async () => {
 		writeFileSync(join(docs, "note.txt"), "hello\n");
 		const dupey = fakeDupey();
@@ -210,7 +188,6 @@ describe("jikji and dupey on network roots", () => {
 			searchPaths: [local],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			minSync: { autoInstall: false },

@@ -1,11 +1,3 @@
-/**
- * A loopback OpenAI-compatible embeddings server for the live lanes. It runs in its OWN process: the live
- * stack drives `autorag` through blocking spawns, and a stub on the same event loop could never answer
- * the embedding requests those spawns make.
- *
- * Prints `{"port": N}` once listening, answers `POST /v1/embeddings` with deterministic unit vectors, and on
- * SIGTERM prints `{"requests": N}` and exits.
- */
 import { createServer } from "node:http";
 
 const dimension = Number(process.argv[2] ?? 1024);

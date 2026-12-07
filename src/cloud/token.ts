@@ -7,7 +7,6 @@ export interface TokenResponse {
 }
 
 export interface ExchangeCodeOptions {
-	/** Server root, e.g. `https://api.dazziapp.com`. */
 	baseUrl: string;
 	code: string;
 	codeVerifier: string;
@@ -16,7 +15,6 @@ export interface ExchangeCodeOptions {
 	fetchImpl?: typeof fetch;
 }
 
-/** Map a failed token-exchange response to an error carrying the HTTP status and server code. */
 export function mapTokenExchangeError(status: number, body: unknown): DazziHttpError {
 	const payload = extractErrorPayload(body);
 	const reason = payload.message ?? "the server returned no error message";
@@ -27,11 +25,6 @@ export function mapTokenExchangeError(status: number, body: unknown): DazziHttpE
 	});
 }
 
-/**
- * Trade a PKCE authorization code for a long-lived API key.
- *
- * `POST <root>/api/desktop/token` with `{ code, code_verifier, redirect_uri }`.
- */
 export async function exchangeCodeForToken(options: ExchangeCodeOptions): Promise<TokenResponse> {
 	const doFetch = options.fetchImpl ?? fetch;
 	let response: Response;

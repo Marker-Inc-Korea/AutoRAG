@@ -3,12 +3,6 @@ import type { RemoteEmbedderSettings } from "./managed.ts";
 
 const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";
 
-/**
- * The remote endpoint that `minSync.embedder` describes, if any. The same block configures MinSync itself
- * and every AutoRAG-owned consumer (memory, chat sidecars, gist, discrawl), so one remote setting reaches
- * all of them. `tei:` ids and a `baseUrl` mean a remote server; `openai:` ids default to api.openai.com;
- * `native:` ids, a missing id, and a missing endpoint mean MinSync's local Qwen3.
- */
 export function remoteEmbedderFromMinSync(
 	embedder: MinSyncEmbedderConfig | undefined,
 ): RemoteEmbedderSettings | undefined {

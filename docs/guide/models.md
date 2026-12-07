@@ -208,4 +208,4 @@ Both read `AUTORAG_BASE_URL` for the server root; an explicit `rerank.baseUrl` o
 
 ## Reranking
 
-Reranking is opt-in and runs only when `rerank.model` names a model. Without it (the default), each source contributes its own top 10 to the fast first answer and the diagnostic `rerank-disabled` is reported once. A rerank model widens the prefetch pool (Jikji 30, MinSync 100, each datasource 20) and the reranker picks the best. See [Reranking](../retrieval/reranking.md).
+Reranking is opt-in and runs only when `rerank.model` names a model. Without it (the default), each source contributes its own top 10 to the fast first answer and the diagnostic `rerank-disabled` is reported once. A rerank model widens the prefetch pool (MinSync 100, each datasource 20) and the reranker picks the best. See [Reranking](../retrieval/reranking.md).

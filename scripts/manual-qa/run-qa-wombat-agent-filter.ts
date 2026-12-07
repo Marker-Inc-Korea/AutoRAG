@@ -1,14 +1,3 @@
-/**
- * Manual QA of the per-search `agents` filter on the wombat datasource tool, against a REAL indexed wombat data dir
- * (`WOMBAT_QA_DATA_DIR`, a copy of an operator index; nothing is written to it) and the real `wombat` CLI.
- *
- * It checks, in order: the ids the tool offers are the agents the index really holds; the tool description and schema
- * name them; filtered searches return only that agent's sessions, for one agent and for several; a rare agent that a
- * global top-K misses is found with the filter; an id that is not indexed is rejected with the real ids and never
- * searched; a connector-level agent list is never widened by a per-search choice.
- *
- * Run: WOMBAT_BINARY=... WOMBAT_QA_DATA_DIR=/tmp/wqa4/data bun scripts/manual-qa/run-qa-wombat-agent-filter.ts
- */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -74,7 +63,6 @@ try {
 	check("the tool description names every id with its session count", indexed.agents.every((a) => description.includes(`${a.id} (${a.sessions} ${a.sessions === 1 ? "session" : "sessions"})`)), description.slice(description.indexOf("Filter")).slice(0, 220));
 	check("the tool schema has an `agents` string list", JSON.stringify(tool?.parameters).includes('"agents"'));
 
-	// Filtered searches return only that agent's sessions.
 	const q = "release patch";
 	for (const mode of ["hybrid"] as const) {
 		const one = await agent.searchSingleDatasourceDocuments("wombat", q, { topK: 10, filters: { agents: [big.id] } });
@@ -83,8 +71,6 @@ try {
 		check(`two agents (${big.id}, ${rare.id}) return only those`, two.results.length > 0 && agentsOf(two.results).every((a) => a === big.id || a === rare.id), agentsOf(two.results).join());
 	}
 
-	// A rare agent is easy to miss in a global top-K. Probe with words from its own sessions (a query no session of that
-	// agent matches has nothing to find, with or without the filter), taken from the real catalog.
 	const sessions = await runJson(["sessions", "--agent", rare.id, "--json", "--limit", "50"]);
 	const probes = sessions.map((row) => String(row.title)).filter((title) => title.trim().length > 0);
 	check(`the catalog has titled ${rare.id} sessions to probe with`, probes.length > 0, `${probes.length} titles`);
@@ -101,14 +87,12 @@ try {
 	}
 	check(`every ${rare.id} title query returns only ${rare.id} sessions with the filter`, probes.length > 0 && foundFiltered === probes.length, `${foundFiltered}/${probes.length}; unfiltered top-10 already had all of them for ${unfilteredHadAll}`);
 
-	// Through the tool: an unknown id is refused with the real ids, a good one searches.
 	const refused = await tool?.execute("qa-1", { query: q, agents: ["claude"] } as never);
 	const refusedText = refused?.content.map((p) => (p.type === "text" ? p.text : "")).join("") ?? "";
 	check("a tool call with an agent that is not indexed is refused with the real ids", refused?.isError === true && indexed.agents.every((a) => refusedText.includes(a.id)), refusedText.slice(0, 160));
 	const good = await tool?.execute("qa-2", { query: q, agents: [big.id.toUpperCase()] } as never);
 	check("a tool call with a valid id (any case) searches only that agent", (good?.details.resultCount ?? 0) > 0 && good?.isError !== true, `${good?.details.resultCount} results`);
 
-	// A connector-level list is never widened.
 	const narrow = agentFor({ agents: [rare.id] });
 	const narrowSpecs = await narrow.searchFilterSpecs("wombat");
 	check("a connector limited to one agent offers only that agent", narrowSpecs[0]?.values.map((v) => v.id).join() === rare.id, narrowSpecs[0]?.values.map((v) => v.id).join());

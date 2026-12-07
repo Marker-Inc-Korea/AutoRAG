@@ -25,7 +25,6 @@ export type Fields = Record<string, FieldValue>;
 export interface CalculatorRequest {
 	readonly operation: string;
 	readonly expression?: string;
-	/** Zone a date or time is read in and shown in; for convert_timezone, the source zone. */
 	readonly timeZone?: string;
 	readonly toTimeZone?: string;
 	readonly date?: string;
@@ -118,7 +117,6 @@ interface Span {
 	readonly seconds: number;
 }
 
-/** Whole calendar months first (day clamped like a calendar), then the days and clock time left over. */
 function calendarSpan(naiveFrom: number, naiveTo: number): Span {
 	const startDay = floorDiv(naiveFrom, MS_PER_DAY);
 	const startClock = naiveFrom - startDay * MS_PER_DAY;
@@ -235,7 +233,6 @@ export function dateAdd(request: CalculatorRequest, clock: Clock): Fields {
 		const result = checkYear(daysFromCivil(c.y, c.m, c.d) + calendarDays);
 		return { date: formatDate(start.days), result: formatDate(result), weekday: weekdayName(result) };
 	}
-	// Calendar units move the wall clock; hours, minutes and seconds then move the timeline.
 	const startMs = instantOf(start, clock.zone);
 	const naive = toNaive(clock.zone, startMs);
 	const day = floorDiv(naive, MS_PER_DAY);
@@ -289,7 +286,6 @@ export function dateInfo(request: CalculatorRequest, clock: Clock): Fields {
 	};
 }
 
-/** Weekdays (Monday to Friday) in all days before `days`, counted from an arbitrary Monday-aligned origin. */
 function weekdaysBefore(days: number): number {
 	const k = days + 3;
 	return floorDiv(k, 7) * 5 + Math.min(mod(k, 7), 5);

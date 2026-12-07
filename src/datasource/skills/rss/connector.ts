@@ -1,36 +1,23 @@
-/**
- * RSS/news connector (issue #1316).
- *
- * Fetches RSS 2.0 / Atom feeds from a trusted, server-configured feed list
- * using the existing `fast-xml-parser` dependency. Feeds are referenced by
- * index in warnings — never by URL — so diagnostics stay opaque. Per-feed
- * failures degrade to warnings; only all feeds failing fails the fetch.
- */
-
 import { XMLParser } from "fast-xml-parser";
 import type { ConnectorDocument, ConnectorFetchResult, DatasourceConnector } from "../../connector.ts";
 import { asArray, asRecord, asString, httpText, parseEpochMs } from "../../http.ts";
 
 export interface RssFeedConfig {
 	readonly url: string;
-	/** Optional category segment inserted into the hierarchy. */
 	readonly category?: string;
 }
 
 export interface RssConnectorOptions {
-	/** Feeds to poll. Required trusted configuration. */
 	readonly feeds?: readonly RssFeedConfig[];
 	readonly timeoutMs?: number;
 	readonly fetchImpl?: typeof fetch;
 	readonly maxDocuments?: number;
 	readonly maxItemsPerFeed?: number;
-	/** Characters kept per item body. Default 20000. */
 	readonly maxContentChars?: number;
 }
 
 const DEFAULT_MAX_DOCUMENTS = 500;
 const DEFAULT_MAX_ITEMS_PER_FEED = 100;
-/** Feeds are often slow static hosts; allow more headroom than API calls. */
 const DEFAULT_FEED_TIMEOUT_MS = 30_000;
 const MAX_CONTENT_CHARS = 20_000;
 const ACCEPT_HEADER = "application/rss+xml, application/atom+xml, application/xml, text/xml";
@@ -164,7 +151,6 @@ function normalizeAtomEntry(raw: unknown): NormalizedItem | undefined {
 	};
 }
 
-/** Extract text from a string node or `{ "#text": … }` attribute node. */
 function textOf(value: unknown): string | undefined {
 	const direct = asString(value);
 	if (direct !== undefined) return direct.trim();

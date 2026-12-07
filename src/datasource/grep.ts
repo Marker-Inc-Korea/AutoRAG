@@ -1,18 +1,3 @@
-/**
- * Exact-match (`grep` / `rg`) engine over parsed datasource mirrors and local archives.
- *
- * Mirrors the local parsed-mirror grep (`src/agent/parsed-mirror-tools.ts`) for configured
- * datasources:
- * - File-backed mirrors (`wombat`, `obsidian`): invokes ripgrep (`rg`) over the parsed
- *   markdown mirror tree (skipping `.minsync/` internals) with a pure-JS fallback when `rg`
- *   is absent.
- * - Read-only SQLite sidecar archives (`telegram`/`telecrawl`, `whatsapp`/`wacrawl`,
- *   `slack`/`slacrawl`, `discord`/`discrawl`, `kakao`/`lazykatok`, `notion`/`notcrawl`,
- *   `mailcrawl` fallback): opens the crawler's local SQLite archive read-only and matches
- *   exact substrings or regexes line by line without invoking embedding or ranking models.
- * - Connector chunk stores (`github`, `github-gist`, `rss`): scans persisted parsed chunks.
- */
-
 import { spawn } from "node:child_process";
 import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
@@ -28,6 +13,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { EvidenceLedger } from "../agent/evidence-ledger.ts";
 import type { SearchDocumentRetrievalTraceResult } from "../agent/search-documents.ts";
+import { pathEnvValue } from "../process/path-env.ts";
 import { datasourceSourcePath, matchesDatasourceScope } from "./scope.ts";
 import type { DatasourceGrepHit, DatasourceGrepOptions, DatasourceSkill } from "./types.ts";
 
@@ -44,9 +30,7 @@ export interface DirectoryGrepOptions {
 	readonly context?: number;
 	readonly limit?: number;
 	readonly maxPerFile?: number;
-	/** File extension filter (default `.md`). */
 	readonly extension?: string;
-	/** Relative directory names to skip (default `[".minsync"]`). */
 	readonly skipDirs?: readonly string[];
 	readonly rgPath?: string;
 	readonly signal?: AbortSignal;
@@ -54,7 +38,6 @@ export interface DirectoryGrepOptions {
 
 export interface DirectoryGrepMatch {
 	readonly absPath: string;
-	/** Forward-slash path relative to `rootDir`. */
 	readonly relPath: string;
 	readonly lineNumber: number;
 	readonly lineEnd: number;
@@ -62,14 +45,12 @@ export interface DirectoryGrepMatch {
 	readonly snippet: string;
 }
 
-/** Compile a user/model grep pattern (literal or regex) into a JS RegExp. */
 export function compileGrepPattern(pattern: string, options?: { literal?: boolean; ignoreCase?: boolean }): RegExp {
 	if (pattern.length === 0) throw new Error("grep pattern must not be empty");
 	const source = options?.literal ? pattern.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&") : pattern;
 	return new RegExp(source, options?.ignoreCase ? "i" : "");
 }
 
-/** Escape a literal string for SQLite `LIKE ? ESCAPE '\'`. */
 export function escapeSqlLike(literal: string): string {
 	return literal.replace(/[\\%_]/gu, "\\$&");
 }
@@ -107,7 +88,9 @@ function openReadOnlySqlite(dbPath: string): DatabaseSync | undefined {
 export function resolveRipgrepBinaryForDatasource(override?: string): string | undefined {
 	if (override !== undefined) return existsSync(override) ? override : undefined;
 	const names = process.platform === "win32" ? ["rg.exe", "rg"] : ["rg"];
-	const pathEntries = (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":").filter(Boolean);
+	const pathEntries = (pathEnvValue(process.env) ?? "")
+		.split(process.platform === "win32" ? ";" : ":")
+		.filter(Boolean);
 	for (const dir of pathEntries) {
 		for (const name of names) {
 			const candidate = join(dir, name);
@@ -120,9 +103,7 @@ export function resolveRipgrepBinaryForDatasource(override?: string): string | u
 			const candidate = join(piBinDir, name);
 			if (isRegularFile(candidate)) return candidate;
 		}
-	} catch {
-		// Ignore when pi agent dir cannot be resolved.
-	}
+	} catch {}
 	return undefined;
 }
 
@@ -137,7 +118,6 @@ function decodeRgText(data: RgTextField | undefined): string {
 	return "";
 }
 
-/** Extract surrounding lines around 1-based `lineNumber` from a pre-split lines array. */
 export function sliceContextLines(
 	lines: readonly string[],
 	lineNumber: number,
@@ -156,10 +136,6 @@ export function sliceContextLines(
 	};
 }
 
-/**
- * Search a directory of parsed markdown files with ripgrep (`rg`), falling back to a pure-JS
- * walker when `rg` is not installed. Always skips `.minsync` internal directories.
- */
 export async function grepDirectoryWithRipgrep(options: DirectoryGrepOptions): Promise<DirectoryGrepMatch[]> {
 	if (options.signal?.aborted) throw new Error("Operation aborted");
 	if (options.pattern.length === 0 || !isDirectoryPath(options.rootDir)) return [];
@@ -264,7 +240,6 @@ export async function grepDirectoryWithRipgrep(options: DirectoryGrepOptions): P
 		});
 	});
 
-	// Deterministic file+line ordering + optional context slicing.
 	rawRows.sort((a, b) => a.relPath.localeCompare(b.relPath) || a.lineNumber - b.lineNumber);
 	const fileLinesCache = new Map<string, readonly string[]>();
 	return rawRows.map((row) => {
@@ -369,10 +344,6 @@ function grepDirectoryJs(
 	return matches;
 }
 
-/**
- * Match lines inside a single text body (e.g. a chat message, email chunk, or Notion block)
- * and return up to `maxMatches` line-level snippets with optional surrounding context lines.
- */
 export function matchLinesInText(
 	text: string,
 	matcher: RegExp,
@@ -404,11 +375,6 @@ export function matchLinesInText(
 	return out;
 }
 
-/**
- * Read-only SQLite sidecar grep for `notcrawl` (`~/.notcrawl/notcrawl.db`):
- * scans live pages (`pages.alive = 1`) and blocks (`blocks.alive = 1`) directly
- * without spawning `notcrawl` or relying on FTS5 tokenization.
- */
 export function grepNotcrawlArchive(options: {
 	readonly dbPath: string;
 	readonly datasourceId: string;
@@ -533,10 +499,6 @@ export function grepNotcrawlArchive(options: {
 	}
 }
 
-/**
- * Read-only SQLite sidecar grep for `mailcrawl`'s `archive.sqlite` when the installed
- * `mailcrawl` CLI predates the `mailcrawl grep` subcommand (or as a fast zero-spawn path).
- */
 export function grepMailcrawlArchiveSqlite(options: {
 	readonly dbPath: string;
 	readonly datasourceId: string;
@@ -682,12 +644,6 @@ export type DatasourceGrepTarget =
 	| { readonly kind: "all"; readonly skills: readonly DatasourceSkill[] }
 	| { readonly kind: "single"; readonly skill: DatasourceSkill; readonly scope: string };
 
-/**
- * Determine whether a `grep` tool `path` argument addresses a configured datasource virtual path:
- * - `/datasources` or `/datasources/` -> grep across every configured datasource supporting `grep()`
- * - `/<datasourceId>` or `/<datasourceId>/...` -> grep that connection with the full path as `scope`
- * Returns `undefined` for ordinary OS paths so local/mirror grep handles them unchanged.
- */
 export function resolveDatasourceGrepTarget(
 	requestedPath: string | undefined,
 	skills: readonly DatasourceSkill[],
@@ -712,7 +668,6 @@ export function resolveDatasourceGrepTarget(
 	return { kind: "single", skill: matched, scope: normalized };
 }
 
-/** Run `grep` across one or more datasource skills, respecting the overall `limit`. */
 export async function grepDatasourceSkills(
 	skills: readonly DatasourceSkill[],
 	pattern: string,
@@ -759,7 +714,6 @@ export interface FormattedDatasourceGrepResult {
 	readonly truncated?: boolean;
 }
 
-/** Format datasource exact-grep hits and register each hit in the run's EvidenceLedger as `[eN]`. */
 export function formatDatasourceGrepOutput(
 	hits: readonly DatasourceGrepHit[],
 	ledger: EvidenceLedger | undefined,

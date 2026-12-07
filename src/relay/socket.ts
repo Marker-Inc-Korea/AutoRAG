@@ -9,7 +9,6 @@ export interface RelayUrlOptions {
 	readonly platform: string;
 	readonly gatewayId?: string;
 	readonly identity: KeyPair;
-	/** Also send the token as `?token=` for runtimes whose WebSocket cannot set headers. Off by default: URLs get logged. */
 	readonly tokenInQuery?: boolean;
 }
 

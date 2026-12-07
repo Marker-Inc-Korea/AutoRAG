@@ -8,7 +8,6 @@ const peerSchema = z.object({
 	gatewayId: z.string().optional(),
 });
 
-/** Set by the relay itself on `/mcp` calls it authenticated with an OAuth grant; never derived from HTTP headers. */
 const principalSchema = z.object({
 	kind: z.literal("oauth-grant"),
 	grantId: z.string(),
@@ -89,7 +88,6 @@ export interface TunnelHttpRequest {
 	readonly path: string;
 	readonly headers: Readonly<Record<string, string>>;
 	readonly body?: string;
-	/** Present only when the relay authenticated the caller (an AI app's OAuth grant for this machine). */
 	readonly principal?: RelayPrincipal;
 }
 
@@ -109,7 +107,6 @@ export interface WebSocketLike {
 	close(): void;
 }
 
-/** Returns `undefined` for frames that are not valid relay messages; the relay is untrusted input. */
 export function parseRelayMessage(data: unknown): RelayWire | undefined {
 	if (typeof data !== "string") return undefined;
 	try {

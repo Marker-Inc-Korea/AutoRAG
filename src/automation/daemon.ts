@@ -14,7 +14,6 @@ import { runRule } from "./dispatch.ts";
 import type { AutomationRunRecord } from "./run.ts";
 
 export const DEFAULT_MAX_RUNS_PER_MINUTE = 20;
-/** An agent run costs model calls, so a rule that starts agents trips the self-trigger breaker sooner. */
 export const DEFAULT_MAX_AGENT_RUNS_PER_MINUTE = 6;
 const RUNAWAY_WINDOW_MS = 60_000;
 const CONFIG_POLL_INTERVAL_MS = 1000;
@@ -57,7 +56,6 @@ export interface AutomationDaemonOptions {
 	readonly runner?: AutomationRunner;
 	readonly maxRunsPerMinute?: number;
 	readonly watchConfigFile?: boolean;
-	/** Verify create/update targets exist as regular files before firing (defaults to true for the real watcher). */
 	readonly verifyRegularFiles?: boolean;
 	readonly onRun?: (automation: Automation, record: AutomationRunRecord) => void;
 	readonly onError?: (message: string) => void;
@@ -192,7 +190,6 @@ function createRuleScheduler(deps: {
 
 			const prev = pending.get(ev.path);
 			if (prev?.type === "create" && ev.type === "update") {
-				// Keep as create: a newly written file flushed in chunks is still a creation.
 			} else if (prev?.type === "create" && ev.type === "delete") {
 				pending.delete(ev.path);
 				continue;

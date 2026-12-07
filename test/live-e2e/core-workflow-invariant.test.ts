@@ -177,8 +177,6 @@ describe("live-e2e core workflow invariants", () => {
 		expect(options.workspacePath).toBe(workspace);
 		expect(options.searchPaths).toEqual([join(root, "corpus")]);
 		expect(options.workspacePath).not.toBe(root);
-		// The corpus root is immutable fixture state: jikji must never run against it.
-		expect(options.jikji).toBe(false);
 		// AutoRAG owns no embedding model: MinSync's native Qwen3 is the only local embedder, and the live
 		// lane may install MinSync because the run is the one place a daemon is allowed to start.
 		expect(options.minSync).toMatchObject({

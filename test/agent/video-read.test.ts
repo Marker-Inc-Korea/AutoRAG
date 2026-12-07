@@ -388,7 +388,6 @@ describe.skipIf(!haveFfmpeg)("AutoRAGAgent session reading a video range", () =>
 			workspacePath: workspace,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
-			jikji: false,
 			jev: { backend: jev },
 		});
 		try {

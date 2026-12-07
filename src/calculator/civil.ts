@@ -1,4 +1,3 @@
-/** Proleptic Gregorian calendar arithmetic on whole days since 1970-01-01. No time zones, no `Date`. */
 export const MS_PER_DAY = 86_400_000;
 export const MIN_YEAR = 1;
 export const MAX_YEAR = 9999;
@@ -35,7 +34,6 @@ export function isRealDate(y: number, m: number, d: number): boolean {
 	return y >= MIN_YEAR && y <= MAX_YEAR && m >= 1 && m <= 12 && d >= 1 && d <= daysInMonth(y, m);
 }
 
-/** Days since 1970-01-01 (Howard Hinnant's days_from_civil). */
 export function daysFromCivil(y: number, m: number, d: number): number {
 	const shifted = m <= 2 ? y - 1 : y;
 	const era = floorDiv(shifted, 400);
@@ -60,7 +58,6 @@ export function civilFromDays(days: number): Civil {
 	return { y: yearOfEra + era * 400 + (m <= 2 ? 1 : 0), m, d };
 }
 
-/** 1 = Monday … 7 = Sunday. 1970-01-01 was a Thursday. */
 export function isoWeekday(days: number): number {
 	return mod(days + 3, 7) + 1;
 }
@@ -74,7 +71,6 @@ function weeksInIsoYear(y: number): 52 | 53 {
 	return p(y) === 4 || p(y - 1) === 3 ? 53 : 52;
 }
 
-/** ISO 8601 week date, e.g. `2026-W45-7`. */
 export function isoWeekDate(days: number): string {
 	const c = civilFromDays(days);
 	const weekday = isoWeekday(days);
@@ -90,7 +86,6 @@ export function isoWeekDate(days: number): string {
 	return `${pad(year, 4)}-W${pad(week)}-${weekday}`;
 }
 
-/** Adds calendar months, clamping the day to the end of a shorter month (Jan 31 + 1 month = Feb 28). */
 export function addMonths(c: Civil, months: number): Civil {
 	const index = c.y * 12 + (c.m - 1) + months;
 	const y = floorDiv(index, 12);

@@ -91,11 +91,11 @@ describe("SearchProgressTracker", () => {
 		const tracker = new SearchProgressTracker(clock().now);
 		tracker.begin("q");
 		await expect(
-			tracker.track("jikji", "Jikji", Promise.reject(new Error("jikji exited 2: database is locked"))),
+			tracker.track("fsearch", "FSearch", Promise.reject(new Error("fsearch exited 2: database is locked"))),
 		).rejects.toThrow("database is locked");
 		expect(tracker.snapshot().steps[0]).toMatchObject({
 			status: "failed",
-			detail: "jikji exited 2: database is locked",
+			detail: "fsearch exited 2: database is locked",
 		});
 	});
 
@@ -193,7 +193,14 @@ describe("renderSearchProgress", () => {
 						endedAt: 1_000,
 					},
 					{ id: "minsync", label: "MinSync semantic search", status: "running", startedAt: 1_000 },
-					{ id: "jikji", label: "Jikji", status: "failed", detail: "exit 2", startedAt: 1_000, endedAt: 2_000 },
+					{
+						id: "fsearch",
+						label: "FSearch",
+						status: "failed",
+						detail: "exit 2",
+						startedAt: 1_000,
+						endedAt: 2_000,
+					},
 				],
 			}),
 			4_000,
@@ -205,7 +212,7 @@ describe("renderSearchProgress", () => {
 		expect(lines.slice(1)).toEqual([
 			"  ✓ Routing the question — local · 1s",
 			`  ${frame} MinSync semantic search · 3s`,
-			"  ✗ Jikji — exit 2 · 1s",
+			"  ✗ FSearch — exit 2 · 1s",
 		]);
 	});
 

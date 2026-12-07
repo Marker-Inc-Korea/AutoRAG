@@ -51,16 +51,10 @@ export interface DiscrawlSkillOptions {
 	readonly lastIndexedAt?: number;
 	readonly embeddingModel?: string;
 	readonly defaultMode?: DiscrawlSearchMode;
-	/** Max messages embedded per index pass. Undefined drains the whole backlog. */
 	readonly embedLimit?: number;
 	readonly channelIds?: readonly string[];
 	readonly channelNames?: readonly string[];
-	/** Optional lexical-only sidecar. Its archive path is discovered through native status when omitted. */
 	readonly sidecar?: DiscrawlSidecarOptions;
-	/**
-	 * Saves attachments right after each successful import, while Discord's 24-hour signed links still work.
-	 * Built by default (`connector.downloadAttachments: false` disables it); absent means attachments are not downloaded.
-	 */
 	readonly attachments?: DiscordAttachmentSyncer;
 }
 
@@ -70,17 +64,6 @@ const DEFAULT_INSTANCE_ID = "default";
 const DEFAULT_POLLING_INTERVAL_MS = 15 * 60 * 1000;
 const DEFAULT_DISCORD_TAGS = ["discord", "chat", "pii"] as const;
 
-/**
- * Discord datasource skill backed by the external `discrawl` CLI.
- *
- * Mirrors the lazykatok model: the CLI owns the archive, the FTS5 index, and the
- * vector index; an optional read-only sidecar adds BM25 lexical ranking. AutoRAG never calls
- * the Discord API itself and never reads the Discord Desktop cache directly.
- *
- * `index()` runs the CLI's two-phase pipeline — `sync` (incremental, cursor
- * based) then `embed` (drains the embedding queue) — so a poll costs work
- * proportional to what changed rather than to archive size.
- */
 export class DiscrawlSkill implements DatasourceSkill {
 	private readonly client: DiscrawlSkillClient;
 	private readonly instanceId: string;
@@ -234,11 +217,6 @@ export class DiscrawlSkill implements DatasourceSkill {
 		};
 	}
 
-	/**
-	 * One method per query. Hybrid is the default and already degrades to FTS inside the single
-	 * `discrawl search` call when embeddings are unavailable, so FTS and semantic are not registered
-	 * beside it; an operator who pins `defaultMode` to `fts` or `semantic` gets exactly that mode.
-	 */
 	retrievalMethods(): readonly RetrievalMethod[] {
 		const options = { client: this.client, instanceId: this.instanceId, tags: this.tags };
 		const hybrid = new DiscrawlHybridMethod(options);
@@ -269,12 +247,10 @@ export class DiscrawlSkill implements DatasourceSkill {
 		];
 	}
 
-	/** Release the optional sidecar without changing the native archive. */
 	close(): void {
 		this.sidecar?.close();
 	}
 
-	/** Exact substring/regex grep directly over the read-only discrawl SQLite archive via sidecar. */
 	async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
 		if (this.sidecar === undefined || pattern.length === 0) return [];
 		options?.signal?.throwIfAborted();
@@ -387,7 +363,6 @@ export class DiscrawlSkill implements DatasourceSkill {
 		};
 	}
 
-	/** Best effort: a failed or expired download never fails the index, and messages stay searchable. */
 	private async downloadAttachments(
 		attachments: DiscordAttachmentSyncer,
 		signal?: AbortSignal,
@@ -458,11 +433,6 @@ export class DiscrawlSkill implements DatasourceSkill {
 		return undefined;
 	}
 
-	/**
-	 * English-only embedders map non-English text into one narrow similarity
-	 * band, so semantic search degrades to noise without ever erroring. Surfacing
-	 * it as a diagnostic keeps that failure visible. See AutoRAG issue #1414.
-	 */
 	private englishOnlyModelDiagnostic(embeddingModel: string): DatasourceDiagnostic | undefined {
 		if (!ENGLISH_ONLY_EMBEDDING_MODELS.has(embeddingModel.toLowerCase())) return undefined;
 		return {

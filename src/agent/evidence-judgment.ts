@@ -2,32 +2,13 @@ import { check, type Question, type Verdict } from "jev-use";
 import { EVIDENCE_SUPPORT_THRESHOLD } from "../memory/judged-evidence.ts";
 import type { JevJudge } from "./jev-extension.ts";
 
-/**
- * Retrieval memory stores only evidence that really supports the answer, so
- * every cited piece is put back to Jev: does this evidence support the
- * sentence it backs, and is answering the user's question impossible to trust
- * without it? One batched call covers all of a run's evidence at once.
- *
- * The judgment is scoped per evidence and never merges units: a run can cite
- * one result with several evidence pieces, each backing a different sentence,
- * and only some of them needed.
- */
-
-/** One evidence a final answer cites. */
 export interface EvidenceJudgmentUnit {
-	/** Unique within one call, e.g. `${resultNumber}:${stableEvidenceId}`. */
 	readonly id: string;
-	/** The cited result [n] this evidence backs. */
 	readonly resultNumber: number;
-	/** That result's title. */
 	readonly title: string;
-	/** That result's summary. */
 	readonly summary: string;
-	/** The query that surfaced the evidence. */
 	readonly searchQuery: string;
-	/** Retrieval method that surfaced it. */
 	readonly method: string;
-	/** The evidence text. */
 	readonly excerpt: string;
 }
 
@@ -38,36 +19,21 @@ export interface EvidenceJudgmentInput {
 }
 
 export interface EvidenceJudgment {
-	/** Jev's P(evidence supports the question), per unit id, for every unit Jev answered. */
 	readonly probabilities: Readonly<Record<string, number>>;
-	/** Unit ids with probability >= {@link EVIDENCE_SUPPORT_THRESHOLD}, in input order. */
 	readonly kept: readonly string[];
-	/** Set when Jev gave no usable verdict for ANY unit (judge threw, or no numeric verdicts); verbatim error / hint text. Absent when Jev decided. */
 	readonly fallbackReason?: string;
 }
 
-/** Jev question id of one evidence support check. */
 export const EVIDENCE_QUESTION_ID_PREFIX = "evidence:";
 
-/** Jev question id of the support check for one evidence unit. */
 export function evidenceQuestionId(unitId: string): string {
 	return `${EVIDENCE_QUESTION_ID_PREFIX}${unitId}`;
 }
 
-/** Kept fallback wording when Jev answered, but with no usable number. */
 const NO_VERDICT_FALLBACK = "Jev returned no usable evidence verdict.";
 
-/**
- * Evidence text longer than this cannot add discrimination to a single yes/no
- * and would crowd the batch, so it is bounded.
- */
 const MAX_EVIDENCE_CHARACTERS = 1500;
 
-/**
- * The shared instruction in the state. It keeps every question honest: the
- * full answer is context for the judge, not the thing being judged, because a
- * correct-sounding neighbor sentence must not lift an unrelated evidence.
- */
 const STATE_INSTRUCTION = [
 	"Each question asks whether one piece of evidence really supports answering the user's question.",
 	"Judge only that evidence against the sentence it backs; the full answer is shown for reference only.",
@@ -90,12 +56,6 @@ const SENTENCE_TERMINATORS: Record<string, true> = {
 	"？": true,
 };
 
-/**
- * The sentences/lines of `answer` that cite result `number` with a bracketed
- * `[number]` marker (not a markdown link `[n](...)`). Splits on sentence
- * terminators followed by whitespace or end, so Korean and English bullet
- * lists both survive, and dedupes so one sentence backs a result once.
- */
 export function answerSentencesCiting(answer: string, number: number): string[] {
 	const marker = `[${number}]`;
 	const seen = new Set<string>();
@@ -111,7 +71,6 @@ export function answerSentencesCiting(answer: string, number: number): string[] 
 	return cited;
 }
 
-/** Split one line into sentences, keeping each terminator with its sentence. */
 function splitSentences(line: string): string[] {
 	const sentences: string[] = [];
 	let start = 0;
@@ -127,7 +86,6 @@ function splitSentences(line: string): string[] {
 	return sentences;
 }
 
-/** True when the sentence cites the result, skipping `[n](...)` markdown-link markers. */
 function citesResult(sentence: string, marker: string): boolean {
 	let index = sentence.indexOf(marker);
 	while (index !== -1) {
@@ -169,11 +127,6 @@ function evidenceQuestion(unit: EvidenceJudgmentUnit, input: EvidenceJudgmentInp
 	};
 }
 
-/**
- * Ask Jev, in one batched call, whether each cited evidence supports its backed
- * sentence. Never throws: a rejecting judge keeps nothing and reports why, and
- * a unit Jev left unanswered is simply absent from `probabilities`.
- */
 export async function judgeEvidence(judge: JevJudge, input: EvidenceJudgmentInput): Promise<EvidenceJudgment> {
 	if (input.units.length === 0) return { probabilities: {}, kept: [] };
 	let verdicts: readonly Verdict[];
