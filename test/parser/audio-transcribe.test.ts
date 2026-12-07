@@ -210,9 +210,17 @@ describe("audioParse config normalization", () => {
 			vad: { enabled: true },
 		});
 		expect(audioTranscriptionModelsFor("local").map((m) => m.id)).toEqual([
+			"openai/whisper-small",
 			"openai/whisper-base",
 			"openai/whisper-tiny",
 		]);
+		expect(normalizeAudioParseConfig({ provider: "local", model: "openai/whisper-base" })).toEqual({
+			enabled: true,
+			provider: LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
+			model: "openai/whisper-base",
+			includeVideo: true,
+			vad: { enabled: true },
+		});
 
 		const resolved = resolveAudioParserOptions({
 			audioParse: { provider: "local", device: "metal" },
@@ -227,7 +235,7 @@ describe("audioParse config normalization", () => {
 			kind: "transcribe" as const,
 			model: DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
 			dimension: 0,
-			instance: "openai-whisper-base-transcribe-abc",
+			instance: "openai-whisper-small-transcribe-abc",
 			started: true,
 		}));
 		const fetchMock = vi.fn(

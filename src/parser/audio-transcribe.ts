@@ -9,7 +9,8 @@ import { type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
 export const DEFAULT_AUDIO_TRANSCRIPTION_MODEL = DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID;
 export const LOCAL_AUDIO_TRANSCRIPTION_PROVIDER = "local";
-export const DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL = "openai/whisper-base";
+export const DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL = "openai/whisper-small";
+export const LOCAL_WHISPER_BASE_MODEL = "openai/whisper-base";
 export const DEFAULT_LOCAL_AUDIO_MAX_CHUNK_SEC = 28;
 export const DEFAULT_LOCAL_AUDIO_CONCURRENCY = 1;
 export const DEFAULT_LOCAL_AUDIO_IDLE_TIMEOUT_SEC = 300;
@@ -38,6 +39,11 @@ export const AUDIO_TRANSCRIPTION_PROVIDERS: Readonly<Record<string, AudioTranscr
 		defaultBaseUrl: "",
 		requiresApiKey: false,
 		models: [
+			{
+				provider: LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
+				id: "openai/whisper-small",
+				label: "Whisper Small (244M, Local)",
+			},
 			{
 				provider: LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
 				id: "openai/whisper-base",

@@ -5,7 +5,7 @@ import { resolveUserHome } from "../config/home.ts";
 import { pathEnvValue } from "../process/path-env.ts";
 
 export const DEFAULT_DAEMON_MODEL = "google/embeddinggemma-2";
-export const DEFAULT_TRANSCRIBE_MODEL = "openai/whisper-base";
+export const DEFAULT_TRANSCRIBE_MODEL = "openai/whisper-small";
 
 export type DaemonKind = "dense" | "sparse" | "multimodal" | "late" | "transcribe";
 
