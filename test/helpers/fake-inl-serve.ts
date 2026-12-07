@@ -1,4 +1,4 @@
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface FakeServeOptions {
@@ -74,4 +74,20 @@ server.listen(0, "127.0.0.1", () => {
 	writeFileSync(binaryPath, script);
 	chmodSync(binaryPath, 0o755);
 	return binaryPath;
+}
+
+/** Write an `inl` executable for a child launched in the supplied temporary working directory. */
+export function writeFakeInlExecutable(
+	directory: string,
+	cwd: string,
+	options: Omit<FakeServeOptions, "name">,
+): string {
+	if (process.platform !== "win32") return writeFakeInlServe(directory, options);
+
+	// Node runs `serve` as its entry point when Windows launches `inl.exe serve ...`.
+	const executable = join(directory, "inl.exe");
+	const script = writeFakeInlServe(directory, { ...options, name: "daemon.cjs" });
+	copyFileSync(process.execPath, executable);
+	writeFileSync(join(cwd, "serve"), `process.argv.splice(2, 0, "serve"); require(${JSON.stringify(script)});\n`);
+	return executable;
 }
