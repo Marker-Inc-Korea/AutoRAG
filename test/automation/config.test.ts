@@ -119,6 +119,30 @@ describe("matchesAutomation", () => {
 		expect(matchesAutomation(automation, dir, { type: "create", path: join(dir, "in", "r.pdf") })).toBe(true);
 	});
 
+	it("excludes events from inside macOS package bundles by default", () => {
+		const dir = watched();
+		const automation = only({ id: "a", paths: [dir], run: ["x"] });
+		for (const rel of [
+			"Install League of Legends.app/Contents/MacOS/RiotClientServices",
+			"sub/CozyClay.app/Contents/Info.plist",
+			"Installer.pkg/Contents/Archive.bom",
+			"Suite.mpkg/Contents/distribution.dist",
+			"Driver.bundle/Contents/MacOS/driver",
+			"Core.framework/Versions/A/Core",
+			"Audio.plugin/Contents/Info.plist",
+			"Share.appex/Contents/MacOS/Share",
+			"Helper.xpc/Contents/MacOS/Helper",
+			"Legacy.kext/Contents/Info.plist",
+			"Photos.photoslibrary/database/Photos.sqlite",
+			"archive.zip.download/archive.zip",
+		]) {
+			expect(matchesAutomation(automation, dir, { type: "create", path: join(dir, rel) }), rel).toBe(false);
+		}
+		expect(matchesAutomation(automation, dir, { type: "create", path: join(dir, "report.pdf") })).toBe(true);
+		expect(matchesAutomation(automation, dir, { type: "create", path: join(dir, "Installer.app") })).toBe(true);
+		expect(matchesAutomation(automation, dir, { type: "create", path: join(dir, "unzipped", "a.png") })).toBe(true);
+	});
+
 	it("never matches the root itself or paths outside it", () => {
 		const dir = watched();
 		const automation = only({ id: "a", paths: [dir], run: ["x"] });

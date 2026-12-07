@@ -202,7 +202,7 @@ export function createManageAutomationsTool(
 		name: MANAGE_AUTOMATIONS_TOOL_NAME,
 		label: "Manage Automations",
 		description:
-			"Create, list, change, delete, and test file-triggered automations, and start or stop the background daemon that runs them. A rule watches folders and runs a command or agent when files are created, updated, or deleted there; changed files arrive on stdin as JSON [{type, path}]. Never let a rule write outputs inside a watched folder unless `exclude` covers those outputs (self-triggering rules are disabled after 20 runs/min).",
+			"Create, list, change, delete, and test file-triggered automations, and start or stop the background daemon that runs them. A rule watches folders and runs a command or agent when files are created, updated, or deleted there; changed files arrive on stdin as JSON [{type, path}]. Never let a rule write outputs inside a watched folder unless `exclude` covers those outputs (self-triggering rules are disabled after 20 runs/min). Never move, rename, or modify files inside macOS package bundles (.app, .pkg, .bundle, .framework, .plugin, .photoslibrary, .download).",
 		parameters: manageAutomationsSchema,
 		async execute(_toolCallId, params): Promise<AgentToolResult<ManageAutomationsDetails>> {
 			const { action } = params;
