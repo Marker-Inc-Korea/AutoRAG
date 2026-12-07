@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -199,5 +199,45 @@ describe("ensureInlDaemon", () => {
 		await expect(
 			ensureInlDaemon({ home, launcher: { path: join(bin, "missing") }, env: { ...process.env, HOME: home } }),
 		).rejects.toBeInstanceOf(InlDaemonError);
+	});
+
+	it("requires inl (not minsync) for transcribe daemons and passes --transcribe/--device/--dtype", async () => {
+		const minsyncOnly = join(bin, "minsync");
+		writeFileSync(minsyncOnly, "#!/bin/sh\nexit 0\n");
+		chmodSync(minsyncOnly, 0o755);
+		await expect(
+			ensureInlDaemon({
+				home,
+				kind: "transcribe",
+				env: { ...isolatedEnv(), PATH: bin },
+			}),
+		).rejects.toThrow(/`inl` is not on PATH/);
+
+		const argsLog = join(home, "inl-args.txt");
+		const fakeInl = join(bin, "inl");
+		writeFileSync(fakeInl, `#!/bin/sh\nprintf '%s\\n' "$@" > "${argsLog}"\nexit 1\n`);
+		chmodSync(fakeInl, 0o755);
+		await expect(
+			ensureInlDaemon({
+				home,
+				kind: "transcribe",
+				model: "openai/whisper-base",
+				device: "ort",
+				dtype: "int8",
+				env: { ...isolatedEnv(), PATH: bin },
+				readyTimeoutMs: 5_000,
+			}),
+		).rejects.toBeInstanceOf(InlDaemonError);
+		const passed = readFileSync(argsLog, "utf8").trim().split("\n");
+		expect(passed).toEqual([
+			"serve",
+			"--transcribe",
+			"--model",
+			"openai/whisper-base",
+			"--device",
+			"ort",
+			"--dtype",
+			"int8",
+		]);
 	});
 });

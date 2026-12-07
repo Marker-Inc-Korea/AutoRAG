@@ -5,12 +5,19 @@ import {
 	type AudioVadOptions,
 	audioTranscriptionProviderSpec,
 	createHttpAudioTranscriber,
+	createLocalInlAudioTranscriber,
+	DEFAULT_LOCAL_AUDIO_CONCURRENCY,
+	DEFAULT_LOCAL_AUDIO_MAX_CHUNK_SEC,
+	DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
+	LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
 } from "../parser/audio-transcribe.ts";
 
 export interface AudioParseAgentOptions {
 	readonly enabled?: boolean;
 	readonly provider?: string;
 	readonly model?: string;
+	readonly device?: string;
+	readonly dtype?: string;
 	readonly baseUrl?: string;
 	readonly apiKeyEnv?: string;
 	readonly language?: string;
@@ -30,6 +37,35 @@ export function resolveAudioParserOptions(params: {
 
 	const env = params.env ?? process.env;
 	const explicitProvider = cfg.provider?.trim();
+
+	if (explicitProvider === LOCAL_AUDIO_TRANSCRIPTION_PROVIDER || explicitProvider === "inl") {
+		const model = cfg.model?.trim() || DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL;
+		const transcriber = cfg.baseUrl
+			? createHttpAudioTranscriber({
+					baseUrl: cfg.baseUrl,
+					model,
+				})
+			: createLocalInlAudioTranscriber({
+					model,
+					...(cfg.device !== undefined ? { device: cfg.device } : {}),
+					...(cfg.dtype !== undefined ? { dtype: cfg.dtype } : {}),
+					env,
+				});
+		const vad: AudioVadOptions = {
+			...cfg.vad,
+			maxChunkSec: cfg.vad?.maxChunkSec ?? DEFAULT_LOCAL_AUDIO_MAX_CHUNK_SEC,
+		};
+		return {
+			transcriber,
+			model,
+			...(cfg.language !== undefined ? { language: cfg.language } : {}),
+			...(cfg.includeVideo !== undefined ? { includeVideo: cfg.includeVideo } : {}),
+			vad,
+			concurrency: cfg.concurrency ?? DEFAULT_LOCAL_AUDIO_CONCURRENCY,
+			...(cfg.maxDurationSec !== undefined ? { maxDurationSec: cfg.maxDurationSec } : {}),
+			env,
+		};
+	}
 
 	let provider: string;
 	let apiKey: string | undefined;

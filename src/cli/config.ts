@@ -57,6 +57,10 @@ import {
 	SUPPORTED_MINSYNC_BM25_LANGUAGES,
 } from "../minsync/index.ts";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
+import {
+	DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
+	LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
+} from "../parser/audio-transcribe.ts";
 import { configureSecretRedaction, type SecretRedactionSettings } from "../privacy/index.ts";
 import {
 	OPENROUTER_PROVIDER_ID,
@@ -1823,7 +1827,7 @@ export function normalizeAudioParseConfig(raw: unknown, path = "audioParse"): Au
 	const obj = raw as Record<string, unknown>;
 	const enabled = obj.enabled === undefined ? true : Boolean(obj.enabled);
 	if (!enabled) return false;
-	const provider =
+	const rawProvider =
 		obj.provider === undefined
 			? undefined
 			: typeof obj.provider === "string" && obj.provider.trim() !== ""
@@ -1831,9 +1835,14 @@ export function normalizeAudioParseConfig(raw: unknown, path = "audioParse"): Au
 				: (() => {
 						throw new ConfigError(`Config field '${path}.provider' must be a non-empty string`);
 					})();
+	const provider = rawProvider === "inl" ? LOCAL_AUDIO_TRANSCRIPTION_PROVIDER : rawProvider;
+	const defaultModel =
+		provider === LOCAL_AUDIO_TRANSCRIPTION_PROVIDER
+			? DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL
+			: DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID;
 	const model =
 		obj.model === undefined
-			? DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID
+			? defaultModel
 			: typeof obj.model === "string" && obj.model.trim() !== ""
 				? obj.model.trim()
 				: (() => {
@@ -1852,6 +1861,8 @@ export function normalizeAudioParseConfig(raw: unknown, path = "audioParse"): Au
 		enabled: true,
 		...(provider !== undefined ? { provider } : {}),
 		model,
+		...(typeof obj.device === "string" && obj.device.trim() !== "" ? { device: obj.device.trim() } : {}),
+		...(typeof obj.dtype === "string" && obj.dtype.trim() !== "" ? { dtype: obj.dtype.trim() } : {}),
 		...(typeof obj.baseUrl === "string" && obj.baseUrl.trim() !== "" ? { baseUrl: obj.baseUrl.trim() } : {}),
 		...(typeof obj.apiKeyEnv === "string" && obj.apiKeyEnv.trim() !== "" ? { apiKeyEnv: obj.apiKeyEnv.trim() } : {}),
 		...(typeof obj.language === "string" && obj.language.trim() !== "" ? { language: obj.language.trim() } : {}),
