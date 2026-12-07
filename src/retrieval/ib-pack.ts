@@ -617,8 +617,10 @@ function selectSubmodularKnapsack(
 		for (let i = 0; i < n; i++) {
 			if (used[i]) continue;
 			const sim = simhashSimilarity(candidates[i]!.simhash, win.simhash);
-			if (sim > bestSim[i]!) {
-				bestSim[i] = sim;
+			const sameDoc = candidates[i]!.docId === win.docId;
+			const effSim = sameDoc ? sim : sim >= 0.96 ? sim : Math.min(sim, params.simDedup - 0.05);
+			if (effSim > bestSim[i]!) {
+				bestSim[i] = effSim;
 				bestDupSlot[i] = winSlot;
 			}
 		}
@@ -824,7 +826,7 @@ export function compressGrepHits(
 			docDecay: 10,
 			aspectWeight: 1.6,
 			relGateRatio: 0.2,
-			simDedup: 0.94,
+			simDedup: 1.01,
 			entropyNorm: 0.8,
 		});
 
@@ -946,14 +948,14 @@ export function compressGrepHits(
 				chunkIndex: u.docRank,
 			}));
 
-			const pivotBudget = nDocs > pivotDocs ? Math.floor(mainBudget * 0.7) : mainBudget;
+			const pivotBudget = nDocs > pivotDocs ? Math.floor(mainBudget * 0.7) : Math.floor(mainBudget * 0.82);
 			const chosen = selectSubmodularKnapsack(subCands, scidf, pivotBudget, {
 				gamma: 0.2,
 				costFloor: 28,
-				docDecay: 0.4,
+				docDecay: 0.55,
 				aspectWeight: 1.5,
 				relGateRatio: 0.3,
-				simDedup: 0.88,
+				simDedup: 0.92,
 				entropyNorm: 0.7,
 			});
 
@@ -973,9 +975,13 @@ export function compressGrepHits(
 				});
 			}
 
-			const tailLocatorBudget = mainBudget - pivotBudget;
-			if (tailLocatorBudget >= 80 && nDocs > pivotDocs) {
-				const pivotedSources = new Set(selectedBlocks.map((b) => b.sourcePath));
+			const usedPivotTokens = selectedBlocks.reduce(
+				(sum, b) => sum + estimateIBPackTokens(b.snippet) + metaExtraTokens,
+				0,
+			);
+			const tailLocatorBudget = Math.max(0, mainBudget - usedPivotTokens);
+			const pivotedSources = new Set(selectedBlocks.map((b) => b.sourcePath));
+			if (tailLocatorBudget >= 40 && pivotedSources.size < nDocs) {
 				const remLines = scoredLines.filter((sl) => !pivotedSources.has(sl.hit.sourcePath)).slice(0, 200);
 				if (remLines.length > 0) {
 					const remSnips = remLines.map((sl) => elasticClauseTrim(sl.hit.text, params.pattern, qSet, 150));
@@ -1162,7 +1168,7 @@ export function compressRetrievalResults(
 
 	const coreIndices = new Set<number>();
 	const coreItems: IBPackRetrievalItem[] = [];
-	const coreSimHashes: (readonly [number, number])[] = [];
+	const coreSimHashes: { readonly source: string; readonly hash: readonly [number, number] }[] = [];
 	let coreTokens = 0;
 	let coreFoldedDuplicates = 0;
 
@@ -1171,12 +1177,16 @@ export function compressRetrievalResults(
 		const isDirectMedia =
 			r.metadata.mediaKind !== undefined ||
 			r.metadata.evidenceType === "direct-media" ||
-			r.metadata.evidenceType === "image";
+			r.metadata.evidenceType === "image" ||
+			/\.(?:png|jpe?g|webp|gif|bmp|tiff?|heic|mp3|wav|m4a|mp4|mov)$/iu.test(r.source);
 		const relScore = sMax > 0 ? (rawScores[i] ?? 0) / sMax : 1 / Math.log2(2 + i);
 		if (!isDirectMedia && (coreIndices.size >= maxCoreChunks || (i > 0 && relScore < scoreKneeRatio))) continue;
 		const clean = r.content.replace(/\s+/gu, " ").trim();
 		const sh = simhash64(clean);
-		if (!isDirectMedia && coreSimHashes.some((prev) => simhashSimilarity(sh, prev) >= 0.88)) {
+		if (
+			!isDirectMedia &&
+			coreSimHashes.some((prev) => prev.source === r.source && simhashSimilarity(sh, prev.hash) >= 0.96)
+		) {
 			coreIndices.add(i);
 			coreFoldedDuplicates++;
 			continue;
@@ -1188,7 +1198,7 @@ export function compressRetrievalResults(
 			(coreItems.length === 0 && tk <= Math.floor(effectiveBudget * 0.6))
 		) {
 			coreIndices.add(i);
-			coreSimHashes.push(sh);
+			coreSimHashes.push({ source: r.source, hash: sh });
 			coreTokens += tk;
 			coreItems.push({
 				index: i,
@@ -1308,7 +1318,7 @@ export function compressRetrievalResults(
 		docDecay: 0.14 + 0.56 * entropyNorm,
 		aspectWeight: 0.75 + 1.35 * entropyNorm,
 		relGateRatio: 0.4 - 0.15 * entropyNorm,
-		simDedup: 0.88,
+		simDedup: 0.92,
 		entropyNorm,
 	});
 

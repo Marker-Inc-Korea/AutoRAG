@@ -184,4 +184,63 @@ describe("ib-pack", () => {
 		});
 		expect(packed.items.some((it) => it.result.source.includes("Florence Cathedral_1.jpeg"))).toBe(true);
 	});
+
+	it("never folds distinct quarterly files in core and preserves all matched files in grep pivot", () => {
+		const quarters = ["Q3-24", "Q4-24", "Q1-25", "Q2-25", "Q3-25"];
+		const results: RetrievalResult[] = quarters.map((q, idx) => ({
+			id: `q${idx}`,
+			source: `/docs/Uber/Uber-${q}-Earnings.pdf`,
+			content:
+				`Uber ${q} Gross Bookings grew ${14 + idx}% YoY with Mobility ${13 + idx}% and Delivery ${15 + idx}% YoY. `.repeat(
+					10,
+				),
+			score: 0.92 - idx * 0.03,
+			metadata: {},
+		}));
+		const packed = compressRetrievalResults(
+			results,
+			results.map((_, i) => `e${i + 1}`),
+			"Compare Uber Mobility and Delivery growth across Q3-24 to Q3-25",
+			{
+				mode: "unified",
+				metadataMode: "mdpt",
+				retrievalBudgetTokens: 2_600,
+				retrievalTriggerTokens: 300,
+				scoreKneeRatio: 0.45,
+			},
+		);
+		expect(packed.stats.coreCount).toBe(5);
+		for (const q of quarters) {
+			expect(packed.items.some((it) => it.result.source.includes(q))).toBe(true);
+		}
+
+		const mirrorTexts = new Map<string, string>();
+		const hits: IBPackGrepInputHit[] = [];
+		for (const [qi, q] of quarters.entries()) {
+			const m = `/mirror/uber-${q}.md`;
+			const s = `Uber/Uber-${q}-Earnings.pdf`;
+			const body = Array.from(
+				{ length: 12 },
+				(_, li) =>
+					`Line ${li + 1}: Uber ${q} Consolidated Earnings Summary Gross Bookings grew ${14 + qi}% YoY across Mobility and Delivery.`,
+			).join("\n");
+			mirrorTexts.set(m, body);
+			for (let li = 1; li <= 6; li++) {
+				hits.push({
+					mirrorPath: m,
+					sourcePath: s,
+					lineNumber: li,
+					text: `Uber ${q} Consolidated Earnings Summary Gross Bookings grew ${14 + qi}% YoY.`,
+					isMatch: true,
+				});
+			}
+		}
+		const grepPacked = compressGrepHits(hits, {
+			pattern: "Gross Bookings",
+			query: "Compare Uber Mobility and Delivery growth across quarters",
+			options: { mode: "unified", metadataMode: "mdpt", grepBudgetTokens: 650, grepPivotDocs: 8 },
+			readMirrorText: (mp) => mirrorTexts.get(mp),
+		});
+		expect(grepPacked.stats.selectedFiles).toBe(5);
+	});
 });
