@@ -23,6 +23,7 @@ import { Type } from "typebox";
 import { formatDatasourceGrepOutput, grepDatasourceSkills, resolveDatasourceGrepTarget } from "../datasource/grep.ts";
 import type { DatasourceSkill } from "../datasource/types.ts";
 import { type CloudRoot, canonicalPath, isPathInside } from "../filesystem/cloud-placeholder.ts";
+import { factorCommonRoot } from "../filesystem/common-root.ts";
 import { planSourceRoots, type SourceRoot, sourceIdentifier } from "../filesystem/source-paths.ts";
 import { ffmpegAvailable } from "../minsync/media-support.ts";
 import {
@@ -876,6 +877,9 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 		else groupedBySource.set(block.sourcePath, [block]);
 	}
 
+	const { commonRoot, relativePaths } = factorCommonRoot([...groupedBySource.keys()]);
+	if (commonRoot !== undefined) outputLines.push(`Root: ${commonRoot}`);
+
 	let globalBlockIndex = 0;
 	for (const [sourcePath, fileBlocks] of groupedBySource) {
 		if (!matchedSources.has(sourcePath)) {
@@ -886,8 +890,9 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 			}
 		}
 
+		const displayPath = relativePaths.get(sourcePath) ?? sourcePath;
 		const isGroupedFile = fileBlocks.length > 1;
-		if (isGroupedFile) outputLines.push(sourcePath);
+		if (isGroupedFile) outputLines.push(displayPath);
 		let prevLocLabel: string | undefined;
 
 		for (const block of fileBlocks) {
@@ -930,7 +935,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 			} else {
 				const headerParts = [
 					...(evidenceId !== undefined ? [`[${evidenceId}]`] : []),
-					block.sourcePath,
+					displayPath,
 					...(locLabel !== undefined ? [`(${locLabel})`] : []),
 				];
 				outputLines.push(headerParts.join(" "));
