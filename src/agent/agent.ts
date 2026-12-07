@@ -4015,6 +4015,8 @@ export class AutoRAGAgent {
 				const packed = compressRetrievalResults(shownMinSync, minSyncIds, query, this.contextCompression!);
 				this.onCompressionStats?.({ kind: "retrieval", surface: "baseline_minsync", stats: packed.stats });
 				const metadataMode = this.contextCompression!.metadataMode ?? "mdpt";
+				const rootHeader =
+					metadataMode === "mdpt" && packed.commonRoot !== undefined ? `Root: ${packed.commonRoot}\n` : "";
 				const lines = packed.items.map((item) => {
 					if (metadataMode === "handle") return `[${item.evidenceId}] ${item.content}`;
 					if (metadataMode === "mdpt") {
@@ -4023,7 +4025,7 @@ export class AutoRAGAgent {
 					}
 					return `[${item.evidenceId}] ${item.result.source}${resultContextSuffix(item.result.metadata)}\n${item.content}`;
 				});
-				sections.push(`MinSync semantic initial candidates:\n${lines.join("\n")}`);
+				sections.push(`MinSync semantic initial candidates:\n${rootHeader}${lines.join("\n")}`);
 			} else {
 				sections.push(
 					`MinSync semantic initial candidates:\n${shownMinSync
@@ -5405,6 +5407,8 @@ function formatRerankedBaseline(
 		const packed = compressRetrievalResults(results, evidenceIds, query, contextCompression!);
 		onStats?.(packed.stats);
 		const metadataMode = contextCompression!.metadataMode ?? "mdpt";
+		const rootHeader =
+			metadataMode === "mdpt" && packed.commonRoot !== undefined ? `Root: ${packed.commonRoot}\n` : "";
 		const lines = packed.items.map((item) => {
 			if (metadataMode === "handle") return `[${item.evidenceId}] ${item.content}`;
 			if (metadataMode === "mdpt") {
@@ -5414,11 +5418,8 @@ function formatRerankedBaseline(
 			}
 			return `[${item.evidenceId}] ${item.result.source}${resultContextSuffix(item.result.metadata)}\n${item.content}`;
 		});
-		const hint =
-			metadataMode === "full"
-				? ""
-				: ' Pass any handle to read(path="eN") if you need the full file path or surrounding lines.';
-		return `Reranked initial candidates (ordered by relevance to the query; cite evidence by its [eN] id.${hint}):\n${lines.join("\n")}`;
+		const hint = metadataMode === "full" ? "" : ' Pass any handle to read(path="eN") if you need surrounding lines.';
+		return `Reranked initial candidates (ordered by relevance to the query; cite evidence by its [eN] id.${hint}):\n${rootHeader}${lines.join("\n")}`;
 	}
 	const lines = results.map(
 		(result, index) =>

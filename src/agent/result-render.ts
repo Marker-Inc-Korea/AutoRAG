@@ -91,6 +91,8 @@ export function registerAndRender(
 		const packed = compressRetrievalResults(results, evidenceIds, query, contextCompression!);
 		onRetrievalCompression?.(packed.stats);
 		const metadataMode = contextCompression!.metadataMode ?? "mdpt";
+		const rootHeader =
+			metadataMode === "mdpt" && packed.commonRoot !== undefined ? `Root: ${packed.commonRoot}\n` : "";
 		const lines = packed.items.map((item) => {
 			if (recordCut !== undefined && ledger.hasShown(item.evidenceId)) {
 				return `[${item.evidenceId}] ${REPEAT_NOTE}`;
@@ -108,8 +110,8 @@ export function registerAndRender(
 		const footer =
 			metadataMode === "full"
 				? ""
-				: '\n\n[Compact evidence view; pass any handle like read(path="e1") to inspect full file path & surrounding context.]';
-		return { evidenceIds, text: `${lines.join("\n")}${footer}` };
+				: '\n\n[Compact evidence view; pass any handle like read(path="e1") to inspect surrounding context.]';
+		return { evidenceIds, text: `${rootHeader}${lines.join("\n")}${footer}` };
 	}
 	const rendered = renderEvidenceRows(
 		results.map((result, index) => ({

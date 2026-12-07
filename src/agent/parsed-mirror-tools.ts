@@ -884,6 +884,9 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 
 		const metadataMode = options.contextCompression!.metadataMode ?? "mdpt";
 		const outLines: string[] = [];
+		if (metadataMode === "mdpt" && packed.commonRoot !== undefined) {
+			outLines.push(`Root: ${packed.commonRoot}`);
+		}
 		const matchedSources = new Set<string>();
 		const traceResults: SearchDocumentRetrievalTraceResult[] = [];
 		for (let i = 0; i < packed.blocks.length; i++) {

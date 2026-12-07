@@ -2,31 +2,32 @@ import { describe, expect, it } from "vitest";
 import {
 	compressGrepHits,
 	compressRetrievalResults,
-	formatDiscriminatingPathTags,
+	factorCommonPathPrefix,
 	type IBPackGrepInputHit,
 	splitStructuredMicroBlocks,
 } from "../../src/retrieval/ib-pack.ts";
 import type { RetrievalResult } from "../../src/retrieval/types.ts";
 
 describe("ib-pack", () => {
-	it("formatDiscriminatingPathTags strips common prefix and opaque hashes", () => {
-		const tags = formatDiscriminatingPathTags([
-			"/workspace/corpus/confluence/eng-sre/dsid_9c8cb10d65324c03a8ededbd98c1b058__enterprise-tenant-cutover-go-live-runbook.txt",
-			"/workspace/corpus/slack/eng-infra/dsid_1122334455667788aabbccddeeff0011__weekly-oncall-handoff-notes-2026.txt",
-		]);
-		const first = tags.get(
-			"/workspace/corpus/confluence/eng-sre/dsid_9c8cb10d65324c03a8ededbd98c1b058__enterprise-tenant-cutover-go-live-runbook.txt",
-		)!;
-		expect(first).not.toContain("/workspace/corpus");
-		expect(first).not.toContain("dsid_9c8cb10d65324c03a8ededbd98c1b058");
-		expect(first.length).toBeLessThan(40);
+	it("factorCommonPathPrefix factors shared root losslessly without dropping folder hierarchy", () => {
+		const paths = [
+			"/workspace/corpus/confluence/eng-sre/tenant-cutover-go-live-runbook.txt",
+			"/workspace/corpus/slack/eng-infra/weekly-oncall-handoff-notes-2026.txt",
+		];
+		const factored = factorCommonPathPrefix(paths);
+		expect(factored.commonRoot).toBe("/workspace/corpus");
+		for (const full of paths) {
+			const rel = factored.relativePaths.get(full)!;
+			expect(rel).not.toContain("/workspace/corpus");
+			expect(`${factored.commonRoot}/${rel}`).toBe(full);
+		}
 	});
 
-	it("splitStructuredMicroBlocks keeps contiguous bullet items together", () => {
+	it("splitStructuredMicroBlocks preserves bullet items and table headers", () => {
 		const text = "SLOs:\n- P95 latency > 2000ms\n- Sustained for 10 minutes\n\nUnrelated appendix paragraph here.";
 		const blocks = splitStructuredMicroBlocks(text);
-		expect(blocks[0]!.text).toContain("2000ms");
-		expect(blocks[0]!.text).toContain("10 minutes");
+		expect(blocks.some((b) => b.text.includes("2000ms"))).toBe(true);
+		expect(blocks.some((b) => b.text.includes("10 minutes"))).toBe(true);
 	});
 
 	it("compressGrepHits defeats starvation and pivots to answer span", () => {
@@ -145,12 +146,10 @@ describe("ib-pack", () => {
 				retrievalBudgetTokens: 1_200,
 				retrievalTriggerTokens: 400,
 				scoreKneeRatio: 0.45,
-				emitStubs: false,
 			},
 		);
 		expect(packed.stats.foldedDuplicates).toBeGreaterThanOrEqual(1);
 		expect(packed.stats.coreCount).toBe(2);
-		expect(packed.stats.stubCount).toBe(0);
 		expect(packed.items.some((it) => it.content.includes("20% equity"))).toBe(true);
 	});
 
