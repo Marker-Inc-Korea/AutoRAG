@@ -1,6 +1,6 @@
 import { createAutoRAGLite } from "../../core.ts";
 import { ConfigError } from "../config.ts";
-import { renderError } from "../output.ts";
+import { refreshOk, renderError, renderRefresh } from "../output.ts";
 import { abortOnSignal, SIGNAL_EXIT_CODES } from "../signal-abort.ts";
 import { parseMethodFlag } from "./refresh.ts";
 import type { CommandContext } from "./types.ts";
@@ -17,9 +17,8 @@ export async function runLiteRefresh(ctx: CommandContext): Promise<number> {
 			signal: stop.signal,
 		};
 		const result = await lite.refresh(force, options);
-		const { renderRefresh } = await import("../output.ts");
 		ctx.stdout(renderRefresh(result, { json: ctx.json, debug: ctx.debug }));
-		return 0;
+		return refreshOk(result) ? 0 : 1;
 	} catch (error) {
 		ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
 		if (stop.received !== undefined) return SIGNAL_EXIT_CODES[stop.received];

@@ -33,7 +33,7 @@ function diagnosticProjection(d: {
 	return out;
 }
 
-function refreshOk(result: AutoRAGRefreshResult): boolean {
+export function refreshOk(result: AutoRAGRefreshResult): boolean {
 	const minsyncOk = result.minsync === undefined || result.minsync.ok;
 	const datasourcesOk = !result.datasources || result.datasources.every((ds) => ds.ok);
 	const everythingOk = result.everything === undefined || result.everything.ok;
