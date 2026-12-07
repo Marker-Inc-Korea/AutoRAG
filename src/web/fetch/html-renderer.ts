@@ -1,14 +1,4 @@
-/**
- * HTML rendering backend chain — ported from oh-my-pi's
- * `packages/coding-agent/src/tools/fetch.ts` (MIT licensed).
- *
- * FetchProvider order: native → lynx → firecrawl → jina.
- * trafilatura is dropped (requires oh-my-pi's pip ensureTool).
- * parallel is dropped (requires oh-my-pi's keyed client port).
- * lynx is used only when found on PATH via a `which` check.
- * firecrawl via FIRECRAWL_API_KEY env.
- * jina via keyless https://r.jina.ai/ with optional JINA_API_KEY.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 
 import { spawnSync } from "node:child_process";
 import { gfm, TurndownService } from "./turndown/index.ts";
@@ -17,30 +7,20 @@ export type FetchProvider = "native" | "lynx" | "firecrawl" | "jina";
 
 const FETCH_PROVIDER_ORDER: readonly FetchProvider[] = ["native", "lynx", "firecrawl", "jina"];
 
-/** Per-remote-backend budget so a stalled endpoint cannot starve local renderers. */
 const REMOTE_READER_MAX_MS = 10_000;
 
 const JINA_MARKDOWN_MARKER = "Markdown Content:";
 const JINA_READER_MAX_BYTES = 2 * 1024 * 1024;
 
 export interface RenderHtmlToTextOptions {
-	/** Overall render budget in seconds (default 30). */
 	timeoutSeconds?: number;
 	signal?: AbortSignal;
 	fetch?: typeof fetch;
 	firecrawlApiKey?: string;
 	jinaApiKey?: string;
-	/**
-	 * Inject custom backend runners for testing. Keys must cover every
-	 * FetchProvider in FETCH_PROVIDER_ORDER. A runner returns the rendered
-	 * markdown or null to signal "not available / low quality / error."
-	 */
 	runners?: Record<FetchProvider, () => Promise<string | null>>;
 }
 
-/**
- * Parse the `Markdown Content:` marker from a Jina Reader response body.
- */
 export function parseJinaReaderContent(responseBody: string): string | null {
 	const markerStart = responseBody.indexOf(JINA_MARKDOWN_MARKER);
 	if (markerStart < 0) return null;
@@ -52,9 +32,6 @@ export function parseJinaReaderContent(responseBody: string): string | null {
 	return content;
 }
 
-/**
- * Check if rendered output looks JS-gated or mostly navigation.
- */
 export function isLowQualityOutput(content: string): boolean {
 	const lower = content.toLowerCase();
 
@@ -91,12 +68,6 @@ function hasCommand(cmd: string): boolean {
 	}
 }
 
-/**
- * Convert HTML to markdown using the vendored Turndown with GFM support.
- * Script/style elements are dropped by a parser-level turndown rule — never
- * by regex pre-stripping (CodeQL js/bad-tag-filter,
- * js/incomplete-multi-character-sanitization).
- */
 export function htmlToBasicMarkdown(html: string): string {
 	const turndown = new TurndownService({
 		headingStyle: "atx",
@@ -119,14 +90,6 @@ export function htmlToBasicMarkdown(html: string): string {
 	return turndown.turndown(html).trim();
 }
 
-/**
- * Render HTML to markdown by trying reader backends in priority order:
- * native (in-process), lynx, firecrawl, then jina.
- *
- * Every backend's output must clear the quality gate (>100 non-whitespace
- * chars and not isLowQualityOutput) before it is accepted; otherwise the
- * next backend is tried.
- */
 export async function renderHtmlToText(
 	url: string,
 	html: string,

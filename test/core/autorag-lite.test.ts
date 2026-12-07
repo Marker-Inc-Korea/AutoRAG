@@ -63,7 +63,6 @@ describe("public AutoRAG-lite core facade", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				jikji: false,
 				fsearch: false,
 			}),
 		);
@@ -89,7 +88,6 @@ describe("public AutoRAG-lite core facade", () => {
 				searchPaths: [fileSearch],
 				workspacePath: fileWorkspace,
 				minSync: { autoInstall: false },
-				jikji: false,
 				fsearch: false,
 			}),
 		);
@@ -133,7 +131,6 @@ describe("public AutoRAG-lite core facade", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				jikji: false,
 				fsearch: false,
 			}),
 		);
@@ -162,7 +159,6 @@ describe("public AutoRAG-lite core facade", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				jikji: false,
 				everything: false,
 			}),
 		);
@@ -192,7 +188,6 @@ describe("public AutoRAG-lite core facade", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				jikji: false,
 				fsearch: false,
 			}),
 		);
@@ -238,7 +233,6 @@ describe("public AutoRAG-lite core facade", () => {
 			memoryPath: join(root, "memory.json"),
 			model: { provider: "fixture", id: "model", baseUrl: "https://model.invalid", apiKeyEnv: "FIXTURE_SECRET" },
 			minSync: { autoInstall: false },
-			jikji: false,
 			fsearch: false,
 		});
 		writeFileSync(configPath, original);

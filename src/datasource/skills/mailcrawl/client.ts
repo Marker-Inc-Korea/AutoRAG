@@ -31,13 +31,6 @@ type BoundedOutput = {
 };
 const DEFAULT_BINARY = "mailcrawl";
 const DEFAULT_SEARCH_TIMEOUT_MS = 60_000;
-/**
- * `sync` and `index` are not interactive. Since mailcrawl 0.2.0 the default
- * embedder is the in-process native Qwen3 model, which downloads ONNX weights
- * on a cold cache and then re-embeds the archive, so a full index routinely
- * outlives an interactive timeout. A process-wide kill timer must not truncate
- * that run.
- */
 const DEFAULT_INDEX_TIMEOUT_MS = DEFAULT_CONNECTOR_SYNC_TIMEOUT_MS;
 const DEFAULT_MAX_BUFFER_BYTES = 1_048_576;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
@@ -132,6 +125,49 @@ export class MailcrawlClient implements MailcrawlSearchClient {
 		);
 	}
 
+	async grep(
+		pattern: string,
+		options?: {
+			readonly literal?: boolean;
+			readonly ignoreCase?: boolean;
+			readonly context?: number;
+			readonly limit?: number;
+			readonly signal?: AbortSignal;
+		},
+	): Promise<MailcrawlSearchResult> {
+		if (pattern.length === 0) return { ok: true, hits: [], stdout: "", stderr: "", code: 0 };
+		const args = [
+			"grep",
+			...(options?.literal ? ["--literal"] : []),
+			...(options?.ignoreCase ? ["--ignore-case"] : []),
+			...(options?.context !== undefined && options.context > 0 ? ["--context", String(options.context)] : []),
+			...(this.options.account === undefined ? [] : ["--account", this.options.account]),
+			...(this.options.mailbox === undefined ? [] : ["--mailbox", this.options.mailbox]),
+			"--limit",
+			String(options?.limit ?? 50),
+			"--json",
+			"--",
+			pattern,
+		];
+		const result = await this.run(args, options?.signal, this.options.timeoutMs ?? DEFAULT_SEARCH_TIMEOUT_MS, false);
+		if (!result.ok) return failure(result);
+		const parsed = parseJson(result.stdout);
+		if (parsed === undefined) return failure({ ...result, ok: false, reason: "invalid-output" });
+		const rows = Array.isArray(parsed) ? parsed : objectArray(parsed, ["hits", "results", "items"]);
+		if (rows === undefined) return failure({ ...result, ok: false, reason: "invalid-output" });
+		const hits = rows.map((row, index) => normalizeHit(row, "keyword", index));
+		if (hits.some((hit) => hit === undefined)) {
+			return failure({ ...result, ok: false, reason: "invalid-output" });
+		}
+		return {
+			ok: true,
+			hits: hits as MailcrawlSearchHit[],
+			stdout: result.stdout,
+			stderr: result.stderr,
+			code: result.code ?? 0,
+		};
+	}
+
 	async search(
 		mode: MailcrawlSearchMode,
 		query: string,
@@ -173,7 +209,6 @@ export class MailcrawlClient implements MailcrawlSearchClient {
 		};
 	}
 
-	/** `sync`/`index` share the long non-interactive budget. */
 	private indexTimeoutMs(): number {
 		return this.options.indexTimeoutMs ?? this.options.timeoutMs ?? DEFAULT_INDEX_TIMEOUT_MS;
 	}
@@ -200,8 +235,6 @@ export class MailcrawlClient implements MailcrawlSearchClient {
 		}
 		if (dataDir !== undefined) env.MAILCRAWL_DATA_DIR = dataDir;
 		if (embeds && this.options.embeddingEndpoint !== undefined) {
-			// The shared backend replaces whatever embedder the environment selected: mailcrawl never falls
-			// back to its own native model while the operator has pointed AutoRAG at a shared one.
 			try {
 				const endpoint = await this.options.embeddingEndpoint();
 				if (endpoint === undefined) {
@@ -249,9 +282,6 @@ export class MailcrawlClient implements MailcrawlSearchClient {
 				embedded: number(parsed, "embedded"),
 				reused: number(parsed, "reused"),
 				generation: string(parsed, "generation"),
-				// 0.2.0 replaced the JSON-in-SQLite generation report with a
-				// LanceDB index report; the embedder identity is what makes a
-				// rebuild-vs-reuse decision observable.
 				archiveRevision: string(parsed, "archiveRevision"),
 				rebuilt: typeof parsed.rebuilt === "boolean" ? parsed.rebuilt : undefined,
 				embedder: string(parsed, "embedder"),
@@ -336,8 +366,6 @@ function spawnMailcrawl(
 				code: null,
 			});
 		});
-		// A descendant that inherited the stdio pipes keeps `close` from firing after the direct child
-		// exits. Reap the whole group and bound the wait so the promise can never stay pending.
 		child.on("exit", () => {
 			if (settled) return;
 			terminateProcessTree(child, "SIGKILL");
@@ -414,11 +442,6 @@ function failure(result: ProcessResult): MailcrawlFailure {
 	};
 }
 
-/**
- * mailcrawl stderr reaches the operator as the CLI wrote it — paths included,
- * because that is what makes a failed archive lookup debuggable. Only the
- * length is bounded so one runaway process cannot flood a diagnostic.
- */
 function boundDiagnosticText(value: string): string {
 	if (value.length === 0) return "";
 	return value.trim().slice(0, 4000);
@@ -445,14 +468,7 @@ function findRemoteEmbeddingViolation(env: NodeJS.ProcessEnv): string | undefine
 	for (const [key, value] of Object.entries(env)) {
 		if (value === undefined) continue;
 		const lower = key.toLowerCase();
-		// Legacy pre-0.2.0 keys: their mere presence pointed the CLI at a
-		// remote embedding sidecar.
 		if (REMOTE_EMBEDDING_ENV_KEYS.has(lower)) return key;
-		// 0.2.0 keeps `MAILCRAWL_EMBEDDER` as the mock switch and adds
-		// `MAILCRAWL_EMBEDDER_PROVIDER=loopback-http` + `MAILCRAWL_EMBED_URL`.
-		// The AutoRAG default runtime is a loopback gateway, so a loopback
-		// endpoint is forwarded; anything else would ship corpus text off the
-		// machine and is refused before the CLI is spawned.
 		if (lower === "mailcrawl_embedder" || lower === "mailcrawl_embed_url") {
 			if (isRemoteHttpEndpoint(value)) return key;
 		}
@@ -466,7 +482,6 @@ function isRemoteHttpEndpoint(value: string): boolean {
 	try {
 		return !LOOPBACK_HOSTS.has(new URL(trimmed).hostname);
 	} catch {
-		// An unparseable endpoint cannot be proven loopback, so it is refused.
 		return true;
 	}
 }
@@ -478,9 +493,7 @@ function truncateUtf8(value: string, maxBytes: number): string {
 	for (let end = Math.min(maxBytes, bytes.length); end >= 0; end -= 1) {
 		try {
 			return decoder.decode(bytes.subarray(0, end));
-		} catch {
-			// Try the next shorter UTF-8 prefix.
-		}
+		} catch {}
 	}
 	return "";
 }

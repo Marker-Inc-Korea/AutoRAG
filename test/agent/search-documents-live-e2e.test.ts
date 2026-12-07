@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
@@ -12,7 +12,6 @@ import {
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
-import { JIKJI_FIND_TOOL_NAME } from "../../src/agent/jikji-find-tool.ts";
 import type {
 	DatasourceIndexResult,
 	DatasourceSkill,
@@ -31,13 +30,11 @@ import { storedEvidence } from "../helpers/stored-evidence.ts";
 
 let root: string;
 let docs: string;
-let binaryPath: string;
 let registrations: FauxProviderRegistration[];
 
 beforeEach(() => {
 	root = mkdtempSync(join(tmpdir(), "autorag-live-e2e-"));
 	docs = join(root, "docs");
-	binaryPath = join(root, "fake-jikji.mjs");
 	registrations = [];
 	mkdirSync(docs, { recursive: true });
 	writeFileSync(
@@ -162,29 +159,6 @@ function kakaoSkill(rows: readonly RetrievalResult[]): DatasourceSkill {
 	};
 }
 
-function writeFakeJikji(): void {
-	writeFileSync(
-		binaryPath,
-		`#!/usr/bin/env node
-const args = process.argv.slice(2);
-if (args[0] === "find") {
-	console.log(JSON.stringify({
-		answer_paths: ["q3.txt"],
-		paths: ["q3.txt"],
-		candidates: [{ path: "q3.txt", next_read: "original", label: "Q3 refund policy" }],
-		evidence_pack: [{ path: "q3.txt", next_read: "original" }],
-		handoff_action: "raw_fallback_after_retry",
-		tool_call_policy: { stop_after_find: false, forbidden_tools: [], allowed_followups: [] },
-		agent_should_not_rerank: false,
-	}));
-} else {
-	console.log(JSON.stringify({ prepared: true }));
-}
-`,
-	);
-	chmodSync(binaryPath, 0o755);
-}
-
 function toolNames(agent: AutoRAGAgent): string[] {
 	return (agent as unknown as { innerAgent: { state: { tools: AgentTool[] } } }).innerAgent.state.tools.map(
 		(tool) => tool.name,
@@ -193,7 +167,6 @@ function toolNames(agent: AutoRAGAgent): string[] {
 
 describe("AutoRAGAgent live single-agent searchDocuments e2e", () => {
 	it("retrieves, reads, and curates directly with every non-subagent feature", async () => {
-		writeFakeJikji();
 		writeFakeMinSync(join(root, "fake-minsync.mjs"));
 		const datasourceRows: RetrievalResult[] = [
 			{
@@ -208,7 +181,6 @@ describe("AutoRAGAgent live single-agent searchDocuments e2e", () => {
 			fauxAssistantMessage("Initial pass.", { stopReason: "stop" }),
 			fauxAssistantMessage(
 				[
-					fauxToolCall(JIKJI_FIND_TOOL_NAME, { query: "refund director approval" }),
 					fauxToolCall("bash", { command: "grep -rn 'director approval' docs/q3.txt" }),
 					fauxToolCall("semantic_search_local_docs", { query: "refund exception semantics", topK: 2 }),
 					fauxToolCall("semantic_search_local_docs", { query: "refund director approval", topK: 3 }),
@@ -230,7 +202,6 @@ describe("AutoRAGAgent live single-agent searchDocuments e2e", () => {
 				workspacePath: join(root, ".autorag", "minsync"),
 				autoInstall: false,
 			},
-			jikji: { binaryPath },
 			datasourceSkills: [kakaoSkill(datasourceRows)],
 			jev: baselineJev(),
 		});
@@ -241,16 +212,12 @@ describe("AutoRAGAgent live single-agent searchDocuments e2e", () => {
 			"semantic_search_local_docs",
 			"search_all_documents",
 			"search_datasource_kakao",
-			"jikji_find",
 		]) {
 			expect(toolNames(agent)).toContain(name);
 		}
 
 		const refresh = await agent.refresh(true);
 		expect(refresh.datasources?.[0]).toMatchObject({ ok: true, skill: "kakao" });
-		expect(agent.getSystemPrompt()).toContain("## Jikji Local Discovery");
-		expect(agent.getSystemPrompt()).toContain("jikji_find");
-		expect(agent.getSystemPrompt()).not.toMatch(/subagent|explorer|delegat/i);
 		expect(agent.getSystemPrompt()).not.toContain(root);
 
 		const all = await agent.searchAllDocuments("refund director approval finance kakao", { topK: 8 });

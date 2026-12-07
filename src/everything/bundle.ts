@@ -5,21 +5,8 @@ import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
 
-/**
- * voidtools Everything (MIT, closed source) and its MIT-licensed ES command
- * line client ship inside the AutoRAG package as pinned portable ZIPs under
- * `vendor/everything`. On Windows they are extracted, SHA-256 verified, into
- * `<workspace>/.autorag/everything/<version>/<arch>/`. Nothing is downloaded
- * and nothing is installed system-wide.
- */
-
 export type EverythingArch = "x64" | "arm64";
 
-/**
- * `"install"` extracts and verifies the pinned binaries when the workspace
- * cache is missing or invalid; `"cached"` returns only an already extracted,
- * hash-verified cache entry and never writes to disk.
- */
 export type EverythingBinaryResolutionMode = "cached" | "install";
 
 export interface EverythingArchAssets {
@@ -41,15 +28,11 @@ export interface EverythingBundleManifest {
 }
 
 export interface EnsureEverythingBinariesOptions {
-	/** Workspace root; binaries are cached under `<root>/.autorag/everything`. */
 	readonly root: string;
 	readonly platform?: NodeJS.Platform;
 	readonly arch?: string;
-	/** Directory holding the bundled ZIPs. Defaults to the packaged `vendor/everything`. */
 	readonly bundleDir?: string;
-	/** Bundle manifest. Defaults to `<bundleDir>/manifest.json`. */
 	readonly manifest?: EverythingBundleManifest;
-	/** Defaults to `"install"`; `"cached"` is the read-only resolution a query uses. */
 	readonly mode?: EverythingBinaryResolutionMode;
 }
 
@@ -68,11 +51,6 @@ export type EnsureEverythingBinariesResult =
 
 const MANIFEST_FILENAME = "manifest.json";
 
-/**
- * Locate the packaged `vendor/everything` directory by walking up from this
- * module. The source tree (`src/everything/`) and the bundled outputs
- * (`dist/index.js`, `dist/cli/index.js`) sit at different depths.
- */
 export function resolveEverythingBundleDir(): string | undefined {
 	let dir = dirname(fileURLToPath(import.meta.url));
 	for (let depth = 0; depth < 6; depth += 1) {
@@ -90,7 +68,6 @@ export function everythingArch(arch: string): EverythingArch | undefined {
 	return undefined;
 }
 
-/** Deterministic cache location of the extracted binaries for one workspace. */
 export function everythingBinaryPaths(
 	root: string,
 	version: string,
@@ -104,14 +81,6 @@ export function loadEverythingBundleManifest(bundleDir: string): EverythingBundl
 	return JSON.parse(readFileSync(join(bundleDir, MANIFEST_FILENAME), "utf8")) as EverythingBundleManifest;
 }
 
-/**
- * Resolve the bundled Everything + ES binaries for this Windows host. Never
- * throws: every failure is reported with its underlying message. `mode:
- * "install"` (default) extracts and verifies them from the bundled ZIPs when
- * the workspace cache is missing or invalid; `mode: "cached"` is read-only and
- * reports `not-installed` instead of writing so a query can only use verified,
- * already-extracted binaries.
- */
 export async function ensureEverythingBinaries(
 	options: EnsureEverythingBinariesOptions,
 ): Promise<EnsureEverythingBinariesResult> {

@@ -3,33 +3,17 @@ import { classifyText, renderWorkbook, type SheetCell } from "./spreadsheet-rend
 import { decodeText, normalizeMarkdown } from "./text.ts";
 import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
-/** Delimited-text extensions the CSV parser owns. */
 export const DELIMITED_EXTENSIONS = [".csv", ".tsv"] as const;
 
-/** Rows kept per file, header included. Beyond this the file is indexed partially, with a warning. */
 const DEFAULT_MAX_ROWS = 100_000;
 const SNIFF_LINES = 50;
-/** Candidates for a `.csv` separator, in tie-break order. */
 const CSV_DELIMITERS = [",", ";", "\t", "|"] as const;
-/** Excel's optional first line naming the separator, e.g. `sep=;`. */
 const SEPARATOR_DIRECTIVE = /^sep=(.)\r?\n/i;
 
 export interface CsvParserOptions {
-	/** Rows kept per file, header included. Default 100,000. */
 	readonly maxRows?: number;
 }
 
-/**
- * Parses `.csv` and `.tsv` files into the same row lines as workbooks (see `spreadsheet-render.ts`):
- * the file name stands in for the sheet name, titles above a table become its caption, and each value
- * is paired with its column label when the header is unambiguous.
- *
- * Bytes are decoded like plain text (UTF-8 with or without BOM, or CP949/EUC-KR as Korean Excel saves
- * CSV). Fields follow RFC 4180: quoted fields may hold separators, line breaks and doubled quotes, and
- * rows may have different lengths. `.tsv` is tab-separated; a `.csv` uses Excel's `sep=` line when present,
- * otherwise the separator (`,` `;` tab `|`) that splits the first lines most consistently outside quotes.
- * Values stay exactly as written: no number, date or formula conversion.
- */
 export class CsvParser extends Parser {
 	readonly name = "csv";
 	readonly extensions = DELIMITED_EXTENSIONS;
@@ -72,7 +56,6 @@ function toCell(text: string): SheetCell | undefined {
 	return text.trim() === "" ? undefined : { text, kind: classifyText(text) };
 }
 
-/** RFC 4180 rows: keeps the first `maxRows` rows and counts the rest. */
 function parseRows(text: string, delimiter: string, maxRows: number): { rows: string[][]; total: number } {
 	const rows: string[][] = [];
 	let total = 0;
@@ -83,7 +66,6 @@ function parseRows(text: string, delimiter: string, maxRows: number): { rows: st
 		if (text[index] === '"') {
 			const quoted = readQuoted(text, index + 1);
 			const end = nextBoundary(text, quoted.end, delimiter);
-			// Text after the closing quote is kept, as spreadsheet apps do with `"a"b`.
 			field = quoted.value + text.slice(quoted.end, end);
 			index = end;
 		} else {
@@ -110,7 +92,6 @@ function parseRows(text: string, delimiter: string, maxRows: number): { rows: st
 	return { rows, total };
 }
 
-/** Reads a quoted field starting after its opening quote; `""` is a literal quote. */
 function readQuoted(text: string, start: number): { value: string; end: number } {
 	let value = "";
 	let cursor = start;
@@ -132,7 +113,6 @@ function nextBoundary(text: string, from: number, delimiter: string): number {
 	return text.length;
 }
 
-/** The separator that splits the first lines into the same number of fields most often. */
 function sniffDelimiter(text: string): string {
 	const lines = leadingLines(text);
 	let best: string = CSV_DELIMITERS[0];
@@ -150,7 +130,6 @@ function sniffDelimiter(text: string): string {
 	return best;
 }
 
-/** The first lines of the file, split on line breaks outside quotes. */
 function leadingLines(text: string): string[] {
 	const lines: string[] = [];
 	let start = 0;

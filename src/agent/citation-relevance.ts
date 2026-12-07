@@ -16,13 +16,10 @@ import type { JevJudge } from "./jev-extension.ts";
  * the only thing rejected is evidence with no information on the subject at all.
  */
 
-/** A chunk is kept when Jev's P(relevant) is at or above this; below it the chunk is rejected. */
 export const CITATION_RELEVANCE_FLOOR = 0.3;
 
-/** Jev question id prefix of one citation relevance check. */
 export const CITATION_QUESTION_ID_PREFIX = "citation:";
 
-/** Evidence text longer than this adds no discrimination to one yes/no and would crowd the batch. */
 const MAX_CHUNK_CHARACTERS = 1500;
 
 const NO_VERDICT_FALLBACK = "Jev returned no usable citation relevance verdict.";
@@ -36,26 +33,16 @@ const RELEVANCE_QUESTION = check("Is the evidence relevant to the cited sentence
 });
 
 export interface CitationRelevanceInput {
-	/** Everything the user typed in the conversation, oldest first; the last is the question being answered. */
 	readonly userMessages: readonly string[];
-	/** The chunks the answer cites, with the sentences citing each. */
 	readonly chunks: readonly CitedChunk[];
 }
 
 export interface CitationRelevance {
-	/** {@link CitedChunk.key} of every chunk Jev found unrelated. */
 	readonly rejected: ReadonlySet<string>;
-	/** Jev's P(relevant) per {@link CitedChunk.key}, for every chunk Jev answered. */
 	readonly probabilities: ReadonlyMap<string, number>;
-	/** Set when Jev gave no usable verdict for ANY chunk; nothing was rejected. Absent when Jev decided. */
 	readonly fallbackReason?: string;
 }
 
-/**
- * Ask Jev, in one batched call, whether each cited chunk is relevant to the
- * sentences that cite it and to what the user asked. Never throws: a rejecting
- * judge rejects nothing and reports why, and a chunk Jev left unanswered is kept.
- */
 export async function judgeCitationRelevance(
 	judge: JevJudge,
 	input: CitationRelevanceInput,
@@ -64,7 +51,6 @@ export async function judgeCitationRelevance(
 	const keyById = new Map<string, string>();
 	for (const chunk of input.chunks) {
 		const text = chunk.content.trim();
-		// Evidence that is only a path (a file the model located, not read) has no text to judge.
 		if (text === "" || text === chunk.source) continue;
 		const backed =
 			chunk.sentences.length > 0

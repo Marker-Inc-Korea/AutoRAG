@@ -25,7 +25,6 @@ export interface SearchAllDocumentsResult {
 	readonly results: readonly RetrievalResult[];
 	readonly diagnostics: readonly RetrievalDiagnostic[];
 	readonly perMethodCounts?: Readonly<Record<string, number>>;
-	/** Present only for a windowed search: what the window did to the candidates. */
 	readonly window?: RetrievalWindowReport;
 }
 
@@ -48,18 +47,10 @@ export interface SearchAllDocumentsDetails {
 	readonly sources: readonly string[];
 	readonly diagnostics: readonly RetrievalDiagnostic[];
 	readonly perMethodCounts?: Readonly<Record<string, number>>;
-	/** Present only for a windowed search. */
 	readonly window?: RetrievalWindowReport;
-	/** Top candidates in traceable shape (additive; used for the run's retrieval trace). */
 	readonly results?: readonly SearchDocumentRetrievalTraceResult[];
 }
 
-/**
- * LLM-facing wrapper around multi-method merged retrieval. The
- * schema accepts only `{ query, topK?, scope?, since?, until? }`; extra model-provided
- * properties are not part of the schema and are never forwarded to the
- * provider — only `query`, `topK`, `scope`, and the parsed time window are passed through.
- */
 export function createSearchAllDocumentsTool(
 	provider: SearchAllDocumentsProvider,
 	ledger: EvidenceLedger = new EvidenceLedger(),
@@ -79,9 +70,7 @@ export function createSearchAllDocumentsTool(
 					details: { method: "search_all_documents", resultCount: 0, sources: [], diagnostics: [] },
 				};
 			}
-			// An invalid since/until throws its parse error verbatim before anything is searched.
 			const window = parseToolWindow(params);
-			// Only forward query/topK/scope/window — never model-provided trust fields.
 			const {
 				results,
 				diagnostics,

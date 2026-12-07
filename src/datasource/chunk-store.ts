@@ -1,16 +1,6 @@
-/**
- * Persistent chunk store shared by the connector-backed datasource skills.
- *
- * Documents fetched by a {@link DatasourceConnector} are split into bounded
- * chunks, persisted as JSON under
- * `<workspaceRoot>/.autorag/datasources/<skill>/<instance>/chunks.json`, and
- * searched with a lightweight BM25-style lexical scorer. The store never
- * throws from load/search; persistence failures degrade to in-memory-only
- * operation.
- */
-
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { redactSecrets, redactValue, secretRedactionEnabled } from "../privacy/index.ts";
 import { bm25Scores, tokenize } from "../retrieval/bm25.ts";
 import { inTimeWindow, type TimeWindow } from "../retrieval/time-window.ts";
 import type { ConnectorDocument } from "./connector.ts";
@@ -19,7 +9,6 @@ import { sanitizeIdSegment } from "./connector.ts";
 export interface StoredChunk {
 	readonly chunkId: string;
 	readonly docId: string;
-	/** Sanitized hierarchy segments under the instance root. */
 	readonly hierarchy: readonly string[];
 	readonly title?: string;
 	readonly content: string;
@@ -35,9 +24,7 @@ export interface ScoredChunk {
 export interface DatasourceChunkStoreOptions {
 	readonly skillName: string;
 	readonly instanceId: string;
-	/** When set, chunks are persisted under `.autorag/datasources/…`. */
 	readonly workspaceRoot?: string;
-	/** Maximum characters per chunk. Default 2000. */
 	readonly maxChunkChars?: number;
 }
 
@@ -81,11 +68,6 @@ export class DatasourceChunkStore {
 				: datasourceChunkStorePath(options.workspaceRoot, options.skillName, options.instanceId);
 	}
 
-	/**
-	 * Replace the store contents with chunks derived from `documents`.
-	 * Returns the resulting chunk count. Persistence failures are swallowed
-	 * (in-memory contents stay authoritative for this process).
-	 */
 	replaceDocuments(documents: readonly ConnectorDocument[]): number {
 		this.chunkList = buildChunks(documents, this.maxChunkChars);
 		this.loaded = true;
@@ -93,7 +75,6 @@ export class DatasourceChunkStore {
 		return this.chunkList.length;
 	}
 
-	/** Apply file-level additions/updates/deletions without rebuilding unchanged chunks. */
 	updateDocuments(documents: readonly ConnectorDocument[], deletedDocIds: readonly string[] = []): number {
 		this.ensureLoaded();
 		const replaced = new Set(documents.map((document) => document.docId));
@@ -106,7 +87,6 @@ export class DatasourceChunkStore {
 		return this.chunkList.length;
 	}
 
-	/** Load persisted chunks when present. Returns true when data was loaded. */
 	load(): boolean {
 		if (this.storePath === undefined) return false;
 		try {
@@ -123,7 +103,6 @@ export class DatasourceChunkStore {
 		}
 	}
 
-	/** Ensure persisted chunks are loaded once for read paths. */
 	ensureLoaded(): void {
 		if (!this.loaded) {
 			this.load();
@@ -136,7 +115,6 @@ export class DatasourceChunkStore {
 		return this.chunkList;
 	}
 
-	/** Distinct hierarchy prefixes present in the store (for source listing). */
 	hierarchies(): readonly (readonly string[])[] {
 		this.ensureLoaded();
 		const seen = new Map<string, readonly string[]>();
@@ -146,12 +124,6 @@ export class DatasourceChunkStore {
 		return [...seen.values()];
 	}
 
-	/**
-	 * BM25-style lexical search over the stored chunks. Empty queries and
-	 * empty stores return `[]`; this method never throws. Scoring is delegated
-	 * to {@link bm25Scores}. With a `window`, chunks dated outside `[since, until)` are dropped before the cut to
-	 * `topK`, so newer off-window chunks cannot crowd in-window ones out.
-	 */
 	search(query: string, topK: number, window?: TimeWindow): readonly ScoredChunk[] {
 		this.ensureLoaded();
 		if (tokenize(query).length === 0 || this.chunkList.length === 0 || topK <= 0) return [];
@@ -168,8 +140,6 @@ export class DatasourceChunkStore {
 				continue;
 			scored.push({ chunk, score });
 		}
-		// Under a window, chunks the window can place rank ahead of undated ones. An undated chunk is returned only if
-		// there is room left, so the retrieval pipeline can exclude it and report that this store cannot date it.
 		const placed = (item: ScoredChunk): number =>
 			window === undefined || item.chunk.publishedAt !== undefined ? 0 : 1;
 		scored.sort(
@@ -190,9 +160,7 @@ export class DatasourceChunkStore {
 				chunks: this.chunkList,
 			};
 			writeFileSync(this.storePath, `${JSON.stringify(payload)}\n`, "utf8");
-		} catch {
-			// Persistence is best-effort; in-memory contents stay authoritative.
-		}
+		} catch {}
 	}
 }
 
@@ -202,10 +170,14 @@ function buildChunks(
 	seenIds = new Set<string>(),
 ): StoredChunk[] {
 	const chunks: StoredChunk[] = [];
+	const redact = secretRedactionEnabled();
 	for (const document of documents) {
 		const docSegment = sanitizeIdSegment(document.docId);
 		const hierarchy = (document.hierarchy ?? []).map(sanitizeIdSegment).filter((segment) => segment.length > 0);
-		const parts = splitContent(document.content, maxChunkChars);
+		const content = redact ? redactSecrets(document.content) : document.content;
+		const title = document.title !== undefined && redact ? redactSecrets(document.title) : document.title;
+		const metadata = redact ? redactValue({ ...(document.metadata ?? {}) }) : { ...(document.metadata ?? {}) };
+		const parts = splitContent(content, maxChunkChars);
 		for (const [index, part] of parts.entries()) {
 			let chunkId = parts.length === 1 ? docSegment : `${docSegment}-p${index + 1}`;
 			while (seenIds.has(chunkId)) chunkId = `${chunkId}x`;
@@ -214,10 +186,10 @@ function buildChunks(
 				chunkId,
 				docId: document.docId,
 				hierarchy,
-				...(document.title !== undefined ? { title: document.title } : {}),
+				...(title !== undefined ? { title } : {}),
 				content: part,
 				...(document.publishedAt !== undefined ? { publishedAt: document.publishedAt } : {}),
-				metadata: { ...(document.metadata ?? {}) },
+				metadata,
 			});
 		}
 	}

@@ -6,45 +6,22 @@ import { splitMessage } from "pi-discord-remote/dist/helpers.js";
 import type { Revision } from "./answer-revision.ts";
 import { REVISE_ANSWER_TOOL_NAME, type ReviseAnswerDetails } from "./revise-answer-tool.ts";
 
-/** Tools the `pi-discord-remote` extension registers; pi's allow-list must name them to keep them active. */
 export const DISCORD_REMOTE_TOOL_NAMES = ["discord_ask_user_question", "discord_send_image"] as const;
 
 const DISCORD_COMMAND = "pi-discord-remote";
 
-/** How the AutoRAG agent plugs Discord messages into its own search loop. */
 export interface DiscordRemoteHooks {
-	/**
-	 * Runs one Discord user message as AutoRAG input: a new question when idle,
-	 * a steer or follow-up while a search runs, exactly like a typed line.
-	 */
 	readonly submit: (text: string, pi: ExtensionAPI) => void;
-	/** Registers a one-shot callback for when the running search (and its queued follow-ups) has settled. */
 	readonly onRunSettled: (callback: () => void) => void;
-	/** Whether a search is running. */
 	readonly isRunning: () => boolean;
 }
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 type AgentEndHandler = Handler;
 
-/** The extension tells the model its channel in the system prompt; that is the only place it exposes the id. */
 const CHANNEL_ID_HINT = /Active Discord session channel ID: (\d+)/;
 type CommandHandler = (args: string, ctx: ExtensionCommandContext) => Promise<void>;
 
-/**
- * Hosts the community `pi-discord-remote` extension inside AutoRAG's session
- * and starts it on launch.
- *
- * Three behaviors differ from running it as a plain pi package:
- * - Discord messages enter through {@link DiscordRemoteHooks.submit}, so they run
- *   AutoRAG's two-phase search instead of a bare pi turn.
- * - The extension replies on `agent_end`, which AutoRAG's search fires once per
- *   phase. The reply is held until the whole search settles, so Discord gets the
- *   final answer rather than the first phase's.
- * - Earlier phases (the fast answer) are posted as soon as the next phase starts,
- *   so Discord sees the fast answer while verification runs. The extension cannot
- *   do this: it posts once per run and then forgets the channel.
- */
 export function createDiscordRemoteExtension(hooks: DiscordRemoteHooks): ExtensionFactory {
 	return (pi) => {
 		let command: CommandHandler | undefined;
@@ -96,7 +73,6 @@ export function createDiscordRemoteExtension(hooks: DiscordRemoteHooks): Extensi
 						if (event !== "agent_end") return on.call(target, event, handler);
 						return on.call(target, "agent_end", (agentEnd: unknown, ctx: unknown) => {
 							if (!hooks.isRunning()) return handler(agentEnd, ctx);
-							// Keep only the latest phase's end: it carries the final answer.
 							const first = heldAgentEnd === undefined;
 							heldAgentEnd = () => handler(agentEnd, ctx);
 							if (first) {
@@ -126,13 +102,11 @@ export function createDiscordRemoteExtension(hooks: DiscordRemoteHooks): Extensi
 			if (!discordRun || event.toolName !== REVISE_ANSWER_TOOL_NAME || event.isError) return;
 			const details: ReviseAnswerDetails | undefined = event.result?.details;
 			if (details?.revision === undefined) return;
-			// A correction is news to the channel: the closing reply that pings the asker is only a note about it.
 			await postEarlierPhase(formatRevisionForDiscord(details.revision), (message) =>
 				ctx.ui.notify(message, "warning"),
 			);
 		});
 		pi.on("agent_start", async (_event, ctx) => {
-			// A new phase begins: the previous one's answer is final for Discord only once the run settles, so show it now.
 			if (!discordRun || phaseTexts.length === 0) return;
 			const text = phaseTexts.join("\n\n").trim();
 			phaseTexts = [];
@@ -145,12 +119,10 @@ export function createDiscordRemoteExtension(hooks: DiscordRemoteHooks): Extensi
 	};
 }
 
-/** A revision as one Discord message: the original struck out, the replacement in bold, the reason beside the headline. */
 function formatRevisionForDiscord(revision: Revision): string {
 	const subject = revision.claimId === undefined ? "" : ` ${revision.claimId}`;
 	if (revision.op === "confirm") return `✓ Checked${subject} — ${revision.reason}`;
 	const headline = { replace: "Corrected", retract: "Retracted", add: "Added" }[revision.op];
-	// Discord closes strikethrough and bold at a blank line, so each non-empty line carries its own markers.
 	const each = (text: string, mark: string): string[] =>
 		text
 			.split("\n")

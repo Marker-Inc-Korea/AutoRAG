@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -43,7 +43,7 @@ describe("portableSpawnCommand", () => {
 	it("executes extensionless Node shebang fixtures with Node on Windows", () => {
 		const root = mkdtempSync(join(tmpdir(), "autorag-portable-spawn-"));
 		tempDirs.push(root);
-		const script = join(root, "fake-jikji");
+		const script = join(root, "fake-tool");
 		writeFileSync(script, "#!/usr/bin/env node\nprocess.exit(0);\n", "utf8");
 		chmodSync(script, 0o755);
 
@@ -95,6 +95,50 @@ describe("portableSpawnCommand", () => {
 		expect(portableSpawnCommand(script, ["arg"], platform)).toEqual({
 			command: script,
 			args: ["arg"],
+		});
+	});
+
+	it.each([".exe", ".EXE", ".com", ".bat", ".cmd"])(
+		"skips shebang inspection for Windows native %s executables",
+		(ext) => {
+			const root = mkdtempSync(join(tmpdir(), "autorag-portable-spawn-"));
+			tempDirs.push(root);
+			const binary = join(root, `tool${ext}`);
+			// Even if the bytes start with a shebang, native Windows executable extensions must never be rewritten.
+			writeFileSync(binary, "#!/usr/bin/env node\n", "utf8");
+
+			expect(portableSpawnCommand(binary, ["arg"], "win32")).toEqual({
+				command: binary,
+				args: ["arg"],
+			});
+		},
+	);
+
+	it("leaves extensionless binary executables unchanged on Windows", () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-portable-spawn-"));
+		tempDirs.push(root);
+		const binary = join(root, "minsync");
+		writeFileSync(binary, Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00]));
+
+		expect(portableSpawnCommand(binary, ["stage"], "win32")).toEqual({
+			command: binary,
+			args: ["stage"],
+		});
+	});
+
+	it("reads only the leading shebang bytes instead of the whole file", () => {
+		if (process.platform === "win32") return;
+		const root = mkdtempSync(join(tmpdir(), "autorag-portable-spawn-"));
+		tempDirs.push(root);
+		const script = join(root, "huge-node-wrapper");
+		writeFileSync(script, "#!/usr/bin/env node\nprocess.exit(0);\n", "utf8");
+		// A >2 GiB sparse file causes readFileSync(..., "utf8") to throw ERR_FS_FILE_TOO_LARGE,
+		// so succeeding proves only the leading prefix was read.
+		truncateSync(script, 3 * 1024 * 1024 * 1024);
+
+		expect(portableSpawnCommand(script, ["arg"], "win32")).toEqual({
+			command: process.versions.bun ? "node.exe" : process.execPath,
+			args: [script, "arg"],
 		});
 	});
 

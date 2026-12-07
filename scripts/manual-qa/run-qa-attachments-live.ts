@@ -1,12 +1,3 @@
-/**
- * Live QA: every connected datasource hands its attachment folders to the agent.
- *
- * Builds the skills from the real `~/.autorag/config.json`, then for each datasource that reports attachment
- * folders: prints them, loads the skill manifest through the real `load_datasource_skill` tool, and runs one
- * real `search_datasource_<id>` call, asserting the folders trail the results. Read-only (no refresh/sync).
- *
- *   bun scripts/manual-qa/run-qa-attachments-live.ts [query]
- */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
@@ -26,7 +17,6 @@ console.log(`built ${skills.length} datasource skills; unknown: ${unknown.join("
 const agent = new AutoRAGAgent({
 	searchPaths: [],
 	workspacePath: join(resolveAutoRAGHome(), "workspace"),
-	jikji: false,
 	everything: false,
 	fsearch: false,
 	minSync: { autoInstall: false },

@@ -12,11 +12,8 @@ import type {
 } from "./results.ts";
 import type { SearchDocumentDiagnostic } from "./search-documents.ts";
 
-/** Longest evidence excerpt kept on a derived result. */
 const MAX_EXCERPT_CHARS = 400;
-/** Longest claim sentence kept as a derived result's summary. */
 const MAX_CLAIM_CHARS = 280;
-/** How far back from a citation to look for the sentence it backs. */
 const CLAIM_LOOKBACK_CHARS = 600;
 
 const SENTENCE_END = /[.!?。！？]/u;
@@ -36,15 +33,10 @@ interface CitedSource {
 	readonly claim: string;
 }
 
-/**
- * Identity of one cited chunk: the source plus the recorded chunk text. A
- * source can back several chunks, so a chunk is judged and excluded on its own.
- */
 export function citedChunkKey(ref: { readonly source: string; readonly content?: string }): string {
 	return evidenceChunkKey(ref.source, ref.content ?? "");
 }
 
-/** The sentence ending at `end`, stripped of list marks and other citation markers. */
 function claimBefore(text: string, end: number): string {
 	const window = text.slice(Math.max(0, end - CLAIM_LOOKBACK_CHARS), end);
 	const lineStart = window.lastIndexOf("\n") + 1;
@@ -60,21 +52,13 @@ function claimBefore(text: string, end: number): string {
 	return claim.length > MAX_CLAIM_CHARS ? `${claim.slice(0, MAX_CLAIM_CHARS)}…` : claim;
 }
 
-/** One chunk the answer cites, with the sentences that cite it. */
 export interface CitedChunk {
-	/** {@link citedChunkKey} of the chunk. */
 	readonly key: string;
 	readonly source: string;
 	readonly content: string;
-	/** Each distinct sentence ending in a marker that cites this chunk, in answer order. */
 	readonly sentences: readonly string[];
 }
 
-/**
- * Every chunk the answer cites, read from the raw markers. It resolves ids the
- * way {@link deriveResultsFromAnswer} does but numbers nothing, so judging a
- * citation never touches the conversation's result numbers.
- */
 export function citedChunks(
 	text: string,
 	ledger: EvidenceLedger,
@@ -98,28 +82,12 @@ export function citedChunks(
 	return [...chunks].map(([key, chunk]) => ({ key, ...chunk }));
 }
 
-/**
- * Turn the model's plain answer into the structured results the rest of the
- * harness consumes. The model cites with the evidence ids the retrieval tools
- * printed (`[e3]`, `[e3, e7]`) or `[file:<abs path>]` for a file it opened
- * itself. Each id is resolved against the run's evidence ledger, so a source,
- * method, and chunk always come from recorded evidence, never from model text.
- *
- * Results are one per cited source, in order of first appearance in this answer. A source's
- * number comes from the conversation's {@link CitationNumbers}: a source
- * numbered in an earlier answer (or an earlier phase of this turn) keeps its
- * number, a new source gets the next unused one, and every marker in the
- * returned answer is rewritten to its result number (`[1]`).
- * A marker that matches no evidence, and any numeric marker the model wrote on
- * its own, is dropped and reported: it can never point at the wrong result.
- */
 export function deriveResultsFromAnswer(
 	text: string,
 	ledger: EvidenceLedger,
 	options: {
 		readonly allowLocalFiles: boolean;
 		readonly numbers: CitationNumbers;
-		/** Chunks ({@link citedChunkKey}) a relevance judgment rejected: a citation of only these is dropped silently. */
 		readonly excludedChunks?: ReadonlySet<string>;
 	},
 ): DerivedAnswer {
@@ -136,7 +104,6 @@ export function deriveResultsFromAnswer(
 			dropped.add(reference);
 			return undefined;
 		}
-		// A chunk judged unrelated is no citation, but it is not an invented id either.
 		const refs = found.filter((ref) => options.excludedChunks?.has(citedChunkKey(ref)) !== true);
 		const [primary] = refs;
 		if (primary === undefined) return undefined;
@@ -173,9 +140,6 @@ export function deriveResultsFromAnswer(
 			if (number !== undefined && !numbers.includes(number)) numbers.push(number);
 		}
 		if (numbers.length === 0) continue;
-		// A source cited twice in a row ("[e3][e7]" on one file, or two sentences
-		// ending on the same source) must not read "[1][1]". Only a marker that
-		// directly follows the previous one (whitespace aside) is collapsed.
 		const adjacent = lastEmitted !== undefined && text.slice(lastEmitted.end, marker.start).trim() === "";
 		const fresh = numbers.filter((number) => !(adjacent && lastEmitted?.number === number));
 		lastEmitted = { number: numbers[numbers.length - 1] as number, end: marker.end };
@@ -206,6 +170,9 @@ export function deriveResultsFromAnswer(
 					...(ref.lineEnd !== undefined ? { lineEnd: ref.lineEnd } : {}),
 					...(ref.pageStart !== undefined ? { pageStart: ref.pageStart } : {}),
 					...(ref.pageEnd !== undefined ? { pageEnd: ref.pageEnd } : {}),
+					...(ref.startSec !== undefined ? { startSec: ref.startSec } : {}),
+					...(ref.endSec !== undefined ? { endSec: ref.endSec } : {}),
+					...(ref.mediaKind !== undefined ? { mediaKind: ref.mediaKind } : {}),
 					...(ref.section !== undefined ? { section: ref.section } : {}),
 				};
 			}),

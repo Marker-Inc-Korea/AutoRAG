@@ -1,12 +1,3 @@
-/**
- * Global language configuration for AutoRAG.
- *
- * The tag set is curated rather than free-form BCP-47: every accepted tag must
- * map to a Tesseract traineddata code (see src/parser/ocr-engines.ts), which
- * is the OCR engine for every language kordoc's built-in model cannot read.
- * A tag we cannot map would be a promise the parser stack cannot keep.
- */
-
 export const AUTORAG_LANGUAGE_TAGS = [
 	"ko",
 	"en",
@@ -27,7 +18,6 @@ export const AUTORAG_LANGUAGE_TAGS = [
 
 export type LanguageTag = (typeof AUTORAG_LANGUAGE_TAGS)[number];
 
-/** Korean + English: AutoRAG's primary corpus languages. */
 export const DEFAULT_LANGUAGES: readonly LanguageTag[] = ["ko", "en"];
 
 export class LanguageError extends Error {
@@ -50,10 +40,6 @@ function dedupe(tags: readonly LanguageTag[]): LanguageTag[] {
 	return [...new Set(tags)];
 }
 
-/**
- * Normalizes a configured language value into a non-empty, deduplicated,
- * lowercase tag list. The first entry is the primary language.
- */
 export function normalizeLanguages(raw: unknown): LanguageTag[] {
 	if (raw === undefined || raw === null) return [...DEFAULT_LANGUAGES];
 	if (typeof raw === "string") return parseLanguageList(raw);
@@ -73,7 +59,6 @@ export function normalizeLanguages(raw: unknown): LanguageTag[] {
 	return dedupe(tags);
 }
 
-/** Parses a comma-separated CLI flag or environment variable value. */
 export function parseLanguageList(value: string): LanguageTag[] {
 	const tags = value
 		.split(",")

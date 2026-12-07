@@ -12,18 +12,8 @@ import type {
 } from "./types.ts";
 
 export interface MergeOptions {
-	/**
-	 * Upper bound on returned evidence. This is a safety ceiling, not a
-	 * relevance filter: the merger is expected to return every distinct chunk
-	 * it was given. Callers that want the full pool pass a large value.
-	 */
 	topK: number;
-	/** Retained for API compatibility; pure-duplicate removal is always enabled. */
 	dedup: boolean;
-	/**
-	 * When set, the ranked pool is cut to `topK` spread across documents (see {@link RecordCut}) instead of
-	 * by chunk, so one long document cannot take every slot. Unset keeps the plain top-`topK` cut.
-	 */
 	recordCut?: RecordCut;
 }
 
@@ -35,31 +25,11 @@ interface MethodResult {
 	readonly result: RetrievalResult;
 }
 
-/**
- * Cross-method evidence collator.
- *
- * `search_all_documents` is the *exhaustive* retrieval surface: it fans out to
- * every configured method and the librarian is expected to judge the evidence
- * itself. Collapsing that fan-out to one chunk per source threw away most of
- * what was retrieved — a document whose several passages all matched surfaced
- * only its single best chunk, and a datasource that returned twenty relevant
- * messages could be reduced to one. Modern context windows hold the full pool
- * (a live 16-method run over this repository's own corpus measured ~26k tokens
- * on average, ~53k at its worst), so withholding it bought nothing.
- *
- * This merger therefore preserves every distinct chunk and removes only *pure*
- * duplicates: the same evidence identity (`source` + `id`) seen more than once.
- * Ranking still normalizes each method's scores into a comparable 0..1 band and
- * gives a bounded bonus to sources corroborated by several chunks or methods,
- * so the strongest evidence stays at the top of a complete list.
- */
 export class ResultMerger {
 	merge(results: Map<string, RetrievalResult[]>, options: MergeOptions): RetrievalResult[] {
 		const { topK } = options;
 		if (results.size === 0) return [];
 
-		// Normalize scores per method using min-max normalization so a BM25 score
-		// and a cosine score become comparable ranks rather than raw magnitudes.
 		const normalized = new Map<string, RetrievalResult[]>();
 		for (const [method, methodResults] of results) {
 			if (methodResults.length === 0) {
@@ -91,15 +61,6 @@ export class ResultMerger {
 	}
 }
 
-/**
- * Drop pure duplicates, keep every other chunk, and rank the survivors.
- *
- * A pure duplicate is the same `source` + `id` pair: the identical chunk
- * reached us twice (the same method repeating itself, or two methods over a
- * shared index). The first occurrence wins and later ones only record that the
- * evidence was corroborated. Two different chunks of one document are *not*
- * duplicates and both survive.
- */
 function collateDistinctEvidence(results: readonly MethodResult[]): RetrievalResult[] {
 	interface Entry {
 		readonly order: number;
@@ -123,16 +84,12 @@ function collateDistinctEvidence(results: readonly MethodResult[]): RetrievalRes
 			});
 			continue;
 		}
-		// Same chunk again: keep the first, remember it was corroborated.
 		existing.methods.add(hit.method);
 		existing.duplicateHits += 1;
 	}
 
 	const entries = [...byEvidence.values()];
 
-	// Count distinct chunks per source so a document several of whose passages
-	// matched ranks above an equally-scored one-off hit — without discarding any
-	// of those passages.
 	const chunksPerSource = new Map<string, number>();
 	const methodsPerSource = new Map<string, Set<string>>();
 	for (const entry of entries) {
@@ -148,8 +105,6 @@ function collateDistinctEvidence(results: readonly MethodResult[]): RetrievalRes
 			const source = entry.result.source;
 			const sourceChunks = chunksPerSource.get(source) ?? 1;
 			const sourceMethods = methodsPerSource.get(source) ?? entry.methods;
-			// Corroboration: how many *other* distinct chunks and methods back this
-			// source. Bounded so it reorders ties without overpowering relevance.
 			const corroboration = sourceChunks - 1 + (sourceMethods.size - 1);
 			const bonus =
 				corroboration > 0
@@ -178,12 +133,6 @@ function collateDistinctEvidence(results: readonly MethodResult[]): RetrievalRes
 	}));
 }
 
-/**
- * Runs every method in parallel. A method that throws is skipped and the
- * others still answer, with one exception: {@link MinSyncRequiredError} means
- * the required MinSync is absent, so the whole retrieval fails instead of
- * returning an answer that silently lacks its content search.
- */
 export class ParallelRetriever {
 	async retrieve(
 		methods: RetrievalMethod[],
@@ -206,19 +155,6 @@ export class ParallelRetriever {
 		return results;
 	}
 
-	/**
-	 * Like {@link retrieve} but also returns diagnostics for methods that failed,
-	 * plus the retrieval surfaces those methods belong to. Partial results from
-	 * healthy methods are preserved; a failed method yields an empty result set,
-	 * a diagnostic quoting the underlying error, and an entry in `unsearched`
-	 * carrying that error verbatim. The legacy {@link retrieve} return shape is
-	 * intentionally unchanged for compatibility.
-	 *
-	 * When `options` carries a `since`/`until` window, every method is asked for an over-fetched candidate list
-	 * (stores cannot filter by time), each result is kept only if its time lies in `[since, until)`, and results with
-	 * no time are excluded and reported through `unsearched` and a `time-window-untimed` diagnostic. The returned
-	 * `window` report says how many candidates were examined and whether the over-fetch ceiling was hit.
-	 */
 	async retrieveWithDiagnostics(
 		methods: RetrievalMethod[],
 		query: string,
@@ -244,8 +180,6 @@ export class ParallelRetriever {
 					const candidates = await method.retrieve(query, {
 						...options,
 						...(fetchDepth === undefined ? {} : { topK: fetchDepth }),
-						// A method that answered through a fallback still searched, but not with the strength it
-						// was registered for: report the surface with the primary's real error, like a skip.
 						onFallback: ({ method: failed, fallback, reason }) => {
 							skips.push({ method: failed, surface: retrievalSurfaceFor(descriptor), reason });
 							diagnostics.push({
@@ -256,8 +190,6 @@ export class ParallelRetriever {
 								reason,
 							});
 						},
-						// Stale index entries are dropped hit by hit; the surface still searched, so this is a
-						// diagnostic only and must not land in `skips` (that would mark the surface unsearched).
 						onSourceMissing: ({ method: skipped, missing }) => {
 							const listed = missing.map((entry) => `${entry.sourcePath} (${entry.code})`).join(", ");
 							diagnostics.push({

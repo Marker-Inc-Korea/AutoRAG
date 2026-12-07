@@ -4,6 +4,16 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { RefreshMethod } from "../agent/agent.ts";
+import { DecisionModelUnavailableError } from "../agent/decision-model-check.ts";
+import type { QueryRoute } from "../agent/query-routing.ts";
+import {
+	DEFAULT_ROUTE_MODE,
+	parseRouteMode,
+	ROUTE_MODES,
+	type RouteMode,
+	routeOverrideForMode,
+} from "../agent/route-mode.ts";
+import type { SearchDocumentsResponse } from "../agent/search-documents.ts";
 import { evidenceFor } from "../cli/commands/evidence.ts";
 import { validateReport } from "../cli/commands/report.ts";
 import type { ConvertAndRelateResult } from "../convert/index.ts";
@@ -15,11 +25,25 @@ import {
 	resolveConfiguredFileSearchRoot,
 	searchFileNames,
 } from "../filesystem/name-search.ts";
+import { createElicitationSendApprover, type SendApprover } from "../messaging/approvers.ts";
 import { isParsedRefreshComplete } from "../mirror/paths.ts";
+import { redactValue, secretRedactionEnabled } from "../privacy/index.ts";
 import { RetrievalSelectionError } from "../retrieval/index.ts";
 import { parseTimeWindow, TimeWindowError } from "../retrieval/time-window.ts";
+import {
+	buildCandidateFiles,
+	buildMcpInstructions,
+	DEFAULT_MCP_GREP_LIMIT,
+	DEFAULT_MCP_GREP_MAX_PER_FILE,
+	DEFAULT_MCP_READ_LIMIT,
+	DEFAULT_MCP_SEARCH_TOP_K,
+	DEFAULT_MCP_SNIPPET_CHARS,
+	executeMcpGrep,
+	executeMcpRead,
+	resolveSearchScope,
+	truncateSnippet,
+} from "./mirror-tools.ts";
 
-/** ISO-8601 window bounds, parsed once in the handler so a bad value is returned verbatim, not as a schema error. */
 const windowFields = {
 	since: z
 		.string()
@@ -47,14 +71,136 @@ const objectOutput = z.looseObject({});
 
 const searchInput = z
 	.strictObject({
+		query: z
+			.string()
+			.trim()
+			.min(1)
+			.describe("Semantic and keyword query describing the topic, entity, or fact to find."),
+		topK: z
+			.number()
+			.int()
+			.positive()
+			.max(100)
+			.optional()
+			.describe(`Maximum ranked chunks to return (default ${DEFAULT_MCP_SEARCH_TOP_K}).`),
+		scope: z
+			.string()
+			.trim()
+			.min(1)
+			.optional()
+			.describe(
+				"Optional path/folder/file scope (absolute path, search-root-relative path, unique filename, or virtual datasource scope like '/kakao/default'). Prefer autorag.grep/autorag.read once a specific file is known.",
+			),
+		...windowFields,
+		strict: z.boolean().optional(),
+		datasourceIds: z
+			.array(z.string().trim().min(1))
+			.optional()
+			.describe(
+				"Specific datasource IDs to restrict to. Omit to search all local files and configured datasources (do not pass an empty array).",
+			),
+		methods: z.array(z.string().trim().min(1)).optional(),
+		local: z.boolean().optional(),
+		includeFullContent: z
+			.boolean()
+			.optional()
+			.describe(
+				`When false (default), chunk content is clipped to compact ${DEFAULT_MCP_SNIPPET_CHARS}-char snippets alongside ranked candidateFiles. Pass true only when full raw chunk text is required.`,
+			),
+	})
+	.strict();
+
+const grepInput = z
+	.strictObject({
+		pattern: z
+			.string()
+			.min(1)
+			.describe("Regex or literal search pattern to match inside pre-parsed document mirrors."),
+		path: z
+			.string()
+			.trim()
+			.min(1)
+			.optional()
+			.describe(
+				"Optional file or folder to narrow search (absolute path, path relative to a configured search root, or unique filename). Omit to search all indexed parsed mirrors.",
+			),
+		glob: z
+			.string()
+			.trim()
+			.min(1)
+			.optional()
+			.describe("Optional filename glob filter (e.g. '*.pdf', '*3M*', 'financebench/*')."),
+		ignoreCase: z.boolean().optional().describe("Case-insensitive matching (recommended for prose/financial terms)."),
+		literal: z.boolean().optional().describe("Treat pattern as a fixed literal string instead of a regex."),
+		context: z
+			.number()
+			.int()
+			.min(0)
+			.max(20)
+			.optional()
+			.describe("Number of surrounding lines to show before and after each match (0-20)."),
+		limit: z
+			.number()
+			.int()
+			.positive()
+			.max(200)
+			.optional()
+			.describe(`Maximum matching lines to return across all files (default ${DEFAULT_MCP_GREP_LIMIT}).`),
+		maxMatchesPerFile: z
+			.number()
+			.int()
+			.positive()
+			.max(50)
+			.optional()
+			.describe(`Maximum matches per file (default ${DEFAULT_MCP_GREP_MAX_PER_FILE}).`),
+	})
+	.strict();
+
+const readInput = z
+	.strictObject({
+		path: z
+			.string()
+			.trim()
+			.min(1)
+			.describe(
+				"File path to read (absolute path, path relative to a configured search root, or unique filename). Reads AutoRAG's pre-parsed markdown mirror for PDF/Office/HWP/EML documents.",
+			),
+		offset: z
+			.number()
+			.int()
+			.positive()
+			.optional()
+			.describe("1-based starting line number (matches L# line numbers returned by autorag.grep; default 1)."),
+		limit: z
+			.number()
+			.int()
+			.positive()
+			.max(500)
+			.optional()
+			.describe(
+				`Maximum number of lines to return (default ${DEFAULT_MCP_READ_LIMIT}, max 500; also capped at 24 KB).`,
+			),
+		visual: z
+			.boolean()
+			.optional()
+			.describe("When true, read the Stage-2 visual/OCR extraction mirror if one exists."),
+	})
+	.strict();
+
+const askInput = z
+	.strictObject({
 		query: z.string().trim().min(1),
+		mode: z
+			.string()
+			.trim()
+			.min(1)
+			.optional()
+			.describe(
+				"Route mode: 'auto' (default, Jev decides), 'local' (search & summarize), 'organize' (file operations), 'extra' (direct answer/tool task), or 'config' (AutoRAG settings/automations). Aliases: find, search, summarize, explore, direct, automate.",
+			),
 		topK: z.number().int().positive().max(100).optional(),
 		scope: z.string().trim().min(1).optional(),
 		...windowFields,
-		strict: z.boolean().optional(),
-		datasourceIds: z.array(z.string().trim().min(1)).optional(),
-		methods: z.array(z.string().trim().min(1)).optional(),
-		local: z.boolean().optional(),
 	})
 	.strict();
 
@@ -74,7 +220,7 @@ const refreshInput = z
 	.strictObject({
 		force: z.boolean().optional(),
 		methods: z
-			.array(z.enum(["parsed", "minsync", "datasources", "jikji", "everything", "fsearch"]))
+			.array(z.enum(["parsed", "minsync", "datasources", "everything", "fsearch"]))
 			.min(1)
 			.optional(),
 	})
@@ -83,8 +229,6 @@ const refreshInput = z
 const datasourceGetInput = z.strictObject({ datasourceId: z.string().trim().min(1) });
 const reportInput = z.strictObject({
 	query: z.string().trim().min(1),
-	// Detailed report validation stays in validateReport so malformed reports
-	// return a stable tool error rather than protocol-level invalid params.
 	report: z.unknown(),
 });
 const evidenceInput = z.strictObject({
@@ -92,8 +236,6 @@ const evidenceInput = z.strictObject({
 	resultNumber: z.number().int().positive().optional(),
 });
 
-// `overwrite`/`skipExisting` are deliberately not offered: through MCP a conversion never replaces a file.
-// Filee numbers a colliding output name instead, so nothing is lost.
 const convertInput = z.strictObject({
 	inputs: z.array(z.string().trim().min(1)).min(1).max(500),
 	to: z.string().trim().min(1),
@@ -104,7 +246,6 @@ const convertInput = z.strictObject({
 });
 const convertFormatsInput = z.strictObject({ from: z.string().trim().min(1).optional() });
 
-/** Per-file rows past this are summarised, so a huge batch cannot flood the model's context. */
 const MAX_CONVERT_FILES = 200;
 
 interface ExactDuplicateGroup {
@@ -125,22 +266,36 @@ function exactGroupsFromScan(scan: DupeyScanResult): ExactDuplicateGroup[] {
 		.map(([hash, files]) => ({ hash, files: [...files].sort() }));
 }
 
+export interface AutoRAGMcpAskRequest {
+	readonly query: string;
+	readonly mode: RouteMode;
+	readonly routeOverride?: QueryRoute;
+	readonly topK?: number;
+	readonly scope?: string;
+	readonly since?: number;
+	readonly until?: number;
+	readonly signal?: AbortSignal;
+	readonly approveSend?: SendApprover;
+}
+
+export type AutoRAGMcpAskHandler = (request: AutoRAGMcpAskRequest) => Promise<SearchDocumentsResponse>;
+
 export interface AutoRAGMcpServerOptions {
 	readonly readOnly?: boolean;
 	readonly tools?: readonly string[];
-	/** Test/embedded override; defaults to the current Node platform. */
 	readonly platform?: NodeJS.Platform;
+	readonly ask?: AutoRAGMcpAskHandler;
 }
 
 function jsonResult<T extends object>(value: T, isError = false) {
+	const out = secretRedactionEnabled(process.env, "mcp") ? redactValue(value) : value;
 	return {
-		content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
-		structuredContent: value,
+		content: [{ type: "text" as const, text: JSON.stringify(out) }],
+		structuredContent: out,
 		...(isError ? { isError: true } : {}),
 	};
 }
 
-/** The parsed window, or the tool error carrying the parse message verbatim. */
 function windowOrError(
 	input: { readonly since?: string | undefined; readonly until?: string | undefined },
 	extra: Record<string, unknown>,
@@ -159,7 +314,6 @@ function toolError(code: string, message: string, extra: Record<string, unknown>
 	return jsonResult({ ok: false, errorCode: code, message, ...extra }, true);
 }
 
-/** Entries of one code kept verbatim; the rest of that code are summarized in one entry. */
 const DIAGNOSTIC_EXAMPLES_PER_CODE = 3;
 
 interface DiagnosticLike {
@@ -170,13 +324,6 @@ interface DiagnosticLike {
 	readonly reason?: string;
 }
 
-/**
- * Keep an MCP response small when one code repeats once per file. A corpus whose parser changed reports one
- * `stale-index` entry per source (1,100 of them, about 750 KB, on a real 160k-file index), which the model then has to
- * read through on every search and status call. Each code keeps its first few entries verbatim and one summary entry
- * says how many more there were and how they split by `reason`, so "why is it stale" survives and a different code is
- * never hidden behind a flood of this one. Short lists pass through unchanged.
- */
 export function capDiagnostics<T extends DiagnosticLike>(diagnostics: readonly T[]): (T | DiagnosticLike)[] {
 	const byCode = new Map<string, T[]>();
 	for (const entry of diagnostics) {
@@ -209,11 +356,6 @@ export function capDiagnostics<T extends DiagnosticLike>(diagnostics: readonly T
 	return out;
 }
 
-/**
- * Shape a conversion for the model: one row per source with its outputs and error, plus the Dupey verdict per
- * output. Nothing converted is an error that still carries the per-file reasons, since "why" is what the model
- * needs next.
- */
 function convertResult(details: ConvertAndRelateResult) {
 	const { result, links } = details;
 	const files = result.files.slice(0, MAX_CONVERT_FILES).map((file) => ({
@@ -252,9 +394,7 @@ function readPackageVersion(): string {
 		) {
 			return manifest.version;
 		}
-	} catch {
-		// Development fallback when the package manifest is unavailable.
-	}
+	} catch {}
 	return "0.0.0-dev";
 }
 
@@ -384,7 +524,16 @@ async function searchConfiguredFileNames(
 }
 
 export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpServerOptions = {}): McpServer {
-	const server = new McpServer({ name: "autorag-lite", version: readPackageVersion() });
+	const instructions = buildMcpInstructions({
+		hasSearch: isToolEnabled("autorag.search", options),
+		hasSearchFiles: isToolEnabled("autorag.search.files", options),
+		hasGrep: isToolEnabled("autorag.grep", options),
+		hasRead: isToolEnabled("autorag.read", options),
+	});
+	const server = new McpServer(
+		{ name: "autorag-lite", version: readPackageVersion() },
+		instructions === undefined ? undefined : { instructions },
+	);
 	const readOnly = options.readOnly === true;
 	const platform = options.platform ?? process.platform;
 
@@ -396,7 +545,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				description: "Return AutoRAG Lite index freshness and health without modifying the corpus.",
 				inputSchema: emptyInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async () => {
 				const status = await lite.getRefreshStatus();
@@ -411,12 +560,12 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Search AutoRAG Lite Corpus",
 				description:
-					"Search selected configured retrieval methods and datasources. Selection narrows execution before any backend is invoked.",
+					"Hybrid semantic + keyword search across indexed local documents and datasources. Returns a ranked, deduplicated `candidateFiles` list plus compact chunk snippets (pass `includeFullContent: true` for full chunks). Inspect `candidateFiles` first, then follow up with `autorag.grep` and `autorag.read` on the exact target file(s) to verify complete tables, numbers, and clauses.",
 				inputSchema: searchInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
-			async ({ query, topK, scope, since, until, strict, datasourceIds, methods, local }) => {
+			async ({ query, topK, scope, since, until, strict, datasourceIds, methods, local, includeFullContent }) => {
 				const window = windowOrError({ since, until }, { query });
 				if (!window.ok) return window.error;
 				const status = await lite.getRefreshStatus();
@@ -441,24 +590,40 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					);
 				}
 				try {
+					const effectiveTopK = topK ?? DEFAULT_MCP_SEARCH_TOP_K;
+					const resolvedScope = resolveSearchScope(
+						scope,
+						lite.config.workspacePath,
+						lite.config.searchPaths,
+						lite.config.excludePaths ?? [],
+					);
 					const retrieved = await lite.searchSelected(
 						query,
 						{ datasourceIds, methods, local },
-						{ topK, scope, ...window.window },
+						{ topK: effectiveTopK, scope: resolvedScope, ...window.window },
 					);
+					const candidateFiles = buildCandidateFiles(retrieved.results);
+					const fullContent = includeFullContent === true;
 					return jsonResult({
 						ok: true,
 						query,
 						stale: status.stale,
 						selection: { datasourceIds, methods, local },
-						results: retrieved.results.map((result, index) => ({
-							number: index + 1,
-							source: result.source,
-							method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
-							score: result.score,
-							metadata: result.metadata,
-							content: result.content,
-						})),
+						candidateFiles,
+						results: retrieved.results.map((result, index) => {
+							const snippet = fullContent
+								? { text: result.content, truncated: false }
+								: truncateSnippet(result.content, DEFAULT_MCP_SNIPPET_CHARS);
+							return {
+								number: index + 1,
+								source: result.source,
+								method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
+								score: result.score,
+								metadata: result.metadata,
+								content: snippet.text,
+								...(snippet.truncated ? { truncated: true } : {}),
+							};
+						}),
 						unsearched: retrieved.unsearched,
 						...(retrieved.window === undefined ? {} : { window: retrieved.window }),
 						diagnostics: capDiagnostics([...status.diagnostics, ...retrieved.diagnostics]),
@@ -469,6 +634,74 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						error instanceof Error ? error.message : String(error),
 						{ retryable: !(error instanceof RetrievalSelectionError) },
 					);
+				}
+			},
+		);
+	}
+
+	if (isToolEnabled("autorag.grep", options)) {
+		server.registerTool(
+			"autorag.grep",
+			{
+				title: "Grep Parsed Document Mirrors",
+				description:
+					"Fast exact or regex ripgrep search directly over AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, visual OCR mirrors, and text files) in milliseconds — avoiding Bash pdftotext/Python or raw PDF reads. Returns original file paths, `L#` line numbers, and page/section locations ready to pass to `autorag.read`.",
+				inputSchema: grepInput,
+				outputSchema: objectOutput,
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+			},
+			async ({ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile }, ctx) => {
+				const status = await lite.getRefreshStatus();
+				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
+					return toolError(
+						"index-not-ready",
+						"Index has not been refreshed. Call autorag.refresh before grepping parsed mirrors.",
+						{ action: "autorag.refresh", pattern },
+					);
+				}
+				try {
+					const response = await executeMcpGrep(
+						lite,
+						{ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile },
+						status.stale,
+						capDiagnostics(status.diagnostics),
+						ctx.mcpReq.signal,
+					);
+					if (!response.ok) {
+						return toolError(response.errorCode, response.message, response.extra ?? {});
+					}
+					return jsonResult(response);
+				} catch (error) {
+					return toolError("grep-failed", error instanceof Error ? error.message : String(error), {
+						retryable: true,
+					});
+				}
+			},
+		);
+	}
+
+	if (isToolEnabled("autorag.read", options)) {
+		server.registerTool(
+			"autorag.read",
+			{
+				title: "Read Parsed Document Mirror",
+				description:
+					"Read line slices from AutoRAG's pre-parsed markdown mirror for PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, and indexed text files (or plain UTF-8 text files inside configured roots) with page/section locations and `L#` line numbers matching `autorag.grep`. Use `offset` and `limit` to inspect complete tables, clauses, or sections cleanly without reading raw PDF binaries.",
+				inputSchema: readInput,
+				outputSchema: objectOutput,
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+			},
+			async ({ path, offset, limit, visual }) => {
+				try {
+					const response = executeMcpRead(lite, { path, offset, limit, visual });
+					if (!response.ok) {
+						return toolError(response.errorCode, response.message, response.extra ?? {});
+					}
+					return jsonResult(response);
+				} catch (error) {
+					return toolError("read-failed", error instanceof Error ? error.message : String(error), {
+						retryable: true,
+					});
 				}
 			},
 		);
@@ -496,7 +729,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"The datasource is server-configured; query, topK, scope, and since/until only narrow the search.",
 				inputSchema: datasourceSearchInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ query, topK, scope, since, until }) => {
 				const window = windowOrError({ since, until }, { query, datasourceId: entry.datasourceId });
@@ -517,7 +750,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					const retrieved = await lite.searchSelected(
 						query,
 						{ datasourceIds: [entry.datasourceId], local: false },
-						{ topK, scope, ...window.window },
+						{ topK, scope, rerank: false, ...window.window },
 					);
 					return jsonResult({
 						ok: true,
@@ -556,7 +789,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"Scan configured search roots with Dupey for exact duplicate files and near-duplicate document families. Review results before moving or deleting anything.",
 				inputSchema: emptyInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async () => {
 				try {
@@ -606,7 +839,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"Search file and folder names under configured roots. Uses Windows Everything on Windows and the existing fsearch-cli/FSearch index on macOS/Linux; only FSearch binary absence degrades to a bounded filesystem walk. Never reads file contents.",
 				inputSchema: fileSearchInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ query, root, matchPath, matchCase, kind, maxResults, offset }) => {
 				const result = await searchConfiguredFileNames(
@@ -627,7 +860,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				description: "List the datasources connected under the server's configuration.",
 				inputSchema: emptyInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async () => jsonResult({ ok: true, datasources: lite.listDatasources() }),
 		);
@@ -642,7 +875,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"Return one configured datasource descriptor without credentials or private configuration metadata.",
 				inputSchema: datasourceGetInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ datasourceId }) => {
 				const datasource = lite.listDatasources().find((entry) => entry.datasourceId === datasourceId);
@@ -653,7 +886,6 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 		);
 	}
 
-	// Conversion is on unless the config turns Filee off (the same switch that removes the agent's convert_files).
 	const convertEnabled = lite.config.filee?.enabled !== false;
 
 	if (convertEnabled && !readOnly && isToolEnabled("autorag.convert", options)) {
@@ -697,7 +929,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					"List the file formats Filee knows, or what one source format (heic, docx, hwp, mkv) can be converted to, including targets that need an optional engine. Read-only.",
 				inputSchema: convertFormatsInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ from }, ctx) => {
 				try {
@@ -756,7 +988,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				description: "Return persisted opaque sources and evidence chunks for a curated Lite report session.",
 				inputSchema: evidenceInput,
 				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ sessionId, resultNumber }) => {
 				const evidence = evidenceFor(lite.getMemorySchema(), sessionId, resultNumber);
@@ -786,6 +1018,90 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					return jsonResult({ ok: true, ...result });
 				} catch (error) {
 					return toolError("refresh-failed", error instanceof Error ? error.message : String(error), {
+						retryable: true,
+					});
+				}
+			},
+		);
+	}
+
+	if (options.ask !== undefined && isToolEnabled("autorag.ask", options)) {
+		const askHandler = options.ask;
+		server.registerTool(
+			"autorag.ask",
+			{
+				title: "Ask AutoRAG Librarian Agent",
+				description:
+					"Run the full AutoRAG librarian agent (retrieval, verification, organization, or configuration). " +
+					"Defaults to mode='auto' (Jev routes automatically); pass mode='local'|'organize'|'extra'|'config' " +
+					"(or aliases find/search/summarize/automate) to skip Jev routing and run that branch directly.",
+				inputSchema: askInput,
+				outputSchema: objectOutput,
+				annotations: {
+					readOnlyHint: readOnly,
+					destructiveHint: false,
+					openWorldHint: true,
+				},
+			},
+			async ({ query, mode: rawMode, topK, scope, since, until }, ctx) => {
+				const window = windowOrError({ since, until }, { query });
+				if (!window.ok) return window.error;
+				const mode = rawMode === undefined ? DEFAULT_ROUTE_MODE : parseRouteMode(rawMode);
+				if (mode === undefined) {
+					return toolError(
+						"invalid-route-mode",
+						`Unknown route mode "${rawMode}". Use one of: ${ROUTE_MODES.join(", ")}.`,
+						{ query, mode: rawMode, allowedModes: [...ROUTE_MODES] },
+					);
+				}
+				if (readOnly && (mode === "organize" || mode === "config")) {
+					return toolError(
+						"read-only-mode",
+						`Route mode "${mode}" is disabled because the MCP server is running in read-only mode.`,
+						{ query, mode },
+					);
+				}
+				const routeOverride = routeOverrideForMode(mode);
+				const sendApprover = createElicitationSendApprover(
+					server.server.getClientCapabilities()?.elicitation === undefined
+						? undefined
+						: (params) => server.server.elicitInput({ mode: "form", ...params }, { signal: ctx.mcpReq.signal }),
+				);
+				try {
+					const response = await askHandler({
+						query,
+						mode,
+						...(routeOverride === undefined ? {} : { routeOverride }),
+						...(topK === undefined ? {} : { topK }),
+						...(scope === undefined ? {} : { scope }),
+						...window.window,
+						signal: ctx.mcpReq.signal,
+						...(sendApprover === undefined ? {} : { approveSend: sendApprover }),
+					});
+					return jsonResult({
+						ok: true,
+						mode,
+						...(routeOverride === undefined ? {} : { routeOverride }),
+						sessionId: response.sessionId,
+						query: response.query,
+						answer: response.answer,
+						results: response.results,
+						searched: response.searched,
+						warnings: response.warnings,
+						diagnostics: capDiagnostics(response.diagnostics ?? []),
+					});
+				} catch (error) {
+					if (error instanceof DecisionModelUnavailableError) {
+						return toolError("decision-model-unavailable", error.message, {
+							query,
+							mode,
+							reason: error.reason,
+							retryable: false,
+						});
+					}
+					return toolError("ask-failed", error instanceof Error ? error.message : String(error), {
+						query,
+						mode,
 						retryable: true,
 					});
 				}

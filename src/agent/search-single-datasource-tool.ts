@@ -10,51 +10,16 @@ import { type RecordCutToolOptions, registerAndRender } from "./result-render.ts
 import { type SearchDocumentRetrievalTraceResult, toRetrievalTraceResults } from "./search-documents.ts";
 import { diagnosticSummary, parseToolWindow, timeWindowProperties, windowNotice } from "./time-window-tool.ts";
 
-/**
- * Per-datasource search tools.
- *
- * One tool is generated per configured datasource connection (e.g.
- * `search_datasource_discord`, or `search_datasource_kakao_work` for a
- * `kakao-work` account alias). Its execution registers only that connection's
- * retrieval methods with the retriever, so no other datasource CLI is spawned
- * and the result set carries only that connection's hits.
- *
- * These generated tools are the only model-facing datasource retrieval
- * surface. Cross-datasource fan-out belongs to `search_all_documents`, which
- * already spans every configured retrieval method — including datasources — so
- * a datasource-only fan-out tool would be redundant. Every configured
- * connection must therefore appear here; a datasource with no generated tool
- * would become unreachable except through the full fan-out.
- *
- * Tools are generated from the configured datasource skills at agent
- * construction; a connection not present in the config never appears in the
- * tool list.
- */
-
 export const SEARCH_SINGLE_DATASOURCE_TOOL_PREFIX = "search_datasource_";
 
-/** Model-visible tool name for one datasource connection. */
 export const singleDatasourceToolName: (datasourceId: string) => string = datasourceSearchToolName;
 
-/** Static per-connection descriptor used to generate one tool each. */
 export interface SingleDatasourceToolSpec {
-	/** Trusted datasource id (alias-aware, e.g. `kakao-work`). */
 	readonly datasourceId: string;
-	/** Operator/descriptor-authored context shown in the tool description. */
 	readonly description: string;
-	/** Instance roots (e.g. `/kakao/personal`) for the description. */
 	readonly instanceScopes: readonly string[];
-	/**
-	 * Names of the per-search filters this connection's skill offers (each becomes a string-list tool argument of that name).
-	 * Empty or absent: the tool has no extra argument.
-	 */
 	readonly filterNames?: readonly string[];
-	/**
-	 * The filters and ids known when the session is built (read when the tool is declared to the model, so the ids appear in
-	 * its description). Absent or empty: the description names none and the datasource validates a value itself.
-	 */
 	readonly searchFilters?: () => readonly SearchFilterSpec[];
-	/** Folders of this connection's saved attachments; listed after search results so the agent can open a referenced file. */
 	readonly attachmentRoots?: () => readonly DatasourceAttachmentRoot[];
 }
 
@@ -73,10 +38,8 @@ export interface SingleDatasourceSearchProvider {
 	): Promise<{
 		readonly results: readonly RetrievalResult[];
 		readonly diagnostics: readonly RetrievalDiagnostic[];
-		/** Present only for a windowed search. */
 		readonly window?: RetrievalWindowReport;
 	}>;
-	/** The filters this datasource offers now, with the exact ids each accepts. Empty when none, or when unreadable. */
 	searchFilterSpecs?(datasourceId: string, signal?: AbortSignal): Promise<readonly SearchFilterSpec[]>;
 }
 
@@ -86,9 +49,7 @@ export interface SearchSingleDatasourceDetails {
 	readonly resultCount: number;
 	readonly sources: readonly string[];
 	readonly diagnostics: readonly RetrievalDiagnostic[];
-	/** Present only for a windowed search. */
 	readonly window?: RetrievalWindowReport;
-	/** Top candidates in traceable shape (additive; used for the run's retrieval trace). */
 	readonly results?: readonly SearchDocumentRetrievalTraceResult[];
 }
 
@@ -110,7 +71,6 @@ const searchSingleDatasourceSchema = Type.Object({
 	...timeWindowProperties,
 });
 
-/** The tool schema; each filter a connection declares is added to it as a string list. */
 function schemaFor(spec: SingleDatasourceToolSpec): typeof searchSingleDatasourceSchema {
 	const known = new Map((spec.searchFilters?.() ?? []).map((filter) => [filter.name, filter]));
 	const filters = Object.fromEntries(
@@ -142,7 +102,6 @@ function filterDescription(spec: SingleDatasourceToolSpec): string {
 	return lines.join("");
 }
 
-/** Lower-cased, trimmed, de-duplicated filter values in the order given; blanks dropped. */
 function normalizeFilterValues(raw: readonly string[] | undefined): readonly string[] {
 	if (raw === undefined) return [];
 	return [...new Set(raw.map((value) => value.trim().toLowerCase()).filter((value) => value.length > 0))];
@@ -158,7 +117,6 @@ function createTool(
 	return {
 		name: singleDatasourceToolName(spec.datasourceId),
 		label: `Search ${spec.datasourceId}`,
-		// Read when the tool is declared, so the ids the datasource knows then are what the model sees.
 		get description(): string {
 			const names = spec.filterNames ?? [];
 			const filterClause =
@@ -186,7 +144,6 @@ function createTool(
 					},
 				};
 			}
-			// An invalid since/until throws its parse error verbatim before anything is searched.
 			const window = parseToolWindow(params);
 			const filters: Record<string, readonly string[]> = {};
 			const asked = params as unknown as Record<string, readonly string[] | undefined>;
@@ -195,8 +152,6 @@ function createTool(
 				if (values.length > 0) filters[name] = values;
 			}
 			if (Object.keys(filters).length > 0) {
-				// A value the datasource does not hold would only come back as an empty answer that looks like "nothing found".
-				// Say so, with the real ids. When the ids cannot be listed now, the datasource itself decides.
 				const live = (await provider.searchFilterSpecs?.(spec.datasourceId, signal)) ?? [];
 				for (const [name, values] of Object.entries(filters)) {
 					const accepted = live.find((filter) => filter.name === name)?.values.map((value) => value.id);
@@ -265,7 +220,6 @@ function createTool(
 	};
 }
 
-/** Where this connection keeps saved attachments; only worth the tokens when something matched. */
 function attachmentNotice(spec: SingleDatasourceToolSpec, resultCount: number): string {
 	if (resultCount === 0) return "";
 	const roots = spec.attachmentRoots?.() ?? [];
@@ -286,7 +240,6 @@ function datasourceResultsText(
 	return `Datasource results (cite evidence by its [eN] id):\n\n${rows}${noticeText}${diagnosticText}`;
 }
 
-/** Shared rendering for datasource search tool results (fan-out removed). */
 export function formatDatasourceResults(
 	results: readonly RetrievalResult[],
 	diagnostics: readonly RetrievalDiagnostic[],

@@ -14,6 +14,8 @@ import { datasourceSearchToolName } from "./tool-naming.ts";
 import type {
 	DatasourceDiagnostic,
 	DatasourceDiagnosticCode,
+	DatasourceGrepHit,
+	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
 	DatasourceSkill,
@@ -36,7 +38,6 @@ export interface CrawlerDatasourceDefinition {
 	readonly contentType: string;
 	readonly manifestDescription: string;
 	readonly backendName: string;
-	/** One copy-pastable native CLI search example shown in the skill manifest. */
 	readonly nativeCliSearchExample: string;
 }
 
@@ -48,14 +49,8 @@ export interface CrawlerDatasourceSkillOptions {
 	readonly pollingIntervalMs?: number;
 	readonly tags?: readonly string[];
 	readonly lastIndexedAt?: number;
-	/** Omitted/empty means search every chat/channel. */
 	readonly channelIds?: readonly string[];
 	readonly channelNames?: readonly string[];
-	/**
-	 * Opt-in read-only sidecar over the crawler's own SQLite archive: adds BM25-ranked,
-	 * semantic and hybrid methods next to the CLI-backed FTS method. The crawler database
-	 * is never written; sidecar state lives in `sidecarDbPath`.
-	 */
 	readonly sidecar?: CrawlerSidecarOptions;
 }
 
@@ -144,11 +139,6 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 		}
 	}
 
-	/**
-	 * Embed new crawler messages into the sidecar. Never fails the index (the CLI sync already succeeded and BM25
-	 * stays available): any sidecar problem, including a thrown database error, becomes a warning. A bounded sync
-	 * that left a backlog says so, so a partial semantic index is not mistaken for a complete one.
-	 */
 	private async syncSidecar(): Promise<DatasourceDiagnostic[]> {
 		if (this.sidecar === undefined || !this.sidecar.semanticEnabled) return [];
 		const base = { instanceId: this.instanceId, source: this.definition.datasourceId } as const;
@@ -188,12 +178,50 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 		return diagnostics;
 	}
 
-	/** Release the sidecar's database handles. Safe to call repeatedly; later use reopens them. */
 	close(): void {
 		this.sidecar?.close();
 	}
 
-	/** One method: the sidecar's hybrid search (or BM25 without an embedder), with the CLI as the last fallback. */
+	async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
+		const { sidecar } = this;
+		if (sidecar === undefined || pattern.length === 0) return [];
+		options?.signal?.throwIfAborted();
+		const descriptor = sidecar.descriptor;
+		const raw = sidecar.grepExact(pattern, {
+			literal: options?.literal,
+			ignoreCase: options?.ignoreCase,
+			context: options?.context,
+			limit: options?.limit,
+			maxPerMessage: options?.maxPerSource,
+		});
+		const out: DatasourceGrepHit[] = [];
+		for (const hit of raw) {
+			const chunkId = descriptor.chunkId(hit.key, hit.metadata);
+			const source = datasourceSourcePath(this.definition.datasourceId, this.instanceId, chunkId);
+			if (!matchesDatasourceScope(source, options?.scope)) continue;
+			const hierarchy = descriptor.hierarchy(hit.metadata).join("/");
+			const sender = hit.metadata.senderName ?? hit.metadata.authorName ?? hit.metadata.senderNickname;
+			const label = [hierarchy, sender]
+				.filter((v): v is string => typeof v === "string" && v.length > 0)
+				.join(" | ");
+			out.push({
+				source,
+				content: hit.content,
+				lineNumber: hit.lineNumber,
+				lineEnd: hit.lineEnd,
+				...(label.length > 0 ? { label } : {}),
+				metadata: {
+					...hit.metadata,
+					datasourceId: this.definition.datasourceId,
+					instanceId: this.instanceId,
+					hierarchy,
+					...(hit.publishedAt !== undefined ? { publishedAt: hit.publishedAt } : {}),
+				},
+			});
+		}
+		return out;
+	}
+
 	retrievalMethods(): readonly RetrievalMethod[] {
 		const cli = this.cliMethod();
 		const { sidecar } = this;
@@ -275,8 +303,6 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 
 	private fail(code: DatasourceDiagnosticCode, reason: string): DatasourceIndexResult {
 		const base = `${this.definition.backendName} ${reason}`;
-		// This fail path is the sync/index step; a timeout there restarts from
-		// scratch next refresh, so it carries the override hint.
 		const message = reason === "timeout" ? `${base} — ${connectorSyncTimeoutHint()}` : base;
 		return {
 			ok: false,
@@ -332,8 +358,6 @@ class CrawlerLexicalMethod implements RetrievalMethod {
 	async retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
 		const trimmed = query.trim();
 		if (trimmed.length === 0) return [];
-		// Crawler failures reach the caller verbatim: the pipeline reports this
-		// datasource as unsearched with the CLI's own error text.
 		const result: CrawlerSearchResult = await this.options.client.search(trimmed, options);
 		if (!result.ok) throw datasourceCliError(this.options.datasourceId, "search", result);
 		const mapped: RetrievalResult[] = [];

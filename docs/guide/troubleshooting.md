@@ -21,11 +21,11 @@ autorag health --json          # model resolution + one live completion probe
 autorag setup --format json    # resolves the embedding backend and reports it
 ```
 
-- `status` reports `state`, `stale`, `diagnostics`, and per-component state for `minsync`, `jikji`, and `datasources`. `stale: true` or any `stale-index` diagnostic means the corpus changed since the last successful refresh.
+- `status` reports `state`, `stale`, `diagnostics`, and per-component state for `minsync` and `datasources`. `stale: true` or any `stale-index` diagnostic means the corpus changed since the last successful refresh.
 - `health` resolves the single search model and does one live completion probe. `--skip-probes` proves config shape only — never claim a healthy model from it.
-- `setup --format json` reports `embedding.backend` (`remote`, `daemon`, or `in-process`) with the resolved provider/model/dimension, or `embedding.reason` plus a `remediation` when none is alive. It only probes; it never starts a daemon.
+- `setup --format json` reports `embedding.backend` (`remote` or `daemon`) with the resolved provider/model/dimension, or `embedding.reason` plus a `remediation` when none is alive. When no daemon is running and no remote endpoint is configured, it starts `inl serve` first (falling back to `minsync serve`) unless `minSync.autoInstall` is `false`; `status` only probes.
 
-Config lives at `--config`, `AUTORAG_CONFIG`, `$AUTORAG_HOME/config.json`, or `~/.autorag/config.json`. Read `searchPaths`, `workspacePath`, `minSync`, `jikji`, and `datasources` before changing anything.
+Config lives at `--config`, `AUTORAG_CONFIG`, `$AUTORAG_HOME/config.json`, or `~/.autorag/config.json`. Read `searchPaths`, `workspacePath`, `minSync`, and `datasources` before changing anything.
 
 Then prove searchability through the model-free MCP server, which isolates retrieval from model failures:
 
@@ -50,7 +50,6 @@ Each CLI owns its archive, so ask the CLI, not AutoRAG. A datasource is `active`
 | Datasource | Native check | Re-sync when empty or stale |
 |---|---|---|
 | MinSync (local docs) | `minsync status`, `minsync check`, `minsync verify` | `autorag refresh --method minsync` |
-| Jikji (discovery) | `jikji doctor` | `autorag refresh --method jikji` |
 | Everything (Windows file names) | `autorag status --json` → `components.everything` | `autorag refresh --method everything --json` |
 | KakaoTalk | `lazykatok doctor` | `lazykatok sync && lazykatok index` |
 | Discord | `discrawl --json metadata` | `discrawl sync` |
@@ -81,13 +80,9 @@ Native stores stay owned by their CLIs — AutoRAG never rebuilds them. Fix a br
 | `minsync-sync-failed` | MinSync indexing failed; the message carries MinSync's own reason | Fix the reported cause, then `autorag refresh --method minsync` |
 | `minsync-file-skipped` | MinSync skipped one file (unreadable, unparsable, or rejected by the embedder) and kept its older chunks; retried on the next sync | Fix that file's permissions/content, then `autorag refresh --method minsync` |
 | `minsync-lock-held` | Another `minsync` run holds `.minsync/lock`, often an orphan left by a killed host; retryable | Wait for it to finish or stop that `minsync` process, then `autorag refresh --method minsync` |
-| `embedder-unavailable` | No remote endpoint answered, no `inl serve` daemon could start, and the in-process addon is missing or failed | Run `inl serve` by hand to read its error, install MinSync (`cargo install minsync`) or `@nomadamas/minsync-native`, or configure a remote `minSync.embedder` |
+| `embedder-unavailable` | No remote endpoint answered and no `inl serve` daemon could start | Run `inl serve` by hand to read its error, install im-not-llm (`cargo install inl-server --locked`) or MinSync (`cargo install minsync`), or configure a remote `minSync.embedder` |
 | `embedding-identity-mismatch` | Indexed vectors use a different embedder | `autorag index rebuild --method minsync` |
-| `embedding-unavailable` | A datasource sidecar could not embed (same cause as `embedder-unavailable`) | Start the daemon or install the addon, then re-sync that datasource |
-| `jikji-unavailable` | Jikji binary missing or install failed | Check the Rust toolchain, retry `autorag refresh --method jikji` |
-| `jikji-unsupported-version` | A `jikji` older than the pinned version was found and not run; the message names the version and path | `autorag refresh --method jikji` installs the pinned build, or upgrade it yourself |
-| `jikji-prepare-failed` | Jikji prepare of a root failed (e.g. per-root timeout); the refresh still finishes and other roots index | Bound the per-file/root budget (`jikji.timeoutMs`, `jikji.prepareTimeoutMsPerFile`), then retry |
-| `jikji-discover-failed` | A `jikji_find` miss whose retry step failed; the message carries the CLI exit status and stderr verbatim | Read the quoted stderr; the failed root is dropped and healthy roots still answer |
+| `embedding-unavailable` | A datasource sidecar could not embed (same cause as `embedder-unavailable`) | Start the daemon, then re-sync that datasource |
 | `everything-index-failed` | Windows Everything instance could not start or index; the message carries the ES exit code and stderr | Fix the reported cause, then `autorag refresh --method everything --json` |
 | `fsearch-index-failed` | The macOS/Linux fsearch-cli index could not be built | Check `fsearch-cli`, then `autorag refresh --method fsearch` |
 | `datasource-index-failed` | Backing CLI failed to index | Run that CLI's own doctor from the table above |
@@ -98,7 +93,7 @@ Native stores stay owned by their CLIs — AutoRAG never rebuilds them. Fix a br
 | `retrieval-method-failed` | One method errored during the query | Read `--debug` diagnostics; the message carries the method's own error |
 | `retrieval-source-missing` | Warning: hits whose source file was moved or deleted since the last refresh were skipped; the other hits are returned | Run `autorag refresh` to drop the stale entries |
 | `rerank-disabled` | Warning: `rerank` names no model, so reranking is off and each source contributes its own top 10 | Set `rerank.model` to turn it on, or remove the block; nothing else is wrong |
-| `mass-delete-suppressed` | A refresh would delete too large a share of indexed documents | Investigate the search root, then `autorag refresh --force` if the deletion is intended |
+| `mass-delete-suppressed` | A refresh would delete too large a share of indexed documents | Investigate the search root (a root removed from `searchPaths` counts as deleted). If the deletion is intended, set `refresh.maxDeleteRatio` to `1` for one refresh; `autorag refresh --force` also works but re-parses and re-embeds everything |
 | `walk-truncated` | The directory walk hit its entry/depth cap under a root | Raise `refresh.maxScannedEntries` / `refresh.maxDepth` |
 | `search-root-unavailable` | A search root is missing, unlistable, or empty while it previously held documents; mirrors kept | Restore the root, then `autorag refresh` |
 | `parser-warning` | kordoc parsed a file with a warning; the file is still indexed | Inspect the warning; fix the source if the parse matters |
@@ -124,7 +119,7 @@ ls ~/.cache/im-not-llm/serve/* 2>/dev/null
 autorag setup --format json
 ```
 
-AutoRAG never starts the daemon. Run `inl serve --idle-timeout 0` by hand (or as a launchd/systemd service), read its own error, or press Ctrl+Shift+E in the TUI. `inl serve` stops itself only if started with `--idle-timeout N`; inl-server 0.3.3 and older (and `minsync serve` for now) default to 300 s, so with those a semantic failure after a quiet spell usually means it timed out. Stop an orphaned daemon by the pid from `~/.cache/im-not-llm/serve/<instance>/pid` only after confirming no live refresh holds it.
+When no daemon is running, `autorag setup` starts `inl serve` (falling back to `minsync serve`) and the shared embedder starts one on demand, unless `minSync.autoInstall` is `false`; `autorag status` only probes. To start it yourself, run `inl serve --idle-timeout 0` by hand (or as a launchd, systemd, or Windows Task Scheduler service), read its own error, or press Ctrl+Shift+E in the TUI. `inl serve` stops itself only if started with `--idle-timeout N`; inl-server 0.3.3 and older (and `minsync serve` for now) default to 300 s, so with those a semantic failure after a quiet spell usually means it timed out. Stop an orphaned daemon by the pid from `~/.cache/im-not-llm/serve/<instance>/pid` only after confirming no live refresh holds it.
 
 Index locks are owned by their engines: MinSync/tantivy locks under `<workspace>/.autorag/`, per-CLI locks such as `<workspace>/.autorag/datasources/discrawl/.discrawl-sync.lock`. Delete one only after confirming no owning process is alive.
 
@@ -168,7 +163,7 @@ For continuous freshness install an hourly `autorag watch --once` job (cron, lau
 - `unknown-datasource-skill`: the config key is not a builtin template and has no `"type"`. It is skipped, not fatal — fix the name or add `"type"`.
 - A configured datasource that returns nothing is a native store, connector, or query problem — every configured connection is searchable. Run its native check from the table above.
 - A missing MinSync binary is not a diagnostic: `autorag search`, `autorag refresh`, and the MCP tools fail with `MinSync is required ...` and a non-zero exit. Install it (`cargo install minsync`) or leave `minSync.autoInstall` on, then retry.
-- For browser history, `autorag setup --format json` reports `installed`, `running`, and `embedding` for Hister with a `remediation` per problem; `autorag setup --sync-hister` shares AutoRAG's embedding model with Hister (and refuses a remote or in-process backend).
+- For browser history, `autorag setup --format json` reports `installed`, `running`, and `embedding` for Nogon with a `remediation` per problem; `autorag setup --sync-nogon` shares AutoRAG's embedding model with Nogon (and refuses a remote or in-process backend).
 
 If the CLI itself is missing or no config exists, run the [installation](installation.md) and [quickstart](quickstart.md) flow first — repair assumes an existing install.
 

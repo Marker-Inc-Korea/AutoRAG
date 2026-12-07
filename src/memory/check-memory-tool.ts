@@ -17,10 +17,6 @@ export interface CheckMemoryDetails {
 	insightCount: number;
 }
 
-/**
- * `options` returns undefined when this session must not read retrieval memory
- * (remote P2P peers); the tool then answers as if memory were empty.
- */
 export function createCheckMemoryTool(
 	memory: RetrievalMemory,
 	options: () => MemoryContextOptions | undefined,

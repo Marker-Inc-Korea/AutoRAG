@@ -22,17 +22,9 @@ export interface SearchMinSyncDocumentsDetails {
 	readonly method: "semantic_search_local_docs";
 	readonly resultCount: number;
 	readonly sources: readonly string[];
-	/** Top candidates in traceable shape (additive; used for the run's retrieval trace). */
 	readonly results?: readonly SearchDocumentRetrievalTraceResult[];
 }
 
-/**
- * LLM-facing wrapper around the {@link MinSyncVectorMethod} vector
- * retrieval. The model can only supply `query`, `topK`, and an opaque `scope`.
- * MinSync is required, so a missing binary or a failed query is not turned
- * into an "unavailable" result: the error propagates with its own message and
- * the harness reports it as a failed tool call.
- */
 export function createSearchMinSyncDocumentsTool(
 	getMethod: () => MinSyncVectorMethod,
 	resolveScope: (scope: string | undefined) => string | undefined = (scope) => scope,

@@ -1,16 +1,5 @@
 import type { CommandName } from "./index.ts";
 
-/**
- * Command-level `--help` text for every command except `lite`, which owns its
- * own renderer (`src/cli/commands/lite.ts`). `main()` prints the entry for the
- * invoked command instead of the global command list, so
- * `autorag setup --help` answers "what does setup take?" directly.
- *
- * The record is typed against `CommandName`, so adding a command to the router
- * without help text is a compile error rather than a silent fallback to the
- * global usage.
- */
-
 const GLOBAL_FLAGS = `Global flags (accepted for every command):
   --json                    Emit machine-readable JSON
   --debug                   Reveal opaque internal diagnostics (never filesystem paths)
@@ -62,18 +51,19 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"",
 		"Usage: autorag setup [flags]",
 		"",
-		"Probes MinSync, the embedding backend (a configured remote endpoint, a running",
-		"`inl serve` daemon, or MinSync's in-process engine), and every known",
+		"Probes MinSync, the embedding backend (a configured remote endpoint or the",
+		"`inl serve` daemon, started on demand), and every known",
 		"datasource, then reports what is ready and what is blocked. When no config",
 		"exists yet, a default one is written first from --search-paths/--workspace.",
 		"",
 		"Flags:",
 		"  --search-paths <csv>  Folders to index/search when writing a missing config",
 		"  --workspace <dir>     Workspace for the config written when none exists",
-		"  --sync-hister         Make a configured Hister embed with AutoRAG's shared model: rewrites the",
-		"                        `semantic_search` keys of Hister's config.yml (backup kept), restarts the",
-		"                        Hister service, and re-embeds existing pages when needed. Without this",
-		"                        flag setup only reports what differs and never writes Hister's config.",
+		"  --sync-nogon          Make a configured Nogon embed with AutoRAG's shared model: rewrites the",
+		"                        `semantic_search` keys of Nogon's config.yml (backup kept), restarts the",
+		"                        Nogon service, and re-embeds existing pages when needed. Without this",
+		"                        flag setup only reports what differs and never writes Nogon's config.",
+		"                        (--sync-hister, from when Nogon was called Hister, is still accepted.)",
 		"  --format json         Emit machine-readable JSON",
 		"",
 		"Exit codes: 0 when every probe is ready, 1 when something is blocked.",
@@ -86,10 +76,10 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"Usage: autorag refresh [flags]",
 		"",
 		"Parses configured search paths, then resyncs the parsed mirror, MinSync,",
-		"datasources, and Jikji. Model-free: no LLM is constructed.",
+		"datasources, and native name search. Model-free: no LLM is constructed.",
 		"",
 		"Flags:",
-		"  --method <csv>  Restrict the run: minsync,parsed,datasources,jikji,everything,fsearch,all",
+		"  --method <csv>  Restrict the run: minsync,parsed,datasources,everything,fsearch,all",
 		"  --force         Re-index even when the mirror looks unchanged",
 		"  --retry-failed  Retry files whose parse or read failed earlier, once, even if they are unchanged",
 	]),
@@ -114,12 +104,13 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"Flags:",
 		"  --top-k <n>            Maximum curated results",
 		"  --scope <scope>        Narrow retrieval to a scope",
+		"  --mode <mode>          Route mode: auto (default; Jev decides), local, organize,",
+		"                         extra, or config (aliases: find, search, summarize, automate)",
 		"  --fast-thinking <lvl>  Thinking level for the fast first answer",
 		"  --final-thinking <lvl> Thinking level for the verified answer",
-		"  --permission-mode <m>  Approval gate for file changes: full (default here), auto, ask",
-		"                         (also AUTORAG_PERMISSION_MODE). No terminal to ask on: auto",
-		"                         lets Jev approve, else blocks; ask blocks every bash/write/",
-		"                         edit call; full never gates",
+		"  --permission-mode <m>  Disk permission mode: readonly (default; OS-sandboxed",
+		"                         bash, write/edit/mutating tools blocked) or full",
+		"                         (also AUTORAG_PERMISSION_MODE)",
 		"",
 		"Thinking levels: off, minimal, low, medium, high, xhigh, max.",
 		"",
@@ -222,6 +213,20 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"Scans DIR, or the configured search paths when DIR is omitted.",
 		"Read-only: never deletes or moves source files.",
 	]),
+	connect: usage([
+		"autorag connect - connect a service so the agent can act on it",
+		"",
+		"Usage: autorag connect gmail [--email ADDRESS] [--draft] [--logout] [--client-json FILE]",
+		"",
+		"gmail: log in with Google in your browser (OAuth, no app password). Google's own page asks for one permission,",
+		"sending mail. The login is kept in the OS's protected store (macOS Keychain, Linux libsecret, Windows DPAPI)",
+		"and the agent sends only after you approve each message.",
+		"  --email <address>        Open Google on this account; another account is refused",
+		"  --draft                  Only save drafts to Gmail",
+		"  --logout --email <a>     Revoke the login at Google and forget it",
+		"  --no-browser             Print the Google address instead of opening a browser (a remote machine)",
+		"  --client-json <file>     The Desktop app client from Google Cloud (else AUTORAG_GOOGLE_CLIENT_SECRET)",
+	]),
 	attachments: usage([
 		"autorag attachments - Discord attachments folder",
 		"",
@@ -275,12 +280,14 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"  Esc                    Stop the search",
 		"",
 		"Flags:",
+		"  --mode <mode>          Initial route mode: auto (default; Jev decides), local,",
+		"                         organize, extra, or config. Ctrl+P or /mode switches",
+		"                         it in-session",
 		"  --fast-thinking <lvl>  Thinking level for the fast first answer",
 		"  --final-thinking <lvl> Thinking level for the verified answer",
-		"  --permission-mode <m>  Approval gate for file changes: auto (default), ask, full",
+		"  --permission-mode <m>  Disk permission mode: readonly (default) or full",
 		"                         (also AUTORAG_PERMISSION_MODE). Shift+Tab or /permissions",
-		"                         switches it in-session. With --telegram/--discord/--whatsapp",
-		"                         the default is full",
+		"                         toggles it in-session",
 		"  --telegram             Load the Telegram bridge (@llblab/pi-telegram) so a paired",
 		"                         Telegram chat can ask, steer, and read answers. In-session:",
 		"                         /telegram-setup (bot token), /telegram-connect, /telegram-status",
@@ -301,6 +308,7 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"",
 		"Flags:",
 		"  --provider <id>  Restrict `list` to one provider",
+		"  --search <query> Filter `list` by model id, display name, or provider",
 		"  --available      With `list`, show only providers with configured credentials",
 		"  --decision       With `list`, show decision models (jev.backend / jev.model",
 		"                   candidates, e.g. openai/gpt-6-luna) instead of chat models;",

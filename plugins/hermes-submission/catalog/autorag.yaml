@@ -12,7 +12,7 @@ description: >-
   Notion and Obsidian. Bundles four skills and a Hermes Desktop Finder pane.
   Requires Node.js 24+; runs pinned @autorag/librarian@2.13.12 through npx stdio.
   The Desktop backend installs that same pinned package once in plugin data, with npm
-  lifecycle scripts disabled. First refresh can provision minsync and jikji and download
+  lifecycle scripts disabled. First refresh can provision minsync and download
   local embedding models (roughly 1.5 GB). Reads only configured folders and archives;
   writes its own index/report state. User-requested automation also writes rule/scripts
   and creates Hermes cron jobs. No telemetry, self-update or stored-login discovery.
@@ -23,9 +23,9 @@ tier: community
 category: tools
 requires_hermes: ">=0.22.3"
 docs_url: https://github.com/Marker-Inc-Korea/AutoRAG/tree/main/plugins/hermes
-platforms: [macos]
+platforms: [macos, linux, windows]
 known_issues:
-  - "Verified on macOS only; Linux and Windows have not been verified for this plugin."
+  - "KakaoTalk (`lazykatok`) is macOS-only; all other local file and datasource search features support macOS, Linux, and Windows."
   - "Local chat/mail search requires existing configured crawler archives; installation does not sign into those services."
 capabilities:
   provides_tools: []

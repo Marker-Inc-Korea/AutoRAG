@@ -1,8 +1,11 @@
 import { AutoRAGAgent, type AutoRAGAgentOptions, type AutoRAGThinkingLevel } from "../../agent/agent.ts";
 import { DecisionModelUnavailableError } from "../../agent/decision-model-check.ts";
 import type { DecompositionModel } from "../../agent/query-decomposition.ts";
+import type { QueryRoute } from "../../agent/query-routing.ts";
+import { parseRouteMode, ROUTE_MODES, routeOverrideForMode } from "../../agent/route-mode.ts";
 import type { SllmDecisionModel } from "../../agent/sllm-decision.ts";
 import { releaseEmbedders } from "../../embedding/index.ts";
+import { createTerminalSendApprover, type SendApprover } from "../../messaging/index.ts";
 import {
 	buildAgentOptions,
 	type CliConfig,
@@ -17,19 +20,8 @@ import {
 import { renderError, renderPreliminary, renderRevision, renderSearch } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
-/** Exit status of a search whose session decision model cannot answer: AutoRAG is unusable until it can. */
 export const DECISION_MODEL_UNAVAILABLE_EXIT_CODE = 3;
 
-// ---------------------------------------------------------------------------
-// Search health hints (Issue #49)
-// ---------------------------------------------------------------------------
-
-/**
- * A recoverable health hint surfaced when `autorag search` fails for a reason
- * that `autorag health` can diagnose. The classifier only produces hints for
- * model/provider failures — never for retrieval, index, datasource,
- * or empty-query errors.
- */
 export interface SearchHealthHint {
 	command: "autorag health";
 	reason: "model_resolution" | "auth_missing" | "provider_unreachable" | "timeout";
@@ -58,16 +50,10 @@ const PROVIDER_PATTERNS: readonly string[] = [
 	"socket hang up",
 ];
 
-/**
- * Classify a search error into an optional {@link SearchHealthHint}.
- * Returns `undefined` for errors outside the allowlist (empty query,
- * retrieval/index/datasource failures, generic errors).
- */
 export function classifySearchHealthHint(error: unknown): SearchHealthHint | undefined {
 	const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
 	const name = error instanceof Error ? error.name : "";
 
-	// 1. ConfigError / unknown model / no model configured → model_resolution.
 	if (error instanceof ConfigError || name === "ConfigError") {
 		return { command: "autorag health", reason: "model_resolution", message: HEALTH_HINT_MESSAGE };
 	}
@@ -75,14 +61,12 @@ export function classifySearchHealthHint(error: unknown): SearchHealthHint | und
 		return { command: "autorag health", reason: "model_resolution", message: HEALTH_HINT_MESSAGE };
 	}
 
-	// 2. Auth / API key / 401 / 403 → auth_missing.
 	for (const pattern of AUTH_PATTERNS) {
 		if (message.includes(pattern)) {
 			return { command: "autorag health", reason: "auth_missing", message: HEALTH_HINT_MESSAGE };
 		}
 	}
 
-	// 3. Network / provider unreachable → provider_unreachable.
 	if (typeof error === "object" && error !== null && "code" in error) {
 		const code = (error as { code?: unknown }).code;
 		if (code === "ENOTFOUND" || code === "ECONNREFUSED" || code === "ETIMEDOUT") {
@@ -95,7 +79,6 @@ export function classifySearchHealthHint(error: unknown): SearchHealthHint | und
 		}
 	}
 
-	// 4. AbortError / timeout → timeout.
 	if (
 		name === "AbortError" ||
 		message.includes("abort") ||
@@ -108,27 +91,27 @@ export function classifySearchHealthHint(error: unknown): SearchHealthHint | und
 	return undefined;
 }
 
-/**
- * Search-command dependencies. Tests inject `agentFactory` to bypass real
- * model construction and AutoRAGAgent instantiation, returning a stub whose
- * `searchDocumentsStream` yields progress and a canned completion.
- */
+function sendApproval(deps: SearchDeps): { approveSend?: SendApprover } {
+	const interactive = deps.isInteractive ?? (() => process.stdin.isTTY === true && process.stderr.isTTY === true);
+	return interactive()
+		? { approveSend: createTerminalSendApprover({ input: process.stdin, output: process.stderr }) }
+		: {};
+}
+
 export interface SearchDeps {
+	isInteractive?: () => boolean;
 	agentFactory?: (opts: AutoRAGAgentOptions) => Pick<AutoRAGAgent, "searchDocumentsStream">;
 	modelResolver?: (
 		config: CliConfig,
 		options?: ResolveAgentModelOptions,
 	) => ResolvedAgentModel | Promise<ResolvedAgentModel>;
-	/**
-	 * Unloads MinSync's in-process embedding model so the process can exit. Without this the model's
-	 * native threads keep the event loop alive after the search completes and the CLI never exits.
-	 */
 	releaseEmbedders?: () => Promise<void>;
 }
 
 interface SearchOptions {
 	topK?: number;
 	scope?: string;
+	routeOverride?: QueryRoute;
 }
 
 const THINKING_LEVELS: readonly AutoRAGThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -138,11 +121,6 @@ function parseThinkingLevel(value: string | boolean | undefined): AutoRAGThinkin
 	return (THINKING_LEVELS as readonly string[]).includes(value) ? (value as AutoRAGThinkingLevel) : undefined;
 }
 
-/**
- * Per-phase thinking flags for the two-phase (fast → verification) search.
- * `--fast-thinking` and `--final-thinking` set the levels (default: minimal/high).
- * An unrecognized level rejects with exit 2.
- */
 function buildThinkingFlags(flags: CommandContext["flags"]): AutoRAGAgentOptions["thinking"] | undefined {
 	const fastProvided = flags["fast-thinking"] !== undefined;
 	const finalProvided = flags["final-thinking"] !== undefined;
@@ -169,29 +147,37 @@ function buildSearchOptions(flags: CommandContext["flags"]): SearchOptions {
 	const topK = parseIntOptional(flags["top-k"]);
 	if (topK !== undefined) options.topK = topK;
 	if (typeof flags.scope === "string" && flags.scope.trim() !== "") options.scope = flags.scope;
+	if (flags.mode !== undefined) {
+		const mode = parseRouteMode(flags.mode);
+		if (mode === undefined) {
+			throw new Error(`Invalid route mode "${String(flags.mode)}". Use one of: ${ROUTE_MODES.join(", ")}.`);
+		}
+		const routeOverride = routeOverrideForMode(mode);
+		if (routeOverride !== undefined) options.routeOverride = routeOverride;
+	}
 	return options;
 }
 
-/**
- * Run the `autorag search` command. Returns exit code 0 on success, 2 for
- * usage/config errors (empty query, missing model), 1 for runtime errors.
- */
 export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Promise<number> {
 	const query = ctx.positionals.join(" ").trim();
 	if (query.length === 0) {
 		ctx.stderr(
-			renderError(new Error("Usage: autorag search <query> [--top-k N] [--scope SCOPE]"), {
-				json: ctx.json,
-				debug: ctx.debug,
-			}),
+			renderError(
+				new Error(
+					"Usage: autorag search <query> [--top-k N] [--scope SCOPE] [--mode auto|local|organize|extra|config]",
+				),
+				{
+					json: ctx.json,
+					debug: ctx.debug,
+				},
+			),
 		);
 		return 2;
 	}
 
 	let config: CliConfig;
 	try {
-		// Nobody is there to approve a gated call, so the default is no gate; --permission-mode still wins.
-		config = resolveConfig({ flags: ctx.flags, cwd: ctx.cwd, defaultPermissionMode: "full" });
+		config = resolveConfig({ flags: ctx.flags, cwd: ctx.cwd });
 	} catch (error) {
 		ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
 		return 2;
@@ -199,8 +185,10 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 
 	let agent: Pick<AutoRAGAgent, "searchDocumentsStream">;
 	let thinking: AutoRAGAgentOptions["thinking"] | undefined;
+	let options: SearchOptions;
 	try {
 		thinking = buildThinkingFlags(ctx.flags);
+		options = buildSearchOptions(ctx.flags);
 	} catch (error) {
 		ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
 		return 2;
@@ -209,6 +197,7 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 		agent = deps.agentFactory({
 			...buildAgentOptions(config),
 			...(thinking !== undefined ? { thinking } : {}),
+			...sendApproval(deps),
 		});
 	} else {
 		let resolvedModel: ResolvedAgentModel;
@@ -232,11 +221,11 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 			...(decompositionModel !== undefined ? { queryDecomposition: decompositionModel } : {}),
 			...(decisionSllm !== undefined ? { jev: { ...baseOptions.jev, sllm: decisionSllm } } : {}),
 			...(thinking !== undefined ? { thinking } : {}),
+			...sendApproval(deps),
 		};
 		agent = deps.agentFactory ? deps.agentFactory(agentOptions) : new AutoRAGAgent(agentOptions);
 	}
 
-	const options = buildSearchOptions(ctx.flags);
 	const release = deps.releaseEmbedders ?? releaseEmbedders;
 	try {
 		for await (const event of agent.searchDocumentsStream(query, options)) {
@@ -258,8 +247,6 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 		}
 		return 0;
 	} catch (error) {
-		// The decision model is required: its own code, exit status, and remedy, and no `autorag health`
-		// hint, since health does not check it.
 		if (error instanceof DecisionModelUnavailableError) {
 			ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
 			return DECISION_MODEL_UNAVAILABLE_EXIT_CODE;

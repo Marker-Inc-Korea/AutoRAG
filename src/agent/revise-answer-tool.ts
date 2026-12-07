@@ -10,7 +10,7 @@ export const REVISE_ANSWER_TOOL_NAME = "revise_answer";
 const reviseAnswerSchema = Type.Object({
 	op: Type.Union([Type.Literal("confirm"), Type.Literal("retract"), Type.Literal("replace"), Type.Literal("add")], {
 		description:
-			"confirm: the claim is right as written. retract: the claim is wrong or unsupported; it is struck out. replace: the claim is wrong and this is the corrected claim. add: a new verified finding the first answer does not already state; never a source, date or explanation for a claim it already makes.",
+			"confirm: rarely needed — claims that are already right need no call. retract: the claim is wrong or unsupported; it is struck out. replace: the claim is wrong and this is the corrected claim. add: a new verified finding the first answer does not already state; never a source, date or explanation for a claim it already makes.",
 	}),
 	claimId: Type.Optional(
 		Type.String({
@@ -32,37 +32,22 @@ const reviseAnswerSchema = Type.Object({
 export type ReviseAnswerParams = Static<typeof reviseAnswerSchema>;
 
 export interface ReviseAnswerDetails {
-	/**
-	 * The applied revision as the terminal shows it: the claim and its replacement as the model wrote them, with the
-	 * model's own `[eN]` citations, which are what the first answer carried in the transcript. Absent when the call
-	 * was rejected.
-	 */
 	readonly revision?: Revision;
 }
 
 export type ReviseAnswerTool = TerminalTool<typeof reviseAnswerSchema, ReviseAnswerDetails>;
 
 export interface ReviseAnswerToolOptions {
-	/** The revision session of the first answer the user was shown; undefined when none reached the user. */
 	readonly session: () => AnswerRevisionSession | undefined;
-	/** Called once for every applied revision. */
 	readonly announce: (revision: Revision) => void;
-	/** Sources among the text's citations that do not back the text. Empty when they all do. */
 	readonly unsupported: (text: string) => Promise<readonly string[]>;
 }
 
-/** The standing order the verification prompt repeats: a correction of the first answer is an act, not prose. */
-export const REVISE_ANSWER_PROMPT_RULE = `Correct the first answer the user already read with ${REVISE_ANSWER_TOOL_NAME}, one claim at a time, never by rewriting it in your reply: retract or replace what is factually wrong, unsupported or outdated, and add what is new and verified and not already in it (a source or date for a claim it already makes is not new). The user sees each correction struck through next to its reason, so a correction must change what the claim says: rephrasing the same fact, a different word, unit format, translation choice or style is not a correction, and a claim that is right needs no call.`;
-
+export const REVISE_ANSWER_PROMPT_RULE = `Apply corrections to the first answer via ${REVISE_ANSWER_TOOL_NAME} (one claim at a time) rather than rewriting it in your reply: retract or replace only factually wrong, unsupported, or outdated claims, and add only genuinely new verified findings (not extra citations or phrasing tweaks for claims already stated). A claim that is already right needs no call — leave it untouched instead of calling confirm or rephrasing it.`;
 function reply(text: string, details: ReviseAnswerDetails, isError = false): AgentToolResult<ReviseAnswerDetails> {
 	return { content: [{ type: "text", text }], details, ...(isError ? { isError: true } : {}) };
 }
 
-/**
- * The model's way to correct an answer the user has already read. The harness keeps the claims of that answer, so a
- * revision names the claim it changes and the user is shown the text they actually read struck out, not the model's
- * retelling of it. A rejected revision comes back as a tool error the model can fix in the same turn.
- */
 export function createReviseAnswerTool(options: ReviseAnswerToolOptions): ReviseAnswerTool {
 	return {
 		name: REVISE_ANSWER_TOOL_NAME,
@@ -135,10 +120,6 @@ function markLines(
 	return text.split("\n").map((line) => styleMark(mark) + style(line));
 }
 
-/**
- * A revision as terminal lines: a headline with the reason, the original struck out in red, and the new text in
- * green. Every line of a multi-line claim carries its own mark and styling, so a struck block stays struck.
- */
 export function formatRevision(revision: Revision, theme: Theme): string[] {
 	const reason = revision.reason === "" ? "" : ` ${theme.fg("muted", `— ${revision.reason}`)}`;
 	const subject = revision.claimId === undefined ? "" : ` ${revision.claimId}`;
@@ -149,9 +130,7 @@ export function formatRevision(revision: Revision, theme: Theme): string[] {
 		lines.push(
 			...markLines(
 				revision.original,
-				// U+2212, not "-": a claim that is a bullet starts with "- " itself, and "- - " reads as a typo.
 				"− ",
-				// `style`, not `theme.strikethrough`: that one goes through chalk, which prints nothing at colour level 0.
 				(line) => theme.style(line, { fg: "error", strikethrough: true }),
 				(mark) => theme.fg("error", mark),
 			),

@@ -1,10 +1,7 @@
-/** Embedder configuration for MinSync vector indexing. Shared by config and method layers. */
 export interface MinSyncEmbedderConfig {
 	readonly id?: string;
 	readonly baseUrl?: string;
-	/** Environment variable name whose value holds the embedder API key. /^[A-Za-z_][A-Za-z0-9_]*$/ */
 	readonly apiKeyEnv?: string;
-	/** Positive integer embedding dimension. */
 	readonly dimension?: number;
 	readonly queryPrefix?: string;
 	readonly passagePrefix?: string;
@@ -14,7 +11,25 @@ export interface MinSyncEmbedderConfig {
 	readonly maxConcurrent?: number;
 }
 
-/** MinSync chunker settings exposed by AutoRAG's public configuration. */
+export interface MinSyncSparseConfig {
+	readonly id?: string;
+	readonly baseUrl?: string;
+	readonly batchSize?: number;
+	readonly timeoutMs?: number;
+	readonly maxRetries?: number;
+}
+
+export interface MinSyncBm25Config {
+	readonly enabled?: boolean;
+	readonly language?: string;
+}
+
+export interface MinSyncRetrievers {
+	readonly vector?: boolean;
+	readonly sparse?: boolean;
+	readonly bm25?: boolean;
+}
+
 export interface MinSyncChunkerConfig {
 	readonly maxChunkSize?: number;
 }
@@ -25,6 +40,8 @@ export interface MinSyncOptions {
 	readonly workspacePath?: string;
 	readonly autoInstall?: boolean;
 	readonly embedder?: MinSyncEmbedderConfig;
+	readonly sparse?: MinSyncSparseConfig;
+	readonly bm25?: MinSyncBm25Config;
 	readonly maxChunkSize?: number;
 }
 
@@ -39,13 +56,8 @@ export interface MinSyncSyncResult {
 	readonly workspacePath: string;
 	readonly reason?: string;
 	readonly diagnostic?: MinSyncDiagnostic;
-	/**
-	 * Parsed-mirror ids that could not be staged for indexing because the file
-	 * name has no canonical source-id form. Surfaced as diagnostics so an
-	 * unindexable document is never dropped silently.
-	 */
 	readonly stagingExcluded?: readonly string[];
-	/** Files MinSync skipped (exit 6, `partial`); the sync itself completed and the next sync retries them. */
+	readonly stagingFailed?: readonly string[];
 	readonly filesFailed?: readonly MinSyncFileFailure[];
 }
 
@@ -71,18 +83,14 @@ export interface MinSyncDiagnostic {
 
 export interface MinSyncQueryHit {
 	readonly path: string;
-	/**
-	 * MinSync's `heading_path`. It is also the first line of `text` (truncated by MinSync, so not always the
-	 * whole `path`); that line is not part of the document. Absent in older builds.
-	 */
 	readonly headingPath?: string;
 	readonly score: number;
 	readonly text: string;
-	/**
-	 * MinSync's per-chunk identity (`doc_id` in its JSON). Several chunks of one
-	 * parsed mirror share a `path`, so this is what distinguishes them; without
-	 * it every passage of a document collapses into a single evidence id.
-	 * Optional because older MinSync builds omit it.
-	 */
 	readonly docId?: string;
+	readonly vectorRank?: number;
+	readonly sparseRank?: number;
+	readonly bm25Rank?: number;
+	readonly vectorScore?: number;
+	readonly sparseScore?: number;
+	readonly bm25Score?: number;
 }

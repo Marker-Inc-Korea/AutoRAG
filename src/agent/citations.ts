@@ -1,27 +1,8 @@
-/**
- * Bracketed citations in an answer. Two grammars share one scanner:
- *
- * - **Final form** `[n]`: a number that must resolve to a `results[].number`
- *   of the same response (issue #1788).
- * - **Model form** `[e3]`, `[e3, e7]`, `[file:/abs/path]`: the evidence ids the
- *   retrieval tools print next to each result, or a local file the model opened
- *   itself. The harness resolves them against the run's evidence ledger and
- *   rewrites them into the final form.
- *
- * A markdown image target `(<...>)` is skipped verbatim so a bracketed token
- * inside a real file path is never mistaken for a citation; `[n](...)` is a
- * markdown link, not a citation.
- *
- * `answer` is model- or caller-supplied, so this is a single linear scan rather
- * than a regex: alternations like `\(<[^>]*>\)` / `[ \t]*\[` backtrack
- * quadratically on inputs such as repeated `(<` or long whitespace runs.
- */
 export type AnswerMarker =
 	| { readonly kind: "number"; readonly start: number; readonly end: number; readonly number: number }
 	| { readonly kind: "evidence"; readonly start: number; readonly end: number; readonly ids: readonly string[] }
 	| { readonly kind: "file"; readonly start: number; readonly end: number; readonly path: string };
 
-/** How many `]` a `[file:...]` marker may skip to find the end of a path that itself contains brackets. */
 const MAX_FILE_MARKER_CLOSERS = 8;
 
 const FILE_MARKER_PREFIX = "[file:";
@@ -36,15 +17,6 @@ function digitsEndAt(text: string, from: number): number {
 	return end;
 }
 
-/**
- * `[2011] SGHC 222`, `[1999] 2 SLR 392`, `**[18]** "In assessing..."`: a
- * bracketed number that the sentence keeps reading through (a space, or
- * matching closing emphasis/heading colon at line start followed by a space,
- * optional opening quote/emphasis, then a letter or digit) is part of a
- * law-report reference or paragraph heading, not a citation. A citation sits at
- * the end of a clause: punctuation, a line break, another marker, or the end of
- * the text follows it.
- */
 function continuesAsProse(answer: string, openIndex: number, from: number): boolean {
 	let cursor = from;
 	let leadingEmphasis = 0;
@@ -95,11 +67,6 @@ const CASE_CITATION_AT_PREFIX =
 const PINPOINT_RANGE_AHEAD = /^[ \t\u00a0]*[-–—][ \t\u00a0]*\[\d+\]/u;
 const PINPOINT_RANGE_BEHIND = /\[\d+\][ \t\u00a0]*[-–—][ \t\u00a0]*$/u;
 
-/**
- * Legal pinpoint paragraph references such as `At [18],`, `at [18]–[22]`,
- * `[2024] SGHCF 24 at [18], [22]`, or `para. [18]` are part of a case citation
- * deliverable, not source markers.
- */
 function isLegalPinpoint(answer: string, openIndex: number, afterCloseIndex: number): boolean {
 	if (PINPOINT_RANGE_AHEAD.test(answer.slice(afterCloseIndex, afterCloseIndex + 16))) return true;
 	if (PINPOINT_RANGE_BEHIND.test(answer.slice(Math.max(0, openIndex - 16), openIndex))) return true;
@@ -111,10 +78,6 @@ function isLegalPinpoint(answer: string, openIndex: number, afterCloseIndex: num
 	);
 }
 
-/**
- * `[e3]` or `[e3, e7]` starting at `index`: the ids and the index just past the
- * closing `]`, or undefined when the text there is not an evidence marker.
- */
 function evidenceMarkerAt(answer: string, index: number): { readonly ids: string[]; readonly end: number } | undefined {
 	const ids: string[] = [];
 	let cursor = index + 1;
@@ -131,17 +94,11 @@ function evidenceMarkerAt(answer: string, index: number): { readonly ids: string
 	}
 }
 
-/** The path inside `[file:<path>]`, tolerating an optional `<...>` wrapper. */
 function filePathFrom(raw: string): string {
 	const trimmed = raw.trim();
 	return trimmed.startsWith("<") && trimmed.endsWith(">") ? trimmed.slice(1, -1).trim() : trimmed;
 }
 
-/**
- * `[file:/abs/path]` starting at `index`. A path may contain `]` (Korean file
- * names such as `[최종] 계약서.pdf` are common), so the marker ends at the first
- * `]` whose preceding text is a path `isFile` accepts.
- */
 function fileMarkerAt(
 	answer: string,
 	index: number,
@@ -158,12 +115,9 @@ function fileMarkerAt(
 	return undefined;
 }
 
-/** Every citation marker in `answer`, in order. `isFile` decides which `[file:...]` paths are real. */
 export function answerMarkers(answer: string, isFile: (path: string) => boolean = () => false): AnswerMarker[] {
 	const markers: AnswerMarker[] = [];
-	// End of the last consumed token; leading whitespace never reaches back past it.
 	let floor = 0;
-	// First `>` at or after the current image-target body; cached so repeated `(<` stays linear.
 	let closeIndex = -1;
 	let index = 0;
 	const leadingStart = (from: number): number => {
@@ -225,7 +179,6 @@ export function answerMarkers(answer: string, isFile: (path: string) => boolean 
 	return markers;
 }
 
-/** Remove citation markers whose number has no matching result. */
 export function stripUnresolvedCitations(
 	answer: string,
 	results: readonly { readonly number: number }[],
@@ -248,7 +201,6 @@ export function formatCitationList(numbers: readonly number[]): string {
 	return numbers.length === 0 ? "none" : numbers.map((number) => `[${number}]`).join(", ");
 }
 
-/** Numbers that appear more than once, ascending, each listed once. */
 function duplicateNumbers(sortedNumbers: readonly number[]): number[] {
 	const duplicates: number[] = [];
 	for (let index = 1; index < sortedNumbers.length; index++) {
@@ -258,12 +210,6 @@ function duplicateNumbers(sortedNumbers: readonly number[]): number[] {
 	return duplicates;
 }
 
-/**
- * Throw a corrective error unless `results` and `mapping` carry the same
- * numbers, exactly one entry each. Duplicates are rejected even when both
- * sides repeat them: a repeated number collapses into a single registry entry,
- * so the other entry's evidence would be lost.
- */
 export function assertResultsMappingOneToOne(
 	label: string,
 	results: readonly { readonly number: number }[],

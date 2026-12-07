@@ -1,27 +1,9 @@
-/**
- * DCO gate for pull requests (see CONTRIBUTING.md -> "Licensing and the DCO").
- *
- * Every commit in the pull-request range must carry a
- * `Signed-off-by: Name <email>` trailer whose email matches the commit's author or
- * committer email. Merge commits and bot authors are exempt.
- *
- * Usage:
- *   DCO_BASE_SHA=<base> DCO_HEAD_SHA=<head> node scripts/ci/check-dco.mjs
- *   node scripts/ci/check-dco.mjs <base> <head>
- *
- * Exit codes: 0 = every checked commit is signed off, 1 = at least one is not,
- * 2 = the check could not run (missing range, or git failed).
- */
-
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-/** Authors whose name or email carries the GitHub app marker, e.g. `dependabot[bot]`. */
 const BOT_AUTHOR = /\[bot\]/i;
-/** A sign-off trailer: the line must start with the trailer token, per the DCO. */
 const SIGN_OFF = /^\s*Signed-off-by:\s*(.*?)\s*<([^>\s]+)>\s*$/i;
 
-/** Signers named by `Signed-off-by:` trailers in a commit message, lower-casing emails. */
 export function parseSignOffs(message) {
   const signers = [];
   for (const line of String(message ?? "").split(/\r?\n/)) {
@@ -31,12 +13,10 @@ export function parseSignOffs(message) {
   return signers;
 }
 
-/** True when the commit author looks like a bot, which the DCO does not bind. */
 export function isBotCommit(commit) {
   return BOT_AUTHOR.test(commit.authorName) || BOT_AUTHOR.test(commit.authorEmail);
 }
 
-/** Split a pull-request commit list into signed-off, offending, and exempt commits. */
 export function evaluateCommits(commits) {
   const passed = [];
   const failed = [];
@@ -59,8 +39,6 @@ export function evaluateCommits(commits) {
       continue;
     }
 
-    // The DCO binds the person who submitted the commit; a rebase or cherry-pick can
-    // make the committer that person, so either identity is accepted.
     const identities = new Set([
       String(commit.authorEmail ?? "").toLowerCase(),
       String(commit.committerEmail ?? "").toLowerCase(),
@@ -89,11 +67,8 @@ function git(args, cwd) {
   return result.stdout.toString("utf8");
 }
 
-// Fields are NUL-separated and the message is last, so a commit message can never be
-// confused with the fields that precede it.
 const COMMIT_FORMAT = "%an%x00%ae%x00%cn%x00%ce%x00%P%x00%B";
 
-/** Read the commits in `range` (for example `<base>..<head>`) as DCO check records. */
 export function readCommits(range, cwd = process.cwd()) {
   const shas = git(["log", "--format=%H", range, "--"], cwd)
     .split("\n")

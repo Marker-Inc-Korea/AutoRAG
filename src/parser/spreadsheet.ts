@@ -5,31 +5,16 @@ import { type CellKind, classifyText, renderWorkbook, type SheetCell, type Sheet
 import { normalizeMarkdown } from "./text.ts";
 import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
-/** Workbook extensions SheetJS decodes for the spreadsheet parser. */
 export const SPREADSHEET_EXTENSIONS = [".xlsx", ".xlsm", ".xlsb", ".xls", ".ods"] as const;
 
-/** Rows read per sheet (header included). Beyond this the sheet is indexed partially, with a warning. */
 const DEFAULT_MAX_ROWS_PER_SHEET = 100_000;
 const ZIP_SIGNATURE = [0x50, 0x4b] as const;
 const OLE_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1] as const;
 
 export interface SpreadsheetParserOptions {
-	/** Rows read per sheet, header included. Default 100,000. */
 	readonly maxRowsPerSheet?: number;
 }
 
-/**
- * Parses Excel (`.xlsx`, `.xlsm`, `.xlsb`, legacy `.xls`) and OpenDocument (`.ods`) workbooks with
- * SheetJS, then renders every row as one self-describing line (see `spreadsheet-render.ts`).
- *
- * Cell text is what the spreadsheet shows: cached formula results with their number formats applied
- * (`742,000`, `32.1%`, dates). A format that scales or hides the stored number (`#,##0,"천원"`) keeps
- * the stored value next to it, Korean-numeral formats (`[DBNum1]`) fall back to the plain number, and a
- * formula saved without a result is shown as its formula (`=SUM(B2:B3)`).
- *
- * A web export saved under a workbook extension (an HTML table, common for bank and ERP downloads) is read
- * as a sheet with its cell text kept as written, so `2023-06-01` and `00123` are not turned into numbers.
- */
 export class SpreadsheetParser extends Parser {
 	readonly name = "spreadsheet";
 	readonly extensions = SPREADSHEET_EXTENSIONS;
@@ -53,7 +38,6 @@ export class SpreadsheetParser extends Parser {
 				cellNF: true,
 				cellDates: false,
 				sheetRows: this.#maxRowsPerSheet,
-				// Only affects text containers (HTML/XML exports): keep their cells verbatim.
 				raw: true,
 			});
 		} catch (cause) {
@@ -85,12 +69,6 @@ export class SpreadsheetParser extends Parser {
 	}
 }
 
-/**
- * SheetJS reads almost any bytes as a one-cell CSV sheet, so the container is checked first. A real workbook
- * is a ZIP package (OOXML, ODS) or an OLE2 compound file (`.xls`, encrypted OOXML); a web export is HTML/XML
- * markup. Files are often renamed between `.xls` and `.xlsx`, so any of the three is accepted for any of
- * the workbook extensions and SheetJS decides from the content.
- */
 function assertWorkbookSignature(format: string, bytes: Uint8Array): void {
 	if (startsWith(bytes, ZIP_SIGNATURE) || startsWith(bytes, OLE_SIGNATURE)) return;
 	const head = new TextDecoder()
@@ -175,13 +153,11 @@ function formatNumber(value: number, format: XLSX.NumberFormat | undefined, date
 	return { text: kind === "number" && hidesMagnitude(code) ? `${shown} (${plain})` : shown, kind };
 }
 
-/** Excel's General display without its 11-digit rounding: integers stay exact, floats lose binary noise. */
 function formatGeneral(value: number): string {
 	if (Number.isInteger(value)) return String(value);
 	return String(Number(value.toPrecision(15)));
 }
 
-/** True when a trailing thousands comma divides the shown number (`#,##0,"천원"`, `0.0,,`). */
 function hidesMagnitude(code: string): boolean {
 	const bare = code
 		.replace(/"[^"]*"/g, "")

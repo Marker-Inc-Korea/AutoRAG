@@ -3,20 +3,15 @@ import { planReadBudget } from "../retrieval/record-cut.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
 import type { EvidenceLedger } from "./evidence-ledger.ts";
 
-/** One retrieved chunk as a search tool shows it to the model. */
 export interface EvidenceRow {
-	/** Ledger id, cited as `[eN]`. */
 	readonly id: string;
-	/** Everything after the id on the first line: source, score, location. */
 	readonly header: string;
 	readonly content: string;
-	/** A search earlier in this run already put this chunk's text in front of the model. */
 	readonly repeat: boolean;
 }
 
 export interface RenderedEvidence {
 	readonly text: string;
-	/** Ids whose text is in `text`; the caller marks these as shown so a later search does not resend them. */
 	readonly delivered: ReadonlySet<string>;
 }
 
@@ -25,16 +20,6 @@ export const NOT_READ_NOTE = "(not read: result budget used up; narrow the query
 
 const collapse = (content: string): string => content.replace(/\s+/gu, " ");
 
-/**
- * Render search results for the model.
- *
- * Without a record cut every row is shown in full, exactly as before. With one,
- * a chunk an earlier search of this run already showed is named without its
- * text, and the rest share `recordCut.resultChars` max-min fairly: a long chunk
- * is cut and says how much, a short one keeps all of it, and when the budget
- * cannot give every chunk a useful share the lowest-ranked ones are listed as
- * not read rather than every chunk being clipped to a stub.
- */
 export function renderEvidenceRows(rows: readonly EvidenceRow[], recordCut: RecordCut | undefined): RenderedEvidence {
 	const delivered = new Set<string>();
 	if (recordCut === undefined) {
@@ -63,7 +48,6 @@ export function renderEvidenceRows(rows: readonly EvidenceRow[], recordCut: Reco
 			continue;
 		}
 		const whole = content.length <= limit;
-		// A chunk cut to fit the budget did not reach the model whole: it stays unmarked, so a later search can send the rest.
 		if (whole) delivered.add(row.id);
 		bodyById.set(
 			row.id,
@@ -80,16 +64,10 @@ export function renderEvidenceRows(rows: readonly EvidenceRow[], recordCut: Reco
 	};
 }
 
-/** Options a search tool takes for the record cut; absent means the legacy rendering. */
 export interface RecordCutToolOptions {
 	readonly recordCut?: RecordCut;
 }
 
-/**
- * Register `results` in the ledger and render them. With a record cut, a chunk an earlier search of this run
- * already showed is not resent, and only chunks whose text reached the model are marked as shown. `query` is what
- * the search asked; the ledger's results observer (the learning-to-rank log) sees the list under it.
- */
 export function registerAndRender(
 	ledger: EvidenceLedger,
 	tool: string,

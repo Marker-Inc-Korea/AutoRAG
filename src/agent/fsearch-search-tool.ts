@@ -22,7 +22,6 @@ export interface FSearchSearchDetails {
 	readonly method: typeof FSEARCH_SEARCH_TOOL_NAME;
 	readonly resultCount: number;
 	readonly sources: readonly string[];
-	/** Retrieval-trace shape: each hit's absolute path plus its rendered line. */
 	readonly results: readonly { readonly source: string; readonly excerpt: string }[];
 }
 
@@ -63,11 +62,6 @@ const fsearchSearchSchema = Type.Object({
 	),
 });
 
-/**
- * macOS/Linux instant file/folder name search through the user's fsearch-cli
- * (FSearch) database that indexes the configured search folders. Degrades to
- * a bounded slow filesystem walk when fsearch-cli is not installed.
- */
 export function createFSearchSearchTool(
 	provider: FSearchSearchProvider,
 ): AgentTool<typeof fsearchSearchSchema, FSearchSearchDetails> {

@@ -22,7 +22,7 @@ Every command accepts these flags. They resolve a value in the order **flag → 
 | `--memory-path <file>` | string | `$AUTORAG_HOME/memory.json` | Retrieval-memory file | `AUTORAG_MEMORY_PATH` |
 | `--model-provider <name>` | string | from config | Override the model provider where a model is resolved | `AUTORAG_MODEL_PROVIDER` |
 | `--model-id <id>` | string | from config | Override the model id where a model is resolved | `AUTORAG_MODEL_ID` |
-| `--permission-mode <m>` | `auto` \| `ask` \| `full` | `auto` | Approval gate for file changes by the agent | `AUTORAG_PERMISSION_MODE` |
+| `--permission-mode <m>` | `readonly` \| `full` | `readonly` | Disk permission mode for the agent | `AUTORAG_PERMISSION_MODE` |
 | `-h`, `--help` | boolean | — | Print command-specific usage | — |
 | `-V`, `--version` | boolean | — | Print the package version | — |
 
@@ -100,7 +100,7 @@ Probes MinSync, the embedding backend, and every known datasource, and reports w
 |---|---|---|---|
 | `--search-paths <csv>` | string | `.` | Folders for the config written when none exists |
 | `--workspace <dir>` | string | current directory | Workspace for the config written when none exists |
-| `--sync-hister` | boolean | off | Rewrite Hister's `semantic_search` keys to AutoRAG's shared model (backup kept), restart Hister, and re-embed when needed. Without it, setup only reports differences and never writes Hister's config |
+| `--sync-nogon` | boolean | off | Rewrite Nogon's `semantic_search` keys to AutoRAG's shared model (backup kept), restart Nogon, and re-embed when needed. Without it, setup only reports differences and never writes Nogon's config |
 | `--format json` | string | — | Same as `--json` |
 
 Exit codes: `0` when every probe is ready, `1` when something is blocked, `2` on config error.
@@ -115,11 +115,11 @@ autorag setup --format json
 autorag refresh [flags]
 ```
 
-Parses configured search paths, then resyncs the parsed mirror, MinSync, datasources, Jikji, and the platform file-name index. Model-free: no LLM is constructed.
+Parses configured search paths, then resyncs the parsed mirror, MinSync, datasources, and the platform file-name index. Model-free: no LLM is constructed.
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
-| `--method <csv>` | `minsync,parsed,datasources,jikji,everything,fsearch,all` | all | Restrict the run; `all` expands to every method |
+| `--method <csv>` | `minsync,parsed,datasources,everything,fsearch,all` | all | Restrict the run; `all` expands to every method |
 | `--force` | boolean | off | Re-index even when the mirror looks unchanged |
 | `--retry-failed` | boolean | off | Retry files whose parse or read failed earlier, once, even if unchanged |
 
@@ -156,7 +156,7 @@ Runs the librarian agent loop: retrieval, reading, curation, numbered results. R
 | `--scope <scope>` | string | — | Narrow retrieval to a scope |
 | `--fast-thinking <lvl>` | `off,minimal,low,medium,high,xhigh,max` | minimal | Thinking level for the fast first answer |
 | `--final-thinking <lvl>` | same set | high | Thinking level for the verified answer |
-| `--permission-mode <m>` | `full` \| `auto` \| `ask` | `full` here (no terminal to approve) | Approval gate for file changes; `--permission-mode` and `AUTORAG_PERMISSION_MODE` override the config value |
+| `--permission-mode <m>` | `readonly` \| `full` | `readonly` | Disk permission mode; `--permission-mode` and `AUTORAG_PERMISSION_MODE` override the config value |
 
 Streaming output: tasks print progress lines, then the preliminary answer, then the final answer. Under `--json` each is a separate JSON line: `{"type":"progress","text":...}`, then the preliminary envelope, then the final envelope.
 
@@ -165,6 +165,8 @@ Exit codes: `0` answered, `1` search failed, `2` usage or model configuration, `
 ```bash
 autorag search "What are our primary Q3 deliverables?" --top-k 5
 ```
+
+A message the agent wants to send (`send_message`, when you configured `messaging`) is shown in the terminal and goes only if you answer `y`; piped or run from cron it is refused. See [Sending messages](../agents/messaging.md).
 
 ## evidence
 
@@ -375,6 +377,29 @@ A model-free whole search for a Cmd+F style launcher: the platform file-name ind
 
 With `--json` each line is NDJSON, in completion order: a `groups` line first, one `group` line per surface, then a `done` line.
 
+## connect
+
+```text
+autorag connect gmail [--email ADDRESS] [--draft] [--logout] [--no-browser] [--client-json FILE]
+```
+
+Log in to Gmail with Google in your browser (OAuth, no app password) so the agent can send mail from it. Google's own page asks for one permission, **sending email**. The login is kept in the OS's protected store (macOS Keychain, Linux libsecret, Windows DPAPI) and a `gmail` channel naming only the address is added to the config. Every message the agent sends is shown to you, in full, before it goes. See [Sending messages](../agents/messaging.md).
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--email <address>` | string | none | Open Google on this account; a login as another account is refused |
+| `--draft` | boolean | off | The channel only saves drafts to Gmail and sends nothing |
+| `--logout` | boolean | off | With `--email`: revoke the login at Google and forget it |
+| `--no-browser` | boolean | off | Print the Google address instead of opening a browser (a remote machine) |
+| `--client-json <file>` | string | the environment | The Desktop app OAuth client from Google Cloud; without it, `AUTORAG_GOOGLE_CLIENT_SECRET` (and `AUTORAG_GOOGLE_CLIENT_ID` for a client other than AutoRAG's) |
+
+```bash
+autorag connect gmail --email me@gmail.com           # opens Google in your browser
+autorag connect gmail --logout --email me@gmail.com  # revoke and forget
+```
+
+Exit codes: `0` success, `2` usage or config error, `1` when the login failed.
+
 ## attachments
 
 ```text
@@ -407,7 +432,7 @@ Opens Pi's interactive mode over the AutoRAG librarian. Pi owns the terminal UI,
 |---|---|---|---|
 | `--fast-thinking <lvl>` | thinking level | minimal | Thinking level for the fast first answer |
 | `--final-thinking <lvl>` | thinking level | high | Thinking level for the verified answer |
-| `--permission-mode <m>` | `auto` \| `ask` \| `full` | `auto` (or `full` with a bridge) | Approval gate; Shift+Tab or `/permissions` switches it in-session |
+| `--permission-mode <m>` | `readonly` \| `full` | `readonly` | Disk permission mode; Shift+Tab or `/permissions` toggles it in-session |
 | `--telegram` | boolean | off | Load the `@llblab/pi-telegram` bridge so a paired Telegram chat can ask, steer, and read answers |
 | `--whatsapp` | boolean | off | Control the session from WhatsApp (installs `whatsapp-pi`; pair once with `/whatsapp`) |
 | `--whatsapp-group <jid>` | string | — | With `--whatsapp`, answer only this WhatsApp group |
@@ -417,7 +442,7 @@ Typing while a search runs steers it: Enter applies a correction before the next
 
 ```bash
 autorag tui
-autorag tui --telegram --permission-mode ask
+autorag tui --telegram --permission-mode full
 ```
 
 ## models list

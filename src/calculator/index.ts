@@ -31,15 +31,12 @@ export const CALCULATOR_OPERATIONS = [
 ] as const;
 
 export interface CalculatorOptions {
-	/** The instant "now" and "today" mean. Defaults to the system clock. */
 	readonly now?: Date;
-	/** Zone used when the request names none. Defaults to the host's zone. */
 	readonly hostTimeZone?: string;
 }
 
 export interface CalculatorOutput {
 	readonly fields: Fields;
-	/** One `name: value` line per field: the text the model reads. */
 	readonly text: string;
 }
 

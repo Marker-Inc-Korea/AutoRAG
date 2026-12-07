@@ -18,8 +18,6 @@ const DEFAULT_MODEL_ENV = [
 	"AZURE_OPENAI_API_KEY",
 ];
 
-// Environment names fixed by the launcher itself; the credential allowlist
-// must not be able to redefine them.
 const RESERVED_ENV_NAMES = new Set([
 	"HOME",
 	"PATH",
@@ -35,8 +33,6 @@ const RESERVED_ENV_NAMES = new Set([
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
 export function configuredModelEnvNames() {
-	// Unset selects the default allowlist; an explicitly empty value selects
-	// none, so `make qa-shell QA_MODEL_ENV=` forwards no credentials.
 	const raw = process.env.QA_MODEL_ENV;
 	if (raw === undefined) return DEFAULT_MODEL_ENV;
 	const names = raw.trim().length === 0 ? [] : raw.trim().split(/\s+/u);
@@ -48,9 +44,6 @@ export function configuredModelEnvNames() {
 }
 
 export function parseRunnerArgs(input) {
-	// Split E2E_ARGS like a POSIX shell: single- and double-quoted words keep
-	// their spaces, no expansions. Each word becomes one argv entry handed to
-	// the runner through "$@", never through a shell string.
 	const trimmed = input.trim();
 	const words = [];
 	let current = "";
@@ -149,10 +142,6 @@ function runShell() {
 
 
 function hostGitIdentity() {
-	// A linked-worktree checkout keeps its git metadata outside the mounted
-	// tree, so git cannot run inside the container. Resolve the identity on
-	// the host (where git works) and hand it to the runner through env; a
-	// regular clone still falls back to in-container git.
 	const shaRun = spawnSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" });
 	if (shaRun.error !== undefined || shaRun.status !== 0) return undefined;
 	const sha = (shaRun.stdout ?? "").trim();
@@ -184,9 +173,6 @@ function runLive() {
 		console.error(`E2E_ROOT must not live inside ${cloneState}`);
 		return 2;
 	}
-	// A container cannot delete a bind mount's own mountpoint, so cold-mode
-	// state removal happens on the host before the container starts. This
-	// mirrors the runner's cold contract: delete .autorag-e2e, rebuild.
 	if (mode === "cold" && existsSync(cloneState)) {
 		rmSync(cloneState, { recursive: true, force: true });
 	}
@@ -211,9 +197,6 @@ function runLive() {
 		dockerImageName(),
 		"bash",
 		"-lc",
-		// Runner arguments travel as argv through "$@": they are data for the
-		// runner, never shell source. The bind mount is owned by the host
-		// user, so git needs safe.directory for the fingerprint's SHA.
 		'git config --global --add safe.directory /workspace >/dev/null 2>&1 || true; ' +
 			'mkdir -p "$AUTORAG_HOME" && bun install --frozen-lockfile && ' +
 			'exec node scripts/live-e2e/runner.mjs live --root /e2e-root "$@"',

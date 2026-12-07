@@ -22,7 +22,6 @@ export interface EverythingSearchDetails {
 	readonly method: typeof EVERYTHING_SEARCH_TOOL_NAME;
 	readonly resultCount: number;
 	readonly sources: readonly string[];
-	/** Retrieval-trace shape: each hit's absolute path plus its rendered line. */
 	readonly results: readonly { readonly source: string; readonly excerpt: string }[];
 }
 
@@ -64,10 +63,6 @@ const everythingSearchSchema = Type.Object({
 	),
 });
 
-/**
- * Windows-only instant file/folder name search through the bundled voidtools
- * Everything instance that indexes the configured search folders.
- */
 export function createEverythingSearchTool(
 	provider: EverythingSearchProvider,
 ): AgentTool<typeof everythingSearchSchema, EverythingSearchDetails> {

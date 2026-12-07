@@ -20,7 +20,6 @@ beforeEach(() => {
 			workspacePath: root,
 			memoryPath,
 			minSync: { autoInstall: false },
-			jikji: false,
 		}),
 	);
 });

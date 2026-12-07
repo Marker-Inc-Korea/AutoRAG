@@ -1,17 +1,6 @@
-/**
- * Corrections to an answer the user has already read.
- *
- * The fast phase's answer reaches the user first. The verification phase may find that some of it was wrong, and a
- * correction is clearest when it says which sentence it replaces. The harness therefore splits the fast answer into
- * numbered claims (`c1`, `c2`, ...) the model can point at, and applies the model's revisions to those claims itself:
- * the text a revision strikes out is the text the harness kept, never the model's retelling of it.
- */
-
-/** One sentence, bullet, table, or code block of an answer, with the whitespace that followed it. */
 export interface Claim {
 	readonly id: string;
 	readonly text: string;
-	/** The exact whitespace between this claim and the next; empty for the last claim. */
 	readonly sep: string;
 }
 
@@ -23,17 +12,10 @@ interface Span {
 const FENCE = /^\s*(?:```|~~~)/u;
 const TABLE_ROW = /^\s*\|/u;
 const LIST_ITEM = /^\s*(?:[-*+•]|\d+[.)])\s/u;
-/** A line that is a claim of its own: a list item, a heading, or a quote. */
 const BLOCK_ITEM = /^\s*(?:[-*+•]|\d+[.)]|#{1,6}|>)\s/u;
 const CJK_STOP = /[。！？]/u;
 const ASCII_STOP = /[.!?]/u;
 const CLOSER = /[)"'”’」』]/u;
-/**
- * Where the model-form citation that starts at `from` ends, or -1 when none does: spaces and tabs, then `[e3]`, `[e3, e4]`
- * or `[file:path]`. Citations that directly follow a sentence's full stop back the sentence, not the next one, so
- * {@link citationRunEnd} takes them one after another. Read by hand, one character at a time and never backwards, so no
- * input can make the work grow faster than its length.
- */
 function citationEnd(text: string, from: number): number {
 	let at = from;
 	while (text.charAt(at) === " " || text.charAt(at) === "\t") at++;
@@ -63,7 +45,6 @@ function citationEnd(text: string, from: number): number {
 	}
 }
 
-/** Where the run of citations that starts at `from` ends; `from` itself when none does. */
 function citationRunEnd(text: string, from: number): number {
 	let end = from;
 	for (;;) {
@@ -87,7 +68,6 @@ function lineSpans(text: string): Span[] {
 	}
 }
 
-/** The end of the sentence that begins at `from`: its full stop, closing quotes, and trailing citations. */
 function sentenceEnd(text: string, from: number, limit: number): number {
 	for (let index = from; index < limit; index++) {
 		const char = text.charAt(index);
@@ -99,7 +79,6 @@ function sentenceEnd(text: string, from: number, limit: number): number {
 			while (after < limit && ASCII_STOP.test(text.charAt(after))) after++;
 			let closed = after;
 			while (closed < limit && CLOSER.test(text.charAt(closed))) closed++;
-			// "3.5" and "b.txt" continue; a stop ends the sentence only before whitespace or the end of the line.
 			if (closed < limit && !/\s/u.test(text.charAt(closed))) {
 				index = after - 1;
 				continue;
@@ -147,7 +126,6 @@ function claimSpans(text: string): Span[] {
 		} else if (TABLE_ROW.test(line)) {
 			while (last + 1 < lines.length && TABLE_ROW.test(slice(last + 1))) last++;
 		} else if (BLOCK_ITEM.test(line)) {
-			// An indented line that is not itself an item wraps the item above it.
 			while (last + 1 < lines.length) {
 				const next = slice(last + 1);
 				if (next.trim() === "" || !/^\s/u.test(next) || BLOCK_ITEM.test(next)) break;
@@ -164,11 +142,6 @@ function claimSpans(text: string): Span[] {
 	return spans;
 }
 
-/**
- * Splits an answer into the claims a revision can point at: one per list item, heading, sentence, table, and code
- * block. The split is conservative: text it cannot split cleanly stays one claim. Concatenating every claim and its
- * separator gives back the trimmed answer exactly.
- */
 export function splitClaims(answer: string): Claim[] {
 	const text = answer.trim();
 	const spans = claimSpans(text);
@@ -181,7 +154,6 @@ export function splitClaims(answer: string): Claim[] {
 
 export type RevisionOp = "confirm" | "retract" | "replace" | "add";
 
-/** What the model asks for through `revise_answer`. */
 export interface RevisionRequest {
 	readonly op: RevisionOp;
 	readonly claimId?: string;
@@ -189,18 +161,14 @@ export interface RevisionRequest {
 	readonly reason: string;
 }
 
-/** An applied revision, in the form the user reads: citations are the `[n]` numbers the user was shown. */
 export interface Revision {
 	readonly op: RevisionOp;
 	readonly claimId?: string;
-	/** The claim as the user saw it; absent for an added finding. */
 	readonly original?: string;
-	/** The text that replaces the claim, or the added finding; absent for a confirmation or a retraction. */
 	readonly replacement?: string;
 	readonly reason: string;
 }
 
-/** The text of a {@link Revision} as the model wrote it, with its own `[eN]` ids instead of the user's `[n]`. */
 export interface WrittenRevision {
 	readonly original?: string;
 	readonly replacement?: string;
@@ -210,11 +178,8 @@ export type RevisionOutcome =
 	| { readonly ok: true; readonly revision: Revision; readonly written: WrittenRevision }
 	| { readonly ok: false; readonly message: string };
 
-/** What a revision session needs from the run's evidence: which citations resolve, and how the user sees them. */
 export interface RevisionCitations {
-	/** Citation markers in `text`: how many resolve to retrieved evidence, and the ones that do not. */
 	inspect(text: string): { readonly resolved: number; readonly unresolved: readonly string[] };
-	/** `text` with its model-form citations rewritten to the numbers the user is shown. */
 	display(text: string): string;
 }
 
@@ -226,10 +191,6 @@ interface ClaimState {
 	replacement?: string;
 }
 
-/**
- * The revisions of one fast answer. A claim is retracted or replaced once; a confirmed claim may still be corrected
- * later. Every revision names a reason, and any text it adds must cite evidence the run retrieved.
- */
 export class AnswerRevisionSession {
 	private readonly states: ClaimState[];
 	private readonly additions: string[] = [];
@@ -241,12 +202,10 @@ export class AnswerRevisionSession {
 		this.states = splitClaims(fastAnswer).map((claim) => ({ claim, status: "open" }));
 	}
 
-	/** The claims as the model wrote them, with its own `[eN]` citation ids, which stay valid for the whole run. */
 	claims(): { readonly id: string; readonly text: string }[] {
 		return this.states.map(({ claim }) => ({ id: claim.id, text: claim.text }));
 	}
 
-	/** Validates `request` exactly as {@link apply} would, without applying it or numbering anything for the user. */
 	check(request: RevisionRequest): { readonly ok: true } | Rejection {
 		const planned = this.plan(request);
 		return planned.ok ? { ok: true } : planned;
@@ -330,7 +289,6 @@ export class AnswerRevisionSession {
 		};
 	}
 
-	/** The answer with every revision applied, still in model-form citations. */
 	revisedText(): string {
 		let kept = "";
 		for (const { claim, status, replacement } of this.states) {
@@ -346,7 +304,6 @@ export class AnswerRevisionSession {
 		return revised;
 	}
 
-	/** Claims the model has neither confirmed nor corrected. */
 	unreviewed(): string[] {
 		return this.states.filter(({ status }) => status === "open").map(({ claim }) => claim.id);
 	}
@@ -355,7 +312,6 @@ export class AnswerRevisionSession {
 		return this.applied;
 	}
 
-	/** True when the revised answer differs from the fast answer; a confirmation changes nothing. */
 	changed(): boolean {
 		return this.applied.some((revision) => revision.op !== "confirm");
 	}
@@ -377,10 +333,8 @@ interface Rejection {
 	readonly message: string;
 }
 
-/** A validated revision and the state change that applies it. */
 interface PlannedRevision {
 	readonly ok: true;
-	/** Applies the revision and returns it, numbering any new source for the user only now. */
 	readonly commit: () => { readonly revision: Revision; readonly written: WrittenRevision };
 }
 

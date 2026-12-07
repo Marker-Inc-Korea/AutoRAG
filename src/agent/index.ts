@@ -28,10 +28,17 @@ export {
 	toDatasourceAgentSkill,
 } from "./datasource-skill.ts";
 export {
+	BIVIA_API_KEY_ENV_VARS,
+	BIVIA_BASE_URL,
+	BIVIA_DEFAULT_MODEL,
+	BIVIA_PROVIDER_ID,
+	biviaProvider,
 	DECISION_PROVIDER_DEFAULT_MODELS,
 	type DecisionModelRuntime,
+	getBiviaEnvApiKey,
 	PiDecisionBackend,
 	type PiDecisionBackendOptions,
+	registerDecisionProviders,
 } from "./decision-backends.ts";
 export {
 	DECISION_MODEL_UNAVAILABLE_CODE,
@@ -46,25 +53,53 @@ export {
 	type ScanDuplicateDocumentsProvider,
 } from "./dupey-tool.ts";
 export {
+	createGenerateImageTool,
+	GENERATE_IMAGE_TOOL_NAME,
+	type GenerateImageDetails,
+	type GenerateImageOptions,
+	type GenerateImageToolOptions,
+	generateImage,
+	IMAGE_GENERATION_BACKGROUNDS,
+	IMAGE_GENERATION_FORMATS,
+	IMAGE_GENERATION_QUALITIES,
+	type ImageGenerationBackend,
+	type ImageGenerationBackground,
+	type ImageGenerationConfig,
+	type ImageGenerationFormat,
+	type ImageGenerationProgressEvent,
+	type ImageGenerationQuality,
+	type ImageGenerationResult,
+	type ResolveImageBackendInput,
+	resolveImageGenerationBackend,
+} from "./image-generation-tool.ts";
+export {
 	createJevExtension,
 	JEV_TOOL_NAME,
 	type JevToolOptions,
 } from "./jev-extension.ts";
-export {
-	createJikjiFindTool,
-	JIKJI_FIND_TOOL_NAME,
-	type JikjiFindDetails,
-	type JikjiFindPerRootPolicy,
-	type JikjiFindProvider,
-	type JikjiFindProviderResult,
-	type MergedJikjiPolicy,
-} from "./jikji-find-tool.ts";
 export type {
 	AutoRAGEmittedResult,
 	AutoRAGMappingEntry,
 	AutoRAGResultsDetails,
 } from "./results.ts";
 export { reportSchema } from "./results.ts";
+export {
+	availableRouteModes,
+	BASE_ROUTE_MODES,
+	createRouteModeControls,
+	cycleRouteMode,
+	DEFAULT_ROUTE_MODE,
+	describeRouteMode,
+	parseRouteMode,
+	ROUTE_MODE_CYCLE_KEY,
+	ROUTE_MODE_STATUS_KEY,
+	ROUTE_MODES,
+	type RouteMode,
+	RouteModeController,
+	type RouteModeControlsOptions,
+	routeModeStatusLabel,
+	routeOverrideForMode,
+} from "./route-mode.ts";
 export {
 	createSearchAllDocumentsTool,
 	SEARCH_ALL_DOCUMENTS_TOOL_NAME,

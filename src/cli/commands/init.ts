@@ -12,14 +12,6 @@ import {
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
-/**
- * `autorag init` writes the default config to `~/.autorag/config.json`.
- * Model flags are folded into the generated config. A legacy
- * `autorag.config.json` in the current working directory may be migrated
- * non-destructively. An existing home config is not overwritten without
- * `--force`, and `--force` only replaces an existing config when the caller
- * selected the path explicitly (`--config` or `AUTORAG_CONFIG`).
- */
 export async function runInit(ctx: CommandContext): Promise<number> {
 	const flags = ctx.flags;
 	const partial: Partial<CliConfig> = {};
@@ -44,7 +36,6 @@ export async function runInit(ctx: CommandContext): Promise<number> {
 			);
 			return 2;
 		}
-		// CLI paths are relative to the invocation, even when --workspace points elsewhere.
 		partial.excludePaths = excludedPaths.map((path) => (isGlobExclusion(path) ? path : resolve(ctx.cwd, path)));
 	}
 	if (typeof flags.workspace === "string") partial.workspacePath = flags.workspace;
@@ -85,17 +76,26 @@ export async function runInit(ctx: CommandContext): Promise<number> {
 	}
 	if (modelProvider && modelId) partial.model = { provider: modelProvider, id: modelId };
 
-	// Embedder flags → minSync.embedder. Only non-secret fields: id, baseUrl,
-	// apiKeyEnv (the env-var *name*, never the key value), dimension, prefixes,
-	// timeout, batch size. All optional; only set fields the user provided.
 	try {
 		const embedder = parseEmbedderFlags(flags);
-		if (embedder !== undefined) {
+		const sparseId = typeof flags["sparse-id"] === "string" ? flags["sparse-id"] : undefined;
+		const bm25Language = typeof flags["bm25-language"] === "string" ? flags["bm25-language"] : undefined;
+		const noBm25 = flags["no-bm25"] === true;
+		if (embedder !== undefined || sparseId !== undefined || bm25Language !== undefined || noBm25) {
 			partial.minSync = {
 				...(partial.minSync ?? {}),
 				enabled: true,
 				autoInstall: true,
-				embedder,
+				...(embedder === undefined ? {} : { embedder }),
+				...(sparseId === undefined ? {} : { sparse: { id: sparseId } }),
+				...(bm25Language !== undefined || noBm25
+					? {
+							bm25: {
+								...(noBm25 ? { enabled: false } : {}),
+								...(bm25Language === undefined ? {} : { language: bm25Language }),
+							},
+						}
+					: {}),
 			};
 		}
 	} catch (error) {
@@ -124,7 +124,6 @@ export async function runInit(ctx: CommandContext): Promise<number> {
 			partial.model ??= legacy.model;
 			partial.languages ??= legacy.languages;
 			partial.minSync ??= legacy.minSync;
-			partial.jikji ??= legacy.jikji;
 			partial.parserOptions ??= legacy.parserOptions;
 			partial.dupey ??= legacy.dupey;
 			partial.excludeExactDuplicates ??= legacy.excludeExactDuplicates;
@@ -162,12 +161,6 @@ export async function runInit(ctx: CommandContext): Promise<number> {
 	return 0;
 }
 
-/**
- * Parse `--embedder-*` flags into a `MinSyncEmbedderConfig`-shaped object.
- * Only non-secret fields are accepted: id, baseUrl, apiKeyEnv (env-var name,
- * never the key value), dimension, queryPrefix, passagePrefix, timeoutMs,
- * batchSize. Returns `undefined` when no embedder flags are present.
- */
 function parseEmbedderFlags(flags: Record<string, string | boolean | undefined>): Record<string, unknown> | undefined {
 	const flagStr = (key: string): string | undefined =>
 		typeof flags[key] === "string" ? (flags[key] as string) : undefined;

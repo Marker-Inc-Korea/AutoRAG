@@ -1,16 +1,4 @@
 #!/usr/bin/env node
-/**
- * Keeps the old legacy-docs URLs alive after the docs moved.
- *
- * The Python AutoRAG docs used to live at https://marker-inc-korea.github.io/AutoRAG/<page>.html and are linked from
- * the legacy README, PyPI, and many blog posts. They are now built into `<site>/legacy/`. GitHub Pages cannot serve
- * server-side redirects, so for every legacy HTML page this writes a small stub at the old path that sends the reader
- * (keeping `?query` and `#section`) to the same page under `/legacy/`.
- *
- * Usage: node scripts/docs/legacy-redirects.mjs <legacy-html-dir> <site-dir>
- *
- * A page the new site already serves (its own `index.html`, for example) is never replaced.
- */
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 
@@ -29,12 +17,10 @@ if (!existsSync(legacyDir) || !statSync(legacyDir).isDirectory()) {
 const escapeHtml = (value) =>
 	value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-/** URL path for a legacy page: encoded, with `?` and `#` kept out of the path. */
 const urlPath = (rel) => encodeURI(rel).replaceAll("?", "%3F").replaceAll("#", "%23");
 
 function pages(dir, out = []) {
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		// `_static`, `_sources`, `_modules` and friends are assets, not pages anyone links to by their old URL.
 		if (entry.name.startsWith("_") || entry.name.startsWith(".")) continue;
 		const full = join(dir, entry.name);
 		if (entry.isDirectory()) pages(full, out);
@@ -67,7 +53,6 @@ function stub(rel) {
 let written = 0;
 let kept = 0;
 for (const file of pages(legacyDir)) {
-	// Forward slashes in URLs on every platform.
 	const rel = relative(legacyDir, file).split(sep).join("/");
 	const out = join(siteDir, ...rel.split("/"));
 	if (existsSync(out)) {

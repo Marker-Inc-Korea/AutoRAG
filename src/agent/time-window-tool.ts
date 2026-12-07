@@ -8,12 +8,11 @@ import {
 } from "../retrieval/time-window.ts";
 import type { RetrievalDiagnostic, RetrievalWindowReport } from "../retrieval/types.ts";
 
-/** The two model-facing window parameters shared by every search tool. A window only narrows what a search returns. */
 export const timeWindowProperties = {
 	since: Type.Optional(
 		Type.String({
 			description:
-				"Optional ISO-8601 lower bound, inclusive: only evidence dated at or after it. A date-only value such as 2026-09-01 is that day's local midnight. Resolve relative phrases ('last month', 'this week') against the current date in the prompt.",
+				"Optional ISO-8601 lower bound, inclusive: only evidence dated at or after it. A date-only value such as 2026-09-01 is that day's local midnight. Resolve relative phrases ('last month', 'this week') against <current_date>. Local files are dated by last modification time, not authorship. A time window only narrows results — always keep a topical query alongside it.",
 		}),
 	),
 	until: Type.Optional(
@@ -24,7 +23,6 @@ export const timeWindowProperties = {
 	),
 };
 
-/** Parse the tool's `since`/`until` once at the boundary. An invalid value throws its message verbatim; nothing is searched. */
 export function parseToolWindow(params: { readonly since?: string | undefined; readonly until?: string | undefined }): {
 	readonly since?: number;
 	readonly until?: number;
@@ -34,7 +32,6 @@ export function parseToolWindow(params: { readonly since?: string | undefined; r
 
 export { TimeWindowError };
 
-/** The notice the model reads about a windowed search: why a list is empty, and how far the search could see. */
 export function windowNotice(report: RetrievalWindowReport | undefined, resultCount: number): string | undefined {
 	if (report === undefined) return undefined;
 	const range = describeTimeWindow(windowFromOptions(report) ?? ({} satisfies TimeWindow));
@@ -48,10 +45,6 @@ export function windowNotice(report: RetrievalWindowReport | undefined, resultCo
 	return `Time window ${range}: ${counts}. ${coverage}`;
 }
 
-/**
- * Diagnostics line for a search tool. Window diagnostics carry their reason verbatim (which method could not date its
- * results and why); the rest stay `source:code`.
- */
 export function diagnosticSummary(diagnostics: readonly RetrievalDiagnostic[], fallbackSource: string): string {
 	if (diagnostics.length === 0) return "";
 	const summary = `Diagnostics: ${diagnostics.map((d) => `${d.source ?? fallbackSource}:${d.code}`).join(", ")}`;

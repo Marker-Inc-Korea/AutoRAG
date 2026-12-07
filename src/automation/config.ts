@@ -3,6 +3,15 @@ import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } f
 import { resolveAutoRAGHome, resolveUserHome } from "../config/home.ts";
 import { writeFileAtomic } from "../mirror/atomic-write.ts";
 import { getAutomationProfile, listAutomationProfiles } from "../profiles/automation-profiles.ts";
+import { isInProgressDownloadOrTempFile } from "./temp-file-filter.ts";
+
+export {
+	type FilterSafeAutomationEventsOptions,
+	filterSafeAutomationEvents,
+	IN_PROGRESS_TEMP_EXTENSIONS,
+	isExistingRegularFile,
+	isInProgressDownloadOrTempFile,
+} from "./temp-file-filter.ts";
 
 export type AutomationEventType = "create" | "update" | "delete";
 
@@ -13,22 +22,20 @@ export interface AutomationEvent {
 	readonly path: string;
 }
 
-/** Which retrieval tools an agent rule's session is offered; retrieval memory is never connected. */
 export interface AutomationAgentRetrieval {
 	readonly searchAll: boolean;
 	readonly datasources: readonly string[];
 }
 
-/** What an agent rule runs: a registered agent profile, spawned in-process on each batch of events. */
 export interface AutomationAgent {
 	readonly profile: string;
 	readonly task: string;
 	readonly retrieval: AutomationAgentRetrieval;
 }
 
-/** A rule runs exactly one of `run` (a command) or `agent` (a profile session). */
 export interface Automation {
 	readonly id: string;
+	readonly enabled: boolean;
 	readonly paths: readonly string[];
 	readonly events: readonly AutomationEventType[];
 	readonly include: readonly string[];
@@ -47,8 +54,15 @@ export const DEFAULT_EXCLUDES: readonly string[] = [
 	"**/.git/**",
 	"**/node_modules/**",
 	"**/.autorag/**",
+	"**/.*",
+	"**/.*/**",
 	"**/*.crdownload",
+	"**/*.download",
+	"**/*.download/**",
 	"**/*.part",
+	"**/*.partial",
+	"**/*.opdownload",
+	"**/*.filepart",
 	"**/*.tmp",
 	"**/~$*",
 	"**/.DS_Store",
@@ -57,6 +71,7 @@ export const DEFAULT_EXCLUDES: readonly string[] = [
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const KNOWN_KEYS: Readonly<Record<string, true>> = {
 	id: true,
+	enabled: true,
 	paths: true,
 	events: true,
 	include: true,
@@ -215,12 +230,16 @@ export function parseAutomations(raw: unknown, env: NodeJS.ProcessEnv = process.
 				? requireStringArray(obj.run, `${obj.id}.run`, true).map((token) => expandTilde(token, userHome))
 				: undefined;
 
+		if (obj.enabled !== undefined && typeof obj.enabled !== "boolean") {
+			throw new AutomationConfigError(`Automation "${obj.id}.enabled" must be a boolean`);
+		}
 		if (obj.appendFiles !== undefined && typeof obj.appendFiles !== "boolean") {
 			throw new AutomationConfigError(`Automation "${obj.id}.appendFiles" must be a boolean`);
 		}
 
 		return {
 			id: obj.id,
+			enabled: obj.enabled !== false,
 			paths,
 			events: eventsRaw as AutomationEventType[],
 			include,
@@ -261,11 +280,6 @@ export function loadAutomations(
 	return parseAutomations({ automations: readRawAutomations(configPath) }, env);
 }
 
-/**
- * Insert or replace the rule with `id`, keeping every other rule as written. The
- * whole file is validated before it is written, so an invalid rule never lands
- * on disk and the running daemon never reloads a broken file.
- */
 export function saveAutomation(
 	configPath: string,
 	id: string,
@@ -314,6 +328,7 @@ function canonicalizePath(target: string): string {
 export function matchesAutomationPath(automation: Automation, watchedRoot: string, filePath: string): boolean {
 	const rel = relative(canonicalizePath(watchedRoot), canonicalizePath(filePath));
 	if (rel.length === 0 || rel === "." || rel.startsWith("..") || isAbsolute(rel)) return false;
+	if (isInProgressDownloadOrTempFile(filePath, watchedRoot)) return false;
 	const relPosix = rel.replaceAll("\\", "/");
 
 	for (const pattern of DEFAULT_EXCLUDES) {

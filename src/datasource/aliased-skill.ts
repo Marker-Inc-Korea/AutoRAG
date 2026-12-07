@@ -1,6 +1,8 @@
 import type { RetrievalMethod, RetrievalOptions, RetrievalResult } from "../retrieval/types.ts";
 import { datasourceSearchToolName } from "./tool-naming.ts";
 import type {
+	DatasourceGrepHit,
+	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
 	DatasourceSkill,
@@ -16,17 +18,13 @@ export interface AliasDatasourceSkillOptions {
 	readonly channelNames?: readonly string[];
 }
 
-/**
- * Gives any datasource connection an independent model-visible identity.
- * Channel allowlists are enforced after the backend search so omitted lists
- * retain the backend's default "all channels" behavior.
- */
 export class AliasedDatasourceSkill implements DatasourceSkill {
 	private readonly skill: DatasourceSkill;
 	private readonly alias: string;
 	private readonly originalId: string;
 	private readonly channelIds: ReadonlySet<string>;
 	private readonly channelNames: ReadonlySet<string>;
+	readonly grep?: (pattern: string, options?: DatasourceGrepOptions) => Promise<readonly DatasourceGrepHit[]>;
 
 	constructor(skill: DatasourceSkill, options: AliasDatasourceSkillOptions) {
 		this.skill = skill;
@@ -34,6 +32,22 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 		this.originalId = skill.describe().name;
 		this.channelIds = new Set(options.channelIds ?? []);
 		this.channelNames = new Set(options.channelNames ?? []);
+		if (typeof skill.grep === "function") {
+			this.grep = async (pattern, grepOptions) => {
+				const innerOptions: DatasourceGrepOptions = {
+					...grepOptions,
+					scope: rewriteScope(grepOptions?.scope, this.alias, this.originalId),
+				};
+				const hits = await this.skill.grep!(pattern, innerOptions);
+				return hits
+					.filter((hit) => this.matchesMetadataChannel(hit.metadata ?? {}))
+					.map((hit) => ({
+						...hit,
+						source: rewriteSource(hit.source, this.originalId, this.alias),
+						...(hit.metadata !== undefined ? { metadata: { ...hit.metadata, datasourceId: this.alias } } : {}),
+					}));
+			};
+		}
 	}
 
 	describe(): DatasourceSkillDescriptor {
@@ -111,15 +125,16 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 		return {
 			name: `datasource-${this.alias}`,
 			description: `${manifest.description} Connection alias: ${this.alias}.`,
-			// Manifests name their dedicated search tool; the alias owns its own
-			// generated tool, so the reference must be rewritten too.
 			content: `${manifestToolName(rewritten, this.originalId, this.alias)}\n\n${selection}`,
 		};
 	}
 
 	private matchesChannel(result: RetrievalResult): boolean {
+		return this.matchesMetadataChannel(result.metadata);
+	}
+
+	private matchesMetadataChannel(metadata: Readonly<Record<string, unknown>>): boolean {
 		if (this.channelIds.size === 0 && this.channelNames.size === 0) return true;
-		const metadata = result.metadata;
 		const id = [metadata.channelId, metadata.chatId, metadata.roomId].find(
 			(value): value is string => typeof value === "string",
 		);
@@ -147,25 +162,18 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 	}
 }
 
-/** Swap the leading datasource segment of a source or scope; a deeper segment with the same name is data. */
 function rewriteSource(value: string, originalId: string, alias: string): string {
 	const root = `/${originalId}`;
 	if (value === root) return `/${alias}`;
 	return value.startsWith(`${root}/`) ? `/${alias}${value.slice(root.length)}` : value;
 }
 
-/** Manifest prose names the datasource in several places, so every mention is rewritten. */
 function rewriteManifestText(value: string, originalId: string, alias: string): string {
 	return value
 		.replaceAll(`/${originalId}/`, `/${alias}/`)
 		.replaceAll(`datasource-${originalId}`, `datasource-${alias}`);
 }
 
-/**
- * Rewrite the dedicated search tool reference inside a manifest. Uses the
- * canonical {@link datasourceSearchToolName} transformation so the alias's
- * generated tool (`search_datasource_<alias>`) is named correctly.
- */
 function manifestToolName(content: string, originalId: string, alias: string): string {
 	return content.replaceAll(datasourceSearchToolName(originalId), datasourceSearchToolName(alias));
 }

@@ -47,8 +47,6 @@ export class MailcrawlMethod implements RetrievalMethod {
 	}
 	async retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
 		if (!query.trim()) return [];
-		// mailcrawl failures reach the caller verbatim: the pipeline reports this
-		// datasource as unsearched with the CLI's own error text.
 		const result: MailcrawlSearchResult = await this.client.search(this.mode, query, {
 			topK: options.topK,
 			signal: options.signal,

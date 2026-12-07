@@ -15,13 +15,10 @@ const MAX_CAPTURE_CHARS = 16 * 1024;
 export interface RunAgentAutomationOptions {
 	readonly home?: string;
 	readonly env?: NodeJS.ProcessEnv;
-	/** pi's agent dir (the shared credential store); defaults to pi's own. */
 	readonly agentDir?: string;
-	/** Resolves the model the session runs on; defaults to the AutoRAG agent's configured model. */
 	readonly resolveModel?: (cwd: string) => Promise<ProfileModel>;
 }
 
-/** The profile an agent rule runs, with the loop guard appended. A profile cannot leave the guard out. */
 export function buildAutomationProfile(automation: Automation): AgentProfile {
 	const agent = automation.agent;
 	if (agent === undefined) throw new Error(`Automation "${automation.id}" has no agent`);
@@ -31,7 +28,6 @@ export function buildAutomationProfile(automation: Automation): AgentProfile {
 	return { ...profile, systemPrompt: `${profile.systemPrompt}\n\n${loopGuardPrompt(automation)}` };
 }
 
-/** The user message of a run: one `type: path` line per changed file, capped like `appendFiles`. */
 export function eventsPrompt(events: readonly AutomationEvent[]): string {
 	const shown = events.slice(0, AUTOMATION_MAX_APPEND_FILES);
 	const lines = shown.map((event) => `${event.type}: ${event.path}`);
@@ -49,7 +45,6 @@ function bounded(text: string): string {
 	return text.length <= MAX_CAPTURE_CHARS ? text : text.slice(text.length - MAX_CAPTURE_CHARS);
 }
 
-/** The provider's error when the last model request failed; pi reports it on the message instead of throwing. */
 function modelFailure(session: AgentSession): string | undefined {
 	for (let index = session.messages.length - 1; index >= 0; index -= 1) {
 		const message = session.messages[index];
@@ -59,12 +54,6 @@ function modelFailure(session: AgentSession): string | undefined {
 	return undefined;
 }
 
-/**
- * Run an agent rule: spawn its profile as an in-memory pi session, hand it the
- * changed files, and wait for its final reply. The session never touches
- * AutoRAG's retrieval memory; retrieval tools, when the rule asks for them, run
- * against a throwaway memory file.
- */
 export async function runAgentAutomation(
 	automation: Automation,
 	events: readonly AutomationEvent[],
@@ -120,11 +109,16 @@ export async function runAgentAutomation(
 		await dispose().catch(() => undefined);
 	}
 
+	const recordedFiles: readonly AutomationEvent[] = events
+		.slice(0, AUTOMATION_MAX_APPEND_FILES)
+		.map((ev) => ({ type: ev.type, path: ev.path }));
+
 	const record: AutomationRunRecord = {
 		id: automation.id,
 		startedAt,
 		durationMs: Math.max(0, Date.now() - startedAtMs),
 		eventCount: events.length,
+		...(recordedFiles.length > 0 ? { files: recordedFiles } : {}),
 		filesOverflow,
 		exitCode: timedOut ? null : error === undefined ? 0 : 1,
 		signal: null,

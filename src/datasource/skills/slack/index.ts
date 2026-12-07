@@ -7,13 +7,6 @@ import {
 import type { CrawlerCliOptions, CrawlerHit, CrawlerProfile } from "../../crawler-types.ts";
 
 export interface SlacrawlOptions extends CrawlerCliOptions {
-	/**
-	 * Slack workspace (team) id to scope reads to, e.g. `T0435JHH63Z`.
-	 *
-	 * slacrawl's `search`/`messages` read paths return nothing unless a workspace
-	 * is named explicitly, even when the archive and its FTS index hold matching
-	 * rows, so an unscoped search silently looks like an empty archive.
-	 */
 	readonly workspace?: string;
 }
 

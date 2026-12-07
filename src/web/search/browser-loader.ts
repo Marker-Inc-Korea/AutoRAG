@@ -1,29 +1,9 @@
-/**
- * Default headless-browser escalation for bot-challenged search engines.
- *
- * oh-my-pi escalates challenged engines (google/ecosia/mojeek/…) to a
- * stealth headless browser through its puppeteer browser daemon; AutoRAG
- * ships the same mitigation as a self-registering default loader: the first
- * escalation probes for a local Chrome/Chromium, launches it via
- * `puppeteer-core` (a fresh browser per escalation — no daemon), and
- * returns the rendered page. When no browser exists the degradation is
- * explicit and total: a diagnostic is recorded
- * ({@link getWebSearchBrowserDiagnostic}), no loader is installed, and the
- * provider chain continues with plain fetches. Nothing here ever throws at
- * startup or blocks it; the browser launches only on an actual challenge.
- */
 import { existsSync } from "node:fs";
 import type { BrowserFallbackOptions, LoadedHtmlPage, WebSearchBrowserLoader } from "./browser-page.ts";
 import { SEARCH_HARD_TIMEOUT_MS } from "./providers/utils.ts";
 
-/** Upper bound on page/browser teardown; a dead CDP session leaves close() pending forever. */
 const BROWSER_TEARDOWN_TIMEOUT_MS = 5_000;
 
-/**
- * Await a close() under a deadline and always clear the deadline timer: a
- * pending timer keeps the Node event loop alive, so a completed search would
- * otherwise hold the CLI open for the full teardown timeout.
- */
 async function closeBounded(close: () => Promise<void>): Promise<void> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
@@ -38,7 +18,6 @@ async function closeBounded(close: () => Promise<void>): Promise<void> {
 	}
 }
 
-/** Minimal page surface the loader needs (structural subset of puppeteer-core's Page). */
 export interface WebSearchBrowserPage {
 	goto(url: string, options?: { waitUntil?: string; timeout?: number }): Promise<{ status(): number } | null>;
 	content(): Promise<string>;
@@ -49,21 +28,16 @@ export interface WebSearchBrowserPage {
 	waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>;
 }
 
-/** Minimal browser surface the loader needs (structural over puppeteer-core's Browser). */
 export interface WebSearchBrowser {
 	newPage(): Promise<WebSearchBrowserPage>;
 	close(): Promise<void>;
 }
 
-/** Launch seam: production uses puppeteer-core with the detected executable; tests inject a fake. */
 export type WebSearchBrowserLaunch = (executablePath: string) => Promise<WebSearchBrowser>;
 
 export interface EnsureWebSearchBrowserLoaderOptions {
-	/** Executable existence probe (default: fs.existsSync). */
 	readonly exists?: (path: string) => boolean;
-	/** Candidate executable paths (default: env + platform defaults). */
 	readonly candidates?: readonly string[];
-	/** Browser launcher (default: lazy puppeteer-core). */
 	readonly launch?: WebSearchBrowserLaunch;
 }
 
@@ -111,17 +85,14 @@ let defaultLoader: WebSearchBrowserLoader | undefined;
 let ensurePromise: Promise<boolean> | undefined;
 let diagnostic: string | undefined;
 
-/** Install (or clear, with `undefined`) an explicit headless-browser loader, taking precedence over the default. */
 export function setWebSearchBrowserLoader(loader: WebSearchBrowserLoader | undefined): void {
 	explicitLoader = loader;
 }
 
-/** The recorded browser-escalation diagnostic (why no default loader is installed), if any. */
 export function getWebSearchBrowserDiagnostic(): string | undefined {
 	return diagnostic;
 }
 
-/** Test hook: drop the explicit loader, the memoized default, and the diagnostic. */
 export function resetWebSearchBrowserLoaderForTests(): void {
 	explicitLoader = undefined;
 	defaultLoader = undefined;
@@ -141,7 +112,6 @@ async function loadWithBrowser(
 	let page: WebSearchBrowserPage | undefined;
 	try {
 		page = await browser.newPage();
-		// Minimal stealth: drop the automation marker challenge pages key on.
 		await page.evaluateOnNewDocument(() => {
 			Object.defineProperty(navigator, "webdriver", { get: () => undefined });
 		});
@@ -169,20 +139,12 @@ async function loadWithBrowser(
 		}
 		throw new Error("Browser fallback exhausted without a response");
 	} finally {
-		// Teardown must settle even when the caller's signal already fired;
-		// bound it with a fresh deadline instead of reusing `signal`.
 		const openPage = page;
 		if (openPage) await closeBounded(() => openPage.close());
 		await closeBounded(() => browser.close());
 	}
 }
 
-/**
- * Probe for a local Chrome/Chromium and install the default escalation
- * loader. Returns true when a loader is installed. Never throws: when no
- * browser exists (or puppeteer-core cannot load), a diagnostic is recorded
- * and the provider chain simply never escalates. Memoized per process.
- */
 export function ensureWebSearchBrowserLoader(options: EnsureWebSearchBrowserLoaderOptions = {}): Promise<boolean> {
 	ensurePromise ??= (async () => {
 		if (defaultLoader) return true;
@@ -217,11 +179,6 @@ export function ensureWebSearchBrowserLoader(options: EnsureWebSearchBrowserLoad
 	return ensurePromise;
 }
 
-/**
- * Resolve the loader an escalation should use: an explicitly registered
- * loader wins; otherwise the lazily-probed default. Returns undefined when
- * no browser is available (degradation already recorded as a diagnostic).
- */
 export async function resolveWebSearchBrowserLoader(): Promise<WebSearchBrowserLoader | undefined> {
 	if (explicitLoader) return explicitLoader;
 	const installed = await ensureWebSearchBrowserLoader();

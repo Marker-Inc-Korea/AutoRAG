@@ -1,6 +1,6 @@
 ---
 name: autorag-doctor
-description: Diagnose and repair a broken or half-working AutoRAG install so every configured source is both indexed and searchable. Checks AutoRAG, MinSync, Jikji, the embedding backend, and every CLI-backed datasource (lazykatok, discrawl, slacrawl, wacrawl, telecrawl, notcrawl, mailcrawl), then fixes orphan locks, orphan processes, embedding dimension or identity mismatches, stale indexes, and missing setup. Use when search returns nothing or too little, refresh hangs or fails, a datasource disappeared from results, indexes look stale, the embedder is unavailable, or the user asks to check, diagnose, verify, or repair AutoRAG.
+description: Diagnose and repair a broken or half-working AutoRAG install so every configured source is both indexed and searchable. Checks AutoRAG, MinSync, the embedding backend, and every CLI-backed datasource (lazykatok, discrawl, slacrawl, wacrawl, telecrawl, notcrawl, mailcrawl), then fixes orphan locks, orphan processes, embedding dimension or identity mismatches, stale indexes, and missing setup. Use when search returns nothing or too little, refresh hangs or fails, a datasource disappeared from results, indexes look stale, the embedder is unavailable, or the user asks to check, diagnose, verify, or repair AutoRAG.
 license: Apache-2.0
 ---
 
@@ -34,21 +34,23 @@ autorag setup --format json
 ```
 
 - `status` reports `state`, `stale`, `diagnostics`, and per-component state for
-  `minsync`, `jikji`, and `datasources`. `stale: true` or any `stale-index`
+  `minsync` and `datasources`. `stale: true` or any `stale-index`
   diagnostic means the corpus changed since the last successful refresh.
 - `health` resolves the single search model and does one live completion probe.
   `--skip-probes` only proves config shape, never live access; do not claim a
   healthy model from it.
-- `setup --format json` reports `embedding.backend` (`remote`, `daemon`, or
-  `in-process`) and the resolved `provider`/`model`/`dimension` when a backend
-  is alive, or `embedding.reason` and a `remediation` when none is. It only
-  probes; it never starts a daemon. Semantic search needs the daemon (or a
-  remote endpoint) to be running: a backend that is absent is a real
-  `embedding-unavailable` state, not normal.
+- `setup --format json` reports `embedding.backend` (`remote` or `daemon`) and
+  the resolved `provider`/`model`/`dimension` when a backend is alive, or
+  `embedding.reason` and a `remediation` when none is. When no daemon is
+  running and no remote endpoint is configured, it starts `inl serve` first
+  (falling back to `minsync serve`) unless `minSync.autoInstall` is `false`;
+  `status` only probes. Semantic search needs the daemon (or a remote endpoint)
+  to be running: a backend that is absent is a real `embedding-unavailable`
+  state, not normal.
 
 Config lives at `--config`, `AUTORAG_CONFIG`, `$AUTORAG_HOME/config.json`, or
 `~/.autorag/config.json`. Read `searchPaths`, `workspacePath`, `minSync`,
-`jikji`, and `datasources` before changing anything.
+and `datasources` before changing anything.
 
 If the CLI itself is missing or the config does not exist, stop and run the
 `autorag-setup` skill first — doctor repairs an existing install, it does not
@@ -62,7 +64,6 @@ Each CLI owns its archive, so ask the CLI, not AutoRAG. A datasource is only
 | Datasource | Native check | Re-sync when empty or stale |
 |---|---|---|
 | MinSync (local docs) | `minsync status`, `minsync check`, `minsync verify` | `autorag refresh --method minsync` |
-| Jikji (discovery) | `jikji doctor` | `autorag refresh --method jikji` |
 | Everything (Windows file names) | `autorag status --json` → `components.everything` | `autorag refresh --method everything --json` |
 | KakaoTalk | `lazykatok doctor` | `lazykatok sync && lazykatok index` |
 | Discord | `discrawl --json metadata` | `discrawl sync` |
@@ -148,12 +149,14 @@ autorag setup --format json
 
 To diagnose an embedding backend that is not alive, `setup --format json` and
 `status` say so (`embedding.reason`, and the `embedding-unavailable`
-diagnostic). AutoRAG never starts the daemon: run `inl serve
---idle-timeout 0` by hand (or as a launchd/systemd service, see
-`docs/indexing/embedding-backends.md`) and read its own error, or press Ctrl+Shift+E in the
-TUI. When no daemon answers and the in-process addon
-(`@nomadamas/minsync-native`) is missing, that is the `embedder-unavailable`
-state. The daemon stops itself after `--idle-timeout` seconds (default 300), so
+diagnostic). `autorag setup` starts the daemon when none is running, and the
+shared embedder starts one on demand, unless `minSync.autoInstall` is `false`;
+`status` only probes. To start it yourself, run `inl serve --idle-timeout 0`
+by hand (or as a launchd/systemd service, see
+`docs/indexing/embedding-backends.md`) and read its own error, or press
+Ctrl+Shift+E in the TUI. When no daemon answers and none can be started, that
+is the `embedder-unavailable` state. The daemon stops itself after
+`--idle-timeout` seconds (default 300), so
 a semantic failure after a quiet spell usually means it timed out. Stop an
 orphaned daemon by the pid from `~/.cache/im-not-llm/serve/<instance>/pid` after
 confirming no live refresh holds it.
@@ -227,12 +230,6 @@ to retry those files once without re-indexing healthy ones.
 - A missing MinSync binary is not a diagnostic: `autorag search`, `autorag refresh`
   and MCP tools fail with `MinSync is required ...` and a non-zero exit. Install it
   (`cargo install minsync`) or leave `minSync.autoInstall` on, then retry.
-- `jikji-unavailable`: the binary is missing and auto-install failed. It
-  installs through cargo; verify the Rust toolchain, then `autorag refresh --method jikji` to retry.
-- `jikji-unsupported-version`: the `jikji` AutoRAG found is older than 0.2.0, so it was never run.
-  The message names the detected version and the binary path. `autorag refresh --method jikji`
-  installs the pinned build; with `jikji.autoInstall: false` or `jikji.binaryPath` upgrade it yourself
-  (`cargo install jikji-cli --version 0.2.1 --locked --force`).
 - `datasource-auth-error` / `datasource-rate-limited`: datasource credentials or quota. Report the
   missing environment-variable **name** and let the user supply it.
 - A configured datasource that returns nothing is a native store, connector, or
@@ -248,11 +245,9 @@ to retry those files once without re-indexing healthy ones.
 | `minsync-sync-failed` | MinSync indexing failed; the message carries MinSync's own reason | Fix the reported cause, then `autorag refresh --method minsync` |
 | `minsync-file-skipped` | MinSync skipped one file (unreadable, unparsable, or rejected by the embedder) and kept its older chunks; retried on the next sync | Fix that file's permissions/content, then `autorag refresh --method minsync` |
 | `minsync-lock-held` | Another `minsync` run holds `.minsync/lock`, often an orphan left by a killed host; retryable | Wait for it to finish or stop that `minsync` process, then `autorag refresh --method minsync` |
-| `jikji-unavailable` | Jikji binary missing or install failed | Check cargo, retry refresh |
-| `jikji-unsupported-version` | Jikji older than 0.2.0 was found and not run; message names the version and path | `autorag refresh --method jikji` installs the pinned build, or upgrade it yourself |
 | `everything-index-failed` | Windows Everything instance could not start or index; message carries ES exit code and stderr | Fix the reported cause, `autorag refresh --method everything --json` |
 | `embedding-identity-mismatch` | Indexed vectors use a different embedder | `autorag index rebuild --method minsync` |
-| `embedder-unavailable` | No remote endpoint answered, no daemon could start, and the in-process addon is missing or failed | Run `inl serve` by hand to read its error, install MinSync (`cargo install minsync`) or `@nomadamas/minsync-native`, or configure a remote `minSync.embedder` |
+| `embedder-unavailable` | No remote endpoint answered and no daemon could start | Run `inl serve` by hand to read its error, install im-not-llm (`cargo install inl-server --locked`) or MinSync (`cargo install minsync`), or configure a remote `minSync.embedder` |
 | `datasource-index-failed` | Backing CLI failed to index | Run that CLI's own doctor |
 | `datasource-empty` | Store has no matching content | Re-sync with the CLI, or accept as empty |
 | `unknown-datasource-skill` | Config name is not a known template | Fix the name or add `"type"` |

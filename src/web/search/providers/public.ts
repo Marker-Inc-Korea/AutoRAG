@@ -1,15 +1,4 @@
-/**
- * Public Web aggregate provider — fans out to every credential-free engine
- * in parallel and consolidates deduplicated results by cross-engine
- * consensus.
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT)
- * `packages/coding-agent/src/web/search/providers/public.ts`.
- * Dropped: `Bun.sleep` → `setTimeout`-based delay; `AuthStorage` parameter
- * from `isAvailable`/`isExplicitlyAvailable`. The `PublicWebDeadlines` test
- * seam is kept. Engine instances come from `getSearchProvider` (registered
- * fakes in tests, lazy module loads in production).
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 import { hasRenderableSearchContent } from "../format.ts";
 import { formatSearchProviderFailures, getSearchProvider, isSearchProviderExcluded } from "../provider.ts";
 import { SearchProviderError, type SearchProviderId, type SearchResponse, type SearchSource } from "../types.ts";
@@ -119,9 +108,6 @@ export async function searchPublicWeb(
 	const firstSuccess = new Promise<void>((resolve) => {
 		resolveFirstSuccess = resolve;
 	});
-	// A scraped engine answers HTTP 200 with zero parsed results all the time.
-	// Only a response that actually carries results ends the wait; an empty one
-	// must not abort the engines that are still working.
 	const isUseful = (response: SearchResponse | undefined): boolean =>
 		response !== undefined && hasRenderableSearchContent(response);
 	const all = Promise.all(

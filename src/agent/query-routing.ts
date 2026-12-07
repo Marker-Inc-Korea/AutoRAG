@@ -1,93 +1,31 @@
 import { check, pick, type Question, type Verdict } from "jev-use";
 import type { JevJudge } from "./jev-extension.ts";
 
-/**
- * Where a user question is answered from:
- * - `local`: anything needing information beyond the model's own knowledge —
- *   the user's files, chats, mail, or any fact the model cannot reliably recall,
- *   recent, specific, or changing public facts included. Local retrieval runs
- *   first, together with every datasource Jev selects, the public web among
- *   them when web tools are enabled.
- * - `organize`: the user wants files or folders acted on — move, rename in
- *   bulk, rename by content, convert, sort, tidy — rather than information
- *   found. No retrieval and no verification: one tool-capable turn does it.
- * - `extra`: neither of the other branches, and no search of the user's own
- *   records is needed first: the request is answerable from the model's own
- *   knowledge (stable general knowledge, definitions, simple reasoning, small
- *   talk), or it is a task for the agent's tools that is not file organization
- *   and not AutoRAG configuration (commit, PR, build, write code, run a
- *   script). No retrieval, decomposition, fast answer, follow-up check, or
- *   verification: one tool-capable turn does it, with every tool available.
- * - `config`: the user wants to inspect or change AutoRAG's own settings
- *   (model, providers, datasources). Offered only when the host enables
- *   agent self-configuration.
- */
 export type QueryRoute = "local" | "organize" | "extra" | "config";
 
-/** Jev question id of the intrinsic-knowledge / local branch. */
 export const QUERY_ROUTE_QUESTION_ID = "route";
-/** Jev question id of the "does this need decomposition?" check. */
 export const DECOMPOSE_QUESTION_ID = "decompose";
-/** Jev question id of the post-fast-answer "needs follow-up?" check. */
 export const FOLLOW_UP_QUESTION_ID = "follow_up";
 
-/** Route used whenever Jev gives no usable branch: today's local search. */
 export const FALLBACK_QUERY_ROUTE: QueryRoute = "local";
 
-/** A `noul` probability at or above this asks for question decomposition. */
 export const DECOMPOSE_PROBABILITY_THRESHOLD = 0.5;
 
-/** A `noul` probability at or above this sends the fast answer on to verification. */
 export const FOLLOW_UP_PROBABILITY_THRESHOLD = 0.5;
 
-/**
- * Minimum Jev branch probability required to leave local search. A non-local
- * branch (`organize`, `extra`, `config`) at or below this floor — or one Jev
- * reported without a probability — keeps the run on local search, the
- * corpus-grounded default, with a `query-route-fallback` diagnostic naming the
- * floor as the reason (the rejected branch's probability is still reported as
- * `routeProbability`). Without the floor a weakly-favored non-local verdict
- * skips retrieval entirely, so a question that depends on the user's own
- * records can be answered from general knowledge instead.
- *
- * The floor does not weaken a real non-local verdict: the fallback is a
- * full local plan (datasource selection and decomposition still run). Removed
- * by #1995 (982e464d) together with the intrinsic-knowledge branch, restored
- * here because the reasons above did not go away.
- */
 export const NON_LOCAL_ROUTE_PROBABILITY_THRESHOLD = 0.75;
 
-/** A `noul` probability at or above this searches that datasource before the fast answer. */
 export const DATASOURCE_PROBABILITY_THRESHOLD = 0.5;
 
-/** Jev question id of the "search this datasource?" check for one datasource. */
 export function datasourceQuestionId(datasourceId: string): string {
 	return `datasource:${datasourceId}`;
 }
 
-/**
- * Reserved candidate id of the public web in the datasource gate.
- *
- * Datasource ids come from the config's `datasources` keys, which are only
- * required to be non-empty (see `DatasourceSkillRegistry.register`), so a
- * configured datasource *can* be called `web`. When one is, the web candidate
- * is withheld and {@link DatasourceSelection.webIdTaken} says so, so the
- * question id `datasource:web` always names exactly one candidate.
- */
 export const WEB_DATASOURCE_ID = "web";
 
-/** What the web candidate holds, in the same shape as a configured datasource. */
 const WEB_DATASOURCE_DESCRIPTION =
 	"The public internet: current events, recent releases, prices, exchange rates, version numbers, and public facts beyond the assistant's knowledge or likely to have changed since its training. It never holds the user's private records (their files, chats, mail, or notes).";
 
-/**
- * Wording calibrated against live Jev (OpenRouter `typesafe/jev-1.13`): asking
- * whether the answer "needs correction or further research before it can be
- * trusted" scored complete, evidence-backed answers at 0.75-0.86 and would have
- * sent nearly every answer to verification. Asking about unanswered, uncertain,
- * or possibly inaccurate parts separated the cases cleanly (final <= 0.37,
- * needs follow-up >= 0.98).
- */
 const FOLLOW_UP_QUESTION = check(
 	"Is any part of the user's question left unanswered, uncertain, possibly inaccurate, or asking the user to clarify?",
 	{
@@ -97,20 +35,11 @@ const FOLLOW_UP_QUESTION = check(
 );
 
 export interface FollowUpDecision {
-	/** True when the run continues into the verification phase. */
 	readonly followUp: boolean;
-	/** Jev's P(follow-up needed), when it answered. */
 	readonly probability?: number;
-	/** Why the check fell back to verifying instead of following Jev; absent when Jev decided. */
 	readonly fallbackReason?: string;
 }
 
-/**
- * Ask Jev whether the fast answer needs correction, clarification, or further
- * research. Never throws: a missing credential, an unreachable backend, or a
- * verdict with no probability keeps verifying, because ending early on an
- * unchecked answer is the costlier mistake.
- */
 export async function needsFollowUp(judge: JevJudge, query: string, answer: string): Promise<FollowUpDecision> {
 	let verdicts: readonly Verdict[];
 	try {
@@ -154,23 +83,11 @@ const DECOMPOSE_QUESTION = check(
 );
 
 export interface QueryRouteDecision {
-	/** Most probable branch; {@link FALLBACK_QUERY_ROUTE} when Jev gave none or its non-local branch missed {@link NON_LOCAL_ROUTE_PROBABILITY_THRESHOLD}. */
 	readonly route: QueryRoute;
-	/** True when Jev judged the question needs decomposition; only a `local` route acts on it. */
 	readonly decompose: boolean;
-	/** Probability Jev gave the winning branch, including a rejected non-local branch whose floor moved the route to local. */
 	readonly routeProbability?: number;
-	/** Jev's P(decomposition needed), when it answered. */
 	readonly decomposeProbability?: number;
-	/** Why the decision fell back instead of following Jev; absent when Jev decided. */
 	readonly fallbackReason?: string;
-	/**
-	 * True when a non-local branch won but did not clear
-	 * {@link NON_LOCAL_ROUTE_PROBABILITY_THRESHOLD}: `route` is `local` and the
-	 * full local plan still runs (datasource selection and decomposition),
-	 * unlike a fallback from an unavailable or unusable verdict, which keeps a
-	 * bare single-query local search.
-	 */
 	readonly floorApplied?: boolean;
 }
 
@@ -178,7 +95,6 @@ function isQueryRoute(value: unknown, selfConfig: boolean): value is QueryRoute 
 	return value === "local" || value === "organize" || value === "extra" || (selfConfig && value === "config");
 }
 
-/** The highest-probability branch, even when Jev escalates the verdict as unsure. */
 function mostProbableRoute(
 	verdict: Verdict | undefined,
 	selfConfig: boolean,
@@ -194,19 +110,9 @@ function mostProbableRoute(
 }
 
 export interface RouteQueryOptions {
-	/** Offer the `config` branch: the agent may change its own settings. */
 	readonly selfConfig?: boolean;
 }
 
-/**
- * Ask Jev, in one batched call about the user question, which branch handles it
- * and whether it needs decomposition. The most probable branch wins once it
- * clears {@link NON_LOCAL_ROUTE_PROBABILITY_THRESHOLD}: a weakly-favored or
- * probability-less `organize`, `extra`, or `config` verdict keeps the local
- * default and still runs the full local plan (`floorApplied`). Never throws: a
- * missing credential, an unreachable backend, or an unusable verdict falls back
- * to a single local search, with the reason recorded.
- */
 export async function routeQuery(
 	judge: JevJudge,
 	query: string,
@@ -240,9 +146,6 @@ export async function routeQuery(
 	const decomposeProbability = typeof decomposeVerdict?.answer === "number" ? decomposeVerdict.answer : undefined;
 	const decomposeWanted =
 		decomposeProbability !== undefined && decomposeProbability >= DECOMPOSE_PROBABILITY_THRESHOLD;
-	// Leaving local search drops corpus evidence, so it needs a confident
-	// branch: a weak or probability-less non-local verdict keeps the local
-	// default, which still runs decomposition and the datasource check.
 	if (
 		best.route !== "local" &&
 		(best.probability === undefined || best.probability <= NON_LOCAL_ROUTE_PROBABILITY_THRESHOLD)
@@ -266,43 +169,47 @@ export async function routeQuery(
 	};
 }
 
-/** One configured datasource Jev may send the question to. */
+export async function shouldDecomposeQuery(
+	judge: JevJudge,
+	query: string,
+): Promise<{ readonly decompose: boolean; readonly decomposeProbability?: number; readonly fallbackReason?: string }> {
+	let verdicts: readonly Verdict[];
+	try {
+		verdicts = (await judge(`User question: ${query}`, [{ ...DECOMPOSE_QUESTION, id: DECOMPOSE_QUESTION_ID }]))
+			.verdicts;
+	} catch (error) {
+		return {
+			decompose: false,
+			fallbackReason: error instanceof Error ? error.message : String(error),
+		};
+	}
+	const decomposeVerdict = verdicts.find((verdict) => verdict.id === DECOMPOSE_QUESTION_ID);
+	const decomposeProbability = typeof decomposeVerdict?.answer === "number" ? decomposeVerdict.answer : undefined;
+	return {
+		decompose: decomposeProbability !== undefined && decomposeProbability >= DECOMPOSE_PROBABILITY_THRESHOLD,
+		...(decomposeProbability !== undefined ? { decomposeProbability } : {}),
+	};
+}
+
 export interface DatasourceCandidate {
 	readonly datasourceId: string;
-	/** Content kind, e.g. `chat`, `mail`, `docs`. */
 	readonly type: string;
-	/** Operator- or connector-authored description of what the datasource holds. */
 	readonly description: string;
 }
 
 export interface DatasourceSelection {
-	/** Datasource ids to search, in registration order; the web candidate's id is {@link WEB_DATASOURCE_ID}. */
 	readonly selected: readonly string[];
-	/** Jev's P(search needed) per candidate id, for every candidate it answered. */
 	readonly probabilities: Readonly<Record<string, number>>;
-	/** Why no datasource is searched instead of following Jev; absent when Jev decided. */
 	readonly fallbackReason?: string;
-	/**
-	 * True when the web candidate was withheld because a configured datasource
-	 * already uses {@link WEB_DATASOURCE_ID}: `datasource:web` then names that
-	 * configured datasource, and the run searches no web before the fast answer.
-	 */
 	readonly webIdTaken?: boolean;
 }
 
-/** Options of {@link selectDatasources}. */
 export interface SelectDatasourcesOptions {
-	/** Offer the public web as one more candidate (the host has web tools enabled). */
 	readonly web?: boolean;
 }
 
-/** A similar question asked before, its results, and where each was found. */
 export interface PastSearchHint {
 	readonly query: string;
-	/**
-	 * Results it returned. `foundIn` names registered datasource ids, `local
-	 * files`, or `web`; a title can also record that nothing was found there.
-	 */
 	readonly results: readonly { readonly title: string; readonly foundIn: readonly string[] }[];
 }
 
@@ -315,11 +222,6 @@ function describeDatasources(
 	const catalog = datasources
 		.map((datasource) => `- ${datasource.datasourceId} (${datasource.type}): ${datasource.description}`)
 		.join("\n");
-	// A past result is shown only for a place this run actually searches: a
-	// candidate above, or the local files, which are always searched. A hint
-	// from the web when the web candidate was not offered (or was withheld by
-	// the reserved-id collision) names nothing the run will search, so it is
-	// dropped rather than shown as a place Jev can pick.
 	const searched = new Set<string>(["local files", ...datasources.map((datasource) => datasource.datasourceId)]);
 	const shown = pastSearches.flatMap((past) => {
 		const results = past.results.flatMap((result) => {
@@ -328,9 +230,6 @@ function describeDatasources(
 		});
 		return results.length === 0 ? [] : [{ query: past.query, results }];
 	});
-	// Past questions and titles are model- or caller-written text: JSON-quote
-	// them so a newline or a fake "User question:" line cannot forge the
-	// state's structure.
 	const history =
 		shown.length === 0
 			? ""
@@ -360,11 +259,6 @@ function describeDatasources(
 	);
 }
 
-/**
- * The `noul` asked about one candidate. It keeps the configured datasources'
- * question shape; only the yes/no wording differs for the web candidate, which
- * holds the public internet rather than a connector's archive.
- */
 function candidateQuestion(candidate: DatasourceCandidate, webCandidate: boolean): Question {
 	const { datasourceId } = candidate;
 	const labels = webCandidate
@@ -382,18 +276,6 @@ function candidateQuestion(candidate: DatasourceCandidate, webCandidate: boolean
 	};
 }
 
-/**
- * Ask Jev, in one batched call, one `noul` per candidate: does answering the
- * question need that datasource searched? The state describes every candidate
- * (descriptions are flagged as non-exhaustive summaries), so Jev judges each
- * one against the others, plus where similar past questions were answered,
- * when retrieval memory has any. With `options.web`, the public web is one
- * more candidate, under the reserved id {@link WEB_DATASOURCE_ID}; it is
- * withheld when a configured datasource already uses that id
- * ({@link DatasourceSelection.webIdTaken}), so a question id never names two
- * candidates. Never throws: a missing credential or an unreachable backend
- * searches nothing.
- */
 export async function selectDatasources(
 	judge: JevJudge,
 	query: string,
@@ -401,8 +283,6 @@ export async function selectDatasources(
 	pastSearches: readonly PastSearchHint[] = [],
 	options: SelectDatasourcesOptions = {},
 ): Promise<DatasourceSelection> {
-	// A configured datasource under the reserved id keeps it: the web candidate
-	// is withheld rather than sharing the question id.
 	const webIdTaken = options.web === true && datasources.some((entry) => entry.datasourceId === WEB_DATASOURCE_ID);
 	const webOffered = options.web === true && !webIdTaken;
 	const candidates: DatasourceCandidate[] = webOffered

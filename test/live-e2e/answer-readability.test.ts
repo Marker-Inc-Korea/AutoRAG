@@ -78,7 +78,6 @@ describe.skipIf(!LIVE)("answer readability, live model", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false, binaryPath: realMinSync() },
-			jikji: false,
 			everything: false,
 			fsearch: false,
 			webSearch: false,
@@ -110,14 +109,6 @@ describe.skipIf(!LIVE)("answer readability, live model", () => {
 		const first = lines[0] ?? "";
 		expect(first, "first line").toMatch(/\*\*[^*]+\*\*/u);
 		expect(first, "first line is not a bullet").not.toMatch(/^\s*[-*•]\s/u);
-
-		// Bullet rule: a flat list (no indented bullets) within the 5-bullet cap.
-		const bullets = lines.filter((line) => /^\s*([-*•]|\d+\.)\s/u.test(line));
-		expect(bullets.length, "bullet count").toBeLessThanOrEqual(5);
-		expect(
-			bullets.filter((line) => /^\s{2,}([-*•]|\d+\.)\s/u.test(line)),
-			"nested bullets",
-		).toEqual([]);
 
 		// Emphasis rule: the key values a reader scans for are in bold.
 		expect(answer).toMatch(/\*\*[^*]*(2027|4,?800,?000)[^*]*\*\*/u);

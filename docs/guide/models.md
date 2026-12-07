@@ -96,6 +96,7 @@ The default backend is `dazzi` when signed in to Dazzi Models, otherwise `openro
 | `vercel-ai-gateway` | `typesafe-ai/jev-1.13.0` |
 | `cloudflare-workers-ai` | `typesafe/jev` |
 | `opencode` | `jev-1.13` |
+| `bivia` | `dec-1` |
 
 List the candidates with `autorag models list --decision --available`; never invent a model id. A failing Jev stops `autorag search` with `[decision-model-unavailable]` and a typed `reason`: `missing-credential`, `unauthorized`, `model-not-found`, `payment-required`, `unreachable`, or `rate-limited`.
 
@@ -207,4 +208,4 @@ Both read `AUTORAG_BASE_URL` for the server root; an explicit `rerank.baseUrl` o
 
 ## Reranking
 
-Reranking is opt-in and runs only when `rerank.model` names a model. Without it (the default), each source contributes its own top 10 to the fast first answer and the diagnostic `rerank-disabled` is reported once. A rerank model widens the prefetch pool (Jikji 30, MinSync 100, each datasource 20) and the reranker picks the best. See [Reranking](../retrieval/reranking.md).
+Reranking is opt-in and runs only when `rerank.model` names a model. Without it (the default), each source contributes its own top 10 to the fast first answer and the diagnostic `rerank-disabled` is reported once. A rerank model widens the prefetch pool (MinSync 100, each datasource 20) and the reranker picks the best. See [Reranking](../retrieval/reranking.md).

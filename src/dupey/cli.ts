@@ -44,14 +44,12 @@ export interface DupeyCliOptions {
 	readonly run?: (args: readonly string[]) => Promise<string>;
 }
 
-/** One file's identity as `dupey fingerprint` reports it. `exact` equals `dupey scan --json`'s `content_hash`. */
 export interface DupeyFingerprint {
 	readonly path: string;
 	readonly format: string;
 	readonly chars: number;
 	readonly exact: string;
 	readonly minhashWidth: number;
-	/** The document's own last-modified time, or `null` when dupey records none (`-`). */
 	readonly modified: string | null;
 	readonly revision: string | null;
 }
@@ -63,13 +61,8 @@ export class DupeyCliError extends Error {
 	}
 }
 
-/** One `--version` probe per executable per process; a failed probe is forgotten so a later install is seen. */
 const versionChecks = new Map<string, Promise<void>>();
 
-/**
- * Refuse a dupey below {@link DUPEY_MIN_VERSION}: its hashes disagree with the ones AutoRAG stores. A version line
- * AutoRAG cannot read is let through, as Jikji's gate does. Test doubles (`run`) are never probed.
- */
 function checkDupeyVersion(executable: string, options: DupeyCliOptions): Promise<void> {
 	const cached = versionChecks.get(executable);
 	if (cached !== undefined) return cached;
@@ -111,12 +104,6 @@ export async function scanWithDupey(
 	return parsed;
 }
 
-/**
- * Read one file's canonical-text identity with `dupey fingerprint` while it is on disk. This is how a cloud
- * file is judged for exact-duplicate exclusion without ever reading it again after its single download:
- * `exact` is the same hash `dupey scan --json` would report (`content_hash`), so a scanned copy elsewhere
- * and this stored fingerprint group together.
- */
 export async function fingerprintWithDupey(path: string, options: DupeyCliOptions = {}): Promise<DupeyFingerprint> {
 	const absolute = resolve(path);
 	const stdout = await runDupey(["fingerprint", absolute], options);
@@ -131,7 +118,6 @@ export async function fingerprintWithDupey(path: string, options: DupeyCliOption
 	}
 	const chars = Number.parseInt(fields.get("chars") ?? "", 10);
 	const minhashWidth = Number.parseInt(fields.get("minhash_width") ?? "", 10);
-	// `dupey fingerprint` prints `-` for an absent value; normalize that to `null`.
 	const nullable = (value: string | undefined): string | null =>
 		value === undefined || value === "" || value === "-" ? null : value;
 	return {
@@ -145,14 +131,12 @@ export async function fingerprintWithDupey(path: string, options: DupeyCliOption
 	};
 }
 
-/** `dupey scan`'s own defaults: `--threshold`, `--contains-threshold`, `--contains-min-jaccard`. */
 const NEAR_JACCARD = 0.9;
 const CONTAINS_CONTAINMENT = 0.96;
 const CONTAINS_MIN_JACCARD = 0.4;
 
 export type DupeyRelation = "exact" | "near" | "contains" | "different";
 
-/** `dupey scan --image-threshold`'s default: perceptual similarity (`1 - hamming / 128`) that joins two images. */
 const IMAGE_NEAR_SIMILARITY = 0.9;
 
 export type DupeyCompareResult =
@@ -163,26 +147,13 @@ export type DupeyCompareResult =
 			readonly containmentAInB?: number;
 			readonly containmentBInA?: number;
 	  }
-	/**
-	 * Two images (dupey 0.3.0+): pixel equality plus a 128-bit perceptual hash. `hamming` is absent when either
-	 * picture has no detail to hash (a flat colour), in which case only pixel-identical copies match.
-	 */
 	| {
 			readonly relation: DupeyRelation;
 			readonly similarity: number;
 			readonly hamming?: number;
 	  }
-	/**
-	 * dupey cannot compare the pair: it cannot extract text from one of the files (for example HTML), or one is an
-	 * image and the other a document. No family can form either way.
-	 */
 	| { readonly relation: "unsupported" };
 
-/**
- * Would `dupey scan` put these two files in one family? Classifies with the
- * same default thresholds the scan uses, so the answer matches what a later
- * scan of a directory holding both will report.
- */
 export async function compareWithDupey(
 	a: string,
 	b: string,
@@ -206,7 +177,6 @@ export async function compareWithDupey(
 		const tab = line.indexOf("\t");
 		if (tab > 0) fields.set(line.slice(0, tab), line.slice(tab + 1).trim());
 	}
-	// Two images print `similarity`/`hamming` instead of the text scores.
 	const similarity = parseScore(fields.get("similarity"));
 	if (similarity !== undefined && !fields.has("near_score")) {
 		const hamming = parseScore(fields.get("hamming"));
@@ -249,17 +219,12 @@ function isScanResult(value: unknown): value is DupeyScanResult {
 }
 
 function spawnDupey(executable: string, args: readonly string[], options: DupeyCliOptions): Promise<string> {
-	// tsconfig lib is ES2022, which predates Promise.withResolvers.
 	return new Promise((resolveOutput, reject) => {
-		// Windows cannot spawn shebang scripts or extensionless entrypoints; route
-		// script shims through their interpreter the same way MinSync/FSearch do.
 		const portable = portableSpawnCommand(executable, args);
 		const child = spawn(portable.command, [...portable.args], {
 			cwd: options.cwd,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
-		// Collected as bytes and decoded once: a pipe delivers arbitrary chunks, and decoding each on its own turns a
-		// multi-byte character cut by a chunk boundary (every Korean path) into U+FFFD.
 		const stdoutChunks: Buffer[] = [];
 		const stderrChunks: Buffer[] = [];
 		let settled = false;

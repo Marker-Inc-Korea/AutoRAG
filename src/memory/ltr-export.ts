@@ -10,24 +10,7 @@ import {
 	type RankingRunRecord,
 } from "./ranking-log.ts";
 
-/**
- * Turns the ranking log into a LightGBM LambdaRank dataset.
- *
- * - One search run is one query group; its rows are contiguous and `.query` lists the group sizes in row order.
- * - Hybrid channel representation:
- *   1. Categorical `origin_id` and `method_id` (vocabularies fit on `train` only; unseen future datasources become
- *      `nan`) paired with `primary_rank`, `primary_raw_score`, and within-method `primary_norm_score` so tree splits
- *      learn per-datasource score calibration without adding new columns when datasources change.
- *   2. Dedicated `dense_*`, `sparse_*`, and `hybrid_*` columns for local files, the only surface where two retrieval
- *      modes (dense vectors + SPLADE sparse terms) index the same chunk and can intersect on one candidate.
- *   3. Point-in-time `origin_prior_win_rate` / `origin_prior_candidates` across strictly finished earlier runs so a
- *      newly connected datasource gets historical calibration as soon as runs finish, even before retraining.
- * - Exposure is position bias, not relevance, so it goes to `.position` and never becomes a feature.
- * - A channel that did not find the chunk leaves its rank/score missing (`nan`), not zero.
- * - The split is by whole run in time order, newest to validation.
- */
-
-const LOCAL_CHANNELS = ["dense", "sparse", "hybrid"] as const;
+const LOCAL_CHANNELS = ["dense", "sparse", "bm25", "hybrid"] as const;
 type LocalChannel = (typeof LOCAL_CHANNELS)[number];
 
 const LOCAL_CHANNEL_FEATURES = LOCAL_CHANNELS.flatMap((channel) => [
@@ -39,7 +22,6 @@ const LOCAL_CHANNEL_FEATURES = LOCAL_CHANNELS.flatMap((channel) => [
 
 export const LTR_CATEGORICAL_FEATURE_NAMES = ["origin_id", "method_id"] as const;
 
-/** Column order of every exported feature row. */
 export const LTR_FEATURE_NAMES = [
 	...LTR_CATEGORICAL_FEATURE_NAMES,
 	"primary_rank",
@@ -74,21 +56,18 @@ export const LTR_CATEGORICAL_FEATURE_INDICES: readonly number[] = LTR_CATEGORICA
 	LTR_FEATURE_NAMES.indexOf(name),
 );
 
-/** One exported row; `features` follows {@link LTR_FEATURE_NAMES}, NaN = missing. */
 export interface LtrRow {
 	readonly runId: string;
 	readonly chunkId: string;
 	readonly source: string;
 	readonly origin?: string;
 	readonly label: number;
-	/** Best position the model was shown the chunk at (1 = first); 0 = never shown. */
 	readonly position: number;
 	readonly features: readonly number[];
 }
 
 export interface LtrSplit {
 	readonly rows: readonly LtrRow[];
-	/** Rows per query group, in row order (LightGBM `.query`). */
 	readonly groups: readonly number[];
 }
 
@@ -124,7 +103,6 @@ export interface LtrDataset {
 }
 
 export interface BuildLtrDatasetOptions {
-	/** Share of the newest eligible runs held out for validation, in [0, 1). */
 	readonly validFraction: number;
 }
 
@@ -135,7 +113,6 @@ const LABEL_DESCRIPTIONS = {
 	"0": "retrieved but not cited, or cited and found unrelated",
 } as const;
 
-/** Graded relevance of one candidate; see {@link LABEL_DESCRIPTIONS}. */
 export function ltrLabel(labels: RankingLabels): number {
 	if (labels.citedFinal) return labels.support !== undefined && labels.support >= EVIDENCE_SUPPORT_THRESHOLD ? 3 : 2;
 	if (labels.modelCited && (labels.relevance === undefined || labels.relevance >= CITATION_RELEVANCE_FLOOR)) return 1;
@@ -148,6 +125,8 @@ function localChannelOf(observation: RankingObservation): LocalChannel | undefin
 			return "dense";
 		case "minsync-sparse":
 			return "sparse";
+		case "minsync-bm25":
+			return "bm25";
 		case "minsync-hybrid":
 			return "hybrid";
 		default:
@@ -236,7 +215,7 @@ function candidateFeatures(
 		return range > 0 ? (observation.score - bounds.min) / range : 1;
 	});
 
-	const byLocal: Record<LocalChannel, RankingObservation[]> = { dense: [], sparse: [], hybrid: [] };
+	const byLocal: Record<LocalChannel, RankingObservation[]> = { dense: [], sparse: [], bm25: [], hybrid: [] };
 	for (const observation of observations) {
 		const channel = localChannelOf(observation);
 		if (channel !== undefined) byLocal[channel].push(observation);
@@ -316,7 +295,6 @@ export function buildLtrDataset(runs: readonly RankingRunRecord[], options: Buil
 		return endA - endB || a.startedAt - b.startedAt || a.runId.localeCompare(b.runId);
 	});
 
-	// Sweep finished runs in causal time order so every run snapshots only strictly completed earlier runs.
 	const runningOriginTotals = new Map<string, OriginPriorStats>();
 	const priorsByRunId = new Map<string, Map<string, Readonly<OriginPriorStats>>>();
 	let finishedCursor = 0;
@@ -405,7 +383,6 @@ export function buildLtrDataset(runs: readonly RankingRunRecord[], options: Buil
 	};
 }
 
-/** Write one split; returns the files it wrote (none for an empty split). */
 function writeSplit(directory: string, name: "train" | "valid", data: LtrSplit): string[] {
 	if (data.rows.length === 0) return [];
 	const table = join(directory, `${name}.tsv`);
@@ -429,11 +406,6 @@ function writeSplit(directory: string, name: "train" | "valid", data: LtrSplit):
 	return [table, `${table}.query`, `${table}.position`, rows];
 }
 
-/**
- * Write the dataset as LightGBM text files: `<split>.tsv` (header row, label first, `nan` = missing),
- * `<split>.tsv.query` and `<split>.tsv.position` (loaded automatically beside the data file), `<split>.rows.jsonl`
- * (which run and chunk each row is, for error analysis), and `manifest.json`.
- */
 export function writeLtrDataset(dataset: LtrDataset, directory: string): { readonly files: readonly string[] } {
 	mkdirSync(directory, { recursive: true });
 	const manifest = join(directory, "manifest.json");
@@ -447,17 +419,6 @@ export function writeLtrDataset(dataset: LtrDataset, directory: string): { reado
 	};
 }
 
-/**
- * Serving view: the features a learning-to-rank model can have at the moment the reranker returns, and the dataset
- * built from them.
- *
- * The full export above describes a finished run. Serving happens earlier, right after the baseline rerank, so a
- * serving model may only use what exists then: the prefetch observations (not the tool calls that come later), the
- * reranker's rank and score, and per-chunk text signals. Features that depend on the rest of the run (BM25 over the
- * run's final pool, pool size, memory and origin priors, merger counts) are left out, and a candidate the reranker
- * did not return is never re-scored. Training and serving both go through {@link servingRows}, so a column cannot
- * mean one thing offline and another in production.
- */
 export const LTR_SERVING_FEATURE_NAMES = [
 	"primary_rank",
 	"primary_raw_score",
@@ -467,6 +428,10 @@ export const LTR_SERVING_FEATURE_NAMES = [
 	"dense_max_score",
 	"dense_reciprocal_rank_sum",
 	"dense_hits",
+	"sparse_best_rank",
+	"sparse_max_score",
+	"sparse_reciprocal_rank_sum",
+	"sparse_hits",
 	"channel_count",
 	"query_hit_count",
 	"observation_count",
@@ -475,7 +440,6 @@ export const LTR_SERVING_FEATURE_NAMES = [
 	"text_question_coverage",
 	"content_chars_log",
 ] as const;
-
 const SERVING_FEATURE_INDICES = LTR_SERVING_FEATURE_NAMES.map((name) => LTR_FEATURE_NAMES.indexOf(name));
 
 export interface ServingRow {
@@ -483,16 +447,11 @@ export interface ServingRow {
 	readonly chunkId: string;
 	readonly source: string;
 	readonly label: number;
-	/** Follows {@link LTR_SERVING_FEATURE_NAMES}; NaN = missing. */
 	readonly features: readonly number[];
 }
 
 const NO_VOCABULARY: LtrVocabularies = { origin: {}, method: {} };
 
-/**
- * One row per candidate the baseline reranker returned, in the log's candidate order. Features use prefetch
- * observations only, so the rows of a run snapshotted at rerank time equal the rows of its finished record.
- */
 export function servingRows(run: RankingRunRecord): ServingRow[] {
 	const candidates = run.candidates
 		.filter((candidate) => candidate.rerank !== undefined)
@@ -516,7 +475,6 @@ export function servingRows(run: RankingRunRecord): ServingRow[] {
 
 export interface ServingSplit {
 	readonly rows: readonly ServingRow[];
-	/** Rows per query group, in row order. */
 	readonly groups: readonly number[];
 }
 
@@ -530,16 +488,13 @@ export interface ServingDataset {
 		readonly singleCandidate: number;
 		readonly noLabelVariance: number;
 	};
-	/** Labelled runs that went into the dataset (before the split). */
 	readonly runs: number;
 	readonly firstRunAt?: number;
 	readonly lastRunAt?: number;
 }
 
 export interface BuildServingDatasetOptions {
-	/** Share of the newest eligible runs used for early stopping, in [0, 1). */
 	readonly validFraction: number;
-	/** Share of the newest eligible runs kept back to judge the finished model, in [0, 1). */
 	readonly holdoutFraction: number;
 }
 
@@ -547,11 +502,6 @@ function toSplit(groups: readonly (readonly ServingRow[])[]): ServingSplit {
 	return { rows: groups.flat(), groups: groups.map((group) => group.length) };
 }
 
-/**
- * Build the train/validation/holdout sets for a serving model. Whole runs are split in time order (oldest to train,
- * then validation, newest to holdout) so no query has rows on both sides and the holdout looks like the traffic the
- * model would serve next. Runs that cannot teach a ranker are counted and dropped.
- */
 export function buildServingDataset(
 	runs: readonly RankingRunRecord[],
 	options: BuildServingDatasetOptions,

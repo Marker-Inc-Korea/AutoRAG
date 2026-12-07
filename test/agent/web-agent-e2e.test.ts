@@ -92,7 +92,6 @@ describe("AutoRAGAgent actively uses the web tools", () => {
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
 			minSync: { autoInstall: false },
-			jikji: false,
 			// Routing belongs to this agent instance: only the stubbed engine runs.
 			webSearch: {
 				order: ["duckduckgo"],

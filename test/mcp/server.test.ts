@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AutoRAGLite } from "../../src/core.ts";
-import { createAutoRAGMcpServer } from "../../src/mcp/server.ts";
+import { type AutoRAGMcpServerOptions, createAutoRAGMcpServer } from "../../src/mcp/server.ts";
+import { configureSecretRedaction } from "../../src/privacy/index.ts";
 
 const roots: string[] = [];
 
@@ -110,6 +111,8 @@ interface FakeOptions {
 	readonly statusDiagnostics?: readonly unknown[];
 	/** Diagnostics `searchSelected` reports (default: none). */
 	readonly retrievalDiagnostics?: readonly unknown[];
+	/** Text of the one search hit (default: a refund-policy sentence). */
+	readonly hitContent?: string;
 }
 
 function fakeLite(options: FakeOptions): {
@@ -168,7 +171,7 @@ function fakeLite(options: FakeOptions): {
 						source: "docs/refund-policy.md",
 						score: 0.9,
 						metadata: { method: "minsync" },
-						content: "Refund exceptions require director approval before payout.",
+						content: options.hitContent ?? "Refund exceptions require director approval before payout.",
 					},
 				],
 				diagnostics: options.retrievalDiagnostics ?? [],
@@ -221,11 +224,15 @@ function pagingFsearch(universe: readonly FSearchEntry[]) {
 	};
 }
 
-async function connectedServer(lite: AutoRAGLite, serverOptions = {}) {
+async function connectedServer(
+	lite: AutoRAGLite,
+	serverOptions: AutoRAGMcpServerOptions = {},
+	clientOptions: ConstructorParameters<typeof Client>[1] = undefined,
+) {
 	const server = createAutoRAGMcpServer(lite, serverOptions);
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 	await server.connect(serverTransport);
-	const client = new Client({ name: "autorag-mcp-test", version: "1.0.0" });
+	const client = new Client({ name: "autorag-mcp-test", version: "1.0.0" }, clientOptions);
 	await client.connect(clientTransport);
 	return { client, server };
 }
@@ -263,6 +270,8 @@ describe("AutoRAG Lite MCP server", () => {
 			[
 				"autorag.status",
 				"autorag.search",
+				"autorag.grep",
+				"autorag.read",
 				"autorag.search.files",
 				"autorag.datasources.list",
 				"autorag.datasources.get",
@@ -293,6 +302,21 @@ describe("AutoRAG Lite MCP server", () => {
 		await server.close();
 	});
 
+	it("states a title and every safety hint as an explicit boolean on each tool (app directory review)", async () => {
+		const { lite } = fakeLite({ workspacePath: workspace(true) });
+		const { client, server } = await connectedServer(lite);
+		const { tools } = await client.listTools();
+		for (const tool of tools) {
+			expect(typeof tool.title, tool.name).toBe("string");
+			for (const hint of ["readOnlyHint", "destructiveHint", "openWorldHint"] as const) {
+				expect(typeof tool.annotations?.[hint], `${tool.name} ${hint}`).toBe("boolean");
+			}
+			if (tool.annotations?.readOnlyHint === true) expect(tool.annotations.destructiveHint, tool.name).toBe(false);
+		}
+		await client.close();
+		await server.close();
+	});
+
 	it("omits mutating tools in read-only mode", async () => {
 		const { lite } = fakeLite({ workspacePath: workspace(true) });
 		const { client, server } = await connectedServer(lite, { readOnly: true });
@@ -303,6 +327,8 @@ describe("AutoRAG Lite MCP server", () => {
 		expect(names).not.toContain("autorag.convert");
 		expect(names).toContain("autorag.convert.formats");
 		expect(names).toContain("autorag.search");
+		expect(names).toContain("autorag.grep");
+		expect(names).toContain("autorag.read");
 		expect(names).toContain("autorag.evidence");
 		expect(names).toContain("autorag.search.files");
 		expect(names).toContain("autorag.datasources.list");
@@ -1076,5 +1102,256 @@ describe("AutoRAG Lite MCP server", () => {
 		expect(searchCalls).toHaveLength(0);
 		await client.close();
 		await server.close();
+	});
+
+	describe("autorag.ask (explicit route mode bypass)", () => {
+		it("defaults to auto (no routeOverride) and forwards explicit route modes and aliases", async () => {
+			const { lite } = fakeLite({ workspacePath: workspace(true) });
+			const calls: unknown[] = [];
+			const { client, server } = await connectedServer(lite, {
+				ask: async (request) => {
+					calls.push({
+						query: request.query,
+						mode: request.mode,
+						routeOverride: request.routeOverride,
+						topK: request.topK,
+						scope: request.scope,
+					});
+					return {
+						sessionId: "s-1",
+						query: request.query,
+						answer: `answered (${request.mode})`,
+						results: [],
+						searched: 0,
+						warnings: [],
+						diagnostics: [],
+					};
+				},
+			});
+
+			const { tools } = await client.listTools();
+			expect(tools.map((t) => t.name)).toContain("autorag.ask");
+
+			const autoRes = await client.callTool({ name: "autorag.ask", arguments: { query: "what is Q3 revenue?" } });
+			expect(autoRes.isError).not.toBe(true);
+			expect(autoRes.structuredContent).toMatchObject({ ok: true, mode: "auto", answer: "answered (auto)" });
+			expect(field(autoRes.structuredContent, "routeOverride")).toBeUndefined();
+
+			const orgRes = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "tidy downloads", mode: "organize" },
+			});
+			expect(orgRes.isError).not.toBe(true);
+			expect(orgRes.structuredContent).toMatchObject({ ok: true, mode: "organize", routeOverride: "organize" });
+
+			const findRes = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "find policy", mode: "find", topK: 5, scope: "/docs" },
+			});
+			expect(findRes.isError).not.toBe(true);
+			expect(findRes.structuredContent).toMatchObject({ ok: true, mode: "local", routeOverride: "local" });
+
+			const autoMateRes = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "watch downloads", mode: "automate" },
+			});
+			expect(autoMateRes.isError).not.toBe(true);
+			expect(autoMateRes.structuredContent).toMatchObject({ ok: true, mode: "config", routeOverride: "config" });
+
+			expect(calls).toEqual([
+				{ query: "what is Q3 revenue?", mode: "auto", routeOverride: undefined, topK: undefined, scope: undefined },
+				{ query: "tidy downloads", mode: "organize", routeOverride: "organize", topK: undefined, scope: undefined },
+				{ query: "find policy", mode: "local", routeOverride: "local", topK: 5, scope: "/docs" },
+				{ query: "watch downloads", mode: "config", routeOverride: "config", topK: undefined, scope: undefined },
+			]);
+
+			await client.close();
+			await server.close();
+		});
+
+		it("rejects unknown route mode with invalid-route-mode and blocks mutating modes in read-only servers", async () => {
+			const { lite } = fakeLite({ workspacePath: workspace(true) });
+			const ask = vi.fn(async () => ({
+				sessionId: "s-ro",
+				query: "q",
+				answer: "ok",
+				results: [],
+				searched: 0,
+				warnings: [],
+				diagnostics: [],
+			}));
+			const { client, server } = await connectedServer(lite, { readOnly: true, ask });
+
+			const invalid = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "q", mode: "bogus" },
+			});
+			expect(invalid.isError).toBe(true);
+			expect(invalid.structuredContent).toMatchObject({ errorCode: "invalid-route-mode" });
+
+			const blockedOrganize = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "tidy", mode: "organize" },
+			});
+			expect(blockedOrganize.isError).toBe(true);
+			expect(blockedOrganize.structuredContent).toMatchObject({ errorCode: "read-only-mode" });
+
+			const blockedConfig = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "edit config", mode: "config" },
+			});
+			expect(blockedConfig.isError).toBe(true);
+			expect(blockedConfig.structuredContent).toMatchObject({ errorCode: "read-only-mode" });
+
+			const allowedLocal = await client.callTool({
+				name: "autorag.ask",
+				arguments: { query: "search", mode: "local" },
+			});
+			expect(allowedLocal.isError).not.toBe(true);
+			expect(ask).toHaveBeenCalledTimes(1);
+
+			await client.close();
+			await server.close();
+		});
+	});
+});
+
+describe("autorag.ask: asking the person before a message is sent", () => {
+	const askResponse = (request: { query: string }) => ({
+		sessionId: "s-1",
+		query: request.query,
+		answer: "done",
+		results: [],
+		searched: 0,
+		warnings: [],
+		diagnostics: [],
+	});
+	const draft = { channel: "mail", to: ["a@example.com"], subject: "Hello", text: "Body of the message." };
+
+	it("gives the agent an approver that asks the person through the client, and a yes sends", async () => {
+		const { lite } = fakeLite({ workspacePath: workspace(true) });
+		let decision: unknown;
+		const { client } = await connectedServer(
+			lite,
+			{
+				ask: async (request) => {
+					decision = await request.approveSend?.(draft);
+					return askResponse(request);
+				},
+			},
+			{ capabilities: { elicitation: {} } },
+		);
+		const asked: { message: string; schema: unknown }[] = [];
+		client.setRequestHandler("elicitation/create", async (req) => {
+			asked.push({
+				message: req.params.message,
+				schema: (req.params as { requestedSchema?: unknown }).requestedSchema,
+			});
+			return { action: "accept", content: { send: true } };
+		});
+		await client.callTool({ name: "autorag.ask", arguments: { query: "email a@example.com" } });
+		expect(decision).toEqual({ approved: true });
+		expect(asked).toHaveLength(1);
+		expect(asked[0]?.message).toContain("Body of the message.");
+		expect(asked[0]?.message).toContain("to: a@example.com");
+	});
+
+	it("a no, a decline, or a cancel is not a send, and the person's note reaches the model", async () => {
+		const { lite } = fakeLite({ workspacePath: workspace(true) });
+		const decisions: unknown[] = [];
+		const { client } = await connectedServer(
+			lite,
+			{
+				ask: async (request) => {
+					decisions.push(await request.approveSend?.(draft));
+					return askResponse(request);
+				},
+			},
+			{ capabilities: { elicitation: {} } },
+		);
+		const answers = [
+			{ action: "accept", content: { send: false, note: "make it shorter" } },
+			{ action: "decline" },
+			{ action: "cancel" },
+		] as const;
+		let next = 0;
+		client.setRequestHandler("elicitation/create", async () => answers[next++] as never);
+		for (let i = 0; i < answers.length; i++)
+			await client.callTool({ name: "autorag.ask", arguments: { query: "email" } });
+		expect(decisions).toEqual([
+			{ approved: false, note: "make it shorter" },
+			{ approved: false },
+			{ approved: false },
+		]);
+	});
+
+	it("offers no approver when the client cannot ask the person, so the send is refused", async () => {
+		const { lite } = fakeLite({ workspacePath: workspace(true) });
+		let offered: unknown = "unset";
+		const { client } = await connectedServer(lite, {
+			ask: async (request) => {
+				offered = request.approveSend;
+				return askResponse(request);
+			},
+		});
+		await client.callTool({ name: "autorag.ask", arguments: { query: "email" } });
+		expect(offered).toBeUndefined();
+	});
+});
+
+describe("secret masking in what the MCP server returns", () => {
+	// Built at runtime so no literal credential sits in test source.
+	const GITHUB_KEY = `ghp_${"aB3dE6gH9k".repeat(3)}abcdef`;
+	const hitContent = `deploy notes\nGITHUB_TOKEN=${GITHUB_KEY}\nrefund policy stays the same`;
+	const saved = process.env.AUTORAG_REDACT_SECRETS;
+
+	afterEach(() => {
+		configureSecretRedaction(undefined);
+		if (saved === undefined) delete process.env.AUTORAG_REDACT_SECRETS;
+		else process.env.AUTORAG_REDACT_SECRETS = saved;
+	});
+
+	async function searchOnce(): Promise<{ structured: string; text: string }> {
+		const { lite } = fakeLite({ workspacePath: workspace(true), hitContent });
+		const { client, server } = await connectedServer(lite);
+		try {
+			const result = await client.callTool({ name: "autorag.search", arguments: { query: "refund" } });
+			const text = (result.content as Array<{ type: string; text?: string }>)
+				.map((block) => block.text ?? "")
+				.join("\n");
+			return { structured: JSON.stringify(result.structuredContent), text };
+		} finally {
+			await client.close();
+			await server.close();
+		}
+	}
+
+	it("masks a secret in a hit by default, in the structured result and in the text block alike", async () => {
+		delete process.env.AUTORAG_REDACT_SECRETS;
+		const { structured, text } = await searchOnce();
+		for (const body of [structured, text]) {
+			expect(body).not.toContain(GITHUB_KEY);
+			expect(body).toContain("[REDACTED:github-token]");
+			expect(body).toContain("refund policy stays the same");
+		}
+	});
+
+	it("masks even when the CLI's own switch is off, because the server answers a remote agent", async () => {
+		delete process.env.AUTORAG_REDACT_SECRETS;
+		configureSecretRedaction({ redact: false });
+		expect((await searchOnce()).structured).not.toContain(GITHUB_KEY);
+	});
+
+	it("returns the text as is when the user turns it off with privacy.redactMcp", async () => {
+		delete process.env.AUTORAG_REDACT_SECRETS;
+		configureSecretRedaction({ redactMcp: false });
+		const { structured, text } = await searchOnce();
+		expect(structured).toContain(GITHUB_KEY);
+		expect(text).toContain(GITHUB_KEY);
+	});
+
+	it("returns the text as is when AUTORAG_REDACT_SECRETS=0", async () => {
+		process.env.AUTORAG_REDACT_SECRETS = "0";
+		expect((await searchOnce()).structured).toContain(GITHUB_KEY);
 	});
 });

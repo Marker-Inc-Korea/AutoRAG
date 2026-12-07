@@ -1,24 +1,3 @@
-/**
- * Shared {@link DatasourceSkill} implementation for connector-backed
- * datasources (GitHub, cloud drives, RSS/news).
- *
- * Composition: a trusted {@link DatasourceConnector} fetches documents, a
- * {@link DatasourceChunkStore} persists and lexically indexes them, and this
- * class exposes the standard skill surface — descriptor, polling metadata,
- * ok/fail indexing with traceable diagnostics, retrieval methods routed
- * through the shared pipeline, source descriptions, and a
- * progressive-disclosure agent-skill manifest.
- *
- * Invariants:
- *  - Constructed only from trusted, server-supplied configuration.
- *  - Sources are stable slash-hierarchical paths `/<skill>/<instance>/…`.
- *  - `index()` never throws; failures surface as traceable diagnostics.
- *  - Retrieval honors the ordinary query `scope`; results are slash-hierarchical
- *    opaque sources with no `#` fragment.
- *  - Results and metadata may carry real file paths or account identifiers;
- *    privacy is the operator's responsibility (use a local LLM).
- */
-
 import { windowFromOptions } from "../retrieval/time-window.ts";
 import type {
 	RetrievalMethod,
@@ -29,11 +8,14 @@ import type {
 import { DatasourceChunkStore } from "./chunk-store.ts";
 import type { ConnectorDocument, DatasourceConnector } from "./connector.ts";
 import { boundDiagnosticText, connectorFailureToDiagnosticCode } from "./connector.ts";
+import { compileGrepPattern, matchLinesInText } from "./grep.ts";
 import { datasourceSourcePath, matchesDatasourceScope } from "./scope.ts";
 import { datasourceSearchToolName } from "./tool-naming.ts";
 import type {
 	DatasourceDiagnostic,
 	DatasourceDiagnosticCode,
+	DatasourceGrepHit,
+	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
 	DatasourceSkill,
@@ -43,51 +25,29 @@ import type {
 	SourceDescription,
 } from "./types.ts";
 
-/** Static identity/behavior shared by all instances of one skill kind. */
 export interface ConnectorSkillDefinition {
-	/** Stable skill name and datasource id, e.g. `"slack"`. */
 	readonly skillName: string;
-	/** Skill kind, e.g. `"slack-workspace"`. */
 	readonly skillType: string;
-	/** One-line descriptor description. */
 	readonly description: string;
-	/** Capability tags such as `"chat"`, `"api"`, `"polling"`. */
 	readonly capabilities: readonly string[];
 	readonly requiresExternalCli?: boolean;
-	/** Default authorization tags when the server config supplies none. */
 	readonly defaultTags: readonly string[];
-	/** Content type reported on source descriptions, e.g. `"chat"`. */
 	readonly contentType: string;
-	/** Short "when to use" text for the system-prompt skills block. */
 	readonly manifestDescription: string;
-	/** Extra path-opaque manifest body lines (after the standard sections). */
 	readonly manifestNotes?: readonly string[];
-	/**
-	 * Native CLI note for the manifest, e.g. how to inspect the underlying
-	 * tool directly. Omit when the connector has no external CLI; the manifest
-	 * then states that the dedicated search tool is the only search path.
-	 */
 	readonly nativeCliNote?: string;
 }
 
 export interface ConnectorSkillOptions {
 	readonly connector: DatasourceConnector;
-	/** Config alias used as the independent datasource/skill identity. */
 	readonly skillName?: string;
 	readonly instanceId?: string;
 	readonly instances?: readonly string[];
-	/** Poll interval in ms. Default 15 minutes; `0` disables polling. */
 	readonly pollingIntervalMs?: number;
 	readonly tags?: readonly string[];
 	readonly lastIndexedAt?: number;
-	/** Workspace root for chunk persistence; omitted ⇒ in-memory only. */
 	readonly workspaceRoot?: string;
 	readonly maxChunkChars?: number;
-	/**
-	 * Dedupe window in ms: when > 0, documents whose `docId` was already
-	 * indexed within the window keep their previous timestamp identity and
-	 * duplicates inside one fetch are dropped (RSS/news re-delivery).
-	 */
 	readonly dedupeWindowMs?: number;
 }
 
@@ -106,7 +66,6 @@ export class ConnectorDatasourceSkill implements DatasourceSkill {
 	private lastIndexedAt: number | undefined;
 	private lastPolledAt: number | undefined;
 	private lastError: string | undefined;
-	/** docId → last-seen epoch ms, for the dedupe window. */
 	private readonly seenDocs = new Map<string, number>();
 
 	constructor(definition: ConnectorSkillDefinition, options: ConnectorSkillOptions) {
@@ -219,6 +178,54 @@ export class ConnectorDatasourceSkill implements DatasourceSkill {
 				store: this.store,
 			}),
 		];
+	}
+
+	async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
+		if (pattern.length === 0) return [];
+		options?.signal?.throwIfAborted();
+		const matcher = compileGrepPattern(pattern, {
+			literal: options?.literal,
+			ignoreCase: options?.ignoreCase,
+		});
+		const limit = Math.max(1, Math.floor(options?.limit ?? 100));
+		const maxPerSource = Math.max(1, Math.floor(options?.maxPerSource ?? 10));
+		const context = Math.min(20, Math.max(0, Math.floor(options?.context ?? 0)));
+		const hits: DatasourceGrepHit[] = [];
+		const perDoc = new Map<string, number>();
+
+		for (const chunk of this.store.chunks()) {
+			const used = perDoc.get(chunk.docId) ?? 0;
+			if (used >= maxPerSource) continue;
+			const hierarchy = chunk.hierarchy.length > 0 ? chunk.hierarchy : [chunk.docId];
+			const source = `${datasourceSourcePath(this.definition.skillName, this.instanceId)}/${hierarchy.join("/")}`;
+			if (!matchesDatasourceScope(source, options?.scope)) continue;
+			const matched = matchLinesInText(
+				chunk.content,
+				matcher,
+				context,
+				Math.min(maxPerSource - used, limit - hits.length),
+			);
+			for (const item of matched) {
+				perDoc.set(chunk.docId, (perDoc.get(chunk.docId) ?? 0) + 1);
+				hits.push({
+					source,
+					content: item.snippet,
+					lineNumber: item.lineNumber,
+					lineEnd: item.lineEnd,
+					...(chunk.title !== undefined ? { label: chunk.title } : {}),
+					metadata: {
+						...chunk.metadata,
+						datasourceId: this.definition.skillName,
+						instanceId: this.instanceId,
+						chunkId: chunk.chunkId,
+						docId: chunk.docId,
+						...(chunk.publishedAt !== undefined ? { publishedAt: chunk.publishedAt } : {}),
+					},
+				});
+				if (hits.length >= limit) return hits;
+			}
+		}
+		return hits;
 	}
 
 	describeSources(): readonly SourceDescription[] {
@@ -342,12 +349,6 @@ interface ConnectorLexicalMethodOptions {
 
 const DEFAULT_TOP_K = 20;
 
-/**
- * Lexical retrieval over a connector skill's chunk store. Failures collapse
- * to an empty result set; retrieval never throws. Sources are opaque
- * `/<skill>/<instance>/chunks/<chunk-id>` paths and are matched against both
- * the user scope and the trusted allowed scopes.
- */
 export class ConnectorLexicalMethod implements RetrievalMethod {
 	private readonly options: ConnectorLexicalMethodOptions;
 
@@ -372,8 +373,6 @@ export class ConnectorLexicalMethod implements RetrievalMethod {
 		const trimmed = query.trim();
 		if (trimmed.length === 0) return [];
 		const topK = options.topK ?? DEFAULT_TOP_K;
-		// A store failure is surfaced, not swallowed: the retrieval pipeline reports
-		// this datasource as unsearched and quotes the error.
 		const hits = this.options.store.search(trimmed, Math.max(topK * 3, topK), windowFromOptions(options));
 		const { skillName, instanceId } = this.options;
 		const mapped: RetrievalResult[] = [];

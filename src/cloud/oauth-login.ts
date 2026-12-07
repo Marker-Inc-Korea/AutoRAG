@@ -6,29 +6,15 @@ import { createPkcePair, createState } from "./pkce.ts";
 import { exchangeCodeForToken } from "./token.ts";
 
 export interface LoginOptions {
-	/** Server root, e.g. `https://api.dazziapp.com`. */
 	baseUrl: string;
-	/** Loopback wait budget; defaults to {@link DEFAULT_LOGIN_TIMEOUT_MS}. */
 	timeoutMs?: number;
 	fetchImpl?: typeof fetch;
 }
 
-/**
- * Dazzi Models tokens are long-lived revocable API keys: there is no refresh token
- * and no expiry, so a refresh returns the stored credentials unchanged.
- */
 export function refreshDazziCredentials(credentials: OAuthCredentials): OAuthCredentials {
 	return credentials;
 }
 
-/**
- * OAuth2 authorization-code + PKCE (S256) login for native apps.
- *
- * The browser is sent to `<root>/desktop/authorize` with a loopback redirect
- * URI. When the browser cannot reach the loopback server, the user can paste
- * the final redirect URL (or the bare code) into the prompt instead; both paths
- * are raced and the first result wins.
- */
 export async function loginDazzi(callbacks: OAuthLoginCallbacks, options: LoginOptions): Promise<OAuthCredentials> {
 	const { verifier, challenge } = createPkcePair();
 	const state = createState();

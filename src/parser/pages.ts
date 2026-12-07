@@ -1,23 +1,14 @@
-/** One page's extent in the parsed markdown, in 1-based lines. Every field is measured, never guessed. */
 export interface PageSpan {
-	/** 1-based page number (a slide number for PPTX). */
 	readonly page: number;
 	readonly lineStart: number;
 	readonly lineEnd: number;
 }
 
-/**
- * `"layout"` spans are real pages (Hancom-saved HWP/HWPX, PDF, PPTX slides). `"section"` spans are a
- * section-level approximation for generated files and must never be reported as a page number.
- */
 export type PageMode = "layout" | "section";
 
-/** Where each page of a parsed document sits in its markdown. A page that could not be placed has no span. */
 export interface ParsedPages {
 	readonly mode: PageMode;
-	/** Page or slide count the parser reported; can exceed `spans.length` (empty or unplaceable pages). */
 	readonly pageCount?: number;
-	/** Ascending by page and by line; neighbours may share one boundary line (a paragraph across a page break). */
 	readonly spans: readonly PageSpan[];
 }
 
@@ -43,14 +34,10 @@ function stripWhitespace(text: string): string {
 	return out;
 }
 
-/** The document without whitespace, with the line each remaining character came from. */
 interface FlatDocument {
 	readonly text: string;
-	/** 1-based line of the character at each index of `text`. */
 	readonly lineOf: Int32Array;
-	/** Exclusive end index in `text` of the line each character belongs to. */
 	readonly lineEndOf: Int32Array;
-	/** Indexes of `text` where a document line begins. */
 	readonly lineStarts: ReadonlySet<number>;
 }
 
@@ -72,22 +59,6 @@ function flatten(document: string): FlatDocument {
 	return { text, lineOf: Int32Array.from(lineOf), lineEndOf: Int32Array.from(lineEndOf), lineStarts };
 }
 
-/**
- * Place each page's markdown inside the document's markdown, scanning forward so repeated page text
- * resolves in order. Text is compared with whitespace ignored: kordoc renders a paragraph that crosses a
- * page break as one line of the document, so two neighbouring pages can share that line, and a page's own
- * line breaks need not match the document's.
- *
- * A match must start at the beginning of a document line or exactly where the previous page ended (the
- * shared line), and must end at the end of a line or leave a remainder the next page continues with. A
- * page with no markdown (a table continued across pages leaves the middle pages empty), a page that is not
- * in the document, and a page number that does not advance are left without a span, so a neighbour is never
- * moved onto them. After a page that had text but could not be placed, the next page is accepted only when
- * its text occurs once in the rest of the document: with a gap of unplaced text, an earlier duplicate must
- * not be taken for it.
- *
- * Undefined when no page could be placed.
- */
 export function alignPages(
 	document: string,
 	pages: readonly PageMarkdownInput[],
@@ -133,11 +104,6 @@ export function alignPages(
 	return { mode, ...(pageCount !== undefined ? { pageCount } : {}), spans };
 }
 
-/**
- * The page range of lines `lineStart..lineEnd`: the first page placed on `lineStart` and the last page
- * placed on `lineEnd`. A line two pages share (a paragraph across a break) belongs to both, so a chunk on
- * that line alone reports both pages. Undefined when either end is on a line no placed page covers.
- */
 export function pageRange(
 	pages: ParsedPages,
 	lineStart: number,
@@ -148,12 +114,6 @@ export function pageRange(
 	return first === undefined || last === undefined ? undefined : { pageStart: first.page, pageEnd: last.page };
 }
 
-/**
- * Join per-page markdown into one document and report where each non-empty page landed. Pages that are
- * empty keep their number out of `spans` but still count toward `pageCount`, so the next page keeps its own
- * number. The lines are counted while joining, never searched for, so a repeated page text cannot be
- * mistaken for another page.
- */
 export function joinPages(
 	pages: readonly PageMarkdownInput[],
 	mode: PageMode,

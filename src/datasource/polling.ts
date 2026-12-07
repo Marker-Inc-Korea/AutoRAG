@@ -1,27 +1,5 @@
-/**
- * Polling helpers for datasource skills.
- *
- * v1 supports a simple interval-based `poll` mode plus a cron-expression
- * validator. Cron is **descriptor-only**: {@link parseCronExpr} validates
- * syntax so a skill descriptor can declare a schedule, but this module never
- * schedules or fires jobs — scheduling is a caller/server concern.
- */
-
 import type { PollingMetadata } from "./types.ts";
 
-/**
- * Whether a datasource skill/instance is due for a poll/index at `now`.
- *
- * Rules (v1, poll mode only):
- *  - `mode !== "poll"` ⇒ never due (no automatic polling).
- *  - `intervalMs` missing or non-positive ⇒ never due (misconfigured).
- *  - never indexed (`lastIndexedAt` unknown) ⇒ due immediately.
- *  - otherwise due iff `now - lastIndexedAt >= intervalMs`.
- *
- * `lastIndexedAt` is taken from the explicit argument when provided,
- * otherwise from {@link PollingMetadata.lastIndexedAt}; this lets a caller
- * pass an authoritative value that may differ from stale metadata.
- */
 export function isDue(metadata: PollingMetadata, now: number, lastIndexedAt?: number): boolean {
 	if (metadata.mode !== "poll") return false;
 	const intervalMs = metadata.intervalMs;
@@ -32,36 +10,18 @@ export function isDue(metadata: PollingMetadata, now: number, lastIndexedAt?: nu
 	return now - last >= intervalMs;
 }
 
-/** Successful cron parse result. */
 export interface CronParseOk {
 	readonly ok: true;
-	/** The normalized (trimmed) expression. */
 	readonly expr: string;
 }
 
-/** Failed cron parse result with a human-readable error. */
 export interface CronParseFail {
 	readonly ok: false;
 	readonly error: string;
 }
 
-/** Result of {@link parseCronExpr}. */
 export type CronParseResult = CronParseOk | CronParseFail;
 
-/**
- * Validate a 5-field cron expression.
- *
- * Fields: `minute hour day-of-month month day-of-week`.
- *
- * Supported syntax per field: star, star-slash-n, n, a-b, a-b-slash-n,
- * and comma lists of the above (e.g. 1,15,30). Extended forms (L, W, ?,
- * NOT supported and will fail validation.
- *
- * Ranges: minute 0–59, hour 0–23, day-of-month 1–31, month 1–12, day-of-week
- * 0–7 (where both 0 and 7 denote Sunday).
- *
- * This function only validates syntax. It does not schedule anything.
- */
 export function parseCronExpr(expr: string): CronParseResult {
 	if (typeof expr !== "string") {
 		return fail("cron expression must be a string");
@@ -106,7 +66,6 @@ function validateField(field: string, min: number, max: number, label: string, e
 function validatePart(part: string, min: number, max: number, label: string): string | null {
 	if (part.length === 0) return `${label}: empty term`;
 
-	// Step form: base/step  (e.g. */15, 1-5/2, 10/2).
 	const slashIndex = part.indexOf("/");
 	let base = part;
 	let stepText: string | undefined;

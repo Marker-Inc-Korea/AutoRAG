@@ -30,6 +30,27 @@ describe("live-e2e datasource matrix", () => {
 		expect(existsSync(lazykatok?.command ?? "")).toBe(true);
 	});
 
+	it("registers an existing imsgcrawl manual-QA harness and accepts /imessage/<instance>/chunks/<id> identity", async () => {
+		const lane = buildDatasourceMatrix().find((entry) => entry.name === "imsgcrawl");
+		expect(lane?.binary).toBe("imsgcrawl");
+		expect(lane?.command).toBeDefined();
+		expect(existsSync(lane?.command ?? "")).toBe(true);
+		const result = await runDatasourceMatrix({
+			root: fixtureRoot(),
+			selection: ["imsgcrawl"],
+			which: (binary: string) => binary === "imsgcrawl",
+			configured: () => true,
+			run: async () => ({
+				ok: true,
+				stdout: "IMSGCRAWL_LIVE_QA_PASS source=/imessage/qa/chunks/10",
+				stderr: "",
+				code: 0,
+			}),
+		});
+		expect(result.lanes[0]).toMatchObject({ name: "imsgcrawl", status: "PASS" });
+		expect(result.lanes[0]?.evidence?.nativeIdentity).toBe(true);
+	});
+
 	it("registers a self-contained obsidian lane that runs on MinSync alone and no longer registers qmd", () => {
 		const lanes = buildDatasourceMatrix();
 		expect(lanes.find((lane) => lane.name === "obsidian")).toMatchObject({ kind: "native", binary: "minsync" });

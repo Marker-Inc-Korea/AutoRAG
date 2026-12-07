@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runSetup } from "../../src/cli/setup.ts";
+import { stopInlDaemon } from "../../src/embedding/daemon.ts";
 import type { ManagedEmbedder } from "../../src/embedding/embedder.ts";
 import type { CloudFileProbe, CloudRoot } from "../../src/filesystem/cloud-placeholder.ts";
+import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
 
 function fakeCloudProbe(roots: readonly CloudRoot[]): CloudFileProbe {
 	return {
@@ -19,7 +21,8 @@ function fakeCloudProbe(roots: readonly CloudRoot[]): CloudFileProbe {
 
 const roots: string[] = [];
 afterEach(() => {
-	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+	// Windows can briefly hold the fixture executable open after its daemon stops answering.
+	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 });
 function fakeLock() {
 	return { path: "setup.lock", contents: "", assertOwned() {}, release() {} };
@@ -155,8 +158,7 @@ describe("setup orchestration", () => {
 		});
 		const config = JSON.parse(readFileSync(configPath, "utf8"));
 		expect(config.minSync.embedder).toEqual({
-			id: "native:Qwen/Qwen3-Embedding-0.6B",
-			dimension: 1024,
+			id: "auto",
 		});
 	});
 
@@ -308,23 +310,29 @@ describe("setup orchestration", () => {
 		const names = async (platform: NodeJS.Platform, datasources: Record<string, unknown> = {}) =>
 			(await setupOn(platform, datasources)).map((entry) => entry.name);
 
-		it("does not offer kakao on linux or windows when nothing configures it", async () => {
-			expect(await names("linux")).not.toContain("kakao");
-			expect(await names("win32")).not.toContain("kakao");
+		it("does not offer kakao or imessage on linux or windows when nothing configures them", async () => {
+			for (const platform of ["linux", "win32"] as const) {
+				const offered = await names(platform);
+				expect(offered).not.toContain("kakao");
+				expect(offered).not.toContain("imessage");
+			}
 		});
 
-		it("still offers it on darwin, and every other built-in stays offered everywhere", async () => {
+		it("still offers them on darwin, and every other built-in stays offered everywhere", async () => {
 			const darwin = await names("darwin");
 			expect(darwin).toContain("kakao");
-			expect(await names("linux")).toEqual(darwin.filter((name) => name !== "kakao"));
+			expect(darwin).toContain("imessage");
+			expect(await names("linux")).toEqual(darwin.filter((name) => name !== "kakao" && name !== "imessage"));
 		});
 
-		it("reports a configured kakao connection as unsupported instead of probing it", async () => {
+		it("reports configured kakao or imessage connections as unsupported instead of probing them", async () => {
 			const report = await setupOn("linux", {
 				kakao: { connector: { binaryPath: "/opt/lazykatok" } },
 				"family-kakao": { type: "kakao" },
+				imessage: { connector: { binaryPath: "/opt/imsgcrawl" } },
+				"family-imessage": { type: "imessage" },
 			});
-			for (const name of ["kakao", "family-kakao"]) {
+			for (const name of ["kakao", "family-kakao", "imessage", "family-imessage"]) {
 				expect(report.find((entry) => entry.name === name)).toEqual({
 					name,
 					state: "skipped",
@@ -663,5 +671,83 @@ describe("discord native store probe", () => {
 			expect(called).toBe(false);
 			expect(report.filee?.state).toBe("skipped");
 		}
+	});
+});
+
+describe("setup auto-starts inl daemon when none is running (#2216)", () => {
+	afterEach(() => vi.unstubAllEnvs());
+
+	it("starts inl serve from PATH and reports mode: semantic with backend: daemon", async () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-setup-inl-"));
+		const bin = mkdtempSync(join(tmpdir(), "autorag-setup-bin-"));
+		roots.push(root, bin);
+		const previousCwd = process.cwd();
+		const configPath = join(root, "config.json");
+		writeFileSync(configPath, JSON.stringify({ searchPaths: [join(root, "docs")], workspacePath: root }));
+		try {
+			if (process.platform === "win32") {
+				vi.stubEnv("LOCALAPPDATA", join(root, ".cache"));
+				// Windows launches a native inl.exe. Let Node handle its `serve` subcommand in the fixture directory.
+				const script = writeFakeInlServe(bin, { name: "daemon.cjs", dimension: 768 });
+				copyFileSync(process.execPath, join(bin, "inl.exe"));
+				writeFileSync(
+					join(root, "serve"),
+					`process.argv.splice(2, 0, "serve"); require(${JSON.stringify(script)});\n`,
+				);
+				process.chdir(root);
+			} else {
+				writeFakeInlServe(bin, { dimension: 768 });
+			}
+			const report = await runSetup({
+				configPath,
+				workspacePath: root,
+				deps: {
+					env: { ...process.env, HOME: root, PATH: bin },
+					executable: () => undefined,
+					pathExists: () => true,
+					acquireLock: fakeLock,
+					filee: async () => ({ path: "x", source: "path" }),
+				},
+			});
+			expect(report.mode).toBe("semantic");
+			expect(report.embedding).toMatchObject({
+				backend: "daemon",
+				provider: "minsync",
+				dimension: 768,
+			});
+		} finally {
+			if (process.platform === "win32") process.chdir(previousCwd);
+			await stopInlDaemon({ home: root });
+		}
+	}, 40_000);
+
+	it("reports a missing-launcher error without mentioning @nomadamas/minsync-native", async () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-setup-no-inl-"));
+		const bin = mkdtempSync(join(tmpdir(), "autorag-setup-empty-bin-"));
+		roots.push(root, bin);
+		if (process.platform === "win32") vi.stubEnv("LOCALAPPDATA", join(root, ".cache"));
+		const configPath = join(root, "config.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				searchPaths: [join(root, "docs")],
+				workspacePath: root,
+				minSync: { enabled: true, autoInstall: false },
+			}),
+		);
+		const report = await runSetup({
+			configPath,
+			workspacePath: root,
+			deps: {
+				env: { HOME: root, PATH: bin },
+				executable: () => undefined,
+				pathExists: () => true,
+				acquireLock: fakeLock,
+				filee: async () => ({ path: "x", source: "path" }),
+			},
+		});
+		expect(report.mode).toBe("sparse");
+		expect(report.embedding.reason ?? "").not.toContain("@nomadamas/minsync-native");
+		expect(report.embedding.reason ?? "").toContain("inl serve");
 	});
 });

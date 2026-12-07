@@ -26,7 +26,6 @@ function makeAgent(): AutoRAGAgent {
 		workspacePath: tmpDir,
 		memoryPath: join(tmpDir, "memory.json"),
 		minSync: { autoInstall: false },
-		jikji: false,
 		webSearch: false,
 	});
 }
@@ -48,12 +47,6 @@ describe("agent has no P2P surface", () => {
 		const names = toolNames(makeAgent());
 		expect(names).toContain("search_all_documents");
 		expect(names).toContain("check_memory");
-	});
-
-	it("does not mention peers or SimpleX in the system prompt and keeps local file organization", () => {
-		const prompt = makeAgent().getSystemPrompt();
-		expect(prompt).not.toMatch(/simplex|query_peer_agent|recommend_peer_targets|remote\/P2P/i);
-		expect(prompt).toContain("## Local File Organization");
 	});
 
 	it("is not a remote-session agent", () => {

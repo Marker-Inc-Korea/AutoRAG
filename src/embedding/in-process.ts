@@ -1,13 +1,10 @@
 import type { Embedder } from "./embedder.ts";
 
-/** MinSync's Node-API addon: the same engine, weights and cache as `minsync`'s `native:` embedder. */
 export const NATIVE_ADDON_PACKAGE = "@nomadamas/minsync-native";
-export const DEFAULT_NATIVE_MODEL_ID = "native:Qwen/Qwen3-Embedding-0.6B";
-/** Release the ~2.8 GB of weights after this much idle time in a long-lived host such as the TUI. */
+export const DEFAULT_NATIVE_MODEL_ID = "native:google/embeddinggemma-2";
 const IDLE_UNLOAD_SECONDS = 300;
 
 export interface InProcessEmbedder extends Embedder {
-	/** Releases the model; later calls reject. */
 	close(): Promise<void>;
 }
 
@@ -33,14 +30,8 @@ export class NativeAddonMissingError extends Error {
 	}
 }
 
-/**
- * Loads MinSync's in-process embedder. AutoRAG ships no model and no inference runtime; the addon is an
- * optional peer that brings MinSync's engine into this process, and MinSync provisions the weights into its
- * own cache on first use.
- */
 export async function loadNativeEmbedder(options: { readonly id?: string } = {}): Promise<InProcessEmbedder> {
 	let addon: NativeAddon;
-	// A plain string keeps the specifier opaque to the type checker and the bundler: the addon is optional.
 	const specifier: string = NATIVE_ADDON_PACKAGE;
 	try {
 		addon = (await import(/* @vite-ignore */ specifier)) as NativeAddon;

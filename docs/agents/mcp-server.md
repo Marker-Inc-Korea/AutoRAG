@@ -30,6 +30,7 @@ Verified against `node src/mcp/index.ts --help`.
 | Flag | Effect |
 | --- | --- |
 | `--http` | Serve streamable HTTP instead of stdio. |
+| `--agent` | Also expose `autorag.ask` (model-backed librarian agent with `mode`: `auto` default, or `local`/`organize`/`extra`/`config`). Also `AUTORAG_MCP_AGENT=1`. |
 | `--host HOST` | Bind interface for HTTP (default `127.0.0.1`). Only with `--http`. |
 | `--port PORT` | HTTP port (default `8765`; `0` picks a free one). Only with `--http`. |
 | `--public-url URL` | HTTPS origin the agent reaches this server at; enables the OAuth endpoints and widens the Host/Origin allowlist. Also `AUTORAG_MCP_PUBLIC_URL`. Only with `--http`. |
@@ -49,7 +50,8 @@ available it also runs a real `tools/list`.
 | --- | --- |
 | `AUTORAG_CONFIG` | Path to a specific `config.json`. |
 | `AUTORAG_HOME` | Directory holding `config.json` and `memory.json` (default `~/.autorag`). |
-| `AUTORAG_MCP_READ_ONLY` | stdio read-only mode: `1` or `true` omits `autorag.refresh`, `autorag.report`, and `autorag.convert`. |
+| `AUTORAG_MCP_READ_ONLY` | stdio read-only mode: `1` or `true` omits `autorag.refresh`, `autorag.report`, and `autorag.convert`, and blocks mutating modes (`organize`, `config`) on `autorag.ask`. |
+| `AUTORAG_MCP_AGENT` | `1` or `true` exposes `autorag.ask` alongside the Lite tools (same effect as `--agent`). |
 | `AUTORAG_MCP_TOOLS` | Comma-separated exact tool allowlist; omitted tools cannot be called (applies to both transports). |
 | `AUTORAG_MCP_PUBLIC_URL` | HTTP public origin; same effect as `--public-url`. |
 | `AUTORAG_MCP_TOKEN` | HTTP owner token, at least 32 characters. |
@@ -72,6 +74,14 @@ codex mcp add autorag \
   -- /absolute/path/to/autorag-mcp
 ```
 
+The package also installs a `librarian` executable that starts the same MCP server,
+so `npx -y @autorag/librarian` works for hosts that launch servers through `npx`
+(this is the command the MCP Registry entry uses).
+
+Over stdio the server offers `autorag.refresh`, `autorag.report`, and
+`autorag.convert` unless you add `--env AUTORAG_MCP_READ_ONLY=1` to the command
+above. HTTP is read-only by default.
+
 For another host, use its stdio MCP configuration with the same command, empty
 arguments, and the `AUTORAG_CONFIG` environment variable. The host starts the
 subprocess; do not run it as a background HTTP service for a stdio host. Reload
@@ -89,7 +99,9 @@ Discover the live set with `tools/list`; do not assume a fixed count.
 | Tool | Purpose | Input fields | Access |
 | --- | --- | --- | --- |
 | `autorag.status` | Index freshness and health, without modifying the corpus. | none | read-only |
-| `autorag.search` | Search selected configured methods and datasources; selection narrows execution before any backend runs. | `query`, `topK`, `scope`, `since`, `until`, `strict`, `datasourceIds`, `methods`, `local` | read-only |
+| `autorag.search` | Hybrid semantic + keyword search across configured methods and datasources. Returns a ranked, deduplicated `candidateFiles` list plus compact chunk snippets (`topK` defaults to 8; pass `includeFullContent: true` for full chunks). | `query`, `topK`, `scope`, `since`, `until`, `strict`, `datasourceIds`, `methods`, `local`, `includeFullContent` | read-only |
+| `autorag.grep` | Fast exact or regex ripgrep search directly over AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, visual OCR mirrors, text) returning original paths, `L#` line numbers, and page/section locations. | `pattern`, `path`, `glob`, `ignoreCase`, `literal`, `context`, `limit`, `maxMatchesPerFile` | read-only |
+| `autorag.read` | Read line slices from AutoRAG's pre-parsed markdown mirror (or plain UTF-8 text files inside configured roots) using `offset` matching `L#` from `autorag.grep`, with page/section locations and optional Stage-2 visual mirror support. | `path`, `offset`, `limit`, `visual` | read-only |
 | `autorag.search.files` | Search file and folder names under configured roots (Everything on Windows, fsearch on macOS/Linux); never reads contents. | `query`, `root`, `matchPath`, `matchCase`, `kind`, `maxResults`, `offset` | read-only |
 | `autorag.duplicates` | Scan configured roots with Dupey for exact duplicates and near-duplicate document families; never moves or deletes. | none | read-only |
 | `autorag.datasources.list` | List the datasources connected under the server's configuration. | none | read-only |
@@ -99,6 +111,11 @@ Discover the live set with `tools/list`; do not assume a fixed count.
 | `autorag.report` | Persist an externally curated Lite search report with opaque source mappings. | `query`, `report` | mutating |
 | `autorag.evidence` | Return persisted opaque sources and evidence chunks for a curated report session. | `sessionId`, `resultNumber` | read-only |
 | `autorag.refresh` | Refresh configured indexes; never modifies source documents. | `force`, `methods` | mutating |
+| `autorag.ask` | Run the model-backed librarian agent (opt-in via `--agent` / `AUTORAG_MCP_AGENT=1` or `ask` option). `mode` defaults to `auto` (Jev routing); pass `local`, `organize`, `extra`, or `config` (or aliases `find`/`summarize`/`automate`) to skip Jev routing. | `query`, `mode`, `topK`, `scope`, `since`, `until` | depends on `mode` (`organize`/`config` blocked when read-only) |
+
+`autorag.ask` can send a message through a channel you configured under `messaging` (see [Sending messages](messaging.md)),
+and only after **you** approve the draft: the server asks your MCP client to put it to you (MCP elicitation). A client that
+does not declare elicitation cannot ask you, so a send through it is refused; the message is never approved by the model.
 
 `autorag.convert` is also on unless `"filee": { "enabled": false }` in the
 config; `autorag.convert.formats` is offered whenever Filee is on. `autorag.report`
@@ -178,7 +195,7 @@ or the deployment is read-only.
 | `autorag lite report <query>` | Persist a structured report from external curation. | `--input`, `--json`, `--debug` |
 | `autorag lite find <query>` | Whole search without a model; streams NDJSON one group per surface. | `--top-k`, `--groups`, `--json`, `--debug` |
 
-The `--method` value accepts `parsed`, `minsync`, `datasources`, `jikji`,
+The `--method` value accepts `parsed`, `minsync`, `datasources`,
 `everything`, `fsearch`, and `all`; MCP `methods` accepts the same individual
 values but not `all`. For setup and index-building steps, see
 [Installation](../guide/installation.md) and

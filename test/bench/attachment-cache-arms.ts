@@ -121,7 +121,6 @@ function build(arm: "off" | "on", model: ConstructorParameters<typeof AutoRAGAge
 		searchPaths: ["test/fixtures/sample-project"],
 		workspacePath: root,
 		memoryPath: join(root, "memory.json"),
-		jikji: false,
 		everything: false,
 		fsearch: false,
 		webSearch: false,

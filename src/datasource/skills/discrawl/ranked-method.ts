@@ -23,7 +23,6 @@ export interface DiscrawlRankedMethodOptions {
 const DEFAULT_TOP_K = 20;
 const CANDIDATE_MULTIPLIER = 3;
 
-/** One Discord ranking boundary: native FTS supplements BM25 rather than voting for the same messages again. */
 export class DiscrawlRankedMethod implements RetrievalMethod {
 	private readonly options: DiscrawlRankedMethodOptions;
 
@@ -95,8 +94,6 @@ export class DiscrawlRankedMethod implements RetrievalMethod {
 			}
 			return [...unique];
 		};
-		// Native language-aware FTS can find messages absent from message_fts. Keep those
-		// candidates after BM25 matches, without granting duplicated lexical evidence a second vote.
 		const lexicalKeys = keys([...(lists[0] ?? []), ...(lists[1] ?? [])]);
 		const semanticKeys = keys(lists[2] ?? []);
 		if (evidence.size === 0 && failures.length > 0) {
@@ -107,8 +104,6 @@ export class DiscrawlRankedMethod implements RetrievalMethod {
 			);
 		}
 		const diagnostics = failures.map(({ method, reason }) => ({ method, reason }));
-		// Rank scores are required even for one list: the outer merger sorts numerically,
-		// and a supplemental native score must never overtake a stronger BM25 match.
 		return reciprocalRankFusion([lexicalKeys, semanticKeys])
 			.slice(0, topK)
 			.map(({ key, score }) => {

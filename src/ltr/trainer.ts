@@ -15,35 +15,33 @@ import {
 	saveLtrModel,
 	writeLtrState,
 } from "./model-store.ts";
-import { averageRankers, type RankingMatrix, type TrainedRanker, trainRanker } from "./wasm-trainer.ts";
+import {
+	averageRankers,
+	DEFAULT_LTR_OBJECTIVE,
+	type LtrObjective,
+	type RankingMatrix,
+	type TrainedRanker,
+	trainRanker,
+} from "./wasm-trainer.ts";
 import { parseXgboostModel } from "./xgboost-model.ts";
 
-/** nDCG@10 may fall this far below the baseline and still pass: it is a noisy metric, and the MRR interval decides. */
-const NDCG_TOLERANCE = 0.005;
+const COMPANION_TOLERANCE = 0.005;
 
-/**
- * The training gate. A model passes only when its MRR gain over the reranker's own order on the holdout is
- * statistically distinguishable from zero (the 95% bootstrap interval of the per-query difference lies above 0) and
- * it does not give up real nDCG@10. A point estimate above baseline is not enough: on a few hundred queries it is
- * as often luck as signal.
- */
 export function holdoutPasses(holdout: LtrHoldoutMetrics): boolean {
 	if (holdout.queries === 0) return false;
-	if (!(holdout.deltaMrrCi95[0] > 0)) return false;
-	return holdout.model.ndcg10 >= holdout.baseline.ndcg10 - NDCG_TOLERANCE;
+	const mrrPasses =
+		holdout.deltaMrrCi95[0] > 0 && holdout.model.ndcg10 >= holdout.baseline.ndcg10 - COMPANION_TOLERANCE;
+	const ndcgPasses =
+		holdout.deltaNdcg10Ci95 !== undefined &&
+		holdout.deltaNdcg10Ci95[0] > 0 &&
+		holdout.model.mrr >= holdout.baseline.mrr - COMPANION_TOLERANCE;
+	return mrrPasses || ndcgPasses;
 }
 
-/** Labelled search runs (after dropping runs that teach nothing) below which AutoRAG does not train. */
-export const MIN_TRAINING_RUNS = 100;
-/** Share of the newest eligible runs used for early stopping and for judging the finished model. */
+export const MIN_TRAINING_RUNS = 300;
 const VALID_FRACTION = 0.15;
 const HOLDOUT_FRACTION = 0.2;
 const BOOTSTRAP_SAMPLES = 2_000;
-/**
- * One XGBoost model is fitted per seed and the stored model is their average. XGBoost's row and column subsampling
- * makes a single fit depend on its seed (on one real log, seeds moved the holdout MRR by about 0.007 either way), so
- * the gate judges the ensemble that is served, not whichever seed happened to be tried first.
- */
 export const TRAINING_SEEDS: readonly number[] = [0, 1, 2, 3, 4];
 
 export interface RankedRow {
@@ -56,7 +54,6 @@ export interface RankingScores {
 	readonly queries: number;
 	readonly ndcg10: number;
 	readonly mrr: number;
-	/** Reciprocal rank of the first relevant row per query, in query order. */
 	readonly perQueryMrr: readonly number[];
 	readonly perQueryNdcg10: readonly number[];
 }
@@ -67,7 +64,6 @@ function dcg(labels: readonly number[]): number {
 	return total;
 }
 
-/** Mean MRR and nDCG@10 of `rows` ordered by descending score within each run; ties keep input order. Rows of one run are contiguous. */
 export function evaluateRanking(rows: readonly RankedRow[]): RankingScores {
 	const perQueryMrr: number[] = [];
 	const perQueryNdcg10: number[] = [];
@@ -97,7 +93,6 @@ export function evaluateRanking(rows: readonly RankedRow[]): RankingScores {
 	};
 }
 
-/** Small deterministic PRNG so the same log trains to the same verdict. */
 function mulberry32(seed: number): () => number {
 	let state = seed >>> 0;
 	return () => {
@@ -130,9 +125,7 @@ export type TrainStatus = "trained" | "rejected" | "insufficient-data" | "failed
 export interface TrainResult {
 	readonly status: TrainStatus;
 	readonly reason?: string;
-	/** Present for `trained` and `rejected`: the model that was stored. */
 	readonly model?: LtrModelMeta;
-	/** Labelled runs available when the attempt started. */
 	readonly eligibleRuns: number;
 	readonly loggedRuns: number;
 }
@@ -141,8 +134,8 @@ export interface TrainOptions {
 	readonly memoryPath: string;
 	readonly now?: () => number;
 	readonly signal?: AbortSignal;
+	readonly objective?: LtrObjective;
 }
-
 function toMatrix(split: ServingSplit): RankingMatrix {
 	return {
 		rows: split.rows.map((row) => row.features),
@@ -157,15 +150,6 @@ function score(rows: readonly ServingRow[], predict: (row: ServingRow) => number
 
 const RERANK_RANK_INDEX = LTR_SERVING_FEATURE_NAMES.indexOf("rerank_rank");
 
-/**
- * Train an XGBoost ranker on the ranking log and store it with its holdout verdict.
- *
- * Only runs where the baseline reranker returned candidates are used, and only the features the pipeline has at that
- * moment ({@link LTR_SERVING_FEATURE_NAMES}). One model is fitted per seed in {@link TRAINING_SEEDS} (XGBoost compiled
- * to WebAssembly, in process) and averaged into the model that is stored. The newest runs are held out: that averaged
- * model is scored there against the reranker's own order, and it carries `passedGate` only by {@link holdoutPasses}.
- * A rejected model is still stored so the operator can inspect it, but `latest` never selects it.
- */
 export async function trainLtrModel(options: TrainOptions): Promise<TrainResult> {
 	const now = options.now ?? Date.now;
 	const directory = ltrDirectory(options.memoryPath);
@@ -186,7 +170,6 @@ export async function trainLtrModel(options: TrainOptions): Promise<TrainResult>
 		writeLtrState(directory, { lastAttemptRuns: runs.length, lastAttemptAt: now(), lastAttemptResult: result });
 
 	if (dataset.runs < MIN_TRAINING_RUNS) {
-		// A fresh install has no log: nothing to remember, and no directory to create.
 		if (runs.length > 0) remember("insufficient-data");
 		return {
 			...base,
@@ -196,6 +179,7 @@ export async function trainLtrModel(options: TrainOptions): Promise<TrainResult>
 	}
 
 	options.signal?.throwIfAborted();
+	const objective = options.objective ?? DEFAULT_LTR_OBJECTIVE;
 	const fitted: TrainedRanker[] = [];
 	try {
 		for (const seed of TRAINING_SEEDS) {
@@ -205,6 +189,7 @@ export async function trainLtrModel(options: TrainOptions): Promise<TrainResult>
 					valid: toMatrix(dataset.valid),
 					featureNames: dataset.featureNames,
 					seed,
+					objective,
 				}),
 			);
 			options.signal?.throwIfAborted();
@@ -226,19 +211,21 @@ export async function trainLtrModel(options: TrainOptions): Promise<TrainResult>
 		const single = parseXgboostModel(entry.modelJson);
 		return evaluateRanking(score(dataset.holdout.rows, (row) => single.predict(row.features))).mrr;
 	});
-	const deltas = served.perQueryMrr.map((value, index) => value - (baseline.perQueryMrr[index] as number));
+	const mrrDeltas = served.perQueryMrr.map((value, index) => value - (baseline.perQueryMrr[index] as number));
+	const ndcgDeltas = served.perQueryNdcg10.map((value, index) => value - (baseline.perQueryNdcg10[index] as number));
 	const holdout: LtrHoldoutMetrics = {
 		queries: served.queries,
 		baseline: { ndcg10: baseline.ndcg10, mrr: baseline.mrr },
 		model: { ndcg10: served.ndcg10, mrr: served.mrr },
-		deltaMrrCi95: bootstrapCi95(deltas),
+		deltaMrrCi95: bootstrapCi95(mrrDeltas),
+		deltaNdcg10Ci95: bootstrapCi95(ndcgDeltas),
 	};
 	const passedGate = holdoutPasses(holdout);
 	const meta: LtrModelMeta = {
 		id: `xgb-${new Date(now()).toISOString().replace(/[-:T]/gu, "").slice(0, 14)}-${randomUUID().slice(0, 6)}`,
 		createdAt: now(),
 		featureNames: [...LTR_SERVING_FEATURE_NAMES],
-		objective: "rank:pairwise",
+		objective,
 		trainedOnRuns: dataset.train.groups.length + dataset.valid.groups.length,
 		loggedRunsAtTraining: runs.length,
 		holdout,
@@ -256,7 +243,6 @@ export async function trainLtrModel(options: TrainOptions): Promise<TrainResult>
 		: { ...base, status: "rejected", model: meta, reason: `did not beat the reranker's order: ${summary}` };
 }
 
-/** True when the log has grown enough since the last attempt that training again is worth a run. */
 export function shouldRetrain(input: {
 	readonly loggedRuns: number;
 	readonly lastAttemptRuns: number | undefined;

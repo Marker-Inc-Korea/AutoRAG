@@ -1,10 +1,3 @@
-/**
- * `autorag lite find <query>` — a model-free whole search for a Cmd+F style
- * launcher: the platform file-name index, local document content, and every
- * connected datasource, streamed as NDJSON (one line per group, in completion
- * order) so a slow datasource never holds back the rest.
- */
-
 import { createDecisionModels } from "../../agent/decision-model-check.ts";
 import { type AutoRAGLite, createAutoRAGLite } from "../../core.ts";
 import {
@@ -19,7 +12,6 @@ import { buildAgentOptions, type CliConfig, resolveSllmDecisionModel } from "../
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
-/** Test seams: the pure search is injected here so no test touches a real backend. */
 export interface LiteFindOverrides {
 	readonly config?: CliConfig;
 	readonly runtime?: FindRuntime;
@@ -31,10 +23,6 @@ export interface LiteFindOverrides {
 
 const USAGE = "Usage: autorag lite find <query> [--query TEXT] [--top-k N] [--groups key,key]";
 
-/**
- * The query: `--query` wins over positionals, so a query that begins with `-`
- * (`--query=--help`) is searchable instead of parsed as a flag.
- */
 function resolveQuery(ctx: CommandContext): string {
 	const flag = ctx.flags.query;
 	if (typeof flag === "string") return flag.trim();
@@ -53,7 +41,6 @@ function parseTopK(
 	return { kind: "ok", value: parsed };
 }
 
-/** `--groups a,b` (or a repeated flag) narrowed to the listed keys; undefined runs every group. */
 function parseGroups(ctx: CommandContext): string[] | undefined {
 	const raw: string[] = [];
 	if (typeof ctx.flags.groups === "string") raw.push(ctx.flags.groups);
@@ -65,7 +52,6 @@ function parseGroups(ctx: CommandContext): string[] | undefined {
 	return keys.length > 0 ? keys : undefined;
 }
 
-/** The configured datasources that are enabled and registered, in config order. */
 function configuredDatasources(config: CliConfig, runtime: FindRuntime): FindGroupDescriptor[] {
 	const registered = new Set(runtime.listDatasources().map((entry) => entry.datasourceId));
 	const descriptors: FindGroupDescriptor[] = [];
@@ -79,7 +65,6 @@ function configuredDatasources(config: CliConfig, runtime: FindRuntime): FindGro
 	return descriptors;
 }
 
-/** Whether the platform file-name index is enabled in config (default enabled). */
 function filenameIndexEnabled(config: CliConfig, platform: NodeJS.Platform): boolean {
 	if (platform === "win32") return config.everything !== false && config.everything?.enabled !== false;
 	return config.fsearch !== false && config.fsearch?.enabled !== false;
@@ -99,11 +84,6 @@ function renderHuman(
 	return lines.join("\n");
 }
 
-/**
- * Run the command with injectable seams; {@link runLiteFind} is the dispatch
- * entry point. Returns 2 for a usage error, config-resolution failure, or an
- * unusable runtime; 0 otherwise (individual group failures stay on the stream).
- */
 export async function runLiteFindWith(ctx: CommandContext, overrides: LiteFindOverrides = {}): Promise<number> {
 	const query = resolveQuery(ctx);
 	if (query.length === 0) {
@@ -142,7 +122,6 @@ export async function runLiteFindWith(ctx: CommandContext, overrides: LiteFindOv
 	const wantedGroups = parseGroups(ctx);
 	const allGroups: readonly FindGroupDescriptor[] = [{ key: "files" }, { key: "content" }, ...sourceDescriptors];
 	if (wantedGroups !== undefined) {
-		// A group that does not exist would otherwise be dropped silently and read as "no results".
 		const known = new Set(allGroups.map((descriptor) => descriptor.key));
 		const unknown = [...new Set(wantedGroups.filter((key) => !known.has(key)))];
 		if (unknown.length > 0) {
@@ -168,8 +147,6 @@ export async function runLiteFindWith(ctx: CommandContext, overrides: LiteFindOv
 			}
 		});
 
-	// Announce the group list before any slow work (judge resolution, datasource
-	// searches) so the UI can paint its tabs immediately.
 	emit({ type: "groups", groups: groupsLine });
 
 	let judge: FindJudge | undefined = overrides.judge;
@@ -181,7 +158,6 @@ export async function runLiteFindWith(ctx: CommandContext, overrides: LiteFindOv
 				...(sllm === undefined ? {} : { sllm }),
 			}).judge;
 		} catch {
-			// No decision model can be built: the gate fails open and keeps every hit.
 			judge = undefined;
 		}
 	}
@@ -207,7 +183,6 @@ export async function runLiteFindWith(ctx: CommandContext, overrides: LiteFindOv
 	return 0;
 }
 
-/** Dispatch entry point for `autorag lite find`. */
 export async function runLiteFind(ctx: CommandContext): Promise<number> {
 	return runLiteFindWith(ctx);
 }

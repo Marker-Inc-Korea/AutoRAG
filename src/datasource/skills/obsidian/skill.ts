@@ -1,7 +1,13 @@
+import { join } from "node:path";
 import { isSparseOnlyEmbedder } from "../../../minsync/embedder-config.ts";
+import { resolveMinSyncRetrieverPlan } from "../../../minsync/hardware.ts";
 import type { RetrievalMethod } from "../../../retrieval/types.ts";
+import { grepDirectoryWithRipgrep } from "../../grep.ts";
+import { matchesDatasourceScope } from "../../scope.ts";
 import { datasourceSearchToolName } from "../../tool-naming.ts";
 import type {
+	DatasourceGrepHit,
+	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
 	DatasourceSkill,
@@ -11,7 +17,15 @@ import type {
 	SourceDescription,
 } from "../../types.ts";
 import { ObsidianSemanticMethod, ObsidianSparseMethod } from "./methods.ts";
-import { OBSIDIAN_DATASOURCE_ID, OBSIDIAN_SKILL_TYPE, obsidianInstanceSource } from "./paths.ts";
+import {
+	OBSIDIAN_DATASOURCE_ID,
+	OBSIDIAN_SKILL_TYPE,
+	obsidianInstanceSource,
+	obsidianMinSyncWorkspace,
+	obsidianNoteSource,
+	obsidianStagingStatePath,
+} from "./paths.ts";
+import { loadStagingState } from "./staging.ts";
 import { type ObsidianMinSyncOptions, ObsidianVaultIndex } from "./vault-index.ts";
 
 export interface ObsidianSkillOptions {
@@ -22,9 +36,7 @@ export interface ObsidianSkillOptions {
 	readonly pollingIntervalMs?: number;
 	readonly tags?: readonly string[];
 	readonly lastIndexedAt?: number;
-	/** Where `.autorag/datasources/obsidian/<instance>` is kept. Required to index or search. */
 	readonly workspaceRoot?: string;
-	/** The install's MinSync binary, embedder and chunking, shared with the local-file index. */
 	readonly minSync?: ObsidianMinSyncOptions;
 	readonly connectorOptions?: { readonly vaultPath?: string };
 }
@@ -33,11 +45,6 @@ const DEFAULT_INSTANCE_ID = "default";
 const DEFAULT_POLLING_INTERVAL_MS = 15 * 60 * 1000;
 const DEFAULT_OBSIDIAN_TAGS = ["obsidian", "notes"] as const;
 
-/**
- * An Obsidian vault as a datasource: its markdown notes are indexed by MinSync (BM25 and
- * semantic) in a workspace of their own, and a note's source is its vault-relative path, so a
- * folder is an ordinary `scope`.
- */
 export class ObsidianSkill implements DatasourceSkill {
 	private readonly vaultIndex: ObsidianVaultIndex;
 	private readonly instanceId: string;
@@ -45,6 +52,7 @@ export class ObsidianSkill implements DatasourceSkill {
 	private readonly pollingIntervalMs: number;
 	private readonly tags: readonly string[];
 	private readonly sparseOnly: boolean;
+	private readonly workspaceRoot: string | undefined;
 	private lastIndexedAt: number | undefined;
 	private lastError: string | undefined;
 
@@ -54,7 +62,13 @@ export class ObsidianSkill implements DatasourceSkill {
 			options.instances !== undefined && options.instances.length > 0 ? options.instances : [this.instanceId];
 		this.pollingIntervalMs = options.pollingIntervalMs ?? DEFAULT_POLLING_INTERVAL_MS;
 		this.tags = options.tags ?? DEFAULT_OBSIDIAN_TAGS;
-		this.sparseOnly = isSparseOnlyEmbedder(options.minSync?.embedder);
+		const resolvedMinSync = resolveMinSyncRetrieverPlan({
+			...(options.minSync?.embedder === undefined ? {} : { embedder: options.minSync.embedder }),
+			...(options.minSync?.sparse === undefined ? {} : { sparse: options.minSync.sparse }),
+			...(options.minSync?.bm25 === undefined ? {} : { bm25: options.minSync.bm25 }),
+		});
+		this.sparseOnly = isSparseOnlyEmbedder(resolvedMinSync.embedder);
+		this.workspaceRoot = options.workspaceRoot;
 		this.lastIndexedAt = options.lastIndexedAt;
 		this.vaultIndex = new ObsidianVaultIndex({
 			instanceId: this.instanceId,
@@ -133,10 +147,48 @@ export class ObsidianSkill implements DatasourceSkill {
 
 	retrievalMethods(): readonly RetrievalMethod[] {
 		const methodOptions = { index: this.vaultIndex, tags: this.tags };
-		// A sparse-only index has no dense vectors to search.
 		return this.sparseOnly
 			? [new ObsidianSparseMethod(methodOptions)]
 			: [new ObsidianSparseMethod(methodOptions), new ObsidianSemanticMethod(methodOptions)];
+	}
+
+	async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
+		if (pattern.length === 0 || this.workspaceRoot === undefined) return [];
+		const filesDir = join(obsidianMinSyncWorkspace(this.workspaceRoot, this.instanceId), "files");
+		const matches = await grepDirectoryWithRipgrep({
+			rootDir: filesDir,
+			pattern,
+			literal: options?.literal,
+			ignoreCase: options?.ignoreCase,
+			context: options?.context,
+			limit: options?.limit,
+			maxPerFile: options?.maxPerSource,
+			skipDirs: [".minsync"],
+			signal: options?.signal,
+		});
+		if (matches.length === 0) return [];
+		const staged = loadStagingState(obsidianStagingStatePath(this.workspaceRoot, this.instanceId));
+		const hits: DatasourceGrepHit[] = [];
+		for (const match of matches) {
+			const relNfc = match.relPath.normalize("NFC");
+			const source = obsidianNoteSource(this.instanceId, relNfc);
+			if (!matchesDatasourceScope(source, options?.scope)) continue;
+			const entry = staged.entries[relNfc];
+			hits.push({
+				source,
+				content: match.snippet,
+				lineNumber: match.lineNumber,
+				lineEnd: match.lineEnd,
+				label: relNfc,
+				metadata: {
+					datasourceId: OBSIDIAN_DATASOURCE_ID,
+					instanceId: this.instanceId,
+					file: relNfc,
+					...(entry?.sourcePath !== undefined ? { path: entry.sourcePath } : {}),
+				},
+			});
+		}
+		return hits;
 	}
 
 	describeSources(): readonly SourceDescription[] {

@@ -38,7 +38,7 @@ Timing on a machine with no cargo and an empty cache: about 40 s to download
 the pinned package, then about 2.5 minutes for the first index of a small
 folder (it downloads about 1.5 GB of local models). If `cargo` is installed,
 AutoRAG compiles one helper itself (`minsync`), which added about 6 minutes on
-the test machine. Later refreshes are incremental. Requires Node.js 24 or newer.
+the test machine. Later refreshes are incremental. Supports macOS, Linux, and Windows (Node.js 24 or newer).
 
 Without the setup skill:
 
@@ -140,23 +140,23 @@ variable names, never values.
   dependencies). The first `autorag_refresh` (or `autorag lite refresh`) then
   provisions local helpers: `minsync` (`cargo install` when Rust is present,
   otherwise a sha256-verified GitHub release asset from NomaDamas/MinSync),
-  `jikji` (`cargo install`), and the local models into
+  and the local models into
   `~/.cache/im-not-llm/models` from Hugging Face: Qwen3-Embedding-0.6B (about
   1.2 GB) and KURE-Sparse-nano (about 290 MB). `dupey` is used when installed.
   Downloads happen during refresh, never during a search.
 - **Reads outside the plugin's own data.** It reads the folders in your AutoRAG
   config and, for each datasource you configure, the local archive of that
   crawler CLI (for example `~/.slacrawl`, `~/.telecrawl`). It never writes to
-  your documents. It writes indexes under the workspace's `.autorag/` directory,
-  Jikji's data directory, and `~/.autorag` (config, memory, and report sessions).
+  your documents. It writes indexes under the workspace's `.autorag/` directory
+  and `~/.autorag` (config, memory, and report sessions).
 - **Child processes.** `autorag-mcp` runs as a long-lived stdio child of Hermes.
-  Refresh spawns local helpers: `minsync`, `jikji`, `dupey`, `fsearch-cli` (or
+  Refresh spawns local helpers: `minsync`, `dupey`, `fsearch-cli` (or
   Spotlight/Everything where applicable), and the crawler CLIs you configured.
 - **Where your data goes.** AutoRAG itself does not upload documents. But the
   chunks a search returns are read by your Hermes model, so they go wherever
   that model runs (a cloud provider unless you use a local model). Remote
   embedders or rerankers are used only if you configure them in `config.json`.
-  Network-backed connectors (Notion, GitHub, RSS, Hister) and crawler CLIs you
+  Network-backed connectors (Notion, GitHub, RSS, Nogon) and crawler CLIs you
   sync yourself talk to their own services under their own login.
 - **No telemetry, no self-update.** The package contains no analytics. The
   server never replaces its own files; the version is pinned in `mcp.json` and
@@ -178,11 +178,12 @@ variable names, never values.
   any search whose results your model reads.
 - **File automations (opt-in, only when you ask for one).** The `automate` skill's helper
   (`skills/automate/scripts/autorag_automation.py`, Python standard library) writes a rule to
-  `~/.autorag/automations.json` (backed up first), a generated `fire.sh` under
-  `$HERMES_HOME/plugin-data/autorag/automations/`, and a gate script in `$HERMES_HOME/scripts/`. `fire.sh` runs
-  `hermes cron run` for that job. The daemon is registered with launchd or systemd `--user` only if you run
-  `autorag automate install`. Nothing is created at install time, and `remove` deletes everything the helper made.
-  File paths (not contents) are passed to your Hermes model for the job you define.
+  `~/.autorag/automations.json` (backed up first), a generated `fire.py` under
+  `$HERMES_HOME/plugin-data/autorag/automations/`, and a gate script in `$HERMES_HOME/scripts/`. `fire.py` runs
+  `hermes cron run` for that job. The daemon is registered with launchd (macOS), systemd `--user` (Linux), or
+  Task Scheduler (Windows) only if you run `autorag automate install`. Nothing is created at install time, and
+  `remove` deletes everything the helper made. File paths (not contents) are passed to your Hermes model for
+  the job you define.
 
 ## Develop and verify
 

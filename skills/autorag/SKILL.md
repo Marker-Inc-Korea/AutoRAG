@@ -11,16 +11,14 @@ summarize, compare, or answer questions from local PDFs, wikis, notes, research
 papers, knowledge bases, or configured datasources.
 
 AutoRAG is the specialized librarian agent. One configured model plans the
-search, calls MinSync, Jikji, datasource, and filesystem tools, reads
+search, calls MinSync, datasource, and filesystem tools, reads
 sources, judges evidence, and curates the final answer. There is no subagent or
 separate model role.
 
 Indexing and refresh read source documents and write only under the configured
-workspace `.autorag/` directory and Jikji's central store (`<OS data dir>/jikji/`,
-plus a `.jikji_agent_map.md` guide in each indexed root). The librarian may
+workspace `.autorag/` directory. The librarian may
 organize, create, or modify the user's own files in local sessions when the
-user asks; it never deletes permanently (OS trash only) and lists every change
-as old path → new path. Do not move, rename, edit, or delete source files on your own
+user asks; it never deletes permanently (OS trash only). Do not move, rename, edit, or delete source files on your own
 initiative while searching or diagnosing.
 
 ## Preflight
@@ -101,17 +99,21 @@ in-process, and needs no configuration. Operations:
   it differs from `America/Los_Angeles` in summer), and CST, IST, and BST mean
   several zones, so the user has to say which.
 
+### Sending messages
+
+`send_message` sends text to a chat, channel, or email address listed under `messaging.channels` in `config.json`,
+only when the user asks. Every send is approved by the user first, one message at a time, in every permission mode, in the way the surface can ask
+(TUI dialog, terminal prompt in `autorag search`, MCP elicitation, the desktop app's card); when nobody can be asked it is refused. Chat channels deliver to a fixed destination from the config, so the model passes only
+the channel and text; email channels need `to` and `subject`. Secrets are never in the config, only the names of the
+environment variables that hold them; the email channel (`gmail`) names only the address, and its login stays in the OS's protected store. A send is never retried. See `docs/agents/messaging.md`.
+
 ### Excluding local files from the index
 
 `"excludePaths"` in `config.json` lists files or folders (absolute, or relative
 to `workspacePath`) that refresh keeps out of the parsed mirror and MinSync.
 A folder entry excludes everything under it. Removing an entry and running
 `autorag refresh --method minsync` indexes the file again. Excluded sources are
-recorded as `user-excluded` skips, so they are not reported as stale. Jikji
-indexes the source folders directly and is not refreshed here, so AutoRAG also
-drops excluded paths from the `jikji_find` answer pack and from the files Jikji
-hands to the verification step as starting points, at retrieval time; the
-on-disk `.jikji_agent_map.md` stays complete, and direct
+recorded as `user-excluded` skips, so they are not reported as stale. Direct
 file reads remain available.
 
 `status` is model-free and path-opaque. `health` resolves the single model,
@@ -119,9 +121,9 @@ checks credential presence, and normally probes one live completion. If the
 model, authentication, configuration, or indexes are unhealthy, use
 `autorag-setup` rather than guessing private provider details.
 
-MinSync and Jikji should normally be healthy. Answering a question never
-builds or installs them: `autorag refresh` auto-installs both by default and
-builds their indexes incrementally. If they are missing or stale, run a full
+MinSync should normally be healthy. Answering a question never
+builds or installs it: `autorag refresh` auto-installs MinSync by default and
+builds its index incrementally. If it is missing or stale, run a full
 `autorag refresh` or return to setup rather than silently degrading to
 lexical-only search.
 
@@ -178,7 +180,7 @@ rather than only the curated summary.
 - `autorag evidence` is the detailed source/chunk inspection path.
 
 Do not bypass the librarian with ad hoc raw search when the user requested
-AutoRAG. The search loop can use Jikji, MinSync lexical/vector/hybrid retrieval, datasource retrieval, and
+AutoRAG. The search loop can use MinSync lexical/vector/hybrid retrieval, native file-name search, datasource retrieval, and
 direct source reading as appropriate. If search fails because of model,
 provider, auth, or timeout problems, diagnose with `autorag health --json`.
 
@@ -192,7 +194,7 @@ default, OpenRouter), Jev first routes the question:
   keeps its startup model; changes apply to the next `autorag` launch.
 - A request to act on files or folders (move, bulk rename, rename by content,
   convert, sort) is carried out in one tool turn with no retrieval and no
-  verification, and reports every change as old path → new path.
+  verification, and reports what it did.
 - Anything else that needs no retrieval (commit, push, open a PR, run a build)
   is carried out in one tool turn the same way.
 - Private-data questions use local search. Questions about public facts that may
@@ -221,7 +223,7 @@ autorag setup --format json
 autorag status --json
 autorag health --json
 autorag refresh --json
-autorag refresh --method minsync,jikji --json
+autorag refresh --method minsync --json
 autorag watch --once --json
 autorag watch
 autorag refresh --force --json
@@ -268,10 +270,10 @@ most one agent run is in flight across all rules, and an agent rule is
 disabled after 6 runs within 60 seconds (command rules: 20). The run's final
 reply is the `stdout` of its log entry.
 
-Prefer a full refresh so parsed mirrors, MinSync, Jikji, configured
-datasources, and (on Windows) the bundled Everything file-name index stay
+Prefer a full refresh so parsed mirrors, MinSync, configured
+datasources, and native file-name indexes stay
 aligned. `--method` accepts
-`parsed,minsync,datasources,jikji,everything,all`. BM25 is a MinSync retrieval mode, not
+`parsed,minsync,datasources,everything,fsearch,all`. BM25 is a MinSync retrieval mode, not
 a `--method` name. Use `--method` only for deliberate narrowing. Scheduled
 maintenance should use non-daemon `autorag watch --once`, typically every
 1 hour, with the same config used by search and no overlapping runs.

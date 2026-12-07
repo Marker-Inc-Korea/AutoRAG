@@ -53,7 +53,7 @@ Prerequisites:
 
 - Node.js 24+, Bun, and repository dependencies (`bun install --frozen-lockfile`).
 - A bootstrapped corpus root. Bootstrap is explicit; live targets never create one implicitly.
-- MinSync 0.7.5 or newer on `PATH` (the floor and the pinned install are both 0.7.5: `MINSYNC_MIN_VERSION` in `src/minsync/version.ts`, `MINSYNC_VERSION` in `src/minsync/installer.ts`). The runner starts a loopback `inl serve`/`minsync serve` daemon for the run, checks its `/health` endpoint, and stops it afterward. The Docker QA image ships the pinned, sha256-verified `minsync`, so `make e2e-live*` needs nothing on the host. MinSync publishes a Linux x86_64 build only, so that image is `linux/amd64` (the default `QA_PLATFORM`); on an Apple Silicon host it runs under emulation, and building it for arm64 fails for that reason. Keep `MINSYNC_VERSION`/`MINSYNC_SHA256` in `scripts/ci/qa.Dockerfile` in step with `MINSYNC_VERSION` in `src/minsync/installer.ts`.
+- MinSync 0.7.9 or newer on `PATH` (the floor and the pinned install are both 0.7.9: `MINSYNC_MIN_VERSION` in `src/minsync/version.ts`, `MINSYNC_VERSION` in `src/minsync/installer.ts`). The runner starts a loopback `inl serve`/`minsync serve` daemon for the run, checks its `/health` endpoint, and stops it afterward. The Docker QA image ships the pinned, sha256-verified `minsync`, so `make e2e-live*` needs nothing on the host. MinSync publishes a Linux x86_64 build only, so that image is `linux/amd64` (the default `QA_PLATFORM`); on an Apple Silicon host it runs under emulation, and building it for arm64 fails for that reason. Keep `MINSYNC_VERSION`/`MINSYNC_SHA256` in `scripts/ci/qa.Dockerfile` in step with `MINSYNC_VERSION` in `src/minsync/installer.ts`.
 - `OPENAI_API_KEY` and `AUTORAG_OPENAI_API_KEY` unset. Embeddings stay local during live E2E; do not configure a remote `minSync.embedder` endpoint or send corpus text off the machine.
 
 ### Bootstrap
@@ -76,7 +76,7 @@ A warm run compares the persisted fingerprint (runner schema, corpus version and
 
 ### Datasource lanes
 
-With no override, the runner executes the `local` lane, the self-contained `obsidian` vault lane, and every native CLI lane (lazykatok, discrawl, wacrawl, telecrawl, slacrawl, lark, notcrawl, mailcrawl, wombat, hister). `E2E_DATASOURCES` only narrows this default:
+With no override, the runner executes the `local` lane, the self-contained `obsidian` vault lane, and every native CLI lane (lazykatok, discrawl, wacrawl, telecrawl, slacrawl, lark, notcrawl, mailcrawl, wombat, nogon). `E2E_DATASOURCES` only narrows this default:
 
 ```bash
 E2E_DATASOURCES=local make e2e-live-docker E2E_ROOT="$AUTORAG_LIVE_E2E_ROOT"
@@ -88,7 +88,7 @@ The summary separates the core MinSync result (`commandsSummary.core`) from `dat
 
 When validating local-file retrieval changes, run a real semantic query through the shared embedder. The local MinSync backend is the default; a remote embedding service is used only when the operator explicitly configures `minSync.embedder`.
 
-The default path uses MinSync's Qwen3-Embedding-0.6B engine (1024 dimensions; queries carry Qwen3's `Instruct: …\nQuery:` header, passages are raw). Vectors come from a loopback `inl serve` daemon when one answers, otherwise from MinSync's in-process engine. AutoRAG never starts or stops the daemon; `autorag setup` and `autorag status` only report the resolved `embedding.backend` (`daemon`, `in-process`, or `remote`) with its provider, model, and dimension, or why none is alive.
+The default path uses MinSync's Qwen3-Embedding-0.6B engine (1024 dimensions; queries carry Qwen3's `Instruct: …\nQuery:` header, passages are raw). Vectors come from a loopback `inl serve` daemon. When none answers and `minSync.autoInstall` is not `false`, `autorag setup` starts one (`inl serve`, falling back to `minsync serve`) and the shared embedder starts one on demand; `autorag status` only probes. `autorag setup` and `autorag status` report the resolved `embedding.backend` (`daemon` or `remote`) with its provider, model, and dimension, or why none is alive.
 
 Run the isolated experiment. Both AutoRAG variables point inside the temp workspace, so `init --force` cannot reach the shared `~/.autorag`:
 
@@ -114,9 +114,9 @@ The QA gate is not complete until all of the following are observed:
 2. The semantic query returns a hit for the fixture document.
 3. AutoRAG maps that hit to an OS-absolute original `source` path.
 4. `fs.existsSync(source)` and reading `source` both succeed.
-5. The run used a local backend (`daemon` or `in-process`), with no remote `minSync.embedder` endpoint configured.
+5. The run used a local backend (`daemon`), with no remote `minSync.embedder` endpoint configured.
 
-If MinSync is missing, no daemon answers, the in-process engine is absent or fails (`embedder-unavailable`), or MinSync reports a semantic failure, report the exact blocking diagnostic and do not claim live MinSync verification.
+If MinSync is missing, no daemon answers and none can be started (`embedder-unavailable`), or MinSync reports a semantic failure, report the exact blocking diagnostic and do not claim live MinSync verification.
 
 ### Legacy Ollama variant
 
@@ -164,11 +164,11 @@ Each harness uses its CLI's native launch surface; AutoRAG supplies only explici
 | `bun scripts/manual-qa/run-qa-wombat-live.ts` | Real `wombat` + `minsync` in an isolated home: sparse, semantic, and hybrid search, session labels, incremental append, delete, and mirror isolation |
 | `WOMBAT_QA_DATA_DIR=<dir> bun scripts/manual-qa/run-qa-wombat-real-sessions.ts [--jev]` | The operator's real coding-agent sessions, indexed into an isolated data dir and searched through the agent |
 | `WOMBAT_QA_DATA_DIR=<dir copy> bun scripts/manual-qa/run-qa-wombat-agent-filter.ts` | The per-search `agents` filter against a copy of a real wombat data dir: the ids the tool offers match the index, one and several agents return only theirs, an unknown id is refused with the real ids, and a connector's agent list is never widened |
-| `bun scripts/manual-qa/run-qa-hister-live.ts` | The Hister browser-history datasource against a real Hister install |
+| `bun scripts/manual-qa/run-qa-nogon-live.ts` | The Nogon browser-history datasource against a real Nogon install |
 | `bun scripts/manual-qa/run-qa-datasource-aliases.ts` | Universal alias registration plus all-channel and channel-allowlisted chat retrieval |
 | `bun scripts/manual-qa/run-qa-cloud-mount-live.ts`, `run-qa-network-mount-live.ts` | Opt-in cloud-mount and network-mount lanes (macOS mounts a throwaway folder; Windows uses a synthetic provider) |
 | `bunx vitest run test/datasource/embedding-env.test.ts` | The real child-process boundary for mailcrawl and lazykatok on the shared embedder: provider/URL/model/dimension env, remote key hand-over and egress opt-in |
-| `bunx vitest run test/datasource/skills/wacrawl.test.ts` (also `telecrawl`, `slacrawl`, `notcrawl`, `lark`, `obsidian`, `mailcrawl`, `github-gist`, `hister`, `wombat`) | Real child-process boundaries with deterministic fake executables: argv, JSON parsing, env isolation, missing binary, malformed output, indexing, retrieval |
+| `bunx vitest run test/datasource/skills/wacrawl.test.ts` (also `telecrawl`, `slacrawl`, `notcrawl`, `lark`, `obsidian`, `mailcrawl`, `github-gist`, `nogon`, `wombat`) | Real child-process boundaries with deterministic fake executables: argv, JSON parsing, env isolation, missing binary, malformed output, indexing, retrieval |
 
 WhatsApp, Telegram, Slack, and Notion are verified against deterministic fake crawler executables that exercise the actual spawn/stdout/stderr contract without private data. For a live check, install the crawler, grant its documented access, configure `datasources.<name>`, then run `autorag refresh --method datasources`. Set `datasources.slack.connector.configPath` / `datasources.notion.connector.configPath` for the slacrawl and notcrawl configs.
 

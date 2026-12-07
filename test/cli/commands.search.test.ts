@@ -226,18 +226,18 @@ describe("runSearch", () => {
 		expect(JSON.parse(stdout[0]).answer).toBe("[1] answer");
 	});
 
-	it("runs ungated by default, since nobody is there to approve, and honours an explicit mode", async () => {
+	it("defaults to readonly permission mode and honours an explicit override", async () => {
 		const modes: unknown[] = [];
 		const factory = (options: { permissionMode?: unknown }) => {
 			modes.push(options.permissionMode);
 			return completeStream();
 		};
 		await runSearch(context(["query"]).ctx, { modelResolver: () => ({ model: model() }), agentFactory: factory });
-		await runSearch(context(["query"], { "permission-mode": "ask" }).ctx, {
+		await runSearch(context(["query"], { "permission-mode": "full" }).ctx, {
 			modelResolver: () => ({ model: model() }),
 			agentFactory: factory,
 		});
-		expect(modes).toEqual(["full", "ask"]);
+		expect(modes).toEqual(["readonly", "full"]);
 	});
 
 	it("forwards retrieval options", async () => {
@@ -250,6 +250,38 @@ describe("runSearch", () => {
 				}),
 		});
 		expect(options).toMatchObject({ topK: 3, scope: "/docs" });
+	});
+
+	it("forwards --mode to routeOverride (and leaves routeOverride unset for auto)", async () => {
+		const seen: unknown[] = [];
+		const factory = () =>
+			completeStream(response, (received) => {
+				seen.push(received);
+			});
+
+		expect(await runSearch(context(["q"]).ctx, { agentFactory: factory })).toBe(0);
+		expect(await runSearch(context(["q"], { mode: "auto" }).ctx, { agentFactory: factory })).toBe(0);
+		expect(await runSearch(context(["q"], { mode: "organize" }).ctx, { agentFactory: factory })).toBe(0);
+		expect(await runSearch(context(["q"], { mode: "find" }).ctx, { agentFactory: factory })).toBe(0);
+		expect(await runSearch(context(["q"], { mode: "automate" }).ctx, { agentFactory: factory })).toBe(0);
+		expect(await runSearch(context(["q"], { mode: "extra" }).ctx, { agentFactory: factory })).toBe(0);
+
+		expect(seen).toEqual([
+			{},
+			{},
+			{ routeOverride: "organize" },
+			{ routeOverride: "local" },
+			{ routeOverride: "config" },
+			{ routeOverride: "extra" },
+		]);
+	});
+
+	it("exits 2 for an invalid --mode value before constructing the agent", async () => {
+		const factory = vi.fn(() => completeStream());
+		const { ctx, stderr } = context(["q"], { mode: "bogus" });
+		expect(await runSearch(ctx, { agentFactory: factory })).toBe(2);
+		expect(factory).not.toHaveBeenCalled();
+		expect(stderr.join("\n")).toContain("Invalid route mode");
 	});
 
 	it("renders progress events before the final response", async () => {
@@ -457,7 +489,6 @@ describe("autorag lite retrieve", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				jikji: false,
 				everything: false,
 				fsearch: false,
 			}),
@@ -501,7 +532,6 @@ describe("autorag lite retrieve", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				jikji: false,
 				everything: false,
 				fsearch: false,
 			}),
@@ -515,5 +545,25 @@ describe("autorag lite retrieve", () => {
 		} finally {
 			vi.restoreAllMocks();
 		}
+	});
+});
+
+describe("autorag search: send_message approval", () => {
+	it("hands the agent a terminal approver when a person is at the terminal, and none when piped", async () => {
+		const run = async (interactive: boolean) => {
+			let approveSend: unknown;
+			const { ctx } = context(["tell ops"]);
+			await runSearch(ctx, {
+				isInteractive: () => interactive,
+				agentFactory: (options) => {
+					approveSend = options.approveSend;
+					return completeStream();
+				},
+				releaseEmbedders: async () => {},
+			});
+			return approveSend;
+		};
+		expect(typeof (await run(true))).toBe("function");
+		expect(await run(false)).toBeUndefined();
 	});
 });

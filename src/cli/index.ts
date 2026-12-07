@@ -9,6 +9,8 @@ import type { CommandContext } from "./commands/types.ts";
 import { renderError } from "./output.ts";
 import { readPackageVersion } from "./version.ts";
 
+const DEPRECATED_FLAG_ALIASES: Readonly<Record<string, string>> = { "sync-hister": "sync-nogon" };
+
 const BOOLEAN_FLAGS = new Set([
 	"json",
 	"debug",
@@ -28,6 +30,10 @@ const BOOLEAN_FLAGS = new Set([
 	"whatsapp",
 	"telegram",
 	"discord",
+	"sync-nogon",
+	"draft",
+	"logout",
+	"no-browser",
 	"sync-hister",
 ]);
 const VALUE_FLAGS = new Set([
@@ -69,12 +75,16 @@ const VALUE_FLAGS = new Set([
 	"profile",
 	"format",
 	"provider",
+	"search",
 	"fast-thinking",
 	"final-thinking",
 	"permission-mode",
+	"mode",
 	"whatsapp-group",
 	"event",
 	"connection",
+	"email",
+	"client-json",
 ]);
 
 const COMMANDS = [
@@ -96,6 +106,7 @@ const COMMANDS = [
 	"update-check",
 	"automate",
 	"attachments",
+	"connect",
 ] as const;
 type CommandName = (typeof COMMANDS)[number];
 
@@ -137,6 +148,7 @@ Commands:
   duplicates [DIR]     Scan exact/near duplicate document families; never deletes files
   attachments [status|download]
                        Show or fill the Discord attachments folder (--connection NAME)
+  connect gmail        Log in to Gmail with Google in your browser; the agent can then send mail (--email ADDRESS)
   tui                  Open an interactive Pi-powered librarian terminal UI
                        (--whatsapp [--whatsapp-group JID]: also take questions from WhatsApp)
   models list          List chat models from the pi runtime (--provider ID --available)
@@ -145,7 +157,7 @@ Commands:
 
 Setup:
   autorag init --search-paths /path/to/docs,/path/to/notes   # choose folders
-  autorag refresh                                            # parsed + MinSync + datasources + Jikji
+  autorag refresh                                            # parsed + MinSync + datasources + name search
   autorag watch --once                                       # single index refresh tick (cron)
   autorag search "your question"                             # curated answer
 
@@ -157,14 +169,14 @@ Global flags:
   --languages <csv>    OCR/parser languages (also AUTORAG_LANGUAGES)
   --model-provider <name>  Override the model provider
   --model-id <id>          Override the model
-  --permission-mode <m>    Approval gate for file changes by the agent: auto (default; full for search and bridged tui), ask, full
+  --permission-mode <m>    Disk permission mode for the agent: readonly (default; OS-level read-only), full
   --once               For watch: run one refresh tick and exit (for cron)
   --immediate          For watch: refresh once before reading fs events (default true)
   --debounce-ms <n>    For watch: debounce milliseconds for fs events (default 1500)
   --power <any|ac>     For watch: with ac, index only while plugged in (overrides refresh.schedule.power)
   --window <HH:MM-HH:MM>    For watch: index only inside this local-time window (repeatable)
   --days <csv>         For watch: index only on these weekdays (mon,tue,...)
-  --method <csv>       For refresh/index: minsync,parsed,datasources,jikji,everything,fsearch,all
+  --method <csv>       For refresh/index: minsync,parsed,datasources,everything,fsearch,all
   --skip-probes        For health: skip the network completion probe (auth checks still run)
   --timeout-ms <n>     For health: per-probe timeout in ms (default 10000)
   --version, -V        Print the package version
@@ -198,7 +210,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs | { error: string
 			return { error: `Unknown flag: --${key}` };
 		}
 		if (eq === -1 && BOOLEAN_FLAGS.has(key)) {
-			flags[key] = true;
+			flags[DEPRECATED_FLAG_ALIASES[key] ?? key] = true;
 			continue;
 		}
 		const value = eq === -1 ? argv[++i] : body.slice(eq + 1);
@@ -297,6 +309,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		case "automate": {
 			return runAutomate(ctx);
 		}
+		case "connect": {
+			const { runConnect } = await import("./commands/connect.ts");
+			return runConnect(ctx);
+		}
 		case "attachments": {
 			const { runAttachments } = await import("./commands/attachments.ts");
 			return runAttachments(ctx);
@@ -321,7 +337,6 @@ export async function main(argv: readonly string[]): Promise<number> {
 	}
 	if (flags.help === true || command === undefined || command === "help") {
 		if (command === "lite") {
-			// Defer to lite dispatch for subcommand-specific help.
 		} else {
 			process.stdout.write(commandUsage(command) ?? USAGE);
 			return 0;
@@ -350,9 +365,6 @@ export async function main(argv: readonly string[]): Promise<number> {
 		process.stderr.write(`${renderError(error, { json, debug })}\n`);
 		return 1;
 	} finally {
-		// MinSync's in-process model runs native threads that would keep the process alive after its answer
-		// is on stdout. Unload it here, where every command is covered; an `inl serve` daemon is its own
-		// process and is left to stop itself when idle.
 		await releaseEmbedders();
 	}
 }

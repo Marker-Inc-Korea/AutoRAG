@@ -89,7 +89,6 @@ describe.skipIf(!LIVE)("decision-model check over OpenRouter", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				jikji: false,
 				memoryEmbedder: false,
 				jev: { backend: "openrouter" },
 			});

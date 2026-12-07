@@ -2,6 +2,7 @@ import { normalizeSessionEvidenceRef, type RetrievalMemory, type SessionEvidence
 import type { RetrievalResult } from "../retrieval/types.ts";
 import type { Revision } from "./answer-revision.ts";
 import { assertResultsMappingOneToOne, formatCitationList, stripUnresolvedCitations } from "./citations.ts";
+import type { ImageGenerationProgressEvent } from "./image-generation-tool.ts";
 import type { AutoRAGMappingEntry, AutoRAGResultsDetails } from "./results.ts";
 
 export type SearchDocumentWarning = "empty-query";
@@ -20,6 +21,7 @@ export type SearchDocumentDiagnosticCode =
 	| "unknown-warning"
 	| "caller-tool-dropped"
 	| "minsync-staging-excluded"
+	| "minsync-staging-failed"
 	| "minsync-file-skipped"
 	| "minsync-sync-failed"
 	| "minsync-lock-held"
@@ -45,6 +47,9 @@ export type SearchDocumentDiagnosticCode =
 	| "cloud-placeholder-skipped"
 	| "cloud-evict-failed"
 	| "cloud-fingerprint-failed"
+	| "visual-render-failed"
+	| "visual-gate-failed"
+	| "visual-extract-failed"
 	| "pdf-extract-thin"
 	| "retrieval-method-failed"
 	| "retrieval-source-missing"
@@ -52,12 +57,6 @@ export type SearchDocumentDiagnosticCode =
 	| "time-window-ceiling"
 	| "rerank-failed"
 	| "rerank-disabled"
-	| "jikji-unavailable"
-	| "jikji-prepare-failed"
-	| "jikji-cloud-root-skipped"
-	| "jikji-find-failed"
-	| "jikji-discover-failed"
-	| "jikji-unsupported-version"
 	| "everything-index-failed"
 	| "fsearch-index-failed"
 	| "fsearch-binary-missing"
@@ -117,6 +116,12 @@ export interface SearchDocumentEvidence {
 	readonly pageStart?: number;
 	/** Last page of the chunk. */
 	readonly pageEnd?: number;
+	/** Start time in seconds for an audio or video window hit. */
+	readonly startSec?: number;
+	/** End time in seconds for an audio or video window hit. */
+	readonly endSec?: number;
+	/** Whether the hit is an audio or video window. */
+	readonly mediaKind?: "audio" | "video";
 	/** Article or heading the chunk sits in. */
 	readonly section?: string;
 }
@@ -192,6 +197,10 @@ export type SearchDocumentsStreamEvent =
 			readonly text: string;
 	  }
 	| {
+			readonly type: "image-generation";
+			readonly event: ImageGenerationProgressEvent;
+	  }
+	| {
 			/**
 			 * Immediate first answer from the minimal-thinking fast phase. Always
 			 * yielded before `complete` when the two-phase flow produced one; the
@@ -264,6 +273,9 @@ function toSearchResults(
 			...(evidence.lineEnd !== undefined ? { lineEnd: evidence.lineEnd } : {}),
 			...(evidence.pageStart !== undefined ? { pageStart: evidence.pageStart } : {}),
 			...(evidence.pageEnd !== undefined ? { pageEnd: evidence.pageEnd } : {}),
+			...(evidence.startSec !== undefined ? { startSec: evidence.startSec } : {}),
+			...(evidence.endSec !== undefined ? { endSec: evidence.endSec } : {}),
+			...(evidence.mediaKind !== undefined ? { mediaKind: evidence.mediaKind } : {}),
 			...(evidence.section !== undefined ? { section: evidence.section } : {}),
 		})),
 		...(result.confidence !== undefined ? { confidence: confidenceFrom(result.confidence) } : {}),
@@ -337,6 +349,9 @@ export function normalizeEntryEvidenceRefs(entry: AutoRAGMappingEntry): SessionE
 			...(ref.lineEnd !== undefined ? { lineEnd: ref.lineEnd } : {}),
 			...(ref.pageStart !== undefined ? { pageStart: ref.pageStart } : {}),
 			...(ref.pageEnd !== undefined ? { pageEnd: ref.pageEnd } : {}),
+			...(ref.startSec !== undefined ? { startSec: ref.startSec } : {}),
+			...(ref.endSec !== undefined ? { endSec: ref.endSec } : {}),
+			...(ref.mediaKind !== undefined ? { mediaKind: ref.mediaKind } : {}),
 			...(ref.section !== undefined ? { section: ref.section } : {}),
 			...(ref.confidence !== undefined ? { confidence: ref.confidence } : {}),
 		});

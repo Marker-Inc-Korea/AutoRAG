@@ -1,12 +1,3 @@
-/**
- * `@autorag/librarian/profiles`: agent profiles for helper features.
- *
- * A profile is a system prompt, a tool set, and a thinking level; the factory turns
- * one into a plain in-memory pi session on the AutoRAG agent's own model and
- * credentials. The desktop app's smart indexing and file-triggered automations
- * are built on it. No profile session touches AutoRAG's retrieval memory.
- */
-
 export type { WebFetchToolOptions } from "./agent/web-fetch-tool.ts";
 export type { WebSearchToolOptions } from "./agent/web-search-tool.ts";
 export {

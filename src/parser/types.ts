@@ -4,13 +4,13 @@ export interface ParseInput {
 	readonly virtualPath: string;
 	readonly sourcePath?: string;
 	readonly bytes: Uint8Array;
+	readonly sizeBytes?: number;
 }
 
 export interface ParseOutput {
 	readonly markdown: string;
 	readonly metadata?: Readonly<Record<string, unknown>>;
 	readonly diagnostics?: readonly ParseDiagnostic[];
-	/** Where each page of a paged document (PDF, HWP/HWPX, PPTX) sits in `markdown`; absent for formats without pages. */
 	readonly pages?: ParsedPages;
 }
 
@@ -25,11 +25,8 @@ export interface ParseDiagnostic {
 export abstract class Parser {
 	abstract readonly name: string;
 	abstract readonly extensions: readonly string[];
-	/**
-	 * Processing revision used by the durable parse stage and per-file failure skips.
-	 * Bump whenever parse behavior changes, including an engine dependency upgrade.
-	 */
 	readonly version: string = "1";
+	readonly readsBytes: boolean = true;
 
 	abstract parse(input: ParseInput): Promise<ParseOutput>;
 }

@@ -12,7 +12,7 @@ The CLI and the TypeScript API read one JSON config file per run — by default 
 For a given setting, the first source that supplies a value wins:
 
 1. **Command-line flag** (`--search-paths`, `--workspace`, `--memory-path`, `--languages`, `--permission-mode`, `--model-provider`/`--model-id`).
-2. **Environment variable** (`AUTORAG_SEARCH_PATHS`, `AUTORAG_WORKSPACE`, `AUTORAG_MEMORY_PATH`, `AUTORAG_LANGUAGES`, `AUTORAG_PERMISSION_MODE`, `AUTORAG_MODEL_PROVIDER`/`AUTORAG_MODEL_ID`).
+2. **Environment variable** (`AUTORAG_REDACT_SECRETS`, `AUTORAG_SEARCH_PATHS`, `AUTORAG_WORKSPACE`, `AUTORAG_MEMORY_PATH`, `AUTORAG_LANGUAGES`, `AUTORAG_PERMISSION_MODE`, `AUTORAG_MODEL_PROVIDER`/`AUTORAG_MODEL_ID`).
 3. **Config file**.
 4. **Built-in default**.
 
@@ -29,13 +29,12 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `languages` | `string[]` | `["ko","en"]` | OCR and parser languages |
 | `model` | `AgentModelConfig` | none | Librarian chat model (see below) |
 | `minSync` | object \| `false` | `{enabled:true,autoInstall:true}` | MinSync indexing. `false` and `enabled:false` are rejected — MinSync is required |
-| `jikji` | object \| `false` | `{}` | Jikji find-first discovery; `false` disables |
 | `everything` | object \| `false` | enabled on Windows | Windows-only Everything file-name search; `false` disables |
 | `fsearch` | object \| `false` | enabled on macOS/Linux | `fsearch-cli` file-name search; `false` disables |
 | `webSearch` | object | enabled | `web_search` + `web_fetch` tools |
 | `jev` | object | `{backend:<default>}` | The required decision model |
 | `queryDecomposition` | object \| `false` | `{model:<default>}` | Question decomposition; `false` lets the session model decompose |
-| `permissionMode` | `"auto"` \| `"ask"` \| `"full"` | `"auto"` | Approval gate for file changes by the agent |
+| `permissionMode` | `"readonly"` \| `"full"` | `"readonly"` | Disk permission mode (`readonly`: OS-sandboxed read-only; `full`: read/write) |
 | `rerank` | object \| `false` | absent (off) | Post-merge reranking; opt-in |
 | `rankingLog` | `boolean` | `true` | `false` stops writing the learning-to-rank log beside the memory file |
 | `ltr` | object | absent (off) | Opt-in learning-to-rank serving and retraining (see below) |
@@ -46,6 +45,7 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `excludePaths` | `string[]` | `[]` | Files/dirs (absolute or workspace-relative, or a glob) omitted from local indexing |
 | `limits` | object | shipped defaults | Hard caps on retrieval, prefetch, and candidate lists |
 | `refresh` | object | shipped defaults | Refresh limits, retry tuning, and the watch schedule |
+| `privacy` | object | `{}` | Secret masking. Off for the CLI, TUI and app; on for the MCP server (see below) |
 | `datasources` | object | `{}` | Datasource skills: name → config or `boolean` |
 
 ### model
@@ -97,7 +97,7 @@ The decision model is required; an absent section or `{}` uses the default backe
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `backend` | `string` | `dazzi` \| `openrouter` | `dazzi`, a pi provider with decision models (`openrouter`, `openai`, `typesafe`, `vercel-ai-gateway`, `cloudflare-workers-ai`, `opencode`), or `sllm` |
+| `backend` | `string` | `dazzi` \| `openrouter` | `dazzi`, a pi provider with decision models (`openrouter`, `openai`, `typesafe`, `vercel-ai-gateway`, `cloudflare-workers-ai`, `opencode`, `bivia`), or `sllm` |
 | `model` | `string` | backend default | Decision model id within the backend. Not valid with `backend:"sllm"` |
 | `confidenceThreshold` | number 0–1 | per-source | Escalate verdicts below this confidence |
 | `sllm.model` | `AgentModelConfig` | decomposition model | The small chat LLM used with `backend:"sllm"` or as the fallback |
@@ -177,10 +177,8 @@ The default chain is credential-free: model-native providers reuse the agent's o
 | `minSyncTopK` | integer > 0 | shipped | MinSync result cap |
 | `minSyncScopedQueryTopK` | integer > 0 | shipped | MinSync cap for a scoped query |
 | `toolDescriptionInstanceScopes` | integer > 0 | shipped | Instance scopes listed per tool description |
-| `prefetch.jikjiTopK` | integer > 0 | shipped | Jikji prefetch cap |
 | `prefetch.minSyncTopK` | integer > 0 | shipped | MinSync prefetch cap |
 | `prefetch.datasourceTopK` | integer > 0 | shipped | Datasource prefetch cap |
-| `prefetch.jikjiPathLimit` | integer > 0 | shipped | Jikji path cap |
 | `prefetch.sectionLimit` | integer > 0 | shipped | Section cap |
 | `recordCut.enabled` | `boolean` | shipped | Toggle record cutting |
 | `recordCut.depth` | integer 1–max | shipped | Fusion depth |
@@ -207,6 +205,23 @@ Unknown `limits.*` keys are rejected.
 | `schedule` | object | — | Watch schedule: `{ power, windows, days }` (see [Scheduling and exclusions](../indexing/scheduling-and-exclusions.md)) |
 
 `refresh.schedule` drives `autorag watch`; the `--power`/`--window`/`--days` flags override it. Invalid schedule values raise a `ConfigError` carrying the underlying validation message.
+
+### privacy
+
+Masks API keys, passwords, tokens and one-time codes, replacing each with `[REDACTED:<rule>]` (for example
+`[REDACTED:github-token]`). Surrounding text such as the key name is kept. Scanning every chunk costs indexing and
+query time, so it is off unless you turn it on, except where text leaves for a remote agent.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `redact` | `boolean` | `false` | Mask for the CLI, TUI, library and desktop app: what the parsed mirror and connector chunks store, and what goes to a model (chat, embedding, rerank, decision, visual parsing) |
+| `redactMcp` | `boolean` | `true` | Mask what the MCP server returns to a remote agent, and what the server process itself indexes or sends to a model |
+
+`AUTORAG_REDACT_SECRETS=1` (or `true`, `on`) forces masking on and `=0` (or `false`, `off`) forces it off, for every surface,
+ahead of the file. Turning masking on or off re-parses the parsed mirror once, because the stored markdown changes.
+
+Text is masked, not pixels. A page image sent to a vision model (`visualParse`) leaves as is; only the text read from it
+is masked afterwards. Use a local vision model if the images themselves must not leave the machine.
 
 ### parserOptions
 
@@ -283,7 +298,6 @@ Secrets never appear in the config: a connector references a credential by envir
     }
   },
 
-  "jikji": { "autoInstall": true, "timeoutMs": 60000 },
   "everything": { "enabled": true },
   "fsearch": { "enabled": true, "watch": true },
   "webSearch": { "enabled": true, "provider": "auto", "timeoutSeconds": 60 },
@@ -296,7 +310,7 @@ Secrets never appear in the config: a connector references a credential by envir
     "apiKeyEnv": "OPENROUTER_API_KEY",
     "topN": 25
   },
-  "permissionMode": "auto",
+  "permissionMode": "readonly",
 
   "parserOptions": { "ocr": { "enabled": false }, "fileTimeoutMs": 120000 },
 
@@ -324,7 +338,7 @@ Malformed config fails fast with a `ConfigError`; the command exits `2`. Unknown
 - ``Config field 'excludePaths' must be a non-empty string array``.
 - `MinSync is required and cannot be disabled; remove `minSync: false` / `minSync.enabled: false` from the config.`
 - `jev.enabled is no longer supported: ...` — the old `enabled` switch was removed; the decision model is required.
-- `--permission-mode must be one of: ask, auto, full`.
+- `--permission-mode must be one of: readonly, full`.
 - `rerank.provider must be one of: openrouter, dazzi`.
 
 ::: warning **Secrets**

@@ -1,13 +1,4 @@
-/**
- * Google's server-rendered search results page (the `udm=14` "Web" tab
- * variant), scraped via browser-profiled fetch with a headless-browser
- * fallback. Google blocks automated requests aggressively, so the provider
- * detects traffic challenges and JavaScript challenges and surfaces them as
- * provider-tagged 429s so the chain advances to the next engine.
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT)
- * `packages/coding-agent/src/web/search/providers/google.ts`.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 
 import { decodeHtmlEntities } from "../../entities.ts";
 import type { LoadedHtmlPage } from "../browser-page.ts";
@@ -117,7 +108,6 @@ function parseHtmlResults(html: string): ParsedResult[] {
 	for (const headingMatch of html.matchAll(headingRe)) {
 		const headingHtml = headingMatch[1];
 		const headingEnd = headingMatch.index + headingMatch[0].length;
-		// Find the enclosing anchor by looking backwards from the h3
 		const beforeHtml = html.slice(0, headingMatch.index);
 		const anchorMatch = /<a\b[^>]*\bhref="([^"]+)"[^>]*>\s*$/i.exec(beforeHtml.slice(beforeHtml.lastIndexOf("<a ")));
 		if (!anchorMatch) continue;
@@ -125,7 +115,6 @@ function parseHtmlResults(html: string): ParsedResult[] {
 		if (!url) continue;
 		const title = normalizeText(decodeHtmlText(headingHtml));
 		if (!title) continue;
-		// Find the enclosing result container for snippet extraction
 		const afterHtml = html.slice(headingEnd);
 		const containerMatch =
 			/([\s\S]*?)(?=<h3\b|<\/div>\s*<div\b[^>]*\bclass="[^"]*\b(MjjYud|tF2Cxc|Gx5Zad)\b|$)/i.exec(afterHtml);
@@ -208,7 +197,6 @@ async function callGoogleHtml(params: SearchParams, numResults: number): Promise
 	return page.html;
 }
 
-/** Execute a Google web search with fetch-first loading and a headless-browser fallback. */
 export async function searchGoogle(params: SearchParams): Promise<SearchResponse> {
 	const numResults = clampNumResults(params.numSearchResults ?? params.limit, DEFAULT_NUM_RESULTS, MAX_NUM_RESULTS);
 	const html = await callGoogleHtml(params, numResults);
@@ -226,7 +214,6 @@ export async function searchGoogle(params: SearchParams): Promise<SearchResponse
 	return { provider: "google", sources };
 }
 
-/** Fetch-first Google Search provider with a headless-browser fallback; no API key is required. */
 export class GoogleProvider extends SearchProvider {
 	readonly id = "google" as SearchProviderId;
 	readonly label = "Google";

@@ -1,15 +1,11 @@
 import { Type } from "typebox";
 import {
-	ANSWER_BULLET_RULE,
-	ANSWER_CITATION_RULE,
 	ANSWER_DELIVERABLE_RULE,
 	ANSWER_EMPHASIS_RULE,
 	ANSWER_IMAGE_EMBED_RULE,
 	ANSWER_LANGUAGE_RULE,
 	ANSWER_LEAD_RULE,
-	ANSWER_RELEVANCE_RULE,
 	ANSWER_UNCERTAINTY_RULE,
-	ANSWER_UNCONFIRMED_FINAL_RULE,
 } from "./answer-guidelines.ts";
 
 const evidenceRefSchema = Type.Object({
@@ -38,6 +34,11 @@ const evidenceRefSchema = Type.Object({
 	pageEnd: Type.Optional(
 		Type.Integer({ description: "Last page of the chunk, if the parser measured one", minimum: 1 }),
 	),
+	startSec: Type.Optional(
+		Type.Number({ description: "Start time in seconds for an audio or video window", minimum: 0 }),
+	),
+	endSec: Type.Optional(Type.Number({ description: "End time in seconds for an audio or video window", minimum: 0 })),
+	mediaKind: Type.Optional(Type.Union([Type.Literal("audio"), Type.Literal("video")])),
 	section: Type.Optional(
 		Type.String({ description: "Article or heading the chunk sits in, if known", maxLength: 120 }),
 	),
@@ -45,9 +46,8 @@ const evidenceRefSchema = Type.Object({
 });
 
 const answerSchema = Type.String({
-	description: `Answer for the caller. Unless the user explicitly requests otherwise, provide at most 5 bullet points (plus optional explanation) and answer directly; reference results by bracketed number (e.g. [1], [2]) without file paths or raw chunk text, except the image-embed exception below. ${ANSWER_LEAD_RULE} ${ANSWER_BULLET_RULE} ${ANSWER_EMPHASIS_RULE} ${ANSWER_LANGUAGE_RULE} ${ANSWER_UNCERTAINTY_RULE} ${ANSWER_RELEVANCE_RULE} ${ANSWER_UNCONFIRMED_FINAL_RULE} ${ANSWER_DELIVERABLE_RULE} ${ANSWER_CITATION_RULE} ${ANSWER_IMAGE_EMBED_RULE}`,
+	description: `Direct answer for the caller citing results by bracketed number ([1], [2]). ${ANSWER_LEAD_RULE} ${ANSWER_EMPHASIS_RULE} ${ANSWER_LANGUAGE_RULE} ${ANSWER_DELIVERABLE_RULE} ${ANSWER_IMAGE_EMBED_RULE} ${ANSWER_UNCERTAINTY_RULE}`,
 });
-
 const warningsSchema = Type.Optional(
 	Type.Array(Type.String(), { description: "Optional warnings about this result set" }),
 );
@@ -63,20 +63,15 @@ const curatedResultFields = {
 			lineEnd: Type.Optional(Type.Integer({ description: "Last line of the excerpt, if known" })),
 			pageStart: Type.Optional(Type.Integer({ description: "First page of the excerpt, if known", minimum: 1 })),
 			pageEnd: Type.Optional(Type.Integer({ description: "Last page of the excerpt, if known", minimum: 1 })),
+			startSec: Type.Optional(Type.Number({ description: "Start time in seconds for a media window", minimum: 0 })),
+			endSec: Type.Optional(Type.Number({ description: "End time in seconds for a media window", minimum: 0 })),
+			mediaKind: Type.Optional(Type.Union([Type.Literal("audio"), Type.Literal("video")])),
 			section: Type.Optional(Type.String({ description: "Article or heading the excerpt sits in, if known" })),
 		}),
 	),
 	confidence: Type.Number({ description: "Confidence in this result, 0..1", minimum: 0, maximum: 1 }),
 };
 
-/**
- * Report schema with the explicit number -> source mapping. This is the
- * persisted/typed shape and the input contract of `autorag report` and the MCP
- * report tool, where an external agent curated the evidence and no harness
- * ledger exists. The librarian itself never produces this shape from the
- * model: it writes a plain answer and the harness derives the results from the
- * evidence ids the answer cites.
- */
 export const reportSchema = Type.Object({
 	answer: answerSchema,
 	results: Type.Array(Type.Object(curatedResultFields), { description: "Numbered curated knowledge units." }),
@@ -100,13 +95,12 @@ export const reportSchema = Type.Object({
 export interface AutoRAGEmittedEvidence {
 	readonly excerpt: string;
 	readonly lineNumber?: number;
-	/** Last line of the chunk; with {@link lineNumber} the exact range in the parsed document. */
 	readonly lineEnd?: number;
-	/** First page of the chunk, measured by the parser for a document with real pages. */
 	readonly pageStart?: number;
-	/** Last page of the chunk; differs from {@link pageStart} when the chunk spans a page break. */
 	readonly pageEnd?: number;
-	/** Article or heading the chunk sits in. */
+	readonly startSec?: number;
+	readonly endSec?: number;
+	readonly mediaKind?: "audio" | "video";
 	readonly section?: string;
 }
 
@@ -115,7 +109,6 @@ export interface AutoRAGEmittedResult {
 	readonly title: string;
 	readonly summary: string;
 	readonly evidence: readonly AutoRAGEmittedEvidence[];
-	/** Absent for results the harness derived from cited evidence: nothing measured a confidence. */
 	readonly confidence?: number;
 }
 
@@ -130,6 +123,9 @@ export interface AutoRAGEvidenceRef {
 	readonly lineEnd?: number;
 	readonly pageStart?: number;
 	readonly pageEnd?: number;
+	readonly startSec?: number;
+	readonly endSec?: number;
+	readonly mediaKind?: "audio" | "video";
 	readonly section?: string;
 	readonly stableEvidenceId?: string;
 	readonly retrieverMix?: readonly string[];

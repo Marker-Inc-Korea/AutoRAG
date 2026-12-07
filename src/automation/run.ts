@@ -16,6 +16,7 @@ export interface AutomationRunRecord {
 	readonly startedAt: string;
 	readonly durationMs: number;
 	readonly eventCount: number;
+	readonly files?: readonly AutomationEvent[];
 	readonly filesOverflow: boolean;
 	readonly exitCode: number | null;
 	readonly signal: NodeJS.Signals | null;
@@ -28,7 +29,6 @@ export interface AutomationRunRecord {
 export interface RunAutomationOptions {
 	readonly home?: string;
 	readonly env?: NodeJS.ProcessEnv;
-	/** Override `[nodePath, cliEntry]` used when `run[0] === "autorag"`. */
 	readonly selfCommand?: readonly string[];
 }
 
@@ -43,9 +43,7 @@ export function appendAutomationRunLog(home: string, record: AutomationRunRecord
 		if (existsSync(logPath) && statSync(logPath).size >= MAX_LOG_FILE_BYTES) {
 			renameSync(logPath, `${logPath}.1`);
 		}
-	} catch {
-		// Best-effort rotation; still append the run record below.
-	}
+	} catch {}
 	appendFileSync(logPath, `${JSON.stringify(record)}\n`, "utf8");
 }
 
@@ -62,12 +60,6 @@ export function readLastAutomationRun(home: string, id: string): AutomationRunRe
 	}
 }
 
-/**
- * `[runtime, cliEntry]` for this AutoRAG install, found by walking up from this
- * module to the package root. `process.argv[1]` is not used: inside the MCP
- * server or a library host it is not the AutoRAG CLI. Bundled installs run
- * `dist/cli/index.js`; a source checkout without a build runs the TypeScript entry.
- */
 export function autoragCliCommand(): readonly string[] {
 	let dir = dirname(fileURLToPath(import.meta.url));
 	for (let depth = 0; depth < 6; depth += 1) {
@@ -139,6 +131,10 @@ export async function runAutomation(
 	let timedOut = false;
 	let settled = false;
 
+	const recordedFiles: readonly AutomationEvent[] = events
+		.slice(0, AUTOMATION_MAX_APPEND_FILES)
+		.map((ev) => ({ type: ev.type, path: ev.path }));
+
 	const finish = (exitCode: number | null, signal: NodeJS.Signals | null, error?: string): void => {
 		if (settled) return;
 		settled = true;
@@ -148,6 +144,7 @@ export async function runAutomation(
 			startedAt,
 			durationMs: Math.max(0, Date.now() - startedAtMs),
 			eventCount: events.length,
+			...(recordedFiles.length > 0 ? { files: recordedFiles } : {}),
 			filesOverflow,
 			exitCode: timedOut ? null : exitCode,
 			signal,
@@ -180,9 +177,7 @@ export async function runAutomation(
 	child.stderr.on("data", (chunk: Buffer) => {
 		stderr = appendBounded(stderr, chunk);
 	});
-	child.stdin.on("error", () => {
-		// Child exited without reading stdin (EPIPE / ERR_STREAM_DESTROYED).
-	});
+	child.stdin.on("error", () => {});
 	child.stdin.end(`${JSON.stringify(events)}\n`);
 
 	child.on("error", (err) => {

@@ -45,7 +45,7 @@ Check `--config`, `AUTORAG_CONFIG`, `$AUTORAG_HOME/config.json`, or
 
 - `searchPaths`, `workspacePath`, and `memoryPath`
 - `model.provider`, `model.id`, `model.api`, `model.baseUrl`, `model.apiKeyEnv`
-- `bm25`, `minSync`, and `jikji`
+- `bm25` and `minSync`
 - `limits` (retrieval, baseline-prefetch, and model-facing candidate caps)
 - `datasources` and `ui`
 
@@ -66,8 +66,8 @@ than latency.
 Start from a provider/model the current runtime can actually call. A Pi-usable
 ChatGPT, Claude, Gemini, or other authenticated subscription is valid; an
 installed CLI or subscription that Pi cannot invoke is not. For custom
-OpenAI-compatible endpoints, record the real wire API, base URL, and credential
-environment-variable name.
+OpenAI-compatible endpoints, record the real wire API and base URL, plus the
+credential environment-variable name when the provider uses one.
 
 Allowed `api` values:
 
@@ -78,7 +78,7 @@ Allowed `api` values:
 - `azure-openai-responses`
 
 If no callable setup can be established, ask the user for the provider, model
-id, API protocol, base URL when custom, and credential environment-variable
+id, API protocol, and any required base URL or credential environment-variable
 name. Do not invent provider identities or model ids.
 
 ## Propose and approve document roots
@@ -94,13 +94,27 @@ approval before indexing:
 | Windows | Documents, Downloads, Desktop shell folders | OneDrive document roots, user-named project docs |
 
 Supported parsed formats are `md`, `markdown`, `txt`, `text`, `pdf`, `docx`,
-`pptx`, `xlsx`, `xlsm`, `xlsb`, `xls`, `ods`, `csv`, `tsv`, `hwp`, `hwpx`, and `eml`. OCR for `jpg`, `jpeg`, `png`, `bmp`,
-and `tiff` is optional (`parserOptions.ocr.enabled`). Do not present legacy
+`pptx`, `xlsx`, `xlsm`, `xlsb`, `xls`, `ods`, `csv`, `tsv`, `hwp`, `hwpx`, and `eml`. OCR for `png`, `jpg`, `jpeg`,
+and `webp` is optional (`parserOptions.ocr.enabled`); `bmp` and `tiff` are not parsed. Do not present legacy
 `.doc` as a supported parsed format.
 
 Keep the first-run set small, usually one to three roots. Present a concrete
 proposal and require `yes`, a narrowed keep-list, a custom list, or `skip`
 before running `refresh`.
+
+### Cloud and network folders
+
+`autorag setup --format json` may list `cloudFolders`: cloud-sync and network
+folders on this machine (`kind` is `file-provider`, `cloud-files`, or
+`network`) that no `searchPaths` entry covers. Offer them as optional roots in
+the same proposal, and add one only after the user approves it.
+
+Each entry's `command` (`autorag init --search-paths <path>`) works only when
+no config exists yet. With an existing config, `init` refuses ("Config file
+already exists"), and `init --force` would replace the whole config with that
+single root. So when a config exists, never run the `command`: add the
+approved entry's `path` to the trusted config's `searchPaths` array, keep
+every existing entry, and then run `autorag refresh`.
 
 ## Initialize
 
@@ -124,8 +138,13 @@ or the local runtime already supplies the intended model. Inspect what pi can
 resolve with `autorag models list` (`--available` shows only providers with
 configured credentials); it never prints credential values.
 
-For a custom endpoint, add `api`, `baseUrl`, and `apiKeyEnv` to the single
-`model` object in the trusted config:
+For a custom endpoint, set `api` and `baseUrl` in the single `model` object in
+the trusted config. Set `apiKeyEnv` when the provider uses an environment
+variable for its API key. For `"provider": "dazzi"`, omit `apiKeyEnv` even with
+a custom endpoint. AutoRAG rejects that field for Dazzi and uses the credential
+saved by `/login`.
+
+This example configures an OpenRouter endpoint.
 
 ```json
 {
@@ -154,36 +173,17 @@ replace the implicit `~/.autorag/config.json`. Legacy cwd
 
 ### Retrieval defaults
 
-MinSync and Jikji are enabled by default. Leave them enabled unless the
+MinSync is enabled by default. Leave it enabled unless the
 user explicitly asks otherwise. Indexing never happens while answering: a
 question only reads indexes that `autorag refresh` (or `autorag watch`) built,
 so run a refresh after setup and whenever documents change. A never-refreshed
-workspace still answers, but without MinSync/Jikji evidence.
+workspace still answers, but without MinSync evidence.
 
-Refresh (never a query) auto-installs the binaries: MinSync installs a verified
+Refresh (never a query) auto-installs the MinSync binary: a verified
 GitHub release into `<workspace>/.autorag/bin` (`minSync.autoInstall` defaults
-to true), and Jikji installs the pinned `jikji-cli` 0.2.1 through cargo (`jikji.autoInstall`
-defaults to true; requires the Rust toolchain). A `jikji` older than 0.2.0 on PATH
-or in the cache is skipped and replaced by that build on refresh. Set `"autoInstall": false` only
+to true). Set `"autoInstall": false` only
 when managing the binary yourself. Refresh is incremental: MinSync syncs only
-changed parsed mirrors, and `jikji prepare` reuses unchanged documents. Jikji
-roots prepare one at a time (they share one central SQLite file that rejects
-concurrent writers). A search root nested inside, or duplicating, another root
-is skipped for Jikji because the outer root's index already covers it.
-
-Jikji keeps its prepared corpus (search index, parsed text, wiki, routes) in one
-central store, not inside your documents: `<OS data dir>/jikji/index.sqlite`
-plus `<OS data dir>/jikji/roots/<id>/` (macOS `~/Library/Application Support`,
-Linux `$XDG_DATA_HOME` or `~/.local/share`, Windows `%LOCALAPPDATA%`; override
-with the `JIKJI_DATA_DIR` environment variable). The only file `refresh` adds
-inside an approved document root is the `.jikji_agent_map.md` guide. Tell the
-user that before the first `refresh`, and never delete or edit Jikji's central
-store by hand; removing it only forces a full Jikji re-prepare on the next
-refresh. Jikji 0.1.x wrote a `<root>/.jikji` directory instead; such a
-leftover is now unused and safe for the user to delete. Jikji 0.2.0 and newer
-refuse to index a root nested inside, or containing, an already indexed root
-(`prepare root overlaps existing indexed root`), which is why overlapping search
-roots are collapsed to the outermost one before Jikji runs.
+changed parsed mirrors.
 
 Exact duplicate exclusion is enabled by default. AutoRAG invokes the external
 `dupey` CLI before parsed-mirror indexing, keeps the newest filesystem copy for
@@ -205,15 +205,12 @@ resolves in order:
 
 1. A configured remote endpoint (`minSync.embedder`), used for everything; no
    daemon is started and no local model is loaded.
-2. A running `inl serve` daemon (loopback only).
-   AutoRAG never starts it: run `inl serve --idle-timeout 0` yourself, as
-   a launchd/systemd service (see `docs/indexing/embedding-backends.md`), or press
-   Ctrl+Shift+E in `autorag tui`. `autorag setup` only reports whether it is
-   alive.
-3. MinSync's in-process engine, through the optional Node-API addon
-   `@nomadamas/minsync-native` (same engine and weights, so bit-for-bit
-   identical vectors; not bundled). Without a daemon and without the addon,
-   embedding fails with an error naming the missing package.
+2. The `inl serve` daemon (loopback only). When none is running and
+   `minSync.autoInstall` is not `false`, `autorag setup` starts one (falling
+   back to `minsync serve`) and the shared embedder starts one on demand. You
+   can also run `inl serve --idle-timeout 0` yourself, as a launchd/systemd
+   service (see `docs/indexing/embedding-backends.md`), or press
+   Ctrl+Shift+E in `autorag tui`.
 
 Override the embedder only when intentionally using a remote provider:
 
@@ -327,17 +324,15 @@ resolution.
 | `minSyncTopK` | 50 | MinSync semantic default `topK` |
 | `minSyncScopedQueryTopK` | 100 | MinSync fetch cap applied when a scope narrows the query |
 | `toolDescriptionInstanceScopes` | 8 | Instance scopes listed in one datasource tool description |
-| `prefetch.jikjiTopK` | 10 (30 with a rerank model) | Jikji find candidate count |
 | `prefetch.minSyncTopK` | 10 (100 with a rerank model) | MinSync retrieve candidate count |
 | `prefetch.datasourceTopK` | 10 (20 with a rerank model) | Hits requested from each selected datasource |
-| `prefetch.jikjiPathLimit` | 100 | Max Jikji answer paths rendered into the baseline |
 | `prefetch.sectionLimit` | 100 | Max results rendered per baseline section |
 
 ```json
 {
   "limits": {
     "mergedEvidenceCeiling": 1000,
-    "prefetch": { "jikjiTopK": 12, "sectionLimit": 30 }
+    "prefetch": { "minSyncTopK": 100, "sectionLimit": 30 }
   }
 }
 ```
@@ -345,11 +340,11 @@ resolution.
 The baseline renders each prefetched result's full chunk content (not a
 per-result excerpt) so the model can see where the hit came from. Bound baseline
 size with `prefetch.sectionLimit` / `prefetch.minSyncTopK` /
-`prefetch.datasourceTopK` / `prefetch.jikjiPathLimit`, not with a per-result
+`prefetch.datasourceTopK`, not with a per-result
 content truncation.
 
 The `prefetch.*TopK` defaults depend on reranking. Reranking is opt-in and runs
-only when `rerank.model` names a model; then the pool is wide (Jikji 30, MinSync
+only when `rerank.model` names a model; then the pool is wide (MinSync
 100, each datasource 20) and the reranker picks the best. Without it (the
 default) each source contributes its own top 10 to the first answer. An explicit
 value always wins.
@@ -427,8 +422,8 @@ A datasource setup UI is not shipped in this build — do not recommend it for d
 setup. Configure datasources directly in trusted config, wizard-style:
 
 1. Probe every datasource for setup feasibility before asking the user
-   anything: the backing CLI exists (`lazykatok`, `discrawl`, `slacrawl`,
-   `wacrawl`, `telecrawl`, `notcrawl`, `mailcrawl`, `wombat`, `lark-cli`) and its
+   anything: the backing CLI exists (`lazykatok`, `imsgcrawl`, `discrawl`, `slacrawl`,
+   `wacrawl`, `telecrawl`, `teamscrawl`, `notcrawl`, `mailcrawl`, `wombat`, `lark-cli`) and its
    local store or archive is present. CLI-backed datasources own their own
    archive, index, and authentication, so environment credentials (such as bot
    tokens) are never required or checked for them. Non-CLI connectors
@@ -449,9 +444,9 @@ setup. Configure datasources directly in trusted config, wizard-style:
    skipped.
 
 Datasource skills belong in trusted config. Builtin
-template names are `kakao`, `whatsapp`, `telegram`, `slack`, `discord`,
+template names are `kakao`, `imessage`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
 `clawgallery`, `notion`, `github`, `github-gist`,
-`mailcrawl`, `obsidian`, `rss`, `lark`, `hister`, and `wombat`. Config keys may be connection
+`mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, and `wombat`. Config keys may be connection
 aliases with `"type": "<template>"`. Unknown names are skipped with an
 `unknown-datasource-skill` warning; they do not fail config resolution.
 `scope` narrows a query to a sub-path as ordinary filtering. Tags are descriptive metadata only, not search filters. MCP `datasourceIds` selects configured connections before retrieval; discover their IDs with `autorag.datasources.list`.
@@ -484,60 +479,60 @@ the next `index`. kakao needs `lazykatok` 0.3.3 or newer for the same reason.
 Use mailcrawl for Gmail, IMAP, Maildir, and static `.eml`/`.mbox` mailbox retrieval. The former Gmail REST and `mail-export`
 datasources are removed.
 
-### Browser history (Hister) and the shared embedding model
+### Browser history (Nogon) and the shared embedding model
 
-`hister` is the one datasource whose backing program AutoRAG does not install,
+`nogon` is the one datasource whose backing program AutoRAG does not install,
 start, or bundle (it is AGPL-3.0-or-later and stays a separate program). Setting
 it up is an agent task with these steps. Run each command; do not just describe it.
 
 1. **Probe first.** Add the datasource entry, then run `autorag setup --format json`
-   and read the `hister` object: `installed`, `running`, and `embedding`. Every
+   and read the `nogon` object: `installed`, `running`, and `embedding`. Every
    problem has a `remediation` string with the exact next command.
-2. **Install Hister** when `installed` is false: `brew install hister` (other
-   platforms: the release binaries at https://github.com/asciimoo/hister/releases).
-3. **Run it as a login item** when `running` is false: `brew services start hister`.
-   Hister must stay running: its browser extension only captures while it is up,
+2. **Install Nogon** when `installed` is false: `brew install nogon` (other
+   platforms: the release binaries at https://github.com/asciimoo/nogon/releases).
+3. **Run it as a login item** when `running` is false: `brew services start nogon`.
+   Nogon must stay running: its browser extension only captures while it is up,
    and a page visited while it is down is not re-sent. AutoRAG never starts it.
-4. **Install the browser extension** (Chrome Web Store "Hister", or Firefox
+4. **Install the browser extension** (Chrome Web Store "Nogon", or Firefox
    Add-ons). It must be done in the user's browser; tell the user if you cannot.
 5. **Share the embedding model** (below).
-6. **Before importing past history, install a skip list** in Hister's `rules.json`
+6. **Before importing past history, install a skip list** in Nogon's `rules.json`
    (login, mail, documents, social and console domains, private hosts, token-bearing
-   URLs). `hister import browser history` re-downloads each URL *without* the
-   browser's cookies. See docs/datasources/hister.md.
-7. Add `"browser": { "type": "hister", "connector": { "semantic": true } }` under
-   `datasources`, then `autorag refresh` (only probes Hister) and
+   URLs). `nogon import browser history` re-downloads each URL *without* the
+   browser's cookies. See docs/datasources/nogon.md.
+7. Add `"browser": { "type": "nogon", "connector": { "semantic": true } }` under
+   `datasources`, then `autorag refresh` (only probes Nogon) and
    `autorag lite retrieve "<a question>" --scope '/browser/**' --json`.
 
-**Shared embedding model.** Hister keeps its own vector store and embeds with
+**Shared embedding model.** Nogon keeps its own vector store and embeds with
 whatever its `config.yml` `semantic_search` block says. Pointing it at a different
-model does not fail: vectors simply stop lining up and results get worse. So Hister
+model does not fail: vectors simply stop lining up and results get worse. So Nogon
 must use the same model as AutoRAG, which is the `inl serve` daemon (model
 `Qwen/Qwen3-Embedding-0.6B`, 1024 dimensions, with Qwen3's query instruction).
 
 ```bash
-autorag setup --format json            # reports hister.embedding.differs: the keys that disagree
-autorag setup --sync-hister            # writes them, restarts Hister, re-embeds pages if needed
+autorag setup --format json            # reports nogon.embedding.differs: the keys that disagree
+autorag setup --sync-nogon            # writes them, restarts Nogon, re-embeds pages if needed
 ```
 
-- `--sync-hister` rewrites only `enable`, `embedding_endpoint`, `embedding_model`,
-  `dimensions`, `query_prefix`, `document_prefix` in Hister's config (a
-  `config.yml.bak.<time>` is kept next to it), then runs `brew services restart hister`,
-  waits for it to answer, and runs `hister reindex` when a change makes stored
-  vectors stale. Without the flag setup never writes Hister's config.
+- `--sync-nogon` rewrites only `enable`, `embedding_endpoint`, `embedding_model`,
+  `dimensions`, `query_prefix`, `document_prefix` in Nogon's config (a
+  `config.yml.bak.<time>` is kept next to it), then runs `brew services restart nogon`,
+  waits for it to answer, and runs `nogon reindex` when a change makes stored
+  vectors stale. Without the flag setup never writes Nogon's config.
 - The daemon port is chosen when `inl serve` starts. After restarting the daemon,
-  run `autorag setup --sync-hister` again. It is idempotent: when nothing differs
+  run `autorag setup --sync-nogon` again. It is idempotent: when nothing differs
   it changes nothing and restarts nothing.
 - It refuses, and says why, when the shared backend is a remote endpoint (browsing
-  text would leave the machine) or MinSync's in-process engine (Hister cannot reach
+  text would leave the machine) or MinSync's in-process engine (Nogon cannot reach
   it; run `inl serve --idle-timeout 0`, docs/indexing/embedding-backends.md).
 - If `restartRequired` or `reindexRequired` is true in the report, the step was
-  not done (no Homebrew service, or it failed): run `brew services restart hister`
-  and `hister reindex` yourself. Check with `hister doctor`: the line
+  not done (no Homebrew service, or it failed): run `brew services restart nogon`
+  and `nogon reindex` yourself. Check with `nogon doctor`: the line
   `server.index.embeddings` must be `ok`.
 - A changed `query_prefix` alone needs a restart but no reindex. Never hand-edit the
-  `query_prefix` value across two lines: Hister's YAML parser folds the newline into
-  a space and the model's instruction is silently corrupted. `--sync-hister` writes
+  `query_prefix` value across two lines: Nogon's YAML parser folds the newline into
+  a space and the model's instruction is silently corrupted. `--sync-nogon` writes
   it correctly.
 
 ## Verify and build indexes
@@ -559,9 +554,9 @@ autorag search "summarize the collection" --top-k 3 --json --debug
   performs one live completion probe.
 - `health --skip-probes` is only for intentionally offline validation and does
   not prove live provider access.
-- `refresh` syncs parsed mirrors, MinSync, Jikji, configured datasources, and
-  on Windows the bundled Everything file-name index. `--method <csv>` may
-  deliberately narrow it (`parsed,minsync,datasources,jikji,everything,all`).
+- `refresh` syncs parsed mirrors, MinSync, configured datasources, and
+  native file-name indexes. `--method <csv>` may
+  deliberately narrow it (`parsed,minsync,datasources,everything,fsearch,all`).
 - Use `refresh --force` for a full resync only when incremental refresh is not
   enough. Keep destructive reset/rebuild operations scoped to workspace
   `.autorag` indexes, never source documents.

@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { CrawlerCliClient } from "../../crawler-client.ts";
 import {
 	CrawlerDatasourceSkill,
@@ -5,6 +7,8 @@ import {
 	type CrawlerSkillClient,
 } from "../../crawler-skill.ts";
 import type { CrawlerCliOptions, CrawlerHit, CrawlerProfile } from "../../crawler-types.ts";
+import { grepNotcrawlArchive } from "../../grep.ts";
+import type { DatasourceGrepHit, DatasourceGrepOptions } from "../../types.ts";
 
 export interface NotcrawlOptions extends CrawlerCliOptions {}
 
@@ -12,8 +16,6 @@ const NOTCRAWL_PROFILE: CrawlerProfile = {
 	binaryName: "notcrawl",
 	allowedEnvPrefixes: ["NOTCRAWL_"],
 	syncArgs: (options) => [...globalArgs(options), "sync"],
-	// notcrawl search has no --json flag (checked through v0.6.10): it prints one
-	// tab-separated `kind\tid\ttitle\ttext` row per hit, so parse that instead.
 	searchArgs: (options, query, topK) => [...globalArgs(options), "search", query, "--limit", String(topK)],
 	parseSyncCount: parseCount,
 	parseHits,
@@ -43,11 +45,30 @@ export interface NotionSkillOptions extends Omit<CrawlerDatasourceSkillOptions, 
 }
 
 export class NotionSkill extends CrawlerDatasourceSkill {
+	private readonly notcrawlDbPath: string;
+	private readonly notionDatasourceId: string;
+	private readonly notionInstanceId: string;
+
 	constructor(options: NotionSkillOptions = {}) {
 		const { client, connectorOptions, ...skillOptions } = options;
 		super(NOTION_DEFINITION, {
 			...skillOptions,
 			client: client ?? new NotcrawlClient(connectorOptions),
+		});
+		this.notcrawlDbPath = connectorOptions?.databasePath ?? join(homedir(), ".notcrawl", "notcrawl.db");
+		this.notionDatasourceId = skillOptions.datasourceId ?? NOTION_DEFINITION.datasourceId;
+		this.notionInstanceId = skillOptions.instanceId ?? "default";
+	}
+
+	override async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
+		if (pattern.length === 0) return [];
+		options?.signal?.throwIfAborted();
+		return grepNotcrawlArchive({
+			dbPath: this.notcrawlDbPath,
+			datasourceId: this.notionDatasourceId,
+			instanceId: this.notionInstanceId,
+			pattern,
+			grepOptions: options,
 		});
 	}
 }
@@ -58,7 +79,6 @@ function globalArgs(options: CrawlerCliOptions): readonly string[] {
 
 function parseCount(stdout: string): number | undefined {
 	const trimmed = stdout.trim();
-	// notcrawl sync prints a text summary like `desktop: pages=3 blocks=...`
 	if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
 		const textMatch = /\bpages=(\d+)/.exec(trimmed);
 		return textMatch ? Number(textMatch[1]) : 0;

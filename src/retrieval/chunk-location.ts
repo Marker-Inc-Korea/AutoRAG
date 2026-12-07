@@ -1,23 +1,13 @@
 import { type ParsedPages, pageRange } from "../parser/pages.ts";
 
-/** Where a retrieved chunk sits inside its parsed document. Every field is measured, never model-written. */
 export interface ChunkLocation {
-	/** 1-based first line of the chunk in the parsed document. */
 	readonly lineStart: number;
-	/** 1-based last line of the chunk in the parsed document. */
 	readonly lineEnd: number;
-	/**
-	 * 1-based first page of the chunk, measured by the parser. Only set for a document with real pages
-	 * (`"layout"` page mode) when both ends of the chunk land on a page the parser placed.
-	 */
 	readonly pageStart?: number;
-	/** 1-based last page of the chunk; differs from `pageStart` for a chunk that spans a page break. */
 	readonly pageEnd?: number;
-	/** Nearest article or heading line at or before the chunk's first line. */
 	readonly section?: string;
 }
 
-/** Korean statute headings (`제5조(…)`, `제2장 …`) and markdown headings. */
 const ARTICLE_LINE = /^제\s*\d+(?:의\d+)?\s*[조장절관](?:\s|\(|$)/u;
 const MARKDOWN_HEADING = /^#{1,6}\s+(.+?)\s*#*$/u;
 const MAX_SECTION_CHARS = 80;
@@ -35,21 +25,6 @@ function sectionLabel(line: string): string | undefined {
 	return ARTICLE_LINE.test(text) ? text.slice(0, MAX_SECTION_CHARS) : undefined;
 }
 
-/**
- * Find `chunk` in `document` by its non-blank lines (compared trimmed, so
- * indentation and blank-line differences between the chunker's output and the
- * file do not matter) and report the 1-based line range plus the section it
- * sits in.
- *
- * With the document's `pages`, the page range comes from the same line range: the chunk's first and last
- * line must each fall on a page the parser placed, and the page mode must be `"layout"`. A `"section"`
- * page is a section-level approximation, and a line on an unplaced page (a table continued across pages)
- * belongs to no known page, so either way no page is reported rather than a guess.
- *
- * Returns undefined unless the chunk matches exactly one place: a chunk the
- * chunker rewrote (table flattening) or one that occurs twice has no single
- * correct line, and reporting a guess would be worse than reporting nothing.
- */
 export function locateChunk(document: string, chunk: string, pages?: ParsedPages): ChunkLocation | undefined {
 	const wanted = chunk
 		.split("\n")
@@ -90,7 +65,6 @@ export function locateChunk(document: string, chunk: string, pages?: ParsedPages
 	};
 }
 
-/** One stable text form of a location, for tool output the model reads. Undefined when nothing is known. */
 export function describeLocation(location: {
 	readonly lineStart?: number;
 	readonly lineEnd?: number;
@@ -117,7 +91,6 @@ export function describeLocation(location: {
 	return parts.length > 0 ? parts.join(", ") : undefined;
 }
 
-/** ` (lines 7-8, section "…")` for a retrieval result whose backend measured a location; empty otherwise. */
 export function locationSuffix(metadata: Readonly<Record<string, unknown>>): string {
 	const described = describeMeasuredLocation(metadata);
 	return described === undefined ? "" : ` (${described})`;

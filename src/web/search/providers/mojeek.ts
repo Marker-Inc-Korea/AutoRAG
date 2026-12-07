@@ -1,14 +1,4 @@
-/**
- * Mojeek's independent index served as a server-rendered HTML results page.
- * Each organic result renders as `ul.results-standard > li` with the title
- * in `h2 > a.title` (href is the direct target URL) and the preview text in
- * `p.s`. The site fronts with an ALTCHA proof-of-work captcha; the
- * headless-browser fallback solves it when available, otherwise the fetch-only
- * path surfaces the wall as a provider-tagged 429.
- *
- * Ported from oh-my-pi (can1357/oh-my-pi, MIT)
- * `packages/coding-agent/src/web/search/providers/mojeek.ts`.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 
 import { decodeHtmlEntities } from "../../entities.ts";
 import type { LoadedHtmlPage } from "../browser-page.ts";
@@ -151,7 +141,6 @@ async function callMojeekHtml(params: SearchParams, numResults: number): Promise
 	return page.html;
 }
 
-/** Execute a Mojeek web search against the standard HTML results page. */
 export async function searchMojeek(params: SearchParams): Promise<SearchResponse> {
 	const numResults = clampNumResults(params.numSearchResults ?? params.limit, DEFAULT_NUM_RESULTS, MAX_NUM_RESULTS);
 	const html = await callMojeekHtml(params, numResults);
@@ -169,7 +158,6 @@ export async function searchMojeek(params: SearchParams): Promise<SearchResponse
 	return { provider: "mojeek", sources };
 }
 
-/** Search provider for Mojeek (independent index, no API key required). */
 export class MojeekProvider extends SearchProvider {
 	readonly id = "mojeek" as SearchProviderId;
 	readonly label = "Mojeek";

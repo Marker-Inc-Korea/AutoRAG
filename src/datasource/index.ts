@@ -71,12 +71,11 @@ export {
 	type GitHubSkillOptions,
 } from "./skills/github/index.ts";
 export {
-	HISTER_SKILL_TYPE,
-	HisterClient,
-	type HisterClientOptions,
-	HisterSkill,
-	type HisterSkillOptions,
-} from "./skills/hister/index.ts";
+	ImsgcrawlClient,
+	type ImsgcrawlOptions,
+	ImsgcrawlSkill,
+	type ImsgcrawlSkillOptions,
+} from "./skills/imsgcrawl/index.ts";
 export { LarkClient, type LarkClientOptions, LarkSkill, type LarkSkillOptions } from "./skills/lark/index.ts";
 export type {
 	LazykatokFailureReason,
@@ -110,6 +109,13 @@ export {
 	type MailcrawlSyncResult,
 } from "./skills/mailcrawl/index.ts";
 export {
+	NOGON_SKILL_TYPE,
+	NogonClient,
+	type NogonClientOptions,
+	NogonSkill,
+	type NogonSkillOptions,
+} from "./skills/nogon/index.ts";
+export {
 	NotcrawlClient,
 	type NotcrawlOptions,
 	NotionSkill,
@@ -135,6 +141,12 @@ export {
 	SlacrawlClient,
 	type SlacrawlOptions,
 } from "./skills/slack/index.ts";
+export {
+	TeamscrawlClient,
+	type TeamscrawlOptions,
+	TeamscrawlSkill,
+	type TeamscrawlSkillOptions,
+} from "./skills/teamscrawl/index.ts";
 export {
 	TelecrawlClient,
 	type TelecrawlOptions,

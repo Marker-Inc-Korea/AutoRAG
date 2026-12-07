@@ -24,7 +24,7 @@ See [Design notes](design-notes.md) for why in-place federation is the durable d
 AutoRAG is a customized [Pi](https://github.com/earendil-works/pi-mono) agent. `@earendil-works/pi-coding-agent` is a runtime dependency, and `AutoRAGAgent` (`src/agent/agent.ts`) configures the Pi agent loop into a librarian.
 
 - Pi owns the runtime: the model provider and the credentials the user stored (`/login`, `auth.json` under the Pi agent directory), session persistence and resume, extension loading, lifecycle events, and the built-in file tools.
-- AutoRAG registers only its domain tools (bash-based reading plus the retrieval, datasource, memory, and duplicate tools) and keeps orchestration outside the host: Jev routing and judgment, datasource orchestration, MinSync/Jikji preparation, retrieval memory, the two-phase search, and structured result emission.
+- AutoRAG registers only its domain tools (bash-based reading plus the retrieval, datasource, memory, and duplicate tools) and keeps orchestration outside the host: Jev routing and judgment, datasource orchestration, MinSync preparation, retrieval memory, the two-phase search, and structured result emission.
 - The distributed package assumes no private provider. The model and provider come from the user's authenticated runtime; the first launch is owned by Pi's native `/login` and `/model` flows, so the local runtime is never forced before the user can sign in.
 
 ### Terminal UI
@@ -59,13 +59,12 @@ Every area under `src/` owns one concern. The agent loop orchestrates them; they
 | `src/minsync/` | The MinSync retrieval method, binary resolution and the version floor, install, the workspace/staging sync, and embedder configuration |
 | `src/memory/` | Retrieval memory: judged evidence, curated results, similar past questions, long-term insights, and the `check_memory` tool |
 | `src/datasource/` | Datasource skill contracts, scope filtering, diagnostics, the connector/chunk-store framework, crawler and connector skills, and the built-in skills under `src/datasource/skills/` |
-| `src/parser/` | Document parsing (kordoc by default for HWP/PDF/DOCX/XLSX), OCR engine selection, spreadsheets, and the page index |
+| `src/parser/` | Document parsing (kordoc by default for HWP/PDF/DOCX), OCR engine selection, spreadsheets (SheetJS) and CSV/TSV, and the page index |
 | `src/mirror/` | Parsed-mirror sync, page sidecars, path mapping, atomic writes, and cloud fingerprinting |
 | `src/find/` | Query planning and ranking for name/content discovery |
 | `src/cli/` | The `autorag` CLI: argument parsing, config resolution, every `commands/*` implementation, and the TUI entry |
 | `src/mcp/` | The `autorag-mcp` MCP server and its HTTP transport, preflight, and reloading-lite surface |
 | `src/cloud/` | The hosted model provider, OAuth login and token storage, model listing, and the Jev backend |
-| `src/jikji/` | The optional Jikji find-first discovery client, installer, and answer-pack parsing |
 | `src/fsearch/` | The macOS/Linux `fsearch-cli` client: per-workspace DB, watch daemon, and the slow-walk fallback |
 | `src/everything/` | Windows-only bundled Everything extraction/verification and the per-workspace instance client |
 | `src/calculator/` | Exact decimal arithmetic plus calendar and clock math for the `calculator` tool |
@@ -106,7 +105,7 @@ Two roots hold mutable state. Neither ever touches source documents; indexing wr
 | `parsed/pages/<hash>.json` | Page-index sidecar beside a mirror entry |
 | `parsed/stage/` | MinSync staging area used during a sync |
 | `minsync/` | The MinSync workspace: `files/` (managed staging copy) and `.minsync/{config.toml,cursor.json,autorag-embedding-identity.json}` |
-| `bin/minsync`, `bin/jikji` | Cached external binaries |
+| `bin/minsync` | Cached external MinSync binary |
 | `refresh-complete.json`, `refresh-progress.json` | Refresh readiness and progress markers |
 | `fsearch/fsearch.db`, `fsearch/watch.pid` | The fsearch-cli database and its watch daemon pid file |
 | `everything/<version>/<arch>/` | The extracted Windows Everything instance |

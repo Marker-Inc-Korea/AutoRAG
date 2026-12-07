@@ -1,18 +1,9 @@
-/**
- * RSS/Atom feed parsing and JSON formatting — ported from oh-my-pi's
- * `packages/coding-agent/src/tools/fetch.ts` (MIT licensed).
- *
- * Feed parsing uses `fast-xml-parser` (already an AutoRAG dependency) instead
- * of oh-my-pi's `parseHTML`/DOM utils, which are not available here.
- */
+// Ported from oh-my-pi (can1357/oh-my-pi, MIT).
 
 import { extname } from "node:path";
 import { XMLParser } from "fast-xml-parser";
 import { decodeHtmlEntities } from "../entities.ts";
 
-/**
- * Read a single HTML attribute from a tag string.
- */
 export function getHtmlAttribute(tag: string, attribute: string): string | null {
 	const pattern = new RegExp(`\\b${attribute}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>]+))`, "i");
 	const match = tag.match(pattern);
@@ -20,9 +11,6 @@ export function getHtmlAttribute(tag: string, attribute: string): string | null 
 	return (match[1] ?? match[2] ?? match[3] ?? "").trim();
 }
 
-/**
- * Extract bounded `<head>` markup to avoid expensive whole-page parsing.
- */
 export function extractHeadHtml(html: string): string {
 	const SCAN_LIMIT = 256 * 1024;
 	const window = html.length > SCAN_LIMIT ? html.slice(0, SCAN_LIMIT) : html;
@@ -44,9 +32,6 @@ export function extractHeadHtml(html: string): string {
 	return html.slice(headStart, headTagEnd + 1 + relativeEnd + 7);
 }
 
-/**
- * Parse alternate links from HTML head.
- */
 export function parseAlternateLinks(html: string, pageUrl: string): string[] {
 	const links: string[] = [];
 
@@ -89,9 +74,6 @@ export function parseAlternateLinks(html: string, pageUrl: string): string[] {
 
 const CONVERTIBLE_EXTENSIONS = new Set([".pdf", ".docx", ".pptx", ".xlsx"]);
 
-/**
- * Extract document links from HTML (for PDF/DOCX wrapper pages).
- */
 export function extractDocumentLinks(html: string, baseUrl: string): string[] {
 	const links: string[] = [];
 	const seen = new Set<string>();
@@ -116,19 +98,10 @@ export function extractDocumentLinks(html: string, baseUrl: string): string[] {
 	return links;
 }
 
-/**
- * Strip a CDATA wrapper and clean text. Only a full-string wrapper is
- * unwrapped (anchored): a stray `]]>` inside content is data, not markup.
- * Entity decoding is single-pass (see `../entities.ts`).
- */
 export function cleanFeedText(text: string): string {
 	const trimmed = text.trim();
 	const cdata = /^<!\[CDATA\[([\s\S]*?)\]\]>$/.exec(trimmed);
 	const inner = cdata ? (cdata[1] ?? "") : trimmed;
-	// Tag stripping runs to a fixed point: removing one tag may reveal another
-	// (`<scr<script>ipt>`), so a single global pass is insufficient (CodeQL
-	// js/incomplete-multi-character-sanitization). Each pass strictly shrinks
-	// the string, so the loop terminates; the bound is defense in depth.
 	let stripped = decodeHtmlEntities(inner);
 	for (let pass = 0; pass < 100 && /<[^>]+>/.test(stripped); pass++) {
 		stripped = stripped.replace(/<[^>]+>/g, "");
@@ -155,9 +128,6 @@ function textOf(value: unknown): string {
 	return "";
 }
 
-/**
- * Parse RSS/Atom feed XML to markdown using fast-xml-parser.
- */
 export function parseFeedToMarkdown(content: string, maxItems = 10): string {
 	try {
 		const parser = new XMLParser({ ignoreAttributes: true, trimValues: true });
@@ -166,7 +136,6 @@ export function parseFeedToMarkdown(content: string, maxItems = 10): string {
 		const root = doc.rss ?? doc.feed ?? doc["rdf:RDF"];
 		if (!root || typeof root !== "object") return content;
 
-		// RSS
 		const rssRoot = root as Record<string, unknown>;
 		const channel = rssRoot.channel;
 		if (channel && typeof channel === "object") {
@@ -191,7 +160,6 @@ export function parseFeedToMarkdown(content: string, maxItems = 10): string {
 			return md;
 		}
 
-		// Atom
 		const feed = root as Record<string, unknown>;
 		const title = cleanFeedText(textOf(feed.title) || "Atom Feed");
 		const entries = (feed.entry ?? []) as FeedNode | FeedNode[];
@@ -216,9 +184,6 @@ export function parseFeedToMarkdown(content: string, maxItems = 10): string {
 	return content;
 }
 
-/**
- * Pretty-print JSON content.
- */
 export function formatJson(content: string): string {
 	try {
 		return JSON.stringify(JSON.parse(content), null, 2);

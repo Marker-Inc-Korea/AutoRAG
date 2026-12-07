@@ -90,7 +90,6 @@ async function liveAgent(): Promise<AutoRAGAgent> {
 		memoryPath: join(root, "memory.json"),
 		// Sparse-only: no embedding daemon to start, and corpus text never leaves the machine.
 		minSync: { autoInstall: false, binaryPath: realMinSync(), embedder: { id: "none" } },
-		jikji: false,
 		everything: false,
 		fsearch: false,
 		webSearch: false,

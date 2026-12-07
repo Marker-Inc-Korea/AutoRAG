@@ -1,9 +1,3 @@
-/**
- * RetrievalMethod adapters over a {@link CrawlerSidecar}. One class serves every
- * crawler and every mode; the only per-instance input is the datasource identity
- * (the channel allowlist is applied by the sidecar's SQL).
- */
-
 import { FallbackRetrievalMethod } from "../../retrieval/fallback.ts";
 import { windowFromOptions } from "../../retrieval/time-window.ts";
 import type {
@@ -19,7 +13,6 @@ import type { CrawlerSidecar, SidecarHit } from "./index.ts";
 export type SidecarMode = "bm25" | "hybrid";
 
 export interface SidecarMethodOptions {
-	/** Resolve lazily when the native CLI owns the archive location. */
 	readonly sidecar: CrawlerSidecar | ((signal?: AbortSignal) => Promise<CrawlerSidecar>);
 	readonly descriptor: CrawlerDescriptor;
 	readonly mode: SidecarMode;
@@ -31,7 +24,6 @@ export interface SidecarMethodOptions {
 
 const DEFAULT_TOP_K = 20;
 
-/** Result method name; `bm25` keeps the `-sidecar-` infix so it never collides with the CLI-backed `-fts` method. */
 export function sidecarMethodName(datasourceId: string, mode: SidecarMode): string {
 	return mode === "bm25" ? `${datasourceId}-sidecar-bm25` : `${datasourceId}-${mode}`;
 }
@@ -117,12 +109,6 @@ export class SidecarRetrievalMethod implements RetrievalMethod {
 	}
 }
 
-/**
- * The one method a sidecar-backed crawler registers. The sidecar's hybrid search leads when semantic
- * search is enabled and its BM25 search leads otherwise. When the leader throws, the sidecar's own BM25
- * answers next and the crawler's CLI search last, so the datasource still searches when the embedder or
- * the sidecar index is down. A leader that answers with no hits is final.
- */
 export function sidecarFirstMethod(
 	options: Omit<SidecarMethodOptions, "mode" | "sidecar"> & { readonly sidecar: CrawlerSidecar },
 	cli: RetrievalMethod,
