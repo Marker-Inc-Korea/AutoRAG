@@ -183,9 +183,10 @@ describe("renderRefresh", () => {
 		const humanStr = renderRefresh(result, { json: false });
 		expect(humanStr).toContain("refresh: ok");
 		expect(humanStr).toContain("fsearch: ok=false reason=binary-missing");
+		expect(humanStr).not.toContain("diagnostic: [warning] fsearch-binary-missing:");
 	});
 
-	it("surfaces duplicate-scan-failed warnings in plain and JSON refresh output while keeping ok: true", () => {
+	it("surfaces only duplicate-scan-failed warnings in non-debug human refresh output while keeping ok: true", () => {
 		const result: AutoRAGRefreshResult = {
 			scanned: 4,
 			written: 4,
@@ -201,26 +202,42 @@ describe("renderRefresh", () => {
 					message:
 						"Exact-duplicate scan timed out for /root-a; duplicates under this root were indexed: dupey timed out.",
 				},
+				{
+					code: "fsearch-binary-missing",
+					severity: "warning",
+					source: "fsearch",
+					message: "fsearch-cli is not installed",
+				},
+				{
+					code: "parser-warning",
+					severity: "warning",
+					source: "/root-a/doc.pdf",
+					message: "minor parser warning",
+				},
 			],
 		};
 
 		const parsed = JSON.parse(renderRefresh(result, { json: true }));
 		expect(parsed.ok).toBe(true);
-		expect(parsed.diagnostics).toEqual([
-			{
-				code: "duplicate-scan-failed",
-				severity: "warning",
-				source: "/root-a",
-				reason: "timeout",
-				message:
-					"Exact-duplicate scan timed out for /root-a; duplicates under this root were indexed: dupey timed out.",
-			},
-		]);
+		expect(parsed.diagnostics[0]).toEqual({
+			code: "duplicate-scan-failed",
+			severity: "warning",
+			source: "/root-a",
+			reason: "timeout",
+			message:
+				"Exact-duplicate scan timed out for /root-a; duplicates under this root were indexed: dupey timed out.",
+		});
 
 		const humanStr = renderRefresh(result, { json: false });
 		expect(humanStr).toContain("refresh: ok");
 		expect(humanStr).toContain("diagnostic: [warning] duplicate-scan-failed:");
 		expect(humanStr).toContain("/root-a");
+		expect(humanStr).not.toContain("fsearch-binary-missing");
+		expect(humanStr).not.toContain("parser-warning");
+
+		const debugStr = renderRefresh(result, { json: false, debug: true });
+		expect(debugStr).toContain("fsearch-binary-missing");
+		expect(debugStr).toContain("parser-warning");
 	});
 
 	it("reports ok: false when an installed fsearch-cli fails to index", () => {

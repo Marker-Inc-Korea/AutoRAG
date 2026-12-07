@@ -63,11 +63,6 @@ export function isParsedRefreshComplete(workspacePath: string): boolean {
 	}
 }
 
-/**
- * Record completion of a parsed-mirror refresh, along with any `duplicate-scan-failed`
- * warnings from that run so a separate `status` process can surface them without running
- * dupey. A subsequent completed parsed refresh overwrites the marker, clearing recovered roots.
- */
 export function writeParsedRefreshReadiness(
 	workspacePath: string,
 	duplicateScanWarnings: readonly PersistedDuplicateScanWarning[] = [],
@@ -93,10 +88,6 @@ function isPersistedDuplicateScanWarning(value: unknown): value is PersistedDupl
 	);
 }
 
-/**
- * Read `duplicate-scan-failed` warnings persisted by the last completed parsed refresh.
- * Returns an empty array when the marker is absent, unreadable, or recorded no warnings.
- */
 export function readPersistedDuplicateScanWarnings(workspacePath: string): readonly PersistedDuplicateScanWarning[] {
 	const markerPath = refreshReadinessPath(workspacePath);
 	if (!existsSync(markerPath)) return [];

@@ -126,7 +126,9 @@ function renderRefreshHuman(result: AutoRAGRefreshResult, debug: boolean): strin
 		lines.push(`  fsearch: ${parts.join(" ")}`);
 	}
 	const visibleDiagnostics =
-		debug || !ok ? (result.diagnostics ?? []) : (result.diagnostics ?? []).filter((d) => d.severity !== "info");
+		debug || !ok
+			? (result.diagnostics ?? [])
+			: (result.diagnostics ?? []).filter((d) => d.code === "duplicate-scan-failed");
 	for (const d of visibleDiagnostics) {
 		lines.push(`  diagnostic: [${d.severity}] ${d.code}: ${d.message}`);
 	}

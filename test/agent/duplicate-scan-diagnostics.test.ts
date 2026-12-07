@@ -57,7 +57,6 @@ function makeAgent(extra: Omit<AutoRAGAgentOptions, "searchPaths"> = {}): AutoRA
 		searchPaths: [rootA, rootB],
 		memoryPath: join(workspace, "memory.json"),
 		workspacePath: workspace,
-		jikji: false,
 		everything: false,
 		fsearch: false,
 		minSync: { autoInstall: false },
@@ -89,7 +88,6 @@ describe("duplicate-scan-failed diagnostics", () => {
 		const refreshed = await agent.refresh(true, { methods: ["parsed"] });
 		const index = loadMirrorIndex(workspace);
 
-		// Failing root indexed both files; healthy root excluded its older duplicate.
 		expect(index.entries["/root-a/older.txt"]).toBeDefined();
 		expect(index.entries["/root-a/newer.txt"]).toBeDefined();
 		expect(index.entries["/root-b/newer.txt"]).toBeDefined();
@@ -103,12 +101,10 @@ describe("duplicate-scan-failed diagnostics", () => {
 			source: "/root-a",
 			reason: "scan-failed",
 		});
-		// Real filesystem paths must not leak into the diagnostic message.
 		expect(warnings[0]?.message).not.toContain(workspace);
 		expect(warnings[0]?.message).toContain("<path>");
 		expect(warnings[0]?.message).toContain("exit code 23");
 
-		// A fresh process (new AutoRAGAgent) surfaces the persisted warning in status without calling dupey.
 		const statusCalls: string[][] = [];
 		const statusAgent = makeAgent({
 			dupey: {
@@ -158,16 +154,47 @@ describe("duplicate-scan-failed diagnostics", () => {
 			reason: "timeout",
 		});
 
-		// A datasource-only refresh does not run parsed mirrors and keeps the last completed warning.
 		await agent.refresh(false, { methods: ["datasources"] });
 		const statusAfterDatasource = await makeAgent({ dupey: { run: dupeyRun } }).getRefreshStatus();
 		expect(statusAfterDatasource.diagnostics.filter((d) => d.code === "duplicate-scan-failed")).toHaveLength(1);
 
-		// Once root-a recovers, the next completed parsed refresh replaces the marker and clears the warning.
 		rootATimesOut = false;
 		const recovered = await agent.refresh(false, { methods: ["parsed"] });
 		expect(recovered.diagnostics.filter((d) => d.code === "duplicate-scan-failed")).toEqual([]);
 		const statusAfterRecovery = await makeAgent({ dupey: { run: dupeyRun } }).getRefreshStatus();
 		expect(statusAfterRecovery.diagnostics.filter((d) => d.code === "duplicate-scan-failed")).toEqual([]);
+	});
+
+	it("redacts root paths containing spaces and hides warnings for removed roots in status", async () => {
+		const spacedRoot = join(workspace, "My Secret Parent", "sub-root");
+		mkdirSync(spacedRoot, { recursive: true });
+		const filePath = join(spacedRoot, "private-note.txt");
+		writeFileSync(filePath, "hello\n");
+
+		const agent = new AutoRAGAgent({
+			searchPaths: [spacedRoot],
+			memoryPath: join(workspace, "memory.json"),
+			workspacePath: workspace,
+			everything: false,
+			fsearch: false,
+			minSync: { autoInstall: false },
+			dupey: {
+				run: async () => {
+					throw new DupeyCliError(`dupey failed reading ${filePath}`);
+				},
+			},
+		});
+
+		const refreshed = await agent.refresh(true, { methods: ["parsed"] });
+		const warnings = refreshed.diagnostics.filter((d) => d.code === "duplicate-scan-failed");
+		expect(warnings).toHaveLength(1);
+		expect(warnings[0]?.source).toBe("/sub-root");
+		expect(warnings[0]?.message).not.toContain("My Secret Parent");
+		expect(warnings[0]?.message).not.toContain("private-note.txt");
+		expect(warnings[0]?.message).not.toContain(workspace);
+		expect(warnings[0]?.message).toContain("<path>");
+
+		const statusWithDifferentRoots = await makeAgent().getRefreshStatus();
+		expect(statusWithDifferentRoots.diagnostics.filter((d) => d.code === "duplicate-scan-failed")).toEqual([]);
 	});
 });

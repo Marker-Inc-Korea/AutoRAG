@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, watch as fsWatch, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, watch as fsWatch, mkdirSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Agent, AgentEvent, AgentMessage, AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Api, ImageContent, Model, TextContent } from "@earendil-works/pi-ai";
 import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
@@ -4762,8 +4762,12 @@ export class AutoRAGAgent {
 			...(protocolDiagnostic === undefined ? [] : [protocolDiagnostic]),
 			...(await this.embeddingDiagnostics()),
 		];
+		const activeSourcePrefixes = new Set(planSourceRoots(this.searchPaths).map((root) => root.prefix));
 		for (const warning of readPersistedDuplicateScanWarnings(this.workspaceProjectRoot)) {
-			if (!diagnostics.some((d) => d.code === warning.code && d.source === warning.source)) {
+			if (
+				activeSourcePrefixes.has(warning.source) &&
+				!diagnostics.some((d) => d.code === warning.code && d.source === warning.source)
+			) {
 				diagnostics.push(warning);
 			}
 		}
@@ -5103,7 +5107,7 @@ export class AutoRAGAgent {
 				} catch (error) {
 					if (!(error instanceof DupeyCliError)) throw error;
 					const timedOut = error.timedOut || /\btimed out\b/i.test(error.message);
-					const cause = sanitizeDiagnosticMessage(error.message) || "unknown error";
+					const cause = sanitizeDuplicateScanCause(error.message, searchPath) || "unknown error";
 					diagnostics.push({
 						code: "duplicate-scan-failed",
 						severity: "warning",
@@ -5113,7 +5117,6 @@ export class AutoRAGAgent {
 							? `Exact-duplicate scan timed out for ${sourceRoot.prefix}; duplicates under this root were indexed: ${cause}`
 							: `Exact-duplicate scan failed for ${sourceRoot.prefix}; duplicates under this root were indexed: ${cause}`,
 					});
-					// Optional optimizer: missing/broken dupey must not make the corpus unavailable.
 					continue;
 				}
 			}
@@ -5667,6 +5670,17 @@ function toSearchDiagnostic(diagnostic: ParsedMirrorDiagnostic): SearchDocumentD
 		source: diagnostic.source,
 		...(diagnostic.reason === undefined ? {} : { reason: diagnostic.reason }),
 	};
+}
+
+function sanitizeDuplicateScanCause(raw: string, rootPath: string): string {
+	let redacted = raw;
+	const candidates = new Set([rootPath, resolve(rootPath)]);
+	for (const candidate of candidates) {
+		if (candidate.length === 0) continue;
+		const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		redacted = redacted.replace(new RegExp(`${escaped}(?:[/\\\\][^\\s'"\\)\\]]*)?`, "g"), "<path>");
+	}
+	return sanitizeDiagnosticMessage(redacted);
 }
 
 function sanitizeDiagnosticMessage(raw: string): string {
