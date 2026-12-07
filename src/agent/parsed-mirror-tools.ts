@@ -671,7 +671,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 		options.context !== undefined && options.context > 0 ? Math.min(Math.floor(options.context), 20) : 0;
 	const requestedLimit = Math.max(1, Math.floor(options.limit ?? DEFAULT_GREP_LIMIT));
 	const effectiveLimit =
-		compressionEnabled && isDir && options.limit === undefined
+		compressionEnabled && isDir
 			? Math.max(requestedLimit, options.contextCompression?.grepScanLimit ?? DEFAULT_GREP_SCAN_LIMIT)
 			: requestedLimit;
 	const maxPerFile = Math.max(1, Math.floor(options.maxMatchesPerFile ?? DEFAULT_PER_FILE_MATCH_CAP));

@@ -427,6 +427,84 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 		expect(res.output).toContain("L1- Line 1");
 	});
 
+	it("expands directory scan limit beyond explicit caller limit when grep compression is enabled and rescues late-sorted matches", async () => {
+		for (let i = 0; i < 40; i++) {
+			const noiseFile = join(docs, `a_${String(i).padStart(2, "0")}_noise.md`);
+			writeFileSync(noiseFile, "stub\n");
+			stageMirror([docs], noiseFile, `# Routine Log ${i}\nbudget entry alpha ${i}\nbudget entry beta ${i}\n`);
+		}
+		const goldFile = join(docs, "z_gold_target.md");
+		writeFileSync(goldFile, "stub\n");
+		stageMirror([docs], goldFile, "# Helios Acquisition\nbudget authorization code HELIOS-77421 approved for Q4\n");
+
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+		const dirTarget = mapper.toMirrorTarget(docs)!;
+		const compression = {
+			mode: "grep" as const,
+			metadataMode: "mdpt" as const,
+			grepBudgetTokens: 1_500,
+			grepTriggerMatches: 20,
+			grepScanLimit: 2_000,
+			grepPivotDocs: 10,
+			grepPivotEnabled: true,
+		};
+
+		const naiveJs = await runMirrorGrep({
+			mapper,
+			target: dirTarget,
+			pattern: "budget",
+			limit: 30,
+			rgPath: "/nonexistent/rg-binary",
+		});
+		expect(naiveJs.matchCount).toBe(30);
+		expect(naiveJs.matchedSources).not.toContain(resolve(goldFile));
+
+		const compressedJs = await runMirrorGrep({
+			mapper,
+			target: dirTarget,
+			pattern: "budget",
+			limit: 30,
+			activeQuery: "What is the Helios acquisition budget authorization code HELIOS-77421?",
+			contextCompression: compression,
+			rgPath: "/nonexistent/rg-binary",
+		});
+		expect(compressedJs.matchCount).toBe(81);
+		expect(compressedJs.details.compressionStats?.rawMatches).toBe(81);
+		expect(compressedJs.matchedSources).toContain(resolve(goldFile));
+		expect(compressedJs.output).toContain("HELIOS-77421");
+
+		const compressedRg = await runMirrorGrep({
+			mapper,
+			target: dirTarget,
+			pattern: "budget",
+			limit: 30,
+			activeQuery: "What is the Helios acquisition budget authorization code HELIOS-77421?",
+			contextCompression: compression,
+		});
+		expect(compressedRg.matchCount).toBe(81);
+		expect(compressedRg.details.compressionStats?.rawMatches).toBe(81);
+		expect(compressedRg.matchedSources).toContain(resolve(goldFile));
+		expect(compressedRg.output).toContain("HELIOS-77421");
+
+		const multiLineFile = join(docs, "single_target.md");
+		writeFileSync(multiLineFile, "stub\n");
+		stageMirror(
+			[docs],
+			multiLineFile,
+			Array.from({ length: 12 }, (_, idx) => `budget single line ${idx}`).join("\n"),
+		);
+		const fileTarget = mapper.toMirrorTarget(multiLineFile)!;
+		const singleRes = await runMirrorGrep({
+			mapper,
+			target: fileTarget,
+			pattern: "budget",
+			limit: 5,
+			contextCompression: compression,
+		});
+		expect(singleRes.matchCount).toBe(5);
+		expect(singleRes.details.compressionStats).toBeUndefined();
+	});
+
 	it("falls back to raw filesystem grep for files outside searchPaths and for newer plain-text files", async () => {
 		const outside = join(root, "outside");
 		mkdirSync(outside, { recursive: true });
