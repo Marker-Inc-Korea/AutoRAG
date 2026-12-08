@@ -262,8 +262,7 @@ describe("AutoRAGAgent routeModeController integration", () => {
 			memoryPath: join(root, "mem1.json"),
 			model: fauxModel(fauxAssistantMessage("Organized files.", { stopReason: "stop" })),
 			jev: { backend },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			webSearch: false,
 			routeModeController: controller,
 		});
@@ -285,8 +284,7 @@ describe("AutoRAGAgent routeModeController integration", () => {
 			memoryPath: join(root, "mem2.json"),
 			model: fauxModel(fauxAssistantMessage("2 + 2 = 4.", { stopReason: "stop" })),
 			jev: { backend },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			webSearch: false,
 			routeModeController: controller,
 		});
@@ -304,8 +302,7 @@ describe("AutoRAGAgent routeModeController integration", () => {
 			memoryPath: join(root, "mem3.json"),
 			model: fauxModel(fauxAssistantMessage("Direct extra answer.", { stopReason: "stop" })),
 			jev: { backend: new MockBackend({}) },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			webSearch: false,
 			routeModeController: controller,
 		});
@@ -343,8 +340,7 @@ describe("AutoRAGAgent routeModeController integration", () => {
 				fauxAssistantMessage("Direct extra turn in TUI.", { stopReason: "stop" }),
 			),
 			jev: { backend },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			webSearch: false,
 		});
 		const hosted = await agent.createPiInteractiveRuntime();

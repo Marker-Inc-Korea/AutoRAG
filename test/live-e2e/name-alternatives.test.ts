@@ -19,14 +19,14 @@ import { AutoRAGAgent } from "../../src/agent/agent.ts";
 import { resolveModel } from "../../src/cli/config.ts";
 
 const MODEL_ID = process.env.AUTORAG_NAME_ALT_MODEL ?? "";
-const HAS_FSEARCH = spawnSync("fsearch-cli", ["--version"]).status === 0;
+const HAS_LIGHTFIND = spawnSync("lightfind", ["--version"]).status === 0;
 const LIVE =
 	process.env.AUTORAG_NAME_ALT_LIVE === "1" &&
 	MODEL_ID.length > 0 &&
 	(process.env.OPENROUTER_API_KEY ?? "").length > 0 &&
-	HAS_FSEARCH;
+	HAS_LIGHTFIND;
 
-describe.skipIf(!LIVE)("live: fsearch_search takes several candidate names in one call", () => {
+describe.skipIf(!LIVE)("live: lightfind_search takes several candidate names in one call", () => {
 	let root: string;
 	let agent: AutoRAGAgent;
 	const calls: { query: string; alternatives?: string[] }[] = [];
@@ -51,16 +51,14 @@ describe.skipIf(!LIVE)("live: fsearch_search takes several candidate names in on
 			piAgentDir: join(root, "pi-agent"),
 			jev: { backend: "openrouter" },
 			minSync: { autoInstall: false },
-			everything: false,
 			webSearch: false,
 		});
-		await agent.refresh(false, { methods: ["fsearch"] });
-		// Record every call the model makes to the tool, so one call carrying several names is observable.
+		await agent.refresh(false, { methods: ["lightfind"] });
 		const internals = agent as unknown as {
 			innerAgent: { state: { tools: Array<{ name: string; execute: (...args: unknown[]) => Promise<unknown> }> } };
 		};
-		const tool = internals.innerAgent.state.tools.find((entry) => entry.name === "fsearch_search");
-		if (tool === undefined) throw new Error("fsearch_search was not registered");
+		const tool = internals.innerAgent.state.tools.find((entry) => entry.name === "lightfind_search");
+		if (tool === undefined) throw new Error("lightfind_search was not registered");
 		const original = tool.execute.bind(tool);
 		tool.execute = (toolCallId: unknown, params: unknown, ...rest: unknown[]) => {
 			calls.push(params as { query: string; alternatives?: string[] });
@@ -69,13 +67,13 @@ describe.skipIf(!LIVE)("live: fsearch_search takes several candidate names in on
 	});
 
 	afterAll(async () => {
-		await agent.stopFsearch();
+		await agent.stopLightfind();
 		rmSync(root, { recursive: true, force: true });
 	});
 
 	it("tries several spellings in one call and finds the file", async () => {
 		const response = await agent.searchDocuments(
-			"Use fsearch_search to find the file about the refund policy. I do not remember its exact name: try several different names for it (for example refund, reimbursement, rules, policy), each name as its own candidate. Tell me its file name.",
+			"Use lightfind_search to find the file about the refund policy. I do not remember its exact name: try several different names for it (for example refund, reimbursement, rules, policy), each name as its own candidate. Tell me its file name.",
 		);
 
 		// One call named several candidates: the parallel path, not repeated single-name calls.

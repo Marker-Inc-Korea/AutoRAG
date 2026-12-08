@@ -33,8 +33,7 @@ function fixture(): { root: string; home: string; config: string } {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { workspacePath: join(root, ".autorag", "minsync"), autoInstall: false },
-			everything: false,
-			fsearch: { watch: false },
+			lightfind: { watch: false },
 		}),
 	);
 	return { root, home, config };

@@ -65,8 +65,7 @@ function agentWith(skill: DatasourceSkill, maxRetries?: number): AutoRAGAgent {
 	return new AutoRAGAgent({
 		searchPaths: ["test/fixtures/sample-project"],
 		workspacePath: tmpDir,
-		everything: false,
-		fsearch: false,
+		lightfind: false,
 		minSync: { autoInstall: false },
 		datasourceSkills: [skill],
 		datasourceRetry: { baseDelayMs: 1, maxDelayMs: 2, ...(maxRetries === undefined ? {} : { maxRetries }) },
@@ -92,8 +91,7 @@ describe("refresh datasource retry", () => {
 		const agent = new AutoRAGAgent({
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 			datasourceSkills: [bad, good],
 			datasourceRetry: { baseDelayMs: 1, maxDelayMs: 2 },

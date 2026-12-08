@@ -321,10 +321,7 @@ export interface CliConfig {
 	languages?: string[];
 	model?: AgentModelConfig;
 	minSync?: MinSyncMethodConfig;
-	/** Windows-only bundled Everything file-name search. Default enabled on Windows; `false` disables. */
-	everything?: { enabled?: boolean; timeoutMs?: number; startupTimeoutMs?: number; indexTimeoutMs?: number } | false;
-	/** macOS/Linux fsearch-cli file-name search. Default enabled on macOS/Linux; `false` disables. */
-	fsearch?:
+	lightfind?:
 		| {
 				enabled?: boolean;
 				binaryPath?: string;
@@ -1327,23 +1324,33 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 		minSync: file.minSync as MinSyncMethodConfig | false | undefined,
 	});
 	config.minSync = normalized.minSync;
-	if (file.everything !== undefined) {
+	if (file.lightfind !== undefined) {
 		if (
-			file.everything !== false &&
-			(typeof file.everything !== "object" || file.everything === null || Array.isArray(file.everything))
+			file.lightfind !== false &&
+			(typeof file.lightfind !== "object" || file.lightfind === null || Array.isArray(file.lightfind))
 		) {
-			throw new ConfigError("Config field 'everything' must be false or an object");
+			throw new ConfigError("Config field 'lightfind' must be false or an object");
 		}
-		config.everything = file.everything as CliConfig["everything"];
-	}
-	if (file.fsearch !== undefined) {
-		if (
-			file.fsearch !== false &&
-			(typeof file.fsearch !== "object" || file.fsearch === null || Array.isArray(file.fsearch))
+		config.lightfind = file.lightfind as CliConfig["lightfind"];
+	} else {
+		const rawFile = file as Record<string, unknown>;
+		const legacyNameSearch = rawFile.fsearch !== undefined ? rawFile.fsearch : rawFile.everything;
+		if (legacyNameSearch === false) {
+			config.lightfind = false;
+		} else if (
+			typeof legacyNameSearch === "object" &&
+			legacyNameSearch !== null &&
+			!Array.isArray(legacyNameSearch)
 		) {
-			throw new ConfigError("Config field 'fsearch' must be false or an object");
+			const record = legacyNameSearch as Record<string, unknown>;
+			config.lightfind = {
+				...(typeof record.enabled === "boolean" ? { enabled: record.enabled } : {}),
+				...(typeof record.timeoutMs === "number" ? { timeoutMs: record.timeoutMs } : {}),
+				...(typeof record.startupTimeoutMs === "number" ? { startupTimeoutMs: record.startupTimeoutMs } : {}),
+				...(typeof record.indexTimeoutMs === "number" ? { indexTimeoutMs: record.indexTimeoutMs } : {}),
+				...(typeof record.watch === "boolean" ? { watch: record.watch } : {}),
+			};
 		}
-		config.fsearch = file.fsearch as CliConfig["fsearch"];
 	}
 	if (file.jev !== undefined) config.jev = normalizeJevConfig(file.jev);
 	if (file.webSearch !== undefined) config.webSearch = file.webSearch;
@@ -2083,17 +2090,11 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 	// MinSync is required, so options are always passed; `enabled` is config-only.
 	const { enabled: _omitMinSyncEnabled, ...minSyncFields } = config.minSync ?? {};
 	opts.minSync = minSyncFields;
-	if (config.everything === false || config.everything?.enabled === false) {
-		opts.everything = false;
-	} else if (config.everything !== undefined) {
-		const { enabled: _omitEverythingEnabled, ...everythingFields } = config.everything;
-		opts.everything = everythingFields;
-	}
-	if (config.fsearch === false || config.fsearch?.enabled === false) {
-		opts.fsearch = false;
-	} else if (config.fsearch !== undefined) {
-		const { enabled: _omitFSearchEnabled, ...fsearchFields } = config.fsearch;
-		opts.fsearch = fsearchFields;
+	if (config.lightfind === false || config.lightfind?.enabled === false) {
+		opts.lightfind = false;
+	} else if (config.lightfind !== undefined) {
+		const { enabled: _omitLightFindEnabled, ...lightfindFields } = config.lightfind;
+		opts.lightfind = lightfindFields;
 	}
 	opts.webSearch = buildWebSearchAgentOption(config.webSearch);
 	if (config.messaging !== undefined) opts.messaging = config.messaging;
@@ -2229,7 +2230,7 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 			diagnostics.push({
 				code: "retired-datasource-skill",
 				severity: "warning",
-				message: `Datasource config ignored because the Spotlight datasource was removed: ${names.join(", ")}. Delete these entries; use fsearch/mirror search (searchPaths) instead.`,
+				message: `Datasource config ignored because the Spotlight datasource was removed: ${names.join(", ")}. Delete these entries; use lightfind/mirror search (searchPaths) instead.`,
 				source: "datasources",
 			});
 		}

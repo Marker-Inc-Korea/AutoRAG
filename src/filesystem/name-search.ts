@@ -27,7 +27,7 @@ export interface FileNameSearchRequest {
 
 export interface FileNameSearchResult {
 	readonly ok: true;
-	readonly backend: "filesystem" | "everything";
+	readonly backend: "filesystem" | "lightfind";
 	readonly results: readonly FileNameSearchMatch[];
 	readonly truncated: boolean;
 	readonly diagnostics: readonly FileNameSearchDiagnostic[];

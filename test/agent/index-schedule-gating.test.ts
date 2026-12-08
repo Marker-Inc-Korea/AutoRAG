@@ -21,8 +21,7 @@ function makeAgent(schedule?: power.IndexSchedule): AutoRAGAgent {
 		searchPaths: ["test/fixtures/sample-project"],
 		memoryPath: join(tmpDir, "memory.json"),
 		workspacePath: tmpDir,
-		everything: false,
-		fsearch: false,
+		lightfind: false,
 		...(schedule ? { refresh: { schedule } } : {}),
 	});
 }

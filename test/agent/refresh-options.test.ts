@@ -31,8 +31,7 @@ function makeAgent(overrides: Record<string, unknown> = {}) {
 		searchPaths: [docs],
 		memoryPath: join(root, "memory.json"),
 		workspacePath: root,
-		everything: false,
-		fsearch: false,
+		lightfind: false,
 		minSync: { autoInstall: false },
 		...overrides,
 	});

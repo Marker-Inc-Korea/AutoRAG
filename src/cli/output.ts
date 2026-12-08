@@ -39,10 +39,10 @@ function diagnosticProjection(d: {
 export function refreshOk(result: AutoRAGRefreshResult): boolean {
 	const minsyncOk = result.minsync === undefined || result.minsync.ok;
 	const datasourcesOk = !result.datasources || result.datasources.every((ds) => ds.ok);
-	const everythingOk = result.everything === undefined || result.everything.ok;
-	const fsearchOk = result.fsearch === undefined || result.fsearch.ok || result.fsearch.reason === "binary-missing";
+	const lightfindOk =
+		result.lightfind === undefined || result.lightfind.ok || result.lightfind.reason === "binary-missing";
 	const hasErrorDiagnostics = (result.diagnostics ?? []).some((d) => d.severity === "error");
-	return minsyncOk && datasourcesOk && everythingOk && fsearchOk && !hasErrorDiagnostics;
+	return minsyncOk && datasourcesOk && lightfindOk && !hasErrorDiagnostics;
 }
 
 function refreshEnvelope(result: AutoRAGRefreshResult) {
@@ -84,8 +84,7 @@ function refreshEnvelope(result: AutoRAGRefreshResult) {
 			diagnostics: (ds.diagnostics ?? []).map(diagnosticProjection),
 		}));
 	}
-	if (result.everything !== undefined) envelope.everything = result.everything;
-	if (result.fsearch !== undefined) envelope.fsearch = result.fsearch;
+	if (result.lightfind !== undefined) envelope.lightfind = result.lightfind;
 	return envelope;
 }
 
@@ -112,18 +111,12 @@ function renderRefreshHuman(result: AutoRAGRefreshResult, debug: boolean): strin
 			);
 		}
 	}
-	if (result.everything !== undefined) {
-		const parts = [`ok=${result.everything.ok}`];
-		if (result.everything.indexedItems !== undefined) parts.push(`indexedItems=${result.everything.indexedItems}`);
-		if (result.everything.reason !== undefined) parts.push(`reason=${result.everything.reason}`);
-		lines.push(`  everything: ${parts.join(" ")}`);
-	}
-	if (result.fsearch !== undefined) {
-		const parts = [`ok=${result.fsearch.ok}`];
-		if (result.fsearch.indexedItems !== undefined) parts.push(`indexedItems=${result.fsearch.indexedItems}`);
-		if (result.fsearch.reason !== undefined) parts.push(`reason=${result.fsearch.reason}`);
-		if (result.fsearch.message !== undefined) parts.push(`message=${result.fsearch.message}`);
-		lines.push(`  fsearch: ${parts.join(" ")}`);
+	if (result.lightfind !== undefined) {
+		const parts = [`ok=${result.lightfind.ok}`];
+		if (result.lightfind.indexedItems !== undefined) parts.push(`indexedItems=${result.lightfind.indexedItems}`);
+		if (result.lightfind.reason !== undefined) parts.push(`reason=${result.lightfind.reason}`);
+		if (result.lightfind.message !== undefined) parts.push(`message=${result.lightfind.message}`);
+		lines.push(`  lightfind: ${parts.join(" ")}`);
 	}
 	const visibleDiagnostics =
 		debug || !ok
@@ -171,8 +164,7 @@ function renderStatusHuman(status: AutoRAGRefreshStatus, debug: boolean): string
 	const compParts: string[] = [];
 	if (comps.minsync) compParts.push(`minsync=${comps.minsync}`);
 	if (comps.datasources) compParts.push(`datasources=${comps.datasources}`);
-	if (comps.everything) compParts.push(`everything=${comps.everything}`);
-	if (comps.fsearch) compParts.push(`fsearch=${comps.fsearch}`);
+	if (comps.lightfind) compParts.push(`lightfind=${comps.lightfind}`);
 	if (compParts.length > 0) lines.push(`  components: ${compParts.join(" ")}`);
 	if (status.lastError) lines.push(`  lastError: ${status.lastError}`);
 	if (debug || status.diagnostics.length > 0) {

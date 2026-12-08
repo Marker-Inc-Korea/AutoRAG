@@ -201,8 +201,7 @@ describe("Discord ranking through the public retrieval paths", () => {
 			memoryPath: join(root, "memory.json"),
 			memoryEmbedder: false,
 			minSync: { autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			webSearch: false,
 			datasourceSkills: [skill],
 		});

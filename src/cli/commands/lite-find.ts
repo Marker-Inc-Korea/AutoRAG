@@ -65,9 +65,8 @@ function configuredDatasources(config: CliConfig, runtime: FindRuntime): FindGro
 	return descriptors;
 }
 
-function filenameIndexEnabled(config: CliConfig, platform: NodeJS.Platform): boolean {
-	if (platform === "win32") return config.everything !== false && config.everything?.enabled !== false;
-	return config.fsearch !== false && config.fsearch?.enabled !== false;
+function filenameIndexEnabled(config: CliConfig, _platform: NodeJS.Platform): boolean {
+	return config.lightfind !== false && config.lightfind?.enabled !== false;
 }
 
 function renderHuman(

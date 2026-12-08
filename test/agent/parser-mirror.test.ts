@@ -35,8 +35,7 @@ describe("AutoRAGAgent parsed mirror integration", () => {
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 		});
 
@@ -63,8 +62,7 @@ describe("AutoRAGAgent parsed mirror integration", () => {
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 			dupey: {
 				run: async () =>
@@ -102,8 +100,7 @@ describe("AutoRAGAgent parsed mirror integration", () => {
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 			dupey: {
 				run: async (args) => {
@@ -159,8 +156,7 @@ describe("AutoRAGAgent parsed mirror integration", () => {
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 			excludeExactDuplicates: false,
 		});
@@ -180,8 +176,7 @@ describe("AutoRAGAgent parsed mirror integration", () => {
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 		});
 
@@ -209,8 +204,7 @@ describe("AutoRAGAgent parsed mirror integration", () => {
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 		});
 
@@ -243,8 +237,7 @@ describe("AutoRAGAgent parsed mirror integration", () => {
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 		});
 

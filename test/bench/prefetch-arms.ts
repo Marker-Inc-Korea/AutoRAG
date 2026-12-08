@@ -158,8 +158,7 @@ async function main(): Promise<void> {
 		workspacePath: root,
 		memoryPath: join(root, "memory.json"),
 		minSync: { binaryPath: minsyncBinary, autoInstall: false },
-		everything: false,
-		fsearch: false,
+		lightfind: false,
 	});
 	const refreshStarted = performance.now();
 	// A reused workspace syncs incrementally; a fresh one builds the whole index.

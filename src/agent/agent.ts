@@ -30,23 +30,17 @@ import {
 	type ManagedEmbedder,
 	remoteEmbedderFromMinSync,
 } from "../embedding/index.ts";
-import {
-	EverythingClient,
-	type EverythingClientOptions,
-	type EverythingSearchRequest,
-	type EverythingSearchResult,
-} from "../everything/index.ts";
 import { type CloudFileProbe, type CloudRoot, cloudScope, defaultCloudProbe } from "../filesystem/cloud-placeholder.ts";
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
 import { planSourceRoots } from "../filesystem/source-paths.ts";
-import {
-	FSearchClient,
-	type FSearchClientOptions,
-	type FSearchFailureReason,
-	type FSearchSearchRequest,
-	type FSearchSearchResult,
-} from "../fsearch/index.ts";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
+import {
+	LightFindClient,
+	type LightFindClientOptions,
+	type LightFindFailureReason,
+	type LightFindSearchRequest,
+	type LightFindSearchResult,
+} from "../lightfind/index.ts";
 import { applyLtrPatch, type LtrSettings, runAutoTrain } from "../ltr/manager.ts";
 import { createLtrScorer } from "../ltr/scorer.ts";
 import { trainLtrModel } from "../ltr/trainer.ts";
@@ -171,7 +165,6 @@ import {
 	type ScanDuplicateDocumentsDetails,
 } from "./dupey-tool.ts";
 import { createEmbeddingControls } from "./embedding-controls.ts";
-import { createEverythingSearchTool, EVERYTHING_SEARCH_TOOL_NAME } from "./everything-search-tool.ts";
 import { type EvidenceJudgmentUnit, judgeEvidence } from "./evidence-judgment.ts";
 import { EvidenceLedger, isRegularFile } from "./evidence-ledger.ts";
 import { EvidenceOriginIndex } from "./evidence-origins.ts";
@@ -182,7 +175,6 @@ import {
 	type FastPhaseParallelPrefetchOptions,
 	type FastPhaseParallelState,
 } from "./fast-phase-parallel.ts";
-import { createFSearchSearchTool, FSEARCH_SEARCH_TOOL_NAME } from "./fsearch-search-tool.ts";
 import {
 	createGenerateImageTool,
 	GENERATE_IMAGE_TOOL_NAME,
@@ -199,6 +191,7 @@ import {
 } from "./index-schedule.ts";
 import { intentOfMessage } from "./intent-tracing.ts";
 import { createJevExtension, JEV_TOOL_NAME, type JevJudge, type JevToolOptions } from "./jev-extension.ts";
+import { createLightFindSearchTool, LIGHTFIND_SEARCH_TOOL_NAME } from "./lightfind-search-tool.ts";
 import { loadLocalAutoRAGModel } from "./local-model.ts";
 import { createManageLtrTool, MANAGE_LTR_TOOL_NAME } from "./ltr-tool.ts";
 import { loadPackagedSkill, ORGANIZE_SKILL_NAME, type PackagedAgentSkill, SETUP_SKILL_NAME } from "./packaged-skill.ts";
@@ -295,8 +288,7 @@ const MINSYNC_BATCH_FAILURE_LIMIT = 100;
 const SEARCH_TOOLS = [
 	SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME,
 	SEARCH_ALL_DOCUMENTS_TOOL_NAME,
-	EVERYTHING_SEARCH_TOOL_NAME,
-	FSEARCH_SEARCH_TOOL_NAME,
+	LIGHTFIND_SEARCH_TOOL_NAME,
 ] as const;
 
 /**
@@ -574,7 +566,7 @@ export interface AutoRefreshOptions {
  *   `visual` only runs when explicitly included in `methods` or when `visualParse.enabled` is configured and
  *   `skipVisual` is not set (onboarding passes `methods: ["parsed", "minsync"]` without `"visual"`, or `skipVisual: true`).
  */
-export type RefreshMethod = "parsed" | "visual" | "audio" | "minsync" | "datasources" | "everything" | "fsearch";
+export type RefreshMethod = "parsed" | "visual" | "audio" | "minsync" | "datasources" | "lightfind";
 
 /**
  * Progress of a refresh phase that can count its work. `parsed` counts source files
@@ -628,32 +620,20 @@ export interface AutoRAGRefreshResult extends Omit<ParsedMirrorSyncResult, "diag
 	readonly diagnostics: readonly SearchDocumentDiagnostic[];
 	readonly minsync?: AutoRAGMinSyncRefreshResult;
 	readonly datasources?: readonly DatasourceIndexResult[];
-	/** Windows-only Everything file-name index outcome; absent on other platforms or when not selected. */
-	readonly everything?: AutoRAGEverythingRefreshResult;
-	/** macOS/Linux-only FSearch file-name index outcome; absent on other platforms or when not selected. */
-	readonly fsearch?: AutoRAGFSearchRefreshResult;
+	readonly lightfind?: AutoRAGLightFindRefreshResult;
 }
 
-export interface AutoRAGEverythingRefreshResult {
+export interface AutoRAGLightFindRefreshResult {
 	readonly ok: boolean;
 	readonly indexedItems?: number;
-	readonly reason?: string;
-}
-
-export interface AutoRAGFSearchRefreshResult {
-	readonly ok: boolean;
-	readonly indexedItems?: number;
-	/** Stable failure kind (e.g. "binary-missing") when ok is false. */
-	readonly reason?: FSearchFailureReason;
-	/** Verbatim underlying failure text when ok is false. */
+	readonly reason?: LightFindFailureReason;
 	readonly message?: string;
 }
 
 export interface AutoRAGRefreshComponentStatus {
 	readonly minsync?: string;
 	readonly datasources?: string;
-	readonly everything?: string;
-	readonly fsearch?: string;
+	readonly lightfind?: string;
 }
 
 /** Path-opaque snapshot of corpus freshness and the last refresh outcome. */
@@ -705,8 +685,7 @@ interface RefreshState {
 	mirrorDiagnostics: readonly ParsedMirrorDiagnostic[];
 	minsync?: MinSyncSyncResult;
 	datasources: readonly DatasourceIndexResult[];
-	everything?: AutoRAGEverythingRefreshResult;
-	fsearch?: AutoRAGFSearchRefreshResult;
+	lightfind?: AutoRAGLightFindRefreshResult;
 	lastError?: string;
 	watchLimited: boolean;
 	watchFailed: boolean;
@@ -741,23 +720,7 @@ export interface AutoRAGAgentOptions {
 	workspacePath?: string;
 	tools?: AgentTool[];
 	minSync?: Omit<MinSyncVectorMethodOptions, "root">;
-	/**
-	 * Windows-only instant file/folder name search through the bundled
-	 * voidtools Everything (portable, user-level, folder-only index over
-	 * `searchPaths`). Enabled by default on Windows; ignored elsewhere.
-	 * `false` disables it. The remaining fields are test seams.
-	 */
-	everything?: Omit<EverythingClientOptions, "root" | "folders" | "excludeFolders"> | false;
-	/**
-	 * macOS/Linux-only instant file/folder name search through the user's
-	 * fsearch-cli (FSearch, GPL — spawned as a separate process, never
-	 * bundled). Indexes only `searchPaths` into `<workspace>/.autorag/fsearch/`
-	 * and keeps a per-workspace `fsearch-cli watch` daemon live; searches fall
-	 * back to a bounded slow filesystem walk when fsearch-cli is not
-	 * installed. Enabled by default on macOS/Linux; ignored elsewhere.
-	 * `false` disables it. The remaining fields are test seams.
-	 */
-	fsearch?: Omit<FSearchClientOptions, "root" | "folders"> | false;
+	lightfind?: Omit<LightFindClientOptions, "root" | "folders"> | false;
 	/**
 	 * Internet web tools (`web_search` + `web_fetch`), ported from oh-my-pi's
 	 * provider-chain web module. Default enabled and credential-free: the
@@ -1141,8 +1104,7 @@ export class AutoRAGAgent {
 	private readonly minSyncBm25Method: MinSyncVectorMethod | undefined;
 	private readonly minSyncEmbedderConfig: MinSyncEmbedderConfig | undefined;
 	private readonly minSyncBinaryPath: string | undefined;
-	private readonly everythingClient: EverythingClient | undefined;
-	private readonly fsearchClient: FSearchClient | undefined;
+	private readonly lightfindClient: LightFindClient | undefined;
 	private readonly datasourceSkills: readonly DatasourceSkill[];
 	/** Filters each connection offered the last time they were read, for the tool descriptions. */
 	private readonly searchFilterCache = new Map<string, readonly SearchFilterSpec[]>();
@@ -1391,23 +1353,14 @@ export class AutoRAGAgent {
 			}
 			for (const method of skill.retrievalMethods()) this.methodRegistry.register(method);
 		}
-		if (options.everything !== false) {
-			const everythingClient = new EverythingClient({
-				...(options.everything ?? {}),
+		if (options.lightfind !== false) {
+			const lightfindClient = new LightFindClient({
+				...(options.lightfind ?? {}),
 				root: this.workspaceProjectRoot,
 				folders: this.searchPaths,
 				excludeFolders: this.excludePaths,
 			});
-			if (everythingClient.isSupported()) this.everythingClient = everythingClient;
-		}
-		if (options.fsearch !== false) {
-			const fsearchClient = new FSearchClient({
-				...(options.fsearch ?? {}),
-				root: this.workspaceProjectRoot,
-				folders: this.searchPaths,
-				excludeFolders: this.excludePaths,
-			});
-			if (fsearchClient.isSupported()) this.fsearchClient = fsearchClient;
+			if (lightfindClient.isSupported()) this.lightfindClient = lightfindClient;
 		}
 
 		const memPath = memoryPath ?? join(resolveAutoRAGHome(), "memory.json");
@@ -1564,8 +1517,7 @@ export class AutoRAGAgent {
 							: {}),
 					};
 
-		const everythingSearchTool = this.everythingClient !== undefined ? createEverythingSearchTool(this) : undefined;
-		const fsearchSearchTool = this.fsearchClient !== undefined ? createFSearchSearchTool(this) : undefined;
+		const lightfindSearchTool = this.lightfindClient !== undefined ? createLightFindSearchTool(this) : undefined;
 
 		const webSearchOption = options.webSearch;
 		const webToolsEnabled = webSearchOption !== false;
@@ -1600,8 +1552,7 @@ export class AutoRAGAgent {
 			LOAD_DATASOURCE_SKILL_TOOL_NAME,
 			SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME,
 			SEARCH_ALL_DOCUMENTS_TOOL_NAME,
-			EVERYTHING_SEARCH_TOOL_NAME,
-			FSEARCH_SEARCH_TOOL_NAME,
+			LIGHTFIND_SEARCH_TOOL_NAME,
 			SCAN_DUPLICATE_DOCUMENTS_TOOL_NAME,
 			CONVERT_FILES_TOOL_NAME,
 			LIST_FILE_CONVERSIONS_TOOL_NAME,
@@ -1645,8 +1596,7 @@ export class AutoRAGAgent {
 			manageAutomationsTool,
 			...(sendMessageTool !== undefined ? [sendMessageTool] : []),
 			manageLtrTool,
-			...(everythingSearchTool !== undefined ? [everythingSearchTool] : []),
-			...(fsearchSearchTool !== undefined ? [fsearchSearchTool] : []),
+			...(lightfindSearchTool !== undefined ? [lightfindSearchTool] : []),
 		];
 		const seenToolNames = new Set<string>();
 		const tools = orderedTools.filter((tool) => {
@@ -4552,27 +4502,13 @@ export class AutoRAGAgent {
 				writeRefreshProgress(this.workspaceProjectRoot, progress);
 			}
 			signal?.throwIfAborted();
-			// On Windows, the bundled Everything instance indexes the same local
-			// roots by name so the agent can locate files instantly.
-			let everything: AutoRAGEverythingRefreshResult | undefined;
-			if (this.everythingClient !== undefined && (allMethods || wants("everything") || needsParsed)) {
-				progress = updateRefreshProgress(progress, { phase: "everything" });
+			let lightfind: AutoRAGLightFindRefreshResult | undefined;
+			if (this.lightfindClient !== undefined && (allMethods || wants("lightfind") || needsParsed)) {
+				progress = updateRefreshProgress(progress, { phase: "lightfind" });
 				writeRefreshProgress(this.workspaceProjectRoot, progress);
 				signal?.throwIfAborted();
-				const indexed = await this.everythingClient.index();
-				everything = indexed.ok
-					? { ok: true, indexedItems: indexed.indexedItems }
-					: { ok: false, reason: indexed.message };
-			}
-			// On macOS/Linux, fsearch-cli indexes the same local roots by name
-			// and keeps a per-workspace watch daemon serving live searches.
-			let fsearch: AutoRAGFSearchRefreshResult | undefined;
-			if (this.fsearchClient !== undefined && (allMethods || wants("fsearch") || needsParsed)) {
-				progress = updateRefreshProgress(progress, { phase: "fsearch" });
-				writeRefreshProgress(this.workspaceProjectRoot, progress);
-				signal?.throwIfAborted();
-				const indexed = await this.fsearchClient.index();
-				fsearch = indexed.ok
+				const indexed = await this.lightfindClient.index();
+				lightfind = indexed.ok
 					? { ok: true, indexedItems: indexed.indexedItems }
 					: { ok: false, reason: indexed.reason, message: indexed.message };
 			}
@@ -4596,8 +4532,7 @@ export class AutoRAGAgent {
 				mirrorDiagnostics: summary.diagnostics,
 				minsync,
 				datasources,
-				everything,
-				fsearch,
+				lightfind,
 				lastError: undefined,
 			};
 			if (needsParsed) {
@@ -4653,8 +4588,7 @@ export class AutoRAGAgent {
 							: {}),
 					}
 				: undefined;
-			const everythingDiagnostics = everythingRefreshDiagnostics(everything);
-			const fsearchDiagnostics = fsearchRefreshDiagnostics(fsearch);
+			const lightfindDiagnostics = lightfindRefreshDiagnostics(lightfind);
 			return {
 				...summary,
 				diagnostics: [
@@ -4664,13 +4598,11 @@ export class AutoRAGAgent {
 					...stagingExcludedDiagnostics(minsync?.stagingExcluded),
 					...stagingFailedDiagnostics(minsync?.stagingFailed),
 					...fileSkippedDiagnostics(minsync?.filesFailed),
-					...everythingDiagnostics,
-					...fsearchDiagnostics,
+					...lightfindDiagnostics,
 				],
 				minsync: publicMinsync,
 				datasources,
-				...(everything !== undefined ? { everything } : {}),
-				...(fsearch !== undefined ? { fsearch } : {}),
+				...(lightfind !== undefined ? { lightfind } : {}),
 			};
 		} catch (error) {
 			syncAbort.abort(error);
@@ -4779,8 +4711,7 @@ export class AutoRAGAgent {
 				diagnostics.push(diag);
 			}
 		}
-		diagnostics.push(...everythingRefreshDiagnostics(this.refreshState.everything));
-		diagnostics.push(...fsearchRefreshDiagnostics(this.refreshState.fsearch));
+		diagnostics.push(...lightfindRefreshDiagnostics(this.refreshState.lightfind));
 		if (this.refreshState.watchLimited) {
 			diagnostics.push({
 				code: "watch-limited",
@@ -4857,7 +4788,7 @@ export class AutoRAGAgent {
 	 * "configured" means the binary resolved but no index exists yet.
 	 */
 	refreshComponentStatus(): AutoRAGRefreshComponentStatus {
-		const status: { minsync?: string; datasources?: string; everything?: string; fsearch?: string } = {};
+		const status: { minsync?: string; datasources?: string; lightfind?: string } = {};
 		status.minsync = this.minSyncMethod.isBinaryMissing()
 			? "unavailable"
 			: this.refreshState.minsync?.ok === false
@@ -4868,18 +4799,14 @@ export class AutoRAGAgent {
 		if (this.datasourceSkills.length > 0) {
 			status.datasources = this.refreshState.datasources.some((result) => !result.ok) ? "degraded" : "configured";
 		}
-		if (this.everythingClient !== undefined) {
-			const everything = this.refreshState.everything;
-			status.everything = everything === undefined ? "configured" : everything.ok ? "ready" : "degraded";
-		}
-		if (this.fsearchClient !== undefined) {
-			const fsearch = this.refreshState.fsearch;
-			status.fsearch =
-				fsearch === undefined
+		if (this.lightfindClient !== undefined) {
+			const lightfind = this.refreshState.lightfind;
+			status.lightfind =
+				lightfind === undefined
 					? "configured"
-					: fsearch.ok
+					: lightfind.ok
 						? "ready"
-						: fsearch.reason === "binary-missing"
+						: lightfind.reason === "binary-missing"
 							? "unavailable"
 							: "degraded";
 		}
@@ -5146,39 +5073,15 @@ export class AutoRAGAgent {
 		return result;
 	}
 
-	/** Provider for the Windows-only everything_search tool. */
-	async searchEverything(request: EverythingSearchRequest): Promise<EverythingSearchResult> {
-		if (this.everythingClient === undefined) {
-			return { ok: false, reason: "unsupported-platform", message: "Everything is not enabled on this host." };
+	async searchLightfind(request: LightFindSearchRequest): Promise<LightFindSearchResult> {
+		if (this.lightfindClient === undefined) {
+			return { ok: false, reason: "unsupported-platform", message: "LightFind is not enabled on this host." };
 		}
-		return this.everythingClient.search(request);
+		return this.lightfindClient.search(request);
 	}
 
-	/**
-	 * Exit this workspace's Everything instance. The instance otherwise stays
-	 * running on purpose (live folder monitoring between CLI invocations), so
-	 * call this only when the workspace is being torn down. No-op off Windows.
-	 */
-	async stopEverything(): Promise<void> {
-		await this.everythingClient?.stop();
-	}
-
-	/** Provider for the macOS/Linux-only fsearch_search tool. */
-	async searchFsearch(request: FSearchSearchRequest): Promise<FSearchSearchResult> {
-		if (this.fsearchClient === undefined) {
-			return { ok: false, reason: "unsupported-platform", message: "FSearch is not enabled on this host." };
-		}
-		return this.fsearchClient.search(request);
-	}
-
-	/**
-	 * Terminate this workspace's fsearch-cli watch daemon. The daemon otherwise
-	 * stays running on purpose (live index updates between CLI invocations), so
-	 * call this only when the workspace is being torn down. No-op off
-	 * macOS/Linux.
-	 */
-	async stopFsearch(): Promise<void> {
-		await this.fsearchClient?.stop();
+	async stopLightfind(): Promise<void> {
+		await this.lightfindClient?.stop();
 	}
 
 	/**
@@ -5693,44 +5596,24 @@ function sanitizeDiagnosticMessage(raw: string): string {
 	return out.replace(/\s{2,}/g, " ").trim();
 }
 
-/** A failed Everything index surfaces its underlying message verbatim as a refresh error. */
-function everythingRefreshDiagnostics(
-	everything: AutoRAGEverythingRefreshResult | undefined,
-): SearchDocumentDiagnostic[] {
-	if (everything === undefined || everything.ok) return [];
-	return [
-		{
-			code: "everything-index-failed",
-			severity: "error",
-			message: `Everything file-name indexing failed: ${everything.reason ?? "unknown error"}`,
-			source: "everything",
-		},
-	];
-}
-
-/**
- * A failed FSearch index surfaces its underlying message verbatim. A missing
- * fsearch-cli is a warning, not an error: FSearch is an optional user install
- * and searches degrade to the slow filesystem walk by design (#1763).
- */
-function fsearchRefreshDiagnostics(fsearch: AutoRAGFSearchRefreshResult | undefined): SearchDocumentDiagnostic[] {
-	if (fsearch === undefined || fsearch.ok) return [];
-	if (fsearch.reason === "binary-missing") {
+function lightfindRefreshDiagnostics(lightfind: AutoRAGLightFindRefreshResult | undefined): SearchDocumentDiagnostic[] {
+	if (lightfind === undefined || lightfind.ok) return [];
+	if (lightfind.reason === "binary-missing") {
 		return [
 			{
-				code: "fsearch-binary-missing",
+				code: "lightfind-binary-missing",
 				severity: "warning",
-				message: `fsearch-cli is not installed; file-name search uses a slow filesystem walk: ${fsearch.message ?? "unknown error"}`,
-				source: "fsearch",
+				message: `lightfind is not installed; file-name search uses a slow filesystem walk: ${lightfind.message ?? "unknown error"}`,
+				source: "lightfind",
 			},
 		];
 	}
 	return [
 		{
-			code: "fsearch-index-failed",
+			code: "lightfind-index-failed",
 			severity: "error",
-			message: `FSearch file-name indexing failed: ${fsearch.message ?? fsearch.reason ?? "unknown error"}`,
-			source: "fsearch",
+			message: `LightFind file-name indexing failed: ${lightfind.message ?? lightfind.reason ?? "unknown error"}`,
+			source: "lightfind",
 		},
 	];
 }

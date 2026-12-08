@@ -80,8 +80,7 @@ describe.skipIf(!LIVE)("Telegram remote control, live model", () => {
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false, binaryPath: realMinSync() },
 			// Machine-wide finders would search the developer's real disk, not the fixture corpus.
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			webSearch: false,
 			piAgentDir: agentDir,
 			piSessionDir: join(root, "sessions"),

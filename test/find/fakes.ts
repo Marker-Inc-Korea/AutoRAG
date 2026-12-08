@@ -12,8 +12,7 @@ export interface FakeRuntimeOptions {
 		},
 		options?: { readonly topK?: number; readonly scope?: string },
 	) => Promise<FindSearchAnswer>;
-	readonly searchFsearch?: FindRuntime["searchFsearch"];
-	readonly searchEverything?: FindRuntime["searchEverything"];
+	readonly searchLightfind?: FindRuntime["searchLightfind"];
 }
 
 export function fakeRuntime(options: FakeRuntimeOptions = {}): FindRuntime {
@@ -23,8 +22,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FindRuntime {
 			if (options.searchSelected !== undefined) return options.searchSelected(query, selection, opts);
 			return { results: [], diagnostics: [], unsearched: [] };
 		},
-		searchFsearch: options.searchFsearch ?? (async () => ({ ok: true, backend: "fsearch-cli", results: [] })),
-		searchEverything: options.searchEverything ?? (async () => ({ ok: true, results: [] })),
+		searchLightfind: options.searchLightfind ?? (async () => ({ ok: true, backend: "lightfind", results: [] })),
 	};
 }
 

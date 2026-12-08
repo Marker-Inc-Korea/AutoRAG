@@ -81,8 +81,7 @@ describe("AutoRAGAgent prefetchInitialRetrievalContext", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { binaryPath: join(root, "fake-minsync.mjs"), autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			jev: baselineJev(),
 		});
 		await agent.refresh(true);
@@ -102,8 +101,7 @@ describe("AutoRAGAgent prefetchInitialRetrievalContext", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { binaryPath: join(root, "fake-minsync.mjs"), autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			jev: baselineJev(),
 		});
 
@@ -130,8 +128,7 @@ describe("AutoRAGAgent prefetchInitialRetrievalContext", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { binaryPath: join(root, "fake-minsync.mjs"), autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 		});
 
 		await agent.refresh(false);
@@ -155,8 +152,7 @@ describe("AutoRAGAgent prefetchInitialRetrievalContext", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 		});
 		const duplicated = [
 			{ id: "1", source: "/docs/a.md", content: "shared boilerplate header", score: 0.9, metadata: {} },
@@ -192,8 +188,7 @@ describe("AutoRAGAgent prefetchInitialRetrievalContext", () => {
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 		});
 		const longContent = `Refund clause ${"detail ".repeat(120)}`.trim();
 		expect(longContent.length).toBeGreaterThan(400);

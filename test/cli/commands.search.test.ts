@@ -490,8 +490,7 @@ describe("autorag lite retrieve", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				everything: false,
-				fsearch: false,
+				lightfind: false,
 			}),
 		);
 		const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
@@ -533,8 +532,7 @@ describe("autorag lite retrieve", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				everything: false,
-				fsearch: false,
+				lightfind: false,
 			}),
 		);
 		const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);

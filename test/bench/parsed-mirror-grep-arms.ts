@@ -106,8 +106,7 @@ try {
 		workspacePath: workspaceDir,
 		memoryPath: join(autoragHome, "memory.json"),
 		minSync: { autoInstall: false, embedder: { id: "none" } },
-		everything: false,
-		fsearch: false,
+		lightfind: false,
 	});
 
 	const refreshStart = performance.now();

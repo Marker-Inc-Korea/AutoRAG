@@ -328,7 +328,7 @@ describe.skipIf(!haveFfmpeg)("read tool on a video", () => {
 describe("system prompt guidance for videos", () => {
 	it("tells the agent a video search hit is opened with read start/duration, and that read shows frames without sound", () => {
 		const prompt = buildSystemPrompt({
-			toolNames: ["read", "bash", "grep", "search_all_documents", "fsearch_search"],
+			toolNames: ["read", "bash", "grep", "search_all_documents", "lightfind_search"],
 		});
 		expect(prompt).toContain("Video file:");
 		expect(prompt).toMatch(/`read`[^.]*`start`[^.]*`duration`/u);
