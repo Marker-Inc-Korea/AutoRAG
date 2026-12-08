@@ -72,8 +72,7 @@ function createFixture(ready = true) {
 		}),
 		listDatasources: () => [],
 		searchSelected,
-		searchFsearch: async () => ({ ok: true, backend: "walk", results: [] }),
-		searchEverything: async () => ({ ok: true, results: [] }),
+		searchLightfind: async () => ({ ok: true, backend: "walk", results: [] }),
 	} as unknown as AutoRAGLite;
 
 	const stageMirror = (

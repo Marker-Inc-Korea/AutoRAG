@@ -4,7 +4,7 @@ import { refreshProgressPath } from "../mirror/paths.ts";
 
 export const REFRESH_PROGRESS_EVERY = 25;
 
-export type RefreshProgressPhase = "parsed" | "minsync" | "datasources" | "everything" | "fsearch" | "finalizing";
+export type RefreshProgressPhase = "parsed" | "minsync" | "datasources" | "lightfind" | "finalizing";
 
 export interface RefreshProgressCounts {
 	readonly scanned: number;
@@ -98,8 +98,7 @@ function isRefreshProgressPhase(value: unknown): value is RefreshProgressPhase {
 		value === "parsed" ||
 		value === "minsync" ||
 		value === "datasources" ||
-		value === "everything" ||
-		value === "fsearch" ||
+		value === "lightfind" ||
 		value === "finalizing"
 	);
 }

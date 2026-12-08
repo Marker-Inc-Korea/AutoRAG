@@ -111,8 +111,7 @@ function writeConfig(binary: string): string {
 			workspacePath: join(root, "ws"),
 			memoryPath: join(root, "memory.json"),
 			minSync: { workspacePath: join(root, "ws", ".autorag", "minsync"), autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 		})}\n`,
 	);
 	return configPath;

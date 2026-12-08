@@ -82,8 +82,7 @@ describe.skipIf(!LIVE)("live: Jev configures AutoRAG with the setup skill and no
 			memoryPath: join(root, "memory.json"),
 			piAgentDir: join(root, "pi-agent"),
 			jev: { backend: "openrouter" },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			webSearch: false,
 			// The host's validator is the CLI's; this test only checks that the turn
 			// writes the file and skips retrieval, so no rollback hook is needed.

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AutoRAGLite } from "../../src/core.ts";
-import { FSearchClient } from "../../src/fsearch/client.ts";
+import { LightFindClient } from "../../src/lightfind/client.ts";
 import { createAutoRAGMcpServer } from "../../src/mcp/server.ts";
 import { RetrievalEngine } from "../../src/retrieval/engine.ts";
 import { RetrievalSelectionError } from "../../src/retrieval/selection.ts";
@@ -55,10 +55,9 @@ function fixture(ready = true) {
 		state.stale = false;
 		return { parsed: { ok: true } };
 	});
-	const fsearch = vi.fn(
-		async (_request: object): Promise<object> => ({ ok: true, backend: "fsearch-cli", results: [] }),
+	const lightfind = vi.fn(
+		async (_request: object): Promise<object> => ({ ok: true, backend: "lightfind", results: [] }),
 	);
-	const everything = vi.fn(async (_request: object): Promise<object> => ({ ok: true, results: [] }));
 	const dupey = vi.fn(async (): Promise<string> => JSON.stringify({ dir: root, files: [], families: [], errors: [] }));
 	const config = {
 		searchPaths: [root],
@@ -86,10 +85,9 @@ function fixture(ready = true) {
 		listDatasources: () => [datasource],
 		searchSelected: search,
 		refresh,
-		searchEverything: everything,
-		searchFsearch: fsearch,
+		searchLightfind: lightfind,
 	} as unknown as AutoRAGLite;
-	return { root, lite, config, state, retrieved, search, refresh, fsearch, everything, dupey };
+	return { root, lite, config, state, retrieved, search, refresh, lightfind, dupey };
 }
 
 async function connect(lite: AutoRAGLite, options: Parameters<typeof createAutoRAGMcpServer>[1] = {}) {
@@ -169,8 +167,7 @@ describe("MCP Client contract boundaries", () => {
 		expect(result.isError).toBe(true);
 		expect(f.search).not.toHaveBeenCalled();
 		expect(f.refresh).not.toHaveBeenCalled();
-		expect(f.fsearch).not.toHaveBeenCalled();
-		expect(f.everything).not.toHaveBeenCalled();
+		expect(f.lightfind).not.toHaveBeenCalled();
 		expect(f.dupey).not.toHaveBeenCalled();
 		// A validation failure must not poison the connection.
 		expect(payload(await client.callTool({ name: "autorag.status", arguments: {} }))).toMatchObject({ stale: false });
@@ -207,7 +204,7 @@ describe("MCP Client contract boundaries", () => {
 		expect(before.isError).toBe(true);
 		expect(payload(before)).toMatchObject({ errorCode: "index-not-ready", action: "autorag.refresh" });
 		expect(f.search).not.toHaveBeenCalled();
-		const refreshed = await client.callTool({ name: "autorag.refresh", arguments: { methods: ["fsearch"] } });
+		const refreshed = await client.callTool({ name: "autorag.refresh", arguments: { methods: ["lightfind"] } });
 		expect(refreshed.isError).not.toBe(true);
 		expect(payload(refreshed)).toMatchObject({ ok: true, parsed: { ok: true } });
 		f.state.stale = true;
@@ -330,17 +327,20 @@ describe("MCP Client contract boundaries", () => {
 				arguments: { query: "report", root: other.root },
 			});
 			expect(payload(denied)).toMatchObject({ results: [], diagnostics: [{ code: "root-out-of-scope" }] });
-			expect(f.fsearch).not.toHaveBeenCalled();
-			f.fsearch.mockResolvedValueOnce({ ok: false, reason: "search-failed", message: "FSearch database corrupt" });
+			expect(f.lightfind).not.toHaveBeenCalled();
+			f.lightfind.mockResolvedValueOnce({
+				ok: false,
+				reason: "search-failed",
+				message: "LightFind database corrupt",
+			});
 			const failed = await client.callTool({ name: "autorag.search.files", arguments: { query: "report" } });
 			expect(failed.isError).toBe(true);
 			expect(payload(failed)).toMatchObject({
 				ok: false,
-				backend: "fsearch-cli",
+				backend: "lightfind",
 				reason: "search-failed",
-				message: "FSearch database corrupt",
+				message: "LightFind database corrupt",
 			});
-			expect(f.everything).not.toHaveBeenCalled();
 		},
 	);
 
@@ -401,18 +401,18 @@ describe("MCP Client contract boundaries", () => {
 		expect(payload(unknown)).toMatchObject({ errorCode: "invalid-selection", retryable: false });
 	});
 
-	it("uses the real FSearchClient missing-binary fallback without claiming an indexed search", async () => {
+	it("uses the real LightFindClient missing-binary fallback without claiming an indexed search", async () => {
 		const f = fixture(false);
 		writeFileSync(join(f.root, "report.a.txt"), "original content");
 		writeFileSync(join(f.root, "reportXa.txt"), "other content");
-		const backend = new FSearchClient({
+		const backend = new LightFindClient({
 			root: f.root,
 			folders: [f.root],
 			platform: "linux",
-			binaryPath: "missing-fsearch",
+			binaryPath: "missing-lightfind",
 			run: async () => ({ code: null, stdout: "", stderr: "ENOENT" }),
 		});
-		f.lite.searchFsearch = (request) => backend.search(request);
+		f.lite.searchLightfind = (request) => backend.search(request);
 		const client = await connect(f.lite, { platform: "linux" });
 		const result = await client.callTool({
 			name: "autorag.search.files",
@@ -423,7 +423,7 @@ describe("MCP Client contract boundaries", () => {
 			ok: true,
 			backend: "walk",
 			results: [{ path: join(f.root, "report.a.txt"), type: "file" }],
-			diagnostics: [{ code: "fsearch-degraded" }],
+			diagnostics: [{ code: "lightfind-degraded" }],
 		});
 	});
 });

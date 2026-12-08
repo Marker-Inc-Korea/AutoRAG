@@ -93,8 +93,7 @@ describe("AutoRAGAgent with connector-backed datasource skills", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
 			minSync: { autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			datasourceSkills: [slackSkill(), githubSkill()],
 		});
 
@@ -123,8 +122,7 @@ describe("AutoRAGAgent with connector-backed datasource skills", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
 			minSync: { autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			datasourceSkills: [slackSkill(), githubSkill()],
 		});
 
@@ -148,8 +146,7 @@ describe("AutoRAGAgent with connector-backed datasource skills", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
 			minSync: { autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			datasourceSkills: [failing],
 		});
 
@@ -185,8 +182,7 @@ describe("AutoRAGAgent with connector-backed datasource skills", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
 			minSync: { autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			datasourceSkills: skills,
 		});
 		const refresh = await agent.refresh(true, { methods: ["datasources"] });
@@ -230,8 +226,7 @@ describe("AutoRAGAgent with connector-backed datasource skills", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
 			minSync: { autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			datasourceSkills: skills,
 		});
 		await agent.refresh(true, { methods: ["datasources"] });
@@ -257,8 +252,7 @@ describe("AutoRAGAgent with connector-backed datasource skills", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
 			minSync: { autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			datasourceSkills: skills,
 		});
 

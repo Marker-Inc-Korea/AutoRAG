@@ -40,8 +40,7 @@ export async function createRetrievalToolkit(
 		memoryPath: join(scratch, "memory.json"),
 		memoryEmbedder: false,
 		webSearch: false,
-		everything: false,
-		fsearch: false,
+		lightfind: false,
 		dupey: false,
 	});
 	try {

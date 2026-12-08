@@ -200,9 +200,9 @@ describe("runLiteFindWith", () => {
 	it("searches the --query value instead of the positionals", async () => {
 		const seen: string[] = [];
 		const runtime = fakeRuntime({
-			searchFsearch: async (request) => {
+			searchLightfind: async (request) => {
 				seen.push(String(request.query));
-				return { ok: true, backend: "fsearch-cli", results: [] };
+				return { ok: true, backend: "lightfind", results: [] };
 			},
 			searchSelected: async (query) => {
 				seen.push(query);
@@ -224,9 +224,9 @@ describe("runLiteFindWith", () => {
 	it("announces the groups line before any search runs", async () => {
 		let searches = 0;
 		const runtime = fakeRuntime({
-			searchFsearch: async () => {
+			searchLightfind: async () => {
 				searches += 1;
-				return { ok: true, backend: "fsearch-cli", results: [] };
+				return { ok: true, backend: "lightfind", results: [] };
 			},
 			searchSelected: async () => {
 				searches += 1;

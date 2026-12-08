@@ -53,8 +53,7 @@ describe.skipIf(!LIVE)("live: a real model converts files through the agent", ()
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 		} as never);
 
 		// The tools call these provider methods, so wrapping them records what the model actually sent.

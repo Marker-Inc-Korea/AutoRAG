@@ -99,7 +99,7 @@ describe.skipIf(!LIVE)("live: record cut keeps a long document from taking every
 		cli(["init", "--search-paths", docs, "--workspace", join(root, "ws"), "--embedder-id", "none", "--force"]);
 		const config = JSON.parse(readFileSync(configPath, "utf8")) as object;
 		// The bundled file-name indexers are not what this test covers, and on Windows they outlive the CLI.
-		writeFileSync(configPath, JSON.stringify({ ...config, everything: false }, null, 2));
+		writeFileSync(configPath, JSON.stringify({ ...config, lightfind: false }, null, 2));
 		const refresh = JSON.parse(
 			cli(["lite", "refresh", "--method", "parsed,minsync", "--json"], REFRESH_TIMEOUT_MS),
 		) as {

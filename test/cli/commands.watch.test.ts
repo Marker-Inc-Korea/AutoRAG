@@ -44,8 +44,7 @@ function writeConfig(): void {
 		memoryPath: join(root, "memory.json"),
 		bm25: { enabled: true },
 		minSync: { autoInstall: false },
-		everything: false,
-		fsearch: false,
+		lightfind: false,
 	};
 	const configDir = join(process.env.HOME as string, ".autorag");
 	mkdirSync(configDir, { recursive: true });
