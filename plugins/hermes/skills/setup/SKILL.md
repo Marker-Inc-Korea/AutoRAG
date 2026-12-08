@@ -31,9 +31,13 @@ bundled `dazzi` remote MCP server (`https://relay.dazziapp.com/mcp`, OAuth 2.1):
    `mcp__dazzi__dazzi_list_files`, or run `autorag-mcp --http --relay
    https://relay.dazziapp.com --relay-account-token <token>` for full
    `mcp__dazzi__autorag_*` document search.
-2. Complete the OAuth 2.1 sign-in prompt (**Continue with Dazzi**, pick the
-   online computer, and click **Allow**), or use a 10-minute connection code
-   generated with `--relay-link-code`.
+2. Have the user sign in once from an interactive terminal (portable `mcp.json`
+   cannot start OAuth automatically and answers 401 until tokens are cached):
+   `hermes mcp login dazzi` (or `hermes mcp add dazzi --url
+   https://relay.dazziapp.com/mcp --auth oauth` on older Hermes releases). In
+   the browser prompt, choose **Continue with Dazzi**, pick the online computer,
+   and click **Allow** (or enter a 10-minute connection code generated with
+   `--relay-link-code`), then run `/reload-mcp` or start a new session.
 3. Verify with `tool_search` (`dazzi`) and a read-only call
    (`mcp__dazzi__dazzi_search_files`, `mcp__dazzi__dazzi_list_files`, or
    `mcp__dazzi__autorag_search`).

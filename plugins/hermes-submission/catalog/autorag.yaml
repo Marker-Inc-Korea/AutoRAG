@@ -41,6 +41,7 @@ requires_hermes: ">=0.22.3"
 docs_url: https://github.com/Marker-Inc-Korea/AutoRAG/tree/main/plugins/hermes
 platforms: [macos, linux, windows]
 known_issues:
+  - "Remote Dazzi relay (`dazzi`) requires a one-time OAuth sign-in because portable mcp.json cannot start OAuth automatically: run `hermes mcp login dazzi` (or `hermes mcp add dazzi --url https://relay.dazziapp.com/mcp --auth oauth` on older Hermes releases) and then `/reload-mcp`."
   - "KakaoTalk (`lazykatok`) is macOS-only; all other local file and datasource search features support macOS, Linux, and Windows."
   - "Local chat/mail search requires existing configured crawler archives; installation does not sign into those services."
 capabilities:

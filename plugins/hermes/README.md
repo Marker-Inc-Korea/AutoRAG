@@ -67,9 +67,20 @@ server (`streamable-http` at `https://relay.dazziapp.com/mcp`):
    the AutoRAG gateway (`autorag-mcp --http --relay https://relay.dazziapp.com
    --relay-account-token <token>`, exposing `mcp__dazzi__autorag_*` content
    search).
-2. Authorize Hermes with OAuth 2.1: click **Continue with Dazzi**, sign in with
-   your Dazzi account, pick your online computer, and click **Allow** (or use a
-   10-minute connection code via `--relay-link-code`).
+2. Sign in to the bundled `dazzi` server once from a terminal (portable
+   `mcp.json` cannot start OAuth on its own until tokens are cached):
+
+   ```bash
+   hermes mcp login dazzi
+   ```
+
+   Complete the OAuth 2.1 prompt in the browser (**Continue with Dazzi**, pick
+   your online computer, and click **Allow** — or use a 10-minute connection
+   code via `--relay-link-code`), then run `/reload-mcp` (or open a new
+   session). On older Hermes releases that do not adopt OAuth for portable
+   servers automatically, run
+   `hermes mcp add dazzi --url https://relay.dazziapp.com/mcp --auth oauth`
+   instead.
 3. Every relay tool is strictly read-only (no re-indexing, editing, moving,
    deleting, or sending files). By default, personal data (phone numbers, email
    addresses, card/bank numbers, national IDs, street addresses, IP addresses,

@@ -102,6 +102,11 @@ When Hermes runs remotely (VPS or cloud) or connects to files on another
 computer through Dazzi OAuth (`https://relay.dazziapp.com/mcp`), search with the
 `dazzi` MCP server (`tool_search` query `dazzi`):
 
+- If `dazzi` tools are missing or fail with `401 Unauthorized` (portable
+  `mcp.json` needs a one-time OAuth sign-in), tell the user to run
+  `hermes mcp login dazzi` (or `hermes mcp add dazzi --url
+  https://relay.dazziapp.com/mcp --auth oauth` on older Hermes releases) and
+  `/reload-mcp`, then retry.
 - Dazzi desktop app connected: use `mcp__dazzi__dazzi_search_files` and
   `mcp__dazzi__dazzi_list_files` to find and list files on the bound computer.
 - AutoRAG gateway connected (`autorag-mcp --http --relay https://relay.dazziapp.com`):
