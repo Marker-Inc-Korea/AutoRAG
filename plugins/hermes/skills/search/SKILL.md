@@ -2,17 +2,18 @@
 name: search
 description: Answer questions from the user's own files and chat/mail archives through the AutoRAG MCP tools. Use when the user asks to find, summarize, compare, or verify something in local documents (PDF, DOCX, PPTX, XLSX, HWP/HWPX, Markdown, email) or in connected Slack, Discord, Telegram, WhatsApp, KakaoTalk, email, Notion, or Obsidian archives. Not for web search and not for first-time setup (use the setup skill).
 license: Apache-2.0
-compatibility: Needs the autorag MCP server from this plugin (Node.js >= 24, npx on PATH). macOS, Linux, or Windows.
+compatibility: Needs either the local autorag MCP server (Node.js >= 24, npx on PATH; macOS, Linux, or Windows) or the remote dazzi relay MCP server (https://relay.dazziapp.com/mcp, OAuth 2.1).
 ---
 
 # AutoRAG search
 
 AutoRAG indexes the user's local folders and chat/mail archives in place and
-returns ranked, source-labelled chunks. This plugin runs it as a local stdio MCP
-server named `autorag`; Hermes exposes its tools as `mcp__autorag__<tool>` with
-dots turned into underscores (for example `autorag.search` is
-`mcp__autorag__autorag_search`). The server does retrieval only. You, the
-model, read the chunks and write the answer.
+returns ranked, source-labelled chunks. This plugin exposes two MCP servers:
+the local stdio server `autorag` (`mcp__autorag__<tool>`, with dots turned into
+underscores, for example `mcp__autorag__autorag_search`) and the remote Dazzi
+OAuth 2.1 relay `dazzi` (`https://relay.dazziapp.com/mcp`, tools prefixed
+`mcp__dazzi__`). Both servers do retrieval only. You, the model, read the chunks
+and write the answer.
 
 ## Workflow
 
@@ -94,6 +95,35 @@ with `tool_search` (query `autorag`) and read their schemas with `tool_describe`
   replaces an existing one, so say where the copy went. The result lists a Dupey verdict per output: `exact` or
   `near` means the copy would be grouped as a duplicate of its source, which is expected and not a problem. Convert
   only paths the user named; do not convert a folder the user did not point at. It is absent in read-only mode.
+
+## Remote computer via Dazzi relay (`dazzi`)
+
+When Hermes runs remotely (VPS or cloud) or connects to files on another
+computer through Dazzi OAuth (`https://relay.dazziapp.com/mcp`), search with the
+`dazzi` MCP server (`tool_search` query `dazzi`):
+
+- If `dazzi` tools are missing or fail with `401 Unauthorized` (portable
+  `mcp.json` needs a one-time OAuth sign-in), tell the user to run
+  `hermes mcp login dazzi` (or `hermes mcp add dazzi --url
+  https://relay.dazziapp.com/mcp --auth oauth` on older Hermes releases) and
+  `/reload-mcp`, then retry.
+- Dazzi desktop app connected: use `mcp__dazzi__dazzi_search_files` and
+  `mcp__dazzi__dazzi_list_files` to find and list files on the bound computer.
+- AutoRAG gateway connected (`autorag-mcp --http --relay https://relay.dazziapp.com`):
+  use `mcp__dazzi__autorag_*` (`mcp__dazzi__autorag_search`,
+  `mcp__dazzi__autorag_search_files`, `mcp__dazzi__autorag_read`,
+  `mcp__dazzi__autorag_grep`, `mcp__dazzi__autorag_duplicates`,
+  `mcp__dazzi__autorag_datasources_list`, `mcp__dazzi__autorag_evidence`) with
+  the same workflow above.
+- The relay is strictly read-only: `autorag.refresh`, `autorag.report`, and
+  `autorag.convert` are not offered. If a tool answers that the computer is
+  offline, tell the user to open Dazzi on that computer and keep it awake, then
+  stop.
+- By default Dazzi masks personal data on the user's computer before results
+  leave it (phone numbers, email addresses, card/bank numbers, national IDs,
+  street addresses, IP addresses, and secrets; people's names are not masked).
+  Do not guess or reconstruct masked placeholders; tell the user to open the
+  file on their computer if they need the raw value.
 
 ## Safety
 

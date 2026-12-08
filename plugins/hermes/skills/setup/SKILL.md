@@ -20,13 +20,37 @@ Everything below was measured on a clean machine; the timings are real.
 - Run long steps (first index) in the background and tell the user it is
   running. Do not wait silently.
 
+## Remote Hermes (VPS / cloud) via Dazzi relay
+
+If Hermes runs remotely (VPS or cloud) or the user wants to search files on
+another computer without running local AutoRAG, skip steps 1-5 and use the
+bundled `dazzi` remote MCP server (`https://relay.dazziapp.com/mcp`, OAuth 2.1):
+
+1. On the computer holding the files, open the Dazzi desktop app (**Settings ->
+   Remote -> Connect to relay**) for `mcp__dazzi__dazzi_search_files` and
+   `mcp__dazzi__dazzi_list_files`, or run `autorag-mcp --http --relay
+   https://relay.dazziapp.com --relay-account-token <token>` for full
+   `mcp__dazzi__autorag_*` document search.
+2. Have the user sign in once from an interactive terminal (portable `mcp.json`
+   cannot start OAuth automatically and answers 401 until tokens are cached):
+   `hermes mcp login dazzi` (or `hermes mcp add dazzi --url
+   https://relay.dazziapp.com/mcp --auth oauth` on older Hermes releases). In
+   the browser prompt, choose **Continue with Dazzi**, pick the online computer,
+   and click **Allow** (or enter a 10-minute connection code generated with
+   `--relay-link-code`), then run `/reload-mcp` or start a new session.
+3. Verify with `tool_search` (`dazzi`) and a read-only call
+   (`mcp__dazzi__dazzi_search_files`, `mcp__dazzi__dazzi_list_files`, or
+   `mcp__dazzi__autorag_search`).
+4. Never ask for or print Dazzi account tokens or connection codes. Guide:
+   <https://dazziapp.com/guides/connect-ai/>.
+
 ## 0. Know what is already there
 
 Call `autorag.status` and `autorag.datasources.list` first. If a config exists,
 inspect only `searchPaths`, `workspacePath`, and the datasource names, keep it,
 and jump to step 4.
 
-`CLI` below means: `npx -y -p @autorag/librarian@2.13.12 autorag`.
+`CLI` below means: `npx -y -p @autorag/librarian@2.16.4 autorag`.
 
 ## 1. Folders: index the documents that matter, not everything
 

@@ -44,9 +44,9 @@ Without the setup skill:
 
 ```bash
 mkdir -p ~/.autorag/workspace
-npx -y -p @autorag/librarian@2.13.12 autorag setup \
+npx -y -p @autorag/librarian@2.16.4 autorag setup \
   --search-paths "$HOME/Documents" --workspace ~/.autorag/workspace
-npx -y -p @autorag/librarian@2.13.12 autorag lite refresh
+npx -y -p @autorag/librarian@2.16.4 autorag lite refresh
 ```
 
 Hermes needs its MCP support (the `mcp` extra, part of Hermes's `[all]`
@@ -54,6 +54,40 @@ install). If the tools are missing after enabling the plugin, run
 `hermes plugins list` to confirm it is enabled, then `hermes pm install --extra mcp`.
 The MCP server reads its config when it starts: after the first setup, run
 `/reload-mcp` (or open a new session) once.
+
+## Remote computer via Dazzi relay
+
+When Hermes runs on a VPS, cloud host, or another device, you can search files on
+your own computer without local indexing through the bundled `dazzi` remote MCP
+server (`streamable-http` at `https://relay.dazziapp.com/mcp`):
+
+1. On the computer holding your files, connect it to the relay in the Dazzi
+   desktop app (**Settings → Remote → Connect to relay**, exposing
+   `mcp__dazzi__dazzi_search_files` and `mcp__dazzi__dazzi_list_files`) or run
+   the AutoRAG gateway (`autorag-mcp --http --relay https://relay.dazziapp.com
+   --relay-account-token <token>`, exposing `mcp__dazzi__autorag_*` content
+   search).
+2. Sign in to the bundled `dazzi` server once from a terminal (portable
+   `mcp.json` cannot start OAuth on its own until tokens are cached):
+
+   ```bash
+   hermes mcp login dazzi
+   ```
+
+   Complete the OAuth 2.1 prompt in the browser (**Continue with Dazzi**, pick
+   your online computer, and click **Allow** — or use a 10-minute connection
+   code via `--relay-link-code`), then run `/reload-mcp` (or open a new
+   session). On older Hermes releases that do not adopt OAuth for portable
+   servers automatically, run
+   `hermes mcp add dazzi --url https://relay.dazziapp.com/mcp --auth oauth`
+   instead.
+3. Every relay tool is strictly read-only (no re-indexing, editing, moving,
+   deleting, or sending files). By default, personal data (phone numbers, email
+   addresses, card/bank numbers, national IDs, street addresses, IP addresses,
+   and secrets; people's names are not masked) is masked on your computer before
+   results leave it unless you turn masking off in Dazzi.
+
+Full setup guide: <https://dazziapp.com/guides/connect-ai/>.
 
 ## What you get
 
@@ -136,7 +170,7 @@ variable names, never values.
 ## Disclosure
 
 - **First run downloads software.** `npx` fetches the pinned
-  `@autorag/librarian@2.13.12` from npm (about 11 MB unpacked, plus its
+  `@autorag/librarian@2.16.4` from npm (about 11 MB unpacked, plus its
   dependencies). The first `autorag_refresh` (or `autorag lite refresh`) then
   provisions local helpers: `minsync` (`cargo install` when Rust is present,
   otherwise a sha256-verified GitHub release asset from NomaDamas/MinSync),
@@ -158,6 +192,17 @@ variable names, never values.
   embedders or rerankers are used only if you configure them in `config.json`.
   Network-backed connectors (Notion, GitHub, RSS, Nogon) and crawler CLIs you
   sync yourself talk to their own services under their own login.
+- **Remote Dazzi relay (`dazzi` server).** `mcp.json` also declares the remote
+  `streamable-http` server at `https://relay.dazziapp.com/mcp`. Using it requires
+  the Dazzi desktop app or `autorag-mcp --http --relay https://relay.dazziapp.com`
+  running online on your computer. OAuth 2.1 sign-in runs through
+  `relay.dazziapp.com` and `https://api.dazziapp.com`; tokens are managed by
+  Hermes, not this plugin. Calls to `dazzi` tools traverse `relay.dazziapp.com/mcp`
+  to your bound computer, and returned file names and passages traverse the relay
+  and reach your selected Hermes model provider. All relay tools are read-only,
+  and personal data is masked on your computer by default before results leave
+  it (people's names are not masked). Remote tool definitions are served by
+  `relay.dazziapp.com/mcp` at runtime and are not covered by the pinned SHA.
 - **No telemetry, no self-update.** The package contains no analytics. The
   server never replaces its own files; the version is pinned in `mcp.json` and
   changes only through a reviewed catalog SHA bump.
@@ -199,7 +244,7 @@ Health check without Hermes:
 
 ```bash
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}' \
-  | npx -y -p @autorag/librarian@2.13.12 autorag-mcp
+  | npx -y -p @autorag/librarian@2.16.4 autorag-mcp
 ```
 
 Source of truth for the tools and schemas:
