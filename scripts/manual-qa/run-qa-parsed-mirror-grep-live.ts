@@ -139,8 +139,10 @@ try {
 	const pdfReadOut = toolOutputs[3]?.text ?? "";
 
 	check(
-		"grep matched PDF binary via mirror with original path + layout page location",
-		pdfGrepOut.includes(pdfPath) && (pdfGrepOut.includes("page 2") || pdfGrepOut.includes("pages 1-2")),
+		"grep matched PDF binary via mirror with factored Root + relative path + layout page location",
+		pdfGrepOut.startsWith(`Root: ${docs}\n`) &&
+			pdfGrepOut.includes(join("contracts", "refund-policy.pdf")) &&
+			(pdfGrepOut.includes("page 2") || pdfGrepOut.includes("pages 1-2")),
 	);
 	check("grep never leaked internal .autorag/minsync/files path", !pdfGrepOut.includes(".autorag/minsync/files"));
 	check("grep --glob '*.docx' matched DOCX mirror", docxGrepOut.includes(docxPath) && docxGrepOut.includes("SLA-4409-OPS"));

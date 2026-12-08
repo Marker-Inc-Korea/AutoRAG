@@ -285,8 +285,11 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 			cwd: workspace,
 		} as never);
 		const text = res.content.find((c) => c.type === "text")?.text ?? "";
-		expect(text).toContain(resolve(pdf));
-		expect(text).toContain(resolve(hwp));
+		const commonRoot = resolve(root);
+		expect(text.split("\n")[0]).toBe(`Root: ${commonRoot}`);
+		expect(text.split(commonRoot).length - 1).toBe(1);
+		expect(text).toContain(join("docs", "contracts", "vendor-2026.pdf"));
+		expect(text).toContain(join("notes", "memo.hwp"));
 		expect(text).toContain("page 2");
 		expect(text).toContain('section "Payment Terms"');
 		expect(text).toContain("[e1]");
@@ -361,6 +364,51 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 		expect(text).toContain("L11: Third payroll clause in section B.");
 		expect(text).toContain('section "Section A"');
 		expect(text).toContain('section "Section B"');
+		expect(text).not.toContain("Root:");
+	});
+
+	it("factors the shared directory root once across multi-file grep results while keeping absolute paths in details and ledger", async () => {
+		const baseDir = join(docs, "contracts", "2026");
+		const files = [
+			join(baseDir, "q1", "alpha.pdf"),
+			join(baseDir, "q1", "beta.pdf"),
+			join(baseDir, "q2", "gamma.pdf"),
+			join(baseDir, "q2", "delta.pdf"),
+		];
+		for (const file of files) {
+			mkdirSync(join(file, ".."), { recursive: true });
+			writeFileSync(file, Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00]));
+			stageMirror(
+				[docs],
+				file,
+				"# Quarterly Report\nRenewal clause: COMMON-ROOT-99\nspacer 1\nspacer 2\nSecond clause: COMMON-ROOT-99\n",
+			);
+		}
+
+		const ledger = new EvidenceLedger();
+		const tools = registerExtensionTools(
+			createParsedMirrorToolsExtension({
+				workspaceRoot: workspace,
+				searchPaths: [docs],
+				ledger,
+			}),
+		);
+		const res = await tools
+			.get("grep")!
+			.execute("call-factor", { pattern: "COMMON-ROOT-99", path: docs }, undefined, undefined, {
+				cwd: workspace,
+			} as never);
+		const text = res.content.find((c) => c.type === "text")?.text ?? "";
+		const expectedRoot = resolve(baseDir);
+		expect(text.split("\n")[0]).toBe(`Root: ${expectedRoot}`);
+		expect(text.split(expectedRoot).length - 1).toBe(1);
+		expect(text).toContain(join("q1", "alpha.pdf"));
+		expect(text).toContain(join("q1", "beta.pdf"));
+		expect(text).toContain(join("q2", "gamma.pdf"));
+		expect(text).toContain(join("q2", "delta.pdf"));
+
+		const details = res.details as { sources: string[] };
+		expect(details.sources.slice().sort()).toEqual(files.map((f) => resolve(f)).sort());
 	});
 
 	it("filters by original extension glob (*.pdf) on parsed mirrors", async () => {
