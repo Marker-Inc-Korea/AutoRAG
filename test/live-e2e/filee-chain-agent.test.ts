@@ -66,8 +66,7 @@ describe.skipIf(!LIVE)("live: a real model chains conversions and the agent inst
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
 			dupey: false,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 		} as never);
 
 		const calls: Array<{ name: string; args: unknown }> = [];

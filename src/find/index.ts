@@ -17,8 +17,7 @@ export {
 	capContent,
 	contentSnippet,
 	escapeSearchRegex,
-	everythingRegexQuery,
-	fsearchRegexQuery,
+	lightfindRegexQuery,
 	matchesQueryLexically,
 	SEARCH_HIT_CONTENT_LIMIT,
 } from "./text.ts";

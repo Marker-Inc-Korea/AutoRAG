@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildGroupRunners } from "../../src/find/groups.ts";
-import { fsearchRegexQuery } from "../../src/find/text.ts";
+import { lightfindRegexQuery } from "../../src/find/text.ts";
 import { answer, fakeRuntime, judgeFrom, result } from "./fakes.ts";
 
 function runner(key: string, deps: Parameters<typeof buildGroupRunners>[0]) {
@@ -27,17 +27,17 @@ describe("buildGroupRunners", () => {
 	it("searches files through the NFC+NFD regex and maps entries to file hits", async () => {
 		const calls: string[] = [];
 		const runtime = fakeRuntime({
-			searchFsearch: async (request) => {
+			searchLightfind: async (request) => {
 				calls.push(String(request.query));
 				return {
 					ok: true,
-					backend: "fsearch-cli",
+					backend: "lightfind",
 					results: [{ path: "/tmp/보고서.md", name: "보고서.md", type: "file", size: 1, dateModified: undefined }],
 				};
 			},
 		});
 		const outcome = await runner("files", { query: "보고서", topK: 3, runtime, platform: "darwin" });
-		expect(calls).toEqual([fsearchRegexQuery("보고서")]);
+		expect(calls).toEqual([lightfindRegexQuery("보고서")]);
 		expect(outcome.status).toBe("ready");
 		expect(outcome.hits).toEqual([
 			{
@@ -69,27 +69,28 @@ describe("buildGroupRunners", () => {
 
 	it("marks the files group unavailable when the index binary is missing", async () => {
 		const runtime = fakeRuntime({
-			searchFsearch: async () => ({ ok: false, reason: "binary-missing", message: "fsearch-cli not installed" }),
+			searchLightfind: async () => ({ ok: false, reason: "binary-missing", message: "lightfind not installed" }),
 		});
 		const outcome = await runner("files", { query: "q", topK: 3, runtime, platform: "darwin" });
 		expect(outcome.status).toBe("unavailable");
-		expect(outcome.error).toBe("fsearch-cli not installed");
+		expect(outcome.error).toBe("lightfind not installed");
 	});
 
 	it("marks the files group error when the search itself fails", async () => {
 		const runtime = fakeRuntime({
-			searchFsearch: async () => ({ ok: false, reason: "search-failed", message: "fsearch-cli exited 2" }),
+			searchLightfind: async () => ({ ok: false, reason: "search-failed", message: "lightfind exited 2" }),
 		});
 		const outcome = await runner("files", { query: "q", topK: 3, runtime, platform: "darwin" });
 		expect(outcome.status).toBe("error");
-		expect(outcome.error).toBe("fsearch-cli exited 2");
+		expect(outcome.error).toBe("lightfind exited 2");
 	});
 
-	it("uses the Everything backend on win32", async () => {
+	it("uses the LightFind backend on win32", async () => {
 		const runtime = fakeRuntime({
-			searchEverything: async () => ({
+			searchLightfind: async () => ({
 				ok: true,
-				results: [{ path: "C:\\doc.md", type: "file", size: undefined, dateModified: undefined }],
+				backend: "lightfind",
+				results: [{ path: "C:\\doc.md", name: "doc.md", type: "file", size: undefined, dateModified: undefined }],
 			}),
 		});
 		const outcome = await runner("files", { query: "doc", topK: 3, runtime, platform: "win32" });

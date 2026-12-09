@@ -176,7 +176,7 @@ Global flags:
   --power <any|ac>     For watch: with ac, index only while plugged in (overrides refresh.schedule.power)
   --window <HH:MM-HH:MM>    For watch: index only inside this local-time window (repeatable)
   --days <csv>         For watch: index only on these weekdays (mon,tue,...)
-  --method <csv>       For refresh/index: minsync,parsed,datasources,everything,fsearch,all
+  --method <csv>       For refresh/index: minsync,parsed,datasources,lightfind,all
   --skip-probes        For health: skip the network completion probe (auth checks still run)
   --timeout-ms <n>     For health: per-probe timeout in ms (default 10000)
   --version, -V        Print the package version

@@ -144,8 +144,7 @@ describe("default visual page renderer + end-to-end multi-mirror retrieval", () 
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { binaryPath: fakeMinSync, autoInstall: false, embedder: { id: "none" } },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			dupey: false,
 			filee: false,
 			visualParse: {

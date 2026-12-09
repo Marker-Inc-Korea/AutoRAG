@@ -29,8 +29,7 @@ describe.runIf(process.platform === "win32")("refresh() with a concurrent reader
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 		});
 		let polling = true;

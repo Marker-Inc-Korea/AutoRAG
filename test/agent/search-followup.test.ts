@@ -7,7 +7,7 @@ import { type FauxProviderRegistration, fauxAssistantMessage, fauxToolCall } fro
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
-import { createEverythingSearchTool } from "../../src/agent/everything-search-tool.ts";
+import { createLightFindSearchTool } from "../../src/agent/lightfind-search-tool.ts";
 import { createSearchAllDocumentsTool } from "../../src/agent/search-all-tool.ts";
 import type { SearchDocumentRetrievalTraceEntry } from "../../src/agent/search-documents.ts";
 import { createSearchMinSyncDocumentsTool } from "../../src/agent/search-minsync-tool.ts";
@@ -96,7 +96,7 @@ function setup(
 		memoryPath: join(root, "memory.json"),
 		jev: baselineJev(),
 		minSync: { autoInstall: false },
-		everything: false,
+		lightfind: false,
 		webSearch: false,
 		datasourceSkills: [skill],
 		toolCallBurstGuard,
@@ -176,24 +176,26 @@ const cases: { name: string; tool: () => AgentTool; blank?: boolean; error?: boo
 	{ name: "empty semantic search", tool: () => minSyncTool([]) },
 	{ name: "failed semantic search", tool: () => minSyncTool([], true), error: true },
 	{
-		name: "Everything evidence",
+		name: "LightFind evidence",
 		tool: () =>
-			createEverythingSearchTool({
-				searchEverything: async () => ({
+			createLightFindSearchTool({
+				searchLightfind: async () => ({
 					ok: true,
-					results: [{ path: hit.source, type: "file", size: undefined, dateModified: undefined }],
+					backend: "lightfind",
+					results: [{ path: hit.source, name: "doc.md", type: "file", size: undefined, dateModified: undefined }],
 				}),
 			}),
 	},
 	{
-		name: "empty Everything",
-		tool: () => createEverythingSearchTool({ searchEverything: async () => ({ ok: true, results: [] }) }),
+		name: "empty LightFind",
+		tool: () =>
+			createLightFindSearchTool({ searchLightfind: async () => ({ ok: true, backend: "lightfind", results: [] }) }),
 	},
 	{
-		name: "failed Everything",
+		name: "failed LightFind",
 		tool: () =>
-			createEverythingSearchTool({
-				searchEverything: async () => ({ ok: false, reason: "search-failed", message: "local failure" }),
+			createLightFindSearchTool({
+				searchLightfind: async () => ({ ok: false, reason: "search-failed", message: "local failure" }),
 			}),
 	},
 ];

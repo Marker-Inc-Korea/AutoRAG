@@ -5,14 +5,16 @@ import { resolveUserHome } from "../config/home.ts";
 import { pathEnvValue } from "../process/path-env.ts";
 
 export const DEFAULT_DAEMON_MODEL = "google/embeddinggemma-2";
+export const DEFAULT_TRANSCRIBE_MODEL = "openai/whisper-small";
 
-export type DaemonKind = "dense" | "sparse" | "multimodal" | "late";
+export type DaemonKind = "dense" | "sparse" | "multimodal" | "late" | "transcribe";
 
 const DEFAULT_KIND_MODELS: Readonly<Record<DaemonKind, string>> = {
 	dense: DEFAULT_DAEMON_MODEL,
 	sparse: "nlpai-lab/KURE-Sparse-nano",
 	multimodal: "google/embeddinggemma-2",
 	late: "perplexity-ai/pplx-embed-v2-late-0.6b",
+	transcribe: DEFAULT_TRANSCRIBE_MODEL,
 };
 
 export type DaemonLauncher = "inl" | "minsync";
@@ -130,6 +132,8 @@ function readText(path: string): string | undefined {
 export interface EnsureDaemonOptions extends ProbeOptions {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly cwd?: string;
+	readonly device?: string;
+	readonly dtype?: string;
 	readonly readyTimeoutMs?: number;
 	readonly idleTimeoutSeconds?: number;
 	readonly launcher?: { readonly path: string; readonly kind?: DaemonLauncher };
@@ -167,6 +171,11 @@ async function resolveLauncher(
 	}
 	const inl = lookupExecutableInPath(env, "inl");
 	if (inl !== undefined) return { path: inl, kind: "inl" };
+	if (options.kind === "transcribe") {
+		throw new InlDaemonError(
+			"`inl` is not on PATH: install im-not-llm (`cargo install inl-server --locked`) to run local audio transcription",
+		);
+	}
 	if (options.resolveMinSyncBinary !== undefined) {
 		const path = await options.resolveMinSyncBinary();
 		return { path, kind: inferLauncherKind(path) };
@@ -186,7 +195,10 @@ function launcherArgs(kind: DaemonLauncher, options: EnsureDaemonOptions): reado
 		if (engine === "sparse") args.push("--sparse");
 		else if (engine === "multimodal") args.push("--multimodal");
 		else if (engine === "late") args.push("--late");
+		else if (engine === "transcribe") args.push("--transcribe");
 		if (options.model !== undefined) args.push("--model", options.model);
+		if (options.device !== undefined && options.device.trim() !== "") args.push("--device", options.device.trim());
+		if (options.dtype !== undefined && options.dtype.trim() !== "") args.push("--dtype", options.dtype.trim());
 		return args;
 	}
 	const args = ["serve", "--format", "json", "--quiet"];

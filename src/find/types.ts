@@ -1,6 +1,5 @@
 import type { Question } from "jev-use";
-import type { EverythingSearchRequest, EverythingSearchResult } from "../everything/index.ts";
-import type { FSearchSearchRequest, FSearchSearchResult } from "../fsearch/index.ts";
+import type { LightFindSearchRequest, LightFindSearchResult } from "../lightfind/index.ts";
 import type { RetrievalSelection } from "../retrieval/selection.ts";
 import type {
 	RetrievalDiagnostic,
@@ -63,8 +62,7 @@ export interface FindSearchAnswer {
 export interface FindRuntime {
 	listDatasources(): readonly { readonly datasourceId: string }[];
 	searchSelected(query: string, selection?: RetrievalSelection, options?: RetrievalOptions): Promise<FindSearchAnswer>;
-	searchFsearch(request: FSearchSearchRequest): Promise<FSearchSearchResult>;
-	searchEverything(request: EverythingSearchRequest): Promise<EverythingSearchResult>;
+	searchLightfind(request: LightFindSearchRequest): Promise<LightFindSearchResult>;
 }
 
 export type FindJudge = (state: string, questions: Question[]) => Promise<FindJudgment>;

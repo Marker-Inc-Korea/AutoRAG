@@ -13,9 +13,14 @@ import {
 	AudioTranscriptionParser,
 	audioTranscriptionModelsFor,
 	createHttpAudioTranscriber,
+	createLocalInlAudioTranscriber,
 	DEFAULT_AUDIO_TRANSCRIPTION_MODEL,
+	DEFAULT_LOCAL_AUDIO_CONCURRENCY,
+	DEFAULT_LOCAL_AUDIO_MAX_CHUNK_SEC,
+	DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
 	formatAudioTimestamp,
 	isAudioTranscriptionModelId,
+	LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
 	parseSilenceDetectStderr,
 } from "../../src/parser/audio-transcribe.ts";
 import { createDefaultParserRegistry } from "../../src/parser/defaults.ts";
@@ -185,6 +190,87 @@ describe("audioParse config normalization", () => {
 		expect(parseMethodFlag("all")).not.toContain("audio");
 		expect(parseMethodFlag("audio")).toEqual(["audio"]);
 		expect(parseMethodFlag("audio,minsync")).toEqual(["audio", "minsync"]);
+	});
+
+	it("normalizes and resolves local inl STT without requiring any API key", async () => {
+		expect(normalizeAudioParseConfig({ provider: "local" })).toEqual({
+			enabled: true,
+			provider: LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
+			model: DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
+			includeVideo: true,
+			vad: { enabled: true },
+		});
+		expect(normalizeAudioParseConfig({ provider: "inl", device: "ort", dtype: "int8" })).toEqual({
+			enabled: true,
+			provider: LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
+			model: DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
+			device: "ort",
+			dtype: "int8",
+			includeVideo: true,
+			vad: { enabled: true },
+		});
+		expect(audioTranscriptionModelsFor("local").map((m) => m.id)).toEqual([
+			"openai/whisper-small",
+			"openai/whisper-base",
+			"openai/whisper-tiny",
+		]);
+		expect(normalizeAudioParseConfig({ provider: "local", model: "openai/whisper-base" })).toEqual({
+			enabled: true,
+			provider: LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
+			model: "openai/whisper-base",
+			includeVideo: true,
+			vad: { enabled: true },
+		});
+
+		const resolved = resolveAudioParserOptions({
+			audioParse: { provider: "local", device: "metal" },
+			env: {},
+		});
+		expect(resolved?.model).toBe(DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL);
+		expect(resolved?.concurrency).toBe(DEFAULT_LOCAL_AUDIO_CONCURRENCY);
+		expect(resolved?.vad?.maxChunkSec).toBe(DEFAULT_LOCAL_AUDIO_MAX_CHUNK_SEC);
+
+		const ensureDaemon = vi.fn(async () => ({
+			baseUrl: "http://127.0.0.1:41234",
+			kind: "transcribe" as const,
+			model: DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
+			dimension: 0,
+			instance: "openai-whisper-small-transcribe-abc",
+			started: true,
+		}));
+		const fetchMock = vi.fn(
+			async () => new Response(JSON.stringify({ text: "로컬 전사 성공", duration: 1.8 }), { status: 200 }),
+		);
+		const localTranscriber = createLocalInlAudioTranscriber({
+			model: DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
+			device: "metal",
+			ensureDaemon,
+			fetchImpl: fetchMock as unknown as typeof fetch,
+		});
+		const out1 = await localTranscriber({
+			audio: new Uint8Array([82, 73, 70, 70]),
+			fileName: "seg-0.wav",
+			mimeType: "audio/wav",
+			language: "ko",
+		});
+		const out2 = await localTranscriber({
+			audio: new Uint8Array([82, 73, 70, 70]),
+			fileName: "seg-1.wav",
+			mimeType: "audio/wav",
+		});
+		expect(out1).toEqual({ text: "로컬 전사 성공", durationSec: 1.8 });
+		expect(out2).toEqual({ text: "로컬 전사 성공", durationSec: 1.8 });
+		expect(ensureDaemon).toHaveBeenCalledTimes(1);
+		expect(ensureDaemon).toHaveBeenCalledWith(
+			expect.objectContaining({
+				kind: "transcribe",
+				model: DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
+				device: "metal",
+			}),
+		);
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe("http://127.0.0.1:41234/v1/audio/transcriptions");
+		expect(init.headers).toEqual({});
 	});
 });
 

@@ -5,7 +5,7 @@ import { Client, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { writeFakeDupeyExecutable } from "../helpers/fake-dupey.ts";
-import { writeFakeFSearchExecutable } from "../helpers/fake-fsearch.ts";
+import { writeFakeLightFindExecutable } from "../helpers/fake-lightfind.ts";
 import { writeFakeMinSyncExecutable } from "../helpers/fake-minsync.ts";
 
 const REFUND_FILE = "refund.md";
@@ -27,7 +27,7 @@ function makeFixture() {
 	// resolver's platform name to make the e2e independent of an installed minsync.
 	const binDir = join(root, "bin");
 	mkdirSync(binDir, { recursive: true });
-	writeFakeFSearchExecutable(binDir, join(docs, REFUND_FILE));
+	writeFakeLightFindExecutable(binDir, join(docs, REFUND_FILE));
 	writeFakeMinSyncExecutable(binDir);
 	const dupeyBinary = writeFakeDupeyExecutable(binDir);
 	const config = join(root, "config.json");
@@ -41,11 +41,8 @@ function makeFixture() {
 				workspacePath: join(root, ".autorag", "minsync"),
 				autoInstall: false,
 			},
-			everything: false,
-			// `watch: false` keeps the fake from becoming a live daemon: the fixture
-			// must never leave a `fsearch-cli watch` process (or its timer) behind.
-			fsearch: {
-				binaryPath: join(binDir, process.platform === "win32" ? "fsearch-cli.exe" : "fsearch-cli"),
+			lightfind: {
+				binaryPath: join(binDir, process.platform === "win32" ? "lightfind.exe" : "lightfind"),
 				watch: false,
 			},
 			// Pass the shim explicitly: `portableSpawnCommand` only rewrites a shebang
@@ -232,7 +229,7 @@ function chunksOf(result: unknown): readonly unknown[] {
 }
 
 describe("AutoRAG Lite MCP stdio", () => {
-	it("refreshes, searches exact fixture evidence, routes filename search to fsearch-cli, and preserves results across a restart", async () => {
+	it("refreshes, searches exact fixture evidence, routes filename search to lightfind, and preserves results across a restart", async () => {
 		const { docs, config, binDir } = makeFixture();
 		const first = await connect(config, binDir);
 		const listed = await first.client.listTools();
@@ -286,17 +283,10 @@ describe("AutoRAG Lite MCP stdio", () => {
 			name: "autorag.search.files",
 			arguments: { query: "refund" },
 		});
-		if (process.platform === "win32") {
-			// The fixture disables Everything, so Windows routing must surface the
-			// provider failure as an MCP error instead of silently using the walker.
-			expect(files.isError).toBe(true);
-			expect(hasFieldValue(files.structuredContent, "backend", "everything")).toBe(true);
-		} else {
-			expect(files.isError).not.toBe(true);
-			expectStructuredMatchesText(files);
-			expect(field(files.structuredContent, "backend")).toBe("fsearch-cli");
-			expect(hasFieldValue(files.structuredContent, "path", realpathSync(join(docs, REFUND_FILE)))).toBe(true);
-		}
+		expect(files.isError).not.toBe(true);
+		expectStructuredMatchesText(files);
+		expect(field(files.structuredContent, "backend")).toBe("lightfind");
+		expect(hasFieldValue(files.structuredContent, "path", realpathSync(join(docs, REFUND_FILE)))).toBe(true);
 		await first.close();
 
 		// A fresh process must serve the same corpus evidence from the persisted index.

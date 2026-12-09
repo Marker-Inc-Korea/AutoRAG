@@ -190,8 +190,7 @@ describe.skipIf(!LIVE)("unconfirmed answers, live model", () => {
 				// A fresh memory and session per question: each one is the first of its conversation.
 				memoryPath: join(root, `memory-${tag}.json`),
 				minSync: { autoInstall: false, binaryPath: minsyncBinary },
-				everything: false,
-				fsearch: false,
+				lightfind: false,
 				webSearch: false,
 				piAgentDir: agentDir,
 				piSessionDir: join(root, `sessions-${tag}`),

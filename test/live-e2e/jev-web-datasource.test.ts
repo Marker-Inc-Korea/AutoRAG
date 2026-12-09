@@ -84,8 +84,7 @@ describe.skipIf(!LIVE)("live: Jev offers the public web as a datasource and pref
 			piAgentDir: join(root, "pi-agent"),
 			jev: { backend: "openrouter" },
 			minSync: { autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 		});
 	});
 	afterAll(() => rmSync(root, { recursive: true, force: true }));

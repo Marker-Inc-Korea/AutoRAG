@@ -2,17 +2,17 @@ import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
-import type { FSearchEntry, FSearchSearchRequest, FSearchSort } from "./client.ts";
+import type { LightFindEntry, LightFindSearchRequest, LightFindSort } from "./client.ts";
 
-export interface FSearchWalkOptions {
+export interface LightFindWalkOptions {
 	readonly excludeFolders?: readonly string[];
 	readonly maxVisited?: number;
 	readonly deadlineMs?: number;
 	readonly maxMatches?: number;
 }
 
-export interface FSearchWalkResult {
-	readonly entries: FSearchEntry[];
+export interface LightFindWalkResult {
+	readonly entries: LightFindEntry[];
 	readonly visited: number;
 	readonly truncated: boolean;
 }
@@ -21,7 +21,7 @@ const DEFAULT_MAX_VISITED = 500_000;
 const DEFAULT_DEADLINE_MS = 20_000;
 const DEFAULT_MAX_MATCHES = 10_000;
 
-const SORT_ORDERS: Record<FSearchSort, (a: FSearchEntry, b: FSearchEntry) => number> = {
+const SORT_ORDERS: Record<LightFindSort, (a: LightFindEntry, b: LightFindEntry) => number> = {
 	"name-ascending": (a, b) => compare(a.name, b.name),
 	"name-descending": (a, b) => compare(b.name, a.name),
 	"path-ascending": (a, b) => compare(a.path, b.path),
@@ -38,9 +38,9 @@ function compare(a: string, b: string): number {
 
 export async function walkFileSearch(
 	folders: readonly string[],
-	request: FSearchSearchRequest,
-	options: FSearchWalkOptions = {},
-): Promise<FSearchWalkResult> {
+	request: LightFindSearchRequest,
+	options: LightFindWalkOptions = {},
+): Promise<LightFindWalkResult> {
 	const isExcluded = createPathExclusionMatcher(options.excludeFolders ?? []);
 	const maxVisited = options.maxVisited ?? DEFAULT_MAX_VISITED;
 	const maxMatches = options.maxMatches ?? DEFAULT_MAX_MATCHES;
@@ -61,7 +61,7 @@ export async function walkFileSearch(
 		request.path === undefined ? undefined : request.path.endsWith(sep) ? request.path : `${request.path}${sep}`;
 	const underPath = (path: string) => pathPrefix === undefined || path === request.path || path.startsWith(pathPrefix);
 
-	const collected: FSearchEntry[] = [];
+	const collected: LightFindEntry[] = [];
 	let visited = 0;
 	let truncated = false;
 	const pending: string[] = [...folders];

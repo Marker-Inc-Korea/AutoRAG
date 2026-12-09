@@ -107,7 +107,7 @@ describe("read tool on an audio file", () => {
 		);
 		expect(tools.get("read")!.description).toMatch(/audio/iu);
 		const prompt = buildSystemPrompt({
-			toolNames: ["read", "bash", "grep", "search_all_documents", "fsearch_search"],
+			toolNames: ["read", "bash", "grep", "search_all_documents", "lightfind_search"],
 		});
 		expect(prompt).toMatch(/audio/iu);
 		expect(prompt).toMatch(/cannot (hear|play)|not (play|hear)/iu);

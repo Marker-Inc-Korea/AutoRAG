@@ -90,7 +90,7 @@ describe.skipIf(!LIVE)("live: spreadsheets are searchable with their labels", ()
 		// the temp root from being deleted. File-name search is not what this test covers, so it is switched off.
 		const configPath = join(home, "config.json");
 		const config: unknown = JSON.parse(readFileSync(configPath, "utf8"));
-		writeFileSync(configPath, JSON.stringify({ ...(config as object), everything: false }, null, 2));
+		writeFileSync(configPath, JSON.stringify({ ...(config as object), lightfind: false }, null, 2));
 		const refresh = JSON.parse(
 			cli(["lite", "refresh", "--method", "parsed,minsync", "--json"], REFRESH_TIMEOUT_MS),
 		) as {

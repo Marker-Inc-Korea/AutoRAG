@@ -47,19 +47,9 @@ interface SearchCall {
 	readonly options: unknown;
 }
 
-interface EverythingRequest {
+interface LightFindRequest {
 	readonly query: string;
 	readonly regex?: boolean;
-	readonly matchCase?: boolean;
-	readonly matchPath?: boolean;
-	readonly kind?: "files" | "folders";
-	readonly path?: string;
-	readonly offset?: number;
-	readonly maxResults?: number;
-}
-
-interface FSearchRequest {
-	readonly query: string;
 	readonly path?: string;
 	readonly matchPath?: boolean;
 	readonly matchCase?: boolean;
@@ -68,36 +58,22 @@ interface FSearchRequest {
 	readonly maxResults?: number;
 }
 
-interface FSearchEntry {
+interface LightFindEntry {
 	readonly path: string;
 	readonly type: "file" | "folder";
 }
 
-interface FSearchCall {
-	readonly request: FSearchRequest;
-}
-
-interface EverythingEntry {
-	readonly path: string;
-	readonly type: "file" | "folder";
-}
-
-interface EverythingCall {
-	readonly request: EverythingRequest;
+interface LightFindCall {
+	readonly request: LightFindRequest;
 }
 
 interface FakeOptions {
 	readonly workspacePath: string;
-	/** Make searchSelected report an empty windowed search. */
 	readonly window?: boolean;
 	readonly searchPaths?: readonly string[];
 	readonly excludePaths?: readonly string[];
-	/** Fixed Everything provider result (success or failure). */
-	readonly everything?: unknown;
-	/** Dynamic Everything provider seam; wins over `everything` when both are set. */
-	readonly everythingProvider?: (request: EverythingRequest) => unknown | Promise<unknown>;
-	/** Dynamic FSearch provider seam; wins over the default result. */
-	readonly fsearchProvider?: (request: FSearchRequest) => unknown | Promise<unknown>;
+	readonly lightfind?: unknown;
+	readonly lightfindProvider?: (request: LightFindRequest) => unknown | Promise<unknown>;
 	/** Injected Dupey scanner seam; the server forwards `config.dupey` verbatim. */
 	readonly dupey?: unknown;
 	/** `config.filee`; `{ enabled: false }` removes the conversion tools. */
@@ -118,12 +94,10 @@ interface FakeOptions {
 function fakeLite(options: FakeOptions): {
 	lite: AutoRAGLite;
 	searchCalls: SearchCall[];
-	everythingCalls: EverythingCall[];
-	fsearchCalls: FSearchCall[];
+	lightfindCalls: LightFindCall[];
 } {
 	const searchCalls: SearchCall[] = [];
-	const everythingCalls: EverythingCall[] = [];
-	const fsearchCalls: FSearchCall[] = [];
+	const lightfindCalls: LightFindCall[] = [];
 	// Unchecked cast: the fake implements only the methods the MCP surface calls.
 	const lite = {
 		config: {
@@ -181,43 +155,24 @@ function fakeLite(options: FakeOptions): {
 					: {}),
 			};
 		},
-		searchEverything: async (request: unknown) => {
-			const typed = request as EverythingRequest;
-			everythingCalls.push({ request: typed });
-			if (options.everythingProvider !== undefined) return await options.everythingProvider(typed);
-			return options.everything ?? { ok: true, results: [] };
-		},
-		searchFsearch: async (request: unknown) => {
-			const typed = request as FSearchRequest;
-			fsearchCalls.push({ request: typed });
-			if (options.fsearchProvider !== undefined) return await options.fsearchProvider(typed);
-			return { ok: true, backend: "fsearch-cli", results: [] };
+		searchLightfind: async (request: unknown) => {
+			const typed = request as LightFindRequest;
+			lightfindCalls.push({ request: typed });
+			if (options.lightfindProvider !== undefined) return await options.lightfindProvider(typed);
+			return options.lightfind ?? { ok: true, backend: "lightfind", results: [] };
 		},
 		refresh: async () => ({ ok: true }),
 	} as unknown as AutoRAGLite;
-	return { lite, searchCalls, everythingCalls, fsearchCalls };
+	return { lite, searchCalls, lightfindCalls };
 }
 
-/**
- * A fake Everything provider that serves a fixed universe lazily: it slices by
- * the request's own `offset`/`maxResults`, so the server must page correctly to
- * take a stable page after its own filtering.
- */
-function pagingEverything(universe: readonly EverythingEntry[]) {
-	return (request: EverythingRequest) => {
-		const offset = request.offset ?? 0;
-		const max = request.maxResults ?? universe.length;
-		return { ok: true, results: universe.slice(offset, offset + max) };
-	};
-}
-
-function pagingFsearch(universe: readonly FSearchEntry[]) {
-	return (request: FSearchRequest) => {
+function pagingLightFind(universe: readonly LightFindEntry[]) {
+	return (request: LightFindRequest) => {
 		const offset = request.offset ?? 0;
 		const max = request.maxResults ?? universe.length;
 		return {
 			ok: true,
-			backend: "fsearch-cli",
+			backend: "lightfind",
 			total: universe.length,
 			results: universe.slice(offset, offset + max),
 		};
@@ -517,17 +472,17 @@ describe("AutoRAG Lite MCP server", () => {
 		await server.close();
 	});
 
-	it("routes macOS file search through FSearch", async () => {
+	it("routes macOS file search through LightFind", async () => {
 		const docs = realpathSync(mkdtempSync(join(tmpdir(), "autorag-mcp-docs-")));
 		roots.push(docs);
 		const refund = join(docs, "refund-policy.md");
 		writeFileSync(refund, "Director approval is required.\n");
-		const { lite, fsearchCalls } = fakeLite({
+		const { lite, lightfindCalls } = fakeLite({
 			workspacePath: workspace(true),
 			searchPaths: [docs],
-			fsearchProvider: async () => ({
+			lightfindProvider: async () => ({
 				ok: true,
-				backend: "fsearch-cli",
+				backend: "lightfind",
 				results: [{ path: refund, type: "file" }],
 				total: 1,
 			}),
@@ -535,18 +490,18 @@ describe("AutoRAG Lite MCP server", () => {
 		const { client, server } = await connectedServer(lite, { platform: "darwin" });
 		const result = await client.callTool({ name: "autorag.search.files", arguments: { query: "refund" } });
 		expect(result.isError).not.toBe(true);
-		expect(result.structuredContent).toMatchObject({ ok: true, backend: "fsearch-cli" });
+		expect(result.structuredContent).toMatchObject({ ok: true, backend: "lightfind" });
 		expect(hasFieldValue(result.structuredContent, "path", refund)).toBe(true);
-		expect(fsearchCalls).toHaveLength(1);
-		expect(fsearchCalls[0]?.request).toMatchObject({ query: "refund" });
+		expect(lightfindCalls).toHaveLength(1);
+		expect(lightfindCalls[0]?.request).toMatchObject({ query: "refund" });
 		await client.close();
 		await server.close();
 	});
 
-	it("escapes literal query punctuation into an Everything regex on Windows", async () => {
-		const { lite, everythingCalls } = fakeLite({
+	it("escapes literal query punctuation into a LightFind regex on Windows", async () => {
+		const { lite, lightfindCalls } = fakeLite({
 			workspacePath: workspace(true),
-			everything: { ok: true, results: [] },
+			lightfind: { ok: true, backend: "lightfind", results: [] },
 		});
 		const { client, server } = await connectedServer(lite, { platform: "win32" });
 		const result = await client.callTool({
@@ -554,12 +509,11 @@ describe("AutoRAG Lite MCP server", () => {
 			arguments: { query: "a.b", matchPath: true, matchCase: true },
 		});
 		expect(result.isError).not.toBe(true);
-		expect(result.structuredContent).toMatchObject({ ok: true, backend: "everything" });
-		expect(everythingCalls).toHaveLength(1);
-		const request = everythingCalls[0]?.request;
+		expect(result.structuredContent).toMatchObject({ ok: true, backend: "lightfind" });
+		expect(lightfindCalls).toHaveLength(1);
+		const request = lightfindCalls[0]?.request;
 		expect(request).toMatchObject({ regex: true, matchPath: true, matchCase: true });
 		expect(typeof request?.query).toBe("string");
-		// Proves literal semantics: the escaped pattern matches the literal ".", not a wildcard.
 		const pattern = new RegExp(request?.query ?? "");
 		expect(pattern.test("a.b")).toBe(true);
 		expect(pattern.test("axb")).toBe(false);
@@ -567,7 +521,7 @@ describe("AutoRAG Lite MCP server", () => {
 		await server.close();
 	});
 
-	it("routes Windows file search through Everything and drops denied results", async () => {
+	it("routes Windows file search through LightFind and drops denied results", async () => {
 		const docs = realpathSync(mkdtempSync(join(tmpdir(), "autorag-mcp-win-")));
 		roots.push(docs);
 		const keep = join(docs, "keep.txt");
@@ -578,12 +532,13 @@ describe("AutoRAG Lite MCP server", () => {
 		mkdirSync(folder, { recursive: true });
 		writeFileSync(keep, "keep\n");
 		writeFileSync(secret, "secret\n");
-		const { lite, everythingCalls } = fakeLite({
+		const { lite, lightfindCalls } = fakeLite({
 			workspacePath: workspace(true),
 			searchPaths: [docs],
 			excludePaths: [privateDir],
-			everything: {
+			lightfind: {
 				ok: true,
+				backend: "lightfind",
 				results: [
 					{ path: keep, type: "file" },
 					{ path: secret, type: "file" },
@@ -594,8 +549,8 @@ describe("AutoRAG Lite MCP server", () => {
 		const { client, server } = await connectedServer(lite, { platform: "win32" });
 		const result = await client.callTool({ name: "autorag.search.files", arguments: { query: "keep" } });
 		expect(result.isError).not.toBe(true);
-		expect(result.structuredContent).toMatchObject({ ok: true, backend: "everything" });
-		expect(everythingCalls).toHaveLength(1);
+		expect(result.structuredContent).toMatchObject({ ok: true, backend: "lightfind" });
+		expect(lightfindCalls).toHaveLength(1);
 		const entries = resultEntries(result.structuredContent).sort((a, b) => a.path.localeCompare(b.path));
 		expect(entries).toEqual(
 			[
@@ -612,50 +567,50 @@ describe("AutoRAG Lite MCP server", () => {
 		const docs = realpathSync(mkdtempSync(join(tmpdir(), "autorag-mcp-win-")));
 		const outside = realpathSync(mkdtempSync(join(tmpdir(), "autorag-mcp-out-")));
 		roots.push(docs, outside);
-		const { lite, everythingCalls } = fakeLite({ workspacePath: workspace(true), searchPaths: [docs] });
+		const { lite, lightfindCalls } = fakeLite({ workspacePath: workspace(true), searchPaths: [docs] });
 		const { client, server } = await connectedServer(lite, { platform: "win32" });
 		const result = await client.callTool({
 			name: "autorag.search.files",
 			arguments: { query: "keep", root: outside },
 		});
-		expect(everythingCalls).toHaveLength(0);
+		expect(lightfindCalls).toHaveLength(0);
 		expect(resultEntries(result.structuredContent)).toEqual([]);
-		expect(result.structuredContent).toMatchObject({ backend: "everything" });
+		expect(result.structuredContent).toMatchObject({ backend: "lightfind" });
 		expect(hasFieldValue(result.structuredContent, "code", "root-out-of-scope")).toBe(true);
 		await client.close();
 		await server.close();
 	});
 
-	it("surfaces an Everything backend failure as an MCP error without filesystem fallback", async () => {
+	it("surfaces a LightFind backend failure as an MCP error without filesystem fallback", async () => {
 		const docs = realpathSync(mkdtempSync(join(tmpdir(), "autorag-mcp-win-")));
 		roots.push(docs);
-		const { lite, everythingCalls } = fakeLite({
+		const { lite, lightfindCalls } = fakeLite({
 			workspacePath: workspace(true),
 			searchPaths: [docs],
-			everything: { ok: false, reason: "search-failed", message: "Everything exploded" },
+			lightfind: { ok: false, reason: "search-failed", message: "LightFind exploded" },
 		});
 		const { client, server } = await connectedServer(lite, { platform: "win32" });
 		const result = await client.callTool({ name: "autorag.search.files", arguments: { query: "refund" } });
 		expect(result.isError).toBe(true);
 		expect(result.structuredContent).toMatchObject({
 			ok: false,
-			backend: "everything",
+			backend: "lightfind",
 			reason: "search-failed",
-			message: "Everything exploded",
+			message: "LightFind exploded",
 		});
-		expect(everythingCalls).toHaveLength(1);
+		expect(lightfindCalls).toHaveLength(1);
 		await client.close();
 		await server.close();
 	});
 
-	it("paginates FSearch results with a lookahead slot", async () => {
+	it("paginates LightFind results with a lookahead slot", async () => {
 		const docs = realpathSync(mkdtempSync(join(tmpdir(), "autorag-mcp-page-")));
 		roots.push(docs);
 		for (const name of ["report-1.txt", "report-2.txt", "report-3.txt"]) writeFileSync(join(docs, name), "x\n");
 		const { lite } = fakeLite({
 			workspacePath: workspace(true),
 			searchPaths: [docs],
-			fsearchProvider: pagingFsearch(
+			lightfindProvider: pagingLightFind(
 				["report-1.txt", "report-2.txt", "report-3.txt"].map((name) => ({
 					path: join(docs, name),
 					type: "file" as const,
@@ -691,7 +646,7 @@ describe("AutoRAG Lite MCP server", () => {
 		await server.close();
 	});
 
-	it("excludes configured paths, internal directories, and symlinks from FSearch results", async () => {
+	it("excludes configured paths, internal directories, and symlinks from LightFind results", async () => {
 		const docs = realpathSync(mkdtempSync(join(tmpdir(), "autorag-mcp-excl-")));
 		roots.push(docs);
 		const keep = join(docs, "report-keep.txt");
@@ -706,16 +661,14 @@ describe("AutoRAG Lite MCP server", () => {
 		try {
 			symlinkSync(keep, join(docs, "report-link.txt"));
 			symlinked = true;
-		} catch {
-			// Symlink creation needs privileges on Windows; the other exclusions still apply.
-		}
+		} catch {}
 		const { lite } = fakeLite({
 			workspacePath: workspace(true),
 			searchPaths: [docs],
 			excludePaths: [privateDir],
-			fsearchProvider: async () => ({
+			lightfindProvider: async () => ({
 				ok: true,
-				backend: "fsearch-cli",
+				backend: "lightfind",
 				results: [
 					{ path: keep, type: "file" },
 					{ path: join(privateDir, "report-secret.txt"), type: "file" },
@@ -733,7 +686,7 @@ describe("AutoRAG Lite MCP server", () => {
 		await server.close();
 	});
 
-	it("pages Windows Everything results after dropping denied entries", async () => {
+	it("pages Windows LightFind results after dropping denied entries", async () => {
 		const docs = realpathSync(mkdtempSync(join(tmpdir(), "autorag-mcp-winpage-")));
 		roots.push(docs);
 		const privateDir = join(docs, "private");
@@ -748,7 +701,7 @@ describe("AutoRAG Lite MCP server", () => {
 			workspacePath: workspace(true),
 			searchPaths: [docs],
 			excludePaths: [privateDir],
-			everythingProvider: pagingEverything([
+			lightfindProvider: pagingLightFind([
 				{ path: denied, type: "file" },
 				{ path: keep1, type: "file" },
 				{ path: keep2, type: "file" },

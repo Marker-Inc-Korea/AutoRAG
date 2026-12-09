@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { MINSYNC_SURFACE } from "../retrieval/skip.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
 import { createRelevanceGate, type RelevanceCandidate, type SearchRelevanceGate } from "./relevance.ts";
-import { capContent, contentSnippet, everythingRegexQuery, fsearchRegexQuery, matchesQueryLexically } from "./text.ts";
+import { capContent, contentSnippet, lightfindRegexQuery, matchesQueryLexically } from "./text.ts";
 import type { FindGroupDescriptor, FindGroupStatus, FindHit, FindJudge, FindRuntime } from "./types.ts";
 
 export interface FindGroupOutcome {
@@ -112,7 +112,6 @@ function failureOutcome(reason: string, message: string): FindGroupOutcome {
 }
 
 export function buildGroupRunners(options: BuildGroupRunnersOptions): FindGroupRunner[] {
-	const platform = options.platform ?? process.platform;
 	const topK = options.topK;
 	const query = options.query;
 	const gate: SearchRelevanceGate | undefined =
@@ -123,21 +122,8 @@ export function buildGroupRunners(options: BuildGroupRunnersOptions): FindGroupR
 		descriptor: { key: "files" },
 		async run() {
 			if (options.fileSearchEnabled === false) return { status: "off", hits: [], error: null };
-			if (platform === "win32") {
-				const result = await options.runtime.searchEverything({
-					query: everythingRegexQuery(query),
-					regex: true,
-					maxResults: topK,
-				});
-				if (!result.ok) return failureOutcome(result.reason, result.message);
-				return {
-					status: "ready",
-					hits: result.results.slice(0, topK).map((entry) => fileHit(entry.path)),
-					error: null,
-				};
-			}
-			const result = await options.runtime.searchFsearch({
-				query: fsearchRegexQuery(query),
+			const result = await options.runtime.searchLightfind({
+				query: lightfindRegexQuery(query),
 				regex: true,
 				maxResults: topK,
 			});

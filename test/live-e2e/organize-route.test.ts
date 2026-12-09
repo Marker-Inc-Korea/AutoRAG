@@ -64,8 +64,7 @@ describe.skipIf(!LIVE)("live: Jev routes file organization and other actions, an
 			workspacePath: root,
 			piAgentDir: join(root, "pi-agent"),
 			jev: { backend: "openrouter" },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			webSearch: false,
 		} as never);
 	});

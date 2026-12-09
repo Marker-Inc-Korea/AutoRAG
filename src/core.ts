@@ -15,8 +15,7 @@ import {
 } from "./agent/search-documents.ts";
 import { buildAgentOptions, type CliConfig, type ResolveConfigInput, resolveConfig } from "./cli/config.ts";
 import type { ConvertAndRelateResult, FileeConvertRequest } from "./convert/index.ts";
-import type { EverythingSearchRequest, EverythingSearchResult } from "./everything/index.ts";
-import type { FSearchSearchRequest, FSearchSearchResult } from "./fsearch/index.ts";
+import type { LightFindSearchRequest, LightFindSearchResult } from "./lightfind/index.ts";
 import type { MemorySchema } from "./memory/memory.ts";
 import { RetrievalMemory } from "./memory/memory.ts";
 import type { MinSyncSyncResult } from "./minsync/types.ts";
@@ -109,12 +108,8 @@ export class AutoRAGLite {
 		return this.retrievalEngine.retrieveSelected(query, selection, options);
 	}
 
-	searchEverything(request: EverythingSearchRequest): Promise<EverythingSearchResult> {
-		return this.agent.searchEverything(request);
-	}
-
-	searchFsearch(request: FSearchSearchRequest): Promise<FSearchSearchResult> {
-		return this.agent.searchFsearch(request);
+	searchLightfind(request: LightFindSearchRequest): Promise<LightFindSearchResult> {
+		return this.agent.searchLightfind(request);
 	}
 
 	retrieve(

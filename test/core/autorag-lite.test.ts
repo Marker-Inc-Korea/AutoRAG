@@ -16,7 +16,7 @@ type LiteProbe = {
 	readonly retrieve: unknown;
 	readonly listDatasources: unknown;
 	readonly searchSelected: unknown;
-	readonly searchEverything: unknown;
+	readonly searchLightfind: unknown;
 	readonly recordStructuredResultsSession: unknown;
 };
 
@@ -34,7 +34,7 @@ function hasLiteSurface(value: unknown): value is LiteProbe {
 		"retrieve",
 		"listDatasources",
 		"searchSelected",
-		"searchEverything",
+		"searchLightfind",
 		"recordStructuredResultsSession",
 	].every((key) => key in value);
 }
@@ -63,7 +63,7 @@ describe("public AutoRAG-lite core facade", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				fsearch: false,
+				lightfind: false,
 			}),
 		);
 
@@ -88,7 +88,7 @@ describe("public AutoRAG-lite core facade", () => {
 				searchPaths: [fileSearch],
 				workspacePath: fileWorkspace,
 				minSync: { autoInstall: false },
-				fsearch: false,
+				lightfind: false,
 			}),
 		);
 
@@ -131,7 +131,7 @@ describe("public AutoRAG-lite core facade", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				fsearch: false,
+				lightfind: false,
 			}),
 		);
 		const lite = createAutoRAGLite({ flags: { config: configPath }, cwd: root });
@@ -159,7 +159,7 @@ describe("public AutoRAG-lite core facade", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				everything: false,
+				lightfind: false,
 			}),
 		);
 		const lite = createAutoRAGLite({ flags: { config: configPath }, cwd: root });
@@ -171,11 +171,11 @@ describe("public AutoRAG-lite core facade", () => {
 		expect(selected.diagnostics).toEqual([]);
 		expect(selected.unsearched).toEqual([]);
 
-		const everything = await lite.searchEverything({ query: "anything" });
-		expect(everything).toEqual({
+		const lightfind = await lite.searchLightfind({ query: "anything" });
+		expect(lightfind).toEqual({
 			ok: false,
 			reason: "unsupported-platform",
-			message: "Everything is not enabled on this host.",
+			message: "LightFind is not enabled on this host.",
 		});
 	});
 
@@ -188,7 +188,7 @@ describe("public AutoRAG-lite core facade", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				fsearch: false,
+				lightfind: false,
 			}),
 		);
 		const lite = createAutoRAGLite({ flags: { config: configPath }, cwd: root });
@@ -233,7 +233,7 @@ describe("public AutoRAG-lite core facade", () => {
 			memoryPath: join(root, "memory.json"),
 			model: { provider: "fixture", id: "model", baseUrl: "https://model.invalid", apiKeyEnv: "FIXTURE_SECRET" },
 			minSync: { autoInstall: false },
-			fsearch: false,
+			lightfind: false,
 		});
 		writeFileSync(configPath, original);
 

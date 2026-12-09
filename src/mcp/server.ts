@@ -220,7 +220,7 @@ const refreshInput = z
 	.strictObject({
 		force: z.boolean().optional(),
 		methods: z
-			.array(z.enum(["parsed", "minsync", "datasources", "everything", "fsearch"]))
+			.array(z.enum(["parsed", "minsync", "datasources", "lightfind"]))
 			.min(1)
 			.optional(),
 	})
@@ -398,7 +398,7 @@ function readPackageVersion(): string {
 	return "0.0.0-dev";
 }
 
-function escapeEverythingRegexLiteral(value: string): string {
+function escapeLightFindRegexLiteral(value: string): string {
 	let escaped = "";
 	for (const character of value) {
 		if ("\\^$.*+?()[]{}|".includes(character)) escaped += "\\";
@@ -427,7 +427,7 @@ async function searchConfiguredFileNames(
 	if (request.root !== undefined && scopedRoot === undefined) {
 		return {
 			ok: true,
-			backend: platform === "win32" ? "everything" : "fsearch-cli",
+			backend: "lightfind",
 			results: [],
 			truncated: false,
 			diagnostics: [
@@ -440,24 +440,24 @@ async function searchConfiguredFileNames(
 			],
 		};
 	}
-	if (platform === "darwin" || platform === "linux") {
+	if (platform === "darwin" || platform === "linux" || platform === "win32") {
 		const maxResults = Math.min(request.maxResults ?? 100, 1000);
 		const requestedEnd = (request.offset ?? 0) + maxResults + 1;
 		const filtered: { path: string; type: "file" | "folder" }[] = [];
 		let providerOffset = 0;
 		let providerHasMore = true;
-		let backend: "fsearch-cli" | "walk" = "fsearch-cli";
+		let backend: "lightfind" | "walk" = "lightfind";
 		let note: string | undefined;
 		while (providerHasMore && filtered.length < requestedEnd) {
-			const result = await lite.searchFsearch({
+			const result = await lite.searchLightfind({
 				...request,
-				query: escapeEverythingRegexLiteral(request.query),
+				query: escapeLightFindRegexLiteral(request.query),
 				regex: true,
 				path: scopedRoot,
 				offset: providerOffset,
 				maxResults: maxResults + 1,
 			});
-			if (!result.ok) return { ...result, backend: "fsearch-cli" };
+			if (!result.ok) return { ...result, backend: "lightfind" };
 			backend = result.backend;
 			note = result.note;
 			const batch = result.results.map(({ path, type }) => ({ path, type }));
@@ -480,47 +480,11 @@ async function searchConfiguredFileNames(
 			diagnostics:
 				note === undefined
 					? []
-					: [{ code: "fsearch-degraded", severity: "warning", source: "fsearch", message: note }],
+					: [{ code: "lightfind-degraded", severity: "warning", source: "lightfind", message: note }],
 		};
 	}
 
-	if (platform !== "win32") return searchFileNames(lite.config.searchPaths, request, lite.config.excludePaths ?? []);
-	const maxResults = Math.min(request.maxResults ?? 100, 1000);
-	const requestedEnd = (request.offset ?? 0) + maxResults + 1;
-	const filtered: { path: string; type: "file" | "folder" }[] = [];
-	let providerOffset = 0;
-	let providerHasMore = true;
-	while (providerHasMore && filtered.length < requestedEnd) {
-		const result = await lite.searchEverything({
-			query: escapeEverythingRegexLiteral(request.query),
-			regex: true,
-			matchPath: request.matchPath,
-			matchCase: request.matchCase,
-			kind: request.kind,
-			path: scopedRoot,
-			offset: providerOffset,
-			maxResults: maxResults + 1,
-		});
-		if (!result.ok) return { ...result, backend: "everything" };
-		const batch = result.results.map(({ path: resultPath, type }) => ({ path: resultPath, type }));
-		const allowed = await filterFileNameSearchMatches(
-			scopedRoot === undefined ? lite.config.searchPaths : [scopedRoot],
-			batch,
-			lite.config.excludePaths ?? [],
-		);
-		filtered.push(...allowed);
-		providerOffset += batch.length;
-		providerHasMore = batch.length === maxResults + 1;
-		if (batch.length === 0) break;
-	}
-	const offset = request.offset ?? 0;
-	return {
-		ok: true,
-		backend: "everything",
-		results: filtered.slice(offset, offset + maxResults),
-		truncated: filtered.length > offset + maxResults || providerHasMore,
-		diagnostics: [],
-	};
+	return searchFileNames(lite.config.searchPaths, request, lite.config.excludePaths ?? []);
 }
 
 export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpServerOptions = {}): McpServer {
@@ -836,7 +800,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Search Configured File Names",
 				description:
-					"Search file and folder names under configured roots. Uses Windows Everything on Windows and the existing fsearch-cli/FSearch index on macOS/Linux; only FSearch binary absence degrades to a bounded filesystem walk. Never reads file contents.",
+					"Search file and folder names under configured roots using lightfind (macOS/Windows/Linux); degrades to a bounded filesystem walk when lightfind is unavailable. Never reads file contents.",
 				inputSchema: fileSearchInput,
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
