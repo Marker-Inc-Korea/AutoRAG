@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="assets/autorag-agent-banner.png" alt="AutoRAG Agent: open-source personal librarian and agentic RAG harness." width="100%" />
+  <img src="assets/autorag-agent-banner.png" alt="AutoRAG Agent: your personal librarian agent. Dazzi is the desktop app." width="100%" />
 </p>
 
 # AutoRAG Agent
 
-**An open-source (Apache-2.0) local-first agentic RAG harness and personal librarian: it finds, reads, verifies, and cites anything across your files and tools.**
+**Your personal librarian agent: an open-source (Apache-2.0) local-first agentic RAG harness that finds, reads, verifies, and cites anything on your computer.**
 
 <p align="left">
   <a href="https://www.npmjs.com/package/@autorag/librarian"><img src="https://img.shields.io/npm/v/@autorag/librarian.svg?style=flat-square&color=38bdf8" alt="npm version" /></a>
@@ -25,68 +25,150 @@
   </picture>
 </p>
 
+## Dazzi: the AutoRAG desktop app
+
+**Dazzi is the official desktop app powered by AutoRAG Agent.** Download it for Mac and Windows at [**dazziapp.com**](https://dazziapp.com) — a real Finder with the open-source AutoRAG engine in this repository behind it.
+
+*Using the open-source engine directly? Jump to [CLI, MCP & TypeScript SDK](#use-the-open-source-engine-cli-mcp-sdk) or [Install it with your agent](#install-it-with-your-agent).*
+
+<p align="center">
+  <a href="https://dazziapp.com"><img src="assets/app/hero.webp" alt="Dazzi: a folder on the left, an AI Agent conversation with cited answers on the right" width="100%" /></a>
+</p>
+
+- **Fast file search.** Hybrid keyword + meaning search with a reranker finds files by what is inside them, and every answer links the passage it came from.
+- **Messengers, mail, and more.** Slack, KakaoTalk, Discord, Telegram, WhatsApp, every inbox you sign in to, GitHub, Obsidian, and your past coding-agent sessions (Claude Code, Codex, and 18 more) are searched alongside your files.
+- **Preview anything.** Press Space for Quick Look: Markdown, code, PDF, video, audio, Office, and HWP/HWPX, without opening another app.
+- **File-based automations.** Watch a folder, pick a trigger, and let the agent triage or organize new files for you.
+- **Duplicate detection.** `final`, `final-v3`, and `(1)` copies collapse into one row tagged Latest, Similar, or Identical.
+- **Remote access.** Open your running Dazzi from a phone or another computer over your Wi-Fi or an internet tunnel, paired with a 6-digit code or QR.
+- **A real Finder.** Tabs, split panes, light and dark mode, and Korean, English, Japanese, and Simplified Chinese.
+
 > [!IMPORTANT]
-> **Looking for the original Python AutoRAG (RAG AutoML / pipeline optimization tool)?**
-> This repository now hosts **AutoRAG 2.0**, a local-first agentic RAG harness (`@autorag/librarian`, TypeScript/Bun). The original Python AutoRAG now lives in [`legacy/`](legacy/) and remains maintained in maintenance mode (`pip install AutoRAG`, bug fixes, dependency updates, and PyPI releases). See the [legacy README](legacy/README.md) for documentation.
+> **Looking for the original AutoRAG (RAG AutoML / pipeline optimization tool)?**
+> This repository now hosts **AutoRAG 2.0**, a complete reimagining of AutoRAG as a personal librarian agent and agentic RAG harness. The original Python-based AutoRAG — the RAG AutoML tool for automatically finding an optimal RAG pipeline for your data — now lives in the [`legacy/`](legacy/) directory of this repository.
+>
+> **The legacy AutoRAG is NOT abandoned.** It continues to be maintained (bug fixes, dependency updates, and PyPI releases via `pip install AutoRAG`) in maintenance mode. Existing users can keep using it exactly as before — see the [legacy README](legacy/README.md) for its documentation, and file issues in this repository as usual. New feature development is focused on AutoRAG Agent (2.0).
 
 ---
 
-## Why AutoRAG Agent
+### What you can do in the app
 
-Most local RAG tools stop at vector similarity search. AutoRAG Agent is a complete, pluggable retrieval and verification harness that runs on **macOS, Linux, and Windows** (`>= 8 GB RAM`):
+<table>
+<tr>
+<td width="50%" valign="top">
 
-- **Local hybrid retrieval without a central server.** Incremental Change Data Capture (CDC) chunking, SPLADE sparse search, and local `Qwen3-Embedding-0.6B` (1024d) vectors run via [MinSync](https://github.com/Marker-Inc-Korea/minsync) and [im-not-llm](https://github.com/NomaDamas/im-not-llm), paired with instant cross-platform file-name search via [lightfind](https://github.com/NomaDamas/lightfind).
-- **Two-phase answers with claim-level verification.** Streams a fast preliminary answer, then verifies claims in place (`revise_answer`) so every inline `[n]` citation maps to a retrieved passage in `EvidenceLedger`.
-- **In-place datasource federation.** Parses PDF, DOCX, PPTX, XLSX, CSV, Markdown, EML, and Korean HWP/HWPX locally and federates external chat/mail stores in place — no data migration and no credential copying.
-- **Retrieval memory and Learning-to-Rank (LTR).** Persists judged evidence across sessions (`memory.json`) and logs candidate pools, channel ranks, and exposure positions (`ranking.db`) so you can export and serve LightGBM / XGBoost rankers.
-- **Model-free Lite mode and MCP server.** Use `AutoRAGLite` (`autorag lite`) or `autorag-mcp` to give Claude Code, Codex, Cursor, Hermes, or your own app hybrid retrieval, parsed-mirror grep/read, duplicate detection (`dupey`), and offline file conversion (`filee-cli`) with zero LLM calls inside AutoRAG.
+### 🔎 Just ask
 
-## Quickstart
+Ask the way you'd ask a teammate. The librarian reads the files and writes back,
+every claim linked to the passage behind it. Drag files, folders, or links into
+a question to ask about just those.
 
-### 1. Install the CLI and MCP server
+</td>
+<td width="50%" valign="top">
+
+<img src="assets/app/ask.webp" alt="Dazzi AI Agent answering about the Seoul office lease with numbered citations and the Evidence inspector" />
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="assets/app/versions.webp" alt="A folder in list view with document versions stacked under one row beside the Version History timeline and diff summary" />
+
+</td>
+<td width="50%" valign="top">
+
+### 🗂️ Spot the twins
+
+`proposal-final`, `proposal-v3`, `proposal (1)`: stacked into one row, newest
+on top, tagged **Latest**, **Similar**, or **Exact**, with a Version History
+timeline and predecessor diff summaries in the inspector. Powered by
+[dupey](https://github.com/NomaDamas/dupey), the same scan as
+`autorag duplicates`.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### ⌨️ Space to see anything
+
+Markdown, code, PDF, video, audio, Office, and HWP/HWPX previewed instantly in
+Quick Look. HWP pages are drawn locally by
+[rhwp](https://github.com/edwardkim/rhwp); Hancom Office is not required.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="assets/app/quick-look.webp" alt="Quick Look showing a multi-page PDF with a page rail" />
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="assets/app/panes.webp" alt="Two folder panes side by side, each with its own tabs" />
+
+</td>
+<td width="50%" valign="top">
+
+### 🪟 A real file manager
+
+Tabs and split panes: drag a tab to an edge to split, and every pane keeps its
+own tabs, so a folder and a conversation sit side by side. Folders update live
+as other apps change them.
+
+</td>
+</tr>
+</table>
+
+**And more:** hybrid keyword + meaning search with a reranker · scheduled
+re-indexing that runs even while the app is closed · an *Ask* entry in the
+Finder and Explorer right-click menu · light and dark mode · Korean, English,
+Japanese, and Simplified Chinese. [**Download Dazzi →**](https://dazziapp.com/download/)
+
+### Every place, one search
+
+<p align="center">
+  <img src="assets/autorag-agent-datasources.png" alt="Supported sources: KakaoTalk, Slack, Discord, Telegram, WhatsApp, Mail, Notion, GitHub, Obsidian, browser history, RSS, Google Drive, iCloud Drive, Dropbox" width="100%" />
+</p>
+
+Cloud drives (Google Drive, iCloud Drive, OneDrive, Dropbox, and others) are searched through their synced folders. Plus local documents, GitHub Gists, coding-agent sessions (via [wombat](docs/datasources/wombat.md): `cargo install wombat-sessions`, then add a `wombat` datasource), and photos. Data stays in each tool's own store. [Full list and setup](docs/datasources/overview.md).
+
+### Private by design
+
+- **Embedded on your machine.** Semantic indexing runs locally via [im-not-llm](https://github.com/NomaDamas/im-not-llm) (`Qwen/Qwen3-Embedding-0.6B`, 1024 dimensions), which MinSync provisions and runs; AutoRAG owns no embedding model. File contents are never sent to a remote embedder unless you explicitly configure a remote `minSync.embedder`.
+- **Keys stay encrypted.** Sign-in tokens and API keys live in the system's encrypted store, never in a config file.
+- **Bring your own model.** Use the [hosted Dazzi Models plan](docs/guide/models.md), or connect your own provider key and pay the provider directly.
+
+---
+
+## Use the open-source engine (CLI · MCP · SDK)
+
+Everything behind Dazzi's search and curation is **Apache-2.0** in `@autorag/librarian` — runnable standalone on **macOS, Linux, and Windows** (`>= 8 GB RAM`) with zero desktop app required:
+
+- **Hybrid local retrieval + instant file-name search:** Incremental CDC chunking, SPLADE sparse search, and local `Qwen3-Embedding-0.6B` vectors via [MinSync](https://github.com/Marker-Inc-Korea/minsync), paired with cross-platform [lightfind](https://github.com/NomaDamas/lightfind).
+- **Two-phase verified answers & evidence ledger:** Streams a fast first answer, then verifies claims in place (`revise_answer`) against retrieved chunks in `EvidenceLedger`.
+- **Retrieval memory & Learning-to-Rank (LTR):** Logs candidate pools, channel ranks, and exposure positions (`ranking.db`) to export and serve LightGBM / XGBoost rankers.
+- **Model-free Lite & MCP server:** Drive hybrid search, parsed-mirror grep/read, duplicate detection (`dupey`), and offline conversion (`filee-cli`) from Claude Code, Codex, Cursor, Hermes, or your own TypeScript app.
 
 ```bash
-bun install -g @autorag/librarian
-# or: npm install -g @autorag/librarian
-```
+# Install globally
+bun install -g @autorag/librarian   # or: npm install -g @autorag/librarian
 
-### 2. Model-free indexing and retrieval (Lite)
-
-```bash
+# Model-free indexing and retrieval (Lite)
 autorag lite init --search-paths "$HOME/Documents" --workspace "$HOME/.autorag/workspace"
 autorag refresh --json
 autorag lite retrieve "refund approval policy" --top-k 5 --json
-```
 
-Expose the same index to any MCP client over stdio:
-
-```bash
+# Or launch the interactive TUI / MCP server
+autorag tui
 autorag-mcp
 ```
 
-### 3. Full librarian agent (CLI / TUI / TypeScript API)
-
-```bash
-autorag init --search-paths "$HOME/Documents" --workspace "$HOME/.autorag/workspace"
-autorag tui      # interactive session (/login, /model, steerable search)
-autorag search "What are our primary Q3 deliverables?" --top-k 5 --json
-```
-
-Embed the engine directly in TypeScript (`@autorag/librarian`):
-
-```ts
-import { createAutoRAGLite } from "@autorag/librarian";
-
-const lite = createAutoRAGLite();
-await lite.refresh();
-const { results } = await lite.retrieve("refund approval policy", { topK: 5 });
-```
-
-See [Quickstart](docs/guide/quickstart.md), [CLI Reference](docs/reference/cli.md), and [TypeScript API](docs/reference/typescript-api.md) for streaming search, `AutoRAGAgent`, and custom `RetrievalMethod` plugins.
-
 ## Install it with your agent
 
-Skip the manual steps: paste a prompt into your coding agent (Claude Code, Codex, Cursor, Pi, ...). The agent reads the matching [skill](skills/) and sets up AutoRAG, asking before it changes anything.
+Skip the manual steps: paste a prompt into your coding agent (Claude Code, Codex, Cursor, Pi, ...). The agent reads the matching [skill](skills/) and does the setup, asking before it touches anything.
 
 **Set up the AutoRAG librarian** ([`autorag-setup`](skills/autorag-setup/SKILL.md)):
 
@@ -114,61 +196,39 @@ Check AutoRAG by following https://raw.githubusercontent.com/Marker-Inc-Korea/Au
 and finish with the per-datasource status table.
 ```
 
-Prefer manual setup? See [Installation](docs/guide/installation.md) and [For AI Agents](docs/agents/overview.md).
+Prefer to do it yourself? See [Installation](docs/guide/installation.md) and [Agent setup](docs/agents/overview.md).
 
 ## One engine, every surface
 
-The same Apache-2.0 librarian runs across every surface on **macOS, Linux, and Windows** (`>= 8 GB RAM`):
+The app is one way in. The same librarian runs on **macOS, Linux, and Windows** across every surface. **Minimum system memory is 8 GB RAM** — machines with less than 8 GB of RAM are not officially supported.
 
 | Surface | Use it for | Start here |
 |---|---|---|
-| **CLI** | Scripts, indexing, retrieval, health checks, LTR export | [CLI Command Reference](docs/reference/cli.md) |
-| **MCP server (Lite)** | Feeding model-free retrieval to Claude Code, Codex, Cursor, and Hermes | [AutoRAG Lite MCP Server](docs/agents/mcp-server.md) |
+| **Desktop app (Dazzi)** | Browsing and asking in one window | [**dazziapp.com**](https://dazziapp.com) (official Mac & Windows app) |
 | **Terminal UI** | Interactive, steerable search sessions | [`autorag tui`](docs/guide/installation.md) |
-| **TypeScript API** | Embedding the librarian or custom `RetrievalMethod`s in your own app | [Programmatic usage](docs/reference/typescript-api.md) |
 | **Messenger** | Asking the librarian from a chat app | [Telegram, Discord](docs/agents/messengers.md) |
+| **CLI** | Scripts, indexing, health checks, LTR export | [CLI Command Reference](docs/reference/cli.md) |
+| **MCP server** | Feeding retrieval to Claude Code, Codex, Cursor, and Hermes | [AutoRAG Lite MCP Server](docs/agents/mcp-server.md) |
+| **TypeScript API** | Embedding the librarian or custom `RetrievalMethod`s in your own app | [Programmatic usage](docs/reference/typescript-api.md) |
 | **Agent skills** | Letting a coding agent install and drive AutoRAG | [For AI Agents](docs/agents/overview.md) |
-| **Desktop app (Dazzi)** | Finder-style GUI for Mac and Windows powered by AutoRAG | [dazziapp.com](https://dazziapp.com) (proprietary) |
 
-## Every place, one search
-
-<p align="center">
-  <img src="assets/autorag-agent-datasources.png" alt="Supported sources: KakaoTalk, Slack, Discord, Telegram, WhatsApp, Mail, Notion, GitHub, Obsidian, browser history, RSS, Google Drive, iCloud Drive, Dropbox" width="100%" />
-</p>
-
-Cloud drives (Google Drive, iCloud Drive, OneDrive, Dropbox, and others) are searched through their synced folders, alongside local documents, GitHub Gists, coding-agent sessions (via [wombat](docs/datasources/wombat.md): `cargo install wombat-sessions`), and photos. Each source stays in its own local store. [Full list and setup](docs/datasources/overview.md).
-
-## Private by design
-
-- **Embedded on your machine.** Semantic indexing runs locally via [im-not-llm](https://github.com/NomaDamas/im-not-llm) (`Qwen/Qwen3-Embedding-0.6B`, 1024 dimensions). File contents are never sent to a remote embedder unless you explicitly configure a remote `minSync.embedder`.
-- **Keys stay out of config.** Sign-in tokens and provider API keys live in the system's encrypted store or Pi's `auth.json`, never in `config.json`.
-- **Bring your own model.** Connect your own provider keys directly (OpenAI, Anthropic, OpenRouter, custom OpenAI-compatible endpoints) or use the optional [hosted Dazzi Models plan](docs/guide/models.md).
-
-## Dazzi: the official desktop app
-
-Want a ready-to-use desktop GUI instead of the CLI? **[Dazzi](https://dazziapp.com)** is the proprietary Mac and Windows file manager powered by the open-source AutoRAG engine in this repository — combining a real Finder (tabs, split panes, Quick Look for PDF/Office/HWP, duplicate version stacks) with cited AI search, folder automations, and remote access.
-
-<p align="center">
-  <img src="assets/app/hero.webp" alt="Dazzi: a folder on the left, an AI Agent conversation with cited answers on the right" width="100%" />
-</p>
-
-## MCP directory & inspector
+### MCP directory & inspector
 
 [![Marker-Inc-Korea/AutoRAG MCP server](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG/badges/score.svg)](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG)
 
 Visit the [AutoRAG MCP server listing on Glama](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG) to browse the server's tools, check its quality score, and test it online using [MCP Inspector](https://glama.ai/mcp/inspector) before installing.
 
-## Documentation
+## More
 
-- **Architecture:** [how it works](docs/contributing/architecture.md) · [indexing options](docs/indexing/overview.md) · [retrieval methods](docs/retrieval/overview.md) · [Jev decisions](docs/retrieval/jev.md) · [retrieval memory](docs/retrieval/memory.md) · [learning to rank](docs/retrieval/learning-to-rank.md) · [permissions](docs/agents/permissions.md)
-- **Reference:** [CLI commands](docs/reference/cli.md) · [configuration](docs/reference/configuration.md) · [TypeScript API](docs/reference/typescript-api.md) · [MCP and Lite](docs/agents/mcp-server.md) · [datasources](docs/datasources/overview.md) · [models](docs/guide/models.md) · [troubleshooting](docs/guide/troubleshooting.md)
+- **Architecture:** [how it works](docs/contributing/architecture.md) · [indexing options](docs/indexing/overview.md) · [retrieval methods](docs/retrieval/overview.md) · [Jev decisions](docs/retrieval/jev.md) · [retrieval memory](docs/retrieval/memory.md) · [learning to rank](docs/retrieval/learning-to-rank.md) · [permissions](docs/agents/permissions.md) · [sending messages](docs/agents/messaging.md)
+- **Reference:** [CLI commands](docs/reference/cli.md) · [configuration](docs/reference/configuration.md) · [TypeScript API](docs/reference/typescript-api.md) · [MCP and Lite](docs/agents/mcp-server.md) · [datasources](docs/datasources/overview.md) · [hosted Dazzi Models](docs/guide/models.md) · [troubleshooting](docs/guide/troubleshooting.md)
 - **Connect:** [Telegram](docs/agents/telegram.md) · [WhatsApp](docs/agents/whatsapp.md) · [Discord](docs/agents/discord.md) · [all messengers](docs/agents/messengers.md)
-- **Design & Security:** [why in-place federation](docs/contributing/design-notes.md) · [supply chain & SBOM](docs/contributing/supply-chain.md) · [legacy Python AutoRAG](legacy/README.md)
+- **Why in-place federation:** [competitive landscape](docs/contributing/design-notes.md) · **Supply chain:** [SBOM and audits](docs/contributing/supply-chain.md) · **Legacy AutoML:** [legacy/](legacy/README.md)
 
 ## Community
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) · [MAINTAINERS](MAINTAINERS) · [AI_POLICY.md](AI_POLICY.md)
-- Questions and ideas: [GitHub Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions). Bugs: [Issues](https://github.com/Marker-Inc-Korea/AutoRAG/issues).
+- Questions and ideas: [GitHub Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions). Bugs: issues.
 - Security: [SECURITY.md](SECURITY.md). Enterprise: [jeffrey@markr.ai](mailto:jeffrey@markr.ai).
 
 Built on [Pi](https://github.com/earendil-works/pi-mono), [MinSync](https://github.com/Marker-Inc-Korea/minsync), [im-not-llm](https://github.com/NomaDamas/im-not-llm), [lightfind](https://github.com/NomaDamas/lightfind), [dupey](https://github.com/NomaDamas/dupey), [kordoc](https://github.com/chrisryugj/kordoc), and more; see [licenses and acknowledgements](docs/contributing/supply-chain.md#licenses-and-notices).
