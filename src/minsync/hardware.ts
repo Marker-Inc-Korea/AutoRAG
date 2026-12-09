@@ -184,7 +184,7 @@ export function evaluateMinSyncHardwareTier(hardware: MinSyncHardwareProfile): M
 			reason: `CUDA GPU (${Math.floor(maxCudaVram / 1024)} GiB VRAM) + ${Math.floor(hardware.totalRamBytes / GIB)} GiB RAM supports dense + SPLADE + BM25`,
 		};
 	}
-	if (hardware.totalRamBytes >= spladeMinBytes && (hasAccelerator || hardware.cores >= MINSYNC_SPLADE_MIN_CPU_CORES)) {
+	if (hardware.totalRamBytes >= spladeMinBytes && hasAccelerator) {
 		return {
 			tier: "sparse+bm25",
 			embedderId: SPARSE_ONLY_EMBEDDER_ID,
@@ -192,7 +192,7 @@ export function evaluateMinSyncHardwareTier(hardware: MinSyncHardwareProfile): M
 			bm25Enabled: true,
 			reason: isAppleSilicon
 				? `RAM < ${MINSYNC_DENSE_MIN_APPLE_RAM_GIB} GiB; running SPLADE + BM25 without local dense model`
-				: `No >= ${MINSYNC_DENSE_MIN_CUDA_VRAM_MIB / 1000} GB CUDA GPU; running SPLADE + BM25 without local dense model`,
+				: `CUDA GPU VRAM < ${MINSYNC_DENSE_MIN_CUDA_VRAM_MIB / 1000} GB; running SPLADE + BM25 without local dense model`,
 		};
 	}
 	return {
@@ -200,10 +200,9 @@ export function evaluateMinSyncHardwareTier(hardware: MinSyncHardwareProfile): M
 		embedderId: SPARSE_ONLY_EMBEDDER_ID,
 		sparseId: NONE_SPARSE_ID,
 		bm25Enabled: true,
-		reason:
-			hardware.totalRamBytes < spladeMinBytes
-				? `RAM < ${MINSYNC_SPLADE_MIN_RAM_GIB} GiB; running zero-ML BM25 only to avoid desktop memory pressure`
-				: `CPU-only with < ${MINSYNC_SPLADE_MIN_CPU_CORES} cores; running zero-ML BM25 only`,
+		reason: !hasAccelerator
+			? "No discrete GPU detected; running zero-ML BM25 only"
+			: `RAM < ${MINSYNC_SPLADE_MIN_RAM_GIB} GiB; running zero-ML BM25 only to avoid desktop memory pressure`,
 	};
 }
 
