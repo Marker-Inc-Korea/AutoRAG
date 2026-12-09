@@ -190,6 +190,12 @@ The app is one way in. The same librarian runs on **macOS, Linux, and Windows** 
 | **TypeScript API** | Embedding the librarian in your own app | [Programmatic usage](docs/reference/typescript-api.md) |
 | **Agent skills** | Letting a coding agent install and drive AutoRAG | [For AI Agents](docs/agents/overview.md) |
 
+### MCP directory & inspector
+
+[![Marker-Inc-Korea/AutoRAG MCP server](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG/badges/score.svg)](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG)
+
+Visit the [AutoRAG MCP server listing on Glama](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG) to browse the server's tools, check its quality score, and test it online using [MCP Inspector](https://glama.ai/mcp/inspector) before installing.
+
 ## More
 
 - **Architecture:** [how it works](docs/contributing/architecture.md) · [indexing options](docs/indexing/overview.md) · [Jev decisions](docs/retrieval/jev.md) · [retrieval memory](docs/retrieval/memory.md) · [permissions](docs/agents/permissions.md) · [sending messages](docs/agents/messaging.md)
