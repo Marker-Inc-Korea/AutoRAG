@@ -72,9 +72,7 @@ embedding: daemon (minsync/Qwen/Qwen3-Embedding-0.6B, 1024d)
 
 **filee-cli (all platforms, automatic).** `autorag setup` and the TUI download the pinned filee-cli release (SHA-256 verified) into `<AUTORAG_HOME>/tools/filee-cli/<version>/` so the agent can convert between formats offline. A `filee`/`filee-cli` already on `PATH` is used instead. Set `"filee": { "autoInstall": false }` to forbid the download.
 
-**Windows file-name search (bundled).** The package bundles the portable voidtools Everything 1.4.1.1032 and its ES 1.1.0.38 CLI (x64 and ARM64, SHA-256 pinned). AutoRAG extracts them into `<workspace>/.autorag/everything/<version>/<arch>/` and runs a private, user-level instance that indexes only your configured search roots. It never requests elevation, installs the Everything service, indexes whole volumes, or enables the HTTP/ETP servers, and it does not touch an Everything you already run. Set `"everything": false` to turn it off.
-
-**macOS/Linux file-name search (separate install).** Install [`fsearch-cli`](https://github.com/NomaDamas/fsearch-mac) yourself (for example `brew install NomaDamas/fsearch-mac/fsearch-mac`, which installs the `fsearch-cli` binary). AutoRAG never bundles or links it; it spawns it as a separate process and builds a per-workspace database at `<workspace>/.autorag/fsearch/`. Without `fsearch-cli`, name search degrades to a slow bounded filesystem walk. Set `"fsearch": false` to turn it off.
+**Cross-platform file-name search (optional).** Install [`lightfind`](https://github.com/NomaDamas/lightfind) (macOS, Linux, and Windows, MIT) on `PATH` (for example `cargo install lightfind` or a prebuilt release binary). AutoRAG spawns `lightfind` as a separate process and maintains a per-workspace index at `<workspace>/.autorag/lightfind/lightfind.lfdb`. Without `lightfind`, name search degrades to a slower bounded filesystem walk. Set `"lightfind": false` to turn it off.
 
 ## Updating
 

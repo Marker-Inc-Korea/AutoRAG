@@ -179,7 +179,7 @@ AUTORAG_CONFIG=/absolute/path/to/.autorag/config.json autorag lite refresh --jso
 - Refresh syncs parsed mirrors, MinSync, and configured datasources.
 - CLI `--full` and `--force` request a full resync; MCP uses `force: true`.
 - CLI `--method <csv>` accepts `parsed`, `minsync`, `datasources`,
-  `everything` (Windows), `fsearch` (macOS/Linux), and `all`. MCP `methods`
+  `lightfind`, and `all`. MCP `methods`
   accepts the same individual methods, not `all`. Unknown values are rejected.
 - Indexing never runs while answering: retrieval only reads what refresh built.
   MinSync auto-installs during refresh (never during a query). If it

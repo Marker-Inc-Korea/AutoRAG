@@ -83,8 +83,8 @@ Native stores stay owned by their CLIs — AutoRAG never rebuilds them. Fix a br
 | `embedder-unavailable` | No remote endpoint answered and no `inl serve` daemon could start | Run `inl serve` by hand to read its error, install im-not-llm (`cargo install inl-server --locked`) or MinSync (`cargo install minsync`), or configure a remote `minSync.embedder` |
 | `embedding-identity-mismatch` | Indexed vectors use a different embedder | `autorag index rebuild --method minsync` |
 | `embedding-unavailable` | A datasource sidecar could not embed (same cause as `embedder-unavailable`) | Start the daemon, then re-sync that datasource |
-| `everything-index-failed` | Windows Everything instance could not start or index; the message carries the ES exit code and stderr | Fix the reported cause, then `autorag refresh --method everything --json` |
-| `fsearch-index-failed` | The macOS/Linux fsearch-cli index could not be built | Check `fsearch-cli`, then `autorag refresh --method fsearch` |
+| `lightfind-binary-missing` | Warning: `lightfind` is not installed; file-name search falls back to a slower filesystem walk | Install `lightfind` on `PATH` (or configure `lightfind.binaryPath`), then `autorag refresh --method lightfind` |
+| `lightfind-index-failed` | The `lightfind` file-name index could not be built | Check `lightfind` output and permissions, then `autorag refresh --method lightfind --json` |
 | `datasource-index-failed` | Backing CLI failed to index | Run that CLI's own doctor from the table above |
 | `datasource-empty` | Store has no matching content | Re-sync with the CLI, or accept as empty |
 | `datasource-auth-error` | Datasource credentials missing or rejected | Report the environment-variable **name**; never its value |
