@@ -231,24 +231,27 @@ function spawnDupey(executable: string, args: readonly string[], options: DupeyC
 		const stdoutChunks: Buffer[] = [];
 		const stderrChunks: Buffer[] = [];
 		let settled = false;
-		const timeout = setTimeout(() => {
-			child.kill("SIGTERM");
-			if (!settled) {
-				settled = true;
-				reject(new DupeyCliError("dupey timed out.", { timedOut: true }));
-			}
-		}, options.timeoutMs ?? 120_000);
+		const timeout =
+			options.timeoutMs !== undefined && options.timeoutMs > 0
+				? setTimeout(() => {
+						child.kill("SIGTERM");
+						if (!settled) {
+							settled = true;
+							reject(new DupeyCliError("dupey timed out.", { timedOut: true }));
+						}
+					}, options.timeoutMs)
+				: undefined;
 		child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
 		child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
 		child.once("error", (error) => {
-			clearTimeout(timeout);
+			if (timeout !== undefined) clearTimeout(timeout);
 			if (!settled) {
 				settled = true;
 				reject(new DupeyCliError(`Unable to run dupey: ${error.message}`));
 			}
 		});
 		child.once("close", (code) => {
-			clearTimeout(timeout);
+			if (timeout !== undefined) clearTimeout(timeout);
 			if (settled) return;
 			settled = true;
 			const stdout = Buffer.concat(stdoutChunks).toString("utf8");
