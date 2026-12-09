@@ -59,7 +59,7 @@ autorag setup           # probes runtime and datasources, exit 0 when everything
 
 ```text
 setup: semantic
-embedding: daemon (minsync/Qwen/Qwen3-Embedding-0.6B, 1024d)
+embedding: daemon (minsync/google/embeddinggemma-2, 768d)
   kakao: configured
   rss: skipped (not configured)
 ```

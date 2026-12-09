@@ -195,7 +195,7 @@ told duplicate exclusion is off. Set `"excludeExactDuplicates": false` to
 index every copy.
 
 AutoRAG owns no embedding model. im-not-llm provisions the embedder
-(`Qwen/Qwen3-Embedding-0.6B`, 1024 dimensions) in its own cache
+(`google/embeddinggemma-2`, 768 dimensions) in its own cache
 (`~/.cache/im-not-llm/models`); there is no local model download and no bundled
 runtime. One shared embedder serves everything that embeds inside
 AutoRAG: MinSync indexing/query, memory similar-question search, the
@@ -508,7 +508,7 @@ it up is an agent task with these steps. Run each command; do not just describe 
 whatever its `config.yml` `semantic_search` block says. Pointing it at a different
 model does not fail: vectors simply stop lining up and results get worse. So Nogon
 must use the same model as AutoRAG, which is the `inl serve` daemon (model
-`Qwen/Qwen3-Embedding-0.6B`, 1024 dimensions, with Qwen3's query instruction).
+`google/embeddinggemma-2`, 768 dimensions, with its query and passage prompts).
 
 ```bash
 autorag setup --format json            # reports nogon.embedding.differs: the keys that disagree

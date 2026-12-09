@@ -89,7 +89,7 @@ Full live-E2E, MinSync live QA, and per-datasource harness procedures: [docs/con
 
 ## Core Architectural Invariants (binding)
 
-- **Three core values:** (1) federate CLI-owned stores in place — never migrate user data into a central server; (2) zero-config local default via MinSync + `inl serve` (`Qwen/Qwen3-Embedding-0.6B`); (3) fast, single-model agent loop.
+- **Three core values:** (1) federate CLI-owned stores in place — never migrate user data into a central server; (2) zero-config local default via MinSync + `inl serve` (`google/embeddinggemma-2`); (3) fast, single-model agent loop.
 - **Single Unified Retrieval & Reranking Core:** CLI/TUI (`AutoRAGAgent`), `AutoRAGLite`, MCP (`autorag.search`), `search_all_documents`, and Spotlight (`find`) must all share `RetrievalEngine` (`src/retrieval/engine.ts`), `retrieveMinSyncChannelUnion` (`src/minsync/channel-union.ts`), and `rerankCandidates` / `rerankCandidatesWithFallback` (`src/retrieval/rerank.ts`, preserving prose-less direct multimodal hits via `keepDirectHitsAfterRerank`). Never add surface-specific divergence or silent rerank skips. Narrowed single-datasource lookups pass `rerank: false` through the same engine.
 - **No indexing during inference:** queries only read prebuilt indexes and never run `minsync sync`/`init`, mirror sync, fsearch/Everything builds, or auto-installs. MinSync is required (`MINSYNC_MIN_VERSION` in `src/minsync/version.ts`); missing/outdated `minsync` fails with `MinSyncRequiredError`.
 - **Acting on user files:** only when asked; move to OS trash only (never permanent `rm`/`shred`/`find -delete`); report every change as `old path -> new path`; `refresh`/`watch`/`lite`/`setup`/`doctor` never mutate source documents; datasource native stores are read-only (`mode=ro`).

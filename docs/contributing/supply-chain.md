@@ -64,7 +64,7 @@ Full texts live in [`NOTICE`](https://github.com/Marker-Inc-Korea/AutoRAG/blob/m
 AutoRAG stands on other open-source projects:
 
 - **[Pi](https://github.com/earendil-works/pi-mono)** by @earendil-works — the agent framework powering AutoRAG's reasoning loop.
-- **[MinSync](https://github.com/Marker-Inc-Korea/minsync)** — incremental Change Data Capture chunking, local sparse/vector indexing, and the Qwen3-Embedding-0.6B embedding engine.
+- **[MinSync](https://github.com/Marker-Inc-Korea/minsync)** — incremental Change Data Capture chunking, local sparse/vector indexing, and the local embedding engine (EmbeddingGemma 2 by default).
 - **[Everything](https://www.voidtools.com/)** and **[ES](https://github.com/voidtools/ES)** by voidtools — Windows file-name indexing and its CLI, bundled under the MIT License.
 - **[FSearch](https://github.com/cboxdoerfer/fsearch)** and **[fsearch-cli](https://github.com/NomaDamas/fsearch-mac)** — Everything-style file-name search for macOS/Linux (GPL-2.0-or-later), never bundled or linked.
 - **[Nogon](https://github.com/asciimoo/nogon)** — self-hosted browser web-history search (AGPL-3.0-or-later), never bundled, linked, copied, or modified.
