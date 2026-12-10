@@ -134,7 +134,7 @@ export function retroStrings(language: RetroLanguage, granularity: RetroGranular
 			dropped: (count) => `근거와 맞지 않거나 개수 제한을 넘은 요약 ${count}개는 뺐어요.`,
 			notSearched: "검색하지 못함",
 			footer: (evidence, summarized) =>
-				`근거 ${evidence}개 · ${summarized ? "설정된 모델로 요약" : "모델 없이 근거만 정리"} · 문장 끝의 [eN]은 📎 출처 목록의 번호예요.`,
+				`근거 ${evidence}개 · ${summarized ? "설정된 모델로 요약" : "모델 없이 근거만 정리"}`,
 			kinds: {
 				kakao: "카톡",
 				notion: "노션",
@@ -167,7 +167,7 @@ export function retroStrings(language: RetroLanguage, granularity: RetroGranular
 			`${count} model highlight(s) were dropped because they cited no collected evidence or exceeded the limit.`,
 		notSearched: "Not searched",
 		footer: (evidence, summarized) =>
-			`${evidence} evidence item(s) · ${summarized ? "summarized by the configured model" : "evidence only, no model"} · every [eN] is a number in the 📎 sources list.`,
+			`${evidence} evidence item(s) · ${summarized ? "summarized by the configured model" : "evidence only, no model"}`,
 		kinds: { screenshots: "photos" },
 		files: "files",
 	};

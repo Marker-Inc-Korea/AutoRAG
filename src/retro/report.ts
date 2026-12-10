@@ -159,12 +159,8 @@ function hasSummary(period: RetroReportPeriod): boolean {
 	);
 }
 
-function citationMarks(refs: readonly string[]): string {
-	return refs.map((ref) => `[${ref}]`).join("");
-}
-
 function cited(item: RetroHighlight): string {
-	return `${item.text} ${citationMarks(item.citations)}`;
+	return item.text;
 }
 
 function inlineCode(text: string): string {
@@ -271,7 +267,7 @@ function timelineLines(period: RetroReportPeriod, report: RetroReport, strings: 
 	const lines = report.summarized && !hasSummary(period) ? [strings.unsupported, ""] : [];
 	for (const item of period.evidence) {
 		lines.push(
-			`- **${shortDay(item.timeMs, report.language)}** · ${kindLabel(item.kind, strings)} · ${item.excerpt} [${item.ref}]`,
+			`- **${shortDay(item.timeMs, report.language)}** · ${kindLabel(item.kind, strings)} · ${item.excerpt}`,
 		);
 	}
 	return lines;
