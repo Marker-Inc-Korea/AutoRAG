@@ -14,7 +14,11 @@ import type {
 	ScopeEntry,
 	ValidEvidence,
 } from "../../../src/project-relations/types.ts";
-import { createContentVersion, createContextVersion } from "../../../src/project-relations/versions.ts";
+import {
+	createContentVersion,
+	createContextVersion,
+	createExcerptId,
+} from "../../../src/project-relations/versions.ts";
 import {
 	FakeEngine,
 	FakeRepository,
@@ -228,6 +232,80 @@ describe("searchProject", () => {
 			mirrorIndex: mirrorOf(s.workspace),
 		}).searchProject({ workspacePath: s.workspace, projectId: "proj-acme", query: "견적" }, s.repository);
 		expect(result.data.items).toEqual([]);
+	});
+
+	it("returns a changed, manually included resource with its observed version and keeps it stale", async () => {
+		const s = await setup();
+		const registeredVersion = s.stale.contentVersion;
+		writeFileSync(s.stale.locator, "바뀐 본문 지표\n");
+		const observedVersion = createContentVersion(readFileSync(s.stale.locator));
+		const stored = decision(s.stale, "member");
+		s.repository.scopeEntries = () => [
+			entry(s.stale, { decision: stored, freshness: "stale", override: "include", inclusionSource: "manual" }),
+		];
+		const engine = new FakeEngine([[fileHit(s.stale.locator, "stale.md:0", "바뀐 본문 지표")]]);
+		const retrieval = createProjectRetrieval({ engine, parsers, mirrorIndex: mirrorOf(s.workspace) });
+		const result = await retrieval.searchProject(
+			{ workspacePath: s.workspace, projectId: "proj-acme", query: "지표" },
+			s.repository,
+		);
+		const item = result.data.items[0]!;
+		expect(observedVersion).not.toBe(registeredVersion);
+		expect(item.resource).toEqual({ ...s.stale, contentVersion: observedVersion });
+		expect(item).toMatchObject({ relation: "member", override: "include", freshness: "stale", evidence: [] });
+		expect(item.excerpts.map((excerpt) => excerpt.text)).toEqual(["바뀐 본문 지표"]);
+		for (const excerpt of item.excerpts) {
+			const { excerptId, ...body } = excerpt;
+			expect(body.contentVersion).toBe(observedVersion);
+			expect(createExcerptId(body)).toBe(excerptId);
+		}
+		expect(result.data.staleResourceIds).toEqual([s.stale.resourceId]);
+		expect(result.diagnostics.find((diagnostic) => diagnostic.code === "resource-content-changed")?.resourceId).toBe(
+			s.stale.resourceId,
+		);
+		const preview = await retrieval.searchProject(
+			{ workspacePath: s.workspace, projectId: "proj-acme" },
+			s.repository,
+		);
+		expect(preview.data.items[0]!.resource.contentVersion).toBe(observedVersion);
+	});
+
+	it("keeps another project's message out even when it was sent minutes after the permitted one", async () => {
+		const s = await setup();
+		const chat = [
+			"혼합방 님과 카카오톡 대화",
+			"",
+			"--------------- 2026년 3월 2일 월요일 ---------------",
+			"[김민지] [오전 9:10] ACME-DASH-2026 화면 시안 공유합니다",
+			"첨부는 오후에 드릴게요",
+			"[박서준] [오전 9:12] BETA-CRM-07 계약서 검토 부탁드립니다",
+			"[김민지] [오전 9:13] BETA-CRM-07 시안도 같이 볼게요",
+			"",
+		].join("\n");
+		const mixed = await s.repository.registerResource({
+			sourceKind: "kakao_txt",
+			locator: writeFixture(s.workspace, "mixed.txt", chat),
+			contentVersion: createContentVersion(new TextEncoder().encode(chat)),
+		});
+		s.repository.scopeEntries = () => [
+			entry(mixed, { permittedEvidence: [evidence(mixed, 4, 4, "ACME-DASH-2026 화면 시안 공유합니다")] }),
+		];
+		const engine = new FakeEngine([
+			[
+				fileHit(mixed.locator, "mixed.txt:0", "[박서준] [오전 9:12] BETA-CRM-07 계약서 검토 부탁드립니다"),
+				fileHit(mixed.locator, "mixed.txt:1", "[김민지] [오전 9:10] ACME-DASH-2026 화면 시안 공유합니다"),
+				fileHit(mixed.locator, "mixed.txt:2", "[김민지] [오전 9:13] BETA-CRM-07 시안도 같이 볼게요"),
+			],
+		]);
+		const result = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+		}).searchProject({ workspacePath: s.workspace, projectId: "proj-acme", query: "시안" }, s.repository);
+		const item = result.data.items[0]!;
+		expect(item.scopeApplied).toBe("excerpt");
+		expect(item.excerpts.map((excerpt) => [excerpt.location.startLine, excerpt.location.endLine])).toEqual([[4, 5]]);
+		expect(item.excerpts.some((excerpt) => excerpt.text.includes("BETA-CRM-07"))).toBe(false);
 	});
 
 	it("falls back to resource scope for a chat without current evidence and says so", async () => {

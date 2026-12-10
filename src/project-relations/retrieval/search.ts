@@ -6,6 +6,7 @@ import type {
 	ProjectSearchData,
 	ProjectSearchItem,
 	RelationDiagnostic,
+	Resource,
 	ResourceObservation,
 	ScopeEntry,
 } from "../types.ts";
@@ -29,12 +30,25 @@ export async function searchProject(
 	const snapshot = await repository.readProjectSnapshot(input.projectId);
 
 	const bytesById = new Map<string, Uint8Array>();
+	const currentById = new Map<string, Resource>();
 	const observations: ResourceObservation[] = [];
 	for (const resource of snapshot.resources) {
 		const observed = await observeSource(resource, deps, options);
-		observations.push(observed.observation);
+		const observation = observed.observation;
+		observations.push(observation);
 		if (observed.bytes !== undefined) bytesById.set(resource.resourceId, observed.bytes);
+		if (observation.status !== "present") continue;
+		currentById.set(resource.resourceId, { ...resource, contentVersion: observation.contentVersion });
+		if (observation.contentVersion !== resource.contentVersion) {
+			diagnostics.push({
+				code: "resource-content-changed",
+				severity: "warning",
+				message: `${resource.locator} changed since registration (registered ${resource.contentVersion}, observed ${observation.contentVersion}); returned text uses the observed version`,
+				resourceId: resource.resourceId,
+			});
+		}
 	}
+	const current = (entry: ScopeEntry): Resource => currentById.get(entry.resource.resourceId) ?? entry.resource;
 
 	const context = observeProjectContext(snapshot.project, observations);
 	diagnostics.push(...context.diagnostics);
@@ -59,7 +73,7 @@ export async function searchProject(
 		return {
 			data: {
 				projectId: input.projectId,
-				items: included.map((entry) => previewItem(entry)),
+				items: included.map((entry) => previewItem(entry, current(entry))),
 				staleResourceIds,
 				excludedResourceIds,
 				scopeComplete: true,
@@ -105,7 +119,8 @@ export async function searchProject(
 		const bytes = bytesById.get(id);
 		if (bytes === undefined) continue;
 		const hits = hitsById.get(id)!;
-		const extraction = await extractResource(entry.resource, bytes, deps.parsers);
+		const resource = current(entry);
+		const extraction = await extractResource(resource, bytes, deps.parsers);
 		const matched = excerptsForHits(hits, extraction.excerpts);
 		if (matched.length === 0) {
 			diagnostics.push({
@@ -126,7 +141,7 @@ export async function searchProject(
 		}
 		if (scoped.excerpts.length === 0 && scoped.scopeApplied === "excerpt") continue;
 		items.push({
-			resource: entry.resource,
+			resource,
 			...(entry.decision === undefined ? {} : { relation: entry.decision.relation }),
 			override: entry.override,
 			freshness: entry.freshness,
@@ -156,9 +171,9 @@ export async function searchProject(
 	};
 }
 
-function previewItem(entry: ScopeEntry): ProjectSearchItem {
+function previewItem(entry: ScopeEntry, resource: Resource): ProjectSearchItem {
 	return {
-		resource: entry.resource,
+		resource,
 		...(entry.decision === undefined ? {} : { relation: entry.decision.relation }),
 		override: entry.override,
 		freshness: entry.freshness,
