@@ -26,7 +26,7 @@ import {
 	isSparseDisabled,
 	isSparseOnlyEmbedder,
 } from "./embedder-config.ts";
-import { resolveMinSyncRetrieverPlan } from "./hardware.ts";
+import { type MinSyncIndexingTier, resolveMinSyncRetrieverPlan } from "./hardware.ts";
 import type { EnsureMinSyncBinaryOptions } from "./installer.ts";
 import { describeMediaHit, parseMediaWindowHeading } from "./media-hit.ts";
 import { mediaIndexingEnabled } from "./media-support.ts";
@@ -80,6 +80,7 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 	private readonly embedder: MinSyncEmbedderConfig | undefined;
 	private readonly sparse: MinSyncSparseConfig | undefined;
 	private readonly bm25: MinSyncBm25Config | undefined;
+	private readonly resolvedTierValue: MinSyncIndexingTier;
 	private readonly maxChunkSize: number | undefined;
 	private readonly mode: MinSyncQueryMode;
 	private readonly defaultTopK: number;
@@ -100,6 +101,7 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		this.embedder = resolved.embedder;
 		this.sparse = resolved.sparse;
 		this.bm25 = options.bm25 === undefined ? undefined : resolved.bm25;
+		this.resolvedTierValue = resolved.tier;
 		this.maxChunkSize = options.maxChunkSize;
 		this.defaultTopK = options.defaultTopK ?? 50;
 		this.scopedTopK = options.scopedTopK ?? 100;
@@ -141,6 +143,10 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		};
 	}
 
+	resolvedTier(): MinSyncIndexingTier {
+		return this.resolvedTierValue;
+	}
+
 	beginFirstBuild(): FirstBuildSession | undefined {
 		return beginFirstBuild(this.workspacePath);
 	}
@@ -150,24 +156,37 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		signal?: AbortSignal,
 		onProgress?: (progress: MinSyncSyncProgress) => void,
 		session?: FirstBuildSession,
+		options?: { readonly tierOverride?: MinSyncIndexingTier },
 	): Promise<MinSyncSyncResult> {
-		return runWorkspaceSync(this.workspacePath, () => this.syncUnlocked(force, signal, onProgress), {
-			...(session === undefined ? {} : { session }),
-		});
+		return runWorkspaceSync(
+			this.workspacePath,
+			() => this.syncUnlocked(force, signal, onProgress, options?.tierOverride),
+			{
+				...(session === undefined ? {} : { session }),
+			},
+		);
 	}
 
 	private async syncUnlocked(
 		force: boolean,
 		signal: AbortSignal | undefined,
 		onProgress?: (progress: MinSyncSyncProgress) => void,
+		tierOverride?: MinSyncIndexingTier,
 	): Promise<MinSyncSyncResult> {
 		if (signal?.aborted) throw abortReason(signal);
 		const binaryPath = await this.resolveBinary();
+		const effectiveEmbedder =
+			tierOverride === "bm25-only" || tierOverride === "sparse+bm25" ? { id: "none" } : this.embedder;
+		const effectiveSparse = tierOverride === "bm25-only" ? { id: "none" } : this.sparse;
+		const effectiveBm25 =
+			tierOverride === "bm25-only" || tierOverride === "sparse+bm25"
+				? { enabled: true, language: this.bm25?.language ?? "multilingual" }
+				: this.bm25;
 		const staging = syncMinSyncWorkspace(this.root, {
 			workspacePath: this.workspacePath,
 			minSyncBinaryPath: binaryPath,
-			stageRawImages: isMultimodalEmbedder(this.embedder),
-			stageRawMedia: mediaIndexingEnabled(this.embedder),
+			stageRawImages: isMultimodalEmbedder(effectiveEmbedder),
+			stageRawMedia: mediaIndexingEnabled(effectiveEmbedder),
 		});
 		const withStaging = (result: MinSyncSyncResult): MinSyncSyncResult => ({
 			...result,
@@ -177,11 +196,11 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		const client = new MinSyncClient({
 			binaryPath,
 			workspacePath: this.workspacePath,
-			embedder: this.embedder,
-			sparse: this.sparse,
-			bm25: this.bm25,
+			embedder: effectiveEmbedder,
+			sparse: effectiveSparse,
+			bm25: effectiveBm25,
 			maxChunkSize: this.maxChunkSize,
-			...(mediaIndexingEnabled(this.embedder) ? { maxFileBytes: DEFAULT_MAX_MEDIA_BYTES } : {}),
+			...(mediaIndexingEnabled(effectiveEmbedder) ? { maxFileBytes: DEFAULT_MAX_MEDIA_BYTES } : {}),
 		});
 		return withStaging(await client.sync(force, signal, onProgress));
 	}

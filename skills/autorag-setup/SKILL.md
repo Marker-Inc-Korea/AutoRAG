@@ -185,14 +185,44 @@ to true). Set `"autoInstall": false` only
 when managing the binary yourself. Refresh is incremental: MinSync syncs only
 changed parsed mirrors.
 
-Exact duplicate exclusion is enabled by default. AutoRAG invokes the external
-`dupey` CLI before parsed-mirror indexing, keeps the newest filesystem copy for
-each exact canonical-text hash, and excludes older copies from the mirror.
-Install dupey during setup when it is missing (`command -v dupey || cargo
-install dupey --locked`) and tell the user the feature is available; when installation
-is impossible, refresh continues without this optimization and the user is
-told duplicate exclusion is off. Set `"excludeExactDuplicates": false` to
-index every copy.
+Exact duplicate exclusion is enabled by default using a single-parse flow.
+During `autorag refresh`, AutoRAG deduplicates byte-identical files (size +
+SHA-256) before parsing and canonical-text-identical mirrors during parsing,
+persisting skipped copies to `<workspace>/.autorag/parsed/exact-duplicates.json`
+without re-parsing source files. `autorag duplicates` scans those pre-parsed
+mirrors via `dupey scan-mirrors` (zero document re-parsing); pass `--raw` for a
+raw directory scan or `--images-only` for image duplicates. Install dupey during
+setup when it is missing (`command -v dupey || cargo install dupey --locked`)
+and tell the user the feature is available. Set `"excludeExactDuplicates": false`
+to index every copy.
+
+### Hardware-based indexing tiers and progressive 2-stage refresh
+
+When `minSync.embedder` and `minSync.sparse` are omitted (or `"auto"`), AutoRAG
+probes host hardware and selects an automatic indexing tier:
+
+| Tier | Hardware rule | Indexes built |
+|---|---|---|
+| `bm25-only` | Low-spec RAM, or Windows/Linux **without a discrete GPU** | Multilingual BM25 only (zero ML models downloaded or run) |
+| `sparse+bm25` | Mid-spec with hardware accelerator (Apple Silicon < 16 GiB or discrete GPU < 12 GiB VRAM) | `KURE-Sparse-nano` SPLADE + BM25 |
+| `full` | High-spec (Apple Silicon ≥ 16 GiB unified RAM, or CUDA ≥ 12 GiB VRAM + ≥ 16 GiB RAM) | Dense (`EmbeddingGemma-2`) + SPLADE + BM25 |
+
+On a fresh workspace with `sparse+bm25` or `full` hardware, `autorag refresh`
+(and `autorag index rebuild`) runs **progressive 2-stage indexing** by default:
+
+1. **Stage 1 (`bm25-only`)**: parses every target document once and commits a
+   fast BM25 index so queries work immediately.
+2. **Stage 2 (ML upgrade)**: upgrades MinSync in place to the target hardware
+   tier (`sparse+bm25` or `full`), downloading SPLADE/Dense models and encoding
+   chunks without re-parsing any documents.
+
+Useful flags for initial indexing:
+
+```bash
+autorag refresh --background-upgrade   # return right after Stage 1 (bm25-only); run Stage 2 ML upgrade in background
+autorag refresh --no-progressive       # build directly at the target hardware tier
+autorag refresh --tier bm25-only       # override tier for one run (bm25-only | sparse+bm25 | full)
+```
 
 AutoRAG owns no embedding model. im-not-llm provisions the embedder
 (`google/embeddinggemma-2`, 768 dimensions) in its own cache

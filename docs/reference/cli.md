@@ -120,16 +120,22 @@ Parses configured search paths, then resyncs the parsed mirror, MinSync, datasou
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
 | `--method <csv>` | `minsync,parsed,datasources,lightfind,all` | all | Restrict the run; `all` expands to every method |
+| `--tier <tier>` | `bm25-only\|sparse+bm25\|full` | hardware auto | Override the MinSync indexing tier for this run |
+| `--no-progressive` | boolean | off | Build directly at the target hardware tier without Stage 1 `bm25-only` |
+| `--background-upgrade` | boolean | off | Return right after Stage 1 (`bm25-only`) and run Stage 2 ML upgrade in background |
 | `--force` | boolean | off | Re-index even when the mirror looks unchanged |
 | `--retry-failed` | boolean | off | Retry files whose parse or read failed earlier, once, even if unchanged |
 
+On a fresh workspace with `sparse+bm25` or `full` hardware, `autorag refresh` runs progressive 2-stage indexing by default: Stage 1 parses every target document once and commits a fast `bm25-only` index (immediately searchable), then Stage 2 upgrades MinSync to the hardware tier (SPLADE / Dense) without re-parsing.
+
 SIGINT/SIGTERM abort the run (children stopped, run recorded as `failed`) and exit `130`/`143`.
 
-JSON output (`--json`) returns an envelope with `ok`, `counts` (`scanned`, `written`, `deleted`, `skipped`), `diagnostics`, and per-component blocks (`minsync`, `datasources`, `lightfind`). `ok` is `true` only when every index the run touched succeeded; a missing optional `lightfind` binary is a warning, not a failure.
+JSON output (`--json`) returns an envelope with `ok`, `counts` (`scanned`, `written`, `deleted`, `skipped`), `diagnostics`, optional `tier`/`staged`/`pendingUpgradeTier`, and per-component blocks (`minsync`, `datasources`, `lightfind`). `ok` is `true` only when every index the run touched succeeded; a missing optional `lightfind` binary is a warning, not a failure.
 
 ```bash
 autorag refresh
-autorag refresh --method minsync,parsed --force
+autorag refresh --background-upgrade
+autorag refresh --method minsync,parsed --tier bm25-only --force
 ```
 
 ## status
@@ -247,6 +253,9 @@ autorag index <reset|rebuild> [flags]
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
 | `--method <csv>` | `minsync,parsed,all` | all | Scope the reset |
+| `--tier <tier>` | `bm25-only\|sparse+bm25\|full` | hardware auto | Override the MinSync tier for `rebuild` |
+| `--no-progressive` | boolean | off | Skip Stage 1 `bm25-only` during `rebuild` |
+| `--background-upgrade` | boolean | off | Return after Stage 1 `bm25-only` and run Stage 2 ML upgrade in background |
 | `--yes` | boolean | off | Skip the interactive confirmation prompt |
 
 Reset targets are confined to `<workspace>/.autorag`; a symlinked or out-of-workspace index directory is refused rather than followed. Exit codes: `0` success, `2` usage or declined, `1` runtime error, `130`/`143` when a rebuild is stopped by a signal.
@@ -298,10 +307,18 @@ autorag health --skip-probes
 ## duplicates
 
 ```text
-autorag duplicates [DIR]
+autorag duplicates [DIR] [flags]
 ```
 
-Scans `DIR`, or the configured search paths when `DIR` is omitted, for exact and near-duplicate document families with `dupey`. Read-only: it never deletes or moves source files. JSON output lists `exactGroups`, `families`, and `extractionErrors` with `action: "review"`. Exit codes: `0` success, `2` config error, `1` runtime error.
+Scans `DIR`, or the workspace's pre-parsed mirrors (`dupey scan-mirrors`, zero document re-parsing) when `DIR` is omitted and parsed mirrors exist, for exact and near-duplicate document families. Read-only: it never deletes or moves source files.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--mirrors` | boolean | auto | Force mirror-based scan (`dupey scan-mirrors`) |
+| `--raw` | boolean | off | Force raw source directory scan (`dupey scan`) |
+| `--images-only` | boolean | off | Scan image duplicates only (`dupey scan --images-only`) |
+
+JSON output lists `mode` (`mirrors`, `images-only`, or `raw`), `exactGroups`, `families`, and `extractionErrors` with `action: "review"`. Exit codes: `0` success, `2` config error, `1` runtime error.
 
 ## lite
 
@@ -314,7 +331,7 @@ Model-free lifecycle commands. They build the `AutoRAGLite` runtime (see [TypeSc
 | Subcommand | Purpose |
 |---|---|
 | `lite init` | Write the model-free lifecycle config (`--search-paths`, `--exclude` (repeatable), `--workspace`, `--memory-path`, `--force`) |
-| `lite refresh` | Incremental index refresh (`--full`, `--force`, `--retry-failed`, `--method`) |
+| `lite refresh` | Incremental index refresh (`--full`, `--force`, `--retry-failed`, `--method`, `--tier`, `--no-progressive`, `--background-upgrade`) |
 | `lite watch` | Watch configured roots, or `--once` for a single tick (`--immediate`, `--debounce-ms N`, `--force`) |
 | `lite status` | Path-opaque corpus freshness and index health |
 | `lite index` | Reset or rebuild parsed/MinSync indexes (`reset`\|`rebuild`, `--yes`, `--method`) |
