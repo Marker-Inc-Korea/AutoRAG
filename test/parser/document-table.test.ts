@@ -288,3 +288,63 @@ describe("renderDocumentTables stays inside its table and section", () => {
 		expect(renderDocumentTables(markdown).markdown).toBe(markdown);
 	});
 });
+
+describe("renderDocumentTables only uses legends that belong to the table", () => {
+	it("ignores a legend from an earlier section but keeps one right above the table's own heading", () => {
+		const markdown = [
+			"## 앞 섹션",
+			"[ ★ : 앞 섹션의 뜻 ]",
+			"",
+			"## 뒤 섹션",
+			"본문",
+			"",
+			"### 표 제목",
+			"<table>",
+			"<tr><th>모집단위</th><th>인원</th></tr>",
+			"<tr><td>사학과★</td><td>20</td></tr>",
+			"</table>",
+		].join("\n");
+
+		expect(lines(renderDocumentTables(markdown).markdown)).toContain("[표 제목] 모집단위: 사학과★ | 인원: 20");
+	});
+
+	it("keeps a quoted legend placed just above the table's heading", () => {
+		const markdown = [
+			"◦ ‘★’는 교직과정이 설치된 모집단위입니다.",
+			"",
+			"# 가. 모집인원",
+			"",
+			"<table>",
+			"<tr><th>모집단위</th><th>인원</th></tr>",
+			"<tr><td>국어국문학과★</td><td>28</td></tr>",
+			"</table>",
+		].join("\n");
+
+		expect(lines(renderDocumentTables(markdown).markdown)).toContain(
+			"[가. 모집인원] 모집단위: 국어국문학과★ | 인원: 28 (★=교직과정이 설치된 모집단위입니다)",
+		);
+	});
+});
+
+describe("renderDocumentTables keeps O and ○ apart when the document defines both", () => {
+	const table = (legend: string) =>
+		[
+			"<table>",
+			"<tr><th>구분</th><th>가</th><th>나</th></tr>",
+			"<tr><td>행</td><td>O</td><td>○</td></tr>",
+			"</table>",
+			legend,
+		].join("\n");
+
+	it("uses each mark's own definition", () => {
+		expect(lines(renderDocumentTables(table("[ O : 필수 ] [ ○ : 선택 ]")).markdown)[0]).toBe(
+			"구분: 행 | 가: O | 나: ○ (O=필수; ○=선택)",
+		);
+	});
+
+	it("falls back to the other circle only when it has a single meaning", () => {
+		expect(lines(renderDocumentTables(table("[ ○ : 지원 가능 ]")).markdown)[0]).toBe(
+			"구분: 행 | 가: O | 나: ○ (O=지원 가능; ○=지원 가능)",
+		);
+	});
+});

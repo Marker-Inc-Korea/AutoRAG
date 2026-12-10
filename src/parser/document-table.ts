@@ -21,6 +21,12 @@ const MAX_NOTE_CHARS = 120;
 const MAX_NOTES_PER_ROW = 3;
 const ROW_LINE = /<\/tr>/i;
 const HEADING = /^\s{0,3}#{1,6}\s/;
+const MARK_GROUPS: readonly (readonly string[])[] = [
+	["O", "○", "◯"],
+	["X", "×", "✕", "✖"],
+];
+const CELL_MARK = /^([O○◯X×✕✖])\**$/u;
+const LETTER_MARK = /^[OX]$/;
 const ROW_OPEN_ANY = /<tr\b/gi;
 const BRACKET_LEGEND = /\[\s*([^[\]:：\s]{1,3})\s*[:：]\s*([^[\]]{1,60}?)\s*\]/gu;
 const QUOTED_LEGEND = /[‘'“"]([^’'”"\s]{1,2})[’'”"]\s*(?:는|은|표시는|:)\s*([^.。\n]{1,160})/gu;
@@ -242,9 +248,17 @@ function tableNotes(lines: readonly string[], tableStart: number, tableEnd: numb
 	const numbered = new Map<string, string>();
 	const starred = new Map<number, string>();
 	const before: string[] = [];
+	let sawText = false;
+	let crossedOwnHeading = false;
 	for (let line = tableStart - 1; line >= 0 && line >= tableStart - NOTE_WINDOW; line--) {
 		const text = lines[line] as string;
 		if (TABLE_END.test(text) || ROW_LINE.test(text)) break;
+		if (HEADING.test(text)) {
+			if (sawText || crossedOwnHeading) break;
+			crossedOwnHeading = true;
+			continue;
+		}
+		if (text.trim() !== "") sawText = true;
 		before.unshift(text);
 	}
 	const after: string[] = [];
@@ -279,10 +293,34 @@ function collectSymbols(text: string, symbols: Map<string, string>): void {
 }
 
 function canonicalSymbol(symbol: string): string {
-	const trimmed = symbol.trim();
-	if (/^[○◯Oo]$/u.test(trimmed)) return "O";
-	if (/^[×✕✖Xx]$/u.test(trimmed)) return "X";
-	return trimmed;
+	return symbol.trim();
+}
+
+function equivalentMarks(mark: string): readonly string[] {
+	return MARK_GROUPS.find((group) => group.includes(mark))?.filter((other) => other !== mark) ?? [];
+}
+
+function meaningOf(mark: string, symbols: ReadonlyMap<string, string>): string | undefined {
+	const exact = symbols.get(mark);
+	if (exact !== undefined) return exact;
+	const fallbacks = new Set(
+		equivalentMarks(mark)
+			.map((other) => symbols.get(other))
+			.filter((meaning): meaning is string => meaning !== undefined),
+	);
+	return fallbacks.size === 1 ? [...fallbacks][0] : undefined;
+}
+
+function rowMarks(body: string, values: readonly string[], symbols: ReadonlyMap<string, string>): string[] {
+	const marks: string[] = [];
+	for (const value of values) {
+		const mark = CELL_MARK.exec(value)?.[1];
+		if (mark !== undefined && !marks.includes(mark)) marks.push(mark);
+	}
+	for (const symbol of symbols.keys()) {
+		if (!LETTER_MARK.test(symbol) && body.includes(symbol) && !marks.includes(symbol)) marks.push(symbol);
+	}
+	return marks;
 }
 
 function noteText(text: string): string {
@@ -301,12 +339,19 @@ function annotate(line: string, notes: TableNotes): string {
 	const add = (note: string) => {
 		if (!found.includes(note) && found.length < MAX_NOTES_PER_ROW) found.push(note);
 	};
-	for (const [symbol, meaning] of notes.symbols) {
-		const present =
-			symbol === "O" || symbol === "X"
-				? values.some((value) => new RegExp(`^(?:${symbol === "O" ? "[○◯O]" : "[×✕✖X]"})\\**$`, "u").test(value))
-				: body.includes(symbol);
-		if (present) add(`${symbol}=${meaning}`);
+	const legendOrder = [...notes.symbols.keys()];
+	const rank = (mark: string) => {
+		const own = legendOrder.indexOf(mark);
+		if (own !== -1) return own;
+		const related = equivalentMarks(mark)
+			.map((other) => legendOrder.indexOf(other))
+			.filter((index) => index !== -1);
+		return related.length === 0 ? legendOrder.length : Math.min(...related);
+	};
+	const marks = rowMarks(body, values, notes.symbols).sort((a, b) => rank(a) - rank(b));
+	for (const mark of marks) {
+		const meaning = meaningOf(mark, notes.symbols);
+		if (meaning !== undefined) add(`${mark}=${meaning}`);
 	}
 	for (const value of values) {
 		for (const marker of footnoteMarkers(value)) {
