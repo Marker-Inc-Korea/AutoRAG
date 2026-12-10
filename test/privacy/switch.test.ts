@@ -9,6 +9,7 @@ import {
 	redactionEnabled,
 	secretRedactionEnabled,
 	setSecretRedactionSurface,
+	takeRedactionFindings,
 	unknownPiiEnvRules,
 } from "../../src/privacy/index.ts";
 
@@ -63,6 +64,26 @@ describe("secret redaction switch", () => {
 		// An unrecognised value is not an override.
 		expect(secretRedactionEnabled({ AUTORAG_REDACT_SECRETS: "maybe" }, "default")).toBe(false);
 		expect(secretRedactionEnabled({ AUTORAG_REDACT_SECRETS: "maybe" }, "mcp")).toBe(true);
+	});
+});
+
+describe("redaction findings tally", () => {
+	it("counts what redact() masked by rule id, never the values, and resets when taken", () => {
+		takeRedactionFindings();
+		configureSecretRedaction({ pii: true });
+		redact("850314-1036308 and 010-2246-6025", {}, "default");
+		redact("791102-2983769", {}, "default");
+		redact("nothing to mask here", {}, "default");
+		const taken = takeRedactionFindings();
+		expect(taken).toEqual({ "kr-rrn": 2, "kr-phone": 1 });
+		expect(JSON.stringify(taken)).not.toContain("850314");
+		expect(takeRedactionFindings()).toEqual({});
+	});
+
+	it("stays empty while masking is off", () => {
+		takeRedactionFindings();
+		redact("850314-1036308", {}, "default");
+		expect(takeRedactionFindings()).toEqual({});
 	});
 });
 

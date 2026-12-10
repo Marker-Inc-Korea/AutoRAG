@@ -509,5 +509,16 @@ export function redact(
 	surface: SecretRedactionSurface = processSurface,
 ): string {
 	const rules = activeRules(env, surface);
-	return rules.length === 0 ? text : redactWith(rules, text).text;
+	if (rules.length === 0) return text;
+	const result = redactWith(rules, text);
+	for (const [id, count] of Object.entries(result.findings)) tally[id] = (tally[id] ?? 0) + count;
+	return result.text;
+}
+
+let tally: RedactionFindings = {};
+
+export function takeRedactionFindings(): RedactionFindings {
+	const taken = tally;
+	tally = {};
+	return taken;
 }

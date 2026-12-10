@@ -30,4 +30,16 @@ describe("AutoRAGRunLogger", () => {
 		expect(event.successfulExplorerCalls).toBeUndefined();
 		expect(event.subagentDispatchCount).toBeUndefined();
 	});
+
+	it("records per-rule redaction counts on a completed search", () => {
+		const path = join(root, "runs.jsonl");
+		new AutoRAGRunLogger(path).write({
+			event: "search_completed",
+			timestamp: "2026-12-10T00:00:00.000Z",
+			sessionId: "session",
+			resultCount: 1,
+			redacted: { "kr-rrn": 2, email: 1 },
+		});
+		expect(JSON.parse(readFileSync(path, "utf8")).redacted).toEqual({ "kr-rrn": 2, email: 1 });
+	});
 });

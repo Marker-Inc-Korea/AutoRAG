@@ -100,6 +100,7 @@ import {
 } from "../mirror/sync.ts";
 import { AutoRAGRunLogger } from "../observability/run-log.ts";
 import { type DefaultParserRegistryOptions, resolveParserOptions } from "../parser/index.ts";
+import { type RedactionFindings, takeRedactionFindings } from "../privacy/index.ts";
 import { resultContextSuffix } from "../retrieval/chunk-location.ts";
 import { RetrievalEngine } from "../retrieval/engine.ts";
 import { type RecordCut, type RecordCutOptions, recordCutFromOptions } from "../retrieval/record-cut.ts";
@@ -968,6 +969,11 @@ export interface AutoRAGSearchSession {
 	prompt(text: string): Promise<void>;
 	abort(): Promise<void> | void;
 	dispose(): void | Promise<void>;
+}
+
+function redactedDuringSearch(): { redacted?: RedactionFindings } {
+	const redacted = takeRedactionFindings();
+	return Object.keys(redacted).length === 0 ? {} : { redacted };
 }
 
 export class AutoRAGAgent {
@@ -2806,6 +2812,7 @@ export class AutoRAGAgent {
 				...(resolved.model.baseUrl !== undefined ? { baseUrl: resolved.model.baseUrl } : {}),
 				modelId: resolved.model.id,
 			});
+			takeRedactionFindings();
 			this.runLogger.write({
 				event: "search_started",
 				timestamp: new Date().toISOString(),
@@ -3128,6 +3135,7 @@ export class AutoRAGAgent {
 					sessionId,
 					resultCount: 0,
 					degraded: true,
+					...redactedDuringSearch(),
 				});
 				return response;
 			}
@@ -3158,6 +3166,7 @@ export class AutoRAGAgent {
 				timestamp: new Date().toISOString(),
 				sessionId,
 				resultCount: response.results.length,
+				...redactedDuringSearch(),
 			});
 			return response;
 		} catch (error) {
