@@ -307,7 +307,7 @@ export async function runListenWithAgentFactory(
 			await appendFile(outPath, result.chunk);
 		};
 
-		const sourceName = microphone ? (micDevice ?? "microphone") : basename(filePath!);
+		const sourceName = microphone ? (micDevice ?? "microphone") : basename(outPath);
 		const inputLabel = microphone ? `microphone (${micDevice ?? "default"})` : `file ${filePath!}`;
 		await prepareOutFile(outPath, `# ${sourceName}\n\nLive transcript (Model: ${model}).\n\n`);
 

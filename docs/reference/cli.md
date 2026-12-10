@@ -286,7 +286,7 @@ Transcribes speech segment by segment. By default it captures the system microph
 
 Microphone capture uses `-f avfoundation` on macOS, `-f pulse` on Linux, and `-f dshow` on Windows. Only macOS has been verified on real hardware; the Linux and Windows input arguments are provided but unverified. `--mic-device` overrides the input device (name or index); on Windows a device name is required. `--file` and `--mic-device` are mutually exclusive and combining them exits `2`.
 
-Requires the `audioParse` config block to be configured and enabled; when it is missing or disabled the command exits `2`. `--out` must live under one of the configured search paths so the transcript itself stays indexable; otherwise the command exits `2`. When the output file does not exist it is created with a `# <source name>` header (the recording name, or the microphone device) naming the transcription model; existing files are appended to.
+Requires the `audioParse` config block to be configured and enabled; when it is missing or disabled the command exits `2`. `--out` must live under one of the configured search paths so the transcript itself stays indexable; otherwise the command exits `2`. When the output file does not exist it is created with a `# <source name>` header (the output document name, or the microphone device) naming the transcription model; existing files are appended to.
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|

@@ -924,7 +924,7 @@ describe.skipIf(!ffmpegAvailable())("listen translation wiring (real ffmpeg)", (
 			expect(translatorCalls[0]!.text).toBe("hello world");
 			expect(translatorCalls[0]!.signal).toBeInstanceOf(AbortSignal);
 			expect(readFileSync(outPath, "utf8")).toBe(
-				"# recording.wav\n\nLive transcript (Model: qwen3.8-omni-flash).\n\n[00:00] hello world\n  [Korean] 안녕하세요\n",
+				"# transcript.md\n\nLive transcript (Model: qwen3.8-omni-flash).\n\n[00:00] hello world\n  [Korean] 안녕하세요\n",
 			);
 			expect(JSON.parse(stdout[0]!).translate).toBe("Korean");
 			const stop = JSON.parse(stdout[stdout.length - 1]!);
@@ -956,7 +956,7 @@ describe.skipIf(!ffmpegAvailable())("listen translation wiring (real ffmpeg)", (
 			expect(await runListenWithAgentFactory(ctx, noopAgentFactory, createTranslator)).toBe(0);
 			expect(stderr.filter((line) => line.includes("translation backend down (HTTP 503)"))).toHaveLength(1);
 			expect(readFileSync(outPath, "utf8")).toBe(
-				"# recording.wav\n\nLive transcript (Model: qwen3.8-omni-flash).\n\n[00:00] hello world\n",
+				"# transcript.md\n\nLive transcript (Model: qwen3.8-omni-flash).\n\n[00:00] hello world\n",
 			);
 			const stop = JSON.parse(stdout[stdout.length - 1]!);
 			expect(stop.transcribed).toBe(1);
