@@ -238,7 +238,7 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"  --evidence-only       List dated evidence without calling the model",
 		"  --publish <velog|github>  Also post it: velog needs publish.velog and VELOG_ACCESS_TOKEN;",
 		"                        github writes <folder>/<since>_<title>.md (default folder 회고) and needs",
-		"                        publish.github.repo and GITHUB_TOKEN. Posts leave out sources and coverage",
+		"                        publish.github.repo and GITHUB_TOKEN or a gh login. Posts leave out sources",
 		"  --public              Allow a public velog post or a public GitHub repo (default private only)",
 	]),
 	connect: usage([

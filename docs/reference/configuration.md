@@ -130,7 +130,7 @@ Opt-in: `autorag retro --publish velog|github` refuses to run unless `publish.ve
 | `github.repo` | `"owner/name"` | — (required) | Repository that receives the retrospective files |
 | `github.folder` | `string` | `회고` | Folder inside the repository; each run writes `<folder>/<since>_<short title>.md`, e.g. `회고/2026-11-01_11월-회고.md` |
 | `github.branch` | `string` | repository default branch | Branch to commit to |
-| `github.tokenEnv` | `string` | `GITHUB_TOKEN` | Env var holding a token with contents write access (**name only**), e.g. `export GITHUB_TOKEN=$(gh auth token)` |
+| `github.tokenEnv` | `string` | `GITHUB_TOKEN` | Env var holding a token with contents write access (**name only**). When it is unset or empty, the token from `gh auth token --hostname <host>` is used |
 | `github.apiBase` | `https` URL | `https://api.github.com` | API base, for GitHub Enterprise |
 | `github.allowPublicRepo` | `boolean` | `false` | Allow a public repository without passing `--public` on every run |
 

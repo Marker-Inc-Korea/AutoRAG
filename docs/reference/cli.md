@@ -326,7 +326,7 @@ Builds a dated retrospective timeline of `[since, until)` from what is already i
 | `--output-dir <dir>` | string | — | Write `retro-<since>_<until>.md` into the folder. If that file exists, nothing is searched and the run exits `0` as skipped |
 | `--force` | boolean | off | Overwrite an existing `--output` or `--output-dir` file |
 | `--evidence-only` | boolean | off | List dated evidence per period without calling the model |
-| `--publish <velog\|github>` | string | — | Also publish the retrospective. `velog` posts it (needs `publish.velog` and `VELOG_ACCESS_TOKEN`); `github` commits `<folder>/<since>_<short title>.md` to a repository (needs `publish.github.repo` and `GITHUB_TOKEN`, asks before creating a missing folder). See [configuration](configuration.md#publish). The published text leaves out the source list and coverage notes; the local file keeps them |
+| `--publish <velog\|github>` | string | — | Also publish the retrospective. `velog` posts it (needs `publish.velog` and `VELOG_ACCESS_TOKEN`); `github` commits `<folder>/<since>_<short title>.md` to a repository (needs `publish.github.repo` and `GITHUB_TOKEN` or a `gh` login, asks before creating a missing folder). See [configuration](configuration.md#publish). The published text leaves out the source list and coverage notes; the local file keeps them |
 | `--public` | boolean | off | Allow a public velog post or a public GitHub repository; private only by default |
 
 With `--json` the report is printed as JSON (`language`, `periods[].headline`, `periods[].story`, `periods[].highlights`, `periods[].learned`, `periods[].evidence`, `diagnostics`, `unsearched`). Exit codes: `0` success, `2` usage error or index not refreshed, `1` retrieval or model error.

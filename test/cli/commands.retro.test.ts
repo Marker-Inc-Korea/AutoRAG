@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type RetroDeps, runRetro } from "../../src/cli/commands/retro.ts";
+import { githubHostname, type RetroDeps, runRetro } from "../../src/cli/commands/retro.ts";
 import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { type CliConfig, normalizePublishConfig } from "../../src/cli/config.ts";
 import { parseArgs } from "../../src/cli/index.ts";
@@ -306,6 +306,59 @@ describe("runRetro", () => {
 		const { "evidence-only": _evidenceOnly, ...summarizing } = flags;
 		expect(await runRetro(context(summarizing).ctx, { ...rejected, openSource: optedIn(true).openSource })).toBe(1);
 		expect(completerCalls).toHaveLength(0);
+	});
+
+	it("falls back to the gh login token only when GITHUB_TOKEN is unset", async () => {
+		const flags = { since: "2026-01-01", until: "2026-02-01", "evidence-only": true, publish: "github" };
+		const targets: GitHubTarget[] = [];
+		const hosts: string[] = [];
+		const make = (env: NodeJS.ProcessEnv, ghToken: string | undefined) => {
+			const base = deps();
+			return {
+				...base,
+				env,
+				isInteractive: () => false,
+				ghAuthToken: (hostname: string) => {
+					hosts.push(hostname);
+					return ghToken;
+				},
+				preflightGitHub: async (target: GitHubTarget) => {
+					targets.push(target);
+					return { repo: "me/notes", branch: "main", isPrivate: true, folderState: "exists" as const };
+				},
+				publishGitHub: async (request: GitHubPublishRequest) => ({
+					repo: "me/notes",
+					branch: "main",
+					path: request.path,
+					url: "https://github.com/me/notes",
+					created: true,
+					folderCreated: false,
+					isPrivate: true,
+				}),
+				openSource: (ctx: CommandContext) => {
+					const opened = (base.openSource as NonNullable<RetroDeps["openSource"]>)(ctx);
+					return {
+						...opened,
+						config: {
+							...opened.config,
+							publish: normalizePublishConfig({ github: { repo: "me/notes" } }, "publish"),
+						},
+					};
+				},
+			};
+		};
+
+		expect(await runRetro(context(flags).ctx, make({ GITHUB_TOKEN: "env-token" }, "gh-token"))).toBe(0);
+		expect(targets.at(-1)?.token).toBe("env-token");
+		expect(hosts).toHaveLength(0);
+
+		expect(await runRetro(context(flags).ctx, make({}, "gh-token"))).toBe(0);
+		expect(targets.at(-1)?.token).toBe("gh-token");
+		expect(hosts).toEqual(["github.com"]);
+
+		expect(await runRetro(context(flags).ctx, make({ GITHUB_TOKEN: " " }, undefined))).toBe(1);
+		expect(targets).toHaveLength(2);
+		expect(githubHostname("https://ghe.example.com/api/v3")).toBe("ghe.example.com");
 	});
 
 	it("exits 1 with the model error when summarizing fails", async () => {

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Api, AssistantMessage, Model, ProviderHeaders } from "@earendil-works/pi-ai";
@@ -73,6 +74,7 @@ export interface RetroDeps {
 	readonly publishGitHub?: (request: GitHubPublishRequest) => Promise<GitHubPublishResult>;
 	readonly preflightGitHub?: (target: GitHubTarget) => Promise<GitHubPreflight>;
 	readonly isInteractive?: () => boolean;
+	readonly ghAuthToken?: (hostname: string) => string | undefined;
 }
 
 export const RETRO_PUBLISH_TARGETS = ["velog", "github"] as const;
@@ -249,9 +251,45 @@ function velogOptInMessage(): string {
 function githubOptInMessage(): string {
 	return [
 		"--publish github writes the retrospective (without the source list) to a GitHub repository, so it needs an explicit opt-in.",
-		'Add "publish": { "github": { "repo": "owner/name" } } to config.json, then export a token with contents write access:',
-		`  ${DEFAULT_GITHUB_TOKEN_ENV} (for example: export ${DEFAULT_GITHUB_TOKEN_ENV}=$(gh auth token)).`,
+		'Add "publish": { "github": { "repo": "owner/name" } } to config.json. The token comes from',
+		`  ${DEFAULT_GITHUB_TOKEN_ENV}, or from \`gh auth token\` when ${DEFAULT_GITHUB_TOKEN_ENV} is not set.`,
 	].join("\n");
+}
+
+export const GH_AUTH_TOKEN_TIMEOUT_MS = 5_000;
+
+export function githubHostname(apiBase: string): string {
+	const host = new URL(apiBase).hostname;
+	return host === "api.github.com" ? "github.com" : host;
+}
+
+function defaultGhAuthToken(hostname: string): string | undefined {
+	try {
+		const token = execFileSync("gh", ["auth", "token", "--hostname", hostname], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: GH_AUTH_TOKEN_TIMEOUT_MS,
+		}).trim();
+		return token === "" ? undefined : token;
+	} catch {
+		return undefined;
+	}
+}
+
+function githubToken(
+	env: NodeJS.ProcessEnv,
+	github: { readonly tokenEnv: string; readonly apiBase: string; readonly repo: string },
+	deps: RetroDeps,
+): string {
+	const fromEnv = env[github.tokenEnv]?.trim();
+	if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+	const hostname = githubHostname(github.apiBase);
+	const fromGh = (deps.ghAuthToken ?? defaultGhAuthToken)(hostname);
+	if (fromGh !== undefined) return fromGh;
+	throw new RetroCredentialError(
+		`${github.tokenEnv} is not set and \`gh auth token --hostname ${hostname}\` returned no token. ` +
+			`Run \`gh auth login\`, or export a token with contents write access to ${github.repo} in ${github.tokenEnv}.`,
+	);
 }
 
 function requiredEnv(env: NodeJS.ProcessEnv, name: string, hint: string): string {
@@ -260,7 +298,12 @@ function requiredEnv(env: NodeJS.ProcessEnv, name: string, hint: string): string
 	return value;
 }
 
-function planPublish(ctx: CommandContext, config: CliConfig, env: NodeJS.ProcessEnv): RetroPublishPlan | undefined {
+function planPublish(
+	ctx: CommandContext,
+	config: CliConfig,
+	env: NodeJS.ProcessEnv,
+	deps: RetroDeps,
+): RetroPublishPlan | undefined {
 	const target = ctx.flags.publish;
 	const makePublic = ctx.flags.public === true;
 	if (target === undefined) {
@@ -287,11 +330,7 @@ function planPublish(ctx: CommandContext, config: CliConfig, env: NodeJS.Process
 		const github = config.publish?.github;
 		const repo = github === undefined ? undefined : parseGitHubRepo(github.repo);
 		if (github === undefined || repo === undefined) throw new RetroUsageError(githubOptInMessage());
-		const token = requiredEnv(
-			env,
-			github.tokenEnv,
-			`Export a GitHub token with contents write access to ${github.repo}, e.g. export ${github.tokenEnv}=$(gh auth token).`,
-		);
+		const token = githubToken(env, github, deps);
 		return {
 			target,
 			apiBase: github.apiBase,
@@ -405,7 +444,7 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 	let publish: RetroPublishPlan | undefined;
 	try {
 		languageOption = parseRetroLanguage(ctx.flags.lang);
-		publish = planPublish(ctx, source.config, deps.env ?? process.env);
+		publish = planPublish(ctx, source.config, deps.env ?? process.env, deps);
 		periods = splitRetroPeriods(range.since, range.until, granularity);
 	} catch (error) {
 		return fail(error);

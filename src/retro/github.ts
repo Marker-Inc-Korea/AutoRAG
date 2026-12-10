@@ -81,7 +81,7 @@ function headers(token: string): Record<string, string> {
 
 function statusHint(status: number, repoName: string): string {
 	if (status === 401) {
-		return "\nThe token was rejected (expired, revoked, or not a GitHub token). Re-export it, e.g. export GITHUB_TOKEN=$(gh auth token).";
+		return "\nThe token was rejected (expired, revoked, or not a GitHub token). Fix or unset GITHUB_TOKEN; when it is unset the gh login token is used.";
 	}
 	if (status === 403)
 		return `\nThe token cannot write to ${repoName}; it needs contents write access (classic scope: repo).`;
