@@ -4,8 +4,10 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { promisify } from "node:util";
+import JSZip from "jszip";
 import { renderDocument as kordocRenderDocument } from "kordoc";
 import { abortReason } from "../process/abort-reason.ts";
+import { embeddedImageParts } from "./office.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -50,6 +52,9 @@ const IMAGE_MIME_BY_EXT: Readonly<Record<string, VisualImageMimeType>> = {
 };
 
 const KORDOC_RENDER_EXTENSIONS = new Set([".hwp", ".hwpx"]);
+const EMBEDDED_IMAGE_EXTENSIONS = new Set([".pptx", ".docx"]);
+const MAX_EMBEDDED_IMAGE_BYTES = 10_000_000;
+const MAX_EMBEDDED_TOTAL_BYTES = 50_000_000;
 
 export function supportsVisualPageRendering(virtualPath: string): boolean {
 	const ext = extname(virtualPath).toLowerCase();
@@ -264,14 +269,122 @@ async function renderHwpPages(
 	return pages.sort((a, b) => a.page - b.page);
 }
 
+function declaredSize(file: JSZip.JSZipObject): number {
+	const data: unknown = Reflect.get(file, "_data");
+	const size =
+		typeof data === "object" && data !== null ? (data as { uncompressedSize?: unknown }).uncompressedSize : undefined;
+	return typeof size === "number" ? size : 0;
+}
+
+async function readWithin(file: JSZip.JSZipObject, limit: number): Promise<Uint8Array | undefined> {
+	if (declaredSize(file) > limit) return undefined;
+	const stream = file.nodeStream("nodebuffer");
+	return new Promise((resolve, reject) => {
+		const chunks: Buffer[] = [];
+		let total = 0;
+		stream.on("data", (chunk: Buffer) => {
+			total += chunk.byteLength;
+			if (total > limit) {
+				if ("destroy" in stream && typeof stream.destroy === "function") stream.destroy();
+				resolve(undefined);
+				return;
+			}
+			chunks.push(chunk);
+		});
+		stream.on("error", reject);
+		stream.on("end", () => resolve(Buffer.concat(chunks)));
+	});
+}
+
+async function extractEmbeddedImages(
+	input: PageRenderInput,
+	extension: string,
+	maxImages: number,
+): Promise<RenderedPage[]> {
+	const zip = await JSZip.loadAsync(input.bytes);
+	const pages = await embeddedImageParts(input.bytes, extension, Object.keys(zip.files));
+	const wantedPages =
+		input.pageNumbers === undefined ? undefined : new Set(input.pageNumbers.filter((page) => page <= pages.length));
+	const lastPage = wantedPages === undefined ? pages.length : Math.max(0, ...wantedPages);
+	const candidates = pages
+		.slice(0, lastPage)
+		.flatMap((names, index) => names.map((name) => ({ page: index + 1, name })));
+	const seenParts = new Set<string>();
+	const seenHashes = new Set<string>();
+	const partsByPage = new Map<number, number>();
+	const images: RenderedPage[] = [];
+	let totalBytes = 0;
+	for (const { page, name } of candidates) {
+		if (input.signal?.aborted) throw abortReason(input.signal);
+		if (seenParts.has(name)) continue;
+		seenParts.add(name);
+		const wanted = wantedPages === undefined || wantedPages.has(page);
+		const mimeType = IMAGE_MIME_BY_EXT[extname(name).toLowerCase()];
+		const file = zip.file(name);
+		if (mimeType === undefined || file === null) {
+			if (wanted) {
+				const reason = file === null ? "the part is missing" : "the format is not PNG, JPEG or WebP";
+				input.onWarning?.(`Embedded image ${name} skipped: ${reason}`, page);
+			}
+			continue;
+		}
+		const remaining = MAX_EMBEDDED_TOTAL_BYTES - totalBytes;
+		const data = await readWithin(file, Math.min(MAX_EMBEDDED_IMAGE_BYTES, remaining));
+		if (data === undefined && remaining < MAX_EMBEDDED_IMAGE_BYTES) {
+			input.onWarning?.(
+				`Embedded image extraction stopped at ${name}: images exceed ${MAX_EMBEDDED_TOTAL_BYTES} bytes in total`,
+				page,
+			);
+			break;
+		}
+		if (data === undefined) {
+			if (wanted) {
+				input.onWarning?.(`Embedded image ${name} skipped: larger than ${MAX_EMBEDDED_IMAGE_BYTES} bytes`, page);
+			}
+			continue;
+		}
+		if (data.byteLength === 0) {
+			if (wanted) input.onWarning?.(`Embedded image ${name} skipped: empty file`, page);
+			continue;
+		}
+		totalBytes += data.byteLength;
+		const sha256 = sha256Of(data);
+		if (seenHashes.has(sha256)) continue;
+		seenHashes.add(sha256);
+		const part = (partsByPage.get(page) ?? 0) + 1;
+		partsByPage.set(page, part);
+		if (!wanted) continue;
+		if (images.length >= maxImages) {
+			input.onWarning?.(`Embedded image extraction stopped at ${name}: more than ${maxImages} images`, page);
+			break;
+		}
+		images.push({ page, part, data, mimeType, sha256 });
+	}
+	if (images.length > 0) {
+		input.onWarning?.(
+			`Extracted ${images.length} embedded PNG/JPEG/WebP image(s); each one goes through the visual gate and VLM/OCR extraction, which adds cost and time`,
+		);
+	}
+	return images;
+}
+
 export function createDefaultPageRenderer(
-	defaults: { readonly maxPagesPerFile?: number; readonly maxWidthPx?: number } = {},
+	defaults: {
+		readonly maxPagesPerFile?: number;
+		readonly maxWidthPx?: number;
+		readonly embeddedImages?: boolean;
+	} = {},
 ): PageRenderer {
 	const defaultMaxPages = defaults.maxPagesPerFile ?? DEFAULT_VISUAL_MAX_PAGES_PER_FILE;
 	const defaultMaxWidth = defaults.maxWidthPx ?? DEFAULT_VISUAL_MAX_WIDTH_PX;
+	const embeddedImages = defaults.embeddedImages === true;
+	const supportsEmbedded = (virtualPath: string): boolean =>
+		embeddedImages && EMBEDDED_IMAGE_EXTENSIONS.has(extname(virtualPath).toLowerCase());
 	return {
-		fingerprint: `default-page-renderer:v1:w${defaultMaxWidth}:p${defaultMaxPages}`,
-		supports: supportsVisualPageRendering,
+		fingerprint: `default-page-renderer:v1:w${defaultMaxWidth}:p${defaultMaxPages}${embeddedImages ? ":emb1" : ""}`,
+		supports: embeddedImages
+			? (virtualPath) => supportsVisualPageRendering(virtualPath) || supportsEmbedded(virtualPath)
+			: supportsVisualPageRendering,
 		async renderPages(input: PageRenderInput): Promise<readonly RenderedPage[]> {
 			if (input.signal?.aborted) throw abortReason(input.signal);
 			const ext = extname(input.virtualPath).toLowerCase();
@@ -304,6 +417,7 @@ export function createDefaultPageRenderer(
 			if (KORDOC_RENDER_EXTENSIONS.has(ext)) {
 				return renderHwpPages(input.bytes, input.pageNumbers, maxPages, maxWidthPx, input.signal);
 			}
+			if (supportsEmbedded(input.virtualPath)) return extractEmbeddedImages(input, ext, maxPages);
 			return [];
 		},
 	};

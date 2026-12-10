@@ -11,6 +11,8 @@ const xml = new XMLParser({ ignoreAttributes: false, parseTagValue: false, trimV
 const PRESENTATION_PART =
 	/^ppt\/(?:presentation\.xml|_rels\/presentation\.xml\.rels|slides\/_rels\/slide\d+\.xml\.rels)$/;
 const SLIDE_PART = /^ppt\/slides\/slide\d+\.xml$/;
+const SLIDE_RELS = /^ppt\/slides\/_rels\/slide\d+\.xml\.rels$/;
+const DOCUMENT_RELS = /^word\/_rels\/document\.xml\.rels$/;
 const SLIDE_AND_NOTES = /^ppt\/(?:slides\/slide\d+|notesSlides\/notesSlide\d+)\.xml$/;
 const SLIDE_NOTES_AND_LINKED =
 	/^ppt\/(?:slides\/slide\d+|notesSlides\/notesSlide\d+|slideLayouts\/slideLayout\d+|charts\/chart\d+|diagrams\/data\d+)\.xml$/;
@@ -28,6 +30,7 @@ interface OrderedSlide {
 	readonly notes?: string;
 	readonly layout?: string;
 	readonly linked: ReadonlyMap<string, string>;
+	readonly images: readonly string[];
 }
 
 function asArray<T>(value: T | readonly T[] | undefined): readonly T[] {
@@ -63,6 +66,40 @@ function relationships(source: string | undefined, dir: string): ReadonlyMap<str
 	return map;
 }
 
+function slideRelsName(slide: string): string {
+	return `ppt/slides/_rels/${slide.slice(slide.lastIndexOf("/") + 1)}.rels`;
+}
+
+function imageTargets(rels: ReadonlyMap<string, Relationship>): string[] {
+	return [...rels.values()].filter((rel) => rel.type.endsWith("/image")).map((rel) => rel.target);
+}
+
+export async function embeddedImageParts(
+	bytes: Uint8Array,
+	extension: string,
+	partNames: readonly string[],
+): Promise<readonly (readonly string[])[]> {
+	if (extension === ".docx") {
+		const [rels] = await readZipXmlFiles(bytes, DOCUMENT_RELS);
+		return [imageTargets(relationships(rels?.xml, "word"))];
+	}
+	const order = await slideOrder(bytes);
+	if (order !== undefined) {
+		const existing = new Set(partNames);
+		return order.filter(({ slide }) => existing.has(slide)).map(({ images }) => images);
+	}
+	const rels = new Map(
+		(await readZipXmlFiles(bytes, SLIDE_RELS, { maxFiles: MAX_STRUCTURE_PARTS })).map((part) => [
+			part.name,
+			part.xml,
+		]),
+	);
+	return partNames
+		.filter((name) => SLIDE_PART.test(name))
+		.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+		.map((slide) => imageTargets(relationships(rels.get(slideRelsName(slide)), "ppt/slides")));
+}
+
 async function slideOrder(bytes: Uint8Array): Promise<readonly OrderedSlide[] | undefined> {
 	const parts = new Map(
 		(await readZipXmlFiles(bytes, PRESENTATION_PART, { maxFiles: MAX_STRUCTURE_PARTS })).map((part) => [
@@ -83,10 +120,7 @@ async function slideOrder(bytes: Uint8Array): Promise<readonly OrderedSlide[] | 
 		const id = attribute(entry, "r:id");
 		const slide = id === undefined ? undefined : rels.get(id)?.target;
 		if (slide === undefined || !SLIDE_PART.test(slide)) continue;
-		const slideRels = relationships(
-			parts.get(`ppt/slides/_rels/${slide.slice(slide.lastIndexOf("/") + 1)}.rels`),
-			"ppt/slides",
-		);
+		const slideRels = relationships(parts.get(slideRelsName(slide)), "ppt/slides");
 		const notes = [...slideRels.values()].find((rel) => rel.type.endsWith("/notesSlide"))?.target;
 		const linked = new Map(
 			[...slideRels].filter(([, rel]) => LINKED_PART_TYPE.test(rel.type)).map(([relId, rel]) => [relId, rel.target]),
@@ -95,6 +129,7 @@ async function slideOrder(bytes: Uint8Array): Promise<readonly OrderedSlide[] | 
 		ordered.push({
 			slide,
 			linked,
+			images: imageTargets(slideRels),
 			...(notes === undefined ? {} : { notes }),
 			...(layout === undefined ? {} : { layout }),
 		});
