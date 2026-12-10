@@ -399,6 +399,20 @@ describe("locateCell row and caption labels", () => {
 			reason: "cell-unverified",
 		});
 	});
+
+	it("does not take a table that prints no year as evidence for the year the question states", () => {
+		const undated = page(
+			line(112, ["출생아 수", 260], ["사망자 수", 330]),
+			line(130, ["부산", 80], ["1,426", 260], ["2,310", 330]),
+			line(144, ["대전", 80], ["7,673", 260], ["7,702", 330]),
+		);
+		const proposal = propose("1,426", ["부산", "출생아 수"]);
+		expect(locateCell(undated, proposal, "부산 출생아 수는?").found).toBe(true);
+		expect(locateCell(undated, proposal, "2025년 부산 출생아 수는?")).toEqual({
+			found: false,
+			reason: "cell-unverified",
+		});
+	});
 });
 
 describe("locateCell table structure", () => {

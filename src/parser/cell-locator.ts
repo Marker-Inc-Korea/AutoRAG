@@ -346,7 +346,6 @@ function verifyCell(
 	const rowLabel = `${label.outer} ${label.own}`.trim();
 	const columnLabel = column.chain.join(" ");
 	const rowPeriods = parsePeriods(rowLabel);
-	const columnPeriods = table.columns.map((each) => each.periods);
 	const named = (text: string) => ask.identifiers.some((identifier) => mentions(text, identifier));
 	const ownLine = (line: Line) => lineText(labelPhrases(line));
 	const otherRows = lines
@@ -356,7 +355,7 @@ function verifyCell(
 	const otherColumns = table.columns.filter((each) => each !== column).map((each) => each.chain.at(-1) ?? "");
 	const verified =
 		ask.identifiers.every((identifier) => mentions(`${rowLabel} ${columnLabel} ${table.caption}`, identifier)) &&
-		periodsFit(ask.stated, mergePeriods(rowPeriods, column.periods), parsePeriods(table.caption), columnPeriods) &&
+		periodsFit(ask.stated, mergePeriods(rowPeriods, column.periods), parsePeriods(table.caption)) &&
 		(named(ownLine(lines[at]!)) || sharesPeriod(ask.stated, rowPeriods)) &&
 		(named(columnLabel) || sharesPeriod(ask.stated, column.periods)) &&
 		!prefersAnother(ask.question, ask.identifiers, ownLine(lines[at]!), otherRows) &&

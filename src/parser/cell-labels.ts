@@ -115,14 +115,12 @@ export function mergePeriods(a: Periods, b: Periods): Periods {
 	};
 }
 
-export function periodsFit(stated: Periods, cell: Periods, caption: Periods, columns: readonly Periods[]): boolean {
+export function periodsFit(stated: Periods, cell: Periods, caption: Periods): boolean {
 	return PERIOD_KINDS.every((kind) => {
 		const wanted = stated[kind];
 		const carried = cell[kind].size > 0 ? cell[kind] : caption[kind];
 		if (wanted.size === 0) return cell[kind].size === 0;
-		if (carried.size === 0) return columns.every((column) => column[kind].size === 0);
-		const named = [...carried].some((value) => wanted.has(value));
-		return named && [...cell[kind]].every((value) => wanted.has(value));
+		return [...carried].some((value) => wanted.has(value)) && [...cell[kind]].every((value) => wanted.has(value));
 	});
 }
 
