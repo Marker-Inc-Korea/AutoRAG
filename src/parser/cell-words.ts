@@ -18,21 +18,24 @@ export interface PageWords {
 	readonly words: readonly PageWord[];
 }
 
-export type PageWordsDiagnostic = "pdftotext-unavailable" | "pdftotext-failed" | "no-text-layer";
+export type PageWordsDiagnostic = "pdftotext-unavailable" | "pdftotext-failed" | "no-text-layer" | "geometry-mismatch";
 
 export type PageWordsResult =
 	| { readonly ok: true; readonly page: PageWords }
 	| { readonly ok: false; readonly diagnostic: PageWordsDiagnostic; readonly detail?: string };
 
-export type BboxCommand = (pdfPath: string, pageNumber: number) => Promise<string>;
+export type PageBox = "media" | "crop";
+
+export type BboxCommand = (pdfPath: string, pageNumber: number, box: PageBox) => Promise<string>;
 
 const execFileAsync = promisify(execFile);
 
 const ENTITIES: Readonly<Record<string, string>> = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
 
-const runPdftotextBbox: BboxCommand = async (pdfPath, pageNumber) => {
+const runPdftotextBbox: BboxCommand = async (pdfPath, pageNumber, box) => {
 	const page = String(pageNumber);
-	const { stdout } = await execFileAsync("pdftotext", ["-bbox", "-f", page, "-l", page, pdfPath, "-"], {
+	const boxFlag = box === "crop" ? ["-cropbox"] : [];
+	const { stdout } = await execFileAsync("pdftotext", ["-bbox", ...boxFlag, "-f", page, "-l", page, pdfPath, "-"], {
 		maxBuffer: 32 * 1024 * 1024,
 	});
 	return stdout;
@@ -69,8 +72,9 @@ export async function readPageWords(
 	run: BboxCommand = runPdftotextBbox,
 ): Promise<PageWordsResult> {
 	let xhtml: string;
+	let cropped: string;
 	try {
-		xhtml = await run(pdfPath, pageNumber);
+		[xhtml, cropped] = await Promise.all([run(pdfPath, pageNumber, "media"), run(pdfPath, pageNumber, "crop")]);
 	} catch (error) {
 		const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
 		return {
@@ -78,6 +82,9 @@ export async function readPageWords(
 			diagnostic: missing ? "pdftotext-unavailable" : "pdftotext-failed",
 			detail: error instanceof Error ? error.message : String(error),
 		};
+	}
+	if (cropped !== xhtml) {
+		return { ok: false, diagnostic: "geometry-mismatch", detail: "the page's crop box differs from its media box" };
 	}
 	const page = parseBboxXhtml(xhtml);
 	if (!page) return { ok: false, diagnostic: "pdftotext-failed", detail: "pdftotext -bbox printed no page element" };

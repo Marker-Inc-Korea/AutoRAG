@@ -27,8 +27,7 @@ export type CellSnapshotDiagnostic =
 	| PageWordsDiagnostic
 	| CellProposalDiagnostic
 	| CellAbstainReason
-	| "page-not-rendered"
-	| "geometry-mismatch";
+	| "page-not-rendered";
 
 export interface CellSnapshot {
 	readonly svg: string;

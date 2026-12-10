@@ -30,13 +30,24 @@ describe("parseBboxXhtml", () => {
 
 describe("readPageWords", () => {
 	it("returns the words of the requested page", async () => {
-		const calls: [string, number][] = [];
-		const result = await readPageWords("/docs/report.pdf", 7, async (pdfPath, pageNumber) => {
-			calls.push([pdfPath, pageNumber]);
+		const calls: [string, number, string][] = [];
+		const result = await readPageWords("/docs/report.pdf", 7, async (pdfPath, pageNumber, box) => {
+			calls.push([pdfPath, pageNumber, box]);
 			return XHTML;
 		});
-		expect(calls).toEqual([["/docs/report.pdf", 7]]);
+		expect(calls).toEqual([
+			["/docs/report.pdf", 7, "media"],
+			["/docs/report.pdf", 7, "crop"],
+		]);
 		expect(result.ok && result.page.words.length).toBe(3);
+	});
+
+	it("abstains when a crop box moves the words, because the renderer may draw either box", async () => {
+		const cropped = XHTML.replace('width="595.220000"', 'width="495.220000"').replaceAll('xMin="', 'xMin="-');
+		const result = await readPageWords("/docs/report.pdf", 7, async (_pdfPath, _pageNumber, box) =>
+			box === "crop" ? cropped : XHTML,
+		);
+		expect(result).toMatchObject({ ok: false, diagnostic: "geometry-mismatch" });
 	});
 
 	it("reports a missing pdftotext as a diagnostic instead of throwing", async () => {
