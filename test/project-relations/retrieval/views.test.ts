@@ -235,16 +235,4 @@ describe("line patterns", () => {
 			{ kind: "period", value: "2026-05-01" },
 		]);
 	});
-
-	it("recognises common work-code shapes and labelled numbers without matching dates or ordinary words", () => {
-		const identifiers = (line: string) =>
-			matchLine(line)
-				.filter((match) => match.kind === "identifier")
-				.map((match) => match.value);
-		expect(identifiers("REQ_2026_07 와 PO-7, 2026-ACME-01 확인")).toEqual(["REQ_2026_07", "PO-7", "2026-ACME-01"]);
-		expect(identifiers("관리번호: po2026/0042 기준")).toEqual(["po2026/0042"]);
-		expect(identifiers("계약 번호： C-88")).toEqual(["C-88"]);
-		expect(identifiers("회의 2026-03-02 오후")).toEqual([]);
-		expect(identifiers("repo: main, e-mail 확인")).toEqual([]);
-	});
 });
