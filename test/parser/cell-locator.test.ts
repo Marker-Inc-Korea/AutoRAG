@@ -304,11 +304,8 @@ describe("locateCell table structure", () => {
 	);
 	const smallType = (text: string, x0: number, x1: number) => ({ text, x0, y0: 141, x1, y1: 147 });
 	const smallRow = [smallType("둘째아", 230, 248), smallType("30.2", 252, 264), smallType("29.9", 324, 336)];
-	const prose = ["전월보다", "1.3", "0.4", "포인트", "올라", "가장", "높다"].map((word, at): [string, number] => [
-		word,
-		80 + 45 * at,
-	]);
-	const withProse = page(...TWO_MONTHS, line(170, ...prose), line(800, ["-", 280], ["7", 297], ["-", 314]));
+	const prose = line(170, ["전월보다", 80], ["1.3", 260], ["0.4", 330], ["포인트", 380], ["올라", 420], ["높다", 460]);
+	const withProse = page(...TWO_MONTHS, prose, line(800, ["-", 280], ["7", 297], ["-", 314]));
 	const shifted = page(line(98, ["2026년", 270]), line(112, ["7월", 235], ["8월", 305]), ...TWO_MONTHS.slice(1));
 	const spaced = page(line(112, ["출생아", 250], ["수", 276], ["사망자", 320], ["수", 346]), ...BY_MEASURE.slice(1));
 	const titled = page(line(84, ["[표", 250], ["4]", 268], ["출산 순위별 구성비", 340]), [...MONTHS_UNDER_YEARS.words]);
