@@ -236,7 +236,7 @@ is masked afterwards. Use a local vision model if the images themselves must not
 
 ### audioParse
 
-Opt-in twice over: transcription runs only when the config has an `audioParse` block **and** refresh explicitly includes the audio method (`autorag refresh --method audio`; `--method all` does not include it). With a remote provider the audio leaves the machine — with `provider: "alibaba"` it is sent to Alibaba Cloud Model Studio's servers.
+Opt-in: transcription runs only when the config has an `audioParse` block. `autorag refresh` requires a second opt-in — it transcribes only when the run explicitly includes the audio method (`autorag refresh --method audio`; `--method all` does not include it). The [`autorag listen`](cli.md#listen) command, once explicitly invoked, transcribes without a refresh. With a remote provider the audio leaves the machine — with `provider: "alibaba"` it is sent to Alibaba Cloud Model Studio's servers.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -251,7 +251,7 @@ Opt-in twice over: transcription runs only when the config has an `audioParse` b
 | `includeVideo` | `boolean` | `true` | Also transcribe video files' audio tracks |
 | `vad` | object | `{enabled:true}` | Local voice-activity detection: `noiseDb`, `minSilenceSec`, `minSpeechSec`, `padSec`, `maxChunkSec` |
 | `concurrency` | integer ≥ 1 | provider default | Parallel segment transcriptions |
-| `maxDurationSec` | number > 0 | — | Skip files longer than this |
+| `maxDurationSec` | number > 0 | `14400` for file parsing | Skip files longer than this during file parsing; `listen` does not apply a duration cap |
 
 Alibaba example:
 
