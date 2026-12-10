@@ -1,5 +1,15 @@
 import { createHash } from "node:crypto";
-import type { ContentVersion, ContextVersion, Excerpt, ExcerptId, Project, SourceLocation } from "./types.ts";
+import type {
+	ContentVersion,
+	ContextVersion,
+	Excerpt,
+	ExcerptId,
+	ObservedProjectContext,
+	Project,
+	RelationDiagnostic,
+	ResourceObservation,
+	SourceLocation,
+} from "./types.ts";
 
 function digest(value: string | Uint8Array): string {
 	return createHash("sha256").update(value).digest("hex");
@@ -41,4 +51,47 @@ export function createContextVersion(input: Pick<Project, "label" | "profile" | 
 			anchors,
 		]),
 	);
+}
+
+export function observeProjectContext(
+	project: Project,
+	observations: readonly ResourceObservation[],
+): ObservedProjectContext {
+	const byResource = new Map(observations.map((observation) => [observation.resourceId, observation]));
+	if (byResource.size !== observations.length) throw new Error("Duplicate resource observations in project context");
+	const diagnostics: RelationDiagnostic[] = [];
+	const anchors = project.anchors.map((anchor) => {
+		const observation = byResource.get(anchor.resourceId);
+		if (
+			observation?.status !== "present" ||
+			!observation.viewIds.includes(anchor.viewId) ||
+			(anchor.selection !== undefined && anchor.selection.viewId !== anchor.viewId)
+		) {
+			diagnostics.push({
+				code: "relations-context-unverified",
+				severity: "warning",
+				resourceId: anchor.resourceId,
+				message:
+					observation !== undefined && observation.status !== "present"
+						? observation.message
+						: `Current anchor view unavailable for ${anchor.resourceId}: ${anchor.viewId}`,
+			});
+			return anchor;
+		}
+		return { ...anchor, contentVersion: observation.contentVersion };
+	});
+	const contextVerified = project.anchors.length > 0 && diagnostics.length === 0;
+	if (project.anchors.length === 0) {
+		diagnostics.push({
+			code: "relations-context-unverified",
+			severity: "warning",
+			message: "Project has no anchors",
+		});
+	}
+	return {
+		contextVersion: contextVerified ? createContextVersion({ ...project, anchors }) : project.contextVersion,
+		contextVerified,
+		anchors,
+		diagnostics,
+	};
 }

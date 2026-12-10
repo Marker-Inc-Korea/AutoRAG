@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Project } from "../../src/project-relations/types.ts";
-import { createContentVersion, createContextVersion, createExcerptId } from "../../src/project-relations/versions.ts";
+import {
+	createContentVersion,
+	createContextVersion,
+	createExcerptId,
+	observeProjectContext,
+} from "../../src/project-relations/versions.ts";
 import {
 	anchorExcerpt,
 	anchorResource,
@@ -11,6 +16,33 @@ import {
 } from "./contract-examples.ts";
 
 describe("project relation versions", () => {
+	it("observes changed anchor bytes without losing project identity", () => {
+		const current = createContentVersion(Buffer.from("new anchor"));
+		const context = observeProjectContext(project, [
+			{ resourceId: anchorResource.resourceId, status: "present", contentVersion: current, viewIds: ["eml:v1"] },
+		]);
+		expect(context.contextVerified).toBe(true);
+		expect(context.contextVersion).not.toBe(project.contextVersion);
+		expect(context.anchors[0]?.contentVersion).toBe(current);
+	});
+
+	it("does not claim current context when anchor observation or readable view is unavailable", () => {
+		for (const observations of [
+			[],
+			[
+				{
+					resourceId: anchorResource.resourceId,
+					status: "present" as const,
+					contentVersion: anchorResource.contentVersion,
+					viewIds: ["eml:v2"],
+				},
+			],
+		]) {
+			const context = observeProjectContext(project, observations);
+			expect(context.contextVerified).toBe(false);
+			expect(context.diagnostics[0]?.code).toBe("relations-context-unverified");
+		}
+	});
 	it("hashes raw bytes without text or line ending normalization", () => {
 		expect(createContentVersion(Buffer.from("abc"))).toBe(
 			"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",

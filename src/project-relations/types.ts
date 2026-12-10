@@ -71,6 +71,11 @@ export interface Excerpt {
 export type ClueKind =
 	| "project_name"
 	| "customer"
+	| "sender"
+	| "recipient"
+	| "subject"
+	| "date"
+	| "file_name"
 	| "domain"
 	| "thread_id"
 	| "attachment_name"
@@ -85,6 +90,7 @@ export type ClueKind =
 export interface Clue {
 	readonly kind: ClueKind;
 	readonly value: string;
+	readonly origin: "content" | "metadata" | "inferred";
 	readonly excerptId: ExcerptId;
 	readonly quote: string;
 }
@@ -181,7 +187,7 @@ export interface ValidEvidence extends EvidenceReference {
 
 export interface InvalidEvidence extends EvidenceReference {
 	readonly status: "invalid";
-	readonly code: "unknown_excerpt" | "quote_not_found" | "empty_quote" | "version_mismatch";
+	readonly code: "unknown_excerpt" | "quote_not_found" | "empty_quote" | "version_mismatch" | "resource_mismatch";
 	readonly message: string;
 }
 
@@ -198,6 +204,7 @@ export interface AutoDecision {
 	readonly contextVersion: ContextVersion;
 	readonly judgedAt: string;
 	readonly model: ModelInfo;
+	readonly diagnostics?: readonly RelationDiagnostic[];
 }
 
 export interface Override {
@@ -217,6 +224,13 @@ export type ResourceObservation =
 	| { readonly resourceId: ResourceId; readonly status: "missing" | "unreadable"; readonly message: string };
 
 export type Freshness = "current" | "stale" | "unverified" | "missing";
+
+export interface ObservedProjectContext {
+	readonly contextVersion: ContextVersion;
+	readonly contextVerified: boolean;
+	readonly anchors: readonly AnchorReference[];
+	readonly diagnostics: readonly RelationDiagnostic[];
+}
 
 export interface ScopeEntry {
 	readonly resource: Resource;
