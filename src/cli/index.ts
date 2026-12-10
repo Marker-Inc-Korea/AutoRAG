@@ -108,6 +108,7 @@ const COMMANDS = [
 	"automate",
 	"attachments",
 	"connect",
+	"privacy",
 ] as const;
 type CommandName = (typeof COMMANDS)[number];
 
@@ -139,6 +140,7 @@ Commands:
   index reset          Remove parsed/minsync indexes (--method)
   index rebuild        Reset then re-run a refresh (--method minsync|all)
   health               Check model/provider auth and completion access (no index check)
+  privacy audit        Count personal identifiers left in memory.json, run logs, and index state
   lite init|refresh|watch|status|index|duplicates|health
                        Model-free setup, indexing, status, and datasource lifecycle
                        (lite refresh: --full --force --retry-failed --method; watch: --once)
@@ -288,6 +290,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		case "health": {
 			const { runHealth } = await import("./commands/health.ts");
 			return runHealth(ctx);
+		}
+		case "privacy": {
+			const { runPrivacy } = await import("./commands/privacy.ts");
+			return runPrivacy(ctx);
 		}
 		case "duplicates": {
 			const { runDuplicates } = await import("./commands/duplicates.ts");

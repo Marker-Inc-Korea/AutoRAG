@@ -17,6 +17,15 @@ function usage(lines: readonly string[]): string {
 }
 
 const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
+	privacy: usage([
+		"autorag privacy audit - count personal identifiers left in derived state",
+		"",
+		"Usage: autorag privacy audit [--json]",
+		"",
+		"Scans memory.json, the run logs beside it, and <workspace>/.autorag with the PII rules.",
+		"Prints rule ids and counts per file, never the values. Source documents are not scanned.",
+		"Exits 1 when anything is found.",
+	]),
 	init: usage([
 		"autorag init - write the local AutoRAG config",
 		"",
