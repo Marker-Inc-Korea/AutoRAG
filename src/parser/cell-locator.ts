@@ -9,6 +9,7 @@ import {
 	parseCellNumber,
 	parsePeriods,
 	periodsFit,
+	prefersAnother,
 	sharesPeriod,
 	statedPeriods,
 } from "./cell-labels.ts";
@@ -344,11 +345,19 @@ function verifyCell(
 	const rowPeriods = parsePeriods(rowLabel);
 	const columnPeriods = table.columns.map((each) => each.periods);
 	const named = (text: string) => ask.identifiers.some((identifier) => mentions(text, identifier));
+	const ownLine = (line: Line) => lineText(labelPhrases(line));
+	const otherRows = lines
+		.slice(table.first, table.last + 1)
+		.filter((line, offset) => line.dataStart >= 0 && table.first + offset !== at)
+		.map(ownLine);
+	const otherColumns = table.columns.filter((each) => each !== column).map((each) => each.chain.at(-1) ?? "");
 	const verified =
 		ask.identifiers.every((identifier) => mentions(`${rowLabel} ${columnLabel} ${table.caption}`, identifier)) &&
 		periodsFit(ask.stated, mergePeriods(rowPeriods, column.periods), parsePeriods(table.caption), columnPeriods) &&
-		(named(lineText(labelPhrases(lines[at]!))) || sharesPeriod(ask.stated, rowPeriods)) &&
+		(named(ownLine(lines[at]!)) || sharesPeriod(ask.stated, rowPeriods)) &&
 		(named(columnLabel) || sharesPeriod(ask.stated, column.periods)) &&
+		!prefersAnother(ask.question, ask.identifiers, ownLine(lines[at]!), otherRows) &&
+		!prefersAnother(ask.question, ask.identifiers, columnLabel, otherColumns) &&
 		isNamedApart(lines, table, at, ask.question, em);
 	return verified ? { rowLabel, columnLabel } : undefined;
 }

@@ -73,6 +73,25 @@ export function labelWords(label: string): string[] {
 		.filter((word) => /[\p{L}\p{N}]{2}/u.test(word));
 }
 
+export function prefersAnother(
+	question: string,
+	identifiers: readonly string[],
+	label: string,
+	others: readonly string[],
+): boolean {
+	const asked = foldLabel(question);
+	const undated = (text: string) => PERIOD_KINDS.every((kind) => parsePeriods(text)[kind].size === 0);
+	const whole = (text: string) => {
+		const folded = foldLabel(text).replace(PARENTHETICAL, "");
+		return folded.length > 1 && undated(text) && asked.includes(folded);
+	};
+	const printed =
+		whole(label) ||
+		labelWords(label).some((word) => undated(word) && asked.includes(word)) ||
+		identifiers.some((identifier) => asked.includes(identifier) && mentions(label, identifier));
+	return !printed && others.some(whole);
+}
+
 export function statedPeriods(question: string, proposed: readonly string[]): Periods {
 	const asked = parsePeriods(question);
 	const fallback = parsePeriods(proposed.join(" "));

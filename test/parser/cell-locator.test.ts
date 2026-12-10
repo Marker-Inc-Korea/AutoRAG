@@ -97,6 +97,25 @@ describe("locateCell", () => {
 		});
 	});
 
+	it("refuses a row or column the question does not print when it prints another one of the table", () => {
+		const table = page(
+			line(100, ["2025년", 225], ["2026년", 365]),
+			line(112, ["등락률", 190], ["기여도", 260], ["등락률", 330], ["기여도", 400]),
+			row(130, "매출", "17", "22", "18", "23"),
+			row(144, "비용", "33", "44", "34", "45"),
+		);
+		const sales = locateCell(table, propose("17", ["매출", "등락률"]), "2025년 매출 등락률은?");
+		expect(sales.found && [sales.rowLabel, sales.columnLabel]).toEqual(["매출", "2025년 등락률"]);
+		const translated = locateCell(table, propose("17", ["매출", "등락률"]), "What was the sales growth in 2025?");
+		expect(translated.found && translated.rowLabel).toBe("매출");
+		for (const question of ["2025년 비용 등락률은?", "2025년 매출 기여도는?"]) {
+			expect(locateCell(table, propose("17", ["매출", "등락률"]), question)).toEqual({
+				found: false,
+				reason: "no-cell-matches-names",
+			});
+		}
+	});
+
 	it("abstains without identifiers, and when no table row prints the value", () => {
 		const question = "2026년 9월 첫째아 구성비는?";
 		expect(locateCell(MONTHS_UNDER_YEARS, propose("63.4", []), question)).toEqual({
