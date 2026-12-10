@@ -39,6 +39,11 @@ const PROVIDER_META: Record<SearchProviderId, ProviderMeta> = {
 		label: SEARCH_PROVIDER_LABELS.xai,
 		load: async () => new (await import("./providers/xai.ts")).XaiProvider(),
 	},
+	alibaba: {
+		id: "alibaba",
+		label: SEARCH_PROVIDER_LABELS.alibaba,
+		load: async () => new (await import("./providers/alibaba.ts")).AlibabaProvider(),
+	},
 	perplexity: {
 		id: "perplexity",
 		label: SEARCH_PROVIDER_LABELS.perplexity,

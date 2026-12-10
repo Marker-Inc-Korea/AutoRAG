@@ -14,13 +14,14 @@ export interface ModelNativeCredential {
 	readonly source: "injected" | "env";
 }
 
-export type ModelNativeSearchProviderId = "gemini" | "anthropic" | "codex" | "xai";
+export type ModelNativeSearchProviderId = "gemini" | "anthropic" | "codex" | "xai" | "alibaba";
 
 const MODEL_PROVIDER_ALIASES: Record<ModelNativeSearchProviderId, readonly string[]> = {
 	gemini: ["google", "gemini", "google-gemini-cli"],
 	anthropic: ["anthropic"],
 	codex: ["openai", "openai-codex"],
 	xai: ["xai", "x-ai"],
+	alibaba: ["alibaba", "dashscope"],
 };
 
 const MODEL_ENV_KEYS: Record<ModelNativeSearchProviderId, readonly string[]> = {
@@ -28,6 +29,7 @@ const MODEL_ENV_KEYS: Record<ModelNativeSearchProviderId, readonly string[]> = {
 	anthropic: ["ANTHROPIC_API_KEY"],
 	codex: ["OPENAI_API_KEY"],
 	xai: ["XAI_API_KEY"],
+	alibaba: ["ALIBABA_API_KEY", "DASHSCOPE_API_KEY"],
 };
 
 export function resolveModelNativeCredential(

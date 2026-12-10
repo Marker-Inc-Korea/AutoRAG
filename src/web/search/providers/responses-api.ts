@@ -117,10 +117,11 @@ function parseOutput(data: ResponsesApiResponse): { answer: string; sources: Sea
 }
 
 export interface ResponsesApiSearchOptions {
-	readonly providerId: Extract<ModelNativeSearchProviderId, "codex" | "xai">;
+	readonly providerId: Extract<ModelNativeSearchProviderId, "codex" | "xai" | "alibaba">;
 	readonly defaultBaseUrl: string;
 	readonly defaultModel: string;
 	readonly modelEnvVar: string;
+	readonly baseUrlEnvVar?: string;
 	readonly missingCredentialMessage: string;
 }
 
@@ -138,7 +139,8 @@ export async function searchResponsesApi(
 		options.defaultModel;
 	const parsed = params.parsedQuery ?? parseSearchQuery(params.query);
 	const query = parsed.hasDirectives ? formatQuery(parsed, GOOGLE_QUERY_SYNTAX) : params.query;
-	const baseUrl = (credential.baseUrl ?? options.defaultBaseUrl).replace(/\/+$/, "");
+	const envBaseUrl = options.baseUrlEnvVar ? process.env[options.baseUrlEnvVar]?.trim() || undefined : undefined;
+	const baseUrl = (credential.baseUrl ?? envBaseUrl ?? options.defaultBaseUrl).replace(/\/+$/, "");
 
 	const fetchImpl = params.fetch ?? fetch;
 	const response = await fetchImpl(`${baseUrl}/responses`, {
