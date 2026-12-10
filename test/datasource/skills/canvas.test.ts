@@ -1,9 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
-import { kstWeek, remaining } from "../../../src/datasource/skills/canvas/assignments.ts";
+import { assignmentRange, kstWeek, remaining } from "../../../src/datasource/skills/canvas/assignments.ts";
 import { CanvasClient } from "../../../src/datasource/skills/canvas/client.ts";
 import { grading } from "../../../src/datasource/skills/canvas/policy.ts";
 
 describe("Canvas", () => {
+	it.each([
+		["이번 주에 아직 안 낸 과제 뭐 있어?", "weekly"],
+		["다음주 과제 알려줘", "next_week"],
+		["이번주랑 다음주에 있는 과제 알려줘", "this_and_next_week"],
+		["아직 안 낸 과제 총 뭐뭐있어?", "all_pending"],
+		["all pending assignments", "all_pending"],
+		["그 과제에서 쓰는 B+ 트리 설명 찾아줘", undefined],
+	])("recognizes the assignment window in %s", (query, range) => {
+		expect(assignmentRange(query!)).toBe(range);
+	});
 	it("opens the new KST week at exactly midnight Monday", () => {
 		const boundary = Date.parse("2026-12-13T15:00:00Z");
 		expect(kstWeek(boundary - 1).end).toBe(boundary);
@@ -51,6 +61,20 @@ describe("Canvas", () => {
 			{ baseUrl: "https://school.example", courseIds: [] },
 		])
 			expect(() => new CanvasClient(config)).toThrow();
+	});
+	it("keeps joint percentages separate and recognizes a classroom absence rule", () => {
+		const source = {
+			kind: "announcement",
+			url: "https://campus.example/n",
+			title: "평가",
+			text: "수업참여도(출석)/과제: 10%\n중간고사: 30%\n결석 시 -0.5점",
+		};
+		const result = grading([source, { ...source, title: "생명과학", text: "신장에 결석 발생" }]);
+		expect(result.weights.attendance?.percent).toBeNull();
+		expect(result.weights.assignments?.percent).toBeNull();
+		expect(result.weights.midterm?.percent).toBe(30);
+		expect(result.combinedWeights).toEqual([{ components: ["attendance", "assignments"], percent: 10, source }]);
+		expect(result.absenceRules).toEqual([source]);
 	});
 	it("uses the destination percentage of a dated change and preserves provisional evidence", () => {
 		const base = {

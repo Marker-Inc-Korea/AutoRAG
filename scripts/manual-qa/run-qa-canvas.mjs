@@ -166,6 +166,16 @@ async function runFixture() {
 			return;
 		}
 		const weekly = await search(weeklyQ, { topK: 1 });
+		for (const [question, range, ids] of [
+			["다음 주에 있는 과제 알려줘", "next_week", [1106]],
+			["이번 주랑 다음 주에 있는 과제 알려줘", "this_and_next_week", [1101,1102,1106]],
+			["아직 안 낸 과제 총 뭐뭐 있어?", "all_pending", [1104,1101,1102,1106,1103]],
+		]) {
+			const result = (await search(question, {topK:1})).results[0].metadata;
+			assert.equal(result.range, range);
+			assert.equal(result.total, ids.length);
+			assert.deepEqual(result.items.map(a => a.id), ids);
+		}
 		const pdf = await search(pdfQ);
 		const pptx = await search("버킷 오버플로 예시");
 		const policies = await search(gradingQ);

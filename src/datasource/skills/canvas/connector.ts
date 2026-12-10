@@ -11,6 +11,8 @@ import {
 	errorText,
 } from "./client.ts";
 
+import { type LibraryFile, withLearningX } from "./learningx.ts";
+
 interface Notice {
 	id: number;
 	title: string;
@@ -32,9 +34,10 @@ export interface Evidence {
 	date?: string;
 	parentUrl?: string;
 	parentTitle?: string;
+	page?: number;
 }
 const policyWords =
-	/출석|결석|중간|기말|성적|평가|attendance|absen|midterm|final exam|grading|(?:과제|기타|참여|assignments?|homework|final|participation|other).{0,15}%/i;
+	/출석|결석|중간|기말|성적|평가|attendance|absen|midterm|final exam|grading|(?:과제|기타|참여|assignments?|homework|projects?|프로젝트|final|participation|other).{0,15}%/i;
 
 function attachedIds(html: string, origin: string) {
 	const ids = [];
@@ -61,7 +64,7 @@ async function courseDocuments(
 	const course = await client.get<CanvasCourse>(`${base}?include[]=syllabus_body`);
 	const evidence: Evidence[] = [];
 	const files = new Map<number, CanvasFile | undefined>();
-	const attachments = new Map<number, Evidence[]>();
+	const attachments = new Map<number | string, Evidence[]>();
 	const issues: string[] = [];
 	const record = (entry: Evidence, html: string, attached: CanvasFile[] = []) => {
 		const lines = plainHtml(html)
@@ -138,72 +141,96 @@ async function courseDocuments(
 		});
 	}
 	const parsers = createDefaultParserRegistry();
+	const indexed = new Set<string | number>();
+	const parseFile = async (
+		fid: string | number,
+		title: string,
+		url: string,
+		load: () => Promise<Uint8Array>,
+		external?: LibraryFile,
+	) => {
+		if (indexed.has(fid)) return;
+		const parser = parsers.getForVirtualPath(title);
+		const lecture = /\.(pdf|pptx)$/i.test(title);
+		const policyAttachment =
+			attachments.has(fid) && /\.(?:docx|hwp|hwpx|hml|hwpml|xlsx?|ods|csv|txt|md)$/i.test(title);
+		if ((!lecture && !policyAttachment) || !parser) {
+			if (attachments.has(fid)) issues.push(`${url} unsupported attachment ${title}`);
+			return;
+		}
+		const output = await runner.parse(parser.name, { virtualPath: title, bytes: await load() }, signal);
+		if (!output.markdown.trim() || output.diagnostics?.some((d) => d.code === "pdf-extract-thin")) {
+			issues.push(`${url} ${title} text unavailable or sparse`);
+		}
+		const lines = output.markdown.split("\n");
+		const parts = output.pages?.spans.length
+			? output.pages.spans.map((s) => ({
+					page: s.page,
+					body: lines.slice(s.lineStart - 1, s.lineEnd).join("\n"),
+				}))
+			: [{ page: null, body: output.markdown }];
+		for (const part of parts) {
+			if (!part.body.trim()) continue;
+			if (lecture)
+				docs.push({
+					docId: [id, "file", fid, part.page ?? 0].join("-"),
+					hierarchy: ["courses", id, "files", String(fid)],
+					title,
+					content: part.body,
+					metadata: {
+						kind: "file",
+						courseId: id,
+						course: course.name,
+						fileId: fid,
+						...(external ? { channel: external.channel, parentUrl: external.parentUrl } : {}),
+						title,
+						url,
+						page: part.page,
+						origin: client.origin,
+					},
+				});
+			const lines = part.body.split("\n");
+			const gradingPage =
+				lines.some((line) => /평가\s*(?:방식|기준|요소)|grading|evaluation\s+ratio/i.test(line)) ||
+				(lines.some((line) => /중간|midterm/i.test(line)) && lines.some((line) => /기말|final/i.test(line)));
+			const excerpts = lines
+				.filter((line) => policyWords.test(line) || (gradingPage && /\d\s*%/.test(line)))
+				.join("\n");
+			if (excerpts) {
+				const parents = attachments.get(fid) ?? [];
+				for (const parent of parents.length ? parents : [undefined])
+					evidence.push({
+						kind: parent ? `${parent.kind}-attachment` : "attachment",
+						title,
+						url,
+						text: excerpts,
+						...(part.page ? { page: part.page } : {}),
+						...(external?.parentUrl ? { parentUrl: external.parentUrl } : {}),
+						...(parent ? { parentUrl: parent.url, parentTitle: parent.title, date: parent.date } : {}),
+					});
+			}
+		}
+		indexed.add(fid);
+	};
 	for (const [fid, listed] of files) {
 		const url = `${link}/files/${fid}`;
 		await attempt(url, async () => {
 			const f = listed?.url ? listed : await client.get<CanvasFile>(`${base}/files/${fid}`);
-			if (f.locked_for_user || f.hidden_for_user) return;
-			const title = f.display_name;
-			const parser = parsers.getForVirtualPath(title);
-			const lecture = /\.(pdf|pptx)$/i.test(title);
-			const policyAttachment =
-				attachments.has(fid) && /\.(?:docx|hwp|hwpx|hml|hwpml|xlsx?|ods|csv|txt|md)$/i.test(title);
-			if ((!lecture && !policyAttachment) || !parser) {
-				if (attachments.has(fid)) issues.push(`${url} unsupported attachment ${title}`);
-				return;
-			}
-			const output = await runner.parse(
-				parser.name,
-				{ virtualPath: title, bytes: await client.download(f) },
-				signal,
-			);
-			if (!output.markdown.trim() || output.diagnostics?.some((d) => d.code === "pdf-extract-thin")) {
-				issues.push(`${url} ${title} text unavailable or sparse`);
-			}
-			const lines = output.markdown.split("\n");
-			const parts = output.pages?.spans.length
-				? output.pages.spans.map((s) => ({
-						page: s.page,
-						body: lines.slice(s.lineStart - 1, s.lineEnd).join("\n"),
-					}))
-				: [{ page: null, body: output.markdown }];
-			for (const part of parts) {
-				if (!part.body.trim()) continue;
-				if (lecture)
-					docs.push({
-						docId: [id, "file", fid, part.page ?? 0].join("-"),
-						hierarchy: ["courses", id, "files", String(fid)],
-						title,
-						content: part.body,
-						metadata: {
-							kind: "file",
-							courseId: id,
-							course: course.name,
-							fileId: fid,
-							title,
-							url,
-							page: part.page,
-							origin: client.origin,
-						},
-					});
-				const excerpts = part.body
-					.split("\n")
-					.filter((line) => policyWords.test(line))
-					.join("\n");
-				if (excerpts) {
-					const parents = attachments.get(fid) ?? [];
-					for (const parent of parents.length ? parents : [undefined])
-						evidence.push({
-							kind: parent ? `${parent.kind}-attachment` : "attachment",
-							title,
-							url,
-							text: excerpts,
-							...(parent ? { parentUrl: parent.url, parentTitle: parent.title, date: parent.date } : {}),
-						});
-				}
-			}
+			if (!f.locked_for_user && !f.hidden_for_user)
+				await parseFile(fid, f.display_name, url, () => client.download(f));
 		});
 	}
+	await attempt("LearningX", () =>
+		withLearningX(
+			client,
+			id,
+			async (file) => {
+				await attempt(file.url, () => parseFile(file.id, file.title, file.url, file.load, file));
+			},
+			(msg) => issues.push(msg),
+			signal,
+		),
+	);
 	docs.push({
 		docId: `${id}-policy`,
 		hierarchy: ["courses", id, "policy"],

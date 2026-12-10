@@ -103,6 +103,7 @@ export async function startCanvas(port = 0, downloadDelayMs = 0) {
 								]
 							: [{ id: 302, title: "출석 안내", message: absence, posted_at: "2026-09-02T00:00:00Z" }],
 					);
+				if (resource === "tabs") return json([]);
 				if (resource === "files") return json([file(id === "101" ? 701 : 702)]);
 				if (resource === "modules") return json(id === "101" ? [{ id: 81 }] : []);
 				if (resource === "modules/81/items")
