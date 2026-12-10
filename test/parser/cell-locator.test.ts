@@ -108,6 +108,11 @@ describe("locateCell periods", () => {
 		row(186, "Assets", "480", "500"),
 		row(200, "Rent assets", "70", "75"),
 	);
+	const closeHeaders = page(
+		line(112, ["구성비", 190], ["증감", 221]),
+		line(130, ["◦", 40], ["건설업", 80], ["6.5", 190], ["-42", 221]),
+		line(144, ["◉", 40], ["제조업", 80], ["14.9", 190], ["-7", 221]),
+	);
 	const outlined = page(YEARS, row(130, "I.숙박·음식", "6.7", "7.1"), row(144, "전체 일자리", "20", "22"));
 	const basic = ["Basic income per share"];
 	const temp = ["임시근로자"];
@@ -197,6 +202,10 @@ describe("locateCell periods", () => {
 		["takes the row that prints nothing more", "Level of M3, October 2026?", "17800", ["M3"], "Oct 2026 | M3"],
 		["refuses the row that prints more", "Level of M3, October 2026?", "1240", ["M3"], NO],
 		["matches a Latin word whole", "Current assets, October 2026?", "500", ["Assets"], "Oct 2026 | Assets"],
+	]);
+	cases(closeHeaders, [
+		["splits header words set close over two columns", "건설업 증감은?", "-42", ["건설업", "증감"], "증감 | 건설업"],
+		["leaves a bullet out of a row label", "제조업 구성비는?", "14.9", ["제조업", "구성비"], "구성비 | 제조업"],
 	]);
 	cases(outlined, [
 		["drops an outline mark", "2026년 숙박·음식 일자리는?", "7.1", ["숙박·음식"], "2026년 | I.숙박·음식"],

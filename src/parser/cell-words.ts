@@ -24,7 +24,7 @@ export type PageWordsResult =
 	| { readonly ok: true; readonly page: PageWords }
 	| { readonly ok: false; readonly diagnostic: PageWordsDiagnostic; readonly detail?: string };
 
-export type BboxCommand = (pdfPath: string, pageNumber: number, box: "media" | "crop") => Promise<string>;
+type BboxCommand = (pdfPath: string, pageNumber: number, box: "media" | "crop") => Promise<string>;
 
 const execFileAsync = promisify(execFile);
 

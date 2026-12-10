@@ -3,7 +3,7 @@ import type { CellProposal } from "./cell-locator.ts";
 import type { VisualImageMimeType } from "./page-render.ts";
 import { completeVlm, extractAssistantText, type VlmCompleteFn } from "./visual-extractor.ts";
 
-export interface CellProposerOptions {
+interface CellProposerOptions {
 	readonly model: Model<Api>;
 	readonly apiKey?: string;
 	readonly timeoutMs?: number;

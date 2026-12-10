@@ -37,7 +37,7 @@ export interface LocatedCell {
 	readonly value: string;
 }
 
-export type CellLocation =
+type CellLocation =
 	| ({ readonly found: true } & LocatedCell)
 	| { readonly found: false; readonly reason: CellAbstainReason; readonly detail: string };
 
@@ -49,6 +49,7 @@ interface Phrase extends PagePointBox {
 interface Line {
 	readonly mid: number;
 	readonly phrases: readonly Phrase[];
+	readonly tight: readonly Phrase[];
 	readonly dataStart: number;
 }
 
@@ -112,20 +113,20 @@ function joinPhrases(left: Phrase, right: PagePointBox & { readonly text: string
 	};
 }
 
-function toPhrases(words: readonly PageWord[]): Phrase[] {
+function toPhrases(words: readonly PageWord[], loose = true): Phrase[] {
 	const em = estimateEm(words);
 	const hangul = (text: string) => /^[가-힣]+$/.test(text);
 	const phrases: Phrase[] = [];
 	let last = "";
 	for (const word of [...words].sort((a, b) => a.x0 - b.x0)) {
-		if (/^(\d{1,2}\)|[⁰¹²³⁴-⁹]+⁾|[*†‡]+|[$₩€£¥])$/.test(word.text)) continue;
+		if (/^(\d{1,2}\)|[⁰¹²³⁴-⁹]+⁾|[*†‡]+|[$₩€£¥\u25A0-\u25FF])$/.test(word.text)) continue;
 		const previous = phrases.at(-1);
 		const number = parseCellNumber(word.text);
 		const gap = previous ? (word.x0 - previous.x1) / em : Number.POSITIVE_INFINITY;
 		const bound =
 			(hangul(last) && hangul(word.text)) || last === EMPTY_CELL || number === EMPTY_CELL || /\d\.$|^\($/.test(last);
 		const twoCells = previous?.number !== undefined && number !== undefined && number !== EMPTY_CELL;
-		if (previous && gap < (bound ? 0.7 : 0.45) && !twoCells) {
+		if (previous && gap < (bound && loose ? 0.7 : 0.45) && !twoCells) {
 			phrases[phrases.length - 1] = joinPhrases(previous, word, gap < 0.15 ? "" : " ");
 		} else {
 			phrases.push({ ...word, number });
@@ -160,7 +161,7 @@ function toLines(words: readonly PageWord[], em: number): Line[] {
 	}
 	return rows.map((row) => {
 		const phrases = toPhrases(row.words);
-		return { mid: row.mid, phrases, dataStart: findDataStart(phrases) };
+		return { mid: row.mid, phrases, tight: toPhrases(row.words, false), dataStart: findDataStart(phrases) };
 	});
 }
 
@@ -281,11 +282,12 @@ function readHeaders(lines: readonly Line[], first: number, columns: readonly Co
 	for (let at = first - 1; at >= 0; at--) {
 		const line = lines[at]!;
 		if (lines[top]!.mid - line.mid > MAX_ROW_GAP_EM * em || line.dataStart >= 0 || isNoteLine(line)) break;
-		const spans = spanHeaders(line.phrases, columns);
-		if (!spans) break;
+		const phrases = [line.phrases, line.tight].find((each) => spanHeaders(each, columns));
+		const spans = phrases && spanHeaders(phrases, columns);
+		if (!phrases || !spans) break;
 		columns.forEach((column, index) => {
 			const covers = (phrase: number) => spans[phrase] && spans[phrase][0] <= index && index <= spans[phrase][1];
-			const mine = line.phrases.filter((_, phrase) => covers(phrase));
+			const mine = phrases.filter((_, phrase) => covers(phrase));
 			if (mine.length === 0) return;
 			column.chain.unshift(lineText(mine));
 			if (column.leafLine !== undefined) return;

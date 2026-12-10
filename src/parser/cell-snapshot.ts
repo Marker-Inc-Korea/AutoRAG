@@ -6,13 +6,13 @@ import type { PagePointBox, PageWords, PageWordsDiagnostic, PageWordsResult } fr
 import { type ImagePixelSize, readImagePixelSize } from "./ocr-engines.ts";
 import type { PageRenderer } from "./page-render.ts";
 
-export interface EvidenceRegion {
+interface EvidenceRegion {
 	readonly page: number;
 	readonly kind: "table-cell";
 	readonly boxPerMille: readonly [x0: number, y0: number, x1: number, y1: number];
 }
 
-export interface CellSnapshotRequest {
+interface CellSnapshotRequest {
 	readonly pdfPath: string;
 	readonly virtualPath: string;
 	readonly pageNumber: number;
@@ -25,7 +25,7 @@ export interface CellSnapshotTools {
 	readonly propose: (request: CellProposalRequest) => Promise<CellProposalResult>;
 }
 
-export type CellSnapshotDiagnostic = PageWordsDiagnostic | CellProposalDiagnostic | CellAbstainReason;
+type CellSnapshotDiagnostic = PageWordsDiagnostic | CellProposalDiagnostic | CellAbstainReason;
 
 export interface CellSnapshot {
 	readonly svg: string;
@@ -35,7 +35,7 @@ export interface CellSnapshot {
 	readonly columnLabel: string;
 }
 
-export type CellSnapshotResult =
+type CellSnapshotResult =
 	| ({ readonly ok: true } & CellSnapshot)
 	| { readonly ok: false; readonly diagnostic: CellSnapshotDiagnostic; readonly detail?: string };
 
