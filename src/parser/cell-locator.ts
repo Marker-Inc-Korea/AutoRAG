@@ -4,6 +4,7 @@ import {
 	fitsQuestionLess,
 	foldIdentifiers,
 	foldLabel,
+	isDated,
 	labelWords,
 	mentions,
 	mergePeriods,
@@ -88,6 +89,7 @@ interface Candidate {
 }
 
 const MAX_ROW_GAP_EM = 3.5;
+const NO_PERIODS = parsePeriods("");
 
 function median(values: readonly number[]): number {
 	const sorted = [...values].sort((a, b) => a - b);
@@ -534,6 +536,17 @@ export function locateCell(page: PageWords, proposal: CellProposal, question: st
 	if (only.phrase.number === EMPTY_CELL || only.phrase.number !== parseCellNumber(proposal.value)) {
 		const detail = `the cell under ${names} prints ${only.phrase.text}, not ${proposal.value}`;
 		return { found: false, reason: "cell-unverified", detail };
+	}
+	const columnOf = (phrase: Phrase) => only.table.columns.find((each) => phrase.x0 < each.x1 && each.x0 < phrase.x1);
+	const repeats = lines[only.at]!.phrases.filter(
+		(phrase) =>
+			phrase !== only.phrase &&
+			phrase.number === only.phrase.number &&
+			isDated(columnOf(phrase)?.periods ?? NO_PERIODS),
+	);
+	if (!isDated(parsePeriods(question)) && isDated(only.column.periods) && repeats.length > 0) {
+		const detail = `the row prints ${only.phrase.text} under ${repeats.length + 1} periods and the question states none`;
+		return { found: false, reason: "ambiguous-cells", detail };
 	}
 	const boxes = boxCell(lines, only.table, only.at, only.column, em);
 	return { found: true, ...boxes, ...only.labels, value: only.phrase.text };

@@ -95,8 +95,12 @@ export function labelWords(label: string): string[] {
 		.filter((word) => /[\p{L}\p{N}]{2}/u.test(word) && !FUNCTION_WORD.test(word));
 }
 
+export function isDated(periods: Periods): boolean {
+	return PERIOD_KINDS.some((kind) => periods[kind].size > 0);
+}
+
 function isUndated(text: string): boolean {
-	return PERIOD_KINDS.every((kind) => parsePeriods(text)[kind].size === 0);
+	return !isDated(parsePeriods(text));
 }
 
 export interface QuestionWords {

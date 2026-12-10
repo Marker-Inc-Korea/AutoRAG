@@ -161,7 +161,15 @@ describe("locateCell periods", () => {
 		["refuses another month", "2026년 8월 첫째아는?", "63.4", first, NO],
 		["refuses a month cell for a whole year", "2026년 첫째아는?", "63.4", first, NO],
 		["checks the question's period, not the proposal's", "2025년 9월 첫째아는?", "63.4", first, NO, ["2026년 9월"]],
-		["else uses the proposal's period", "첫째아 구성비는?", "63.4", first, "2026년p 9월 | 첫째아", ["2026년 9월"]],
+		[
+			"lets the proposal's period name the column of an undated question when the row prints the value once",
+			"첫째아 구성비는?",
+			"62.8",
+			first,
+			"2026년p 8월 | 첫째아",
+			["2026년 8월"],
+		],
+		["but not when the row prints it under two periods", "첫째아 구성비는?", "63.4", first, TWO, ["2026년 9월"]],
 	]);
 	cases(quartersUnderYears, [
 		["groups quarters by year", "2025년 4/4분기 출생아 수는?", "62,748", births, "2025년 4/4분기 | 출생아 수(명)"],
