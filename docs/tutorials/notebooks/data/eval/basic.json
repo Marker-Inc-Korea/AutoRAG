@@ -1,0 +1,15 @@
+[
+  {"question": "환불 예외는 누가 승인해야 해?", "expected": "refund-policy.md", "note": "ko question, en document"},
+  {"question": "How long does a standard refund take?", "expected": "refund-policy.md", "note": "same language"},
+  {"question": "What is the new travel expense limit per person?", "expected": "meeting-2026-07.md", "note": "en question, ko document"},
+  {"question": "재택근무는 일주일에 며칠까지 가능해?", "expected": "remote-work.md", "note": "ko question, en document"},
+  {"question": "How often should I change my password?", "expected": "security-guide.md", "note": "en question, ko document"},
+  {"question": "신입 사원은 노트북을 언제 받아?", "expected": "onboarding.md", "note": "ko question, en document"},
+  {"question": "연차는 며칠 전에 신청해야 해?", "expected": "vacation-policy.md", "note": "same language"},
+  {"question": "Do I need two-factor authentication?", "expected": "security-guide.md", "note": "en question, ko document"},
+  {"question": "How many days do I have to upload a corporate card receipt?", "expected": "expense-receipts.md", "note": "en question, ko document"},
+  {"question": "재택 근무용 장비 지원금은 1년에 얼마까지 받을 수 있어?", "expected": "equipment-asset-policy.md", "note": "ko question, en document"},
+  {"question": "퇴사하는 날 회사 계정은 몇 시에 막혀?", "expected": "offboarding.md", "note": "ko question, en document"},
+  {"question": "사무실 이사는 몇 층으로 언제 해?", "expected": "meeting-2026-09.md", "note": "ko question, en document"},
+  {"question": "By when must everyone finish the second-half security training?", "expected": "meeting-2026-10.md", "note": "en question, ko document"}
+]
