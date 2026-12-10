@@ -5,7 +5,7 @@ description: "Index notebook cells from a Jupyter Server folder through its Cont
 
 # Jupyter Server
 
-The `jupyter` datasource reads notebooks from a trusted Jupyter Server (or a JupyterHub single-user server) through its read-only Contents API and indexes every non-empty cell for lexical search. Use it when experiment notes, result tables, and saved outputs live on a notebook server rather than in a local folder. The notebooks stay on the server; AutoRAG never copies them into a central store and never runs a cell.
+The `jupyter` datasource reads notebooks from a trusted Jupyter Server (or a JupyterHub single-user server) through its read-only Contents API and indexes every non-empty cell for lexical and, when an embedder is available, semantic search. Use it when experiment notes, result tables, and saved outputs live on a notebook server rather than in a local folder. The notebooks stay on the server; AutoRAG never copies them into a central store and never runs a cell.
 
 Local `.ipynb` files need no datasource: the default parser reads them during an ordinary refresh (see [Parsing and languages](../indexing/parsing-and-languages.md)).
 
@@ -44,6 +44,7 @@ Add a `datasources` entry to `~/.autorag/config.json`:
 | `maxNotebooks` | `500` | Cap on notebooks fetched per refresh. |
 | `maxDepth` | `8` | Folder depth below `root` that is walked. |
 | `timeoutMs` | `15000` | Per-request timeout. |
+| `semantic` | on when an embedder is available | `false` (or `{ "enabled": false }`) keeps the datasource lexical-only: no embedding calls, no vector index, no `<name>-semantic` method. |
 
 Then index it:
 
@@ -62,7 +63,8 @@ autorag refresh --method datasources
 
 ## Search behavior
 
-- Retrieval is lexical BM25 over the chunk store (method `jupyter-lexical`).
+- Lexical BM25 (`jupyter-lexical`) and, when an embedder is available, semantic retrieval (`jupyter-semantic`) through AutoRAG's shared embedder, the same way as the [GitHub Gist](github-gist.md) datasource. Cell content stays on the machine for local embeddings.
+- Semantic vectors live in `<workspace>/.autorag/datasources/<name>/<instance>/vectors.json`, keyed by chunk id with a content hash: unchanged cells are never re-embedded and removed cells are pruned.
 - A `scope` narrows within the connection, for example `/jupyter/**` (see [Scope narrowing](search-semantics.md#scope-narrowing)).
 - Default poll cadence is 15 minutes while auto-refresh runs. Queries only read the stored index.
 
@@ -76,5 +78,6 @@ autorag refresh --method datasources
 | `auth: ... -> HTTP 401: ...` | `datasource-auth-error` | The server rejected the credentials. A 401 on any request fails the whole fetch. |
 | `permission: ... -> HTTP 403: ...` | `datasource-permission-denied` | A token was sent but refused. Jupyter Server also answers a wrong token with 403, so check the token value first, then JupyterHub scopes. |
 | `unavailable: GET ... failed: ...` | `datasource-unavailable` | The server is down, the URL is wrong, or it answered with a redirect. |
+| `semantic-unavailable: …` | warning `datasource-index-failed` | The embedder failed; indexing and lexical search continue. Start `inl serve --idle-timeout 0` or configure `minSync.embedder` (see [Embedding backends](../indexing/embedding-backends.md)). |
 | One folder or notebook failed | warning `datasource-index-failed` | Other notebooks still index; the warning carries the HTTP status and body, or the notebook parse error. |
 | Fetch returned no documents | info `datasource-empty` | `root` has no notebooks with non-empty cells. |

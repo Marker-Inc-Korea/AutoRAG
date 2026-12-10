@@ -375,12 +375,22 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 					: { semantic: { embedder: embedding.embedder } }),
 		});
 	},
-	jupyter: (config, workspaceRoot, registrationName) =>
-		new JupyterSkill({
+	jupyter: (config, workspaceRoot, registrationName, embedding) => {
+		const semantic = config.connector?.semantic;
+		const semanticOff =
+			semantic === false ||
+			(typeof semantic === "object" && semantic !== null && (semantic as { enabled?: unknown }).enabled === false);
+		return new JupyterSkill({
 			...common(config, workspaceRoot),
 			skillName: registrationName,
 			connectorOptions: jupyterConnectorOptions(config.connector),
-		}),
+			...(semanticOff
+				? { semantic: { enabled: false } }
+				: embedding.embedder === undefined
+					? {}
+					: { semantic: { embedder: embedding.embedder } }),
+		});
+	},
 	mailcrawl: (config, workspaceRoot, registrationName, embedding) =>
 		new MailcrawlSkill({
 			...common(config, workspaceRoot),

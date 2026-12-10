@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildDatasourceSkills } from "../../../src/datasource/skills/factory.ts";
 import { JupyterConnector } from "../../../src/datasource/skills/jupyter/connector.ts";
 import { JupyterSkill } from "../../../src/datasource/skills/jupyter/skill.ts";
+import type { Embedder } from "../../../src/embedding/embedder.ts";
 import { createMockFetch, type MockRoute } from "../../fixtures/mock-fetch.ts";
 
 const BASE_URL = "http://127.0.0.1:8888";
@@ -290,7 +291,80 @@ describe("JupyterSkill", () => {
 	});
 });
 
+function conceptEmbedder(): Embedder {
+	const sealed = (text: string) => (text.includes("봉인") || text.includes("held-out") ? 1 : 0);
+	const title = (text: string) => (text.includes("모의") || text.includes("mock") ? 1 : 0);
+	return {
+		identity: async () => ({ provider: "stub", model: "concept", dimension: 3 }),
+		embed: async (texts) => texts.map((text) => [sealed(text), title(text), 0.01]),
+	};
+}
+
+describe("JupyterSkill semantic retrieval", () => {
+	it("serves only lexical retrieval without an embedder", () => {
+		const skill = new JupyterSkill({ connectorOptions: { baseUrl: BASE_URL } });
+		expect(skill.retrievalMethods().map((method) => method.describe().name)).toEqual(["jupyter-lexical"]);
+	});
+
+	it("finds a cell by meaning when the query shares no word with it", async () => {
+		const mock = createMockFetch(serverRoutes());
+		const skill = new JupyterSkill({
+			connectorOptions: { baseUrl: BASE_URL, fetchImpl: mock.fetchImpl },
+			semantic: { embedder: conceptEmbedder() },
+		});
+		expect(await skill.index()).toMatchObject({ ok: true, chunkCount: 6, diagnostics: [] });
+		const methods = skill.retrievalMethods();
+		expect(methods.map((method) => [method.describe().name, method.describe().type])).toEqual([
+			["jupyter-lexical", "bm25"],
+			["jupyter-semantic", "vector"],
+		]);
+		const query = "held-out evaluation";
+		expect(await methods[0]?.retrieve(query, { topK: 3 })).toEqual([]);
+		const hits = await methods[1]?.retrieve(query, { topK: 1 });
+		expect(hits?.[0]?.source).toMatch(/^\/jupyter\/default\/chunks\//);
+		expect(hits?.[0]?.metadata).toMatchObject({
+			method: "jupyter-semantic",
+			path: "comparison/run.ipynb",
+			cellIndex: 3,
+			cellType: "markdown",
+		});
+	});
+
+	it("keeps the lexical index and reports a warning when the embedder fails", async () => {
+		const mock = createMockFetch(serverRoutes());
+		const failing: Embedder = {
+			identity: async () => ({ provider: "stub", model: "concept", dimension: 3 }),
+			embed: async () => {
+				throw new Error("embedding gateway unavailable");
+			},
+		};
+		const skill = new JupyterSkill({
+			connectorOptions: { baseUrl: BASE_URL, fetchImpl: mock.fetchImpl },
+			semantic: { embedder: failing },
+		});
+		const result = await skill.index();
+		expect(result).toMatchObject({ ok: true, chunkCount: 6 });
+		expect(result.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.severity])).toEqual([
+			["datasource-index-failed", "warning"],
+		]);
+		const [lexical, semantic] = skill.retrievalMethods();
+		expect((await lexical?.retrieve("Macro F1 봉인", { topK: 3 }))?.length).toBeGreaterThan(0);
+		expect(await semantic?.retrieve("held-out evaluation", { topK: 3 })).toEqual([]);
+	});
+});
+
 describe("jupyter factory registration", () => {
+	it("adds semantic retrieval when an embedder is supplied, unless the connector turns it off", () => {
+		const embedding = { embedder: conceptEmbedder() };
+		const names = (connector: Record<string, unknown>) =>
+			buildDatasourceSkills({ lab: { type: "jupyter", connector } }, undefined, embedding).skills.flatMap((skill) =>
+				skill.retrievalMethods().map((method) => method.describe().name),
+			);
+		expect(names({ baseUrl: BASE_URL })).toEqual(["lab-lexical", "lab-semantic"]);
+		expect(names({ baseUrl: BASE_URL, semantic: false })).toEqual(["lab-lexical"]);
+		expect(names({ baseUrl: BASE_URL, semantic: { enabled: false } })).toEqual(["lab-lexical"]);
+	});
+
 	it("builds a jupyter skill and ignores a literal token in config", async () => {
 		const seen: RequestInit[] = [];
 		const mock = createMockFetch([{ match: "/api/contents", json: directory("", []) }]);
