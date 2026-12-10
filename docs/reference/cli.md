@@ -354,6 +354,19 @@ Each stored decision has one of four relations: `member`, `shared_reference`, `o
 
 `build` sends excerpts of candidate sources to the configured model provider. Run it only with a provider you trust with that text. Keep API keys in environment variables, the OS keychain, or a profile, never in the draft or config file.
 
+`build` is the only subcommand that calls the judging model, and it reads its settings only when it runs. `project add`, `project list`, `show`, and `correct` never require them:
+
+| Variable | Meaning |
+|---|---|
+| `AUTORAG_RELATIONS_ALLOW_REMOTE=1` | Required opt-in before any excerpt is sent to the remote judge |
+| `QWEN_API_KEY` | Credential for the OpenAI-compatible endpoint |
+| `QWEN_BASE_URL` | Endpoint base URL, ending before `/chat/completions` |
+| `QWEN_MODEL` | Judge model ID (default `qwen3.8-flash`) |
+
+Each judge request has a 60-second timeout. A slower model or a larger `--max-candidates` value can exceed it and fail with the provider's timeout error; lower `--max-candidates` or choose a faster model.
+
+`build` and `show --query` use the existing index. Run `autorag refresh` first; neither subcommand indexes or installs anything.
+
 With `--json`, success prints `{ "ok": true, "schemaVersion": 1, "command": "relations.build", "data": ..., "diagnostics": [...], "stats": { "durationMs", "retrievalCalls", "modelCalls", "usage"? } }` on stdout. `command` is `relations.project.add`, `relations.project.list`, `relations.build`, `relations.show`, or `relations.correct`. A missing `usage` means the provider did not report it, not zero tokens. Errors print `{ "ok": false, "error": "..." }` on stderr with the underlying message unchanged.
 
 Exit codes: `0` success, `2` invalid arguments, draft, or config, `1` service or model error, `130`/`143` interrupted.
