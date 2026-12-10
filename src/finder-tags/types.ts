@@ -28,6 +28,7 @@ export interface FinderTagsSearchRequest extends FinderTagsListRequest {
 }
 
 export interface FinderTagsAssignRequest {
+	color?: FinderTagColor;
 	paths: readonly string[];
 	tags: readonly string[];
 }
@@ -42,6 +43,7 @@ export type FinderTagsListResult =
 	| {
 			status: "ok";
 			colorSource: "file-suffix";
+			failed: { path: string; reason: string }[];
 			tags: { name: string; count: number; colors: FinderTagColor[] }[];
 	  };
 

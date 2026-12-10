@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { lstat as fsLstat } from "node:fs/promises";
 import { basename, isAbsolute, resolve } from "node:path";
-import { buildTagPredicate, isValidTagName, mergeFinderTags, parseFinderTag } from "./codec.ts";
+import { buildTagPredicate, isValidTagName, mergeFinderTags, parseFinderTag, validateFinderTagColor } from "./codec.ts";
 import {
 	type FinderTagColor,
 	type FinderTagRunner,
@@ -24,7 +24,7 @@ export const XATTR_EXECUTABLE = "/usr/bin/xattr";
 export const PLUTIL_EXECUTABLE = "/usr/bin/plutil";
 export const MDFIND_EXECUTABLE = "/usr/bin/mdfind";
 
-export type FinderTagLstat = (path: string) => Promise<{ isSymbolicLink(): boolean }>;
+export type FinderTagLstat = (path: string) => Promise<{ isSymbolicLink(): boolean; isDirectory?(): boolean }>;
 
 export interface FinderTagsClientRuntimeOptions extends FinderTagsClientOptions {
 	lstat?: FinderTagLstat;
@@ -46,7 +46,7 @@ export class FinderTagsClient implements FinderTagsProvider {
 	async listTags(request: FinderTagsListRequest = {}): Promise<FinderTagsListResult> {
 		const unavailable = this.unavailable();
 		if (unavailable) return unavailable;
-		const scope = normalizeScope(request.scope);
+		const scope = await normalizeScope(request.scope, this.lstat);
 		const paths = await this.mdfind('kMDItemUserTags == "*"', scope);
 		const stored = await mapWithConcurrency(paths, FINDER_TAGS_CONCURRENCY, (path) =>
 			this.readStoredTags(path).catch(
@@ -54,9 +54,13 @@ export class FinderTagsClient implements FinderTagsProvider {
 			),
 		);
 		const entries = new Map<string, { name: string; paths: Set<string>; colors: Set<FinderTagColor> }>();
+		const failed: { path: string; reason: string }[] = [];
 		paths.forEach((path, index) => {
 			const read = stored[index];
-			if (!read?.ok || !Array.isArray(read.tags)) return;
+			if (!read.ok || !Array.isArray(read.tags)) {
+				failed.push({ path, reason: read.ok ? "Expected a Finder tag array" : read.reason });
+				return;
+			}
 			for (const raw of read.tags) {
 				if (typeof raw !== "string") continue;
 				let parsed: ReturnType<typeof parseFinderTag>;
@@ -65,7 +69,7 @@ export class FinderTagsClient implements FinderTagsProvider {
 				} catch {
 					continue;
 				}
-				const key = parsed.name.toLowerCase();
+				const key = foldName(parsed.name);
 				let entry = entries.get(key);
 				if (!entry) {
 					entry = { name: parsed.name, paths: new Set(), colors: new Set() };
@@ -75,8 +79,11 @@ export class FinderTagsClient implements FinderTagsProvider {
 				if (parsed.color !== null) entry.colors.add(parsed.color);
 			}
 		});
+		const first = failed[0];
+		if (first && failed.length === paths.length) throw new Error(`${first.path}: ${first.reason}`);
 		return {
 			status: "ok",
+			failed,
 			colorSource: "file-suffix",
 			tags: Array.from(entries.values(), (entry) => ({
 				name: entry.name,
@@ -98,7 +105,7 @@ export class FinderTagsClient implements FinderTagsProvider {
 		if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > MAX_SEARCH_RESULTS) {
 			throw new TypeError(`maxResults must be an integer from 1 to ${MAX_SEARCH_RESULTS}`);
 		}
-		const scope = normalizeScope(request.scope);
+		const scope = await normalizeScope(request.scope, this.lstat);
 		const query = kind === undefined ? predicate : `${predicate} && ${kindClause(kind)}`;
 		const found = await this.mdfind(query, scope);
 		const needle = filename === undefined ? undefined : foldName(filename);
@@ -113,7 +120,8 @@ export class FinderTagsClient implements FinderTagsProvider {
 	async assignTags(request: FinderTagsAssignRequest): Promise<FinderTagsAssignResult> {
 		const unavailable = this.unavailable();
 		if (unavailable) return unavailable;
-		const { paths, tags } = request;
+		const { paths, tags, color } = request;
+		validateFinderTagColor(color);
 		if (!Array.isArray(paths) || paths.length === 0) throw new TypeError("Expected at least one path");
 		if (paths.length > MAX_PATHS_PER_CALL) {
 			throw new TypeError(`At most ${MAX_PATHS_PER_CALL} paths are allowed per call`);
@@ -129,6 +137,13 @@ export class FinderTagsClient implements FinderTagsProvider {
 		const seen = new Set<string>();
 		const rejected = new Set<string>();
 		for (const raw of paths) {
+			if (typeof raw === "string" && raw.split("/").includes("..")) {
+				if (!rejected.has(raw)) {
+					rejected.add(raw);
+					failed.push({ path: raw, reason: `Refusing path with parent traversal (..): ${raw}` });
+				}
+				continue;
+			}
 			if (typeof raw !== "string" || raw.length === 0 || raw.includes("\0") || !isAbsolute(raw)) {
 				const label = String(raw);
 				if (!rejected.has(label)) {
@@ -142,7 +157,9 @@ export class FinderTagsClient implements FinderTagsProvider {
 			seen.add(path);
 			targets.push(path);
 		}
-		const outcomes = await mapWithConcurrency(targets, FINDER_TAGS_CONCURRENCY, (path) => this.assignOne(path, tags));
+		const outcomes = await mapWithConcurrency(targets, FINDER_TAGS_CONCURRENCY, (path) =>
+			this.assignOne(path, tags, color),
+		);
 		targets.forEach((path, index) => {
 			const outcome = outcomes[index];
 			if (outcome === undefined) return;
@@ -160,6 +177,7 @@ export class FinderTagsClient implements FinderTagsProvider {
 	private async assignOne(
 		path: string,
 		tags: readonly string[],
+		color?: FinderTagColor,
 	): Promise<{ status: "ok" } | { status: "unchanged" } | { status: "failed"; reason: string }> {
 		try {
 			const stats = await this.lstat(path);
@@ -168,7 +186,7 @@ export class FinderTagsClient implements FinderTagsProvider {
 			if (!read.ok) return { status: "failed", reason: read.reason };
 			let merged: { tags: string[]; changed: boolean };
 			try {
-				merged = mergeFinderTags(read.tags, tags);
+				merged = mergeFinderTags(read.tags, tags, color);
 			} catch (error) {
 				return { status: "failed", reason: `${path}: unreadable ${FINDER_TAGS_XATTR}: ${errorMessage(error)}` };
 			}
@@ -264,12 +282,17 @@ export const spawnFinderTagRunner: FinderTagRunner = (executable, args, stdin) =
 		child.stdin?.end(stdin === undefined ? undefined : Buffer.from(stdin));
 	});
 
-function normalizeScope(scope: string | undefined): string | undefined {
+async function normalizeScope(scope: string | undefined, lstat: FinderTagLstat): Promise<string | undefined> {
 	if (scope === undefined) return undefined;
 	if (typeof scope !== "string" || scope.length === 0 || scope.includes("\0") || !isAbsolute(scope)) {
 		throw new TypeError("scope must be an absolute directory path");
 	}
-	return resolve(scope);
+	if (scope.split("/").includes("..")) throw new TypeError("Invalid parent traversal in scope");
+	const path = resolve(scope);
+	const stats = await lstat(path);
+	if (typeof stats.isDirectory === "function" && !stats.isDirectory())
+		throw new Error(`Expected a directory: ${path}`);
+	return path;
 }
 
 function kindClause(kind: "files" | "folders"): string {

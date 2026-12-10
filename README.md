@@ -194,6 +194,7 @@ including when set to an empty array. Other remote paths remain unverified.
 Spotlight indexing delays and unindexed paths can hide matches, even when a
 search returns zero results. Reported colors (`colorSource: "file-suffix"`)
 come from the file's tag suffix and can differ from the color shown in Finder.
+The optional `color` argument (0–7) applies only to newly added tags. Existing tags and their suffixes are preserved.
 The assignment tool preserves file permissions and flags, and rejects a
 symbolic link at the final path component. Concurrent changes by Finder or
 another process can overwrite tag updates. In `full` mode, the tool's checks

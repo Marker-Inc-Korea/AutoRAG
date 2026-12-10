@@ -36,21 +36,31 @@ export function buildTagPredicate(tags: readonly string[], match: FinderTagMatch
 	return `(${clauses.join(match === "any" ? " || " : " && ")})`;
 }
 
-export function mergeFinderTags(existing: unknown, additions: readonly string[]): { tags: string[]; changed: boolean } {
+export function validateFinderTagColor(color: unknown): asserts color is FinderTagColor | undefined {
+	if (color !== undefined && (typeof color !== "number" || !Number.isInteger(color) || color < 0 || color > 7))
+		throw new TypeError("Invalid Finder tag color");
+}
+
+export function mergeFinderTags(
+	existing: unknown,
+	additions: readonly string[],
+	color?: FinderTagColor,
+): { tags: string[]; changed: boolean } {
 	validateTags(additions);
+	validateFinderTagColor(color);
 	if (!Array.isArray(existing)) throw new TypeError("Expected a Finder tag array");
 	const tags: string[] = [];
 	const names = new Set<string>();
 	for (const raw of existing) {
 		if (typeof raw !== "string") throw new TypeError("Expected a stored Finder tag string");
-		names.add(parseFinderTag(raw).name.toLowerCase());
+		names.add(parseFinderTag(raw).name.normalize("NFC").toLowerCase());
 		tags.push(raw);
 	}
 	for (const tag of additions) {
-		const name = tag.toLowerCase();
+		const name = tag.normalize("NFC").toLowerCase();
 		if (!names.has(name)) {
 			names.add(name);
-			tags.push(tag);
+			tags.push(color === undefined ? tag : `${tag}\n${color}`);
 		}
 	}
 	return { tags, changed: tags.length !== existing.length };

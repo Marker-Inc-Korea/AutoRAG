@@ -64,6 +64,10 @@ describe("Finder tag merge", () => {
 		},
 	);
 
+	it.each([-1, 1.5, 8])("rejects invalid color %i", (color) => {
+		expect(() => mergeFinderTags([], ["New"], color as 0)).toThrow(TypeError);
+	});
+
 	it("rejects empty or invalid additions", () => {
 		expect(() => mergeFinderTags(["Old"], [])).toThrow(TypeError);
 		expect(() => mergeFinderTags([], ["New", ""])).toThrow(TypeError);

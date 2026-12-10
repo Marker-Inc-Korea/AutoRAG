@@ -76,6 +76,7 @@ own settings and engines, `FILEE_DATA_DIR`) tune them.
 Use `finder_tags_list` to see existing tags in scope and `finder_tags_search`
 to find files or folders matching any or all requested tags. Use
 `finder_tags_assign` to add tags to explicit paths when the user asks.
+The optional `color` argument (0–7) applies only to newly added tags. Existing tags and their suffixes are preserved.
 Prefer these tools to shell commands for Finder tags.
 
 For goal-based classification, find candidates with several search queries

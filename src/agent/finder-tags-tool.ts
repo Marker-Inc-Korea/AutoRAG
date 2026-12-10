@@ -1,6 +1,6 @@
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
-import { isValidTagName } from "../finder-tags/codec.ts";
+import { isValidTagName, validateFinderTagColor } from "../finder-tags/codec.ts";
 import {
 	type FinderTagsAssignResult,
 	type FinderTagsListResult,
@@ -32,6 +32,14 @@ const searchSchema = Type.Object({
 	maxResults: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_SEARCH_RESULTS, default: MAX_SEARCH_RESULTS })),
 });
 const assignSchema = Type.Object({
+	color: Type.Optional(
+		Type.Integer({
+			minimum: 0,
+			maximum: 7,
+			description:
+				"Optional macOS Finder color index (0=none, 1=gray, 2=green, 3=purple, 4=blue, 5=yellow, 6=red, 7=orange) applied only to newly added tags; existing tags stay unchanged.",
+		}),
+	),
 	paths: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: MAX_PATHS_PER_CALL }),
 	tags,
 });
@@ -106,7 +114,9 @@ export function createFinderTagsAssignTool(
 				params.paths.some((path) => typeof path !== "string" || path.length === 0)
 			)
 				throw new TypeError("Invalid Finder tag assignment paths");
-			return report(await provider.assignTags(params), assignNote);
+			const { color } = params;
+			validateFinderTagColor(color);
+			return report(await provider.assignTags({ ...params, color }), assignNote);
 		},
 	};
 }

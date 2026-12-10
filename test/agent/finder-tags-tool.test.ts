@@ -1,10 +1,15 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { AutoRAGAgent } from "../../src/agent/agent.ts";
 import {
 	createFinderTagsAssignTool,
 	createFinderTagsListTool,
 	createFinderTagsSearchTool,
 } from "../../src/agent/finder-tags-tool.ts";
 import type { FinderTagsProvider } from "../../src/finder-tags/types.ts";
+import { baselineJev } from "../helpers/baseline-jev.ts";
 
 function mockProvider() {
 	return {
@@ -20,6 +25,7 @@ describe("Finder tag tools", () => {
 		const details = {
 			status: "ok",
 			colorSource: "file-suffix",
+			failed: [],
 			tags: [{ name: "Project", count: 2, colors: [0, 7] }],
 		} satisfies Awaited<ReturnType<FinderTagsProvider["listTags"]>>;
 		provider.listTags.mockResolvedValue(details);
@@ -27,6 +33,12 @@ describe("Finder tag tools", () => {
 		expect(tool.name).toBe("finder_tags_list");
 		expect((await tool.execute("list", { scope: "/docs" })).details).toEqual(details);
 		expect(provider.listTags.mock.calls).toEqual([[{ scope: "/docs" }]]);
+		const partial = { ...details, failed: [{ path: "/denied", reason: "EACCES" }] };
+		provider.listTags.mockResolvedValue(partial);
+		expect((await tool.execute("partial", {})).details).toEqual(partial);
+		const error = new Error("/denied: EACCES");
+		provider.listTags.mockRejectedValue(error);
+		await expect(tool.execute("failed", {})).rejects.toBe(error);
 	});
 
 	it("forwards search options and preserves truncation", async () => {
@@ -60,7 +72,7 @@ describe("Finder tag tools", () => {
 		let remote = true;
 		const tool = createFinderTagsAssignTool(provider, { isRemoteSession: () => remote });
 		expect(tool.name).toBe("finder_tags_assign");
-		const request = { paths: ["/a", "/b", "/c"], tags: ["Project"] };
+		const request = { paths: ["/a", "/b", "/c"], tags: ["Project"], color: 7 };
 		const blocked = await tool.execute("blocked", request);
 		expect(blocked.details).toEqual({ status: "blocked", reason: "remote-session" });
 		expect(blocked.isError).toBe(true);
@@ -68,6 +80,46 @@ describe("Finder tag tools", () => {
 		remote = false;
 		expect((await tool.execute("allowed", request)).details).toEqual(details);
 		expect(provider.assignTags.mock.calls).toEqual([[request]]);
+	});
+
+	it.runIf(process.platform === "darwin").each([
+		["local", {}, true],
+		["Discord", { discordRemote: true }, false],
+		["Telegram", { telegram: true }, false],
+		["empty extensions", { piExtensionPaths: [] }, false],
+		["extensions", { piExtensionPaths: ["/tmp/fake-ext.ts"] }, false],
+	] as const)("enforces the assignment boundary in %s sessions", async (_label, options, allowed) => {
+		const root = mkdtempSync(join(tmpdir(), "finder-agent-"));
+		try {
+			const provider = mockProvider();
+			const local = { status: "ok" as const, ok: ["/a"], unchanged: [], failed: [] };
+			provider.assignTags.mockResolvedValue(local);
+			const agent = new AutoRAGAgent({
+				workspacePath: root,
+				searchPaths: [root],
+				finderTagsProvider: provider,
+				memoryPath: join(root, "memory.json"),
+				persistPiSessions: false,
+				jev: baselineJev(),
+				minSync: { autoInstall: false },
+				...options,
+			});
+			const tools = (agent as unknown as { tools: ReturnType<typeof createFinderTagsAssignTool>[] }).tools;
+			const tool = tools.find((entry) => entry.name === "finder_tags_assign");
+			const outcome = await tool?.execute("assign", { paths: ["/a"], tags: ["A"] });
+			expect(outcome?.details).toEqual(allowed ? local : { status: "blocked", reason: "remote-session" });
+			expect(provider.assignTags).toHaveBeenCalledTimes(allowed ? 1 : 0);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it.each([-1, 1.5, 8])("rejects color %i before calling the provider", async (color) => {
+		const provider = mockProvider();
+		await expect(
+			createFinderTagsAssignTool(provider).execute("assign", { paths: ["/a"], tags: ["A"], color }),
+		).rejects.toThrow(TypeError);
+		expect(provider.assignTags).not.toHaveBeenCalled();
 	});
 
 	it("propagates platform unavailability for every operation", async () => {

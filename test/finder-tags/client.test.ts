@@ -20,6 +20,7 @@ interface FakeFile {
 	listError?: string;
 	readError?: string;
 	symlink?: boolean;
+	directory?: boolean;
 }
 
 interface Call {
@@ -58,6 +59,8 @@ function fromHex(hex: string): Uint8Array {
 function result(stdout: Uint8Array | string = "", stderr = "", exitCode = 0) {
 	return { stdout: typeof stdout === "string" ? encoder.encode(stdout) : stdout, stderr, exitCode };
 }
+
+const nul = (paths: string[]) => result(paths.map((path) => `${path}\0`).join(""));
 
 function fileWithTags(tags: unknown, extra: Partial<FakeFile> = {}): FakeFile {
 	return {
@@ -124,7 +127,7 @@ function createHarness(
 		lstatCalls.push(path);
 		const file = files[path];
 		if (!file) throw new Error(`ENOENT: no such file or directory, lstat '${path}'`);
-		return { isSymbolicLink: () => file.symlink === true };
+		return { isSymbolicLink: () => file.symlink === true, isDirectory: () => file.directory === true };
 	};
 	const client = new FinderTagsClient({ platform: "darwin", runner, lstat });
 	const writes = () => calls.filter((call) => call.executable === XATTR_EXECUTABLE && call.args[0] === "-w");
@@ -328,12 +331,44 @@ describe("FinderTagsClient.assignTags", () => {
 		const harness = createHarness(files);
 		const outcome = await harness.client.assignTags({
 			paths: Array.from({ length: MAX_PATHS_PER_CALL }, (_, index) =>
-				index % 2 === 0 ? "/qa/a.txt" : "/qa/./sub/../a.txt",
+				index % 2 === 0 ? "/qa/a.txt" : "/qa//./a.txt",
 			),
 			tags: ["New"],
 		});
 		expect(outcome).toEqual({ status: "ok", ok: ["/qa/a.txt"], unchanged: [], failed: [] });
 		expect(harness.lstatCalls).toEqual(["/qa/a.txt"]);
+		expect(harness.writes()).toHaveLength(1);
+	});
+
+	it("rejects traversal before inspecting the path while handling other targets", async () => {
+		const invalid = "/Users/me/missing/../a.txt";
+		const harness = createHarness({ "/valid": fileWithoutTags() });
+		const failure = { path: invalid, reason: `Refusing path with parent traversal (..): ${invalid}` };
+		expect(await harness.client.assignTags({ paths: [invalid], tags: ["A"] })).toMatchObject({ failed: [failure] });
+		expect(harness.calls).toHaveLength(0);
+		expect(harness.lstatCalls).toHaveLength(0);
+		expect(await harness.client.assignTags({ paths: [invalid, "/valid"], tags: ["A"] })).toEqual({
+			status: "ok",
+			ok: ["/valid"],
+			unchanged: [],
+			failed: [failure],
+		});
+	});
+
+	it("preserves existing suffixes and applies color only to additions", async () => {
+		const original = [`${"이사".normalize("NFD")}\n3`, "Plain"];
+		const file = fileWithTags(original);
+		const harness = createHarness({ "/a": file });
+		const request = { paths: ["/a"], tags: ["이사", "plain"], color: 0 } as const;
+		for (const color of [-1, 0.5, 8]) {
+			await expect(harness.client.assignTags({ ...request, color: color as 0 })).rejects.toThrow(TypeError);
+		}
+		expect(harness.calls).toHaveLength(0);
+		expect(harness.lstatCalls).toHaveLength(0);
+		expect(await harness.client.assignTags(request)).toMatchObject({ unchanged: ["/a"] });
+		expect(harness.writes()).toHaveLength(0);
+		await harness.client.assignTags({ ...request, tags: ["New"] });
+		expect(storedTags(file)).toEqual([...original, "New\n0"]);
 		expect(harness.writes()).toHaveLength(1);
 	});
 
@@ -375,8 +410,6 @@ describe("FinderTagsClient.assignTags", () => {
 });
 
 describe("FinderTagsClient.searchTags", () => {
-	const nul = (paths: string[]) => result(paths.map((path) => `${path}\0`).join(""));
-
 	it("searches the default Spotlight scope with an any-match predicate", async () => {
 		const harness = createHarness({}, () => nul(["/Users/me/a.txt", "/Users/me/b"]));
 		const outcome = await harness.client.searchTags({ tags: ["Move", 'x"*'] });
@@ -391,7 +424,7 @@ describe("FinderTagsClient.searchTags", () => {
 	});
 
 	it("narrows with -onlyin as a separate argument and applies kind and match", async () => {
-		const harness = createHarness({}, () => nul([]));
+		const harness = createHarness({ "/Users/me/Docs": fileWithoutTags({ directory: true }) }, () => nul([]));
 		await harness.client.searchTags({ tags: ["A", "B"], match: "all", kind: "folders", scope: "/Users/me/Docs/" });
 		await harness.client.searchTags({ tags: ["A"], kind: "files", scope: "/Users/me/Docs" });
 		expect(harness.calls.map((call) => call.args)).toEqual([
@@ -406,7 +439,9 @@ describe("FinderTagsClient.searchTags", () => {
 	});
 
 	it("does not retry globally when a scoped search fails", async () => {
-		const harness = createHarness({}, () => result("", "mdfind: scope unavailable", 1));
+		const harness = createHarness({ "/Volumes/Gone": fileWithoutTags({ directory: true }) }, () =>
+			result("", "mdfind: scope unavailable", 1),
+		);
 		await expect(harness.client.searchTags({ tags: ["A"], scope: "/Volumes/Gone" })).rejects.toThrow(
 			"mdfind: scope unavailable",
 		);
@@ -455,9 +490,10 @@ describe("FinderTagsClient.searchTags", () => {
 describe("FinderTagsClient.listTags", () => {
 	it("aggregates tag names, unique path counts and suffix colors within a scope", async () => {
 		const files = {
+			"/s": fileWithoutTags({ directory: true }),
 			"/s/a.txt": fileWithTags(["Move\n4", "이사\n6", "Plain"]),
 			"/s/b.txt": fileWithTags(["move\n2", "MOVE\n4", "Zero\n0"]),
-			"/s/c.txt": fileWithTags(["이사"]),
+			"/s/c.txt": fileWithTags(["이사".normalize("NFD")]),
 			"/s/bad.txt": fileWithTags([1]),
 		};
 		const harness = createHarness(files, () => result("/s/a.txt\0/s/b.txt\0/s/c.txt\0/s/a.txt\0/s/bad.txt\0"));
@@ -465,6 +501,7 @@ describe("FinderTagsClient.listTags", () => {
 		expect(outcome).toEqual({
 			status: "ok",
 			colorSource: "file-suffix",
+			failed: [],
 			tags: [
 				{ name: "Move", count: 2, colors: [2, 4] },
 				{ name: "이사", count: 2, colors: [6] },
@@ -480,11 +517,42 @@ describe("FinderTagsClient.listTags", () => {
 		expect(harness.writes()).toEqual([]);
 	});
 
+	it.each(["/d/missing/../a", "/missing", "/file"])("rejects invalid scope %s before mdfind", async (scope) => {
+		const harness = createHarness({ "/file": fileWithoutTags() });
+		await expect(harness.client.listTags({ scope })).rejects.toThrow(scope.includes("..") ? TypeError : Error);
+		await expect(harness.client.searchTags({ scope, tags: ["A"] })).rejects.toThrow(
+			scope.includes("..") ? TypeError : Error,
+		);
+		expect(harness.calls).toHaveLength(0);
+	});
+
+	it("returns partial read failures and throws when every read fails", async () => {
+		const files = {
+			"/a": fileWithTags(["A"]),
+			"/denied": fileWithTags([], { readError: "EACCES" }),
+			"/bad": fileWithTags({}),
+		};
+		const paths = ["/a", "/denied", "/bad"];
+		const harness = createHarness(files, () => nul(paths));
+		expect(await harness.client.listTags()).toEqual({
+			status: "ok",
+			colorSource: "file-suffix",
+			tags: [{ name: "A", count: 1, colors: [] }],
+			failed: [
+				{ path: "/denied", reason: "/usr/bin/xattr exited with code 1: EACCES" },
+				{ path: "/bad", reason: "Expected a Finder tag array" },
+			],
+		});
+		paths.shift();
+		await expect(harness.client.listTags()).rejects.toThrow(/\/denied.*EACCES/);
+	});
+
 	it("uses the default Spotlight scope when scope is omitted", async () => {
 		const harness = createHarness({}, () => result());
 		await expect(harness.client.listTags({})).resolves.toEqual({
 			status: "ok",
 			colorSource: "file-suffix",
+			failed: [],
 			tags: [],
 		});
 		expect(harness.calls.map((call) => call.args)).toEqual([["-0", 'kMDItemUserTags == "*"']]);
