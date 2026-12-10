@@ -266,7 +266,8 @@ describe("locateCell row and caption labels", () => {
 		const regions = page(
 			line(112, ["2025년", 260], ["2026년", 330]),
 			line(130, ["부", 70], ["산", 95], ["1,390", 260], ["1,426", 330]),
-			line(144, ["대", 70], ["전", 95], ["7,673", 260], ["7,702", 330]),
+			line(144, ["울", 70], ["산", 95], ["1,201", 260], ["1,426", 330]),
+			line(158, ["대", 70], ["전", 95], ["7,673", 260], ["7,702", 330]),
 		);
 		const located = locateCell(regions, propose("1,426", ["부산"]), "2026년 부산 출생아 수는?");
 		expect(located.found && located.rowLabel).toBe("부 산");
@@ -421,6 +422,44 @@ describe("locateCell table structure", () => {
 		);
 		expect(locateCell(centred, propose("1,426", ["서울특별시"]), "2026년 서울특별시 출생아 수는?")).toEqual(ABSTAIN);
 		expect(locateCell(centred, propose("1,426", ["대전"]), "2026년 대전 출생아 수는?").found).toBe(true);
+	});
+
+	it("widens a centred header to the table edge, and never over a column another header heads", () => {
+		const months = line(112, ["5월", 190], ["6월", 260], ["7월", 330], ["8월", 400], ["9월", 470]);
+		const rows = [
+			row(130, "첫째아", "61.0", "62.1", "63.4", "62.8", "63.9"),
+			row(144, "둘째아", "31.0", "30.2", "29.9", "30.1", "29.8"),
+		];
+		const oneYear = page(line(100, ["2026년", 330]), months, ...rows);
+		const edge = locateCell(oneYear, propose("61.0", ["첫째아"]), "2026년 5월 첫째아 구성비는?");
+		expect(edge.found && edge.columnLabel).toBe("2026년 5월");
+		const threeYears = page(line(100, ["2024년", 225], ["2025년", 330], ["2026년", 435]), months, ...rows);
+		const located = locateCell(threeYears, propose("62.1", ["첫째아"]), "2024년 6월 첫째아 구성비는?");
+		expect(located.found && located.columnLabel).toBe("2024년 6월");
+		expect(locateCell(threeYears, propose("62.1", ["첫째아"]), "2025년 6월 첫째아 구성비는?")).toEqual(ABSTAIN);
+	});
+
+	it("does not look for a name in the rows of a table printed above", () => {
+		const below = page(line(98, ["사망자", 80], ["358", 260], ["363", 330]), ...MONTHS);
+		expect(locateCell(below, propose("63.4", ["첫째아", "사망자"]), "8월 첫째아 사망자는?")).toEqual(ABSTAIN);
+	});
+
+	it("reads a one-syllable group label on the first row without looking above the table", () => {
+		const fromTop = page(
+			line(130, ["남", 40], ["25-29세", 110], ["25.0", 260], ["26.3", 330]),
+			line(144, ["30-34세", 110], ["53.6", 260], ["57.1", 330]),
+		);
+		expect(locateCell(fromTop, propose("57.1", ["30-34세"]), "30-34세 혼인율은?")).toEqual(ABSTAIN);
+	});
+
+	it("takes labels that start at the same indent as siblings, however unevenly they are set", () => {
+		const uneven = page(
+			line(112, ["2025년", 260], ["2026년", 330]),
+			line(130, ["서울", 79], ["9,120", 260], ["9,300", 330]),
+			line(144, ["대전", 80], ["1,390", 260], ["1,426", 330]),
+		);
+		const located = locateCell(uneven, propose("1,426", ["대전"]), "2026년 대전 출생아 수는?");
+		expect(located.found && located.rowLabel).toBe("대전");
 	});
 
 	it("looks for a name in the caption above the table as well", () => {
