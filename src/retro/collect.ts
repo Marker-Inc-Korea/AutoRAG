@@ -25,6 +25,8 @@ export const DEFAULT_RETRO_PROBE_TOP_K = 20;
 
 export const DEFAULT_RETRO_PERIOD_EVIDENCE_LIMIT = 30;
 
+export const DEFAULT_RETRO_PROBE_CONCURRENCY = 4;
+
 export type RetroRetriever = (
 	query: string,
 	options: RetrievalOptions,
@@ -63,6 +65,7 @@ export interface CollectRetroEvidenceInput {
 	readonly probes?: readonly string[];
 	readonly probeTopK?: number;
 	readonly periodEvidenceLimit?: number;
+	readonly probeConcurrency?: number;
 	readonly scope?: string;
 	readonly signal?: AbortSignal;
 	readonly onPeriod?: (period: RetroPeriod, index: number) => void;
@@ -79,7 +82,24 @@ function diagnosticKey(diagnostic: RetrievalDiagnostic): string {
 }
 
 function unsearchedKey(entry: RetrievalUnsearchedSurface): string {
-	return `${entry.surface}\u0000${entry.reason}`;
+	return `${entry.surface}\u0000${[...entry.methods].sort().join(",")}`;
+}
+
+async function mapWithConcurrency<T, R>(
+	items: readonly T[],
+	limit: number,
+	task: (item: T) => Promise<R>,
+): Promise<R[]> {
+	const results = new Array<R>(items.length);
+	let next = 0;
+	const worker = async (): Promise<void> => {
+		while (next < items.length) {
+			const index = next++;
+			results[index] = await task(items[index] as T);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+	return results;
 }
 
 function evidenceKey(result: RetrievalResult): string {
@@ -90,6 +110,7 @@ export async function collectRetroEvidence(input: CollectRetroEvidenceInput): Pr
 	const probes = input.probes ?? DEFAULT_RETRO_PROBES;
 	const probeTopK = input.probeTopK ?? DEFAULT_RETRO_PROBE_TOP_K;
 	const limit = input.periodEvidenceLimit ?? DEFAULT_RETRO_PERIOD_EVIDENCE_LIMIT;
+	const concurrency = input.probeConcurrency ?? DEFAULT_RETRO_PROBE_CONCURRENCY;
 	const diagnostics = new Map<string, RetrievalDiagnostic>();
 	const unsearched = new Map<string, RetrievalUnsearchedSurface>();
 	const periods: RetroPeriodEvidence[] = [];
@@ -99,17 +120,22 @@ export async function collectRetroEvidence(input: CollectRetroEvidenceInput): Pr
 		input.onPeriod?.(period, index);
 		const candidates = new Map<string, Candidate>();
 		let untimed = 0;
-		for (const probe of probes) {
+		const responses = await mapWithConcurrency(probes, concurrency, (probe) => {
 			input.signal?.throwIfAborted();
-			const response = await input.retrieve(probe, {
+			return input.retrieve(probe, {
 				topK: probeTopK,
 				since: period.since,
 				until: period.until,
 				...(input.scope === undefined ? {} : { scope: input.scope }),
 				...(input.signal === undefined ? {} : { signal: input.signal }),
 			});
+		});
+		for (const response of responses) {
 			for (const diagnostic of response.diagnostics) diagnostics.set(diagnosticKey(diagnostic), diagnostic);
-			for (const entry of response.unsearched) unsearched.set(unsearchedKey(entry), entry);
+			for (const entry of response.unsearched) {
+				const key = unsearchedKey(entry);
+				if (!unsearched.has(key)) unsearched.set(key, entry);
+			}
 			untimed = Math.max(untimed, response.window?.untimed ?? 0);
 			for (const result of response.results) {
 				const timeMs = resultTimeMs(result);

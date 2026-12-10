@@ -148,13 +148,19 @@ export function renderRetroMarkdown(report: RetroReport): string {
 	}
 
 	const untimed = report.periods.reduce((count, period) => count + period.untimed, 0);
-	if (report.unsearched.length > 0 || untimed > 0) {
+	const droppedHighlights = report.periods.reduce((count, period) => count + period.droppedHighlights, 0);
+	if (report.unsearched.length > 0 || untimed > 0 || droppedHighlights > 0) {
 		lines.push("## Coverage", "");
 		for (const entry of report.unsearched) {
 			lines.push(`- Not searched: ${entry.surface} (${entry.methods.join(", ")}): ${entry.reason}`);
 		}
 		if (untimed > 0)
 			lines.push(`- ${untimed} undated result(s) were excluded because they could not be placed on the timeline.`);
+		if (droppedHighlights > 0) {
+			lines.push(
+				`- ${droppedHighlights} model highlight(s) were dropped because they cited no collected evidence or exceeded the per-period limit.`,
+			);
+		}
 		lines.push("");
 	}
 	return `${lines.join("\n").trimEnd()}\n`;

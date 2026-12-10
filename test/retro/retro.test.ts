@@ -171,6 +171,42 @@ describe("collectRetroEvidence", () => {
 		expect(collection.periods[0].untimed).toBe(1);
 	});
 
+	it("runs a period's probes concurrently up to the limit and keeps results independent of completion order", async () => {
+		let active = 0;
+		let peak = 0;
+		const retrieve: RetroRetriever = async (query) => {
+			active++;
+			peak = Math.max(peak, active);
+			await new Promise((resolve) => setTimeout(resolve, query === "a" ? 20 : 1));
+			active--;
+			return {
+				results: [result(query, local(2026, 1, query === "a" ? 2 : 3), 1)],
+				diagnostics: [],
+				unsearched: [],
+			};
+		};
+		const collection = await collectRetroEvidence({
+			retrieve,
+			periods: periods.slice(0, 1),
+			probes: ["a", "b", "c", "d", "e"],
+			probeConcurrency: 3,
+		});
+		expect(peak).toBe(3);
+		expect(collection.periods[0].evidence.map((item) => item.id)).toEqual(["a", "b", "c", "d", "e"]);
+	});
+
+	it("keeps one unsearched entry per surface and methods even when the reason text differs", async () => {
+		let call = 0;
+		const retrieve: RetroRetriever = async () => ({
+			results: [],
+			diagnostics: [],
+			unsearched: [{ surface: "notion", methods: ["notion-fts"], reason: `${++call} of ${call} excluded` }],
+		});
+		const collection = await collectRetroEvidence({ retrieve, periods, probes: ["a", "b", "c"] });
+		expect(collection.unsearched).toHaveLength(1);
+		expect(collection.unsearched[0]?.surface).toBe("notion");
+	});
+
 	it("dedupes diagnostics and unsearched surfaces across calls", async () => {
 		const retrieve: RetroRetriever = async () => ({
 			results: [],
@@ -197,6 +233,17 @@ describe("parseRetroHighlights", () => {
 		]);
 		expect(parsed.droppedCitations).toBe(1);
 		expect(parsed.droppedHighlights).toBe(0);
+	});
+
+	it("accepts citations as numbers, upper case ids, and comma-joined strings", () => {
+		const parsed = parseRetroHighlights(
+			'{"highlights":[{"text":"A","evidence":[1]},{"text":"B","evidence":"E2, e1"}]}',
+			refs,
+		);
+		expect(parsed.highlights).toEqual([
+			{ text: "A", citations: ["e1"] },
+			{ text: "B", citations: ["e2", "e1"] },
+		]);
 	});
 
 	it("drops highlights without any supported citation", () => {

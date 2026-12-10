@@ -59,10 +59,16 @@ function rawHighlights(value: unknown): unknown[] {
 	return Array.isArray(list) ? list : [];
 }
 
+function refsIn(value: unknown): string[] {
+	if (typeof value === "number" && Number.isInteger(value) && value > 0) return [`e${value}`];
+	if (typeof value !== "string") return [];
+	return [...value.matchAll(/\be?(\d+)\b/giu)].map((match) => `e${match[1]}`);
+}
+
 function citationsOf(entry: object): string[] {
 	const raw = "evidence" in entry ? (entry as { evidence: unknown }).evidence : undefined;
-	if (!Array.isArray(raw)) return [];
-	return raw.filter((ref): ref is string => typeof ref === "string").map((ref) => ref.trim().replace(/^\[|\]$/gu, ""));
+	const values = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
+	return values.flatMap(refsIn);
 }
 
 export function parseRetroHighlights(text: string, validRefs: ReadonlySet<string>): RetroPeriodSummary {
