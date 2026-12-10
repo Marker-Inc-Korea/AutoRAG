@@ -594,8 +594,12 @@ export function createChatAudioTranscriber(options: ChatAudioTranscriberOptions)
 			readonly choices?: readonly { readonly message?: { readonly content?: unknown } }[];
 		};
 		const content = payload.choices?.[0]?.message?.content;
-		const text = typeof content === "string" ? content.trim() : "";
-		return { text };
+		if (typeof content !== "string") {
+			throw new Error(
+				"Audio transcription failed: malformed transcription response (expected choices[0].message.content to be a string).",
+			);
+		}
+		return { text: content.trim() };
 	};
 }
 

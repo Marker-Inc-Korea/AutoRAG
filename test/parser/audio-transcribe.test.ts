@@ -176,18 +176,31 @@ describe("chat audio transcriber (Alibaba Model Studio)", () => {
 		expect(content[1]?.type).toBe("text");
 	});
 
-	it("returns empty text when message content is missing or not a string", async () => {
+	it("throws when the response structure is malformed", async () => {
 		for (const payload of [{}, { choices: [{ message: { content: 42 } }] }, { choices: [] }]) {
 			const fetchMock = vi.fn(async () => new Response(JSON.stringify(payload), { status: 200 }));
 			const transcriber = createChatAudioTranscriber({
 				baseUrl: alibabaBaseUrl,
 				fetchImpl: fetchMock as unknown as typeof fetch,
 			});
-			const out = await transcriber({ audio: new Uint8Array([1]), fileName: "seg-0.wav", mimeType: "audio/wav" });
-			expect(out).toEqual({ text: "" });
+			await expect(
+				transcriber({ audio: new Uint8Array([1]), fileName: "seg-0.wav", mimeType: "audio/wav" }),
+			).rejects.toThrow("malformed transcription response");
 			const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
 			expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
 		}
+	});
+
+	it("treats a whitespace-only string content as silence", async () => {
+		const fetchMock = vi.fn(
+			async () => new Response(JSON.stringify({ choices: [{ message: { content: "   " } }] }), { status: 200 }),
+		);
+		const transcriber = createChatAudioTranscriber({
+			baseUrl: alibabaBaseUrl,
+			fetchImpl: fetchMock as unknown as typeof fetch,
+		});
+		const out = await transcriber({ audio: new Uint8Array([1]), fileName: "seg-0.wav", mimeType: "audio/wav" });
+		expect(out).toEqual({ text: "" });
 	});
 
 	it("throws when the upstream returns a non-2xx response", async () => {
