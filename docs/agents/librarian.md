@@ -133,7 +133,7 @@ are not registered.
 | --- | --- | --- |
 | `bash` | `command` | Filesystem discovery and document reading with real paths (`ls`, `find`, `cat`); in local sessions it also performs user-requested file organization. Recursive `grep`/`rg` over a whole search root belongs to the `grep` tool below, not `bash`. |
 | `grep` | `pattern`, `path?`, `glob?`, `ignoreCase?`, `literal?`, `context?`, `limit?` | Exact-string and regex search. Inside configured search folders it searches the [parsed markdown mirrors](#parsed-mirror-grep-and-read) instead of the originals (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML); with a datasource virtual path (`/<datasourceId>` such as `/wombat`, `/mailcrawl`, `/telegram`, `/slack`, `/discord`, `/kakao`, `/obsidian`, `/notion`, or `/datasources`) it runs exact-match grep directly over parsed datasource mirrors or read-only SQLite archives; elsewhere it is Pi's plain `grep`. |
-| `read` | `path`, `offset?`, `limit?`, `start?`, `duration?`, `frames?` | Read a file. For parsed document formats (and anything under a cloud folder) inside the search folders it reads the parsed markdown mirror; for a video (`.mp4 .m4v .mov .mkv .webm`) it returns still frames of one time range as images (see [Reading a video](#reading-a-video)); for an audio file (`.mp3 .m4a .wav .flac .ogg .opus .aac`) it returns the length and a note that audio cannot be played, never the bytes; everything else is Pi's plain `read`. |
+| `read` | `path`, `offset?`, `limit?`, `start?`, `duration?`, `frames?` | Read a file. For parsed document formats (and anything under a cloud folder) inside the search folders it reads the parsed markdown mirror; for a video (`.mp4 .m4v .mov .mkv .webm`) it returns still frames of one time range as images (see [Reading a video](#reading-a-video)); for an audio file (`.mp3 .m4a .wav .flac .ogg .opus .aac`) it returns the length and a note that audio cannot be played, never the bytes; everything else is Pi's plain `read`. `path` may end in `#page=N` or `#section=<URL-encoded heading>` (see [Parsed-mirror `grep` and `read`](#parsed-mirror-grep-and-read)). |
 | `write` | `path`, `content` | Create or save a file in a local session. |
 | `edit` | `path`, old/new text | Update or replace an existing file in a local session. |
 | `search_all_documents` | `query`, `topK?`, `scope?`, `since?`, `until?` | Fan out across every configured retrieval method and merge/rank candidates. |
@@ -188,7 +188,9 @@ Local retrieval sources are absolute filesystem paths and may be read with `bash
 the returned path. Datasource retrieval sources use slash-prefixed virtual identifiers such as
 `/kakao/...`, `/mailcrawl/...`, `/slack/...`, `/discord/...`, and `/github/...`; they are not OS
 paths and must never be passed to `cd`, `cat`, or other filesystem tools — search them through the
-connection's `search_datasource_<id>` tool.
+connection's `search_datasource_<id>` tool. The one exception is `read` on a single Slack message
+address (`/slack/<instance>/chunks/<id>`), which returns that whole message with an `[eN]` evidence
+id; `bash` never takes any of these identifiers.
 
 ### Parsed-mirror `grep` and `read`
 
@@ -208,6 +210,11 @@ no path for `grep`):
 - **`read` continues where `grep` stopped.** `read` on the original path with `offset=L#` returns
   the same parsed lines, with the page/section header. Line numbers are parsed-markdown lines, not
   lines of the original file.
+- **`read` opens a page or a section.** `report.pdf#page=4` opens page 4 when the parser measured
+  pages; `note.md#section=<URL-encoded heading>` opens the first matching heading up to the next
+  heading of any level. An explicit `offset` overrides the fragment. When the page or section cannot
+  be found, the file opens from the start with a notice. A real file whose name contains the fragment
+  wins.
 - **No cloud downloads.** The mirror is a local file, so neither tool hydrates an online-only
   placeholder. `read` serves the mirror for any file inside a cloud folder.
 - **Never stale without saying so.** A plain-text file edited after the last refresh is searched and

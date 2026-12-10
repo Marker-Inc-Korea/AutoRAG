@@ -61,6 +61,7 @@ Slack is a local workspace/channel/thread archive plus FTS5, owned by slacrawl. 
 - One method per connection. With a sidecar (the default) it is `slack-hybrid` (BM25 over the read-only sidecar plus semantic, fused with reciprocal rank fusion), falling back to the sidecar's BM25 and only then to the CLI-backed `slack-fts`. Without the sidecar, only `slack-fts` is registered.
 - `channels.ids` / `channels.names` filter in the sidecar's SQL, so excluded chats are never searched, embedded, or stored. See [Hybrid search for chat archives](./chat-hybrid-search.md).
 - `scope` narrows results; a time window is applied natively in the sidecar's SQL before the `topK` cut. See [Search semantics](./search-semantics.md).
+- `read` (TUI and `autorag.read`) opens one `/slack/<instance>/chunks/<id>` source in full, untruncated. It scans the archive through the sidecar, so it needs the sidecar on, and a deleted message, another workspace, or a channel the filter excludes does not open.
 
 ## Troubleshooting
 

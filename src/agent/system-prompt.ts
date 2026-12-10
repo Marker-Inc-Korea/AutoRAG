@@ -141,7 +141,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 			`- **Truthfulness & recency**: never fabricate claims or sources. When sources conflict, treat the freshest (most recent) information as authoritative.\n` +
 			discoveryLine +
 			parsedMirrorLine +
-			`- **Virtual datasource paths**: slash-prefixed ids like \`/kakao/...\`, \`/mailcrawl/...\`, \`/slack/...\`, \`/discord/...\`, \`/github/...\` are virtual datasource identifiers, not OS paths — never pass them to \`bash\` or \`read\`; query them with exact-match \`grep\` (\`path="/<id>"\` or \`path="/datasources"\`), their \`search_datasource_<id>\` tool, or \`search_all_documents\`.\n` +
+			`- **Virtual datasource paths**: slash-prefixed ids like \`/kakao/...\`, \`/mailcrawl/...\`, \`/slack/...\`, \`/discord/...\`, \`/github/...\` are virtual datasource identifiers, not OS paths — never pass them to \`bash\`, and pass them to \`read\` only for one Slack message address (\`/slack/<instance>/chunks/<id>\`, which \`read\` returns in full); query them with exact-match \`grep\` (\`path="/<id>"\` or \`path="/datasources"\`), their \`search_datasource_<id>\` tool, or \`search_all_documents\`.\n` +
 			calcLine +
 			webLine +
 			convertLine +

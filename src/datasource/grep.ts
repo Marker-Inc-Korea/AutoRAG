@@ -706,6 +706,26 @@ export async function grepDatasourceSkills(
 	return { hits, limitReached, searchedDatasources };
 }
 
+const SLACK_MESSAGE_ADDRESS = /^\/[^/]+\/[^/]+\/chunks\/[^/]+$/u;
+
+export async function readSlackMessage(
+	path: string,
+	skills: readonly DatasourceSkill[],
+): Promise<DatasourceGrepHit | null | undefined> {
+	const target = resolveDatasourceGrepTarget(path, skills);
+	if (target?.kind !== "single" || target.skill.describe().type !== "slack-archive") return undefined;
+	if (!SLACK_MESSAGE_ADDRESS.test(target.scope)) return null;
+	const everyLine = await target.skill.grep?.("^", {
+		scope: target.scope,
+		limit: Number.MAX_SAFE_INTEGER,
+		maxPerSource: Number.MAX_SAFE_INTEGER,
+	});
+	const lines = (everyLine ?? []).filter((hit) => hit.source === target.scope);
+	const [first] = lines;
+	if (first === undefined) return null;
+	return { ...first, content: lines.map((hit) => hit.content).join("\n"), lineNumber: 1, lineEnd: lines.length };
+}
+
 export interface FormattedDatasourceGrepResult {
 	readonly output: string;
 	readonly matchCount: number;

@@ -163,7 +163,7 @@ const readInput = z
 			.trim()
 			.min(1)
 			.describe(
-				"File path to read (absolute path, path relative to a configured search root, or unique filename). Reads AutoRAG's pre-parsed markdown mirror for PDF/Office/HWP/EML documents.",
+				"File path to read (absolute path, path relative to a configured search root, or unique filename), optionally suffixed with `#page=N` or `#section=<url-encoded heading>`. Reads AutoRAG's pre-parsed markdown mirror for PDF/Office/HWP/EML documents. A Slack message address like `/slack/<instance>/chunks/<id>` is also accepted and returns that message.",
 			),
 		offset: z
 			.number()
@@ -650,7 +650,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Read Parsed Document Mirror",
 				description:
-					"Read line slices from AutoRAG's pre-parsed markdown mirror for PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, and indexed text files (or plain UTF-8 text files inside configured roots) with page/section locations and `L#` line numbers matching `autorag.grep`. Use `offset` and `limit` to inspect complete tables, clauses, or sections cleanly without reading raw PDF binaries.",
+					"Read line slices from AutoRAG's pre-parsed markdown mirror for PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, and indexed text files (or plain UTF-8 text files inside configured roots) with page/section locations and `L#` line numbers matching `autorag.grep`. Use `offset` and `limit` to inspect complete tables, clauses, or sections cleanly without reading raw PDF binaries. A `#page=N` or `#section=<url-encoded heading>` suffix opens that page or heading; when it cannot be located the slice starts at line 1 and a `notice` field reports it. A Slack message address (`/slack/<instance>/chunks/<id>`) returned by `autorag.search` opens that single message in full.",
 				inputSchema: readInput,
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -659,6 +659,12 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				try {
 					const response = executeMcpRead(lite, { path, offset, limit, visual });
 					if (!response.ok) {
+						const message = await lite.readSlackMessage(path);
+						if (message !== undefined) {
+							return message === null
+								? toolError("file-not-found", `No readable Slack message at "${path}".`, { path })
+								: jsonResult({ ok: true, ...message });
+						}
 						return toolError(response.errorCode, response.message, response.extra ?? {});
 					}
 					return jsonResult(response);

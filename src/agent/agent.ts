@@ -15,8 +15,14 @@ import {
 	resolveFileeOptions,
 } from "../convert/index.ts";
 import { mapDatasourceDiagnostics } from "../datasource/diagnostics.ts";
+import { readSlackMessage } from "../datasource/grep.ts";
 import { type DatasourceRetryOptions, indexWithRetry } from "../datasource/retry.ts";
-import type { DatasourceIndexResult, DatasourceSkill, SearchFilterSpec } from "../datasource/types.ts";
+import type {
+	DatasourceGrepHit,
+	DatasourceIndexResult,
+	DatasourceSkill,
+	SearchFilterSpec,
+} from "../datasource/types.ts";
 import {
 	DupeyCliError,
 	type DupeyCliOptions,
@@ -3345,6 +3351,10 @@ export class AutoRAGAgent {
 			});
 		}
 		return specs;
+	}
+
+	readSlackMessage(path: string): Promise<DatasourceGrepHit | null | undefined> {
+		return readSlackMessage(path, this.datasourceSkills);
 	}
 
 	/**

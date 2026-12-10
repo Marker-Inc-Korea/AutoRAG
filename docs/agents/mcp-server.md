@@ -122,6 +122,23 @@ config; `autorag.convert.formats` is offered whenever Filee is on. `autorag.repo
 and `autorag.refresh` are omitted in read-only mode. `autorag.convert` is omitted
 in read-only mode too.
 
+### `autorag.read` path forms
+
+`path` accepts a `#page=N` or `#section=<url-encoded heading>` suffix. `#page=` uses the mirror's
+pages sidecar; `#section=` runs from the heading line to the line before the next heading, where
+the first of several identical headings wins and a `#` line inside a fenced code block counts as a
+heading. When the fragment cannot be resolved — unknown page, no pages sidecar, an undecodable
+heading, or `visual: true` — the read starts at line 1 and the response carries a `notice` field
+saying so. A file that really is named with the suffix is read literally instead. A search root
+configured as a symlink is readable only under the configured path; its realpath is out of scope.
+
+`path` also accepts one Slack message address (`/slack/<instance>/chunks/<id>`, as `autorag.search`
+returns it) and answers with that whole message, `label` and `metadata` included.
+It is served from the Slack sidecar, so the sidecar must be on; a deleted message, another
+workspace, and a channel outside `channels.ids` / `channels.names` are `file-not-found`. A local
+path whose first segment happens to match a datasource id still reads the local file. Like search
+results, these addresses work in read-only mode and through a relay.
+
 ### Per-datasource tools
 
 Every integrated datasource connection gets its own search tool, named from the

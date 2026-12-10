@@ -14,11 +14,13 @@ import {
 	formatDatasourceGrepOutput,
 	grepDatasourceSkills,
 	grepDirectoryWithRipgrep,
+	readSlackMessage,
 	resolveDatasourceGrepTarget,
 } from "../../src/datasource/grep.ts";
 import { CRAWLER_DESCRIPTORS } from "../../src/datasource/sidecar/descriptors.ts";
 import { CrawlerSidecar } from "../../src/datasource/sidecar/index.ts";
 import { DiscrawlSkill } from "../../src/datasource/skills/discrawl/skill.ts";
+import { buildDatasourceSkills } from "../../src/datasource/skills/factory.ts";
 import { LazykatokSkill } from "../../src/datasource/skills/lazykatok/skill.ts";
 import { MailcrawlSkill } from "../../src/datasource/skills/mailcrawl/skill.ts";
 import { NotionSkill } from "../../src/datasource/skills/notion/index.ts";
@@ -557,5 +559,119 @@ describe("grep tool integration with virtual datasource paths", () => {
 		expect(hits[0]?.lineNumber).toBe(2);
 		expect(hits[0]?.snippet).toContain("alpha");
 		expect(hits[0]?.snippet).toContain("omega");
+	});
+});
+
+const SLACK_LONG_LINE = `start${"x".repeat(620)}end`;
+const SLACK_MESSAGE = [
+	"first",
+	"",
+	SLACK_LONG_LINE,
+	...Array.from({ length: 30 }, (_, i) => `line ${i}`),
+	"",
+	"끝",
+].join("\r\n");
+const SLACK_MESSAGE_LF = SLACK_MESSAGE.replaceAll("\r\n", "\n");
+const SLACK_LABEL = "workspaces/T1/channels/eng | Alice";
+
+function createSlackDb(dbPath: string): void {
+	const db = new DatabaseSync(dbPath);
+	db.exec(`
+		create table channels (id text primary key, workspace_id text, name text);
+		create table users (id text primary key, name text, real_name text);
+		create table messages (
+			channel_id text not null, ts text not null, workspace_id text not null, user_id text,
+			text text not null, normalized_text text not null, deleted_ts text, primary key (channel_id, ts)
+		);
+		create virtual table message_fts using fts5(message_key unindexed, content);
+		insert into channels values ('C1', 'T1', 'eng'), ('C2', 'T1', 'secret');
+		insert into users values ('U1', 'alice', 'Alice');
+	`);
+	const insert = db.prepare("insert into messages values (?, ?, 'T1', 'U1', ?, ?, ?)");
+	insert.run("C1", "10.000001", SLACK_MESSAGE, SLACK_MESSAGE, null);
+	insert.run("C1", "20.000001", "newer\nmessage", "newer\nmessage", null);
+	insert.run("C1", "30.000001", "deleted", "deleted", "31.000001");
+	insert.run("C2", "40.000001", "private", "private", null);
+	db.close();
+}
+
+describe("read on a Slack message address", () => {
+	const address = "/slack/default/chunks/C1-10-000001";
+	let dbs = 0;
+
+	function slackSkills(connector: Record<string, unknown> = {}): readonly DatasourceSkill[] {
+		dbs += 1;
+		const dbPath = join(root, `slacrawl-${dbs}.db`);
+		createSlackDb(dbPath);
+		return buildDatasourceSkills(
+			{ slack: { connector: { databasePath: dbPath, workspace: "T1", ...connector }, channels: { ids: ["C1"] } } },
+			workspace,
+		).skills;
+	}
+
+	it("returns the complete message for its own address only", async () => {
+		const skills = slackSkills();
+		const hit = await readSlackMessage(address, skills);
+		expect(hit).toMatchObject({
+			source: address,
+			content: SLACK_MESSAGE_LF,
+			lineNumber: 1,
+			lineEnd: 35,
+			label: SLACK_LABEL,
+		});
+		expect(hit?.metadata).toMatchObject({ channelId: "C1", datasourceId: "slack", instanceId: "default" });
+		for (const path of [
+			"/slack/default/chunks/C1-30-000001",
+			"/slack/default/chunks/C2-40-000001",
+			"/slack/default/chunks/C1-99-000001",
+			"/slack/other/chunks/C1-10-000001",
+			"/slack/default",
+			"/slack/default/chunks",
+		]) {
+			expect(await readSlackMessage(path, skills), path).toBeNull();
+		}
+		for (const path of ["/datasources", join(root, "note.md"), "note.md"]) {
+			expect(await readSlackMessage(path, skills), path).toBeUndefined();
+		}
+	});
+
+	it("returns null when the sidecar is off", async () => {
+		expect(await readSlackMessage(address, slackSkills({ sidecar: false }))).toBeNull();
+	});
+
+	it("leaves a non-Slack crawler address unopened", async () => {
+		const tgDb = join(root, "tg-read.db");
+		createTelegramDb(tgDb);
+		const skills = buildDatasourceSkills({ telegram: { connector: { databasePath: tgDb } } }, workspace).skills;
+		expect(await readSlackMessage("/telegram/default/chunks/tg-1", skills)).toBeUndefined();
+	});
+
+	it("opens the message through the read tool and registers it as read evidence", async () => {
+		const ledger = new EvidenceLedger();
+		const tools = new Map<string, ToolDefinition>();
+		createParsedMirrorToolsExtension({
+			workspaceRoot: workspace,
+			searchPaths: [],
+			ledger,
+			datasourceSkills: slackSkills(),
+		})({
+			registerTool: (def: ToolDefinition) => {
+				tools.set(def.name, def);
+			},
+		} as unknown as ExtensionAPI);
+
+		const res = await tools.get("read")!.execute("call-read-slack", { path: address }, undefined, undefined, {
+			cwd: workspace,
+		} as never);
+		const text = res.content.find((c) => c.type === "text")?.text ?? "";
+		expect(text).toBe(`[e1 | ${address} (${SLACK_LABEL})]\n${SLACK_MESSAGE_LF}`);
+		expect(res.structuredContent).toBe(text);
+		expect(ledger.lookup("e1", { allowLocalFiles: false })[0]).toMatchObject({
+			method: "read",
+			source: address,
+			lineNumber: 1,
+			lineEnd: 35,
+			section: SLACK_LABEL,
+		});
 	});
 });
