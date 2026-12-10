@@ -118,6 +118,12 @@ describe("locateCell periods", () => {
 		row(130, "고용률", "0.1", "0.2"),
 		row(144, "(계절조정)", "(0.3)", "(0.4)"),
 	);
+	const sharedTails = page(
+		line(100, ["Amounts a) )", 50]),
+		YEARS,
+		row(130, "상용근로자", "10", "11"),
+		row(144, "임시근로자", "20", "21"),
+	);
 	const outlined = page(YEARS, row(130, "I.숙박·음식", "6.7", "7.1"), row(144, "전체 일자리", "20", "22"));
 	const basic = ["Basic income per share"];
 	const temp = ["임시근로자"];
@@ -223,6 +229,16 @@ describe("locateCell periods", () => {
 		["reads that row otherwise", "고용률 증감은?", "0.1", ["고용률", "증감"], "증감 | 고용률"],
 		["refuses a header inside a longer one the question prints", "고용률 증감률은?", "0.1", ["고용률", "증감"], NO],
 		["reads the longer header", "고용률 증감률은?", "0.2", ["고용률", "증감률"], "증감률 | 고용률"],
+	]);
+	cases(sharedTails, [
+		["refuses a row when the question prints only a part it shares", "2026년 근로자는?", "11", ["상용근로자"], NO],
+		[
+			"keeps a line above the headers out of the row label",
+			"2026년 상용근로자는?",
+			"11",
+			["상용근로자"],
+			"2026년 | 상용근로자",
+		],
 	]);
 	cases(outlined, [
 		["drops an outline mark", "2026년 숙박·음식 일자리는?", "7.1", ["숙박·음식"], "2026년 | I.숙박·음식"],

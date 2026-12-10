@@ -15,6 +15,7 @@ import {
 	prefersAnother,
 	type QuestionWords,
 	questionWords,
+	sharesItsOnlyPrintedPart,
 	sharesPeriod,
 	statedPeriods,
 } from "./cell-labels.ts";
@@ -343,7 +344,8 @@ function readRowLabel(lines: readonly Line[], table: Table, at: number, em: numb
 		labelPhrases(lines[index]!)
 			.slice(0, lines[index]!.dataStart < 0 ? undefined : -1)
 			.filter((phrase) => phrase.x0 < edge - 0.25 * em);
-	for (let index = at - 1; index >= table.top; index--) {
+	const headers = Math.max(table.top - 1, ...table.columns.map((column) => column.leafLine ?? -1));
+	for (let index = at - 1; index > headers; index--) {
 		const found = further(index);
 		if (found.length === 0) continue;
 		const stacked = found.length === 1 && found[0]!.text.length === 1 && index > table.first ? found[0]! : undefined;
@@ -419,6 +421,7 @@ function verifyCell(
 		!prefersAnother(ask.question, ask.identifiers, ownLine, otherRows) &&
 		!prefersAnother(ask.question, ask.identifiers, columnLabel, otherColumns) &&
 		!namesAnother(ask.question, ownLine, otherRows) &&
+		!sharesItsOnlyPrintedPart(ask.question, label.own, otherRows) &&
 		!namesAnother(ask.question, column.chain.at(-1) ?? "", otherColumns) &&
 		isNamedApart(lines, table, at, ask, em);
 	return verified ? { rowLabel, columnLabel } : undefined;

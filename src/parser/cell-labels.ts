@@ -150,6 +150,19 @@ export function namesAnother(question: string, label: string, others: readonly s
 	});
 }
 
+export function sharesItsOnlyPrintedPart(question: string, label: string, others: readonly string[]): boolean {
+	const asked = foldLabel(question);
+	const mine = foldLabel(label).replace(PARENTHETICAL, "");
+	let part = "";
+	for (let start = 0; start < mine.length && !asked.includes(mine); start++) {
+		for (let end = mine.length; end - start > Math.max(1, part.length); end--) {
+			const piece = mine.slice(start, end);
+			if (/^\p{L}+$/u.test(piece) && asked.includes(piece)) part = piece;
+		}
+	}
+	return part !== "" && others.some((other) => foldLabel(other).includes(part));
+}
+
 export function contradicts(question: string, label: string): boolean {
 	return [DAY, RANGE].some((pattern) => {
 		const read = (text: string) =>
