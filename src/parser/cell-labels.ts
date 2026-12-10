@@ -122,6 +122,24 @@ export function fitsQuestionLess(cell: QuestionWords, other: QuestionWords): boo
 	return fewerPrinted || (samePrinted && moreUnprinted);
 }
 
+export function prefersAnother(
+	question: string,
+	identifiers: readonly string[],
+	label: string,
+	others: readonly string[],
+): boolean {
+	const asked = foldLabel(question);
+	const whole = (text: string) => {
+		const folded = foldLabel(text).replace(PARENTHETICAL, "");
+		return folded.length > 1 && isUndated(text) && asked.includes(folded);
+	};
+	const printed =
+		whole(label) ||
+		questionWords(question, label).printed.length > 0 ||
+		identifiers.some((identifier) => asked.includes(identifier) && mentions(label, identifier));
+	return !printed && others.some(whole);
+}
+
 export function namesAnother(question: string, label: string, others: readonly string[]): boolean {
 	const asked = foldLabel(question);
 	const mine = foldLabel(label);

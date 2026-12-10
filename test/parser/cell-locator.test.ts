@@ -130,6 +130,11 @@ describe("locateCell periods", () => {
 		row(136, "Basic", "10", "11"),
 		row(150, "Diluted", "20", "21"),
 	);
+	const shareBesideAYear = page(
+		line(112, ["2024년", 190], ["구성비", 260]),
+		row(130, "제조업", "504,728", "7.9"),
+		row(144, "광업", "1,892", "0.1"),
+	);
 	const outlined = page(YEARS, row(130, "I.숙박·음식", "6.7", "7.1"), row(144, "전체 일자리", "20", "22"));
 	const basic = ["Basic income per share"];
 	const temp = ["임시근로자"];
@@ -255,6 +260,16 @@ describe("locateCell periods", () => {
 			["Diluted"],
 			"2026년 | Shares used Diluted",
 		],
+	]);
+	cases(shareBesideAYear, [
+		[
+			"refuses the year's column when the question prints the header beside it",
+			"2024년 제조업 구성비는?",
+			"504,728",
+			["제조업"],
+			NO,
+		],
+		["reads the year's column otherwise", "2024년 제조업은?", "504,728", ["제조업"], "2024년 | 제조업"],
 	]);
 	cases(outlined, [
 		["drops an outline mark", "2026년 숙박·음식 일자리는?", "7.1", ["숙박·음식"], "2026년 | I.숙박·음식"],

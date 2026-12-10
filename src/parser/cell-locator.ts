@@ -12,6 +12,7 @@ import {
 	parseCellNumber,
 	parsePeriods,
 	periodsFit,
+	prefersAnother,
 	type QuestionWords,
 	questionWords,
 	sharesItsOnlyPrintedPart,
@@ -420,6 +421,8 @@ function verifyCell(
 		!contradicts(ask.question, `${rowLabel} ${columnLabel} ${table.caption}`) &&
 		(named(ownLine) || sharesPeriod(ask.stated, rowPeriods)) &&
 		(named(columnLabel) || sharesPeriod(ask.stated, column.periods)) &&
+		!prefersAnother(ask.question, ask.identifiers, ownLine, otherRows) &&
+		!prefersAnother(ask.question, ask.identifiers, columnLabel, otherColumns) &&
 		!namesAnother(ask.question, ownLine, otherRows) &&
 		!sharesItsOnlyPrintedPart(ask.question, label.own, otherRows) &&
 		!namesAnother(ask.question, column.chain.at(-1) ?? "", otherColumns) &&
