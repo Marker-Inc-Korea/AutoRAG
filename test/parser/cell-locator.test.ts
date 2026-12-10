@@ -136,6 +136,12 @@ describe("locateCell periods", () => {
 		row(144, "광업", "1,892", "0.1"),
 	);
 	const markUnderAYear = page(YEARS, line(121, ["(unaudited)", 260]), ...SALES_AND_COSTS);
+	const marksThatTouch = page(
+		line(112, ["2025년", 190], ["2026년", 226]),
+		line(124, ["(E=D/A)", 190], ["(F=D/B)", 226]),
+		line(136, ["매출", 80], ["17", 190], ["22", 226]),
+		line(150, ["비용", 80], ["33", 190], ["44", 226]),
+	);
 	const outlined = page(YEARS, row(130, "I.숙박·음식", "6.7", "7.1"), row(144, "전체 일자리", "20", "22"));
 	const basic = ["Basic income per share"];
 	const temp = ["임시근로자"];
@@ -284,6 +290,16 @@ describe("locateCell periods", () => {
 			"2026년 (unaudited) | 매출",
 		],
 		["keeps the other year apart", "2025년 매출은?", "22", ["매출"], NO],
+	]);
+	cases(marksThatTouch, [
+		[
+			"reads two bracketed marks that touch as two headers",
+			"2026년 매출은?",
+			"22",
+			["매출"],
+			"2026년 (F=D/B) | 매출",
+		],
+		["and keeps their years apart", "2025년 매출은?", "22", ["매출"], NO],
 	]);
 	cases(outlined, [
 		["drops an outline mark", "2026년 숙박·음식 일자리는?", "7.1", ["숙박·음식"], "2026년 | I.숙박·음식"],

@@ -127,7 +127,9 @@ function toPhrases(words: readonly PageWord[], loose = true): Phrase[] {
 		const gap = previous ? (word.x0 - previous.x1) / em : Number.POSITIVE_INFINITY;
 		const bound =
 			(hangul(last) && hangul(word.text)) || last === EMPTY_CELL || number === EMPTY_CELL || /\d\.$|^\($/.test(last);
-		const twoCells = previous?.number !== undefined && number !== undefined && number !== EMPTY_CELL;
+		const twoCells =
+			(previous?.number !== undefined && number !== undefined && number !== EMPTY_CELL) ||
+			(last.endsWith(")") && word.text.startsWith("("));
 		if (previous && gap < (bound && loose ? 0.7 : 0.45) && !twoCells) {
 			phrases[phrases.length - 1] = joinPhrases(previous, word, gap < 0.15 ? "" : " ");
 		} else {
