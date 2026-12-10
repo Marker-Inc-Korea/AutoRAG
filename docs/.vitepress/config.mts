@@ -31,7 +31,7 @@ export default defineConfig({
 	cleanUrls: true,
 	lastUpdated: true,
 	// README.md is the GitHub entry point for this folder, not a site page.
-	srcExclude: ["README.md", "node_modules/**"],
+	srcExclude: ["README.md", "node_modules/**", "tutorials/notebooks/**"],
 	head: [
 		["link", { rel: "icon", href: "/favicon.png", type: "image/png" }],
 		["link", { rel: "apple-touch-icon", href: "/apple-touch-icon.png" }],

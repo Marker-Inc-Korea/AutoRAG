@@ -9,6 +9,8 @@ export const DOCS_ROOT = join(REPO_ROOT, "docs");
 /** Top-level docs entries that are tooling, not pages. */
 const NON_PAGE_ENTRIES = new Set([".vitepress", "node_modules", "public", "package.json", "bun.lock"]);
 
+const NON_PAGE_DIRS = new Set([join(DOCS_ROOT, "tutorials", "notebooks")]);
+
 export interface DocPage {
 	/** Path relative to `docs/`, forward slashes. */
 	readonly file: string;
@@ -20,6 +22,7 @@ function walk(dir: string, out: string[]): void {
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		if (dir === DOCS_ROOT && NON_PAGE_ENTRIES.has(entry.name)) continue;
 		const full = join(dir, entry.name);
+		if (NON_PAGE_DIRS.has(full)) continue;
 		if (entry.isDirectory()) walk(full, out);
 		else if (entry.name.endsWith(".md")) out.push(full);
 	}
