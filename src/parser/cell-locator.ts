@@ -63,7 +63,7 @@ interface Table {
 	readonly caption: string;
 }
 
-type VerticalExtent = Pick<PagePointBox, "y0" | "y1">;
+type HeaderSpan = [from: number, to: number];
 
 const MAX_ROW_GAP_EM = 3.5;
 
@@ -204,38 +204,35 @@ function isNoteLine(line: Line): boolean {
 	return /^[(<[][^)>\]]*[)>\]]$/.test(foldLabel(lineText(line.phrases)));
 }
 
-function spanHeaders(
-	phrases: readonly Phrase[],
-	columns: readonly Column[],
-): (readonly [number, number] | undefined)[] | undefined {
+function seedSpan(phrase: Phrase, columns: readonly Column[]): HeaderSpan | undefined {
 	const pitch = (at: number) =>
 		Math.min(
 			...[at - 1, at + 1]
 				.filter((side) => columns[side])
 				.map((side) => Math.abs(centre(columns[side]!) - centre(columns[at]!))),
 		);
+	let best: { span: HeaderSpan; offset: number } | undefined;
+	const offer = (span: HeaderSpan, offset: number, reach: number) => {
+		if (offset <= reach && offset < (best?.offset ?? Number.POSITIVE_INFINITY)) best = { span, offset };
+	};
+	columns.forEach((column, at) => {
+		const next = columns[at + 1];
+		offer([at, at], Math.abs(centre(phrase) - column.position), pitch(at) / 2);
+		if (!next || (column.leafLine === undefined && next.leafLine === undefined)) return;
+		offer([at, at + 1], Math.abs(centre(phrase) - (column.position + next.position) / 2), pitch(at) / 4);
+	});
+	return best?.span;
+}
+
+function spanHeaders(phrases: readonly Phrase[], columns: readonly Column[]): (HeaderSpan | undefined)[] | undefined {
+	const spans = phrases.map((phrase) => seedSpan(phrase, columns));
 	const owner = new Map<number, number>();
 	let contested = false;
-	const spans = phrases.map((phrase, index): [number, number] | undefined => {
-		let best: { from: number; to: number; offset: number } | undefined;
-		columns.forEach((column, at) => {
-			const next = columns[at + 1];
-			const single = Math.abs(centre(phrase) - column.position);
-			if (single <= pitch(at) / 2 && single < (best?.offset ?? Number.POSITIVE_INFINITY)) {
-				best = { from: at, to: at, offset: single };
-			}
-			if (!next || (column.leafLine === undefined && next.leafLine === undefined)) return;
-			const pair = Math.abs(centre(phrase) - (column.position + next.position) / 2);
-			if (pair <= pitch(at) / 4 && pair < (best?.offset ?? Number.POSITIVE_INFINITY)) {
-				best = { from: at, to: at + 1, offset: pair };
-			}
-		});
-		if (!best) return undefined;
-		for (let at = best.from; at <= best.to; at++) {
+	spans.forEach((span, index) => {
+		for (let at = span?.[0] ?? 0; span && at <= span[1]; at++) {
 			contested ||= owner.has(at);
 			owner.set(at, index);
 		}
-		return [best.from, best.to];
 	});
 	for (let widened = true; widened; ) {
 		widened = false;
@@ -250,17 +247,13 @@ function spanHeaders(
 			widened = true;
 		});
 	}
-	const overflows =
-		contested ||
-		phrases.some((phrase, index) =>
-			columns.some((column, at) => {
-				const span = spans[index];
-				return (
-					(!span || at < span[0] || at > span[1]) && phrase.x0 < column.position && column.position < phrase.x1
-				);
-			}),
-		);
-	return overflows ? undefined : spans;
+	const heads = (span: HeaderSpan | undefined, at: number) => span !== undefined && span[0] <= at && at <= span[1];
+	const overruns = phrases.some((phrase, index) =>
+		columns.some(
+			(column, at) => !heads(spans[index], at) && phrase.x0 < column.position && column.position < phrase.x1,
+		),
+	);
+	return contested || overruns ? undefined : spans;
 }
 
 function readHeaders(lines: readonly Line[], first: number, columns: readonly Column[], em: number): number {
@@ -365,17 +358,23 @@ function boxCell(lines: readonly Line[], table: Table, at: number, column: Colum
 	const x0 = Math.min(...printed.map((phrase) => phrase.x0));
 	const x1 = Math.max(...printed.map((phrase) => phrase.x1));
 	const margin = (gap: number) => Math.min(0.3 * em, Math.max(0, gap / 2));
-	const [above, text, below] = [at - 1, at, at + 1].map((index) => {
+	const extent = (index: number) => {
 		const phrases = lines[index]?.phrases ?? [];
 		return {
 			y0: Math.min(...phrases.map((phrase) => phrase.y0)),
 			y1: Math.max(...phrases.map((phrase) => phrase.y1)),
 		};
-	}) as [VerticalExtent, VerticalExtent, VerticalExtent];
+	};
+	const text = extent(at);
 	const side = table.columns.indexOf(column);
 	const left = table.columns[side - 1]?.x1 ?? Number.NEGATIVE_INFINITY;
 	const right = table.columns[side + 1]?.x0 ?? Number.POSITIVE_INFINITY;
-	const row = { x0, y0: text.y0 - margin(text.y0 - above.y1), x1, y1: text.y1 + margin(below.y0 - text.y1) };
+	const row = {
+		x0,
+		y0: text.y0 - margin(text.y0 - extent(at - 1).y1),
+		x1,
+		y1: text.y1 + margin(extent(at + 1).y0 - text.y1),
+	};
 	const tableBox = { x0, y0: lines[noteTop]!.mid - em, x1, y1: lines[table.last]!.mid + em };
 	const columnBox = {
 		x0: column.x0 - margin(column.x0 - left),
