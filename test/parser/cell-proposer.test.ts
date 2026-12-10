@@ -88,6 +88,21 @@ describe("proposeCell", () => {
 		});
 		expect(result).toEqual({ ok: false, diagnostic: "model-call-failed", detail: "Request was aborted" });
 	});
+
+	it.each([
+		["answers the second time", 2, { ok: true }],
+		["never answers", 3, { ok: false, diagnostic: "model-call-failed" }],
+	])("asks once more after a timeout, and no further, when the model %s", async (_why, answersOn, expected) => {
+		let calls = 0;
+		const complete: VlmCompleteFn = (model, _context, options) => {
+			if (++calls === answersOn) return Promise.resolve(reply(model, ANSWER));
+			return new Promise((_resolve, reject) => {
+				options?.signal?.addEventListener("abort", () => reject(new Error("Request aborted")));
+			});
+		};
+		expect(await proposeCell(REQUEST, { model: CONFIGURED_MODEL, timeoutMs: 5, complete })).toMatchObject(expected);
+		expect(calls).toBe(2);
+	});
 });
 
 describe("parseCellProposal", () => {

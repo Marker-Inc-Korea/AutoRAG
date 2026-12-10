@@ -6,6 +6,7 @@ import { completeVlm, extractAssistantText, type VlmCompleteFn } from "./visual-
 export interface CellProposerOptions {
 	readonly model: Model<Api>;
 	readonly apiKey?: string;
+	readonly timeoutMs?: number;
 	readonly complete?: VlmCompleteFn;
 }
 
@@ -20,7 +21,8 @@ export type CellProposalResult =
 	| { readonly ok: true; readonly proposal: CellProposal }
 	| { readonly ok: false; readonly diagnostic: CellProposalDiagnostic; readonly detail?: string };
 
-const TIMEOUT_MS = 25_000;
+const TIMEOUT_MS = 40_000;
+const ATTEMPTS = 2;
 const MAX_TOKENS = 2_048;
 
 const CELL_PROPOSAL_PROMPT = [
@@ -64,36 +66,37 @@ export async function proposeCell(
 	const complete = options.complete ?? completeVlm;
 	const { data, mimeType } = request.image;
 	const image = Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("base64");
-	try {
-		const response = await complete(
-			model,
+	const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
+	const context = {
+		systemPrompt: CELL_PROPOSAL_PROMPT,
+		messages: [
 			{
-				systemPrompt: CELL_PROPOSAL_PROMPT,
-				messages: [
-					{
-						role: "user",
-						timestamp: Date.now(),
-						content: [
-							{ type: "text", text: `Question: ${request.question}` },
-							{ type: "image", data: image, mimeType },
-						],
-					},
+				role: "user" as const,
+				timestamp: Date.now(),
+				content: [
+					{ type: "text" as const, text: `Question: ${request.question}` },
+					{ type: "image" as const, data: image, mimeType },
 				],
 			},
-			{
+		],
+	};
+	for (let attempt = 1; ; attempt++) {
+		const signal = AbortSignal.timeout(timeoutMs);
+		try {
+			const response = await complete(model, context, {
 				...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
 				maxTokens: MAX_TOKENS,
-				signal: AbortSignal.timeout(TIMEOUT_MS),
+				signal,
 				...(model.reasoning ? { reasoning: "minimal" as const } : {}),
-			},
-		);
-		if (response.stopReason === "aborted") throw new Error(response.errorMessage ?? "vision model call was aborted");
-		return parseCellProposal(extractAssistantText(response));
-	} catch (error) {
-		return {
-			ok: false,
-			diagnostic: "model-call-failed",
-			detail: error instanceof Error ? error.message : String(error),
-		};
+			});
+			if (response.stopReason === "aborted")
+				throw new Error(response.errorMessage ?? "vision model call was aborted");
+			return parseCellProposal(extractAssistantText(response));
+		} catch (error) {
+			if (signal.aborted && attempt < ATTEMPTS) continue;
+			const waited = `the vision model did not answer within ${timeoutMs / 1000} s; run the command again`;
+			const detail = signal.aborted ? waited : error instanceof Error ? error.message : String(error);
+			return { ok: false, diagnostic: "model-call-failed", detail };
+		}
 	}
 }
