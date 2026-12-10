@@ -1725,6 +1725,7 @@ export interface GitHubPublishConfig {
 	folder: string;
 	tokenEnv: string;
 	apiBase: string;
+	allowPublicRepo: boolean;
 }
 
 export interface PublishConfig {
@@ -1733,7 +1734,7 @@ export interface PublishConfig {
 }
 
 const PUBLISH_ALLOWLIST = new Set<string>(["velog", "github"]);
-const GITHUB_ALLOWLIST = new Set<string>(["repo", "branch", "folder", "tokenEnv", "apiBase"]);
+const GITHUB_ALLOWLIST = new Set<string>(["repo", "branch", "folder", "tokenEnv", "apiBase", "allowPublicRepo"]);
 const GITHUB_REPO_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/u;
 
 function nonEmptyString(value: unknown, path: string): string {
@@ -1760,8 +1761,12 @@ function normalizeGitHubPublish(raw: unknown, path: string): GitHubPublishConfig
 		apiBase = nonEmptyString(record.apiBase, `${path}.apiBase`).replace(/\/+$/u, "");
 		if (!apiBase.startsWith("https://")) throw new ConfigError(`${path}.apiBase must be an https URL`);
 	}
+	if (record.allowPublicRepo !== undefined && typeof record.allowPublicRepo !== "boolean") {
+		throw new ConfigError(`${path}.allowPublicRepo must be a boolean`);
+	}
 	return {
 		repo,
+		allowPublicRepo: record.allowPublicRepo === true,
 		...(record.branch === undefined ? {} : { branch: nonEmptyString(record.branch, `${path}.branch`) }),
 		folder,
 		tokenEnv: envName(record.tokenEnv, DEFAULT_GITHUB_TOKEN_ENV, `${path}.tokenEnv`),

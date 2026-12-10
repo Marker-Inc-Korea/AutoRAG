@@ -132,8 +132,9 @@ Opt-in: `autorag retro --publish velog|github` refuses to run unless `publish.ve
 | `github.branch` | `string` | repository default branch | Branch to commit to |
 | `github.tokenEnv` | `string` | `GITHUB_TOKEN` | Env var holding a token with contents write access (**name only**), e.g. `export GITHUB_TOKEN=$(gh auth token)` |
 | `github.apiBase` | `https` URL | `https://api.github.com` | API base, for GitHub Enterprise |
+| `github.allowPublicRepo` | `boolean` | `false` | Allow a public repository without passing `--public` on every run |
 
-`--publish github` first checks that the folder exists on the branch. If it does not, an interactive run asks before creating it; a non-interactive run (`--json`, automation, no terminal) stops without writing, so set `github.folder` to a folder you already use or create it on GitHub first. It refuses a public repository unless `--public` is passed, and an existing file unless `--force` is passed.
+`--publish github` first checks that the folder exists on the branch. If it does not, an interactive run asks before creating it; a non-interactive run (`--json`, automation, no terminal) stops without writing, so set `github.folder` to a folder you already use or create it on GitHub first. It refuses a public repository unless `--public` is passed or `github.allowPublicRepo` is `true`, and an existing file unless `--force` is passed.
 
 ### ltr
 

@@ -277,6 +277,23 @@ describe("runRetro", () => {
 		expect(await runRetro(headless.ctx, optedIn(false))).toBe(0);
 		expect(preflights[1]?.confirmCreateFolder).toBeUndefined();
 
+		const allowed = optedIn(false);
+		const allowPublicDeps = {
+			...allowed,
+			openSource: (ctx: CommandContext) => {
+				const opened = allowed.openSource(ctx);
+				return {
+					...opened,
+					config: {
+						...opened.config,
+						publish: normalizePublishConfig({ github: { repo: "me/notes", allowPublicRepo: true } }, "publish"),
+					},
+				};
+			},
+		};
+		expect(await runRetro(context(flags).ctx, allowPublicDeps)).toBe(0);
+		expect(preflights.at(-1)?.allowPublicRepo).toBe(true);
+
 		const completerCalls: string[] = [];
 		const rejected = {
 			...optedIn(true),

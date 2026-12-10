@@ -299,7 +299,7 @@ function planPublish(ctx: CommandContext, config: CliConfig, env: NodeJS.Process
 			repo,
 			...(github.branch === undefined ? {} : { branch: github.branch }),
 			folder: github.folder,
-			allowPublicRepo: makePublic,
+			allowPublicRepo: makePublic || github.allowPublicRepo,
 			overwrite: ctx.flags.force === true,
 		};
 	}

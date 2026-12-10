@@ -68,7 +68,15 @@ describe("publish.github config", () => {
 			folder: DEFAULT_GITHUB_RETRO_FOLDER,
 			tokenEnv: "GITHUB_TOKEN",
 			apiBase: "https://api.github.com",
+			allowPublicRepo: false,
 		});
+		expect(
+			normalizePublishConfig({ github: { repo: "me/notes", allowPublicRepo: true } }, "publish").github
+				?.allowPublicRepo,
+		).toBe(true);
+		expect(() => normalizePublishConfig({ github: { repo: "me/notes", allowPublicRepo: "yes" } }, "publish")).toThrow(
+			ConfigError,
+		);
 		expect(
 			normalizePublishConfig({ github: { repo: "me/notes", folder: "/journal/retro/" } }, "publish").github?.folder,
 		).toBe("journal/retro");
