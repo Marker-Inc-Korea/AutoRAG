@@ -278,4 +278,38 @@ describe("collectProjectCandidates", () => {
 		expect(batch.candidates).toEqual([]);
 		expect(batch.diagnostics.map((diagnostic) => diagnostic.code)).toContain("resource-alias-ambiguous");
 	});
+
+	it("uses injected tuning for fetch depth and additional query size, and rejects invalid values", async () => {
+		const s = await setup();
+		const engine = new FakeEngine([
+			[fileHit(s.requirements, "requirements.md:0", "물류 대시보드 화면 요구사항 정리")],
+			[],
+		]);
+		const batch = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+			tuning: { chunksPerCandidate: 2, maxFetchDepth: 7, maxAdditionalQueryTerms: 1 },
+		}).collectProjectCandidates(
+			{ workspacePath: s.workspace, project: s.project, limits: { maxCandidates: 10, maxAdditionalSearches: 1 } },
+			s.repository,
+		);
+		expect(engine.calls.map((call) => call.options?.topK)).toEqual([7, 7]);
+		const additional = batch.diagnostics
+			.filter((diagnostic) => diagnostic.code === "retrieval-query")
+			.map((diagnostic) => JSON.parse(diagnostic.message))
+			.find((query) => query.stage === "additional");
+		expect(additional.sources).toHaveLength(1);
+
+		await expect(
+			createProjectRetrieval({
+				engine: new FakeEngine([]),
+				parsers,
+				tuning: { hitProbeChars: 0 },
+			}).collectProjectCandidates(
+				{ workspacePath: s.workspace, project: s.project, limits: { maxCandidates: 10, maxAdditionalSearches: 0 } },
+				s.repository,
+			),
+		).rejects.toThrow("hitProbeChars");
+	});
 });

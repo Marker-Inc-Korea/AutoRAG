@@ -52,12 +52,13 @@ export async function prepareAnchorSources(
 	return { anchors: references, excerpts, clues, diagnostics };
 }
 
-export function prepareAnchors(
+export async function prepareAnchors(
 	input: PrepareAnchorsInput,
 	repository: RelationsRepository,
 	deps: ProjectRetrievalDeps,
 	options: ExecutionOptions = {},
 ): Promise<PreparedAnchors> {
+	if (input.anchors.length === 0) throw new Error("a project needs at least one anchor source");
 	return prepareAnchorSources(
 		input.anchors.map((anchor) => ({ ...anchor, locator: resolveLocator(input.workspacePath, anchor.locator) })),
 		repository,

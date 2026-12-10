@@ -7,7 +7,9 @@ export interface LineMatch {
 
 const FILE_EXTENSIONS = "pdf|docx?|xlsx?|pptx?|hwpx?|txt|md|csv|zip|png|jpe?g|eml|key|numbers|pages";
 const FILE_REFERENCE = new RegExp(`[^\\s"'<>()\\[\\]{}:,;]+\\.(?:${FILE_EXTENSIONS})(?![\\p{L}\\p{N}])`, "giu");
-const IDENTIFIER = /(?<![\p{L}\p{N}-])[A-Z][A-Z0-9]{1,9}(?:-[A-Z0-9]{2,}){1,3}(?![\p{L}\p{N}-])/gu;
+const IDENTIFIER = /(?<![\p{L}\p{N}_-])(?=[A-Z0-9_-]*[A-Z])[A-Z0-9]{2,12}(?:[-_][A-Z0-9]+){1,4}(?![\p{L}\p{N}_-])/gu;
+const LABELLED_IDENTIFIER =
+	/(?<![\p{L}\p{N}])(?:식별자|프로젝트\s?코드|과제\s?코드|코드|문서\s?번호|관리\s?번호|계약\s?번호|발주\s?번호|PO|ID)\s*[:：]\s*([^\s,;]+)/iu;
 const DATE_TOKEN =
 	"(?:\\d{4}[-./]\\s?\\d{1,2}[-./]\\s?\\d{1,2}\\.?|\\d{4}년\\s?\\d{1,2}월(?:\\s?\\d{1,2}일)?|\\d{1,2}월\\s?\\d{1,2}일)";
 const DATE_RANGE = new RegExp(`(${DATE_TOKEN})\\s*(?:~|〜|–|—|부터|-\\s)\\s*(${DATE_TOKEN})(?:\\s*까지)?`, "gu");
@@ -33,6 +35,8 @@ export function matchLine(line: string): LineMatch[] {
 		const match = pattern.exec(line);
 		if (match?.[1] !== undefined) push(kind, match[1]);
 	}
+	const labelledIdentifier = LABELLED_IDENTIFIER.exec(line)?.[1];
+	if (labelledIdentifier !== undefined) push("identifier", labelledIdentifier);
 	const fileReferences: string[] = [];
 	for (const match of line.matchAll(FILE_REFERENCE)) {
 		fileReferences.push(match[0]);

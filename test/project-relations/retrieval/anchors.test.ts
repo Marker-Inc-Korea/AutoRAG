@@ -150,4 +150,15 @@ describe("prepareAnchors", () => {
 			),
 		).rejects.toThrow("invalid anchor selection 7-5");
 	});
+
+	it("rejects an empty anchor list before registering anything", async () => {
+		const repository = new FakeRepository();
+		await expect(
+			createProjectRetrieval({ engine: new FakeEngine([]), parsers }).prepareAnchors(
+				{ workspacePath: makeWorkspace(), anchors: [] },
+				repository,
+			),
+		).rejects.toThrow("at least one anchor");
+		expect(repository.registered).toEqual([]);
+	});
 });

@@ -24,6 +24,7 @@ import { extractDocument } from "./document-view.ts";
 import { extractEml } from "./eml-view.ts";
 import { clipToSelection, contentViewId, type Extraction, METADATA_VIEW_ID, metadataExtraction } from "./excerpts.ts";
 import { extractKakao, looksLikeKakaoExport } from "./kakao-view.ts";
+import type { RetrievalTuning } from "./tuning.ts";
 
 export interface RetrievalPort {
 	retrieve(
@@ -49,6 +50,7 @@ export interface ProjectRetrievalDeps {
 	readonly parsers: ParserRegistry;
 	readonly reader?: SourceReader;
 	readonly mirrorIndex?: (workspacePath: string) => ParsedMirrorIndex;
+	readonly tuning?: Partial<RetrievalTuning>;
 }
 
 export interface ResourceExtraction extends Extraction {

@@ -24,10 +24,10 @@ import {
 	type ResourceExtraction,
 	registerSource,
 } from "./sources.ts";
+import { resolveTuning } from "./tuning.ts";
 
 export const DEFAULT_MAX_CANDIDATES = 10;
 export const MAX_ADDITIONAL_SEARCHES = 1;
-const MAX_ADDITIONAL_QUERY_TERMS = 6;
 const ADDITIONAL_QUERY_CLUES: readonly ClueKind[] = ["attachment_name", "file_reference", "identifier"];
 
 type QuerySource =
@@ -54,6 +54,7 @@ export async function collectProjectCandidates(
 ): Promise<CandidateBatch> {
 	const started = performance.now();
 	const reader = deps.reader ?? fileSourceReader;
+	const tuning = resolveTuning(deps.tuning);
 	const diagnostics: RelationDiagnostic[] = [];
 	const locator = new HitLocator(input.workspacePath, deps, diagnostics);
 	const maxCandidates = Math.max(1, Math.floor(input.limits.maxCandidates));
@@ -99,7 +100,7 @@ export async function collectProjectCandidates(
 		});
 		retrievalCalls++;
 		const response = await deps.engine.retrieve(query, {
-			topK: Math.min(100, maxCandidates * 5),
+			topK: Math.min(tuning.maxFetchDepth, maxCandidates * tuning.chunksPerCandidate),
 			...(options.signal === undefined ? {} : { signal: options.signal }),
 		});
 		diagnostics.push(...engineDiagnostics(response.diagnostics, response.unsearched));
@@ -151,7 +152,7 @@ export async function collectProjectCandidates(
 
 	if (additionalSearches > 0) {
 		const observed = [...prepared.clues, ...[...loaded.values()].flatMap((item) => item.extraction.clues)];
-		const additional = additionalQuery(observed, initial.query);
+		const additional = additionalQuery(observed, initial.query, tuning.maxAdditionalQueryTerms);
 		if (additional === undefined) {
 			diagnostics.push({
 				code: "additional-search-skipped",
@@ -168,7 +169,7 @@ export async function collectProjectCandidates(
 	for (const key of order) {
 		const item = loaded.get(key);
 		if (item === undefined) continue;
-		candidates.push(candidateFor(item.resource, item.extraction, pending.get(key)!.hits));
+		candidates.push(candidateFor(item.resource, item.extraction, pending.get(key)!.hits, tuning.hitProbeChars));
 	}
 
 	return {
@@ -183,8 +184,13 @@ export async function collectProjectCandidates(
 	};
 }
 
-function candidateFor(resource: Resource, extraction: ResourceExtraction, hits: readonly ChunkHit[]): Candidate {
-	const matched = new Set(excerptsForHits(hits, extraction.excerpts).map((excerpt) => excerpt.excerptId));
+function candidateFor(
+	resource: Resource,
+	extraction: ResourceExtraction,
+	hits: readonly ChunkHit[],
+	probeChars: number,
+): Candidate {
+	const matched = new Set(excerptsForHits(hits, extraction.excerpts, probeChars).map((excerpt) => excerpt.excerptId));
 	const withClues = new Set(extraction.clues.map((item) => item.excerptId));
 	const excerpts: Excerpt[] = extraction.excerpts.filter(
 		(excerpt) =>
@@ -217,11 +223,12 @@ function initialQuery(project: Project, query: string | undefined): { query: str
 function additionalQuery(
 	clues: readonly Clue[],
 	initial: string,
+	maxTerms: number,
 ): { query: string; sources: QuerySource[] } | undefined {
 	const terms: string[] = [];
 	const sources: QuerySource[] = [];
 	for (const item of clues) {
-		if (terms.length >= MAX_ADDITIONAL_QUERY_TERMS) break;
+		if (terms.length >= maxTerms) break;
 		if (!ADDITIONAL_QUERY_CLUES.includes(item.kind)) continue;
 		if (initial.includes(item.value) || terms.includes(item.value)) continue;
 		terms.push(item.value);
