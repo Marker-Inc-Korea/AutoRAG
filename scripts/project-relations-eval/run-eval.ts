@@ -187,7 +187,7 @@ function makeRuntime(
 		memoryPath: join(workspacePath, ".autorag", "memory.json"),
 		searchPaths: [corpus],
 		datasources: {},
-		webSearch: false,
+		webSearch: { enabled: false },
 		messaging: undefined,
 		permissionMode: "readonly",
 		minSync: {
