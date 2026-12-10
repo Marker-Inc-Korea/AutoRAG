@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { BackendRequest, BackendResponse, JevBackend } from "jev-use";
-import { redactSecrets, secretRedactionEnabled } from "./redact.ts";
+import { redact, redactionEnabled } from "./redact.ts";
 
 const SKIP_KEYS = new Set([
 	"type",
@@ -28,15 +28,15 @@ function isPlainObject(value: object): boolean {
 	return proto === Object.prototype || proto === null;
 }
 
-export function redactValue<T>(value: T): T {
-	if (typeof value === "string") return redactSecrets(value) as T;
+export function redactValue<T>(value: T, mask: (text: string) => string = redact): T {
+	if (typeof value === "string") return mask(value) as T;
 	if (value === null || typeof value !== "object") return value;
 	if (Array.isArray(value)) {
 		let changed = false;
 		const next = new Array<unknown>(value.length);
 		for (let i = 0; i < value.length; i++) {
 			const item = value[i];
-			const masked = redactValue(item);
+			const masked = redactValue(item, mask);
 			next[i] = masked;
 			if (masked !== item) changed = true;
 		}
@@ -49,7 +49,7 @@ export function redactValue<T>(value: T): T {
 	const next: Record<string, unknown> = {};
 	for (const key of Object.keys(record)) {
 		const item = record[key];
-		const masked = SKIP_KEYS.has(key) || (binary && key === "data") ? item : redactValue(item);
+		const masked = SKIP_KEYS.has(key) || (binary && key === "data") ? item : redactValue(item, mask);
 		next[key] = masked;
 		if (masked !== item) changed = true;
 	}
@@ -57,7 +57,7 @@ export function redactValue<T>(value: T): T {
 }
 
 export function redactMessages(messages: AgentMessage[]): AgentMessage[] {
-	if (!secretRedactionEnabled() || messages.length === 0) return messages;
+	if (!redactionEnabled() || messages.length === 0) return messages;
 	let changed = false;
 	const next = new Array<AgentMessage>(messages.length);
 	for (let i = 0; i < messages.length; i++) {
@@ -75,7 +75,7 @@ export function withSecretRedaction(backend: JevBackend): JevBackend {
 			return backend.name;
 		},
 		judge(request: BackendRequest): Promise<BackendResponse> {
-			if (!secretRedactionEnabled()) return backend.judge(request);
+			if (!redactionEnabled()) return backend.judge(request);
 			const state = redactValue(request.state);
 			const questions = redactValue(request.questions);
 			if (state === request.state && questions === request.questions) {

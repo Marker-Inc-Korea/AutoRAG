@@ -61,7 +61,13 @@ import {
 	DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
 	LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
 } from "../parser/audio-transcribe.ts";
-import { configureSecretRedaction, type SecretRedactionSettings } from "../privacy/index.ts";
+import {
+	configureSecretRedaction,
+	isPiiRuleId,
+	PII_RULE_IDS,
+	type PiiRuleId,
+	type SecretRedactionSettings,
+} from "../privacy/index.ts";
 import {
 	OPENROUTER_PROVIDER_ID,
 	refreshOpenRouterCatalog,
@@ -371,7 +377,8 @@ export interface CliConfig {
 	/**
 	 * Secret masking (API keys, passwords, one-time codes). Off by default for the CLI, TUI, library and app, because
 	 * scanning costs time; on by default for the MCP server, which hands text to a remote agent.
-	 * `AUTORAG_REDACT_SECRETS=0|1` overrides both.
+	 * `AUTORAG_REDACT_SECRETS=0|1` overrides both. `pii` (off by default) additionally masks personal identifiers on every
+	 * surface and in the persisted retrieval memory; `AUTORAG_REDACT_PII` overrides it.
 	 */
 	privacy?: PrivacyCliConfig;
 	parserOptions?: Record<string, unknown>;
@@ -1176,14 +1183,33 @@ const REFRESH_ALLOWLIST: Record<string, true> = {
 	schedule: true,
 };
 
-/** Validate the `privacy` config section. Both fields are optional booleans. */
+function normalizePiiSelection(value: unknown): boolean | PiiRuleId[] {
+	if (typeof value === "boolean") return value;
+	if (!Array.isArray(value)) {
+		throw new ConfigError(`privacy.pii must be true, false, or a list of: ${PII_RULE_IDS.join(", ")}`);
+	}
+	for (const id of value) {
+		if (!isPiiRuleId(id)) {
+			throw new ConfigError(
+				`privacy.pii has an unknown rule ${JSON.stringify(id)}; expected any of: ${PII_RULE_IDS.join(", ")}`,
+			);
+		}
+	}
+	return value as PiiRuleId[];
+}
+
+/** Validate the `privacy` config section: optional booleans, plus `pii` as a boolean or a list of PII rule ids. */
 export function normalizePrivacyConfig(raw: unknown): PrivacyCliConfig {
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
 		throw new ConfigError("Config field 'privacy' must be an object");
 	}
 	const record = raw as Record<string, unknown>;
-	const out: { redact?: boolean; redactMcp?: boolean } = {};
+	const out: { redact?: boolean; redactMcp?: boolean; pii?: boolean | PiiRuleId[] } = {};
 	for (const [key, value] of Object.entries(record)) {
+		if (key === "pii") {
+			out.pii = normalizePiiSelection(value);
+			continue;
+		}
 		if (key !== "redact" && key !== "redactMcp") {
 			throw new ConfigError(`privacy.${key} is not a recognized field`);
 		}

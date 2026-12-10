@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, normalizePrivacyConfig, resolveConfig } from "../../src/cli/config.ts";
-import { configureSecretRedaction, secretRedactionEnabled } from "../../src/privacy/index.ts";
+import { configureSecretRedaction, enabledPiiRules, secretRedactionEnabled } from "../../src/privacy/index.ts";
 
 let root: string;
 
@@ -63,5 +63,23 @@ describe("privacy config", () => {
 		);
 		expect(() => resolveFrom({ privacy: { redactMcp: 1 } })).toThrow(ConfigError);
 		expect(normalizePrivacyConfig({})).toEqual({});
+	});
+
+	it("keeps PII masking off unless privacy.pii is set, and accepts true or a list of rule ids", () => {
+		resolveFrom({ privacy: { redact: true } });
+		expect(enabledPiiRules({})).toEqual([]);
+		expect(resolveFrom({ privacy: { pii: true } }).privacy).toEqual({ pii: true });
+		expect(enabledPiiRules({})).toEqual(["kr-rrn", "kr-bizno", "kr-phone", "email"]);
+		expect(secretRedactionEnabled({}, "default")).toBe(false);
+		resolveFrom({ privacy: { pii: ["kr-phone"] } });
+		expect(enabledPiiRules({})).toEqual(["kr-phone"]);
+		resolveFrom({});
+		expect(enabledPiiRules({})).toEqual([]);
+	});
+
+	it("rejects a privacy.pii that is not a boolean or a list of known rule ids", () => {
+		expect(() => normalizePrivacyConfig({ pii: "kr-rrn" })).toThrow(ConfigError);
+		expect(() => normalizePrivacyConfig({ pii: ["kr-rrn", "passport"] })).toThrow(/unknown rule "passport"/);
+		expect(() => resolveFrom({ privacy: { pii: [1] } })).toThrow(ConfigError);
 	});
 });

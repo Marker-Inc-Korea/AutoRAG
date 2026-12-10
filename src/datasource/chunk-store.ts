@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { redactSecrets, redactValue, secretRedactionEnabled } from "../privacy/index.ts";
+import { redact, redactValue } from "../privacy/index.ts";
 import { bm25Scores, tokenize } from "../retrieval/bm25.ts";
 import { inTimeWindow, type TimeWindow } from "../retrieval/time-window.ts";
 import type { ConnectorDocument } from "./connector.ts";
@@ -170,13 +170,12 @@ function buildChunks(
 	seenIds = new Set<string>(),
 ): StoredChunk[] {
 	const chunks: StoredChunk[] = [];
-	const redact = secretRedactionEnabled();
 	for (const document of documents) {
 		const docSegment = sanitizeIdSegment(document.docId);
 		const hierarchy = (document.hierarchy ?? []).map(sanitizeIdSegment).filter((segment) => segment.length > 0);
-		const content = redact ? redactSecrets(document.content) : document.content;
-		const title = document.title !== undefined && redact ? redactSecrets(document.title) : document.title;
-		const metadata = redact ? redactValue({ ...(document.metadata ?? {}) }) : { ...(document.metadata ?? {}) };
+		const content = redact(document.content);
+		const title = document.title === undefined ? undefined : redact(document.title);
+		const metadata = redactValue({ ...(document.metadata ?? {}) });
 		const parts = splitContent(content, maxChunkChars);
 		for (const [index, part] of parts.entries()) {
 			let chunkId = parts.length === 1 ? docSegment : `${docSegment}-p${index + 1}`;
