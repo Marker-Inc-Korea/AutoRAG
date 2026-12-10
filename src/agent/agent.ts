@@ -2949,7 +2949,11 @@ export class AutoRAGAgent {
 				// Esc aborted the phase that just ran: the user stopped the search.
 				const stopped = (): boolean => this.interactive.userAborted;
 				if (stopped()) return;
-				this.rankingRun?.plan({ searchQueries: plan.queries, datasources: plan.datasources, web: plan.web });
+				const queriesPromise = plan.decomposition ?? Promise.resolve(plan.queries);
+				const rankingRun = this.rankingRun;
+				void queriesPromise.then((searchQueries) => {
+					rankingRun?.plan({ searchQueries, datasources: plan.datasources, web: plan.web });
+				});
 				// Only `local` reaches here: `config`, `organize`, and `extra` ended
 				// the run in their own single turn above.
 				let fastText: string | undefined;
@@ -2967,7 +2971,7 @@ export class AutoRAGAgent {
 					// further fast-phase tool calls so the model emits its immediate fast answer.
 					const baselinePromise = this.prefetchInitialRetrievalContext(
 						trimmedQuery,
-						plan.queries,
+						queriesPromise,
 						options,
 						plan.datasources,
 						plan.web,
@@ -3011,7 +3015,7 @@ export class AutoRAGAgent {
 				} else {
 					const baseline = await this.prefetchInitialRetrievalContext(
 						trimmedQuery,
-						plan.queries,
+						queriesPromise,
 						options,
 						plan.datasources,
 						plan.web,
@@ -3501,6 +3505,7 @@ export class AutoRAGAgent {
 	): Promise<{
 		readonly route: QueryRoute;
 		readonly queries: readonly string[];
+		readonly decomposition?: Promise<readonly string[]>;
 		readonly datasources: readonly string[];
 		/** True when Jev selected the public web, prefetched with the datasources. */
 		readonly web: boolean;
@@ -3643,7 +3648,8 @@ export class AutoRAGAgent {
 			}
 		}
 		if (route !== "local") discardSelection();
-		let queries: readonly string[] = [query];
+		const queries: readonly string[] = [query];
+		let decomposition: Promise<readonly string[]> | undefined;
 		if (decomposeWanted && route === "local") {
 			const target = this.queryDecompositionModel ?? {
 				model: resolved.model,
@@ -3651,21 +3657,29 @@ export class AutoRAGAgent {
 					? { apiKey: resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider] }
 					: {}),
 			};
-			try {
-				queries = await this.searchProgress.step(
+			decomposition = this.searchProgress
+				.step(
 					"decompose",
 					"Splitting the question into search queries",
 					() => decomposeQuery(createModelDecompositionCompleter(target, signal), query),
 					(list) => `${list.length} ${list.length === 1 ? "query" : "queries"}`,
-				);
-			} catch (error) {
-				this.routingDiagnostics.push({
-					code: "query-decomposition-failed",
-					severity: "warning",
-					message: `Question decomposition failed; searching with the original question. ${error instanceof Error ? error.message : String(error)}`,
-					source: "query-decomposition",
+				)
+				.then(
+					(list): { readonly queries: readonly string[] } => ({ queries: list }),
+					(error: unknown): { readonly error: unknown } => ({ error }),
+				)
+				.then((outcome) => {
+					if ("error" in outcome) {
+						this.routingDiagnostics.push({
+							code: "query-decomposition-failed",
+							severity: "warning",
+							message: `Question decomposition failed; searching with the original question. ${outcome.error instanceof Error ? outcome.error.message : String(outcome.error)}`,
+							source: "query-decomposition",
+						});
+						return queries;
+					}
+					return outcome.queries;
 				});
-			}
 		}
 		let selection: SearchDatasourceChoice = { datasources: [], web: false };
 		if (route === "local") {
@@ -3679,23 +3693,34 @@ export class AutoRAGAgent {
 			explicitRoute !== undefined
 				? `Caller explicitly routed the question to ${route}`
 				: `Jev routed the question to ${route}${probability}`;
-		this.routingDiagnostics.push({
-			code: "query-routed",
-			severity: "info",
-			message:
-				`${routedBy}; ` +
-				(route === "config"
-					? "configuring AutoRAG with the full setup skill; no retrieval and no fast answer."
-					: route === "organize"
-						? "organizing files and folders with the organize skill loaded into the turn; every tool stays available, and no retrieval or verification runs."
-						: route === "extra"
-							? "carrying out the request with every tool; no retrieval and no verification."
-							: `searching with ${queries.length} ${queries.length === 1 ? "query" : "queries"}: ${queries.map((entry) => JSON.stringify(entry)).join(", ")}.`),
-			source: explicitRoute !== undefined ? "route-override" : "jev",
-		});
+		const pushRouted = (list: readonly string[]): void => {
+			this.routingDiagnostics.push({
+				code: "query-routed",
+				severity: "info",
+				message:
+					`${routedBy}; ` +
+					(route === "config"
+						? "configuring AutoRAG with the full setup skill; no retrieval and no fast answer."
+						: route === "organize"
+							? "organizing files and folders with the organize skill loaded into the turn; every tool stays available, and no retrieval or verification runs."
+							: route === "extra"
+								? "carrying out the request with every tool; no retrieval and no verification."
+								: `searching with ${list.length} ${list.length === 1 ? "query" : "queries"}: ${list.map((entry) => JSON.stringify(entry)).join(", ")}.`),
+				source: explicitRoute !== undefined ? "route-override" : "jev",
+			});
+		};
+		if (decomposition !== undefined) {
+			decomposition = decomposition.then((list) => {
+				pushRouted(list);
+				return list;
+			});
+		} else {
+			pushRouted(queries);
+		}
 		return {
 			route,
 			queries,
+			...(decomposition !== undefined ? { decomposition } : {}),
 			datasources: selection.datasources,
 			web: selection.web,
 			...(selfConfigSkill !== undefined ? { selfConfigSkill } : {}),
@@ -3808,11 +3833,12 @@ export class AutoRAGAgent {
 	 */
 	private async prefetchInitialRetrievalContext(
 		query: string,
-		searchQueries: readonly string[],
+		searchQueries: readonly string[] | Promise<readonly string[]>,
 		options: RetrievalOptions,
 		datasources: readonly string[] = [],
 		web = false,
 	): Promise<string> {
+		const queries = await searchQueries;
 		// A steer typed during the prefetch stops it: the fast phase then starts with
 		// whatever already returned plus the steer, instead of waiting on a slow source.
 		const signal = this.interactive.steerInterrupt.signal;
@@ -3822,7 +3848,7 @@ export class AutoRAGAgent {
 		const formatSearchQueries = (list: readonly string[]): string =>
 			`Search queries (decomposed from the original question):\n${list.map((entry, index) => `[${index + 1}] ${entry}`).join("\n")}`;
 		const perQuery = await Promise.all(
-			searchQueries.map((searchQuery) =>
+			queries.map((searchQuery) =>
 				Promise.all([
 					this.prefetchMinSyncCandidates(searchQuery, retrieveOptions),
 					Promise.all(
@@ -3852,7 +3878,7 @@ export class AutoRAGAgent {
 		);
 		const webFailures: string[] = [];
 		for (const [index, [vector, perDatasource, webSearch]] of perQuery.entries()) {
-			const searchQuery = searchQueries[index];
+			const searchQuery = queries[index];
 			if (searchQuery === undefined) continue;
 			if (webSearch.error !== undefined) webFailures.push(`${JSON.stringify(searchQuery)}: ${webSearch.error}`);
 			const labelled = [
@@ -3890,8 +3916,8 @@ export class AutoRAGAgent {
 				code: "web-search-failed",
 				severity: "warning",
 				message:
-					`The web search before the fast answer failed for ${webFailures.length} of ${searchQueries.length} ` +
-					`${searchQueries.length === 1 ? "query" : "queries"}: ${webFailures.join("; ")}. ` +
+					`The web search before the fast answer failed for ${webFailures.length} of ${queries.length} ` +
+					`${queries.length === 1 ? "query" : "queries"}: ${webFailures.join("; ")}. ` +
 					`The run continued without that web evidence.`,
 				source: "web",
 			});
@@ -3943,13 +3969,13 @@ export class AutoRAGAgent {
 				reranked,
 				reranked.map((result) => this.evidenceLedger.registerResult("baseline", result)),
 			);
-			return searchQueries.length > 1 ? `${formatSearchQueries(searchQueries)}\n\n${baseline}` : baseline;
+			return queries.length > 1 ? `${formatSearchQueries(queries)}\n\n${baseline}` : baseline;
 		}
 
 		// Evidence ids are issued once per candidate and never restart, so a
 		// candidate id never means two different candidates.
 		const sections: string[] = [];
-		if (searchQueries.length > 1) sections.push(formatSearchQueries(searchQueries));
+		if (queries.length > 1) sections.push(formatSearchQueries(queries));
 		const idFor = (result: RetrievalResult): string => this.evidenceLedger.registerResult("baseline", result);
 		let shownMinSync = minSyncResults.slice(0, this.limits.prefetch.sectionLimit);
 		let shownDatasource = datasourceResults.slice(0, this.limits.prefetch.sectionLimit);

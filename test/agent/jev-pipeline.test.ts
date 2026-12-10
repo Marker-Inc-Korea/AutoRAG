@@ -13,7 +13,7 @@ import {
 	fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
-import { type JevBackend, BackendError, MockBackend } from "jev-use";
+import { BackendError, type JevBackend, MockBackend } from "jev-use";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent, type AutoRAGAgentOptions } from "../../src/agent/agent.ts";
 import { CITATION_QUESTION_ID_PREFIX } from "../../src/agent/citation-relevance.ts";
@@ -976,7 +976,12 @@ describe("Jev query pipeline before the fast answer", () => {
 			expect(calls.events).toContain("route:start");
 			expect(calls.events.indexOf("route:start")).toBeLessThan(calls.events.indexOf("probe:end"));
 			const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
-			const routingCodes = ["decision-model-checked", "query-route-fallback", "datasources-selected", "query-routed"];
+			const routingCodes = [
+				"decision-model-checked",
+				"query-route-fallback",
+				"datasources-selected",
+				"query-routed",
+			];
 			expect(codes.filter((code) => routingCodes.includes(code))[0]).toBe("decision-model-checked");
 		});
 
@@ -1040,6 +1045,92 @@ describe("Jev query pipeline before the fast answer", () => {
 			const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
 			expect(codes).toContain("decision-model-checked");
 			expect(codes.indexOf("decision-model-checked")).toBeLessThan(codes.indexOf("query-route-fallback"));
+		});
+	});
+
+	describe("query decomposition overlaps the fast answer", () => {
+		it("starts the fast answer's first model call while decomposition is still in flight", async () => {
+			const events: string[] = [];
+			let fastStarted: () => void = () => {};
+			const fastSeen = new Promise<void>((resolve) => {
+				fastStarted = resolve;
+			});
+			const decompositionModel = fauxModel(async () => {
+				events.push("decompose:start");
+				await Promise.race([fastSeen, new Promise((resolve) => setTimeout(resolve, 400))]);
+				events.push("decompose:end");
+				return fauxAssistantMessage('{"queries": ["release date", "release owner"]}', {
+					stopReason: "stop",
+				}) as AssistantMessage;
+			});
+			const model = fauxModel(() => {
+				events.push("fast:start");
+				fastStarted();
+				return fastAnswer("Fast release answer.") as AssistantMessage;
+			}, finalAnswer("Verified release answer."));
+			const agent = agentWith({
+				model,
+				jev: { backend: jevRouting("local", 0.9) },
+				queryDecomposition: { model: decompositionModel },
+				parallelFastPhase: true,
+			});
+			const minSync = recordingMinSync();
+			injectMinSync(agent, minSync.method);
+
+			await agent.searchDocuments("when is the release and who owns it?");
+
+			expect(events).toContain("decompose:start");
+			expect(events.indexOf("fast:start")).toBeLessThan(events.indexOf("decompose:end"));
+			expect([...minSync.queries].sort()).toEqual(["release date", "release owner"]);
+		});
+
+		it("records the datasource selection before the routed plan that names the decomposed queries", async () => {
+			const decompositionModel = fauxModel(
+				fauxAssistantMessage('{"queries": ["release date", "release owner"]}', { stopReason: "stop" }),
+			);
+			const model = fauxModel(fastAnswer("Fast."), finalAnswer("Verified."));
+			const slack = recordingDatasource("slack", "Company Slack: engineering and release channels");
+			const agent = agentWith({
+				model,
+				jev: { backend: jevRouting("local", 0.9, 0.9, { slack: 0.9 }) },
+				queryDecomposition: { model: decompositionModel },
+				datasourceSkills: [slack.skill],
+			});
+			injectMinSync(agent, recordingMinSync().method);
+
+			const response = await agent.searchDocuments("when is the release and who owns it?");
+
+			const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
+			expect(codes).toContain("datasources-selected");
+			expect(codes.indexOf("datasources-selected")).toBeLessThan(codes.indexOf("query-routed"));
+			const routed = response.diagnostics?.find((diagnostic) => diagnostic.code === "query-routed");
+			expect(routed?.message).toContain('"release date"');
+			expect(routed?.message).toContain('"release owner"');
+		});
+
+		it("reports the decomposition failure before the routed plan and searches the original question once", async () => {
+			const decompositionModel = fauxModel(
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: "decomposition model exploded" }),
+			);
+			const model = fauxModel(fastAnswer("Fast."), finalAnswer("Verified."));
+			const agent = agentWith({
+				model,
+				jev: { backend: jevRouting("local", 0.9) },
+				queryDecomposition: { model: decompositionModel },
+			});
+			const minSync = recordingMinSync();
+			injectMinSync(agent, minSync.method);
+
+			const response = await agent.searchDocuments("when is the release?");
+
+			expect(minSync.queries).toEqual(["when is the release?"]);
+			const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
+			expect(codes).toContain("query-decomposition-failed");
+			expect(codes.indexOf("query-decomposition-failed")).toBeLessThan(codes.indexOf("query-routed"));
+			const failed = response.diagnostics?.find((diagnostic) => diagnostic.code === "query-decomposition-failed");
+			expect(failed?.message).toContain("decomposition model exploded");
+			const routed = response.diagnostics?.find((diagnostic) => diagnostic.code === "query-routed");
+			expect(routed?.message).toContain('"when is the release?"');
 		});
 	});
 
@@ -2038,6 +2129,24 @@ describe("Jev query pipeline before the fast answer", () => {
 			await agent.searchDocuments("who approved the Q3 budget?");
 
 			expect(existsSync(rankingLogPath(join(root, "memory.json")))).toBe(false);
+		});
+
+		it("logs the decomposed search queries as the run's plan", async () => {
+			const decompositionModel = fauxModel(
+				fauxAssistantMessage('{"queries": ["release date", "release owner"]}', { stopReason: "stop" }),
+			);
+			const model = fauxModel(fastAnswer("Fast."), finalAnswer("Verified."));
+			const agent = agentWith({
+				model,
+				jev: { backend: jevRouting("local", 0.9) },
+				queryDecomposition: { model: decompositionModel },
+			});
+			injectMinSync(agent, recordingMinSync().method);
+
+			await agent.searchDocuments("when is the release and who owns it?");
+
+			const [run] = loggedRuns();
+			expect(run?.searchQueries).toEqual(["release date", "release owner"]);
 		});
 
 		it("attributes a local file to local files when the search path is reached through a symlink", async () => {
