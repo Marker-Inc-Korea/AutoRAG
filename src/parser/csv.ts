@@ -121,17 +121,27 @@ function sniffDelimiter(text: string): string {
 	}));
 	const firstRowHasDelimiter = candidates.some(({ counts }) => (counts[0] ?? 0) > 0);
 	let best: string = CSV_DELIMITERS[0];
-	let bestScore = 0;
+	let bestScore = firstRowHasDelimiter ? 0 : 1;
 	for (const { delimiter, counts } of candidates) {
 		const score = firstRowHasDelimiter
 			? counts.filter((count) => count > 0 && count === counts[0]).length
-			: counts.filter((count, index) => count > 0 && count === counts[index - 1]).length;
+			: longestDelimitedRun(counts);
 		if (score > bestScore) {
 			best = delimiter;
 			bestScore = score;
 		}
 	}
 	return best;
+}
+
+function longestDelimitedRun(counts: readonly number[]): number {
+	let run = 0;
+	let longest = 0;
+	for (const count of counts) {
+		run = count > 0 ? run + 1 : 0;
+		longest = Math.max(longest, run);
+	}
+	return longest;
 }
 
 function leadingLines(text: string): string[] {

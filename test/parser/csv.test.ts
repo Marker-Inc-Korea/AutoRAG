@@ -99,6 +99,33 @@ describe("CsvParser keeps every value next to its labels", () => {
 		expect(lineContaining(markdown, "Bolt")).toBe(`[report!A4:C4 · Report 2026 · ${subtitle}] Bolt | ${rate} | 100`);
 	});
 
+	it.each([
+		["comma", ",", "ready; checked"],
+		["semicolon", ";", "ready, checked"],
+		["tab", "\t", "ready, checked"],
+		["pipe", "|", "ready, checked"],
+	])("detects %s delimiters when a data row omits its last field", async (_label, delimiter, status) => {
+		const content = [
+			"Report 2026",
+			["Item", "Status", "Qty", "Comment"].join(delimiter),
+			["Bolt", status, "100"].join(delimiter),
+			["Nut", status, "200", "ok"].join(delimiter),
+		].join("\n");
+		const { markdown } = await parse("/docs/report.csv", content);
+
+		expect(lineContaining(markdown, "Bolt")).toBe(`[report!A3:D3 · Report 2026] Bolt | ${status} | 100`);
+		expect(lineContaining(markdown, "Nut")).toBe(`[report!A4:D4 · Report 2026] Nut | ${status} | 200 | ok`);
+	});
+
+	it("uses the sustained table delimiter when two preamble rows contain decimal punctuation", async () => {
+		const content = "Report 2026\nTarget: 1,5\nEstimated: 2,5\nItem;Rate;Qty\nBolt;1,5;100\nNut;2,5;200\n";
+		const { markdown } = await parse("/docs/report.csv", content);
+
+		expect(lineContaining(markdown, "Bolt")).toBe(
+			"[report!A5:C5 · Report 2026 · Target: 1,5 · Estimated: 2,5] Bolt | 1,5 | 100",
+		);
+	});
+
 	it("splits tables stacked in one CSV and labels each with its own title and header", async () => {
 		const { markdown } = await parse("/docs/출장.csv", createStackedCsv());
 
