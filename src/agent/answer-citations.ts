@@ -40,7 +40,7 @@ export function citedChunkKey(ref: { readonly source: string; readonly content?:
 function claimBefore(text: string, end: number): string {
 	const window = text.slice(Math.max(0, end - CLAIM_LOOKBACK_CHARS), end);
 	const lineStart = window.lastIndexOf("\n") + 1;
-	const line = window.slice(lineStart).replace(EVIDENCE_MARKER_TEXT, "");
+	const line = window.slice(lineStart).replace(EVIDENCE_MARKER_TEXT, "").trimEnd();
 	let start = 0;
 	for (let index = line.length - 2; index >= 0; index--) {
 		if (SENTENCE_END.test(line.charAt(index)) && /\s/u.test(line.charAt(index + 1))) {

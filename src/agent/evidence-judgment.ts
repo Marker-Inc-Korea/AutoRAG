@@ -56,6 +56,8 @@ const SENTENCE_TERMINATORS: Record<string, true> = {
 	"？": true,
 };
 
+const LEADING_RESULT_MARKERS = /^(?:\s*\[\d+\](?!\())+/u;
+
 export function answerSentencesCiting(answer: string, number: number): string[] {
 	const marker = `[${number}]`;
 	const seen = new Set<string>();
@@ -79,8 +81,10 @@ function splitSentences(line: string): string[] {
 		if (character === undefined || SENTENCE_TERMINATORS[character] !== true) continue;
 		const next = line[index + 1];
 		if (next !== undefined && !/\s/u.test(next)) continue;
-		sentences.push(line.slice(start, index + 1));
-		start = index + 1;
+		const markers = LEADING_RESULT_MARKERS.exec(line.slice(index + 1))?.[0] ?? "";
+		const end = index + 1 + markers.length;
+		sentences.push(line.slice(start, end));
+		start = end;
 	}
 	if (start < line.length) sentences.push(line.slice(start));
 	return sentences;

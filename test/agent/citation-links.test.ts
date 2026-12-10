@@ -27,9 +27,14 @@ describe("openableTarget", () => {
 
 describe("linkCitations", () => {
 	it("links an evidence id to its recorded source and keeps the brackets", () => {
-		expect(linkCitations("Cap is 28% [e1].", sourceOf, noFiles)).toBe(
+		expect(linkCitations("Cap is 28% [e1].", sourceOf, (path) => path === sources.e1)).toBe(
 			`Cap is 28% [[e1](<file://${drive}/data/reports/q3%20(final).pdf>)].`,
 		);
+	});
+
+	it("leaves an opaque datasource source unlinked", () => {
+		const slackSource = (): string => "/slack/team/chunks/C1-1700000000.000100";
+		expect(linkCitations("Agreed on Monday [e1].", slackSource, noFiles)).toBe("Agreed on Monday [e1].");
 	});
 
 	it("links each id of a multi-id marker and leaves unopenable ones plain", () => {

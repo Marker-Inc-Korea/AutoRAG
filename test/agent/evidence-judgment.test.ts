@@ -78,6 +78,16 @@ describe("answerSentencesCiting", () => {
 		expect(answerSentencesCiting("See [12] for the appendix.", 12)).toEqual(["See [12] for the appendix."]);
 	});
 
+	it("moves leading markers back to the sentence they follow", () => {
+		const adjacent = "The cap is 28%. [1][2]";
+		expect(answerSentencesCiting(adjacent, 1)).toEqual([adjacent]);
+		expect(answerSentencesCiting(adjacent, 2)).toEqual([adjacent]);
+
+		const separate = "The cap is 28%. [1] It renews yearly. [2]";
+		expect(answerSentencesCiting(separate, 1)).toEqual(["The cap is 28%. [1]"]);
+		expect(answerSentencesCiting(separate, 2)).toEqual(["It renews yearly. [2]"]);
+	});
+
 	it("returns each sentence at most once", () => {
 		expect(answerSentencesCiting("Repeated [1] and repeated again [1].", 1)).toEqual([
 			"Repeated [1] and repeated again [1].",
