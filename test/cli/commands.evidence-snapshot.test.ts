@@ -289,7 +289,7 @@ describe("autorag evidence --snapshot through the CLI entry point", () => {
 		});
 	});
 
-	it("prints the evidence with the reason when no vision model is configured", async () => {
+	async function runMain(...flags: string[]) {
 		writeConfig();
 		const written: string[] = [];
 		const write = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
@@ -297,13 +297,33 @@ describe("autorag evidence --snapshot through the CLI entry point", () => {
 			return true;
 		});
 		try {
-			const code = await main(["evidence", "session-1", "--snapshot", "--json", "--config", configPath]);
-			expect(code).toBe(0);
+			const code = await main(["evidence", "session-1", "--snapshot", "--json", "--config", configPath, ...flags]);
+			return { code, view: JSON.parse(written.join("")) };
 		} finally {
 			write.mockRestore();
 		}
-		const view = JSON.parse(written.join(""));
+	}
+
+	it("prints the evidence with the reason when no vision model is configured", async () => {
+		const { code, view } = await runMain();
+		expect(code).toBe(0);
 		expect(view.results[0].chunks[0]).toMatchObject(CHUNK);
 		expect(view.snapshot).toMatchObject({ status: "skipped", reason: "vision-model-not-configured" });
+	});
+
+	it("resolves a citation saved with its absolute path, and refuses one outside the search paths", async () => {
+		writeSession("2026년 9월 첫째아 구성비는?", [7], join(root, "docs", "report.pdf"));
+		expect((await runMain()).view.snapshot.reason).toBe("vision-model-not-configured");
+		writeSession("2026년 9월 첫째아 구성비는?", [7], join(root, "elsewhere.pdf"));
+		expect((await runMain()).view.snapshot.reason).toBe("source-not-found");
+	});
+
+	it("keeps an existing --output file unless --force is given", async () => {
+		writeFileSync(output, "earlier");
+		const kept = await runMain("--output", output);
+		expect(kept.view.snapshot).toEqual({ status: "skipped", reason: "output-exists", detail: output });
+		const forced = await runMain("--output", output, "--force");
+		expect(forced.view.snapshot.reason).toBe("vision-model-not-configured");
+		expect(readFileSync(output, "utf8")).toBe("earlier");
 	});
 });
