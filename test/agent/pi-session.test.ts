@@ -10,6 +10,7 @@ import { type JevBackend, MockBackend } from "jev-use";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent, type AutoRAGAgentOptions } from "../../src/agent/agent.ts";
+import { AnswerRevisionSession, type RevisionCitations } from "../../src/agent/answer-revision.ts";
 import { CITATION_QUESTION_ID_PREFIX } from "../../src/agent/citation-relevance.ts";
 import {
 	createAutoRAGPiInteractiveRuntime,
@@ -25,6 +26,7 @@ import {
 	type QueryRoute,
 	WEB_DATASOURCE_ID,
 } from "../../src/agent/query-routing.ts";
+import { createReviseAnswerTool } from "../../src/agent/revise-answer-tool.ts";
 import type { DatasourceSkill } from "../../src/datasource/types.ts";
 import { RetrievalMemory } from "../../src/memory/memory.ts";
 import type { RetrievalMethod, RetrievalOptions, RetrievalResult } from "../../src/retrieval/types.ts";
@@ -555,6 +557,54 @@ describe("AutoRAG pi coding-agent host", () => {
 			await hosted.session.prompt("go");
 			hosted.session.dispose();
 			expect(maxRunning).toBe(1);
+		} finally {
+			registration.unregister();
+		}
+	});
+
+	it("applies revise_answer calls in the model's order when support checks finish out of order", async () => {
+		const registration = registerFauxProvider({
+			api: `faux-revise-order-${Date.now()}`,
+			models: [{ id: "revise-order-model" }],
+		});
+		const citations: RevisionCitations = {
+			inspect: (text) => ({ resolved: [...text.matchAll(/\[e\d\]/gu)].length, unresolved: [] }),
+			display: (text) => text,
+		};
+		const revisionSession = new AnswerRevisionSession("- Refunds need approval [e1]", citations);
+		const announced: string[] = [];
+		const tool = createReviseAnswerTool({
+			session: () => revisionSession,
+			announce: (revision) => announced.push(revision.replacement ?? revision.op),
+			unsupported: async (text) => {
+				await new Promise((resolve) => setTimeout(resolve, text.startsWith("First") ? 80 : 10));
+				return [];
+			},
+		});
+		registration.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("revise_answer", { op: "add", text: "First finding [e1]", reason: "new" }),
+					fauxToolCall("revise_answer", { op: "add", text: "Second finding [e1]", reason: "new" }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done", { stopReason: "stop" }),
+		]);
+		try {
+			const hosted = await createAutoRAGPiSession({
+				cwd: root,
+				agentDir: join(root, "agent"),
+				model: registration.getModel(),
+				getSystemPrompt: () => "AutoRAG system prompt",
+				customTools: [tool],
+			});
+			await hosted.session.prompt("go");
+			hosted.session.dispose();
+			expect(announced).toEqual(["First finding [e1]", "Second finding [e1]"]);
+			expect(revisionSession.revisedText()).toBe(
+				"- Refunds need approval [e1]\n\nFirst finding [e1]\n\nSecond finding [e1]",
+			);
 		} finally {
 			registration.unregister();
 		}
