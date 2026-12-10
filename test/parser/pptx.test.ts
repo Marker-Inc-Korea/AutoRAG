@@ -225,6 +225,41 @@ describe("PptxParser slide structure", () => {
 		expect((await deck(shape(paragraph(runs(20_000))))).markdown.split("\n\n")).toHaveLength(1);
 	});
 
+	it("parses a deck with more slide and notes parts than the default archive part cap", async () => {
+		const numbered = (count: number) => Array.from({ length: count }, (_, index) => index + 1);
+		const slides = (count: number) => Object.fromEntries(numbered(count).map((file) => [file, `slide ${file}`]));
+		const withoutNotes = await parseDeck({ slides: slides(65), order: numbered(65) });
+		expect(withoutNotes.pages?.spans.map((span) => span.page)).toEqual(numbered(65));
+		const withNotes = await parseDeck({
+			slides: slides(33),
+			order: numbered(33),
+			notes: Object.fromEntries(numbered(33).map((file) => [file, `note ${file}`])),
+		});
+		expect(withNotes.pages?.spans.map((span) => span.page)).toEqual(numbered(33));
+		expect(withNotes.markdown.split("\n\n")).toHaveLength(66);
+	});
+
+	it("rejects a deck with more slide and notes parts than the structure part cap", async () => {
+		const files = Array.from({ length: 2_201 }, (_, index) => index + 1);
+		const slides = Object.fromEntries(files.map((file) => [file, "s"]));
+		await expect(parseDeck({ slides, order: files })).rejects.toBeInstanceOf(ParseError);
+	});
+
+	it("parses slide XML between the default byte cap and the PPTX byte cap, and rejects more", async () => {
+		const padded = (text: string, bytes: number) => ({
+			shapes: shape(paragraph([text])),
+			outside: `<p:extLst><p:ext>${"x".repeat(bytes)}</p:ext></p:extLst>`,
+		});
+		const parsed = await parseDeck({
+			slides: { 1: padded("one", 3_000_000), 2: padded("two", 3_000_000) },
+			order: [1, 2],
+		});
+		expect(parsed.markdown.split("\n\n")).toEqual(["one", "two"]);
+		await expect(
+			parseDeck({ slides: { 1: padded("one", 10_000_000), 2: padded("two", 10_000_001) }, order: [1, 2] }),
+		).rejects.toBeInstanceOf(ParseError);
+	});
+
 	it("re-parses mirrors written by the text-node reader", () => {
 		expect(new PptxParser().version).toBe("3");
 	});

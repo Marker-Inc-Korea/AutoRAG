@@ -13,6 +13,7 @@ const PRESENTATION_PART =
 const SLIDE_PART = /^ppt\/slides\/slide\d+\.xml$/;
 const SLIDE_AND_NOTES = /^ppt\/(?:slides\/slide\d+|notesSlides\/notesSlide\d+)\.xml$/;
 const MAX_STRUCTURE_PARTS = 2_200;
+const MAX_SLIDE_XML_BYTES = 20_000_000;
 
 interface Relationship {
 	readonly type: string;
@@ -98,7 +99,12 @@ export class PptxParser extends Parser {
 				return { markdown, metadata: { parser: this.name } };
 			}
 			const sources = new Map(
-				(await readZipXmlFiles(input.bytes, SLIDE_AND_NOTES)).map((part) => [part.name, part.xml]),
+				(
+					await readZipXmlFiles(input.bytes, SLIDE_AND_NOTES, {
+						maxFiles: MAX_STRUCTURE_PARTS,
+						maxBytes: MAX_SLIDE_XML_BYTES,
+					})
+				).map((part) => [part.name, part.xml]),
 			);
 			const slides: PageMarkdownInput[] = [];
 			let textChunks = 0;
