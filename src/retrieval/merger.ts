@@ -1,8 +1,10 @@
 import { MinSyncRequiredError } from "../minsync/errors.ts";
+import { changedSourceDiagnostic, mergeChangedSources } from "./changed-source.ts";
 import type { RecordCut } from "./record-cut.ts";
 import { describeRetrievalError, groupUnsearchedSurfaces, type RetrievalSkip, retrievalSurfaceFor } from "./skip.ts";
 import { applyTimeWindow, describeTimeWindow, expandedWindowTopK, windowFromOptions } from "./time-window.ts";
 import type {
+	RetrievalChangedSource,
 	RetrievalDiagnostic,
 	RetrievalMethod,
 	RetrievalOptions,
@@ -176,6 +178,7 @@ export class ParallelRetriever {
 			methods.map(async (method) => {
 				const descriptor = method.describe();
 				const name = descriptor.name;
+				const changedSources = new Map<string, RetrievalChangedSource>();
 				try {
 					const candidates = await method.retrieve(query, {
 						...options,
@@ -200,7 +203,10 @@ export class ParallelRetriever {
 								reason: listed,
 							});
 						},
+						onSourceChanged: ({ changed }) => mergeChangedSources(changedSources, changed),
 					});
+					if (changedSources.size > 0)
+						diagnostics.push(changedSourceDiagnostic(name, [...changedSources.values()]));
 					if (window === undefined || fetchDepth === undefined) {
 						results.set(name, candidates);
 						return;

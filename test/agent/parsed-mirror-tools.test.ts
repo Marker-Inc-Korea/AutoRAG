@@ -309,6 +309,62 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 		expect(derived.details.mapping.map((m) => m.source).sort()).toEqual([resolve(pdf), resolve(hwp)].sort());
 	});
 
+	it("reads a text file that changed since the last refresh from the current file in a folder grep", async () => {
+		const plan = join(docs, "plan.md");
+		const scan = join(docs, "scan.pdf");
+		const indexed = "# Launch plan\n- Launch date is December 23.\n- Owner: Kim\n";
+		writeFileSync(scan, Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00]));
+		const planMirror = stageMirror([docs], plan, indexed);
+		const scanMirror = stageMirror([docs], scan, "# Memo\nLaunch date is December 23.\n");
+		writeFileSync(plan, "Updated on December 10.\n\n# Launch plan\n- Launch date is December 30.\n- Owner: Kim\n");
+		const refreshedAt = new Date(Date.now() - 60_000);
+		utimesSync(planMirror.mirrorPath, refreshedAt, refreshedAt);
+		utimesSync(scanMirror.mirrorPath, refreshedAt, refreshedAt);
+		const ledger = new EvidenceLedger();
+
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+
+		const result = await runMirrorGrep({
+			mapper,
+			target: mapper.toMirrorTarget(docs)!,
+			pattern: "Launch date",
+			ledger,
+		});
+
+		const evidence = ledger.takeUnsaved().map((entry) => ({
+			source: entry.source,
+			content: entry.content,
+			lineNumber: entry.lineNumber,
+			section: entry.section,
+		}));
+		expect(evidence).toEqual([
+			{ source: resolve(plan), content: "- Launch date is December 30.", lineNumber: 4, section: "Launch plan" },
+			{ source: resolve(scan), content: "Launch date is December 23.", lineNumber: 2, section: "Memo" },
+		]);
+		expect(result.matchCount).toBe(2);
+	});
+
+	it("drops a folder grep match that is no longer in the changed text file", async () => {
+		const plan = join(docs, "plan.md");
+		const planMirror = stageMirror([docs], plan, "# Launch plan\n- Launch date is December 23.\n");
+		writeFileSync(plan, "# Launch plan\n- Postponed.\n");
+		const refreshedAt = new Date(Date.now() - 60_000);
+		utimesSync(planMirror.mirrorPath, refreshedAt, refreshedAt);
+		const ledger = new EvidenceLedger();
+
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+
+		const result = await runMirrorGrep({
+			mapper,
+			target: mapper.toMirrorTarget(docs)!,
+			pattern: "Launch date",
+			ledger,
+		});
+
+		expect(result.matchCount).toBe(0);
+		expect(ledger.takeUnsaved()).toEqual([]);
+	});
+
 	it("groups multiple non-contiguous matches from the same file under one absolute path header", async () => {
 		const pdf = join(docs, "contracts", "long-agreement-with-repeated-matches.pdf");
 		writeFileSync(pdf, Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00]));

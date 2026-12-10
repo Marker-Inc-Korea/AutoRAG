@@ -1,3 +1,4 @@
+import type { ChangedSourceKeptReason } from "../mirror/changed-source.ts";
 export interface RetrievalResult {
 	id: string;
 	content: string;
@@ -33,6 +34,24 @@ export interface RetrievalSourceMissingEvent {
 	missing: readonly RetrievalMissingSource[];
 }
 
+export type RetrievalSourceChangeOutcome = "reread" | "unchanged" | "removed" | "kept";
+
+/** Why a changed source kept its mirror text: the reader's reason, or the passage could not be placed. */
+export type RetrievalSourceKeptReason = ChangedSourceKeptReason | "unlocated";
+
+export interface RetrievalChangedSource {
+	virtualPath: string;
+	sourcePath: string;
+	outcome: RetrievalSourceChangeOutcome;
+	reason?: RetrievalSourceKeptReason;
+	error?: string;
+}
+
+export interface RetrievalSourceChangedEvent {
+	method: string;
+	changed: readonly RetrievalChangedSource[];
+}
+
 export interface RetrievalOptions {
 	topK?: number;
 	scope?: string;
@@ -45,6 +64,7 @@ export interface RetrievalOptions {
 	signal?: AbortSignal;
 	onFallback?: (event: RetrievalFallbackEvent) => void;
 	onSourceMissing?: (event: RetrievalSourceMissingEvent) => void;
+	onSourceChanged?: (event: RetrievalSourceChangedEvent) => void;
 }
 
 export interface RetrievalMethod {
@@ -55,6 +75,7 @@ export interface RetrievalMethod {
 export type RetrievalDiagnosticCode =
 	| "retrieval-method-failed"
 	| "retrieval-source-missing"
+	| "retrieval-source-changed"
 	| "rerank-failed"
 	| "time-window-untimed"
 	| "time-window-ceiling";

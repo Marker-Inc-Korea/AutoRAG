@@ -253,6 +253,7 @@ to retry those files once without re-indexing healthy ones.
 | `unknown-datasource-skill` | Config name is not a known template | Fix the name or add `"type"` |
 | `retrieval-method-failed` | One method errored during the query | Read `--debug` diagnostics |
 | `retrieval-source-missing` | Warning: hits whose source file was moved or deleted since the last refresh were skipped (paths listed); the other hits are returned | Run `autorag refresh` to drop the stale entries |
+| `retrieval-source-changed` | Hits whose source file changed since the last refresh (paths and outcomes listed): text files were re-read from the current file, a passage that is gone was dropped, and a warning means some hit kept its indexed text | Run `autorag refresh` so ranking and parsed documents catch up |
 | `rerank-disabled` | Warning: the `rerank` block names no model, so reranking is off and each source contributes its own top 10 to the first answer | Set `rerank.model` to turn it on, or remove the block; nothing else is wrong |
 | `ltr-unavailable` | Warning: `ltr.enabled` is true but nothing could serve (no trained model passed its holdout check, or the selected `ltr.model` does not exist); the reranker's order was kept | `autorag ltr status`, then `autorag ltr train` once enough searches are logged, or `autorag ltr use latest` |
 | `ltr-failed` | Warning: the served learning-to-rank model threw while scoring; the reranker's order was kept | Retrain with `autorag ltr train` (a model trained on an older feature layout is refused at load), or `autorag ltr disable` |

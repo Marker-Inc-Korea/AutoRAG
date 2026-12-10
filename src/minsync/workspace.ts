@@ -13,7 +13,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { normalizeVirtualPath } from "../filesystem/source-paths.ts";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
-import { loadMirrorIndex } from "../mirror/index-store.ts";
+import { loadMirrorIndex, type ParsedMirrorEntry } from "../mirror/index-store.ts";
 import { parsedVisualOutputPath } from "../mirror/paths.ts";
 import { isStandaloneImagePath } from "../parser/image-metadata.ts";
 import { isStandaloneMediaPath } from "../parser/media-metadata.ts";
@@ -36,6 +36,8 @@ export interface MinSyncWorkspaceEntry {
 	readonly minSyncPath: string;
 	readonly sourceMtimeMs: number;
 	readonly mirrorKind?: MinSyncMirrorKind;
+	/** What the last refresh recorded for the source, used to tell whether it changed since. */
+	readonly indexed?: ParsedMirrorEntry;
 }
 
 export interface MinSyncWorkspaceSyncResult {
@@ -348,6 +350,7 @@ export function buildMinSyncPathMap(
 			minSyncPath,
 			sourceMtimeMs: Math.floor(entry.sourceMtimeNs / NS_PER_MS),
 			mirrorKind: "text",
+			indexed: entry,
 		};
 		byPath.set(entry.outputPath, mapped);
 		byPath.set(minSyncPath, mapped);
@@ -364,6 +367,7 @@ export function buildMinSyncPathMap(
 				minSyncPath: visualMinSyncPath,
 				sourceMtimeMs: mapped.sourceMtimeMs,
 				mirrorKind: "visual",
+				indexed: entry,
 			};
 			byPath.set(visualOutputPath, mappedVisual);
 			byPath.set(visualMinSyncPath, mappedVisual);
@@ -379,6 +383,7 @@ export function buildMinSyncPathMap(
 				minSyncPath: imageMinSyncPath,
 				sourceMtimeMs: mapped.sourceMtimeMs,
 				mirrorKind: isStandaloneMediaPath(entry.virtualPath) ? "media" : "image",
+				indexed: entry,
 			};
 			byPath.set(imageMinSyncPath, mappedImage);
 			byPath.set(`files/${entry.virtualPath.replace(/^\/+/, "")}`, mappedImage);

@@ -32,11 +32,12 @@ import {
 	minSyncVisualDocumentPath,
 	minSyncWorkspaceRoot,
 } from "../minsync/paths.ts";
+import { isSourceTextPath, readCurrentTextSource } from "../mirror/current-source.ts";
 import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
 import { parsedOutputPath, parsedVisualOutputPath } from "../mirror/paths.ts";
 import { type ParsedPages, pageRange } from "../parser/pages.ts";
 import { pathEnvValue } from "../process/path-env.ts";
-import { describeLocation } from "../retrieval/chunk-location.ts";
+import { describeLocation, locateLines } from "../retrieval/chunk-location.ts";
 import type { EvidenceLedger } from "./evidence-ledger.ts";
 import type { SearchDocumentRetrievalTraceResult } from "./search-documents.ts";
 import {
@@ -197,6 +198,82 @@ function isMirrorStale(sourcePath: string, mirrorPath: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+const CURRENT_TEXT_SOURCE_MAX_BYTES = 16 * 1024 * 1024;
+
+function grepCurrentLines(
+	file: { readonly mirrorPath: string; readonly sourcePath: string },
+	lines: readonly string[],
+	matcher: RegExp,
+	contextValue: number,
+	maxMatches: number,
+): MirrorGrepHit[] {
+	const matched: number[] = [];
+	for (let index = 0; index < lines.length && matched.length < maxMatches; index += 1) {
+		if (matcher.test(lines[index] ?? "")) matched.push(index);
+	}
+	const matchSet = new Set(matched);
+	const included = new Set<number>();
+	for (const index of matched) {
+		const low = Math.max(0, index - contextValue);
+		const high = Math.min(lines.length - 1, index + contextValue);
+		for (let lineIndex = low; lineIndex <= high; lineIndex += 1) included.add(lineIndex);
+	}
+	return [...included]
+		.sort((a, b) => a - b)
+		.map((index) => ({
+			mirrorPath: file.mirrorPath,
+			sourcePath: file.sourcePath,
+			lineNumber: index + 1,
+			text: lines[index] ?? "",
+			isMatch: matchSet.has(index),
+		}));
+}
+
+async function rereadChangedTextSources(
+	rows: readonly MirrorGrepHit[],
+	options: RunMirrorGrepOptions,
+	contextValue: number,
+	maxMatches: number,
+): Promise<{ readonly rows: MirrorGrepHit[]; readonly currentLines: ReadonlyMap<string, readonly string[]> }> {
+	const currentLines = new Map<string, readonly string[]>();
+	const reread = new Map<string, MirrorGrepHit[]>();
+	const checked = new Set<string>();
+	let matcher: RegExp;
+	try {
+		const flags = options.ignoreCase ? "i" : "";
+		matcher = options.literal
+			? new RegExp(options.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags)
+			: new RegExp(options.pattern, flags);
+	} catch {
+		return { rows: [...rows], currentLines };
+	}
+	for (const row of rows) {
+		if (checked.has(row.mirrorPath)) continue;
+		checked.add(row.mirrorPath);
+		if (options.mapper.toSourcePath(row.mirrorPath)?.mirrorKind === "visual") continue;
+		if (!isSourceTextPath(row.sourcePath) || !isMirrorStale(row.sourcePath, row.mirrorPath)) continue;
+		if (await options.mapper.isUnderCloudRoot(row.sourcePath)) continue;
+		const current = await readCurrentTextSource(row.sourcePath, CURRENT_TEXT_SOURCE_MAX_BYTES);
+		if (current.text === undefined) continue;
+		const lines = current.text.split("\n");
+		currentLines.set(row.mirrorPath, lines);
+		reread.set(row.mirrorPath, grepCurrentLines(row, lines, matcher, contextValue, maxMatches));
+	}
+	if (reread.size === 0) return { rows: [...rows], currentLines };
+	const emitted = new Set<string>();
+	const merged: MirrorGrepHit[] = [];
+	for (const row of rows) {
+		const current = reread.get(row.mirrorPath);
+		if (current === undefined) {
+			merged.push(row);
+		} else if (!emitted.has(row.mirrorPath)) {
+			emitted.add(row.mirrorPath);
+			merged.push(...current);
+		}
+	}
+	return { rows: merged, currentLines };
 }
 
 export function shouldPreferMirrorForRead(filePath: string): boolean {
@@ -660,7 +737,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 	const effectiveLimit = Math.max(1, Math.floor(options.limit ?? DEFAULT_GREP_LIMIT));
 	const maxPerFile = Math.max(1, Math.floor(options.maxMatchesPerFile ?? DEFAULT_PER_FILE_MATCH_CAP));
 
-	const hits =
+	const found =
 		rgPath === undefined
 			? runJsMirrorGrep({
 					mapper: options.mapper,
@@ -828,6 +905,18 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 					});
 				});
 
+	const current = await rereadChangedTextSources(
+		found.rows,
+		options,
+		contextValue,
+		Math.min(maxPerFile, effectiveLimit),
+	);
+	const hits = {
+		...found,
+		rows: current.rows,
+		matchCount: current.rows.filter((row) => row.isMatch).length,
+	};
+
 	if (hits.matchCount === 0) {
 		return {
 			output: "No matches found in parsed document mirrors.",
@@ -867,6 +956,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 	const outputLines: string[] = [];
 	const matchedSources = new Set<string>();
 	const staleSources = new Set<string>();
+	const currentSources = new Set<string>();
 	const traceResults: SearchDocumentRetrievalTraceResult[] = [];
 	let linesTruncated = false;
 
@@ -885,7 +975,9 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 		if (!matchedSources.has(sourcePath)) {
 			matchedSources.add(sourcePath);
 			const firstMirrorPath = fileBlocks[0]?.mirrorPath;
-			if (firstMirrorPath !== undefined && isMirrorStale(sourcePath, firstMirrorPath)) {
+			if (firstMirrorPath !== undefined && current.currentLines.has(firstMirrorPath)) {
+				currentSources.add(sourcePath);
+			} else if (firstMirrorPath !== undefined && isMirrorStale(sourcePath, firstMirrorPath)) {
 				staleSources.add(sourcePath);
 			}
 		}
@@ -902,7 +994,11 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 			const matchedRows = block.rows.filter((row) => row.isMatch);
 			const matchStart = matchedRows[0]?.lineNumber ?? firstLine;
 			const matchEnd = matchedRows[matchedRows.length - 1]?.lineNumber ?? lastLine;
-			const loc = options.mapper.locateLine(block.mirrorPath, matchStart, matchEnd);
+			const blockLines = current.currentLines.get(block.mirrorPath);
+			const loc =
+				blockLines === undefined
+					? options.mapper.locateLine(block.mirrorPath, matchStart, matchEnd)
+					: locateLines(blockLines, matchStart, matchEnd);
 			const snippet = block.rows.map((row) => row.text).join("\n");
 			const evidenceId = options.ledger?.register({
 				method: "grep",
@@ -960,6 +1056,13 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 		const listed = [...staleSources].slice(0, 5).join(", ");
 		const extra = staleSources.size > 5 ? ` (+${staleSources.size - 5} more)` : "";
 		notices.push(`Mirror may be stale (source changed since the last refresh): ${listed}${extra}.`);
+	}
+	if (currentSources.size > 0) {
+		const listed = [...currentSources].slice(0, 5).join(", ");
+		const extra = currentSources.size > 5 ? ` (+${currentSources.size - 5} more)` : "";
+		notices.push(
+			`Text files modified after the last refresh were read from the current file, so their lines are current: ${listed}${extra}.`,
+		);
 	}
 	if (hits.perFileCapped) {
 		notices.push(`Capped at ${maxPerFile} matches per file.`);

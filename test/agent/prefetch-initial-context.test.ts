@@ -7,6 +7,7 @@ import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-w
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
+import type { RetrievalOptions } from "../../src/retrieval/types.ts";
 import { baselineJev } from "../helpers/baseline-jev.ts";
 import { writeFakeMinSync } from "../helpers/fake-minsync.ts";
 
@@ -179,6 +180,65 @@ describe("AutoRAGAgent prefetchInitialRetrievalContext", () => {
 		expect(context).toContain("unique refund clause");
 		expect(context).toContain("/docs/b.md");
 		expect(context.match(/shared boilerplate header/gu)).toHaveLength(1);
+	});
+
+	it("reports the sources that changed since the index once per baseline search", async () => {
+		const agent = new AutoRAGAgent({
+			model: emitModel(),
+			searchPaths: [docs],
+			workspacePath: root,
+			memoryPath: join(root, "memory.json"),
+			minSync: { autoInstall: false },
+			lightfind: false,
+		});
+		const internals = agent as unknown as {
+			minSyncMethod: unknown;
+			routingDiagnostics: { code: string; severity: string; source?: string }[];
+			prefetchInitialRetrievalContext: (
+				query: string,
+				searchQueries: readonly string[],
+				options: Record<string, unknown>,
+			) => Promise<string>;
+		};
+		const changed = [
+			{ virtualPath: "/docs/plan.md", sourcePath: "/docs/plan.md", outcome: "reread" as const },
+			{
+				virtualPath: "/docs/scan.pdf",
+				sourcePath: "/docs/scan.pdf",
+				outcome: "kept" as const,
+				reason: "not-rereadable" as const,
+			},
+		];
+		internals.minSyncMethod = {
+			isReady: () => true,
+			isBinaryMissing: () => false,
+			retrieve: async (_query: string, options: RetrievalOptions) => {
+				options.onSourceChanged?.({ method: "minsync", changed });
+				return [
+					{
+						id: "1",
+						source: "/docs/plan.md",
+						content: "Launch date is December 30.",
+						score: 0.9,
+						metadata: { sourceChange: "reread", lineNumber: 2, lineEnd: 2 },
+					},
+					{
+						id: "2",
+						source: "/docs/scan.pdf",
+						content: "Scanned launch memo.",
+						score: 0.8,
+						metadata: { sourceChange: "kept" },
+					},
+				];
+			},
+		};
+
+		await internals.prefetchInitialRetrievalContext("launch", ["launch", "launch date"], {});
+
+		const reported = internals.routingDiagnostics.filter((entry) => entry.code === "retrieval-source-changed");
+		expect(reported.map((entry) => [entry.severity, entry.source])).toEqual([
+			["warning", "semantic_search_local_docs"],
+		]);
 	});
 
 	it("keeps a full-length chunk instead of truncating it to a fixed character budget", async () => {

@@ -94,6 +94,7 @@ The pipeline returns diagnostics alongside partial results, and every surface th
 |---|---|---|
 | `retrieval-method-failed` | warning | A method threw and was skipped, or a method answered through a fallback after its primary failed |
 | `retrieval-source-missing` | warning | Hits whose source file no longer exists were dropped; refresh the index to drop the stale entries |
+| `retrieval-source-changed` | info / warning | Hits whose source file changed since the last refresh. Text-file passages are re-read from the current file (content and line numbers): an edited passage becomes the lines now in its place, a passage with nothing left in its place is dropped, and any other hit (a parsed document, a cloud file, a passage that cannot be located, or one whose replacement is longer than 8,000 characters) keeps its indexed text and is marked (warning). Ranking still uses the indexed vectors until the next refresh |
 | `rerank-failed` | warning | The reranker failed; the merged order is preserved (see [reranking.md](reranking.md)) |
 | `time-window-untimed` | warning | A result was excluded from the time window because it has no `publishedAt` and no source mtime |
 | `time-window-ceiling` | info | A method returned as many candidates as the over-fetch depth, so matches inside the range may be unexamined |

@@ -100,6 +100,7 @@ import {
 } from "../mirror/sync.ts";
 import { AutoRAGRunLogger } from "../observability/run-log.ts";
 import { type DefaultParserRegistryOptions, resolveParserOptions } from "../parser/index.ts";
+import { changedSourceDiagnostic, mergeChangedSources } from "../retrieval/changed-source.ts";
 import { resultContextSuffix } from "../retrieval/chunk-location.ts";
 import { RetrievalEngine } from "../retrieval/engine.ts";
 import { type RecordCut, type RecordCutOptions, recordCutFromOptions } from "../retrieval/record-cut.ts";
@@ -115,6 +116,7 @@ import { type DatasourceCatalogEntry, derivedDatasourceIds } from "../retrieval/
 import { describeRetrievalError } from "../retrieval/skip.ts";
 import { parseTimeWindow, type TimeWindow } from "../retrieval/time-window.ts";
 import type {
+	RetrievalChangedSource,
 	RetrievalDiagnostic,
 	RetrievalOptions,
 	RetrievalResult,
@@ -1329,6 +1331,7 @@ export class AutoRAGAgent {
 			defaultTopK: this.limits.minSyncTopK,
 			scopedTopK: this.limits.minSyncScopedQueryTopK,
 			...(this.limits.recordCut === undefined ? {} : { recordCut: this.limits.recordCut }),
+			cloudRoots: () => this.cloudRoots(),
 		};
 		const bm25Only = isBm25OnlyConfig(resolvedMinSyncPlan.embedder, resolvedMinSyncPlan.sparse);
 		const sparseOnly = isSparseOnlyEmbedder(resolvedMinSyncPlan.embedder) && !bm25Only;
@@ -3772,7 +3775,13 @@ export class AutoRAGAgent {
 		// A steer typed during the prefetch stops it: the fast phase then starts with
 		// whatever already returned plus the steer, instead of waiting on a slow source.
 		const signal = this.interactive.steerInterrupt.signal;
-		const retrieveOptions = { topK: this.limits.prefetch.minSyncTopK, scope: options.scope, signal };
+		const changedSources = new Map<string, RetrievalChangedSource>();
+		const retrieveOptions: RetrievalOptions = {
+			topK: this.limits.prefetch.minSyncTopK,
+			scope: options.scope,
+			signal,
+			onSourceChanged: ({ changed }) => mergeChangedSources(changedSources, changed),
+		};
 		// Queries only read the prebuilt MinSync index; an unbuilt workspace makes
 		// `minsync query` fail fast and this source contributes nothing.
 		const formatSearchQueries = (list: readonly string[]): string =>
@@ -3840,6 +3849,11 @@ export class AutoRAGAgent {
 				});
 			}
 			this.rankingRun?.retrieved({ surface: "web", query: searchQuery, results: webSearch.results });
+		}
+		if (changedSources.size > 0) {
+			this.routingDiagnostics.push(
+				changedSourceDiagnostic(SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME, [...changedSources.values()]),
+			);
 		}
 		if (webFailures.length > 0) {
 			this.routingDiagnostics.push({

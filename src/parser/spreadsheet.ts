@@ -1,7 +1,14 @@
 import { extname } from "node:path";
 import * as XLSX from "xlsx";
 import { ParseError } from "./errors.ts";
-import { type CellKind, classifyText, renderWorkbook, type SheetCell, type SheetGrid } from "./spreadsheet-render.ts";
+import {
+	type CellKind,
+	classifyText,
+	renderWorkbook,
+	type SheetCell,
+	type SheetGrid,
+	stripCellAddress,
+} from "./spreadsheet-render.ts";
 import { normalizeMarkdown } from "./text.ts";
 import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
@@ -19,11 +26,16 @@ export class SpreadsheetParser extends Parser {
 	readonly name = "spreadsheet";
 	readonly extensions = SPREADSHEET_EXTENSIONS;
 	readonly version = `2+sheetjs-${XLSX.version}`;
+	override readonly rereadable = true;
 	readonly #maxRowsPerSheet: number;
 
 	constructor(options: SpreadsheetParserOptions = {}) {
 		super();
 		this.#maxRowsPerSheet = options.maxRowsPerSheet ?? DEFAULT_MAX_ROWS_PER_SHEET;
+	}
+
+	override lineKey(line: string): string {
+		return stripCellAddress(line.trim());
 	}
 
 	async parse(input: ParseInput): Promise<ParseOutput> {

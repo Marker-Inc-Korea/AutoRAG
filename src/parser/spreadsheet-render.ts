@@ -139,7 +139,10 @@ function renderSheet(grid: SheetGrid): string {
 			}
 			blocks.push(
 				rows
-					.map((row) => `[${grid.name}!${cellRange(band.left, band.right, row)}] ${singleValue(view, row, band)}`)
+					.map(
+						(row) =>
+							`${cellAddressPrefix(grid.name, cellRange(band.left, band.right, row))}${singleValue(view, row, band)}`,
+					)
 					.join("\n"),
 			);
 			continue;
@@ -319,7 +322,7 @@ function renderRow(
 	if (items.length === 1 && only !== undefined && only.col === spanning)
 		items[0] = { col: only.col, value: only.value };
 	const caption = captionText(captions);
-	const prefix = (left: number, right: number) => `[${sheet}!${cellRange(left, right, row)}${caption}] `;
+	const prefix = (left: number, right: number) => cellAddressPrefix(sheet, cellRange(left, right, row), caption);
 	const whole = prefix(band.left, band.right) + items.map(itemText).join(" | ");
 	if (estimateLineTokens(whole) <= MAX_LINE_TOKENS) return [whole];
 	return splitRow(items, prefix);
@@ -389,6 +392,18 @@ function clean(text: string): string {
 		.replace(/\s*(?:\r\n|\r|\n)\s*/g, " / ")
 		.replace(/[\t\f\v]+/g, " ")
 		.replace(/\p{Cc}/gu, "");
+}
+
+/** The `[Sheet!A2:D2] ` address that starts every rendered row. */
+export function cellAddressPrefix(sheet: string, range: string, caption = ""): string {
+	return `[${sheet}!${range}${caption}] `;
+}
+
+const CELL_ADDRESS_PREFIX = /^\[.*?![A-Z]+[0-9]+(?::[A-Z]+[0-9]+)?[^\]]*\] /;
+
+/** A rendered row without its address, which shifts whenever a row is inserted above it. */
+export function stripCellAddress(line: string): string {
+	return line.replace(CELL_ADDRESS_PREFIX, "");
 }
 
 function cellRange(left: number, right: number, row: number): string {

@@ -1,15 +1,24 @@
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, statSync, utimesSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { lookupMinSyncInPath } from "../../src/minsync/binary.ts";
 import { MinSyncStageSession } from "../../src/minsync/stage.ts";
-import { mirrorStageKey, type ParsedMirrorIndex } from "../../src/mirror/index-store.ts";
+import { mirrorStageKey, type ParsedMirrorEntry, type ParsedMirrorIndex } from "../../src/mirror/index-store.ts";
 import { parsedMirrorRoot, parsedOutputPath } from "../../src/mirror/paths.ts";
+import { parserOptionsFingerprint } from "../../src/mirror/sync.ts";
 
 /** Seed through the engine contract, not by manufacturing its private state files. */
+function asIndexedFromDisk(entry: ParsedMirrorEntry): ParsedMirrorEntry {
+	if (!existsSync(entry.sourcePath)) return entry;
+	const indexedAt = new Date(Math.floor(entry.sourceMtimeNs / 1_000_000));
+	utimesSync(entry.sourcePath, indexedAt, indexedAt);
+	const info = statSync(entry.sourcePath, { bigint: true });
+	return { ...entry, sourceMtimeNs: Number(info.mtimeNs), sourceSizeBytes: Number(info.size) };
+}
+
 export async function seedMinSyncStage(root: string, index: ParsedMirrorIndex): Promise<void> {
 	const binary = lookupMinSyncInPath(process.env);
 	if (binary === undefined) throw new Error("test MinSync executable is missing");
-	const entries = Object.values(index.entries);
+	const entries = Object.values(index.entries).map(asIndexedFromDisk);
 	const byKey = new Map(entries.map((entry) => [mirrorStageKey(entry.virtualPath), entry]));
 	const items = entries.map((entry) => {
 		const { outputPath: _output, updatedAt: _updated, parserFingerprint: _fingerprint, ...source } = entry;
@@ -20,7 +29,7 @@ export async function seedMinSyncStage(root: string, index: ParsedMirrorIndex): 
 		const plan = await session.open({
 			stage: "parse",
 			source_id: "autorag-parsed-mirror",
-			fingerprint: "fixture",
+			fingerprint: parserOptionsFingerprint(undefined),
 			output_root: join(parsedMirrorRoot(root), "files"),
 			items,
 		});

@@ -92,6 +92,7 @@ Native stores stay owned by their CLIs — AutoRAG never rebuilds them. Fix a br
 | `unknown-datasource-skill` | Config key is not a known template and has no `"type"` | Fix the name or add `"type": "<template>"` |
 | `retrieval-method-failed` | One method errored during the query | Read `--debug` diagnostics; the message carries the method's own error |
 | `retrieval-source-missing` | Warning: hits whose source file was moved or deleted since the last refresh were skipped; the other hits are returned | Run `autorag refresh` to drop the stale entries |
+| `retrieval-source-changed` | Hits whose source file changed since the last refresh. Text files (`.txt`, `.text`, `.md`, `.markdown`) were re-read from the current file, so the evidence and its line numbers are current; a passage that is gone was dropped. Warning when a hit kept its indexed text (parsed documents such as PDF or HWP, cloud files, or a passage that could not be located) | Run `autorag refresh` so ranking and parsed documents catch up with the current content |
 | `rerank-disabled` | Warning: `rerank` names no model, so reranking is off and each source contributes its own top 10 | Set `rerank.model` to turn it on, or remove the block; nothing else is wrong |
 | `mass-delete-suppressed` | A refresh would delete too large a share of indexed documents | Investigate the search root (a root removed from `searchPaths` counts as deleted). If the deletion is intended, set `refresh.maxDeleteRatio` to `1` for one refresh; `autorag refresh --force` also works but re-parses and re-embeds everything |
 | `walk-truncated` | The directory walk hit its entry/depth cap under a root | Raise `refresh.maxScannedEntries` / `refresh.maxDepth` |
@@ -144,6 +145,8 @@ The default is MinSync's local `Qwen/Qwen3-Embedding-0.6B` engine at 1024 dimens
 ### Stale index
 
 `stale-index` diagnostics or `stale: true` mean sources changed after the last refresh.
+
+Until the next refresh, search still finds passages through the index built from the old content, but a hit from a text file (`.txt`, `.text`, `.md`, `.markdown`) that changed since then is re-read from the current file before it is used as evidence, so the answer and its cited lines follow the file as it is now (`retrieval-source-changed`). A folder `grep` does the same for the text files it matched. Parsed documents (PDF, HWP, Office) and cloud files keep their indexed text and are marked as modified, and content that only became relevant through the edit is not found until the refresh re-embeds it.
 
 ```bash
 autorag refresh --method parsed,minsync --json

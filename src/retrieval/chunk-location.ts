@@ -57,13 +57,19 @@ export function locateChunk(document: string, chunk: string, pages?: ParsedPages
 		found = { start, end };
 	}
 	if (found === undefined) return undefined;
+	return locateLines(lines, found.start + 1, found.end + 1, pages);
+}
 
+export function locateLines(
+	lines: readonly string[],
+	lineStart: number,
+	lineEnd: number,
+	pages?: ParsedPages,
+): ChunkLocation {
 	let section: string | undefined;
-	for (let index = found.start; index >= 0 && section === undefined; index--) {
+	for (let index = lineStart - 1; index >= 0 && section === undefined; index--) {
 		section = sectionLabel(lines[index] ?? "");
 	}
-	const lineStart = found.start + 1;
-	const lineEnd = found.end + 1;
 	const range = pages?.mode === "layout" ? pageRange(pages, lineStart, lineEnd) : undefined;
 	return {
 		lineStart,
@@ -110,8 +116,15 @@ export function resultContextSuffix(
 ): string {
 	const location = describeMeasuredLocation(metadata);
 	const sourceContext = describeSourceMetadata(metadata, options);
-	const parts = [location, sourceContext].filter((part): part is string => part !== undefined);
+	const freshness = describeSourceFreshness(metadata);
+	const parts = [location, sourceContext, freshness].filter((part): part is string => part !== undefined);
 	return parts.length === 0 ? "" : ` (${parts.join("; ")})`;
+}
+
+function describeSourceFreshness(metadata: Readonly<Record<string, unknown>>): string | undefined {
+	if (metadata.sourceChange === "reread") return "read from the current source, modified after last refresh";
+	if (metadata.sourceChange === "kept") return "warning: source modified after last refresh";
+	return undefined;
 }
 
 function describeMeasuredLocation(metadata: Readonly<Record<string, unknown>>): string | undefined {

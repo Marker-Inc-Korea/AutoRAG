@@ -211,8 +211,9 @@ no path for `grep`):
 - **No cloud downloads.** The mirror is a local file, so neither tool hydrates an online-only
   placeholder. `read` serves the mirror for any file inside a cloud folder.
 - **Never stale without saying so.** A plain-text file edited after the last refresh is searched and
-  read from disk; for a document format whose original is newer than its mirror, the result says
-  the source changed since the last refresh.
+  read from disk, in a single-file `grep`, in a folder `grep` for the files it matched, and in the
+  semantic search evidence (`retrieval-source-changed`); for a document format whose original is
+  newer than its mirror, the result says the source changed since the last refresh.
 - **Falls back to Pi.** A path outside the search folders, or a file with no mirror yet, goes to
   Pi's own `grep`/`read`. When `rg` is not installed the search runs in-process instead.
 
