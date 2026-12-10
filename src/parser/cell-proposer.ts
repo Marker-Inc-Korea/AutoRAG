@@ -1,7 +1,7 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { CellProposal } from "./cell-locator.ts";
 import type { VisualImageMimeType } from "./page-render.ts";
-import { completeVlm, extractAssistantText, isRetryableVlmError, type VlmCompleteFn } from "./visual-extractor.ts";
+import { completeVlm, extractAssistantText, type VlmCompleteFn } from "./visual-extractor.ts";
 
 export interface CellProposerOptions {
 	readonly model: Model<Api>;
@@ -23,7 +23,6 @@ export type CellProposalResult =
 
 const DEFAULT_TIMEOUT_MS = 25_000;
 const MAX_TOKENS = 2_048;
-const MAX_ATTEMPTS = 2;
 
 const CELL_PROPOSAL_PROMPT = [
 	"You read one page image of a document and answer one question from it. The question may be in Korean or English; the page may be in either language.",
@@ -66,40 +65,36 @@ export async function proposeCell(
 	const complete = options.complete ?? completeVlm;
 	const { data, mimeType } = request.image;
 	const image = Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("base64");
-	for (let attempt = 1; ; attempt++) {
-		try {
-			const response = await complete(
-				model,
-				{
-					systemPrompt: CELL_PROPOSAL_PROMPT,
-					messages: [
-						{
-							role: "user",
-							timestamp: Date.now(),
-							content: [
-								{ type: "text", text: `Question: ${request.question}` },
-								{ type: "image", data: image, mimeType },
-							],
-						},
-					],
-				},
-				{
-					...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
-					maxTokens: MAX_TOKENS,
-					signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
-					...(model.reasoning ? { reasoning: "minimal" as const } : {}),
-				},
-			);
-			if (response.stopReason === "aborted")
-				throw new Error(response.errorMessage ?? "vision model call was aborted");
-			return parseCellProposal(extractAssistantText(response));
-		} catch (error) {
-			if (attempt < MAX_ATTEMPTS && isRetryableVlmError(error)) continue;
-			return {
-				ok: false,
-				diagnostic: "model-call-failed",
-				detail: error instanceof Error ? error.message : String(error),
-			};
-		}
+	try {
+		const response = await complete(
+			model,
+			{
+				systemPrompt: CELL_PROPOSAL_PROMPT,
+				messages: [
+					{
+						role: "user",
+						timestamp: Date.now(),
+						content: [
+							{ type: "text", text: `Question: ${request.question}` },
+							{ type: "image", data: image, mimeType },
+						],
+					},
+				],
+			},
+			{
+				...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
+				maxTokens: MAX_TOKENS,
+				signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+				...(model.reasoning ? { reasoning: "minimal" as const } : {}),
+			},
+		);
+		if (response.stopReason === "aborted") throw new Error(response.errorMessage ?? "vision model call was aborted");
+		return parseCellProposal(extractAssistantText(response));
+	} catch (error) {
+		return {
+			ok: false,
+			diagnostic: "model-call-failed",
+			detail: error instanceof Error ? error.message : String(error),
+		};
 	}
 }

@@ -114,7 +114,7 @@ export interface VlmVisualPageExtractorOptions {
 	readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
-export function isRetryableVlmError(error: unknown): boolean {
+function isRetryableVlmError(error: unknown): boolean {
 	const message = error instanceof Error ? error.message : String(error);
 	return /\b(429|500|502|503|504|529)\b|rate[\s-]?limit|too many requests|overloaded|temporar|econnreset|etimedout|fetch failed/iu.test(
 		message,

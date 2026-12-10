@@ -68,34 +68,7 @@ describe("proposeCell", () => {
 		]);
 	});
 
-	it("retries one transient failure", async () => {
-		let calls = 0;
-		const result = await proposeCell(REQUEST, {
-			model: CONFIGURED_MODEL,
-			complete: async (model) => {
-				calls++;
-				if (calls === 1) throw new Error("503 Service Unavailable");
-				return reply(model, ANSWER);
-			},
-		});
-		expect(calls).toBe(2);
-		expect(result.ok).toBe(true);
-	});
-
-	it("does not retry a rejected credential and reports the provider's message", async () => {
-		let calls = 0;
-		const result = await proposeCell(REQUEST, {
-			model: CONFIGURED_MODEL,
-			complete: async () => {
-				calls++;
-				throw new Error("401 Incorrect API key provided");
-			},
-		});
-		expect(calls).toBe(1);
-		expect(result).toEqual({ ok: false, diagnostic: "model-call-failed", detail: "401 Incorrect API key provided" });
-	});
-
-	it("stops after the second transient failure", async () => {
+	it("makes one call and reports a failure with the provider's message", async () => {
 		let calls = 0;
 		const result = await proposeCell(REQUEST, {
 			model: CONFIGURED_MODEL,
@@ -104,7 +77,7 @@ describe("proposeCell", () => {
 				throw new Error("429 Too Many Requests");
 			},
 		});
-		expect(calls).toBe(2);
+		expect(calls).toBe(1);
 		expect(result).toEqual({ ok: false, diagnostic: "model-call-failed", detail: "429 Too Many Requests" });
 	});
 
