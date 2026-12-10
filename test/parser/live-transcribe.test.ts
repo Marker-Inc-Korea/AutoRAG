@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AudioTranscriber, AudioTranscriberInput } from "../../src/parser/audio-transcribe.ts";
 import {
 	buildFileSegmenterArgs,
+	buildMicPcmStreamArgs,
 	buildMicSegmenterArgs,
 	liveSegmentFileName,
 	transcribeLiveSegments,
@@ -154,6 +155,41 @@ describe("buildMicSegmenterArgs", () => {
 		const micArgs = buildMicSegmenterArgs({ platform: "darwin" }, opts);
 		const fileArgs = buildFileSegmenterArgs({ path: "/recordings/meeting.m4a" }, opts);
 		expect(micArgs.slice(-tail.length)).toEqual(fileArgs.slice(-tail.length));
+	});
+});
+
+describe("buildMicPcmStreamArgs", () => {
+	it("streams 16k mono s16le PCM to stdout without segmentation", () => {
+		expect(buildMicPcmStreamArgs({ platform: "darwin" })).toEqual([
+			"-hide_banner",
+			"-loglevel",
+			"error",
+			"-f",
+			"avfoundation",
+			"-i",
+			":default",
+			"-ar",
+			"16000",
+			"-ac",
+			"1",
+			"-c:a",
+			"pcm_s16le",
+			"-f",
+			"s16le",
+			"pipe:1",
+		]);
+	});
+
+	it("shares the microphone input args with the segmenter builder", () => {
+		const input = { platform: "linux" as NodeJS.Platform, device: "alsa_input.pci" };
+		const streamArgs = buildMicPcmStreamArgs(input);
+		const segmentArgs = buildMicSegmenterArgs(input, { segmentSec: 15, outDir: "/tmp/segs" });
+		expect(streamArgs.slice(3, 7)).toEqual(segmentArgs.slice(3, 7));
+	});
+
+	it("requires a device on win32 and rejects unsupported platforms", () => {
+		expect(() => buildMicPcmStreamArgs({ platform: "win32" })).toThrow(/--mic-device/);
+		expect(() => buildMicPcmStreamArgs({ platform: "freebsd" as NodeJS.Platform })).toThrow(/freebsd/);
 	});
 });
 

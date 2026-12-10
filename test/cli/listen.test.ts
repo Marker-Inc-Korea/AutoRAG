@@ -80,6 +80,86 @@ describe("listen flag validation (before any config resolution)", () => {
 	});
 });
 
+describe("listen realtime flag validation (before any config resolution)", () => {
+	it("exits 2 when --realtime is combined with --file", async () => {
+		const { ctx, stderr } = makeCtx({ out: "transcript.md", realtime: true, file: "recording.m4a" });
+		expect(await runListen(ctx)).toBe(2);
+		expect(stderr.join("\n")).toContain("--realtime");
+	});
+
+	it("exits 2 when --realtime is combined with an explicit --segment-sec", async () => {
+		const { ctx, stderr } = makeCtx({ out: "transcript.md", realtime: true, "segment-sec": "5" });
+		expect(await runListen(ctx)).toBe(2);
+		expect(stderr.join("\n")).toContain("--segment-sec");
+	});
+});
+
+describe("listen realtime provider resolution", () => {
+	function makeRealtimeSetup(audioParse: Record<string, unknown>): {
+		dir: string;
+		configPath: string;
+		restore: () => void;
+	} {
+		const dir = mkdtempSync(join(tmpdir(), "listen-realtime-test-"));
+		tempDirs.push(dir);
+		const configPath = join(dir, "config.json");
+		writeFileSync(configPath, JSON.stringify({ searchPaths: [dir], audioParse }));
+		const envKeys = [
+			"AUTORAG_HOME",
+			"AUTORAG_CONFIG",
+			"ALIBABA_API_KEY",
+			"DASHSCOPE_API_KEY",
+			"ALIBABA_BASE_URL",
+		] as const;
+		const saved = new Map(envKeys.map((key) => [key, process.env[key]]));
+		process.env.AUTORAG_HOME = join(dir, "home");
+		process.env.AUTORAG_CONFIG = configPath;
+		delete process.env.ALIBABA_API_KEY;
+		delete process.env.DASHSCOPE_API_KEY;
+		delete process.env.ALIBABA_BASE_URL;
+		const restore = (): void => {
+			for (const [key, value] of saved) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		};
+		return { dir, configPath, restore };
+	}
+
+	it("exits 2 when the provider is not alibaba", async () => {
+		const { dir, configPath, restore } = makeRealtimeSetup({ provider: "inl", baseUrl: "http://127.0.0.1:9" });
+		try {
+			const { ctx, stderr } = makeCtx({ out: join(dir, "transcript.md"), realtime: true, config: configPath });
+			expect(await runListenWithAgentFactory(ctx, noopAgentFactory)).toBe(2);
+			expect(stderr.join("\n")).toContain("alibaba");
+		} finally {
+			restore();
+		}
+	});
+
+	it("exits 2 when audioParse is disabled", async () => {
+		const { dir, configPath, restore } = makeRealtimeSetup({ provider: "alibaba", enabled: false });
+		try {
+			const { ctx, stderr } = makeCtx({ out: join(dir, "transcript.md"), realtime: true, config: configPath });
+			expect(await runListenWithAgentFactory(ctx, noopAgentFactory)).toBe(2);
+			expect(stderr.join("\n")).toContain("audioParse");
+		} finally {
+			restore();
+		}
+	});
+
+	it("exits 1 naming ALIBABA_API_KEY when no alibaba key is set", async () => {
+		const { dir, configPath, restore } = makeRealtimeSetup({ provider: "alibaba" });
+		try {
+			const { ctx, stderr } = makeCtx({ out: join(dir, "transcript.md"), realtime: true, config: configPath });
+			expect(await runListenWithAgentFactory(ctx, noopAgentFactory)).toBe(1);
+			expect(stderr.join("\n")).toContain("ALIBABA_API_KEY");
+		} finally {
+			restore();
+		}
+	});
+});
+
 describe("assertOutUnderSearchPath", () => {
 	function makeRoot(): string {
 		const dir = mkdtempSync(join(tmpdir(), "listen-guard-test-"));

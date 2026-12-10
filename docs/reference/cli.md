@@ -279,7 +279,7 @@ Defaults come from config `refresh.schedule` (`{ power, windows, days }`); flags
 ## listen
 
 ```text
-autorag listen --out <file.md> [--file <recording> | --mic-device <name>] [flags]
+autorag listen --out <file.md> [--file <recording> | --mic-device <name>] [--realtime] [flags]
 ```
 
 Transcribes speech segment by segment. By default it captures the system microphone; `--file` transcribes a recording instead. ffmpeg splits the input into fixed-length 16 kHz mono WAV segments in a temp folder, and each completed segment is transcribed by the configured `audioParse` provider, appending `[mm:ss] sentence` lines to `--out`. Microphone mode runs until interrupted; file mode runs until the recording ends. Audio is sent to the transcription provider, which is remote unless a local provider is configured.
@@ -294,15 +294,19 @@ Requires the `audioParse` config block to be configured and enabled; when it is 
 | `--file <recording>` | path | microphone | Recording file to transcribe instead of the microphone |
 | `--mic-device <name>` | string | system default | Microphone device name or index (Windows requires it) |
 | `--segment-sec <n>` | integer 5–60 | `15` | Segment length in seconds |
+| `--realtime` | flag | off | Stream microphone PCM to the Model Studio realtime WebSocket (sentence-level, `alibaba` provider only) |
 | `--no-index` | flag | off | Skip the built-in index refresh while transcribing |
 
 Indexing is built in: `listen` starts the same watch-refresh path that `autorag watch` uses (1500 ms debounce), so transcript appends become searchable without running a separate `watch`. The initial refresh runs asynchronously and never blocks transcription; refresh failures are contained by the watch path and do not stop the run. `--no-index` disables the built-in refresh; running `autorag watch` alongside remains optional.
 
 When ffmpeg finishes (file mode), the remaining segments are transcribed, the temp folder is removed, and the command exits `0`. SIGINT/SIGTERM kill ffmpeg, abort the in-flight transcription, clean up the temp folder, and exit `0`. If ffmpeg dies unexpectedly its stderr is surfaced verbatim and the command exits `1`. With `--json` the start line is `{ ok, mode: "listen", out, segmentSec, model, input, index }` (`input` is `"microphone"` or `"file"`; `index` is `true` unless `--no-index` was given) and the stop line is `{ ok, mode: "listen", stopped: true, transcribed, skipped, failed }`. Exit codes: `0` stopped or finished, `2` usage or config error, `1` runtime error.
 
+`--realtime` replaces the fixed-length segment loop with a realtime transcription session: ffmpeg streams 16 kHz mono PCM from the microphone to the Model Studio realtime WebSocket (`wss://<host>/api-ws/v1/realtime?model=qwen3-asr-flash-realtime`, host taken from the configured `alibaba` base URL), the server's VAD detects sentence boundaries, and each finalized sentence is appended to `--out` as a `[mm:ss] sentence` line through the same built-in indexing path. Partial transcripts only update a progress line on stdout (suppressed with `--json`). Realtime mode requires `audioParse.provider` to be `alibaba` (key and base URL follow the same `ALIBABA_API_KEY` → `DASHSCOPE_API_KEY` / `ALIBABA_BASE_URL` resolution as segment mode); other providers exit `2`. `--file` and an explicit `--segment-sec` are rejected with exit `2`; `--mic-device` and `--no-index` apply as in segment mode. The model is fixed to `qwen3-asr-flash-realtime`. Realtime capture has been verified on macOS only. SIGINT/SIGTERM close the WebSocket, stop ffmpeg, and exit `0`. If the connection fails or the server drops it, the underlying error is surfaced verbatim and the command exits `1`; there is no automatic reconnect. With `--json` the realtime start line is `{ ok, mode: "listen", realtime: true, out, model, input: "microphone", index }` and the stop line matches segment mode.
+
 ```bash
 autorag listen --out ~/Notes/meeting.md --segment-sec 20
 autorag listen --out ~/Notes/meeting.md --file ~/Recordings/meeting.m4a --segment-sec 20
+autorag listen --out ~/Notes/meeting.md --realtime
 ```
 
 ## health

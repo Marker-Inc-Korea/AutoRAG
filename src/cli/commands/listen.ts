@@ -5,10 +5,25 @@ import { appendFile, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { AutoRAGAgent, type AutoRAGWatchRefreshHandle } from "../../agent/agent.ts";
-import { resolveAudioParserOptions } from "../../agent/audio-parse-runtime.ts";
+import { type AudioParseAgentOptions, resolveAudioParserOptions } from "../../agent/audio-parse-runtime.ts";
 import { ffmpegBinaries } from "../../minsync/media-support.ts";
-import { DEFAULT_AUDIO_TRANSCRIPTION_MODEL } from "../../parser/audio-transcribe.ts";
-import { buildFileSegmenterArgs, buildMicSegmenterArgs, transcribeLiveSegments } from "../../parser/live-transcribe.ts";
+import {
+	audioTranscriptionProviderSpec,
+	DEFAULT_AUDIO_TRANSCRIPTION_MODEL,
+	formatAudioTimestamp,
+} from "../../parser/audio-transcribe.ts";
+import {
+	buildFileSegmenterArgs,
+	buildMicPcmStreamArgs,
+	buildMicSegmenterArgs,
+	transcribeLiveSegments,
+} from "../../parser/live-transcribe.ts";
+import {
+	DEFAULT_REALTIME_TRANSCRIPTION_MODEL,
+	openRealtimeSession,
+	type RealtimeSession,
+	realtimeUrlFromBaseUrl,
+} from "../../parser/realtime-transcribe.ts";
 import { buildAgentOptions, type CliConfig, ConfigError, resolveConfig } from "../config.ts";
 import { renderError } from "../output.ts";
 import { abortOnSignal } from "../signal-abort.ts";
@@ -49,6 +64,32 @@ function segmentSecFromFlag(ctx: CommandContext): number {
 		);
 	}
 	return parsed;
+}
+
+function resolveRealtimeTarget(audioParse: AudioParseAgentOptions | false | undefined): {
+	apiKey: string;
+	baseUrl: string;
+	language?: string;
+} {
+	if (audioParse === undefined || audioParse === false || audioParse.enabled === false) {
+		throw new ConfigError("listen requires audioParse to be configured and enabled in the AutoRAG config.");
+	}
+	if (audioParse.provider?.trim() !== "alibaba") {
+		throw new ConfigError("realtime requires audioParse.provider 'alibaba'.");
+	}
+	const spec = audioTranscriptionProviderSpec("alibaba")!;
+	const keyEnvNames = audioParse.apiKeyEnv
+		? [audioParse.apiKeyEnv]
+		: [spec.defaultApiKeyEnv, spec.fallbackApiKeyEnv].filter((name): name is string => name !== undefined);
+	const apiKey = keyEnvNames.map((name) => process.env[name]).find((value) => value !== undefined && value !== "");
+	if (!apiKey) {
+		throw new Error(
+			`audioParse requires ${audioParse.apiKeyEnv ?? spec.defaultApiKeyEnv} to be set for provider 'alibaba'.`,
+		);
+	}
+	const envBaseUrl = spec.baseUrlEnv !== undefined ? process.env[spec.baseUrlEnv] : undefined;
+	const baseUrl = audioParse.baseUrl ?? (envBaseUrl || undefined) ?? spec.defaultBaseUrl;
+	return { apiKey, baseUrl, ...(audioParse.language !== undefined ? { language: audioParse.language } : {}) };
 }
 
 function realpathExistingAncestor(path: string): string {
@@ -125,22 +166,33 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 	let segmentDir: string | undefined;
 	let child: ChildProcess | undefined;
 	let watchHandle: AutoRAGWatchRefreshHandle | undefined;
+	let session: RealtimeSession | undefined;
 	try {
 		const outFlag = requirePathFlag(ctx, "out");
 		const fileFlag = optionalValueFlag(ctx, "file");
 		const micDevice = optionalValueFlag(ctx, "mic-device");
-		const segmentSec = segmentSecFromFlag(ctx);
+		const realtime = ctx.flags.realtime === true;
+		if (realtime && fileFlag !== undefined) {
+			throw new ConfigError("--realtime cannot be combined with --file; realtime mode captures the microphone.");
+		}
+		if (realtime && ctx.flags["segment-sec"] !== undefined) {
+			throw new ConfigError("--realtime does not accept --segment-sec; the server detects sentence boundaries.");
+		}
 		if (fileFlag !== undefined && micDevice !== undefined) {
 			throw new ConfigError("--file and --mic-device cannot be combined; choose file input or microphone input.");
 		}
+		const segmentSec = segmentSecFromFlag(ctx);
 		const microphone = fileFlag === undefined;
 
 		const config = resolveConfig({ flags: ctx.flags, cwd: ctx.cwd });
-		const audio = resolveAudioParserOptions({ audioParse: config.audioParse });
-		if (audio === undefined) {
+		const realtimeTarget = realtime ? resolveRealtimeTarget(config.audioParse) : undefined;
+		const audio = realtime ? undefined : resolveAudioParserOptions({ audioParse: config.audioParse });
+		if (!realtime && audio === undefined) {
 			throw new ConfigError("listen requires audioParse to be configured and enabled in the AutoRAG config.");
 		}
-		const model = audio.model ?? DEFAULT_AUDIO_TRANSCRIPTION_MODEL;
+		const model = realtime
+			? DEFAULT_REALTIME_TRANSCRIPTION_MODEL
+			: (audio!.model ?? DEFAULT_AUDIO_TRANSCRIPTION_MODEL);
 		const outPath = resolve(ctx.cwd, outFlag);
 		const filePath = fileFlag !== undefined ? resolve(ctx.cwd, fileFlag) : undefined;
 		assertOutUnderSearchPath(outPath, config.searchPaths, ctx.cwd);
@@ -155,6 +207,78 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 		const sourceName = microphone ? (micDevice ?? "microphone") : basename(filePath!);
 		const inputLabel = microphone ? `microphone (${micDevice ?? "default"})` : `file ${filePath!}`;
 		await prepareOutFile(outPath, `# ${sourceName}\n\nLive transcript (Model: ${model}).\n\n`);
+
+		if (realtimeTarget !== undefined) {
+			let streamArgs: string[];
+			try {
+				streamArgs = buildMicPcmStreamArgs({
+					platform: process.platform,
+					...(micDevice !== undefined ? { device: micDevice } : {}),
+				});
+			} catch (error) {
+				throw new ConfigError(error instanceof Error ? error.message : String(error));
+			}
+			session = await openRealtimeSession({
+				url: realtimeUrlFromBaseUrl(realtimeTarget.baseUrl, model),
+				apiKey: realtimeTarget.apiKey,
+				...(realtimeTarget.language !== undefined ? { language: realtimeTarget.language } : {}),
+				onSentence: async ({ text, startSec }) => {
+					await appendFile(outPath, `[${formatAudioTimestamp(startSec)}] ${text}\n`);
+				},
+				...(ctx.json ? {} : { onPartial: (text: string) => process.stdout.write(`\r${text}`) }),
+				signal: stop.signal,
+			});
+			const { ffmpeg } = ffmpegBinaries();
+			const producer = spawn(ffmpeg, streamArgs, { stdio: ["ignore", "pipe", "pipe"] });
+			child = producer;
+			stop.signal.addEventListener("abort", () => producer.kill("SIGTERM"), { once: true });
+			const stderrChunks: Buffer[] = [];
+			producer.stderr?.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+			let ffmpegError: Error | undefined;
+			producer.on("error", (error) => {
+				ffmpegError ??= error;
+				session?.close();
+			});
+			producer.on("close", (code, signal) => {
+				if (code !== 0 && stop.received === undefined) {
+					const stderr = Buffer.concat(stderrChunks).toString("utf8").slice(0, 2000);
+					ffmpegError ??= new Error(
+						code === null
+							? `ffmpeg terminated by signal ${signal}: ${stderr}`
+							: `ffmpeg exited with code ${code}: ${stderr}`,
+					);
+				}
+				session?.close();
+			});
+			producer.stdout?.on("data", (chunk: Buffer) => {
+				session?.feed(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+			});
+
+			ctx.stdout(
+				ctx.json
+					? JSON.stringify({
+							ok: true,
+							mode: "listen",
+							realtime: true,
+							out: outPath,
+							model,
+							input: "microphone",
+							index: indexing,
+						})
+					: `AutoRAG listen started (realtime, model=${model}, input=${inputLabel}, index=${indexing ? "on" : "off"}); microphone audio is streamed to the realtime transcription provider. Ctrl-C to stop.`,
+			);
+
+			const summary = await session.done;
+			if (ffmpegError !== undefined && stop.received === undefined) throw ffmpegError;
+			if (!ctx.json) process.stdout.write("\n");
+			ctx.stdout(
+				ctx.json
+					? JSON.stringify({ ok: true, mode: "listen", stopped: true, ...summary })
+					: `AutoRAG listen stopped (transcribed=${summary.transcribed}, skipped=${summary.skipped}, failed=${summary.failed}).`,
+			);
+			return 0;
+		}
+
 		segmentDir = await mkdtemp(join(tmpdir(), "autorag-listen-"));
 
 		let segmenterArgs: string[];
@@ -171,7 +295,7 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 			}
 		}
 
-		const { ffmpeg } = ffmpegBinaries(audio.env);
+		const { ffmpeg } = ffmpegBinaries(audio!.env);
 		const segmenter = spawn(ffmpeg, segmenterArgs, {
 			stdio: ["ignore", "ignore", "pipe"],
 		});
@@ -214,8 +338,8 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 		const summary = await transcribeLiveSegments({
 			dir: segmentDir,
 			segmentSec,
-			transcriber: audio.transcriber,
-			...(audio.language !== undefined ? { language: audio.language } : {}),
+			transcriber: audio!.transcriber,
+			...(audio!.language !== undefined ? { language: audio!.language } : {}),
 			onLine: async (line) => {
 				await appendFile(outPath, `${line}\n`);
 			},
@@ -238,6 +362,7 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 		return error instanceof ConfigError ? 2 : 1;
 	} finally {
 		stop.dispose();
+		session?.close();
 		watchHandle?.stop();
 		if (child !== undefined) {
 			child.kill("SIGTERM");

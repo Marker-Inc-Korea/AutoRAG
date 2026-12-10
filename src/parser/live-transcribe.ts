@@ -28,26 +28,52 @@ export function buildFileSegmenterArgs(
 	return ["-hide_banner", "-loglevel", "error", "-vn", "-i", input.path, ...segmentOutputArgs(opts)];
 }
 
-export function buildMicSegmenterArgs(
-	input: { readonly platform: NodeJS.Platform; readonly device?: string },
-	opts: { readonly segmentSec: number; readonly outDir: string },
-): string[] {
+export interface MicInput {
+	readonly platform: NodeJS.Platform;
+	readonly device?: string;
+}
+
+export function micInputArgs(input: MicInput): string[] {
 	const device = input.device?.trim();
 	const hasDevice = device !== undefined && device.length > 0;
-	let inputArgs: string[];
 	if (input.platform === "darwin") {
-		inputArgs = ["-f", "avfoundation", "-i", `:${hasDevice ? device : "default"}`];
-	} else if (input.platform === "linux") {
-		inputArgs = ["-f", "pulse", "-i", hasDevice ? device : "default"];
-	} else if (input.platform === "win32") {
+		return ["-f", "avfoundation", "-i", `:${hasDevice ? device : "default"}`];
+	}
+	if (input.platform === "linux") {
+		return ["-f", "pulse", "-i", hasDevice ? device : "default"];
+	}
+	if (input.platform === "win32") {
 		if (!hasDevice) {
 			throw new Error("Microphone capture on Windows requires --mic-device <name>.");
 		}
-		inputArgs = ["-f", "dshow", "-i", `audio=${device}`];
-	} else {
-		throw new Error(`Microphone capture is not supported on platform ${input.platform}.`);
+		return ["-f", "dshow", "-i", `audio=${device}`];
 	}
-	return ["-hide_banner", "-loglevel", "error", ...inputArgs, ...segmentOutputArgs(opts)];
+	throw new Error(`Microphone capture is not supported on platform ${input.platform}.`);
+}
+
+export function buildMicSegmenterArgs(
+	input: MicInput,
+	opts: { readonly segmentSec: number; readonly outDir: string },
+): string[] {
+	return ["-hide_banner", "-loglevel", "error", ...micInputArgs(input), ...segmentOutputArgs(opts)];
+}
+
+export function buildMicPcmStreamArgs(input: MicInput): string[] {
+	return [
+		"-hide_banner",
+		"-loglevel",
+		"error",
+		...micInputArgs(input),
+		"-ar",
+		"16000",
+		"-ac",
+		"1",
+		"-c:a",
+		"pcm_s16le",
+		"-f",
+		"s16le",
+		"pipe:1",
+	];
 }
 
 export function liveSegmentFileName(index: number): string {

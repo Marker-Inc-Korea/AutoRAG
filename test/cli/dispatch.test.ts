@@ -363,7 +363,7 @@ const COMMAND_HELP_TOKENS: Record<(typeof COMMANDS_WITH_OWN_HELP)[number], reado
 	memory: ["inspect"],
 	index: ["reset", "rebuild", "--method", "--yes"],
 	watch: ["--once", "--immediate", "--debounce-ms"],
-	listen: ["--out", "--file", "--mic-device", "--segment-sec", "--no-index"],
+	listen: ["--out", "--file", "--mic-device", "--segment-sec", "--realtime", "--no-index"],
 	health: ["--skip-probes", "--timeout-ms"],
 	duplicates: ["DIR"],
 	tui: ["Usage: autorag tui", "--telegram", "/telegram-connect"],
