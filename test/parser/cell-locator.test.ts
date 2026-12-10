@@ -419,6 +419,16 @@ describe("locateCell table structure", () => {
 	];
 	const threeYears = page(line(100, ["2024년", 225], ["2025년", 330], ["2026년", 435]), ...fiveMonths);
 	const august: Case = ["reads the table under it", "8월 첫째아는?", "63.4", first, "8월 | 첫째아"];
+	const sideBySide = page(
+		line(100, ["Domestic", 225], ["Foreign", 565]),
+		line(112, ["2023", 190], ["2024", 260], ["2025", 530], ["2026", 600]),
+		line(130, ["Apples", 80], ["11", 190], ["12", 260], ["Steel", 430], ["31", 530], ["32", 600]),
+		line(144, ["Bananas", 80], ["21", 190], ["22", 260], ["Oil", 430], ["41", 530], ["42", 600]),
+	);
+	cases(sideBySide, [
+		["reads the first of two tables side by side", "Apples in 2024?", "12", ["Apples"], "Domestic 2024 | Apples"],
+		["does not carry a row label past the second table's label", "Apples in 2026?", "32", ["Apples"], NO],
+	]);
 	cases(page(YEARS, ...SALES_AND_COSTS, row(700, "이익", "88", "99")), [
 		["reads a row inside the table", "2025년 비용은?", "33", ["비용"], "2025년 | 비용"],
 		["ends the table at a gap of several lines", "2025년 이익은?", "88", ["이익"], NO],

@@ -438,8 +438,9 @@ export function locateCell(page: PageWords, proposal: CellProposal, question: st
 		const table = tables.find((known) => known.first <= at && at <= known.last) ?? readTable(lines, at, em);
 		if (!tables.includes(table)) tables.push(table);
 		for (const phrase of line.phrases.slice(line.dataStart)) {
+			if (phrase.number === undefined) break;
 			const column = table.columns.find((each) => phrase.x0 < each.x1 && each.x0 < phrase.x1);
-			const labels = phrase.number !== undefined && column && verifyCell(lines, table, at, column, ask, em);
+			const labels = column && verifyCell(lines, table, at, column, ask, em);
 			if (!labels || !column) continue;
 			const words = questionWords(question, `${labels.rowLabel} ${labels.columnLabel}`);
 			candidates.push({ table, at, column, phrase, labels, words });
