@@ -1,4 +1,5 @@
 import { createDefaultParserRegistry } from "../../../parser/defaults.ts";
+import { IsolatedParseRunner } from "../../../parser/isolated.ts";
 import type { ConnectorDocument, ConnectorFetchResult, DatasourceConnector } from "../../connector.ts";
 import { plainHtml } from "./assignments.ts";
 import {
@@ -20,6 +21,7 @@ interface Notice {
 interface ModuleItem {
 	type: string;
 	content_id?: number;
+	page_url?: string;
 	published?: boolean;
 }
 export interface Evidence {
@@ -36,7 +38,7 @@ const policyWords =
 
 function attachedIds(html: string, origin: string) {
 	const ids = [];
-	for (const match of html.matchAll(/(?:href|data-api-endpoint)\s*=\s*["']([^"']+)["']/gi)) {
+	for (const match of html.matchAll(/(?:href|src|data-api-endpoint)\s*=\s*["']([^"']+)["']/gi)) {
 		try {
 			const u = new URL(match[1] ?? "", origin);
 			const id = u.pathname.match(/\/files\/(\d+)(?:\/|$)/)?.[1];
@@ -46,7 +48,14 @@ function attachedIds(html: string, origin: string) {
 	return ids;
 }
 
-async function courseDocuments(client: CanvasClient, id: string, docs: ConnectorDocument[], warnings: string[]) {
+async function courseDocuments(
+	client: CanvasClient,
+	id: string,
+	docs: ConnectorDocument[],
+	warnings: string[],
+	runner: IsolatedParseRunner,
+	signal?: AbortSignal,
+) {
 	const base = `/api/v1/courses/${id}`;
 	const link = `${client.origin}/courses/${id}`;
 	const course = await client.get<CanvasCourse>(`${base}?include[]=syllabus_body`);
@@ -105,17 +114,29 @@ async function courseDocuments(client: CanvasClient, id: string, docs: Connector
 	await attempt("files", async () => {
 		for await (const file of client.list<CanvasFile>(`${base}/files`)) files.set(file.id, file);
 	});
+	const pages = new Set<string>();
 	await attempt("modules", async () => {
 		for await (const mod of client.list<{ id: number; published?: boolean }>(`${base}/modules`)) {
 			if (mod.published === false) continue;
 			await attempt(`module ${mod.id}`, async () => {
 				for await (const item of client.list<ModuleItem>(`${base}/modules/${mod.id}/items`)) {
-					if (item.published !== false && item.type === "File" && item.content_id && !files.has(item.content_id))
+					if (item.published === false) continue;
+					if (item.type === "Page" && item.page_url && ![".", ".."].includes(item.page_url))
+						pages.add(item.page_url);
+					if (item.type === "File" && item.content_id && !files.has(item.content_id))
 						files.set(item.content_id, undefined);
 				}
 			});
 		}
 	});
+	for (const page of pages) {
+		const path = `/pages/${encodeURIComponent(page)}`;
+		await attempt("module page", async () => {
+			const info = await client.get<{ title: string; body?: string; published?: boolean }>(base + path);
+			if (info.published !== false)
+				record({ kind: "page", title: info.title, url: link + path, text: "" }, info.body ?? "");
+		});
+	}
 	const parsers = createDefaultParserRegistry();
 	for (const [fid, listed] of files) {
 		const url = `${link}/files/${fid}`;
@@ -124,11 +145,18 @@ async function courseDocuments(client: CanvasClient, id: string, docs: Connector
 			if (f.locked_for_user || f.hidden_for_user) return;
 			const title = f.display_name;
 			const parser = parsers.getForVirtualPath(title);
-			if (!/\.(pdf|pptx)$/i.test(title) || !parser) {
+			const lecture = /\.(pdf|pptx)$/i.test(title);
+			const policyAttachment =
+				attachments.has(fid) && /\.(?:docx|hwp|hwpx|hml|hwpml|xlsx?|ods|csv|txt|md)$/i.test(title);
+			if ((!lecture && !policyAttachment) || !parser) {
 				if (attachments.has(fid)) issues.push(`${url} unsupported attachment ${title}`);
 				return;
 			}
-			const output = await parser.parse({ virtualPath: title, bytes: await client.download(f) });
+			const output = await runner.parse(
+				parser.name,
+				{ virtualPath: title, bytes: await client.download(f) },
+				signal,
+			);
 			if (!output.markdown.trim() || output.diagnostics?.some((d) => d.code === "pdf-extract-thin")) {
 				issues.push(`${url} ${title} text unavailable or sparse`);
 			}
@@ -141,22 +169,23 @@ async function courseDocuments(client: CanvasClient, id: string, docs: Connector
 				: [{ page: null, body: output.markdown }];
 			for (const part of parts) {
 				if (!part.body.trim()) continue;
-				docs.push({
-					docId: [id, "file", fid, part.page ?? 0].join("-"),
-					hierarchy: ["courses", id, "files", String(fid)],
-					title,
-					content: part.body,
-					metadata: {
-						kind: "file",
-						courseId: id,
-						course: course.name,
-						fileId: fid,
+				if (lecture)
+					docs.push({
+						docId: [id, "file", fid, part.page ?? 0].join("-"),
+						hierarchy: ["courses", id, "files", String(fid)],
 						title,
-						url,
-						page: part.page,
-						origin: client.origin,
-					},
-				});
+						content: part.body,
+						metadata: {
+							kind: "file",
+							courseId: id,
+							course: course.name,
+							fileId: fid,
+							title,
+							url,
+							page: part.page,
+							origin: client.origin,
+						},
+					});
 				const excerpts = part.body
 					.split("\n")
 					.filter((line) => policyWords.test(line))
@@ -199,6 +228,7 @@ export class CanvasConnector implements DatasourceConnector {
 		this.config = config;
 	}
 	async fetch(signal?: AbortSignal): Promise<ConnectorFetchResult> {
+		const runner = new IsolatedParseRunner({ parserOptions: {}, maxHeapMb: 512 });
 		const documents: ConnectorDocument[] = [];
 		const warnings: string[] = [];
 		try {
@@ -208,7 +238,7 @@ export class CanvasConnector implements DatasourceConnector {
 			const ids = await client.courseIds();
 			for (const id of ids) {
 				try {
-					await courseDocuments(client, id, documents, warnings);
+					await courseDocuments(client, id, documents, warnings, runner, signal);
 					successes++;
 				} catch (error) {
 					lastFailure = error;
@@ -247,6 +277,8 @@ export class CanvasConnector implements DatasourceConnector {
 			return { ok: true, documents, warnings };
 		} catch (error) {
 			return { ok: false, reason: "not-configured", message: errorText(error) };
+		} finally {
+			await runner.close();
 		}
 	}
 }

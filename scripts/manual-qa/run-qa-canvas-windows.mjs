@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,8 @@ import { startCanvas } from "./canvas-fixture.mjs";
 if (process.platform !== "win32") throw new Error("This account-launcher check requires Windows DPAPI");
 const exec = promisify(execFile);
 const temp = await mkdtemp(join(tmpdir(), "autorag-canvas-windows-"));
-const lms = await startCanvas();
+const slowRefresh = process.argv.includes("--slow-refresh");
+const lms = await startCanvas(0, slowRefresh ? 16000 : 0);
 const resultFile = join(temp, "connection-result.json");
 const summaryFile = join(temp, "checks.json");
 const env = {
@@ -20,33 +21,53 @@ const env = {
 	LOCALAPPDATA: temp,
 	CANVAS_BASE_URL: lms.origin,
 	CANVAS_TOKEN: "public-fixture",
-	CANVAS_CONNECTION_RESULT: resultFile,
+	CANVAS_QA_RECEIPT: resultFile,
 };
 const client = new Client({ name: "canvas-windows-host-check", version: "1.0.0" });
 try {
 	const args = [
 		fileURLToPath(new URL("../canvas/connect.mjs", import.meta.url)),
 		"--verify",
+		"--receipt=" + resultFile,
 		"--summary=" + summaryFile,
 	];
 	const bin = process.argv.find((v) => v.startsWith("--minsync-dir="));
 	if (bin) args.push(bin);
-	await exec(process.execPath, args, { env, windowsHide: true, timeout: 240000 });
+	const launch = [
+		"$ErrorActionPreference='Stop'",
+		"$task=Start-Process $env:CANVAS_QA_NODE -ArgumentList $env:CANVAS_QA_ARGS -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $env:LOCALAPPDATA 'stdout') -RedirectStandardError (Join-Path $env:LOCALAPPDATA 'stderr')",
+		"while(!$task.HasExited){Start-Sleep -Milliseconds 100}",
+		"$task.WaitForExit()",
+		"if(!(Test-Path -LiteralPath $env:CANVAS_QA_RECEIPT)){throw 'Canvas completion receipt missing'}",
+	].join("\n");
+	await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", launch], {
+		env: { ...env, CANVAS_QA_NODE: process.execPath, CANVAS_QA_ARGS: args.map((a) => '"' + a + '"').join(" ") },
+		windowsHide: true,
+		timeout: 240000,
+	});
 	const receipt = JSON.parse(await readFile(summaryFile, "utf8"));
 	assert.equal(receipt.courseCount, 2);
 	assert.equal(receipt.status, "queried");
 	assert.equal(receipt.material.matches, 1);
+	const fakeCli = join(temp, "test-host.cmd");
+	await writeFile(fakeCli, "@echo off\r\nexit /b 0\r\n");
 	const createProfile = [
 		"$ErrorActionPreference='Stop'",
 		"Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1') -ErrorAction Stop",
-		"$c=Get-Content -Raw -Encoding UTF8 $env:CANVAS_CONNECTION_RESULT | ConvertFrom-Json",
+		"$c=Get-Content -Raw -Encoding UTF8 $env:CANVAS_QA_RECEIPT | ConvertFrom-Json",
 		"$encrypted=ConvertFrom-SecureString (ConvertTo-SecureString $env:CANVAS_TOKEN -AsPlainText -Force)",
-		"$p=@{root=$c.root;origin=$c.origin;node=$env:CANVAS_QA_NODE;credential=$encrypted}|ConvertTo-Json",
-		"[IO.File]::WriteAllText((Join-Path $env:LOCALAPPDATA 'AutoRAG-Canvas\\connection.json'),$p)",
-		"[IO.File]::WriteAllText((Join-Path $c.root 'materials-refreshed'),'')",
+		". $env:CANVAS_QA_PROFILE_FUNCTIONS",
+		"$profilePath=Join-Path $env:LOCALAPPDATA 'AutoRAG-Canvas\\connection.json'",
+		"Register-CanvasAccount 'Codex' $env:CANVAS_QA_TEST_CLI $c $env:CANVAS_QA_NODE $encrypted $profilePath",
+		"Register-CanvasAccount 'Codex' $env:CANVAS_QA_TEST_CLI $c $env:CANVAS_QA_NODE $encrypted $profilePath",
 	].join("\n");
 	await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", createProfile], {
-		env: { ...env, CANVAS_QA_NODE: process.execPath },
+		env: {
+			...env,
+			CANVAS_QA_NODE: process.execPath,
+			CANVAS_QA_TEST_CLI: fakeCli,
+			CANVAS_QA_PROFILE_FUNCTIONS: fileURLToPath(new URL("../windows/CanvasConnection.ps1", import.meta.url)),
+		},
 		windowsHide: true,
 	});
 	const settings = await readFile(join(temp, "AutoRAG-Canvas", "connection.json"), "utf8");
@@ -84,6 +105,8 @@ try {
 			grading: receipt.grading,
 			tools: names,
 			dpapiReconnect: true,
+			nativeCompletionReceipt: true,
+			slowRefresh,
 		}),
 	);
 } finally {

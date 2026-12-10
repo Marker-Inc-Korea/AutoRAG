@@ -9,6 +9,8 @@ import { lookupMinSyncInPath } from "../../src/minsync/binary.ts";
 import { CanvasClient } from "../../src/datasource/skills/canvas/client.ts";
 import { ensureMinSyncBinary, executableName } from "../../src/minsync/installer.ts";
 
+const receiptArg = process.argv.find((a) => a.startsWith("--receipt="));
+const receiptFile = receiptArg ? resolve(receiptArg.slice(10)) : process.env.CANVAS_CONNECTION_RESULT;
 const summaryArg = process.argv.find((a) => a.startsWith("--summary="));
 const summaryFile = summaryArg ? resolve(summaryArg.slice(10)) : undefined;
 const summary = { status: "starting", stage: "configuration", courseCount: 0 };
@@ -91,10 +93,11 @@ async function run() {
 			stderr: "pipe",
 		});
 		client = new Client({ name: "canvas-student-local", version: "1.0.0" });
+		transport.stderr?.resume();
 		await client.connect(transport);
 	}
 	async function call(name, args) {
-		const r = await client.callTool({ name, arguments: args }, undefined, { timeout: 1800000 });
+		const r = await client.callTool({ name, arguments: args }, { timeout: 1800000 });
 		if (r.isError) throw new Error(r.content[0]?.text ?? "MCP tool error");
 		return r.structuredContent ?? JSON.parse(r.content[0].text);
 	}
@@ -117,15 +120,11 @@ async function run() {
 		summary.discovered = (await client.listTools()).tools.some((t) => t.name === tool);
 		if (!summary.discovered) throw new Error("Canvas tool missing");
 		if (!summary.index.ok) throw new Error(lane?.message ?? "Canvas index unavailable");
-		if (process.env.CANVAS_CONNECTION_RESULT)
-			await writeFile(
-				process.env.CANVAS_CONNECTION_RESULT,
-				JSON.stringify({ root, origin, courseCount: ids.length }),
-			);
+		const prepared = { root, origin, courseCount: ids.length };
 		if (!process.argv.includes("--verify")) {
 			summary.status = "connected";
 			summary.stage = "finished";
-			return;
+			return prepared;
 		}
 		const results = {};
 		for (const [kind, query] of Object.entries({
@@ -179,14 +178,18 @@ async function run() {
 		console.log("다음 Codex 세션용 AUTORAG_CONFIG:", config);
 
 		console.log(JSON.stringify(summary, null, 2));
+		return prepared;
 	} finally {
 		await client?.close();
 	}
 }
 try {
-	await run();
+	const prepared = await run();
+	if (receiptFile) await writeFile(receiptFile, JSON.stringify(prepared));
 } catch (error) {
 	summary.status = "failed";
+	summary.errorCode =
+		typeof error?.code === "number" || /^E[A-Z]+$/.test(String(error?.code)) ? error.code : "operation-failed";
 	summary.httpErrors = String(error).match(/HTTP (?:401|403|404|429|5\d\d)/g) ?? [];
 	console.error(error instanceof Error ? error.message : "Local verification failed");
 	process.exitCode = 1;

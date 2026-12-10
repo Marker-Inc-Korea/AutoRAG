@@ -10,6 +10,18 @@ import { CanvasClient, type CanvasConfig } from "./client.ts";
 import { CanvasConnector, type Evidence } from "./connector.ts";
 import { grading } from "./policy.ts";
 
+function symbolicTerms(text: string): string[] {
+	return (
+		text
+			.normalize("NFKC")
+			.toLowerCase()
+			.replace(/\b([a-z])[-\s]+(?:plus\b|플러스)/g, "$1+")
+			.replace(/\b([a-z])\s+([+#])/g, "$1$2")
+			.replace(/([+#])[\s‐‑–-]*(?:트리|trees?\b)/gi, "$1tree")
+			.match(/\b[a-z][a-z0-9]*(?:\++|#)(?:tree)?/g) ?? []
+	);
+}
+
 export class CanvasSkill extends ConnectorDatasourceSkill {
 	private readonly config: CanvasConfig;
 	private readonly cachePath?: string;
@@ -94,10 +106,15 @@ export class CanvasSkill extends ConnectorDatasourceSkill {
 			}
 			return results;
 		}
+		const requiredTerms = symbolicTerms(query);
 		const allowed = new Set(scoped.filter((c) => c.metadata.kind === "file").map((c) => c.chunkId));
 		const results = [];
 		for (const { chunk, score } of this.store.search(query, this.store.chunks().length)) {
 			if (!allowed.has(chunk.chunkId)) continue;
+			if (requiredTerms.length) {
+				const found = symbolicTerms(chunk.content);
+				if (!requiredTerms.every((term) => found.includes(term) || found.includes(`${term}tree`))) continue;
+			}
 			const m = chunk.metadata;
 			const source = `${root + m.courseId}/files/${m.fileId}/${chunk.chunkId}`;
 			if (!matchesDatasourceScope(source, options.scope)) continue;

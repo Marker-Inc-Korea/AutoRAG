@@ -7,6 +7,19 @@ Add-Type -AssemblyName System.Drawing
 $base = Join-Path $env:LOCALAPPDATA 'AutoRAG-Canvas'
 [IO.Directory]::CreateDirectory($base) | Out-Null
 $settingsFile = Join-Path $base 'connection.json'
+$pendingFile = Join-Path $base 'pending-connection.json'
+. (Join-Path $PSScriptRoot 'CanvasConnection.ps1')
+function Read-LocalCredential($origin) {
+    foreach ($path in @($pendingFile, $settingsFile)) {
+        if ([IO.File]::Exists($path)) {
+            $saved = Get-Content -Raw -Encoding UTF8 -LiteralPath $path | ConvertFrom-Json
+            if ($saved.origin -ceq $origin -and $saved.credential) { return $saved.credential }
+        }
+    }
+}
+if (!$School -and (Test-Path -LiteralPath $pendingFile)) {
+    $School = (Get-Content -Raw -Encoding UTF8 -LiteralPath $pendingFile | ConvertFrom-Json).origin
+}
 if (!$School -and (Test-Path -LiteralPath $settingsFile)) {
     $School = (Get-Content -Raw -Encoding UTF8 -LiteralPath $settingsFile | ConvertFrom-Json).origin
 }
@@ -47,6 +60,9 @@ $browse.Add_Click({
 })
 $status = Add-Control ([Windows.Forms.Label]::new()) 24 237 464 70 '현재 수강 중인 과목을 자동으로 찾습니다. 토큰은 이 Windows 사용자 계정으로 암호화해 저장합니다.'
 $button = Add-Control ([Windows.Forms.Button]::new()) 326 321 154 41 '계정 연결'
+if ($School -and (Read-LocalCredential $School)) {
+    $status.Text='저장된 계정이 있습니다. 계정 연결을 누르면 이 학교의 수강 과목과 자료를 다시 확인합니다.'
+}
 $form.AcceptButton=$button
 $script:busy=$false
 $form.Add_FormClosing({param($sender,$eventArgs) if($script:busy){$eventArgs.Cancel=$true}})
@@ -59,19 +75,18 @@ $button.Add_Click({
     try {
         $uri = [uri]$originBox.Text.Trim()
         if (!$uri.IsAbsoluteUri -or $uri.Scheme -ne 'https' -or $uri.UserInfo) {throw '학교 Canvas의 HTTPS 주소를 입력하세요.'}
-        if (!$tokenBox.Text.Trim()) {throw 'Canvas 토큰을 이 창에 입력하세요.'}
+        $origin=$uri.GetLeftPart([UriPartial]::Authority)
+        $encrypted=Read-LocalCredential $origin
+        if ($tokenBox.Text.Trim()) {
+            $encrypted=ConvertFrom-SecureString (ConvertTo-SecureString $tokenBox.Text.Trim() -AsPlainText -Force)
+        }
+        if (!$encrypted) {throw 'Canvas 토큰을 이 창에 입력하세요.'}
         $script:busy=$true
         $button.Enabled=$false
         $repo=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
         $node=(Get-Command node.exe -ErrorAction Stop).Source
-        if ($appBox.SelectedIndex -eq 0) {
-            $appCmd=Get-Command codex.exe,codex.cmd -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
-            if(!$appCmd) {
-                $pkg=Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1
-                if($pkg){$appCmd=Join-Path $pkg.InstallLocation 'app\resources\codex.exe'}
-            }
-        } else {$appCmd=Get-Command claude.exe,claude.cmd -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source}
-        if(!$appCmd -or !(Test-Path -LiteralPath $appCmd)){throw '선택한 앱의 CLI를 찾을 수 없습니다.'}
+        $appName=$appBox.SelectedItem.ToString()
+        $appCmd=Get-CanvasHostCommand $appName
         if(!(Test-Path -LiteralPath (Join-Path $repo 'node_modules\@modelcontextprotocol\client'))) {
             $status.Text='AutoRAG 의존성을 준비하고 있습니다.'
             $form.Refresh()
@@ -79,15 +94,16 @@ $button.Add_Click({
             if(!$bun){$bun=Join-Path $env:USERPROFILE '.bun\bin\bun.exe'}
             $install=Start-Process $bun -ArgumentList 'install --frozen-lockfile' -WorkingDirectory $repo -WindowStyle Hidden -PassThru
             while(!$install.HasExited){[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 200}
-            if($install.ExitCode -ne 0){throw 'AutoRAG 의존성 설치에 실패했습니다.'}
+            $install.WaitForExit()
+            if(!(Test-Path -LiteralPath (Join-Path $repo 'node_modules\@modelcontextprotocol\client'))){throw 'AutoRAG 의존성 설치에 실패했습니다.'}
         }
-        $env:CANVAS_BASE_URL=$uri.GetLeftPart([UriPartial]::Authority)
-        $env:CANVAS_TOKEN=$tokenBox.Text.Trim()
-        $encrypted=ConvertFrom-SecureString (ConvertTo-SecureString $env:CANVAS_TOKEN -AsPlainText -Force)
+        $env:CANVAS_BASE_URL=$origin
+        Save-LocalProfile $pendingFile @{origin=$origin;credential=$encrypted}
+        $env:CANVAS_TOKEN=[Net.NetworkCredential]::new('',(ConvertTo-SecureString $encrypted)).Password
         $tokenBox.Clear()
-        $env:CANVAS_CONNECTION_RESULT=$resultFile
+
         $env:CANVAS_DOCUMENT_ROOT=$folder.Text
-        $argsLine='"'+(Join-Path $repo 'scripts\canvas\connect.mjs')+'"'
+        $argsLine='"'+(Join-Path $repo 'scripts\canvas\connect.mjs')+'" "--receipt='+$resultFile+'"'
         if($MinSyncDir){$argsLine+=' "--minsync-dir='+$MinSyncDir+'"'}
         if($SummaryFile){$argsLine+=' --verify "--summary='+$SummaryFile+'"'}
         $task=Start-Process $node -ArgumentList $argsLine -WorkingDirectory $repo -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError $errors
@@ -101,23 +117,15 @@ $button.Add_Click({
             }
             Start-Sleep -Milliseconds 250
         }
-        if($task.ExitCode -ne 0 -or !(Test-Path -LiteralPath $resultFile)){
+        $task.WaitForExit()
+        if (!(Test-Path -LiteralPath $resultFile)){
             $detail=Get-Content -Raw -Encoding UTF8 -LiteralPath $errors
             if(!$detail){$detail='과목 자료를 준비하지 못했습니다. 학교 API 접근 권한을 확인하세요.'}
             throw $detail
         }
         $prepared=Get-Content -Raw -Encoding UTF8 -LiteralPath $resultFile | ConvertFrom-Json
-        $run=Join-Path $PSScriptRoot 'Start-CanvasMcp.ps1'
-        $launcher=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $serverArgs=@($launcher,'-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',$run)
-        if($appBox.SelectedIndex -eq 0){ & $appCmd mcp add autorag-canvas -- @serverArgs | Out-Null }
-        else { & $appCmd mcp add --transport stdio --scope user autorag-canvas -- @serverArgs | Out-Null }
-        if($LASTEXITCODE -ne 0){throw 'MCP 등록에 실패했습니다. 선택한 앱의 MCP 설정을 확인하세요.'}
-        $newSettings=@{root=$prepared.root;origin=$prepared.origin;node=$node;credential=$encrypted}|ConvertTo-Json
-        $next=$resultFile+'.new'
-        [IO.File]::WriteAllText($next,$newSettings)
-        if(Test-Path -LiteralPath $settingsFile){[IO.File]::Replace($next,$settingsFile,$null)}else{[IO.File]::Move($next,$settingsFile)}
-        [IO.File]::WriteAllText((Join-Path $prepared.root 'materials-refreshed'),[DateTime]::UtcNow.ToString('o'))
+        Register-CanvasAccount $appName $appCmd $prepared $node $encrypted $settingsFile
+        [IO.File]::Delete($pendingFile)
         $status.Text=('연결 완료 · 수강 과목 '+$prepared.courseCount+'개. '+$appBox.SelectedItem+'에서 새 채팅을 열어 이번 주 과제를 물어보세요.')
         if($SummaryFile -and (Test-Path -LiteralPath $SummaryFile)){
             $audit=Get-Content -Raw -Encoding UTF8 -LiteralPath $SummaryFile | ConvertFrom-Json
@@ -130,7 +138,7 @@ $button.Add_Click({
     } catch {
         $status.Text=$_.Exception.Message
     } finally {
-        Remove-Item Env:CANVAS_TOKEN,Env:CANVAS_CONNECTION_RESULT -ErrorAction SilentlyContinue
+        Remove-Item Env:CANVAS_TOKEN -ErrorAction SilentlyContinue
         $script:busy=$false
         $button.Enabled=$true
         foreach($path in @($resultFile,$log,$errors)){if(Test-Path -LiteralPath $path){[IO.File]::Delete($path)}}

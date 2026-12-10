@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { kstWeek } from "../../../src/datasource/skills/canvas/assignments.ts";
+import { describe, expect, it, vi } from "vitest";
+import { kstWeek, remaining } from "../../../src/datasource/skills/canvas/assignments.ts";
 import { CanvasClient } from "../../../src/datasource/skills/canvas/client.ts";
 import { grading } from "../../../src/datasource/skills/canvas/policy.ts";
 
@@ -8,6 +8,41 @@ describe("Canvas", () => {
 		const boundary = Date.parse("2026-12-13T15:00:00Z");
 		expect(kstWeek(boundary - 1).end).toBe(boundary);
 		expect(kstWeek(boundary).start).toBe(boundary);
+	});
+	it("checks native quizzes and discussions and separates unverified external submissions", async () => {
+		const due = "2026-12-12T10:00:00Z";
+		const assignment = (id: number, type: string, deadline = due) => ({
+			id,
+			name: String(id),
+			due_at: deadline,
+			submission_types: [type],
+			submission: { workflow_state: "unsubmitted" },
+		});
+		vi.stubEnv("CANVAS_UNIT_TEST_TOKEN", "public-fixture");
+		vi.stubGlobal("fetch", async (url: URL) =>
+			Response.json(
+				url.pathname.endsWith("/assignments")
+					? [
+							assignment(1, "online_quiz"),
+							assignment(2, "discussion_topic"),
+							assignment(3, "external_tool"),
+							assignment(4, "external_tool", "2026-11-03T10:00:00Z"),
+							assignment(5, "on_paper"),
+						]
+					: { id: 101, name: "DB" },
+			),
+		);
+		try {
+			const client = new CanvasClient({ baseUrl: "https://school.example", tokenEnv: "CANVAS_UNIT_TEST_TOKEN" });
+			const result = await remaining(client, ["101"], Date.parse("2026-12-10T05:00:00Z"));
+			expect(result.items.map((a) => a.id)).toEqual([1, 2]);
+			expect(result.uncertain.map((a) => a.title)).toEqual(["3", "4"]);
+			expect(result.issues).toHaveLength(1);
+			expect(result.total).toBeNull();
+		} finally {
+			vi.unstubAllGlobals();
+			vi.unstubAllEnvs();
+		}
 	});
 	it("requires TLS for school origins and explicit numeric course IDs", () => {
 		for (const config of [
@@ -35,6 +70,18 @@ describe("Canvas", () => {
 		const result = grading([base, revision, draft]);
 		expect(result.weights.midterm).toMatchObject({ percent: 25, source: revision });
 		expect(result.weights.final).toMatchObject({ percent: null, status: "unknown" });
+	});
+	it("reads headings in parentheses and English exam names", () => {
+		const source = {
+			kind: "syllabus",
+			url: "https://school.example/courses/1/assignments/syllabus",
+			title: "Syllabus",
+			text: "(출석): 10%\nMid-term exam (25%)\nFinal Examination: 45%",
+		};
+		const result = grading([source]);
+		expect([result.weights.attendance.percent, result.weights.midterm.percent, result.weights.final.percent]).toEqual(
+			[10, 25, 45],
+		);
 	});
 	it("keeps zero, unknown, conflicts and absence rules distinct", () => {
 		const syllabus = {

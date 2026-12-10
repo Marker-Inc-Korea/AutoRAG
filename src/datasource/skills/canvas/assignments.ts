@@ -38,6 +38,7 @@ export async function remaining(client: CanvasClient, ids: string[], now: number
 	const issues: string[] = [];
 	const groups: Record<string, number> = { overdue: 0, undated: 0 };
 	const other = [];
+	const uncertain = [];
 	const checked: string[] = [];
 	for (const id of ids) {
 		const path = `/api/v1/courses/${id}`;
@@ -49,28 +50,33 @@ export async function remaining(client: CanvasClient, ids: string[], now: number
 			)) {
 				if (seen.has(a.id)) continue;
 				seen.add(a.id);
-				if (
-					!a.submission_types.some((t) =>
-						[
-							"online_upload",
-							"online_text_entry",
-							"online_url",
-							"media_recording",
-							"student_annotation",
-						].includes(t),
-					)
-				)
-					continue;
+				const external = a.submission_types.includes("external_tool");
+				const online = a.submission_types.some((type) =>
+					[
+						"online_upload",
+						"online_text_entry",
+						"online_url",
+						"media_recording",
+						"student_annotation",
+						"online_quiz",
+						"discussion_topic",
+					].includes(type),
+				);
+				if (!online && !external) continue;
 				const s = a.submission;
 				const url = `${client.origin}/courses/${id}/assignments/${a.id}`;
 				if (s?.excused || s?.submitted_at || ["submitted", "pending_review"].includes(s?.workflow_state ?? ""))
 					continue;
-				if (s?.workflow_state !== "unsubmitted") {
-					issues.push(`${url} submission state unconfirmed`);
-					continue;
-				}
 				const due = a.due_at;
 				const at = due === null ? NaN : Date.parse(due);
+				if (s?.workflow_state !== "unsubmitted" || (!online && external)) {
+					if (due === null || !Number.isFinite(at) || at < end) {
+						uncertain.push({ courseId: id, course: course.name, title: a.name, due, url, external });
+						if (due !== null && (!Number.isFinite(at) || at >= now))
+							issues.push(`${url} submission state unconfirmed`);
+					}
+					continue;
+				}
 				const item = {
 					courseId: id,
 					course: course.name,
@@ -109,6 +115,7 @@ export async function remaining(client: CanvasClient, ids: string[], now: number
 		items,
 		groups,
 		other,
+		uncertain,
 		issues,
 	};
 }

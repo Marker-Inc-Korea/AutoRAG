@@ -8,6 +8,7 @@ const files = {
 	702: [202, "week07.pdf", "ml-week07.pdf"],
 	801: [101, "week08.pptx", "db-week08.pptx"],
 	911: [101, "평가변경.pdf", "grading.pdf"],
+	912: [101, "평가표.xlsx", "grading.xlsx"],
 };
 const syllabus = "출석 10%, 과제 20%, 중간 30%, 기말 40%";
 const absence = "결석 4회 시 F";
@@ -40,7 +41,7 @@ const ml = assignment(2201, "인덱스 프로젝트", "2026-12-11T23:59:00+09:00
 	workflow_state: "submitted",
 	submitted_at: "2026-12-09T04:00:00Z",
 });
-export async function startCanvas(port = 0) {
+export async function startCanvas(port = 0, downloadDelayMs = 0) {
 	const state = { fault: false, auth: false, requests: [] };
 	let origin;
 	const server = createServer(async (req, res) => {
@@ -97,14 +98,24 @@ export async function startCanvas(port = 0) {
 										title: "중간·기말 평가 기준 변경",
 										posted_at: "2026-10-15T00:00:00Z",
 										message: "<p>첨부한 표대로 평가 비율을 변경합니다.</p>",
-										attachments: [file(911)],
+										attachments: state.fault ? [file(911), file(912)] : [file(911)],
 									},
 								]
 							: [{ id: 302, title: "출석 안내", message: absence, posted_at: "2026-09-02T00:00:00Z" }],
 					);
 				if (resource === "files") return json([file(id === "101" ? 701 : 702)]);
 				if (resource === "modules") return json(id === "101" ? [{ id: 81 }] : []);
-				if (resource === "modules/81/items") return json([{ type: "File", content_id: 801 }]);
+				if (resource === "modules/81/items")
+					return json([
+						{ type: "File", content_id: 701 },
+						{ type: "Page", page_url: "reading" },
+					]);
+				if (resource === "pages/reading")
+					return json({
+						title: "읽기 자료",
+						published: true,
+						body: '<a href="/courses/101/files/801">강의 슬라이드</a>',
+					});
 				if (resource === "files/801" && id === "101") return json(file(801));
 				return json({}, 404);
 			}
@@ -114,11 +125,29 @@ export async function startCanvas(port = 0) {
 					return json({}, 404);
 				if (state.fault && fid === "801") return json({}, 403);
 				const f = files[fid];
+				if (fid === "912") {
+					const { utils, write } = await import("xlsx");
+					const workbook = utils.book_new();
+					utils.book_append_sheet(
+						workbook,
+						utils.aoa_to_sheet([
+							["항목", "비율"],
+							["출석", "10%"],
+						]),
+						"평가",
+					);
+					res.writeHead(200, {
+						"content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+					});
+					return res.end(write(workbook, { type: "buffer", bookType: "xlsx" }));
+				}
 				res.writeHead(200, {
 					"content-type": f[2].endsWith(".pdf")
 						? "application/pdf"
 						: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 				});
+				if (downloadDelayMs && path.startsWith("/download/"))
+					await new Promise((done) => setTimeout(done, downloadDelayMs));
 				return res.end(await readFile(new URL(f[2], folder)));
 			}
 			const [, course, kind, item] =

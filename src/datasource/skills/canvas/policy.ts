@@ -3,8 +3,8 @@ import type { Evidence } from "./connector.ts";
 const components = {
 	attendance: "출석(?:률|점수)?|attendance",
 	assignments: "과제|assignments?|homework",
-	midterm: "중간(?:고사|시험)?|midterm",
-	final: "기말(?:고사|시험)?|final(?: exam)?",
+	midterm: "중간(?:고사|시험)?|mid[- ]?term(?:[ -]exam(?:ination)?)?",
+	final: "기말(?:고사|시험)?|final(?:[ -]exam(?:ination)?)?",
 	other: "기타|other|participation|참여",
 };
 interface Finding {
@@ -19,7 +19,7 @@ function findingsFor(label: string, evidence: readonly Evidence[]): Finding[] {
 		"(?:" +
 			label +
 			")" +
-			String.raw`\s*(?:비율|비중|반영률|weight)?\s*[:：|=-]?\s*(?:from\s+)?` +
+			String.raw`\s*\)?\s*(?:비율|비중|반영률|weight)?\s*[:：|=-]?\s*\(?\s*(?:from\s+)?` +
 			percent +
 			"(?:" +
 			String.raw`\s*(?:에서|→|->|to)\s*` +
@@ -32,9 +32,10 @@ function findingsFor(label: string, evidence: readonly Evidence[]): Finding[] {
 		for (const line of source.text.split("\n")) {
 			for (const match of line.matchAll(pattern)) {
 				const weight = Number(match[2] ?? match[1]);
-				const provisional = /미정|검토|잠정|변경\s*가능|tentative|propos|subject to change/i.test(
-					`${source.title} ${line}`,
-				);
+				const provisional =
+					/미정|검토|잠정|변경\s*가능|(?:변경|변동)될\s*수|tentative|propos|subject to change/i.test(
+						`${source.title} ${line}`,
+					);
 				if (weight <= 100) findings.push({ percent: weight, source, provisional });
 			}
 		}

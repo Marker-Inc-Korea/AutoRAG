@@ -41,7 +41,7 @@ async function connect(readOnly) {
 	return next;
 }
 async function call(name, args) {
-	const r = await client.callTool({ name, arguments: args }, undefined, { timeout: 180000 });
+	const r = await client.callTool({ name, arguments: args }, { timeout: 180000 });
 	if (r.isError) throw new Error(JSON.stringify(r.content));
 	return r.structuredContent ?? JSON.parse(r.content[0].text);
 }
@@ -96,13 +96,17 @@ async function runFixture() {
 				"-C",
 				docs,
 				"-c",
-				'mcp_servers.canvas.command="node"',
+				'mcp_servers.canvas_lms_demo.command="node"',
 				"-c",
-				"mcp_servers.canvas.args=" + JSON.stringify(["--import", freeze, exe.replaceAll("\\", "/")]),
+				"mcp_servers.canvas_lms_demo.args=" + JSON.stringify(["--import", freeze, exe.replaceAll("\\", "/")]),
 				"-c",
-				'mcp_servers.canvas.env_vars=["AUTORAG_CONFIG","AUTORAG_HOME","CANVAS_DEMO_TOKEN","AUTORAG_MCP_READ_ONLY","AUTORAG_MCP_TOOLS","PATH"]',
+				'mcp_servers.canvas_lms_demo.env_vars=["AUTORAG_CONFIG","AUTORAG_HOME","CANVAS_DEMO_TOKEN","AUTORAG_MCP_READ_ONLY","AUTORAG_MCP_TOOLS","PATH"]',
+				"-c",
+				"mcp_servers.canvas_lms_demo.startup_timeout_sec=120",
+				"-c",
+				"mcp_servers.canvas_lms_demo.tool_timeout_sec=180",
 				"--json",
-				"공개 가상 수업 시연입니다. canvas MCP 도구만 사용해 다음 질문을 순서대로 각각 조회한 뒤 한국어로 답하세요. 원문 링크와 근거, 미확인을 표시하세요. " +
+				"공개 가상 수업 시연입니다. 연결된 MCP 서버 canvas_lms_demo의 정확한 도구 이름은 autorag.search_datasource_canvas입니다. 도구 검색이 필요하면 먼저 그 이름을 검색하세요. 이 도구를 사용해 다음 세 질문을 각각 조회하세요. 첫 질문의 과목 문맥을 두 번째 질문에 사용하세요. 한국어로 원문 링크, 근거, 미확인을 표시하세요. " +
 					[weeklyQ, pdfQ, gradingQ].join(" "),
 			];
 			const demoEnv = { ...env, AUTORAG_MCP_READ_ONLY: "1", AUTORAG_MCP_TOOLS: tool + ",autorag.search.files" };
@@ -136,6 +140,20 @@ async function runFixture() {
 				}
 			}
 			if ((await ended) !== 0) throw new Error("Codex CLI demo failed: " + errors);
+			const answer = messages.join("\n");
+			const expectedLinks = [
+				"/courses/101/assignments/1101",
+				"/courses/101/assignments/1102",
+				"/courses/101/files/701",
+				"/courses/101/discussion_topics/301",
+				"/courses/202/discussion_topics/302",
+			];
+			if (
+				trace.filter((item) => item.tool === tool && item.status === "completed").length < 3 ||
+				!expectedLinks.every((path) => answer.includes(lms.origin + path))
+			) {
+				throw new Error("Codex did not complete all three Canvas lookups and citations. " + errors);
+			}
 			console.log("원문 링크를 열 수 있습니다. 종료하려면 Enter를 누르세요.");
 			const transcript = process.argv.find((a) => a.startsWith("--output="));
 			if (transcript)
@@ -184,6 +202,8 @@ async function runFixture() {
 				.map((x) => [x.metadata.courseId, x.metadata.fileId, x.metadata.url]);
 		assert.deepEqual(mapFiles(pdf), [["101", 701, lms.origin + "/courses/101/files/701"]], JSON.stringify(pdf));
 		assert.deepEqual(mapFiles(pptx), [["101", 801, lms.origin + "/courses/101/files/801"]], JSON.stringify(pptx));
+		const absentSymbol = await search("C++ 경사하강법");
+		assert.deepEqual(mapFiles(absentSymbol), []);
 		const policy = (id) => policies.results.find((r) => r.metadata.courseId === id)?.metadata;
 		const db = policy("101"),
 			ml = policy("202");
@@ -252,6 +272,14 @@ async function runFixture() {
 		await client.close();
 		client = await connect(false);
 		await refresh();
+		const spreadsheet = await search("grading");
+		assert.ok(
+			spreadsheet.results.some((r) =>
+				r.metadata.weights?.attendance?.evidence?.some(
+					(e) => e.percent === 10 && e.source.url === lms.origin + "/courses/101/files/912",
+				),
+			),
+		);
 		const unreadable = await search("버킷 오버플로");
 		assert.ok(
 			unreadable.results.some((r) =>
@@ -276,11 +304,11 @@ async function runFixture() {
 					"'\n$env:CANVAS_DEMO_TOKEN = 'public-fixture'\n$env:AUTORAG_MCP_READ_ONLY = '1'",
 			);
 			console.log(
-				'codex -c \'mcp_servers.canvas.command="node"\' -c \'mcp_servers.canvas.args=["--import","' +
+				'codex -c \'mcp_servers.canvas_lms_demo.command="node"\' -c \'mcp_servers.canvas_lms_demo.args=["--import","' +
 					freeze +
 					'","' +
 					exe.replaceAll("\\", "/") +
-					'"]\' -c \'mcp_servers.canvas.env_vars=["AUTORAG_CONFIG","AUTORAG_HOME","CANVAS_DEMO_TOKEN","AUTORAG_MCP_READ_ONLY"]\'',
+					'"]\' -c \'mcp_servers.canvas_lms_demo.env_vars=["AUTORAG_CONFIG","AUTORAG_HOME","CANVAS_DEMO_TOKEN","AUTORAG_MCP_READ_ONLY"]\'',
 			);
 			await new Promise((resolve) => process.once("SIGINT", resolve));
 		}
