@@ -99,11 +99,14 @@ export interface QuestionWords {
 	readonly unprinted: readonly string[];
 }
 
-export function questionWords(question: string, label: string): QuestionWords {
+function printedIn(question: string): (word: string) => boolean {
 	const asked = foldLabel(question);
+	return (word) => (/^[a-z]/.test(word) ? wholeWords(word).test(foldSpelling(question)) : asked.includes(word));
+}
+
+export function questionWords(question: string, label: string): QuestionWords {
 	const words = labelWords(label).filter(isUndated);
-	const prints = (word: string) =>
-		/^[a-z]/.test(word) ? wholeWords(word).test(foldSpelling(question)) : asked.includes(word);
+	const prints = printedIn(question);
 	return { printed: words.filter(prints), unprinted: words.filter((word) => !prints(word)) };
 }
 
@@ -135,6 +138,16 @@ export function prefersAnother(
 		questionWords(question, label).printed.length > 0 ||
 		identifiers.some((identifier) => asked.includes(identifier) && mentions(label, identifier));
 	return !printed && others.some(whole);
+}
+
+export function namesAnother(question: string, label: string, others: readonly string[]): boolean {
+	const asked = foldLabel(question);
+	const mine = foldLabel(label);
+	return others.map(foldLabel).some((other) => {
+		const bare = other.replace(/^\((.+)\)$/, "$1");
+		const longer = mine.length > 1 && other.includes(mine) && !asked.replaceAll(other, "").includes(mine);
+		return other !== mine && bare.length > 1 && printedIn(question)(bare) && (bare !== other || longer);
+	});
 }
 
 export function contradicts(question: string, label: string): boolean {

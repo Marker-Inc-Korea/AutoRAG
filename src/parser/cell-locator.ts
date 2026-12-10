@@ -7,6 +7,7 @@ import {
 	labelWords,
 	mentions,
 	mergePeriods,
+	namesAnother,
 	type Periods,
 	parseCellNumber,
 	parsePeriods,
@@ -417,6 +418,8 @@ function verifyCell(
 		(named(columnLabel) || sharesPeriod(ask.stated, column.periods)) &&
 		!prefersAnother(ask.question, ask.identifiers, ownLine, otherRows) &&
 		!prefersAnother(ask.question, ask.identifiers, columnLabel, otherColumns) &&
+		!namesAnother(ask.question, ownLine, otherRows) &&
+		!namesAnother(ask.question, column.chain.at(-1) ?? "", otherColumns) &&
 		isNamedApart(lines, table, at, ask, em);
 	return verified ? { rowLabel, columnLabel } : undefined;
 }
