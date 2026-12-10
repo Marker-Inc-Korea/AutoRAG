@@ -44,7 +44,7 @@ and, **when not signed in** (the fallback):
 }
 ```
 
-The choice is made when AutoRAG reads the config, from whether a Dazzi Models `/login` credential is stored. `autorag init` writes the matching block into new configs so it is visible and editable; an existing config keeps what it says. An empty `{}` keeps the defaults. There is no opt-out: `"jev": false` and `jev.enabled` are rejected with a config error. Jev sends the question text, and for citation and evidence judgment the cited excerpts, to the chosen backend.
+The choice is made when AutoRAG reads the config, from whether a Dazzi Models `/login` credential is stored. `autorag init` writes the matching block into new configs so it is visible and editable; an existing config keeps what it says. When the configured session model's provider has no default decision model (for example `alibaba`) and there is no Dazzi login, init instead writes `backend: "sllm"` with `sllm.model` set to that same session model. An empty `{}` keeps the defaults. There is no opt-out: `"jev": false` and `jev.enabled` are rejected with a config error. Jev sends the question text, and for citation and evidence judgment the cited excerpts, to the chosen backend.
 
 ### Backends and decision models
 
@@ -94,7 +94,7 @@ The decision model is **Jev or the sLLM**. With `"jev": { "backend": "sllm" }` t
 
 | Field | Meaning |
 |---|---|
-| `backend` | `dazzi` when signed in, else `openrouter` (default); any provider above; or `sllm` to decide with the small chat LLM and never call Jev |
+| `backend` | `dazzi` when signed in, else `openrouter` (default when unset); any provider above; or `sllm` to decide with the small chat LLM and never call Jev |
 | `model` | Decision model id within the backend. Omit for the backend default. Not valid with `backend: "sllm"` |
 | `confidenceThreshold` | Escalate verdicts below this confidence (0-1). Default: per-source |
 | `sllm` | `{ "model": { "provider": …, "id": … } }` or `{}` (the default: the decomposition model). The sLLM: Jev's fallback, or the decision model with `backend: "sllm"` |

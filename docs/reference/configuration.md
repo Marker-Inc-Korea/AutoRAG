@@ -39,6 +39,7 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `rankingLog` | `boolean` | `true` | `false` stops writing the learning-to-rank log beside the memory file |
 | `ltr` | object | absent (off) | Opt-in learning-to-rank serving and retraining (see below) |
 | `parserOptions` | object | `{}` | Parser and OCR tuning |
+| `audioParse` | object \| `false` | absent (off) | Audio/video transcription; opt-in (see below) |
 | `dupey` | object | `{enabled:true}` | Exact/near-duplicate scan settings |
 | `excludeExactDuplicates` | `boolean` | `true` | Drop exact-duplicate copies from the local index |
 | `filee` | object | enabled | `filee-cli` behind the conversion tools; `enabled:false` removes them |
@@ -93,7 +94,7 @@ The same shape is used by `jev.sllm.model` and `queryDecomposition.model`.
 
 ### jev
 
-The decision model is required; an absent section or `{}` uses the default backend (`dazzi` when signed in to Dazzi Models, else `openrouter`).
+The decision model is required; an absent section or `{}` uses the default backend (`dazzi` when signed in to Dazzi Models, else `openrouter`). When `autorag init` writes a new config with a session model whose provider has no decision-model default (for example `alibaba`) and no Dazzi login, it writes `backend: "sllm"` with `sllm.model` set to that session model (and `queryDecomposition.model` to the same model) instead.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -159,7 +160,7 @@ Without `fsearch-cli`, name search falls back to a bounded filesystem walk.
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | `boolean` | `true` | Enable `web_search` and `web_fetch`; `false` disables both |
-| `provider` | `string` | `auto` | Preferred provider (e.g. `gemini`, `parallel`, `searxng`) |
+| `provider` | `string` | `auto` | Preferred provider (e.g. `gemini`, `alibaba`, `parallel`, `searxng`) |
 | `order` | `string[]` | shipped chain | Provider order |
 | `exclude` | `string[]` | — | Providers to skip |
 | `timeoutSeconds` | integer 1–300 | `60` | Per-provider transport timeout |
@@ -232,6 +233,33 @@ is masked afterwards. Use a local vision model if the images themselves must not
 | `languages` | `string[]` | global `languages` | Parser-local language override |
 | `fileTimeoutMs` | integer | `120000` | Hard per-file parse deadline; a parse past it is skipped as `parser-failed` |
 | `maxHeapMb` | integer | — | V8 old-generation heap limit for the parse worker |
+
+### audioParse
+
+Opt-in twice over: transcription runs only when the config has an `audioParse` block **and** refresh explicitly includes the audio method (`autorag refresh --method audio`; `--method all` does not include it). With a remote provider the audio leaves the machine — with `provider: "alibaba"` it is sent to Alibaba Cloud Model Studio's servers.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | `boolean` | `true` | `false` disables the block (same as `audioParse: false`) |
+| `provider` | `string` | Dazzi login when stored, else `openrouter` | `local`, `dazzi`, `openrouter`, `openai`, `groq`, `mistral`, or `alibaba` |
+| `model` | `string` | provider's first model | Wire model id; `alibaba` defaults to `qwen3.8-omni-flash` |
+| `device` | `string` | — | Local-provider compute device |
+| `dtype` | `string` | — | Local-provider model dtype |
+| `baseUrl` | `string` | provider default | Endpoint override; `alibaba` also reads `ALIBABA_BASE_URL` |
+| `apiKeyEnv` | `string` | provider's key variable | Env var holding the key (**name only**); `alibaba` reads `ALIBABA_API_KEY`, then `DASHSCOPE_API_KEY` |
+| `language` | `string` | — | Transcription language hint |
+| `includeVideo` | `boolean` | `true` | Also transcribe video files' audio tracks |
+| `vad` | object | `{enabled:true}` | Local voice-activity detection: `noiseDb`, `minSilenceSec`, `minSpeechSec`, `padSec`, `maxChunkSec` |
+| `concurrency` | integer ≥ 1 | provider default | Parallel segment transcriptions |
+| `maxDurationSec` | number > 0 | — | Skip files longer than this |
+
+Alibaba example:
+
+```json
+{ "audioParse": { "provider": "alibaba" } }
+```
+
+The `alibaba` provider transcribes WAV segments through Model Studio's `chat/completions` endpoint (`input_audio`) on `qwen3.8-omni-flash`. Segments are capped at 60 seconds unless `vad.maxChunkSec` explicitly sets another cap. Transcript timestamps come from the local VAD segment boundaries, not from the remote model.
 
 ### dupey, filee
 

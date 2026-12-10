@@ -47,13 +47,13 @@ function signInWithCatalog(entries: ReturnType<typeof catalogEntry>[]): void {
 	);
 }
 
-function resolve(visualParse: VisualParseAgentOptions) {
+function resolve(visualParse: VisualParseAgentOptions, env: NodeJS.ProcessEnv = {}) {
 	return resolveVisualParseSyncOptions({
 		visualParse: { gate, renderer, ...visualParse },
 		workspaceRoot: root,
 		languages: ["en"],
 		agentDir,
-		env: {},
+		env,
 	});
 }
 
@@ -113,6 +113,28 @@ describe("visualParse VLM model resolution", () => {
 			},
 		});
 		expect(custom?.vlmExtractor?.modelId).toBe("my-vllm/qwen3-vl");
+	});
+
+	it("resolves the built-in alibaba/qwen4-max vision model with ALIBABA_API_KEY", async () => {
+		const options = await resolve(
+			{ extractor: { kind: "vlm", model: { provider: "alibaba", id: "qwen4-max" } } },
+			{ ALIBABA_API_KEY: "test-alibaba-key" },
+		);
+		expect(options?.vlmExtractor?.modelId).toBe("alibaba/qwen4-max");
+		expect(options?.vlmExtractor?.kind).toBe("vlm");
+	});
+
+	it("resolves the built-in alibaba/qwen4-max vision model with DASHSCOPE_API_KEY", async () => {
+		const options = await resolve(
+			{ extractor: { kind: "vlm", model: { provider: "alibaba", id: "qwen4-max" } } },
+			{ DASHSCOPE_API_KEY: "test-dashscope-key" },
+		);
+		expect(options?.vlmExtractor?.modelId).toBe("alibaba/qwen4-max");
+	});
+
+	it("resolves alibaba/qwen4-max without a key, leaving the credential error to the provider call", async () => {
+		const options = await resolve({ extractor: { kind: "vlm", model: { provider: "alibaba", id: "qwen4-max" } } });
+		expect(options?.vlmExtractor?.modelId).toBe("alibaba/qwen4-max");
 	});
 
 	it("rejects an explicitly named model that is text-only", async () => {

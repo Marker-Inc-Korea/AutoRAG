@@ -65,6 +65,34 @@ export OPENROUTER_API_KEY="..."   # value in the environment, name in the config
 autorag health --json             # confirms the credential resolves and works
 ```
 
+## Alibaba Cloud Model Studio provider
+
+AutoRAG registers **Alibaba Cloud Model Studio** (the pay-as-you-go DashScope API) as a provider named `alibaba`. It speaks the OpenAI-compatible `compatible-mode` endpoint through pi's `openai-completions` transport and ships one built-in chat model, `qwen4-max` (text and image input). The same credentials also serve the `alibaba` audio-transcription provider (`audioParse`, see [Configuration file](../reference/configuration.md)) and the `alibaba` web-search provider.
+
+### Credentials and endpoint
+
+```bash
+export ALIBABA_API_KEY="..."   # or DASHSCOPE_API_KEY; ALIBABA_API_KEY wins
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ALIBABA_API_KEY` | unset | Model Studio API key; read first |
+| `DASHSCOPE_API_KEY` | unset | Fallback API key when `ALIBABA_API_KEY` is unset |
+| `ALIBABA_BASE_URL` | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | Endpoint override (gateway or region); trailing slashes are trimmed |
+
+Keys are read from the environment only and never written to config files. With no key set, the provider keeps the `$ALIBABA_API_KEY` reference so pi reports the missing credential on the first request.
+
+### Init with Alibaba
+
+```bash
+autorag init --search-paths "$HOME/docs" --model-provider alibaba --model-id qwen4-max
+```
+
+`alibaba` has no default decision model. When init writes a new config with such a session model and no Dazzi Models login, it defaults `jev` to `{ "backend": "sllm", "sllm": { "model": <the session model> } }` and `queryDecomposition` to the same model, so one API key covers init through cited search. Explicit `jev`/`queryDecomposition` blocks, providers with decision-model defaults, and the signed-in defaults are unchanged.
+
+This provider is distinct from pi-ai's `qwen-token-plan` provider family: those serve the flat-rate Qwen Token Plan product on a different endpoint with their own `QWEN_TOKEN_PLAN*` keys, while `alibaba` serves Model Studio's pay-as-you-go API.
+
 ## Health check
 
 ```bash

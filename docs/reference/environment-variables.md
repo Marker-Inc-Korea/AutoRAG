@@ -55,6 +55,8 @@ Chat and decision credentials are read through pi-ai's provider environment conv
 | `CLOUDFLARE_API_KEY` | Credential for the `cloudflare-workers-ai` Jev backend |
 | `OPENCODE_API_KEY` | Credential for the `opencode` Jev backend |
 | `BIVIA_API_KEY`, `A8_API_KEY` | Credential for the `bivia` (Articul8 Bivia) decision backend (`BIVIA_API_KEY` takes precedence) |
+| `ALIBABA_API_KEY`, `DASHSCOPE_API_KEY` | Credential for Alibaba Cloud Model Studio, read by the `alibaba` chat provider, `audioParse` transcription, and `alibaba` web search (`ALIBABA_API_KEY` takes precedence) |
+| `ALIBABA_BASE_URL` | Endpoint override for Alibaba Cloud Model Studio (chat, `audioParse`, web search); defaults to `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` |
 | `<PROVIDER>_API_KEY` | Generic convention for a configured endpoint's provider |
 | the var named by `minSync.embedder.apiKeyEnv` | Bearer key for a remote embedder; passed to the MinSync child as `OPENAI_API_KEY` |
 
@@ -72,6 +74,7 @@ A provider is "available" exactly when its documented variable holds a non-empty
 | `SEARXNG_SAFESARCH` | same | Safe-search level: `0` off, `1` moderate, `2` strict | unset |
 | `ANTHROPIC_SEARCH_MODEL` | `src/web/search/providers/anthropic.ts` | Override the model used for Anthropic's built-in web search | provider default |
 | `GEMINI_SEARCH_MODEL` | `src/web/search/providers/gemini.ts` | Override the model used for Gemini grounding | provider default |
+| `ALIBABA_SEARCH_MODEL` | `src/web/search/providers/alibaba.ts` | Override the model used for Alibaba Model Studio web search | `qwen4-max` |
 | `FIRECRAWL_API_KEY` | `src/web/fetch/html-renderer.ts` | Key for the Firecrawl HTML renderer | unset (renderer skipped) |
 | `JINA_API_KEY` | `src/web/fetch/html-renderer.ts` | Optional key for the Jina reader (`https://r.jina.ai/`, keyless without it) | unset |
 | `AUTORAG_WEB_BROWSER_PATH` | `src/web/search/browser-loader.ts` | Path to a browser binary for bot-challenge escalation | unset |
