@@ -6,6 +6,7 @@ import { findEnvKeys, getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AutoRAGAgentOptions, AutoRAGRefreshLimits, AutoRAGRetrievalLimits } from "../agent/agent.ts";
 import type { AudioParseAgentOptions } from "../agent/audio-parse-runtime.ts";
+import { DECISION_PROVIDER_DEFAULT_MODELS } from "../agent/decision-backends.ts";
 import {
 	IMAGE_GENERATION_QUALITIES,
 	type ImageGenerationConfig,
@@ -66,6 +67,7 @@ import { configureSecretRedaction, type SecretRedactionSettings } from "../priva
 import {
 	OPENROUTER_PROVIDER_ID,
 	refreshOpenRouterCatalog,
+	registerAlibabaProvider,
 	registerOpenRouterDynamicCatalog,
 	registerUpstageProvider,
 } from "../providers/index.ts";
@@ -2384,6 +2386,7 @@ function getModelRuntime(agentDir: string): Promise<ModelRuntime> {
 			});
 			await registerOpenRouterDynamicCatalog(envRuntime);
 			await registerUpstageProvider(envRuntime);
+			await registerAlibabaProvider(envRuntime);
 			return envRuntime;
 		}
 		const runtime = await ModelRuntime.create({
@@ -2397,6 +2400,7 @@ function getModelRuntime(agentDir: string): Promise<ModelRuntime> {
 		await registerDazziProvider(runtime);
 		await registerOpenRouterDynamicCatalog(runtime);
 		await registerUpstageProvider(runtime);
+		await registerAlibabaProvider(runtime);
 		return runtime;
 	})();
 	modelRuntimeCache.set(cacheKey, created);
@@ -2981,8 +2985,19 @@ export function writeDefaultConfig(
 	if (partial.rerank !== undefined) full.rerank = partial.rerank;
 	// Jev routing and question decomposition are on by default; new configs
 	// spell the defaults out so they are visible and editable.
-	full.jev = partial.jev ?? { backend: defaultJevBackend() };
-	full.queryDecomposition = partial.queryDecomposition ?? { model: defaultQueryDecompositionModel() };
+	const sessionModelDefaults =
+		partial.model !== undefined &&
+		!(partial.model.provider in DECISION_PROVIDER_DEFAULT_MODELS) &&
+		partial.model.provider !== DAZZI_PROVIDER_ID &&
+		defaultJevBackend() === "openrouter";
+	full.jev =
+		partial.jev ??
+		(sessionModelDefaults
+			? { backend: SLLM_BACKEND, sllm: { model: partial.model } }
+			: { backend: defaultJevBackend() });
+	full.queryDecomposition =
+		partial.queryDecomposition ??
+		(sessionModelDefaults ? { model: partial.model } : { model: defaultQueryDecompositionModel() });
 	mkdirSync(dirname(path), { recursive: true });
 	const contents = `${JSON.stringify(full, null, 2)}\n`;
 	const lock = acquireConfigWriteLock(path);

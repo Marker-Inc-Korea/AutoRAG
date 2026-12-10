@@ -867,3 +867,45 @@ describe("ltr config", () => {
 		expect(() => read(true)).toThrow(/ltr must be an object/u);
 	});
 });
+
+describe("writeDefaultConfig session-model decision defaults", () => {
+	const alibabaModel = { provider: "alibaba", id: "qwen4-max" } as const;
+
+	function writeWith(partial: Partial<CliConfig>): CliConfig {
+		const path = join(root, "config.json");
+		writeDefaultConfig(
+			path,
+			{ searchPaths: ["docs"], workspacePath: root, memoryPath: join(root, "memory.json"), ...partial },
+			{ cwd: root },
+		);
+		return JSON.parse(readFileSync(path, "utf8")) as CliConfig;
+	}
+
+	it("routes jev and query decomposition to the session model for a provider without decision models", () => {
+		const written = writeWith({ model: alibabaModel });
+		expect(written.jev).toEqual({ backend: "sllm", sllm: { model: alibabaModel } });
+		expect(written.queryDecomposition).toEqual({ model: alibabaModel });
+	});
+
+	it("keeps the existing jev default for a provider with decision models", () => {
+		const written = writeWith({ model: { provider: "openai", id: "gpt-6-luna" } });
+		expect(written.jev).toEqual({ backend: "openrouter" });
+		expect(written.queryDecomposition).toEqual({ model: { provider: "openrouter", id: "qwen/qwen3.7-flash" } });
+	});
+
+	it("respects explicit jev and queryDecomposition over the session-model default", () => {
+		const written = writeWith({
+			model: alibabaModel,
+			jev: { backend: "openrouter" },
+			queryDecomposition: false,
+		});
+		expect(written.jev).toEqual({ backend: "openrouter" });
+		expect(written.queryDecomposition).toBe(false);
+	});
+
+	it("keeps the existing defaults when no model is configured", () => {
+		const written = writeWith({});
+		expect(written.jev).toEqual({ backend: "openrouter" });
+		expect(written.queryDecomposition).toEqual({ model: { provider: "openrouter", id: "qwen/qwen3.7-flash" } });
+	});
+});

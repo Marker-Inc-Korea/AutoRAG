@@ -1,4 +1,17 @@
 export {
+	ALIBABA_API_KEY_ENV,
+	ALIBABA_BASE_URL_ENV,
+	ALIBABA_BUILTIN_MODELS,
+	ALIBABA_DEFAULT_BASE_URL,
+	ALIBABA_PROVIDER_ID,
+	ALIBABA_PROVIDER_NAME,
+	type AlibabaEnv,
+	createAlibabaProviderConfig,
+	DASHSCOPE_API_KEY_ENV,
+	registerAlibabaProvider,
+	resolveAlibabaBaseUrl,
+} from "./alibaba.ts";
+export {
 	type DiscoverImageModelsOptions,
 	discoverImageModels,
 	type FetchImageModelsOptions,

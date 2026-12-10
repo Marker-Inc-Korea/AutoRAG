@@ -9,6 +9,7 @@ import { registerDazziProvider } from "../../cloud/provider.ts";
 import {
 	OPENROUTER_PROVIDER_ID,
 	refreshOpenRouterCatalog,
+	registerAlibabaProvider,
 	registerOpenRouterDynamicCatalog,
 	registerUpstageProvider,
 	UPSTAGE_PROVIDER_ID,
@@ -46,6 +47,7 @@ async function listModelCatalog(options: ModelCatalogOptions): Promise<readonly 
 	await registerDazziProvider(runtime);
 	await registerOpenRouterDynamicCatalog(runtime);
 	await registerUpstageProvider(runtime);
+	await registerAlibabaProvider(runtime);
 	if (options.decision !== true && (options.provider === undefined || options.provider === DAZZI_PROVIDER_ID)) {
 		await refreshDazziCatalog(runtime, agentDir);
 	}
