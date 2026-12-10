@@ -40,6 +40,23 @@ export {
 	type ResultsByMethod,
 } from "./scope.ts";
 export {
+	BOOKMARKS_SKILL_DEFINITION,
+	type BookmarkBrowser,
+	BookmarksConnector,
+	type BookmarksConnectorOptions,
+	BookmarksLexicalMethod,
+	BookmarksSkill,
+	type BookmarksSkillOptions,
+	type DiscoverBookmarkFilesOptions,
+	type DiscoverBookmarkFilesResult,
+	type DiscoveredBookmarkFile,
+	defaultBookmarkStoreCandidates,
+	discoverBookmarkFiles,
+	parseChromiumTimestampMs,
+	resolveDefaultBrowserRoots,
+	SUPPORTED_BOOKMARK_BROWSERS,
+} from "./skills/bookmarks/index.ts";
+export {
 	DEFAULT_DISCRAWL_EMBEDDING_MODEL,
 	DEFAULT_DISCRAWL_MODE,
 	DiscrawlClient,
