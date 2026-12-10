@@ -1,3 +1,17 @@
+import {
+	EMPTY_CELL,
+	foldIdentifiers,
+	foldLabel,
+	labelWords,
+	mentions,
+	mergePeriods,
+	type Periods,
+	parseCellNumber,
+	parsePeriods,
+	periodsFit,
+	sharesPeriod,
+	statedPeriods,
+} from "./cell-labels.ts";
 import type { PagePointBox, PageWord, PageWords } from "./cell-words.ts";
 
 export interface CellProposal {
@@ -49,52 +63,10 @@ interface Table {
 	readonly caption: string;
 }
 
-interface Periods {
-	readonly years: Set<number>;
-	readonly months: Set<number>;
-	readonly quarters: Set<number>;
-}
-
 type VerticalExtent = Pick<PagePointBox, "y0" | "y1">;
 
-const PERIOD_KINDS = ["years", "months", "quarters"] as const;
 const MAX_ROW_GAP_EM = 3.5;
 const MAX_OUTER_LABELS = 2;
-const EMPTY_CELL = "-";
-const PARENTHETICAL = /\([^)]*\)/g;
-
-export function foldLabel(text: string): string {
-	return text
-		.replace(/[·․‧∙•]/g, "")
-		.normalize("NFKC")
-		.replace(/[‘’`´]/g, "'")
-		.replace(/[‐-―−]/g, "-")
-		.replace(/[∼〜]/g, "~")
-		.replace(/\s+/g, "")
-		.toLowerCase();
-}
-
-export function parseCellNumber(text: string): string | undefined {
-	const folded = foldLabel(text);
-	if (folded === EMPTY_CELL) return folded;
-	if (!/^[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?%?$/.test(folded) || /^(19|20)\d{2}$/.test(folded)) return undefined;
-	return folded.replace(/[,%+]/g, "");
-}
-
-export function parsePeriods(text: string): Periods {
-	const folded = foldLabel(text)
-		.replace(/\d+~\d+월/g, "")
-		.replace(/\d{4}=\d+/g, "");
-	const collect = (pattern: RegExp, toValue: (match: RegExpMatchArray) => number) =>
-		new Set([...folded.matchAll(pattern)].map(toValue));
-	return {
-		years: collect(/(?<!\d)(?:((?:19|20)\d{2})|'(\d{2}))(?!\d)/g, ([, full, short]) =>
-			full ? Number(full) : Number(short) + (Number(short) < 50 ? 2000 : 1900),
-		),
-		months: collect(/(?<!\d)(1[0-2]|0?[1-9])월/g, ([, month]) => Number(month)),
-		quarters: collect(/(?<!\d)([1-4])(?:\/4|분기)|q([1-4])/g, ([, korean, latin]) => Number(korean ?? latin)),
-	};
-}
 
 function median(values: readonly number[]): number {
 	const sorted = [...values].sort((a, b) => a - b);
@@ -360,54 +332,6 @@ function readRowLabel(lines: readonly Line[], table: Table, at: number, em: numb
 	return { own: mine.at(-1)?.text ?? "", outer: outer.join(" ") };
 }
 
-function periodsFit(stated: Periods, cell: Periods, caption: Periods, columns: readonly Column[]): boolean {
-	return PERIOD_KINDS.every((kind) => {
-		const wanted = stated[kind];
-		const carried = cell[kind].size > 0 ? cell[kind] : caption[kind];
-		if (wanted.size === 0) return cell[kind].size === 0;
-		if (carried.size === 0) return columns.every((column) => column.periods[kind].size === 0);
-		const named = [...carried].some((value) => wanted.has(value));
-		return named && [...cell[kind]].every((value) => wanted.has(value));
-	});
-}
-
-function sharesPeriod(stated: Periods, label: Periods): boolean {
-	return PERIOD_KINDS.some((kind) => [...label[kind]].some((value) => stated[kind].has(value)));
-}
-
-function labelWords(label: string): string[] {
-	return label
-		.split(/\s+/)
-		.map(foldLabel)
-		.filter((word) => /[\p{L}\p{N}]{2}/u.test(word));
-}
-
-function mergePeriods(a: Periods, b: Periods): Periods {
-	return {
-		years: new Set([...a.years, ...b.years]),
-		months: new Set([...a.months, ...b.months]),
-		quarters: new Set([...a.quarters, ...b.quarters]),
-	};
-}
-
-function statedPeriods(question: string, proposal: CellProposal): Periods {
-	const asked = parsePeriods(question);
-	const proposed = parsePeriods(proposal.periods.join(" "));
-	const pick = (kind: (typeof PERIOD_KINDS)[number]) => (asked[kind].size > 0 ? asked[kind] : proposed[kind]);
-	return { years: pick("years"), months: pick("months"), quarters: pick("quarters") };
-}
-
-function mentions(label: string, identifier: string): boolean {
-	const folded = foldLabel(label);
-	return folded.includes(identifier) || folded.includes(identifier.replace(PARENTHETICAL, ""));
-}
-
-function foldIdentifier(identifier: string): string {
-	return foldLabel(identifier)
-		.replace(/(?<=[^\d(])\d{1,2}\)$/, "")
-		.replace(/^\(([^()]*[\p{L}\p{N}]{2}[^()]*)\)$/u, "$1");
-}
-
 function isNamedApart(lines: readonly Line[], table: Table, at: number, question: string, em: number): boolean {
 	const label = readRowLabel(lines, table, at, em);
 	const distinct = (twin: readonly string[]) =>
@@ -431,10 +355,11 @@ function verifyCell(
 	const rowLabel = `${label.outer} ${label.own}`.trim();
 	const columnLabel = column.chain.join(" ");
 	const rowPeriods = parsePeriods(rowLabel);
+	const columnPeriods = table.columns.map((each) => each.periods);
 	const named = (text: string) => ask.identifiers.some((identifier) => mentions(text, identifier));
 	const verified =
 		ask.identifiers.every((identifier) => mentions(`${rowLabel} ${columnLabel} ${table.caption}`, identifier)) &&
-		periodsFit(ask.stated, mergePeriods(rowPeriods, column.periods), parsePeriods(table.caption), table.columns) &&
+		periodsFit(ask.stated, mergePeriods(rowPeriods, column.periods), parsePeriods(table.caption), columnPeriods) &&
 		(named(rowLabel) || sharesPeriod(ask.stated, rowPeriods)) &&
 		(named(columnLabel) || sharesPeriod(ask.stated, column.periods)) &&
 		isNamedApart(lines, table, at, ask.question, em);
@@ -469,12 +394,11 @@ function boxCell(lines: readonly Line[], table: Table, at: number, column: Colum
 }
 
 export function locateCell(page: PageWords, proposal: CellProposal, question: string): CellLocation {
-	const identifiers = proposal.identifiers
-		.map(foldIdentifier)
-		.filter((identifier) => identifier.replace(PARENTHETICAL, "") !== "");
+	const identifiers = foldIdentifiers(proposal.identifiers);
 	if (identifiers.length === 0) return { found: false, reason: "no-identifiers" };
-	const ask = { identifiers, stated: statedPeriods(question, proposal), question };
+	const ask = { identifiers, stated: statedPeriods(question, proposal.periods), question };
 	const value = parseCellNumber(proposal.value);
+	if (value === undefined || value === EMPTY_CELL) return { found: false, reason: "value-not-on-page" };
 	const em = estimateEm(page.words);
 	const lines = toLines(page.words, em);
 	const tables: Table[] = [];
@@ -482,7 +406,7 @@ export function locateCell(page: PageWords, proposal: CellProposal, question: st
 	let printed = 0;
 	lines.forEach((line, at) => {
 		for (const phrase of line.dataStart < 0 ? [] : line.phrases.slice(line.dataStart)) {
-			if (value === undefined || value === EMPTY_CELL || phrase.number !== value) continue;
+			if (phrase.number !== value) continue;
 			printed++;
 			let table = tables.find((known) => known.first <= at && at <= known.last);
 			if (!table) {

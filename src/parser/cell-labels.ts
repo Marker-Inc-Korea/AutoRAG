@@ -1,0 +1,94 @@
+export interface Periods {
+	readonly years: Set<number>;
+	readonly months: Set<number>;
+	readonly quarters: Set<number>;
+}
+
+export const EMPTY_CELL = "-";
+const PERIOD_KINDS = ["years", "months", "quarters"] as const;
+const PARENTHETICAL = /\([^)]*\)/g;
+
+export function foldLabel(text: string): string {
+	return text
+		.replace(/[·․‧∙•]/g, "")
+		.normalize("NFKC")
+		.replace(/[‘’`´]/g, "'")
+		.replace(/[‐-―−]/g, "-")
+		.replace(/[∼〜]/g, "~")
+		.replace(/\s+/g, "")
+		.toLowerCase();
+}
+
+export function parseCellNumber(text: string): string | undefined {
+	const folded = foldLabel(text);
+	if (folded === EMPTY_CELL) return folded;
+	if (!/^[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?%?$/.test(folded) || /^(19|20)\d{2}$/.test(folded)) return undefined;
+	return folded.replace(/[,%+]/g, "");
+}
+
+export function parsePeriods(text: string): Periods {
+	const folded = foldLabel(text)
+		.replace(/\d+~\d+월/g, "")
+		.replace(/\d{4}=\d+/g, "");
+	const collect = (pattern: RegExp, toValue: (match: RegExpMatchArray) => number) =>
+		new Set([...folded.matchAll(pattern)].map(toValue));
+	return {
+		years: collect(/(?<!\d)(?:((?:19|20)\d{2})|'(\d{2}))(?!\d)/g, ([, full, short]) =>
+			full ? Number(full) : Number(short) + (Number(short) < 50 ? 2000 : 1900),
+		),
+		months: collect(/(?<!\d)(1[0-2]|0?[1-9])월/g, ([, month]) => Number(month)),
+		quarters: collect(/(?<!\d)([1-4])(?:\/4|분기)|q([1-4])/g, ([, korean, latin]) => Number(korean ?? latin)),
+	};
+}
+
+export function foldIdentifiers(identifiers: readonly string[]): string[] {
+	return identifiers
+		.map((identifier) =>
+			foldLabel(identifier)
+				.replace(/(?<=[^\d(])\d{1,2}\)$/, "")
+				.replace(/^\(([^()]*[\p{L}\p{N}]{2}[^()]*)\)$/u, "$1"),
+		)
+		.filter((identifier) => identifier.replace(PARENTHETICAL, "") !== "");
+}
+
+export function mentions(label: string, identifier: string): boolean {
+	const folded = foldLabel(label);
+	return folded.includes(identifier) || folded.includes(identifier.replace(PARENTHETICAL, ""));
+}
+
+export function labelWords(label: string): string[] {
+	return label
+		.split(/\s+/)
+		.map(foldLabel)
+		.filter((word) => /[\p{L}\p{N}]{2}/u.test(word));
+}
+
+export function statedPeriods(question: string, proposed: readonly string[]): Periods {
+	const asked = parsePeriods(question);
+	const fallback = parsePeriods(proposed.join(" "));
+	const pick = (kind: (typeof PERIOD_KINDS)[number]) => (asked[kind].size > 0 ? asked[kind] : fallback[kind]);
+	return { years: pick("years"), months: pick("months"), quarters: pick("quarters") };
+}
+
+export function mergePeriods(a: Periods, b: Periods): Periods {
+	return {
+		years: new Set([...a.years, ...b.years]),
+		months: new Set([...a.months, ...b.months]),
+		quarters: new Set([...a.quarters, ...b.quarters]),
+	};
+}
+
+export function periodsFit(stated: Periods, cell: Periods, caption: Periods, columns: readonly Periods[]): boolean {
+	return PERIOD_KINDS.every((kind) => {
+		const wanted = stated[kind];
+		const carried = cell[kind].size > 0 ? cell[kind] : caption[kind];
+		if (wanted.size === 0) return cell[kind].size === 0;
+		if (carried.size === 0) return columns.every((column) => column[kind].size === 0);
+		const named = [...carried].some((value) => wanted.has(value));
+		return named && [...cell[kind]].every((value) => wanted.has(value));
+	});
+}
+
+export function sharesPeriod(stated: Periods, label: Periods): boolean {
+	return PERIOD_KINDS.some((kind) => [...label[kind]].some((value) => stated[kind].has(value)));
+}
