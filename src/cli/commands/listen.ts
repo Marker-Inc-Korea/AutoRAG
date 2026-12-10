@@ -1,18 +1,22 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
+import { realpathSync } from "node:fs";
 import { appendFile, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { resolveAudioParserOptions } from "../../agent/audio-parse-runtime.ts";
 import { ffmpegBinaries } from "../../minsync/media-support.ts";
 import { DEFAULT_AUDIO_TRANSCRIPTION_MODEL } from "../../parser/audio-transcribe.ts";
 import { buildFileSegmenterArgs, buildMicSegmenterArgs, transcribeLiveSegments } from "../../parser/live-transcribe.ts";
 import { ConfigError, resolveConfig } from "../config.ts";
 import { renderError } from "../output.ts";
+import { abortOnSignal } from "../signal-abort.ts";
 import type { CommandContext } from "./types.ts";
 
 const DEFAULT_SEGMENT_SEC = 15;
 const MIN_SEGMENT_SEC = 5;
 const MAX_SEGMENT_SEC = 60;
+const CHILD_EXIT_TIMEOUT_MS = 5000;
 
 function requirePathFlag(ctx: CommandContext, name: string): string {
 	const value = ctx.flags[name];
@@ -43,14 +47,40 @@ function segmentSecFromFlag(ctx: CommandContext): number {
 	return parsed;
 }
 
-function assertOutUnderSearchPath(outPath: string, searchPaths: readonly string[]): void {
+function realpathExistingAncestor(path: string): string {
+	let current = path;
+	for (;;) {
+		try {
+			return join(realpathSync(current), path.slice(current.length));
+		} catch {
+			const parent = dirname(current);
+			if (parent === current) return path;
+			current = parent;
+		}
+	}
+}
+
+export function assertOutUnderSearchPath(outPath: string, searchPaths: readonly string[], cwd: string): void {
+	const normalizedOut = realpathExistingAncestor(resolve(cwd, outPath));
 	const covered = searchPaths.some((root) => {
-		const resolvedRoot = resolve(root);
-		return outPath.startsWith(resolvedRoot.endsWith(sep) ? resolvedRoot : `${resolvedRoot}${sep}`);
+		const normalizedRoot = realpathExistingAncestor(resolve(cwd, root));
+		return normalizedOut.startsWith(normalizedRoot.endsWith(sep) ? normalizedRoot : `${normalizedRoot}${sep}`);
 	});
 	if (!covered) {
 		throw new ConfigError(`--out must live under a configured search path (got ${outPath}).`);
 	}
+}
+
+async function waitForChildExit(child: ChildProcess): Promise<void> {
+	if (child.exitCode !== null || child.signalCode !== null) return;
+	let timer: NodeJS.Timeout | undefined;
+	await Promise.race([
+		once(child, "close").catch(() => undefined),
+		new Promise<void>((resolvePromise) => {
+			timer = setTimeout(resolvePromise, CHILD_EXIT_TIMEOUT_MS);
+		}),
+	]);
+	clearTimeout(timer);
 }
 
 async function prepareOutFile(outPath: string, header: string): Promise<void> {
@@ -70,15 +100,9 @@ async function prepareOutFile(outPath: string, header: string): Promise<void> {
 }
 
 export async function runListen(ctx: CommandContext): Promise<number> {
-	const controller = new AbortController();
+	const stop = abortOnSignal();
 	let segmentDir: string | undefined;
 	let child: ChildProcess | undefined;
-	let stopped = false;
-	const stop = (): void => {
-		stopped = true;
-		child?.kill("SIGTERM");
-		controller.abort();
-	};
 	try {
 		const outFlag = requirePathFlag(ctx, "out");
 		const fileFlag = optionalValueFlag(ctx, "file");
@@ -97,7 +121,7 @@ export async function runListen(ctx: CommandContext): Promise<number> {
 		const model = audio.model ?? DEFAULT_AUDIO_TRANSCRIPTION_MODEL;
 		const outPath = resolve(ctx.cwd, outFlag);
 		const filePath = fileFlag !== undefined ? resolve(ctx.cwd, fileFlag) : undefined;
-		assertOutUnderSearchPath(outPath, config.searchPaths);
+		assertOutUnderSearchPath(outPath, config.searchPaths, ctx.cwd);
 
 		const sourceName = microphone ? (micDevice ?? "microphone") : basename(filePath!);
 		const inputLabel = microphone ? `microphone (${micDevice ?? "default"})` : `file ${filePath!}`;
@@ -129,17 +153,19 @@ export async function runListen(ctx: CommandContext): Promise<number> {
 		let ffmpegError: Error | undefined;
 		segmenter.on("error", (error) => {
 			producerDone = true;
-			ffmpegError = error;
+			ffmpegError ??= error;
 		});
-		segmenter.on("close", (code) => {
+		segmenter.on("close", (code, signal) => {
 			producerDone = true;
-			if (code !== 0 && !stopped) {
-				const stderr = Buffer.concat(stderrChunks).toString("utf8");
-				ffmpegError = new Error(`ffmpeg exited with code ${code}: ${stderr.slice(0, 2000)}`);
+			if (code !== 0 && stop.received === undefined) {
+				const stderr = Buffer.concat(stderrChunks).toString("utf8").slice(0, 2000);
+				ffmpegError ??= new Error(
+					code === null
+						? `ffmpeg terminated by signal ${signal}: ${stderr}`
+						: `ffmpeg exited with code ${code}: ${stderr}`,
+				);
 			}
 		});
-		process.once("SIGINT", stop);
-		process.once("SIGTERM", stop);
 
 		ctx.stdout(
 			ctx.json
@@ -166,9 +192,9 @@ export async function runListen(ctx: CommandContext): Promise<number> {
 				ctx.stderr(`listen segment ${index} failed: ${error instanceof Error ? error.message : String(error)}`);
 			},
 			producerDone: () => producerDone,
-			signal: controller.signal,
+			signal: stop.signal,
 		});
-		if (ffmpegError !== undefined && !stopped) throw ffmpegError;
+		if (ffmpegError !== undefined && stop.received === undefined) throw ffmpegError;
 
 		ctx.stdout(
 			ctx.json
@@ -180,9 +206,11 @@ export async function runListen(ctx: CommandContext): Promise<number> {
 		ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
 		return error instanceof ConfigError ? 2 : 1;
 	} finally {
-		process.off("SIGINT", stop);
-		process.off("SIGTERM", stop);
-		child?.kill("SIGTERM");
+		stop.dispose();
+		if (child !== undefined) {
+			child.kill("SIGTERM");
+			await waitForChildExit(child);
+		}
 		if (segmentDir !== undefined) await rm(segmentDir, { recursive: true, force: true });
 	}
 }

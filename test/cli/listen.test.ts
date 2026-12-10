@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { runListen } from "../../src/cli/commands/listen.ts";
+import { assertOutUnderSearchPath, runListen } from "../../src/cli/commands/listen.ts";
 import type { CommandContext } from "../../src/cli/commands/types.ts";
+import { ConfigError } from "../../src/cli/config.ts";
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -64,5 +65,85 @@ describe("listen flag validation (before any config resolution)", () => {
 	it("exits 2 when --segment-sec is a boolean flag", async () => {
 		const { ctx } = makeCtx({ out: "transcript.md", file: "recording.m4a", "segment-sec": true });
 		expect(await runListen(ctx)).toBe(2);
+	});
+});
+
+describe("assertOutUnderSearchPath", () => {
+	function makeRoot(): string {
+		const dir = mkdtempSync(join(tmpdir(), "listen-guard-test-"));
+		tempDirs.push(dir);
+		return dir;
+	}
+
+	it("accepts an out file under a search path, including not-yet-created subdirectories", () => {
+		const root = makeRoot();
+		const notes = join(root, "Notes");
+		mkdirSync(notes);
+		expect(() => assertOutUnderSearchPath(join(notes, "t.md"), [notes], root)).not.toThrow();
+		expect(() => assertOutUnderSearchPath(join(notes, "sub", "t.md"), [notes], root)).not.toThrow();
+	});
+
+	it("rejects an out file outside every search path", () => {
+		const root = makeRoot();
+		const notes = join(root, "Notes");
+		mkdirSync(notes);
+		expect(() => assertOutUnderSearchPath(join(root, "elsewhere", "t.md"), [notes], root)).toThrow(ConfigError);
+	});
+
+	it("rejects a sibling directory that shares the search path prefix", () => {
+		const root = makeRoot();
+		const notes = join(root, "Notes");
+		mkdirSync(notes);
+		mkdirSync(join(root, "Notes-old"));
+		expect(() => assertOutUnderSearchPath(join(root, "Notes-old", "t.md"), [notes], root)).toThrow(ConfigError);
+	});
+
+	it("accepts an out file under a symlinked search path in both spellings", () => {
+		const root = makeRoot();
+		const real = join(root, "real-notes");
+		mkdirSync(real);
+		const link = join(root, "link-notes");
+		symlinkSync(real, link);
+		expect(() => assertOutUnderSearchPath(join(link, "t.md"), [link], root)).not.toThrow();
+		expect(() => assertOutUnderSearchPath(join(real, "t.md"), [link], root)).not.toThrow();
+	});
+});
+
+describe("listen spawn failure", () => {
+	it("surfaces the spawn ENOENT error verbatim and exits 1", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "listen-spawn-test-"));
+		tempDirs.push(dir);
+		const configPath = join(dir, "config.json");
+		const missingFfmpeg = join(dir, "missing-ffmpeg");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				searchPaths: [dir],
+				audioParse: { provider: "inl", baseUrl: "http://127.0.0.1:9" },
+			}),
+		);
+		const saved = {
+			AUTORAG_HOME: process.env.AUTORAG_HOME,
+			AUTORAG_CONFIG: process.env.AUTORAG_CONFIG,
+			INL_FFMPEG: process.env.INL_FFMPEG,
+		};
+		process.env.AUTORAG_HOME = join(dir, "home");
+		process.env.AUTORAG_CONFIG = configPath;
+		process.env.INL_FFMPEG = missingFfmpeg;
+		try {
+			const { ctx, stderr } = makeCtx({
+				out: join(dir, "transcript.md"),
+				file: join(dir, "recording.m4a"),
+				config: configPath,
+			});
+			expect(await runListen(ctx)).toBe(1);
+			expect(stderr.join("\n")).toContain("ENOENT");
+			expect(stderr.join("\n")).toContain(missingFfmpeg);
+		} finally {
+			for (const [key, value] of Object.entries(saved)) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		}
 	});
 });

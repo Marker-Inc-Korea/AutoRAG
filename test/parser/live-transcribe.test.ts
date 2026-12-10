@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -324,6 +324,51 @@ describe("transcribeLiveSegments", () => {
 		setTimeout(() => controller.abort(), 20);
 		const summary = await running;
 		expect(summary).toEqual({ transcribed: 0, skipped: 0, failed: 0 });
+		expect(seen).toEqual([]);
+	});
+
+	it("propagates onLine errors out of the loop instead of counting them as failed segments", async () => {
+		const dir = makeTempDir();
+		writeSegment(dir, 0, "a");
+		writeSegment(dir, 1, "b");
+		const seen: string[] = [];
+		const transcriber: AudioTranscriber = async (input) => {
+			seen.push(input.fileName);
+			return { text: input.fileName };
+		};
+		await expect(
+			transcribeLiveSegments({
+				dir,
+				segmentSec: 15,
+				transcriber,
+				onLine: () => {
+					throw new Error("ENOSPC: no space left on device");
+				},
+				producerDone: () => true,
+				pollMs: 10,
+			}),
+		).rejects.toThrow("ENOSPC");
+		expect(seen).toEqual(["seg-00000.wav"]);
+	});
+
+	it("propagates segment read errors out of the loop", async () => {
+		const dir = makeTempDir();
+		mkdirSync(join(dir, liveSegmentFileName(0)));
+		const seen: string[] = [];
+		const transcriber: AudioTranscriber = async (input) => {
+			seen.push(input.fileName);
+			return { text: "unused" };
+		};
+		await expect(
+			transcribeLiveSegments({
+				dir,
+				segmentSec: 15,
+				transcriber,
+				onLine: () => {},
+				producerDone: () => true,
+				pollMs: 10,
+			}),
+		).rejects.toThrow(/EISDIR/);
 		expect(seen).toEqual([]);
 	});
 

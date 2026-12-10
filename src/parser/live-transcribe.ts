@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type AudioTranscriber, formatAudioTimestamp } from "./audio-transcribe.ts";
+import { type AudioTranscriber, type AudioTranscriberOutput, formatAudioTimestamp } from "./audio-transcribe.ts";
 
 function segmentOutputArgs(opts: { readonly segmentSec: number; readonly outDir: string }): string[] {
 	return [
@@ -96,23 +96,30 @@ export async function transcribeLiveSegments(opts: LiveTranscribeOptions): Promi
 		const segmentPath = join(opts.dir, liveSegmentFileName(index));
 		const nextSegmentPath = join(opts.dir, liveSegmentFileName(index + 1));
 		const segmentExists = existsSync(segmentPath);
-		if (!segmentExists || (!existsSync(nextSegmentPath) && !opts.producerDone())) {
-			if (segmentExists || !opts.producerDone()) {
-				await pollDelay(pollMs, opts.signal);
-				continue;
-			}
-			break;
+		const producerDone = opts.producerDone();
+		if (!segmentExists && producerDone) break;
+		const complete = segmentExists && (existsSync(nextSegmentPath) || producerDone);
+		if (!complete) {
+			await pollDelay(pollMs, opts.signal);
+			continue;
 		}
 
+		const bytes = await readFile(segmentPath);
+		let output: AudioTranscriberOutput | undefined;
 		try {
-			const bytes = await readFile(segmentPath);
-			const output = await opts.transcriber({
+			output = await opts.transcriber({
 				audio: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
 				fileName: liveSegmentFileName(index),
 				mimeType: "audio/wav",
 				...(opts.language !== undefined ? { language: opts.language } : {}),
 				...(opts.signal !== undefined ? { signal: opts.signal } : {}),
 			});
+		} catch (error) {
+			if (aborted()) break;
+			failed += 1;
+			opts.onError?.(error, index);
+		}
+		if (output !== undefined) {
 			const text = output.text.trim();
 			if (text.length === 0) {
 				skipped += 1;
@@ -120,10 +127,6 @@ export async function transcribeLiveSegments(opts: LiveTranscribeOptions): Promi
 				await opts.onLine(`[${formatAudioTimestamp(index * opts.segmentSec)}] ${text}`);
 				transcribed += 1;
 			}
-		} catch (error) {
-			if (aborted()) break;
-			failed += 1;
-			opts.onError?.(error, index);
 		}
 		index += 1;
 	}
