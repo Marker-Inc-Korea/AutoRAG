@@ -60,6 +60,16 @@ describe("Qwen relation adapter", () => {
 		expect(result.durationMs).toBeGreaterThanOrEqual(0);
 	});
 
+	it("reads decisions wrapped in a single JSON code fence", async () => {
+		const content = `\`\`\`json\n${JSON.stringify({ decisions: modelDecisions })}\n\`\`\``;
+		const fetcher = vi
+			.fn<typeof fetch>()
+			.mockResolvedValue(Response.json({ choices: [{ finish_reason: "stop", message: { content } }] }));
+		expect((await createQwenRelationJudge({ env: environment, fetch: fetcher })(judgeInput)).decisions).toEqual(
+			modelDecisions,
+		);
+	});
+
 	it("leaves unreported usage unknown", async () => {
 		const fetcher = vi.fn<typeof fetch>().mockResolvedValue(reply());
 		expect((await createQwenRelationJudge({ env: environment, fetch: fetcher })(judgeInput)).usage).toBeUndefined();
@@ -78,6 +88,7 @@ describe("Qwen relation adapter", () => {
 		new Response("invalid-json", { status: 200 }),
 		Response.json({ choices: [{ finish_reason: "length", message: { content: "{}" } }] }),
 		Response.json({ choices: [{ finish_reason: "stop", message: { content: "invalid-json" } }] }),
+		Response.json({ choices: [{ finish_reason: "stop", message: { content: "```json\n{}\n```\nextra" } }] }),
 		Response.json({
 			choices: [
 				{ finish_reason: "stop", message: { content: JSON.stringify({ decisions: [], status: "trusted" }) } },

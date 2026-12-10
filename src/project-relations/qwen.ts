@@ -135,7 +135,7 @@ export function createQwenRelationJudge(options: QwenJudgeOptions = {}): Relatio
 		let decoded: unknown;
 		const reply = readReply(body);
 		try {
-			decoded = JSON.parse(reply);
+			decoded = JSON.parse(unwrapJsonFence(reply));
 		} catch {
 			throw new Error(`Qwen returned invalid decision JSON: ${reply.replaceAll(apiKey, "[redacted]")}`);
 		}
@@ -149,4 +149,9 @@ export function createQwenRelationJudge(options: QwenJudgeOptions = {}): Relatio
 			...(usage === undefined ? {} : { usage }),
 		};
 	};
+}
+
+function unwrapJsonFence(reply: string): string {
+	const fenced = /^\s*```(?:json)?[ \t]*\n([\s\S]*?)\n```\s*$/u.exec(reply);
+	return fenced?.[1] ?? reply;
 }
