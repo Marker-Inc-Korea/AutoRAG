@@ -1324,12 +1324,14 @@ describe("secret masking in what the MCP server returns", () => {
 	});
 });
 
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
 	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((resolver) => {
+	let reject!: (reason: unknown) => void;
+	const promise = new Promise<T>((resolver, rejecter) => {
 		resolve = resolver;
+		reject = rejecter;
 	});
-	return { promise, resolve };
+	return { promise, resolve, reject };
 }
 
 describe("corpus staleness check overlapped with retrieval", () => {
@@ -1451,6 +1453,69 @@ describe("corpus staleness check overlapped with retrieval", () => {
 		await server.close();
 	});
 
+	it("starts a strict search once the readiness marker appears during the staleness check", async () => {
+		const workspacePath = workspace(false);
+		const statusGate = deferred<void>();
+		const { lite, searchCalls } = fakeLite({ workspacePath, statusGate: statusGate.promise });
+		const { client, server } = await connectedServer(lite);
+		const pending = client.callTool({ name: "autorag.search", arguments: { query: "refund", strict: true } });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(searchCalls).toHaveLength(0);
+		mkdirSync(join(workspacePath, ".autorag"), { recursive: true });
+		writeFileSync(
+			join(workspacePath, ".autorag", "refresh-complete.json"),
+			JSON.stringify({ version: 1, completed: true, parsed: true }),
+		);
+		statusGate.resolve();
+		const result = await pending;
+		expect(result.isError).not.toBe(true);
+		expect(result.structuredContent).toMatchObject({ ok: true, stale: false });
+		expect(searchCalls).toHaveLength(1);
+		await client.close();
+		await server.close();
+	});
+
+	it("defers a non-strict search until the readiness marker appears during the staleness check", async () => {
+		const workspacePath = workspace(false);
+		const statusGate = deferred<void>();
+		const { lite, searchCalls } = fakeLite({ workspacePath, statusGate: statusGate.promise });
+		const { client, server } = await connectedServer(lite);
+		const pending = client.callTool({ name: "autorag.search", arguments: { query: "refund" } });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(searchCalls).toHaveLength(0);
+		mkdirSync(join(workspacePath, ".autorag"), { recursive: true });
+		writeFileSync(
+			join(workspacePath, ".autorag", "refresh-complete.json"),
+			JSON.stringify({ version: 1, completed: true, parsed: true }),
+		);
+		statusGate.resolve();
+		const result = await pending;
+		expect(result.isError).not.toBe(true);
+		expect(result.structuredContent).toMatchObject({ ok: true, stale: false });
+		expect(searchCalls).toHaveLength(1);
+		await client.close();
+		await server.close();
+	});
+
+	it("discards a started search and returns index-not-ready when the marker disappears during the check", async () => {
+		const workspacePath = workspace(true);
+		const statusGate = deferred<void>();
+		const { lite, searchCalls } = fakeLite({ workspacePath, statusGate: statusGate.promise });
+		const { client, server } = await connectedServer(lite);
+		const pending = client.callTool({ name: "autorag.search", arguments: { query: "refund" } });
+		try {
+			await vi.waitFor(() => expect(searchCalls).toHaveLength(1));
+		} finally {
+			rmSync(join(workspacePath, ".autorag", "refresh-complete.json"));
+			statusGate.resolve();
+		}
+		const result = await pending;
+		expect(result.isError).toBe(true);
+		expect(result.structuredContent).toMatchObject({ ok: false, errorCode: "index-not-ready" });
+		await client.close();
+		await server.close();
+	});
+
 	it("propagates a staleness check failure even when the search already succeeded", async () => {
 		const statusGate = deferred<void>();
 		const { lite, searchCalls } = fakeLite({
@@ -1500,6 +1565,41 @@ describe("corpus staleness check overlapped with retrieval", () => {
 		expect(text).not.toContain("search-exploded");
 		await client.close();
 		await server.close();
+	});
+
+	it("returns the staleness check failure while the search is still pending without unhandled rejections", async () => {
+		const statusGate = deferred<void>();
+		const searchGate = deferred<void>();
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown) => {
+			unhandled.push(reason);
+		};
+		process.on("unhandledRejection", onUnhandled);
+		try {
+			const { lite, searchCalls } = fakeLite({
+				workspacePath: workspace(true),
+				statusGate: statusGate.promise,
+				statusError: new Error("status-scan-exploded"),
+				searchGate: searchGate.promise,
+			});
+			const { client, server } = await connectedServer(lite);
+			const pending = client.callTool({ name: "autorag.search", arguments: { query: "refund" } });
+			await vi.waitFor(() => expect(searchCalls).toHaveLength(1));
+			statusGate.resolve();
+			const result = await pending;
+			expect(result.isError).toBe(true);
+			const text = (result.content as Array<{ type: string; text?: string }>)
+				.map((block) => block.text ?? "")
+				.join("\n");
+			expect(text).toContain("status-scan-exploded");
+			searchGate.reject(new Error("search-abandoned"));
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(unhandled).toHaveLength(0);
+			await client.close();
+			await server.close();
+		} finally {
+			process.off("unhandledRejection", onUnhandled);
+		}
 	});
 
 	it("maps a response assembly failure in autorag.search to a retryable search-failed toolError", async () => {

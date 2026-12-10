@@ -533,31 +533,8 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				const window = windowOrError({ since, until }, { query });
 				if (!window.ok) return window.error;
 				const statusPromise = lite.getRefreshStatus();
-				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
-					await statusPromise;
-					return toolError(
-						"index-not-ready",
-						"Index has not been refreshed. Call autorag.refresh before searching.",
-						{
-							action: "autorag.refresh",
-							query,
-						},
-					);
-				}
-				if (strict === true) {
-					const strictStatus = await statusPromise;
-					if (strictStatus.stale) {
-						return toolError(
-							"stale-index",
-							"The configured corpus is stale and strict search forbids answering from it.",
-							{
-								action: "autorag.refresh",
-								query,
-							},
-						);
-					}
-				}
-				const outcome = (async () => {
+				const readyAtStart = isParsedRefreshComplete(lite.config.workspacePath);
+				const runSearch = async () => {
 					try {
 						const effectiveTopK = topK ?? DEFAULT_MCP_SEARCH_TOP_K;
 						const resolvedScope = resolveSearchScope(
@@ -575,9 +552,30 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					} catch (error) {
 						return { ok: false as const, error };
 					}
-				})();
+				};
+				const outcome = readyAtStart && strict !== true ? runSearch() : undefined;
 				const status = await statusPromise;
-				const settled = await outcome;
+				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
+					return toolError(
+						"index-not-ready",
+						"Index has not been refreshed. Call autorag.refresh before searching.",
+						{
+							action: "autorag.refresh",
+							query,
+						},
+					);
+				}
+				if (strict === true && status.stale) {
+					return toolError(
+						"stale-index",
+						"The configured corpus is stale and strict search forbids answering from it.",
+						{
+							action: "autorag.refresh",
+							query,
+						},
+					);
+				}
+				const settled = await (outcome ?? runSearch());
 				try {
 					if (!settled.ok) throw settled.error;
 					const retrieved = settled.retrieved;
@@ -631,24 +629,26 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			},
 			async ({ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile }, ctx) => {
 				const statusPromise = lite.getRefreshStatus();
+				const readyAtStart = isParsedRefreshComplete(lite.config.workspacePath);
+				const runGrep = () =>
+					executeMcpGrep(
+						lite,
+						{ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile },
+						ctx.mcpReq.signal,
+					).then(
+						(response) => ({ ok: true as const, response }),
+						(error: unknown) => ({ ok: false as const, error }),
+					);
+				const outcome = readyAtStart ? runGrep() : undefined;
+				const status = await statusPromise;
 				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
-					await statusPromise;
 					return toolError(
 						"index-not-ready",
 						"Index has not been refreshed. Call autorag.refresh before grepping parsed mirrors.",
 						{ action: "autorag.refresh", pattern },
 					);
 				}
-				const outcome = executeMcpGrep(
-					lite,
-					{ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile },
-					ctx.mcpReq.signal,
-				).then(
-					(response) => ({ ok: true as const, response }),
-					(error: unknown) => ({ ok: false as const, error }),
-				);
-				const status = await statusPromise;
-				const settled = await outcome;
+				const settled = await (outcome ?? runGrep());
 				try {
 					if (!settled.ok) throw settled.error;
 					const response = settled.response;
@@ -724,8 +724,21 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				const window = windowOrError({ since, until }, { query, datasourceId: entry.datasourceId });
 				if (!window.ok) return window.error;
 				const statusPromise = lite.getRefreshStatus();
+				const readyAtStart = isParsedRefreshComplete(lite.config.workspacePath);
+				const runSearch = () =>
+					lite
+						.searchSelected(
+							query,
+							{ datasourceIds: [entry.datasourceId], local: false },
+							{ topK, scope, rerank: false, ...window.window },
+						)
+						.then(
+							(retrieved) => ({ ok: true as const, retrieved }),
+							(error: unknown) => ({ ok: false as const, error }),
+						);
+				const outcome = readyAtStart ? runSearch() : undefined;
+				const status = await statusPromise;
 				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
-					await statusPromise;
 					return toolError(
 						"index-not-ready",
 						"Index has not been refreshed. Call autorag.refresh before searching.",
@@ -736,18 +749,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						},
 					);
 				}
-				const outcome = lite
-					.searchSelected(
-						query,
-						{ datasourceIds: [entry.datasourceId], local: false },
-						{ topK, scope, rerank: false, ...window.window },
-					)
-					.then(
-						(retrieved) => ({ ok: true as const, retrieved }),
-						(error: unknown) => ({ ok: false as const, error }),
-					);
-				const status = await statusPromise;
-				const settled = await outcome;
+				const settled = await (outcome ?? runSearch());
 				try {
 					if (!settled.ok) throw settled.error;
 					const retrieved = settled.retrieved;
