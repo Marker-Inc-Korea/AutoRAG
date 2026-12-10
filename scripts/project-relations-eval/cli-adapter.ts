@@ -91,7 +91,14 @@ export function improvedAdapter(metadata: Metadata) {
 		const target = ["--project", added.projectId];
 		const build = async (rejudge = false) =>
 			buildData.parse(
-				await call("relations.build", ["relations", "build", ...target, ...(rejudge ? ["--rejudge"] : [])]),
+				await call("relations.build", [
+					"relations",
+					"build",
+					...target,
+					"--query",
+					query,
+					...(rejudge ? ["--rejudge"] : []),
+				]),
 			);
 		const show = async (search?: string) =>
 			showData.parse(
