@@ -186,6 +186,24 @@ describe("recordRun", () => {
 		expect(stored.includes("\n")).toBe(false);
 	});
 
+	it("recognises a stored reason that was cut at a space", () => {
+		const first = store().recordRun([pdf, note], `${"가".repeat(179)} 나머지`);
+		const stored = links()[0]?.reason ?? "";
+		expect(store().recordRun([pdf, note], stored.trim())?.link).toBe(first?.link);
+	});
+
+	it("writes one history row for a new link and none for a refresh", () => {
+		const id = store().recordRun([pdf, note], "same context")?.link;
+		store().recordRun([pdf, note], "same context");
+		const rows = withDb((db) => db.prepare("SELECT link, rev, content FROM history").all());
+		expect(rows.map(({ link, rev }) => ({ link, rev }))).toEqual([{ link: id, rev: 1 }]);
+		expect(JSON.parse(String(rows[0]?.content))).toEqual({
+			status: "candidate",
+			reason: "same context",
+			members: [pdf, note],
+		});
+	});
+
 	it("cuts the reason without splitting a surrogate pair", () => {
 		store().recordRun([pdf, note], `${"a".repeat(179)}😀tail`);
 		const stored = String(links()[0]?.reason);
@@ -248,6 +266,10 @@ describe("addressOf", () => {
 	it("records a multi-page read as the bare file", () => {
 		expect(store().addressOf({ source: pdf, method: "read", pageStart: 1, pageEnd: 12, section: "Intro" })).toBe(pdf);
 		expect(store().addressOf({ source: pdf, method: "read", pageStart: 4, pageEnd: 4 })).toBe(`${pdf}#page=4`);
+	});
+
+	it("records a read without page information as the bare file", () => {
+		expect(store().addressOf({ source: note, method: "read", section: "Intro" })).toBe(note);
 	});
 
 	it("falls back to the section and then to the bare file", () => {
@@ -371,11 +393,19 @@ describe("candidateReasons", () => {
 		expect(store().candidateReasons([pdf, URL])).toStrictEqual([]);
 	});
 
-	it("hides candidates outside the 20-run window", () => {
+	it("shows a candidate through the nineteenth later run, hides it at the twentieth and revives it on reuse", () => {
 		const s = store();
-		s.recordRun([pdf, note], "windowed");
-		for (let index = 0; index < 20; index++) s.recordRun([other], "filler");
-		expect(s.candidateReasons([pdf, note])).toStrictEqual([]);
+		const id = s.recordRun([pdf, note], "windowed")?.link;
+		const visible = () => [
+			s.candidateReasons([pdf, note])?.length,
+			lines(s.annotate([hit(pdf)]), 0)?.filter((line) => line.startsWith(`candidate #${id}:`)).length ?? 0,
+		];
+		for (let index = 0; index < 19; index++) s.recordRun([other], "filler");
+		expect(visible()).toEqual([1, 1]);
+		s.recordRun([other], "filler");
+		expect(visible()).toEqual([0, 0]);
+		expect(s.recordRun([pdf, note], "windowed")?.link).toBe(id);
+		expect(visible()).toEqual([1, 1]);
 	});
 });
 
@@ -569,6 +599,23 @@ describe("annotate", () => {
 		expect(out[0]?.metadata.slipbox).toBeUndefined();
 		const overflow = all.find((line) => /^\+\d+ more slipbox lines$/u.test(line)) ?? "";
 		expect(Number(/^\+(\d+) more slipbox lines$/u.exec(overflow)?.[1])).toBe(60 - (all.length - 1));
+	});
+
+	it("drops a line too long for the budget without losing the others", () => {
+		const long = addLink("confirmed", "long", [{ address: pdf }, { address: `${URL}?${"q".repeat(2_100)}` }], 3);
+		const confirmed = addLink("confirmed", "short", [{ address: pdf }, { address: note }], 2);
+		const candidate = addLink("candidate", "short", [{ address: pdf }, { address: other }], 1);
+		const shown = lines(store().annotate([hit(pdf)]), 0) ?? [];
+		expect(shown.map((line) => Number(/#(\d+)/u.exec(line)?.[1] ?? 0))).toEqual([confirmed, candidate, 0]);
+		expect(shown.some((line) => line.includes(`#${long}`))).toBe(false);
+		expect(Number(/^\+(\d+) /u.exec(shown[2] ?? "")?.[1])).toBe(1);
+	});
+
+	it("shows the link reason when a link with a cut member is cut as a whole", () => {
+		addLink("cut", "whole-reason", [{ address: pdf }, { address: note, cutReason: "member-reason" }]);
+		const shown = lines(store().annotate([hit(note)]), 0)?.[0] ?? "";
+		expect(shown).toContain("whole-reason");
+		expect(shown).not.toContain("member-reason");
 	});
 
 	it("spends the budget on confirmed lines before candidate lines", () => {

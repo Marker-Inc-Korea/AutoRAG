@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { splitReadFragment } from "../agent/parsed-mirror-tools.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
@@ -42,12 +42,6 @@ const CHANNEL_FRAGMENT = /^(.+)#channel=([^#]*)$/su;
 const DECIMAL_INTEGER = /^\d+$/u;
 const CHUNK_CHANNEL = /^(?:\/[^/]+){2}\/chunks\/([^/-]+)-[^/]*$/u;
 const DISPLAY_UNSAFE = /[%#\r\n]/gu;
-const DISPLAY_ESCAPES: Readonly<Record<string, string>> = {
-	"%": "%25",
-	"#": "%23",
-	"\n": "%0A",
-	"\r": "%0D",
-};
 const WHITESPACE_RUN = /\s+/gu;
 
 const SCHEMA = `PRAGMA busy_timeout = 5000;
@@ -85,7 +79,6 @@ interface SlipboxLink {
 	readonly id: number;
 	readonly status: string;
 	readonly reason: string;
-	readonly lastRun: number;
 	readonly members: readonly SlipboxMember[];
 }
 
@@ -96,8 +89,6 @@ const KIND_ORDER: Readonly<Record<LineKind, number>> = { confirmed: 0, cut: 1, c
 interface LineEntry {
 	readonly index: number;
 	readonly order: number;
-	readonly lastRun: number;
-	readonly id: number;
 	readonly line: string;
 }
 
@@ -168,7 +159,7 @@ export class SlipboxStore {
 			if (this.options.isDatasourceAddress(source)) return source;
 			const base = this.realPath(source) ?? source;
 			const { method, pageStart, pageEnd, section } = evidence;
-			if (method === "read" && pageStart !== undefined && pageEnd !== undefined && pageEnd > pageStart) return base;
+			if (method === "read" && (pageStart === undefined || pageStart !== pageEnd)) return base;
 			if (pageStart !== undefined) return `${base}#page=${pageStart}`;
 			return section === undefined ? base : `${base}#section=${encodeURIComponent(section)}`;
 		} catch {
@@ -180,7 +171,9 @@ export class SlipboxStore {
 		const { base, key, value } = this.parse(member);
 		if (isWebAddress(base)) return target.source === base;
 		if (isWebAddress(target.source)) return false;
-		if (target.source !== base && !target.source.startsWith(`${base}/`)) return false;
+		if (target.source !== base && !target.source.startsWith(`${base}/`) && !target.source.startsWith(base + sep)) {
+			return false;
+		}
 		if (key === undefined || value === undefined) return true;
 		const wanted = decodeValue(value);
 		if (wanted === undefined) return false;
@@ -202,15 +195,12 @@ export class SlipboxStore {
 		if (!existsSync(this.options.path)) return [];
 		const db = this.open();
 		try {
-			const floor = this.windowFloor(db);
-			const links = this.loadLinks(db);
+			const links = this.loadLinks(db, this.windowFloor(db));
 			if (links.some((link) => link.status === "confirmed" && this.coveredBy(addresses, live(link)))) {
 				return undefined;
 			}
 			return links
-				.filter(
-					(link) => link.status === "candidate" && link.lastRun > floor && this.sameSet(addresses, live(link)),
-				)
+				.filter((link) => link.status === "candidate" && sameSet(addresses, live(link)))
 				.map((link) => link.reason);
 		} finally {
 			db.close();
@@ -220,22 +210,17 @@ export class SlipboxStore {
 	recordRun(sources: readonly string[], reason: string): SlipboxRecord | undefined {
 		const addresses = this.prepare(sources);
 		if (addresses.length === 0) return undefined;
-		const text = clip(collapse(reason), SLIPBOX_MAX_REASON_CHARS);
+		const text = clip(collapse(reason), SLIPBOX_MAX_REASON_CHARS).trimEnd();
 		const db = this.open();
 		try {
 			db.exec("BEGIN IMMEDIATE");
-			try {
-				const now = Date.now();
-				const run = Number(db.prepare("INSERT INTO runs (created_ms) VALUES (?)").run(now).lastInsertRowid);
-				const use = db.prepare("INSERT OR IGNORE INTO uses (run, source) VALUES (?, ?)");
-				for (const address of addresses) use.run(run, address);
-				const link = addresses.length < 2 ? undefined : this.linkFor(db, addresses, text, run, now);
-				db.exec("COMMIT");
-				return link === undefined ? { run } : { run, link };
-			} catch (error) {
-				db.exec("ROLLBACK");
-				throw error;
-			}
+			const now = Date.now();
+			const run = Number(db.prepare("INSERT INTO runs (created_ms) VALUES (?)").run(now).lastInsertRowid);
+			const use = db.prepare("INSERT OR IGNORE INTO uses (run, source) VALUES (?, ?)");
+			for (const address of addresses) use.run(run, address);
+			const link = addresses.length < 2 ? undefined : this.linkFor(db, addresses, text, run, now);
+			db.exec("COMMIT");
+			return link === undefined ? { run } : { run, link };
 		} finally {
 			db.close();
 		}
@@ -249,35 +234,32 @@ export class SlipboxStore {
 		});
 		if (!existsSync(this.options.path)) return out;
 		const db = this.open();
-		let floor: number;
 		let links: readonly SlipboxLink[];
 		try {
-			floor = this.windowFloor(db);
-			links = this.loadLinks(db);
+			links = this.loadLinks(db, this.windowFloor(db));
 		} finally {
 			db.close();
 		}
-		for (const [index, lines] of this.spend(this.entries(out, links, floor))) {
+		for (const [index, lines] of this.spend(this.entries(out, links))) {
 			const result = out[index];
 			if (result !== undefined) result.metadata.slipbox = lines;
 		}
 		return out;
 	}
 
-	private entries(results: readonly RetrievalResult[], links: readonly SlipboxLink[], floor: number): LineEntry[] {
+	private entries(results: readonly RetrievalResult[], links: readonly SlipboxLink[]): LineEntry[] {
 		const entries: LineEntry[] = [];
 		for (const link of links) {
-			if (link.status === "candidate" && link.lastRun <= floor) continue;
 			if (!link.members.every((member) => this.visible(member.address))) continue;
 			for (const [index, result] of results.entries()) {
 				if (isWebAddress(result.source)) continue;
 				const hit = this.line(link, result);
 				if (hit === undefined) continue;
-				entries.push({ index, order: KIND_ORDER[hit.kind], lastRun: link.lastRun, id: link.id, line: hit.line });
+				entries.push({ index, order: KIND_ORDER[hit.kind], line: hit.line });
 				break;
 			}
 		}
-		entries.sort((a, b) => a.order - b.order || b.lastRun - a.lastRun || b.id - a.id);
+		entries.sort((a, b) => a.order - b.order);
 		return entries;
 	}
 
@@ -288,7 +270,7 @@ export class SlipboxStore {
 			link.members.filter((member) => member.cutReason === undefined && !matched.includes(member)),
 		);
 		const cutMember = matched.find((member) => member.cutReason !== undefined);
-		const cutReason = cutMember?.cutReason ?? (link.status === "cut" ? link.reason : undefined);
+		const cutReason = link.status === "cut" ? link.reason : cutMember?.cutReason;
 		if (cutReason !== undefined) {
 			const reason = clip(cutReason, LINE_REASON_CHARS, "…");
 			return { kind: "cut", line: joinLine([`cut #${link.id}:`, partners, "—", `reason: ${reason}`]) };
@@ -311,15 +293,16 @@ export class SlipboxStore {
 		const lines = new Map<number, string[]>();
 		const capped = new Map<number, number>();
 		let used = 0;
-		let dropped = 0;
+		const fitting = entries.filter((entry) => entry.line.length <= LINE_BUDGET - OVERFLOW_RESERVE);
+		let dropped = entries.length - fitting.length;
 		let last: number | undefined;
-		for (const [position, entry] of entries.entries()) {
+		for (const [position, entry] of fitting.entries()) {
 			const bucket = lines.get(entry.index) ?? [];
 			if (bucket.length >= LINES_PER_RESULT) {
 				const seen = capped.get(entry.index) ?? 0;
 				if (seen === 0) {
 					if (used + CAP_NOTE_COST > LINE_BUDGET - OVERFLOW_RESERVE) {
-						dropped = entries.length - position;
+						dropped += fitting.length - position;
 						break;
 					}
 					used += CAP_NOTE_COST;
@@ -328,7 +311,7 @@ export class SlipboxStore {
 				continue;
 			}
 			if (used + entry.line.length > LINE_BUDGET - OVERFLOW_RESERVE) {
-				dropped = entries.length - position;
+				dropped += fitting.length - position;
 				break;
 			}
 			used += entry.line.length;
@@ -351,9 +334,7 @@ export class SlipboxStore {
 		const links = this.loadLinks(db);
 		const bump =
 			links.find((link) => link.status === "confirmed" && this.coveredBy(addresses, live(link))) ??
-			links.find(
-				(link) => link.status === "candidate" && link.reason === reason && this.sameSet(addresses, live(link)),
-			);
+			links.find((link) => link.status === "candidate" && link.reason === reason && sameSet(addresses, live(link)));
 		if (bump !== undefined) {
 			db.prepare("UPDATE links SET last_run = ? WHERE id = ?").run(run, bump.id);
 			return bump.id;
@@ -374,15 +355,6 @@ export class SlipboxStore {
 
 	private coveredBy(addresses: readonly string[], members: readonly string[]): boolean {
 		return addresses.every((address) => members.some((member) => this.covers(member, address)));
-	}
-
-	private sameSet(addresses: readonly string[], members: readonly string[]): boolean {
-		const mutual = (a: string, b: string): boolean => this.covers(a, b) && this.covers(b, a);
-		return (
-			members.length === addresses.length &&
-			addresses.every((address) => members.some((member) => mutual(member, address))) &&
-			members.every((member) => addresses.some((address) => mutual(member, address)))
-		);
 	}
 
 	private prepare(sources: readonly string[]): string[] {
@@ -425,7 +397,7 @@ export class SlipboxStore {
 		if (key !== "section" || value === undefined) return address;
 		const text = decodeValue(value);
 		if (text === undefined) return address;
-		return `${base}#section=${text.replaceAll(DISPLAY_UNSAFE, (char) => DISPLAY_ESCAPES[char] ?? char)}`;
+		return `${base}#section=${text.replaceAll(DISPLAY_UNSAFE, encodeURIComponent)}`;
 	}
 
 	private parse(address: string): ParsedAddress {
@@ -476,9 +448,13 @@ export class SlipboxStore {
 		return Number(row?.newest ?? 0) - SLIPBOX_CANDIDATE_WINDOW;
 	}
 
-	private loadLinks(db: DatabaseSync): readonly SlipboxLink[] {
+	private loadLinks(db: DatabaseSync, floor = 0): readonly SlipboxLink[] {
 		const members = new Map<number, SlipboxMember[]>();
-		for (const row of db.prepare("SELECT link, address, cut_reason FROM members").all()) {
+		for (const row of db
+			.prepare(
+				"SELECT link, address, cut_reason FROM members JOIN links ON links.id = members.link WHERE status != 'candidate' OR last_run > ?",
+			)
+			.all(floor)) {
 			const link = Number(row.link);
 			const bucket = members.get(link) ?? [];
 			bucket.push({
@@ -488,13 +464,14 @@ export class SlipboxStore {
 			members.set(link, bucket);
 		}
 		return db
-			.prepare("SELECT id, status, reason, last_run FROM links ORDER BY last_run DESC, id DESC")
-			.all()
+			.prepare(
+				"SELECT id, status, reason FROM links WHERE status != 'candidate' OR last_run > ? ORDER BY last_run DESC, id DESC",
+			)
+			.all(floor)
 			.map((row) => ({
 				id: Number(row.id),
 				status: String(row.status),
 				reason: String(row.reason),
-				lastRun: Number(row.last_run),
 				members: members.get(Number(row.id)) ?? [],
 			}));
 	}
@@ -502,4 +479,8 @@ export class SlipboxStore {
 
 function live(link: SlipboxLink): string[] {
 	return link.members.filter((member) => member.cutReason === undefined).map((member) => member.address);
+}
+
+function sameSet(addresses: readonly string[], members: readonly string[]): boolean {
+	return addresses.length === members.length && addresses.every((address) => members.includes(address));
 }

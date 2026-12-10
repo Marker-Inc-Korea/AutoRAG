@@ -23,8 +23,8 @@ After the final answer, the sources it cites are written as one run to `memory.j
 
 - **Addresses.** Each cited chunk gives one address: a file, a file with `#page=N` or `#section=<heading>` when the chunk
   has a page or a heading, a datasource address such as `/slack/<instance>/chunks/<id>`, or a web URL exactly as cited. A
-  search chunk that spans pages is recorded at its first page. Evidence that `read` returned across several pages is
-  recorded as the whole file.
+  search chunk that spans pages is recorded at its first page. Evidence that `read` returned across several pages,
+  or from a document without page information, is recorded as the whole file.
 - **Links.** Two or more sources in one answer become one **candidate** link. The same sources with the same reason
   update that link instead of adding another. One source alone is recorded without a link.
 - **Reason.** The session model writes one short line on why the sources belong together, in a call after the answer. It
@@ -45,8 +45,8 @@ Lines appear under the results of the first search, `semantic_search_local_docs`
 candidate #7: /home/u/docs/sla.pdf#page=4, /slack/default/chunks/C1-10-000001 — Both state the current SLA
 ```
 
-`#7` is the link, followed by its other sources and the reason. In MCP responses the same lines are in
-`results[].metadata.slipbox`.
+`#7` is the link, followed by its other sources and the reason. In MCP responses, and in
+`autorag lite retrieve --json`, the same lines are in `results[].metadata.slipbox`.
 
 - A candidate disappears from results after 20 recorded answers that do not use it again.
 - A link appears once per search, even when it matches several results.
