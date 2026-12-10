@@ -35,8 +35,7 @@ describe("AutoRAG retrieval scope flow", () => {
 		const agent = new AutoRAGAgent({
 			searchPaths: [link],
 			workspacePath: workspace,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { binaryPath: fake, autoInstall: false },
 		});
 		await agent.refresh();
@@ -63,8 +62,7 @@ describe("AutoRAG retrieval scope flow", () => {
 		const preparingAgent = new AutoRAGAgent({
 			searchPaths: [prepared],
 			workspacePath: prepared,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { binaryPath: fake, autoInstall: false },
 		});
 		await preparingAgent.refresh();
@@ -75,8 +73,7 @@ describe("AutoRAG retrieval scope flow", () => {
 		const relocatedAgent = new AutoRAGAgent({
 			searchPaths: [relocated],
 			workspacePath: relocated,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { binaryPath: relocatedFake, autoInstall: false },
 		});
 		const results = await relocatedAgent.retrieve("retention policy", { scope: relocated });
@@ -100,8 +97,7 @@ describe("AutoRAG retrieval scope flow", () => {
 		const agent = new AutoRAGAgent({
 			searchPaths: [source],
 			workspacePath: workspace,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { binaryPath: fake, autoInstall: false },
 		});
 		await agent.refresh();

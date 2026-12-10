@@ -115,8 +115,7 @@ describe("MinSync workspace staging ENAMETOOLONG isolation (#2223 / AutoRAG-app#
 			searchPaths: [source],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { binaryPath: minsyncBinary, workspacePath: minsyncWorkspace, autoInstall: false },
 		});
 
@@ -145,8 +144,7 @@ describe("MinSync workspace staging ENAMETOOLONG isolation (#2223 / AutoRAG-app#
 			searchPaths: [source],
 			memoryPath: join(longWs, "memory.json"),
 			workspacePath: longWs,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { binaryPath: minsyncBinary, workspacePath: longMinsyncWs, autoInstall: false },
 		});
 

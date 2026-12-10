@@ -108,7 +108,7 @@ describe("answer citations resolve to results (#1788)", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				fsearch: false,
+				lightfind: false,
 			}),
 		);
 		const lite = createAutoRAGLite({ flags: { config: configPath }, cwd: root });

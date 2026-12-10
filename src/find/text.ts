@@ -100,20 +100,9 @@ export function escapeSearchRegex(text: string): string {
 	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/**
- * Regex for the fsearch index. macOS stores Hangul file names decomposed (NFD)
- * while typed queries are composed (NFC), and the index compares bytes, so a
- * name matches only when the query uses the same form. Sending both forms as an
- * alternation finds either spelling; a query that has one form (ASCII) stays the
- * plain escaped substring.
- */
-export function fsearchRegexQuery(text: string): string {
+export function lightfindRegexQuery(text: string): string {
 	const trimmed = text.trim();
 	const forms = [...new Set([trimmed.normalize("NFC"), trimmed.normalize("NFD")])];
 	if (forms.length === 1) return escapeSearchRegex(trimmed);
 	return `(?:${forms.map(escapeSearchRegex).join("|")})`;
-}
-
-export function everythingRegexQuery(text: string): string {
-	return `regex:${escapeSearchRegex(text.trim()).replace(/ /g, "\\x20")}`;
 }

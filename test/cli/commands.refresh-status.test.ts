@@ -59,8 +59,7 @@ function writeConfig(minSync: unknown = { autoInstall: false }): void {
 		searchPaths: ["docs"],
 		workspacePath: root,
 		memoryPath: join(root, "memory.json"),
-		everything: false,
-		fsearch: false,
+		lightfind: false,
 	};
 	if (minSync !== undefined) config.minSync = minSync;
 	const configDir = join(process.env.HOME as string, ".autorag");
@@ -154,8 +153,7 @@ describe("runRefresh + runStatus (cli)", () => {
 					memoryPath: join(root, "memory.json"),
 					bm25: { forceEngine: "typescript-fallback" },
 					minSync: { autoInstall: false },
-					everything: false,
-					fsearch: false,
+					lightfind: false,
 					datasources: {
 						"discord-nomadamas": {},
 						"slack-local": {},

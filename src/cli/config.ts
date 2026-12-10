@@ -57,6 +57,10 @@ import {
 	SUPPORTED_MINSYNC_BM25_LANGUAGES,
 } from "../minsync/index.ts";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
+import {
+	DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
+	LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
+} from "../parser/audio-transcribe.ts";
 import { configureSecretRedaction, type SecretRedactionSettings } from "../privacy/index.ts";
 import {
 	OPENROUTER_PROVIDER_ID,
@@ -322,10 +326,7 @@ export interface CliConfig {
 	languages?: string[];
 	model?: AgentModelConfig;
 	minSync?: MinSyncMethodConfig;
-	/** Windows-only bundled Everything file-name search. Default enabled on Windows; `false` disables. */
-	everything?: { enabled?: boolean; timeoutMs?: number; startupTimeoutMs?: number; indexTimeoutMs?: number } | false;
-	/** macOS/Linux fsearch-cli file-name search. Default enabled on macOS/Linux; `false` disables. */
-	fsearch?:
+	lightfind?:
 		| {
 				enabled?: boolean;
 				binaryPath?: string;
@@ -1329,23 +1330,33 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 		minSync: file.minSync as MinSyncMethodConfig | false | undefined,
 	});
 	config.minSync = normalized.minSync;
-	if (file.everything !== undefined) {
+	if (file.lightfind !== undefined) {
 		if (
-			file.everything !== false &&
-			(typeof file.everything !== "object" || file.everything === null || Array.isArray(file.everything))
+			file.lightfind !== false &&
+			(typeof file.lightfind !== "object" || file.lightfind === null || Array.isArray(file.lightfind))
 		) {
-			throw new ConfigError("Config field 'everything' must be false or an object");
+			throw new ConfigError("Config field 'lightfind' must be false or an object");
 		}
-		config.everything = file.everything as CliConfig["everything"];
-	}
-	if (file.fsearch !== undefined) {
-		if (
-			file.fsearch !== false &&
-			(typeof file.fsearch !== "object" || file.fsearch === null || Array.isArray(file.fsearch))
+		config.lightfind = file.lightfind as CliConfig["lightfind"];
+	} else {
+		const rawFile = file as Record<string, unknown>;
+		const legacyNameSearch = rawFile.fsearch !== undefined ? rawFile.fsearch : rawFile.everything;
+		if (legacyNameSearch === false) {
+			config.lightfind = false;
+		} else if (
+			typeof legacyNameSearch === "object" &&
+			legacyNameSearch !== null &&
+			!Array.isArray(legacyNameSearch)
 		) {
-			throw new ConfigError("Config field 'fsearch' must be false or an object");
+			const record = legacyNameSearch as Record<string, unknown>;
+			config.lightfind = {
+				...(typeof record.enabled === "boolean" ? { enabled: record.enabled } : {}),
+				...(typeof record.timeoutMs === "number" ? { timeoutMs: record.timeoutMs } : {}),
+				...(typeof record.startupTimeoutMs === "number" ? { startupTimeoutMs: record.startupTimeoutMs } : {}),
+				...(typeof record.indexTimeoutMs === "number" ? { indexTimeoutMs: record.indexTimeoutMs } : {}),
+				...(typeof record.watch === "boolean" ? { watch: record.watch } : {}),
+			};
 		}
-		config.fsearch = file.fsearch as CliConfig["fsearch"];
 	}
 	if (file.jev !== undefined) config.jev = normalizeJevConfig(file.jev);
 	if (file.webSearch !== undefined) config.webSearch = file.webSearch;
@@ -1825,7 +1836,7 @@ export function normalizeAudioParseConfig(raw: unknown, path = "audioParse"): Au
 	const obj = raw as Record<string, unknown>;
 	const enabled = obj.enabled === undefined ? true : Boolean(obj.enabled);
 	if (!enabled) return false;
-	const provider =
+	const rawProvider =
 		obj.provider === undefined
 			? undefined
 			: typeof obj.provider === "string" && obj.provider.trim() !== ""
@@ -1833,9 +1844,14 @@ export function normalizeAudioParseConfig(raw: unknown, path = "audioParse"): Au
 				: (() => {
 						throw new ConfigError(`Config field '${path}.provider' must be a non-empty string`);
 					})();
+	const provider = rawProvider === "inl" ? LOCAL_AUDIO_TRANSCRIPTION_PROVIDER : rawProvider;
+	const defaultModel =
+		provider === LOCAL_AUDIO_TRANSCRIPTION_PROVIDER
+			? DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL
+			: DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID;
 	const model =
 		obj.model === undefined
-			? DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID
+			? defaultModel
 			: typeof obj.model === "string" && obj.model.trim() !== ""
 				? obj.model.trim()
 				: (() => {
@@ -1854,6 +1870,8 @@ export function normalizeAudioParseConfig(raw: unknown, path = "audioParse"): Au
 		enabled: true,
 		...(provider !== undefined ? { provider } : {}),
 		model,
+		...(typeof obj.device === "string" && obj.device.trim() !== "" ? { device: obj.device.trim() } : {}),
+		...(typeof obj.dtype === "string" && obj.dtype.trim() !== "" ? { dtype: obj.dtype.trim() } : {}),
 		...(typeof obj.baseUrl === "string" && obj.baseUrl.trim() !== "" ? { baseUrl: obj.baseUrl.trim() } : {}),
 		...(typeof obj.apiKeyEnv === "string" && obj.apiKeyEnv.trim() !== "" ? { apiKeyEnv: obj.apiKeyEnv.trim() } : {}),
 		...(typeof obj.language === "string" && obj.language.trim() !== "" ? { language: obj.language.trim() } : {}),
@@ -2092,17 +2110,11 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 	// MinSync is required, so options are always passed; `enabled` is config-only.
 	const { enabled: _omitMinSyncEnabled, ...minSyncFields } = config.minSync ?? {};
 	opts.minSync = minSyncFields;
-	if (config.everything === false || config.everything?.enabled === false) {
-		opts.everything = false;
-	} else if (config.everything !== undefined) {
-		const { enabled: _omitEverythingEnabled, ...everythingFields } = config.everything;
-		opts.everything = everythingFields;
-	}
-	if (config.fsearch === false || config.fsearch?.enabled === false) {
-		opts.fsearch = false;
-	} else if (config.fsearch !== undefined) {
-		const { enabled: _omitFSearchEnabled, ...fsearchFields } = config.fsearch;
-		opts.fsearch = fsearchFields;
+	if (config.lightfind === false || config.lightfind?.enabled === false) {
+		opts.lightfind = false;
+	} else if (config.lightfind !== undefined) {
+		const { enabled: _omitLightFindEnabled, ...lightfindFields } = config.lightfind;
+		opts.lightfind = lightfindFields;
 	}
 	opts.webSearch = buildWebSearchAgentOption(config.webSearch);
 	if (config.messaging !== undefined) opts.messaging = config.messaging;
@@ -2239,7 +2251,7 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 			diagnostics.push({
 				code: "retired-datasource-skill",
 				severity: "warning",
-				message: `Datasource config ignored because the Spotlight datasource was removed: ${names.join(", ")}. Delete these entries; use fsearch/mirror search (searchPaths) instead.`,
+				message: `Datasource config ignored because the Spotlight datasource was removed: ${names.join(", ")}. Delete these entries; use lightfind/mirror search (searchPaths) instead.`,
 				source: "datasources",
 			});
 		}

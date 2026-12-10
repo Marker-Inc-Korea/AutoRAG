@@ -168,8 +168,7 @@ describe("AutoRAGAgent datasource integration", () => {
 		const agent = new AutoRAGAgent({
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 			datasourceSkills: [
 				makeSkill([result("a", "/kakao/personal/chunks/a"), result("b", "/kakao/personal/chunks/b")]),
@@ -186,8 +185,7 @@ describe("AutoRAGAgent datasource integration", () => {
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
 			minSync: { autoInstall: false },
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			datasourceSkills: [
 				makeScopedSkill([
 					result("allowed", "/slack/allowed/channel/message"),
@@ -207,8 +205,7 @@ describe("AutoRAGAgent datasource integration", () => {
 		const agent = new AutoRAGAgent({
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 			datasourceSkills: [makeSkill([])],
 		});
@@ -250,8 +247,7 @@ describe("AutoRAGAgent datasource integration", () => {
 		const agent = new AutoRAGAgent({
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 			datasourceSkills: [failingSkill],
 		});
@@ -270,8 +266,7 @@ describe("AutoRAGAgent datasource integration", () => {
 		const agent = new AutoRAGAgent({
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 			datasourceSkills: [makeSkill([])],
 		});
@@ -289,8 +284,7 @@ describe("AutoRAGAgent datasource integration", () => {
 		const agent = new AutoRAGAgent({
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 			datasourceSkills: [makeSkill([])],
 		});
@@ -304,8 +298,7 @@ describe("AutoRAGAgent datasource integration", () => {
 		const agent = new AutoRAGAgent({
 			searchPaths: ["test/fixtures/sample-project"],
 			workspacePath: tmpDir,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 			datasourceSkills: [
 				makeScopedSkill([

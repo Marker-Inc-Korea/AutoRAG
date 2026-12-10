@@ -659,15 +659,14 @@ describe("wombat as a datasource candidate", () => {
 		const configured = new AutoRAGAgent({
 			searchPaths: [root],
 			workspacePath: root,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			datasourceSkills: [new WombatSkill({ binaryPath, instanceId: "me" })],
 		});
 		expect(configured.listDatasources().map((entry) => entry.datasourceId)).toEqual(["wombat"]);
 		const all = await configured.searchAllDocuments("dazzi automation", { topK: 5 });
 		expect(all.results.some((result) => result.source === "/wombat/me/chunks/doc-abc123")).toBe(true);
 
-		const bare = new AutoRAGAgent({ searchPaths: [root], workspacePath: root, everything: false, fsearch: false });
+		const bare = new AutoRAGAgent({ searchPaths: [root], workspacePath: root, lightfind: false });
 		expect(bare.listDatasources()).toEqual([]);
 	});
 });

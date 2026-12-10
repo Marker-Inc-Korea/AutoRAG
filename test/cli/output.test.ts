@@ -42,7 +42,7 @@ describe("renderRefresh exclusions and Everything", () => {
 		expect(envelope.minsync?.stagingExcludedCount).toBe(1);
 	});
 
-	it("fails the refresh envelope when Windows Everything indexing failed and shows why", () => {
+	it("fails the refresh envelope when LightFind indexing failed and shows why", () => {
 		const result: AutoRAGRefreshResult = {
 			indexPath: "C:\\w\\.autorag\\parsed\\index.json",
 			scanned: 1,
@@ -50,16 +50,16 @@ describe("renderRefresh exclusions and Everything", () => {
 			deleted: 0,
 			skipped: 0,
 			diagnostics: [],
-			everything: { ok: false, reason: "es.exe exit 8: Error 8: Everything IPC not found." },
+			lightfind: { ok: false, reason: "index-failed", message: "lightfind index failed" },
 		};
 		const envelope = JSON.parse(renderRefresh(result, { json: true, debug: false })) as {
 			ok: boolean;
-			everything?: { ok: boolean; reason?: string };
+			lightfind?: { ok: boolean; reason?: string; message?: string };
 		};
 		expect(envelope.ok).toBe(false);
-		expect(envelope.everything?.reason).toContain("Error 8");
+		expect(envelope.lightfind?.reason).toBe("index-failed");
 		expect(renderRefresh(result, { json: false })).toContain(
-			"everything: ok=false reason=es.exe exit 8: Error 8: Everything IPC not found.",
+			"lightfind: ok=false reason=index-failed message=lightfind index failed",
 		);
 	});
 });
@@ -154,7 +154,7 @@ describe("renderRefresh", () => {
 		expect(humanStr).not.toContain("/secret/");
 	});
 
-	it("keeps ok: true when only the optional fsearch-cli is missing", () => {
+	it("keeps ok: true when only the optional lightfind binary is missing", () => {
 		const result: AutoRAGRefreshResult = {
 			scanned: 4,
 			written: 4,
@@ -163,27 +163,27 @@ describe("renderRefresh", () => {
 			indexPath: "/secret/path",
 			diagnostics: [
 				{
-					code: "fsearch-binary-missing",
+					code: "lightfind-binary-missing",
 					severity: "warning",
 					message:
-						"fsearch-cli is not installed; file-name search uses a slow filesystem walk: spawn fsearch-cli ENOENT",
-					source: "fsearch",
+						"lightfind is not installed; file-name search uses a slow filesystem walk: spawn lightfind ENOENT",
+					source: "lightfind",
 				},
 			],
 			minsync: { ok: true, synced: 4 },
-			fsearch: { ok: false, reason: "binary-missing", message: "spawn fsearch-cli ENOENT" },
+			lightfind: { ok: false, reason: "binary-missing", message: "spawn lightfind ENOENT" },
 		};
 
 		const parsed = JSON.parse(renderRefresh(result, { json: true }));
 		expect(parsed.ok).toBe(true);
-		expect(parsed.fsearch.ok).toBe(false);
-		expect(parsed.fsearch.reason).toBe("binary-missing");
-		expect(parsed.diagnostics[0].code).toBe("fsearch-binary-missing");
+		expect(parsed.lightfind.ok).toBe(false);
+		expect(parsed.lightfind.reason).toBe("binary-missing");
+		expect(parsed.diagnostics[0].code).toBe("lightfind-binary-missing");
 
 		const humanStr = renderRefresh(result, { json: false });
 		expect(humanStr).toContain("refresh: ok");
-		expect(humanStr).toContain("fsearch: ok=false reason=binary-missing");
-		expect(humanStr).not.toContain("diagnostic: [warning] fsearch-binary-missing:");
+		expect(humanStr).toContain("lightfind: ok=false reason=binary-missing");
+		expect(humanStr).not.toContain("diagnostic: [warning] lightfind-binary-missing:");
 	});
 
 	it("surfaces only duplicate-scan-failed warnings in non-debug human refresh output while keeping ok: true", () => {
@@ -203,10 +203,10 @@ describe("renderRefresh", () => {
 						"Exact-duplicate scan timed out for /root-a; duplicates under this root were indexed: dupey timed out.",
 				},
 				{
-					code: "fsearch-binary-missing",
+					code: "lightfind-binary-missing",
 					severity: "warning",
-					source: "fsearch",
-					message: "fsearch-cli is not installed",
+					source: "lightfind",
+					message: "lightfind is not installed",
 				},
 				{
 					code: "parser-warning",
@@ -232,15 +232,15 @@ describe("renderRefresh", () => {
 		expect(humanStr).toContain("refresh: ok");
 		expect(humanStr).toContain("diagnostic: [warning] duplicate-scan-failed:");
 		expect(humanStr).toContain("/root-a");
-		expect(humanStr).not.toContain("fsearch-binary-missing");
+		expect(humanStr).not.toContain("lightfind-binary-missing");
 		expect(humanStr).not.toContain("parser-warning");
 
 		const debugStr = renderRefresh(result, { json: false, debug: true });
-		expect(debugStr).toContain("fsearch-binary-missing");
+		expect(debugStr).toContain("lightfind-binary-missing");
 		expect(debugStr).toContain("parser-warning");
 	});
 
-	it("reports ok: false when an installed fsearch-cli fails to index", () => {
+	it("reports ok: false when an installed lightfind fails to index", () => {
 		const result: AutoRAGRefreshResult = {
 			scanned: 4,
 			written: 4,
@@ -249,14 +249,14 @@ describe("renderRefresh", () => {
 			indexPath: "/secret/path",
 			diagnostics: [
 				{
-					code: "fsearch-index-failed",
+					code: "lightfind-index-failed",
 					severity: "error",
-					message: "FSearch file-name indexing failed: database locked",
-					source: "fsearch",
+					message: "LightFind file-name indexing failed: database locked",
+					source: "lightfind",
 				},
 			],
 			minsync: { ok: true, synced: 4 },
-			fsearch: { ok: false, reason: "index-failed", message: "database locked" },
+			lightfind: { ok: false, reason: "index-failed", message: "database locked" },
 		};
 
 		expect(JSON.parse(renderRefresh(result, { json: true })).ok).toBe(false);

@@ -27,8 +27,7 @@ function agentWithMissingBinary(): AutoRAGAgent {
 		searchPaths: [join(root, "docs")],
 		memoryPath: join(root, "memory.json"),
 		workspacePath: root,
-		everything: false,
-		fsearch: false,
+		lightfind: false,
 		minSync: { binaryPath: join(root, "missing-minsync"), autoInstall: false },
 	});
 }

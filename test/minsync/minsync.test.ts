@@ -566,8 +566,7 @@ describe("MinSyncVectorMethod", () => {
 			searchPaths: [source],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { binaryPath: minsyncBinary, workspacePath: minsyncWorkspace },
 		});
 

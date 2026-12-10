@@ -1,12 +1,19 @@
 import { spawn } from "node:child_process";
 import { basename, extname } from "node:path";
 import { DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID, normalizeBaseUrl } from "../cloud/config.ts";
+import { type EnsureDaemonOptions, ensureInlDaemon, type InlDaemon } from "../embedding/daemon.ts";
 import { ffmpegBinaries } from "../minsync/media-support.ts";
 import { ParseError } from "./errors.ts";
 import { mediaKindOfPath, STANDALONE_AUDIO_EXTENSIONS, STANDALONE_VIDEO_EXTENSIONS } from "./media-metadata.ts";
 import { type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
 export const DEFAULT_AUDIO_TRANSCRIPTION_MODEL = DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID;
+export const LOCAL_AUDIO_TRANSCRIPTION_PROVIDER = "local";
+export const DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL = "openai/whisper-small";
+export const LOCAL_WHISPER_BASE_MODEL = "openai/whisper-base";
+export const DEFAULT_LOCAL_AUDIO_MAX_CHUNK_SEC = 28;
+export const DEFAULT_LOCAL_AUDIO_CONCURRENCY = 1;
+export const DEFAULT_LOCAL_AUDIO_IDLE_TIMEOUT_SEC = 300;
 export const DEFAULT_AUDIO_MAX_DURATION_SEC = 14_400;
 export const DEFAULT_AUDIO_SEGMENT_CONCURRENCY = 3;
 export const DEFAULT_AUDIO_HTTP_TIMEOUT_MS = 120_000;
@@ -21,11 +28,34 @@ export interface AudioTranscriptionProviderSpec {
 	readonly id: string;
 	readonly defaultBaseUrl: string;
 	readonly defaultApiKeyEnv?: string;
+	readonly requiresApiKey?: boolean;
 	readonly sendZdr?: boolean;
 	readonly models: readonly AudioTranscriptionModelSpec[];
 }
 
 export const AUDIO_TRANSCRIPTION_PROVIDERS: Readonly<Record<string, AudioTranscriptionProviderSpec>> = {
+	local: {
+		id: LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
+		defaultBaseUrl: "",
+		requiresApiKey: false,
+		models: [
+			{
+				provider: LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
+				id: "openai/whisper-small",
+				label: "Whisper Small (244M, Local)",
+			},
+			{
+				provider: LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
+				id: "openai/whisper-base",
+				label: "Whisper Base (74M, Local)",
+			},
+			{
+				provider: LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
+				id: "openai/whisper-tiny",
+				label: "Whisper Tiny (39M, Local)",
+			},
+		],
+	},
 	dazzi: {
 		id: "dazzi",
 		defaultBaseUrl: "https://api.dazziapp.com/v1",
@@ -426,7 +456,7 @@ export async function extractAudioSegmentWav(
 
 export interface HttpAudioTranscriberOptions {
 	readonly baseUrl: string;
-	readonly apiKey: string;
+	readonly apiKey?: string;
 	readonly model?: string;
 	readonly sendZdr?: boolean;
 	readonly timeoutMs?: number;
@@ -454,9 +484,13 @@ export function createHttpAudioTranscriber(options: HttpAudioTranscriberOptions)
 
 		const timeoutSignal = AbortSignal.timeout(timeoutMs);
 		const signal = input.signal ? AbortSignal.any([input.signal, timeoutSignal]) : timeoutSignal;
+		const headers: Record<string, string> = {};
+		if (options.apiKey !== undefined && options.apiKey.trim() !== "") {
+			headers.Authorization = `Bearer ${options.apiKey}`;
+		}
 		const response = await doFetch(`${baseUrl}/audio/transcriptions`, {
 			method: "POST",
-			headers: { Authorization: `Bearer ${options.apiKey}` },
+			headers,
 			body: form,
 			signal,
 		});
@@ -477,6 +511,56 @@ export function createHttpAudioTranscriber(options: HttpAudioTranscriberOptions)
 					? payload.usage.seconds
 					: undefined;
 		return { text, ...(durationSec !== undefined ? { durationSec } : {}) };
+	};
+}
+
+export interface LocalInlAudioTranscriberOptions {
+	readonly model?: string;
+	readonly device?: string;
+	readonly dtype?: string;
+	readonly env?: NodeJS.ProcessEnv;
+	readonly home?: string;
+	readonly idleTimeoutSeconds?: number;
+	readonly readyTimeoutMs?: number;
+	readonly timeoutMs?: number;
+	readonly fetchImpl?: typeof fetch;
+	readonly ensureDaemon?: (options: EnsureDaemonOptions) => Promise<InlDaemon>;
+}
+
+export function createLocalInlAudioTranscriber(options: LocalInlAudioTranscriberOptions = {}): AudioTranscriber {
+	const model = options.model ?? DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL;
+	const ensure = options.ensureDaemon ?? ensureInlDaemon;
+	let daemonPromise: Promise<InlDaemon> | undefined;
+
+	const getDaemon = (): Promise<InlDaemon> => {
+		if (daemonPromise === undefined) {
+			daemonPromise = ensure({
+				kind: "transcribe",
+				model,
+				...(options.device !== undefined ? { device: options.device } : {}),
+				...(options.dtype !== undefined ? { dtype: options.dtype } : {}),
+				...(options.env !== undefined ? { env: options.env } : {}),
+				...(options.home !== undefined ? { home: options.home } : {}),
+				idleTimeoutSeconds: options.idleTimeoutSeconds ?? DEFAULT_LOCAL_AUDIO_IDLE_TIMEOUT_SEC,
+				...(options.readyTimeoutMs !== undefined ? { readyTimeoutMs: options.readyTimeoutMs } : {}),
+				...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
+			}).catch((error) => {
+				daemonPromise = undefined;
+				throw error;
+			});
+		}
+		return daemonPromise;
+	};
+
+	return async (input: AudioTranscriberInput): Promise<AudioTranscriberOutput> => {
+		const daemon = await getDaemon();
+		const http = createHttpAudioTranscriber({
+			baseUrl: `${normalizeBaseUrl(daemon.baseUrl)}/v1`,
+			model,
+			...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+			...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
+		});
+		return http(input);
 	};
 }
 

@@ -27,8 +27,7 @@ describe("AutoRAGAgent watch refresh", () => {
 			searchPaths: [docs],
 			memoryPath: join(root, "memory.json"),
 			workspacePath: root,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 		});
 		await agent.refresh(true);

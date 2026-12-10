@@ -29,7 +29,7 @@ function toolAvailable(config: SystemPromptConfig, name: string): boolean {
 
 export function buildSystemPrompt(config: SystemPromptConfig): string {
 	const modelId = config.modelId ?? "the configured model";
-	const discoveryTools = ["everything_search", "fsearch_search"].filter((name) => toolAvailable(config, name));
+	const discoveryTools = ["lightfind_search"].filter((name) => toolAvailable(config, name));
 	const discoveryList = discoveryTools.map((name) => `\`${name}\``).join(" / ");
 	const datasourceSkills = buildDatasourceSkillsPrompt(config.datasourceSkills ?? []);
 

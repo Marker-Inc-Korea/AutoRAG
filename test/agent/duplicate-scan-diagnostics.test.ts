@@ -57,8 +57,7 @@ function makeAgent(extra: Omit<AutoRAGAgentOptions, "searchPaths"> = {}): AutoRA
 		searchPaths: [rootA, rootB],
 		memoryPath: join(workspace, "memory.json"),
 		workspacePath: workspace,
-		everything: false,
-		fsearch: false,
+		lightfind: false,
 		minSync: { autoInstall: false },
 		...extra,
 	});
@@ -175,8 +174,7 @@ describe("duplicate-scan-failed diagnostics", () => {
 			searchPaths: [spacedRoot],
 			memoryPath: join(workspace, "memory.json"),
 			workspacePath: workspace,
-			everything: false,
-			fsearch: false,
+			lightfind: false,
 			minSync: { autoInstall: false },
 			dupey: {
 				run: async () => {

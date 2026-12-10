@@ -62,8 +62,7 @@ function make(enabled = true, extra: Partial<AutoRAGAgentOptions> = {}): AutoRAG
 		memoryPath: join(root, "memory.json"),
 		memoryEmbedder: false,
 		minSync: { autoInstall: false },
-		everything: false,
-		fsearch: false,
+		lightfind: false,
 		webSearch: false,
 		multiVector: enabled
 			? {

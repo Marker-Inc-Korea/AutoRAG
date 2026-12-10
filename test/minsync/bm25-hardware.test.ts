@@ -64,7 +64,6 @@ describe("MinSync hardware-aware tiering and BM25 support", () => {
 				cudaGpus: [],
 			}).tier,
 		).toBe("bm25-only");
-		// Low-core CPU-only 16 GiB -> bm25-only
 		expect(
 			evaluateMinSyncHardwareTier({
 				platform: "win32",
@@ -74,22 +73,30 @@ describe("MinSync hardware-aware tiering and BM25 support", () => {
 				cudaGpus: [],
 			}).tier,
 		).toBe("bm25-only");
-
-		// Mid-spec (16 GiB Apple Silicon or 16+ GiB 4-core CPU-only) -> sparse+bm25
-		expect(
-			evaluateMinSyncHardwareTier({
-				platform: "darwin",
-				arch: "arm64",
-				cores: 8,
-				totalRamBytes: 16 * GIB,
-				cudaGpus: [],
-			}).tier,
-		).toBe("sparse+bm25");
 		expect(
 			evaluateMinSyncHardwareTier({
 				platform: "win32",
 				arch: "x64",
 				cores: 4,
+				totalRamBytes: 16 * GIB,
+				cudaGpus: [],
+			}).tier,
+		).toBe("bm25-only");
+		expect(
+			evaluateMinSyncHardwareTier({
+				platform: "linux",
+				arch: "x64",
+				cores: 16,
+				totalRamBytes: 64 * GIB,
+				cudaGpus: [],
+			}).tier,
+		).toBe("bm25-only");
+
+		expect(
+			evaluateMinSyncHardwareTier({
+				platform: "darwin",
+				arch: "arm64",
+				cores: 8,
 				totalRamBytes: 16 * GIB,
 				cudaGpus: [],
 			}).tier,
@@ -173,15 +180,27 @@ describe("MinSync hardware-aware tiering and BM25 support", () => {
 		expect(omittedLow.embedder?.id).toBe(SPARSE_ONLY_EMBEDDER_ID);
 		expect(omittedLow.sparse?.id).toBe(NONE_SPARSE_ID);
 
-		// Real 16 GB Windows PCs report ~15.99 GiB after firmware reservation -> sparse+bm25, not bm25-only
-		const win16Hw = {
+		const win16CpuOnly = {
 			platform: "win32",
 			arch: "x64",
 			cores: 4,
 			totalRamBytes: Math.floor(15.99 * GIB),
 			cudaGpus: [],
 		};
-		const omittedMid = resolveMinSyncRetrieverPlan({ hardware: win16Hw });
+		const omittedCpuOnly = resolveMinSyncRetrieverPlan({ hardware: win16CpuOnly });
+		expect(omittedCpuOnly.autoApplied).toBe(true);
+		expect(omittedCpuOnly.tier).toBe("bm25-only");
+		expect(omittedCpuOnly.embedder?.id).toBe(SPARSE_ONLY_EMBEDDER_ID);
+		expect(omittedCpuOnly.sparse?.id).toBe(NONE_SPARSE_ID);
+
+		const win16DiscreteGpu = {
+			platform: "win32",
+			arch: "x64",
+			cores: 4,
+			totalRamBytes: Math.floor(15.99 * GIB),
+			cudaGpus: [{ name: "RTX 3050", vramMib: 6144 }],
+		};
+		const omittedMid = resolveMinSyncRetrieverPlan({ hardware: win16DiscreteGpu });
 		expect(omittedMid.autoApplied).toBe(true);
 		expect(omittedMid.tier).toBe("sparse+bm25");
 		expect(omittedMid.embedder?.id).toBe(SPARSE_ONLY_EMBEDDER_ID);

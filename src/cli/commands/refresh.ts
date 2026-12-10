@@ -35,8 +35,7 @@ const ALL_METHOD_NAMES = [
 	"visual",
 	"audio",
 	"datasources",
-	"everything",
-	"fsearch",
+	"lightfind",
 ] as const;
 
 export function parseMethodFlag(flag: string | boolean | undefined): readonly RefreshMethod[] | undefined {
@@ -54,7 +53,7 @@ export function parseMethodFlag(flag: string | boolean | undefined): readonly Re
 		}
 	}
 	if (entries.includes("all")) {
-		return ["parsed", "minsync", "datasources", "everything", "fsearch"] as const;
+		return ["parsed", "minsync", "datasources", "lightfind"] as const;
 	}
 	const order: readonly RefreshMethod[] = [
 		"parsed",
@@ -63,8 +62,7 @@ export function parseMethodFlag(flag: string | boolean | undefined): readonly Re
 		"minsync",
 		"multivector",
 		"datasources",
-		"everything",
-		"fsearch",
+		"lightfind",
 	];
 	const seen = new Set<RefreshMethod>();
 	for (const m of order) {

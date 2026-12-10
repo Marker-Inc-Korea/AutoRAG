@@ -1,0 +1,41 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Marker-Inc-Korea/autorag",
+  "title": "AutoRAG / Dazzi",
+  "description": "Search local files, mail & chats with exact citations via local stdio or Dazzi OAuth relay.",
+  "version": "2.16.4",
+  "repository": {
+    "url": "https://github.com/Marker-Inc-Korea/AutoRAG",
+    "source": "github"
+  },
+  "websiteUrl": "https://dazziapp.com/guides/connect-ai/",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@autorag/librarian",
+      "version": "2.16.4",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "AUTORAG_CONFIG",
+          "description": "Absolute path to an AutoRAG config.json (run `autorag lite init` and `autorag lite refresh` first).",
+          "isRequired": false
+        },
+        {
+          "name": "AUTORAG_MCP_READ_ONLY",
+          "description": "Set to 1 to hide autorag.refresh, autorag.report and autorag.convert (stdio default offers them).",
+          "isRequired": false,
+          "default": "1"
+        }
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://relay.dazziapp.com/mcp"
+    }
+  ]
+}

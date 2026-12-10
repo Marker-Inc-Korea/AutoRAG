@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "dazzi": {
+      "serverUrl": "https://relay.dazziapp.com/mcp"
+    }
+  }
+}

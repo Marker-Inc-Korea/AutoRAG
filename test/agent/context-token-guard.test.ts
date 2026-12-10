@@ -66,7 +66,7 @@ describe("context token guard", () => {
 		expect(text).toContain("AutoRAG context guard");
 		expect(estimateContextMessageTokens(guarded)).toBeLessThanOrEqual(Math.floor(500 / 1.2) - 100);
 	});
-	it.each(["semantic_search_local_docs", "fsearch_search"])("guards oversized %s retrieval results", (toolName) => {
+	it.each(["semantic_search_local_docs", "lightfind_search"])("guards oversized %s retrieval results", (toolName) => {
 		const guarded = guardAgentContextMessages({ ...model, contextWindow: 500, maxTokens: 100 }, [
 			retrievalMessageForTool(toolName, ["large retrieval candidate ".repeat(200)]),
 		]);
