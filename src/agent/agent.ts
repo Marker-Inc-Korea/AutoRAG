@@ -83,9 +83,9 @@ import { cloudFingerprintExclusions, loadCloudFingerprints } from "../mirror/clo
 import {
 	PARSED_MIRROR_SUBDIR,
 	type PersistedDuplicateScanWarning,
-	type PersistedUnreadableWarning,
+	type PersistedNeedsOcrWarning,
 	readPersistedDuplicateScanWarnings,
-	readPersistedUnreadableWarnings,
+	readPersistedNeedsOcrWarnings,
 	refreshReadinessPath,
 	writeParsedRefreshReadiness,
 } from "../mirror/paths.ts";
@@ -4555,7 +4555,7 @@ export class AutoRAGAgent {
 						reason: d.reason,
 						message: d.message,
 					}));
-				const unreadableWarnings: PersistedUnreadableWarning[] = summary.diagnostics
+				const needsOcrWarnings: PersistedNeedsOcrWarning[] = summary.diagnostics
 					.filter((d) => d.code === "needs-ocr")
 					.map((d) => ({
 						code: "needs-ocr",
@@ -4563,7 +4563,7 @@ export class AutoRAGAgent {
 						source: d.source,
 						message: d.message,
 					}));
-				writeParsedRefreshReadiness(this.workspaceProjectRoot, duplicateScanWarnings, unreadableWarnings);
+				writeParsedRefreshReadiness(this.workspaceProjectRoot, duplicateScanWarnings, needsOcrWarnings);
 			}
 			progress = updateRefreshProgress(progress, {
 				state: "success",
@@ -4719,7 +4719,7 @@ export class AutoRAGAgent {
 				diagnostics.push(warning);
 			}
 		}
-		for (const warning of readPersistedUnreadableWarnings(this.workspaceProjectRoot)) {
+		for (const warning of readPersistedNeedsOcrWarnings(this.workspaceProjectRoot)) {
 			if (
 				activeSourceRoots.some((root) => virtualRootMatches(warning.source, root)) &&
 				!diagnostics.some((d) => d.code === warning.code && d.source === warning.source)

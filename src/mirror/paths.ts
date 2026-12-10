@@ -17,7 +17,7 @@ export interface PersistedDuplicateScanWarning {
 	readonly message: string;
 }
 
-export interface PersistedUnreadableWarning {
+export interface PersistedNeedsOcrWarning {
 	readonly code: "needs-ocr";
 	readonly severity: "warning";
 	readonly source: string;
@@ -73,7 +73,7 @@ export function isParsedRefreshComplete(workspacePath: string): boolean {
 export function writeParsedRefreshReadiness(
 	workspacePath: string,
 	duplicateScanWarnings: readonly PersistedDuplicateScanWarning[] = [],
-	unreadableWarnings: readonly PersistedUnreadableWarning[] = [],
+	needsOcrWarnings: readonly PersistedNeedsOcrWarning[] = [],
 ): void {
 	const markerPath = refreshReadinessPath(workspacePath);
 	mkdirSync(dirname(markerPath), { recursive: true });
@@ -82,7 +82,7 @@ export function writeParsedRefreshReadiness(
 		completed: true,
 		parsed: true,
 		...(duplicateScanWarnings.length === 0 ? {} : { duplicateScanWarnings }),
-		...(unreadableWarnings.length === 0 ? {} : { unreadableWarnings }),
+		...(needsOcrWarnings.length === 0 ? {} : { needsOcrWarnings }),
 	};
 	writeFileSync(markerPath, `${JSON.stringify(payload)}\n`);
 }
@@ -113,7 +113,7 @@ export function readPersistedDuplicateScanWarnings(workspacePath: string): reado
 	}
 }
 
-function isPersistedUnreadableWarning(value: unknown): value is PersistedUnreadableWarning {
+function isPersistedNeedsOcrWarning(value: unknown): value is PersistedNeedsOcrWarning {
 	if (typeof value !== "object" || value === null) return false;
 	const record = value as Record<string, unknown>;
 	return (
@@ -124,15 +124,15 @@ function isPersistedUnreadableWarning(value: unknown): value is PersistedUnreada
 	);
 }
 
-export function readPersistedUnreadableWarnings(workspacePath: string): readonly PersistedUnreadableWarning[] {
+export function readPersistedNeedsOcrWarnings(workspacePath: string): readonly PersistedNeedsOcrWarning[] {
 	const markerPath = refreshReadinessPath(workspacePath);
 	if (!existsSync(markerPath)) return [];
 	try {
 		const marker: unknown = JSON.parse(readFileSync(markerPath, "utf8"));
-		if (typeof marker !== "object" || marker === null || !("unreadableWarnings" in marker)) return [];
-		const warnings = (marker as { readonly unreadableWarnings?: unknown }).unreadableWarnings;
+		if (typeof marker !== "object" || marker === null || !("needsOcrWarnings" in marker)) return [];
+		const warnings = (marker as { readonly needsOcrWarnings?: unknown }).needsOcrWarnings;
 		if (!Array.isArray(warnings)) return [];
-		return warnings.filter(isPersistedUnreadableWarning);
+		return warnings.filter(isPersistedNeedsOcrWarning);
 	} catch {
 		return [];
 	}
