@@ -131,8 +131,10 @@ function toPhrases(words: readonly PageWord[]): Phrase[] {
 		if (/^(\d{1,2}\)|[*†‡]+)$/.test(word.text)) continue;
 		const previous = phrases.at(-1);
 		const number = parseCellNumber(word.text);
-		const reach = previous && hangul(previous.text.split(" ").at(-1) ?? "") && hangul(word.text) ? 0.7 : 0.45;
-		if (previous && word.x0 - previous.x1 < reach * em && !(previous.number !== undefined && number !== undefined)) {
+		const last = previous?.text.split(" ").at(-1) ?? "";
+		const bound = (hangul(last) && hangul(word.text)) || last === EMPTY_CELL || number === EMPTY_CELL;
+		const twoCells = previous?.number !== undefined && number !== undefined && number !== EMPTY_CELL;
+		if (previous && word.x0 - previous.x1 < (bound ? 0.7 : 0.45) * em && !twoCells) {
 			phrases[phrases.length - 1] = joinPhrases(previous, word);
 		} else {
 			phrases.push({ ...word, number });

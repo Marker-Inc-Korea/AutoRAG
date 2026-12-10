@@ -216,6 +216,22 @@ describe("locateCell on tight and broken tables", () => {
 		expect(located.found && located.cell).toEqual({ x0: 164.5, y0: 136.5, x1: 215, y1: 149.5 });
 	});
 
+	it("reads a dash set tight between two numbers as part of the row label, not as an empty cell", () => {
+		const ages = page(
+			line(112, ["2024년", 190], ["2025년", 260], ["2026년", 330]),
+			row(130, "30 - 34세", "48.3", "53.6", "-"),
+			row(144, "35 - 39세", "26.7", "30.9", "30.8"),
+		);
+		const located = locateCell(ages, propose("30.9", ["35 - 39세"]), "2025년 35-39세 혼인율은?");
+		expect(located.found && [located.rowLabel, located.columnLabel]).toEqual(["35 - 39세", "2025년"]);
+		expect(locateCell(ages, propose("30.9", ["30 - 34세"]), "2025년 30-34세 혼인율은?")).toEqual({
+			found: false,
+			reason: "no-cell-matches-names",
+		});
+		const besideEmpty = locateCell(ages, propose("53.6", ["30 - 34세"]), "2025년 30-34세 혼인율은?");
+		expect(besideEmpty.found && besideEmpty.cell.x1).toBe(273);
+	});
+
 	it("compares a name without the brackets or footnote mark the model copied with it", () => {
 		const table = page(
 			line(112, ["외국인·귀화자", 260], ["한국인", 400]),
