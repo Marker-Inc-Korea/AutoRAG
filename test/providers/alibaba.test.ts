@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -62,6 +62,37 @@ describe("registerAlibabaProvider", () => {
 		expect(model).toBeDefined();
 		expect(model?.input).toContain("image");
 		expect(model?.cost).toEqual({ input: 1.5, output: 4.5, cacheRead: 0.075, cacheWrite: 1.875 });
+	});
+
+	it("keeps a user-configured alibaba provider from models.json intact", async () => {
+		writeFileSync(
+			join(agentDir, "models.json"),
+			JSON.stringify({
+				providers: {
+					alibaba: {
+						name: "Corporate Alibaba Gateway",
+						baseUrl: "https://gateway.example.test/v1",
+						api: "openai-completions",
+						apiKey: "user-gateway-key",
+						models: [
+							{ id: "qwen4-max", name: "Qwen4 Max (gateway)" },
+							{ id: "qwen-extra", name: "Qwen Extra" },
+						],
+					},
+				},
+			}),
+		);
+		const runtime = await createRuntime();
+		await registerAlibabaProvider(runtime, {
+			ALIBABA_API_KEY: "env-key",
+			ALIBABA_BASE_URL: "https://env.example.test/v1",
+		});
+
+		expect(runtime.getProvider(ALIBABA_PROVIDER_ID)?.baseUrl).toBe("https://gateway.example.test/v1");
+		expect(runtime.getModel(ALIBABA_PROVIDER_ID, "qwen-extra")?.baseUrl).toBe("https://gateway.example.test/v1");
+		expect(runtime.getModel(ALIBABA_PROVIDER_ID, "qwen4-max")?.name).toBe("Qwen4 Max (gateway)");
+		const auth = await runtime.getAuth(ALIBABA_PROVIDER_ID);
+		expect(auth?.auth.apiKey).toBe("user-gateway-key");
 	});
 
 	it("prefers ALIBABA_API_KEY over DASHSCOPE_API_KEY", async () => {

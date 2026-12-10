@@ -53,6 +53,7 @@ export function createAlibabaProviderConfig(env: AlibabaEnv = process.env): Prov
 }
 
 export async function registerAlibabaProvider(runtime: ModelRuntime, env: AlibabaEnv = process.env): Promise<void> {
+	if (runtime.getProvider(ALIBABA_PROVIDER_ID) !== undefined) return;
 	runtime.registerProvider(ALIBABA_PROVIDER_ID, createAlibabaProviderConfig(env));
 	await runtime.refresh({ allowNetwork: false, providers: [ALIBABA_PROVIDER_ID] });
 }
