@@ -9,6 +9,7 @@ const DEFAULT_MAX_ROWS = 100_000;
 const SNIFF_LINES = 50;
 const CSV_DELIMITERS = [",", ";", "\t", "|"] as const;
 const SEPARATOR_DIRECTIVE = /^sep=(.)\r?\n/i;
+const DECIMAL_COMMA = /^[-+]?\d+,\d+$/;
 
 export interface CsvParserOptions {
 	readonly maxRows?: number;
@@ -115,33 +116,35 @@ function nextBoundary(text: string, from: number, delimiter: string): number {
 
 function sniffDelimiter(text: string): string {
 	const lines = leadingLines(text);
-	const candidates = CSV_DELIMITERS.map((delimiter) => ({
-		delimiter,
-		counts: lines.map((line) => countOutsideQuotes(line, delimiter)),
-	}));
-	const firstRowHasDelimiter = candidates.some(({ counts }) => (counts[0] ?? 0) > 0);
 	let best: string = CSV_DELIMITERS[0];
-	let bestScore = firstRowHasDelimiter ? 0 : 1;
-	for (const { delimiter, counts } of candidates) {
-		const score = firstRowHasDelimiter
-			? counts.filter((count) => count > 0 && count === counts[0]).length
-			: longestDelimitedRun(counts);
+	let bestScore = 0;
+	for (const candidate of CSV_DELIMITERS) {
+		const counts = lines.map((line) => countOutsideQuotes(line, candidate));
+		const first = counts[0] ?? 0;
+		if (first === 0) continue;
+		const score = counts.filter((count) => count === first).length;
 		if (score > bestScore) {
-			best = delimiter;
+			best = candidate;
 			bestScore = score;
 		}
 	}
-	return best;
+	return bestScore === 0 && hasSemicolonTableAfterTitle(lines) ? ";" : best;
 }
 
-function longestDelimitedRun(counts: readonly number[]): number {
-	let run = 0;
-	let longest = 0;
-	for (const count of counts) {
-		run = count > 0 ? run + 1 : 0;
-		longest = Math.max(longest, run);
+function hasSemicolonTableAfterTitle(lines: readonly string[]): boolean {
+	const [, header, ...data] = lines;
+	if (header === undefined || data.length === 0) return false;
+	const separatorCount = countOutsideQuotes(header, ";");
+	if (
+		separatorCount < 2 ||
+		CSV_DELIMITERS.some((delimiter) => delimiter !== ";" && countOutsideQuotes(header, delimiter) > 0) ||
+		data.some((line) => countOutsideQuotes(line, ";") !== separatorCount)
+	) {
+		return false;
 	}
-	return longest;
+	const { rows } = parseRows(data.join("\n"), ";", data.length);
+	const commaFields = rows.flat().filter((field) => field.includes(","));
+	return commaFields.length > 0 && commaFields.every((field) => DECIMAL_COMMA.test(field.trim()));
 }
 
 function leadingLines(text: string): string[] {

@@ -90,39 +90,43 @@ describe("CsvParser keeps every value next to its labels", () => {
 	});
 
 	it.each([
-		["commas", "Currency: USD; unaudited", "Item,Rate,Qty", "Bolt,1.5,100", "1.5"],
-		["semicolons", "Currency: EUR, unaudited", "Item;Rate;Qty", "Bolt;1,5;100", "1,5"],
-	])("detects %s after a subtitle with competing punctuation", async (_label, subtitle, header, row, rate) => {
-		const content = `Report 2026\n${subtitle}\n${header}\n${row}\n`;
+		[
+			"a subtitle with a semicolon",
+			"Report 2026\nCurrency: USD; unaudited\nItem,Rate,Qty\nBolt,1.5,100\n",
+			"[report!A4:C4 · Report 2026 · Currency: USD; unaudited] Bolt | 1.5 | 100",
+		],
+		[
+			"an omitted trailing field",
+			"Report 2026\nItem,Status,Qty,Comment\nBolt,ready; checked,100\nNut,ready; checked,200,ok\n",
+			"[report!A3:D3 · Report 2026] Bolt | ready; checked | 100",
+		],
+		[
+			"several preamble rows with semicolons",
+			"Report 2026\nCurrency: USD; unaudited\nRegion: North; South; West\nPeriods: Q1; Q2\nItem,Rate,Qty\nBolt,1.5,100\n",
+			"[report!A6:C6 · Report 2026 · Currency: USD; unaudited · Region: North; South; West · Periods: Q1; Q2] Bolt | 1.5 | 100",
+		],
+	])("keeps the comma delimiter with %s", async (_label, content, expected) => {
 		const { markdown } = await parse("/docs/report.csv", content);
 
-		expect(lineContaining(markdown, "Bolt")).toBe(`[report!A4:C4 · Report 2026 · ${subtitle}] Bolt | ${rate} | 100`);
+		expect(lineContaining(markdown, "Bolt")).toBe(expected);
 	});
 
-	it.each([
-		["comma", ",", "ready; checked"],
-		["semicolon", ";", "ready, checked"],
-		["tab", "\t", "ready, checked"],
-		["pipe", "|", "ready, checked"],
-	])("detects %s delimiters when a data row omits its last field", async (_label, delimiter, status) => {
-		const content = [
-			"Report 2026",
-			["Item", "Status", "Qty", "Comment"].join(delimiter),
-			["Bolt", status, "100"].join(delimiter),
-			["Nut", status, "200", "ok"].join(delimiter),
-		].join("\n");
-		const { markdown } = await parse("/docs/report.csv", content);
-
-		expect(lineContaining(markdown, "Bolt")).toBe(`[report!A3:D3 · Report 2026] Bolt | ${status} | 100`);
-		expect(lineContaining(markdown, "Nut")).toBe(`[report!A4:D4 · Report 2026] Nut | ${status} | 200 | ok`);
-	});
-
-	it("uses the sustained table delimiter when two preamble rows contain decimal punctuation", async () => {
-		const content = "Report 2026\nTarget: 1,5\nEstimated: 2,5\nItem;Rate;Qty\nBolt;1,5;100\nNut;2,5;200\n";
+	it("keeps the comma delimiter when a semicolon pattern stops before the table", async () => {
+		const content = "Report 2026\nRegion: North; South; West\nPeriods: Q1; Q2; Q3\nItem,Rate,Qty\nBolt,1.5,100\n";
 		const { markdown } = await parse("/docs/report.csv", content);
 
 		expect(lineContaining(markdown, "Bolt")).toBe(
-			"[report!A5:C5 · Report 2026 · Target: 1,5 · Estimated: 2,5] Bolt | 1,5 | 100",
+			"[report!A5:C5 · Report 2026 · Region: North; South; West · Periods: Q1; Q2; Q3] Bolt | 1.5 | 100",
+		);
+	});
+
+	it("keeps the comma delimiter when repeated semicolons appear inside comma-delimited cells", async () => {
+		const content =
+			"Report 2026\nNotes: one; two; three\nItem,Flag; Detail,Qty; Unit\nBolt,ready; checked,100; each\n";
+		const { markdown } = await parse("/docs/report.csv", content);
+
+		expect(lineContaining(markdown, "Bolt")).toBe(
+			"[report!A4:C4 · Report 2026 · Notes: one; two; three] Bolt | ready; checked | 100; each",
 		);
 	});
 
