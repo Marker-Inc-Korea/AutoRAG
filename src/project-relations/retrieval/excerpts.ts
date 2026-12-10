@@ -1,8 +1,9 @@
+import { basename } from "node:path";
 import type { Clue, ClueKind, Excerpt, RelationDiagnostic, Resource, SourceKind, SourceLocation } from "../types.ts";
 import { createExcerptId } from "../versions.ts";
 import { matchLine } from "./patterns.ts";
 
-export const PATH_VIEW_ID = "path:v1";
+export const METADATA_VIEW_ID = "source-metadata:v1";
 export const EML_VIEW_ID = "eml:v1";
 export const KAKAO_VIEW_ID = "kakao:v1";
 export const DOCUMENT_VIEW_ID = "document:v1";
@@ -74,19 +75,37 @@ export function paragraphBlocks(lines: readonly string[], firstLine = 1): TextBl
 	return blocks;
 }
 
-export function clue(kind: ClueKind, value: string, excerpt: Excerpt, quote: string): Clue {
-	return { kind, value, excerptId: excerpt.excerptId, quote };
+export function clue(kind: ClueKind, value: string, excerpt: Excerpt, quote: string, origin: Clue["origin"]): Clue {
+	return { kind, value, origin, excerptId: excerpt.excerptId, quote };
 }
 
 export function patternClues(excerpt: Excerpt, lines: readonly string[]): Clue[] {
-	return lines.flatMap((line) => matchLine(line).map((match) => clue(match.kind, match.value, excerpt, line)));
+	return lines.flatMap((line) =>
+		matchLine(line).map((match) => clue(match.kind, match.value, excerpt, line, "content")),
+	);
 }
 
-export function pathExtraction(resource: Resource): Extraction {
-	const excerpt = makeExcerpt(resource, { viewId: PATH_VIEW_ID, startLine: 1, endLine: 1 }, resource.locator);
+export function metadataLines(resource: Resource): readonly string[] {
+	return [`locator: ${resource.locator}`, `fileName: ${basename(resource.locator)}`];
+}
+
+export function metadataExtraction(resource: Resource): Extraction {
+	const lines = metadataLines(resource);
+	const excerpt = makeExcerpt(
+		resource,
+		{ viewId: METADATA_VIEW_ID, startLine: 1, endLine: lines.length },
+		lines.join("\n"),
+	);
+	const fileName = basename(resource.locator);
 	return {
 		excerpts: [excerpt],
-		clues: [clue("path", resource.locator, excerpt, resource.locator)],
+		clues: [
+			clue("path", resource.locator, excerpt, resource.locator, "metadata"),
+			clue("file_name", fileName, excerpt, fileName, "metadata"),
+			...matchLine(fileName)
+				.filter((match) => match.kind === "identifier")
+				.map((match) => clue(match.kind, match.value, excerpt, fileName, "metadata")),
+		],
 		diagnostics: [],
 	};
 }

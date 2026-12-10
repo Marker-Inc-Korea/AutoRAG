@@ -1,6 +1,6 @@
 import type { RetrievalResult } from "../../retrieval/types.ts";
 import type { Excerpt } from "../types.ts";
-import { PATH_VIEW_ID } from "./excerpts.ts";
+import { METADATA_VIEW_ID } from "./excerpts.ts";
 
 export interface ChunkHit {
 	readonly chunkId: string;
@@ -21,7 +21,7 @@ function normalize(text: string): string {
 }
 
 export function hitMatchesExcerpt(hit: ChunkHit, excerpt: Excerpt): boolean {
-	if (excerpt.location.viewId === PATH_VIEW_ID) return false;
+	if (excerpt.location.viewId === METADATA_VIEW_ID) return false;
 	const chunk = normalize(hit.content);
 	const text = normalize(excerpt.text);
 	if (chunk.length === 0 || text.length === 0) return false;

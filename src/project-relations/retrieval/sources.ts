@@ -1,6 +1,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import { extname, isAbsolute, resolve } from "node:path";
-import { isFilesystemAbsolutePath } from "../../filesystem/source-paths.ts";
+import type { ParsedMirrorIndex } from "../../mirror/index-store.ts";
+import { loadMirrorIndex } from "../../mirror/index-store.ts";
 import type { ParserRegistry } from "../../parser/registry.ts";
 import type {
 	RetrievalDiagnostic,
@@ -8,12 +9,12 @@ import type {
 	RetrievalResult,
 	RetrievalUnsearchedSurface,
 } from "../../retrieval/types.ts";
-import type { RelationsRepository } from "../ports.ts";
-import type { Resource, SourceKind, SourceLocation } from "../types.ts";
+import type { ExecutionOptions, ObserveResourcesInput, RelationsRepository } from "../ports.ts";
+import type { RelationDiagnostic, Resource, ResourceObservation, SourceKind, SourceLocation } from "../types.ts";
 import { createContentVersion } from "../versions.ts";
 import { extractDocument } from "./document-view.ts";
 import { extractEml } from "./eml-view.ts";
-import { contentViewId, type Extraction, overlapsSelection, PATH_VIEW_ID, pathExtraction } from "./excerpts.ts";
+import { contentViewId, type Extraction, METADATA_VIEW_ID, metadataExtraction, overlapsSelection } from "./excerpts.ts";
 import { extractKakao, looksLikeKakaoExport } from "./kakao-view.ts";
 
 export interface RetrievalPort {
@@ -39,12 +40,7 @@ export interface ProjectRetrievalDeps {
 	readonly engine: RetrievalPort;
 	readonly parsers: ParserRegistry;
 	readonly reader?: SourceReader;
-	readonly fileSourceOf?: (result: RetrievalResult) => string | undefined;
-}
-
-export interface LoadedResource {
-	readonly resource: Resource;
-	readonly bytes: Uint8Array;
+	readonly mirrorIndex?: (workspacePath: string) => ParsedMirrorIndex;
 }
 
 export interface ResourceExtraction extends Extraction {
@@ -60,10 +56,6 @@ export function detectSourceKind(locator: string, bytes: Uint8Array): SourceKind
 	if (extension === ".eml") return "eml";
 	if (extension === ".txt" && looksLikeKakaoExport(bytes)) return "kakao_txt";
 	return "document";
-}
-
-export function viewIdsFor(sourceKind: SourceKind): readonly string[] {
-	return [contentViewId(sourceKind), PATH_VIEW_ID];
 }
 
 export async function registerSource(
@@ -93,40 +85,191 @@ export async function extractResource(
 			? content.excerpts
 			: content.excerpts.filter((excerpt) => overlapsSelection(excerpt.location, selection));
 	const keptIds = new Set(kept.map((excerpt) => excerpt.excerptId));
-	const path = pathExtraction(resource);
+	const metadata = metadataExtraction(resource);
 	return {
-		viewIds: viewIdsFor(resource.sourceKind),
-		excerpts: [...path.excerpts, ...kept],
-		clues: [...path.clues, ...content.clues.filter((item) => keptIds.has(item.excerptId))],
+		viewIds: content.available ? [viewId, METADATA_VIEW_ID] : [METADATA_VIEW_ID],
+		excerpts: [...metadata.excerpts, ...kept],
+		clues: [...metadata.clues, ...content.clues.filter((item) => keptIds.has(item.excerptId))],
 		diagnostics: content.diagnostics,
 	};
 }
 
-function extractContent(resource: Resource, bytes: Uint8Array, parsers: ParserRegistry): Promise<Extraction> {
+interface ContentExtraction extends Extraction {
+	readonly available: boolean;
+}
+
+async function extractContent(
+	resource: Resource,
+	bytes: Uint8Array,
+	parsers: ParserRegistry,
+): Promise<ContentExtraction> {
 	switch (resource.sourceKind) {
 		case "eml":
-			return extractEml(resource, bytes);
+			return { ...(await extractEml(resource, bytes)), available: true };
 		case "kakao_txt":
-			return Promise.resolve(extractKakao(resource, bytes));
-		case "document":
-			return extractDocument(resource, bytes, parsers);
+			return { ...extractKakao(resource, bytes), available: true };
+		case "document": {
+			const extraction = await extractDocument(resource, bytes, parsers);
+			const available = !extraction.diagnostics.some((item) => item.code === "document-parser-missing");
+			return { ...extraction, available };
+		}
 	}
 }
 
-export function localFileSourceOf(result: RetrievalResult): string | undefined {
-	const virtualPath = result.metadata.virtualPath;
-	if (typeof virtualPath !== "string") return undefined;
-	if (!isFilesystemAbsolutePath(result.source) || result.source === virtualPath) return undefined;
-	return result.source;
+export interface ObservedSource {
+	readonly observation: ResourceObservation;
+	readonly bytes?: Uint8Array;
 }
 
-export async function matchKey(path: string): Promise<string> {
+export async function observeSource(
+	resource: Resource,
+	deps: ProjectRetrievalDeps,
+	options: ExecutionOptions = {},
+): Promise<ObservedSource> {
+	options.signal?.throwIfAborted();
+	const reader = deps.reader ?? fileSourceReader;
+	let bytes: Uint8Array;
 	try {
-		return await realpath(path);
+		bytes = await reader.read(resource.locator);
 	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code === "ENOENT" || code === "ENOTDIR") return path;
-		throw error;
+		return {
+			observation: {
+				resourceId: resource.resourceId,
+				status: isMissingFileError(error) ? "missing" : "unreadable",
+				message: errorMessage(error),
+			},
+		};
+	}
+	const contentVersion = createContentVersion(bytes);
+	try {
+		const extraction = await extractResource({ ...resource, contentVersion }, bytes, deps.parsers);
+		return {
+			observation: {
+				resourceId: resource.resourceId,
+				status: "present",
+				contentVersion,
+				viewIds: extraction.viewIds,
+			},
+			bytes,
+		};
+	} catch (error) {
+		return {
+			observation: {
+				resourceId: resource.resourceId,
+				status: "unreadable",
+				message: `${contentViewId(resource.sourceKind)} could not be rendered for ${resource.locator}: ${errorMessage(error)}`,
+			},
+		};
+	}
+}
+
+export async function observeResources(
+	input: ObserveResourcesInput,
+	deps: ProjectRetrievalDeps,
+	options: ExecutionOptions = {},
+): Promise<readonly ResourceObservation[]> {
+	const observations: ResourceObservation[] = [];
+	for (const resource of input.resources) {
+		observations.push((await observeSource(resource, deps, options)).observation);
+	}
+	return observations;
+}
+
+export type LocatedHit =
+	| { readonly kind: "file"; readonly locator: string }
+	| { readonly kind: "not-file" }
+	| { readonly kind: "unmapped" };
+
+export class HitLocator {
+	private index: ParsedMirrorIndex | undefined;
+	private indexFailed = false;
+	private readonly reported = new Set<string>();
+	private readonly realpaths = new Map<string, Promise<string | undefined>>();
+	private readonly workspacePath: string;
+	private readonly deps: ProjectRetrievalDeps;
+	private readonly diagnostics: RelationDiagnostic[];
+
+	constructor(workspacePath: string, deps: ProjectRetrievalDeps, diagnostics: RelationDiagnostic[]) {
+		this.workspacePath = workspacePath;
+		this.deps = deps;
+		this.diagnostics = diagnostics;
+	}
+
+	locate(result: RetrievalResult): LocatedHit {
+		const virtualPath = result.metadata.virtualPath;
+		if (typeof virtualPath !== "string") return { kind: "not-file" };
+		const index = this.loadIndex();
+		if (index === undefined) return { kind: "unmapped" };
+		const entry = index.entries[virtualPath];
+		if (entry === undefined) {
+			this.reportOnce(virtualPath, {
+				code: "mirror-mapping-missing",
+				severity: "warning",
+				message: `no persisted mirror mapping for ${virtualPath} (engine source ${result.source}); the hit was not attributed to a resource`,
+			});
+			return { kind: "unmapped" };
+		}
+		return { kind: "file", locator: resolveLocator(this.workspacePath, entry.sourcePath) };
+	}
+
+	async match(locator: string, resources: readonly Resource[]): Promise<Resource | "ambiguous" | undefined> {
+		const exact = resources.find((resource) => resource.locator === locator);
+		if (exact !== undefined) return exact;
+		const target = await this.realpathOf(locator);
+		if (target === undefined) return undefined;
+		const aliases: Resource[] = [];
+		for (const resource of resources) {
+			if ((await this.realpathOf(resource.locator)) === target) aliases.push(resource);
+		}
+		if (aliases.length === 1) return aliases[0];
+		if (aliases.length === 0) return undefined;
+		this.reportOnce(`ambiguous:${locator}`, {
+			code: "resource-alias-ambiguous",
+			severity: "warning",
+			message: `${locator} resolves to the same file as ${aliases.map((resource) => `${resource.resourceId} (${resource.locator})`).join(", ")}; no resource was chosen`,
+		});
+		return "ambiguous";
+	}
+
+	private loadIndex(): ParsedMirrorIndex | undefined {
+		if (this.index !== undefined || this.indexFailed) return this.index;
+		try {
+			this.index = (this.deps.mirrorIndex ?? loadMirrorIndex)(this.workspacePath);
+		} catch (error) {
+			this.indexFailed = true;
+			this.diagnostics.push({
+				code: "mirror-index-unavailable",
+				severity: "error",
+				message: `could not read the persisted mirror mapping for ${this.workspacePath}: ${errorMessage(error)}`,
+			});
+		}
+		return this.index;
+	}
+
+	private realpathOf(path: string): Promise<string | undefined> {
+		let cached = this.realpaths.get(path);
+		if (cached === undefined) {
+			cached = realpath(path).then(
+				(value) => value,
+				(error: unknown) => {
+					if (isMissingFileError(error)) return undefined;
+					this.reportOnce(`realpath:${path}`, {
+						code: "resource-alias-unreadable",
+						severity: "warning",
+						message: errorMessage(error),
+					});
+					return undefined;
+				},
+			);
+			this.realpaths.set(path, cached);
+		}
+		return cached;
+	}
+
+	private reportOnce(key: string, diagnostic: RelationDiagnostic): void {
+		if (this.reported.has(key)) return;
+		this.reported.add(key);
+		this.diagnostics.push(diagnostic);
 	}
 }
 

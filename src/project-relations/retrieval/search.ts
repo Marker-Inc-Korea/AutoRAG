@@ -1,7 +1,6 @@
 import { performance } from "node:perf_hooks";
 import type { ExecutionOptions, RelationsRepository, SearchProjectInput } from "../ports.ts";
 import type {
-	AnchorReference,
 	Excerpt,
 	OperationResult,
 	ProjectSearchData,
@@ -11,20 +10,11 @@ import type {
 	ScopeEntry,
 	SourceLocation,
 } from "../types.ts";
-import { createContentVersion, createContextVersion } from "../versions.ts";
+import { observeProjectContext } from "../versions.ts";
 import { engineDiagnostics } from "./candidates.ts";
 import { type ChunkHit, chunkHit, excerptsForHits } from "./hits.ts";
 import { parseKakaoExport, renderKakaoView, segmentKakaoMessages } from "./kakao-view.ts";
-import {
-	errorMessage,
-	extractResource,
-	fileSourceReader,
-	isMissingFileError,
-	localFileSourceOf,
-	matchKey,
-	type ProjectRetrievalDeps,
-	viewIdsFor,
-} from "./sources.ts";
+import { extractResource, HitLocator, observeSource, type ProjectRetrievalDeps } from "./sources.ts";
 
 export const DEFAULT_PROJECT_SEARCH_TOP_K = 10;
 export const PROJECT_SEARCH_FETCH_DEPTH = 100;
@@ -36,44 +26,25 @@ export async function searchProject(
 	options: ExecutionOptions = {},
 ): Promise<OperationResult<ProjectSearchData>> {
 	const started = performance.now();
-	const reader = deps.reader ?? fileSourceReader;
-	const fileSourceOf = deps.fileSourceOf ?? localFileSourceOf;
 	const diagnostics: RelationDiagnostic[] = [];
 	const snapshot = await repository.readProjectSnapshot(input.projectId);
 
 	const bytesById = new Map<string, Uint8Array>();
 	const observations: ResourceObservation[] = [];
 	for (const resource of snapshot.resources) {
-		options.signal?.throwIfAborted();
-		try {
-			const bytes = await reader.read(resource.locator);
-			bytesById.set(resource.resourceId, bytes);
-			observations.push({
-				resourceId: resource.resourceId,
-				status: "present",
-				contentVersion: createContentVersion(bytes),
-				viewIds: viewIdsFor(resource.sourceKind),
-			});
-		} catch (error) {
-			observations.push({
-				resourceId: resource.resourceId,
-				status: isMissingFileError(error) ? "missing" : "unreadable",
-				message: errorMessage(error),
-			});
-		}
+		const observed = await observeSource(resource, deps, options);
+		observations.push(observed.observation);
+		if (observed.bytes !== undefined) bytesById.set(resource.resourceId, observed.bytes);
 	}
 
-	const observed = new Map(observations.map((observation) => [observation.resourceId, observation]));
-	const currentAnchors: AnchorReference[] = snapshot.project.anchors.map((anchor) => {
-		const observation = observed.get(anchor.resourceId);
-		return observation?.status === "present" ? { ...anchor, contentVersion: observation.contentVersion } : anchor;
+	const context = observeProjectContext(snapshot.project, observations);
+	diagnostics.push(...context.diagnostics);
+	const scope = await repository.resolveProjectScope({
+		projectId: input.projectId,
+		contextVersion: context.contextVersion,
+		contextVerified: context.contextVerified,
+		observations,
 	});
-	const contextVersion = createContextVersion({
-		label: snapshot.project.label,
-		profile: snapshot.project.profile,
-		anchors: currentAnchors,
-	});
-	const scope = await repository.resolveProjectScope({ projectId: input.projectId, contextVersion, observations });
 	diagnostics.push(...scope.diagnostics);
 
 	const included = scope.entries.filter((entry) => entry.included);
@@ -99,8 +70,9 @@ export async function searchProject(
 		};
 	}
 
-	const byKey = new Map<string, ScopeEntry>();
-	for (const entry of included) byKey.set(await matchKey(entry.resource.locator), entry);
+	const locator = new HitLocator(input.workspacePath, deps, diagnostics);
+	const scoped = scope.entries.map((entry) => entry.resource);
+	const includedIds = new Set(included.map((entry) => entry.resource.resourceId));
 
 	const response = await deps.engine.retrieve(query, {
 		topK: PROJECT_SEARCH_FETCH_DEPTH,
@@ -111,13 +83,13 @@ export async function searchProject(
 	const order: string[] = [];
 	let outOfScope = 0;
 	for (const [index, result] of response.results.entries()) {
-		const source = fileSourceOf(result);
-		const entry = source === undefined ? undefined : byKey.get(await matchKey(source));
-		if (entry === undefined) {
+		const located = locator.locate(result);
+		const matched = located.kind === "file" ? await locator.match(located.locator, scoped) : undefined;
+		if (matched === undefined || matched === "ambiguous" || !includedIds.has(matched.resourceId)) {
 			outOfScope++;
 			continue;
 		}
-		const id = entry.resource.resourceId;
+		const id = matched.resourceId;
 		if (!hitsById.has(id)) {
 			hitsById.set(id, []);
 			order.push(id);

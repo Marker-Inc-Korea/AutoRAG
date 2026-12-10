@@ -150,7 +150,7 @@ export function extractKakao(resource: Resource, bytes: Uint8Array): Extraction 
 			parsed.lines[line - 1]!,
 		);
 		excerpts.push(excerpt);
-		clues.push(clue("room_name", parsed.roomName.value, excerpt, parsed.roomName.value));
+		clues.push(clue("room_name", parsed.roomName.value, excerpt, parsed.roomName.value, "content"));
 	}
 	const participants = new Set<string>();
 	for (const message of parsed.messages) {
@@ -162,7 +162,7 @@ export function extractKakao(resource: Resource, bytes: Uint8Array): Extraction 
 		excerpts.push(excerpt);
 		if (!participants.has(message.sender)) {
 			participants.add(message.sender);
-			clues.push(clue("participant", message.sender, excerpt, message.sender));
+			clues.push(clue("participant", message.sender, excerpt, message.sender, "content"));
 		}
 		clues.push(...patternClues(excerpt, message.body));
 	}
