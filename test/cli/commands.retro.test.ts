@@ -361,6 +361,34 @@ describe("runRetro", () => {
 		expect(githubHostname("https://ghe.example.com/api/v3")).toBe("ghe.example.com");
 	});
 
+	it("reports a missing model credential before checking GitHub", async () => {
+		const preflights: GitHubTarget[] = [];
+		const base = deps();
+		const result = await runRetro(context({ since: "2026-01-01", until: "2026-02-01", publish: "github" }).ctx, {
+			...base,
+			env: { GITHUB_TOKEN: "t" },
+			createCompleter: async () => {
+				throw new Error("no credential");
+			},
+			preflightGitHub: async (target: GitHubTarget) => {
+				preflights.push(target);
+				return { repo: "me/notes", branch: "main", isPrivate: true, folderState: "exists" as const };
+			},
+			openSource: (ctx: CommandContext) => {
+				const opened = (base.openSource as NonNullable<RetroDeps["openSource"]>)(ctx);
+				return {
+					...opened,
+					config: {
+						...opened.config,
+						publish: normalizePublishConfig({ github: { repo: "me/notes" } }, "publish"),
+					},
+				};
+			},
+		});
+		expect(result).toBe(1);
+		expect(preflights).toHaveLength(0);
+	});
+
 	it("exits 1 with the model error when summarizing fails", async () => {
 		const { ctx, stderr } = context({ since: "2026-01-01", until: "2026-02-01" });
 		const failing = deps({

@@ -463,14 +463,14 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 	};
 
 	try {
+		const completer = evidenceOnly
+			? undefined
+			: await (deps.createCompleter ?? defaultCreateCompleter)(source.config);
 		let preflight: GitHubPreflight | undefined;
 		if (publish?.target === "github") {
 			progress(`retro: checking github ${publish.repo.owner}/${publish.repo.name}`);
 			preflight = await (deps.preflightGitHub ?? preflightGitHub)(githubTarget(publish, ctx, deps));
 		}
-		const completer = evidenceOnly
-			? undefined
-			: await (deps.createCompleter ?? defaultCreateCompleter)(source.config);
 		const scope = stringFlag(ctx.flags.scope);
 		const collection = await collectRetroEvidence({
 			retrieve: source.retrieve,
