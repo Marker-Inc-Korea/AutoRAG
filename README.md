@@ -176,6 +176,29 @@ and finish with the per-datasource status table.
 
 Prefer to do it yourself? See [Installation](docs/guide/installation.md) and [Agent setup](docs/agents/overview.md).
 
+### Finder tags on macOS
+
+Ask AutoRAG Agent to list existing Finder tags, find files or folders by tag,
+or add tags to selected paths. For requests such as “Tag documents related to
+the office move,” the agent looks for candidates with several searches, reviews
+them against your goal, and reports what it tagged and what is still undecided.
+It checks existing tags first and asks for confirmation when it proposes a new
+name. A new name you explicitly request needs no additional confirmation.
+
+The macOS-only `finder_tags_list` and `finder_tags_search` tools are read-only.
+The `finder_tags_assign` tool is blocked in `readonly` mode and across an
+entire Discord, Telegram, or WhatsApp bridge session, even from its local
+terminal. A defined SDK `piExtensionPaths` setting also blocks assignment,
+including when set to an empty array. Other remote paths remain unverified.
+
+Spotlight indexing delays and unindexed paths can hide matches, even when a
+search returns zero results. Reported colors (`colorSource: "file-suffix"`)
+come from the file's tag suffix and can differ from the color shown in Finder.
+The assignment tool preserves file permissions and flags, and rejects a
+symbolic link at the final path component. Concurrent changes by Finder or
+another process can overwrite tag updates. In `full` mode, the tool's checks
+apply only to calls through the Finder tag tool. Bash can bypass those checks.
+
 ## One engine, every surface
 
 The app is one way in. The same librarian runs on **macOS, Linux, and Windows** across every surface. **Minimum system memory is 8 GB RAM** — machines with less than 8 GB of RAM are not officially supported.
