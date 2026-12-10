@@ -1353,6 +1353,26 @@ describe("readMinSyncStage", () => {
 		);
 	});
 
+	it.each([0, 1, 2])("classifies a refused inspect with exit %i like the standalone reader", async (exitCode) => {
+		const binary = join(root, "refused.mjs");
+		const line = JSON.stringify({
+			op: "unknown",
+			ok: false,
+			error: { code: "invalid_request", message: "unknown operation" },
+		});
+		writeStub(binary, { kind: "responses", lines: [line], exitCode }, { stderrText: "test-stderr" });
+		const input = openInput();
+		await withSession(binary, async (session, stateDir) => {
+			const expected = caughtError(() => readMinSyncStage(binary, stateDir, root, input));
+			await expect(session.inspectPersisted(input)).rejects.toMatchObject({
+				code: expected.code,
+				exitCode: expected.exitCode,
+				op: expected.op,
+				stderr: expected.stderr,
+			});
+		});
+	});
+
 	it("recognizes the inspect reply after non-protocol output and checks the final exit", async () => {
 		const binary = join(root, "extra-lines.mjs");
 		writeStub(binary, { kind: "responses", lines: [`diagnostic\n{}\n${INSPECT_OK}`], exitCode: 2 });

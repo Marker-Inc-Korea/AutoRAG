@@ -308,9 +308,15 @@ export class MinSyncStageSession {
 				this.write({ op: "inspect", ...input }, (line) => readInspectLine(line, this.stderrText())),
 			);
 		} catch (error) {
-			if (!(error instanceof MinSyncStageError) || error.code !== "eof") throw error;
-			await this.close();
-			this.signal?.throwIfAborted();
+			if (!(error instanceof MinSyncStageError) || (error.code !== "eof" && error.op !== "inspect")) throw error;
+			await this.closeReader();
+			if (error.code !== "eof") {
+				throw new MinSyncStageError(error.code, error.message, {
+					op: error.op,
+					stderr: this.stderrText(),
+					exitCode: error.exitCode,
+				});
+			}
 			const exit = await this.exitPromise;
 			throw inspectProcessError({ status: exit.code, signal: exit.signal }, this.stderrText());
 		}
