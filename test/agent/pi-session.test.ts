@@ -15,6 +15,7 @@ import {
 	createAutoRAGPiInteractiveRuntime,
 	createAutoRAGPiSession,
 	PI_BUILTIN_TOOL_NAMES,
+	toToolDefinition,
 } from "../../src/agent/pi-session.ts";
 import {
 	DECOMPOSE_QUESTION_ID,
@@ -482,6 +483,78 @@ describe("AutoRAG pi coding-agent host", () => {
 			});
 			expect(unlisted.session.getActiveToolNames()).not.toContain("extension_probe");
 			unlisted.session.dispose();
+		} finally {
+			registration.unregister();
+		}
+	});
+
+	it("preserves executionMode, outputSchema, and constrainedSampling in the tool definition", () => {
+		const outputSchema = Type.Object({ ok: Type.Boolean() });
+		const constrainedSampling = { type: "json_schema", strict: "prefer" } as const;
+		const tool: AgentTool = {
+			...customTool(),
+			executionMode: "sequential",
+			outputSchema,
+			constrainedSampling,
+		};
+		const definition = toToolDefinition(tool);
+		expect(definition.executionMode).toBe("sequential");
+		expect(definition.outputSchema).toBe(outputSchema);
+		expect(definition.constrainedSampling).toBe(constrainedSampling);
+	});
+
+	it("preserves an explicit constrainedSampling disable and omits unset execution fields", () => {
+		const disabled = toToolDefinition({ ...customTool(), constrainedSampling: false });
+		expect(disabled.constrainedSampling).toBe(false);
+		const plain = toToolDefinition(customTool());
+		expect("executionMode" in plain).toBe(false);
+		expect("outputSchema" in plain).toBe(false);
+		expect("constrainedSampling" in plain).toBe(false);
+	});
+
+	it("runs a sequential custom tool one call at a time within a turn", async () => {
+		const registration = registerFauxProvider({
+			api: `faux-sequential-${Date.now()}`,
+			models: [{ id: "sequential-model" }],
+		});
+		let running = 0;
+		let maxRunning = 0;
+		const tool: AgentTool = {
+			name: "sequential_probe",
+			label: "Sequential probe",
+			description: "Sequential AutoRAG test tool",
+			parameters: Type.Object({ n: Type.Number() }),
+			executionMode: "sequential",
+			async execute() {
+				running += 1;
+				maxRunning = Math.max(maxRunning, running);
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				running -= 1;
+				return { content: [{ type: "text", text: "ok" }], details: {} };
+			},
+		};
+		registration.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("sequential_probe", { n: 1 }),
+					fauxToolCall("sequential_probe", { n: 2 }),
+					fauxToolCall("sequential_probe", { n: 3 }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done", { stopReason: "stop" }),
+		]);
+		try {
+			const hosted = await createAutoRAGPiSession({
+				cwd: root,
+				agentDir: join(root, "agent"),
+				model: registration.getModel(),
+				getSystemPrompt: () => "AutoRAG system prompt",
+				customTools: [tool],
+			});
+			await hosted.session.prompt("go");
+			hosted.session.dispose();
+			expect(maxRunning).toBe(1);
 		} finally {
 			registration.unregister();
 		}
