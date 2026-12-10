@@ -64,6 +64,64 @@ describe("locateChunk", () => {
 	it("returns nothing for an empty chunk", () => {
 		expect(locateChunk(STATUTE, " \n\n")).toBeUndefined();
 	});
+
+	it("locates interior rows of a split GFM table chunk that repeats its two-line header", () => {
+		const doc = [
+			"## 제10장 지원 한도 총괄표",
+			"",
+			"| 연도 | 사업 | 항목 | 지원 한도 |",
+			"| --- | --- | --- | --- |",
+			"| 2025년 | 광역형 | 장비비 | 320만 원 |",
+			"| 2026년 | 광역형 | 교육비 | 85만 원 |",
+			"| 2026년 | 광역형 | 장비비 | 480만 원 |",
+			"| 2026년 | 광역형 | 인증비 | 95만 원 |",
+			"",
+			"부칙: 공고일로부터 적용한다.",
+		].join("\n");
+		const pages: ParsedPages = {
+			mode: "layout",
+			pageCount: 2,
+			spans: [
+				{ page: 1, lineStart: 1, lineEnd: 6 },
+				{ page: 2, lineStart: 7, lineEnd: 10 },
+			],
+		};
+		const interiorChunk = [
+			"| 연도 | 사업 | 항목 | 지원 한도 |",
+			"| --- | --- | --- | --- |",
+			"| 2026년 | 광역형 | 장비비 | 480만 원 |",
+			"| 2026년 | 광역형 | 인증비 | 95만 원 |",
+		].join("\n");
+		expect(locateChunk(doc, interiorChunk, pages)).toEqual({
+			lineStart: 7,
+			lineEnd: 8,
+			pageStart: 2,
+			pageEnd: 2,
+			section: "제10장 지원 한도 총괄표",
+		});
+
+		const tailChunkWithPostscript = `${interiorChunk}\n\n부칙: 공고일로부터 적용한다.`;
+		expect(locateChunk(doc, tailChunkWithPostscript, pages)).toEqual({
+			lineStart: 7,
+			lineEnd: 10,
+			pageStart: 2,
+			pageEnd: 2,
+			section: "제10장 지원 한도 총괄표",
+		});
+	});
+
+	it("refuses a repeated GFM header when the rows belong to a different header or occur twice", () => {
+		const doc = [
+			"| 구분 | 금액 |",
+			"| --- | --- |",
+			"| 교육비 | 30만 원 |",
+			"| 장비비 | 100만 원 |",
+			"| 홍보비 | 50만 원 |",
+			"| 장비비 | 100만 원 |",
+		].join("\n");
+		expect(locateChunk(doc, "| 다른열 | 금액 |\n| --- | --- |\n| 홍보비 | 50만 원 |")).toBeUndefined();
+		expect(locateChunk(doc, "| 구분 | 금액 |\n| --- | --- |\n| 장비비 | 100만 원 |")).toBeUndefined();
+	});
 });
 
 describe("describeLocation", () => {

@@ -27,11 +27,64 @@ function pageLines(markdown: string): string[] {
 }
 
 const WHITESPACE = /\s/u;
+const GFM_DELIMITER_CELL = /^:?-{3,}:?$/u;
+
+export function parseGfmPipeCells(row: string): string[] | undefined {
+	if (!row.includes("|")) return undefined;
+	const inner = row.replace(/^\|/u, "").replace(/\|$/u, "");
+	const cells = inner.split("|").map((cell) => cell.trim());
+	return cells.length > 0 ? cells : undefined;
+}
+
+export function isGfmTableHeader(header: string, delimiter: string): boolean {
+	const headerCells = parseGfmPipeCells(header);
+	const delimiterCells = parseGfmPipeCells(delimiter);
+	if (headerCells === undefined || delimiterCells === undefined) return false;
+	if (headerCells.length !== delimiterCells.length) return false;
+	return delimiterCells.every((cell) => GFM_DELIMITER_CELL.test(cell));
+}
 
 function stripWhitespace(text: string): string {
 	let out = "";
 	for (const char of text) if (!WHITESPACE.test(char)) out += char;
 	return out;
+}
+
+interface ContinuedTableVariants {
+	readonly withoutSyntheticDelimiter?: string;
+	readonly withoutRepeatedHeader?: { readonly headerText: string; readonly bodyText: string };
+}
+
+function continuedTableVariants(markdown: string): ContinuedTableVariants {
+	const lines = markdown.split("\n");
+	let first = 0;
+	while (first < lines.length && lines[first]?.trim() === "") first++;
+	let second = first + 1;
+	while (second < lines.length && lines[second]?.trim() === "") second++;
+	if (second >= lines.length) return {};
+	const header = lines[first]!.trim();
+	const delimiter = lines[second]!.trim();
+	if (!isGfmTableHeader(header, delimiter)) return {};
+
+	const withoutDelimiterLines = [...lines.slice(0, second), ...lines.slice(second + 1)];
+	const withoutSyntheticDelimiter = stripWhitespace(withoutDelimiterLines.join("\n"));
+
+	let third = second + 1;
+	while (third < lines.length && lines[third]?.trim() === "") third++;
+	const hasBodyRow = third < lines.length && (lines[third]?.includes("|") ?? false);
+	const bodyText = hasBodyRow ? stripWhitespace(lines.slice(second + 1).join("\n")) : "";
+
+	return {
+		...(withoutSyntheticDelimiter.length > 0 ? { withoutSyntheticDelimiter } : {}),
+		...(bodyText.length > 0
+			? {
+					withoutRepeatedHeader: {
+						headerText: stripWhitespace(`${header}\n${delimiter}`),
+						bodyText,
+					},
+				}
+			: {}),
+	};
 }
 
 interface FlatDocument {
@@ -66,12 +119,22 @@ export function alignPages(
 	pageCount?: number,
 ): ParsedPages | undefined {
 	const flat = flatten(document);
-	const wanted = pages.map((page) => ({ page: page.page, text: stripWhitespace(page.markdown) }));
+	const docLines = document.split("\n");
+	const wanted = pages.map((page) => ({
+		page: page.page,
+		text: stripWhitespace(page.markdown),
+		markdown: page.markdown,
+	}));
 	const spans: PageSpan[] = [];
 	let cursor = 0;
 	let lastPage = 0;
 	let needUnique = false;
 
+	const isContinuingTableAt = (at: number): boolean => {
+		if (at <= 0 || at >= flat.lineOf.length) return false;
+		const prevLine = docLines[(flat.lineOf[at - 1] ?? 1) - 1] ?? "";
+		return prevLine.includes("|");
+	};
 	const validAt = (at: number, text: string, next: string | undefined): boolean => {
 		if (at !== cursor && !flat.lineStarts.has(at)) return false;
 		const end = at + text.length;
@@ -79,9 +142,9 @@ export function alignPages(
 		const remainder = flat.text.slice(end, flat.lineEndOf[end - 1]);
 		return remainder.length === 0 || next?.startsWith(remainder) === true;
 	};
-	const find = (from: number, text: string, next: string | undefined): number => {
+	const find = (from: number, text: string, next: string | undefined, accept?: (at: number) => boolean): number => {
 		for (let at = flat.text.indexOf(text, from); at !== -1; at = flat.text.indexOf(text, at + 1)) {
-			if (validAt(at, text, next)) return at;
+			if (validAt(at, text, next) && (accept === undefined || accept(at))) return at;
 		}
 		return -1;
 	};
@@ -89,13 +152,38 @@ export function alignPages(
 	for (const [index, page] of wanted.entries()) {
 		if (page.text.length === 0 || page.page <= lastPage) continue;
 		const next = wanted.slice(index + 1).find((candidate) => candidate.text.length > 0)?.text;
-		const at = find(cursor, page.text, next);
-		if (at === -1 || (needUnique && find(at + 1, page.text, next) !== -1)) {
+		let matchedText = page.text;
+		let matchedAccept: ((at: number) => boolean) | undefined;
+		let at = find(cursor, matchedText, next);
+		if (at === -1 && cursor > 0) {
+			const variants = continuedTableVariants(page.markdown);
+			if (variants.withoutSyntheticDelimiter !== undefined) {
+				const accept = (pos: number): boolean => isContinuingTableAt(pos);
+				const candidateAt = find(cursor, variants.withoutSyntheticDelimiter, next, accept);
+				if (candidateAt !== -1) {
+					matchedText = variants.withoutSyntheticDelimiter;
+					matchedAccept = accept;
+					at = candidateAt;
+				}
+			}
+			if (at === -1 && variants.withoutRepeatedHeader !== undefined) {
+				const { headerText, bodyText } = variants.withoutRepeatedHeader;
+				const accept = (pos: number): boolean =>
+					isContinuingTableAt(pos) && flat.text.slice(0, pos).includes(headerText);
+				const candidateAt = find(cursor, bodyText, next, accept);
+				if (candidateAt !== -1) {
+					matchedText = bodyText;
+					matchedAccept = accept;
+					at = candidateAt;
+				}
+			}
+		}
+		if (at === -1 || (needUnique && find(at + 1, matchedText, next, matchedAccept) !== -1)) {
 			needUnique = true;
 			continue;
 		}
 		needUnique = false;
-		const end = at + page.text.length;
+		const end = at + matchedText.length;
 		spans.push({ page: page.page, lineStart: flat.lineOf[at] as number, lineEnd: flat.lineOf[end - 1] as number });
 		cursor = end;
 		lastPage = page.page;

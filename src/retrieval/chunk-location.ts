@@ -1,4 +1,4 @@
-import { type ParsedPages, pageRange } from "../parser/pages.ts";
+import { isGfmTableHeader, type ParsedPages, pageRange } from "../parser/pages.ts";
 
 export interface ChunkLocation {
 	readonly lineStart: number;
@@ -33,17 +33,30 @@ function sectionLabel(line: string): string | undefined {
 	return ARTICLE_LINE.test(text) ? text.slice(0, MAX_SECTION_CHARS) : undefined;
 }
 
-export function locateChunk(document: string, chunk: string, pages?: ParsedPages): ChunkLocation | undefined {
-	const wanted = chunk
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0);
-	if (wanted.length === 0) return undefined;
-	const lines = document.split("\n").map((line) => line.trim());
+function hasEnclosingTableHeader(
+	lines: readonly string[],
+	rowStart: number,
+	header: string,
+	delimiter: string,
+): boolean {
+	if (!(lines[rowStart]?.includes("|") ?? false)) return false;
+	let top = rowStart;
+	while (top > 0 && lines[top - 1] !== "" && (lines[top - 1]?.includes("|") ?? false)) {
+		top--;
+	}
+	return top + 1 < rowStart && lines[top] === header && lines[top + 1] === delimiter;
+}
 
+function findUniqueContiguousMatch(
+	lines: readonly string[],
+	wanted: readonly string[],
+	accept?: (start: number) => boolean,
+): { readonly start: number; readonly end: number } | undefined {
+	if (wanted.length === 0) return undefined;
 	let found: { start: number; end: number } | undefined;
 	for (let start = 0; start < lines.length; start++) {
 		if (lines[start] !== wanted[0]) continue;
+		if (accept !== undefined && !accept(start)) continue;
 		let end = start;
 		let matched = 1;
 		for (let next = start + 1; matched < wanted.length && next < lines.length; next++) {
@@ -55,6 +68,23 @@ export function locateChunk(document: string, chunk: string, pages?: ParsedPages
 		if (matched !== wanted.length) continue;
 		if (found !== undefined) return undefined;
 		found = { start, end };
+	}
+	return found;
+}
+
+export function locateChunk(document: string, chunk: string, pages?: ParsedPages): ChunkLocation | undefined {
+	const wanted = chunk
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0);
+	if (wanted.length === 0) return undefined;
+	const lines = document.split("\n").map((line) => line.trim());
+
+	let found = findUniqueContiguousMatch(lines, wanted);
+	if (found === undefined && wanted.length >= 3 && isGfmTableHeader(wanted[0]!, wanted[1]!)) {
+		found = findUniqueContiguousMatch(lines, wanted.slice(2), (start) =>
+			hasEnclosingTableHeader(lines, start, wanted[0]!, wanted[1]!),
+		);
 	}
 	if (found === undefined) return undefined;
 
