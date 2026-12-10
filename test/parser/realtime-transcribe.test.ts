@@ -291,6 +291,26 @@ describe("openRealtimeSession", () => {
 		expect(sentences).toEqual([{ text: "문장", startSec: 2 }]);
 	});
 
+	it("drops the item_id clock on an empty transcript so a reused item_id falls back", async () => {
+		const { socket, session, sentences } = await openHandshake();
+		session.feed(new Uint8Array(32000));
+		socket.emit({ type: "input_audio_buffer.speech_started", item_id: "item_1" });
+		session.feed(new Uint8Array(128000));
+		socket.emit({
+			type: "conversation.item.input_audio_transcription.completed",
+			item_id: "item_1",
+			transcript: "   ",
+		});
+		socket.emit({
+			type: "conversation.item.input_audio_transcription.completed",
+			item_id: "item_1",
+			transcript: "문장",
+		});
+		session.close();
+		expect(await session.done).toEqual({ transcribed: 1, skipped: 1 });
+		expect(sentences).toEqual([{ text: "문장", startSec: 5 }]);
+	});
+
 	it("uses the current audio clock when no speech_started was seen", async () => {
 		const { socket, session, sentences } = await openHandshake();
 		session.feed(new Uint8Array(64000));
@@ -374,6 +394,14 @@ describe("openRealtimeSession", () => {
 		socket.emit({ type: "session.created" });
 		await expect(opening).rejects.toThrow("realtime handshake timed out after 20ms");
 		expect(socket.closeCalls).toBe(1);
+	});
+
+	it("clears the handshake timer after a successful open", async () => {
+		const { socket, session } = await openHandshake({ handshakeTimeoutMs: 20 });
+		await new Promise((resolvePromise) => setTimeout(resolvePromise, 60));
+		socket.emit({ type: "conversation.item.input_audio_transcription.completed", transcript: "문장" });
+		session.close();
+		expect(await session.done).toEqual({ transcribed: 1, skipped: 0 });
 	});
 
 	it("defaults the handshake timeout to 15000 ms", () => {

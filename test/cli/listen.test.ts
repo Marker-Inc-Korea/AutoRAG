@@ -759,6 +759,58 @@ describe.skipIf(!ffmpegAvailable() || process.platform === "win32")(
 			}
 		}, 60_000);
 
+		it("appends the [Korean] translation line and counts translated in realtime mode", async () => {
+			const { ffmpeg } = ffmpegBinaries();
+			const wavDir = mkdtempSync(join(tmpdir(), "listen-realtime-wav-"));
+			tempDirs.push(wavDir);
+			const recording = join(wavDir, "recording.wav");
+			execFileSync(ffmpeg, ["-y", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "1", recording], {
+				stdio: "ignore",
+			});
+			const setup = makeRealtimeWiringSetup(
+				`#!/bin/sh\nexec "${ffmpeg}" -nostdin -i "${recording}" -f s16le -ar 16000 -ac 1 pipe:1\n`,
+			);
+			try {
+				const socket = new RealtimeStubSocket();
+				const translatorCalls: string[] = [];
+				const createTranslator: TranscriptTranslatorFactory = () => async (text) => {
+					translatorCalls.push(text);
+					return "안녕하세요";
+				};
+				const stdout: string[] = [];
+				const outPath = join(setup.docs, "transcript.md");
+				const { ctx } = makeCtx({
+					out: outPath,
+					realtime: true,
+					translate: "Korean",
+					config: setup.configPath,
+				});
+				ctx.json = true;
+				ctx.stdout = (line) => stdout.push(line);
+				const wsFactory = (): WebSocketLike => {
+					queueMicrotask(() => socket.emit({ type: "session.created" }));
+					return socket;
+				};
+				expect(await runListenWithAgentFactory(ctx, noopAgentFactory, createTranslator, { wsFactory })).toBe(0);
+				expect(translatorCalls).toEqual(["hello world"]);
+				expect(readFileSync(outPath, "utf8")).toBe(
+					"# microphone\n\nLive transcript (Model: qwen3-asr-flash-realtime).\n\n[00:00] hello world\n  [Korean] 안녕하세요\n",
+				);
+				expect(JSON.parse(stdout[0]!).translate).toBe("Korean");
+				expect(JSON.parse(stdout[stdout.length - 1]!)).toEqual({
+					ok: true,
+					mode: "listen",
+					stopped: true,
+					transcribed: 1,
+					skipped: 0,
+					translated: 1,
+					indexState: "success",
+				});
+			} finally {
+				setup.restore();
+			}
+		}, 60_000);
+
 		it("surfaces the ffmpeg stderr verbatim and exits 1 when the producer fails", async () => {
 			const setup = makeRealtimeWiringSetup("#!/bin/sh\necho 'ffmpeg stub: capture device busy' >&2\nexit 1\n");
 			try {

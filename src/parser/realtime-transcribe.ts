@@ -230,13 +230,13 @@ export async function openRealtimeSession(opts: RealtimeTranscribeOptions): Prom
 				break;
 			case "sentence": {
 				const text = parsed.transcript.trim();
+				let startSec = parsed.itemId !== undefined ? speechStartSecByItemId.get(parsed.itemId) : undefined;
+				if (parsed.itemId !== undefined) speechStartSecByItemId.delete(parsed.itemId);
 				if (text.length === 0) {
 					skipped += 1;
 					break;
 				}
 				transcribed += 1;
-				let startSec = parsed.itemId !== undefined ? speechStartSecByItemId.get(parsed.itemId) : undefined;
-				if (parsed.itemId !== undefined) speechStartSecByItemId.delete(parsed.itemId);
 				if (startSec === undefined) {
 					startSec = speechStartSec ?? fedBytes / REALTIME_BYTES_PER_SECOND;
 					speechStartSec = undefined;
