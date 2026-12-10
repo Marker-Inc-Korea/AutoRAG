@@ -81,10 +81,12 @@ export function locateChunk(document: string, chunk: string, pages?: ParsedPages
 	const lines = document.split("\n").map((line) => line.trim());
 
 	let found = findUniqueContiguousMatch(lines, wanted);
-	if (found === undefined && wanted.length >= 3 && isGfmTableHeader(wanted[0]!, wanted[1]!)) {
-		found = findUniqueContiguousMatch(lines, wanted.slice(2), (start) =>
+	if (wanted.length >= 3 && wanted[2]!.includes("|") && isGfmTableHeader(wanted[0]!, wanted[1]!)) {
+		const rows = findUniqueContiguousMatch(lines, wanted.slice(2), (start) =>
 			hasEnclosingTableHeader(lines, start, wanted[0]!, wanted[1]!),
 		);
+		if (rows === undefined || (found !== undefined && found.end !== rows.end)) return undefined;
+		found ??= rows;
 	}
 	if (found === undefined) return undefined;
 

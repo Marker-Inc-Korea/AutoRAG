@@ -110,6 +110,12 @@ describe("locateChunk", () => {
 		});
 	});
 
+	it("declines a verbatim first-table match when a later table has the same interior rows", () => {
+		const header = "| A |\n| --- |";
+		const chunk = `${header}\n| x |`;
+		expect(locateChunk(`## A\n${chunk}\n\n## B\n${header}\n| y |\n| x |`, chunk)).toBeUndefined();
+	});
+
 	it("refuses a repeated GFM header when the rows belong to a different header or occur twice", () => {
 		const doc = [
 			"| 구분 | 금액 |",

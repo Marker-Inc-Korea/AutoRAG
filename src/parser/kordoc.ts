@@ -98,7 +98,7 @@ const defaultParse: KordocParseFn = async (bytes, options) => {
 
 export class KordocParser extends Parser {
 	readonly name = "kordoc";
-	readonly version = `${KORDOC_VERSION}+pages2`;
+	readonly version = `${KORDOC_VERSION}+pages3`;
 	readonly extensions: readonly string[];
 
 	readonly #parse: KordocParseFn;

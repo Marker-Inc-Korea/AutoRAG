@@ -154,6 +154,29 @@ describe("alignPages", () => {
 		expect(pages?.spans).toEqual([{ page: 2, lineStart: 3, lineEnd: 3 }]);
 	});
 
+	it.each(["| A |", "| y |"])("does not move a continuation into a later table (%s)", (firstRow) => {
+		const first = "| A |\n| --- |\n| x |";
+		const last = "## B\n| B |\n| --- |\n| y |\n| z |";
+		const missing = `${firstRow}\n| --- |\n${firstRow === "| A |" ? "| y |\n| z |" : "| z |"}`;
+		const pages = [first, missing, last].map((markdown, i) => ({ page: i + 1, markdown }));
+		expect(alignPages(`${first}\n\n${last}`, pages, "layout")?.spans).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 3 },
+			{ page: 3, lineStart: 5, lineEnd: 9 },
+		]);
+	});
+
+	it("withholds a repeated header when both a continuation and a later verbatim table fit", () => {
+		const header = "| A |\n| --- |";
+		const first = `${header}\n| x |`;
+		const last = `## B\n${header}\n| y |`;
+		const doc = `${first}\n| y |\n\n${last}`;
+		const pages = [first, `${header}\n| y |`, last].map((markdown, i) => ({ page: i + 1, markdown }));
+		expect(alignPages(doc, pages, "layout")?.spans).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 3 },
+			{ page: 3, lineStart: 6, lineEnd: 9 },
+		]);
+	});
+
 	it("aligns continued multi-page GFM tables when per-page markdown inserts a synthetic delimiter or repeats the table header", () => {
 		const doc = [
 			"## 제10장 총괄표",
@@ -381,7 +404,7 @@ describe("KordocParser page index", () => {
 	});
 
 	it("changes the parser version so existing mirrors re-parse and gain pages", () => {
-		expect(new KordocParser().version).toMatch(/\+pages2$/u);
+		expect(new KordocParser().version).toMatch(/\+pages3$/u);
 		expect(new PptxParser().version).not.toBe("1");
 	});
 
