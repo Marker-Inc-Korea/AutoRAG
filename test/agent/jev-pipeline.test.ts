@@ -1291,6 +1291,149 @@ describe("Jev query pipeline before the fast answer", () => {
 		);
 	});
 
+	describe("follow-up check and citation relevance run concurrently", () => {
+		/**
+		 * Wraps `inner` and records when the citation-relevance check and the follow-up check start and end.
+		 * The citation verdict is held until the follow-up check has started (or `holdMs` passes), so it can
+		 * only finish after it when both calls are in flight at once; a sequential pipeline makes it wait the
+		 * full `holdMs` and then finish first.
+		 */
+		function timeline(inner: JevBackend, holdMs = 400): { backend: JevBackend; events: string[] } {
+			const events: string[] = [];
+			let followUpStarted: () => void = () => {};
+			const followUpSeen = new Promise<void>((resolve) => {
+				followUpStarted = resolve;
+			});
+			const backend: JevBackend = {
+				name: inner.name,
+				async judge(request) {
+					if (request.questions.some((question) => question.id?.startsWith(CITATION_QUESTION_ID_PREFIX))) {
+						events.push("citation:start");
+						await Promise.race([followUpSeen, new Promise((resolve) => setTimeout(resolve, holdMs))]);
+						const verdict = await inner.judge(request);
+						events.push("citation:end");
+						return verdict;
+					}
+					if (request.questions.some((question) => question.id === FOLLOW_UP_QUESTION_ID)) {
+						events.push("follow_up:start");
+						followUpStarted();
+						const verdict = await inner.judge(request);
+						events.push("follow_up:end");
+						return verdict;
+					}
+					return inner.judge(request);
+				},
+			};
+			return { backend, events };
+		}
+
+		it("starts the follow-up check while citation relevance is still in flight and still ends on the fast answer", async () => {
+			const calls = timeline(jevRouting("local", 0.1, 0.1));
+			const model = fauxModel(fastAnswer("The Q3 budget was approved by Mina Park [e1]."));
+			const agent = agentWith({ model, jev: { backend: calls.backend } });
+			injectMinSync(agent, recordingMinSync().method);
+
+			const response = await agent.searchDocuments("who approved the Q3 budget?");
+
+			expect(calls.events).toContain("follow_up:start");
+			expect(calls.events.indexOf("follow_up:start")).toBeLessThan(calls.events.indexOf("citation:end"));
+			expect(response.answer).toBe("The Q3 budget was approved by Mina Park [1].");
+			expect(response.diagnostics?.some((diagnostic) => diagnostic.code === "follow-up-skipped")).toBe(true);
+		});
+
+		it("records citation diagnostics before follow-up diagnostics even when the follow-up verdict lands first", async () => {
+			const inner = jevRouting("local", 0.1, 0.1, { slack: 0.9 });
+			let followUpEnded: () => void = () => {};
+			const followUpDone = new Promise<void>((resolve) => {
+				followUpEnded = resolve;
+			});
+			const isCitation = (id: string | undefined): boolean => id?.startsWith(CITATION_QUESTION_ID_PREFIX) === true;
+			const backend: JevBackend = {
+				name: inner.name,
+				async judge(request) {
+					if (request.questions.some((question) => isCitation(question.id))) {
+						await Promise.race([followUpDone, new Promise((resolve) => setTimeout(resolve, 400))]);
+						const rest = await inner.judge({
+							...request,
+							questions: request.questions.filter((question) => !isCitation(question.id)),
+						});
+						let next = 0;
+						return {
+							...rest,
+							answers: request.questions.map((question) => {
+								if (!isCitation(question.id)) return rest.answers[next++] ?? { answer: 0 };
+								return { answer: question.question.includes("Moved in May") ? 0.02 : 0.95 };
+							}),
+						};
+					}
+					const verdict = await inner.judge(request);
+					if (request.questions.some((question) => question.id === FOLLOW_UP_QUESTION_ID)) followUpEnded();
+					return verdict;
+				},
+			};
+			const model = fauxModel(fastAnswer("Mina Park approved the Q3 budget [e2]. The office moved in May [e3]."));
+			const agent = agentWith({ model, jev: { backend }, datasourceSkills: [evidenceDatasource()] });
+			injectMinSync(agent, recordingMinSync().method);
+
+			const response = await agent.searchDocuments("who approved the Q3 budget?");
+
+			const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
+			expect(codes).toContain("citation-irrelevant");
+			expect(codes).toContain("follow-up-skipped");
+			expect(codes.indexOf("citation-irrelevant")).toBeLessThan(codes.indexOf("follow-up-skipped"));
+		});
+
+		it("judges the fast answer as the model wrote it, with its [eN] markers and before citation filtering", async () => {
+			const states: string[] = [];
+			const inner = jevRouting("local", 0.1, 0.1);
+			const backend: JevBackend = {
+				name: inner.name,
+				async judge(request) {
+					if (request.questions.some((question) => question.id === FOLLOW_UP_QUESTION_ID)) {
+						states.push(String(request.state));
+					}
+					return inner.judge(request);
+				},
+			};
+			const model = fauxModel(fastAnswer("The Q3 budget was approved by Mina Park [e1]."));
+			const agent = agentWith({ model, jev: { backend } });
+			injectMinSync(agent, recordingMinSync().method);
+
+			await agent.searchDocuments("who approved the Q3 budget?");
+
+			expect(states).toHaveLength(1);
+			expect(states[0]).toContain("First answer:\nThe Q3 budget was approved by Mina Park [e1].");
+			expect(states[0]).not.toContain("Mina Park [1].");
+		});
+
+		it("verifies the fast answer and reports the fallback when the follow-up check itself fails", async () => {
+			const inner = jevRouting("local", 0.1, 0.1);
+			const failing: JevBackend = {
+				name: "follow-up-exploding",
+				async judge(request) {
+					if (request.questions.some((question) => question.id === FOLLOW_UP_QUESTION_ID)) {
+						throw new Error("follow-up backend exploded");
+					}
+					return inner.judge(request);
+				},
+			};
+			const prompts: string[] = [];
+			const model = fauxModel(
+				capture(fastAnswer("The Q3 budget was approved by Mina Park [e1]."), prompts),
+				capture(finalAnswer("Verified: Mina Park approved the Q3 budget."), prompts),
+			);
+			const agent = agentWith({ model, jev: { backend: failing } });
+			injectMinSync(agent, recordingMinSync().method);
+
+			const response = await agent.searchDocuments("who approved the Q3 budget?");
+
+			expect(prompts).toHaveLength(2);
+			expect(response.answer).toBe("Verified: Mina Park approved the Q3 budget.");
+			const fallback = response.diagnostics?.find((diagnostic) => diagnostic.code === "follow-up-check-fallback");
+			expect(fallback?.message).toContain("follow-up backend exploded");
+		});
+	});
+
 	/** Cites the two baseline slack chunks: budget is `e2`, office is `e3`. */
 	function twoEvidenceAnswer(): FauxResponseStep {
 		return finalAnswer("Mina Park approved the Q3 budget [e2]. The office moved in May [e3].");

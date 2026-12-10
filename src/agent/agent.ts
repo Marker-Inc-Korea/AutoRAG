@@ -213,6 +213,7 @@ import { createModelDecompositionCompleter, type DecompositionModel, decomposeQu
 import {
 	type DatasourceCandidate,
 	FALLBACK_QUERY_ROUTE,
+	type FollowUpDecision,
 	needsFollowUp,
 	type PastSearchHint,
 	type QueryRoute,
@@ -3016,6 +3017,16 @@ export class AutoRAGAgent {
 					if (stopped()) return;
 					fastText = finalAnswerText(transcript());
 				}
+				const followUpAnswer = fastText;
+				const followUpCheck =
+					followUpAnswer === undefined || steered()
+						? undefined
+						: this.searchProgress.step(
+								"followup",
+								"Checking whether the first answer needs verification",
+								() => needsFollowUp(this.jevJudge, trimmedQuery, followUpAnswer),
+								(decision) => (decision.followUp ? "verifying" : "final"),
+							);
 				const preliminary = fastText === undefined ? undefined : await this.deriveAnswer(fastText);
 				if (preliminary !== undefined) {
 					emitPreliminary(preliminary);
@@ -3025,13 +3036,7 @@ export class AutoRAGAgent {
 					// this check: an answer that turns out to be final reaches the
 					// caller once, as the complete response.
 					const followUp =
-						steered() ||
-						(await this.searchProgress.step(
-							"followup",
-							"Checking whether the first answer needs verification",
-							() => this.shouldFollowUp(trimmedQuery, preliminary),
-							(needed) => (needed ? "verifying" : "final"),
-						));
+						followUpCheck === undefined ? true : steered() || this.recordFollowUpDecision(await followUpCheck);
 					// The follow-up check is not tied to the session abort, so it
 					// can resolve after the run's timeout fired; stop here rather
 					// than publishing or prompting on behalf of a dead run.
@@ -3432,14 +3437,7 @@ export class AutoRAGAgent {
 		return diagnostics;
 	}
 
-	/**
-	 * Jev check run after the fast answer: does the answer need correction,
-	 * clarification, or further research? "No" ends the run with the fast
-	 * answer as the final answer. When the check fails, the run continues into
-	 * verification.
-	 */
-	private async shouldFollowUp(query: string, fastAnswer: AutoRAGResultsDetails): Promise<boolean> {
-		const decision = await needsFollowUp(this.jevJudge, query, fastAnswer.answer);
+	private recordFollowUpDecision(decision: FollowUpDecision): boolean {
 		if (decision.fallbackReason !== undefined) {
 			this.routingDiagnostics.push({
 				code: "follow-up-check-fallback",
