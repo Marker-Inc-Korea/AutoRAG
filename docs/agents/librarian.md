@@ -214,8 +214,9 @@ no path for `grep`):
   is now, in `grep`, in `read`, and in the semantic search evidence (`retrieval-source-changed`):
   plain text from disk, and PDF, HWP/HWPX, DOCX, XLSX, CSV/TSV, PPTX and EML by parsing the current
   file in memory with the parser `refresh` used. Line numbers and pages are those of the current
-  file. When the current file cannot be re-read (OCR is enabled, the file is in a cloud folder or
-  above the refresh size limit, or the parser or its options changed since the refresh), the result
+  file. When the current file cannot be re-read (a PDF, HWP/HWPX or DOCX while OCR is enabled, a
+  file in a cloud folder or above the refresh size limit, or a parser or parser options that
+  changed since the refresh), the result
   keeps the mirror text and says the source changed since the last refresh.
 - **Falls back to Pi.** A path outside the search folders, or a file with no mirror yet, goes to
   Pi's own `grep`/`read`. When `rg` is not installed the search runs in-process instead.
