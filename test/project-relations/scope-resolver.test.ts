@@ -107,6 +107,30 @@ describe("project scope", () => {
 		expect(current.find((entry) => entry.resource.resourceId === shared.resourceId)?.permittedEvidence).toEqual([]);
 	});
 
+	it("does not treat an unverified fallback context hash as current", async () => {
+		const { workspacePath, repository } = workspace();
+		const { project, observations, member, shared, save } = await seedProject(workspacePath);
+		await save();
+		await repository.setOverride({ projectId: project.projectId, resourceId: shared.resourceId, state: "include" });
+		const result = await repository.resolveProjectScope({
+			projectId: project.projectId,
+			contextVersion: project.contextVersion,
+			contextVerified: false,
+			observations,
+		});
+		expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: "context_unverified" }));
+		expect(result.entries.find((item) => item.resource.resourceId === member.resourceId)).toMatchObject({
+			included: false,
+			freshness: "unverified",
+			permittedEvidence: [],
+		});
+		expect(result.entries.find((item) => item.resource.resourceId === shared.resourceId)).toMatchObject({
+			included: true,
+			freshness: "unverified",
+			permittedEvidence: [],
+		});
+	});
+
 	it("requires current observations of every resource backing a valid verdict", async () => {
 		const { workspacePath } = workspace();
 		const { member, copy, observations, decision, save, scope } = await seedProject(workspacePath);

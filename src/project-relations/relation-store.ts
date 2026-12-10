@@ -5,7 +5,7 @@ import { z } from "zod";
 import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts";
 import { isRetryableRenameError, renameWithRetry } from "../mirror/atomic-write.ts";
 import { resourceSchema, versionSchema } from "./resource-registry.ts";
-import { type AutoDecision, type Project, RELATION_TYPES, type Resource } from "./types.ts";
+import { type AutoDecision, type InvalidEvidence, type Project, RELATION_TYPES, type Resource } from "./types.ts";
 import { createContextVersion } from "./versions.ts";
 
 const SCHEMA_VERSION = 1;
@@ -54,7 +54,15 @@ const evidenceSchema = z.discriminatedUnion("status", [
 		status: z.literal("invalid"),
 		excerptId: z.string(),
 		quote: z.string(),
-		code: z.enum(["unknown_excerpt", "quote_not_found", "empty_quote", "version_mismatch"]),
+		code: z.custom<InvalidEvidence["code"]>(
+			(code) =>
+				code === "unknown_excerpt" ||
+				code === "quote_not_found" ||
+				code === "empty_quote" ||
+				code === "version_mismatch" ||
+				code === "resource_mismatch",
+			"Unsupported invalid evidence code",
+		),
 		message: identifier,
 	}),
 ]);
@@ -70,6 +78,16 @@ export const decisionSchema = z.strictObject({
 	contextVersion: versionSchema,
 	judgedAt: identifier,
 	model: z.strictObject({ provider: identifier, modelId: identifier }),
+	diagnostics: z
+		.array(
+			z.strictObject({
+				severity: z.enum(["info", "warning", "error"]),
+				code: identifier,
+				message: z.string(),
+				resourceId: identifier.optional(),
+			}),
+		)
+		.optional(),
 });
 
 const stateSchema = z.strictObject({

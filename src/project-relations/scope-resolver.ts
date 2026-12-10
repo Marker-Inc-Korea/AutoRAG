@@ -103,6 +103,7 @@ export function resolveScope(
 	snapshot: ProjectSnapshot,
 	contextVersion: ContextVersion,
 	observed: readonly ResourceObservation[],
+	contextVerified = true,
 ): ProjectScope {
 	const { project } = snapshot;
 	const resources = new Map(snapshot.resources.map((item) => [item.resourceId, item]));
@@ -122,6 +123,14 @@ export function resolveScope(
 			code: "context_stale",
 			severity: "warning",
 			message: `Project context changed for ${project.projectId}`,
+		});
+	}
+	if (!contextVerified) {
+		contextFreshness = leastFresh(contextFreshness, "unverified");
+		diagnostics.push({
+			code: "context_unverified",
+			severity: "warning",
+			message: `The caller could not verify the current context for ${project.projectId}`,
 		});
 	}
 	const anchors = new Map<string, Freshness>();

@@ -1,5 +1,10 @@
 import { isAbsolute, join, resolve } from "node:path";
-import type { RelationsRepositoryFactory, SetOverrideInput } from "./ports.ts";
+import type {
+	RelationsRepositoryFactory,
+	ResolveProjectScopeInput,
+	SetOverrideInput,
+	WorkspaceInput,
+} from "./ports.ts";
 import {
 	decisionSchema,
 	projectSchema,
@@ -60,7 +65,7 @@ function applyOverride(state: RelationState, input: SetOverrideInput): Override 
 	return override;
 }
 
-export const createRelationsRepository: RelationsRepositoryFactory = ({ workspacePath }) => {
+export const createRelationsRepository = (({ workspacePath }: WorkspaceInput) => {
 	if (!isAbsolute(workspacePath) || resolve(workspacePath) !== workspacePath) {
 		throw new Error(`Expected a lexically resolved absolute workspace path: ${workspacePath}`);
 	}
@@ -79,6 +84,7 @@ export const createRelationsRepository: RelationsRepositoryFactory = ({ workspac
 				else state.projects[index] = project;
 			}),
 		listProjects: async () => store.read().projects,
+		listResources: async () => store.read().resources,
 		readProjectSnapshot,
 		saveAutoDecisions: async ({ projectId, contextVersion, decisions }) =>
 			store.update((state) => {
@@ -107,7 +113,12 @@ export const createRelationsRepository: RelationsRepositoryFactory = ({ workspac
 				return { savedCount: batch.size };
 			}),
 		setOverride: async (input) => store.update((state) => applyOverride(state, input)),
-		resolveProjectScope: async ({ projectId, contextVersion, observations }) =>
-			resolveScope(await readProjectSnapshot(projectId), contextVersion, observations),
+		resolveProjectScope: async ({
+			projectId,
+			contextVersion,
+			contextVerified,
+			observations,
+		}: ResolveProjectScopeInput & { readonly contextVerified?: boolean }) =>
+			resolveScope(await readProjectSnapshot(projectId), contextVersion, observations, contextVerified),
 	};
-};
+}) satisfies RelationsRepositoryFactory;

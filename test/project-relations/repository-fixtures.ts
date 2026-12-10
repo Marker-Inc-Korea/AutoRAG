@@ -116,7 +116,12 @@ export async function seedProject(workspacePath: string) {
 	const save = (batch = decisions, contextVersion = project.contextVersion) =>
 		repository.saveAutoDecisions({ projectId: project.projectId, contextVersion, decisions: batch });
 	const scope = (current: readonly ResourceObservation[] = observations, contextVersion = project.contextVersion) =>
-		repository.resolveProjectScope({ projectId: project.projectId, contextVersion, observations: current });
+		repository.resolveProjectScope({
+			projectId: project.projectId,
+			contextVersion,
+			contextVerified: true,
+			observations: current,
+		});
 	return {
 		repository,
 		project,

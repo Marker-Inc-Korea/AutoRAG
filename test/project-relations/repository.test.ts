@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createRelationsRepository } from "../../src/project-relations/repository.ts";
-import type { AutoDecision } from "../../src/project-relations/types.ts";
+import type { AutoDecision, InvalidEvidence } from "../../src/project-relations/types.ts";
 import { createContextVersion } from "../../src/project-relations/versions.ts";
 import { seedProject, useWorkspace, version } from "./repository-fixtures.ts";
 
@@ -124,6 +124,38 @@ describe("project relations repository", () => {
 		await expect(
 			repository.setOverride({ projectId: "unknown", resourceId: member.resourceId, state: "include" }),
 		).rejects.toThrow();
+	});
+
+	it("supports workspace resource lookup and the revised decision diagnostics", async () => {
+		const { workspacePath, repository } = workspace();
+		const { project, member, copy, decision, save } = await seedProject(workspacePath);
+		const diagnostic = {
+			code: "relations-evidence-resource-mismatch",
+			severity: "warning",
+			message: "Fixture provenance inconsistency",
+		} as const;
+		const checked = {
+			...decision(
+				member,
+				"member",
+				[
+					{
+						status: "invalid",
+						code: "resource_mismatch" as InvalidEvidence["code"],
+						excerptId: "reference",
+						quote: "quote",
+						message: diagnostic.message,
+					},
+				],
+				"invalid",
+			),
+			diagnostics: [diagnostic],
+		};
+		await save([checked]);
+		expect(await repository.listResources()).toContainEqual(copy);
+		const snapshot = await repository.readProjectSnapshot(project.projectId);
+		expect(snapshot.resources).not.toContainEqual(copy);
+		expect(snapshot.autoDecisions).toEqual([checked]);
 	});
 
 	it("validates the lead's project identity and anchor references", async () => {
