@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { executeWebSearch } from "../../src/web/search/index.ts";
 import { modelNativeAuthFromAgentModel, resolveModelNativeCredential } from "../../src/web/search/model-auth.ts";
 import { clearRegisteredSearchProviders, registerSearchProvider } from "../../src/web/search/provider.ts";
+import { AlibabaProvider } from "../../src/web/search/providers/alibaba.ts";
 import { AnthropicProvider } from "../../src/web/search/providers/anthropic.ts";
 import type { FetchImpl } from "../../src/web/search/providers/base.ts";
 import { CodexProvider } from "../../src/web/search/providers/codex.ts";
@@ -25,6 +26,9 @@ const MODEL_ENV_NAMES = [
 	"GEMINI_API_KEY",
 	"GOOGLE_API_KEY",
 	"XAI_API_KEY",
+	"ALIBABA_API_KEY",
+	"DASHSCOPE_API_KEY",
+	"ALIBABA_BASE_URL",
 ] as const;
 const originalEnv = Object.fromEntries(MODEL_ENV_NAMES.map((name) => [name, process.env[name]]));
 
@@ -82,6 +86,13 @@ describe("chain order: credential-reusing and healthy keyless providers lead", (
 				expect(indexOf(healthy), `${healthy} must precede ${flaky}`).toBeLessThan(indexOf(flaky));
 			}
 		}
+	});
+
+	it("places alibaba in the model-native group ahead of parallel", () => {
+		expect(isSearchProviderId("alibaba")).toBe(true);
+		expect(indexOf("xai")).toBeLessThan(indexOf("alibaba"));
+		expect(indexOf("alibaba")).toBeLessThan(indexOf("parallel"));
+		expect(indexOf("alibaba")).toBeLessThan(indexOf("duckduckgo"));
 	});
 
 	it("keeps the public fan-out last and a configured SearXNG ahead of the scrapers", () => {
@@ -525,5 +536,96 @@ describe("XaiProvider (xAI Responses web_search)", () => {
 		expect(response.sources.map((source) => source.url)).toContain("https://x.example/");
 		expect(calls[0]?.url).toContain("api.x.ai");
 		expect(new Headers(calls[0]?.init?.headers).get("authorization")).toBe("Bearer xai-env");
+	});
+});
+
+describe("AlibabaProvider (Alibaba Model Studio Responses web_search)", () => {
+	it("is unavailable without credentials and available with either env key or injected auth", () => {
+		expect(new AlibabaProvider().isAvailable()).toBe(false);
+		process.env.ALIBABA_API_KEY = "sk-alibaba-env";
+		expect(new AlibabaProvider().isAvailable()).toBe(true);
+		delete process.env.ALIBABA_API_KEY;
+		process.env.DASHSCOPE_API_KEY = "sk-dashscope-env";
+		expect(new AlibabaProvider().isAvailable()).toBe(true);
+		delete process.env.DASHSCOPE_API_KEY;
+		expect(new AlibabaProvider().isAvailable({ modelAuth: { provider: "dashscope", apiKey: "sk-injected" } })).toBe(
+			true,
+		);
+		expect(new AlibabaProvider().isAvailable({ modelAuth: { provider: "alibaba", apiKey: "sk-injected" } })).toBe(
+			true,
+		);
+	});
+
+	it("calls <base>/responses with web_search and maps url-only sources with dedup", async () => {
+		process.env.DASHSCOPE_API_KEY = "sk-dashscope-env";
+		const { fetch: fetchImpl, calls } = stubFetchJson({
+			id: "resp_1",
+			model: "qwen4-max",
+			output: [
+				{
+					type: "web_search_call",
+					action: {
+						type: "search",
+						query: "latest stable Bun version",
+						sources: [
+							{ type: "url", url: "https://bun.com/blog" },
+							{ type: "url", url: "https://bun.com/blog" },
+							{ type: "url", url: "https://github.com/oven-sh/bun/releases" },
+						],
+					},
+				},
+				{
+					type: "message",
+					role: "assistant",
+					content: [{ type: "output_text", text: "Bun answer", annotations: [] }],
+				},
+			],
+			usage: { input_tokens: 2177, output_tokens: 275, total_tokens: 2452 },
+		});
+		const response = await new AlibabaProvider().search({ query: "latest stable Bun version", fetch: fetchImpl });
+		expect(response.provider).toBe("alibaba");
+		expect(response.authMode).toBe("api_key");
+		expect(response.answer).toBe("Bun answer");
+		expect(response.sources).toEqual([
+			{ title: "https://bun.com/blog", url: "https://bun.com/blog" },
+			{ title: "https://github.com/oven-sh/bun/releases", url: "https://github.com/oven-sh/bun/releases" },
+		]);
+		expect(response.searchQueries).toEqual(["latest stable Bun version"]);
+		expect(calls[0]?.url).toBe("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/responses");
+		expect(new Headers(calls[0]?.init?.headers).get("authorization")).toBe("Bearer sk-dashscope-env");
+		const body = JSON.parse(String(calls[0]?.init?.body)) as {
+			tools?: Array<{ type?: string }>;
+			include?: string[];
+		};
+		expect(body.tools?.[0]?.type).toBe("web_search");
+		expect(body.include).toContain("web_search_call.action.sources");
+	});
+
+	it("prefers the injected credential baseUrl over ALIBABA_BASE_URL", async () => {
+		process.env.ALIBABA_API_KEY = "sk-alibaba-env";
+		process.env.ALIBABA_BASE_URL = "https://env.example/v1/";
+		const { fetch: fetchImpl, calls } = stubFetchJson({ output: [] });
+		await new AlibabaProvider().search({
+			query: "q",
+			fetch: fetchImpl,
+			modelAuth: { provider: "alibaba", apiKey: "sk-injected", baseUrl: "https://gateway.example/v1/" },
+		});
+		expect(calls[0]?.url).toBe("https://gateway.example/v1/responses");
+		expect(new Headers(calls[0]?.init?.headers).get("authorization")).toBe("Bearer sk-injected");
+	});
+
+	it("uses ALIBABA_BASE_URL when no credential baseUrl is injected", async () => {
+		process.env.DASHSCOPE_API_KEY = "sk-dashscope-env";
+		process.env.ALIBABA_BASE_URL = "https://env.example/v1/";
+		const { fetch: fetchImpl, calls } = stubFetchJson({ output: [] });
+		await new AlibabaProvider().search({ query: "q", fetch: fetchImpl });
+		expect(calls[0]?.url).toBe("https://env.example/v1/responses");
+	});
+
+	it("falls back to the international DashScope base URL when nothing is configured", async () => {
+		process.env.ALIBABA_API_KEY = "sk-alibaba-env";
+		const { fetch: fetchImpl, calls } = stubFetchJson({ output: [] });
+		await new AlibabaProvider().search({ query: "q", fetch: fetchImpl });
+		expect(calls[0]?.url).toBe("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/responses");
 	});
 });

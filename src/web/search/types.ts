@@ -27,6 +27,12 @@ export const SEARCH_PROVIDER_OPTIONS = [
 		description: "xAI Responses web_search via the agent's xAI model credentials (XAI_API_KEY)",
 	},
 	{
+		value: "alibaba",
+		label: "Alibaba",
+		description:
+			"Alibaba Model Studio Responses web_search via the agent's Alibaba model credentials (ALIBABA_API_KEY/DASHSCOPE_API_KEY)",
+	},
+	{
 		value: "parallel",
 		label: "Parallel",
 		description: "Parallel's keyless web search MCP endpoint; no key or signup required",

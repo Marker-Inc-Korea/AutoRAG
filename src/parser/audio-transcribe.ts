@@ -3,6 +3,12 @@ import { basename, extname } from "node:path";
 import { DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID, normalizeBaseUrl } from "../cloud/config.ts";
 import { type EnsureDaemonOptions, ensureInlDaemon, type InlDaemon } from "../embedding/daemon.ts";
 import { ffmpegBinaries } from "../minsync/media-support.ts";
+import {
+	ALIBABA_API_KEY_ENV,
+	ALIBABA_BASE_URL_ENV,
+	ALIBABA_DEFAULT_BASE_URL,
+	DASHSCOPE_API_KEY_ENV,
+} from "../providers/alibaba.ts";
 import { ParseError } from "./errors.ts";
 import { mediaKindOfPath, STANDALONE_AUDIO_EXTENSIONS, STANDALONE_VIDEO_EXTENSIONS } from "./media-metadata.ts";
 import { type ParseInput, type ParseOutput, Parser } from "./types.ts";
@@ -17,6 +23,8 @@ export const DEFAULT_LOCAL_AUDIO_IDLE_TIMEOUT_SEC = 300;
 export const DEFAULT_AUDIO_MAX_DURATION_SEC = 14_400;
 export const DEFAULT_AUDIO_SEGMENT_CONCURRENCY = 3;
 export const DEFAULT_AUDIO_HTTP_TIMEOUT_MS = 120_000;
+export const DEFAULT_ALIBABA_AUDIO_TRANSCRIPTION_MODEL = "qwen3.8-omni-flash";
+export const DEFAULT_ALIBABA_AUDIO_MAX_CHUNK_SEC = 60;
 
 export interface AudioTranscriptionModelSpec {
 	readonly provider: string;
@@ -28,8 +36,12 @@ export interface AudioTranscriptionProviderSpec {
 	readonly id: string;
 	readonly defaultBaseUrl: string;
 	readonly defaultApiKeyEnv?: string;
+	readonly fallbackApiKeyEnv?: string;
+	readonly baseUrlEnv?: string;
 	readonly requiresApiKey?: boolean;
 	readonly sendZdr?: boolean;
+	readonly protocol?: "audio-transcriptions" | "chat-input-audio";
+	readonly defaultMaxChunkSec?: number;
 	readonly models: readonly AudioTranscriptionModelSpec[];
 }
 
@@ -109,6 +121,16 @@ export const AUDIO_TRANSCRIPTION_PROVIDERS: Readonly<Record<string, AudioTranscr
 			{ provider: "mistral", id: "voxtral-mini-latest", label: "Voxtral Mini Transcribe" },
 			{ provider: "mistral", id: "voxtral-small-latest", label: "Voxtral Small Transcribe" },
 		],
+	},
+	alibaba: {
+		id: "alibaba",
+		defaultBaseUrl: ALIBABA_DEFAULT_BASE_URL,
+		defaultApiKeyEnv: ALIBABA_API_KEY_ENV,
+		fallbackApiKeyEnv: DASHSCOPE_API_KEY_ENV,
+		baseUrlEnv: ALIBABA_BASE_URL_ENV,
+		protocol: "chat-input-audio",
+		defaultMaxChunkSec: DEFAULT_ALIBABA_AUDIO_MAX_CHUNK_SEC,
+		models: [{ provider: "alibaba", id: DEFAULT_ALIBABA_AUDIO_TRANSCRIPTION_MODEL, label: "Qwen3.8 Omni Flash" }],
 	},
 };
 
@@ -511,6 +533,73 @@ export function createHttpAudioTranscriber(options: HttpAudioTranscriberOptions)
 					? payload.usage.seconds
 					: undefined;
 		return { text, ...(durationSec !== undefined ? { durationSec } : {}) };
+	};
+}
+
+export interface ChatAudioTranscriberOptions {
+	readonly baseUrl: string;
+	readonly apiKey?: string;
+	readonly model?: string;
+	readonly timeoutMs?: number;
+	readonly fetchImpl?: typeof fetch;
+}
+
+export function createChatAudioTranscriber(options: ChatAudioTranscriberOptions): AudioTranscriber {
+	const baseUrl = normalizeBaseUrl(options.baseUrl);
+	const model = options.model ?? DEFAULT_ALIBABA_AUDIO_TRANSCRIPTION_MODEL;
+	const timeoutMs = options.timeoutMs ?? DEFAULT_AUDIO_HTTP_TIMEOUT_MS;
+	const doFetch = options.fetchImpl ?? fetch;
+
+	return async (input: AudioTranscriberInput): Promise<AudioTranscriberOutput> => {
+		const base64 = Buffer.from(input.audio).toString("base64");
+		const language = input.language?.trim();
+		const instruction =
+			language !== undefined && language !== ""
+				? `Transcribe the audio verbatim in ${language}. Output only the transcribed text, without explanations, labels, or timestamps.`
+				: "Transcribe the audio verbatim. Output only the transcribed text, without explanations, labels, or timestamps.";
+		const body = {
+			model,
+			enable_thinking: false,
+			messages: [
+				{
+					role: "user",
+					content: [
+						{
+							type: "input_audio",
+							input_audio: { data: `data:${input.mimeType};base64,${base64}`, format: "wav" },
+						},
+						{ type: "text", text: instruction },
+					],
+				},
+			],
+		};
+
+		const timeoutSignal = AbortSignal.timeout(timeoutMs);
+		const signal = input.signal ? AbortSignal.any([input.signal, timeoutSignal]) : timeoutSignal;
+		const headers: Record<string, string> = { "Content-Type": "application/json" };
+		if (options.apiKey !== undefined && options.apiKey.trim() !== "") {
+			headers.Authorization = `Bearer ${options.apiKey}`;
+		}
+		const response = await doFetch(`${baseUrl}/chat/completions`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify(body),
+			signal,
+		});
+		if (!response.ok) {
+			const detail = await response.text().catch(() => "");
+			throw new Error(`Audio transcription failed (HTTP ${response.status}): ${detail.slice(0, 300)}`);
+		}
+		const payload = (await response.json()) as {
+			readonly choices?: readonly { readonly message?: { readonly content?: unknown } }[];
+		};
+		const content = payload.choices?.[0]?.message?.content;
+		if (typeof content !== "string") {
+			throw new Error(
+				"Audio transcription failed: malformed transcription response (expected choices[0].message.content to be a string).",
+			);
+		}
+		return { text: content.trim() };
 	};
 }
 

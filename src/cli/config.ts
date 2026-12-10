@@ -6,6 +6,7 @@ import { findEnvKeys, getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AutoRAGAgentOptions, AutoRAGRefreshLimits, AutoRAGRetrievalLimits } from "../agent/agent.ts";
 import type { AudioParseAgentOptions } from "../agent/audio-parse-runtime.ts";
+import { DECISION_PROVIDER_DEFAULT_MODELS } from "../agent/decision-backends.ts";
 import {
 	IMAGE_GENERATION_QUALITIES,
 	type ImageGenerationConfig,
@@ -58,6 +59,7 @@ import {
 } from "../minsync/index.ts";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
 import {
+	audioTranscriptionProviderSpec,
 	DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
 	LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
 } from "../parser/audio-transcribe.ts";
@@ -65,6 +67,7 @@ import { configureSecretRedaction, type SecretRedactionSettings } from "../priva
 import {
 	OPENROUTER_PROVIDER_ID,
 	refreshOpenRouterCatalog,
+	registerAlibabaProvider,
 	registerOpenRouterDynamicCatalog,
 	registerUpstageProvider,
 } from "../providers/index.ts";
@@ -1839,7 +1842,9 @@ export function normalizeAudioParseConfig(raw: unknown, path = "audioParse"): Au
 	const defaultModel =
 		provider === LOCAL_AUDIO_TRANSCRIPTION_PROVIDER
 			? DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL
-			: DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID;
+			: provider === undefined
+				? DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID
+				: (audioTranscriptionProviderSpec(provider)?.models[0]?.id ?? DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID);
 	const model =
 		obj.model === undefined
 			? defaultModel
@@ -2381,6 +2386,7 @@ function getModelRuntime(agentDir: string): Promise<ModelRuntime> {
 			});
 			await registerOpenRouterDynamicCatalog(envRuntime);
 			await registerUpstageProvider(envRuntime);
+			await registerAlibabaProvider(envRuntime);
 			return envRuntime;
 		}
 		const runtime = await ModelRuntime.create({
@@ -2394,6 +2400,7 @@ function getModelRuntime(agentDir: string): Promise<ModelRuntime> {
 		await registerDazziProvider(runtime);
 		await registerOpenRouterDynamicCatalog(runtime);
 		await registerUpstageProvider(runtime);
+		await registerAlibabaProvider(runtime);
 		return runtime;
 	})();
 	modelRuntimeCache.set(cacheKey, created);
@@ -2978,8 +2985,19 @@ export function writeDefaultConfig(
 	if (partial.rerank !== undefined) full.rerank = partial.rerank;
 	// Jev routing and question decomposition are on by default; new configs
 	// spell the defaults out so they are visible and editable.
-	full.jev = partial.jev ?? { backend: defaultJevBackend() };
-	full.queryDecomposition = partial.queryDecomposition ?? { model: defaultQueryDecompositionModel() };
+	const sessionModelDefaults =
+		partial.model !== undefined &&
+		!Object.hasOwn(DECISION_PROVIDER_DEFAULT_MODELS, partial.model.provider) &&
+		partial.model.provider !== DAZZI_PROVIDER_ID &&
+		defaultJevBackend() === "openrouter";
+	full.jev =
+		partial.jev ??
+		(sessionModelDefaults
+			? { backend: SLLM_BACKEND, sllm: { model: partial.model } }
+			: { backend: defaultJevBackend() });
+	full.queryDecomposition =
+		partial.queryDecomposition ??
+		(sessionModelDefaults ? { model: partial.model } : { model: defaultQueryDecompositionModel() });
 	mkdirSync(dirname(path), { recursive: true });
 	const contents = `${JSON.stringify(full, null, 2)}\n`;
 	const lock = acquireConfigWriteLock(path);

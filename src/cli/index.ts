@@ -34,6 +34,8 @@ const BOOLEAN_FLAGS = new Set([
 	"draft",
 	"logout",
 	"no-browser",
+	"no-index",
+	"realtime",
 	"sync-hister",
 ]);
 const VALUE_FLAGS = new Set([
@@ -85,6 +87,11 @@ const VALUE_FLAGS = new Set([
 	"connection",
 	"email",
 	"client-json",
+	"out",
+	"file",
+	"segment-sec",
+	"mic-device",
+	"translate",
 ]);
 
 const COMMANDS = [
@@ -98,6 +105,7 @@ const COMMANDS = [
 	"ltr",
 	"index",
 	"watch",
+	"listen",
 	"health",
 	"duplicates",
 	"tui",
@@ -128,6 +136,7 @@ Commands:
                        (--search-paths a,b  --workspace DIR  --profile ID  --format json)
   refresh              Refresh every configured index; --method narrows the run
   watch                Watch configured roots (or --once for cron/poll tick)
+  listen               Transcribe the microphone or a recording into a live transcript (--out FILE)
   status               Show corpus freshness and index health
   search <query>       Search and curate documents (requires a configured model)
   evidence <session>   Show persisted source/chunk evidence (--result N)
@@ -176,6 +185,13 @@ Global flags:
   --power <any|ac>     For watch: with ac, index only while plugged in (overrides refresh.schedule.power)
   --window <HH:MM-HH:MM>    For watch: index only inside this local-time window (repeatable)
   --days <csv>         For watch: index only on these weekdays (mon,tue,...)
+  --out <file.md>      For listen: transcript markdown to create/append (under a search path)
+  --file <recording>   For listen: recording file to transcribe (default: microphone)
+  --mic-device <name>  For listen: microphone device name/index (default system mic)
+  --segment-sec <n>    For listen: segment seconds, 5-60 (default 15)
+  --realtime           For listen: stream the microphone sentence-by-sentence (alibaba provider only)
+  --translate <lang>   For listen: append a translation line under each transcript line (alibaba provider only)
+  --no-index           For listen: skip the built-in index refresh while transcribing
   --method <csv>       For refresh/index: minsync,parsed,datasources,lightfind,all
   --skip-probes        For health: skip the network completion probe (auth checks still run)
   --timeout-ms <n>     For health: per-probe timeout in ms (default 10000)
@@ -282,6 +298,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		case "watch": {
 			const { runWatch } = await import("./commands/watch.ts");
 			return runWatch(ctx);
+		}
+		case "listen": {
+			const { runListen } = await import("./commands/listen.ts");
+			return runListen(ctx);
 		}
 		case "health": {
 			const { runHealth } = await import("./commands/health.ts");

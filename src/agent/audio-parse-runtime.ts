@@ -4,6 +4,7 @@ import {
 	type AudioTranscriptionParserOptions,
 	type AudioVadOptions,
 	audioTranscriptionProviderSpec,
+	createChatAudioTranscriber,
 	createHttpAudioTranscriber,
 	createLocalInlAudioTranscriber,
 	DEFAULT_LOCAL_AUDIO_CONCURRENCY,
@@ -92,9 +93,12 @@ export function resolveAudioParserOptions(params: {
 	} else {
 		const spec = audioTranscriptionProviderSpec(explicitProvider);
 		provider = explicitProvider;
-		const keyEnv = cfg.apiKeyEnv ?? spec?.defaultApiKeyEnv;
-		apiKey = keyEnv ? env[keyEnv] : undefined;
-		baseUrl = cfg.baseUrl ?? spec?.defaultBaseUrl ?? "";
+		const keyEnvNames = cfg.apiKeyEnv
+			? [cfg.apiKeyEnv]
+			: [spec?.defaultApiKeyEnv, spec?.fallbackApiKeyEnv].filter((name): name is string => name !== undefined);
+		apiKey = keyEnvNames.map((name) => env[name]).find((value) => value !== undefined && value !== "");
+		const envBaseUrl = spec?.baseUrlEnv ? env[spec.baseUrlEnv] : undefined;
+		baseUrl = cfg.baseUrl ?? (envBaseUrl || undefined) ?? spec?.defaultBaseUrl ?? "";
 		sendZdr = spec?.sendZdr === true;
 	}
 
@@ -103,7 +107,8 @@ export function resolveAudioParserOptions(params: {
 	}
 	if (!apiKey) {
 		const spec = audioTranscriptionProviderSpec(provider);
-		const keyEnv = cfg.apiKeyEnv ?? spec?.defaultApiKeyEnv;
+		const keyEnv =
+			cfg.apiKeyEnv ?? ([spec?.defaultApiKeyEnv, spec?.fallbackApiKeyEnv].filter(Boolean).join(" or ") || undefined);
 		throw new Error(
 			provider === "dazzi"
 				? "audioParse requires Dazzi Models sign-in (/login) or an OpenRouter API key (OPENROUTER_API_KEY)."
@@ -111,22 +116,25 @@ export function resolveAudioParserOptions(params: {
 		);
 	}
 
-	const providerDefaultModel = audioTranscriptionProviderSpec(provider)?.models[0]?.id;
-	const model = cfg.model ?? providerDefaultModel ?? DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID;
+	const providerSpec = audioTranscriptionProviderSpec(provider);
+	const model = cfg.model ?? providerSpec?.models[0]?.id ?? DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID;
 
-	const transcriber = createHttpAudioTranscriber({
-		baseUrl,
-		apiKey,
-		model,
-		sendZdr,
-	});
+	const transcriber =
+		providerSpec?.protocol === "chat-input-audio"
+			? createChatAudioTranscriber({ baseUrl, apiKey, model })
+			: createHttpAudioTranscriber({ baseUrl, apiKey, model, sendZdr });
+
+	const vad =
+		providerSpec?.defaultMaxChunkSec !== undefined
+			? { ...cfg.vad, maxChunkSec: cfg.vad?.maxChunkSec ?? providerSpec.defaultMaxChunkSec }
+			: cfg.vad;
 
 	return {
 		transcriber,
 		model,
 		...(cfg.language !== undefined ? { language: cfg.language } : {}),
 		...(cfg.includeVideo !== undefined ? { includeVideo: cfg.includeVideo } : {}),
-		...(cfg.vad !== undefined ? { vad: cfg.vad } : {}),
+		...(vad !== undefined ? { vad } : {}),
 		...(cfg.concurrency !== undefined ? { concurrency: cfg.concurrency } : {}),
 		...(cfg.maxDurationSec !== undefined ? { maxDurationSec: cfg.maxDurationSec } : {}),
 		env,

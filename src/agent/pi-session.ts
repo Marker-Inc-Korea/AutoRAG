@@ -25,7 +25,11 @@ import type { TSchema } from "typebox";
 import { PROVIDER_ID as DAZZI_PROVIDER_ID } from "../cloud/config.ts";
 import { registerDazziProvider } from "../cloud/provider.ts";
 import { redactMessages, redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
-import { registerOpenRouterDynamicCatalog, registerUpstageProvider } from "../providers/index.ts";
+import {
+	registerAlibabaProvider,
+	registerOpenRouterDynamicCatalog,
+	registerUpstageProvider,
+} from "../providers/index.ts";
 import { createContextTokenGuardedTransform, withBoundedOutput } from "./context-token-guard.ts";
 import { runtimeContextAddendum } from "./environment-prompt.ts";
 import { registerIntentTracing } from "./intent-tracing.ts";
@@ -320,6 +324,7 @@ export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): 
 	await registerDazziProvider(modelRuntime);
 	await registerOpenRouterDynamicCatalog(modelRuntime);
 	await registerUpstageProvider(modelRuntime);
+	await registerAlibabaProvider(modelRuntime);
 	await configureModelRuntime(modelRuntime, options.model, options.apiKey, options.providerApiKeys);
 	const customTools = [...options.customTools];
 	const extensionToolNames = [...(options.extensionToolNames ?? [])];
@@ -393,6 +398,7 @@ export async function createAutoRAGPiInteractiveRuntime(
 	await registerDazziProvider(modelRuntime);
 	await registerOpenRouterDynamicCatalog(modelRuntime);
 	await registerUpstageProvider(modelRuntime);
+	await registerAlibabaProvider(modelRuntime);
 	await configureModelRuntime(modelRuntime, options.model, options.apiKey, options.providerApiKeys);
 	const sessionManager = options.sessionPath
 		? SessionManager.open(options.sessionPath, options.sessionDir, options.cwd)

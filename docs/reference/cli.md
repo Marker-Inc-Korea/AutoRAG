@@ -276,6 +276,50 @@ Keeps the parsed mirror and MinSync indexes current. With no flags it runs a lon
 
 Defaults come from config `refresh.schedule` (`{ power, windows, days }`); flags override it. A `--once` tick skipped by the schedule exits `0` with `skipped: true`. An explicit `autorag refresh` is never gated. SIGINT/SIGTERM stop a `--once` tick with `130`/`143`; the long-running watch handles its own signals and exits `0`.
 
+## listen
+
+```text
+autorag listen --out <file.md> [--file <recording> | --mic-device <name>] [--realtime] [--translate <lang>] [flags]
+```
+
+Transcribes speech segment by segment. By default it captures the system microphone; `--file` transcribes a recording instead. ffmpeg splits the input into fixed-length 16 kHz mono WAV segments in a temp folder, and each completed segment is transcribed by the configured `audioParse` provider, appending `[mm:ss] sentence` lines to `--out`. Microphone mode runs until interrupted; file mode runs until the recording ends. Audio is sent to the transcription provider, which is remote unless a local provider is configured.
+
+Microphone capture uses `-f avfoundation` on macOS, `-f pulse` on Linux, and `-f dshow` on Windows. Only macOS has been verified on real hardware; the Linux and Windows input arguments are provided but unverified. `--mic-device` overrides the input device (name or index); on Windows a device name is required. `--file` and `--mic-device` are mutually exclusive and combining them exits `2`.
+
+Requires the `audioParse` config block to be configured and enabled; when it is missing or disabled the command exits `2`. `--out` must live under one of the configured search paths so the transcript itself stays indexable; otherwise the command exits `2`. `--file` and `--out` must be different files (the same path, or hardlinks/symlinks to the same file, are rejected with exit `2`) so the transcript never overwrites the recording. When the output file does not exist it is created with a `# <source name>` header (the output document name, or the microphone device) naming the transcription model; existing files are appended to.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--out <file.md>` | path | required | Transcript markdown file to create or append (under a search path) |
+| `--file <recording>` | path | microphone | Recording file to transcribe instead of the microphone |
+| `--mic-device <name>` | string | system default | Microphone device name or index (Windows requires it) |
+| `--segment-sec <n>` | integer 5–60 | `15` | Segment length in seconds |
+| `--realtime` | flag | off | Stream microphone PCM to the Model Studio realtime WebSocket (sentence-level, `alibaba` provider only) |
+| `--translate <lang>` | string | off | Append a translation line under each transcript line (`qwen-mt-flash`, `alibaba` provider only) |
+| `--no-index` | flag | off | Skip the built-in index refresh while transcribing |
+
+Indexing is built in: `listen` starts the same watch-refresh path that `autorag watch` uses (1500 ms debounce), so transcript appends become searchable without running a separate `watch`. The initial refresh runs asynchronously and never blocks transcription; refresh failures are contained by the watch path and do not stop the run. `--no-index` disables the built-in refresh; running `autorag watch` alongside remains optional. On shutdown (including SIGINT/SIGTERM and error exits) `listen` stops ffmpeg first, then awaits one final refresh before stopping the watch handle, so the microphone is released before indexing and the last appended lines are indexed even when the debounced refresh had not fired yet; a failing final refresh is reported verbatim on stderr without changing the exit code or the transcription counters. This final refresh runs once regardless of the `refresh.schedule` gate. After the final refresh, `listen` reads the refresh status; when it is `failed`, the recorded `lastError` is printed verbatim on stderr once (a final refresh that already threw is not printed twice).
+
+When ffmpeg finishes (file mode), the remaining segments are transcribed, the temp folder is removed, and the command exits `0`. SIGINT/SIGTERM kill ffmpeg, abort the in-flight transcription, clean up the temp folder, and exit `0`. If ffmpeg dies unexpectedly its stderr is surfaced verbatim and the command exits `1`. With `--json` the start line is `{ ok, mode: "listen", out, segmentSec, model, input, index, translate }` (`input` is `"microphone"` or `"file"`; `index` is `true` unless `--no-index` was given; `translate` is the `--translate` language or `null`) and the stop line is `{ ok, mode: "listen", stopped: true, transcribed, skipped, failed, translated, indexState }` (`translated` counts the lines that got a translation, `0` without `--translate`). `indexState` is the final refresh state (`idle`, `indexing`, `success`, or `failed`), omitted with `--no-index` or when the status cannot be read (the status error is then printed verbatim on stderr). Exit codes: `0` stopped or finished, `2` usage or config error, `1` runtime error.
+
+`--realtime` replaces the fixed-length segment loop with a realtime transcription session: ffmpeg streams 16 kHz mono PCM from the microphone to the Model Studio realtime WebSocket (`wss://<host>/api-ws/v1/realtime?model=qwen3-asr-flash-realtime`, host taken from the configured `alibaba` base URL), the server's VAD detects sentence boundaries, and each finalized sentence is appended to `--out` as a `[mm:ss] sentence` line through the same built-in indexing path. Partial transcripts only update a progress line on stdout (suppressed with `--json`). Realtime mode requires `audioParse.provider` to be `alibaba` (key and base URL follow the same `ALIBABA_API_KEY` → `DASHSCOPE_API_KEY` / `ALIBABA_BASE_URL` resolution as segment mode); other providers exit `2`. `--file` and an explicit `--segment-sec` are rejected with exit `2`; `--mic-device` and `--no-index` apply as in segment mode. The model is fixed to `qwen3-asr-flash-realtime`. Realtime capture has been verified on macOS only. SIGINT/SIGTERM close the WebSocket, stop ffmpeg, and exit `0`. The connection handshake must complete within 15 seconds; otherwise the command fails with a `realtime handshake timed out after 15000ms` error and exits `1`. If the connection fails or the server drops it (any server-initiated close, including code `1000`), the underlying error is surfaced verbatim and the command exits `1`; there is no automatic reconnect. With `--json` the realtime start line is `{ ok, mode: "listen", realtime: true, out, model, input: "microphone", index, translate }` and the stop line is `{ ok, mode: "listen", stopped: true, transcribed, skipped, translated, indexState }`; unlike segment mode there is no `failed` counter, because realtime sentences are either finalized (`transcribed`) or empty (`skipped`).
+
+`--translate <lang>` appends a translation line directly under each transcribed line, in both segment and realtime mode. `<lang>` is a natural-language name such as `English`, `Korean`, or `Japanese`. Each transcript line is translated by Model Studio `qwen-mt-flash` (`POST {baseUrl}/chat/completions` with `translation_options: { source_lang: "auto", target_lang: <lang> }`), so transcript text is also sent to the translation provider; the start notice names the target language and this fact. The flag requires `audioParse.provider` to be `alibaba` and reuses the same key/base-URL resolution as realtime mode (`ALIBABA_API_KEY` → `DASHSCOPE_API_KEY` / `ALIBABA_BASE_URL`); other providers or an empty value exit `2`. A missing alibaba key exits `1` and names the required environment variable. The original line and its translation are written in a single append, with the translation indented two spaces and tagged with the language; multi-line model output is normalized to a single line (newlines become spaces):
+
+```text
+[00:00] 오늘 회의를 시작하겠습니다.
+  [English] Let's start today's meeting.
+```
+
+A failed translation never stops transcription: the underlying error is printed verbatim on stderr once per failed line, the original line is appended alone, and the run continues (the `translated` counter only counts successful translations). The stop signal also aborts an in-flight translation request.
+
+```bash
+autorag listen --out ~/Notes/meeting.md --segment-sec 20
+autorag listen --out ~/Notes/meeting.md --file ~/Recordings/meeting.m4a --segment-sec 20
+autorag listen --out ~/Notes/meeting.md --realtime
+autorag listen --out ~/Notes/meeting.md --file ~/Recordings/meeting.m4a --translate English
+```
+
 ## health
 
 ```text
