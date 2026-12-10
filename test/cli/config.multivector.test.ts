@@ -68,4 +68,50 @@ describe("multiVector configuration", () => {
 			"multivector: index=pages items=2 encoded=1 reused=1 removed=0",
 		);
 	});
+	it("preserves progressive and batch refresh controls through config resolution", () => {
+		expect(
+			buildAgentOptions(
+				config({
+					python: "python3",
+					workspace: root,
+					config: "index.json",
+					progressive: true,
+					refreshIndexes: ["text", "visual32"],
+				}),
+			).multiVector,
+		).toMatchObject({ progressive: true, refreshIndexes: ["text", "visual32"] });
+	});
+
+	it("retains healthy batch results and typed underlying failures with an unsuccessful envelope", () => {
+		const multiVector = {
+			ok: false,
+			scanned: 3,
+			written: 2,
+			deleted: 0,
+			skipped: 1,
+			indexes: [
+				{ index: "text", ok: true, items: 2, encoded: 2 },
+				{ index: "visual32", ok: false, error: { type: "RuntimeError", message: "native failure /docs/pages" } },
+			],
+		};
+		const result = {
+			indexPath: "/private/parsed",
+			diagnostics: [],
+			scanned: 0,
+			written: 0,
+			deleted: 0,
+			skipped: 0,
+			multiVector,
+		};
+		const json = JSON.parse(renderRefresh(result, { json: true }));
+		expect(json.ok).toBe(false);
+		expect(json.multiVector).toEqual(multiVector);
+		expect(
+			JSON.parse(renderRefresh({ ...result, multiVector: { ok: true, scanned: "invalid" } }, { json: true }))
+				.multiVector,
+		).toEqual({ ok: true });
+		expect(
+			JSON.parse(renderRefresh({ ...result, multiVector: { ...multiVector, ok: true } }, { json: true })).ok,
+		).toBe(false);
+	});
 });

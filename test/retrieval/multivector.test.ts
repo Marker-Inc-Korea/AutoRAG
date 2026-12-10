@@ -19,7 +19,7 @@ beforeEach(() => {
 	writeFileSync(join(root, "multivector", "__init__.py"), "");
 	writeFileSync(
 		join(root, "multivector", "__main__.py"),
-		`import json,sys,time\nfrom pathlib import Path\nfor line in sys.stdin:\n r=json.loads(line)\n with Path('requests.jsonl').open('a') as f: f.write(json.dumps(r)+'\\n')\n if r.get('query')=='slow': time.sleep(.5)\n if r['op']=='search' and r['query']=='fail':\n  out={'error':{'type':'RuntimeError','message':'missing index /real/corpus/index.npz'}}\n elif r['op']=='search':\n  out={'result':{'results':[{'id':'p1','source':'/paper.pdf','content':'','score':.7,'metadata':{'pageStart':2,'pageEnd':2,'mirrorKind':'image'}}]}}\n else: out={'result':{'items':2,'request':r.get('request')}}\n print(json.dumps({'id':r['id'],**out}),flush=True)\n`,
+		`import json,sys,time\nfrom pathlib import Path\nfor line in sys.stdin:\n r=json.loads(line)\n with Path('requests.jsonl').open('a') as f: f.write(json.dumps(r)+'\\n')\n if r.get('query')=='slow': time.sleep(.5)\n if r['op']=='search' and r['query']=='fail':\n  out={'error':{'type':'RuntimeError','message':'missing index /real/corpus/index.npz'}}\n elif r['op'] in ['search','search_progressive']:\n  out={'result':{'results':[{'id':'p1','source':'/paper.pdf','content':'','score':.7,'metadata':{'pageStart':2,'pageEnd':2,'mirrorKind':'image'}}]}}\n else: out={'result':{'items':2,'request':r.get('request')}}\n print(json.dumps({'id':r['id'],**out}),flush=True)\n`,
 	);
 });
 
@@ -85,6 +85,70 @@ describe("opt-in multi-vector method", () => {
 			.split("\n")
 			.map((line) => JSON.parse(line));
 		expect(requests).toMatchObject([{ op: "search", query: "q", top_k: 2, scope: "/docs" }]);
+	});
+
+	it("forwards an explicit index subset and bounded query session without refreshing", async () => {
+		const backend = create();
+		await backend.retrieve("q", { indexNames: ["visual32", "text"], querySessionId: "query-1" });
+		const request = JSON.parse(readFileSync(join(root, "requests.jsonl"), "utf8"));
+		expect(request).toMatchObject({ op: "search", index_names: ["visual32", "text"], query_session: "query-1" });
+	});
+
+	it("uses progressive search only when configured and no explicit subset overrides it", async () => {
+		const backend = create({ progressive: true });
+		await backend.retrieve("q", { querySessionId: "progress-1" });
+		await backend.retrieve("q", { indexNames: ["visual64"] });
+		const requests = readFileSync(join(root, "requests.jsonl"), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(requests).toMatchObject([
+			{ op: "search_progressive", query_session: "progress-1" },
+			{ op: "search", index_names: ["visual64"] },
+		]);
+	});
+
+	it("rejects invalid subsets and query sessions before starting the worker", async () => {
+		const backend = create();
+		for (const indexNames of [
+			[],
+			[""],
+			["text", "text"],
+			["x".repeat(257)],
+			Array.from({ length: 65 }, (_, i) => `i${i}`),
+		])
+			await expect(backend.retrieve("q", { indexNames })).rejects.toThrow();
+		for (const querySessionId of ["", " ", "x".repeat(129)])
+			await expect(backend.retrieve("q", { querySessionId })).rejects.toThrow();
+	});
+
+	it("normalizes batch refresh names and rejects conflicting or malformed opt-ins", () => {
+		expect(
+			normalizeMultiVectorOptions({
+				python: "python3",
+				workspace: root,
+				config: "x",
+				refreshIndexes: ["text", "visual32"],
+				progressive: true,
+			}),
+		).toMatchObject({ refreshIndexes: ["text", "visual32"], progressive: true });
+		for (const extra of [
+			{ refreshIndex: "text", refreshIndexes: ["visual32"] },
+			{ refreshIndexes: [] },
+			{ refreshIndexes: ["text", "text"] },
+			{ progressive: "yes" },
+		])
+			expect(() =>
+				normalizeMultiVectorOptions({ python: "python3", workspace: root, config: "x", ...extra }),
+			).toThrow();
+	});
+
+	it("sends one explicit batch refresh while retaining legacy single-index requests", async () => {
+		const backend = create({ refreshIndexes: ["text", "visual32", "visual64", "visual128"] });
+		const result = await backend.refresh(["/docs"], true);
+		expect(result).toMatchObject({
+			request: { names: ["text", "visual32", "visual64", "visual128"], paths: ["/docs"], force: true },
+		});
 	});
 
 	it("refreshes only an explicitly named native backend index", async () => {

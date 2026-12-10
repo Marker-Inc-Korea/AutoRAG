@@ -2,6 +2,8 @@ import contextlib
 import io
 import json
 import unittest
+from types import ModuleType
+from unittest.mock import patch
 
 from multivector.rpc import serve
 
@@ -80,6 +82,150 @@ class RpcTests(unittest.TestCase):
         )
         self.assertEqual(flushes, 1)
         self.assertIn("model progress output", logs)
+
+    def test_selected_indexes_and_query_sessions_are_forwarded(self):
+        class SelectedRuntime:
+            def __init__(self):
+                self.calls = []
+
+            def search(self, query, **options):
+                self.calls.append((query, options))
+                return {"results": []}
+
+        runtime = SelectedRuntime()
+        _, responses, _, _ = self.run_requests(
+            json.dumps(
+                {
+                    "id": 1,
+                    "op": "search",
+                    "query": "q",
+                    "index_names": ["text", "visual32"],
+                    "query_session": "q1",
+                }
+            )
+            + "\n",
+            runtime,
+        )
+        self.assertNotIn("error", responses[0])
+        self.assertEqual(
+            runtime.calls,
+            [
+                (
+                    "q",
+                    {
+                        "top_k": 10,
+                        "index_names": ["text", "visual32"],
+                        "query_session": "q1",
+                    },
+                )
+            ],
+        )
+
+    def test_invalid_selection_and_session_values_fail_before_search(self):
+        invalid = [
+            {"index_names": []},
+            {"index_names": ["x", "x"]},
+            {"index_names": [""]},
+            {"index_names": ["x" * 257]},
+            {"index_names": [str(i) for i in range(65)]},
+            {"query_session": ""},
+            {"query_session": "x" * 129},
+            {"query_session": 4},
+        ]
+        runtime = FakeRuntime()
+        _, responses, _, _ = self.run_requests(
+            "".join(
+                json.dumps({"id": i, "op": "search", "query": "q", **values}) + "\n"
+                for i, values in enumerate(invalid)
+            ),
+            runtime,
+        )
+        self.assertTrue(
+            all(
+                response.get("error", {}).get("type") == "ValueError"
+                for response in responses
+            )
+        )
+        self.assertEqual(runtime.calls, [])
+
+    def test_progressive_dispatch_preserves_stage_metadata_and_diagnostics(self):
+        module = ModuleType("multivector.progressive")
+        calls = []
+        result = {
+            "results": [],
+            "statistics": {"selected_k": 64, "unresolved": ["trend"]},
+            "diagnostics": [{"message": "stage failure"}],
+        }
+
+        def search_progressive(runtime, query, **options):
+            calls.append((runtime, query, options))
+            return result
+
+        module.search_progressive = search_progressive
+        runtime = FakeRuntime()
+        with patch.dict("sys.modules", {"multivector.progressive": module}):
+            _, responses, _, _ = self.run_requests(
+                json.dumps(
+                    {
+                        "id": 1,
+                        "op": "search_progressive",
+                        "query": "q",
+                        "scope": "/docs",
+                        "unit": "page",
+                        "query_session": "session",
+                    }
+                )
+                + "\n",
+                runtime,
+            )
+        self.assertEqual(responses[0].get("result"), result)
+        self.assertEqual(
+            calls,
+            [
+                (
+                    runtime,
+                    "q",
+                    {
+                        "top_k": 10,
+                        "scope": "/docs",
+                        "unit": "page",
+                        "query_session": "session",
+                    },
+                )
+            ],
+        )
+        self.assertEqual(runtime.calls, [])
+
+    def test_batch_refresh_dispatch_preserves_partial_results(self):
+        module = ModuleType("multivector.batch")
+        calls = []
+        result = {
+            "ok": False,
+            "indexes": [
+                {"index": "text", "ok": True, "items": 2},
+                {
+                    "index": "visual32",
+                    "ok": False,
+                    "error": {"type": "RuntimeError", "message": "/docs/pages failed"},
+                },
+            ],
+        }
+
+        def refresh_many(runtime, payload):
+            calls.append(payload)
+            return result
+
+        module.refresh_many = refresh_many
+        payload = {"names": ["text", "visual32"], "paths": ["/docs"], "force": True}
+        runtime = FakeRuntime()
+        with patch.dict("sys.modules", {"multivector.batch": module}):
+            _, responses, _, _ = self.run_requests(
+                json.dumps({"id": 1, "op": "refresh", "request": payload}) + "\n",
+                runtime,
+            )
+        self.assertEqual(calls, [payload])
+        self.assertEqual(responses[0].get("result"), result)
+        self.assertEqual(runtime.calls, [])
 
     def test_malformed_json_and_runtime_failure_do_not_stop_later_requests(self):
         _, responses, _, _ = self.run_requests(

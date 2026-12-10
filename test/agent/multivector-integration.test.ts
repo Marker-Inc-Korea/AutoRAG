@@ -182,4 +182,90 @@ describe("multi-vector shared Agent integration", () => {
 		await agent.dispose();
 		await expect(backend.retrieve("q")).rejects.toThrow("closed");
 	});
+	it("refreshes configured index batches through the Agent without a legacy single-index name", async () => {
+		const agent = make(true, {
+			multiVector: {
+				python: "python3",
+				workspace: root,
+				config: "config.json",
+				refreshIndexes: ["text", "visual32"],
+			},
+		});
+		await agent.refresh(false, { methods: ["multivector"] });
+		const request = JSON.parse(readFileSync(join(root, "requests.jsonl"), "utf8"));
+		expect(request).toMatchObject({
+			op: "refresh",
+			request: { names: ["text", "visual32"], paths: [root], force: false },
+		});
+	});
+	it("waits for a progressive assessment before drafting even when page images are disabled", async () => {
+		mkdirSync(join(root, "agent", ".autorag", "minsync", "files"), { recursive: true });
+		const assessment = {
+			selectedK: 128,
+			stopReason: "stages_exhausted",
+			sufficient: false,
+			requirements: [{ id: "r1", requirement: "trend", requires_visual: true }],
+			unresolved: ["r1"],
+			assessments: [],
+		};
+		const worker = join(root, "multivector", "__main__.py");
+		writeFileSync(
+			worker,
+			readFileSync(worker, "utf8")
+				.replace(
+					"for line in sys.stdin:",
+					`for hit in results: hit['metadata']['progressiveAssessment']=json.loads(${JSON.stringify(JSON.stringify(assessment))})\nfor line in sys.stdin:`,
+				)
+				.replaceAll("r['op']=='search'", "r['op'] in ['search','search_progressive']"),
+		);
+		const registration = registerFauxProvider({
+			api: `faux-progressive-${randomUUID()}`,
+			models: [{ id: "text", input: ["text"] }],
+		});
+		const captured: unknown[] = [];
+		registration.setResponses(
+			[1, 2].map(() => (context) => {
+				const lastUser = [...context.messages].reverse().find((message) => message.role === "user");
+				const parts = lastUser !== undefined && Array.isArray(lastUser.content) ? lastUser.content : [];
+				const notes = parts
+					.filter(
+						(part) => part.type === "text" && part.text.startsWith('{"kind":"retrieval_progressive_assessment"'),
+					)
+					.map((part) => (part.type === "text" ? JSON.parse(part.text) : null));
+				captured.push(notes);
+				return fauxAssistantMessage("Evidence [e1].", { stopReason: "stop" });
+			}),
+		);
+		try {
+			const agent = make(true, {
+				model: registration.getModel(),
+				jev: baselineJev(),
+				multiVector: {
+					python: "python3",
+					workspace: root,
+					config: "config.json",
+					progressive: true,
+					attachImages: false,
+				},
+			});
+			internals(agent).minSyncMethod = {
+				isReady: () => true,
+				isBinaryMissing: () => false,
+				retrieve: async () =>
+					[1, 2].map((page) => ({
+						id: `hybrid-${page}`,
+						source: join(root, "paper.pdf"),
+						content: "",
+						score: 1,
+						metadata: { pageStart: page, pageEnd: page, mirrorKind: "image" },
+					})),
+			};
+			await agent.searchDocuments("q");
+			expect(captured[0]).toEqual([
+				expect.objectContaining({ kind: "retrieval_progressive_assessment", assessment }),
+			]);
+		} finally {
+			registration.unregister();
+		}
+	});
 });

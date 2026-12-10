@@ -1,0 +1,76 @@
+{
+  "source_root": ".",
+  "device": "cpu",
+  "unit": "page",
+  "candidate_budget": 100,
+  "models": {
+    "colbert": {
+      "path": "./models/colbertv2.0",
+      "revision": "c1e84128e85ef755c096a95bdb06b47793b13acf"
+    },
+    "colqwen2": {
+      "path": "./models/colqwen2",
+      "revision": "8076c402380ee60b54663fbfdea2f6a9feb8ee03"
+    }
+  },
+  "indexes": [
+    {
+      "name": "text",
+      "model": "colbert",
+      "path": "./indexes/text",
+      "paths": ["./documents"],
+      "batch_size": 4
+    },
+    {
+      "name": "visual32",
+      "model": "colqwen2",
+      "path": "./indexes/visual32",
+      "paths": ["./documents"],
+      "batch_size": 1,
+      "render_width": 1024,
+      "compression": {
+        "enabled": true,
+        "method": "clustering",
+        "max_vectors": 32,
+        "prompt_policy": "include"
+      }
+    },
+    {
+      "name": "visual64",
+      "model": "colqwen2",
+      "path": "./indexes/visual64",
+      "paths": ["./documents"],
+      "batch_size": 1,
+      "render_width": 1024,
+      "compression": {
+        "enabled": true,
+        "method": "clustering",
+        "max_vectors": 64,
+        "prompt_policy": "include"
+      }
+    },
+    {
+      "name": "visual128",
+      "model": "colqwen2",
+      "path": "./indexes/visual128",
+      "paths": ["./documents"],
+      "batch_size": 1,
+      "render_width": 1024,
+      "compression": {
+        "enabled": true,
+        "method": "clustering",
+        "max_vectors": 128,
+        "prompt_policy": "include"
+      }
+    }
+  ],
+  "progressive": {
+    "text_indexes": ["text"],
+    "visual_stages": [
+      {"k": 32, "index_names": ["visual32"]},
+      {"k": 64, "index_names": ["visual64"]},
+      {"k": 128, "index_names": ["visual128"]}
+    ],
+    "sufficiency": {"mode": "none"}
+  }
+}

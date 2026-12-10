@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -266,7 +267,7 @@ class AnswerService:
                         image_count += 1
         return text_bytes + image_count * 8192 + self.max_output_tokens + 1024
 
-    def _call(self, messages):
+    def _call(self, messages, options=None):
         payload = {
             "model": self.model,
             "messages": messages,
@@ -274,6 +275,7 @@ class AnswerService:
             "stream": False,
             "enable_thinking": False,
         }
+        payload.update(options or {})
         request = Request(
             self.base_url + "/chat/completions",
             data=json.dumps(payload, ensure_ascii=False).encode(),
@@ -300,6 +302,114 @@ class AnswerService:
                 detail = str(error)
             detail = detail.replace(self._api_key, "[redacted]")
             raise RuntimeError(f"{type(error).__name__}: {detail[:4000]}") from None
+
+    def _begin_request(self, state, messages, key, purpose):
+        reserve = self._reserve(messages)
+        if (
+            state["requests_used"] >= self.max_requests
+            or state["budget_tokens_used"] + reserve > self.max_total_tokens
+        ):
+            raise ValueError(
+                "Qwen API quota reached: application request/token budget prevents this call"
+            )
+        state["requests_used"] += 1
+        state["budget_tokens_used"] += reserve
+        event = {
+            "request": state["requests_used"],
+            "model": self.model,
+            "status": "pending",
+            "reserved_tokens": reserve,
+            "cache_key": key,
+            "purpose": purpose,
+        }
+        state["history"].append(event)
+        state["history"] = state["history"][-100:]
+        self._write(state)
+        return reserve, event
+
+    def _record_usage(self, state, event, response, reserve):
+        fields = ("prompt_tokens", "completion_tokens", "total_tokens")
+        usage = response.get("usage")
+        valid = isinstance(usage, dict) and all(
+            isinstance(usage.get(field), int)
+            and not isinstance(usage[field], bool)
+            and usage[field] >= 0
+            for field in fields
+        )
+        if (
+            not valid
+            or usage["total_tokens"]
+            != usage["prompt_tokens"] + usage["completion_tokens"]
+        ):
+            return dict.fromkeys(fields)
+        usage = {field: usage[field] for field in fields}
+        state["tokens_used"] += usage["total_tokens"]
+        state["budget_tokens_used"] += usage["total_tokens"] - reserve
+        event["usage"] = usage
+        return usage
+
+    def complete(self, messages, options=None, *, purpose="sampling"):
+        if not self.enabled or not self.configured:
+            raise ValueError(
+                "Completion sampling requires explicit enablement and configured credentials"
+            )
+        if not isinstance(messages, list) or not messages:
+            raise ValueError("Completion messages must be a nonempty list")
+        options = dict(options or {})
+        if options.keys() - {
+            "temperature",
+            "logprobs",
+            "top_logprobs",
+            "response_format",
+        }:
+            raise ValueError("Unsupported completion sampling option")
+        temperature = options.get("temperature", 1.0)
+        if (
+            isinstance(temperature, bool)
+            or not isinstance(temperature, (int, float))
+            or not math.isfinite(temperature)
+            or not 0 <= temperature <= 2
+        ):
+            raise ValueError("Sampling temperature must be between zero and two")
+        if "logprobs" in options and not isinstance(options["logprobs"], bool):
+            raise ValueError("logprobs must be a boolean")
+        top = options.get("top_logprobs", 0)
+        if isinstance(top, bool) or not isinstance(top, int) or not 0 <= top <= 5:
+            raise ValueError("top_logprobs must be an integer between zero and five")
+        if top and options.get("logprobs") is not True:
+            raise ValueError("top_logprobs requires logprobs")
+        if "response_format" in options and options["response_format"] not in (
+            {"type": "json_object"},
+            {"type": "text"},
+        ):
+            raise ValueError("Unsupported completion response format")
+        if not isinstance(purpose, str) or not purpose or len(purpose) > 80:
+            raise ValueError("Completion purpose must be a short nonempty string")
+        key = hashlib.sha256(
+            json.dumps(
+                {"messages": messages, "options": options}, sort_keys=True
+            ).encode()
+        ).hexdigest()
+        with self._locked():
+            state = self._read()
+            reserve, event = self._begin_request(state, messages, key, purpose)
+            try:
+                response = self._call(messages, options)
+                usage = self._record_usage(state, event, response, reserve)
+                event["status"] = "complete"
+                self._write(state)
+                return {
+                    "response": response,
+                    "usage": usage,
+                    "budget": self._budget(state),
+                }
+            except Exception as error:
+                event.update(
+                    status="failed",
+                    error=str(error).replace(self._api_key, "[redacted]")[:1500],
+                )
+                self._write(state)
+                raise
 
     def answer(self, query, evidence):
         if not self.enabled or not self.configured:
@@ -349,52 +459,10 @@ class AnswerService:
                     elapsed_ms=(time.perf_counter() - started) * 1000,
                 )
                 return result
-            reserve = self._reserve(messages)
-            if (
-                state["requests_used"] >= self.max_requests
-                or state["budget_tokens_used"] + reserve > self.max_total_tokens
-            ):
-                raise ValueError(
-                    "Qwen API quota reached: application request/token budget prevents this call"
-                )
-            state["requests_used"] += 1
-            state["budget_tokens_used"] += reserve
-            event = {
-                "request": state["requests_used"],
-                "model": self.model,
-                "status": "pending",
-                "reserved_tokens": reserve,
-                "cache_key": key,
-            }
-            state["history"].append(event)
-            state["history"] = state["history"][-100:]
-            self._write(state)
+            reserve, event = self._begin_request(state, messages, key, "answer")
             try:
                 response = self._call(messages)
-                usage = response.get("usage")
-                if isinstance(usage, dict) and all(
-                    isinstance(usage.get(field), int)
-                    and not isinstance(usage[field], bool)
-                    and usage[field] >= 0
-                    for field in ("prompt_tokens", "completion_tokens", "total_tokens")
-                ):
-                    usage = {
-                        field: usage[field]
-                        for field in (
-                            "prompt_tokens",
-                            "completion_tokens",
-                            "total_tokens",
-                        )
-                    }
-                    state["tokens_used"] += usage["total_tokens"]
-                    state["budget_tokens_used"] += usage["total_tokens"] - reserve
-                    event["usage"] = usage
-                else:
-                    usage = {
-                        "prompt_tokens": None,
-                        "completion_tokens": None,
-                        "total_tokens": None,
-                    }
+                usage = self._record_usage(state, event, response, reserve)
                 content = response["choices"][0]["message"]["content"]
                 if not isinstance(content, str) or not content.strip():
                     raise RuntimeError("Qwen returned no answer content")

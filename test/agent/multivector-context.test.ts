@@ -85,4 +85,30 @@ describe("opt-in multi-vector visual context", () => {
 		});
 		expect(oversized).toEqual([]);
 	});
+	it("carries one structured progressive gap assessment without enabling image reads", () => {
+		const assessment = {
+			selectedK: 128,
+			stopReason: "stages_exhausted",
+			sufficient: false,
+			requirements: [{ id: "r1", requirement: "trend", requires_visual: true }],
+			unresolved: ["r1"],
+			assessments: [{ id: "r1", status: "missing" }],
+		};
+		const hit = result("/not-readable/private.png");
+		hit.metadata.progressiveAssessment = assessment;
+		const parts = collectMultiVectorVisualEvidence([hit, { ...hit, id: "p3" }], {
+			enabled: false,
+			roots: [root],
+			maxImages: 3,
+			idFor: () => "e1",
+		});
+		expect(parts).toHaveLength(1);
+		expect(parts[0]?.type).toBe("text");
+		if (parts[0]?.type !== "text") throw new Error("assessment context missing");
+		const note = JSON.parse(parts[0].text);
+		expect(note.kind).toBe("retrieval_progressive_assessment");
+		expect(note.assessment).toEqual(assessment);
+		const context = withMultiVectorVisualEvidence([{ role: "user", content: "q", timestamp: 1 }], parts);
+		expect(context[0]).toMatchObject({ role: "user", content: [{ type: "text", text: "q" }, { type: "text" }] });
+	});
 });

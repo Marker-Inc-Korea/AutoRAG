@@ -18,6 +18,7 @@
       "batch_size": 1,
       "render_width": 1024,
       "compression": {
+        "enabled": true,
         "method": "clustering",
         "max_vectors": 128,
         "prompt_policy": "include"

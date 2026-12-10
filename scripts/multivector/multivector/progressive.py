@@ -1,0 +1,285 @@
+import math
+import time
+import uuid
+
+from .fusion import reciprocal_rank_fusion
+
+
+def _names(value, entries, model_types):
+    if (
+        not isinstance(value, list)
+        or not value
+        or len(value) > 64
+        or any(
+            not isinstance(name, str) or not name.strip() or len(name) > 256
+            for name in value
+        )
+        or len(set(value)) != len(value)
+    ):
+        raise ValueError("Progressive index names must be a nonempty unique list")
+    for name in value:
+        if name not in entries or entries[name].get("enabled", True) is not True:
+            raise ValueError(f"Unknown or disabled progressive index: {name}")
+        if entries[name]["model"] not in model_types:
+            raise ValueError(f"Progressive index has the wrong modality: {name}")
+    return list(value)
+
+
+def _plan(runtime):
+    plan = runtime.config.get("progressive")
+    if not isinstance(plan, dict):
+        raise ValueError("A progressive retrieval plan is required")
+    entries = {entry["name"]: entry for entry in runtime.entries}
+    text = _names(plan.get("text_indexes"), entries, {"colbert"})
+    stages = plan.get("visual_stages")
+    if (
+        not isinstance(stages, list)
+        or len(stages) != 3
+        or any(not isinstance(stage, dict) for stage in stages)
+        or [stage.get("k") for stage in stages] != [32, 64, 128]
+    ):
+        raise ValueError("Progressive visual stages must be ordered K32, K64, K128")
+    normalized = []
+    used = set(text)
+    for stage in stages:
+        names = _names(stage.get("index_names"), entries, {"colpali", "colqwen2"})
+        if used.intersection(names):
+            raise ValueError("Progressive stages must use distinct index names")
+        used.update(names)
+        normalized.append({"k": stage["k"], "index_names": names})
+    budget = plan.get("time_budget_ms", 30000)
+    if (
+        isinstance(budget, bool)
+        or not isinstance(budget, (int, float))
+        or not math.isfinite(budget)
+        or not 0 < budget <= 300000
+    ):
+        raise ValueError(
+            "progressive.time_budget_ms must be positive and at most 300000"
+        )
+    return plan, text, normalized, entries, float(budget)
+
+
+def _visual_budget(runtime, names, entries, k):
+    for name in names:
+        index, _ = runtime._index(entries[name])
+        store = index.store
+        compression = store.metadata.get("compression", {})
+        if (
+            compression.get("enabled") is not True
+            or compression.get("method") not in {"cosine", "clustering", "attention"}
+            or compression.get("max_vectors") != k
+            or any(length > k for length in store.lengths)
+        ):
+            raise ValueError(
+                f"Visual index {name} is not a valid compressed K{k} store"
+            )
+
+
+def search_progressive(
+    runtime,
+    query,
+    top_k=10,
+    scope=None,
+    unit=None,
+    query_session=None,
+    *,
+    judge=None,
+    clock=time.perf_counter,
+):
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("Query must be a nonempty string")
+    if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
+        raise ValueError("top_k must be a positive integer")
+    if (runtime.unit if unit is None else unit) != "page":
+        raise ValueError("Progressive text and visual fusion requires page units")
+    plan, text_names, visual_stages, entries, budget_ms = _plan(runtime)
+    started = clock()
+    deadline = started + budget_ms / 1000
+    session = query_session if query_session is not None else uuid.uuid4().hex
+    requirements, diagnostics, traces = [], [], []
+    totals = {
+        "query_encoding_ms": 0.0,
+        "search_ms": 0.0,
+        "encoded_query_count": 0,
+        "cached_query_count": 0,
+    }
+    judge_ms = 0.0
+    judge_invocations = 0
+    settings = plan.get("sufficiency", {"mode": "none"})
+    if not isinstance(settings, dict) or settings.get("mode", "none") not in {
+        "none",
+        "evidence",
+    }:
+        raise ValueError("Progressive sufficiency mode must be none or evidence")
+    if judge is None and settings.get("mode") == "evidence":
+        from .judge import EvidenceJudge
+
+        try:
+            judge = EvidenceJudge(settings, runtime.base_path, runtime.source_root)
+        except Exception as error:
+            diagnostics.append(
+                {
+                    "stage": "judge_configuration",
+                    "type": type(error).__name__,
+                    "message": str(error),
+                }
+            )
+    if judge is not None and clock() < deadline:
+        tick = clock()
+        try:
+            judge_invocations += 1
+            requirements = judge.requirements(query, timeout_seconds=deadline - clock())
+        except Exception as error:
+            diagnostics.append(
+                {
+                    "stage": "requirements",
+                    "type": type(error).__name__,
+                    "message": str(error),
+                }
+            )
+        judge_ms += (clock() - tick) * 1000
+
+    def retrieve(names):
+        response = runtime.search(
+            query,
+            top_k=top_k,
+            unit="page",
+            scope=scope,
+            index_names=names,
+            query_session=session,
+        )
+        for key in totals:
+            totals[key] += response.get("statistics", {}).get(key, 0)
+        diagnostics.extend(response.get("diagnostics", []))
+        return response["by_method"]
+
+    try:
+        text_rankings = retrieve(text_names)
+    except Exception as error:
+        diagnostics.append(
+            {
+                "stage": "text_search",
+                "type": type(error).__name__,
+                "message": str(error),
+            }
+        )
+        text_rankings = {}
+    rankings = dict(text_rankings)
+    results = reciprocal_rank_fusion(
+        rankings, top_k=top_k, unit="page", rank_constant=runtime.rank_constant
+    )
+    selected_k = None
+    stop_reason = "max_k"
+    sufficiency = {
+        "sufficient": False,
+        "requirements": [],
+        "unresolved": [row["id"] for row in requirements] or ["question-not-assessed"],
+    }
+    for stage in visual_stages:
+        if clock() >= deadline:
+            stop_reason = "time_budget"
+            break
+        k = stage["k"]
+        tick = clock()
+        try:
+            _visual_budget(runtime, stage["index_names"], entries, k)
+            visual_rankings = retrieve(stage["index_names"])
+            rankings = {**text_rankings, **visual_rankings}
+            results = reciprocal_rank_fusion(
+                rankings, top_k=top_k, unit="page", rank_constant=runtime.rank_constant
+            )
+            selected_k = k
+        except Exception as error:
+            diagnostic = {
+                "stage": "visual_search",
+                "k": k,
+                "type": type(error).__name__,
+                "message": str(error),
+            }
+            diagnostics.append(diagnostic)
+            traces.append({"k": k, "ok": False, "error": diagnostic})
+            continue
+        trace = {
+            "k": k,
+            "ok": True,
+            "retrieval_ms": (clock() - tick) * 1000,
+            "result_ids": [row["id"] for row in results],
+        }
+        sufficiency = {
+            "sufficient": False,
+            "requirements": [],
+            "unresolved": [row["id"] for row in requirements]
+            or ["question-not-assessed"],
+        }
+        if judge is not None and requirements and clock() < deadline:
+            tick = clock()
+            try:
+                judge_invocations += 1
+                sufficiency = judge.assess(
+                    query, requirements, results, timeout_seconds=deadline - clock()
+                )
+            except Exception as error:
+                diagnostics.append(
+                    {
+                        "stage": "evidence_judge",
+                        "k": k,
+                        "type": type(error).__name__,
+                        "message": str(error),
+                    }
+                )
+            elapsed = (clock() - tick) * 1000
+            judge_ms += elapsed
+            trace["judge_ms"] = elapsed
+        trace["sufficiency"] = sufficiency
+        traces.append(trace)
+        if sufficiency.get("sufficient") is True:
+            stop_reason = "supported"
+            break
+    if not rankings and not results:
+        raise RuntimeError(
+            "All progressive retrieval indexes failed: "
+            + "; ".join(row["message"] for row in diagnostics)
+        )
+    if clock() >= deadline and stop_reason != "supported":
+        stop_reason = "time_budget"
+    assessment = {
+        "selectedK": selected_k,
+        "stopReason": stop_reason,
+        "sufficient": sufficiency.get("sufficient") is True,
+        "requirements": requirements,
+        "unresolved": sufficiency.get("unresolved", []),
+        "assessments": sufficiency.get("requirements", []),
+    }
+    results = [
+        {
+            **row,
+            "metadata": {
+                **row.get("metadata", {}),
+                "progressiveAssessment": assessment,
+            },
+        }
+        for row in results
+    ]
+    return {
+        "results": results,
+        "by_method": rankings,
+        "diagnostics": diagnostics,
+        "stages": traces,
+        "requirements": requirements,
+        "requirements_report": getattr(judge, "last_requirements_report", None),
+        "sufficiency": sufficiency,
+        "statistics": {
+            **totals,
+            "total_ms": (clock() - started) * 1000,
+            "judge_ms": judge_ms,
+            "judge_invocations": judge_invocations,
+            "query_encoding_included": True,
+            "query_cache_scope": "session",
+            "unit": "page",
+            "selected_k": selected_k,
+            "stop_reason": stop_reason,
+            "stages_executed": len(traces),
+            "scoring": "reciprocal_rank_fusion",
+        },
+    }

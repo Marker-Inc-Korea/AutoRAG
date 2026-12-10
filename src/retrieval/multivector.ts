@@ -14,6 +14,8 @@ export interface MultiVectorMethodOptions {
 	name?: string;
 	type?: "vector" | "visual";
 	refreshIndex?: string;
+	refreshIndexes?: string[];
+	progressive?: boolean;
 	attachImages?: boolean;
 	maxImages?: number;
 	timeoutMs?: number;
@@ -23,8 +25,32 @@ export interface NormalizedMultiVectorOptions extends MultiVectorMethodOptions {
 	enabled: true;
 	workspace: string;
 	attachImages: boolean;
+	progressive: boolean;
 	maxImages: number;
 	timeoutMs: number;
+}
+
+export interface MultiVectorRetrievalOptions extends RetrievalOptions {
+	indexNames?: readonly string[];
+	querySessionId?: string;
+}
+
+function indexNames(value: unknown, label: string): string[] {
+	if (
+		!Array.isArray(value) ||
+		value.length === 0 ||
+		value.length > 64 ||
+		value.some((name) => typeof name !== "string" || name.trim().length === 0 || name.length > 256) ||
+		new Set(value).size !== value.length
+	)
+		throw new Error(`${label} must contain 1 to 64 unique nonempty strings of at most 256 characters`);
+	return [...value] as string[];
+}
+
+function querySession(value: unknown): string {
+	if (typeof value !== "string" || value.trim().length === 0 || value.length > 128)
+		throw new Error("querySessionId must be a nonempty string of at most 128 characters");
+	return value;
 }
 
 export function findPackagedMultiVectorWorkspace(moduleUrl = import.meta.url): string | undefined {
@@ -72,6 +98,12 @@ export function normalizeMultiVectorOptions(
 	const config = resolve(workspace, text("config", true) as string);
 	const name = text("name", false);
 	const refreshIndex = text("refreshIndex", false);
+	const refreshIndexes =
+		record.refreshIndexes === undefined ? undefined : indexNames(record.refreshIndexes, "multiVector.refreshIndexes");
+	if (refreshIndex !== undefined && refreshIndexes !== undefined)
+		throw new Error("multiVector.refreshIndex and refreshIndexes are mutually exclusive");
+	if (record.progressive !== undefined && typeof record.progressive !== "boolean")
+		throw new Error("multiVector.progressive must be a boolean");
 	const timeoutMs = positive("timeoutMs", 300000);
 	if (timeoutMs > 2147483647) throw new Error("multiVector.timeoutMs must not exceed 2147483647");
 	if (record.type !== undefined && record.type !== "visual" && record.type !== "vector")
@@ -84,10 +116,12 @@ export function normalizeMultiVectorOptions(
 		workspace,
 		config,
 		attachImages: record.attachImages === true,
+		progressive: record.progressive === true,
 		maxImages: positive("maxImages", 3),
 		timeoutMs,
 		...(name === undefined ? {} : { name }),
 		...(refreshIndex === undefined ? {} : { refreshIndex }),
+		...(refreshIndexes === undefined ? {} : { refreshIndexes }),
 		...(record.type === undefined ? {} : { type: record.type }),
 	};
 }
@@ -160,7 +194,7 @@ export class MultiVectorMethod implements RetrievalMethod {
 		};
 	}
 
-	async retrieve(query: string, options: RetrievalOptions = {}): Promise<RetrievalResult[]> {
+	async retrieve(query: string, options: MultiVectorRetrievalOptions = {}): Promise<RetrievalResult[]> {
 		if (typeof query !== "string" || query.trim().length === 0) {
 			throw new Error("query must be a nonempty string");
 		}
@@ -168,8 +202,18 @@ export class MultiVectorMethod implements RetrievalMethod {
 		if (!Number.isSafeInteger(topK) || topK <= 0) {
 			throw new Error("topK must be a positive integer");
 		}
+		const selectedIndexes =
+			options.indexNames === undefined ? undefined : indexNames(options.indexNames, "indexNames");
+		const session = options.querySessionId === undefined ? undefined : querySession(options.querySessionId);
 		const result = await this.request(
-			{ op: "search", query, top_k: topK, ...(options.scope === undefined ? {} : { scope: options.scope }) },
+			{
+				op: this.options.progressive && selectedIndexes === undefined ? "search_progressive" : "search",
+				query,
+				top_k: topK,
+				...(options.scope === undefined ? {} : { scope: options.scope }),
+				...(selectedIndexes === undefined ? {} : { index_names: selectedIndexes }),
+				...(session === undefined ? {} : { query_session: session }),
+			},
 			options.signal,
 		);
 		if (isRecord(result) && Array.isArray(result.diagnostics)) {
@@ -189,12 +233,13 @@ export class MultiVectorMethod implements RetrievalMethod {
 	}
 
 	async refresh(paths: readonly string[], force = false, signal?: AbortSignal): Promise<Record<string, unknown>> {
-		if (this.options.refreshIndex === undefined)
-			throw new Error("multiVector.refreshIndex is required for explicit refresh");
-		const result = await this.request(
-			{ op: "refresh", request: { name: this.options.refreshIndex, paths: [...paths], force } },
-			signal,
-		);
+		if (this.options.refreshIndex === undefined && this.options.refreshIndexes === undefined)
+			throw new Error("multiVector.refreshIndex or refreshIndexes is required for explicit refresh");
+		const target =
+			this.options.refreshIndexes === undefined
+				? { name: this.options.refreshIndex }
+				: { names: [...this.options.refreshIndexes] };
+		const result = await this.request({ op: "refresh", request: { ...target, paths: [...paths], force } }, signal);
 		if (!isRecord(result)) throw new Error("Multi-vector refresh result must be an object");
 		return result;
 	}

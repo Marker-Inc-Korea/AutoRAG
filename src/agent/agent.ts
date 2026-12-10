@@ -206,7 +206,11 @@ import { intentOfMessage } from "./intent-tracing.ts";
 import { createJevExtension, JEV_TOOL_NAME, type JevJudge, type JevToolOptions } from "./jev-extension.ts";
 import { loadLocalAutoRAGModel } from "./local-model.ts";
 import { createManageLtrTool, MANAGE_LTR_TOOL_NAME } from "./ltr-tool.ts";
-import { collectMultiVectorVisualEvidence, withMultiVectorVisualEvidence } from "./multivector-context.ts";
+import {
+	collectMultiVectorVisualEvidence,
+	isProgressiveAssessmentContent,
+	withMultiVectorVisualEvidence,
+} from "./multivector-context.ts";
 import { loadPackagedSkill, ORGANIZE_SKILL_NAME, type PackagedAgentSkill, SETUP_SKILL_NAME } from "./packaged-skill.ts";
 import { createParsedMirrorToolsExtension } from "./parsed-mirror-tools.ts";
 import { withAutoIncludedMedia } from "./parser-auto-options.ts";
@@ -3022,6 +3026,7 @@ export class AutoRAGAgent {
 					this.parallelFastPhaseMode === "always" ||
 					(this.parallelFastPhaseMode === "auto" &&
 						this.multiVectorMethod?.options.attachImages !== true &&
+						this.multiVectorMethod?.options.progressive !== true &&
 						existsSync(join(minSyncWorkspaceRoot(this.workspaceProjectRoot), "files")));
 				if (useParallelFastPhase) {
 					// Start reranked MinSync + datasource + web prefetch concurrently with
@@ -3878,6 +3883,11 @@ export class AutoRAGAgent {
 				]),
 			),
 		);
+		this.captureMultiVectorVisualEvidence(
+			perQuery.flatMap(([, , , results]) => results),
+			(result) => this.evidenceLedger.registerResult("baseline", result),
+			false,
+		);
 		const webFailures: string[] = [];
 		for (const [index, [vector, perDatasource, webSearch, multiVector]] of perQuery.entries()) {
 			const searchQuery = searchQueries[index];
@@ -4066,13 +4076,15 @@ export class AutoRAGAgent {
 	private captureMultiVectorVisualEvidence(
 		results: readonly RetrievalResult[],
 		idFor: (result: RetrievalResult) => string,
+		attachImages = true,
 	): void {
 		const method = this.multiVectorMethod;
 		if (method === undefined) return;
-		this.multiVectorVisualContent = collectMultiVectorVisualEvidence(
+		const assessment = this.multiVectorVisualContent.find(isProgressiveAssessmentContent);
+		const content = collectMultiVectorVisualEvidence(
 			results.filter((result) => result.metadata.method === method.describe().name),
 			{
-				enabled: method.options.attachImages,
+				enabled: attachImages && method.options.attachImages,
 				roots: [method.options.workspace, ...this.configuredSearchPaths],
 				maxImages: method.options.maxImages,
 				idFor,
@@ -4085,6 +4097,10 @@ export class AutoRAGAgent {
 					}),
 			},
 		);
+		this.multiVectorVisualContent =
+			assessment === undefined
+				? content
+				: [assessment, ...content.filter((part) => !isProgressiveAssessmentContent(part))];
 	}
 
 	private async prefetchMultiVectorCandidates(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
@@ -4686,7 +4702,8 @@ export class AutoRAGAgent {
 					: { ok: false, reason: indexed.reason, message: indexed.message };
 			}
 			const multiVector =
-				this.multiVectorMethod?.options.refreshIndex !== undefined &&
+				(this.multiVectorMethod?.options.refreshIndex !== undefined ||
+					this.multiVectorMethod?.options.refreshIndexes !== undefined) &&
 				(allMethods || needsParsed || wants("multivector"))
 					? await this.multiVectorMethod.refresh(this.configuredSearchPaths, force, signal)
 					: undefined;

@@ -7,6 +7,7 @@ export {
 	findPackagedMultiVectorWorkspace,
 	MultiVectorMethod,
 	type MultiVectorMethodOptions,
+	type MultiVectorRetrievalOptions,
 	type NormalizedMultiVectorOptions,
 	normalizeMultiVectorOptions,
 } from "./multivector.ts";

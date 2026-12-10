@@ -42,15 +42,40 @@ export function refreshOk(result: AutoRAGRefreshResult): boolean {
 	const everythingOk = result.everything === undefined || result.everything.ok;
 	const fsearchOk = result.fsearch === undefined || result.fsearch.ok || result.fsearch.reason === "binary-missing";
 	const hasErrorDiagnostics = (result.diagnostics ?? []).some((d) => d.severity === "error");
-	return minsyncOk && datasourcesOk && everythingOk && fsearchOk && !hasErrorDiagnostics;
+	const multiVectorOk =
+		result.multiVector?.ok !== false &&
+		(!Array.isArray(result.multiVector?.indexes) ||
+			result.multiVector.indexes.every(
+				(entry: unknown) => typeof entry !== "object" || entry === null || !("ok" in entry) || entry.ok !== false,
+			));
+	return minsyncOk && datasourcesOk && everythingOk && fsearchOk && multiVectorOk && !hasErrorDiagnostics;
 }
 
-function multiVectorRefreshProjection(result: Record<string, unknown>): Record<string, string | number> {
-	const projection: Record<string, string | number> = {};
-	for (const key of ["index", "model", "items", "encoded", "reused", "removed"]) {
+function multiVectorRefreshProjection(result: Record<string, unknown>): Record<string, unknown> {
+	const projection: Record<string, unknown> = {};
+	for (const key of ["index", "model"]) if (typeof result[key] === "string") projection[key] = result[key];
+	for (const key of ["items", "encoded", "reused", "removed", "scanned", "written", "deleted", "skipped"]) {
 		const value = result[key];
-		if (typeof value === "string" || (typeof value === "number" && Number.isFinite(value))) projection[key] = value;
+		if (typeof value === "number" && Number.isFinite(value)) projection[key] = value;
 	}
+	if (typeof result.ok === "boolean") projection.ok = result.ok;
+	if (Array.isArray(result.indexes))
+		projection.indexes = result.indexes
+			.filter(
+				(entry): entry is Record<string, unknown> =>
+					typeof entry === "object" && entry !== null && !Array.isArray(entry),
+			)
+			.map(multiVectorRefreshProjection);
+	const error = result.error;
+	if (
+		typeof error === "object" &&
+		error !== null &&
+		"type" in error &&
+		"message" in error &&
+		typeof error.type === "string" &&
+		typeof error.message === "string"
+	)
+		projection.error = { type: error.type, message: error.message };
 	return projection;
 }
 
@@ -116,10 +141,25 @@ function renderRefreshHuman(result: AutoRAGRefreshResult, debug: boolean): strin
 		lines.push(`  minsync: ${parts.join(" ")}`);
 	}
 	if (result.multiVector !== undefined) {
-		const fields = Object.entries(multiVectorRefreshProjection(result.multiVector)).map(
-			([key, value]) => `${key}=${value}`,
-		);
+		const projection = multiVectorRefreshProjection(result.multiVector);
+		const fields = Object.entries(projection)
+			.filter(([, value]) => typeof value !== "object")
+			.map(([key, value]) => `${key}=${value}`);
 		lines.push(`  multivector: ${fields.join(" ")}`);
+		if (Array.isArray(projection.indexes))
+			for (const entry of projection.indexes as Record<string, unknown>[]) {
+				const values = Object.entries(entry)
+					.filter(([, value]) => typeof value !== "object")
+					.map(([key, value]) => `${key}=${value}`);
+				lines.push(`  multivector index: ${values.join(" ")}`);
+				if (
+					typeof entry.error === "object" &&
+					entry.error !== null &&
+					"type" in entry.error &&
+					"message" in entry.error
+				)
+					lines.push(`    ${entry.error.type}: ${entry.error.message}`);
+			}
 	}
 	if (result.datasources && result.datasources.length > 0) {
 		for (const ds of result.datasources) {

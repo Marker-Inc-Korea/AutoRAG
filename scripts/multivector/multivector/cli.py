@@ -119,8 +119,30 @@ def _search(args):
 
         path = Path(args.config).expanduser().resolve()
         runtime = RetrievalRuntime(json.loads(path.read_text()), base_path=path.parent)
+        if args.progressive:
+            from .progressive import search_progressive
+
+            if args.index_name:
+                raise ValueError("--progressive uses the configured stage indexes")
+            return search_progressive(
+                runtime,
+                args.query,
+                top_k=args.top_k,
+                unit=args.unit,
+                scope=args.scope,
+                query_session=args.query_session,
+            )
         return runtime.search(
-            args.query, top_k=args.top_k, unit=args.unit, scope=args.scope
+            args.query,
+            top_k=args.top_k,
+            unit=args.unit,
+            scope=args.scope,
+            index_names=args.index_name,
+            query_session=args.query_session,
+        )
+    if args.progressive or args.index_name or args.query_session:
+        raise ValueError(
+            "Progressive, index selection and query sessions require --config"
         )
     if not args.store:
         raise ValueError("search requires --store or --config")
@@ -453,6 +475,22 @@ def _fuse(args):
     }
 
 
+def _compare_progressive(args):
+    from .adaptive_evaluation import evaluate_progressive_runs
+
+    output = Path(args.output).expanduser().resolve()
+    if output.exists():
+        raise FileExistsError(f"Comparison output exists: {output}")
+    adaptive = json.loads(Path(args.adaptive).read_text())
+    fixed = json.loads(Path(args.fixed128).read_text())
+    report = evaluate_progressive_runs(
+        adaptive, fixed, load_qrels(args.qrels), k=args.top_k, unit=args.unit
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    return report
+
+
 def _doctor(args):
     from .doctor import check_environment
 
@@ -474,6 +512,9 @@ def _parser():
     search.add_argument("--top-k", type=int, default=10)
     search.add_argument("--unit", choices=["item", "document", "page"])
     search.add_argument("--scope")
+    search.add_argument("--progressive", action="store_true")
+    search.add_argument("--index-name", action="append")
+    search.add_argument("--query-session")
     compress = commands.add_parser("compress")
     compress.add_argument("--store", required=True)
     compress.add_argument("--output", required=True)
@@ -511,6 +552,13 @@ def _parser():
     fuse.add_argument("--top-k", type=int, default=10)
     fuse.add_argument("--rank-constant", type=float, default=60)
     fuse.add_argument("--overwrite", action="store_true")
+    compare = commands.add_parser("compare-progressive")
+    compare.add_argument("--adaptive", required=True)
+    compare.add_argument("--fixed128", required=True)
+    compare.add_argument("--qrels", required=True)
+    compare.add_argument("--output", required=True)
+    compare.add_argument("--unit", choices=["item", "document", "page"], default="page")
+    compare.add_argument("--top-k", type=int, default=10)
     doctor = commands.add_parser("doctor")
     doctor.add_argument("--config", required=True)
     doctor.add_argument("--gpu", action="store_true")
@@ -576,6 +624,7 @@ def main(argv=None):
                 "evaluate": _evaluate,
                 "fuse": _fuse,
                 "doctor": _doctor,
+                "compare-progressive": _compare_progressive,
             }[args.command](args)
         _emit(result)
         return (

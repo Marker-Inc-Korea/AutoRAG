@@ -7,6 +7,7 @@ from pathlib import Path
 from .encoders import ModelEncoder
 from .fusion import reciprocal_rank_fusion
 from .ingest import collect_source_records, encoder_identity, refresh_records
+from .query_cache import QueryEmbeddingCache
 from .retrieval import MaxSimIndex, result_identity
 from .store import EmbeddingStore, read_jsonl
 
@@ -54,6 +55,14 @@ class RetrievalRuntime:
         self._encoders = {}
         self._encoder_identities = {}
         self._ready_indexes = set()
+        cache = self.config.get("query_cache", {})
+        if not isinstance(cache, dict):
+            raise ValueError("query_cache must be an object")
+        self._query_cache = QueryEmbeddingCache(
+            max_sessions=cache.get("max_sessions", 32),
+            ttl_seconds=cache.get("ttl_seconds", 300),
+            max_entries_per_session=cache.get("max_entries_per_session", 16),
+        )
 
     def _positive(self, value, name):
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
@@ -152,10 +161,18 @@ class RetrievalRuntime:
         return result
 
     def search(
-        self, query: str, top_k=10, unit=None, scope=None, index_names=None
+        self,
+        query: str,
+        top_k=10,
+        unit=None,
+        scope=None,
+        index_names=None,
+        query_session=None,
     ) -> dict:
         if not isinstance(query, str) or not query.strip():
             raise ValueError("Query must be a nonempty string")
+        if query_session is not None:
+            self._query_cache.validate_session(query_session)
         top_k = self._positive(top_k, "top_k")
         unit = self.unit if unit is None else unit
         result_identity({"id": "validation", "metadata": {}}, unit)
@@ -205,6 +222,7 @@ class RetrievalRuntime:
         )
         rankings, diagnostics, queries, query_errors, method_stats = {}, [], {}, {}, {}
         query_ms, search_ms, load_ms = 0.0, 0.0, 0.0
+        encoded_query_count, cached_query_count = 0, 0
         for entry in enabled:
             name, stage = entry["name"], "index_load"
             try:
@@ -238,9 +256,15 @@ class RetrievalRuntime:
                     key[3],
                     json.dumps(self._encoder_identities[key], sort_keys=True),
                 )
+                session_key = (*key, query_key[-1])
                 stage = "query_encoding"
                 if query_key in query_errors:
                     raise query_errors[query_key]
+                if query_key not in queries and query_session is not None:
+                    cached = self._query_cache.get(query_session, query, session_key)
+                    if cached is not None:
+                        queries[query_key] = cached
+                        cached_query_count += 1
                 if query_key not in queries:
                     tick = time.perf_counter()
                     try:
@@ -250,6 +274,11 @@ class RetrievalRuntime:
                                 "Query encoder must return exactly one query representation"
                             )
                         queries[query_key] = encoded[0]
+                        encoded_query_count += 1
+                        if query_session is not None:
+                            self._query_cache.put(
+                                query_session, query, session_key, encoded[0]
+                            )
                     except Exception as error:
                         query_errors[query_key] = error
                         raise
@@ -298,15 +327,21 @@ class RetrievalRuntime:
                 "index_load_ms": load_ms,
                 "index_count": len(rankings),
                 "configured_index_count": len(enabled),
-                "encoded_query_count": len(queries),
+                "encoded_query_count": encoded_query_count,
+                "cached_query_count": cached_query_count,
                 "cache_warm_start": warm,
                 "load_included": not warm,
-                "query_cache_scope": "request",
+                "query_cache_scope": "session"
+                if query_session is not None
+                else "request",
                 "scoring": "reciprocal_rank_fusion",
                 "unit": unit,
                 "methods": method_stats,
             },
         }
+
+    def clear_query_cache(self) -> None:
+        self._query_cache.clear()
 
     def status(self) -> dict:
         indexes = []
@@ -417,6 +452,7 @@ class RetrievalRuntime:
             entry.pop("input_manifest", None)
         self._indexes.clear()
         self._ready_indexes.clear()
+        self.clear_query_cache()
         return {
             **result,
             "index": name,

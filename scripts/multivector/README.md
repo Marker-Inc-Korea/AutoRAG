@@ -74,11 +74,65 @@ python -m multivector search --config /absolute/path/backend.json --query "What 
 
 To let the Agent refresh an index, configure its `paths` or `input_manifest`, and set the Agent's `multiVector.refreshIndex` to that entry's name. The example configuration builds a writable Ward-compressed index through this path. See [Agent configuration](../../docs/retrieval/multivector.md) for registration, image attachments, and citation behavior.
 
+## Progressive Hybrid retrieval
+
+Copy `progressive-config.example.json` to a working directory and set the local ColBERT and ColQwen2 checkpoint paths. It indexes the same documents as text and as three separate Ward-compressed visual stores with 32, 64, and 128 vectors per page. The `progressive` configuration selects text first and visual stages in increasing budget order. Every compressed entry explicitly sets `compression.enabled` to `true`; specifying only a compression method and vector budget leaves compression disabled.
+
+Configure the Agent to refresh all four stores in one explicit operation:
+
+```json
+{
+  "multiVector": {
+    "python": "/absolute/path/environment/bin/python",
+    "config": "/absolute/path/progressive-backend.json",
+    "progressive": true,
+    "refreshIndexes": ["text", "visual32", "visual64", "visual128"],
+    "attachImages": false
+  }
+}
+```
+
+Then run `autorag refresh --method multivector`. The batch validates the complete list of configured index names before starting, refreshes them sequentially, and returns one outcome per index. An index failure does not prevent later indexes from refreshing. Each writable index publishes its own atomic snapshot; the batch is not atomic across indexes. A single shared `output` override is rejected for a batch containing multiple indexes. The existing `refreshIndex` option still selects a single index.
+
+The example uses `progressive.sufficiency.mode: "none"`, so API evidence judgments are disabled. To opt into remote evidence judgments, replace that object with an explicitly enabled configuration like this:
+
+```json
+{
+  "mode": "evidence",
+  "enabled": true,
+  "model": "<your configured model>",
+  "api_key_env": "AUTORAG_QWEN_API_KEY",
+  "base_url_env": "AUTORAG_QWEN_BASE_URL",
+  "send_images": true,
+  "state_path": "demo-data/qwen-usage.json",
+  "max_requests": 20,
+  "max_total_tokens": 100000,
+  "max_output_tokens": 256,
+  "max_evidence_pages": 2
+}
+```
+
+This opt-in sends the question and selected evidence to the configured endpoint. Set `send_images` to send selected page images as evidence. Keep credentials in the named environment variables. The judge extracts the question's requirements once and assesses the retrieved evidence after each stage. Text citations must quote the cited page. Visual requirements need citations to attached images. Missing or conflicting requirements remain unresolved. The default `progressive.time_budget_ms` is 30000 and covers requirement extraction, judgments, encoding, and search. The budget is checked between stages and caps each judge request's socket timeout. A local encoding or search already in progress can finish after the deadline. The response records the stop reason and unresolved requirements. Token log probabilities and their coverage are available for analysis.
+
 ## Store and evaluation
 
 Stores contain numeric FP16 vector shards, lengths, records, model identity, and checksums. New writable snapshots become visible through an atomic `CURRENT` pointer; an interrupted refresh leaves the preceding snapshot active. Existing prepared stores are read-only, and compression requires a separate output path.
 
 `evaluate` accepts qrels and either original query text with `--live` or a compatible query-vector store. Live timings include query encoding and retrieval after configured warm-up; cached-query timings explicitly exclude encoding. Reports include Recall, nDCG, MRR, p95 latency, active index bytes, and MaxSim operation counts. Use `--unit document` for document qrels or `--unit page` for page qrels. `fuse` combines saved rankings through reciprocal-rank fusion.
+
+Compare measured progressive responses with a fixed K128 run using:
+
+```sh
+python -m multivector compare-progressive \
+  --adaptive /absolute/path/adaptive-responses.json \
+  --fixed128 /absolute/path/fixed128-responses.json \
+  --qrels /absolute/path/qrels.tsv \
+  --output /absolute/path/progressive-comparison.json --unit page
+```
+
+Each response file maps the same query IDs to full responses with `results` and measured `statistics.total_ms`. Adaptive responses also need `statistics.selected_k` equal to 32, 64, or 128 and measured `statistics.judge_ms`, including an explicit zero when no judge ran. End-to-end totals must include query encoding, model and index loading, and every API judgment; the harness does not reconstruct missing timings. Every compared query needs qrels, while unused benchmark qrels may remain in the file and are reported as excluded from this measured subset.
+
+The report includes Recall, nDCG, MRR, total and judge p95 latency, and the selected-K distribution. A false early stop means an adaptive K32/K64 result retrieved no relevant page while fixed K128 retrieved at least one. A harmful early stop means it lost any relevant page found by fixed K128, including partial recall losses. Both report query IDs and rates over all compared queries and over K32/K64 queries. Lost relevant pages are deduplicated at the selected evaluation unit.
 
 Run the CPU tests from this directory:
 

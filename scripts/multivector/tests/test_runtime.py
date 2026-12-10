@@ -384,5 +384,120 @@ class RuntimeSelectionTests(unittest.TestCase):
         self.assertFalse(runtime._indexes)
 
 
+class RuntimeQuerySessionTests(unittest.TestCase):
+    setUp = RuntimeTests.setUp
+    store = RuntimeTests.store
+    config = RuntimeTests.config
+
+    def runtime(self, cache=None):
+        self.store("full")
+        self.store("compressed")
+        config = self.config(
+            [
+                {"name": "full", "path": "full", "model": "colbert"},
+                {"name": "small", "path": "compressed", "model": "colbert"},
+            ]
+        )
+        if cache is not None:
+            config["query_cache"] = cache
+        return RetrievalRuntime(config, self.base)
+
+    def test_session_reuses_query_across_selected_indexes_and_calls(self):
+        runtime = self.runtime()
+        first = runtime.search("question", index_names=["full"], query_session="step")
+        second = runtime.search("question", index_names=["small"], query_session="step")
+        self.assertEqual(len(BoundaryEncoder.queries), 1)
+        self.assertEqual(first["statistics"]["encoded_query_count"], 1)
+        self.assertEqual(first["statistics"]["cached_query_count"], 0)
+        self.assertEqual(second["statistics"]["encoded_query_count"], 0)
+        self.assertEqual(second["statistics"]["cached_query_count"], 1)
+        self.assertEqual(second["statistics"]["query_encoding_ms"], 0)
+        self.assertEqual(second["statistics"]["query_cache_scope"], "session")
+
+    def test_no_session_keeps_request_only_encoding_and_ignores_session_cache(self):
+        runtime = self.runtime()
+        runtime.search("question", query_session="step")
+        for _ in range(2):
+            result = runtime.search("question")
+            self.assertEqual(result["statistics"]["encoded_query_count"], 1)
+            self.assertEqual(result["statistics"]["cached_query_count"], 0)
+            self.assertEqual(result["statistics"]["query_cache_scope"], "request")
+        self.assertEqual(len(BoundaryEncoder.queries), 3)
+
+    def test_different_queries_and_sessions_do_not_reuse_vectors(self):
+        runtime = self.runtime()
+        runtime.search("first", query_session="a")
+        runtime.search("second", query_session="a")
+        runtime.search("second", query_session="b")
+        runtime.search("first", query_session="a")
+        self.assertEqual(len(BoundaryEncoder.queries), 4)
+
+    def test_different_model_path_misses_session_cache(self):
+        runtime = self.runtime()
+        runtime.search("question", query_session="step")
+        runtime.config["models"]["colbert"]["path"] = "other-model"
+        result = runtime.search("question", query_session="step")
+        self.assertEqual(len(BoundaryEncoder.queries), 2)
+        self.assertEqual(result["statistics"]["encoded_query_count"], 1)
+
+    def test_changed_local_checkpoint_identity_misses_session_cache(self):
+        self.store("local", revision=None)
+        config = self.config([{"name": "local", "path": "local", "model": "colbert"}])
+        config["models"]["colbert"]["revision"] = None
+        checkpoint = self.base / "models" / "config.json"
+        checkpoint.write_text("{}")
+        runtime = RetrievalRuntime(config, self.base)
+        runtime.search("question", query_session="step")
+        checkpoint.write_text('{"changed":true}')
+        result = runtime.search("question", query_session="step")
+        self.assertEqual(len(BoundaryEncoder.queries), 2)
+        self.assertEqual(result["statistics"]["cached_query_count"], 0)
+
+    def test_invalid_session_is_rejected_before_any_index_or_model_load(self):
+        runtime = self.runtime()
+        for session in ("", "  ", True, 1, "x" * 129):
+            with self.subTest(session=session), self.assertRaises(ValueError):
+                runtime.search("question", query_session=session)
+        self.assertEqual(BoundaryEncoder.queries, [])
+        self.assertFalse(runtime._indexes)
+
+    def test_invalid_cache_config_is_rejected(self):
+        for cache in ([], None, {"max_sessions": 0}, {"ttl_seconds": -1}):
+            config = self.config([])
+            config["query_cache"] = cache
+            with self.subTest(cache=cache), self.assertRaises(ValueError):
+                RetrievalRuntime(config, self.base)
+
+    def test_successful_refresh_clears_query_sessions(self):
+        runtime = self.runtime()
+        manifest = self.base / "input.jsonl"
+        manifest.write_text(json.dumps({"id": "new", "text": "positive"}) + "\n")
+        runtime.entries[0]["input_manifest"] = "input.jsonl"
+        runtime.search("question", query_session="step")
+        runtime.refresh({"name": "full"})
+        result = runtime.search("question", query_session="step")
+        self.assertEqual(len(BoundaryEncoder.queries), 2)
+        self.assertEqual(result["statistics"]["cached_query_count"], 0)
+
+    def test_failed_refresh_preserves_query_sessions_for_unchanged_encoder(self):
+        runtime = self.runtime()
+        manifest = self.base / "input.jsonl"
+        manifest.write_text(json.dumps({"id": "new", "text": "   "}) + "\n")
+        runtime.entries[0]["input_manifest"] = "input.jsonl"
+        runtime.search("question", query_session="step")
+        with self.assertRaises(ValueError):
+            runtime.refresh({"name": "full"})
+        result = runtime.search("question", query_session="step")
+        self.assertEqual(len(BoundaryEncoder.queries), 1)
+        self.assertEqual(result["statistics"]["cached_query_count"], 1)
+
+    def test_clear_query_cache_forces_fresh_encoding(self):
+        runtime = self.runtime()
+        runtime.search("question", query_session="step")
+        runtime.clear_query_cache()
+        runtime.search("question", query_session="step")
+        self.assertEqual(len(BoundaryEncoder.queries), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

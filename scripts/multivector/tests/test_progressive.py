@@ -1,0 +1,171 @@
+import copy
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from multivector.progressive import search_progressive
+
+
+def hit(name, page):
+    return {
+        "id": name,
+        "source": "report.pdf",
+        "content": name,
+        "score": 1.0,
+        "metadata": {"pageStart": page, "pageEnd": page},
+    }
+
+
+class Runtime:
+    def __init__(self):
+        self.config = {
+            "progressive": {
+                "text_indexes": ["text"],
+                "visual_stages": [
+                    {"k": k, "index_names": [f"visual{k}"]} for k in (32, 64, 128)
+                ],
+                "sufficiency": {"mode": "none"},
+            }
+        }
+        self.entries = [{"name": "text", "model": "colbert"}] + [
+            {"name": f"visual{k}", "model": "colqwen2"} for k in (32, 64, 128)
+        ]
+        self.unit = "page"
+        self.rank_constant = 60
+        self.base_path = Path(".")
+        self.source_root = Path(".")
+        self.calls = []
+        self.fail = set()
+        self.invalid_budget = None
+
+    def _index(self, entry):
+        k = int(entry["name"].removeprefix("visual"))
+        store = SimpleNamespace(
+            metadata={
+                "compression": {
+                    "enabled": True,
+                    "method": "clustering",
+                    "max_vectors": k,
+                }
+            },
+            lengths=[k + 1 if self.invalid_budget == k else k],
+        )
+        return SimpleNamespace(store=store), False
+
+    def search(self, query, **options):
+        names = options["index_names"]
+        self.calls.append((query, copy.deepcopy(options)))
+        if any(name in self.fail for name in names):
+            raise RuntimeError("fixture retrieval failure")
+        name = names[0]
+        page = 1 if name == "text" else int(name.removeprefix("visual"))
+        return {
+            "by_method": {name: [hit(name, page)]},
+            "diagnostics": [],
+            "statistics": {
+                "query_encoding_ms": 1.0,
+                "search_ms": 2.0,
+                "encoded_query_count": int(len(self.calls) <= 2),
+                "cached_query_count": int(len(self.calls) > 2),
+            },
+        }
+
+
+class Judge:
+    def __init__(self, stop_at=1, fail=False):
+        self.stop_at = stop_at
+        self.fail = fail
+        self.calls = []
+        self.requirement_calls = 0
+
+    def requirements(self, query, **options):
+        self.requirement_calls += 1
+        if self.fail:
+            raise RuntimeError("fixture API unavailable")
+        return [{"id": "r1", "requirement": "reported value", "requires_visual": False}]
+
+    def assess(self, query, requirements, hits, **options):
+        self.calls.append(hits)
+        sufficient = len(self.calls) >= self.stop_at
+        return {
+            "sufficient": sufficient,
+            "requirements": [],
+            "unresolved": [] if sufficient else ["r1"],
+        }
+
+
+class ProgressiveTests(unittest.TestCase):
+    def test_text_is_searched_once_and_only_current_visual_ranking_is_fused(self):
+        runtime = Runtime()
+        result = search_progressive(runtime, "question")
+        self.assertEqual(
+            [options["index_names"] for _, options in runtime.calls],
+            [["text"], ["visual32"], ["visual64"], ["visual128"]],
+        )
+        self.assertEqual(
+            len({options["query_session"] for _, options in runtime.calls}), 1
+        )
+        self.assertEqual(
+            {row["id"] for row in result["results"]}, {"text", "visual128"}
+        )
+        self.assertEqual(result["statistics"]["selected_k"], 128)
+        self.assertEqual(result["statistics"]["encoded_query_count"], 2)
+        self.assertFalse(result["sufficiency"]["sufficient"])
+
+    def test_supported_requirements_stop_before_loading_larger_index(self):
+        runtime, judge = Runtime(), Judge()
+        result = search_progressive(runtime, "question", judge=judge)
+        self.assertEqual(judge.requirement_calls, 1)
+        self.assertEqual(len(judge.calls), 1)
+        self.assertEqual(len(runtime.calls), 2)
+        self.assertEqual(result["statistics"]["selected_k"], 32)
+        self.assertEqual(result["statistics"]["stop_reason"], "supported")
+
+    def test_missing_requirements_advance_and_are_reused(self):
+        judge = Judge(stop_at=2)
+        result = search_progressive(Runtime(), "question", judge=judge)
+        self.assertEqual(judge.requirement_calls, 1)
+        self.assertEqual(result["statistics"]["selected_k"], 64)
+        self.assertEqual(len(result["stages"]), 2)
+
+    def test_decomposition_error_does_not_claim_support_or_abort_retrieval(self):
+        result = search_progressive(Runtime(), "question", judge=Judge(fail=True))
+        self.assertEqual(result["statistics"]["selected_k"], 128)
+        self.assertFalse(result["sufficiency"]["sufficient"])
+        self.assertTrue(result["sufficiency"]["unresolved"])
+        self.assertEqual(result["diagnostics"][0]["stage"], "requirements")
+
+    def test_failed_stage_does_not_discard_text_or_later_healthy_stage(self):
+        runtime = Runtime()
+        runtime.fail.add("visual32")
+        result = search_progressive(runtime, "question")
+        self.assertEqual(result["statistics"]["selected_k"], 128)
+        self.assertTrue(result["diagnostics"])
+
+    def test_full_or_over_budget_store_is_not_used_as_smaller_visual_stage(self):
+        runtime = Runtime()
+        runtime.invalid_budget = 32
+        result = search_progressive(runtime, "question")
+        self.assertNotIn(["visual32"], [row[1]["index_names"] for row in runtime.calls])
+        self.assertEqual(result["statistics"]["selected_k"], 128)
+        self.assertTrue(any(row.get("k") == 32 for row in result["diagnostics"]))
+
+    def test_non_page_units_and_invalid_stage_order_fail_before_search(self):
+        runtime = Runtime()
+        with self.assertRaises(ValueError):
+            search_progressive(runtime, "question", unit="document")
+        runtime.config["progressive"]["visual_stages"].reverse()
+        with self.assertRaises(ValueError):
+            search_progressive(runtime, "question")
+        self.assertFalse(runtime.calls)
+
+    def test_expired_budget_keeps_last_stage_and_unresolved_requirements(self):
+        runtime = Runtime()
+        runtime.config["progressive"]["time_budget_ms"] = 12
+        ticks = iter(index * 0.005 for index in range(100))
+        result = search_progressive(runtime, "question", clock=lambda: next(ticks))
+        self.assertEqual(result["statistics"]["selected_k"], 32)
+        self.assertEqual(result["statistics"]["stop_reason"], "time_budget")
+        self.assertTrue(result["sufficiency"]["unresolved"])
+        self.assertFalse(result["sufficiency"]["sufficient"])
+        self.assertEqual(len(runtime.calls), 2)
