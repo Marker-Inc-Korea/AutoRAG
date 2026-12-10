@@ -1,0 +1,301 @@
+{
+  "schemaVersion": 1,
+  "datasetVersion": "528978a79036ac1f066ecfc1886db81cc76c81ed0ad33a6bfe4601af5fd86f69",
+  "groundTruthVersion": "efcfccb4430f970602f9239fec43a564680f0862d7f5aee9cd27b755c942c700",
+  "retrievalSha": "34364b61c36bbef6aa85e6129aed25f74486daa6",
+  "coreSha": "a0c3e7f69a1c5cd6910930936ba653a419f4ad80",
+  "questions": [
+    {
+      "caseId": "named-1",
+      "expectedSearchFixtureIds": [
+        "named-1:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "named-1:decoy",
+        "named-1:auxiliary"
+      ]
+    },
+    {
+      "caseId": "named-2",
+      "expectedSearchFixtureIds": [
+        "named-2:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "named-2:decoy",
+        "named-2:auxiliary"
+      ]
+    },
+    {
+      "caseId": "named-3",
+      "expectedSearchFixtureIds": [
+        "named-3:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "named-3:decoy",
+        "named-3:auxiliary"
+      ],
+      "mixedChat": {
+        "fixtureId": "named-3:anchor",
+        "viewId": "kakao:v1",
+        "allowed": [
+          {
+            "endLine": 6,
+            "startLine": 5
+          }
+        ],
+        "prohibited": [
+          {
+            "endLine": 7,
+            "startLine": 7
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "same_name-1",
+      "expectedSearchFixtureIds": [
+        "same_name-1:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "same_name-1:decoy",
+        "same_name-1:auxiliary"
+      ],
+      "mixedChat": {
+        "fixtureId": "same_name-1:anchor",
+        "viewId": "kakao:v1",
+        "allowed": [
+          {
+            "endLine": 6,
+            "startLine": 5
+          }
+        ],
+        "prohibited": [
+          {
+            "endLine": 7,
+            "startLine": 7
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "same_name-2",
+      "expectedSearchFixtureIds": [
+        "same_name-2:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "same_name-2:decoy",
+        "same_name-2:auxiliary"
+      ]
+    },
+    {
+      "caseId": "same_name-3",
+      "expectedSearchFixtureIds": [
+        "same_name-3:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "same_name-3:decoy",
+        "same_name-3:auxiliary"
+      ]
+    },
+    {
+      "caseId": "same_contact-1",
+      "expectedSearchFixtureIds": [
+        "same_contact-1:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "same_contact-1:decoy",
+        "same_contact-1:auxiliary"
+      ]
+    },
+    {
+      "caseId": "same_contact-2",
+      "expectedSearchFixtureIds": [
+        "same_contact-2:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "same_contact-2:decoy",
+        "same_contact-2:auxiliary"
+      ],
+      "mixedChat": {
+        "fixtureId": "same_contact-2:anchor",
+        "viewId": "kakao:v1",
+        "allowed": [
+          {
+            "endLine": 6,
+            "startLine": 5
+          }
+        ],
+        "prohibited": [
+          {
+            "endLine": 7,
+            "startLine": 7
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "same_contact-3",
+      "expectedSearchFixtureIds": [
+        "same_contact-3:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "same_contact-3:decoy",
+        "same_contact-3:auxiliary"
+      ]
+    },
+    {
+      "caseId": "different_year-1",
+      "expectedSearchFixtureIds": [
+        "different_year-1:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "different_year-1:decoy",
+        "different_year-1:auxiliary"
+      ]
+    },
+    {
+      "caseId": "different_year-2",
+      "expectedSearchFixtureIds": [
+        "different_year-2:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "different_year-2:decoy",
+        "different_year-2:auxiliary"
+      ],
+      "mixedChat": {
+        "fixtureId": "different_year-2:anchor",
+        "viewId": "kakao:v1",
+        "allowed": [
+          {
+            "endLine": 6,
+            "startLine": 5
+          }
+        ],
+        "prohibited": [
+          {
+            "endLine": 7,
+            "startLine": 7
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "different_year-3",
+      "expectedSearchFixtureIds": [
+        "different_year-3:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "different_year-3:decoy",
+        "different_year-3:auxiliary"
+      ]
+    },
+    {
+      "caseId": "shared-1",
+      "expectedSearchFixtureIds": [
+        "shared-1:record",
+        "shared-1:auxiliary"
+      ],
+      "excludedSearchFixtureIds": [
+        "shared-1:decoy"
+      ],
+      "mixedChat": {
+        "fixtureId": "shared-1:anchor",
+        "viewId": "kakao:v1",
+        "allowed": [
+          {
+            "endLine": 6,
+            "startLine": 5
+          }
+        ],
+        "prohibited": [
+          {
+            "endLine": 7,
+            "startLine": 7
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "shared-2",
+      "expectedSearchFixtureIds": [
+        "shared-2:record",
+        "shared-2:auxiliary"
+      ],
+      "excludedSearchFixtureIds": [
+        "shared-2:decoy"
+      ]
+    },
+    {
+      "caseId": "shared-3",
+      "expectedSearchFixtureIds": [
+        "shared-3:record",
+        "shared-3:auxiliary"
+      ],
+      "excludedSearchFixtureIds": [
+        "shared-3:decoy"
+      ]
+    },
+    {
+      "caseId": "insufficient-1",
+      "expectedSearchFixtureIds": [
+        "insufficient-1:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "insufficient-1:decoy",
+        "insufficient-1:auxiliary"
+      ]
+    },
+    {
+      "caseId": "insufficient-2",
+      "expectedSearchFixtureIds": [
+        "insufficient-2:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "insufficient-2:decoy",
+        "insufficient-2:auxiliary"
+      ],
+      "mixedChat": {
+        "fixtureId": "insufficient-2:anchor",
+        "viewId": "kakao:v1",
+        "allowed": [
+          {
+            "endLine": 6,
+            "startLine": 5
+          }
+        ],
+        "prohibited": [
+          {
+            "endLine": 7,
+            "startLine": 7
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "insufficient-3",
+      "expectedSearchFixtureIds": [
+        "insufficient-3:record"
+      ],
+      "excludedSearchFixtureIds": [
+        "insufficient-3:decoy",
+        "insufficient-3:auxiliary"
+      ],
+      "mixedChat": {
+        "fixtureId": "insufficient-3:anchor",
+        "viewId": "kakao:v1",
+        "allowed": [
+          {
+            "endLine": 6,
+            "startLine": 5
+          }
+        ],
+        "prohibited": [
+          {
+            "endLine": 7,
+            "startLine": 7
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -3,10 +3,10 @@ import type { RunObservation } from "./metrics.ts";
 
 export const BASELINE_SHA = "0d0bc519093297e6e5f453921f47d0a58b20dd50";
 
-const searchResult = z.object({
+const searchResult = z.looseObject({
 	answer: z.string(),
 	results: z.array(
-		z.object({ source: z.string().optional(), title: z.string(), number: z.number(), summary: z.string() }),
+		z.looseObject({ source: z.string().optional(), title: z.string(), number: z.number(), summary: z.string() }),
 	),
 });
 
@@ -44,20 +44,13 @@ export async function evaluateBaselineAutoRag(
 	invoke: (args: readonly string[]) => Promise<string>,
 	fixtureOf: (source: string) => string | undefined,
 ): Promise<RunObservation> {
-	const result = parseBaselineSearch(await invoke(["search", query, "--json"]));
-	const mapped = result.results.map((item) => (item.source === undefined ? undefined : fixtureOf(item.source)));
+	const result = parseBaselineSearch(await invoke(["search", query, "--json", "--debug"]));
+	const mapped = result.results.map((item) =>
+		item.source === undefined ? undefined : (fixtureOf(item.source) ?? `outside-fixtures:${item.source}`),
+	);
 	return {
 		status: "complete",
-		...(mapped.every((id) => id !== undefined)
-			? { included: mapped }
-			: {
-					issues: [
-						{
-							kind: "evaluation_data_unavailable",
-							detail: "AutoRAG returned source identities that could not all be mapped",
-						},
-					],
-				}),
+		search: { items: mapped.map((fixtureId) => ({ fixtureId })), response: result },
 		details: { search: result, mapped },
 	};
 }
