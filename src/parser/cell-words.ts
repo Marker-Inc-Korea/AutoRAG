@@ -18,15 +18,13 @@ export interface PageWords {
 	readonly words: readonly PageWord[];
 }
 
-export type PageWordsDiagnostic = "pdftotext-unavailable" | "pdftotext-failed" | "no-text-layer" | "geometry-mismatch";
+export type PageWordsDiagnostic = "pdftotext-unavailable" | "no-text-layer" | "geometry-mismatch";
 
 export type PageWordsResult =
 	| { readonly ok: true; readonly page: PageWords }
 	| { readonly ok: false; readonly diagnostic: PageWordsDiagnostic; readonly detail?: string };
 
-export type PageBox = "media" | "crop";
-
-export type BboxCommand = (pdfPath: string, pageNumber: number, box: PageBox) => Promise<string>;
+export type BboxCommand = (pdfPath: string, pageNumber: number, box: "media" | "crop") => Promise<string>;
 
 const execFileAsync = promisify(execFile);
 
@@ -45,7 +43,7 @@ function attribute(tag: string, name: string): number {
 	return Number(new RegExp(`\\b${name}="([^"]*)"`).exec(tag)?.[1]);
 }
 
-export function parseBboxXhtml(xhtml: string): PageWords | undefined {
+function parseBboxXhtml(xhtml: string): PageWords | undefined {
 	const pageTag = /<page\b[^>]*>/.exec(xhtml)?.[0];
 	if (!pageTag) return undefined;
 	const widthPt = attribute(pageTag, "width");
@@ -76,18 +74,13 @@ export async function readPageWords(
 	try {
 		[xhtml, cropped] = await Promise.all([run(pdfPath, pageNumber, "media"), run(pdfPath, pageNumber, "crop")]);
 	} catch (error) {
-		const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
-		return {
-			ok: false,
-			diagnostic: missing ? "pdftotext-unavailable" : "pdftotext-failed",
-			detail: error instanceof Error ? error.message : String(error),
-		};
+		if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		return { ok: false, diagnostic: "pdftotext-unavailable", detail: error.message };
 	}
 	if (cropped !== xhtml) {
 		return { ok: false, diagnostic: "geometry-mismatch", detail: "the page's crop box differs from its media box" };
 	}
 	const page = parseBboxXhtml(xhtml);
-	if (!page) return { ok: false, diagnostic: "pdftotext-failed", detail: "pdftotext -bbox printed no page element" };
-	if (page.words.length === 0) return { ok: false, diagnostic: "no-text-layer" };
+	if (!page || page.words.length === 0) return { ok: false, diagnostic: "no-text-layer" };
 	return { ok: true, page };
 }

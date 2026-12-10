@@ -7,7 +7,7 @@ import { normalizeSource, planSourceRoots, resolveVirtualSource } from "../../fi
 import type { EvidenceChunkRecord, MemorySchema } from "../../memory/memory.ts";
 import { RetrievalMemory } from "../../memory/memory.ts";
 import { proposeCell } from "../../parser/cell-proposer.ts";
-import { type CellSnapshotTools, type EvidenceRegion, snapshotCitedCell } from "../../parser/cell-snapshot.ts";
+import { type CellSnapshot, type CellSnapshotTools, snapshotCitedCell } from "../../parser/cell-snapshot.ts";
 import { readPageWords } from "../../parser/cell-words.ts";
 import { createDefaultPageRenderer } from "../../parser/page-render.ts";
 import type { VlmCompleteFn } from "../../parser/visual-extractor.ts";
@@ -33,14 +33,7 @@ interface EvidenceView {
 }
 
 type SnapshotView =
-	| {
-			readonly status: "written";
-			readonly path: string;
-			readonly region: EvidenceRegion;
-			readonly value: string;
-			readonly rowLabel: string;
-			readonly columnLabel: string;
-	  }
+	| ({ readonly status: "written"; readonly path: string } & Omit<CellSnapshot, "svg">)
 	| { readonly status: "skipped"; readonly reason: string; readonly detail?: string };
 
 export interface EvidenceSnapshotTools extends Omit<CellSnapshotTools, "propose"> {

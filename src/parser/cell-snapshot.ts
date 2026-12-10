@@ -24,11 +24,7 @@ export interface CellSnapshotTools {
 	readonly propose: (request: CellProposalRequest) => Promise<CellProposalResult>;
 }
 
-export type CellSnapshotDiagnostic =
-	| PageWordsDiagnostic
-	| CellProposalDiagnostic
-	| CellAbstainReason
-	| "page-not-rendered";
+export type CellSnapshotDiagnostic = PageWordsDiagnostic | CellProposalDiagnostic | CellAbstainReason;
 
 export interface CellSnapshot {
 	readonly svg: string;
@@ -126,34 +122,24 @@ export async function snapshotCitedCell(
 	const words = await tools.readWords(pdfPath, pageNumber);
 	if (!words.ok) return words;
 
-	let png: Uint8Array | undefined;
-	try {
-		const bytes = await readFile(pdfPath);
-		const pages = await tools.renderer.renderPages({
-			virtualPath,
-			sourcePath: pdfPath,
-			bytes,
-			pageNumbers: [pageNumber],
-		});
-		png = pages.find((page) => page.page === pageNumber)?.data;
-	} catch (error) {
-		return {
-			ok: false,
-			diagnostic: "page-not-rendered",
-			detail: error instanceof Error ? error.message : String(error),
-		};
-	}
-	if (!png) return { ok: false, diagnostic: "page-not-rendered" };
-	const raster = readImagePixelSize(png);
+	const bytes = await readFile(pdfPath);
+	const pages = await tools.renderer.renderPages({
+		virtualPath,
+		sourcePath: pdfPath,
+		bytes,
+		pageNumbers: [pageNumber],
+	});
+	const png = pages.find((page) => page.page === pageNumber)?.data;
+	const raster = png && readImagePixelSize(png);
 	const displayed = raster && displayedPageSize(words.page, raster);
-	if (!raster || !displayed) return { ok: false, diagnostic: "geometry-mismatch" };
+	if (!png || !raster || !displayed) return { ok: false, diagnostic: "geometry-mismatch" };
 
 	const proposed = await tools.propose({ question, image: { data: png, mimeType: "image/png" } });
 	if (!proposed.ok) return proposed;
 	const located = locateCell(words.page, proposed.proposal, question);
 	if (!located.found) return { ok: false, diagnostic: located.reason };
 
-	const { cell } = located;
+	const { cell, value, rowLabel, columnLabel } = located;
 	const perMille = (pt: number, fullPt: number) => Math.round((pt / fullPt) * 1000);
 	return {
 		ok: true,
@@ -175,8 +161,8 @@ export async function snapshotCitedCell(
 				perMille(cell.y1, displayed.heightPt),
 			],
 		},
-		value: located.value,
-		rowLabel: located.rowLabel,
-		columnLabel: located.columnLabel,
+		value,
+		rowLabel,
+		columnLabel,
 	};
 }

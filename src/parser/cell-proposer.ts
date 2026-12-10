@@ -6,7 +6,6 @@ import { completeVlm, extractAssistantText, type VlmCompleteFn } from "./visual-
 export interface CellProposerOptions {
 	readonly model: Model<Api>;
 	readonly apiKey?: string;
-	readonly timeoutMs?: number;
 	readonly complete?: VlmCompleteFn;
 }
 
@@ -21,7 +20,7 @@ export type CellProposalResult =
 	| { readonly ok: true; readonly proposal: CellProposal }
 	| { readonly ok: false; readonly diagnostic: CellProposalDiagnostic; readonly detail?: string };
 
-const DEFAULT_TIMEOUT_MS = 25_000;
+const TIMEOUT_MS = 25_000;
 const MAX_TOKENS = 2_048;
 
 const CELL_PROPOSAL_PROMPT = [
@@ -84,7 +83,7 @@ export async function proposeCell(
 			{
 				...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
 				maxTokens: MAX_TOKENS,
-				signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+				signal: AbortSignal.timeout(TIMEOUT_MS),
 				...(model.reasoning ? { reasoning: "minimal" as const } : {}),
 			},
 		);

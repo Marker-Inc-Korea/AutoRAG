@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseBboxXhtml, readPageWords } from "../../src/parser/cell-words.ts";
+import { readPageWords } from "../../src/parser/cell-words.ts";
 
 const XHTML = `<!DOCTYPE html>
 <html><body><doc>
@@ -52,26 +52,8 @@ describe.skipIf(spawnSync("pdftotext", ["-v"]).error !== undefined)("readPageWor
 	});
 });
 
-describe("parseBboxXhtml", () => {
-	it("reads the page box and each word box in page points", () => {
-		expect(parseBboxXhtml(XHTML)).toEqual({
-			widthPt: 595.22,
-			heightPt: 842,
-			words: [
-				{ text: "A&B", x0: 68, y0: 516.1, x1: 79, y1: 528.4 },
-				{ text: "<0.75>", x0: 142.5, y0: 516.1, x1: 161, y1: 528.4 },
-				{ text: "'26", x0: 195, y0: 516.1, x1: 214, y1: 528.4 },
-			],
-		});
-	});
-
-	it("returns nothing when the output has no page element", () => {
-		expect(parseBboxXhtml("<html><body></body></html>")).toBeUndefined();
-	});
-});
-
 describe("readPageWords", () => {
-	it("returns the words of the requested page", async () => {
+	it("reads the page box and each word box in page points, from both page boxes", async () => {
 		const calls: [string, number, string][] = [];
 		const result = await readPageWords("/docs/report.pdf", 7, async (pdfPath, pageNumber, box) => {
 			calls.push([pdfPath, pageNumber, box]);
@@ -81,7 +63,18 @@ describe("readPageWords", () => {
 			["/docs/report.pdf", 7, "media"],
 			["/docs/report.pdf", 7, "crop"],
 		]);
-		expect(result.ok && result.page.words.length).toBe(3);
+		expect(result).toEqual({
+			ok: true,
+			page: {
+				widthPt: 595.22,
+				heightPt: 842,
+				words: [
+					{ text: "A&B", x0: 68, y0: 516.1, x1: 79, y1: 528.4 },
+					{ text: "<0.75>", x0: 142.5, y0: 516.1, x1: 161, y1: 528.4 },
+					{ text: "'26", x0: 195, y0: 516.1, x1: 214, y1: 528.4 },
+				],
+			},
+		});
 	});
 
 	it("abstains when a crop box moves the words, because the renderer may draw either box", async () => {
@@ -92,30 +85,24 @@ describe("readPageWords", () => {
 		expect(result).toMatchObject({ ok: false, diagnostic: "geometry-mismatch" });
 	});
 
-	it("reports a missing pdftotext as a diagnostic instead of throwing", async () => {
+	it("reports a missing pdftotext as a diagnostic and lets any other failure throw", async () => {
 		const missing = Object.assign(new Error("spawn pdftotext ENOENT"), { code: "ENOENT" });
-		const result = await readPageWords("/docs/report.pdf", 1, async () => {
-			throw missing;
+		const failing = (error: Error) => readPageWords("/docs/report.pdf", 1, () => Promise.reject(error));
+		expect(await failing(missing)).toEqual({
+			ok: false,
+			diagnostic: "pdftotext-unavailable",
+			detail: "spawn pdftotext ENOENT",
 		});
-		expect(result).toEqual({ ok: false, diagnostic: "pdftotext-unavailable", detail: "spawn pdftotext ENOENT" });
+		await expect(failing(new Error("Syntax Error: no trailer"))).rejects.toThrow("Syntax Error: no trailer");
 	});
 
-	it("keeps the underlying message when pdftotext fails", async () => {
-		const result = await readPageWords("/docs/report.pdf", 1, async () => {
-			throw new Error("Syntax Error: Couldn't find trailer dictionary");
-		});
-		expect(result).toEqual({
-			ok: false,
-			diagnostic: "pdftotext-failed",
-			detail: "Syntax Error: Couldn't find trailer dictionary",
-		});
-	});
-
-	it("reports a page without words as having no text layer", async () => {
-		const scanned = `<page width="595" height="842">\n</page>`;
-		expect(await readPageWords("/docs/scan.pdf", 1, async () => scanned)).toEqual({
-			ok: false,
-			diagnostic: "no-text-layer",
-		});
-	});
+	it.each([`<page width="595" height="842">\n</page>`, "<html><body></body></html>"])(
+		"reports a page without words as having no text layer",
+		async (scanned) => {
+			expect(await readPageWords("/docs/scan.pdf", 1, async () => scanned)).toEqual({
+				ok: false,
+				diagnostic: "no-text-layer",
+			});
+		},
+	);
 });
