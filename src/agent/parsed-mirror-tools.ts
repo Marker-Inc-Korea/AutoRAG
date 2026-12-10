@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import type {
+	AgentToolResult,
 	ExtensionAPI,
 	ExtensionFactory,
 	GrepToolDetails,
@@ -14,13 +15,19 @@ import {
 	createGrepToolDefinition,
 	createReadToolDefinition,
 	DEFAULT_MAX_BYTES,
+	detectSupportedImageMimeTypeFromFile,
 	formatSize,
 	getAgentDir,
 	truncateHead,
 	truncateLine,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { formatDatasourceGrepOutput, grepDatasourceSkills, resolveDatasourceGrepTarget } from "../datasource/grep.ts";
+import {
+	formatDatasourceGrepOutput,
+	grepDatasourceSkills,
+	readSlackMessage,
+	resolveDatasourceGrepTarget,
+} from "../datasource/grep.ts";
 import type { DatasourceSkill } from "../datasource/types.ts";
 import { type CloudRoot, canonicalPath, isPathInside } from "../filesystem/cloud-placeholder.ts";
 import { factorCommonRoot } from "../filesystem/common-root.ts";
@@ -187,6 +194,49 @@ function sectionLabel(line: string): string | undefined {
 	const heading = MARKDOWN_HEADING.exec(text);
 	if (heading?.[1] !== undefined) return heading[1].slice(0, MAX_SECTION_CHARS);
 	return ARTICLE_LINE.test(text) ? text.slice(0, MAX_SECTION_CHARS) : undefined;
+}
+
+export interface ReadFragment {
+	readonly path: string;
+	readonly key: string;
+	readonly value: string;
+}
+
+export interface FragmentRange {
+	readonly offset: number;
+	readonly limit: number;
+}
+
+export function splitReadFragment(path: string): ReadFragment | undefined {
+	const [, base, key, value] = /^(.+)#(page|section)=([^#]*)$/su.exec(path.trim()) ?? [];
+	return base === undefined || key === undefined || value === undefined ? undefined : { path: base, key, value };
+}
+
+export function fragmentRange(
+	text: string,
+	pagesPath: string | undefined,
+	{ key, value }: ReadFragment,
+): FragmentRange | undefined {
+	if (key === "page") {
+		const pages = pagesPath === undefined ? undefined : readPagesSidecar(pagesPath, text);
+		const span = pages?.mode === "layout" ? pages.spans.find((item) => String(item.page) === value) : undefined;
+		return span && { offset: span.lineStart, limit: span.lineEnd - span.lineStart + 1 };
+	}
+	let wanted: string;
+	try {
+		wanted = decodeURIComponent(value).slice(0, MAX_SECTION_CHARS);
+	} catch {
+		return undefined;
+	}
+	const labels = text.split("\n").map(sectionLabel);
+	const start = labels.indexOf(wanted);
+	if (start === -1) return undefined;
+	const next = labels.findIndex((label, index) => index > start && label !== undefined);
+	return { offset: start + 1, limit: (next === -1 ? labels.length : next) - start };
+}
+
+export function fragmentNotice({ key, value }: ReadFragment): string {
+	return `#${key}=${value} was not found here; reading from the start.`;
 }
 
 function isMirrorStale(sourcePath: string, mirrorPath: string): boolean {
@@ -1021,7 +1071,10 @@ const grepSchema = Type.Object({
 });
 
 const readSchema = Type.Object({
-	path: Type.String({ description: "Path to the file to read (relative or absolute)" }),
+	path: Type.String({
+		description:
+			"Path to the file to read (relative or absolute). Append #page=N or #section=<URL-encoded heading> to open that page or section.",
+	}),
 	offset: Type.Optional(Type.Number({ description: "Line number to start reading from (1-indexed)" })),
 	limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read" })),
 	start: Type.Optional(
@@ -1055,6 +1108,24 @@ const textResult = (text: string): { content: [{ type: "text"; text: string }]; 
 	content: [{ type: "text", text }],
 	details: undefined,
 });
+
+function withNotice(
+	result: AgentToolResult<ReadToolDetails | undefined>,
+	notice: string,
+): AgentToolResult<ReadToolDetails | undefined> {
+	const { content, structuredContent } = result;
+	const withNote =
+		typeof structuredContent === "string"
+			? `${notice}\n${structuredContent}`
+			: typeof structuredContent === "object" && structuredContent !== null && "note" in structuredContent
+				? { ...structuredContent, note: `${notice}\n${structuredContent.note}` }
+				: structuredContent;
+	return {
+		...result,
+		content: [{ type: "text", text: notice }, ...content],
+		...(withNote !== undefined ? { structuredContent: withNote } : {}),
+	};
+}
 
 const clock = (seconds: number): string => formatVideoTime(seconds);
 
@@ -1287,16 +1358,49 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 			},
 		};
 
+		const locateFragment = async (abs: string, fragment: ReadFragment): Promise<FragmentRange | undefined> => {
+			try {
+				if ((isVideoPath(abs) || isAudioPath(abs)) && isRegularFile(abs)) return undefined;
+				const mapping = mapper.toMirrorFile(abs);
+				if (
+					mapping !== undefined &&
+					(shouldPreferMirrorForRead(mapping.sourcePath) || (await mapper.isUnderCloudRoot(mapping.sourcePath)))
+				) {
+					return fragmentRange(readFileSync(mapping.mirrorPath, "utf8"), mapping.pagesMirrorPath, fragment);
+				}
+				if (await detectSupportedImageMimeTypeFromFile(abs)) return undefined;
+				return fragmentRange(readFileSync(abs, "utf8"), undefined, fragment);
+			} catch {
+				return undefined;
+			}
+		};
+
 		const mirrorReadTool: ToolDefinition<typeof readSchema, ReadToolDetails | undefined> = {
 			...baseRead,
 			name: "read",
 			label: "read",
 			description:
-				'Read the contents of a file. For parsed documents (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML) and cloud-hosted indexed files, reads AutoRAG\'s parsed markdown mirror directly with page/section context and an [eN] citation id — matching line numbers returned by `grep`. Supports plain text, code, and images (jpg, png, gif, webp, bmp) directly from disk. Use offset/limit for large files. For video files (mp4, m4v, mov, mkv, webm) it returns still frames of one time range as images: pass start (seconds or m:ss), duration and frames to look at the range a search hit names (e.g. "Video file: a.mp4, 1:15–1:45") or to scan another part; the audio track is not included. An audio file (mp3, m4a, wav, flac, ogg, opus, aac) cannot be played: read returns its length and a note, not sound.',
+				'Read the contents of a file. For parsed documents (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML) and cloud-hosted indexed files, reads AutoRAG\'s parsed markdown mirror directly with page/section context and an [eN] citation id — matching line numbers returned by `grep`. Supports plain text, code, and images (jpg, png, gif, webp, bmp) directly from disk. Use offset/limit for large files, or append #page=N (parsed documents with page information) or #section=<URL-encoded heading> to the path to open that page or section; offset overrides it. For video files (mp4, m4v, mov, mkv, webm) it returns still frames of one time range as images: pass start (seconds or m:ss), duration and frames to look at the range a search hit names (e.g. "Video file: a.mp4, 1:15–1:45") or to scan another part; the audio track is not included. An audio file (mp3, m4a, wav, flac, ogg, opus, aac) cannot be played: read returns its length and a note, not sound.',
 			parameters: readSchema,
 			async execute(toolCallId, params, signal, onUpdate, ctx) {
 				const dsReadTarget = resolveDatasourceGrepTarget(params.path, options.datasourceSkills ?? []);
 				if (dsReadTarget !== undefined) {
+					const message = await readSlackMessage(params.path, options.datasourceSkills ?? []);
+					if (message !== null && message !== undefined) {
+						const evidenceId = options.ledger?.register({
+							method: "read",
+							source: message.source,
+							content: message.content,
+							lineNumber: 1,
+							lineEnd: message.lineEnd ?? 1,
+							...(message.label !== undefined ? { section: message.label } : {}),
+						});
+						const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}${message.source}${
+							message.label !== undefined ? ` (${message.label})` : ""
+						}]`;
+						const text = `${header}\n${message.content}`;
+						return { content: [{ type: "text", text }], structuredContent: text, details: undefined };
+					}
 					const targetPath = dsReadTarget.kind === "single" ? dsReadTarget.scope : "/datasources";
 					return {
 						content: [
@@ -1310,6 +1414,22 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 				}
 				const cwd = ctx?.cwd || options.workspaceRoot;
 				const abs = resolveUserPath(params.path, cwd);
+				const fragment = splitReadFragment(params.path);
+				if (fragment !== undefined && !isRegularFile(abs) && mapper.toMirrorFile(abs) === undefined) {
+					const range =
+						params.offset === undefined
+							? await locateFragment(resolveUserPath(fragment.path, cwd), fragment)
+							: undefined;
+					const result = await mirrorReadTool.execute(
+						toolCallId,
+						{ ...params, ...range, path: fragment.path, limit: params.limit ?? range?.limit },
+						signal,
+						onUpdate,
+						ctx,
+					);
+					if (range !== undefined || params.offset !== undefined) return result;
+					return withNotice(result, fragmentNotice(fragment));
+				}
 				if (isVideoPath(abs) && isRegularFile(abs)) return readVideoRange(abs, params, options.ledger, ctx, signal);
 				if (isAudioPath(abs) && isRegularFile(abs)) return readAudioNote(abs, params, options.ledger, signal);
 				const mapping = mapper.toMirrorFile(abs);

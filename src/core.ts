@@ -15,6 +15,7 @@ import {
 } from "./agent/search-documents.ts";
 import { buildAgentOptions, type CliConfig, type ResolveConfigInput, resolveConfig } from "./cli/config.ts";
 import type { ConvertAndRelateResult, FileeConvertRequest } from "./convert/index.ts";
+import type { DatasourceGrepHit } from "./datasource/types.ts";
 import type { LightFindSearchRequest, LightFindSearchResult } from "./lightfind/index.ts";
 import type { MemorySchema } from "./memory/memory.ts";
 import { RetrievalMemory } from "./memory/memory.ts";
@@ -29,6 +30,7 @@ import type {
 	RetrievalUnsearchedSurface,
 	RetrievalWindowReport,
 } from "./retrieval/types.ts";
+import type { SlipboxStore } from "./slipbox/store.ts";
 
 export interface AutoRAGLiteOptions {
 	readonly flags?: ResolveConfigInput["flags"];
@@ -43,10 +45,10 @@ export class AutoRAGLite {
 	private readonly retrievalEngine: RetrievalEngine;
 	private readonly memory: RetrievalMemory;
 
-	constructor(config: CliConfig) {
+	constructor(config: CliConfig, options: Pick<AutoRAGLiteOptions, "readOnly"> = {}) {
 		this.config = config;
 		const agentOptions: Omit<AutoRAGAgentOptions, "model"> = buildAgentOptions(config);
-		this.agent = new AutoRAGAgent(agentOptions);
+		this.agent = new AutoRAGAgent(options.readOnly === true ? { ...agentOptions, slipbox: false } : agentOptions);
 		this.retrievalEngine = this.agent.getRetrievalEngine();
 		this.memory = new RetrievalMemory({ storagePath: config.memoryPath });
 		this.memory.load();
@@ -93,6 +95,14 @@ export class AutoRAGLite {
 
 	listDatasources(): DatasourceCatalogEntry[] {
 		return this.agent.listDatasources();
+	}
+
+	slipboxStore(): SlipboxStore | undefined {
+		return this.agent.slipboxStore();
+	}
+
+	readSlackMessage(path: string): Promise<DatasourceGrepHit | null | undefined> {
+		return this.agent.readSlackMessage(path);
 	}
 
 	searchSelected(
@@ -166,7 +176,7 @@ export function createAutoRAGLite(options: AutoRAGLiteOptions = {}): AutoRAGLite
 	if (options.env !== undefined) input.env = options.env;
 	if (options.cwd !== undefined) input.cwd = options.cwd;
 	if (options.readOnly !== undefined) input.readOnly = options.readOnly;
-	return new AutoRAGLite(resolveConfig(input));
+	return new AutoRAGLite(resolveConfig(input), options);
 }
 
 export type {

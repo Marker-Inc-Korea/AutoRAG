@@ -240,6 +240,16 @@ describe("describeReadOnlyBlock", () => {
 		);
 	});
 
+	it("read-only mode blocks manage_slipbox_memo except history", () => {
+		const blocked = (input: Record<string, unknown>) =>
+			describeReadOnlyBlock("manage_slipbox_memo", input, root, new Set(), undefined);
+		for (const action of ["create", "update", "delete"]) {
+			expect(blocked({ action })).toBe(`manage_slipbox_memo (${action})`);
+		}
+		expect(blocked({})).toBe("manage_slipbox_memo (mutate)");
+		expect(blocked({ action: "history" })).toBeUndefined();
+	});
+
 	it("allows read-only tools, bash/powershell (sandboxed at OS level), listing/status queries, trusted paths, and scratch-dir writes", () => {
 		const configFile = join(root, "config.json");
 		const scratch = join(root, "scratch");

@@ -18,7 +18,7 @@ export interface PreflightOptions {
 	readonly fetch?: typeof fetch;
 }
 
-const WRITE_TOOLS = ["autorag.refresh", "autorag.report", "autorag.convert"];
+const WRITE_TOOLS = ["autorag.refresh", "autorag.report", "autorag.convert", "autorag.slipbox"];
 
 const resourceMetadata = z.object({ resource: z.string(), authorization_servers: z.array(z.string()).min(1) });
 const serverMetadata = z.object({

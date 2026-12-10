@@ -62,7 +62,8 @@ HTTP options:
   --port PORT        port (default 8765; 0 picks a free one)
   --public-url URL   https origin the agent reaches this server at (tunnel/proxy); enables the OAuth endpoints
                      connector-only clients need. Also AUTORAG_MCP_PUBLIC_URL.
-  --allow-write      also offer autorag.refresh, autorag.report and autorag.convert (default: read-only)
+  --allow-write      also offer autorag.refresh, autorag.report, autorag.convert and, when the config turns
+                     Slipbox on, autorag.slipbox (default: read-only)
 
 Relay (E2EE tunnel to a Dazzi relay, any mode; also AUTORAG_RELAY_URL, _ACCOUNT_TOKEN, _GATEWAY_ID, _AGENT_TOKEN, _ACCESS_MODE):
   --relay URL                    relay to connect to
@@ -95,7 +96,7 @@ export function createMcpAskHandler(
 			...(resolvedModel.providerApiKeys !== undefined ? { providerApiKeys: resolvedModel.providerApiKeys } : {}),
 			...(decompositionModel !== undefined ? { queryDecomposition: decompositionModel } : {}),
 			...(decisionSllm !== undefined ? { jev: { ...baseOptions.jev, sllm: decisionSllm } } : {}),
-			...(options.readOnly === true ? { permissionMode: "readonly" } : {}),
+			...(options.readOnly === true ? { permissionMode: "readonly", slipbox: false } : {}),
 			...(request.approveSend === undefined ? {} : { approveSend: request.approveSend }),
 		};
 		const agent = new AutoRAGAgent(agentOptions);

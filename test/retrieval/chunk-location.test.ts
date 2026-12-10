@@ -190,6 +190,16 @@ const LAYOUT: ParsedPages = {
 	],
 };
 
+describe("slipbox lines in resultContextSuffix", () => {
+	it("appends each line on its own line after the location", () => {
+		expect(resultContextSuffix({ pageStart: 2, slipbox: ["candidate #1: /a", "cut #2: /b"] })).toBe(
+			" (page 2)\ncandidate #1: /a\ncut #2: /b",
+		);
+		expect(resultContextSuffix({ slipbox: ["candidate #1: /a"] })).toBe("\ncandidate #1: /a");
+		expect(resultContextSuffix({ slipbox: [] })).toBe("");
+	});
+});
+
 describe("locateChunk pages", () => {
 	it("reports the page a chunk sits on, next to its line range", () => {
 		expect(locateChunk(PAGED_DOC, "bravo one", LAYOUT)).toEqual({

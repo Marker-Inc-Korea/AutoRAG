@@ -32,7 +32,8 @@ export function linkCitations(
 				: marker.ids.map((id) => ({ label: id, source: sourceOf(id) }));
 		let linked = false;
 		const parts = labels.map(({ label, source }) => {
-			const target = source === undefined ? undefined : openableTarget(source);
+			const openable = source !== undefined && (!isAbsolute(source) || isFile(source));
+			const target = openable ? openableTarget(source) : undefined;
 			if (target === undefined) return label;
 			linked = true;
 			return `[${label.replace(MARKDOWN_SPECIALS, "\\$&")}](<${target}>)`;

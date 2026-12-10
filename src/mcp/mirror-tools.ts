@@ -2,9 +2,11 @@ import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, type 
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	createParsedMirrorMapper,
-	type MirrorFileMapping,
+	fragmentNotice,
+	fragmentRange,
 	runMirrorGrep,
 	shouldPreferMirrorForRead,
+	splitReadFragment,
 } from "../agent/parsed-mirror-tools.ts";
 import type { AutoRAGLite } from "../core.ts";
 import { isPathInside } from "../filesystem/cloud-placeholder.ts";
@@ -275,6 +277,14 @@ export function resolveConfiguredSourcePath(
 		}
 	}
 
+	if (searchPaths.some((root) => isExcludedPath(resolve(root, trimmed), excludePaths))) {
+		return {
+			ok: false,
+			errorCode: "path-out-of-scope",
+			message: `Path "${trimmed}" is excluded from the configured AutoRAG search roots.`,
+		};
+	}
+
 	if (searchPaths.length === 1) {
 		const candidate = resolve(searchPaths[0]!, trimmed);
 		if (isLexicallyContained(candidate, searchPaths[0]!)) {
@@ -469,6 +479,7 @@ export interface McpReadParams {
 export type McpReadResponse =
 	| {
 			readonly ok: true;
+			readonly notice?: string;
 			readonly source: string;
 			readonly mirrorKind: "text" | "visual" | "plain";
 			readonly lineStart: number;
@@ -546,18 +557,31 @@ function sliceNumberedLines(
 export function executeMcpRead(lite: AutoRAGLite, params: McpReadParams): McpReadResponse {
 	const searchPaths = lite.config.searchPaths;
 	const excludePaths = lite.config.excludePaths ?? [];
-	const resolved = resolveConfiguredSourcePath(params.path, lite.config.workspacePath, searchPaths, excludePaths);
-	if (!resolved.ok) {
-		return { ok: false, errorCode: resolved.errorCode, message: resolved.message };
-	}
-
 	const mapper = createParsedMirrorMapper({
 		workspaceRoot: lite.config.workspacePath,
 		searchPaths,
 	});
-	const mapping: MirrorFileMapping | undefined = mapper.toMirrorFile(resolved.path);
-	const offset = params.offset ?? 1;
-	const limit = params.limit ?? DEFAULT_MCP_READ_LIMIT;
+	const locateSource = (path: string) => {
+		const resolved = resolveConfiguredSourcePath(path, lite.config.workspacePath, searchPaths, excludePaths);
+		const mapping = resolved.ok ? mapper.toMirrorFile(resolved.path) : undefined;
+		return { resolved, mapping, found: mapping !== undefined || (resolved.ok && existsSync(resolved.path)) };
+	};
+	const literal = locateSource(params.path);
+	const fragment = literal.found ? undefined : splitReadFragment(params.path);
+	const { resolved, mapping } = fragment === undefined ? literal : locateSource(fragment.path);
+	if (!resolved.ok) {
+		return { ok: false, errorCode: resolved.errorCode, message: resolved.message };
+	}
+
+	const locateLines = (text: string, pagesPath?: string) => {
+		const wanted = params.offset === undefined ? fragment : undefined;
+		const range = wanted && params.visual !== true ? fragmentRange(text, pagesPath, wanted) : undefined;
+		return {
+			offset: params.offset ?? range?.offset ?? 1,
+			limit: params.limit ?? range?.limit ?? DEFAULT_MCP_READ_LIMIT,
+			notice: wanted && range === undefined ? { notice: fragmentNotice(wanted) } : {},
+		};
+	};
 
 	if (params.visual === true) {
 		if (mapping?.visualMirrorPath === undefined) {
@@ -570,9 +594,11 @@ export function executeMcpRead(lite: AutoRAGLite, params: McpReadParams): McpRea
 		}
 		const text = readFileSync(mapping.visualMirrorPath, "utf8");
 		const allLines = text.length === 0 ? [] : text.split(/\r?\n/);
+		const { offset, limit, notice } = locateLines(text);
 		const sliced = sliceNumberedLines(allLines, offset, limit);
 		return {
 			ok: true,
+			...notice,
 			source: mapping.sourcePath,
 			mirrorKind: "visual",
 			lineStart: sliced.lineStart,
@@ -590,11 +616,13 @@ export function executeMcpRead(lite: AutoRAGLite, params: McpReadParams): McpRea
 	if (mapping !== undefined) {
 		const text = readFileSync(mapping.mirrorPath, "utf8");
 		const allLines = text.length === 0 ? [] : text.split(/\r?\n/);
+		const { offset, limit, notice } = locateLines(text, mapping.pagesMirrorPath);
 		const sliced = sliceNumberedLines(allLines, offset, limit);
 		const loc =
 			sliced.lineStart > 0 ? mapper.locateLine(mapping.mirrorPath, sliced.lineStart, sliced.lineEnd) : undefined;
 		return {
 			ok: true,
+			...notice,
 			source: mapping.sourcePath,
 			mirrorKind: "text",
 			lineStart: sliced.lineStart,
@@ -652,9 +680,11 @@ export function executeMcpRead(lite: AutoRAGLite, params: McpReadParams): McpRea
 
 	const text = readFileSync(resolved.path, "utf8");
 	const allLines = text.length === 0 ? [] : text.split(/\r?\n/);
+	const { offset, limit, notice } = locateLines(text);
 	const sliced = sliceNumberedLines(allLines, offset, limit);
 	return {
 		ok: true,
+		...notice,
 		source: resolved.path,
 		mirrorKind: "plain",
 		lineStart: sliced.lineStart,
@@ -674,7 +704,20 @@ export interface McpInstructionsFlags {
 	readonly hasSearchFiles: boolean;
 	readonly hasGrep: boolean;
 	readonly hasRead: boolean;
+	readonly slipbox?: "on" | "read-only";
 }
+
+const SLIPBOX_INSTRUCTIONS = {
+	on: [
+		"Slipbox (`metadata.slipbox` lines link sources that answers used together):",
+		"- After every answer, the first included (not after `autorag.ask`), call `autorag.slipbox` `used` with the addresses you relied on and why they belong together; pass `link` when continuing that context.",
+		"- Lines are hints. A `cut` source whose reason still applies gets low priority, but may be read.",
+		"- Confirm a candidate with `update` on a later turn the user continues without objecting, never in the first answer.",
+		"- Never restore a cut without asking the user. The tool description has the rest.",
+	].join("\n"),
+	"read-only":
+		"Slipbox is on in the AutoRAG config but unavailable here because this server runs read-only; only whoever operates the server can change that.",
+} as const;
 
 export function buildMcpInstructions(flags: McpInstructionsFlags): string | undefined {
 	const steps: string[] = [];
@@ -699,13 +742,15 @@ export function buildMcpInstructions(flags: McpInstructionsFlags): string | unde
 			`${steps.length + 1}. Verify full context: call \`autorag.read\`${grepRef} to inspect the full table, clause, or section before concluding — never rely solely on truncated search snippets for exact numbers, signs, or multi-part rules.`,
 		);
 	}
-	if (steps.length === 0) return undefined;
+	const slipbox = flags.slipbox === undefined ? undefined : SLIPBOX_INSTRUCTIONS[flags.slipbox];
+	if (steps.length === 0) return slipbox;
 	steps.push(
 		`${steps.length + 1}. Original-file fallback: parsed mirrors contain extracted text (not PDF font colors, unindexed images, or skipped oversized binaries). Whenever a question depends on visual layout, colors, images, or files missing a mirror, fall back directly to native Read/Glob/Bash on the original file.`,
 	);
 	return (
 		"AutoRAG indexes local documents (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, text) and connected datasources into pre-parsed markdown mirrors and hybrid search indexes.\n\n" +
 		"Recommended workflow (fast, exact, low-token):\n" +
-		steps.join("\n")
+		steps.join("\n") +
+		(slipbox === undefined ? "" : `\n\n${slipbox}`)
 	);
 }

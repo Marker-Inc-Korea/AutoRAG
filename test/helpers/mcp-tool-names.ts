@@ -15,6 +15,7 @@ export async function registeredMcpTools(options: { readOnly: boolean; withAgent
 			excludePaths: [],
 			workspacePath: "/nonexistent",
 			memoryPath: "/nonexistent/memory.json",
+			slipbox: true,
 		},
 		getRetrievalEngine: () => ({ getMethodRegistry: () => ({ list: () => [] }) }),
 		listDatasources: () => [],

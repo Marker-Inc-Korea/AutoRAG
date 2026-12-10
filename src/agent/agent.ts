@@ -15,8 +15,14 @@ import {
 	resolveFileeOptions,
 } from "../convert/index.ts";
 import { mapDatasourceDiagnostics } from "../datasource/diagnostics.ts";
+import { readSlackMessage } from "../datasource/grep.ts";
 import { type DatasourceRetryOptions, indexWithRetry } from "../datasource/retry.ts";
-import type { DatasourceIndexResult, DatasourceSkill, SearchFilterSpec } from "../datasource/types.ts";
+import type {
+	DatasourceGrepHit,
+	DatasourceIndexResult,
+	DatasourceSkill,
+	SearchFilterSpec,
+} from "../datasource/types.ts";
 import {
 	DupeyCliError,
 	type DupeyCliOptions,
@@ -31,7 +37,7 @@ import {
 	remoteEmbedderFromMinSync,
 } from "../embedding/index.ts";
 import { type CloudFileProbe, type CloudRoot, cloudScope, defaultCloudProbe } from "../filesystem/cloud-placeholder.ts";
-import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
+import { createPathExclusionMatcher, isGlobExclusion } from "../filesystem/path-exclusions.ts";
 import { planSourceRoots } from "../filesystem/source-paths.ts";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
 import {
@@ -120,6 +126,8 @@ import type {
 	RetrievalResult,
 	RetrievalWindowReport,
 } from "../retrieval/types.ts";
+import { createManageSlipboxMemoTool, MANAGE_SLIPBOX_MEMO_TOOL_NAME } from "../slipbox/memo-tool.ts";
+import { SlipboxStore, slipboxPath } from "../slipbox/store.ts";
 import { executeWebSearch } from "../web/search/index.ts";
 import { type ModelNativeSearchAuth, modelNativeAuthFromAgentModel } from "../web/search/model-auth.ts";
 import { citedChunkKey, citedChunks, deriveResultsFromAnswer } from "./answer-citations.ts";
@@ -318,6 +326,7 @@ const SIMILAR_PAST_SEARCH_LIMIT = 5;
 const SIMILAR_PAST_RESULT_LIMIT = 4;
 /** Evidence cited by one answer is truncated to this many characters when stored in memory. */
 const MEMORY_EXCERPT_CHARACTERS = 1_500;
+const SLIPBOX_REASON_TIMEOUT_MS = 15_000;
 
 /**
  * Safety limits for the parsed-mirror refresh. Every field is optional; an
@@ -810,6 +819,7 @@ export interface AutoRAGAgentOptions {
 	 * Local only; chunk text is never stored. Default on; `false` stops logging. See docs/retrieval/learning-to-rank.md.
 	 */
 	rankingLog?: boolean;
+	slipbox?: boolean;
 	/**
 	 * Opt-in learning-to-rank reorder of the baseline: after the baseline reranker, a trained XGBoost model picks the
 	 * order the model reads the candidates in. `enabled` defaults to false; `model` is a model id or `latest` (the
@@ -1182,6 +1192,7 @@ export class AutoRAGAgent {
 	private readonly memoryVectorPath: string;
 	/** Where finished runs are logged for learning to rank; undefined when `rankingLog: false`. */
 	private readonly rankingLogPath: string | undefined;
+	private readonly slipboxDbPath: string | undefined;
 	/** The learning-to-rank settings in effect; `manage_ltr` replaces them in place so the next search sees the change. */
 	private ltrSettings: LtrSettings;
 	private readonly ltrPersist: ((settings: LtrSettings) => void) | undefined;
@@ -1373,6 +1384,7 @@ export class AutoRAGAgent {
 		this.memory.load();
 		this.memoryVectorPath = memoryVectorStorePath(memPath);
 		this.rankingLogPath = options.rankingLog === false ? undefined : rankingLogPath(memPath);
+		this.slipboxDbPath = options.slipbox === true ? slipboxPath(memPath) : undefined;
 		this.memoryFilePath = memPath;
 		this.ltrSettings = {
 			enabled: options.ltr?.enabled === true,
@@ -1444,6 +1456,8 @@ export class AutoRAGAgent {
 			},
 			train: () => trainLtrModel({ memoryPath: memPath }),
 		});
+		const manageSlipboxMemoTool =
+			this.slipboxDbPath === undefined ? undefined : createManageSlipboxMemoTool(() => this.slipboxStore());
 		const calculatorTool = createCalculatorTool();
 		const outboundChannels =
 			options.messaging === undefined
@@ -1566,6 +1580,7 @@ export class AutoRAGAgent {
 			MANAGE_AUTOMATIONS_TOOL_NAME,
 			SEND_MESSAGE_TOOL_NAME,
 			MANAGE_LTR_TOOL_NAME,
+			MANAGE_SLIPBOX_MEMO_TOOL_NAME,
 			JEV_TOOL_NAME,
 			WEB_SEARCH_TOOL_NAME,
 			WEB_FETCH_TOOL_NAME,
@@ -1601,6 +1616,7 @@ export class AutoRAGAgent {
 			manageAutomationsTool,
 			...(sendMessageTool !== undefined ? [sendMessageTool] : []),
 			manageLtrTool,
+			...(manageSlipboxMemoTool !== undefined ? [manageSlipboxMemoTool] : []),
 			...(lightfindSearchTool !== undefined ? [lightfindSearchTool] : []),
 		];
 		const seenToolNames = new Set<string>();
@@ -1774,15 +1790,9 @@ export class AutoRAGAgent {
 		// configured spelling and by its real path.
 		const localRoots = [
 			...new Set(
-				this.configuredSearchPaths.flatMap((configuredRoot) => {
-					let real = configuredRoot;
-					try {
-						real = realpathSync(configuredRoot);
-					} catch {
-						// A missing root keeps only its configured spelling.
-					}
-					return [configuredRoot, real].map((path) => path.replaceAll("\\", "/").replace(/\/+$/u, ""));
-				}),
+				this.configuredSearchPaths
+					.flatMap(pathSpellings)
+					.map((path) => path.replaceAll("\\", "/").replace(/\/+$/u, "")),
 			),
 		];
 		return ({ source, method }) => {
@@ -1978,6 +1988,94 @@ export class AutoRAGAgent {
 				source: "memory",
 			};
 		}
+	}
+
+	slipboxStore(): SlipboxStore | undefined {
+		if (this.slipboxDbPath === undefined) return undefined;
+		const whereFound = this.evidenceAttribution(this.listDatasources());
+		const placeOf = (address: string) => whereFound({ source: address, method: "" });
+		const isExcluded = createPathExclusionMatcher(this.excludePaths.flatMap(pathSpellings));
+		return new SlipboxStore({
+			path: this.slipboxDbPath,
+			isDatasourceAddress: (address) => {
+				const place = placeOf(address);
+				return address.startsWith("/") && place !== undefined && place !== "local files";
+			},
+			isVisible: (address) => {
+				const place = placeOf(address);
+				return place === "local files" ? !isExcluded(address) : place !== undefined;
+			},
+		});
+	}
+
+	private annotateWithSlipbox(results: RetrievalResult[]): RetrievalResult[] {
+		try {
+			return this.slipboxStore()?.annotate(results) ?? results;
+		} catch (error) {
+			this.routingDiagnostics.push({
+				code: "retrieval-method-failed",
+				severity: "warning",
+				message: `Slipbox lines could not be attached; the results are unaffected. ${describeRetrievalError(error)}`,
+				source: "slipbox",
+			});
+			return results;
+		}
+	}
+
+	private async recordSlipboxRun(
+		question: string,
+		details: AutoRAGResultsDetails,
+		resolved: Awaited<ReturnType<AutoRAGAgent["resolveSessionModel"]>>,
+	): Promise<SearchDocumentDiagnostic[]> {
+		const diagnostics: SearchDocumentDiagnostic[] = [];
+		const report = (problem: string, error: unknown): void => {
+			diagnostics.push({
+				code: "slipbox-record-failed",
+				severity: "warning",
+				message: `${problem} ${describeRetrievalError(error)}`,
+				source: "slipbox",
+			});
+		};
+		try {
+			const store = this.slipboxStore();
+			if (store === undefined || details.mapping.length === 0) return diagnostics;
+			const sources = details.mapping.flatMap((entry) =>
+				(entry.evidenceRefs.length > 0 ? entry.evidenceRefs : [entry]).map((ref) => store.addressOf(ref)),
+			);
+			const existingReasons = store.candidateReasons(sources);
+			let reason = "";
+			if (existingReasons !== undefined) {
+				try {
+					reason = await this.slipboxReason(question, details.answer, existingReasons, resolved);
+				} catch (error) {
+					if (!this.interactive.userAborted) {
+						report("Slipbox used the question as the link reason because the reason call failed.", error);
+					}
+				}
+			}
+			store.recordRun(sources, reason.trim() || question);
+		} catch (error) {
+			report("Slipbox could not record this search; the answer is unaffected.", error);
+		}
+		return diagnostics;
+	}
+
+	private async slipboxReason(
+		question: string,
+		answer: string,
+		existingReasons: readonly string[],
+		resolved: Awaited<ReturnType<AutoRAGAgent["resolveSessionModel"]>>,
+	): Promise<string> {
+		const state = this.interactive;
+		if (state.steerInterrupt.signal.aborted && !state.userAborted) state.steerInterrupt = new AbortController();
+		const signal = AbortSignal.any([state.steerInterrupt.signal, AbortSignal.timeout(SLIPBOX_REASON_TIMEOUT_MS)]);
+		signal.throwIfAborted();
+		const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
+		const complete = createModelDecompositionCompleter(
+			{ model: resolved.model, ...(apiKey === undefined ? {} : { apiKey }) },
+			signal,
+		);
+		return complete(buildSlipboxReasonPrompt(question, answer, existingReasons));
 	}
 
 	private async resolveSessionModel(): Promise<{
@@ -3146,7 +3244,8 @@ export class AutoRAGAgent {
 				? undefined
 				: await this.recordJudgedEvidence(sessionId, trimmedQuery, captured);
 			const rankingDiagnostic = isolatedRun ? undefined : await this.persistRankingRun(captured);
-			const extraDiagnostics = [memoryDiagnostic, rankingDiagnostic].filter(
+			const slipboxDiagnostics = isolatedRun ? [] : await this.recordSlipboxRun(trimmedQuery, captured, resolved);
+			const extraDiagnostics = [memoryDiagnostic, rankingDiagnostic, ...slipboxDiagnostics].filter(
 				(diagnostic): diagnostic is SearchDocumentDiagnostic => diagnostic !== undefined,
 			);
 			const response: SearchDocumentsResponse =
@@ -3345,6 +3444,10 @@ export class AutoRAGAgent {
 			});
 		}
 		return specs;
+	}
+
+	readSlackMessage(path: string): Promise<DatasourceGrepHit | null | undefined> {
+		return readSlackMessage(path, this.datasourceSkills);
 	}
 
 	/**
@@ -3896,7 +3999,7 @@ export class AutoRAGAgent {
 			this.rankingRun?.exposed({ surface: "baseline", query, results: shown });
 			reranked = shown;
 			const baseline = formatRerankedBaseline(
-				reranked,
+				this.annotateWithSlipbox(reranked),
 				reranked.map((result) => this.evidenceLedger.registerResult("baseline", result)),
 			);
 			return searchQueries.length > 1 ? `${formatSearchQueries(searchQueries)}\n\n${baseline}` : baseline;
@@ -3936,6 +4039,9 @@ export class AutoRAGAgent {
 			query,
 			results: [...shownMinSync, ...shownDatasource, ...shownWeb],
 		});
+		const annotated = this.annotateWithSlipbox([...shownMinSync, ...shownDatasource]);
+		shownDatasource = annotated.slice(shownMinSync.length);
+		shownMinSync = annotated.slice(0, shownMinSync.length);
 		if (shownMinSync.length > 0) {
 			sections.push(
 				`MinSync semantic initial candidates:\n${shownMinSync
@@ -5229,6 +5335,9 @@ export class AutoRAGAgent {
 				...(this.reranker !== undefined ? { reranker: this.reranker } : {}),
 				...(this.rerankTopN !== undefined ? { rerankTopN: this.rerankTopN } : {}),
 				rerankCandidateTopK: this.limits.prefetch.minSyncTopK,
+				...(this.slipboxDbPath === undefined
+					? {}
+					: { annotate: (results) => this.slipboxStore()?.annotate(results) ?? [...results] }),
 				datasourceIds: () => [
 					...new Set([
 						...this.listDatasources().map((entry) => entry.datasourceId),
@@ -5255,7 +5364,7 @@ export class AutoRAGAgent {
 				if (property !== "retrieve") return Reflect.get(target, property, receiver);
 				return async (query: string, options: RetrievalOptions) => {
 					const effective = { ...this.activeRetrievalOptions, ...options };
-					return target.retrieve.call(target, query, effective);
+					return this.annotateWithSlipbox(await target.retrieve.call(target, query, effective));
 				};
 			},
 		}) as T;
@@ -5278,6 +5387,18 @@ export class AutoRAGAgent {
 			this.datasourceVirtualScopePrefixes,
 		);
 	}
+}
+
+function buildSlipboxReasonPrompt(question: string, answer: string, existingReasons: readonly string[]): string {
+	return (
+		"Say in one short line why the sources cited in the answer below were used together.\n\n" +
+		"Rules:\n" +
+		"- If one of the existing reasons already describes the same context, reply with that reason verbatim.\n" +
+		"- Keep the question's language. Reply with the line only.\n\n" +
+		`User question: ${JSON.stringify(question)}\n` +
+		`Answer: ${JSON.stringify(answer)}\n` +
+		`Existing reasons: ${JSON.stringify(existingReasons)}`
+	);
 }
 
 /** Round-robin merge of ranked lists: every list's first item, then every list's second, and so on. */
@@ -5691,6 +5812,14 @@ function pinExcludedPath(path: string): string {
 		return join(realpathSync(dirname(resolvedPath)), basename(resolvedPath));
 	} catch {
 		return resolvedPath;
+	}
+}
+
+function pathSpellings(path: string): string[] {
+	try {
+		return [path, realpathSync(path)];
+	} catch {
+		return [path];
 	}
 }
 

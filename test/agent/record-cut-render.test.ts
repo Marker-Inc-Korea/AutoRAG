@@ -6,6 +6,7 @@ import {
 	createSingleDatasourceSearchTools,
 	type SingleDatasourceSearchProvider,
 } from "../../src/agent/search-single-datasource-tool.ts";
+import { resultContextSuffix } from "../../src/retrieval/chunk-location.ts";
 import { planReadBudget, RecordCut } from "../../src/retrieval/record-cut.ts";
 import type { RetrievalResult } from "../../src/retrieval/types.ts";
 
@@ -109,6 +110,21 @@ describe("renderEvidenceRows", () => {
 		expect([...rendered.delivered]).toEqual([]);
 		expect(out).toContain("[e1] /docs/0.md\nyyyy");
 		expect(out).toMatch(/\[e6\] \/docs\/5\.md\n\(not read: result budget used up; narrow the query to read it\)/u);
+	});
+});
+
+describe("slipbox lines in the result budget", () => {
+	it("keeps room for bodies when fifty results carry a full annotate budget of lines", () => {
+		const lines = Array.from({ length: 10 }, () => "x".repeat(199));
+		const rows = Array.from({ length: 50 }, (_, index) => ({
+			id: `e${index + 1}`,
+			header: `/docs/${index}.md${resultContextSuffix(index === 0 ? { slipbox: lines } : {})}`,
+			content: "y".repeat(5_000),
+			repeat: false,
+		}));
+		const out = renderEvidenceRows(rows, new RecordCut());
+		expect(out.text.split(/y{2000,}/u).length - 1).toBeGreaterThan(0);
+		expect(out.text.length).toBeLessThanOrEqual(new RecordCut().resultChars + 50 * 100);
 	});
 });
 

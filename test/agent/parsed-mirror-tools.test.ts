@@ -25,7 +25,7 @@ import {
 } from "../../src/agent/query-routing.ts";
 import { buildSystemPrompt } from "../../src/agent/system-prompt.ts";
 import { planSourceRoots, sourceIdentifier } from "../../src/filesystem/source-paths.ts";
-import { minSyncDocumentPath, minSyncWorkspaceRoot } from "../../src/minsync/paths.ts";
+import { minSyncDocumentPath, minSyncVisualDocumentPath, minSyncWorkspaceRoot } from "../../src/minsync/paths.ts";
 import { writePagesSidecar } from "../../src/mirror/pages-sidecar.ts";
 import { parsedOutputPath } from "../../src/mirror/paths.ts";
 import { citationsRelevant } from "../helpers/citations-relevant.ts";
@@ -577,6 +577,119 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 		const text = res.content.find((c) => c.type === "text")?.text ?? "";
 		expect(text).toContain("MIRRORED CLOUD TEXT");
 		expect(text).not.toContain("DO NOT HYDRATE ORIGINAL");
+	});
+
+	describe("read fragments", () => {
+		const md = ["# Intro", "x", "## 제4조 한도", "limit 250", "## Next", "end"].join("\n");
+		const section = `#section=${encodeURIComponent("제4조 한도")}`;
+		const pixel = Buffer.from(
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+			"base64",
+		);
+
+		function setup() {
+			const pdf = join(docs, "sla.pdf");
+			writeFileSync(pdf, Buffer.from([0x25, 0x00]));
+			stageMirror([docs], pdf, md, {
+				mode: "layout",
+				spans: [
+					{ page: 1, lineStart: 1, lineEnd: 2 },
+					{ page: 4, lineStart: 3, lineEnd: 4 },
+				],
+			});
+			writeFileSync(join(docs, "note.md"), md);
+			writeFileSync(join(docs, "photo.png"), pixel);
+			const scan = join(docs, "scan.png");
+			writeFileSync(scan, pixel);
+			const { virtualPath } = stageMirror([docs], scan, md);
+			const visualPath = minSyncVisualDocumentPath(minSyncWorkspaceRoot(workspace), virtualPath);
+			mkdirSync(join(visualPath, ".."), { recursive: true });
+			writeFileSync(visualPath, "ocr text");
+			const ledger = new EvidenceLedger();
+			const tool = registerExtensionTools(
+				createParsedMirrorToolsExtension({ workspaceRoot: workspace, searchPaths: [docs], ledger }),
+			).get("read")!;
+			const read = async (path: string, args: Record<string, unknown> = {}) => {
+				const result = await tool.execute("r", { path: join(docs, path), ...args }, undefined, undefined, {
+					cwd: workspace,
+				} as never);
+				const texts = result.content.flatMap((item) => (item.type === "text" ? [item.text] : []));
+				return { ...result, texts };
+			};
+			return { read, ledger };
+		}
+
+		it.each([
+			["sla.pdf#page=4", {}, 3, 4],
+			["sla.pdf#page=4", { limit: 1 }, 3, 3],
+			["sla.pdf#page=4", { offset: 1 }, 1, 6],
+			["sla.pdf#page=99", { offset: 5 }, 5, 6],
+			[`sla.pdf${section}`, {}, 3, 4],
+		])("opens %s %j in the mirror", async (path, args, lineNumber, lineEnd) => {
+			const { read, ledger } = setup();
+			const { texts, structuredContent } = await read(path, args);
+			expect(texts).toEqual([structuredContent]);
+			expect(ledger.takeUnsaved()).toMatchObject([
+				{
+					lineNumber,
+					lineEnd,
+					content: md
+						.split("\n")
+						.slice(lineNumber - 1, lineEnd)
+						.join("\n"),
+				},
+			]);
+		});
+
+		it("opens a section of a file read from disk and prefers a literal filename", async () => {
+			const { read } = setup();
+			expect((await read(`note.md${section}`)).texts[0]).toMatch(/^## 제4조 한도\nlimit 250\n\n\[/u);
+			writeFileSync(join(docs, `note.md${section}`), "literal");
+			expect(await read(`note.md${section}`)).toMatchObject({ texts: ["literal"], structuredContent: "literal" });
+		});
+
+		it.each(["#page=99", "#page=abc", "#page=0", "#section=none", "#section=%E0%A4"])(
+			"prepends a notice for %s without touching the evidence",
+			async (fragment) => {
+				const { read, ledger } = setup();
+				for (const path of ["sla.pdf", "note.md"]) {
+					const plain = await read(path);
+					const { texts, structuredContent } = await read(`${path}${fragment}`);
+					expect(texts).toHaveLength(2);
+					expect(texts[1]?.replace("[e2 |", "[e1 |")).toBe(plain.texts[0]);
+					expect(structuredContent).toBe(texts.join("\n"));
+				}
+				for (const record of ledger.takeUnsaved()) {
+					expect(record).toMatchObject({ lineNumber: 1, lineEnd: 6, content: md });
+				}
+			},
+		);
+
+		it.each(["photo.png", "scan.png"])("keeps the image blocks of %s behind the notice", async (path) => {
+			const { read, ledger } = setup();
+			const plain = await read(path);
+			const marked = await read(`${path}#section=Intro`);
+			expect(marked.content.map((item) => item.type)).toEqual(["text", ...plain.content.map((item) => item.type)]);
+			expect(marked.texts[1]).toBe(plain.texts[0]);
+			expect(marked.structuredContent).toEqual({
+				...(plain.structuredContent as object),
+				note: `${marked.texts[0]}\n${plain.texts[0]}`,
+			});
+			for (const record of ledger.takeUnsaved()) expect(record.content).toBe("ocr text");
+		});
+
+		it("passes the stripped path to media files and reports missing files as usual", async () => {
+			const { read, ledger } = setup();
+			writeFileSync(join(docs, "talk.mp3"), md);
+			writeFileSync(join(docs, "clip.mp4"), md);
+			const audio = await read("talk.mp3#section=Intro");
+			expect(audio.texts).toHaveLength(2);
+			expect(ledger.takeUnsaved()).toMatchObject([{ mediaKind: "audio", source: join(docs, "talk.mp3") }]);
+			const video = await read("clip.mp4#section=Intro");
+			expect(video.texts.slice(1)).toEqual((await read("clip.mp4")).texts);
+			await expect(read("gone.md#section=Intro")).rejects.toMatchObject({ code: "ENOENT" });
+			await expect(read("note.md#foo")).rejects.toMatchObject({ code: "ENOENT" });
+		});
 	});
 
 	it("integrates into AutoRAGAgent session: model calls grep -> read on a PDF and cites [eN] cleanly", async () => {

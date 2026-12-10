@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AutoRAGLite } from "../../src/core.ts";
+import type { DatasourceGrepHit } from "../../src/datasource/types.ts";
 import { planSourceRoots, sourceIdentifier } from "../../src/filesystem/source-paths.ts";
 import { createAutoRAGMcpServer } from "../../src/mcp/server.ts";
 import { minSyncDocumentPath, minSyncVisualDocumentPath, minSyncWorkspaceRoot } from "../../src/minsync/paths.ts";
@@ -16,7 +17,7 @@ afterEach(async () => {
 	while (cleanup.length > 0) await cleanup.pop()?.();
 });
 
-function createFixture(ready = true) {
+function createFixture(ready = true, twoRoots = false) {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "autorag-mcp-mirror-")));
 	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
 	const docs = join(root, "docs");
@@ -31,7 +32,9 @@ function createFixture(ready = true) {
 		);
 	}
 
-	const searchPaths = [docs];
+	const extra = join(root, "extra");
+	if (twoRoots) mkdirSync(extra);
+	const searchPaths = twoRoots ? [docs, extra] : [docs];
 	const retrieved = {
 		results: [] as {
 			id: string;
@@ -48,6 +51,9 @@ function createFixture(ready = true) {
 		searchCalls.push({ query, selection, options });
 		return retrieved;
 	});
+
+	const slackReads: string[] = [];
+	const slackMessages = new Map<string, DatasourceGrepHit>();
 
 	const lite = {
 		config: {
@@ -73,6 +79,10 @@ function createFixture(ready = true) {
 		listDatasources: () => [],
 		searchSelected,
 		searchLightfind: async () => ({ ok: true, backend: "walk", results: [] }),
+		readSlackMessage: async (path: string) => {
+			slackReads.push(path);
+			return path.startsWith("/slack/") ? (slackMessages.get(path) ?? null) : undefined;
+		},
 	} as unknown as AutoRAGLite;
 
 	const stageMirror = (
@@ -113,7 +123,18 @@ function createFixture(ready = true) {
 		return { sourceFile, virtualPath, mirrorPath };
 	};
 
-	return { root, docs, workspace, lite, retrieved, searchCalls, searchSelected, stageMirror };
+	return {
+		root,
+		docs,
+		workspace,
+		lite,
+		retrieved,
+		searchCalls,
+		searchSelected,
+		stageMirror,
+		slackReads,
+		slackMessages,
+	};
 }
 
 async function connect(lite: AutoRAGLite, options: Parameters<typeof createAutoRAGMcpServer>[1] = {}) {
@@ -375,6 +396,108 @@ describe("MCP autorag.read over parsed mirrors", () => {
 	});
 });
 
+describe.each([
+	["one search root", false],
+	["two search roots", true],
+])("MCP autorag.read fragments with %s", (_name, twoRoots) => {
+	const heading = encodeURIComponent("제4조 한도");
+	const longHeading = "가".repeat(90);
+	const md = [
+		"# Intro",
+		"x",
+		"## 제4조 한도",
+		"limit 250",
+		"more",
+		"### Next",
+		"end",
+		`# ${longHeading}`,
+		"tail",
+		"# Intro",
+	].join("\n");
+	const spans = [
+		{ page: 1, lineStart: 1, lineEnd: 2 },
+		{ page: 4, lineStart: 3, lineEnd: 6 },
+	];
+
+	async function setup() {
+		const f = createFixture(true, twoRoots);
+		const { sourceFile } = f.stageMirror("sla.pdf", md, {
+			pages: { mode: "layout", spans },
+			visualMarkdown: "ocr one\nocr two",
+		});
+		f.stageMirror("sheet.xlsx", md, { pages: { mode: "section", spans } });
+		f.stageMirror("bare.pdf", md);
+		writeFileSync(join(f.docs, "note.md"), md);
+		const client = await connect(f.lite, { readOnly: true });
+		const read = async (path: string, args: Record<string, unknown> = {}) =>
+			payload(await client.callTool({ name: "autorag.read", arguments: { path, ...args } }));
+		return { ...f, sourceFile, read };
+	}
+
+	it("opens the addressed page or section", async () => {
+		const { read, sourceFile } = await setup();
+		for (const [path, args, lineStart, lineEnd] of [
+			[`${sourceFile}#page=4`, {}, 3, 6],
+			["sla.pdf#page=4", {}, 3, 6],
+			["sla.pdf#page=4", { limit: 1 }, 3, 3],
+			["sla.pdf#page=4", { offset: 1 }, 1, 10],
+			["sla.pdf#page=99", { offset: 5, limit: 2 }, 5, 6],
+			[`sla.pdf#section=${heading}`, {}, 3, 5],
+			["sla.pdf#section=Intro", {}, 1, 2],
+			[`note.md#section=${heading}`, {}, 3, 5],
+			[`note.md#section=${encodeURIComponent(longHeading.slice(0, 80))}`, {}, 8, 9],
+			[`note.md#section=${encodeURIComponent(longHeading)}`, {}, 8, 9],
+		] as const) {
+			const data = await read(path, args);
+			expect(data, path).toMatchObject({ ok: true, lineStart, lineEnd });
+			expect(data, path).not.toHaveProperty("notice");
+		}
+	});
+
+	it.each([
+		["sla.pdf#page=99", {}],
+		["sla.pdf#page=abc", {}],
+		["sla.pdf#page=0", {}],
+		["sla.pdf#section=none", {}],
+		["sla.pdf#section=%E0%A4", {}],
+		["sla.pdf#page=4", { visual: true }],
+		["sheet.xlsx#page=4", {}],
+		["bare.pdf#page=4", {}],
+		["note.md#page=4", {}],
+	])("opens %s %j from the start with a notice", async (path, args) => {
+		const { read } = await setup();
+		const data = await read(path, args);
+		expect(data).toMatchObject({ ok: true, lineStart: 1, hasMore: false, notice: expect.any(String) });
+		expect(data.content).not.toContain(data.notice);
+	});
+
+	it("prefers a real file whose name contains the fragment", async () => {
+		const { read, docs } = await setup();
+		writeFileSync(join(docs, "note.md#page=4"), "literal");
+		const data = await read("note.md#page=4");
+		expect(data).toMatchObject({ ok: true, content: "L1| literal" });
+		expect(data).not.toHaveProperty("notice");
+		expect(await read("note.md#page=4#section=none")).toMatchObject({
+			content: "L1| literal",
+			notice: expect.any(String),
+		});
+	});
+
+	it.each(["", "#page=1"])("keeps scope and exclusions with suffix %j", async (suffix) => {
+		const { read, root, docs, lite, stageMirror } = await setup();
+		writeFileSync(join(root, "secret.md"), "secret");
+		mkdirSync(join(docs, "hr"));
+		const { sourceFile } = stageMirror("hr/salaries.pdf", md, { writeDummySource: false });
+		(lite.config.excludePaths as string[]).push(join(docs, "hr"));
+		for (const path of [join(root, "secret.md"), "../secret.md", "hr/salaries.pdf", sourceFile]) {
+			expect(await read(`${path}${suffix}`), path).toMatchObject({ ok: false, errorCode: "path-out-of-scope" });
+		}
+		for (const path of ["gone.pdf", "note.md#foo", "note.md#channel=C1"]) {
+			expect(await read(`${path}${suffix}`), path).toMatchObject({ ok: false, errorCode: "file-not-found" });
+		}
+	});
+});
+
 describe("MCP autorag.search candidateFiles, lean snippets, and scope resolution", () => {
 	it("returns ranked deduplicated candidateFiles and compact truncated snippets by default, full content on opt-in", async () => {
 		const f = createFixture();
@@ -478,5 +601,52 @@ describe("MCP autorag.search candidateFiles, lean snippets, and scope resolution
 			arguments: { query: "meeting", scope: "/kakao/default" },
 		});
 		expect(f.searchCalls[3]?.options).toMatchObject({ scope: "/kakao/default" });
+	});
+});
+
+describe("MCP autorag.read over Slack message addresses", () => {
+	const address = "/slack/work/chunks/C1-10-000001";
+	const message: DatasourceGrepHit = {
+		source: address,
+		content: "deploy token xoxb-1234567890-abcdefghij\nsecond line",
+		lineNumber: 1,
+		lineEnd: 2,
+		label: "workspaces/T1/channels/eng | Alice",
+		metadata: { channelId: "C1", datasourceId: "slack", instanceId: "work" },
+	};
+
+	it("opens a message, masks secrets, and reports an unknown chunk as file-not-found", async () => {
+		const f = createFixture();
+		f.slackMessages.set(address, message);
+		const client = await connect(f.lite, { readOnly: true });
+
+		const found = await client.callTool({ name: "autorag.read", arguments: { path: address } });
+		expect(found.isError).not.toBe(true);
+		expect(payload(found)).toMatchObject({
+			ok: true,
+			source: address,
+			label: message.label,
+			metadata: message.metadata,
+		});
+		expect(String(payload(found).content)).not.toContain("xoxb-1234567890-abcdefghij");
+
+		const missing = await client.callTool({ name: "autorag.read", arguments: { path: "/slack/work/chunks/nope" } });
+		expect(missing.isError).toBe(true);
+		expect(payload(missing)).toMatchObject({ ok: false, errorCode: "file-not-found" });
+
+		const outside = await client.callTool({ name: "autorag.read", arguments: { path: "/kakao/work/chunks/k1" } });
+		expect(payload(outside)).toMatchObject({ ok: false, errorCode: "path-out-of-scope" });
+	});
+
+	it("reads a local file whose first segment collides with a datasource id", async () => {
+		const f = createFixture();
+		f.slackMessages.set(address, message);
+		mkdirSync(join(f.docs, "slack", "work", "chunks"), { recursive: true });
+		writeFileSync(join(f.docs, "slack", "work", "chunks", "C1-10-000001"), "local file wins", "utf8");
+		const client = await connect(f.lite, { readOnly: true });
+
+		const data = payload(await client.callTool({ name: "autorag.read", arguments: { path: address.slice(1) } }));
+		expect(data).toMatchObject({ ok: true, content: "L1| local file wins" });
+		expect(f.slackReads).toEqual([]);
 	});
 });

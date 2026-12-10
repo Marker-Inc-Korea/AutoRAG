@@ -57,6 +57,7 @@ Every area under `src/` owns one concern. The agent loop orchestrates them; they
 | `src/agent/` | `AutoRAGAgent` and the agent loop: the tool surface, system prompt, two-phase search, query routing and decomposition, the evidence ledger, answer citations, and search-progress tracking |
 | `src/retrieval/` | Retrieval types, the method registry, `ParallelRetriever`/`ResultMerger`, the reranker seam, time windows, scope filtering, chunk location |
 | `src/minsync/` | The MinSync retrieval method, binary resolution and the version floor, install, the workspace/staging sync, and embedder configuration |
+| `src/slipbox/` | Opt-in links between sources that answers used together: the SQLite store and the lines shown beside search results |
 | `src/memory/` | Retrieval memory: judged evidence, curated results, similar past questions, long-term insights, and the `check_memory` tool |
 | `src/datasource/` | Datasource skill contracts, scope filtering, diagnostics, the connector/chunk-store framework, crawler and connector skills, and the built-in skills under `src/datasource/skills/` |
 | `src/parser/` | Document parsing (kordoc by default for HWP/PDF/DOCX), OCR engine selection, spreadsheets (SheetJS) and CSV/TSV, and the page index |
@@ -90,6 +91,7 @@ Two roots hold mutable state. Neither ever touches source documents; indexing wr
 | Path | Holds |
 |---|---|
 | `config.json` | The agent config (datasources, model, search roots). Override the file with `AUTORAG_CONFIG` or `--config` |
+| `memory.json.slipbox.db` | Slipbox links and the runs they came from; only with `slipbox: true` |
 | `memory.json` | Retrieval memory: judged evidence, similar past questions, and long-term insights |
 | `automations.json` | File-triggered automation rules |
 | `attachments/discord/<connection>/…` | Discord attachments the agent saved |

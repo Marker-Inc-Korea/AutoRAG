@@ -90,7 +90,7 @@ export interface PermissionGateOptions {
 export const READONLY_PROMPT_ADDENDUM = [
 	"Permission mode: READ-ONLY.",
 	"This session has read-only access to the disk.",
-	"Direct file modifications (`write`, `edit`, `convert_files`, saving/deleting automations, changing LTR settings) are disabled,",
+	"Direct file modifications (`write`, `edit`, `convert_files`, saving/deleting automations, changing LTR settings, and every `manage_slipbox_memo` action except `history`) are disabled,",
 	"and `bash` runs inside an OS-level read-only filesystem sandbox where creating, editing, moving, renaming, or deleting any file outside the session temp directory (`$TMPDIR`) is blocked by the kernel.",
 	"Read, search, inspect, and answer freely. If the user asks you to create, modify, organize, convert, or delete files, explain that the session is in read-only mode and tell them they can switch to `full` mode with Shift+Tab, `/permissions full`, or `--permission-mode full`.",
 ].join(" ");
@@ -158,6 +158,11 @@ export function describeReadOnlyBlock(
 		const action = typeof input.action === "string" ? input.action : "";
 		if (action === "status") return undefined;
 		return `manage_ltr (${action || "mutate"})`;
+	}
+	if (toolName === "manage_slipbox_memo") {
+		const action = typeof input.action === "string" ? input.action : "";
+		if (action === "history") return undefined;
+		return `manage_slipbox_memo (${action || "mutate"})`;
 	}
 	return undefined;
 }

@@ -143,6 +143,20 @@ describe("deriveResultsFromAnswer", () => {
 		expect(details.results).toHaveLength(1);
 	});
 
+	it("keeps the sentence for the second of two adjacent markers", () => {
+		const ledger = new EvidenceLedger();
+		const a = ledger.register({ method: "bm25", source: "/docs/a.txt", content: "alpha" });
+		const b = ledger.register({ method: "bm25", source: "/docs/b.txt", content: "beta" });
+
+		const { details } = deriveResultsFromAnswer(
+			`It renews yearly. The cap is 28%. ${cite(a)}${cite(b)}`,
+			ledger,
+			denyLocal(),
+		);
+
+		expect(details.results.map((result) => result.summary)).toEqual(["The cap is 28%.", "The cap is 28%."]);
+	});
+
 	it("handles both the [e3, e7] and [e3][e7] citation forms", () => {
 		const ledger = new EvidenceLedger();
 		const a = ledger.register({ method: "bm25", source: "/docs/a.txt", content: "alpha" });

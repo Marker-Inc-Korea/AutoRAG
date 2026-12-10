@@ -28,8 +28,11 @@ import {
 import { createElicitationSendApprover, type SendApprover } from "../messaging/approvers.ts";
 import { isParsedRefreshComplete } from "../mirror/paths.ts";
 import { redactValue, secretRedactionEnabled } from "../privacy/index.ts";
+import { withoutSlipboxLines } from "../retrieval/chunk-location.ts";
 import { RetrievalSelectionError } from "../retrieval/index.ts";
 import { parseTimeWindow, TimeWindowError } from "../retrieval/time-window.ts";
+import { SLIPBOX_LINK_RULES } from "../slipbox/memo-tool.ts";
+import { SlipboxError } from "../slipbox/store.ts";
 import {
 	buildCandidateFiles,
 	buildMcpInstructions,
@@ -163,7 +166,7 @@ const readInput = z
 			.trim()
 			.min(1)
 			.describe(
-				"File path to read (absolute path, path relative to a configured search root, or unique filename). Reads AutoRAG's pre-parsed markdown mirror for PDF/Office/HWP/EML documents.",
+				"File path to read (absolute path, path relative to a configured search root, or unique filename), optionally suffixed with `#page=N` or `#section=<url-encoded heading>`. Reads AutoRAG's pre-parsed markdown mirror for PDF/Office/HWP/EML documents. A Slack message address like `/slack/<instance>/chunks/<id>` is also accepted and returns that message.",
 			),
 		offset: z
 			.number()
@@ -230,6 +233,33 @@ const datasourceGetInput = z.strictObject({ datasourceId: z.string().trim().min(
 const reportInput = z.strictObject({
 	query: z.string().trim().min(1),
 	report: z.unknown(),
+});
+const slipboxInput = z.strictObject({
+	action: z.enum(["used", "create", "update", "delete", "history"]),
+	sources: z
+		.array(z.string())
+		.optional()
+		.describe(
+			"used: every address the answer relied on, as returned by search: files (add `#page=N` when you know the page), datasource messages, web URLs.",
+		),
+	link: z
+		.number()
+		.int()
+		.positive()
+		.optional()
+		.describe("used: candidate link to update when the answer continues its context."),
+	id: z.number().int().positive().optional().describe("update, delete, history: link number."),
+	members: z
+		.array(z.string())
+		.optional()
+		.describe("create, update: every address the link should hold, at least two."),
+	member: z.string().optional().describe("delete: cut only this address and keep the rest of the link."),
+	reason: z
+		.string()
+		.optional()
+		.describe("Required except for history: one line on why the sources belong together or do not."),
+	title: z.string().optional().describe("create, update: short name of the link."),
+	restore: z.boolean().optional().describe("update: revive a cut, only after the user agreed."),
 });
 const evidenceInput = z.strictObject({
 	sessionId: z.string().trim().min(1),
@@ -487,18 +517,24 @@ async function searchConfiguredFileNames(
 	return searchFileNames(lite.config.searchPaths, request, lite.config.excludePaths ?? []);
 }
 
+const SLIPBOX_REMINDER =
+	"After answering, pass the addresses you relied on to `autorag.slipbox` with action `used` and a one-line reason.";
+
 export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpServerOptions = {}): McpServer {
+	const readOnly = options.readOnly === true;
+	const slipboxConfigured = lite.config.slipbox === true;
+	const slipboxOn = !readOnly && slipboxConfigured && isToolEnabled("autorag.slipbox", options);
 	const instructions = buildMcpInstructions({
 		hasSearch: isToolEnabled("autorag.search", options),
 		hasSearchFiles: isToolEnabled("autorag.search.files", options),
 		hasGrep: isToolEnabled("autorag.grep", options),
 		hasRead: isToolEnabled("autorag.read", options),
+		...(slipboxOn ? { slipbox: "on" } : readOnly && slipboxConfigured ? { slipbox: "read-only" } : {}),
 	});
 	const server = new McpServer(
 		{ name: "autorag-lite", version: readPackageVersion() },
 		instructions === undefined ? undefined : { instructions },
 	);
-	const readOnly = options.readOnly === true;
 	const platform = options.platform ?? process.platform;
 
 	if (isToolEnabled("autorag.status", options)) {
@@ -574,6 +610,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						stale: status.stale,
 						selection: { datasourceIds, methods, local },
 						candidateFiles,
+						...(slipboxOn ? { slipboxReminder: SLIPBOX_REMINDER } : {}),
 						results: retrieved.results.map((result, index) => {
 							const snippet = fullContent
 								? { text: result.content, truncated: false }
@@ -583,7 +620,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 								source: result.source,
 								method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
 								score: result.score,
-								metadata: result.metadata,
+								metadata: readOnly ? withoutSlipboxLines(result.metadata) : result.metadata,
 								content: snippet.text,
 								...(snippet.truncated ? { truncated: true } : {}),
 							};
@@ -650,7 +687,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Read Parsed Document Mirror",
 				description:
-					"Read line slices from AutoRAG's pre-parsed markdown mirror for PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, and indexed text files (or plain UTF-8 text files inside configured roots) with page/section locations and `L#` line numbers matching `autorag.grep`. Use `offset` and `limit` to inspect complete tables, clauses, or sections cleanly without reading raw PDF binaries.",
+					"Read line slices from AutoRAG's pre-parsed markdown mirror for PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, and indexed text files (or plain UTF-8 text files inside configured roots) with page/section locations and `L#` line numbers matching `autorag.grep`. Use `offset` and `limit` to inspect complete tables, clauses, or sections cleanly without reading raw PDF binaries. A `#page=N` or `#section=<url-encoded heading>` suffix opens that page or heading; when it cannot be located the slice starts at line 1 and a `notice` field reports it. A Slack message address (`/slack/<instance>/chunks/<id>`) returned by `autorag.search` opens that single message in full.",
 				inputSchema: readInput,
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -659,6 +696,12 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				try {
 					const response = executeMcpRead(lite, { path, offset, limit, visual });
 					if (!response.ok) {
+						const message = await lite.readSlackMessage(path);
+						if (message !== undefined) {
+							return message === null
+								? toolError("file-not-found", `No readable Slack message at "${path}".`, { path })
+								: jsonResult({ ok: true, ...message });
+						}
 						return toolError(response.errorCode, response.message, response.extra ?? {});
 					}
 					return jsonResult(response);
@@ -726,7 +769,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 							source: result.source,
 							method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
 							score: result.score,
-							metadata: result.metadata,
+							metadata: readOnly ? withoutSlipboxLines(result.metadata) : result.metadata,
 							content: result.content,
 						})),
 						unsearched: retrieved.unsearched,
@@ -939,6 +982,37 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					});
 				} catch (error) {
 					return toolError("report-failed", error instanceof Error ? error.message : String(error));
+				}
+			},
+		);
+	}
+
+	if (slipboxOn) {
+		server.registerTool(
+			"autorag.slipbox",
+			{
+				title: "Record and Manage Slipbox Links",
+				description: [
+					"Record which sources an answer used together (`used`) and confirm, edit, cut, or inspect the links shown in `metadata.slipbox`.",
+					"`used`: call after every answer, the first included, but not after `autorag.ask`, which records its own. It returns the candidate `link`, existing `links`, and `dropped` addresses. If one of `links` is cut, tell the user its reason.",
+					SLIPBOX_LINK_RULES,
+					"New page or source: `used` with `link` first; if it replaces one, `delete` the old one as `member`; then `update`.",
+					"Open an address: `autorag.read` a local path with its `#` part or a Slack message; pass a channel or instance address without `#` as a search `scope`; use your own web tool for a URL.",
+				].join("\n"),
+				inputSchema: slipboxInput,
+				outputSchema: objectOutput,
+				annotations: { readOnlyHint: false, idempotentHint: false, destructiveHint: false, openWorldHint: false },
+			},
+			async (request) => {
+				try {
+					const store = lite.slipboxStore();
+					if (store === undefined) return toolError("slipbox-disabled", "Slipbox is off in the server config.");
+					return jsonResult({ ok: true, ...store.act(request) });
+				} catch (error) {
+					if (error instanceof SlipboxError) {
+						return toolError(error.code, error.message, error.link === undefined ? {} : { link: error.link });
+					}
+					return toolError("slipbox-failed", error instanceof Error ? error.message : String(error));
 				}
 			},
 		);

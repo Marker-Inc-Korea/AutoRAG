@@ -65,7 +65,7 @@ Funnel, ngrok with a reserved domain) for a stable one. Index first
 | `--host HOST` | Bind interface (default `127.0.0.1`). A non-loopback host without `--public-url` is refused. |
 | `--port PORT` | Port (default `8765`; `--port 0` picks a free one). |
 | `--public-url URL` / `AUTORAG_MCP_PUBLIC_URL` | HTTPS origin agents reach you at. Enables OAuth and the Host/Origin allowlist for it. |
-| `--allow-write` | Also offer `autorag.refresh`, `autorag.report`, and `autorag.convert`. Default is **read-only**: a remote agent gets search and evidence only. |
+| `--allow-write` | Also offer `autorag.refresh`, `autorag.report`, `autorag.convert`, and, with `"slipbox": true` in the config, `autorag.slipbox`. Default is **read-only**: a remote agent gets search and evidence only. |
 | `--agent` / `AUTORAG_MCP_AGENT` | Also offer the model-backed librarian ask tool (supports explicit route modes `auto`, `local`, `organize`, `extra`, `config`; mutating modes stay blocked unless `--allow-write` is set). |
 | `--check URL` | Replay a cloud agent's connect sequence against `URL` (see below). |
 | `--json` | With `--check`, print one JSON document. |
@@ -210,7 +210,7 @@ A read-only server exposes, among others, `autorag.search`,
 `autorag.search.files`, `autorag.status`, `autorag.datasources.list`,
 `autorag.datasources.get`, `autorag.evidence`, `autorag.duplicates`, and
 `autorag.convert.formats`. It does not expose `autorag.refresh`, `autorag.report`,
-or `autorag.convert` unless you start it with `--allow-write`.
+`autorag.convert`, or `autorag.slipbox` unless you start it with `--allow-write`.
 
 ## Limits
 
