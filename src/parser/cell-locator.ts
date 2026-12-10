@@ -66,7 +66,6 @@ interface Table {
 type VerticalExtent = Pick<PagePointBox, "y0" | "y1">;
 
 const MAX_ROW_GAP_EM = 3.5;
-const MAX_OUTER_LABELS = 2;
 
 function median(values: readonly number[]): number {
 	const sorted = [...values].sort((a, b) => a - b);
@@ -163,15 +162,14 @@ function lineText(phrases: readonly Phrase[]): string {
 	return phrases.map((phrase) => phrase.text).join(" ");
 }
 
-function findBody(lines: readonly Line[], at: number, em: number): { first: number; last: number } {
+function findBody(lines: readonly Line[], at: number): { first: number; last: number } {
 	const numbersLeft = lines[at]!.phrases[lines[at]!.dataStart]!.x0;
 	const belongs = (line: Line) =>
 		line.dataStart >= 0 || line.phrases.every((phrase) => phrase.x1 < numbersLeft || phrase.number === EMPTY_CELL);
-	const near = (upper: number) => lines[upper + 1]!.mid - lines[upper]!.mid < MAX_ROW_GAP_EM * em;
 	let first = at;
 	let last = at;
-	while (first > 0 && belongs(lines[first - 1]!) && near(first - 1)) first--;
-	while (last < lines.length - 1 && belongs(lines[last + 1]!) && near(last)) last++;
+	while (first > 0 && belongs(lines[first - 1]!)) first--;
+	while (last < lines.length - 1 && belongs(lines[last + 1]!)) last++;
 	while (lines[first]!.dataStart < 0) first++;
 	while (lines[last]!.dataStart < 0) last--;
 	return { first, last };
@@ -222,12 +220,11 @@ function spanHeaders(
 		let best: { from: number; to: number; offset: number } | undefined;
 		columns.forEach((column, at) => {
 			const next = columns[at + 1];
-			const headed = column.leafLine !== undefined;
 			const single = Math.abs(centre(phrase) - column.position);
-			if (single <= pitch(at) / (headed ? 4 : 2) && single < (best?.offset ?? Number.POSITIVE_INFINITY)) {
+			if (single <= pitch(at) / 2 && single < (best?.offset ?? Number.POSITIVE_INFINITY)) {
 				best = { from: at, to: at, offset: single };
 			}
-			if (!next || (!headed && next.leafLine === undefined)) return;
+			if (!next || (column.leafLine === undefined && next.leafLine === undefined)) return;
 			const pair = Math.abs(centre(phrase) - (column.position + next.position) / 2);
 			if (pair <= pitch(at) / 4 && pair < (best?.offset ?? Number.POSITIVE_INFINITY)) {
 				best = { from: at, to: at + 1, offset: pair };
@@ -272,9 +269,7 @@ function readHeaders(lines: readonly Line[], first: number, columns: readonly Co
 		const line = lines[at]!;
 		if (lines[top]!.mid - line.mid > MAX_ROW_GAP_EM * em || line.dataStart >= 0 || isNoteLine(line)) break;
 		const spans = spanHeaders(line.phrases, columns);
-		const spanned = spans?.filter((span) => span !== undefined) ?? [];
-		const isTitle = spanned.length === 1 && spanned[0]![1] - spanned[0]![0] + 1 > columns.length / 2;
-		if (!spans || isTitle) break;
+		if (!spans) break;
 		columns.forEach((column, index) => {
 			const covers = (phrase: number) => spans[phrase] && spans[phrase][0] <= index && index <= spans[phrase][1];
 			const mine = line.phrases.filter((_, phrase) => covers(phrase));
@@ -282,7 +277,7 @@ function readHeaders(lines: readonly Line[], first: number, columns: readonly Co
 			column.chain.unshift(lineText(mine));
 			if (column.leafLine !== undefined) return;
 			column.leafLine = at;
-			if (spanned.some((span) => span[0] === index && span[1] === index))
+			if (spans.some((span) => span?.[0] === index && span[1] === index))
 				column.position = (mine[0]!.x0 + mine.at(-1)!.x1) / 2;
 		});
 		top = at;
@@ -302,7 +297,7 @@ function carryYears(columns: readonly Column[]): void {
 }
 
 function readTable(lines: readonly Line[], at: number, em: number): Table {
-	const { first, last } = findBody(lines, at, em);
+	const { first, last } = findBody(lines, at);
 	const columns = findColumns(lines.slice(first, last + 1));
 	const headerTop = readHeaders(lines, first, columns, em);
 	carryYears(columns);
@@ -314,9 +309,8 @@ function readRowLabel(lines: readonly Line[], table: Table, at: number, em: numb
 	const mine = labelPhrases(lines[at]!);
 	const outer = mine.slice(0, -1).map((phrase) => phrase.text);
 	let edge = mine[0]?.x0 ?? lines[at]!.phrases[0]!.x0;
-	let levels = 0;
 	const further = (index: number) => labelPhrases(lines[index]!).filter((phrase) => phrase.x0 < edge - 0.25 * em);
-	for (let index = at - 1; index >= table.first && levels < MAX_OUTER_LABELS; index--) {
+	for (let index = at - 1; index >= table.first; index--) {
 		const found = further(index);
 		if (found.length === 0) continue;
 		const stacked = found.length === 1 && found[0]!.text.length === 1 && index > table.first ? found[0]! : undefined;
@@ -327,7 +321,6 @@ function readRowLabel(lines: readonly Line[], table: Table, at: number, em: numb
 			: undefined;
 		outer.unshift(`${upper?.text ?? ""}${lineText(found)}`);
 		edge = found[0]!.x0;
-		levels++;
 	}
 	return { own: mine.at(-1)?.text ?? "", outer: outer.join(" ") };
 }
