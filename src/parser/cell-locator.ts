@@ -38,7 +38,7 @@ export interface LocatedCell {
 
 export type CellLocation =
 	| ({ readonly found: true } & LocatedCell)
-	| { readonly found: false; readonly reason: CellAbstainReason };
+	| { readonly found: false; readonly reason: CellAbstainReason; readonly detail: string };
 
 interface Phrase extends PagePointBox {
 	readonly text: string;
@@ -424,7 +424,9 @@ function boxCell(lines: readonly Line[], table: Table, at: number, column: Colum
 
 export function locateCell(page: PageWords, proposal: CellProposal, question: string): CellLocation {
 	const identifiers = foldIdentifiers(proposal.identifiers);
-	if (identifiers.length === 0) return { found: false, reason: "cell-unverified" };
+	if (identifiers.length === 0) {
+		return { found: false, reason: "cell-unverified", detail: "the model named no row or column" };
+	}
 	const ask = { identifiers, stated: statedPeriods(question, proposal.periods), question };
 	const em = estimateEm(page.words);
 	const lines = toLines(page.words, em);
@@ -445,9 +447,16 @@ export function locateCell(page: PageWords, proposal: CellProposal, question: st
 	const [only, ...others] = candidates.filter(
 		(cell) => !candidates.some((other) => fitsQuestionLess(cell.words, other.words)),
 	);
-	if (others.length > 0) return { found: false, reason: "ambiguous-cells" };
-	if (!only || only.phrase.number === EMPTY_CELL || only.phrase.number !== parseCellNumber(proposal.value)) {
-		return { found: false, reason: "cell-unverified" };
+	const names = proposal.identifiers.join(", ");
+	if (others.length > 0) {
+		return { found: false, reason: "ambiguous-cells", detail: `${others.length + 1} cells carry ${names}` };
+	}
+	if (!only) {
+		return { found: false, reason: "cell-unverified", detail: `no cell carries ${names} and the question's period` };
+	}
+	if (only.phrase.number === EMPTY_CELL || only.phrase.number !== parseCellNumber(proposal.value)) {
+		const detail = `the cell under ${names} prints ${only.phrase.text}, not ${proposal.value}`;
+		return { found: false, reason: "cell-unverified", detail };
 	}
 	const boxes = boxCell(lines, only.table, only.at, only.column, em);
 	return { found: true, ...boxes, ...only.labels, value: only.phrase.text };

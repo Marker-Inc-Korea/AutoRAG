@@ -138,7 +138,7 @@ export async function snapshotCitedCell(
 	const proposed = await tools.propose({ question, image: { data: png, mimeType: "image/png" } });
 	if (!proposed.ok) return proposed;
 	const located = locateCell(words.page, proposed.proposal, question);
-	if (!located.found) return { ok: false, diagnostic: located.reason };
+	if (!located.found) return { ok: false, diagnostic: located.reason, detail: located.detail };
 
 	const { cell, value, rowLabel, columnLabel } = located;
 	const perMille = (pt: number, fullPt: number) => Math.round((pt / fullPt) * 1000);
