@@ -123,6 +123,8 @@ function changedSourcesFor(entries: readonly ParsedMirrorEntry[]): ChangedSource
 		reader,
 		entries: () => entries,
 		forVirtualPath: (virtualPath) => entries.find((entry) => entry.virtualPath === virtualPath),
+		unavailable: () => undefined,
+		reload: () => undefined,
 		release: () => reader.release(),
 	};
 }
@@ -447,6 +449,44 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 		expect(otherGlob.matchCount).toBe(0);
 	});
 
+	it("grep keeps to the match limit when edited documents add matches", async () => {
+		const entries: ParsedMirrorEntry[] = [];
+		for (const name of ["a.md", "b.md", "c.md"]) {
+			const file = join(docs, "contracts", name);
+			entries.push(await indexSource(file, "CODE-1\n"));
+			writeFileSync(file, "CODE-2\nCODE-3\n");
+		}
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+
+		const result = await runMirrorGrep({
+			mapper,
+			target: mapper.toMirrorTarget(docs)!,
+			pattern: "CODE-",
+			limit: 2,
+			changedSources: changedSourcesFor(entries),
+		});
+
+		expect(result.matchCount).toBe(2);
+		expect(result.details.matchLimitReached).toBe(2);
+	});
+
+	it("grep matches a Unicode property class in an edited document", async () => {
+		const plan = join(docs, "contracts", "plan.md");
+		const entry = await indexSource(plan, "출시 코드 가-1\n");
+		writeFileSync(plan, "출시 코드 나-2\n");
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+
+		const result = await runMirrorGrep({
+			mapper,
+			target: mapper.toMirrorTarget(docs)!,
+			pattern: "\\p{L}-2",
+			changedSources: changedSourcesFor([entry]),
+		});
+
+		expect(result.matchCount).toBe(1);
+		expect(result.matchedSources).toEqual([resolve(plan)]);
+	});
+
 	it("read serves the current parsed lines of an edited PDF with the same L# and page grep reports", async () => {
 		const pdf = join(docs, "contracts", "refund-policy.pdf");
 		const entry = await indexSource(
@@ -505,6 +545,8 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 			reader,
 			entries: () => [entry],
 			forVirtualPath: () => entry,
+			unavailable: () => undefined,
+			reload: () => undefined,
 			release: () => reader.release(),
 		};
 		const ledger = new EvidenceLedger();

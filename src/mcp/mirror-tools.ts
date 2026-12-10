@@ -394,7 +394,7 @@ export async function executeMcpGrep(
 	}
 
 	const changedSources = lite.getChangedSources();
-	changedSources.release();
+	changedSources.reload();
 
 	const target = mapper.toMirrorTarget(resolvedPath);
 	if (target === undefined) {

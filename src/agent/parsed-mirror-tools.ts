@@ -205,6 +205,8 @@ export interface ChangedSourceLookup {
 	readonly reader: ChangedSourceReader;
 	entries(): readonly ParsedMirrorEntry[];
 	forVirtualPath(virtualPath: string): ParsedMirrorEntry | undefined;
+	unavailable(): string | undefined;
+	reload(): void;
 	release(): void;
 }
 
@@ -216,29 +218,34 @@ export interface ChangedSourceLookupOptions {
 
 export function createChangedSourceLookup(options: ChangedSourceLookupOptions): ChangedSourceLookup {
 	let loaded:
-		| { readonly list: readonly ParsedMirrorEntry[]; readonly byPath: Map<string, ParsedMirrorEntry> }
+		| {
+				readonly list: readonly ParsedMirrorEntry[];
+				readonly byPath: Map<string, ParsedMirrorEntry>;
+				readonly error?: string;
+		  }
 		| undefined;
-	const recordedEntries = (): readonly ParsedMirrorEntry[] => {
+	const load = () => {
+		if (loaded !== undefined) return loaded;
 		try {
-			return Object.values(
+			const list = Object.values(
 				loadMirrorIndex(options.workspaceRoot, {
 					...(options.minSyncBinaryPath === undefined ? {} : { minSyncBinaryPath: options.minSyncBinaryPath }),
 				}).entries,
 			);
-		} catch {
-			return [];
+			loaded = { list, byPath: new Map(list.map((entry) => [entry.virtualPath, entry])) };
+		} catch (error) {
+			loaded = { list: [], byPath: new Map(), error: error instanceof Error ? error.message : String(error) };
 		}
-	};
-	const load = () => {
-		if (loaded !== undefined) return loaded;
-		const list = recordedEntries();
-		loaded = { list, byPath: new Map(list.map((entry) => [entry.virtualPath, entry])) };
 		return loaded;
 	};
 	return {
 		reader: options.reader,
 		entries: () => load().list,
 		forVirtualPath: (virtualPath) => load().byPath.get(virtualPath),
+		unavailable: () => load().error,
+		reload: () => {
+			loaded = undefined;
+		},
 		release: () => {
 			loaded = undefined;
 			options.reader.release();
@@ -307,6 +314,38 @@ function grepCurrentLines(
 interface RereadGrepRows {
 	readonly rows: MirrorGrepHit[];
 	readonly current: ReadonlyMap<string, CurrentSourceText>;
+	readonly kept: ReadonlyMap<string, string>;
+}
+
+function compileRegExp(source: string, flags: string): RegExp | undefined {
+	try {
+		return new RegExp(source, flags);
+	} catch {
+		return undefined;
+	}
+}
+
+function capMatches(
+	rows: readonly MirrorGrepHit[],
+	limit: number,
+): { readonly rows: MirrorGrepHit[]; readonly matchCount: number; readonly limited: boolean } {
+	const kept: MirrorGrepHit[] = [];
+	let matchCount = 0;
+	let lastMatched: string | undefined;
+	let limited = false;
+	for (const row of rows) {
+		if (row.isMatch && matchCount === limit) {
+			limited = true;
+			break;
+		}
+		if (row.isMatch) {
+			matchCount += 1;
+			lastMatched = row.mirrorPath;
+		}
+		kept.push(row);
+	}
+	while (limited && kept.length > 0 && kept[kept.length - 1]?.mirrorPath !== lastMatched) kept.pop();
+	return { rows: kept, matchCount, limited };
 }
 
 async function rereadChangedSources(
@@ -316,17 +355,13 @@ async function rereadChangedSources(
 	maxMatches: number,
 ): Promise<RereadGrepRows> {
 	const current = new Map<string, CurrentSourceText>();
+	const kept = new Map<string, string>();
 	const lookup = options.changedSources;
-	if (lookup === undefined) return { rows: [...rows], current };
-	let matcher: RegExp;
-	try {
-		const flags = options.ignoreCase ? "i" : "";
-		matcher = options.literal
-			? new RegExp(options.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags)
-			: new RegExp(options.pattern, flags);
-	} catch {
-		return { rows: [...rows], current };
-	}
+	if (lookup === undefined) return { rows: [...rows], current, kept };
+	const caseFlag = options.ignoreCase ? "i" : "";
+	const expression = options.literal ? options.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : options.pattern;
+	const matcher = compileRegExp(expression, `${caseFlag}u`) ?? compileRegExp(expression, caseFlag);
+	if (matcher === undefined) return { rows: [...rows], current, kept };
 	const target = options.target;
 	const globSpec = options.glob?.trim();
 	const globMatcher =
@@ -351,6 +386,9 @@ async function rereadChangedSources(
 		if (options.signal?.aborted) throw new Error("Operation aborted");
 		if (!lookup.reader.changed(entry)) continue;
 		const source = await lookup.reader.current(entry, options.signal);
+		if (source.state === "kept") {
+			kept.set(mirrorPath, source.error === undefined ? source.reason : `${source.reason}: ${source.error}`);
+		}
 		if (source.state !== "current") continue;
 		const sourcePath = options.mapper.toSourcePath(mirrorPath)?.sourcePath ?? entry.sourcePath;
 		current.set(mirrorPath, source);
@@ -359,7 +397,7 @@ async function rereadChangedSources(
 			grepCurrentLines({ mirrorPath, sourcePath }, source.lines, matcher, contextValue, maxMatches),
 		);
 	}
-	if (reread.size === 0) return { rows: [...rows], current };
+	if (reread.size === 0) return { rows: [...rows], current, kept };
 	const emitted = new Set<string>();
 	const merged: MirrorGrepHit[] = [];
 	for (const row of rows) {
@@ -374,7 +412,7 @@ async function rereadChangedSources(
 	for (const [mirrorPath, fresh] of reread) {
 		if (!emitted.has(mirrorPath)) merged.push(...fresh);
 	}
-	return { rows: merged, current };
+	return { rows: merged, current, kept };
 }
 
 export function shouldPreferMirrorForRead(filePath: string): boolean {
@@ -1008,10 +1046,12 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 				});
 
 	const current = await rereadChangedSources(found.rows, options, contextValue, Math.min(maxPerFile, effectiveLimit));
+	const capped = capMatches(current.rows, effectiveLimit);
 	const hits = {
 		...found,
-		rows: current.rows,
-		matchCount: current.rows.filter((row) => row.isMatch).length,
+		rows: capped.rows,
+		matchCount: capped.matchCount,
+		matchLimitReached: found.matchLimitReached || capped.limited,
 	};
 
 	if (hits.matchCount === 0) {
@@ -1075,7 +1115,8 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 			if (firstMirrorPath !== undefined && current.current.has(firstMirrorPath)) {
 				currentSources.add(sourcePath);
 			} else if (firstMirrorPath !== undefined && isMirrorStale(sourcePath, firstMirrorPath)) {
-				staleSources.add(sourcePath);
+				const reason = current.kept.get(firstMirrorPath);
+				staleSources.add(reason === undefined ? sourcePath : `${sourcePath} (${reason})`);
 			}
 		}
 
@@ -1153,6 +1194,10 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 		const listed = [...staleSources].slice(0, 5).join(", ");
 		const extra = staleSources.size > 5 ? ` (+${staleSources.size - 5} more)` : "";
 		notices.push(`Mirror may be stale (source changed since the last refresh): ${listed}${extra}.`);
+		const unavailable = options.changedSources?.unavailable();
+		if (unavailable !== undefined) {
+			notices.push(`Changed sources were not re-read because the mirror index did not load: ${unavailable}`);
+		}
 	}
 	if (currentSources.size > 0) {
 		const listed = [...currentSources].slice(0, 5).join(", ");
@@ -1459,11 +1504,11 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 				const target = mapper.toMirrorTarget(params.path, cwd);
 				if (target !== undefined) {
 					if (
-						options.changedSources === undefined &&
 						target.kind === "file" &&
 						!shouldPreferMirrorForRead(target.mapping.sourcePath) &&
 						target.mapping.stale &&
-						!(await mapper.isUnderCloudRoot(target.mapping.sourcePath))
+						!(await mapper.isUnderCloudRoot(target.mapping.sourcePath)) &&
+						(await readChangedSource(options.changedSources, target.mapping.virtualPath, signal)) === undefined
 					) {
 						return baseGrep.execute(toolCallId, params, signal, onUpdate, ctx);
 					}

@@ -325,6 +325,8 @@ function relocatePassage(
 	return { outcome: sameText ? "unchanged" : "reread", content: sameText ? passage.content : content, range };
 }
 
+const PARSE_WORKER_IDLE_MS = 1_000;
+
 interface CachedSource {
 	readonly version: string;
 	readonly pending: Promise<CurrentSource>;
@@ -339,6 +341,7 @@ class ParsingChangedSourceReader implements ChangedSourceReader {
 	#fingerprint: string | undefined;
 	#isolated: IsolatedParseRunner | undefined;
 	#isolatedParses = 0;
+	#idleClose: ReturnType<typeof setTimeout> | undefined;
 	#cloudRootPaths: Promise<readonly string[]> | undefined;
 
 	constructor(options: ChangedSourceReaderOptions) {
@@ -369,6 +372,7 @@ class ParsingChangedSourceReader implements ChangedSourceReader {
 		try {
 			const info = await stat(entry.sourcePath, { bigint: true });
 			if (Number(info.mtimeNs) === entry.sourceMtimeNs && Number(info.size) === entry.sourceSizeBytes) {
+				this.#cache.delete(entry.sourcePath);
 				return { state: "unchanged" };
 			}
 			if (info.size > BigInt(this.#maxSourceBytes)) return { state: "kept", reason: "source-too-large" };
@@ -382,10 +386,18 @@ class ParsingChangedSourceReader implements ChangedSourceReader {
 		if (cached?.version === version) return cached.pending;
 		const pending = this.#parse(entry, parser, version, signal);
 		this.#cache.set(entry.sourcePath, { version, pending });
-		const settled = await pending;
-		if (settled.state !== "current" && this.#cache.get(entry.sourcePath)?.pending === pending) {
-			this.#cache.delete(entry.sourcePath);
+		const forget = (): void => {
+			if (this.#cache.get(entry.sourcePath)?.pending === pending) this.#cache.delete(entry.sourcePath);
+		};
+		let settled: CurrentSource;
+		try {
+			settled = await pending;
+		} catch (error) {
+			forget();
+			throw error;
 		}
+		const reusable = settled.state === "current" || (settled.state === "kept" && settled.reason === "parser-failed");
+		if (!reusable) forget();
 		return settled;
 	}
 
@@ -446,14 +458,19 @@ class ParsingChangedSourceReader implements ChangedSourceReader {
 	async #run(parser: Parser, input: ParseInput, signal: AbortSignal | undefined): Promise<ParseOutput> {
 		const isolated = this.#runner(parser);
 		if (isolated === undefined) return parser.parse(input);
+		clearTimeout(this.#idleClose);
 		this.#isolatedParses += 1;
 		try {
 			return await isolated.parse(parser.name, input, signal);
 		} finally {
 			this.#isolatedParses -= 1;
-			if (this.#isolatedParses === 0 && this.#isolated === isolated) {
-				this.#isolated = undefined;
-				await isolated.close();
+			if (this.#isolatedParses === 0) {
+				this.#idleClose = setTimeout(() => {
+					if (this.#isolatedParses !== 0 || this.#isolated !== isolated) return;
+					this.#isolated = undefined;
+					void isolated.close();
+				}, PARSE_WORKER_IDLE_MS);
+				this.#idleClose.unref();
 			}
 		}
 	}

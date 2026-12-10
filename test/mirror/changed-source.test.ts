@@ -354,6 +354,44 @@ describe("createChangedSourceReader", () => {
 			expect(latest).toMatchObject({ state: "current", markdown: "rows: a,b,c" });
 		});
 
+		it("parses again for the next caller after an aborted parse", async () => {
+			write("table.csv", "a\n");
+			const entry = indexed("table.csv", "csv");
+			write("table.csv", "a,b\n");
+			const parser = new CountingParser();
+			const controller = new AbortController();
+			parser.onParse = () => {
+				controller.abort();
+				throw new Error("aborted");
+			};
+			const source = reader({ registry: new ParserRegistry([parser]) });
+
+			await expect(source.current(entry, controller.signal)).rejects.toBeInstanceOf(Error);
+			parser.onParse = undefined;
+			const next = await source.current(entry);
+
+			expect(next).toMatchObject({ state: "current", markdown: "rows: a,b" });
+			expect(parser.calls).toBe(2);
+		});
+
+		it("does not run a failing parse again for the same file version", async () => {
+			write("table.csv", "a\n");
+			const entry = indexed("table.csv", "csv");
+			write("table.csv", "a,b\n");
+			const parser = new CountingParser();
+			parser.onParse = () => {
+				throw new Error("worker exceeded 120000ms");
+			};
+			const source = reader({ registry: new ParserRegistry([parser]) });
+
+			const first = await source.current(entry);
+			const second = await source.current(entry);
+
+			expect(first).toMatchObject({ state: "kept", reason: "parser-failed" });
+			expect(second).toEqual(first);
+			expect(parser.calls).toBe(1);
+		});
+
 		it("writes nothing under .autorag", async () => {
 			write("plan.md", "# Plan\n- Launch date is December 23.\n");
 			write("staff.csv", "name,team\nKim,Sales\n");
