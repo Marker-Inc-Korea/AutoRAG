@@ -175,7 +175,7 @@ import {
 	type FastPhaseParallelPrefetchOptions,
 	type FastPhaseParallelState,
 } from "./fast-phase-parallel.ts";
-import { createGoogleDocsReadTool, type GoogleDocsConnection, READ_GOOGLE_DOC_TOOL_NAME } from "./google-docs-tool.ts";
+import { createGoogleDocsReadTool, READ_GOOGLE_DOC_TOOL_NAME } from "./google-docs-tool.ts";
 import {
 	createGenerateImageTool,
 	GENERATE_IMAGE_TOOL_NAME,
@@ -735,7 +735,7 @@ export interface AutoRAGAgentOptions {
 	 * tools. The `fetch` sub-option tunes or disables `web_fetch` alone.
 	 */
 	webSearch?: (WebSearchToolOptions & { fetch?: WebFetchToolOptions | false }) | false;
-	googleDocs?: GoogleDocsConnection;
+	googleDocsFetch?: typeof fetch;
 	/**
 	 * Outbound channels for the `send_message` tool (chats, channels, email). Absent or without channels leaves the
 	 * tool out. Secrets are read from the named environment variables at send time; the user approves each send
@@ -1591,7 +1591,9 @@ export class AutoRAGAgent {
 			checkMemoryTool,
 			searchMinSyncTool,
 			searchAllTool,
-			...(options.googleDocs ? [createGoogleDocsReadTool(options.googleDocs, this.evidenceLedger)] : []),
+			...(webFetchTool === undefined
+				? []
+				: [createGoogleDocsReadTool(this.evidenceLedger, options.googleDocsFetch)]),
 			...singleDatasourceTools,
 			loadDatasourceSkillTool,
 			...(webSearchTool !== undefined ? [webSearchTool] : []),

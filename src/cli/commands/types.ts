@@ -1,7 +1,4 @@
-import type { GoogleDocsConnection } from "../../agent/google-docs-tool.ts";
-
 export interface CommandContext {
-	googleDocs?: GoogleDocsConnection;
 	positionals: string[];
 	flags: Record<string, string | boolean | undefined>;
 	repeatedFlags?: Readonly<Record<string, readonly string[]>>;

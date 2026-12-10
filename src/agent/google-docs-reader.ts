@@ -1,16 +1,10 @@
-import { asArray, asRecord, asString } from "../datasource/http.ts";
-
 const DOCS_LINK = /^https:\/\/docs\.google\.com(?=\/)/iu;
 const EDIT_PATH = /^\/document\/(?:u\/[0-9]+\/)?d\/([A-Za-z0-9_-]{1,256})\/edit\/?$/u;
-const DOCS_API = "https://docs.googleapis.com/v1/documents/";
 const DEFAULT_TIMEOUT_MS = 10_000;
-const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
-const MAX_TEXT_BYTES = 256 * 1024;
-const MAX_NESTING = 64;
-const BEARER = /^[A-Za-z0-9._~+/-]+=*$/u;
+const MAX_RESPONSE_BYTES = 256 * 1024;
+const EXPORT_HOST = /^doc-[a-z0-9]+-[a-z0-9]+-docstext\.googleusercontent\.com$/u;
 
 export interface ReadGoogleDocOptions {
-	readonly accessToken: string;
 	readonly signal?: AbortSignal;
 	readonly fetchImpl?: typeof fetch;
 	readonly timeoutMs?: number;
@@ -28,7 +22,7 @@ type ReadFailure =
 	| "unavailable";
 
 export type GoogleDocReadResult =
-	| { readonly ok: true; readonly url: string; readonly title: string; readonly text: string }
+	| { readonly ok: true; readonly url: string; readonly text: string }
 	| { readonly ok: false; readonly reason: "invalid-url" }
 	| { readonly ok: false; readonly url: string; readonly reason: ReadFailure };
 
@@ -51,7 +45,7 @@ function cancelBody(body: ReadableStream<Uint8Array> | null): void {
 	void body?.cancel().catch(() => {});
 }
 
-async function readBoundedJson(response: Response, signal: AbortSignal): Promise<unknown> {
+async function readBoundedText(response: Response, signal: AbortSignal): Promise<string> {
 	const length = response.headers.get("content-length");
 	if (length !== null && Number(length) > MAX_RESPONSE_BYTES) {
 		cancelBody(response.body);
@@ -73,7 +67,7 @@ async function readBoundedJson(response: Response, signal: AbortSignal): Promise
 			signal.throwIfAborted();
 			if (done) {
 				finished = true;
-				return JSON.parse(text + decoder.decode()) as unknown;
+				return text + decoder.decode();
 			}
 			bytes += value.byteLength;
 			if (bytes > MAX_RESPONSE_BYTES) throw new DocumentTooLarge();
@@ -86,75 +80,14 @@ async function readBoundedJson(response: Response, signal: AbortSignal): Promise
 	}
 }
 
-function documentText(input: unknown, id: string): { title: string; text: string } {
-	const doc = asRecord(input);
-	const title = asString(doc?.title);
-	if (title === undefined || (doc?.documentId !== undefined && doc.documentId !== id)) {
-		throw new Error("Document metadata unavailable");
+function resolveExportRedirect(location: string | null, base: string): URL | undefined {
+	if (location === null) return undefined;
+	try {
+		const url = new URL(location, base);
+		return url.protocol === "https:" && !url.port && !url.username && !url.password ? url : undefined;
+	} catch {
+		return undefined;
 	}
-
-	let size = Buffer.byteLength(title);
-	if (size > MAX_TEXT_BYTES) throw new DocumentTooLarge();
-	const pieces: string[] = [];
-	let foundBody = false;
-	const append = (text: string) => {
-		if (text.length === 0) return;
-		size += Buffer.byteLength(text);
-		if (size > MAX_TEXT_BYTES) throw new DocumentTooLarge();
-		pieces.push(text);
-	};
-	const checkDepth = (depth: number) => {
-		if (depth > MAX_NESTING) throw new DocumentTooLarge();
-	};
-
-	function walkBody(body: unknown, depth: number): void {
-		const content = asRecord(body)?.content;
-		if (!Array.isArray(content)) return;
-		foundBody = true;
-		walkContent(content, depth);
-	}
-
-	function walkContent(content: readonly unknown[], depth: number): void {
-		checkDepth(depth);
-		for (const item of content) {
-			const node = asRecord(item);
-			const paragraph = asRecord(node?.paragraph);
-			if (paragraph !== undefined) {
-				const start = pieces.length;
-				for (const item of asArray(paragraph.elements)) {
-					const element = asRecord(item);
-					const run = asString(asRecord(element?.textRun)?.content);
-					const person = asString(asRecord(asRecord(element?.person)?.personProperties)?.name);
-					const richLink = asString(asRecord(asRecord(element?.richLink)?.richLinkProperties)?.title);
-					append(run ?? person ?? richLink ?? "");
-				}
-				if (pieces.length > start && !pieces.at(-1)?.endsWith("\n")) append("\n");
-			}
-			for (const row of asArray(asRecord(node?.table)?.tableRows)) {
-				for (const cell of asArray(asRecord(row)?.tableCells)) {
-					walkContent(asArray(asRecord(cell)?.content), depth + 1);
-				}
-			}
-			const contents = asRecord(node?.tableOfContents);
-			if (contents !== undefined) walkContent(asArray(contents.content), depth + 1);
-		}
-	}
-
-	function walkTabs(tabs: readonly unknown[], depth: number): void {
-		if (tabs.length === 0) return;
-		checkDepth(depth);
-		for (const item of tabs) {
-			const tab = asRecord(item);
-			walkBody(asRecord(tab?.documentTab)?.body, depth);
-			walkTabs(asArray(tab?.childTabs), depth + 1);
-		}
-	}
-
-	const tabs = asArray(doc?.tabs);
-	if (tabs.length > 0) walkTabs(tabs, 0);
-	else walkBody(doc?.body, 0);
-	if (!foundBody) throw new Error("Document contents unavailable");
-	return { title, text: pieces.join("") };
 }
 
 function reasonForStatus(status: number): ReadFailure {
@@ -172,13 +105,12 @@ function reasonForStatus(status: number): ReadFailure {
 	}
 }
 
-export async function readGoogleDoc(url: string, options: ReadGoogleDocOptions): Promise<GoogleDocReadResult> {
+export async function readGoogleDoc(url: string, options: ReadGoogleDocOptions = {}): Promise<GoogleDocReadResult> {
 	const link = parseEditLink(url);
 	if (link === undefined) return { ok: false, reason: "invalid-url" };
 	const { id, url: canonicalUrl } = link;
 	const fail = (reason: ReadFailure): GoogleDocReadResult => ({ ok: false, url: canonicalUrl, reason });
 	if (options.signal?.aborted) return fail("aborted");
-	if (!BEARER.test(options.accessToken)) return fail("unauthorized");
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 2_147_483_647) return fail("unavailable");
 
@@ -193,19 +125,29 @@ export async function readGoogleDoc(url: string, options: ReadGoogleDocOptions):
 	});
 
 	const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+	const exportUrl = `https://docs.google.com/document/d/${id}/export?format=txt`;
+	const init = {
+		method: "GET",
+		headers: { accept: "text/plain" },
+		redirect: "manual",
+		credentials: "omit",
+		signal,
+	} as const;
+
 	async function request(): Promise<GoogleDocReadResult> {
 		let response: Response;
 		try {
-			response = await fetchImpl(
-				`${DOCS_API}${id}?includeTabsContent=true&suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS`,
-				{
-					method: "GET",
-					headers: { accept: "application/json", authorization: `Bearer ${options.accessToken}` },
-					redirect: "error",
-					credentials: "omit",
-					signal,
-				},
-			);
+			response = await fetchImpl(exportUrl, init);
+			if (response.status >= 300 && response.status < 400 && !response.redirected) {
+				const target = resolveExportRedirect(response.headers.get("location"), exportUrl);
+				cancelBody(response.body);
+				if (signal.aborted) return interrupted();
+				if (target?.hostname === "accounts.google.com") return fail("forbidden");
+				if (!target || !EXPORT_HOST.test(target.hostname) || !target.pathname.startsWith("/export/")) {
+					return fail("unavailable");
+				}
+				response = await fetchImpl(target.href, init);
+			}
 		} catch {
 			return signal.aborted ? interrupted() : fail("unavailable");
 		}
@@ -213,10 +155,13 @@ export async function readGoogleDoc(url: string, options: ReadGoogleDocOptions):
 			cancelBody(response.body);
 			return signal.aborted ? interrupted() : fail(reasonForStatus(response.status));
 		}
+		if (response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "text/plain") {
+			cancelBody(response.body);
+			return fail("invalid-response");
+		}
 		try {
-			const data = await readBoundedJson(response, signal);
-			const { title, text } = documentText(data, id);
-			return { ok: true, title, text, url: canonicalUrl };
+			const text = await readBoundedText(response, signal);
+			return { ok: true, text, url: canonicalUrl };
 		} catch (error) {
 			if (signal.aborted) return interrupted();
 			return fail(error instanceof DocumentTooLarge ? "too-large" : "invalid-response");

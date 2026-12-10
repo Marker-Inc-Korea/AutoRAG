@@ -321,8 +321,6 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 }
 
 export async function main(argv: readonly string[]): Promise<number> {
-	const docsAccessToken = process.env.AUTORAG_GOOGLE_DOCS_ACCESS_TOKEN?.trim();
-	delete process.env.AUTORAG_GOOGLE_DOCS_ACCESS_TOKEN;
 	const parsed = parseArgs(argv);
 	if ("error" in parsed) {
 		process.stderr.write(`${parsed.error}\n`);
@@ -352,9 +350,6 @@ export async function main(argv: readonly string[]): Promise<number> {
 	const ctx: CommandContext = {
 		positionals: positionals.slice(1),
 		flags,
-		...(docsAccessToken && (command === "search" || command === "tui")
-			? { googleDocs: { getAccessToken: () => docsAccessToken } }
-			: {}),
 		...(parsed.repeatedFlags === undefined ? {} : { repeatedFlags: parsed.repeatedFlags }),
 		json,
 		debug,

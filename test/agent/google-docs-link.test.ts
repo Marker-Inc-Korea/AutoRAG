@@ -21,11 +21,7 @@ const trackedUrl = `${url}?usp=sharing#heading=h.example`;
 const clause = "The Operations Lead approves equipment quotes up to 400,000 KRW.";
 
 function googleDoc(text: string): Response {
-	return Response.json({
-		documentId: "fixture_17",
-		title: "Synthetic approval policy",
-		body: { content: [{ paragraph: { elements: [{ textRun: { content: text } }] } }] },
-	});
+	return new Response(`${text}\n`, { headers: { "content-type": "text/plain; charset=utf-8" } });
 }
 
 async function withAgent(
@@ -49,10 +45,10 @@ async function withAgent(
 			minSync: { autoInstall: false },
 			memoryEmbedder: false,
 			rankingLog: false,
-			webSearch: false,
+			...(enabled ? {} : { webSearch: false }),
 			lightfind: false,
 			filee: false,
-			...(enabled ? { googleDocs: { getAccessToken: randomUUID, fetchImpl } } : {}),
+			googleDocsFetch: fetchImpl,
 			jev: {
 				backend: citationsRelevant(
 					new MockBackend({
@@ -128,7 +124,7 @@ it("follows a link from the registered mail search response and cites the Google
 	});
 });
 
-it("does not advertise Google Docs without an approved connection", async () => {
+it("does not advertise Google Docs when web fetching is disabled", async () => {
 	await withAgent(false, async (agent, reg, fetchImpl) => {
 		reg.setResponses([
 			(context) => {
@@ -146,20 +142,12 @@ it("does not advertise Google Docs without an approved connection", async () => 
 	});
 });
 
-it("rejects other URLs and absent authorization before making a request", async () => {
+it("rejects other URLs before making a request", async () => {
 	const ledger = new EvidenceLedger();
 	const fetchImpl = vi.fn<typeof fetch>();
-	const getAccessToken = vi.fn(randomUUID);
-	const tool = createGoogleDocsReadTool({ fetchImpl, getAccessToken }, ledger);
+	const tool = createGoogleDocsReadTool(ledger, fetchImpl);
 	const invalid = await tool.execute("bad-url", { url: `https://elsewhere.example/${randomUUID()}` });
 	expect(invalid.details).toEqual({ ok: false, reason: "invalid-url" });
-	expect(fetchImpl).not.toHaveBeenCalled();
-	expect(getAccessToken).not.toHaveBeenCalled();
-	const revoked = await createGoogleDocsReadTool({ fetchImpl, getAccessToken: () => undefined }, ledger).execute(
-		"revoked",
-		{ url },
-	);
-	expect(revoked.details).toEqual({ ok: false, reason: "unauthorized", url });
 	expect(fetchImpl).not.toHaveBeenCalled();
 	expect(ledger.takeUnsaved()).toEqual([]);
 });
@@ -167,12 +155,11 @@ it("rejects other URLs and absent authorization before making a request", async 
 it("checks access on every read without exposing a provider error body", async () => {
 	const ledger = new EvidenceLedger();
 	const opaque = randomUUID();
-	const credential = randomUUID();
 	const fetchImpl = vi
 		.fn<typeof fetch>()
 		.mockResolvedValueOnce(googleDoc(clause))
 		.mockResolvedValueOnce(new Response(opaque, { status: 403 }));
-	const tool = createGoogleDocsReadTool({ fetchImpl, getAccessToken: () => credential }, ledger);
+	const tool = createGoogleDocsReadTool(ledger, fetchImpl);
 	const found = await tool.execute("approved", { url });
 	expect(found.details).toMatchObject({ ok: true, url, evidenceId: "e1" });
 	expect(ledger.lookup("e1", { allowLocalFiles: false })).toEqual([
@@ -184,7 +171,7 @@ it("checks access on every read without exposing a provider error body", async (
 	expect(denied.details).toEqual({ ok: false, reason: "forbidden", url });
 	expect(fetchImpl).toHaveBeenCalledTimes(2);
 	expect(JSON.stringify(denied)).not.toContain(opaque);
-	expect(JSON.stringify(denied)).not.toContain(credential);
+	expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).has("authorization")).toBe(false);
 	expect(ledger.takeUnsaved()).toEqual([]);
 });
 
@@ -197,7 +184,7 @@ it("never records evidence from a cancelled read", async () => {
 		expect(options?.signal?.aborted).toBe(true);
 		return googleDoc(clause);
 	});
-	const tool = createGoogleDocsReadTool({ fetchImpl, getAccessToken: randomUUID }, ledger);
+	const tool = createGoogleDocsReadTool(ledger, fetchImpl);
 	const result = await tool.execute("abort", { url }, controller.signal);
 	expect(result.details).toEqual({ ok: false, reason: "aborted", url });
 	expect(fetchImpl).toHaveBeenCalledOnce();
@@ -207,7 +194,7 @@ it("never records evidence from a cancelled read", async () => {
 it("reopens a long document at the returned offset and keeps each citation within the ledger's bound", async () => {
 	const ledger = new EvidenceLedger();
 	const fetchImpl = vi.fn<typeof fetch>(async () => googleDoc(`${"A".repeat(1_999)}😀${clause}`));
-	const tool = createGoogleDocsReadTool({ fetchImpl, getAccessToken: randomUUID }, ledger);
+	const tool = createGoogleDocsReadTool(ledger, fetchImpl);
 	const first = await tool.execute("head", { url });
 	expect(first.details).toEqual({ ok: true, url, evidenceId: "e1", nextOffset: 1_999 });
 	const next = await tool.execute("tail", { url, offset: 1_999 });

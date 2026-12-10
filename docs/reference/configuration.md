@@ -170,9 +170,9 @@ The default chain is credential-free: model-native providers reuse the agent's o
 
 ### Google Docs links
 
-In `autorag search` or the TUI, a Google Docs link found in a mail or chat result can be opened with the `read_google_doc` tool. It returns a bounded excerpt, an evidence ID, and the document's edit URL. For more text, use the next offset reported by the tool.
+In `autorag search` or the TUI, the `read_google_doc` tool can open a Google Docs edit link found in a mail or chat result when Google allows anonymous text export. It returns a bounded excerpt, an evidence ID, and the document's edit URL. For more text, use the next offset reported by the tool.
 
-To enable it, supply a Google OAuth access token through `AUTORAG_GOOGLE_DOCS_ACCESS_TOKEN` in the launcher's environment. Use a token authorized to read the documents you intend to share with the configured model. AutoRAG consumes the environment variable at startup and checks access through Google on each read. An expired token or denied document is reported as a failed read. Excerpts follow the session's existing model and evidence history settings. Omit the environment variable to keep the tool disabled.
+The tool uses the existing web-fetch setting and requires no Google account configuration. A Google Doc shared with anyone who has the link can be read when downloading is allowed. Sign-in requirements and denied exports return a read failure. Excerpts follow the session's existing model and evidence history settings.
 
 ### limits
 

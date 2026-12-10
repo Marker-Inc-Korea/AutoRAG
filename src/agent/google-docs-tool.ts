@@ -6,11 +6,6 @@ import { type GoogleDocReadResult, normalizeGoogleDocUrl, readGoogleDoc } from "
 
 export const READ_GOOGLE_DOC_TOOL_NAME = "read_google_doc";
 
-export interface GoogleDocsConnection {
-	readonly getAccessToken: () => string | undefined;
-	readonly fetchImpl?: typeof fetch;
-}
-
 type ReadFailure = Extract<GoogleDocReadResult, { ok: false }>["reason"] | "offset-out-of-range";
 type GoogleDocsToolDetails =
 	| { readonly ok: true; readonly url: string; readonly evidenceId: string; readonly nextOffset?: number }
@@ -37,14 +32,14 @@ function failed(reason: ReadFailure, url?: string): AgentToolResult<GoogleDocsTo
 }
 
 export function createGoogleDocsReadTool(
-	connection: GoogleDocsConnection,
 	ledger: EvidenceLedger,
+	fetchImpl?: typeof fetch,
 ): AgentTool<typeof schema, GoogleDocsToolDetails> {
 	return {
 		name: READ_GOOGLE_DOC_TOOL_NAME,
 		label: "Read Google Doc",
 		description:
-			"Read the text of a Google Docs edit link using the connected account. Follow document links found in mail or chat search results when the answer needs the original text. Cite the returned [eN].",
+			"Read a Google Docs edit link that is viewable without signing in and allows text export. Follow document links found in mail or chat search results when the answer needs the original text. Cite the returned [eN]. A forbidden link needs access from its owner.",
 		parameters: schema,
 		async execute(_toolCallId, { url, offset = 0 }, signal) {
 			const canonical = normalizeGoogleDocUrl(url);
@@ -52,18 +47,9 @@ export function createGoogleDocsReadTool(
 			if (signal?.aborted) return failed("aborted", canonical);
 			if (!Number.isSafeInteger(offset) || offset < 0) return failed("offset-out-of-range", canonical);
 
-			let accessToken: string | undefined;
-			try {
-				accessToken = connection.getAccessToken()?.trim();
-			} catch {
-				return failed("unauthorized", canonical);
-			}
-			if (!accessToken) return failed("unauthorized", canonical);
-
 			const doc = await readGoogleDoc(canonical, {
-				accessToken,
 				...(signal === undefined ? {} : { signal }),
-				...(connection.fetchImpl === undefined ? {} : { fetchImpl: connection.fetchImpl }),
+				...(fetchImpl === undefined ? {} : { fetchImpl }),
 			});
 			if (!doc.ok) return failed(doc.reason, canonical);
 			if (signal?.aborted) return failed("aborted", canonical);
