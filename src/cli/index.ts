@@ -88,6 +88,7 @@ const VALUE_FLAGS = new Set([
 	"out",
 	"file",
 	"segment-sec",
+	"mic-device",
 ]);
 
 const COMMANDS = [
@@ -132,7 +133,7 @@ Commands:
                        (--search-paths a,b  --workspace DIR  --profile ID  --format json)
   refresh              Refresh every configured index; --method narrows the run
   watch                Watch configured roots (or --once for cron/poll tick)
-  listen               Transcribe a recording into a live transcript (--out FILE --file REC)
+  listen               Transcribe the microphone or a recording into a live transcript (--out FILE)
   status               Show corpus freshness and index health
   search <query>       Search and curate documents (requires a configured model)
   evidence <session>   Show persisted source/chunk evidence (--result N)
@@ -182,7 +183,8 @@ Global flags:
   --window <HH:MM-HH:MM>    For watch: index only inside this local-time window (repeatable)
   --days <csv>         For watch: index only on these weekdays (mon,tue,...)
   --out <file.md>      For listen: transcript markdown to create/append (under a search path)
-  --file <recording>   For listen: recording file to transcribe
+  --file <recording>   For listen: recording file to transcribe (default: microphone)
+  --mic-device <name>  For listen: microphone device name/index (default system mic)
   --segment-sec <n>    For listen: segment seconds, 5-60 (default 15)
   --method <csv>       For refresh/index: minsync,parsed,datasources,lightfind,all
   --skip-probes        For health: skip the network completion probe (auth checks still run)

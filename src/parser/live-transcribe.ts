@@ -3,17 +3,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type AudioTranscriber, formatAudioTimestamp } from "./audio-transcribe.ts";
 
-export function buildFileSegmenterArgs(
-	input: { readonly path: string },
-	opts: { readonly segmentSec: number; readonly outDir: string },
-): string[] {
+function segmentOutputArgs(opts: { readonly segmentSec: number; readonly outDir: string }): string[] {
 	return [
-		"-hide_banner",
-		"-loglevel",
-		"error",
-		"-vn",
-		"-i",
-		input.path,
 		"-ar",
 		"16000",
 		"-ac",
@@ -28,6 +19,35 @@ export function buildFileSegmenterArgs(
 		"1",
 		join(opts.outDir, "seg-%05d.wav"),
 	];
+}
+
+export function buildFileSegmenterArgs(
+	input: { readonly path: string },
+	opts: { readonly segmentSec: number; readonly outDir: string },
+): string[] {
+	return ["-hide_banner", "-loglevel", "error", "-vn", "-i", input.path, ...segmentOutputArgs(opts)];
+}
+
+export function buildMicSegmenterArgs(
+	input: { readonly platform: NodeJS.Platform; readonly device?: string },
+	opts: { readonly segmentSec: number; readonly outDir: string },
+): string[] {
+	const device = input.device?.trim();
+	const hasDevice = device !== undefined && device.length > 0;
+	let inputArgs: string[];
+	if (input.platform === "darwin") {
+		inputArgs = ["-f", "avfoundation", "-i", `:${hasDevice ? device : "default"}`];
+	} else if (input.platform === "linux") {
+		inputArgs = ["-f", "pulse", "-i", hasDevice ? device : "default"];
+	} else if (input.platform === "win32") {
+		if (!hasDevice) {
+			throw new Error("Microphone capture on Windows requires --mic-device <name>.");
+		}
+		inputArgs = ["-f", "dshow", "-i", `audio=${device}`];
+	} else {
+		throw new Error(`Microphone capture is not supported on platform ${input.platform}.`);
+	}
+	return ["-hide_banner", "-loglevel", "error", ...inputArgs, ...segmentOutputArgs(opts)];
 }
 
 export function liveSegmentFileName(index: number): string {

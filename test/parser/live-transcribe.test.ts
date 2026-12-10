@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AudioTranscriber, AudioTranscriberInput } from "../../src/parser/audio-transcribe.ts";
 import {
 	buildFileSegmenterArgs,
+	buildMicSegmenterArgs,
 	liveSegmentFileName,
 	transcribeLiveSegments,
 } from "../../src/parser/live-transcribe.ts";
@@ -58,6 +59,101 @@ describe("buildFileSegmenterArgs", () => {
 			"1",
 			join("/tmp/segs", "seg-%05d.wav"),
 		]);
+	});
+});
+
+describe("buildMicSegmenterArgs", () => {
+	const opts = { segmentSec: 15, outDir: "/tmp/segs" };
+	const tail = [
+		"-ar",
+		"16000",
+		"-ac",
+		"1",
+		"-c:a",
+		"pcm_s16le",
+		"-f",
+		"segment",
+		"-segment_time",
+		"15",
+		"-reset_timestamps",
+		"1",
+		join("/tmp/segs", "seg-%05d.wav"),
+	];
+
+	it("uses avfoundation default device on darwin", () => {
+		expect(buildMicSegmenterArgs({ platform: "darwin" }, opts)).toEqual([
+			"-hide_banner",
+			"-loglevel",
+			"error",
+			"-f",
+			"avfoundation",
+			"-i",
+			":default",
+			...tail,
+		]);
+	});
+
+	it("uses the named avfoundation device on darwin", () => {
+		expect(buildMicSegmenterArgs({ platform: "darwin", device: "MacBook Air 마이크" }, opts)).toEqual([
+			"-hide_banner",
+			"-loglevel",
+			"error",
+			"-f",
+			"avfoundation",
+			"-i",
+			":MacBook Air 마이크",
+			...tail,
+		]);
+	});
+
+	it("uses pulse default device on linux", () => {
+		expect(buildMicSegmenterArgs({ platform: "linux" }, opts)).toEqual([
+			"-hide_banner",
+			"-loglevel",
+			"error",
+			"-f",
+			"pulse",
+			"-i",
+			"default",
+			...tail,
+		]);
+	});
+
+	it("uses the named pulse device on linux", () => {
+		expect(buildMicSegmenterArgs({ platform: "linux", device: "alsa_input.pci" }, opts)).toEqual([
+			"-hide_banner",
+			"-loglevel",
+			"error",
+			"-f",
+			"pulse",
+			"-i",
+			"alsa_input.pci",
+			...tail,
+		]);
+	});
+
+	it("requires a device for dshow on win32", () => {
+		expect(buildMicSegmenterArgs({ platform: "win32", device: "Microphone (Realtek)" }, opts)).toEqual([
+			"-hide_banner",
+			"-loglevel",
+			"error",
+			"-f",
+			"dshow",
+			"-i",
+			"audio=Microphone (Realtek)",
+			...tail,
+		]);
+		expect(() => buildMicSegmenterArgs({ platform: "win32" }, opts)).toThrow(/--mic-device/);
+	});
+
+	it("throws on an unsupported platform", () => {
+		expect(() => buildMicSegmenterArgs({ platform: "freebsd" as NodeJS.Platform }, opts)).toThrow(/freebsd/);
+	});
+
+	it("shares the segment output tail with file mode", () => {
+		const micArgs = buildMicSegmenterArgs({ platform: "darwin" }, opts);
+		const fileArgs = buildFileSegmenterArgs({ path: "/recordings/meeting.m4a" }, opts);
+		expect(micArgs.slice(-tail.length)).toEqual(fileArgs.slice(-tail.length));
 	});
 });
 

@@ -279,22 +279,26 @@ Defaults come from config `refresh.schedule` (`{ power, windows, days }`); flags
 ## listen
 
 ```text
-autorag listen --out <file.md> --file <recording> [flags]
+autorag listen --out <file.md> [--file <recording> | --mic-device <name>] [flags]
 ```
 
-Transcribes a recording file segment by segment. ffmpeg splits the input into fixed-length 16 kHz mono WAV segments in a temp folder, and each completed segment is transcribed by the configured `audioParse` provider, appending `[mm:ss] sentence` lines to `--out`. File input only; microphone capture is not part of this command. Audio is sent to the transcription provider, which is remote unless a local provider is configured.
+Transcribes speech segment by segment. By default it captures the system microphone; `--file` transcribes a recording instead. ffmpeg splits the input into fixed-length 16 kHz mono WAV segments in a temp folder, and each completed segment is transcribed by the configured `audioParse` provider, appending `[mm:ss] sentence` lines to `--out`. Microphone mode runs until interrupted; file mode runs until the recording ends. Audio is sent to the transcription provider, which is remote unless a local provider is configured.
 
-Requires `audioParse` to be configured and enabled (see the config reference); when it is missing or disabled the command exits `2`. `--out` must live under one of the configured search paths so the transcript itself stays indexable; otherwise the command exits `2`. When the output file does not exist it is created with a `# <recording name>` header naming the transcription model; existing files are appended to.
+Microphone capture uses `-f avfoundation` on macOS, `-f pulse` on Linux, and `-f dshow` on Windows. Only macOS has been verified on real hardware; the Linux and Windows input arguments are provided but unverified. `--mic-device` overrides the input device (name or index); on Windows a device name is required. `--file` and `--mic-device` are mutually exclusive and combining them exits `2`.
+
+Requires `audioParse` to be configured and enabled (see the config reference); when it is missing or disabled the command exits `2`. `--out` must live under one of the configured search paths so the transcript itself stays indexable; otherwise the command exits `2`. When the output file does not exist it is created with a `# <source name>` header (the recording name, or the microphone device) naming the transcription model; existing files are appended to.
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
 | `--out <file.md>` | path | required | Transcript markdown file to create or append (under a search path) |
-| `--file <recording>` | path | required | Recording file to transcribe |
+| `--file <recording>` | path | microphone | Recording file to transcribe instead of the microphone |
+| `--mic-device <name>` | string | system default | Microphone device name or index (Windows requires it) |
 | `--segment-sec <n>` | integer 5–60 | `15` | Segment length in seconds |
 
-When ffmpeg finishes, the remaining segments are transcribed, the temp folder is removed, and the command exits `0`. SIGINT/SIGTERM kill ffmpeg, abort the in-flight transcription, clean up the temp folder, and exit `0`. With `--json` the start line is `{ ok, mode: "listen", out, segmentSec, model }` and the stop line is `{ ok, mode: "listen", stopped: true, transcribed, skipped, failed }`. Exit codes: `0` stopped or finished, `2` usage or config error, `1` runtime error (ffmpeg failures surface its stderr).
+When ffmpeg finishes (file mode), the remaining segments are transcribed, the temp folder is removed, and the command exits `0`. SIGINT/SIGTERM kill ffmpeg, abort the in-flight transcription, clean up the temp folder, and exit `0`. If ffmpeg dies unexpectedly its stderr is surfaced verbatim and the command exits `1`. With `--json` the start line is `{ ok, mode: "listen", out, segmentSec, model, input }` (`input` is `"microphone"` or `"file"`) and the stop line is `{ ok, mode: "listen", stopped: true, transcribed, skipped, failed }`. Exit codes: `0` stopped or finished, `2` usage or config error, `1` runtime error.
 
 ```bash
+autorag listen --out ~/Notes/meeting.md --segment-sec 20
 autorag listen --out ~/Notes/meeting.md --file ~/Recordings/meeting.m4a --segment-sec 20
 ```
 
