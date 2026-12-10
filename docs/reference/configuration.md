@@ -168,6 +168,12 @@ Without `fsearch-cli`, name search falls back to a bounded filesystem walk.
 
 The default chain is credential-free: model-native providers reuse the agent's own model credentials; a self-hosted `SEARXNG_ENDPOINT` is the only env-gated option. Set `"fetch": false` to disable page fetching alone.
 
+### Google Docs links
+
+In `autorag search` or the TUI, a Google Docs link found in a mail or chat result can be opened with the `read_google_doc` tool. It returns a bounded excerpt, an evidence ID, and the document's edit URL. For more text, use the next offset reported by the tool.
+
+To enable it, supply a Google OAuth access token through `AUTORAG_GOOGLE_DOCS_ACCESS_TOKEN` in the launcher's environment. Use a token authorized to read the documents you intend to share with the configured model. AutoRAG consumes the environment variable at startup and checks access through Google on each read. An expired token or denied document is reported as a failed read. Excerpts follow the session's existing model and evidence history settings. Omit the environment variable to keep the tool disabled.
+
 ### limits
 
 | Field | Type | Default | Meaning |

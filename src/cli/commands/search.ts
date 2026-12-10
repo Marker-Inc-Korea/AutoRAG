@@ -193,9 +193,11 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 		ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
 		return 2;
 	}
+	const googleDocs = ctx.googleDocs === undefined ? {} : { googleDocs: ctx.googleDocs };
 	if (deps.agentFactory && deps.modelResolver === undefined) {
 		agent = deps.agentFactory({
 			...buildAgentOptions(config),
+			...googleDocs,
 			...(thinking !== undefined ? { thinking } : {}),
 			...sendApproval(deps),
 		});
@@ -215,6 +217,7 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 		const baseOptions = buildAgentOptions(config);
 		const agentOptions: AutoRAGAgentOptions = {
 			...baseOptions,
+			...googleDocs,
 			model: resolvedModel.model,
 			...(resolvedModel.apiKey !== undefined ? { apiKey: resolvedModel.apiKey } : {}),
 			...(resolvedModel.providerApiKeys !== undefined ? { providerApiKeys: resolvedModel.providerApiKeys } : {}),

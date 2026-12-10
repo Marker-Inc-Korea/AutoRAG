@@ -51,7 +51,10 @@ export async function createTuiAgent(ctx: CommandContext): Promise<AutoRAGAgent>
 		flags: ctx.flags,
 		cwd: ctx.cwd,
 	});
-	const options: AutoRAGAgentOptions = { ...buildAgentOptions(config) };
+	const options: AutoRAGAgentOptions = {
+		...buildAgentOptions(config),
+		...(ctx.googleDocs === undefined ? {} : { googleDocs: ctx.googleDocs }),
+	};
 	options.updateNotice = async () =>
 		renderAutoRAGUpdateNotice(await checkAutoRAGUpdate({ currentVersion: readPackageVersion() }));
 	options.welcomeVersion = readPackageVersion();
