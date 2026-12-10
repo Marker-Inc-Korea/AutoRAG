@@ -99,6 +99,12 @@
     "yaml": "^2.9.1"
   },
   "overrides": {
+    "cross-spawn": "^7.1.1",
+    "image-size": "^2.0.3",
+    "minimatch": "^11.0.8",
+    "slides-grab": {
+      "sharp": "^0.35.5"
+    },
     "discord.js": {
       "undici": "^6.29.1"
     },
