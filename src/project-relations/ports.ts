@@ -50,11 +50,13 @@ export interface SetOverrideInput {
 export interface ResolveProjectScopeInput {
 	readonly projectId: ProjectId;
 	readonly contextVersion: ContextVersion;
+	readonly contextVerified: boolean;
 	readonly observations: readonly ResourceObservation[];
 }
 
 export interface RelationsRepository {
 	registerResource(input: RegisterResourceInput): Promise<Resource>;
+	listResources(): Promise<readonly Resource[]>;
 	saveProject(project: Project): Promise<void>;
 	listProjects(): Promise<readonly Project[]>;
 	readProjectSnapshot(projectId: ProjectId): Promise<ProjectSnapshot>;
@@ -86,7 +88,12 @@ export interface SearchProjectInput extends WorkspaceInput {
 	readonly topK?: number;
 }
 
+export interface ObserveResourcesInput extends WorkspaceInput {
+	readonly resources: readonly Resource[];
+}
+
 export interface ProjectRetrieval {
+	observeResources(input: ObserveResourcesInput, options?: ExecutionOptions): Promise<readonly ResourceObservation[]>;
 	prepareAnchors(
 		input: PrepareAnchorsInput,
 		repository: RelationsRepository,
