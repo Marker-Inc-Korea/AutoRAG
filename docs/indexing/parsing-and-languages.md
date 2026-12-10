@@ -40,6 +40,16 @@ Values are what the spreadsheet shows: cached formula results with their number 
 
 `.csv` and `.tsv` produce the same lines, with the file name in place of the sheet name. Bytes decode as UTF-8 (with or without BOM) or CP949/EUC-KR, quoted fields keep separators, line breaks, and doubled quotes, and values stay exactly as written (`00123` and `=1+2` are not converted). `.tsv` is tab-separated; a `.csv` follows Excel's `sep=;` first line when present and otherwise picks the separator (`,` `;` tab `|`) that splits its first lines most consistently. CSV and TSV rows are capped at 100,000 per file.
 
+## Tables in PDF, HWP, HWPX, and DOCX
+
+`kordoc` writes a table with merged cells as an HTML `<table>`. The mirror replaces each such table with one line per row in the same form as a spreadsheet row, so a chunk that holds only a few rows still says which table, column, and condition each value belongs to:
+
+```text
+[라. 전형유형별 지원자격] 구분: 일반계 > 과학고 | 학생부종합 > 기회균형: △ | 학생부교과 > 추천인재: O (O=지원 가능; △=세부 지원자격에 따라 다름)
+```
+
+The short line right above the table becomes its caption. `<th>` rows are the header, extended by up to two plain-text rows that sit directly above a grid of marks (`O`, `X`, `○`, `△`, `★`, `-`); stacked header levels join with `>`. A vertically merged cell is repeated in every row it covers, and adjacent row labels under one header join with `>`. A bracket legend (`[ ○ : 지원 가능 ]`) or a quoted legend (`‘★’는 …`) near the table, and numbered or starred footnotes right below it (`11) …`, `* …`), are appended to the rows that use that mark, at most three per row; the legend and footnote lines themselves stay in the mirror. A table nested inside another table is kept as HTML. Page citations are aligned on the original text and then moved to the rewritten lines, so they cover the same pages as before.
+
 ## Images and scanned pages
 
 Image files and scanned PDF pages become searchable through one switch, `parserOptions.ocr.enabled` (default `false`). It is off by default so indexing downloads no recognition model and never OCRs a photo library. With it off, image files are not parsed and scanned pages stay unrecognized.
