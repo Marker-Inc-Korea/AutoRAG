@@ -1,6 +1,7 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ParsedMirrorIndex } from "../../../src/mirror/index-store.ts";
 import type {
 	RegisterResourceInput,
 	RelationsRepository,
@@ -45,6 +46,10 @@ export class FakeRepository implements RelationsRepository {
 		};
 		this.resources.set(input.locator, resource);
 		return resource;
+	}
+
+	async listResources(): Promise<readonly Resource[]> {
+		return [...this.resources.values()];
 	}
 
 	async saveProject(project: Project): Promise<void> {
@@ -102,11 +107,34 @@ export class FakeEngine implements RetrievalPort {
 	}
 }
 
-export function fileHit(source: string, chunk: string, content: string, score = 1): RetrievalResult {
+export function mirrorOf(workspace: string, extraNames: readonly string[] = []): () => ParsedMirrorIndex {
+	return () => {
+		const names = [...readdirSync(workspace), ...extraNames];
+		return {
+			version: 1,
+			entries: Object.fromEntries(
+				names.map((name) => [
+					`/corpus/${name}`,
+					{
+						virtualPath: `/corpus/${name}`,
+						sourcePath: join(workspace, name),
+						outputPath: `/mirror/${name}.md`,
+						parserName: "fixture",
+						sourceMtimeNs: 0,
+						sourceSizeBytes: 0,
+						updatedAt: "2026-12-10T00:00:00.000Z",
+					},
+				]),
+			),
+		};
+	};
+}
+
+export function fileHit(path: string, chunk: string, content: string, score = 1): RetrievalResult {
 	return {
 		id: `minsync:/corpus/${chunk}`,
 		content,
-		source,
+		source: existsSync(path) ? realpathSync(path) : path,
 		score,
 		metadata: { method: "minsync", virtualPath: `/corpus/${chunk.split(":")[0]}` },
 	};

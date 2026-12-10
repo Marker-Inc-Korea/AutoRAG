@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createDefaultParserRegistry } from "../../../src/parser/defaults.ts";
@@ -12,6 +12,7 @@ import {
 	fileHit,
 	KICKOFF_EML,
 	makeWorkspace,
+	mirrorOf,
 	REPLY_EML,
 	writeFixture,
 } from "./fixtures.ts";
@@ -21,16 +22,14 @@ const parsers = createDefaultParserRegistry();
 async function setup() {
 	const workspace = makeWorkspace();
 	const anchor = writeFixture(workspace, "kickoff.eml", KICKOFF_EML);
-	const reply = realpathSync(writeFixture(workspace, "reply.eml", REPLY_EML));
-	const requirements = realpathSync(
-		writeFixture(
-			workspace,
-			"requirements.md",
-			["# 요구사항", "", "물류 대시보드 화면 요구사항 정리", "", "배송 추적 지표 정의", ""].join("\n"),
-		),
+	const reply = writeFixture(workspace, "reply.eml", REPLY_EML);
+	const requirements = writeFixture(
+		workspace,
+		"requirements.md",
+		["# 요구사항", "", "물류 대시보드 화면 요구사항 정리", "", "배송 추적 지표 정의", ""].join("\n"),
 	);
-	const other = realpathSync(writeFixture(workspace, "other.md", "다른 고객 BETA-CRM-07 회의록\n"));
-	const schedule = realpathSync(writeFixture(workspace, "schedule.md", "견적서_ACME_v2.pdf 기준 일정 정리\n"));
+	const other = writeFixture(workspace, "other.md", "다른 고객 BETA-CRM-07 회의록\n");
+	const schedule = writeFixture(workspace, "schedule.md", "견적서_ACME_v2.pdf 기준 일정 정리\n");
 	const repository = new FakeRepository();
 	const setupRetrieval = createProjectRetrieval({ engine: new FakeEngine([]), parsers });
 	const prepared = await setupRetrieval.prepareAnchors(
@@ -56,14 +55,18 @@ describe("collectProjectCandidates", () => {
 		const engine = new FakeEngine([
 			[
 				fileHit(s.requirements, "requirements.md:0", "물류 대시보드 화면 요구사항 정리"),
-				fileHit(realpathSync(s.anchor), "kickoff.eml:0", "안녕하세요."),
+				fileHit(s.anchor, "kickoff.eml:0", "안녕하세요."),
 				fileHit(s.requirements, "requirements.md:1", "배송 추적 지표 정의"),
 				datasourceHit("/mailcrawl/main/chunks/9", "외부 메일"),
 				fileHit(s.reply, "reply.eml:0", "검토 후 회신드립니다."),
 			],
 			[fileHit(s.schedule, "schedule.md:0", "견적서_ACME_v2.pdf 기준 일정 정리")],
 		]);
-		const batch = await createProjectRetrieval({ engine, parsers }).collectProjectCandidates(
+		const batch = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+		}).collectProjectCandidates(
 			{ workspacePath: s.workspace, project: s.project, limits: { maxCandidates: 10, maxAdditionalSearches: 1 } },
 			s.repository,
 		);
@@ -114,7 +117,7 @@ describe("collectProjectCandidates", () => {
 	it("uses the user question as the initial query", async () => {
 		const s = await setup();
 		const engine = new FakeEngine([[]]);
-		await createProjectRetrieval({ engine, parsers }).collectProjectCandidates(
+		await createProjectRetrieval({ engine, parsers, mirrorIndex: mirrorOf(s.workspace) }).collectProjectCandidates(
 			{
 				workspacePath: s.workspace,
 				project: s.project,
@@ -137,7 +140,11 @@ describe("collectProjectCandidates", () => {
 			[fileHit(s.schedule, "schedule.md:0", "견적서_ACME_v2.pdf 기준 일정 정리")],
 			[],
 		]);
-		const batch = await createProjectRetrieval({ engine, parsers }).collectProjectCandidates(
+		const batch = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+		}).collectProjectCandidates(
 			{ workspacePath: s.workspace, project: s.project, limits: { maxCandidates: 2, maxAdditionalSearches: 5 } },
 			s.repository,
 		);
@@ -151,7 +158,11 @@ describe("collectProjectCandidates", () => {
 	it("runs only the initial search when additional searches are disabled", async () => {
 		const s = await setup();
 		const engine = new FakeEngine([[fileHit(s.schedule, "schedule.md:0", "견적서_ACME_v2.pdf 기준 일정 정리")], []]);
-		const batch = await createProjectRetrieval({ engine, parsers }).collectProjectCandidates(
+		const batch = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+		}).collectProjectCandidates(
 			{ workspacePath: s.workspace, project: s.project, limits: { maxCandidates: 10, maxAdditionalSearches: 0 } },
 			s.repository,
 		);
@@ -161,14 +172,14 @@ describe("collectProjectCandidates", () => {
 
 	it("reports an unreadable candidate verbatim and keeps the rest", async () => {
 		const s = await setup();
-		const missing = join(realpathSync(s.workspace), "gone.md");
+		const missing = join(s.workspace, "gone.md");
 		const engine = new FakeEngine([
 			[fileHit(missing, "gone.md:0", "사라진 문서"), fileHit(s.other, "other.md:0", "다른 고객 BETA-CRM-07 회의록")],
 		]);
 		const batch = await createProjectRetrieval({
 			engine,
 			parsers,
-			fileSourceOf: (result) => result.source,
+			mirrorIndex: mirrorOf(s.workspace, ["gone.md"]),
 		}).collectProjectCandidates(
 			{ workspacePath: s.workspace, project: s.project, limits: { maxCandidates: 10, maxAdditionalSearches: 0 } },
 			s.repository,
@@ -178,5 +189,93 @@ describe("collectProjectCandidates", () => {
 		expect(failure.severity).toBe("error");
 		expect(failure.message).toContain("ENOENT");
 		expect(failure.message).toContain(missing);
+	});
+
+	it("reports hits without a persisted mirror mapping instead of guessing a path", async () => {
+		const s = await setup();
+		const engine = new FakeEngine([[fileHit(s.other, "elsewhere.md:0", "다른 고객 BETA-CRM-07 회의록")]]);
+		const batch = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+		}).collectProjectCandidates(
+			{ workspacePath: s.workspace, project: s.project, limits: { maxCandidates: 10, maxAdditionalSearches: 0 } },
+			s.repository,
+		);
+		expect(batch.candidates).toEqual([]);
+		const missing = batch.diagnostics.find((diagnostic) => diagnostic.code === "mirror-mapping-missing")!;
+		expect(missing.message).toContain("/corpus/elsewhere.md");
+	});
+
+	it("surfaces a mirror index failure verbatim", async () => {
+		const s = await setup();
+		const engine = new FakeEngine([[fileHit(s.other, "other.md:0", "다른 고객 BETA-CRM-07 회의록")]]);
+		const batch = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: () => {
+				throw new Error("minsync binary missing at /fixture/bin/minsync");
+			},
+		}).collectProjectCandidates(
+			{ workspacePath: s.workspace, project: s.project, limits: { maxCandidates: 10, maxAdditionalSearches: 0 } },
+			s.repository,
+		);
+		expect(batch.candidates).toEqual([]);
+		const failure = batch.diagnostics.find((diagnostic) => diagnostic.code === "mirror-index-unavailable")!;
+		expect(failure.severity).toBe("error");
+		expect(failure.message).toContain("/fixture/bin/minsync");
+	});
+
+	it("resolves a unique alias to the registered resource without rewriting its locator", async () => {
+		const s = await setup();
+		mkdirSync(join(s.workspace, "links"));
+		const alias = join(s.workspace, "links", "spec-link.md");
+		symlinkSync(s.requirements, alias);
+		const existing = await s.repository.registerResource({
+			sourceKind: "document",
+			locator: alias,
+			contentVersion: "0".repeat(64),
+		});
+		const engine = new FakeEngine([
+			[fileHit(s.requirements, "requirements.md:0", "물류 대시보드 화면 요구사항 정리")],
+		]);
+		const batch = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+		}).collectProjectCandidates(
+			{ workspacePath: s.workspace, project: s.project, limits: { maxCandidates: 10, maxAdditionalSearches: 0 } },
+			s.repository,
+		);
+		expect(batch.candidates.map((candidate) => [candidate.resource.resourceId, candidate.resource.locator])).toEqual([
+			[existing.resourceId, alias],
+		]);
+	});
+
+	it("refuses to choose between several registered aliases", async () => {
+		const s = await setup();
+		mkdirSync(join(s.workspace, "links"));
+		for (const name of ["a.md", "b.md"]) {
+			const alias = join(s.workspace, "links", name);
+			symlinkSync(s.requirements, alias);
+			await s.repository.registerResource({
+				sourceKind: "document",
+				locator: alias,
+				contentVersion: "0".repeat(64),
+			});
+		}
+		const engine = new FakeEngine([
+			[fileHit(s.requirements, "requirements.md:0", "물류 대시보드 화면 요구사항 정리")],
+		]);
+		const batch = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+		}).collectProjectCandidates(
+			{ workspacePath: s.workspace, project: s.project, limits: { maxCandidates: 10, maxAdditionalSearches: 0 } },
+			s.repository,
+		);
+		expect(batch.candidates).toEqual([]);
+		expect(batch.diagnostics.map((diagnostic) => diagnostic.code)).toContain("resource-alias-ambiguous");
 	});
 });

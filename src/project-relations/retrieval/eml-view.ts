@@ -12,7 +12,7 @@ import {
 	viewLines,
 } from "./excerpts.ts";
 
-type HeaderKind = "subject" | "address" | "date" | "thread" | "attachment";
+type HeaderKind = "subject" | "sender" | "recipient" | "date" | "thread" | "attachment";
 
 interface HeaderLine {
 	readonly kind: HeaderKind;
@@ -34,11 +34,12 @@ export async function renderEmlView(bytes: Uint8Array): Promise<EmlView> {
 		if (flat.length === 0) return;
 		headers.push({ kind, text: `${name}: ${flat}`, values });
 	};
-	add("subject", "Subject", parsed.subject, []);
-	add("address", "From", addressText(parsed.from), addresses(parsed.from));
-	add("address", "To", addressText(parsed.to), addresses(parsed.to));
-	add("address", "Cc", addressText(parsed.cc), addresses(parsed.cc));
-	add("date", "Date", parsed.date?.toISOString(), []);
+	add("subject", "Subject", parsed.subject, parsed.subject === undefined ? [] : [singleLine(parsed.subject)]);
+	add("sender", "From", addressText(parsed.from), addresses(parsed.from));
+	add("recipient", "To", addressText(parsed.to), addresses(parsed.to));
+	add("recipient", "Cc", addressText(parsed.cc), addresses(parsed.cc));
+	const date = parsed.date?.toISOString();
+	add("date", "Date", date, date === undefined ? [] : [date]);
 	add("thread", "Message-ID", parsed.messageId, parsed.messageId === undefined ? [] : [parsed.messageId]);
 	add("thread", "In-Reply-To", parsed.inReplyTo, parsed.inReplyTo === undefined ? [] : [parsed.inReplyTo]);
 	const references = referenceList(parsed);
@@ -77,25 +78,32 @@ export async function extractEml(resource: Resource, bytes: Uint8Array): Promise
 function headerClues(header: HeaderLine, excerpt: Excerpt): Clue[] {
 	switch (header.kind) {
 		case "subject":
-			return patternClues(excerpt, [header.text]);
-		case "address":
-			return header.values.flatMap((address) => {
-				const domain = address.split("@")[1];
-				return [
-					clue("participant", address, excerpt, address),
-					...(domain === undefined || domain.length === 0 ? [] : [clue("domain", domain, excerpt, address)]),
-				];
-			});
+			return [
+				...header.values.map((subject) => clue("subject", subject, excerpt, subject, "content")),
+				...patternClues(excerpt, [header.text]),
+			];
+		case "sender":
+			return header.values.flatMap((address) => addressClues("sender", address, excerpt));
+		case "recipient":
+			return header.values.flatMap((address) => addressClues("recipient", address, excerpt));
 		case "thread":
-			return header.values.map((id) => clue("thread_id", id, excerpt, id));
+			return header.values.map((id) => clue("thread_id", id, excerpt, id, "content"));
 		case "attachment":
 			return [
-				clue("attachment_name", header.values[0]!, excerpt, header.values[0]!),
+				clue("attachment_name", header.values[0]!, excerpt, header.values[0]!, "content"),
 				...patternClues(excerpt, [header.text]).filter((item) => item.kind === "identifier"),
 			];
 		case "date":
-			return [];
+			return header.values.map((date) => clue("date", date, excerpt, date, "content"));
 	}
+}
+
+function addressClues(kind: "sender" | "recipient", address: string, excerpt: Excerpt): Clue[] {
+	const domain = address.split("@")[1];
+	return [
+		clue(kind, address, excerpt, address, "content"),
+		...(domain === undefined || domain.length === 0 ? [] : [clue("domain", domain, excerpt, address, "content")]),
+	];
 }
 
 function singleLine(value: string): string {

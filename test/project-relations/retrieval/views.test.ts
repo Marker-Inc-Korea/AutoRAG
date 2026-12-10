@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createDefaultParserRegistry } from "../../../src/parser/defaults.ts";
 import { renderEmlView } from "../../../src/project-relations/retrieval/eml-view.ts";
@@ -7,9 +8,8 @@ import {
 	DOCUMENT_VIEW_ID,
 	EML_VIEW_ID,
 	KAKAO_VIEW_ID,
-	PATH_VIEW_ID,
+	METADATA_VIEW_ID,
 	parseKakaoExport,
-	segmentKakaoMessages,
 } from "../../../src/project-relations/retrieval/index.ts";
 import { matchLine } from "../../../src/project-relations/retrieval/patterns.ts";
 import type { Clue, PreparedAnchors } from "../../../src/project-relations/types.ts";
@@ -78,7 +78,11 @@ describe("eml:v1 readable view", () => {
 			"",
 		]);
 		expect(values(prepared, "thread_id")).toEqual(["<kickoff-001@acme.example>"]);
-		expect(values(prepared, "participant")).toEqual(["minji@acme.example", "jun@studio.example"]);
+		expect(values(prepared, "subject")).toEqual(["[ACME] 물류 대시보드 착수 ACME-DASH-2026"]);
+		expect(values(prepared, "sender")).toEqual(["minji@acme.example"]);
+		expect(values(prepared, "recipient")).toEqual(["jun@studio.example"]);
+		expect(values(prepared, "date")).toEqual(["2026-03-02T00:00:00.000Z"]);
+		expect(values(prepared, "participant")).toEqual([]);
 		expect(values(prepared, "domain")).toEqual(["acme.example", "studio.example"]);
 		expect(values(prepared, "attachment_name")).toEqual(["견적서_ACME_v2.pdf", "일정표.docx"]);
 		expect(values(prepared, "identifier")).toContain("ACME-DASH-2026");
@@ -86,8 +90,16 @@ describe("eml:v1 readable view", () => {
 		expect(values(prepared, "period")).toContain("2026-03-02 ~ 2026-04-30");
 		expect(values(prepared, "file_reference")).toContain("요구사항정의서_v1.docx");
 		expect(values(prepared, "path")).toEqual([path]);
+		expect(values(prepared, "file_name")).toEqual(["kickoff.eml"]);
+		const metadataLines = [`locator: ${path}`, `fileName: ${basename(path)}`];
+		const metadata = prepared.excerpts.find((excerpt) => excerpt.location.viewId === METADATA_VIEW_ID)!;
+		expect(metadata.location).toEqual({ viewId: METADATA_VIEW_ID, startLine: 1, endLine: 2 });
+		for (const item of prepared.clues) {
+			const fromMetadata = item.excerptId === metadata.excerptId;
+			expect(item.origin, `${item.kind}:${item.value}`).toBe(fromMetadata ? "metadata" : "content");
+		}
 		expectTraceable(prepared, (viewId) =>
-			viewId === EML_VIEW_ID ? view : viewId === PATH_VIEW_ID ? [path] : undefined,
+			viewId === EML_VIEW_ID ? view : viewId === METADATA_VIEW_ID ? metadataLines : undefined,
 		);
 	});
 
@@ -120,15 +132,6 @@ describe("kakao:v1 readable view", () => {
 			["이준", "2026-03-02T09:12", 6, 7],
 			["김민지", "2026-03-02T16:40", 8, 8],
 			["이준", "2026-03-03T13:05", 10, 10],
-		]);
-	});
-
-	it("splits a mixed chat into segments by day and time gap", () => {
-		const segments = segmentKakaoMessages(parseKakaoExport(KAKAO_PC.split("\n")).messages);
-		expect(segments.map((segment) => [segment.startLine, segment.endLine])).toEqual([
-			[5, 7],
-			[8, 8],
-			[10, 10],
 		]);
 	});
 

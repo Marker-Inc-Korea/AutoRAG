@@ -12,15 +12,14 @@ import type {
 	Resource,
 } from "../types.ts";
 import { prepareAnchorSources } from "./anchors.ts";
-import { PATH_VIEW_ID } from "./excerpts.ts";
+import { METADATA_VIEW_ID } from "./excerpts.ts";
 import { type ChunkHit, chunkHit, excerptsForHits } from "./hits.ts";
 import {
 	detectSourceKind,
 	errorMessage,
 	extractResource,
 	fileSourceReader,
-	localFileSourceOf,
-	matchKey,
+	HitLocator,
 	type ProjectRetrievalDeps,
 	type ResourceExtraction,
 	registerSource,
@@ -55,8 +54,8 @@ export async function collectProjectCandidates(
 ): Promise<CandidateBatch> {
 	const started = performance.now();
 	const reader = deps.reader ?? fileSourceReader;
-	const fileSourceOf = deps.fileSourceOf ?? localFileSourceOf;
 	const diagnostics: RelationDiagnostic[] = [];
+	const locator = new HitLocator(input.workspacePath, deps, diagnostics);
 	const maxCandidates = Math.max(1, Math.floor(input.limits.maxCandidates));
 	const requestedAdditional = Math.max(0, Math.floor(input.limits.maxAdditionalSearches));
 	const additionalSearches = Math.min(MAX_ADDITIONAL_SEARCHES, requestedAdditional);
@@ -83,7 +82,8 @@ export async function collectProjectCandidates(
 	});
 	const prepared = await prepareAnchorSources(anchorSources, repository, deps, options);
 	diagnostics.push(...prepared.diagnostics);
-	const anchorKeys = new Set(await Promise.all(anchorSources.map((anchor) => matchKey(anchor.locator))));
+	const anchorIds = new Set(prepared.anchors.map((anchor) => anchor.resourceId));
+	const registry = await repository.listResources();
 
 	const pending = new Map<string, PendingCandidate>();
 	const order: string[] = [];
@@ -104,17 +104,19 @@ export async function collectProjectCandidates(
 		});
 		diagnostics.push(...engineDiagnostics(response.diagnostics, response.unsearched));
 		for (const [index, result] of response.results.entries()) {
-			const source = fileSourceOf(result);
-			if (source === undefined) continue;
-			const key = await matchKey(source);
-			if (anchorKeys.has(key)) continue;
+			const located = locator.locate(result);
+			if (located.kind !== "file") continue;
+			const registered = await locator.match(located.locator, registry);
+			if (registered === "ambiguous") continue;
+			if (registered !== undefined && anchorIds.has(registered.resourceId)) continue;
+			const key = registered?.locator ?? located.locator;
 			let entry = pending.get(key);
 			if (entry === undefined) {
 				if (order.length >= maxCandidates) {
 					truncated = true;
 					continue;
 				}
-				entry = { locator: source, hits: [] };
+				entry = { locator: key, hits: [] };
 				pending.set(key, entry);
 				order.push(key);
 			}
@@ -186,7 +188,9 @@ function candidateFor(resource: Resource, extraction: ResourceExtraction, hits: 
 	const withClues = new Set(extraction.clues.map((item) => item.excerptId));
 	const excerpts: Excerpt[] = extraction.excerpts.filter(
 		(excerpt) =>
-			excerpt.location.viewId === PATH_VIEW_ID || matched.has(excerpt.excerptId) || withClues.has(excerpt.excerptId),
+			excerpt.location.viewId === METADATA_VIEW_ID ||
+			matched.has(excerpt.excerptId) ||
+			withClues.has(excerpt.excerptId),
 	);
 	const kept = new Set(excerpts.map((excerpt) => excerpt.excerptId));
 	const clues: Clue[] = extraction.clues.filter((item) => kept.has(item.excerptId));

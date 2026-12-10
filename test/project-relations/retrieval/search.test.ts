@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createDefaultParserRegistry } from "../../../src/parser/defaults.ts";
 import {
@@ -15,7 +15,16 @@ import type {
 	ValidEvidence,
 } from "../../../src/project-relations/types.ts";
 import { createContentVersion, createContextVersion } from "../../../src/project-relations/versions.ts";
-import { FakeEngine, FakeRepository, fileHit, KAKAO_PC, KICKOFF_EML, makeWorkspace, writeFixture } from "./fixtures.ts";
+import {
+	FakeEngine,
+	FakeRepository,
+	fileHit,
+	KAKAO_PC,
+	KICKOFF_EML,
+	makeWorkspace,
+	mirrorOf,
+	writeFixture,
+} from "./fixtures.ts";
 
 const parsers = createDefaultParserRegistry();
 
@@ -79,7 +88,7 @@ async function setup() {
 	};
 	repository.project = project;
 	const add = async (name: string, content: string, sourceKind: Resource["sourceKind"] = "document") => {
-		const path = realpathSync(writeFixture(workspace, name, content));
+		const path = writeFixture(workspace, name, content);
 		return repository.registerResource({
 			sourceKind,
 			locator: path,
@@ -106,10 +115,11 @@ describe("searchProject", () => {
 			entry(s.excluded, { override: "exclude", included: false, inclusionSource: "none" }),
 		];
 		const engine = new FakeEngine([]);
-		const result = await createProjectRetrieval({ engine, parsers }).searchProject(
-			{ workspacePath: s.workspace, projectId: "proj-acme" },
-			s.repository,
-		);
+		const result = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+		}).searchProject({ workspacePath: s.workspace, projectId: "proj-acme" }, s.repository);
 		expect(engine.calls).toHaveLength(0);
 		expect(result.stats).toMatchObject({ retrievalCalls: 0, modelCalls: 0 });
 		expect(result.data.scopeComplete).toBe(true);
@@ -119,13 +129,14 @@ describe("searchProject", () => {
 		expect(result.data.excludedResourceIds).toEqual([s.excluded.resourceId]);
 		const input = s.repository.scopeInputs[0]!;
 		expect(input.contextVersion).toBe(s.project.contextVersion);
+		expect(input.contextVerified).toBe(true);
 		expect(input.observations.every((observation) => observation.status === "present")).toBe(true);
 		const roomObservation = input.observations.find((observation) => observation.resourceId === s.room.resourceId)!;
 		expect(roomObservation).toEqual({
 			resourceId: s.room.resourceId,
 			status: "present",
 			contentVersion: s.room.contentVersion,
-			viewIds: ["kakao:v1", "path:v1"],
+			viewIds: ["kakao:v1", "source-metadata:v1"],
 		});
 	});
 
@@ -145,10 +156,11 @@ describe("searchProject", () => {
 				fileHit(s.stale.locator, "stale.md:0", "내용이 바뀔 문서", 0.7),
 			],
 		]);
-		const result = await createProjectRetrieval({ engine, parsers }).searchProject(
-			{ workspacePath: s.workspace, projectId: "proj-acme", query: "지표", topK: 2 },
-			s.repository,
-		);
+		const result = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+		}).searchProject({ workspacePath: s.workspace, projectId: "proj-acme", query: "지표", topK: 2 }, s.repository);
 		expect(engine.calls).toHaveLength(1);
 		expect(engine.calls[0]!.options?.topK).toBe(PROJECT_SEARCH_FETCH_DEPTH);
 		expect(result.stats.retrievalCalls).toBe(1);
@@ -173,12 +185,13 @@ describe("searchProject", () => {
 		);
 		const input = s.repository.scopeInputs[0]!;
 		expect(input.contextVersion).not.toBe(s.project.contextVersion);
+		expect(input.contextVerified).toBe(true);
 		const missing = input.observations.find((observation) => observation.resourceId === s.member.resourceId)!;
 		expect(missing.status).toBe("missing");
 		expect(missing.status !== "present" && missing.message).toContain(s.member.locator);
 	});
 
-	it("limits chat hits to the conversation segments of permitted evidence", async () => {
+	it("returns only chat messages that overlap permitted evidence, never the rest of the conversation", async () => {
 		const s = await setup();
 		s.repository.scopeEntries = () => [
 			entry(s.room, { permittedEvidence: [evidence(s.room, 5, 5, "ACME-DASH-2026 착수합니다")] }),
@@ -186,17 +199,35 @@ describe("searchProject", () => {
 		const engine = new FakeEngine([
 			[
 				fileHit(s.room.locator, "room.txt:0", "[이준] [오전 9:12] 견적서_ACME_v2.pdf 확인했어요"),
-				fileHit(s.room.locator, "room.txt:1", "[김민지] [오후 4:40] 다른 건 BETA-CRM-07 일정 공유드려요"),
+				fileHit(s.room.locator, "room.txt:1", "[김민지] [오전 9:10] ACME-DASH-2026 착수합니다"),
+				fileHit(s.room.locator, "room.txt:2", "[김민지] [오후 4:40] 다른 건 BETA-CRM-07 일정 공유드려요"),
 			],
 		]);
-		const result = await createProjectRetrieval({ engine, parsers }).searchProject(
-			{ workspacePath: s.workspace, projectId: "proj-acme", query: "견적" },
-			s.repository,
-		);
+		const result = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+		}).searchProject({ workspacePath: s.workspace, projectId: "proj-acme", query: "착수" }, s.repository);
 		const item = result.data.items[0]!;
 		expect(item.scopeApplied).toBe("excerpt");
-		expect(item.excerpts.map((excerpt) => [excerpt.location.startLine, excerpt.location.endLine])).toEqual([[6, 7]]);
+		expect(item.excerpts.map((excerpt) => [excerpt.location.startLine, excerpt.location.endLine])).toEqual([[5, 5]]);
 		expect(result.data.scopeComplete).toBe(false);
+	});
+
+	it("drops a chat whose hits all fall outside permitted evidence instead of widening the scope", async () => {
+		const s = await setup();
+		s.repository.scopeEntries = () => [
+			entry(s.room, { permittedEvidence: [evidence(s.room, 5, 5, "ACME-DASH-2026 착수합니다")] }),
+		];
+		const engine = new FakeEngine([
+			[fileHit(s.room.locator, "room.txt:0", "[이준] [오전 9:12] 견적서_ACME_v2.pdf 확인했어요")],
+		]);
+		const result = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+		}).searchProject({ workspacePath: s.workspace, projectId: "proj-acme", query: "견적" }, s.repository);
+		expect(result.data.items).toEqual([]);
 	});
 
 	it("falls back to resource scope for a chat without current evidence and says so", async () => {
@@ -205,14 +236,60 @@ describe("searchProject", () => {
 		const engine = new FakeEngine([
 			[fileHit(s.room.locator, "room.txt:1", "[김민지] [오후 4:40] 다른 건 BETA-CRM-07 일정 공유드려요")],
 		]);
-		const result = await createProjectRetrieval({ engine, parsers }).searchProject(
-			{ workspacePath: s.workspace, projectId: "proj-acme", query: "일정" },
-			s.repository,
-		);
+		const result = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+		}).searchProject({ workspacePath: s.workspace, projectId: "proj-acme", query: "일정" }, s.repository);
 		expect(result.data.items[0]!.scopeApplied).toBe("resource");
 		expect(result.data.items[0]!.excerpts.map((excerpt) => excerpt.location.startLine)).toEqual([8]);
 		expect(
 			result.diagnostics.find((diagnostic) => diagnostic.code === "project-scope-resource-only")?.resourceId,
 		).toBe(s.room.resourceId);
+	});
+
+	it("marks the context unverified when an anchor cannot be observed", async () => {
+		const s = await setup();
+		rmSync([...s.repository.resources.values()][0]!.locator);
+		const result = await createProjectRetrieval({ engine: new FakeEngine([]), parsers }).searchProject(
+			{ workspacePath: s.workspace, projectId: "proj-acme" },
+			s.repository,
+		);
+		const input = s.repository.scopeInputs[0]!;
+		expect(input.contextVerified).toBe(false);
+		expect(input.contextVersion).toBe(s.project.contextVersion);
+		expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toContain("relations-context-unverified");
+	});
+});
+
+describe("observeResources", () => {
+	it("reports current hashes, available views, and missing files without registering anything", async () => {
+		const s = await setup();
+		const unparsed = writeFixture(s.workspace, "blob.unknownext", "binary-ish");
+		const blob = await s.repository.registerResource({
+			sourceKind: "document",
+			locator: unparsed,
+			contentVersion: createContentVersion(readFileSync(unparsed)),
+		});
+		rmSync(s.shared.locator);
+		const registeredBefore = s.repository.registered.length;
+		const observations = await createProjectRetrieval({ engine: new FakeEngine([]), parsers }).observeResources({
+			workspacePath: s.workspace,
+			resources: [s.member, s.room, s.shared, blob],
+		});
+		expect(observations.map((observation) => [observation.resourceId, observation.status])).toEqual([
+			[s.member.resourceId, "present"],
+			[s.room.resourceId, "present"],
+			[s.shared.resourceId, "missing"],
+			[blob.resourceId, "present"],
+		]);
+		const [member, room, , unknown] = observations;
+		expect(member).toMatchObject({
+			contentVersion: s.member.contentVersion,
+			viewIds: ["document:v1", "source-metadata:v1"],
+		});
+		expect(room).toMatchObject({ viewIds: ["kakao:v1", "source-metadata:v1"] });
+		expect(unknown).toMatchObject({ viewIds: ["source-metadata:v1"] });
+		expect(s.repository.registered.length).toBe(registeredBefore);
 	});
 });
