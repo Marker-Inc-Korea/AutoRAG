@@ -121,7 +121,8 @@ async function writeSnapshot(
 			? ctx.flags.output
 			: `evidence-${view.sessionId.replace(/[^\w.-]/g, "_")}-${citation.number}.svg`,
 	);
-	if (existsSync(output) && ctx.flags.force !== true) return skipped("output-exists", output);
+	const overwrite = ctx.flags.force === true;
+	if (existsSync(output) && !overwrite) return skipped("output-exists", output);
 
 	const visualParse = buildAgentOptions(config).visualParse;
 	const vision = await resolveVisualParseVlmModel({ visualParse });
@@ -137,7 +138,7 @@ async function writeSnapshot(
 		},
 	);
 	if (!snapshot.ok) return skipped(snapshot.diagnostic, snapshot.detail);
-	await writeFile(output, snapshot.svg);
+	await writeFile(output, snapshot.svg, { flag: overwrite ? "w" : "wx" });
 	const { region, value, rowLabel, columnLabel } = snapshot;
 	return { status: "written", path: output, region, value, rowLabel, columnLabel };
 }
