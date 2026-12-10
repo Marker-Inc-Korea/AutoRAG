@@ -365,7 +365,13 @@ async function main() {
 	const cases = data.cases.filter((scenario) => values.split === "all" || scenario.split === values.split);
 	const comparisons = [];
 	for (const arm of ["rules", "baseline-autorag", "improved"] as const) {
-		const results = [];
+		const results: {
+			caseId: string;
+			split: EvaluationCase["split"];
+			question: string;
+			runs: { repetition: number; observation: RunObservation; score: ReturnType<typeof scoreCase> }[];
+			consistency: ReturnType<typeof consistency>;
+		}[] = [];
 		for (const scenario of cases) {
 			const observations = [];
 			for (let index = 0; index < repeats; index++)
