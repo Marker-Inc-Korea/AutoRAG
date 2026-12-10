@@ -12,7 +12,7 @@ const MONTH_NAME =
 	"\\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?\\.?\\s+";
 const DAY = new RegExp(`${MONTH_NAME}(\\d{1,2})\\b|월\\s*(\\d{1,2})\\s*일`, "g");
 const MONTH = new RegExp(
-	`(?<!\\d)(1[0-2]|0?[1-9])\\s*월|(?:19|20)\\d{2}\\s*\\.\\s*(1[0-2]|0?[1-9])(?!\\d|\\.\\d)|(${MONTH_NAME})(?:\\d{1,2}|(?:19|20)\\d{2})\\b`,
+	`(?<!\\d)(1[0-2]|0?[1-9])\\s*월|(?:19|20)\\d{2}\\s*\\.\\s*(1[0-2]|0?[1-9])(?!\\d|\\.\\d)|(${MONTH_NAME})(?:\\d{1,2}|(?:19|20)\\d{2}[pr]?)\\b`,
 	"g",
 );
 const FUNCTION_WORD = /^(an|and|as|at|by|for|from|in|of|on|or|the|to|with)$/;

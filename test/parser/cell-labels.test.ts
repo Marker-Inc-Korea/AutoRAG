@@ -33,6 +33,9 @@ describe("label normalization", () => {
 		expect(read("Q4 2025")).toEqual({ years: [2025], months: [], quarters: [4] });
 		expect(read("2025 4/4")).toEqual({ years: [2025], months: [], quarters: [4] });
 		expect(read("'26년 3QP")).toEqual({ years: [2026], months: [], quarters: [3] });
+		expect(read("Sep 2026r")).toEqual({ years: [2026], months: [9], quarters: [] });
+		expect(read("Sep 2026 from")).toEqual({ years: [2026], months: [9], quarters: [] });
+		expect(read("Sep 2026th")).toEqual({ years: [2026], months: [], quarters: [] });
 		expect(read("'26년 1~3Q")).toEqual({ years: [2026], months: [], quarters: [] });
 	});
 });
