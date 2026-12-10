@@ -1,0 +1,218 @@
+import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { createDefaultParserRegistry } from "../../../src/parser/defaults.ts";
+import {
+	createProjectRetrieval,
+	KAKAO_VIEW_ID,
+	PROJECT_SEARCH_FETCH_DEPTH,
+} from "../../../src/project-relations/retrieval/index.ts";
+import type {
+	AutoDecision,
+	Project,
+	RelationType,
+	Resource,
+	ScopeEntry,
+	ValidEvidence,
+} from "../../../src/project-relations/types.ts";
+import { createContentVersion, createContextVersion } from "../../../src/project-relations/versions.ts";
+import { FakeEngine, FakeRepository, fileHit, KAKAO_PC, KICKOFF_EML, makeWorkspace, writeFixture } from "./fixtures.ts";
+
+const parsers = createDefaultParserRegistry();
+
+function decision(resource: Resource, relation: RelationType): AutoDecision {
+	return {
+		projectId: "proj-acme",
+		resourceId: resource.resourceId,
+		relation,
+		modelConfidence: 0.8,
+		evidence: [],
+		validationStatus: "valid",
+		contentVersion: resource.contentVersion,
+		contextVersion: "ctx",
+		judgedAt: "2026-12-10T00:00:00.000Z",
+		model: { provider: "synthetic", modelId: "fixture" },
+	};
+}
+
+function entry(resource: Resource, overrides: Partial<ScopeEntry> = {}): ScopeEntry {
+	return {
+		resource,
+		decision: decision(resource, "member"),
+		override: "auto",
+		freshness: "current",
+		included: true,
+		inclusionSource: "automatic",
+		reason: "fixture",
+		permittedEvidence: [],
+		...overrides,
+	};
+}
+
+function evidence(resource: Resource, startLine: number, endLine: number, quote: string): ValidEvidence {
+	return {
+		excerptId: `ev-${startLine}`,
+		quote,
+		status: "valid",
+		resourceId: resource.resourceId,
+		contentVersion: resource.contentVersion,
+		location: { viewId: KAKAO_VIEW_ID, startLine, endLine },
+	};
+}
+
+async function setup() {
+	const workspace = makeWorkspace();
+	const repository = new FakeRepository();
+	const retrieval = createProjectRetrieval({ engine: new FakeEngine([]), parsers });
+	writeFixture(workspace, "kickoff.eml", KICKOFF_EML);
+	const prepared = await retrieval.prepareAnchors(
+		{ workspacePath: workspace, anchors: [{ sourceKind: "eml", locator: "kickoff.eml" }] },
+		repository,
+	);
+	const draft = { label: "ACME 물류 대시보드", profile: { customer: "ACME 물류" } };
+	const project: Project = {
+		projectId: "proj-acme",
+		...draft,
+		anchors: prepared.anchors,
+		contextVersion: createContextVersion({ ...draft, anchors: prepared.anchors }),
+		createdAt: "2026-12-10T00:00:00.000Z",
+		updatedAt: "2026-12-10T00:00:00.000Z",
+	};
+	repository.project = project;
+	const add = async (name: string, content: string, sourceKind: Resource["sourceKind"] = "document") => {
+		const path = realpathSync(writeFixture(workspace, name, content));
+		return repository.registerResource({
+			sourceKind,
+			locator: path,
+			contentVersion: createContentVersion(readFileSync(path)),
+		});
+	};
+	return {
+		workspace,
+		repository,
+		project,
+		member: await add("member.md", "ACME 대시보드 지표 정의\n"),
+		shared: await add("shared.md", "공통 디자인 가이드\n"),
+		excluded: await add("excluded.md", "사용자가 제외한 메모\n"),
+		stale: await add("stale.md", "내용이 바뀔 문서\n"),
+		room: await add("room.txt", KAKAO_PC, "kakao_txt"),
+	};
+}
+
+describe("searchProject", () => {
+	it("previews the stored scope without searching when no query is given", async () => {
+		const s = await setup();
+		s.repository.scopeEntries = () => [
+			entry(s.member),
+			entry(s.excluded, { override: "exclude", included: false, inclusionSource: "none" }),
+		];
+		const engine = new FakeEngine([]);
+		const result = await createProjectRetrieval({ engine, parsers }).searchProject(
+			{ workspacePath: s.workspace, projectId: "proj-acme" },
+			s.repository,
+		);
+		expect(engine.calls).toHaveLength(0);
+		expect(result.stats).toMatchObject({ retrievalCalls: 0, modelCalls: 0 });
+		expect(result.data.scopeComplete).toBe(true);
+		expect(result.data.items.map((item) => [item.resource.resourceId, item.scopeApplied])).toEqual([
+			[s.member.resourceId, "resource"],
+		]);
+		expect(result.data.excludedResourceIds).toEqual([s.excluded.resourceId]);
+		const input = s.repository.scopeInputs[0]!;
+		expect(input.contextVersion).toBe(s.project.contextVersion);
+		expect(input.observations.every((observation) => observation.status === "present")).toBe(true);
+		const roomObservation = input.observations.find((observation) => observation.resourceId === s.room.resourceId)!;
+		expect(roomObservation).toEqual({
+			resourceId: s.room.resourceId,
+			status: "present",
+			contentVersion: s.room.contentVersion,
+			viewIds: ["kakao:v1", "path:v1"],
+		});
+	});
+
+	it("keeps only included resources from one global search and reports the post-filter limitation", async () => {
+		const s = await setup();
+		s.repository.scopeEntries = () => [
+			entry(s.member),
+			entry(s.shared, { decision: decision(s.shared, "shared_reference") }),
+			entry(s.excluded, { override: "exclude", included: false, inclusionSource: "none" }),
+			entry(s.stale, { freshness: "stale", override: "include", inclusionSource: "manual" }),
+		];
+		const engine = new FakeEngine([
+			[
+				fileHit(s.excluded.locator, "excluded.md:0", "사용자가 제외한 메모"),
+				fileHit(s.shared.locator, "shared.md:0", "공통 디자인 가이드", 0.9),
+				fileHit(s.member.locator, "member.md:0", "ACME 대시보드 지표 정의", 0.8),
+				fileHit(s.stale.locator, "stale.md:0", "내용이 바뀔 문서", 0.7),
+			],
+		]);
+		const result = await createProjectRetrieval({ engine, parsers }).searchProject(
+			{ workspacePath: s.workspace, projectId: "proj-acme", query: "지표", topK: 2 },
+			s.repository,
+		);
+		expect(engine.calls).toHaveLength(1);
+		expect(engine.calls[0]!.options?.topK).toBe(PROJECT_SEARCH_FETCH_DEPTH);
+		expect(result.stats.retrievalCalls).toBe(1);
+		expect(result.data.scopeComplete).toBe(false);
+		expect(result.data.items.map((item) => [item.resource.resourceId, item.relation, item.score])).toEqual([
+			[s.shared.resourceId, "shared_reference", 0.9],
+			[s.member.resourceId, "member", 0.8],
+		]);
+		expect(result.data.items[0]!.excerpts.map((excerpt) => excerpt.text)).toEqual(["공통 디자인 가이드"]);
+		expect(result.data.excludedResourceIds).toEqual([s.excluded.resourceId]);
+		expect(result.data.staleResourceIds).toEqual([s.stale.resourceId]);
+		expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toContain("project-search-post-filtered");
+	});
+
+	it("observes changed anchors and missing files before resolving scope", async () => {
+		const s = await setup();
+		writeFileSync([...s.repository.resources.values()][0]!.locator, `${KICKOFF_EML}\r\n추가 줄\r\n`);
+		rmSync(s.member.locator);
+		await createProjectRetrieval({ engine: new FakeEngine([]), parsers }).searchProject(
+			{ workspacePath: s.workspace, projectId: "proj-acme" },
+			s.repository,
+		);
+		const input = s.repository.scopeInputs[0]!;
+		expect(input.contextVersion).not.toBe(s.project.contextVersion);
+		const missing = input.observations.find((observation) => observation.resourceId === s.member.resourceId)!;
+		expect(missing.status).toBe("missing");
+		expect(missing.status !== "present" && missing.message).toContain(s.member.locator);
+	});
+
+	it("limits chat hits to the conversation segments of permitted evidence", async () => {
+		const s = await setup();
+		s.repository.scopeEntries = () => [
+			entry(s.room, { permittedEvidence: [evidence(s.room, 5, 5, "ACME-DASH-2026 착수합니다")] }),
+		];
+		const engine = new FakeEngine([
+			[
+				fileHit(s.room.locator, "room.txt:0", "[이준] [오전 9:12] 견적서_ACME_v2.pdf 확인했어요"),
+				fileHit(s.room.locator, "room.txt:1", "[김민지] [오후 4:40] 다른 건 BETA-CRM-07 일정 공유드려요"),
+			],
+		]);
+		const result = await createProjectRetrieval({ engine, parsers }).searchProject(
+			{ workspacePath: s.workspace, projectId: "proj-acme", query: "견적" },
+			s.repository,
+		);
+		const item = result.data.items[0]!;
+		expect(item.scopeApplied).toBe("excerpt");
+		expect(item.excerpts.map((excerpt) => [excerpt.location.startLine, excerpt.location.endLine])).toEqual([[6, 7]]);
+		expect(result.data.scopeComplete).toBe(false);
+	});
+
+	it("falls back to resource scope for a chat without current evidence and says so", async () => {
+		const s = await setup();
+		s.repository.scopeEntries = () => [entry(s.room, { override: "include", inclusionSource: "manual" })];
+		const engine = new FakeEngine([
+			[fileHit(s.room.locator, "room.txt:1", "[김민지] [오후 4:40] 다른 건 BETA-CRM-07 일정 공유드려요")],
+		]);
+		const result = await createProjectRetrieval({ engine, parsers }).searchProject(
+			{ workspacePath: s.workspace, projectId: "proj-acme", query: "일정" },
+			s.repository,
+		);
+		expect(result.data.items[0]!.scopeApplied).toBe("resource");
+		expect(result.data.items[0]!.excerpts.map((excerpt) => excerpt.location.startLine)).toEqual([8]);
+		expect(
+			result.diagnostics.find((diagnostic) => diagnostic.code === "project-scope-resource-only")?.resourceId,
+		).toBe(s.room.resourceId);
+	});
+});
