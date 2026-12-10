@@ -13,6 +13,25 @@ import {
 } from "../retrieval/evidence-id.ts";
 import type { JudgedEvidenceRecord } from "./judged-evidence.ts";
 
+const IDENTIFIER_KEYS: ReadonlySet<string> = new Set([
+	"id",
+	"sessionId",
+	"conversationId",
+	"resultId",
+	"resultHash",
+	"excerptHash",
+	"evidenceIds",
+	"stableEvidenceId",
+	"retrievalResultId",
+	"source",
+	"method",
+	"clusterKey",
+	"recommendedSources",
+	"recommendedMethods",
+	"pendingInsightEntries",
+	"code",
+]);
+
 export interface EvidenceContext {
 	readonly retrieverMix?: readonly string[];
 	readonly parserType?: string;
@@ -435,7 +454,11 @@ export class RetrievalMemory {
 			this.summarizeCompleteBatches();
 			this.data.warnings = this.data.warnings.slice(-MAX_WARNINGS);
 			tmpPath = `${this.storagePath}.${randomUUID()}.tmp`;
-			writeFileSync(tmpPath, `${JSON.stringify(redactValue(this.data), null, 2)}\n`, "utf-8");
+			writeFileSync(
+				tmpPath,
+				`${JSON.stringify(redactValue(this.data, undefined, IDENTIFIER_KEYS), null, 2)}\n`,
+				"utf-8",
+			);
 			lock.assertOwned();
 			renameWithRetry(tmpPath, this.storagePath);
 			this.persistedData = cloneMemory(this.data);

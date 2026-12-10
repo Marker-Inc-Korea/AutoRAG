@@ -236,8 +236,9 @@ memory file (`memory.json`), which is masked when it is written; records saved e
 an installation starts with masking on.
 
 `AUTORAG_REDACT_PII=1` (or `true`, `on`) turns every rule on, `=0` (or `false`, `off`) turns them all off, and a
-comma-separated list of rule ids (`AUTORAG_REDACT_PII=kr-rrn,email`) selects rules, ahead of the file. Changing the set
-of rules re-parses the parsed mirror once.
+comma-separated list of rule ids (`AUTORAG_REDACT_PII=kr-rrn,email`) selects rules, ahead of the file. A list with an
+unknown rule id is a config error, and code that reads the variable without resolving a config turns every rule on
+rather than none. Changing the set of rules re-parses the parsed mirror once.
 
 PII masking is pattern-based. It does not find names, postal addresses, bank account or card numbers, or representative
 numbers such as `1588-1234`, and it does not change identifiers such as file paths and evidence ids.

@@ -18,4 +18,5 @@ export {
 	type SecretRedactionSurface,
 	secretRedactionEnabled,
 	setSecretRedactionSurface,
+	unknownPiiEnvRules,
 } from "./redact.ts";

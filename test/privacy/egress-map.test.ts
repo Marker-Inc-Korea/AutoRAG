@@ -60,6 +60,14 @@ const EGRESS_MAP: Readonly<Record<string, EgressClass>> = {
 	"web/search/providers/responses-api.ts": "model-authored",
 };
 
+const MASKED_CALL_COUNTS: Readonly<Record<string, number>> = {
+	"agent/query-decomposition.ts": 2,
+	"dupey/version-diff.ts": 2,
+	"embedding/http-embedder.ts": 1,
+	"parser/visual-extractor.ts": 2,
+	"retrieval/rerank.ts": 3,
+};
+
 const SRC = new URL("../../src/", import.meta.url);
 
 function sourceFiles(): string[] {
@@ -87,5 +95,20 @@ describe("egress map", () => {
 	it("finds a masking call in every file classified as masked", () => {
 		const masked = Object.keys(EGRESS_MAP).filter((path) => EGRESS_MAP[path] === "masked");
 		expect(masked.filter((path) => !MASK_CALL.test(read(path)))).toEqual([]);
+	});
+
+	it("pins how many outbound calls each masked file makes, so a new call in a reviewed file is looked at again", () => {
+		const counts = Object.fromEntries(
+			Object.keys(MASKED_CALL_COUNTS).map((path) => [
+				path,
+				read(path).match(new RegExp(EGRESS_CALL, "gu"))?.length ?? 0,
+			]),
+		);
+		expect(counts).toEqual(MASKED_CALL_COUNTS);
+		expect(Object.keys(MASKED_CALL_COUNTS).sort()).toEqual(
+			Object.keys(EGRESS_MAP)
+				.filter((path) => EGRESS_MAP[path] === "masked")
+				.sort(),
+		);
 	});
 });

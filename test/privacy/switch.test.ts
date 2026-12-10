@@ -9,6 +9,7 @@ import {
 	redactionEnabled,
 	secretRedactionEnabled,
 	setSecretRedactionSurface,
+	unknownPiiEnvRules,
 } from "../../src/privacy/index.ts";
 
 afterEach(() => {
@@ -100,7 +101,9 @@ describe("PII redaction switch", () => {
 		expect(enabledPiiRules({ AUTORAG_REDACT_PII: "1" })).toEqual(PII_RULE_IDS);
 		expect(enabledPiiRules({ AUTORAG_REDACT_PII: " OFF " })).toEqual([]);
 		expect(enabledPiiRules({ AUTORAG_REDACT_PII: "kr-phone, kr-rrn" })).toEqual(["kr-rrn", "kr-phone"]);
-		expect(enabledPiiRules({ AUTORAG_REDACT_PII: "kr-phone,passport" })).toEqual(["email"]);
+		expect(enabledPiiRules({ AUTORAG_REDACT_PII: "kr-phone,passport" })).toEqual(PII_RULE_IDS);
+		expect(unknownPiiEnvRules({ AUTORAG_REDACT_PII: "kr-phone,passport" })).toEqual(["passport"]);
+		expect(unknownPiiEnvRules({ AUTORAG_REDACT_PII: "on" })).toEqual([]);
 		expect(enabledPiiRules({ AUTORAG_REDACT_PII: "" })).toEqual(["email"]);
 	});
 });

@@ -67,6 +67,7 @@ import {
 	PII_RULE_IDS,
 	type PiiRuleId,
 	type SecretRedactionSettings,
+	unknownPiiEnvRules,
 } from "../privacy/index.ts";
 import {
 	OPENROUTER_PROVIDER_ID,
@@ -1350,6 +1351,12 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 	if (file.privacy !== undefined) config.privacy = normalizePrivacyConfig(file.privacy);
 	// Masking is process-wide state read deep inside the mirror, embedder and agent, so a resolved config sets it.
 	configureSecretRedaction(config.privacy);
+	const unknownPiiRules = unknownPiiEnvRules();
+	if (unknownPiiRules.length > 0) {
+		throw new ConfigError(
+			`AUTORAG_REDACT_PII has an unknown rule ${JSON.stringify(unknownPiiRules[0])}; expected any of: ${PII_RULE_IDS.join(", ")}`,
+		);
+	}
 	const normalized = normalizeIndexingConfig({
 		minSync: file.minSync as MinSyncMethodConfig | false | undefined,
 	});

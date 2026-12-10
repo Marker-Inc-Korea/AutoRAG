@@ -93,6 +93,51 @@ describe("RetrievalMemory save with PII masking", () => {
 		expect(reloaded.getJudgedEvidence()[0]?.excerpt).toBe("resident [REDACTED:kr-rrn], contact [REDACTED:kr-phone]");
 	});
 
+	it("keeps sources and evidence ids that look like PII while masking the text beside them", () => {
+		configureSecretRedaction({ pii: true });
+		const source = "/docs/kim.minsu@example.com/010-2246-6025.md";
+		const stableEvidenceId = `search:${source}:1`;
+		const record = (memory: RetrievalMemory): void => {
+			memory.recordCuratedResultsSession({
+				sessionId: "session-2",
+				query: `mail kim.minsu@example.com`,
+				results: [
+					{
+						number: 1,
+						title: "Contact",
+						summary: `contact ${PHONE}`,
+						content: `contact ${PHONE}`,
+						method: "search",
+						source,
+						evidenceRefs: [{ method: "search", source, content: `contact ${PHONE}`, stableEvidenceId }],
+					},
+				],
+			});
+			memory.recordJudgedEvidence([{ ...judged, id: `session-2:${stableEvidenceId}`, source, stableEvidenceId }]);
+		};
+		const memory = new RetrievalMemory({ storagePath });
+		memory.load();
+		record(memory);
+		memory.save();
+
+		const again = new RetrievalMemory({ storagePath });
+		again.load();
+		record(again);
+		again.save();
+
+		const reloaded = new RetrievalMemory({ storagePath });
+		reloaded.load();
+		const schema = reloaded.getSchema();
+		expect(schema.evidenceChunks.map((entry) => [entry.source, entry.stableEvidenceId])).toEqual([
+			[source, stableEvidenceId],
+		]);
+		expect(reloaded.getJudgedEvidence().map((entry) => [entry.id, entry.source, entry.stableEvidenceId])).toEqual([
+			[`session-2:${stableEvidenceId}`, source, stableEvidenceId],
+		]);
+		expect(schema.curatedResults).toHaveLength(1);
+		expect(schema.curatedResults[0]?.summary).toBe("contact [REDACTED:kr-phone]");
+	});
+
 	it("does not duplicate records when the same evidence is recorded again after a masked save", () => {
 		configureSecretRedaction({ pii: true });
 		const first = new RetrievalMemory({ storagePath });

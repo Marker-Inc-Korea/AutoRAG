@@ -383,7 +383,17 @@ function piiEnvOverride(env: Readonly<Record<string, string | undefined>>): read
 	if (value === "0" || value === "false" || value === "off") return [];
 	if (value === "1" || value === "true" || value === "on") return PII_RULE_IDS;
 	const ids = value.split(",").map((id) => id.trim());
-	return ids.every(isPiiRuleId) ? ids : undefined;
+	return ids.every(isPiiRuleId) ? ids : PII_RULE_IDS;
+}
+
+export function unknownPiiEnvRules(env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+	const value = env.AUTORAG_REDACT_PII?.trim().toLowerCase();
+	if (value === undefined || value === "") return [];
+	if (["0", "false", "off", "1", "true", "on"].includes(value)) return [];
+	return value
+		.split(",")
+		.map((id) => id.trim())
+		.filter((id) => !isPiiRuleId(id));
 }
 
 export function enabledPiiRules(env: Readonly<Record<string, string | undefined>> = process.env): readonly PiiRuleId[] {
