@@ -38,8 +38,8 @@ describe("locateCell", () => {
 		const located = locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["첫째아"]), "2026년 9월 첫째아 구성비는?");
 		expect(located).toEqual({
 			found: true,
-			cell: { x0: 457, y0: 122, x1: 483, y1: 138 },
-			row: { x0: 65, y0: 122, x1: 480, y1: 138 },
+			cell: { x0: 457, y0: 121, x1: 483, y1: 137 },
+			row: { x0: 65, y0: 121, x1: 480, y1: 137 },
 			column: { x0: 457, y0: 50, x1: 483, y1: 154 },
 			table: { x0: 65, y0: 50, x1: 480, y1: 154 },
 			rowLabel: "첫째아",
@@ -159,7 +159,7 @@ describe("locateCell", () => {
 		const proposal = propose("20.5", ["하향이동", "2분위"]);
 		const named = locateCell(GROUPED_ROWS, proposal, "’22→’23년 하향이동 2분위의 이동 비율은?");
 		expect(named.found && named.rowLabel).toBe("하향이동 2분위");
-		expect(named.found && named.cell.y0).toBe(150);
+		expect(named.found && named.cell.y0).toBe(151);
 		expect(locateCell(GROUPED_ROWS, proposal, "’22→’23년 2분위의 이동 비율은?")).toEqual({
 			found: false,
 			reason: "no-cell-matches-names",
@@ -174,6 +174,59 @@ describe("locateCell", () => {
 		const located = locateCell(GROUPED_ROWS, propose("15.5", ["하향이동", "3분위"]), "’22→’23년 하향이동 3분위는?");
 		expect(located.found && located.rowLabel).toBe("하향이동 3분위");
 		expect(locateCell(GROUPED_ROWS, propose("15.5", ["상향이동", "3분위"]), "’22→’23년 상향이동 3분위는?")).toEqual({
+			found: false,
+			reason: "no-cell-matches-names",
+		});
+	});
+});
+
+describe("locateCell on tight and broken tables", () => {
+	const BLOCKS_WITH_AN_EMPTY_ROW = page(
+		line(112, ["’22→’23년", 260], ["’23→’24년", 330]),
+		line(130, ["소득이동", 40], ["4분위", 110], ["34.0", 260], ["32.4", 330]),
+		line(144, ["5분위", 110], ["14.1", 260], ["13.5", 330]),
+		line(158, ["상향이동", 40], ["4분위", 110], ["10.5", 260], ["10.3", 330]),
+		line(172, ["5분위", 110], ["-", 260]),
+		line(186, ["하향이동", 40], ["4분위", 110], ["23.5", 260], ["22.2", 330]),
+		line(200, ["5분위", 110], ["14.1", 260], ["13.5", 330]),
+	);
+
+	it("keeps a row of empty marks in the table so the same row below it is still compared", () => {
+		const proposal = propose("13.5", ["5분위"], ["’23→’24년"]);
+		expect(locateCell(BLOCKS_WITH_AN_EMPTY_ROW, proposal, "’23→’24년 5분위의 이동 비율은?")).toEqual({
+			found: false,
+			reason: "no-cell-matches-names",
+		});
+		const named = locateCell(BLOCKS_WITH_AN_EMPTY_ROW, proposal, "’23→’24년 하향이동 5분위의 이동 비율은?");
+		expect(named.found && [named.rowLabel, named.columnLabel, named.cell.y0]).toEqual([
+			"하향이동 5분위",
+			"’23→’24년",
+			193,
+		]);
+	});
+
+	it("stops the cell box half-way to the neighbouring rows and columns", () => {
+		const tight = page(
+			line(112, ["2025년", 190], ["2026년", 240]),
+			line(130, ["남자", 80], ["100,000.0", 190], ["200,000.0", 240]),
+			line(143, ["여자", 80], ["300,000.0", 190], ["400,000.0", 240]),
+			line(156, ["합계", 80], ["400,000.0", 190], ["600,000.0", 240]),
+		);
+		const located = locateCell(tight, propose("300,000.0", ["여자"]), "2025년 여자는?");
+		expect(located.found && located.cell).toEqual({ x0: 164.5, y0: 136.5, x1: 215, y1: 149.5 });
+	});
+
+	it("compares a name without the brackets or footnote mark the model copied with it", () => {
+		const table = page(
+			line(112, ["외국인·귀화자", 260], ["한국인", 400]),
+			line(118, ["2024", 190], ["2025", 260], ["2024", 330], ["2025", 400]),
+			row(136, "(석유류)", "4.3", "5.1", "1.8", "1.9"),
+			row(150, "20~24세", "4.4", "5.2", "1.7", "2.0"),
+		);
+		const question = "외국인·귀화자 중 석유류의 2025년 비중은?";
+		const located = locateCell(table, propose("5.1", ["(석유류)", "외국인·귀화자2)"], ["2025"]), question);
+		expect(located.found && [located.rowLabel, located.columnLabel]).toEqual(["(석유류)", "외국인·귀화자 2025"]);
+		expect(locateCell(table, propose("5.1", ["(석유류)", "한국인3)"], ["2025"]), question)).toEqual({
 			found: false,
 			reason: "no-cell-matches-names",
 		});

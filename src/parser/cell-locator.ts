@@ -55,6 +55,8 @@ interface Periods {
 	readonly quarters: Set<number>;
 }
 
+type VerticalExtent = Pick<PagePointBox, "y0" | "y1">;
+
 const PERIOD_KINDS = ["years", "months", "quarters"] as const;
 const MAX_ROW_GAP_EM = 3.5;
 const MAX_OUTER_LABELS = 2;
@@ -187,7 +189,8 @@ function lineText(phrases: readonly Phrase[]): string {
 
 function findBody(lines: readonly Line[], at: number, em: number): { first: number; last: number } {
 	const numbersLeft = lines[at]!.phrases[lines[at]!.dataStart]!.x0;
-	const belongs = (line: Line) => line.dataStart >= 0 || line.phrases.every((phrase) => phrase.x1 < numbersLeft);
+	const belongs = (line: Line) =>
+		line.dataStart >= 0 || line.phrases.every((phrase) => phrase.x1 < numbersLeft || phrase.number === EMPTY_CELL);
 	const near = (upper: number) => lines[upper + 1]!.mid - lines[upper]!.mid < MAX_ROW_GAP_EM * em;
 	let first = at;
 	let last = at;
@@ -388,6 +391,12 @@ function mentions(label: string, identifier: string): boolean {
 	return folded.includes(identifier) || folded.includes(identifier.replace(PARENTHETICAL, ""));
 }
 
+function foldIdentifier(identifier: string): string {
+	return foldLabel(identifier)
+		.replace(/(?<=[^\d(])\d{1,2}\)$/, "")
+		.replace(/^\(([^()]*[\p{L}\p{N}]{2}[^()]*)\)$/u, "$1");
+}
+
 function isNamedApart(lines: readonly Line[], table: Table, at: number, question: string, em: number): boolean {
 	const label = readRowLabel(lines, table, at, em);
 	const distinct = (twin: readonly string[]) =>
@@ -425,15 +434,30 @@ function boxCell(lines: readonly Line[], table: Table, at: number, column: Colum
 	const printed = lines.slice(table.top, table.last + 1).flatMap((line) => line.phrases);
 	const x0 = Math.min(...printed.map((phrase) => phrase.x0));
 	const x1 = Math.max(...printed.map((phrase) => phrase.x1));
-	const row = { x0, y0: lines[at]!.mid - 0.8 * em, x1, y1: lines[at]!.mid + 0.8 * em };
+	const margin = (gap: number) => Math.min(0.3 * em, Math.max(0, gap / 2));
+	const [above, text, below] = [at - 1, at, at + 1].map((index) => {
+		const phrases = lines[index]?.phrases ?? [];
+		return {
+			y0: Math.min(...phrases.map((phrase) => phrase.y0)),
+			y1: Math.max(...phrases.map((phrase) => phrase.y1)),
+		};
+	}) as [VerticalExtent, VerticalExtent, VerticalExtent];
+	const side = table.columns.indexOf(column);
+	const left = table.columns[side - 1]?.x1 ?? Number.NEGATIVE_INFINITY;
+	const right = table.columns[side + 1]?.x0 ?? Number.POSITIVE_INFINITY;
+	const row = { x0, y0: text.y0 - margin(text.y0 - above.y1), x1, y1: text.y1 + margin(below.y0 - text.y1) };
 	const tableBox = { x0, y0: lines[table.top]!.mid - em, x1, y1: lines[table.last]!.mid + em };
-	const columnBox = { ...tableBox, x0: column.x0 - 0.3 * em, x1: column.x1 + 0.3 * em };
+	const columnBox = {
+		...tableBox,
+		x0: column.x0 - margin(column.x0 - left),
+		x1: column.x1 + margin(right - column.x1),
+	};
 	return { cell: { ...row, x0: columnBox.x0, x1: columnBox.x1 }, row, column: columnBox, table: tableBox };
 }
 
 export function locateCell(page: PageWords, proposal: CellProposal, question: string): CellLocation {
 	const identifiers = proposal.identifiers
-		.map(foldLabel)
+		.map(foldIdentifier)
 		.filter((identifier) => identifier.replace(PARENTHETICAL, "") !== "");
 	if (identifiers.length === 0) return { found: false, reason: "no-identifiers" };
 	const ask = { identifiers, stated: statedPeriods(question, proposal), question };

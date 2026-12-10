@@ -162,7 +162,7 @@ describe("autorag evidence --snapshot", () => {
 		expect(view.snapshot).toEqual({
 			status: "written",
 			path: output,
-			region: { page: 7, kind: "table-cell", boxPerMille: [768, 145, 812, 164] },
+			region: { page: 7, kind: "table-cell", boxPerMille: [768, 144, 812, 163] },
 			value: "63.4",
 			rowLabel: "첫째아",
 			columnLabel: "2026년p 9월",
@@ -170,13 +170,13 @@ describe("autorag evidence --snapshot", () => {
 		expect(tools.modelCalls).toEqual(["example/vision-1"]);
 		const svg = readFileSync(output, "utf8");
 		expect(svg.split("data:image/png;base64,")).toHaveLength(2);
-		expect(svg).toContain('<rect x="914.0" y="244.0" width="52.0" height="32.0" fill="#10B981"');
+		expect(svg).toContain('<rect x="914.0" y="242.0" width="52.0" height="32.0" fill="#10B981"');
 	});
 
 	it("maps a rotated page through its displayed size", async () => {
 		const { view } = await run(fakeTools({ raster: png(1684, 1190) }));
-		expect(view.snapshot.region).toEqual({ page: 7, kind: "table-cell", boxPerMille: [543, 205, 574, 232] });
-		expect(readFileSync(output, "utf8")).toContain('<rect x="914.0" y="244.0" width="52.0" height="32.0"');
+		expect(view.snapshot.region).toEqual({ page: 7, kind: "table-cell", boxPerMille: [543, 203, 574, 230] });
+		expect(readFileSync(output, "utf8")).toContain('<rect x="914.0" y="242.0" width="52.0" height="32.0"');
 	});
 
 	it.each([
