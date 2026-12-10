@@ -16,6 +16,11 @@ import {
 } from "../convert/index.ts";
 import { mapDatasourceDiagnostics } from "../datasource/diagnostics.ts";
 import { type DatasourceRetryOptions, indexWithRetry } from "../datasource/retry.ts";
+import {
+	canReuseDriveEvidence,
+	createDriveEvidenceChecker,
+	isDriveEvidence,
+} from "../datasource/skills/google-drive/evidence.ts";
 import type { DatasourceIndexResult, DatasourceSkill, SearchFilterSpec } from "../datasource/types.ts";
 import {
 	DupeyCliError,
@@ -1107,6 +1112,7 @@ export class AutoRAGAgent {
 	private readonly minSyncBinaryPath: string | undefined;
 	private readonly lightfindClient: LightFindClient | undefined;
 	private readonly datasourceSkills: readonly DatasourceSkill[];
+	private driveEvidence?: ReturnType<typeof createDriveEvidenceChecker>;
 	/** Filters each connection offered the last time they were read, for the tool descriptions. */
 	private readonly searchFilterCache = new Map<string, readonly SearchFilterSpec[]>();
 	private readonly datasourceRetry: DatasourceRetryOptions;
@@ -1807,6 +1813,12 @@ export class AutoRAGAgent {
 		return {
 			conversationId: this.conversationId,
 			isVisible: (record) => whereFound(record) !== undefined,
+			...(this.driveEvidence
+				? {
+						canReuseSource: async (source: string, quote?: string) =>
+							canReuseDriveEvidence(await this.driveEvidence?.(source, quote)),
+					}
+				: {}),
 			isInsightVisible: (insight) =>
 				insight.recommendedSources.every((source) => whereFound({ source, method: "" }) !== undefined) &&
 				insight.recommendedMethods.every(
@@ -2341,9 +2353,25 @@ export class AutoRAGAgent {
 		let excludedChunks: ReadonlySet<string> | undefined;
 		let removedSources: readonly string[] = [];
 		const chunks = citedChunks(text, this.evidenceLedger, options);
+		const freshnessWarnings = new Set<string>();
+		const stale = new Set<string>();
+		const driveChunks = chunks.filter((chunk) => isDriveEvidence(chunk.source));
+		if (driveChunks.length) {
+			const verify = this.driveEvidence ?? createDriveEvidenceChecker([]);
+			for (const chunk of driveChunks) {
+				const check = await verify(chunk.source, chunk.content);
+				if (!check || canReuseDriveEvidence(check)) continue;
+				stale.add(chunk.key);
+				const message =
+					check.status === "unavailable"
+						? `Could not verify Google Doc ${check.fileId}: ${check.detail}`
+						: `Google Doc ${check.fileId} changed since indexing (version ${check.citedVersion} → ${check.currentVersion}). Refresh the datasource before relying on this answer.`;
+				freshnessWarnings.add(message);
+			}
+		}
 		const relevance = await judgeCitationRelevance(this.jevJudge, {
 			userMessages: this.conversationQueries.all(),
-			chunks,
+			chunks: stale.size ? chunks.filter((chunk) => !stale.has(chunk.key)) : chunks,
 		});
 		this.rankingRun?.cited(
 			chunks.map((chunk) => chunk.key),
@@ -2365,7 +2393,7 @@ export class AutoRAGAgent {
 		const derived = deriveResultsFromAnswer(text, this.evidenceLedger, {
 			...options,
 			numbers: this.citationNumbers,
-			...(excludedChunks !== undefined ? { excludedChunks } : {}),
+			excludedChunks: stale.size ? new Set([...(excludedChunks ?? []), ...stale]) : excludedChunks,
 		});
 		// The answer is derived after the turn's last session event: persist its new numbers and queries now.
 		this.citationNumbers.flush();
@@ -2378,6 +2406,15 @@ export class AutoRAGAgent {
 				message: `Jev found ${excludedChunks.size} cited chunk(s) unrelated to the sentence that cites them or to what the user asked (P(relevant) < ${CITATION_RELEVANCE_FLOOR}) and removed them from the citations: ${removedSources.join(", ")}.`,
 				source: "agent",
 			});
+		}
+		if (freshnessWarnings.size > 0) {
+			for (const message of freshnessWarnings)
+				this.routingDiagnostics.push({ code: "stale-index", severity: "warning", source: "google-drive", message });
+			const notice = [...freshnessWarnings].join("\n");
+			return {
+				...derived.details,
+				answer: derived.details.results.length ? `${derived.details.answer}\n\n${notice}` : notice,
+			};
 		}
 		return derived.details;
 	}
@@ -2766,6 +2803,14 @@ export class AutoRAGAgent {
 		// run already installed on the instance.
 		const planAbort = new AbortController();
 		this.activeRunAbort = planAbort;
+		const descriptors = this.datasourceSkills.map((skill) => skill.describe());
+		this.driveEvidence = descriptors.some((descriptor) => descriptor.type === "google-drive")
+			? createDriveEvidenceChecker(
+					descriptors,
+					undefined,
+					options.signal ? AbortSignal.any([options.signal, planAbort.signal]) : planAbort.signal,
+				)
+			: undefined;
 		// Steering is per search: a steer or stop aimed at an earlier query never reaches this one.
 		const steering = this.interactive;
 		steering.steers.length = 0;

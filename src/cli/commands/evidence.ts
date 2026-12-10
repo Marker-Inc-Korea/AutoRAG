@@ -1,3 +1,5 @@
+import { buildDatasourceSkills } from "../../datasource/skills/factory.ts";
+import { createDriveEvidenceChecker, type DriveEvidenceStatus } from "../../datasource/skills/google-drive/evidence.ts";
 import type { EvidenceChunkRecord, MemorySchema } from "../../memory/memory.ts";
 import { RetrievalMemory } from "../../memory/memory.ts";
 import { resolveConfig } from "../config.ts";
@@ -5,6 +7,7 @@ import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
 interface EvidenceView {
+	readonly drive?: DriveEvidenceStatus;
 	readonly stableEvidenceId: string;
 	readonly method: string;
 	readonly source: string;
@@ -77,6 +80,14 @@ function renderEvidence(view: ReturnType<typeof evidenceFor>, json: boolean): st
 			if (chunk.section !== undefined) lines.push(`  section: ${chunk.section}`);
 			if (chunk.excerpt !== undefined) lines.push(`  excerpt: ${chunk.excerpt}`);
 			if (chunk.content !== undefined) lines.push(`  content: ${chunk.content}`);
+			if (chunk.drive) {
+				const { status, fileId, citedVersion, currentVersion, currentExcerpt, detail } = chunk.drive;
+				lines.push(
+					`  Google Drive: ${status} (file ${fileId}, cited version ${citedVersion}${currentVersion === undefined ? "" : `, current version ${currentVersion}`})`,
+				);
+				if (currentExcerpt) lines.push(`  current document preview: ${currentExcerpt}`);
+				if (detail) lines.push(`  detail: ${detail}`);
+			}
 		}
 	}
 	return lines.join("\n");
@@ -96,6 +107,14 @@ export async function runEvidence(ctx: CommandContext): Promise<number> {
 		if (view.results.length === 0) {
 			ctx.stderr(renderError(new Error(`No evidence found for session ${sessionId}.`), { json: ctx.json }));
 			return 2;
+		}
+		const { skills } = buildDatasourceSkills(config.datasources, config.workspacePath);
+		const check = createDriveEvidenceChecker(skills.map((skill) => skill.describe()));
+		for (const result of view.results) {
+			for (const [index, chunk] of result.chunks.entries()) {
+				const drive = await check(chunk.source, chunk.excerpt ?? chunk.content);
+				if (drive) result.chunks[index] = { ...chunk, drive };
+			}
 		}
 		ctx.stdout(renderEvidence(view, ctx.json));
 		return 0;

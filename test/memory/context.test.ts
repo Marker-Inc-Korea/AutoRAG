@@ -92,6 +92,25 @@ function throwingEmbedder(): Embedder {
 }
 
 describe("loadMemoryContext", () => {
+	it("filters superseded sources from conversation memory and similar-question hints", async () => {
+		const memory = memoryWith([
+			record({ source: "/old", conversationId: "current", question: "refund" }),
+			record({ source: "/old", question: "refund" }),
+			record({ source: "/new", question: "refund" }),
+		]);
+		const checked: string[] = [];
+		const context = await loadMemoryContext(memory, "refund", {
+			conversationId: "current",
+			canReuseSource: async (source) => {
+				checked.push(source);
+				return source !== "/old";
+			},
+		});
+		expect([...new Set(checked)].sort()).toEqual(["/new", "/old"]);
+		expect(context.current).toHaveLength(0);
+		expect(context.similar[0]?.records.map((record) => record.source)).toEqual(["/new"]);
+		expect(context.related[0]?.records.map((record) => record.source)).toEqual(["/new"]);
+	});
 	it("separates the current conversation's evidence from similar past questions", async () => {
 		const memory = memoryWith([
 			record({ conversationId: "current", question: "alpha", searchQuery: "alpha", title: "Current title" }),
