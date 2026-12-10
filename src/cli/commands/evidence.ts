@@ -41,6 +41,8 @@ export interface EvidenceSnapshotTools extends Omit<CellSnapshotTools, "propose"
 	readonly open?: (url: string) => void;
 }
 
+const MAX_CANDIDATE_PAGES = 3;
+
 function skipped(reason: string, detail?: string): SnapshotView {
 	return { status: "skipped", reason, ...(detail !== undefined ? { detail } : {}) };
 }
@@ -92,31 +94,41 @@ async function writeSnapshot(
 	ctx: CommandContext,
 	tools: Partial<EvidenceSnapshotTools>,
 ): Promise<SnapshotView> {
+	const wanted = parseResultNumber(ctx.flags.page);
 	const cited = new Map<string, { number: number; source: string; page: number }>();
 	for (const result of view.results) {
 		for (const { source, pageStart, pageEnd = pageStart } of result.chunks) {
-			if (!/\.pdf$/i.test(source) || pageStart === undefined || pageEnd !== pageStart) continue;
-			cited.set(JSON.stringify([result.number, source, pageStart]), {
-				number: result.number,
-				source,
-				page: pageStart,
-			});
+			if (!/\.pdf$/i.test(source) || pageStart === undefined) continue;
+			for (let page = pageStart; page <= (pageEnd ?? pageStart); page++) {
+				if (wanted !== undefined && page !== wanted) continue;
+				cited.set(JSON.stringify([result.number, source, page]), { number: result.number, source, page });
+			}
 		}
 	}
-	const [citation] = cited.values();
-	if (!citation) return skipped("no-pdf-page-citation");
-	if (cited.size > 1) return skipped("ambiguous-citation", `${cited.size} cited PDF pages; narrow with --result <n>`);
+	const candidates = [...cited.values()];
+	const [first] = candidates;
+	if (!first) return skipped("no-pdf-page-citation");
+	const pages = (list: readonly { page: number }[]) => list.map((each) => each.page).join(", ");
+	if (candidates.some((each) => each.number !== first.number)) {
+		return skipped("ambiguous-citation", "several results cite PDF pages; choose one with --result <n>");
+	}
+	if (candidates.length > MAX_CANDIDATE_PAGES) {
+		return skipped("ambiguous-citation", `cited PDF pages ${pages(candidates)}; choose one with --page <n>`);
+	}
 	const question = schema.curatedResults.find(
-		(result) => result.sessionId === view.sessionId && result.number === citation.number,
+		(result) => result.sessionId === view.sessionId && result.number === first.number,
 	)?.query;
 	const roots = planSourceRoots(config.searchPaths);
-	const pdfPath = resolveVirtualSource(normalizeSource(citation.source, roots) ?? "", roots)?.realPath;
-	if (!question || !pdfPath) return skipped("source-not-found", citation.source);
+	const sources = candidates.map(({ source, page }) => {
+		return { source, page, pdfPath: resolveVirtualSource(normalizeSource(source, roots) ?? "", roots)?.realPath };
+	});
+	const lost = sources.find((each) => each.pdfPath === undefined);
+	if (!question || lost) return skipped("source-not-found", (lost ?? first).source);
 	const output = resolve(
 		ctx.cwd,
 		typeof ctx.flags.output === "string"
 			? ctx.flags.output
-			: `evidence-${view.sessionId.replace(/[^\w.-]/g, "_")}-${citation.number}.svg`,
+			: `evidence-${view.sessionId.replace(/[^\w.-]/g, "_")}-${first.number}.svg`,
 	);
 	const overwrite = ctx.flags.force === true;
 	if (existsSync(output) && !overwrite) return skipped("output-exists", output);
@@ -124,19 +136,31 @@ async function writeSnapshot(
 	const visualParse = buildAgentOptions(config).visualParse;
 	const vision = await resolveVisualParseVlmModel({ visualParse });
 	if (!vision) return skipped("vision-model-not-configured", 'set visualParse.extractor.kind to "vlm"');
-	const snapshot = await snapshotCitedCell(
-		{ pdfPath, virtualPath: citation.source, pageNumber: citation.page, question },
-		{
-			readWords: tools.readWords ?? readPageWords,
-			renderer:
-				tools.renderer ?? createDefaultPageRenderer(visualParse ? { maxWidthPx: visualParse.maxWidthPx } : {}),
-			propose: (request) =>
-				proposeCell(request, { ...vision, ...(tools.complete !== undefined ? { complete: tools.complete } : {}) }),
-		},
-	);
-	if (!snapshot.ok) return skipped(snapshot.diagnostic, snapshot.detail);
-	await writeFile(output, snapshot.svg, { flag: overwrite ? "w" : "wx" });
-	const { region, value, rowLabel, columnLabel } = snapshot;
+	const snapshotTools: CellSnapshotTools = {
+		readWords: tools.readWords ?? readPageWords,
+		renderer: tools.renderer ?? createDefaultPageRenderer(visualParse ? { maxWidthPx: visualParse.maxWidthPx } : {}),
+		propose: (request) =>
+			proposeCell(request, { ...vision, ...(tools.complete !== undefined ? { complete: tools.complete } : {}) }),
+	};
+	const verified: (CellSnapshot & { page: number })[] = [];
+	const refused: { page: number; reason: string; detail?: string }[] = [];
+	for (const { source, page, pdfPath = "" } of sources) {
+		const request = { pdfPath, virtualPath: source, pageNumber: page, question };
+		const snapshot = await snapshotCitedCell(request, snapshotTools);
+		if (snapshot.ok) verified.push({ ...snapshot, page });
+		else refused.push({ page, reason: snapshot.diagnostic, detail: snapshot.detail });
+	}
+	const [only, ...others] = verified;
+	if (others.length > 0) {
+		return skipped("ambiguous-citation", `pages ${pages(verified)} each verify a cell; choose one with --page <n>`);
+	}
+	if (!only) {
+		const [{ reason, detail } = { reason: "snapshot-failed" }, ...rest] = refused;
+		const each = refused.map((page) => `page ${page.page}: ${page.reason}`).join("; ");
+		return skipped(reason, rest.length > 0 ? each : detail);
+	}
+	await writeFile(output, only.svg, { flag: overwrite ? "w" : "wx" });
+	const { region, value, rowLabel, columnLabel } = only;
 	return { status: "written", path: output, region, value, rowLabel, columnLabel };
 }
 
@@ -173,7 +197,7 @@ export async function runEvidence(ctx: CommandContext, tools: Partial<EvidenceSn
 	const sessionId = ctx.positionals[0]?.trim();
 	if (!sessionId) {
 		ctx.stderr(
-			renderError(new Error("Usage: autorag evidence <sessionId> [--result N] [--snapshot [--open]]"), {
+			renderError(new Error("Usage: autorag evidence <sessionId> [--result N] [--snapshot [--page N] [--open]]"), {
 				json: ctx.json,
 			}),
 		);

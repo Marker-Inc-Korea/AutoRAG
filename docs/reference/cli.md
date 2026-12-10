@@ -180,11 +180,12 @@ Shows the persisted source and chunk evidence attached to a search session, as r
 |---|---|---|---|
 | `--result <n>` | integer > 0 | all results | Show evidence for a single numbered result |
 | `--snapshot` | boolean | false | Also write an SVG of the cited PDF table with the answer cell highlighted |
+| `--page <n>` | integer | every cited page | Let `--snapshot` look at this cited page only |
 | `--output <path>` | path | `evidence-<session>-<n>.svg` | Where `--snapshot` writes |
 | `--force` | boolean | false | Let `--snapshot` replace an existing file |
 | `--open` | boolean | false | Open the written snapshot (in Dazzi when installed, else the system viewer) |
 
-`--snapshot` works on one cited PDF page (narrow with `--result <n>`). It reads the page's word boxes with `pdftotext -bbox` (Poppler), asks the vision model configured in `visualParse.extractor` which printed value answers the session's query, and highlights a cell only when the value, its row label and its column headers meet in exactly one cell of the PDF's own text layer. Otherwise the evidence is shown as usual and `snapshot` carries the reason (`pdftotext-unavailable`, `no-text-layer`, `vision-model-not-configured`, `geometry-mismatch`, `model-abstained`, `cell-unverified`, `ambiguous-cells`, ...). The SVG embeds the image of the whole page, cropped in view to the table. The exit code is the same with or without `--snapshot`.
+`--snapshot` works on one result (narrow with `--result <n>`) that cites up to three PDF pages; a chunk that spans pages counts each of them. Each page is tried in turn and the snapshot is written when exactly one verifies a cell (choose a page with `--page <n>` otherwise). For a page it reads the word boxes with `pdftotext -bbox` (Poppler), asks the vision model configured in `visualParse.extractor` which printed value answers the session's query, and highlights a cell only when the value, its row label and its column headers meet in exactly one cell of the PDF's own text layer. Otherwise the evidence is shown as usual and `snapshot` carries the reason (`pdftotext-unavailable`, `no-text-layer`, `vision-model-not-configured`, `geometry-mismatch`, `model-abstained`, `cell-unverified`, `ambiguous-cells`, ...). The SVG embeds the image of the whole page, cropped in view to the table. The exit code is the same with or without `--snapshot`.
 
 JSON output serializes `{sessionId, results:[...]}`; with `--snapshot` it adds `snapshot: {status: "written", path, region: {page, kind, boxPerMille}, value, rowLabel, columnLabel}` or `snapshot: {status: "skipped", reason, detail?}`. MCP clients normally use the `autorag.evidence` tool; this command stays available for terminal maintenance.
 

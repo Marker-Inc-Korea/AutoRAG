@@ -44,18 +44,20 @@ function writeConfig(visualParse?: object): void {
 	);
 }
 
-function writeSession(query: string, pages: readonly number[] = [7], source = CHUNK.source): void {
-	const chunks = pages.map((page) => ({
-		...CHUNK,
-		source,
-		stableEvidenceId: `minsync:chunk-${page}`,
-		content: "출산 순위별 구성비",
-		excerptHash: "hash",
-		firstSeenAt: 1,
-		lastSeenAt: 1,
-		pageStart: page,
-		pageEnd: page,
-	}));
+function writeSession(query: string, pages: readonly (number | number[])[] = [7], source = CHUNK.source): void {
+	const chunks = pages
+		.map((span) => [span].flat())
+		.map(([page, pageEnd = page]) => ({
+			...CHUNK,
+			source,
+			stableEvidenceId: `minsync:chunk-${page}`,
+			content: "출산 순위별 구성비",
+			excerptHash: "hash",
+			firstSeenAt: 1,
+			lastSeenAt: 1,
+			pageStart: page,
+			pageEnd,
+		}));
 	writeFileSync(
 		join(root, "memory.json"),
 		JSON.stringify({
@@ -83,12 +85,15 @@ function writeSession(query: string, pages: readonly number[] = [7], source = CH
 }
 
 function fakeTools(
-	overrides: { words?: PageWordsResult; raster?: Uint8Array; answer?: object } = {},
+	overrides: { words?: PageWordsResult; raster?: Uint8Array; answer?: object; blank?: number[] } = {},
 ): EvidenceSnapshotTools & { readonly modelCalls: string[] } {
 	const modelCalls: string[] = [];
 	return {
 		modelCalls,
-		readWords: async () => overrides.words ?? { ok: true, page: MONTHS_UNDER_YEARS },
+		readWords: async (_pdfPath, page) =>
+			overrides.blank?.includes(page)
+				? { ok: false, diagnostic: "no-text-layer" }
+				: (overrides.words ?? { ok: true, page: MONTHS_UNDER_YEARS }),
 		renderer: {
 			fingerprint: "fake",
 			supports: () => true,
@@ -230,13 +235,46 @@ describe("autorag evidence --snapshot", () => {
 		expect(opened).toHaveLength(1);
 	});
 
-	it("does not guess between two cited pages", async () => {
+	it("tries each cited page and writes the one that verifies, without a model call for a page without words", async () => {
+		writeSession("2026년 9월 첫째아 구성비는?", [[6, 7]]);
+		const tools = fakeTools({ blank: [6] });
+		const { view } = await run(tools);
+		expect(view.snapshot).toMatchObject({ status: "written", region: { page: 7 } });
+		expect(tools.modelCalls).toHaveLength(1);
+	});
+
+	it.each([
+		[
+			"two pages that both verify",
+			[7, 8],
+			{},
+			"ambiguous-citation",
+			"pages 7, 8 each verify a cell; choose one with --page <n>",
+		],
+		[
+			"more pages than it will try",
+			[[5, 8]],
+			{},
+			"ambiguous-citation",
+			"cited PDF pages 5, 6, 7, 8; choose one with --page <n>",
+		],
+		[
+			"pages that all fail",
+			[6, 7],
+			{ blank: [6, 7] },
+			"no-text-layer",
+			"page 6: no-text-layer; page 7: no-text-layer",
+		],
+	])("does not guess on %s", async (_why, pages, overrides, reason, detail) => {
+		writeSession("2026년 9월 첫째아 구성비는?", pages);
+		expect((await run(fakeTools(overrides))).view.snapshot).toEqual({ status: "skipped", reason, detail });
+		expect(existsSync(output)).toBe(false);
+	});
+
+	it("looks only at the page --page names", async () => {
 		writeSession("2026년 9월 첫째아 구성비는?", [7, 8]);
-		const tools = fakeTools();
-		const { code, view } = await run(tools);
-		expect(code).toBe(0);
-		expect(view.snapshot).toMatchObject({ status: "skipped", reason: "ambiguous-citation" });
-		expect(tools.modelCalls).toEqual([]);
+		const { view } = await run(fakeTools(), { page: "8" });
+		expect(view.snapshot).toMatchObject({ status: "written", region: { page: 8 } });
 	});
 
 	it("leaves plain evidence output without a snapshot field", async () => {
@@ -248,9 +286,9 @@ describe("autorag evidence --snapshot", () => {
 
 describe("autorag evidence --snapshot through the CLI entry point", () => {
 	it("parses --snapshot and --open as flags", () => {
-		expect(parseArgs(["evidence", "session-1", "--snapshot", "--open", "--output", "cell.svg"])).toMatchObject({
+		expect(parseArgs(["evidence", "session-1", "--snapshot", "--open", "--page", "7"])).toMatchObject({
 			positionals: ["evidence", "session-1"],
-			flags: { snapshot: true, open: true, output: "cell.svg" },
+			flags: { snapshot: true, open: true, page: "7" },
 		});
 	});
 

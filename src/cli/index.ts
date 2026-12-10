@@ -57,6 +57,7 @@ const VALUE_FLAGS = new Set([
 	"groups",
 	"query",
 	"result",
+	"page",
 	"debounce-ms",
 	"power",
 	"window",
