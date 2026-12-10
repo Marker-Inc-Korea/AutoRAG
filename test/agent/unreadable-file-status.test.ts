@@ -72,6 +72,35 @@ describe("needs-ocr status persistence", () => {
 		});
 	});
 
+	it("keeps the warning on a later refresh that does not reparse the file", async () => {
+		writeFileSync(join(docs, "scan.pdf"), Buffer.from([1, 2, 3]));
+		await makeAgent().refresh(true, { methods: ["parsed"] });
+
+		const second = await makeAgent().refresh(false, { methods: ["parsed"] });
+		expect(second).toMatchObject({ scanned: 1, written: 0, skipped: 1 });
+		expect(second.diagnostics.filter((d) => d.code === "needs-ocr")).toMatchObject([
+			{ code: "needs-ocr", severity: "warning", source: "/docs/scan.pdf" },
+		]);
+
+		const status = await makeAgent().getRefreshStatus();
+		expect(status.diagnostics.filter((d) => d.code === "needs-ocr")).toMatchObject([
+			{ code: "needs-ocr", severity: "warning", source: "/docs/scan.pdf" },
+		]);
+	});
+
+	it("clears the persisted warning once the source is deleted", async () => {
+		const file = join(docs, "scan.pdf");
+		writeFileSync(file, Buffer.from([1, 2, 3]));
+		await makeAgent().refresh(true, { methods: ["parsed"] });
+
+		rmSync(file);
+		const removed = await makeAgent().refresh(false, { methods: ["parsed"] });
+		expect(removed.diagnostics.filter((d) => d.code === "needs-ocr")).toEqual([]);
+
+		const status = await makeAgent().getRefreshStatus();
+		expect(status.diagnostics.filter((d) => d.code === "needs-ocr")).toEqual([]);
+	});
+
 	it("clears the persisted warning once a later refresh reads the file", async () => {
 		writeFileSync(join(docs, "scan.pdf"), Buffer.from([1, 2, 3]));
 		await makeAgent().refresh(true, { methods: ["parsed"] });

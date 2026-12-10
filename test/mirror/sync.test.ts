@@ -1362,6 +1362,7 @@ describe("syncParsedMirrors walk hardening", () => {
 class FixturePdfParser extends Parser {
 	readonly name = "fixture-pdf";
 	readonly extensions = [".pdf"];
+	readonly attempted: string[] = [];
 	readonly #output: ParseOutput;
 
 	constructor(output: ParseOutput) {
@@ -1369,7 +1370,8 @@ class FixturePdfParser extends Parser {
 		this.#output = output;
 	}
 
-	async parse(): Promise<ParseOutput> {
+	async parse(input: ParseInput): Promise<ParseOutput> {
+		this.attempted.push(input.virtualPath);
 		return this.#output;
 	}
 }
@@ -1408,6 +1410,40 @@ describe("unreadable empty-body documents", () => {
 			source: "/docs/scan.pdf",
 		});
 		expect(diagnosticsWith(result, "parser-warning")).toEqual([{ ...needsOcrDiagnostic, source: "/docs/scan.pdf" }]);
+	});
+
+	it("re-emits the needs-ocr warning on a plain refresh that does not reparse the file", async () => {
+		writeFileSync(join(source, "scan.pdf"), Buffer.from([1, 2, 3]));
+		const parser = new FixturePdfParser({ markdown: "", diagnostics: [needsOcrDiagnostic] });
+		const registry = new ParserRegistry([new PlainTextParser(), parser]);
+
+		const first = await syncParsedMirrors({ root, searchPaths: [source], registry });
+		const second = await syncParsedMirrors({ root, searchPaths: [source], registry });
+
+		expect(parser.attempted).toEqual(["/docs/scan.pdf"]);
+		expect(second).toMatchObject({ scanned: 1, written: 0, skipped: 1 });
+		const unreadable = diagnosticsWith(second, "needs-ocr");
+		expect(unreadable).toHaveLength(1);
+		expect(unreadable[0]).toMatchObject({
+			code: "needs-ocr",
+			severity: "warning",
+			source: "/docs/scan.pdf",
+		});
+		expect(unreadable[0]?.message).toBe(diagnosticsWith(first, "needs-ocr")[0]?.message);
+		expect(loadMirrorIndex(root).skipped?.["/docs/scan.pdf"]).toMatchObject({ reason: "needs-ocr" });
+	});
+
+	it("stops re-emitting the needs-ocr warning once the source is deleted", async () => {
+		const file = join(source, "scan.pdf");
+		writeFileSync(file, Buffer.from([1, 2, 3]));
+		const registry = pdfRegistry({ markdown: "", diagnostics: [needsOcrDiagnostic] });
+		await syncParsedMirrors({ root, searchPaths: [source], registry });
+
+		unlinkSync(file);
+		const second = await syncParsedMirrors({ root, searchPaths: [source], registry });
+
+		expect(diagnosticsWith(second, "needs-ocr")).toEqual([]);
+		expect(second).toMatchObject({ scanned: 0, skipped: 0 });
 	});
 
 	it("still indexes an empty body when no NEEDS_OCR warning was emitted", async () => {

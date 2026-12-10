@@ -214,6 +214,12 @@ interface CurrentEntry {
 const PARSER_FAILURE_MESSAGE = "The registered parser failed on this file; it was skipped during indexing.";
 const PARSER_CRASH_MESSAGE = "The registered parser crashed unexpectedly on this file; it was skipped during indexing.";
 
+function needsOcrSkippedMessage(ocrEnabled: boolean): string {
+	return ocrEnabled
+		? "No text could be read from this document, so it was skipped instead of indexed empty."
+		: "No text could be read from this document, so it was skipped instead of indexed empty. Scanned pages are read only when parserOptions.ocr.enabled is true.";
+}
+
 export const DEFAULT_TRANSIENT_RETRIES = 3;
 const DEFAULT_TRANSIENT_BACKOFF_MS = 50;
 
@@ -704,6 +710,15 @@ async function syncWithRegistry(
 					batchEnd = position;
 					break;
 				}
+				if (!basePending && previous.skipped?.[entry.virtualPath]?.reason === "needs-ocr") {
+					skipped += 1;
+					diagnostics.push({
+						code: "needs-ocr",
+						severity: "warning",
+						source: entry.virtualPath,
+						message: needsOcrSkippedMessage(options.parserOptions?.ocr?.enabled === true),
+					});
+				}
 				if (pending.has(mirrorStageKey(entry.virtualPath))) {
 					let bytes: Awaited<ReturnType<typeof readFile>>;
 					try {
@@ -807,10 +822,7 @@ async function syncWithRegistry(
 						diagnostics.push({
 							code: "needs-ocr",
 							severity: "warning",
-							message:
-								options.parserOptions?.ocr?.enabled === true
-									? "No text could be read from this document, so it was skipped instead of indexed empty."
-									: "No text could be read from this document, so it was skipped instead of indexed empty. Scanned pages are read only when parserOptions.ocr.enabled is true.",
+							message: needsOcrSkippedMessage(options.parserOptions?.ocr?.enabled === true),
 							source: entry.virtualPath,
 						});
 						for (const diagnostic of parsed.diagnostics ?? [])
