@@ -1,0 +1,378 @@
+[
+  {
+    "id": "kr-rrn-01",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "주민등록번호: 850314-1036308",
+    "expected": "주민등록번호: [REDACTED:kr-rrn]",
+    "why": "구형, 검증 숫자 일치, 문맥 있음"
+  },
+  {
+    "id": "kr-rrn-02",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "본인 확인 값 791102-2983769 을 대조함",
+    "expected": "본인 확인 값 [REDACTED:kr-rrn] 을 대조함",
+    "why": "구형, 검증 숫자 일치 → 문맥 없어도 채택"
+  },
+  {
+    "id": "kr-rrn-03",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "피보험자 030621-4141656",
+    "expected": "피보험자 [REDACTED:kr-rrn]",
+    "why": "2000년대(성별 4), 검증 숫자 일치"
+  },
+  {
+    "id": "kr-rrn-04",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "외국인등록번호 921130-5250114",
+    "expected": "외국인등록번호 [REDACTED:kr-rrn]",
+    "why": "외국인(성별 5)"
+  },
+  {
+    "id": "kr-rrn-05",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "자녀 주민번호 210507-3160194",
+    "expected": "자녀 주민번호 [REDACTED:kr-rrn]",
+    "why": "신규형(검증 숫자 불일치) + 문맥 단어 → 채택"
+  },
+  {
+    "id": "kr-rrn-06",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "접수번호 220115-4684516 처리 완료",
+    "expected": "접수번호 220115-4684516 처리 완료",
+    "why": "신규형 모양이지만 문맥 단어 없음 → 유지"
+  },
+  {
+    "id": "kr-rrn-07",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "주민번호 7802282245617 확인",
+    "expected": "주민번호 [REDACTED:kr-rrn] 확인",
+    "why": "하이픈 없는 13자리 + 문맥 → 채택"
+  },
+  {
+    "id": "kr-rrn-08",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "요청 id 8107091979555",
+    "expected": "요청 id 8107091979555",
+    "why": "하이픈 없는 13자리, 문맥 없음 → 유지"
+  },
+  {
+    "id": "kr-rrn-09",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "주민번호 형식 예시 991332-1234567",
+    "expected": "주민번호 형식 예시 991332-1234567",
+    "why": "13월 32일 — 날짜 무효"
+  },
+  {
+    "id": "kr-rrn-10",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "주민번호 900230-1234567",
+    "expected": "주민번호 900230-1234567",
+    "why": "2월 30일 — 날짜 무효"
+  },
+  {
+    "id": "kr-rrn-11",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "주민등록번호 000229-3002069",
+    "expected": "주민등록번호 [REDACTED:kr-rrn]",
+    "why": "2000-02-29 윤년 유효"
+  },
+  {
+    "id": "kr-rrn-12",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "주민등록번호 010229-3123456",
+    "expected": "주민등록번호 010229-3123456",
+    "why": "2001-02-29 — 윤년 아님"
+  },
+  {
+    "id": "kr-rrn-13",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "일련 9880808-1836504",
+    "expected": "일련 9880808-1836504",
+    "why": "더 긴 숫자열의 일부(앞에 숫자) → 유지"
+  },
+  {
+    "id": "kr-rrn-14",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "코드 880808-2540025-A1",
+    "expected": "코드 880808-2540025-A1",
+    "why": "뒤에 -문자가 이어지는 식별자의 일부 → 유지"
+  },
+  {
+    "id": "kr-rrn-15",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "주민번호 850314-1758289, 배우자 주민번호 860402-2181217",
+    "expected": "주민번호 [REDACTED:kr-rrn], 배우자 주민번호 [REDACTED:kr-rrn]",
+    "why": "한 줄에 두 건 모두"
+  },
+  {
+    "id": "kr-rrn-16",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "주민번호 [REDACTED:kr-rrn] 확인",
+    "expected": "주민번호 [REDACTED:kr-rrn] 확인",
+    "why": "멱등: 이미 가린 글은 그대로"
+  },
+  {
+    "id": "kr-rrn-17",
+    "rule": "kr-rrn",
+    "tier": "core",
+    "input": "주민번호 900101-9045598",
+    "expected": "주민번호 900101-9045598",
+    "why": "성별 자리 9 — 형식 아님"
+  },
+  {
+    "id": "kr-bizno-18",
+    "rule": "kr-bizno",
+    "tier": "core",
+    "input": "사업자등록번호 992-20-42954",
+    "expected": "사업자등록번호 [REDACTED:kr-bizno]",
+    "why": "검증 숫자 일치"
+  },
+  {
+    "id": "kr-bizno-19",
+    "rule": "kr-bizno",
+    "tier": "core",
+    "input": "공급자 262-53-47292 (주)한빛",
+    "expected": "공급자 [REDACTED:kr-bizno] (주)한빛",
+    "why": "검증 숫자 일치 → 문맥 없어도 채택"
+  },
+  {
+    "id": "kr-bizno-20",
+    "rule": "kr-bizno",
+    "tier": "core",
+    "input": "사업자등록번호 160-11-02817",
+    "expected": "사업자등록번호 160-11-02817",
+    "why": "검증 숫자 불일치 → 유지"
+  },
+  {
+    "id": "kr-bizno-21",
+    "rule": "kr-bizno",
+    "tier": "core",
+    "input": "ISBN 978-89-12345-67-8",
+    "expected": "ISBN 978-89-12345-67-8",
+    "why": "ISBN 안의 3-2-5 모양(뒤에 - 이어짐)"
+  },
+  {
+    "id": "kr-bizno-22",
+    "rule": "kr-bizno",
+    "tier": "core",
+    "input": "상품코드 880-12-34567X",
+    "expected": "상품코드 880-12-34567X",
+    "why": "뒤에 글자가 붙은 상품코드"
+  },
+  {
+    "id": "kr-bizno-23",
+    "rule": "kr-bizno",
+    "tier": "core",
+    "input": "사업자번호 4548360023",
+    "expected": "사업자번호 [REDACTED:kr-bizno]",
+    "why": "하이픈 없는 10자리 + '사업자' 문맥 → 채택"
+  },
+  {
+    "id": "kr-bizno-24",
+    "rule": "kr-bizno",
+    "tier": "core",
+    "input": "주문 5006101835 출고",
+    "expected": "주문 5006101835 출고",
+    "why": "하이픈 없는 10자리, 문맥 없음 → 유지"
+  },
+  {
+    "id": "kr-bizno-25",
+    "rule": "kr-bizno",
+    "tier": "core",
+    "input": "사업자등록번호 [REDACTED:kr-bizno]",
+    "expected": "사업자등록번호 [REDACTED:kr-bizno]",
+    "why": "멱등"
+  },
+  {
+    "id": "kr-phone-26",
+    "rule": "kr-phone",
+    "tier": "core",
+    "input": "담당자 연락처 010-2246-6025",
+    "expected": "담당자 연락처 [REDACTED:kr-phone]",
+    "why": "휴대폰 하이픈"
+  },
+  {
+    "id": "kr-phone-27",
+    "rule": "kr-phone",
+    "tier": "core",
+    "input": "H.P 010.2199.5278",
+    "expected": "H.P [REDACTED:kr-phone]",
+    "why": "휴대폰 점 구분"
+  },
+  {
+    "id": "kr-phone-28",
+    "rule": "kr-phone",
+    "tier": "core",
+    "input": "전화 010 2477 3507",
+    "expected": "전화 [REDACTED:kr-phone]",
+    "why": "휴대폰 공백 구분"
+  },
+  {
+    "id": "kr-phone-29",
+    "rule": "kr-phone",
+    "tier": "core",
+    "input": "휴대폰 01020677229",
+    "expected": "휴대폰 [REDACTED:kr-phone]",
+    "why": "휴대폰 구분자 없음"
+  },
+  {
+    "id": "kr-phone-30",
+    "rule": "kr-phone",
+    "tier": "core",
+    "input": "기간 2026-10-01 ~ 2026-12-31",
+    "expected": "기간 2026-10-01 ~ 2026-12-31",
+    "why": "날짜"
+  },
+  {
+    "id": "kr-phone-31",
+    "rule": "kr-phone",
+    "tier": "core",
+    "input": "주문번호 ORD-20261204-0042, 송장 6123-4567-8901",
+    "expected": "주문번호 ORD-20261204-0042, 송장 6123-4567-8901",
+    "why": "주문·송장 번호"
+  },
+  {
+    "id": "kr-phone-32",
+    "rule": "kr-phone",
+    "tier": "core",
+    "input": "버전 2.17.2, 빌드 0104567",
+    "expected": "버전 2.17.2, 빌드 0104567",
+    "why": "버전·빌드 번호"
+  },
+  {
+    "id": "kr-phone-33",
+    "rule": "kr-phone",
+    "tier": "core",
+    "input": "식별자 90101234567",
+    "expected": "식별자 90101234567",
+    "why": "01로 시작하지 않는 11자리"
+  },
+  {
+    "id": "kr-phone-34",
+    "rule": "kr-phone",
+    "tier": "core",
+    "input": "매출 1,234,567,890원, 수량 01012",
+    "expected": "매출 1,234,567,890원, 수량 01012",
+    "why": "금액·짧은 숫자"
+  },
+  {
+    "id": "kr-phone-35",
+    "rule": "kr-phone",
+    "tier": "core",
+    "input": "일련 701063277441",
+    "expected": "일련 701063277441",
+    "why": "더 긴 숫자열의 일부"
+  },
+  {
+    "id": "kr-phone-36",
+    "rule": "kr-phone",
+    "tier": "core",
+    "input": "연락처 [REDACTED:kr-phone]",
+    "expected": "연락처 [REDACTED:kr-phone]",
+    "why": "멱등"
+  },
+  {
+    "id": "kr-phone-37",
+    "rule": "kr-phone",
+    "tier": "ext",
+    "input": "대표 02-345-6789",
+    "expected": "대표 [REDACTED:kr-phone]",
+    "why": "서울 유선"
+  },
+  {
+    "id": "kr-phone-38",
+    "rule": "kr-phone",
+    "tier": "ext",
+    "input": "본사 051-5967-2140",
+    "expected": "본사 [REDACTED:kr-phone]",
+    "why": "지역번호 유선"
+  },
+  {
+    "id": "kr-phone-39",
+    "rule": "kr-phone",
+    "tier": "ext",
+    "input": "해외 연락 +82-10-4939-6333",
+    "expected": "해외 연락 [REDACTED:kr-phone]",
+    "why": "국제 형식"
+  },
+  {
+    "id": "kr-phone-40",
+    "rule": "kr-phone",
+    "tier": "ext",
+    "input": "고객센터 1588-1234",
+    "expected": "고객센터 1588-1234",
+    "why": "대표번호는 회사 번호이고 연도 범위(1588-1603)와 모양이 같다 → 유지"
+  },
+  {
+    "id": "kr-phone-41",
+    "rule": "kr-phone",
+    "tier": "ext",
+    "input": "코드 15881234",
+    "expected": "코드 15881234",
+    "why": "대표번호 모양이지만 구분자 없음 → 유지"
+  },
+  {
+    "id": "email-42",
+    "rule": "email",
+    "tier": "core",
+    "input": "문의 kim.minsu@example.com 으로",
+    "expected": "문의 [REDACTED:email] 으로",
+    "why": "일반 이메일"
+  },
+  {
+    "id": "email-43",
+    "rule": "email",
+    "tier": "core",
+    "input": "From: lee_sy+quote@mail.example.co.kr",
+    "expected": "From: [REDACTED:email]",
+    "why": "+태그, 다단 도메인"
+  },
+  {
+    "id": "email-44",
+    "rule": "email",
+    "tier": "core",
+    "input": "@decorator\ndef f(): pass",
+    "expected": "@decorator\ndef f(): pass",
+    "why": "코드 데코레이터"
+  },
+  {
+    "id": "email-45",
+    "rule": "email",
+    "tier": "core",
+    "input": "ssh admin@localhost",
+    "expected": "ssh admin@localhost",
+    "why": "TLD 없는 호스트"
+  },
+  {
+    "id": "email-46",
+    "rule": "email",
+    "tier": "core",
+    "input": "git@github.com:org/repo.git 과 a@b.kr",
+    "expected": "[REDACTED:email]:org/repo.git 과 [REDACTED:email]",
+    "why": "주소 뒤에 :경로가 붙어도 주소 부분은 가림(설계 결정: 가린다)"
+  },
+  {
+    "id": "email-47",
+    "rule": "email",
+    "tier": "core",
+    "input": "문의 [REDACTED:email]",
+    "expected": "문의 [REDACTED:email]",
+    "why": "멱등"
+  }
+]
