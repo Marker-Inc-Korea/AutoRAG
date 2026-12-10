@@ -475,6 +475,14 @@ Opens Pi's interactive mode over the AutoRAG librarian. Pi owns the terminal UI,
 
 Typing while a search runs steers it: Enter applies a correction before the next model request, Alt+Enter queues a new question, Esc stops the search. Exit code `1` on runtime error.
 
+`/retro` builds the same timeline as [`autorag retro`](#retro) inside the session and posts it as a message without starting a model turn, so you can ask follow-up questions about it. With no argument it covers yesterday; `today`, `week` (last completed week), and `month` (last completed month) pick other ranges, and the retro flags (`--since`, `--until`, `--last`, `--by`, `--query`, `--top-k`, `--scope`, `--evidence-only`, `--output`, `--output-dir`, `--force`) work as on the command line. It uses the session's config and summarizes with the model selected in the session.
+
+```text
+/retro
+/retro week --evidence-only
+/retro --since 2026-11-01 --until 2026-12-01 --by week --query "러닝 운동"
+```
+
 ```bash
 autorag tui
 autorag tui --telegram --permission-mode full

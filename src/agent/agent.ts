@@ -902,6 +902,7 @@ export interface AutoRAGAgentOptions {
 	piExtensionPaths?: readonly string[];
 	/** Flag values for the flags those extensions register. */
 	piExtensionFlags?: Readonly<Record<string, string | boolean>>;
+	interactiveExtensionFactories?: readonly ExtensionFactory[];
 	/**
 	 * Load the `@llblab/pi-telegram` bridge into the interactive session so a
 	 * paired Telegram chat can start, steer, and read answers from it. The
@@ -1177,6 +1178,7 @@ export class AutoRAGAgent {
 	private readonly welcomeVersion: string | undefined;
 	private readonly piExtensionPaths: readonly string[] | undefined;
 	private readonly piExtensionFlags: Readonly<Record<string, string | boolean>> | undefined;
+	private readonly interactiveExtensionFactories: readonly ExtensionFactory[];
 	private readonly telegram: boolean;
 	private boundPiRuntime: AutoRAGPiInteractiveRuntime["runtime"] | undefined;
 	/** Embeds past questions for similar-question search; undefined keeps memory search keyword-only. */
@@ -1234,6 +1236,7 @@ export class AutoRAGAgent {
 		this.welcomeVersion = options.welcomeVersion;
 		this.piExtensionPaths = options.piExtensionPaths;
 		this.piExtensionFlags = options.piExtensionFlags;
+		this.interactiveExtensionFactories = options.interactiveExtensionFactories ?? [];
 		this.telegram = options.telegram === true;
 		this.datasourceSkills = options.datasourceSkills ?? [];
 		this.datasourceRetry = options.datasourceRetry ?? {};
@@ -2232,6 +2235,7 @@ export class AutoRAGAgent {
 				this.subagentExtension,
 				...(telegramBridge !== undefined ? [telegramBridge] : []),
 				...(this.discordRemote ? [this.discordRemoteExtension()] : []),
+				...this.interactiveExtensionFactories,
 			],
 			extensionToolNames: [
 				JEV_TOOL_NAME,
