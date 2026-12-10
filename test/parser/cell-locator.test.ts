@@ -157,6 +157,7 @@ describe("locateCell periods", () => {
 			`${ended} 28, 2024 | Research`,
 		],
 		["refuses the other date", "Research, quarter to Jun. 28, 2024?", "7,765", ["Research"], NO],
+		["refuses another day of the month", "Research, quarter to Sep. 30, 2024?", "7,765", ["Research"], NO],
 		[
 			"leaves a lone currency sign out of a row",
 			`Net sales, ${ended} 28, 2024?`,
@@ -318,6 +319,7 @@ describe("locateCell lets the question pick and the value confirm", () => {
 		["takes a repeated label by its group", `${was} 하향이동 2분위는?`, "20.5", down, `${was} | 하향이동 2분위`],
 		["and not when only the proposal names the group", `${was} 2분위는?`, "20.5", down, NO],
 		["nor under another period", "’23→’24년 하향이동 2분위는?", "20.5", down, NO],
+		["nor for the range read the other way round", "’23→’22년 하향이동 2분위는?", "20.5", down, NO],
 		["gives a row the group above it", `${was} 하향이동 3분위는?`, "15.5", ["3분위"], `${was} | 하향이동 3분위`],
 		["and not another group", `${was} 상향이동 3분위는?`, "15.5", ["상향이동", "3분위"], NO],
 	]);

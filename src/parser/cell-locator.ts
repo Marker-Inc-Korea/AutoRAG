@@ -1,4 +1,5 @@
 import {
+	contradicts,
 	EMPTY_CELL,
 	fitsQuestionLess,
 	foldIdentifiers,
@@ -382,6 +383,7 @@ function verifyCell(
 			parsePeriods(table.caption),
 			table.columns.map((each) => each.periods),
 		) &&
+		!contradicts(ask.question, `${rowLabel} ${columnLabel} ${table.caption}`) &&
 		(named(ownLine) || sharesPeriod(ask.stated, rowPeriods)) &&
 		(named(columnLabel) || sharesPeriod(ask.stated, column.periods)) &&
 		!prefersAnother(ask.question, ask.identifiers, ownLine, otherRows) &&

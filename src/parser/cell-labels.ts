@@ -8,6 +8,8 @@ export const EMPTY_CELL = "-";
 const PERIOD_KINDS = ["years", "months", "quarters"] as const;
 const PARENTHETICAL = /\([^)]*\)/g;
 const MONTH_NAMES = "janfebmaraprmayjunjulaugsepoctnovdec";
+const DAY = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b|월\s*(\d{1,2})\s*일/g;
+const RANGE = /(?:19|20)?(\d{2})년?\s*(?:→|->)\s*'?(?:19|20)?(\d{2})/g;
 
 function foldSpelling(text: string): string {
 	return text
@@ -127,6 +129,16 @@ export function prefersAnother(
 		questionWords(question, label).printed.length > 0 ||
 		identifiers.some((identifier) => asked.includes(identifier) && mentions(label, identifier));
 	return !printed && others.some(whole);
+}
+
+export function contradicts(question: string, label: string): boolean {
+	return [DAY, RANGE].some((pattern) => {
+		const read = (text: string) =>
+			[...foldSpelling(text).matchAll(pattern)].map((match) => match.slice(1).filter(Boolean).join("→"));
+		const asked = read(question);
+		const printed = read(label);
+		return asked.length > 0 && printed.length > 0 && !printed.every((each) => asked.includes(each));
+	});
 }
 
 export function statedPeriods(question: string, proposed: readonly string[]): Periods {
