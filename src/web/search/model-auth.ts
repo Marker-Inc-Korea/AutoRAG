@@ -1,3 +1,4 @@
+import { ALIBABA_API_KEY_ENV, DASHSCOPE_API_KEY_ENV } from "../../providers/alibaba.ts";
 import { envCredential } from "./credentials.ts";
 
 export interface ModelNativeSearchAuth {
@@ -29,7 +30,7 @@ const MODEL_ENV_KEYS: Record<ModelNativeSearchProviderId, readonly string[]> = {
 	anthropic: ["ANTHROPIC_API_KEY"],
 	codex: ["OPENAI_API_KEY"],
 	xai: ["XAI_API_KEY"],
-	alibaba: ["ALIBABA_API_KEY", "DASHSCOPE_API_KEY"],
+	alibaba: [ALIBABA_API_KEY_ENV, DASHSCOPE_API_KEY_ENV],
 };
 
 export function resolveModelNativeCredential(

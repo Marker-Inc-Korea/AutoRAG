@@ -255,6 +255,30 @@ describe("chat audio transcriber (Alibaba Model Studio)", () => {
 		}
 	});
 
+	it("prefers an explicit apiKeyEnv over provider key envs and names both accepted envs when missing", async () => {
+		const fetchMock = vi.fn(
+			async () => new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		try {
+			const resolved = resolveAudioParserOptions({
+				audioParse: { provider: "alibaba", apiKeyEnv: "MY_KEY" },
+				env: { MY_KEY: "k1", ALIBABA_API_KEY: "k2" },
+			});
+			await resolved!.transcriber({ audio: new Uint8Array([1]), fileName: "seg-0.wav", mimeType: "audio/wav" });
+			const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+			expect((init.headers as Record<string, string>).Authorization).toBe("Bearer k1");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+		expect(() => resolveAudioParserOptions({ audioParse: { provider: "alibaba" }, env: {} })).toThrow(
+			/ALIBABA_API_KEY/,
+		);
+		expect(() => resolveAudioParserOptions({ audioParse: { provider: "alibaba" }, env: {} })).toThrow(
+			/DASHSCOPE_API_KEY/,
+		);
+	});
+
 	it("keeps existing providers on audio/transcriptions without a chunk cap default", async () => {
 		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ text: "ok" }), { status: 200 }));
 		vi.stubGlobal("fetch", fetchMock);
@@ -294,6 +318,9 @@ describe("audioParse config normalization", () => {
 			provider: "groq",
 			model: "whisper-large-v3-turbo",
 		});
+		expect(normalizeAudioParseConfig({ provider: "openai" })).toMatchObject({ model: "gpt-4o-mini-transcribe" });
+		expect(normalizeAudioParseConfig({ provider: "groq" })).toMatchObject({ model: "whisper-large-v3-turbo" });
+		expect(normalizeAudioParseConfig({ provider: "mistral" })).toMatchObject({ model: "voxtral-mini-latest" });
 		expect(() => normalizeAudioParseConfig("yes")).toThrow(/audioParse/);
 	});
 

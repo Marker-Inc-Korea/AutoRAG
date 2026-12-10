@@ -2987,7 +2987,7 @@ export function writeDefaultConfig(
 	// spell the defaults out so they are visible and editable.
 	const sessionModelDefaults =
 		partial.model !== undefined &&
-		!(partial.model.provider in DECISION_PROVIDER_DEFAULT_MODELS) &&
+		!Object.hasOwn(DECISION_PROVIDER_DEFAULT_MODELS, partial.model.provider) &&
 		partial.model.provider !== DAZZI_PROVIDER_ID &&
 		defaultJevBackend() === "openrouter";
 	full.jev =

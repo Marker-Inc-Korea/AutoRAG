@@ -6,6 +6,7 @@ import {
 	buildAgentOptions,
 	type CliConfig,
 	ConfigError,
+	defaultJevBackend,
 	normalizeEmbedder,
 	normalizeIndexingConfig,
 	resolveAgentModel,
@@ -907,5 +908,32 @@ describe("writeDefaultConfig session-model decision defaults", () => {
 		const written = writeWith({});
 		expect(written.jev).toEqual({ backend: "openrouter" });
 		expect(written.queryDecomposition).toEqual({ model: { provider: "openrouter", id: "qwen/qwen3.7-flash" } });
+	});
+
+	it("keeps the existing jev default for a dazzi session model", () => {
+		const written = writeWith({ model: { provider: "dazzi", id: "qwen/qwen4-max" } });
+		expect(written.jev).toEqual({ backend: "openrouter" });
+		expect(written.queryDecomposition).toEqual({ model: { provider: "openrouter", id: "qwen/qwen3.7-flash" } });
+	});
+
+	it("keeps the dazzi jev default for a signed-in user with a provider without decision models", () => {
+		const agentDir = join(root, "agent");
+		mkdirSync(agentDir, { recursive: true });
+		writeFileSync(
+			join(agentDir, "auth.json"),
+			JSON.stringify({
+				dazzi: { type: "oauth", access: "dz_login", refresh: "", expires: Number.MAX_SAFE_INTEGER },
+			}),
+		);
+		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		try {
+			expect(defaultJevBackend()).toBe("dazzi");
+			const written = writeWith({ model: alibabaModel });
+			expect(written.jev).toEqual({ backend: "dazzi" });
+		} finally {
+			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+		}
 	});
 });

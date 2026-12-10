@@ -107,7 +107,8 @@ export function resolveAudioParserOptions(params: {
 	}
 	if (!apiKey) {
 		const spec = audioTranscriptionProviderSpec(provider);
-		const keyEnv = cfg.apiKeyEnv ?? spec?.defaultApiKeyEnv;
+		const keyEnv =
+			cfg.apiKeyEnv ?? ([spec?.defaultApiKeyEnv, spec?.fallbackApiKeyEnv].filter(Boolean).join(" or ") || undefined);
 		throw new Error(
 			provider === "dazzi"
 				? "audioParse requires Dazzi Models sign-in (/login) or an OpenRouter API key (OPENROUTER_API_KEY)."

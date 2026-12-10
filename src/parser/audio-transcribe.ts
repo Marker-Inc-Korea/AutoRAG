@@ -3,6 +3,12 @@ import { basename, extname } from "node:path";
 import { DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID, normalizeBaseUrl } from "../cloud/config.ts";
 import { type EnsureDaemonOptions, ensureInlDaemon, type InlDaemon } from "../embedding/daemon.ts";
 import { ffmpegBinaries } from "../minsync/media-support.ts";
+import {
+	ALIBABA_API_KEY_ENV,
+	ALIBABA_BASE_URL_ENV,
+	ALIBABA_DEFAULT_BASE_URL,
+	DASHSCOPE_API_KEY_ENV,
+} from "../providers/alibaba.ts";
 import { ParseError } from "./errors.ts";
 import { mediaKindOfPath, STANDALONE_AUDIO_EXTENSIONS, STANDALONE_VIDEO_EXTENSIONS } from "./media-metadata.ts";
 import { type ParseInput, type ParseOutput, Parser } from "./types.ts";
@@ -118,10 +124,10 @@ export const AUDIO_TRANSCRIPTION_PROVIDERS: Readonly<Record<string, AudioTranscr
 	},
 	alibaba: {
 		id: "alibaba",
-		defaultBaseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-		defaultApiKeyEnv: "ALIBABA_API_KEY",
-		fallbackApiKeyEnv: "DASHSCOPE_API_KEY",
-		baseUrlEnv: "ALIBABA_BASE_URL",
+		defaultBaseUrl: ALIBABA_DEFAULT_BASE_URL,
+		defaultApiKeyEnv: ALIBABA_API_KEY_ENV,
+		fallbackApiKeyEnv: DASHSCOPE_API_KEY_ENV,
+		baseUrlEnv: ALIBABA_BASE_URL_ENV,
 		protocol: "chat-input-audio",
 		defaultMaxChunkSec: DEFAULT_ALIBABA_AUDIO_MAX_CHUNK_SEC,
 		models: [{ provider: "alibaba", id: DEFAULT_ALIBABA_AUDIO_TRANSCRIPTION_MODEL, label: "Qwen3.8 Omni Flash" }],
