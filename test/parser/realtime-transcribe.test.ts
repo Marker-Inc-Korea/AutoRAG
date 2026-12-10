@@ -348,6 +348,90 @@ describe("openRealtimeSession", () => {
 		await expect(session.done).rejects.toThrow("ENOSPC");
 	});
 
+	it("fails the session on a sentence append rejection while the socket stays open", async () => {
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown): void => {
+			unhandled.push(reason);
+		};
+		process.on("unhandledRejection", onUnhandled);
+		try {
+			const { socket, session } = await openHandshake({
+				onSentence: () => {
+					throw new Error("ENOSPC: no space left on device");
+				},
+			});
+			socket.emit({ type: "conversation.item.input_audio_transcription.completed", transcript: "문장" });
+			await expect(session.done).rejects.toThrow("ENOSPC");
+			expect(socket.closeCalls).toBe(1);
+			await new Promise((resolvePromise) => setImmediate(resolvePromise));
+			await new Promise((resolvePromise) => setImmediate(resolvePromise));
+			expect(unhandled).toEqual([]);
+		} finally {
+			process.off("unhandledRejection", onUnhandled);
+		}
+	});
+
+	it("rejects done only after the pending sentence write finishes on server close", async () => {
+		const order: string[] = [];
+		let releaseWrite!: () => void;
+		const writeGate = new Promise<void>((resolvePromise) => {
+			releaseWrite = resolvePromise;
+		});
+		const { socket, session } = await openHandshake({
+			onSentence: async ({ text }) => {
+				order.push(`write-start:${text}`);
+				await writeGate;
+				order.push(`write-end:${text}`);
+			},
+		});
+		socket.emit({ type: "conversation.item.input_audio_transcription.completed", transcript: "문장" });
+		await Promise.resolve();
+		socket.onclose?.({ code: 1006, reason: "connection dropped" });
+		let settled = false;
+		void session.done.then(
+			() => {
+				settled = true;
+			},
+			() => {
+				settled = true;
+			},
+		);
+		await new Promise((resolvePromise) => setImmediate(resolvePromise));
+		expect(order).toEqual(["write-start:문장"]);
+		expect(settled).toBe(false);
+		releaseWrite();
+		await expect(session.done).rejects.toThrow("1006");
+		expect(order).toEqual(["write-start:문장", "write-end:문장"]);
+	});
+
+	it("resolves done only after the pending sentence write finishes on explicit close", async () => {
+		const order: string[] = [];
+		let releaseWrite!: () => void;
+		const writeGate = new Promise<void>((resolvePromise) => {
+			releaseWrite = resolvePromise;
+		});
+		const { socket, session } = await openHandshake({
+			onSentence: async ({ text }) => {
+				order.push(`write-start:${text}`);
+				await writeGate;
+				order.push(`write-end:${text}`);
+			},
+		});
+		socket.emit({ type: "conversation.item.input_audio_transcription.completed", transcript: "문장" });
+		await Promise.resolve();
+		session.close();
+		let settled = false;
+		void session.done.then(() => {
+			settled = true;
+		});
+		await new Promise((resolvePromise) => setImmediate(resolvePromise));
+		expect(order).toEqual(["write-start:문장"]);
+		expect(settled).toBe(false);
+		releaseWrite();
+		expect(await session.done).toEqual({ transcribed: 1, skipped: 0 });
+		expect(order).toEqual(["write-start:문장", "write-end:문장"]);
+	});
+
 	it("propagates server error events verbatim and closes the socket", async () => {
 		const { socket, session } = await openHandshake();
 		socket.emit({ type: "error", error: { message: "Invalid API key" } });

@@ -139,6 +139,7 @@ export async function openRealtimeSession(opts: RealtimeTranscribeOptions): Prom
 	let eventCounter = 0;
 	let socketClosed = false;
 	let settled = false;
+	let appendError: Error | undefined;
 	let pendingAppends: Promise<void> = Promise.resolve();
 
 	let resolveOpened!: () => void;
@@ -172,14 +173,20 @@ export async function openRealtimeSession(opts: RealtimeTranscribeOptions): Prom
 		clearHandshakeTimer();
 		closeSocket();
 		rejectOpened(error);
-		rejectDone(error);
+		pendingAppends.then(
+			() => rejectDone(error),
+			() => rejectDone(error),
+		);
 	};
 	const finish = (): void => {
 		if (settled) return;
 		settled = true;
 		clearHandshakeTimer();
 		resolveOpened();
-		pendingAppends.then(() => resolveDone({ transcribed, skipped }), rejectDone);
+		pendingAppends.then(() => {
+			if (appendError !== undefined) rejectDone(appendError);
+			else resolveDone({ transcribed, skipped });
+		}, rejectDone);
 	};
 	const close = (): void => {
 		closeSocket();
@@ -241,7 +248,15 @@ export async function openRealtimeSession(opts: RealtimeTranscribeOptions): Prom
 					startSec = speechStartSec ?? fedBytes / REALTIME_BYTES_PER_SECOND;
 					speechStartSec = undefined;
 				}
-				pendingAppends = pendingAppends.then(() => opts.onSentence({ text, startSec }));
+				pendingAppends = pendingAppends
+					.then(() => {
+						if (appendError !== undefined) return;
+						return opts.onSentence({ text, startSec });
+					})
+					.catch((error: unknown) => {
+						appendError = error instanceof Error ? error : new Error(String(error));
+						fail(appendError);
+					});
 				break;
 			}
 			case "error":
