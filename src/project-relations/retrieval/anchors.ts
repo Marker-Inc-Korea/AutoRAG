@@ -14,6 +14,7 @@ import {
 	fileSourceReader,
 	type ProjectRetrievalDeps,
 	registerSource,
+	requireValidSelection,
 	resolveLocator,
 } from "./sources.ts";
 
@@ -34,6 +35,9 @@ export async function prepareAnchorSources(
 	const excerpts: Excerpt[] = [];
 	const clues: Clue[] = [];
 	const diagnostics: RelationDiagnostic[] = [];
+	for (const anchor of anchors) {
+		if (anchor.selection !== undefined) requireValidSelection(anchor.sourceKind, anchor.locator, anchor.selection);
+	}
 	for (const anchor of anchors) {
 		options.signal?.throwIfAborted();
 		const bytes = await reader.read(anchor.locator);

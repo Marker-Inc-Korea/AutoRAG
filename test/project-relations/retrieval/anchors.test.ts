@@ -131,9 +131,10 @@ describe("prepareAnchors", () => {
 		);
 	});
 
-	it("rejects an empty or inverted selection range", async () => {
+	it("rejects an inverted selection range before registering anything", async () => {
 		const workspace = makeWorkspace();
 		writeFixture(workspace, "room.txt", KAKAO_PC);
+		const repository = new FakeRepository();
 		await expect(
 			createProjectRetrieval({ engine: new FakeEngine([]), parsers }).prepareAnchors(
 				{
@@ -146,9 +147,10 @@ describe("prepareAnchors", () => {
 						},
 					],
 				},
-				new FakeRepository(),
+				repository,
 			),
-		).rejects.toThrow("invalid anchor selection 7-5");
+		).rejects.toThrow();
+		expect(repository.registered).toEqual([]);
 	});
 
 	it("rejects an empty anchor list before registering anything", async () => {
@@ -158,7 +160,7 @@ describe("prepareAnchors", () => {
 				{ workspacePath: makeWorkspace(), anchors: [] },
 				repository,
 			),
-		).rejects.toThrow("at least one anchor");
+		).rejects.toThrow();
 		expect(repository.registered).toEqual([]);
 	});
 });

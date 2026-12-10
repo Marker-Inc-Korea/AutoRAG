@@ -84,12 +84,7 @@ export async function extractResource(
 	selection?: SourceLocation,
 ): Promise<ResourceExtraction> {
 	const viewId = contentViewId(resource.sourceKind);
-	if (selection !== undefined && selection.viewId !== viewId) {
-		throw new Error(
-			`anchor selection uses view ${selection.viewId}, but ${resource.locator} is read through ${viewId}`,
-		);
-	}
-	if (selection !== undefined) requireValidSelection(resource, selection);
+	if (selection !== undefined) requireValidSelection(resource.sourceKind, resource.locator, selection);
 	const content = await extractContent(resource, bytes, parsers);
 	const selected = selection === undefined ? content : selectContent(resource, content, selection);
 	const metadata = metadataExtraction(resource);
@@ -101,10 +96,14 @@ export async function extractResource(
 	};
 }
 
-function requireValidSelection(resource: Resource, selection: SourceLocation): void {
+export function requireValidSelection(sourceKind: SourceKind, locator: string, selection: SourceLocation): void {
+	const viewId = contentViewId(sourceKind);
+	if (selection.viewId !== viewId) {
+		throw new Error(`anchor selection uses view ${selection.viewId}, but ${locator} is read through ${viewId}`);
+	}
 	const { startLine, endLine } = selection;
 	if (!Number.isInteger(startLine) || !Number.isInteger(endLine) || startLine < 1 || endLine < startLine) {
-		throw new Error(`invalid anchor selection ${startLine}-${endLine} for ${resource.locator}`);
+		throw new Error(`invalid anchor selection ${startLine}-${endLine} for ${locator}`);
 	}
 }
 
