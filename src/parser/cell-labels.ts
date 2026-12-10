@@ -87,7 +87,11 @@ export function labelWords(label: string): string[] {
 	return label
 		.replace(/(?<!\S)([가-힣])\s+(?=[가-힣](?!\S))/g, "$1")
 		.split(/\s+/)
-		.map((word) => foldLabel(word).replace(/^(?:[a-z]|\d{1,2})\.(?=\p{L})/u, ""))
+		.map((word) =>
+			foldLabel(word)
+				.replace(/^(?:[a-z]|\d{1,2})\.(?=\p{L})/u, "")
+				.replace(/^[([<]+|[)\]>,;:]+$/g, ""),
+		)
 		.filter((word) => /[\p{L}\p{N}]{2}/u.test(word) && !FUNCTION_WORD.test(word));
 }
 
