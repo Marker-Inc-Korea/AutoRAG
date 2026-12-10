@@ -1713,11 +1713,61 @@ export interface VelogPublishConfig {
 	endpoint: string;
 }
 
-export interface PublishConfig {
-	velog?: VelogPublishConfig;
+export const DEFAULT_GITHUB_TOKEN_ENV = "GITHUB_TOKEN";
+
+export const DEFAULT_GITHUB_API_BASE = "https://api.github.com";
+
+export const DEFAULT_GITHUB_RETRO_FOLDER = "회고";
+
+export interface GitHubPublishConfig {
+	repo: string;
+	branch?: string;
+	folder: string;
+	tokenEnv: string;
+	apiBase: string;
 }
 
-const PUBLISH_ALLOWLIST = new Set<string>(["velog"]);
+export interface PublishConfig {
+	velog?: VelogPublishConfig;
+	github?: GitHubPublishConfig;
+}
+
+const PUBLISH_ALLOWLIST = new Set<string>(["velog", "github"]);
+const GITHUB_ALLOWLIST = new Set<string>(["repo", "branch", "folder", "tokenEnv", "apiBase"]);
+const GITHUB_REPO_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/u;
+
+function nonEmptyString(value: unknown, path: string): string {
+	if (typeof value !== "string" || value.trim() === "") throw new ConfigError(`${path} must be a non-empty string`);
+	return value.trim();
+}
+
+function normalizeGitHubPublish(raw: unknown, path: string): GitHubPublishConfig {
+	const record = plainObject(raw, path);
+	for (const key of Object.keys(record)) {
+		if (!GITHUB_ALLOWLIST.has(key)) throw new ConfigError(`${path}.${key} is not a recognized field`);
+	}
+	const repo = nonEmptyString(record.repo, `${path}.repo`);
+	if (!GITHUB_REPO_PATTERN.test(repo)) throw new ConfigError(`${path}.repo must look like "owner/name"`);
+	let folder = DEFAULT_GITHUB_RETRO_FOLDER;
+	if (record.folder !== undefined) {
+		folder = nonEmptyString(record.folder, `${path}.folder`).replace(/^\/+|\/+$/gu, "");
+		if (folder === "" || folder.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
+			throw new ConfigError(`${path}.folder must be a relative folder path without "." or ".." segments`);
+		}
+	}
+	let apiBase = DEFAULT_GITHUB_API_BASE;
+	if (record.apiBase !== undefined) {
+		apiBase = nonEmptyString(record.apiBase, `${path}.apiBase`).replace(/\/+$/u, "");
+		if (!apiBase.startsWith("https://")) throw new ConfigError(`${path}.apiBase must be an https URL`);
+	}
+	return {
+		repo,
+		...(record.branch === undefined ? {} : { branch: nonEmptyString(record.branch, `${path}.branch`) }),
+		folder,
+		tokenEnv: envName(record.tokenEnv, DEFAULT_GITHUB_TOKEN_ENV, `${path}.tokenEnv`),
+		apiBase,
+	};
+}
 const VELOG_ALLOWLIST = new Set<string>(["accessTokenEnv", "refreshTokenEnv", "endpoint"]);
 
 function plainObject(raw: unknown, path: string): Record<string, unknown> {
@@ -1740,7 +1790,9 @@ export function normalizePublishConfig(raw: unknown, path: string): PublishConfi
 	for (const key of Object.keys(record)) {
 		if (!PUBLISH_ALLOWLIST.has(key)) throw new ConfigError(`${path}.${key} is not a recognized field`);
 	}
-	if (record.velog === undefined) return {};
+	const github =
+		record.github === undefined ? {} : { github: normalizeGitHubPublish(record.github, `${path}.github`) };
+	if (record.velog === undefined) return github;
 	const velog = plainObject(record.velog, `${path}.velog`);
 	for (const key of Object.keys(velog)) {
 		if (!VELOG_ALLOWLIST.has(key)) throw new ConfigError(`${path}.velog.${key} is not a recognized field`);
@@ -1753,6 +1805,7 @@ export function normalizePublishConfig(raw: unknown, path: string): PublishConfi
 		endpoint = velog.endpoint;
 	}
 	return {
+		...github,
 		velog: {
 			accessTokenEnv: envName(velog.accessTokenEnv, DEFAULT_VELOG_ACCESS_TOKEN_ENV, `${path}.velog.accessTokenEnv`),
 			refreshTokenEnv: envName(

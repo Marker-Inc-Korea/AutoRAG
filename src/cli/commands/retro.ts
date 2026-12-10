@@ -12,9 +12,13 @@ import {
 	collectRetroEvidence,
 	DEFAULT_RETRO_PROBE_TOP_K,
 	DEFAULT_RETRO_PROBES,
+	type GitHubPublishRequest,
+	type GitHubPublishResult,
 	lastCompletedRange,
+	parseGitHubRepo,
 	parseRetroGranularity,
 	parseRetroLanguage,
+	publishGitHubFile,
 	publishVelogPost,
 	type RetroCompleter,
 	type RetroGranularity,
@@ -22,11 +26,13 @@ import {
 	type RetroLanguageOption,
 	RetroPeriodError,
 	type RetroPeriodSummary,
+	type RetroReport,
 	type RetroRetriever,
 	renderRetroMarkdown,
 	resolveRetroLanguage,
 	retroFileName,
 	retroPost,
+	retroRepoFile,
 	splitRetroPeriods,
 	summarizeRetroPeriod,
 	type VelogPostRequest,
@@ -35,6 +41,7 @@ import {
 import {
 	type CliConfig,
 	ConfigError,
+	DEFAULT_GITHUB_TOKEN_ENV,
 	DEFAULT_VELOG_ACCESS_TOKEN_ENV,
 	DEFAULT_VELOG_REFRESH_TOKEN_ENV,
 	type ResolvedAgentModelDetailed,
@@ -44,7 +51,7 @@ import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
 export const RETRO_USAGE =
-	"Usage: autorag retro (--since ISO --until ISO | --last week|month) [--by month|week] [--lang auto|ko|en] [--output FILE | --output-dir DIR] [--publish velog [--public]]";
+	"Usage: autorag retro (--since ISO --until ISO | --last week|month) [--by month|week] [--lang auto|ko|en] [--output FILE | --output-dir DIR] [--publish velog|github [--public]]";
 
 const RETRO_SUMMARY_MAX_TOKENS = 2048;
 
@@ -60,11 +67,19 @@ export interface RetroDeps {
 	readonly now?: () => number;
 	readonly env?: NodeJS.ProcessEnv;
 	readonly publishVelog?: (request: VelogPostRequest) => Promise<VelogPostResult>;
+	readonly publishGitHub?: (request: GitHubPublishRequest) => Promise<GitHubPublishResult>;
+	readonly isInteractive?: () => boolean;
 }
 
-export const RETRO_PUBLISH_TARGETS = ["velog"] as const;
+export const RETRO_PUBLISH_TARGETS = ["velog", "github"] as const;
 
-type RetroPublishPlan = Omit<VelogPostRequest, "title" | "body" | "tags" | "urlSlug">;
+type RetroPublishPlan =
+	| ({ readonly target: "velog" } & Omit<VelogPostRequest, "title" | "body" | "tags" | "urlSlug">)
+	| ({ readonly target: "github" } & Omit<GitHubPublishRequest, "path" | "content" | "message">);
+
+type RetroPublished =
+	| ({ readonly target: "velog" } & VelogPostResult)
+	| ({ readonly target: "github" } & GitHubPublishResult);
 
 interface RetroRange {
 	readonly since: number;
@@ -227,32 +242,104 @@ function velogOptInMessage(): string {
 	].join("\n");
 }
 
+function githubOptInMessage(): string {
+	return [
+		"--publish github writes the retrospective (without the source list) to a GitHub repository, so it needs an explicit opt-in.",
+		'Add "publish": { "github": { "repo": "owner/name" } } to config.json, then export a token with contents write access:',
+		`  ${DEFAULT_GITHUB_TOKEN_ENV} (for example: export ${DEFAULT_GITHUB_TOKEN_ENV}=$(gh auth token)).`,
+	].join("\n");
+}
+
+function requiredEnv(env: NodeJS.ProcessEnv, name: string, hint: string): string {
+	const value = env[name]?.trim();
+	if (value === undefined || value === "") throw new RetroCredentialError(`${name} is not set. ${hint}`);
+	return value;
+}
+
 function planPublish(ctx: CommandContext, config: CliConfig, env: NodeJS.ProcessEnv): RetroPublishPlan | undefined {
 	const target = ctx.flags.publish;
 	const makePublic = ctx.flags.public === true;
 	if (target === undefined) {
-		if (makePublic) throw new RetroUsageError("--public only applies with --publish velog.");
+		if (makePublic) throw new RetroUsageError("--public only applies with --publish velog|github.");
 		return undefined;
 	}
-	if (typeof target !== "string" || !(RETRO_PUBLISH_TARGETS as readonly string[]).includes(target)) {
-		throw new RetroUsageError(
-			`Invalid --publish value: "${String(target)}". Use one of: ${RETRO_PUBLISH_TARGETS.join(", ")}.`,
+	if (target === "velog") {
+		const velog = config.publish?.velog;
+		if (velog === undefined) throw new RetroUsageError(velogOptInMessage());
+		const accessToken = requiredEnv(
+			env,
+			velog.accessTokenEnv,
+			"Copy the access_token cookie from a logged-in velog.io browser session into it.",
 		);
+		const refreshToken = env[velog.refreshTokenEnv]?.trim();
+		return {
+			target,
+			endpoint: velog.endpoint,
+			credentials: { accessToken, ...(refreshToken ? { refreshToken } : {}) },
+			isPrivate: !makePublic,
+		};
 	}
-	const velog = config.publish?.velog;
-	if (velog === undefined) throw new RetroUsageError(velogOptInMessage());
-	const accessToken = env[velog.accessTokenEnv]?.trim();
-	if (accessToken === undefined || accessToken === "") {
-		throw new RetroCredentialError(
-			`${velog.accessTokenEnv} is not set. Copy the access_token cookie from a logged-in velog.io browser session into it.`,
+	if (target === "github") {
+		const github = config.publish?.github;
+		const repo = github === undefined ? undefined : parseGitHubRepo(github.repo);
+		if (github === undefined || repo === undefined) throw new RetroUsageError(githubOptInMessage());
+		const token = requiredEnv(
+			env,
+			github.tokenEnv,
+			`Export a GitHub token with contents write access to ${github.repo}, e.g. export ${github.tokenEnv}=$(gh auth token).`,
 		);
+		return {
+			target,
+			apiBase: github.apiBase,
+			token,
+			repo,
+			...(github.branch === undefined ? {} : { branch: github.branch }),
+			folder: github.folder,
+			allowPublicRepo: makePublic,
+			overwrite: ctx.flags.force === true,
+		};
 	}
-	const refreshToken = env[velog.refreshTokenEnv]?.trim();
+	throw new RetroUsageError(
+		`Invalid --publish value: "${String(target)}". Use one of: ${RETRO_PUBLISH_TARGETS.join(", ")}.`,
+	);
+}
+
+function folderConfirmer(
+	ctx: CommandContext,
+	deps: RetroDeps,
+): ((folder: string, repo: string, branch: string) => Promise<boolean>) | undefined {
+	const prompt = ctx.promptYesNo;
+	const interactive = (deps.isInteractive ?? (() => process.stdin.isTTY === true))();
+	if (prompt === undefined || ctx.json || !interactive) return undefined;
+	return (folder, repo, branch) =>
+		prompt(`${repo} (${branch}) has no folder "${folder}". Create it and put the retrospective there?`);
+}
+
+async function runPublish(
+	plan: RetroPublishPlan,
+	report: RetroReport,
+	ctx: CommandContext,
+	deps: RetroDeps,
+): Promise<RetroPublished> {
+	if (plan.target === "velog") {
+		const { target, ...request } = plan;
+		return { target, ...(await (deps.publishVelog ?? publishVelogPost)({ ...request, ...retroPost(report) })) };
+	}
+	const { target, ...request } = plan;
+	const file = retroRepoFile(report, request.folder);
+	const confirmCreateFolder = folderConfirmer(ctx, deps);
 	return {
-		endpoint: velog.endpoint,
-		credentials: { accessToken, ...(refreshToken ? { refreshToken } : {}) },
-		isPrivate: !makePublic,
+		target,
+		...(await (deps.publishGitHub ?? publishGitHubFile)({
+			...request,
+			...file,
+			...(confirmCreateFolder === undefined ? {} : { confirmCreateFolder }),
+		})),
 	};
+}
+
+function publishedLine(published: RetroPublished): string {
+	return `retro: published to ${published.target} (${published.isPrivate ? "private" : "public"}) ${published.url}`;
 }
 
 function isUsageError(error: unknown): boolean {
@@ -368,10 +455,10 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 			mkdirSync(dirname(target), { recursive: true });
 			writeFileSync(target, markdown, "utf8");
 		}
-		let published: VelogPostResult | undefined;
+		let published: RetroPublished | undefined;
 		if (publish !== undefined) {
-			progress("retro: publishing to velog");
-			published = await (deps.publishVelog ?? publishVelogPost)({ ...publish, ...retroPost(report) });
+			progress(`retro: publishing to ${publish.target}`);
+			published = await runPublish(publish, report, ctx, deps);
 		}
 		if (ctx.json) {
 			ctx.stdout(
@@ -379,7 +466,7 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 					{
 						...report,
 						...(target === undefined ? {} : { output: target }),
-						...(published === undefined ? {} : { published: { target: "velog", ...published } }),
+						...(published === undefined ? {} : { published }),
 					},
 					null,
 					2,
@@ -389,7 +476,7 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 			if (target !== undefined) ctx.stdout(`retro: wrote ${target}`);
 			else ctx.stdout(markdown.trimEnd());
 			if (published !== undefined) {
-				const line = `retro: published to velog (${published.isPrivate ? "private" : "public"}) ${published.url}`;
+				const line = publishedLine(published);
 				if (target === undefined) ctx.stderr(line);
 				else ctx.stdout(line);
 			}

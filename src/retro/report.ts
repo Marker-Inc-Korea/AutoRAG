@@ -384,6 +384,47 @@ export function retroPost(report: RetroReport): RetroPost {
 	};
 }
 
+export interface RetroRepoFile {
+	readonly path: string;
+	readonly content: string;
+	readonly message: string;
+}
+
+const EN_MONTH_SLUGS = [
+	"january",
+	"february",
+	"march",
+	"april",
+	"may",
+	"june",
+	"july",
+	"august",
+	"september",
+	"october",
+	"november",
+	"december",
+];
+
+export function retroShortTitle(report: RetroReport): string {
+	const ko = report.language === "ko";
+	if (report.periods.length === 1 && isWholeMonth(report.sinceMs, report.untilMs)) {
+		const month = new Date(report.sinceMs).getMonth();
+		return ko ? `${month + 1}월-회고` : `${EN_MONTH_SLUGS[month]}-retro`;
+	}
+	if (report.periods.length === 1 && report.granularity === "week") return ko ? "주간-회고" : "weekly-retro";
+	return ko ? "회고" : "retro";
+}
+
+export function retroRepoFile(report: RetroReport, folder: string): RetroRepoFile {
+	const strings = retroStrings(report.language, report.granularity, report.periods.length);
+	const range = rangeLabel(report.sinceMs, report.untilMs, report.language);
+	return {
+		path: `${folder}/${report.since}_${retroShortTitle(report)}.md`,
+		content: `# ${strings.title(range)}\n\n${renderRetroMarkdown(report, { audience: "blog" })}`,
+		message: `retro: ${strings.postTitle(range)}`,
+	};
+}
+
 export function renderRetroMarkdown(report: RetroReport, options: RenderRetroOptions = {}): string {
 	const blog = options.audience === "blog";
 	const strings = retroStrings(report.language, report.granularity, report.periods.length);

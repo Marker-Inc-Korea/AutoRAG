@@ -10,6 +10,17 @@ export {
 	type RetroRetriever,
 } from "./collect.ts";
 export {
+	type GitHubFetch,
+	type GitHubFolderState,
+	GitHubPublishError,
+	type GitHubPublishRequest,
+	type GitHubPublishResult,
+	type GitHubRepoRef,
+	githubContentsPath,
+	parseGitHubRepo,
+	publishGitHubFile,
+} from "./github.ts";
+export {
 	type RetroBar,
 	type RetroSourceBar,
 	type RetroTimeBar,
@@ -49,6 +60,7 @@ export {
 	type RenderRetroOptions,
 	type RetroAudience,
 	type RetroPost,
+	type RetroRepoFile,
 	type RetroReport,
 	type RetroReportEvidence,
 	type RetroReportPeriod,
@@ -56,6 +68,8 @@ export {
 	renderBarChart,
 	renderRetroMarkdown,
 	retroPost,
+	retroRepoFile,
+	retroShortTitle,
 	sourceBars,
 	timeBars,
 } from "./report.ts";

@@ -7,7 +7,7 @@ import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { type CliConfig, normalizePublishConfig } from "../../src/cli/config.ts";
 import { parseArgs } from "../../src/cli/index.ts";
 import type { RetrievalOptions } from "../../src/retrieval/types.ts";
-import type { VelogPostRequest } from "../../src/retro/index.ts";
+import type { GitHubPublishRequest, VelogPostRequest } from "../../src/retro/index.ts";
 
 let root: string;
 
@@ -210,6 +210,64 @@ describe("runRetro", () => {
 		const { publish: _publish, ...withoutPublish } = flags;
 		expect(await runRetro(context({ ...withoutPublish, public: true }).ctx, optedIn({}))).toBe(2);
 		expect(await runRetro(context({ ...flags, publish: "tistory" }).ctx, optedIn({}))).toBe(2);
+	});
+
+	it("publishes to GitHub and asks about a missing folder only when interactive", async () => {
+		const flags = { since: "2026-01-01", until: "2026-02-01", "evidence-only": true, publish: "github" };
+		const requests: GitHubPublishRequest[] = [];
+		const publishGitHub = async (request: GitHubPublishRequest) => {
+			requests.push(request);
+			return {
+				repo: "me/notes",
+				branch: "main",
+				path: request.path,
+				url: "https://github.com/me/notes",
+				created: true,
+				folderCreated: false,
+				isPrivate: true,
+			};
+		};
+		const optedIn = (interactive: boolean) => {
+			const base = deps();
+			return {
+				...base,
+				env: { GITHUB_TOKEN: "t" },
+				publishGitHub,
+				isInteractive: () => interactive,
+				openSource: (ctx: CommandContext) => {
+					const opened = (base.openSource as NonNullable<RetroDeps["openSource"]>)(ctx);
+					return {
+						...opened,
+						config: {
+							...opened.config,
+							publish: normalizePublishConfig({ github: { repo: "me/notes" } }, "publish"),
+						},
+					};
+				},
+			};
+		};
+
+		expect(await runRetro(context(flags).ctx, { ...deps(), env: { GITHUB_TOKEN: "t" }, publishGitHub })).toBe(2);
+		expect(requests).toHaveLength(0);
+
+		const questions: string[] = [];
+		const interactive = context(flags);
+		interactive.ctx.promptYesNo = async (question) => {
+			questions.push(question);
+			return true;
+		};
+		expect(await runRetro(interactive.ctx, optedIn(true))).toBe(0);
+		expect(requests[0]?.path).toBe("회고/2026-01-01_january-retro.md");
+		expect(requests[0]?.folder).toBe("회고");
+		expect(requests[0]?.allowPublicRepo).toBe(false);
+		expect(requests[0]?.content).not.toContain("/docs/kickoff.md");
+		expect(await requests[0]?.confirmCreateFolder?.("회고", "me/notes", "main")).toBe(true);
+		expect(questions).toHaveLength(1);
+
+		const headless = context(flags);
+		headless.ctx.promptYesNo = async () => true;
+		expect(await runRetro(headless.ctx, optedIn(false))).toBe(0);
+		expect(requests[1]?.confirmCreateFolder).toBeUndefined();
 	});
 
 	it("exits 1 with the model error when summarizing fails", async () => {
