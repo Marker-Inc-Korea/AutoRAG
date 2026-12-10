@@ -58,12 +58,12 @@ export function foldIdentifiers(identifiers: readonly string[]): string[] {
 
 export function mentions(label: string, identifier: string): boolean {
 	const spelled = foldSpelling(label);
-	const asWholeWords = (name: string) =>
+	const asWholeWords = (name: string, notBefore: string) =>
 		new RegExp(
-			`(?<![\\p{L}\\p{N}])${[...name].map((char) => char.replace(/[\\^$.*+?()[\]{}|/]/, "\\$&")).join("\\s*")}(?![\\p{L}\\p{N}])`,
+			`(?<![\\p{L}\\p{N}])${[...name].map((char) => char.replace(/[\\^$.*+?()[\]{}|/]/, "\\$&")).join("\\s*")}(?![\\p{L}\\p{N}]${notBefore})`,
 			"u",
 		).test(spelled);
-	return asWholeWords(identifier) || asWholeWords(identifier.replace(PARENTHETICAL, ""));
+	return asWholeWords(identifier, "") || asWholeWords(identifier.replace(PARENTHETICAL, ""), "|\\s*\\(");
 }
 
 export function labelWords(label: string): string[] {

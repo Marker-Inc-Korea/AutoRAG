@@ -150,6 +150,23 @@ describe("locateCell", () => {
 		});
 	});
 
+	it("lets a name drop its bracketed note, but not stand for a label with another note", () => {
+		const table = page(
+			line(112, ["2025년", 190], ["2026년", 260]),
+			row(130, "매출 (순)", "17", "22"),
+			row(144, "매출 (총)", "33", "44"),
+			row(158, "비용 합계", "5", "6"),
+		);
+		const gross = locateCell(table, propose("33", ["매출 (총)"]), "2025년 총매출은?");
+		expect(gross.found && gross.rowLabel).toBe("매출 (총)");
+		const noted = locateCell(table, propose("5", ["비용 합계 (B)"]), "2025년 비용 합계는?");
+		expect(noted.found && noted.rowLabel).toBe("비용 합계");
+		expect(locateCell(table, propose("17", ["매출 (총)"]), "2025년 총매출은?")).toEqual({
+			found: false,
+			reason: "cell-unverified",
+		});
+	});
+
 	it("abstains without identifiers, and when no table row prints the value", () => {
 		const question = "2026년 9월 첫째아 구성비는?";
 		expect(locateCell(MONTHS_UNDER_YEARS, propose("63.4", []), question)).toEqual({
