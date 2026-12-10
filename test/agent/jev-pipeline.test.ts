@@ -13,10 +13,15 @@ import {
 	fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
-import { type JevBackend, MockBackend } from "jev-use";
+import { type JevBackend, BackendError, MockBackend } from "jev-use";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent, type AutoRAGAgentOptions } from "../../src/agent/agent.ts";
 import { CITATION_QUESTION_ID_PREFIX } from "../../src/agent/citation-relevance.ts";
+import {
+	DECISION_MODEL_PROBE_QUESTION_ID,
+	DECISION_MODEL_UNAVAILABLE_CODE,
+	DecisionModelUnavailableError,
+} from "../../src/agent/decision-model-check.ts";
 import { EVIDENCE_QUESTION_ID_PREFIX } from "../../src/agent/evidence-judgment.ts";
 import {
 	DECOMPOSE_QUESTION_ID,
@@ -921,6 +926,120 @@ describe("Jev query pipeline before the fast answer", () => {
 			const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
 			expect(codes).toContain("query-route-fallback");
 			expect(codes).not.toContain("datasources-selected");
+		});
+	});
+
+	describe("decision model check and routing run concurrently", () => {
+		/**
+		 * Wraps `inner` and records when the decision-model probe and the route check start and end. The probe
+		 * verdict is held until the route check has started (or `holdMs` passes), so it can only finish after it
+		 * when both calls are in flight at once; a sequential pipeline makes it wait the full `holdMs` and then
+		 * finish first.
+		 */
+		function timeline(inner: JevBackend, holdMs = 400): { backend: JevBackend; events: string[] } {
+			const events: string[] = [];
+			let routeStarted: () => void = () => {};
+			const routeSeen = new Promise<void>((resolve) => {
+				routeStarted = resolve;
+			});
+			const backend: JevBackend = {
+				name: inner.name,
+				async judge(request) {
+					if (request.questions.some((question) => question.id === DECISION_MODEL_PROBE_QUESTION_ID)) {
+						events.push("probe:start");
+						await Promise.race([routeSeen, new Promise((resolve) => setTimeout(resolve, holdMs))]);
+						const verdict = await inner.judge(request);
+						events.push("probe:end");
+						return verdict;
+					}
+					if (request.questions.some((question) => question.id === QUERY_ROUTE_QUESTION_ID)) {
+						events.push("route:start");
+						routeStarted();
+						const verdict = await inner.judge(request);
+						events.push("route:end");
+						return verdict;
+					}
+					return inner.judge(request);
+				},
+			};
+			return { backend, events };
+		}
+
+		it("starts routing while the probe is still in flight and keeps the probe diagnostic first", async () => {
+			const calls = timeline(jevRouting("local", 0.1, 0.9));
+			const model = fauxModel(fastAnswer("Fast."), finalAnswer("Verified."));
+			const agent = agentWith({ model, jev: { backend: calls.backend } });
+			injectMinSync(agent, recordingMinSync().method);
+
+			const response = await agent.searchDocuments("when is the release?");
+
+			expect(calls.events).toContain("route:start");
+			expect(calls.events.indexOf("route:start")).toBeLessThan(calls.events.indexOf("probe:end"));
+			const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
+			const routingCodes = ["decision-model-checked", "query-route-fallback", "datasources-selected", "query-routed"];
+			expect(codes.filter((code) => routingCodes.includes(code))[0]).toBe("decision-model-checked");
+		});
+
+		it("rejects with decision-model-unavailable when the probe fails", async () => {
+			const inner = jevRouting("local", 0.1, 0.9);
+			const backend: JevBackend = {
+				name: "probe-exploding",
+				async judge(request) {
+					if (request.questions.some((question) => question.id === DECISION_MODEL_PROBE_QUESTION_ID)) {
+						throw new BackendError("probe-exploding", "HTTP 401: No auth credentials found", 401);
+					}
+					return inner.judge(request);
+				},
+			};
+			const model = fauxModel(fastAnswer("Fast."), finalAnswer("Verified."));
+			const agent = agentWith({ model, jev: { backend } });
+			injectMinSync(agent, recordingMinSync().method);
+
+			const error = await agent.searchDocuments("when is the release?").then(
+				() => undefined,
+				(caught: unknown) => caught,
+			);
+
+			expect(error).toBeInstanceOf(DecisionModelUnavailableError);
+			expect((error as DecisionModelUnavailableError).code).toBe(DECISION_MODEL_UNAVAILABLE_CODE);
+			expect((error as DecisionModelUnavailableError).reason).toBe("unauthorized");
+		});
+
+		it("finishes the probe before routing starts when an sLLM fallback is configured", async () => {
+			const calls = timeline(jevRouting("local", 0.1, 0.9));
+			const model = fauxModel(fastAnswer("Fast."), finalAnswer("Verified."));
+			const agent = agentWith({
+				model,
+				jev: { backend: calls.backend, sllm: { model: fauxModel(fastAnswer("unused")) } },
+			});
+			injectMinSync(agent, recordingMinSync().method);
+
+			await agent.searchDocuments("when is the release?");
+
+			expect(calls.events).toContain("probe:end");
+			expect(calls.events.indexOf("probe:end")).toBeLessThan(calls.events.indexOf("route:start"));
+		});
+
+		it("records the probe diagnostic before the routing fallback when the routing verdict is unusable", async () => {
+			const inner = jevRouting("local", 0.1, 0.9);
+			const unusableRoute: JevBackend = {
+				name: "unusable-route",
+				async judge(request) {
+					if (request.questions.some((question) => question.id === QUERY_ROUTE_QUESTION_ID)) {
+						return { answers: [{ answer: "web", distribution: { web: 0.9, direct: 0.1 } }, { answer: 0.1 }] };
+					}
+					return inner.judge(request);
+				},
+			};
+			const model = fauxModel(fastAnswer("Fast."), finalAnswer("Verified."));
+			const agent = agentWith({ model, jev: { backend: unusableRoute } });
+			injectMinSync(agent, recordingMinSync().method);
+
+			const response = await agent.searchDocuments("when is the release?");
+
+			const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
+			expect(codes).toContain("decision-model-checked");
+			expect(codes.indexOf("decision-model-checked")).toBeLessThan(codes.indexOf("query-route-fallback"));
 		});
 	});
 

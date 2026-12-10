@@ -193,7 +193,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 describe("first question of a session", () => {
-	it("fails before any model call when the decision model is unavailable", async () => {
+	it("fails with decision-model-unavailable without reaching the main model", async () => {
 		const prompts: string[] = [];
 		const backend = failing(new BackendError("openrouter", "HTTP 401: No auth credentials found", 401));
 		const agent = agentWith({ model: fauxModel(prompts), jev: { backend } });
@@ -201,18 +201,25 @@ describe("first question of a session", () => {
 		const error = await unavailable(agent.searchDocuments("where is the signed lease?"));
 
 		expect(error.reason).toBe("unauthorized");
-		expect(backend.calls).toBe(1);
 		expect(prompts).toEqual([]);
 	});
 
 	it("checks again on the next question after a failed check, and the agent is not left busy", async () => {
-		const backend = failing(new BackendError("openrouter", "request timed out after 10000ms"));
+		const inner = failing(new BackendError("openrouter", "request timed out after 10000ms"));
+		let probes = 0;
+		const backend: JevBackend = {
+			name: inner.name,
+			async judge(request) {
+				if (request.questions.some((question) => question.id === DECISION_MODEL_PROBE_QUESTION_ID)) probes += 1;
+				return inner.judge(request);
+			},
+		};
 		const agent = agentWith({ model: fauxModel([]), jev: { backend } });
 
 		await unavailable(agent.searchDocuments("first question"));
 		await unavailable(agent.searchDocuments("second question"));
 
-		expect(backend.calls).toBe(2);
+		expect(probes).toBe(2);
 	});
 
 	it("checks the decision model once per session, not on every question", async () => {

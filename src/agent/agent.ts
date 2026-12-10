@@ -2675,30 +2675,25 @@ export class AutoRAGAgent {
 		this.activeRun = true;
 		// Progress is up the moment the question is submitted, before any network call.
 		this.searchProgress.begin(trimmedQuery);
-		// The decision model is required: the first question of a session checks
-		// that it answers, and a session whose decision model cannot fails here,
-		// before any model call, with `decision-model-unavailable`.
-		let decisionModel: DecisionModelStatus | undefined;
 		// The check is kept per session: the bound pi session in the TUI (so `/new` checks again), else this agent.
 		const decisionSession = this.boundPiRuntime?.session.sessionId ?? UNBOUND_DECISION_SESSION;
-		if (!conversational && this.decisionModelCheckedSession !== decisionSession) {
-			try {
-				decisionModel = await this.searchProgress.step(
-					"decision-model",
-					"Checking the decision model",
-					() => this.decisionModels.check(),
-					(status) =>
-						status.fallbackFrom === undefined
-							? describeDecisionModel(status)
-							: `sLLM fallback ${describeDecisionModel(status)} (Jev: ${status.fallbackFrom.reason})`,
-				);
-			} catch (error) {
-				this.searchProgress.end();
-				this.activeRun = false;
-				throw error;
-			}
-			this.decisionModelCheckedSession = decisionSession;
-		}
+		const probeOutcome =
+			!conversational && this.decisionModelCheckedSession !== decisionSession
+				? this.searchProgress
+						.step(
+							"decision-model",
+							"Checking the decision model",
+							() => this.decisionModels.check(),
+							(status) =>
+								status.fallbackFrom === undefined
+									? describeDecisionModel(status)
+									: `sLLM fallback ${describeDecisionModel(status)} (Jev: ${status.fallbackFrom.reason})`,
+						)
+						.then(
+							(status): { readonly status: DecisionModelStatus } => ({ status }),
+							(error: unknown): { readonly error: unknown } => ({ error }),
+						)
+				: undefined;
 		this.toolBurstGuard.reset();
 		this.retrievalTrace = [];
 		// A conversation keeps one evidence ledger for its whole life: the transcript still shows the earlier
@@ -2720,24 +2715,6 @@ export class AutoRAGAgent {
 		if (this.boundPiRuntime === undefined) this.memoryMessages = [];
 		this.routingDiagnostics = [];
 		this.revisionSession = undefined;
-		if (decisionModel !== undefined) {
-			this.routingDiagnostics.push({
-				code: "decision-model-checked",
-				severity: "info",
-				message: `Decision model answered the session check: ${describeDecisionModel(decisionModel)}.`,
-				source: "jev",
-			});
-			const jev = decisionModel.fallbackFrom;
-			if (jev !== undefined) {
-				const target = [jev.backend, jev.model].filter((part) => part !== undefined).join(" / ");
-				this.routingDiagnostics.push({
-					code: "decision-model-fallback",
-					severity: "warning",
-					message: `Jev${target === "" ? "" : ` (${target})`} is unavailable (${jev.reason}): ${jev.detail} This session decides with the sLLM fallback ${describeDecisionModel(decisionModel)}, whose probabilities are less calibrated than Jev's.`,
-					source: "jev",
-				});
-			}
-		}
 		this.lastQuery = trimmedQuery;
 		// A run that owns no TUI session is its own conversation. In the TUI the log is the session's and is fed
 		// as the user types, so a follow-up or a steer is never missing and a phase prompt is never in it.
@@ -2857,7 +2834,14 @@ export class AutoRAGAgent {
 					if (turnText !== undefined) captured = await this.deriveAnswer(turnText);
 					return;
 				}
-				const plan = await this.planQuery(trimmedQuery, resolved, planAbort.signal, routeOverride);
+				const plan = await this.planQuery(
+					trimmedQuery,
+					resolved,
+					planAbort.signal,
+					routeOverride,
+					probeOutcome,
+					decisionSession,
+				);
 				if (plan.route === "config" && plan.selfConfigSkill !== undefined && this.selfConfig !== undefined) {
 					// Self-configuration: no retrieval and no fast answer. The model
 					// gets the full setup skill and edits the config itself, then
@@ -3480,6 +3464,8 @@ export class AutoRAGAgent {
 		},
 		signal: AbortSignal,
 		routeOverride?: QueryRoute,
+		probeOutcome?: Promise<{ readonly status: DecisionModelStatus } | { readonly error: unknown }>,
+		decisionSession?: string,
 	): Promise<{
 		readonly route: QueryRoute;
 		readonly queries: readonly string[];
@@ -3490,6 +3476,31 @@ export class AutoRAGAgent {
 		readonly organizeSkill?: PackagedAgentSkill;
 	}> {
 		const judge = this.jevJudge;
+		let probeSettled = false;
+		const settleProbe = async (): Promise<void> => {
+			if (probeOutcome === undefined || probeSettled) return;
+			probeSettled = true;
+			const outcome = await probeOutcome;
+			if ("error" in outcome) throw outcome.error;
+			this.routingDiagnostics.push({
+				code: "decision-model-checked",
+				severity: "info",
+				message: `Decision model answered the session check: ${describeDecisionModel(outcome.status)}.`,
+				source: "jev",
+			});
+			const jev = outcome.status.fallbackFrom;
+			if (jev !== undefined) {
+				const target = [jev.backend, jev.model].filter((part) => part !== undefined).join(" / ");
+				this.routingDiagnostics.push({
+					code: "decision-model-fallback",
+					severity: "warning",
+					message: `Jev${target === "" ? "" : ` (${target})`} is unavailable (${jev.reason}): ${jev.detail} This session decides with the sLLM fallback ${describeDecisionModel(outcome.status)}, whose probabilities are less calibrated than Jev's.`,
+					source: "jev",
+				});
+			}
+			if (decisionSession !== undefined) this.decisionModelCheckedSession = decisionSession;
+		};
+		if (this.decisionModels.fallbackConfigured) await settleProbe();
 		// When the caller explicitly chose a route (e.g. an explicit Find / Summarize / Organize / Automate mode),
 		// bypass Jev's initial branch classification and take that route directly.
 		let route: QueryRoute;
@@ -3522,13 +3533,14 @@ export class AutoRAGAgent {
 			route = explicitRoute;
 			if (route === "local") {
 				selectionOutcome = startSelection();
-				const decomp = await this.searchProgress.step(
+				const decomp = this.searchProgress.step(
 					"route",
 					"Planning search queries",
 					() => shouldDecomposeQuery(judge, query),
 					() => route,
 				);
-				decomposeWanted = decomp.decompose;
+				await settleProbe();
+				decomposeWanted = (await decomp).decompose;
 			} else {
 				await this.searchProgress.step(
 					"route",
@@ -3536,6 +3548,7 @@ export class AutoRAGAgent {
 					async () => route,
 					(routed) => routed,
 				);
+				await settleProbe();
 			}
 		} else {
 			const routing = this.searchProgress.step(
@@ -3549,6 +3562,7 @@ export class AutoRAGAgent {
 			// captured here so a failure that lands before it is read cannot surface as an unhandled rejection.
 			selectionOutcome = startSelection();
 			const decision = await routing;
+			await settleProbe();
 			if (decision.fallbackReason !== undefined) {
 				this.routingDiagnostics.push({
 					code: "query-route-fallback",
