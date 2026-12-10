@@ -56,12 +56,16 @@ export async function readZipXmlTextParts(
 	for (const part of await readZipXmlFiles(bytes, pathPattern)) {
 		const chunks = extractTextFromXml(part.xml);
 		total += chunks.length;
-		if (total > MAX_TEXT_CHUNKS) {
-			throw new Error(`archive text chunk count exceeds limit of ${MAX_TEXT_CHUNKS}`);
-		}
+		assertTextChunkBudget(total);
 		parts.push({ name: part.name, chunks });
 	}
 	return parts;
+}
+
+export function assertTextChunkBudget(total: number): void {
+	if (total > MAX_TEXT_CHUNKS) {
+		throw new Error(`archive text chunk count exceeds limit of ${MAX_TEXT_CHUNKS}`);
+	}
 }
 
 export async function readZipXmlText(bytes: Uint8Array, pathPattern: RegExp): Promise<string[]> {

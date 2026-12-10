@@ -183,15 +183,17 @@ function escapeXml(value: string): string {
 		.replaceAll("'", "&apos;");
 }
 
+type DeckSlide = string | { readonly shapes: string; readonly outside?: string };
+
 /**
  * A PPTX with real slide order. `slides[i]` lives in `ppt/slides/slide{fileNumber}.xml`; `order` lists file
  * numbers in presentation order (so a reordered deck has a file number that differs from its slide number),
  * and `notes[fileNumber]` attaches a speaker note through the slide's relationships.
  */
 export async function createDeckPptxFixture(options: {
-	readonly slides: Readonly<Record<number, string>>;
+	readonly slides: Readonly<Record<number, DeckSlide>>;
 	readonly order: readonly number[];
-	readonly notes?: Readonly<Record<number, string>>;
+	readonly notes?: Readonly<Record<number, DeckSlide>>;
 }): Promise<Buffer> {
 	const zip = new JSZip();
 	zip.file(
@@ -220,9 +222,9 @@ export async function createDeckPptxFixture(options: {
 			)
 			.join("")}</Relationships>`),
 	);
-	const text = (value: string) =>
-		`<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>${escapeXml(value)}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld>`;
-	const wrap = (tag: string, value: string) =>
+	const text = (value: DeckSlide) =>
+		`<p:cSld><p:spTree>${typeof value === "string" ? `<p:sp><p:txBody><a:p><a:r><a:t>${escapeXml(value)}</a:t></a:r></a:p></p:txBody></p:sp>` : value.shapes}</p:spTree></p:cSld>${typeof value === "string" ? "" : (value.outside ?? "")}`;
+	const wrap = (tag: string, value: DeckSlide) =>
 		`<?xml version="1.0" encoding="UTF-8"?><p:${tag} xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${text(value)}</p:${tag}>`;
 	for (const [file, value] of Object.entries(options.slides)) {
 		zip.file(`ppt/slides/slide${file}.xml`, wrap("sld", value));

@@ -1,9 +1,10 @@
 import { XMLParser } from "fast-xml-parser";
 import { ParseError } from "./errors.ts";
 import { joinPages, type PageMarkdownInput } from "./pages.ts";
+import { renderSlide } from "./pptx-render.ts";
 import { normalizeMarkdown } from "./text.ts";
 import { type ParseInput, type ParseOutput, Parser } from "./types.ts";
-import { readZipXmlFiles, readZipXmlText, readZipXmlTextParts } from "./xml-text.ts";
+import { assertTextChunkBudget, readZipXmlFiles, readZipXmlText } from "./xml-text.ts";
 
 const xml = new XMLParser({ ignoreAttributes: false, parseTagValue: false, trimValues: true });
 
@@ -86,7 +87,7 @@ async function slideOrder(
 export class PptxParser extends Parser {
 	readonly name = "pptx";
 	readonly extensions = [".pptx"] as const;
-	override readonly version = "2";
+	override readonly version = "3";
 
 	async parse(input: ParseInput): Promise<ParseOutput> {
 		try {
@@ -96,23 +97,23 @@ export class PptxParser extends Parser {
 				const markdown = normalizeMarkdown(chunks.filter((chunk) => chunk.trim().length > 0).join("\n\n"));
 				return { markdown, metadata: { parser: this.name } };
 			}
-			const texts = new Map(
-				(await readZipXmlTextParts(input.bytes, SLIDE_AND_NOTES)).map((part) => [part.name, part.chunks]),
+			const sources = new Map(
+				(await readZipXmlFiles(input.bytes, SLIDE_AND_NOTES)).map((part) => [part.name, part.xml]),
 			);
 			const slides: PageMarkdownInput[] = [];
+			let textChunks = 0;
 			for (const { slide, notes } of order) {
-				const chunks = texts.get(slide);
-				if (chunks === undefined) continue;
-				const own = [...chunks, ...(notes === undefined ? [] : (texts.get(notes) ?? []))];
-				slides.push({
-					page: slides.length + 1,
-					markdown: normalizeMarkdown(
-						own
-							.map((chunk) => chunk.trim())
-							.filter((chunk) => chunk.length > 0)
-							.join("\n\n"),
-					),
-				});
+				const source = sources.get(slide);
+				if (source === undefined) continue;
+				const blocks: string[] = [];
+				for (const part of [source, notes === undefined ? undefined : sources.get(notes)]) {
+					if (part === undefined) continue;
+					const rendered = renderSlide(part);
+					textChunks += rendered.textChunks;
+					assertTextChunkBudget(textChunks);
+					blocks.push(...rendered.blocks);
+				}
+				slides.push({ page: slides.length + 1, markdown: normalizeMarkdown(blocks.join("\n\n")) });
 			}
 			const joined = joinPages(slides, "layout", slides.length);
 			return {
