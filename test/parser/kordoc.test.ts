@@ -79,7 +79,7 @@ describe("KordocParser structure fidelity", () => {
 
 	it("runs on kordoc >= 4.25.37 and preserves per-page PDF text", async () => {
 		const parser = new KordocParser();
-		const match = /^(\d+)\.(\d+)\.(\d+)\+pages1$/.exec(parser.version);
+		const match = /^(\d+)\.(\d+)\.(\d+)\+pages1\+rows1$/.exec(parser.version);
 		expect(match, `unexpected KordocParser version: ${parser.version}`).not.toBeNull();
 		const [, major, minor, patch] = match!.map(Number);
 		const isAtLeast42537 = major > 4 || (major === 4 && (minor > 25 || (minor === 25 && patch >= 37)));

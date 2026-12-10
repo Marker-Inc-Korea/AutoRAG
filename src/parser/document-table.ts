@@ -1,0 +1,229 @@
+import type { ParsedPages } from "./pages.ts";
+import {
+	type CellKind,
+	classifyText,
+	renderDocumentTable,
+	type SheetCell,
+	type SheetGrid,
+	type SheetMerge,
+} from "./spreadsheet-render.ts";
+
+const TABLE_START = /^\s*<table\b/i;
+const TABLE_END = /<\/table>/i;
+const TABLE_OPEN_ANY = /<table\b/gi;
+const TABLE_CLOSE_ANY = /<\/table>/gi;
+const ROW = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+const CELL = /<(td|th)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+const SYMBOL = /^(?:[○●◎◯△▲▽▼×✕✖✓✔★☆◆◇■□]|[OXox]|-|–|—)(?:\*{1,3}|\d{1,2}\)|[a-z]\))?$/u;
+const MAX_CAPTION_LINE_CHARS = 80;
+const MAX_EXTRA_HEADER_ROWS = 2;
+const MAX_SPAN = 1_000;
+const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+
+export interface DocumentTablesResult {
+	readonly markdown: string;
+	readonly remapPages: (pages: ParsedPages) => ParsedPages;
+}
+
+interface ParsedCell {
+	readonly text: string;
+	readonly header: boolean;
+	readonly rowspan: number;
+	readonly colspan: number;
+}
+
+interface ParsedTable {
+	readonly grid: SheetGrid;
+	readonly rowLines: readonly number[];
+	readonly headerRows: number;
+}
+
+export function cellKind(text: string): CellKind {
+	return SYMBOL.test(text.trim()) ? "symbol" : classifyText(text);
+}
+
+export function renderDocumentTables(markdown: string): DocumentTablesResult {
+	const lines = markdown.split("\n");
+	const output: string[] = [];
+	const startOf: number[] = [];
+	const endOf: number[] = [];
+	let index = 0;
+	while (index < lines.length) {
+		const line = lines[index] as string;
+		const end = TABLE_START.test(line) ? findTableEnd(lines, index) : -1;
+		const table = end === -1 ? undefined : parseTable(lines, index, end);
+		const rendered = table === undefined ? [] : renderTable(table, captionBefore(lines, index));
+		if (end === -1 || table === undefined || rendered.length === 0) {
+			startOf[index] = output.length;
+			endOf[index] = output.length;
+			output.push(line);
+			index++;
+			continue;
+		}
+		const blockStart = output.length;
+		const rowOutput = new Map<number, { readonly first: number; readonly last: number }>();
+		for (const row of rendered) {
+			const first = output.length;
+			output.push(...row.lines);
+			rowOutput.set(row.row, { first, last: output.length - 1 });
+		}
+		const blockEnd = output.length - 1;
+		for (let line = index; line <= end; line++) {
+			startOf[line] = blockStart;
+			endOf[line] = blockStart;
+		}
+		let lastRendered = blockStart;
+		for (const [row, line] of table.rowLines.entries()) {
+			const placed = rowOutput.get(row);
+			if (placed === undefined) {
+				startOf[line] = Math.min(lastRendered + (row >= table.headerRows ? 1 : 0), blockEnd);
+				endOf[line] = lastRendered;
+				continue;
+			}
+			startOf[line] = placed.first;
+			endOf[line] = placed.last;
+			lastRendered = placed.last;
+		}
+		startOf[end] = blockEnd;
+		endOf[end] = blockEnd;
+		index = end + 1;
+	}
+	return {
+		markdown: output.join("\n"),
+		remapPages: (pages) => ({
+			...pages,
+			spans: pages.spans.map((span) => {
+				const lineStart = (startOf[span.lineStart - 1] ?? span.lineStart - 1) + 1;
+				const lineEnd = (endOf[span.lineEnd - 1] ?? span.lineEnd - 1) + 1;
+				return { ...span, lineStart, lineEnd: Math.max(lineStart, lineEnd) };
+			}),
+		}),
+	};
+}
+
+function findTableEnd(lines: readonly string[], start: number): number {
+	let depth = 0;
+	for (let line = start; line < lines.length; line++) {
+		const text = lines[line] as string;
+		depth += (text.match(TABLE_OPEN_ANY) ?? []).length - (text.match(TABLE_CLOSE_ANY) ?? []).length;
+		if (depth <= 0) return line;
+	}
+	return -1;
+}
+
+function parseTable(lines: readonly string[], start: number, end: number): ParsedTable | undefined {
+	const block = lines.slice(start, end + 1).join("\n");
+	if ((block.match(TABLE_OPEN_ANY) ?? []).length !== 1) return undefined;
+	const rows: ParsedCell[][] = [];
+	const rowLines: number[] = [];
+	for (let line = start; line <= end; line++) {
+		for (const match of (lines[line] as string).matchAll(ROW)) {
+			rows.push(parseCells(match[1] as string));
+			rowLines.push(line);
+		}
+	}
+	if (rows.length === 0) return undefined;
+	const cells: (SheetCell | undefined)[][] = rows.map(() => []);
+	const merges: SheetMerge[] = [];
+	const taken = new Set<string>();
+	for (const [row, parsedRow] of rows.entries()) {
+		let col = 0;
+		for (const cell of parsedRow) {
+			while (taken.has(`${row}:${col}`)) col++;
+			(cells[row] as (SheetCell | undefined)[])[col] = { text: cell.text, kind: cellKind(cell.text) };
+			const bottom = Math.min(row + cell.rowspan, rows.length) - 1;
+			const right = col + cell.colspan - 1;
+			if (bottom > row || right > col) merges.push({ top: row, left: col, bottom, right });
+			for (let r = row; r <= bottom; r++) for (let c = col; c <= right; c++) taken.add(`${r}:${c}`);
+			col = right + 1;
+		}
+	}
+	const grid: SheetGrid = { name: "", rows: cells, merges };
+	return { grid, rowLines, headerRows: headerRowCount(rows, cells) };
+}
+
+function parseCells(rowHtml: string): ParsedCell[] {
+	const cells: ParsedCell[] = [];
+	for (const match of rowHtml.matchAll(CELL)) {
+		const attributes = match[2] as string;
+		cells.push({
+			text: cellText(match[3] as string),
+			header: (match[1] as string).toLowerCase() === "th",
+			rowspan: span(attributes, "rowspan"),
+			colspan: span(attributes, "colspan"),
+		});
+	}
+	return cells;
+}
+
+function span(attributes: string, name: string): number {
+	const value = Number(new RegExp(`${name}\\s*=\\s*["']?(\\d+)`, "i").exec(attributes)?.[1] ?? 1);
+	return Number.isFinite(value) && value >= 1 ? Math.min(value, MAX_SPAN) : 1;
+}
+
+function cellText(html: string): string {
+	return html
+		.replace(/(\p{Script=Hangul})\s*<br\s*\/?>\s*(?=\p{Script=Hangul})/gu, "$1")
+		.replace(/<br\s*\/?>/gi, " ")
+		.replace(/<[^>]+>/g, "")
+		.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, body: string) => decodeEntity(entity, body))
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+function decodeEntity(entity: string, body: string): string {
+	if (body.startsWith("#x") || body.startsWith("#X")) return String.fromCodePoint(Number.parseInt(body.slice(2), 16));
+	if (body.startsWith("#")) return String.fromCodePoint(Number.parseInt(body.slice(1), 10));
+	return ENTITIES[body.toLowerCase()] ?? entity;
+}
+
+function headerRowCount(rows: readonly ParsedCell[][], cells: readonly (SheetCell | undefined)[][]): number {
+	let count = 0;
+	while (count < rows.length && isHeaderOnly(rows[count] as ParsedCell[])) count++;
+	if (count === 0) return 0;
+	const symbolRow = cells.findIndex((row, index) => index >= count && symbolCount(row) >= 2);
+	if (symbolRow === -1) return count;
+	let extra = 0;
+	while (extra < MAX_EXTRA_HEADER_ROWS && count < symbolRow && isTextRow(cells[count] ?? [])) {
+		count++;
+		extra++;
+	}
+	return count;
+}
+
+function isHeaderOnly(row: readonly ParsedCell[]): boolean {
+	return row.length > 0 && row.every((cell) => cell.header);
+}
+
+function symbolCount(row: readonly (SheetCell | undefined)[]): number {
+	return row.filter((cell) => cell?.kind === "symbol").length;
+}
+
+function isTextRow(row: readonly (SheetCell | undefined)[]): boolean {
+	const filled = row.filter((cell): cell is SheetCell => cell !== undefined && cell.text !== "");
+	return filled.length > 0 && filled.every((cell) => cell.kind === "text");
+}
+
+function renderTable(table: ParsedTable, caption: string | undefined) {
+	return renderDocumentTable(table.grid, {
+		...(caption === undefined ? {} : { caption }),
+		...(table.headerRows > 0 ? { headerRows: table.headerRows } : {}),
+	});
+}
+
+function captionBefore(lines: readonly string[], tableStart: number): string | undefined {
+	for (let line = tableStart - 1; line >= 0 && line >= tableStart - 3; line--) {
+		const text = (lines[line] as string).trim();
+		if (text === "") continue;
+		if (TABLE_END.test(text) || text.startsWith("|") || text.startsWith("<")) return undefined;
+		const caption = text
+			.replace(/^#{1,6}\s+/, "")
+			.replace(/^[-*•]\s+/, "")
+			.replace(/\\([\\`*_{}[\]()#+\-.!~|>])/g, "$1")
+			.replace(/\[/g, "(")
+			.replace(/\]/g, ")")
+			.trim();
+		return caption === "" || caption.length > MAX_CAPTION_LINE_CHARS ? undefined : caption;
+	}
+	return undefined;
+}

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { parse as kordocParse } from "kordoc";
+import { renderDocumentTables } from "./document-table.ts";
 import { ParseError } from "./errors.ts";
 import { alignPages, type PageMode } from "./pages.ts";
 import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
@@ -97,7 +98,7 @@ const defaultParse: KordocParseFn = async (bytes, options) => {
 
 export class KordocParser extends Parser {
 	readonly name = "kordoc";
-	readonly version = `${KORDOC_VERSION}+pages1`;
+	readonly version = `${KORDOC_VERSION}+pages1+rows1`;
 	readonly extensions: readonly string[];
 
 	readonly #parse: KordocParseFn;
@@ -133,9 +134,11 @@ export class KordocParser extends Parser {
 			message: warning.code ? `${warning.code}: ${warning.message}` : warning.message,
 		}));
 
-		const pages = kordocPages(result);
+		const aligned = kordocPages(result);
+		const tables = renderDocumentTables(result.markdown);
+		const pages = aligned === undefined ? undefined : tables.remapPages(aligned);
 		return {
-			markdown: result.markdown,
+			markdown: tables.markdown,
 			metadata: { parser: this.name, format: result.fileType ?? "unknown" },
 			...(pages === undefined ? {} : { pages }),
 			...(diagnostics.length > 0 ? { diagnostics } : {}),

@@ -268,7 +268,7 @@ describe("KordocParser page index", () => {
 	});
 
 	it("changes the parser version so existing mirrors re-parse and gain pages", () => {
-		expect(new KordocParser().version).toMatch(/\+pages1$/u);
+		expect(new KordocParser().version).toMatch(/\+pages1\+rows1$/u);
 		expect(new PptxParser().version).not.toBe("1");
 	});
 });
