@@ -875,4 +875,47 @@ describe("needs-ocr skips keep the visual channel", () => {
 		expect(loadVisualManifest(root, "/docs/scan.pdf")).toBeDefined();
 		expect(renderPages).toHaveBeenCalledTimes(1);
 	});
+
+	it("re-renders the visual mirror when a changed source skips as needs-ocr again", async () => {
+		writeFileSync(join(docs, "scan.pdf"), Buffer.from([1, 2, 3]));
+		const { visualParse, renderPages, extractFn } = visualMocks();
+		const parser = new NeedsOcrScanPdfParser();
+		const parseSpy = vi.spyOn(parser, "parse");
+		const registry = new ParserRegistry([parser]);
+
+		const first = await syncParsedMirrors({ root, searchPaths: [docs], registry, visualParse });
+		expect(first).toMatchObject({ written: 0, skipped: 1 });
+		expect(parseSpy).toHaveBeenCalledTimes(1);
+		expect(renderPages).toHaveBeenCalledTimes(1);
+		expect(extractFn).toHaveBeenCalledTimes(1);
+		const visualMirrorPath = parsedVisualOutputPath(root, "/docs/scan.pdf");
+		const manifestBefore = loadVisualManifest(root, "/docs/scan.pdf");
+		expect(manifestBefore).toBeDefined();
+
+		writeFileSync(join(docs, "scan.pdf"), Buffer.from([9, 8, 7, 6]));
+		renderPages.mockImplementation(async () => [fakeRenderedPage(1, "chart-v2")]);
+		extractFn.mockImplementation(async ({ page, image }) => ({
+			markdown: `Scanned totals on page ${page} (${Buffer.from(image.data).toString("utf8")}): Revenue = 51.7M`,
+			extractorKind: "vlm" as const,
+			extractorModel: "openrouter/google/gemini-3.5-flash-lite",
+		}));
+
+		const second = await syncParsedMirrors({ root, searchPaths: [docs], registry, visualParse });
+
+		expect(second).toMatchObject({ written: 0, skipped: 1, deleted: 0 });
+		expect(parseSpy).toHaveBeenCalledTimes(2);
+		const index = loadMirrorIndex(root);
+		expect(index.entries["/docs/scan.pdf"]).toBeUndefined();
+		expect(index.skipped?.["/docs/scan.pdf"]).toMatchObject({ reason: "needs-ocr" });
+		expect(renderPages).toHaveBeenCalledTimes(2);
+		expect(renderPages).toHaveBeenLastCalledWith(expect.objectContaining({ bytes: Buffer.from([9, 8, 7, 6]) }));
+		expect(extractFn).toHaveBeenCalledTimes(2);
+		const visualMarkdown = readFileSync(visualMirrorPath, "utf8");
+		expect(visualMarkdown).toContain("PNG:1:chart-v2");
+		expect(visualMarkdown).toContain("Revenue = 51.7M");
+		expect(visualMarkdown).not.toContain("Revenue = 48.2M");
+		const manifestAfter = loadVisualManifest(root, "/docs/scan.pdf");
+		expect(manifestAfter?.sourceVersion).not.toBe(manifestBefore?.sourceVersion);
+		expect(manifestAfter?.pages["1"]).toMatchObject({ visuallyRich: true, imageSha256: "sha:1:chart-v2" });
+	});
 });
