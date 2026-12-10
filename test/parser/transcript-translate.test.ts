@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTranscriptTranslator, TRANSCRIPT_TRANSLATION_MODEL } from "../../src/parser/transcript-translate.ts";
 
 interface CapturedRequest {
@@ -46,6 +46,30 @@ describe("createTranscriptTranslator", () => {
 			translation_options: { source_lang: "auto", target_lang: "Korean" },
 		});
 		expect(TRANSCRIPT_TRANSLATION_MODEL).toBe("qwen-mt-flash");
+	});
+
+	it("redacts secrets in the outbound request body when redaction is enabled", async () => {
+		vi.stubEnv("AUTORAG_REDACT_SECRETS", "1");
+		try {
+			const secret = `AKIA${"ABCD".repeat(4)}`;
+			const { fetchImpl, requests } = captureFetch(() => translationResponse("번역됨"));
+			const translate = createTranscriptTranslator({
+				baseUrl: "https://example.test/v1",
+				apiKey: "test-key",
+				targetLang: "Korean",
+				fetchImpl,
+			});
+
+			await translate(`회의에서 ${secret} 키를 공유했다`);
+
+			const body = JSON.parse(String(requests[0]!.init?.body)) as {
+				messages: { content: string }[];
+			};
+			expect(body.messages[0]!.content).not.toContain(secret);
+			expect(body.messages[0]!.content).toContain("[REDACTED:aws-access-token]");
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("normalizes a multi-line translation to a single line", async () => {

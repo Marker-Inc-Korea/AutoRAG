@@ -1,4 +1,5 @@
 import { normalizeBaseUrl } from "../cloud/config.ts";
+import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
 
 export const TRANSCRIPT_TRANSLATION_MODEL = "qwen-mt-flash";
 export const DEFAULT_TRANSLATION_HTTP_TIMEOUT_MS = 60_000;
@@ -19,6 +20,7 @@ export function createTranscriptTranslator(options: TranscriptTranslatorOptions)
 	const doFetch = options.fetchImpl ?? fetch;
 
 	return async (text: string, signal?: AbortSignal): Promise<string> => {
+		const outboundText = secretRedactionEnabled() ? redactSecrets(text) : text;
 		const timeoutSignal = AbortSignal.timeout(timeoutMs);
 		const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 		const response = await doFetch(`${baseUrl}/chat/completions`, {
@@ -29,7 +31,7 @@ export function createTranscriptTranslator(options: TranscriptTranslatorOptions)
 			},
 			body: JSON.stringify({
 				model: TRANSCRIPT_TRANSLATION_MODEL,
-				messages: [{ role: "user", content: text }],
+				messages: [{ role: "user", content: outboundText }],
 				stream: false,
 				translation_options: { source_lang: "auto", target_lang: options.targetLang },
 			}),
