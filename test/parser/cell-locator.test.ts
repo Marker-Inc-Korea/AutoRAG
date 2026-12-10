@@ -57,6 +57,40 @@ describe("locateCell periods", () => {
 		row(130, "출생아 수", "254,341", "60,979", "65,039"),
 		row(144, "사망자 수", "358,400", "84,611", "85,211"),
 	);
+	const dottedMonths = page(
+		line(100, ["2026.", 250], ["9", 270.5], ["2026.", 460], ["10", 483]),
+		line(112, ["증 감", 260], ["증감률", 330], ["증 감", 470], ["증감률", 540]),
+		line(
+			130,
+			["상용근로자", 80],
+			["16,924", 190],
+			["253", 260],
+			["1.5", 330],
+			["16,904", 400],
+			["287", 470],
+			["1.7", 540],
+		),
+		line(
+			144,
+			["임시근로자", 80],
+			["4,912", 190],
+			["-81", 260],
+			["-1.6", 330],
+			["4,903", 400],
+			["-107", 470],
+			["-2.1", 540],
+		),
+	);
+	const statement = page(
+		line(88, ["Three Months Ended", 225]),
+		line(100, ["June 28,", 190], ["September 28,", 260]),
+		line(112, ["2024", 190], ["2024", 260]),
+		row(130, "Research", "8,866", "7,765"),
+		line(144, ["Net sales", 80], ["$", 160], ["102,466", 190], ["$", 230], ["94,930", 260]),
+		line(158, ["Operating loss", 80], ["(321)", 190], ["(12.3)", 260]),
+	);
+	const temp = ["임시근로자"];
+	const ended = "Three Months Ended September";
 	cases(MONTHS_UNDER_YEARS, [
 		["follows the month the question names", "2026년 7월 첫째아는?", "63.4", first, "2026년p 7월 | 첫째아"],
 		["reads a year that spans one month", "2025년 9월 첫째아는?", "62.1", first, "2025년 9월 | 첫째아"],
@@ -95,6 +129,48 @@ describe("locateCell periods", () => {
 		["gives a bare month no year from the column beside it", "2025년 9월 취업자는?", "28,985", ["취업자"], NO],
 		["nor the year printed over its other neighbour", "2026년 9월 취업자는?", "28,985", ["취업자"], NO],
 		["and still reads it for a question without a year", "9월 취업자는?", "28,985", ["취업자"], "9월 | 취업자"],
+	]);
+	cases(dottedMonths, [
+		[
+			"reads a year, a dot and a month over its sub-columns",
+			"2026년 9월 임시근로자는?",
+			"4,912",
+			temp,
+			"2026. 9 | 임시근로자",
+		],
+		[
+			"takes the sub-column the question prints",
+			"2026년 9월 임시근로자 증감은?",
+			"-81",
+			temp,
+			"2026. 9 증 감 | 임시근로자",
+		],
+		["refuses that sub-column's value otherwise", "2026년 9월 임시근로자는?", "-81", temp, NO],
+		["refuses another year", "2025년 9월 임시근로자는?", "4,912", temp, NO],
+	]);
+	cases(statement, [
+		[
+			"reads a month and day over a year",
+			"Research, quarter to Sep. 28, 2024?",
+			"7,765",
+			["Research"],
+			`${ended} 28, 2024 | Research`,
+		],
+		["refuses the other date", "Research, quarter to Jun. 28, 2024?", "7,765", ["Research"], NO],
+		[
+			"leaves a lone currency sign out of a row",
+			`Net sales, ${ended} 28, 2024?`,
+			"94,930",
+			["Net sales"],
+			`${ended} 28, 2024 | Net sales`,
+		],
+		[
+			"reads a bracketed number",
+			`Operating loss, ${ended} 28, 2024?`,
+			"(12.3)",
+			["Operating loss"],
+			`${ended} 28, 2024 | Operating loss`,
+		],
 	]);
 	cases(page(line(70, ["2025년 시도별 인구동태", 300]), ...BY_MEASURE), [
 		["takes the caption's year without a header's", "2025년 부산 출생아 수는?", "1,426", busan, "출생아 수 | 부산"],

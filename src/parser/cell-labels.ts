@@ -7,6 +7,7 @@ export interface Periods {
 export const EMPTY_CELL = "-";
 const PERIOD_KINDS = ["years", "months", "quarters"] as const;
 const PARENTHETICAL = /\([^)]*\)/g;
+const MONTH_NAMES = "janfebmaraprmayjunjulaugsepoctnovdec";
 
 function foldSpelling(text: string): string {
 	return text
@@ -25,7 +26,9 @@ export function foldLabel(text: string): string {
 export function parseCellNumber(text: string): string | undefined {
 	const folded = foldLabel(text);
 	if (folded === EMPTY_CELL) return folded;
-	if (!/^[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?%?$/.test(folded) || /^(19|20)\d{2}$/.test(folded)) return undefined;
+	const bare = folded.replace(/^\(|\)$/g, "");
+	const spaced = /\d[.,]?\s+\d/.test(text);
+	if (spaced || !/^[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?%?$/.test(bare) || /^(19|20)\d{2}$/.test(bare)) return undefined;
 	return folded.replace(/[,%+]/g, "");
 }
 
@@ -39,7 +42,10 @@ export function parsePeriods(text: string): Periods {
 		years: collect(/(?<!\d)(?:((?:19|20)\d{2})|'(\d{2}))(?!\d)/g, ([, full, short]) =>
 			full ? Number(full) : Number(short) + (Number(short) < 50 ? 2000 : 1900),
 		),
-		months: collect(/(?<!\d)(1[0-2]|0?[1-9])\s*월/g, ([, month]) => Number(month)),
+		months: collect(
+			/(?<!\d)(1[0-2]|0?[1-9])\s*월|(?:19|20)\d{2}\s*\.\s*(1[0-2]|0?[1-9])(?!\d|\.\d)|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b/g,
+			([, korean, dotted, english]) => (english ? MONTH_NAMES.indexOf(english) / 3 + 1 : Number(korean ?? dotted)),
+		),
 		quarters: collect(/(?<!\d)([1-4])\s*(?:\/\s*4|분기)|(?<![a-z])q\s*([1-4])(?!\d)/g, ([, korean, latin]) =>
 			Number(korean ?? latin),
 		),
@@ -69,6 +75,7 @@ export function mentions(label: string, identifier: string): boolean {
 
 export function labelWords(label: string): string[] {
 	return label
+		.replace(/(?<!\S)([가-힣])\s+(?=[가-힣](?!\S))/g, "$1")
 		.split(/\s+/)
 		.map(foldLabel)
 		.filter((word) => /[\p{L}\p{N}]{2}/u.test(word));

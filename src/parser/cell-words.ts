@@ -52,7 +52,10 @@ function parseBboxXhtml(xhtml: string): PageWords | undefined {
 	const words: PageWord[] = [];
 	for (const match of xhtml.matchAll(/<word\b([^>]*)>([^<]*)<\/word>/g)) {
 		const [, tag = "", raw = ""] = match;
-		const text = raw.replace(/&(lt|gt|quot|apos|amp);/g, (_, name: string) => ENTITIES[name] ?? "").trim();
+		const text = raw
+			.replace(/&(lt|gt|quot|apos|amp);/g, (_, name: string) => ENTITIES[name] ?? "")
+			.replace(/\p{Cc}/gu, "")
+			.trim();
 		const box = {
 			x0: attribute(tag, "xMin"),
 			y0: attribute(tag, "yMin"),
