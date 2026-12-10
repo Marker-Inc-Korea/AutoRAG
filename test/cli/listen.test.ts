@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { AutoRAGRefreshResult } from "../../src/agent/agent.ts";
 import {
 	assertOutUnderSearchPath,
 	type ListenAgentFactory,
@@ -31,6 +32,7 @@ function emptyConfigPath(): string {
 
 const noopAgentFactory: ListenAgentFactory = () => ({
 	startWatchRefresh: () => ({ trigger: () => {}, stop: () => {} }),
+	refresh: async () => ({}) as unknown as AutoRAGRefreshResult,
 });
 
 function makeCtx(flags: CommandContext["flags"]): { ctx: CommandContext; stderr: string[] } {
@@ -363,6 +365,10 @@ describe("listen built-in indexing", () => {
 					debounceValues.push(options?.debounceMs);
 					return { trigger: () => events.push("trigger"), stop: () => events.push("stop") };
 				},
+				refresh: async () => {
+					events.push("refresh");
+					return {} as unknown as AutoRAGRefreshResult;
+				},
 			});
 			const stdout: string[] = [];
 			const { ctx } = makeCtx({
@@ -373,9 +379,58 @@ describe("listen built-in indexing", () => {
 			ctx.json = true;
 			ctx.stdout = (line) => stdout.push(line);
 			expect(await runListenWithAgentFactory(ctx, createAgent)).toBe(1);
-			expect(events).toEqual(["start", "trigger", "stop"]);
+			expect(events).toEqual(["start", "trigger", "refresh", "stop"]);
 			expect(debounceValues).toEqual([1500]);
 			expect(JSON.parse(stdout[0]!).index).toBe(true);
+		} finally {
+			restore();
+		}
+	});
+
+	it("surfaces a final refresh error verbatim without changing the exit code", async () => {
+		const { dir, configPath, restore } = makeSpawnFailureSetup();
+		try {
+			const events: string[] = [];
+			const createAgent: ListenAgentFactory = () => ({
+				startWatchRefresh: () => ({ trigger: () => {}, stop: () => events.push("stop") }),
+				refresh: async () => {
+					events.push("refresh");
+					throw new Error("minsync sync failed: disk full");
+				},
+			});
+			const { ctx, stderr } = makeCtx({
+				out: join(dir, "transcript.md"),
+				file: join(dir, "recording.m4a"),
+				config: configPath,
+			});
+			expect(await runListenWithAgentFactory(ctx, createAgent)).toBe(1);
+			expect(events).toEqual(["refresh", "stop"]);
+			expect(stderr.join("\n")).toContain("minsync sync failed: disk full");
+			expect(stderr.join("\n")).toContain("ENOENT");
+		} finally {
+			restore();
+		}
+	});
+
+	it("--no-index skips the final refresh entirely", async () => {
+		const { dir, configPath, restore } = makeSpawnFailureSetup();
+		try {
+			let refreshCalls = 0;
+			const createAgent: ListenAgentFactory = () => ({
+				startWatchRefresh: () => ({ trigger: () => {}, stop: () => {} }),
+				refresh: async () => {
+					refreshCalls += 1;
+					return {} as unknown as AutoRAGRefreshResult;
+				},
+			});
+			const { ctx } = makeCtx({
+				out: join(dir, "transcript.md"),
+				file: join(dir, "recording.m4a"),
+				config: configPath,
+				"no-index": true,
+			});
+			expect(await runListenWithAgentFactory(ctx, createAgent)).toBe(1);
+			expect(refreshCalls).toBe(0);
 		} finally {
 			restore();
 		}

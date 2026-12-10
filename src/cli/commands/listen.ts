@@ -35,7 +35,7 @@ const MAX_SEGMENT_SEC = 60;
 const CHILD_EXIT_TIMEOUT_MS = 5000;
 const INDEX_DEBOUNCE_MS = 1500;
 
-export type ListenAgentFactory = (config: CliConfig) => Pick<AutoRAGAgent, "startWatchRefresh">;
+export type ListenAgentFactory = (config: CliConfig) => Pick<AutoRAGAgent, "startWatchRefresh" | "refresh">;
 
 function requirePathFlag(ctx: CommandContext, name: string): string {
 	const value = ctx.flags[name];
@@ -166,6 +166,7 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 	let segmentDir: string | undefined;
 	let child: ChildProcess | undefined;
 	let watchHandle: AutoRAGWatchRefreshHandle | undefined;
+	let agent: ReturnType<ListenAgentFactory> | undefined;
 	let session: RealtimeSession | undefined;
 	try {
 		const outFlag = requirePathFlag(ctx, "out");
@@ -199,7 +200,7 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 
 		const indexing = ctx.flags["no-index"] !== true;
 		if (indexing) {
-			const agent = createAgent(config);
+			agent = createAgent(config);
 			watchHandle = agent.startWatchRefresh({ debounceMs: INDEX_DEBOUNCE_MS });
 			watchHandle.trigger();
 		}
@@ -363,6 +364,13 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 	} finally {
 		stop.dispose();
 		session?.close();
+		if (agent !== undefined) {
+			try {
+				await agent.refresh();
+			} catch (error) {
+				ctx.stderr(`listen final index refresh failed: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
 		watchHandle?.stop();
 		if (child !== undefined) {
 			child.kill("SIGTERM");
