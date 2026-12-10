@@ -17,7 +17,7 @@ export interface CsvParserOptions {
 export class CsvParser extends Parser {
 	readonly name = "csv";
 	readonly extensions = DELIMITED_EXTENSIONS;
-	readonly version = "2";
+	readonly version = "3";
 	readonly #maxRows: number;
 
 	constructor(options: CsvParserOptions = {}) {
@@ -115,11 +115,15 @@ function nextBoundary(text: string, from: number, delimiter: string): number {
 
 function sniffDelimiter(text: string): string {
 	const lines = leadingLines(text);
+	const firstDelimitedLine = lines.findIndex((line) =>
+		CSV_DELIMITERS.some((candidate) => countOutsideQuotes(line, candidate) > 0),
+	);
+	if (firstDelimitedLine === -1) return CSV_DELIMITERS[0];
 	let best: string = CSV_DELIMITERS[0];
 	let bestScore = 0;
 	for (const candidate of CSV_DELIMITERS) {
 		const counts = lines.map((line) => countOutsideQuotes(line, candidate));
-		const first = counts[0] ?? 0;
+		const first = counts[firstDelimitedLine] ?? 0;
 		if (first === 0) continue;
 		const score = counts.filter((count) => count === first).length;
 		if (score > bestScore) {

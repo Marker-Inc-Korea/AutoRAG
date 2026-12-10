@@ -82,6 +82,13 @@ describe("CsvParser keeps every value next to its labels", () => {
 		expect(markdown).not.toContain("sep=");
 	});
 
+	it("detects semicolons after a standalone title and keeps decimal commas intact", async () => {
+		const content = "Report 2026\nItem;Rate;Qty\nBolt;1,5;100\n";
+		const { markdown } = await parse("/docs/report.csv", content);
+
+		expect(lineContaining(markdown, "Bolt")).toBe("[report!A3:C3 · Report 2026] Bolt | 1,5 | 100");
+	});
+
 	it("splits tables stacked in one CSV and labels each with its own title and header", async () => {
 		const { markdown } = await parse("/docs/출장.csv", createStackedCsv());
 
