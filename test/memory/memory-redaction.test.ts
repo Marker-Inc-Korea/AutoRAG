@@ -116,6 +116,18 @@ describe("RetrievalMemory save with PII masking", () => {
 		expect(readFileSync(storagePath, "utf-8")).not.toContain(RRN);
 	});
 
+	it("follows the secret switch too, so memory.json matches what the other boundaries store", () => {
+		const key = `AKIA${"WXYZ".repeat(4)}`;
+		configureSecretRedaction({ redact: true });
+		const memory = new RetrievalMemory({ storagePath });
+		memory.load();
+		memory.recordJudgedEvidence([{ ...judged, excerpt: `rotate ${key} for ${RRN}` }]);
+		memory.save();
+		const file = readFileSync(storagePath, "utf-8");
+		expect(file).not.toContain(key);
+		expect(file).toContain(RRN);
+	});
+
 	it("masks records written before masking was turned on at the next save", () => {
 		const before = new RetrievalMemory({ storagePath });
 		before.load();
