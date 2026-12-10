@@ -322,3 +322,101 @@ describe("locateCell row and caption labels", () => {
 		});
 	});
 });
+
+describe("locateCell table structure", () => {
+	const ABSTAIN = { found: false, reason: "no-cell-matches-names" };
+	const MONTHS = [
+		line(112, ["7월", 260], ["8월", 330]),
+		line(130, ["첫째아", 80], ["62.1", 260], ["63.4", 330]),
+		line(144, ["둘째아", 80], ["30.2", 260], ["29.9", 330]),
+	];
+
+	it("keeps two numbers as two cells however close they are set", () => {
+		const dense = page(
+			line(112, ["7월", 260], ["8월", 283]),
+			line(130, ["첫째아", 80], ["62.1", 260], ["63.4", 283]),
+			line(144, ["둘째아", 80], ["30.2", 260], ["29.9", 283]),
+		);
+		const located = locateCell(dense, propose("63.4", ["첫째아"]), "8월 첫째아 구성비는?");
+		expect(located.found && located.columnLabel).toBe("8월");
+		expect(locateCell(dense, propose("63.4", ["첫째아"]), "7월 첫째아 구성비는?")).toEqual(ABSTAIN);
+	});
+
+	it("does not take a sentence that quotes numbers, or a page number, for a table row", () => {
+		const withProse = page(
+			...MONTHS,
+			line(
+				170,
+				["전월보다", 80],
+				["1.3", 130],
+				["0.4", 160],
+				["포인트", 200],
+				["올라", 250],
+				["가장", 300],
+				["높다", 350],
+			),
+			line(800, ["-", 280], ["7", 297], ["-", 314]),
+		);
+		const notOnPage = { found: false, reason: "value-not-on-page" };
+		expect(locateCell(withProse, propose("0.4", ["전월보다"]), "8월 전월보다 얼마나 올랐나?")).toEqual(notOnPage);
+		expect(locateCell(withProse, propose("7", ["첫째아"]), "8월 첫째아 구성비는?")).toEqual(notOnPage);
+		expect(locateCell(withProse, propose("63.4", ["첫째아"]), "8월 첫째아 구성비는?").found).toBe(true);
+	});
+
+	it("abstains when two columns under one header both satisfy the names", () => {
+		const bySex = page(
+			line(98, ["구성비", 295]),
+			line(112, ["남자", 260], ["여자", 330]),
+			line(130, ["첫째아", 80], ["63.4", 260], ["63.4", 330]),
+			line(144, ["둘째아", 80], ["30.2", 260], ["29.9", 330]),
+		);
+		expect(locateCell(bySex, propose("63.4", ["첫째아", "구성비"]), "첫째아 구성비는?")).toEqual({
+			found: false,
+			reason: "ambiguous-cells",
+		});
+		const named = locateCell(bySex, propose("63.4", ["첫째아", "여자"]), "여자 첫째아 구성비는?");
+		expect(named.found && named.columnLabel).toBe("구성비 여자");
+	});
+
+	it("lets a bottom header set off-centre head only its own column", () => {
+		const offCentre = page(line(112, ["7월", 281], ["8월", 351]), ...MONTHS.slice(1));
+		const located = locateCell(offCentre, propose("63.4", ["첫째아"]), "8월 첫째아 구성비는?");
+		expect(located.found && located.columnLabel).toBe("8월");
+		expect(locateCell(offCentre, propose("63.4", ["첫째아"]), "7월 첫째아 구성비는?")).toEqual(ABSTAIN);
+	});
+
+	it("centres a spanning header on the headers below it, not on the numbers", () => {
+		const shifted = page(line(98, ["2026년", 270]), line(112, ["7월", 235], ["8월", 305]), ...MONTHS.slice(1));
+		const located = locateCell(shifted, propose("63.4", ["첫째아"]), "2026년 8월 첫째아 구성비는?");
+		expect(located.found && located.columnLabel).toBe("2026년 8월");
+		expect(locateCell(shifted, propose("63.4", ["첫째아"]), "2025년 8월 첫째아 구성비는?")).toEqual(ABSTAIN);
+	});
+
+	it("reads Hangul words set a little apart as one header", () => {
+		const spaced = page(
+			line(112, ["출생아", 250], ["수", 276], ["사망자", 320], ["수", 346]),
+			line(130, ["부산", 80], ["1,426", 260], ["2,310", 330]),
+			line(144, ["대전", 80], ["7,673", 260], ["7,702", 330]),
+		);
+		const located = locateCell(spaced, propose("1,426", ["부산", "출생아 수"]), "부산 출생아 수는?");
+		expect(located.found && located.columnLabel).toBe("출생아 수");
+		expect(locateCell(spaced, propose("1,426", ["부산", "사망자 수"]), "부산 사망자 수는?")).toEqual(ABSTAIN);
+	});
+
+	it.each([
+		["the last row of a table printed above", line(98, ["사망자", 80], ["358", 260], ["363", 330])],
+		["a bracketed unit note", line(98, ["(단위: 2025년=100)", 330])],
+		["a line that runs over a column it does not head", line(98, ["2025년 인구동향 출산 순위별 구성비", 250])],
+		["a line more than a few line heights above", line(70, ["2025년", 330])],
+	])("ends the header at %s", (_, above) => {
+		const located = locateCell(page(above, ...MONTHS), propose("63.4", ["첫째아"]), "8월 첫째아 구성비는?");
+		expect(located.found && located.columnLabel).toBe("8월");
+	});
+
+	it("looks for a name in the caption above the table as well", () => {
+		const captioned = page(line(70, ["출산 순위별 구성비", 300]), ...MONTHS);
+		const located = locateCell(captioned, propose("63.4", ["첫째아", "구성비"]), "8월 첫째아 구성비는?");
+		expect(located.found && located.rowLabel).toBe("첫째아");
+		expect(locateCell(captioned, propose("63.4", ["첫째아", "사망률"]), "8월 첫째아 사망률은?")).toEqual(ABSTAIN);
+	});
+});
