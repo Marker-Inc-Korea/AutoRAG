@@ -229,3 +229,62 @@ describe("renderDocumentTables attaches the document's own legends and footnotes
 		expect(rendered).toContain("[10~12세] 횟수: 4 | 다음: Td1) (1)=10세 이후 접종력이 없다면 Tdap 추천)");
 	});
 });
+
+describe("renderDocumentTables stays inside its table and section", () => {
+	it("does not attach a numbered footnote that sits under the next heading", () => {
+		const markdown = [
+			"<table>",
+			"<tr><th>항목</th><th>값</th></tr>",
+			"<tr><td>A</td><td>10개월3)</td></tr>",
+			"</table>",
+			"",
+			"## 다음 섹션",
+			"",
+			"- 3\\) 다른 섹션의 각주",
+		].join("\n");
+		const rendered = lines(renderDocumentTables(markdown).markdown);
+
+		expect(rendered[0]).toBe("항목: A | 값: 10개월3)");
+		expect(rendered).toContain("- 3\\) 다른 섹션의 각주");
+	});
+
+	it("still attaches a footnote right below the table in the same section", () => {
+		const markdown = [
+			"<table>",
+			"<tr><th>항목</th><th>값</th></tr>",
+			"<tr><td>A</td><td>10개월3)</td></tr>",
+			"</table>",
+			"- 3\\) 같은 섹션의 각주",
+			"## 다음 섹션",
+		].join("\n");
+
+		expect(lines(renderDocumentTables(markdown).markdown)[0]).toBe("항목: A | 값: 10개월3) (3)=같은 섹션의 각주)");
+	});
+
+	it("keeps every value when a row spans several lines", () => {
+		const markdown = [
+			"<table>",
+			"<tr><th>항목</th><th>값</th></tr>",
+			"<tr><td>first</td><td>42</td></tr>",
+			"<tr><td>second",
+			"row</td><td>99</td></tr>",
+			"</table>",
+		].join("\n");
+		expect(lines(renderDocumentTables(markdown).markdown)).toEqual([
+			"항목: first | 값: 42",
+			"항목: second row | 값: 99",
+		]);
+	});
+
+	it("leaves the HTML table untouched when a row cannot be read completely", () => {
+		const markdown = [
+			"<table>",
+			"<tr><th>항목</th><th>값</th></tr>",
+			"<tr><td>first</td><td>42</td></tr>",
+			"<tr><td>broken<td>99</td>",
+			"</table>",
+		].join("\n");
+
+		expect(renderDocumentTables(markdown).markdown).toBe(markdown);
+	});
+});

@@ -20,6 +20,8 @@ const NOTE_WINDOW = 30;
 const MAX_NOTE_CHARS = 120;
 const MAX_NOTES_PER_ROW = 3;
 const ROW_LINE = /<\/tr>/i;
+const HEADING = /^\s{0,3}#{1,6}\s/;
+const ROW_OPEN_ANY = /<tr\b/gi;
 const BRACKET_LEGEND = /\[\s*([^[\]:：\s]{1,3})\s*[:：]\s*([^[\]]{1,60}?)\s*\]/gu;
 const QUOTED_LEGEND = /[‘'“"]([^’'”"\s]{1,2})[’'”"]\s*(?:는|은|표시는|:)\s*([^.。\n]{1,160})/gu;
 const NUMBERED_NOTE = /^\s*(?:[-*•◦]\s+)?(\d{1,2})\\?\)\s+(.+)$/u;
@@ -125,13 +127,22 @@ function parseTable(lines: readonly string[], start: number, end: number): Parse
 	if ((block.match(TABLE_OPEN_ANY) ?? []).length !== 1) return undefined;
 	const rows: ParsedCell[][] = [];
 	const rowLines: number[] = [];
+	const lineStarts: number[] = [];
+	let offset = 0;
 	for (let line = start; line <= end; line++) {
-		for (const match of (lines[line] as string).matchAll(ROW)) {
-			rows.push(parseCells(match[1] as string));
-			rowLines.push(line);
-		}
+		lineStarts.push(offset);
+		offset += (lines[line] as string).length + 1;
 	}
-	if (rows.length === 0) return undefined;
+	for (const match of block.matchAll(ROW)) {
+		const body = match[1] as string;
+		if (/<tr\b/i.test(body)) return undefined;
+		rows.push(parseCells(body));
+		const at = match.index ?? 0;
+		let line = lineStarts.length - 1;
+		while (line > 0 && (lineStarts[line] as number) > at) line--;
+		rowLines.push(start + line);
+	}
+	if (rows.length === 0 || rows.length !== (block.match(ROW_OPEN_ANY) ?? []).length) return undefined;
 	const cells: (SheetCell | undefined)[][] = rows.map(() => []);
 	const merges: SheetMerge[] = [];
 	const taken = new Set<string>();
@@ -239,7 +250,7 @@ function tableNotes(lines: readonly string[], tableStart: number, tableEnd: numb
 	const after: string[] = [];
 	for (let line = tableEnd + 1; line < lines.length && line <= tableEnd + NOTE_WINDOW; line++) {
 		const text = lines[line] as string;
-		if (TABLE_START.test(text)) break;
+		if (TABLE_START.test(text) || HEADING.test(text)) break;
 		after.push(text);
 	}
 	for (const text of [...before, ...after]) collectSymbols(text, symbols);
