@@ -220,6 +220,12 @@ query time, so it is off unless you turn it on, except where text leaves for a r
 `AUTORAG_REDACT_SECRETS=1` (or `true`, `on`) forces masking on and `=0` (or `false`, `off`) forces it off, for every surface,
 ahead of the file. Turning masking on or off re-parses the parsed mirror once, because the stored markdown changes.
 
+Keys commonly left in notebook and script code are covered too: `sk-` provider keys such as DashScope (Qwen) keys
+(`sk-api-key`), Korean public-data portal service keys (`public-data-service-key`), Alibaba Cloud access key ids
+(`alibaba-access-key-id`), and assignments such as `os.environ["..._TOKEN"] = "..."`. A reference such as
+`os.getenv("KEY")` is left alone. Each parsed file that had something masked reports a `secrets-redacted` info
+diagnostic naming the rules and counts, never the masked values.
+
 Text is masked, not pixels. A page image sent to a vision model (`visualParse`) leaves as is; only the text read from it
 is masked afterwards. Use a local vision model if the images themselves must not leave the machine.
 

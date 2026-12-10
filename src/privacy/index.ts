@@ -3,6 +3,7 @@ export {
 	configureSecretRedaction,
 	DEFAULT_REDACT_SECRETS,
 	DEFAULT_REDACT_SECRETS_MCP,
+	describeRedactionFindings,
 	type RedactionFindings,
 	type RedactionResult,
 	redactSecrets,

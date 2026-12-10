@@ -34,7 +34,7 @@ import { ocrImageTooSmallMessage } from "../parser/ocr-engines.ts";
 import type { ParserRegistry } from "../parser/registry.ts";
 import { normalizeMarkdown } from "../parser/text.ts";
 import type { ParseOutput } from "../parser/types.ts";
-import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import { describeRedactionFindings, redactSecretsWithReport, secretRedactionEnabled } from "../privacy/index.ts";
 import { abortReason } from "../process/abort-reason.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { CloudGate } from "./cloud.ts";
@@ -158,6 +158,7 @@ export type ParsedMirrorDiagnosticCode =
 	| "mirror-write-failed"
 	| "duplicate-excluded"
 	| "duplicate-scan-failed"
+	| "secrets-redacted"
 	| "deleted-mirror"
 	| "stale-index"
 	| "pdf-extract-thin"
@@ -797,7 +798,18 @@ async function syncWithRegistry(
 						continue;
 					}
 					const normalized = normalizeMarkdown(parsed.markdown);
-					const markdown = secretRedactionEnabled() ? redactSecrets(normalized) : normalized;
+					const redaction = secretRedactionEnabled() ? redactSecretsWithReport(normalized) : undefined;
+					const markdown = redaction?.text ?? normalized;
+					const redactedSummary =
+						redaction === undefined ? undefined : describeRedactionFindings(redaction.findings);
+					if (redactedSummary !== undefined) {
+						diagnostics.push({
+							code: "secrets-redacted",
+							severity: "info",
+							message: `Masked ${redactedSummary} before indexing.`,
+							source: entry.virtualPath,
+						});
+					}
 					if (options.singleParseExactDedup === true) {
 						const textHash = canonicalTextSha256(markdown);
 						if (textHash !== null) {

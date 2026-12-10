@@ -63,6 +63,12 @@ function looksLikeCredential(value: string): boolean {
 	return (mixed && bits >= 2.5) || (value.length >= 24 && bits >= 3.5);
 }
 
+function looksLikeSkKey(match: string): boolean {
+	const body = match.slice("sk-".length);
+	if (/^[a-f0-9]{32,64}$/u.test(body)) return true;
+	return /[A-Z]/u.test(body) && /[a-z]/u.test(body) && /\d/u.test(body) && entropy(body) >= 3.5;
+}
+
 const PASSWORD_VALUE = String.raw`[^\s"'\x60,;)\]}>]`;
 const KEY_TAIL = "(?:s|[_-]?(?:access[_-]?)?(?:key|token|value|string))?";
 
@@ -106,6 +112,17 @@ const RULES: readonly Rule[] = [
 			String.raw`\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,200}|[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}|[A-Za-z0-9]{40,})${TERMINATOR}`,
 			"u",
 		),
+	},
+	{
+		id: "sk-api-key",
+		keywords: ["sk-"],
+		regex: new RegExp(String.raw`\bsk-[A-Za-z0-9][A-Za-z0-9._~+/=-]{31,200}${TERMINATOR}`, "u"),
+		accept: looksLikeSkKey,
+	},
+	{
+		id: "alibaba-access-key-id",
+		keywords: ["LTAI"],
+		regex: new RegExp(String.raw`\bLTAI[A-Za-z0-9]{20}${TERMINATOR}`, "u"),
 	},
 	{
 		id: "aws-access-token",
@@ -243,6 +260,12 @@ const RULES: readonly Rule[] = [
 		accept: looksLikeCredential,
 	},
 	{
+		id: "public-data-service-key",
+		keywordsLower: ["servicekey", "service_key", "service-key"],
+		regex: /service[_-]?key["']?\]?\s*(?:[:：=]|=>)\s*["']?(?<sec>[A-Za-z0-9+/%=]{40,200})/iu,
+		accept: (value) => !isPlaceholder(value) && entropy(value) >= 3.5,
+	},
+	{
 		id: "generic-secret",
 		keywordsLower: [
 			"secret",
@@ -256,7 +279,7 @@ const RULES: readonly Rule[] = [
 			"private_key",
 		],
 		regex: new RegExp(
-			String.raw`(?:secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)${KEY_TAIL}["']?\s*(?:[:：=]|=>)\s*["']?(?<sec>${PASSWORD_VALUE}{8,200})`,
+			String.raw`(?:secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)${KEY_TAIL}["']?\]?\s*(?:[:：=]|=>)\s*["']?(?<sec>${PASSWORD_VALUE}{8,200})`,
 			"iu",
 		),
 		accept: looksLikeCredential,
@@ -364,6 +387,17 @@ export function redactSecretsWithReport(text: string): RedactionResult {
 		}
 	}
 	return { text: current, findings: findings ?? {} };
+}
+
+export function describeRedactionFindings(findings: RedactionFindings): string | undefined {
+	const entries = Object.entries(findings).filter(([, count]) => count > 0);
+	if (entries.length === 0) return undefined;
+	const total = entries.reduce((sum, [, count]) => sum + count, 0);
+	const byRule = entries
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([rule, count]) => `${rule} ${count}`)
+		.join(", ");
+	return `${total} secret${total === 1 ? "" : "s"} (${byRule})`;
 }
 
 export function redactSecrets(text: string): string {
