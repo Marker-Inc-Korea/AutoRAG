@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +19,8 @@ import {
 	type ListenAgentFactory,
 	runListen,
 	runListenWithAgentFactory,
+	type TranscriptTranslatorFactory,
+	translateTranscriptLine,
 } from "../../src/cli/commands/listen.ts";
 import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { ConfigError } from "../../src/cli/config.ts";
@@ -88,6 +99,18 @@ describe("listen flag validation (before any config resolution)", () => {
 	it("exits 2 when --segment-sec is a boolean flag", async () => {
 		const { ctx } = makeCtx({ out: "transcript.md", file: "recording.m4a", "segment-sec": true });
 		expect(await runListen(ctx)).toBe(2);
+	});
+
+	it.each(["", "   "])("exits 2 for empty --translate %j", async (value) => {
+		const { ctx, stderr } = makeCtx({ out: "transcript.md", file: "recording.m4a", translate: value });
+		expect(await runListen(ctx)).toBe(2);
+		expect(stderr.join("\n")).toContain("--translate");
+	});
+
+	it("exits 2 when --translate is a boolean flag", async () => {
+		const { ctx, stderr } = makeCtx({ out: "transcript.md", file: "recording.m4a", translate: true });
+		expect(await runListen(ctx)).toBe(2);
+		expect(stderr.join("\n")).toContain("--translate");
 	});
 });
 
@@ -168,6 +191,72 @@ describe("listen realtime provider resolution", () => {
 		} finally {
 			restore();
 		}
+	});
+
+	it("exits 2 when --translate is used with a non-alibaba provider in segment mode", async () => {
+		const { dir, configPath, restore } = makeRealtimeSetup({ provider: "inl", baseUrl: "http://127.0.0.1:9" });
+		try {
+			const { ctx, stderr } = makeCtx({
+				out: join(dir, "transcript.md"),
+				file: join(dir, "recording.m4a"),
+				translate: "English",
+				config: configPath,
+			});
+			expect(await runListenWithAgentFactory(ctx, noopAgentFactory)).toBe(2);
+			expect(stderr.join("\n")).toContain("alibaba");
+		} finally {
+			restore();
+		}
+	});
+
+	it("exits 1 naming ALIBABA_API_KEY when --translate has no alibaba key in segment mode", async () => {
+		const { dir, configPath, restore } = makeRealtimeSetup({ provider: "alibaba" });
+		try {
+			const { ctx, stderr } = makeCtx({
+				out: join(dir, "transcript.md"),
+				file: join(dir, "recording.m4a"),
+				translate: "English",
+				config: configPath,
+			});
+			expect(await runListenWithAgentFactory(ctx, noopAgentFactory)).toBe(1);
+			expect(stderr.join("\n")).toContain("ALIBABA_API_KEY");
+		} finally {
+			restore();
+		}
+	});
+});
+
+describe("translateTranscriptLine", () => {
+	it("builds one chunk with the indented language-tagged translation", async () => {
+		const calls: Array<{ text: string; signal: AbortSignal | undefined }> = [];
+		const controller = new AbortController();
+		const result = await translateTranscriptLine({
+			line: "[00:00] hello world",
+			text: "hello world",
+			translator: async (text, signal) => {
+				calls.push({ text, signal });
+				return "안녕하세요";
+			},
+			targetLang: "Korean",
+			signal: controller.signal,
+		});
+		expect(result).toEqual({ chunk: "[00:00] hello world\n  [Korean] 안녕하세요\n", translated: true });
+		expect(calls).toHaveLength(1);
+		expect(calls[0]!.text).toBe("hello world");
+		expect(calls[0]!.signal).toBe(controller.signal);
+	});
+
+	it("keeps the original line alone and reports the error when translation fails", async () => {
+		const failure = new Error("translation backend down");
+		const result = await translateTranscriptLine({
+			line: "[00:00] hello world",
+			text: "hello world",
+			translator: async () => {
+				throw failure;
+			},
+			targetLang: "Korean",
+		});
+		expect(result).toEqual({ chunk: "[00:00] hello world\n", translated: false, error: failure });
 	});
 });
 
@@ -535,8 +624,140 @@ describe("listen built-in indexing", () => {
 			expect(await runListenWithAgentFactory(ctx, createAgent)).toBe(1);
 			expect(factoryCalls).toBe(0);
 			expect(JSON.parse(stdout[0]!).index).toBe(false);
+			expect(JSON.parse(stdout[0]!).translate).toBeNull();
 		} finally {
 			restore();
 		}
 	});
+});
+
+describe.skipIf(!ffmpegAvailable())("listen translation wiring (real ffmpeg)", () => {
+	async function makeTranslationSetup(): Promise<{
+		dir: string;
+		docs: string;
+		configPath: string;
+		recording: string;
+		baseUrl: string;
+		restore: () => void;
+		close: () => Promise<void>;
+	}> {
+		const dir = mkdtempSync(join(tmpdir(), "listen-translate-test-"));
+		tempDirs.push(dir);
+		const docs = join(dir, "docs");
+		mkdirSync(docs);
+		const { ffmpeg } = ffmpegBinaries();
+		const recording = join(dir, "recording.wav");
+		execFileSync(ffmpeg, ["-y", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "1", recording], {
+			stdio: "ignore",
+		});
+		const server = createServer((req, res) => {
+			req.resume();
+			res.setHeader("Content-Type", "application/json");
+			res.end(JSON.stringify({ choices: [{ message: { content: "hello world" } }] }));
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address();
+		if (address === null || typeof address === "string") throw new Error("expected a TCP address");
+		const baseUrl = `http://127.0.0.1:${address.port}`;
+		const configPath = join(dir, "config.json");
+		writeFileSync(configPath, JSON.stringify({ searchPaths: [docs], audioParse: { provider: "alibaba", baseUrl } }));
+		const envKeys = [
+			"AUTORAG_HOME",
+			"AUTORAG_CONFIG",
+			"INL_FFMPEG",
+			"ALIBABA_API_KEY",
+			"DASHSCOPE_API_KEY",
+			"ALIBABA_BASE_URL",
+		] as const;
+		const saved = new Map(envKeys.map((key) => [key, process.env[key]]));
+		process.env.AUTORAG_HOME = join(dir, "home");
+		process.env.AUTORAG_CONFIG = configPath;
+		process.env.INL_FFMPEG = ffmpeg;
+		process.env.ALIBABA_API_KEY = "test-key";
+		delete process.env.DASHSCOPE_API_KEY;
+		delete process.env.ALIBABA_BASE_URL;
+		const restore = (): void => {
+			for (const [key, value] of saved) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		};
+		const close = async (): Promise<void> => {
+			server.closeAllConnections();
+			await new Promise((resolve) => server.close(resolve));
+		};
+		return { dir, docs, configPath, recording, baseUrl, restore, close };
+	}
+
+	it("appends the original line and translation together and counts translated", async () => {
+		const setup = await makeTranslationSetup();
+		try {
+			const factoryOpts: Array<{ baseUrl: string; apiKey: string; targetLang: string }> = [];
+			const translatorCalls: Array<{ text: string; signal: AbortSignal | undefined }> = [];
+			const createTranslator: TranscriptTranslatorFactory = (opts) => {
+				factoryOpts.push(opts);
+				return async (text, signal) => {
+					translatorCalls.push({ text, signal });
+					return "안녕하세요";
+				};
+			};
+			const stdout: string[] = [];
+			const outPath = join(setup.docs, "transcript.md");
+			const { ctx } = makeCtx({
+				out: outPath,
+				file: setup.recording,
+				"segment-sec": "5",
+				translate: "Korean",
+				config: setup.configPath,
+			});
+			ctx.json = true;
+			ctx.stdout = (line) => stdout.push(line);
+			expect(await runListenWithAgentFactory(ctx, noopAgentFactory, createTranslator)).toBe(0);
+			expect(factoryOpts).toEqual([{ baseUrl: setup.baseUrl, apiKey: "test-key", targetLang: "Korean" }]);
+			expect(translatorCalls).toHaveLength(1);
+			expect(translatorCalls[0]!.text).toBe("hello world");
+			expect(translatorCalls[0]!.signal).toBeInstanceOf(AbortSignal);
+			expect(readFileSync(outPath, "utf8")).toBe(
+				"# recording.wav\n\nLive transcript (Model: qwen3.8-omni-flash).\n\n[00:00] hello world\n  [Korean] 안녕하세요\n",
+			);
+			expect(JSON.parse(stdout[0]!).translate).toBe("Korean");
+			const stop = JSON.parse(stdout[stdout.length - 1]!);
+			expect(stop.transcribed).toBe(1);
+			expect(stop.translated).toBe(1);
+		} finally {
+			setup.restore();
+			await setup.close();
+		}
+	}, 60_000);
+
+	it("keeps the original line, reports the error verbatim, and continues when translation fails", async () => {
+		const setup = await makeTranslationSetup();
+		try {
+			const createTranslator: TranscriptTranslatorFactory = () => async () => {
+				throw new Error("translation backend down (HTTP 503)");
+			};
+			const stdout: string[] = [];
+			const outPath = join(setup.docs, "transcript.md");
+			const { ctx, stderr } = makeCtx({
+				out: outPath,
+				file: setup.recording,
+				"segment-sec": "5",
+				translate: "Korean",
+				config: setup.configPath,
+			});
+			ctx.json = true;
+			ctx.stdout = (line) => stdout.push(line);
+			expect(await runListenWithAgentFactory(ctx, noopAgentFactory, createTranslator)).toBe(0);
+			expect(stderr.filter((line) => line.includes("translation backend down (HTTP 503)"))).toHaveLength(1);
+			expect(readFileSync(outPath, "utf8")).toBe(
+				"# recording.wav\n\nLive transcript (Model: qwen3.8-omni-flash).\n\n[00:00] hello world\n",
+			);
+			const stop = JSON.parse(stdout[stdout.length - 1]!);
+			expect(stop.transcribed).toBe(1);
+			expect(stop.translated).toBe(0);
+		} finally {
+			setup.restore();
+			await setup.close();
+		}
+	}, 60_000);
 });

@@ -91,6 +91,7 @@ const VALUE_FLAGS = new Set([
 	"file",
 	"segment-sec",
 	"mic-device",
+	"translate",
 ]);
 
 const COMMANDS = [
@@ -189,6 +190,7 @@ Global flags:
   --mic-device <name>  For listen: microphone device name/index (default system mic)
   --segment-sec <n>    For listen: segment seconds, 5-60 (default 15)
   --realtime           For listen: stream the microphone sentence-by-sentence (alibaba provider only)
+  --translate <lang>   For listen: append a translation line under each transcript line (alibaba provider only)
   --no-index           For listen: skip the built-in index refresh while transcribing
   --method <csv>       For refresh/index: minsync,parsed,datasources,lightfind,all
   --skip-probes        For health: skip the network completion probe (auth checks still run)

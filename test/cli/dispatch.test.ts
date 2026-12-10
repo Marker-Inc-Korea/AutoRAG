@@ -65,6 +65,15 @@ describe("parseArgs", () => {
 		expect(parsed.flags["no-index"]).toBe(true);
 	});
 
+	it("accepts listen --translate as a value flag", () => {
+		const parsed = parseArgs(["listen", "--translate", "English"]);
+		if ("error" in parsed) throw new Error(parsed.error);
+		expect(parsed.flags.translate).toBe("English");
+		const eq = parseArgs(["listen", "--translate=Korean"]);
+		if ("error" in eq) throw new Error(eq.error);
+		expect(eq.flags.translate).toBe("Korean");
+	});
+
 	it("parses boolean and value flags", () => {
 		const parsed = parseArgs(["refresh", "--force", "--config", "a.json", "--json"]);
 		if ("error" in parsed) throw new Error(parsed.error);
@@ -369,7 +378,7 @@ const COMMAND_HELP_TOKENS: Record<(typeof COMMANDS_WITH_OWN_HELP)[number], reado
 	memory: ["inspect"],
 	index: ["reset", "rebuild", "--method", "--yes"],
 	watch: ["--once", "--immediate", "--debounce-ms"],
-	listen: ["--out", "--file", "--mic-device", "--segment-sec", "--realtime", "--no-index"],
+	listen: ["--out", "--file", "--mic-device", "--segment-sec", "--realtime", "--translate", "--no-index"],
 	health: ["--skip-probes", "--timeout-ms"],
 	duplicates: ["DIR"],
 	tui: ["Usage: autorag tui", "--telegram", "/telegram-connect"],

@@ -196,7 +196,7 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 	listen: usage([
 		"autorag listen - transcribe the microphone or a recording into a live markdown transcript",
 		"",
-		"Usage: autorag listen --out <file.md> [--file <recording> | --mic-device <name>] [--realtime] [flags]",
+		"Usage: autorag listen --out <file.md> [--file <recording> | --mic-device <name>] [--realtime] [--translate <lang>] [flags]",
 		"",
 		"Captures the default microphone (or a recording with --file) into fixed-length",
 		"segments with ffmpeg and transcribes each segment with the configured audioParse",
@@ -206,6 +206,10 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"--realtime streams microphone PCM to the Model Studio realtime WebSocket instead",
 		"(server VAD sentence boundaries; requires audioParse.provider 'alibaba'; rejects",
 		"--file and --segment-sec; a dropped connection exits 1 with no reconnect).",
+		"--translate <lang> appends a translation line (translated with qwen-mt-flash)",
+		"under each transcript line as '  [<lang>] translation'; it requires the alibaba",
+		"provider and sends transcript text to the translation provider. A failed",
+		"translation is reported on stderr and the original line is kept.",
 		"Requires audioParse to be configured; --out must live under a search path.",
 		"SIGINT/SIGTERM stop the run after cleanup and exit 0.",
 		"",
@@ -215,6 +219,7 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"  --mic-device <name>  Microphone device name/index (default system mic; Windows requires it)",
 		"  --segment-sec <n>    Segment length in seconds, 5-60 (default 15)",
 		"  --realtime           Realtime sentence-by-sentence microphone transcription (alibaba only)",
+		"  --translate <lang>   Translate each transcript line into <lang> (qwen-mt-flash; alibaba only)",
 		"  --no-index           Skip the built-in index refresh of transcript appends",
 	]),
 	health: usage([

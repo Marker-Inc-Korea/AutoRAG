@@ -24,6 +24,7 @@ import {
 	type RealtimeSession,
 	realtimeUrlFromBaseUrl,
 } from "../../parser/realtime-transcribe.ts";
+import { createTranscriptTranslator, type TranscriptTranslator } from "../../parser/transcript-translate.ts";
 import { buildAgentOptions, type CliConfig, ConfigError, resolveConfig } from "../config.ts";
 import { renderError } from "../output.ts";
 import { abortOnSignal } from "../signal-abort.ts";
@@ -38,6 +39,33 @@ const INDEX_DEBOUNCE_MS = 1500;
 export type ListenAgentFactory = (
 	config: CliConfig,
 ) => Pick<AutoRAGAgent, "startWatchRefresh" | "refresh" | "getRefreshStatus">;
+
+export type TranscriptTranslatorFactory = (opts: {
+	readonly baseUrl: string;
+	readonly apiKey: string;
+	readonly targetLang: string;
+}) => TranscriptTranslator;
+
+export interface TranscriptLineTranslation {
+	readonly chunk: string;
+	readonly translated: boolean;
+	readonly error?: unknown;
+}
+
+export async function translateTranscriptLine(opts: {
+	readonly line: string;
+	readonly text: string;
+	readonly translator: TranscriptTranslator;
+	readonly targetLang: string;
+	readonly signal?: AbortSignal;
+}): Promise<TranscriptLineTranslation> {
+	try {
+		const translation = await opts.translator(opts.text, opts.signal);
+		return { chunk: `${opts.line}\n  [${opts.targetLang}] ${translation}\n`, translated: true };
+	} catch (error) {
+		return { chunk: `${opts.line}\n`, translated: false, error };
+	}
+}
 
 function requirePathFlag(ctx: CommandContext, name: string): string {
 	const value = ctx.flags[name];
@@ -77,7 +105,7 @@ function resolveRealtimeTarget(audioParse: AudioParseAgentOptions | false | unde
 		throw new ConfigError("listen requires audioParse to be configured and enabled in the AutoRAG config.");
 	}
 	if (audioParse.provider?.trim() !== "alibaba") {
-		throw new ConfigError("realtime requires audioParse.provider 'alibaba'.");
+		throw new ConfigError("realtime and --translate require audioParse.provider 'alibaba'.");
 	}
 	const spec = audioTranscriptionProviderSpec("alibaba")!;
 	const keyEnvNames = audioParse.apiKeyEnv
@@ -163,8 +191,13 @@ export async function runListen(ctx: CommandContext): Promise<number> {
 	return runListenWithAgentFactory(ctx, (config) => new AutoRAGAgent(buildAgentOptions(config)));
 }
 
-export async function runListenWithAgentFactory(ctx: CommandContext, createAgent: ListenAgentFactory): Promise<number> {
+export async function runListenWithAgentFactory(
+	ctx: CommandContext,
+	createAgent: ListenAgentFactory,
+	createTranslator: TranscriptTranslatorFactory = createTranscriptTranslator,
+): Promise<number> {
 	const stop = abortOnSignal();
+	let translated = 0;
 	let segmentDir: string | undefined;
 	let child: ChildProcess | undefined;
 	let watchHandle: AutoRAGWatchRefreshHandle | undefined;
@@ -200,6 +233,7 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 		const outFlag = requirePathFlag(ctx, "out");
 		const fileFlag = optionalValueFlag(ctx, "file");
 		const micDevice = optionalValueFlag(ctx, "mic-device");
+		const translateLang = optionalValueFlag(ctx, "translate");
 		const realtime = ctx.flags.realtime === true;
 		if (realtime && fileFlag !== undefined) {
 			throw new ConfigError("--realtime cannot be combined with --file; realtime mode captures the microphone.");
@@ -215,6 +249,8 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 
 		const config = resolveConfig({ flags: ctx.flags, cwd: ctx.cwd });
 		const realtimeTarget = realtime ? resolveRealtimeTarget(config.audioParse) : undefined;
+		const translateTarget =
+			translateLang !== undefined ? (realtimeTarget ?? resolveRealtimeTarget(config.audioParse)) : undefined;
 		const audio = realtime ? undefined : resolveAudioParserOptions({ audioParse: config.audioParse });
 		if (!realtime && audio === undefined) {
 			throw new ConfigError("listen requires audioParse to be configured and enabled in the AutoRAG config.");
@@ -232,6 +268,40 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 			watchHandle = agent.startWatchRefresh({ debounceMs: INDEX_DEBOUNCE_MS });
 			watchHandle.trigger();
 		}
+
+		const translator =
+			translateLang !== undefined && translateTarget !== undefined
+				? createTranslator({
+						baseUrl: translateTarget.baseUrl,
+						apiKey: translateTarget.apiKey,
+						targetLang: translateLang,
+					})
+				: undefined;
+		const translationNotice =
+			translateLang !== undefined
+				? ` Translation target: ${translateLang}; transcript text is also sent to the translation provider.`
+				: "";
+		const appendTranscriptLine = async (line: string, text: string): Promise<void> => {
+			if (translator === undefined || translateLang === undefined || stop.signal.aborted) {
+				await appendFile(outPath, `${line}\n`);
+				return;
+			}
+			const result = await translateTranscriptLine({
+				line,
+				text,
+				translator,
+				targetLang: translateLang,
+				signal: stop.signal,
+			});
+			if (result.translated) {
+				translated += 1;
+			} else if (!stop.signal.aborted) {
+				ctx.stderr(
+					`listen translation failed: ${result.error instanceof Error ? result.error.message : String(result.error)}`,
+				);
+			}
+			await appendFile(outPath, result.chunk);
+		};
 
 		const sourceName = microphone ? (micDevice ?? "microphone") : basename(filePath!);
 		const inputLabel = microphone ? `microphone (${micDevice ?? "default"})` : `file ${filePath!}`;
@@ -252,7 +322,7 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 				apiKey: realtimeTarget.apiKey,
 				...(realtimeTarget.language !== undefined ? { language: realtimeTarget.language } : {}),
 				onSentence: async ({ text, startSec }) => {
-					await appendFile(outPath, `[${formatAudioTimestamp(startSec)}] ${text}\n`);
+					await appendTranscriptLine(`[${formatAudioTimestamp(startSec)}] ${text}`, text);
 				},
 				...(ctx.json ? {} : { onPartial: (text: string) => process.stdout.write(`\r${text}`) }),
 				signal: stop.signal,
@@ -294,8 +364,9 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 							model,
 							input: "microphone",
 							index: indexing,
+							translate: translateLang ?? null,
 						})
-					: `AutoRAG listen started (realtime, model=${model}, input=${inputLabel}, index=${indexing ? "on" : "off"}); microphone audio is streamed to the realtime transcription provider. Ctrl-C to stop.`,
+					: `AutoRAG listen started (realtime, model=${model}, input=${inputLabel}, index=${indexing ? "on" : "off"}); microphone audio is streamed to the realtime transcription provider.${translationNotice} Ctrl-C to stop.`,
 			);
 
 			const summary = await session.done;
@@ -309,9 +380,10 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 							mode: "listen",
 							stopped: true,
 							...summary,
+							translated,
 							...(indexState !== undefined ? { indexState } : {}),
 						})
-					: `AutoRAG listen stopped (transcribed=${summary.transcribed}, skipped=${summary.skipped}, failed=${summary.failed}).`,
+					: `AutoRAG listen stopped (transcribed=${summary.transcribed}, skipped=${summary.skipped}, failed=${summary.failed}${translateLang !== undefined ? `, translated=${translated}` : ""}).`,
 			);
 			return 0;
 		}
@@ -369,8 +441,9 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 						model,
 						input: microphone ? "microphone" : "file",
 						index: indexing,
+						translate: translateLang ?? null,
 					})
-				: `AutoRAG listen started (model=${model}, segmentSec=${segmentSec}, input=${inputLabel}, index=${indexing ? "on" : "off"}); audio is sent to the configured transcription provider. Ctrl-C to stop.`,
+				: `AutoRAG listen started (model=${model}, segmentSec=${segmentSec}, input=${inputLabel}, index=${indexing ? "on" : "off"}); audio is sent to the configured transcription provider.${translationNotice} Ctrl-C to stop.`,
 		);
 
 		const summary = await transcribeLiveSegments({
@@ -379,7 +452,7 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 			transcriber: audio!.transcriber,
 			...(audio!.language !== undefined ? { language: audio!.language } : {}),
 			onLine: async (line) => {
-				await appendFile(outPath, `${line}\n`);
+				await appendTranscriptLine(line, line.replace(/^\[[0-9:]+\] /u, ""));
 			},
 			onError: (error, index) => {
 				ctx.stderr(`listen segment ${index} failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -397,9 +470,10 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 						mode: "listen",
 						stopped: true,
 						...summary,
+						translated,
 						...(indexState !== undefined ? { indexState } : {}),
 					})
-				: `AutoRAG listen stopped (transcribed=${summary.transcribed}, skipped=${summary.skipped}, failed=${summary.failed}).`,
+				: `AutoRAG listen stopped (transcribed=${summary.transcribed}, skipped=${summary.skipped}, failed=${summary.failed}${translateLang !== undefined ? `, translated=${translated}` : ""}).`,
 		);
 		return 0;
 	} catch (error) {
