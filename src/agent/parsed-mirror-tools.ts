@@ -1585,7 +1585,11 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 								...(loc.section !== undefined ? { section: loc.section } : {}),
 							});
 							const locLabel = describeLocation(loc);
-							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed from the current ${mapping.sourcePath}${locLabel !== undefined ? ` (${locLabel})` : ""} — modified after the last refresh, read as it is now]`;
+							const visualNote =
+								mapping.visualMirrorPath !== undefined
+									? ` · visual extraction mirror available: ${mapping.visualMirrorPath}`
+									: "";
+							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed from the current ${mapping.sourcePath}${locLabel !== undefined ? ` (${locLabel})` : ""} — modified after the last refresh, read as it is now${visualNote}]`;
 							const combinedText = `${header}\n${shown.text}`;
 							return {
 								content: [{ type: "text", text: combinedText }],

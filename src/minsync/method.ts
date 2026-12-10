@@ -1,10 +1,11 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, normalize } from "node:path";
-import { type ChangedSourceReader, createChangedSourceReader } from "../mirror/changed-source.ts";
+import { type ChangedSourceReader, createChangedSourceReader, type IndexedSource } from "../mirror/changed-source.ts";
 import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
 import { DEFAULT_MAX_MEDIA_BYTES, mediaKindOfPath } from "../parser/media-metadata.ts";
 import type { ParsedPages } from "../parser/pages.ts";
 import { abortReason } from "../process/abort-reason.ts";
+import { mergeChangedSources } from "../retrieval/changed-source.ts";
 import { type ChunkLocation, locateChunk, locateLines } from "../retrieval/chunk-location.ts";
 import { OVERFETCH_ABSOLUTE_CAP, type RecordCut } from "../retrieval/record-cut.ts";
 import { matchesVirtualPathScope } from "../retrieval/scope.ts";
@@ -329,9 +330,9 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 				},
 			};
 			results.push(result);
-			if (changed) {
+			if (changed && entry.indexed !== undefined) {
 				changedHits.set(result, {
-					entry,
+					indexed: entry.indexed,
 					heading,
 					indexedText: document?.text,
 					textual: entry.mirrorKind === "text" && !isImageHit && mediaKind === undefined,
@@ -376,13 +377,15 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 			}
 			const reason = change.outcome === "kept" ? change.reason : undefined;
 			const error = change.outcome === "kept" ? change.error : undefined;
-			changed.set(`${result.source}\0${change.outcome}\0${reason ?? ""}`, {
-				virtualPath: String(result.metadata.virtualPath ?? ""),
-				sourcePath: result.source,
-				outcome: change.outcome,
-				...(reason === undefined ? {} : { reason }),
-				...(error === undefined ? {} : { error }),
-			});
+			mergeChangedSources(changed, [
+				{
+					virtualPath: String(result.metadata.virtualPath ?? ""),
+					sourcePath: result.source,
+					outcome: change.outcome,
+					...(reason === undefined ? {} : { reason }),
+					...(error === undefined ? {} : { error }),
+				},
+			]);
 			if (change.outcome === "removed") continue;
 			if (change.outcome === "kept") {
 				kept.push(result);
@@ -421,13 +424,11 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		hit: ChangedHit,
 		signal: AbortSignal | undefined,
 	): Promise<SettledChange> {
-		const indexed = hit.entry.indexed;
-		if (indexed === undefined) return { outcome: "kept", reason: "unlocated" };
 		if (!hit.textual) {
 			return { outcome: "kept", reason: "not-rereadable" };
 		}
 		const reread = await this.changedSources.passage(
-			indexed,
+			hit.indexed,
 			{
 				content: withoutHeading(result.content, hit.heading),
 				...(hit.indexedText === undefined ? {} : { indexedText: hit.indexedText }),
@@ -437,7 +438,7 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		if (reread.outcome === "removed" || reread.outcome === "kept") return reread;
 		const location = locateLines(reread.source.lines, reread.startLine, reread.endLine, reread.source.pages);
 		if (reread.outcome === "unchanged") return { outcome: "unchanged", location, mtimeMs: reread.source.mtimeMs };
-		if (reread.content.length > MAX_REREAD_CONTENT_CHARS && reread.content.length > result.content.length)
+		if (reread.content.length > MAX_COALESCED_CONTENT_CHARS && reread.content.length > result.content.length)
 			return { outcome: "kept", reason: "unlocated" };
 		return {
 			outcome: "reread",
@@ -706,7 +707,7 @@ function withHeading(indexedText: string, heading: string, body: string): string
 }
 
 interface ChangedHit {
-	readonly entry: MinSyncWorkspaceEntry;
+	readonly indexed: IndexedSource;
 	readonly heading: string;
 	readonly indexedText: string | undefined;
 	readonly textual: boolean;
@@ -721,8 +722,6 @@ type SettledChange =
 	  }
 	| { readonly outcome: "removed" }
 	| { readonly outcome: "kept"; readonly reason: RetrievalSourceKeptReason; readonly error?: string };
-
-const MAX_REREAD_CONTENT_CHARS = 8_000;
 
 const MAX_MIRROR_BYTES = 16 * 1024 * 1024;
 

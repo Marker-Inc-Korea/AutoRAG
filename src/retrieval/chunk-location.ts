@@ -33,14 +33,10 @@ function sectionLabel(line: string): string | undefined {
 	return ARTICLE_LINE.test(text) ? text.slice(0, MAX_SECTION_CHARS) : undefined;
 }
 
-export function locateChunk(document: string, chunk: string, pages?: ParsedPages): ChunkLocation | undefined {
-	const wanted = chunk
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0);
-	if (wanted.length === 0) return undefined;
-	const lines = document.split("\n").map((line) => line.trim());
-
+export function findLineRun(
+	lines: readonly string[],
+	wanted: readonly string[],
+): { readonly start: number; readonly end: number } | undefined {
 	let found: { start: number; end: number } | undefined;
 	for (let start = 0; start < lines.length; start++) {
 		if (lines[start] !== wanted[0]) continue;
@@ -56,6 +52,17 @@ export function locateChunk(document: string, chunk: string, pages?: ParsedPages
 		if (found !== undefined) return undefined;
 		found = { start, end };
 	}
+	return found;
+}
+
+export function locateChunk(document: string, chunk: string, pages?: ParsedPages): ChunkLocation | undefined {
+	const wanted = chunk
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0);
+	if (wanted.length === 0) return undefined;
+	const lines = document.split("\n").map((line) => line.trim());
+	const found = findLineRun(lines, wanted);
 	if (found === undefined) return undefined;
 	return locateLines(lines, found.start + 1, found.end + 1, pages);
 }

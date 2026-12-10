@@ -8,6 +8,7 @@ import type { ParserRegistry } from "../parser/registry.ts";
 import { normalizeMarkdown } from "../parser/text.ts";
 import type { ParseInput, ParseOutput, Parser } from "../parser/types.ts";
 import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import { findLineRun } from "../retrieval/chunk-location.ts";
 import type { ParsedMirrorEntry } from "./index-store.ts";
 import { DEFAULT_MAX_SOURCE_BYTES, effectiveParserOptions, parserOptionsFingerprint } from "./sync.ts";
 
@@ -235,25 +236,6 @@ function mapOffset(before: string, after: string, offset: number, edge: "start" 
 	return edge === "start" ? prefix : after.length - suffix;
 }
 
-function findWholeLines(lines: readonly string[], wanted: readonly string[]): LineRange | undefined {
-	let found: LineRange | undefined;
-	for (let start = 0; start < lines.length; start++) {
-		if (lines[start] !== wanted[0]) continue;
-		let end = start;
-		let matched = 1;
-		for (let next = start + 1; matched < wanted.length && next < lines.length; next++) {
-			if (lines[next] === "") continue;
-			if (lines[next] !== wanted[matched]) break;
-			matched++;
-			end = next;
-		}
-		if (matched !== wanted.length) continue;
-		if (found !== undefined) return undefined;
-		found = { start, end };
-	}
-	return found;
-}
-
 type Relocated =
 	| { readonly outcome: "reread" | "unchanged"; readonly content: string; readonly range: LineRange }
 	| { readonly outcome: "removed" }
@@ -270,7 +252,7 @@ function relocatePassage(
 		.filter((line) => line.length > 0);
 	if (passageLines.length === 0) return { outcome: "unlocated" };
 	const current = currentRaw.map((line) => line.trim());
-	const unmoved = findWholeLines(current, passageLines);
+	const unmoved = findLineRun(current, passageLines);
 	if (unmoved !== undefined) return { outcome: "unchanged", content: passage.content, range: unmoved };
 
 	const currentKeys = current.map(lineKey);
