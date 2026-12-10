@@ -383,6 +383,7 @@ export interface CliConfig {
 	excludeExactDuplicates?: boolean;
 	/** Learning-to-rank training log beside the memory file. Default on; `false` stops logging. */
 	rankingLog?: boolean;
+	slipbox?: boolean;
 	/**
 	 * Opt-in learning-to-rank serving. Absent or `enabled: false` leaves the retrieval order exactly as before.
 	 * `model` is a trained model id (`autorag ltr list`) or `latest` (the default: the newest model that passed
@@ -1389,6 +1390,10 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 		if (typeof file.rankingLog !== "boolean") throw new ConfigError("Config field 'rankingLog' must be a boolean");
 		config.rankingLog = file.rankingLog;
 	}
+	if (file.slipbox !== undefined) {
+		if (typeof file.slipbox !== "boolean") throw new ConfigError("Config field 'slipbox' must be a boolean");
+		config.slipbox = file.slipbox;
+	}
 	if (file.ltr !== undefined) config.ltr = normalizeLtrConfig(file.ltr, "ltr");
 	if (file.datasources !== undefined) {
 		if (typeof file.datasources !== "object" || file.datasources === null || Array.isArray(file.datasources)) {
@@ -2185,6 +2190,7 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 	}
 	opts.excludeExactDuplicates = config.excludeExactDuplicates ?? true;
 	if (config.rankingLog === false) opts.rankingLog = false;
+	if (config.slipbox === true) opts.slipbox = true;
 	if (config.ltr !== undefined || config.configPath !== undefined) {
 		const configPath = config.configPath;
 		opts.ltr = {

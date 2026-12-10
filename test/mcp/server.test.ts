@@ -89,6 +89,7 @@ interface FakeOptions {
 	readonly retrievalDiagnostics?: readonly unknown[];
 	/** Text of the one search hit (default: a refund-policy sentence). */
 	readonly hitContent?: string;
+	readonly hitMetadata?: Record<string, unknown>;
 }
 
 function fakeLite(options: FakeOptions): {
@@ -144,7 +145,7 @@ function fakeLite(options: FakeOptions): {
 						id: "minsync:1",
 						source: "docs/refund-policy.md",
 						score: 0.9,
-						metadata: { method: "minsync" },
+						metadata: { method: "minsync", ...options.hitMetadata },
 						content: options.hitContent ?? "Refund exceptions require director approval before payout.",
 					},
 				],
@@ -1039,6 +1040,30 @@ describe("AutoRAG Lite MCP server", () => {
 		await client.close();
 		await server.close();
 	});
+
+	it.each(["autorag.search", "autorag.search_datasource_kakao"])(
+		"%s carries slipbox lines only from a writable server",
+		async (name) => {
+			const { lite } = fakeLite({
+				workspacePath: workspace(true),
+				hitMetadata: { section: "Refunds", slipbox: ["candidate #1: /b"] },
+			});
+			const metadataOf = async (readOnly: boolean) => {
+				const { client, server } = await connectedServer(lite, { readOnly });
+				const result = await client.callTool({ name, arguments: { query: "refund" } });
+				await client.close();
+				await server.close();
+				return (result.structuredContent as { results: { metadata: unknown }[] }).results[0]?.metadata;
+			};
+
+			expect(await metadataOf(false)).toEqual({
+				method: "minsync",
+				section: "Refunds",
+				slipbox: ["candidate #1: /b"],
+			});
+			expect(await metadataOf(true)).toEqual({ method: "minsync", section: "Refunds" });
+		},
+	);
 
 	it("reports index-not-ready from a dynamic datasource tool before refresh", async () => {
 		const { lite, searchCalls } = fakeLite({ workspacePath: workspace(false) });

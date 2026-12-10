@@ -195,6 +195,19 @@ describe("single-model CLI config", () => {
 		expect(buildAgentOptions({ ...base, rankingLog: false }).rankingLog).toBe(false);
 	});
 
+	it("passes slipbox to the agent only when it is on, and rejects a non-boolean", () => {
+		const base = { searchPaths: ["."], workspacePath: root, memoryPath: join(root, "memory.json") };
+		expect(buildAgentOptions({ ...base }).slipbox).toBeUndefined();
+		expect(buildAgentOptions({ ...base, slipbox: false }).slipbox).toBeUndefined();
+		expect(buildAgentOptions({ ...base, slipbox: true }).slipbox).toBe(true);
+
+		const path = join(root, "slipbox.json");
+		writeFileSync(path, JSON.stringify({ slipbox: true }));
+		expect(resolveConfig({ flags: { config: path }, env: {}, cwd: root }).slipbox).toBe(true);
+		writeFileSync(path, JSON.stringify({ slipbox: "yes" }));
+		expect(() => resolveConfig({ flags: { config: path }, env: {}, cwd: root })).toThrow(ConfigError);
+	});
+
 	it("maps the filee config to agent options, and disables conversion with enabled:false", () => {
 		const base = { searchPaths: ["."], workspacePath: root, memoryPath: join(root, "memory.json") };
 		expect(buildAgentOptions({ ...base }).filee).toEqual({});

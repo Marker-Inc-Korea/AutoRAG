@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RetrievalEngine } from "../../src/retrieval/engine.ts";
-import { DEFAULT_RERANK_TOP_N } from "../../src/retrieval/rerank.ts";
+import { DEFAULT_RERANK_TOP_N, type Reranker } from "../../src/retrieval/rerank.ts";
 import type { RetrievalMethod, RetrievalMethodDescriptor, RetrievalResult } from "../../src/retrieval/types.ts";
 
 // --- Helpers ---
@@ -418,5 +418,57 @@ describe("RetrievalEngine reranking", () => {
 		const { results, diagnostics } = await engine.retrieve("q", { topK: 10 });
 		expect(results).toHaveLength(2);
 		expect(diagnostics.some((entry) => entry.code === "rerank-failed")).toBe(true);
+	});
+});
+
+describe("RetrievalEngine annotate", () => {
+	const method = stubMethod("posix", [
+		{ source: "/a.txt", score: 2 },
+		{ source: "/b.txt", score: 1 },
+	]);
+	const reranker: Reranker = {
+		describe: () => ({ name: "stub", provider: "stub", model: "stub", available: true }),
+		rerank: async (_query, results) => [...results].reverse(),
+	};
+	const shape = (results: readonly RetrievalResult[]) =>
+		results.map(({ source, content, score }) => ({ source, content, score }));
+
+	it.each([
+		["without a reranker", {}],
+		["with a reranker", { reranker }],
+	])("annotates the final results %s and keeps order, source, content and score", async (_name, options) => {
+		const plain = new RetrievalEngine(options);
+		plain.register(method);
+		const annotated = new RetrievalEngine({
+			...options,
+			annotate: (results) =>
+				results.map((result) => ({ ...result, metadata: { ...result.metadata, slipbox: ["line"] } })),
+		});
+		annotated.register(method);
+
+		const before = await plain.retrieve("q");
+		const after = await annotated.retrieve("q");
+
+		expect(shape(after.results)).toEqual(shape(before.results));
+		expect(after.results.map((result) => result.metadata.slipbox)).toEqual([["line"], ["line"]]);
+		expect(before.results.map((result) => result.metadata.slipbox)).toEqual([undefined, undefined]);
+	});
+
+	it.each([
+		["without a reranker", {}],
+		["with a reranker", { reranker }],
+	])("returns the original results with a diagnostic when annotate throws %s", async (_name, options) => {
+		const engine = new RetrievalEngine({
+			...options,
+			annotate: () => {
+				throw new Error("locked");
+			},
+		});
+		engine.register(method);
+
+		const { results, diagnostics } = await engine.retrieve("q");
+
+		expect(results).toHaveLength(2);
+		expect(diagnostics).toMatchObject([{ code: "retrieval-method-failed", severity: "warning", source: "slipbox" }]);
 	});
 });

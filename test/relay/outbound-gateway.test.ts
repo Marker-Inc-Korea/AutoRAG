@@ -20,7 +20,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-function fakeLite(): AutoRAGLite {
+function fakeLite(metadata: Record<string, unknown> = {}): AutoRAGLite {
 	return {
 		config: { searchPaths: [join(root, "docs")], excludePaths: [], workspacePath: root },
 		getRefreshStatus: async () => ({
@@ -30,7 +30,7 @@ function fakeLite(): AutoRAGLite {
 			diagnostics: [{ message: PII }],
 		}),
 		searchSelected: async () => ({
-			results: [{ id: "m:1", source: join(root, "docs", "contact.txt"), score: 1, content: PII, metadata: {} }],
+			results: [{ id: "m:1", source: join(root, "docs", "contact.txt"), score: 1, content: PII, metadata }],
 			diagnostics: [],
 			unsearched: [],
 		}),
@@ -151,6 +151,43 @@ describe("outbound gateway", () => {
 		);
 		expect(JSON.parse(fullRead.body)).toMatchObject({ text: "Reach", truncated: true });
 	});
+
+	it.each(["full-access", "pii-redacted"] as const)(
+		"never returns slipbox lines from /api/search or /mcp in %s mode",
+		async (mode) => {
+			mkdirSync(join(root, ".autorag"));
+			writeFileSync(
+				join(root, ".autorag", "refresh-complete.json"),
+				JSON.stringify({ version: 1, completed: true, parsed: true }),
+			);
+			const lite = {
+				...fakeLite({ section: "Contact", slipbox: ["candidate #1: /b"] }),
+				listDatasources: () => [],
+				getRetrievalEngine: () => ({ getMethodRegistry: () => ({ list: () => [] }) }),
+			} as unknown as AutoRAGLite;
+			const handle = createOutboundGateway({ lite, tokens: [{ id: "t", label: "t", token: "token", mode }] });
+
+			const rest = await handle(call("token", "POST", "/api/search", { query: "contact" }));
+			expect(JSON.parse(rest.body).results[0].metadata).toEqual({ section: "Contact" });
+
+			const mcp = await handle(
+				call(
+					"token",
+					"POST",
+					"/mcp",
+					{
+						jsonrpc: "2.0",
+						id: 1,
+						method: "tools/call",
+						params: { name: "autorag.search", arguments: { query: "contact" } },
+					},
+					{ accept: "application/json, text/event-stream" },
+				),
+			);
+			const payload = mcp.body.startsWith("{") ? mcp.body : (/^data: (.+)$/mu.exec(mcp.body)?.[1] ?? "");
+			expect(JSON.parse(payload).result.structuredContent.results[0].metadata).toEqual({ section: "Contact" });
+		},
+	);
 
 	it("refuses reads outside the configured roots and invalid requests", async () => {
 		const handle = gateway();

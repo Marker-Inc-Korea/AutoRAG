@@ -111,7 +111,13 @@ export function resultContextSuffix(
 	const location = describeMeasuredLocation(metadata);
 	const sourceContext = describeSourceMetadata(metadata, options);
 	const parts = [location, sourceContext].filter((part): part is string => part !== undefined);
-	return parts.length === 0 ? "" : ` (${parts.join("; ")})`;
+	const lines = Array.isArray(metadata.slipbox) ? metadata.slipbox.map((line) => `\n${line}`).join("") : "";
+	return `${parts.length === 0 ? "" : ` (${parts.join("; ")})`}${lines}`;
+}
+
+export function withoutSlipboxLines(metadata: Readonly<Record<string, unknown>>): Record<string, unknown> {
+	const { slipbox: _slipbox, ...rest } = metadata;
+	return rest;
 }
 
 function describeMeasuredLocation(metadata: Readonly<Record<string, unknown>>): string | undefined {

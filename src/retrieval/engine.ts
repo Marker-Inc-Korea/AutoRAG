@@ -4,6 +4,7 @@ import type { RecordCut } from "./record-cut.ts";
 import { RetrievalMethodRegistry } from "./registry.ts";
 import { DEFAULT_RERANK_TOP_N, type Reranker, rerankCandidatesWithFallback } from "./rerank.ts";
 import { derivedDatasourceIds, type RetrievalSelection, resolveSelectedMethods } from "./selection.ts";
+import { describeRetrievalError } from "./skip.ts";
 import type {
 	RetrievalDiagnostic,
 	RetrievalMethod,
@@ -26,6 +27,7 @@ export interface RetrievalEngineOptions {
 	readonly rerankTopN?: number;
 	readonly rerankCandidateTopK?: number;
 	readonly recordCut?: RecordCut;
+	readonly annotate?: (results: readonly RetrievalResult[]) => RetrievalResult[];
 }
 
 export class RetrievalEngine {
@@ -39,6 +41,7 @@ export class RetrievalEngine {
 	private readonly rerankTopN: number;
 	private readonly rerankCandidateTopK: number;
 	private readonly recordCut: RecordCut | undefined;
+	private readonly annotate: RetrievalEngineOptions["annotate"];
 
 	constructor(options: RetrievalEngineOptions = {}) {
 		this.registry = options.registry ?? new RetrievalMethodRegistry();
@@ -51,6 +54,7 @@ export class RetrievalEngine {
 		this.rerankTopN = options.rerankTopN ?? DEFAULT_RERANK_TOP_N;
 		this.rerankCandidateTopK = options.rerankCandidateTopK ?? DEFAULT_RERANK_CANDIDATE_TOP_K;
 		this.recordCut = options.recordCut;
+		this.annotate = options.annotate;
 	}
 
 	getMethodRegistry(): RetrievalMethodRegistry {
@@ -154,7 +158,12 @@ export class RetrievalEngine {
 				dedup: this.defaultDedup,
 				...(this.recordCut === undefined ? {} : { recordCut: this.recordCut }),
 			});
-			return { results, diagnostics, unsearched, ...(window === undefined ? {} : { window }) };
+			return {
+				results: this.annotated(results, diagnostics),
+				diagnostics,
+				unsearched,
+				...(window === undefined ? {} : { window }),
+			};
 		}
 		let poolSize = 0;
 		for (const methodResults of filtered.values()) poolSize += methodResults.length;
@@ -171,6 +180,26 @@ export class RetrievalEngine {
 			...(options.signal === undefined ? {} : { signal: options.signal }),
 			fallbackCut,
 		});
-		return { results, diagnostics, unsearched, ...(window === undefined ? {} : { window }) };
+		return {
+			results: this.annotated(results, diagnostics),
+			diagnostics,
+			unsearched,
+			...(window === undefined ? {} : { window }),
+		};
+	}
+
+	private annotated(results: RetrievalResult[], diagnostics: RetrievalDiagnostic[]): RetrievalResult[] {
+		if (this.annotate === undefined) return results;
+		try {
+			return this.annotate(results);
+		} catch (error) {
+			diagnostics.push({
+				code: "retrieval-method-failed",
+				severity: "warning",
+				message: `Slipbox lines could not be attached; the results are unaffected. ${describeRetrievalError(error)}`,
+				source: "slipbox",
+			});
+			return results;
+		}
 	}
 }

@@ -28,6 +28,7 @@ import {
 import { createElicitationSendApprover, type SendApprover } from "../messaging/approvers.ts";
 import { isParsedRefreshComplete } from "../mirror/paths.ts";
 import { redactValue, secretRedactionEnabled } from "../privacy/index.ts";
+import { withoutSlipboxLines } from "../retrieval/chunk-location.ts";
 import { RetrievalSelectionError } from "../retrieval/index.ts";
 import { parseTimeWindow, TimeWindowError } from "../retrieval/time-window.ts";
 import {
@@ -583,7 +584,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 								source: result.source,
 								method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
 								score: result.score,
-								metadata: result.metadata,
+								metadata: readOnly ? withoutSlipboxLines(result.metadata) : result.metadata,
 								content: snippet.text,
 								...(snippet.truncated ? { truncated: true } : {}),
 							};
@@ -732,7 +733,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 							source: result.source,
 							method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
 							score: result.score,
-							metadata: result.metadata,
+							metadata: readOnly ? withoutSlipboxLines(result.metadata) : result.metadata,
 							content: result.content,
 						})),
 						unsearched: retrieved.unsearched,

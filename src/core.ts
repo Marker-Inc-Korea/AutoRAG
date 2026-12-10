@@ -44,10 +44,10 @@ export class AutoRAGLite {
 	private readonly retrievalEngine: RetrievalEngine;
 	private readonly memory: RetrievalMemory;
 
-	constructor(config: CliConfig) {
+	constructor(config: CliConfig, options: Pick<AutoRAGLiteOptions, "readOnly"> = {}) {
 		this.config = config;
 		const agentOptions: Omit<AutoRAGAgentOptions, "model"> = buildAgentOptions(config);
-		this.agent = new AutoRAGAgent(agentOptions);
+		this.agent = new AutoRAGAgent(options.readOnly === true ? { ...agentOptions, slipbox: false } : agentOptions);
 		this.retrievalEngine = this.agent.getRetrievalEngine();
 		this.memory = new RetrievalMemory({ storagePath: config.memoryPath });
 		this.memory.load();
@@ -171,7 +171,7 @@ export function createAutoRAGLite(options: AutoRAGLiteOptions = {}): AutoRAGLite
 	if (options.env !== undefined) input.env = options.env;
 	if (options.cwd !== undefined) input.cwd = options.cwd;
 	if (options.readOnly !== undefined) input.readOnly = options.readOnly;
-	return new AutoRAGLite(resolveConfig(input));
+	return new AutoRAGLite(resolveConfig(input), options);
 }
 
 export type {

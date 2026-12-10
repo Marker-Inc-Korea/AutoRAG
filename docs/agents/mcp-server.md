@@ -161,6 +161,13 @@ server after config changes. The naming rule lives in
 inspection tools. Build indexes with the CLI before connecting a read-only
 server.
 
+A read-only server turns [Slipbox](../retrieval/slipbox.md) off even when the
+config has `"slipbox": true`: `autorag.ask` records nothing, search results carry
+no `metadata.slipbox`, and the Slipbox database is never opened. A writable server
+returns the lines in `results[].metadata.slipbox` of `autorag.search` and the
+per-datasource tools, not in `candidateFiles`. Results that leave through a relay
+never carry them.
+
 ### Time windows
 
 Every search tool accepts optional ISO-8601 `since` (inclusive) and `until`

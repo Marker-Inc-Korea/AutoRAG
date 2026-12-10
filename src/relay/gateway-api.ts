@@ -3,6 +3,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { z } from "zod";
 import type { AutoRAGLite } from "../core.ts";
 import { searchFileNames } from "../filesystem/name-search.ts";
+import { withoutSlipboxLines } from "../retrieval/chunk-location.ts";
 
 export type GatewayLite = Pick<AutoRAGLite, "config" | "getRefreshStatus" | "searchSelected">;
 
@@ -75,7 +76,11 @@ export async function handleApi(lite: GatewayLite, route: string, input: unknown
 			{},
 			{ ...(topK === undefined ? {} : { topK }), ...(scope === undefined ? {} : { scope }) },
 		);
-		return { status: 200, body: { ok: true, query, ...retrieved } };
+		const results = retrieved.results.map((result) => ({
+			...result,
+			metadata: withoutSlipboxLines(result.metadata),
+		}));
+		return { status: 200, body: { ok: true, query, ...retrieved, results } };
 	}
 	if (route === "/api/files") {
 		const parsed = filesBody.safeParse(input);

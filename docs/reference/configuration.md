@@ -37,6 +37,7 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `permissionMode` | `"readonly"` \| `"full"` | `"readonly"` | Disk permission mode (`readonly`: OS-sandboxed read-only; `full`: read/write) |
 | `rerank` | object \| `false` | absent (off) | Post-merge reranking; opt-in |
 | `rankingLog` | `boolean` | `true` | `false` stops writing the learning-to-rank log beside the memory file |
+| `slipbox` | `boolean` | `false` | `true` records which sources an answer used together and shows those links beside later search results (see [Slipbox](../retrieval/slipbox.md)) |
 | `ltr` | object | absent (off) | Opt-in learning-to-rank serving and retraining (see below) |
 | `parserOptions` | object | `{}` | Parser and OCR tuning |
 | `dupey` | object | `{enabled:true}` | Exact/near-duplicate scan settings |

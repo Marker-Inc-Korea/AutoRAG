@@ -95,7 +95,7 @@ export function createMcpAskHandler(
 			...(resolvedModel.providerApiKeys !== undefined ? { providerApiKeys: resolvedModel.providerApiKeys } : {}),
 			...(decompositionModel !== undefined ? { queryDecomposition: decompositionModel } : {}),
 			...(decisionSllm !== undefined ? { jev: { ...baseOptions.jev, sllm: decisionSllm } } : {}),
-			...(options.readOnly === true ? { permissionMode: "readonly" } : {}),
+			...(options.readOnly === true ? { permissionMode: "readonly", slipbox: false } : {}),
 			...(request.approveSend === undefined ? {} : { approveSend: request.approveSend }),
 		};
 		const agent = new AutoRAGAgent(agentOptions);

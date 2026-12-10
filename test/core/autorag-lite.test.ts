@@ -1,10 +1,20 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AutoRAGResultsDetails } from "../../src/agent/results.ts";
 import { createAutoRAGLite } from "../../src/core.ts";
 import * as publicApi from "../../src/index.ts";
+import { SlipboxStore, slipboxPath } from "../../src/slipbox/store.ts";
 
 type LiteFactoryProbe = (options: unknown) => unknown;
 
@@ -177,6 +187,54 @@ describe("public AutoRAG-lite core facade", () => {
 			reason: "unsupported-platform",
 			message: "LightFind is not enabled on this host.",
 		});
+	});
+
+	it("attaches slipbox lines unless the lite is read-only, where no database is opened", async () => {
+		const docs = join(realpathSync(root), "docs");
+		mkdirSync(docs);
+		const [first, second] = ["a.md", "b.md"].map((name) => join(docs, name)) as [string, string];
+		for (const path of [first, second]) writeFileSync(path, "text");
+		const memoryPath = join(root, "memory.json");
+		const configPath = join(root, "config.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				searchPaths: [docs],
+				workspacePath: root,
+				memoryPath,
+				minSync: { autoInstall: false },
+				lightfind: false,
+				slipbox: true,
+			}),
+		);
+		const search = async (readOnly: boolean) => {
+			const lite = createAutoRAGLite({ flags: { config: configPath }, env: { HOME: root }, cwd: root, readOnly });
+			expect(lite.config.slipbox).toBe(true);
+			lite.getRetrievalEngine().register({
+				describe: () => ({
+					name: "stub",
+					type: "posix",
+					description: "stub",
+					status: "active",
+					capabilities: [],
+				}),
+				retrieve: async () => [{ id: "a", source: first, content: "text", score: 1, metadata: {} }],
+			});
+			const { results } = await lite.searchSelected("text", { methods: ["stub"] });
+			expect(results).toHaveLength(1);
+			return results[0]?.metadata.slipbox;
+		};
+
+		expect(await search(true)).toBeUndefined();
+		expect(existsSync(slipboxPath(memoryPath))).toBe(false);
+
+		new SlipboxStore({
+			path: slipboxPath(memoryPath),
+			isDatasourceAddress: () => false,
+			isVisible: () => true,
+		}).recordRun([first, second], "same contract");
+		expect(await search(false)).toHaveLength(1);
+		expect(await search(true)).toBeUndefined();
 	});
 
 	it("persists an opaque report without reading its source", () => {
