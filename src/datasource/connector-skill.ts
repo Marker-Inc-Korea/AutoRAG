@@ -5,7 +5,7 @@ import type {
 	RetrievalOptions,
 	RetrievalResult,
 } from "../retrieval/types.ts";
-import { DatasourceChunkStore } from "./chunk-store.ts";
+import { DatasourceChunkStore, type StoredChunk } from "./chunk-store.ts";
 import type { ConnectorDocument, DatasourceConnector } from "./connector.ts";
 import { boundDiagnosticText, connectorFailureToDiagnosticCode } from "./connector.ts";
 import { compileGrepPattern, matchLinesInText } from "./grep.ts";
@@ -36,6 +36,7 @@ export interface ConnectorSkillDefinition {
 	readonly manifestDescription: string;
 	readonly manifestNotes?: readonly string[];
 	readonly nativeCliNote?: string;
+	readonly chunkPath?: (chunk: StoredChunk) => string;
 }
 
 export interface ConnectorSkillOptions {
@@ -49,6 +50,7 @@ export interface ConnectorSkillOptions {
 	readonly workspaceRoot?: string;
 	readonly maxChunkChars?: number;
 	readonly dedupeWindowMs?: number;
+	readonly strictPersistence?: boolean;
 }
 
 const DEFAULT_POLLING_INTERVAL_MS = 15 * 60 * 1000;
@@ -90,6 +92,7 @@ export class ConnectorDatasourceSkill implements DatasourceSkill {
 			instanceId: this.instanceId,
 			workspaceRoot: options.workspaceRoot,
 			maxChunkChars: options.maxChunkChars,
+			strictPersistence: options.strictPersistence,
 		});
 	}
 
@@ -176,6 +179,7 @@ export class ConnectorDatasourceSkill implements DatasourceSkill {
 				instanceId: this.instanceId,
 				tags: this.tags,
 				store: this.store,
+				chunkPath: this.definition.chunkPath,
 			}),
 		];
 	}
@@ -197,7 +201,8 @@ export class ConnectorDatasourceSkill implements DatasourceSkill {
 			const used = perDoc.get(chunk.docId) ?? 0;
 			if (used >= maxPerSource) continue;
 			const hierarchy = chunk.hierarchy.length > 0 ? chunk.hierarchy : [chunk.docId];
-			const source = `${datasourceSourcePath(this.definition.skillName, this.instanceId)}/${hierarchy.join("/")}`;
+			const path = this.definition.chunkPath?.(chunk) ?? hierarchy.join("/");
+			const source = `${datasourceSourcePath(this.definition.skillName, this.instanceId)}/${path}`;
 			if (!matchesDatasourceScope(source, options?.scope)) continue;
 			const matched = matchLinesInText(
 				chunk.content,
@@ -316,7 +321,7 @@ export class ConnectorDatasourceSkill implements DatasourceSkill {
 		return out;
 	}
 
-	private fail(code: DatasourceDiagnosticCode, message: string): DatasourceIndexResult {
+	protected fail(code: DatasourceDiagnosticCode, message: string): DatasourceIndexResult {
 		const sanitized = boundDiagnosticText(message);
 		this.lastError = sanitized;
 		const diagnostic: DatasourceDiagnostic = {
@@ -340,6 +345,7 @@ export class ConnectorDatasourceSkill implements DatasourceSkill {
 }
 
 interface ConnectorLexicalMethodOptions {
+	readonly chunkPath?: (chunk: StoredChunk) => string;
 	readonly skillName: string;
 	readonly skillType: string;
 	readonly instanceId: string;
@@ -373,14 +379,22 @@ export class ConnectorLexicalMethod implements RetrievalMethod {
 		const trimmed = query.trim();
 		if (trimmed.length === 0) return [];
 		const topK = options.topK ?? DEFAULT_TOP_K;
-		const hits = this.options.store.search(trimmed, Math.max(topK * 3, topK), windowFromOptions(options));
+		const hits = this.options.store.search(
+			trimmed,
+			options.scope ? Number.POSITIVE_INFINITY : topK,
+			windowFromOptions(options),
+		);
 		const { skillName, instanceId } = this.options;
 		const mapped: RetrievalResult[] = [];
 		for (const { chunk, score } of hits) {
-			const source = datasourceSourcePath(skillName, instanceId, chunk.chunkId);
+			const path = this.options.chunkPath?.(chunk);
+			const source =
+				path === undefined
+					? datasourceSourcePath(skillName, instanceId, chunk.chunkId)
+					: `${datasourceSourcePath(skillName, instanceId)}/${path}`;
 			if (!matchesDatasourceScope(source, options.scope)) continue;
 			mapped.push({
-				id: `${skillName}:${instanceId}:${chunk.chunkId}`,
+				id: `${skillName}:${instanceId}:${path?.replaceAll("/", ":") ?? chunk.chunkId}`,
 				content: chunk.content,
 				source,
 				score,

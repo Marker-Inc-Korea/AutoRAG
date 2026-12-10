@@ -23,6 +23,7 @@ import {
 import { resolveDiscrawlSidecarOptions } from "./discrawl/sidecar.ts";
 import { type GitHubConnectorOptions, GitHubSkill } from "./github/index.ts";
 import { type GitHubGistConnectorOptions, GitHubGistSkill } from "./github-gist/index.ts";
+import { GoogleDriveSkill } from "./google-drive/skill.ts";
 import { ImsgcrawlSkill } from "./imsgcrawl/index.ts";
 import { LarkSkill } from "./lark/index.ts";
 import { LazykatokClient, type LazykatokOptions, LazykatokSkill } from "./lazykatok/index.ts";
@@ -350,6 +351,12 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 			...(sidecar === undefined ? {} : { sidecar }),
 		});
 	},
+	"google-drive": (config, workspaceRoot, registrationName) =>
+		new GoogleDriveSkill({
+			...common(config, workspaceRoot),
+			skillName: registrationName,
+			folderId: typeof config.connector?.folderId === "string" ? config.connector.folderId : "",
+		}),
 	github: (config, workspaceRoot, registrationName) =>
 		new GitHubSkill({
 			...common(config, workspaceRoot),
