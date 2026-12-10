@@ -165,7 +165,7 @@ import {
 	type ScanDuplicateDocumentsDetails,
 } from "./dupey-tool.ts";
 import { createEmbeddingControls } from "./embedding-controls.ts";
-import { type EvidenceJudgmentUnit, judgeEvidence } from "./evidence-judgment.ts";
+import { type EvidenceJudgment, type EvidenceJudgmentUnit, judgeEvidence } from "./evidence-judgment.ts";
 import { EvidenceLedger, isRegularFile } from "./evidence-ledger.ts";
 import { EvidenceOriginIndex } from "./evidence-origins.ts";
 import { createEvidencePersistence } from "./evidence-persistence.ts";
@@ -319,6 +319,16 @@ const SIMILAR_PAST_SEARCH_LIMIT = 5;
 const SIMILAR_PAST_RESULT_LIMIT = 4;
 /** Evidence cited by one answer is truncated to this many characters when stored in memory. */
 const MEMORY_EXCERPT_CHARACTERS = 1_500;
+
+type MemoryEvidenceUnit = EvidenceJudgmentUnit & {
+	readonly chunkKey: string;
+	readonly record: Omit<JudgedEvidenceRecord, "probability" | "createdAt">;
+};
+
+interface PendingEvidenceJudgment {
+	readonly judgment: EvidenceJudgment;
+	readonly units: readonly MemoryEvidenceUnit[];
+}
 
 /**
  * Safety limits for the parsed-mirror refresh. Every field is optional; an
@@ -1844,12 +1854,18 @@ export class AutoRAGAgent {
 		question: string,
 		details: AutoRAGResultsDetails,
 	): Promise<SearchDocumentDiagnostic | undefined> {
+		const pending = await this.judgeEvidenceForMemory(sessionId, question, details);
+		return pending === undefined ? undefined : this.commitJudgedEvidence(pending);
+	}
+
+	private async judgeEvidenceForMemory(
+		sessionId: string,
+		question: string,
+		details: AutoRAGResultsDetails,
+	): Promise<PendingEvidenceJudgment | undefined> {
 		if (details.mapping.length === 0) return undefined;
 		const resultByNumber = new Map(details.results.map((result) => [result.number, result]));
-		const units: (EvidenceJudgmentUnit & {
-			readonly chunkKey: string;
-			readonly record: Omit<JudgedEvidenceRecord, "probability" | "createdAt">;
-		})[] = [];
+		const units: MemoryEvidenceUnit[] = [];
 		for (const entry of details.mapping) {
 			const result = resultByNumber.get(entry.number);
 			const refs = normalizeEntryEvidenceRefs(entry);
@@ -1888,6 +1904,11 @@ export class AutoRAGAgent {
 		}
 		if (units.length === 0) return undefined;
 		const judgment = await judgeEvidence(this.jevJudge, { question, answer: details.answer, units });
+		return { judgment, units };
+	}
+
+	private commitJudgedEvidence(pending: PendingEvidenceJudgment): SearchDocumentDiagnostic {
+		const { judgment, units } = pending;
 		if (judgment.fallbackReason !== undefined) this.rankingRun?.supported(undefined);
 		else {
 			const support = new Map<string, number>();
@@ -2735,6 +2756,7 @@ export class AutoRAGAgent {
 					});
 		let captured: AutoRAGResultsDetails | undefined;
 		let fastCaptured: AutoRAGResultsDetails | undefined;
+		let pendingEvidence: Promise<PendingEvidenceJudgment | undefined> | undefined;
 		/** True when this run took a Jev branch whose report is not retrieved evidence (`config`, `organize`, or an `extra` turn that cited nothing); it never feeds retrieval memory. */
 		let isolatedRun = false;
 		let published = false;
@@ -3014,6 +3036,9 @@ export class AutoRAGAgent {
 				const preliminary = fastText === undefined ? undefined : await this.deriveAnswer(fastText);
 				if (preliminary !== undefined) {
 					emitPreliminary(preliminary);
+					const speculativeEvidence = steered()
+						? undefined
+						: this.judgeEvidenceForMemory(sessionId, trimmedQuery, preliminary);
 					// A fast answer that needs no correction, clarification, or
 					// further research ends the run here. A steer means the search
 					// is going wrong, so it always verifies. Publishing waits for
@@ -3027,6 +3052,7 @@ export class AutoRAGAgent {
 					if (planAbort.signal.aborted || stopped()) return;
 					if (!followUp && !steered()) {
 						captured = preliminary;
+						pendingEvidence = speculativeEvidence;
 						return;
 					}
 					publishPreliminary(preliminary);
@@ -3131,9 +3157,15 @@ export class AutoRAGAgent {
 			);
 			// A config or organize report, or an extra turn that cited no evidence,
 			// is not retrieved evidence.
-			const memoryDiagnostic = isolatedRun
-				? undefined
-				: await this.recordJudgedEvidence(sessionId, trimmedQuery, captured);
+			let memoryDiagnostic: SearchDocumentDiagnostic | undefined;
+			if (!isolatedRun) {
+				if (pendingEvidence !== undefined) {
+					const pending = await pendingEvidence;
+					memoryDiagnostic = pending === undefined ? undefined : this.commitJudgedEvidence(pending);
+				} else {
+					memoryDiagnostic = await this.recordJudgedEvidence(sessionId, trimmedQuery, captured);
+				}
+			}
 			const rankingDiagnostic = isolatedRun ? undefined : await this.persistRankingRun(captured);
 			const extraDiagnostics = [memoryDiagnostic, rankingDiagnostic].filter(
 				(diagnostic): diagnostic is SearchDocumentDiagnostic => diagnostic !== undefined,

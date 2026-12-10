@@ -1778,6 +1778,77 @@ describe("Jev query pipeline before the fast answer", () => {
 			});
 			expect(judge.calls[0]?.questions[0]).toContain("office move date");
 		});
+
+		/**
+		 * Wraps `inner` and records when the follow-up check and the evidence judgment start and end. The
+		 * follow-up verdict is held until the evidence judgment has started (or `holdMs` passes), so it can only
+		 * finish after it when both calls are in flight at once; a sequential pipeline makes it wait the full
+		 * `holdMs` and then finish first.
+		 */
+		function followUpTimeline(inner: JevBackend, holdMs = 400): { backend: JevBackend; events: string[] } {
+			const events: string[] = [];
+			let evidenceStarted: () => void = () => {};
+			const evidenceSeen = new Promise<void>((resolve) => {
+				evidenceStarted = resolve;
+			});
+			const backend: JevBackend = {
+				name: inner.name,
+				async judge(request) {
+					if (request.questions.some((question) => question.id === FOLLOW_UP_QUESTION_ID)) {
+						events.push("follow_up:start");
+						await Promise.race([evidenceSeen, new Promise((resolve) => setTimeout(resolve, holdMs))]);
+						const verdict = await inner.judge(request);
+						events.push("follow_up:end");
+						return verdict;
+					}
+					if (request.questions.some((question) => question.id.startsWith(EVIDENCE_QUESTION_ID_PREFIX))) {
+						events.push("evidence:start");
+						evidenceStarted();
+						const verdict = await inner.judge(request);
+						events.push("evidence:end");
+						return verdict;
+					}
+					return inner.judge(request);
+				},
+			};
+			return { backend, events };
+		}
+
+		it("starts the evidence judgment while the follow-up check is still in flight on a final fast answer", async () => {
+			const calls = followUpTimeline(jevRouting("local", 0.1, 0.1));
+			const model = fauxModel(fastAnswer("The Q3 budget was approved by Mina Park [e1]."));
+			const agent = agentWith({ model, jev: { backend: calls.backend } });
+			injectMinSync(agent, recordingMinSync().method);
+
+			const response = await agent.searchDocuments("who approved the Q3 budget?");
+
+			expect(calls.events).toContain("evidence:start");
+			expect(calls.events.indexOf("evidence:start")).toBeLessThan(calls.events.indexOf("follow_up:end"));
+			expect(response.answer).toBe("The Q3 budget was approved by Mina Park [1].");
+			const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
+			expect(codes).toContain("follow-up-skipped");
+			expect(codes).toContain("evidence-judged");
+			expect(codes.indexOf("follow-up-skipped")).toBeLessThan(codes.indexOf("evidence-judged"));
+		});
+
+		it("discards the speculative judgment when verification runs and stores only the final answer's evidence", async () => {
+			const judge = evidenceJudge(jevRouting("local", 0.1, 0.9, { slack: 0.9 }), () => 0.95);
+			const model = fauxModel(
+				fastAnswer("The office moved in May [e3]."),
+				finalAnswer("Mina Park approved the Q3 budget [e2]."),
+			);
+			const agent = agentWith({ model, jev: { backend: judge.backend }, datasourceSkills: [evidenceDatasource()] });
+			injectMinSync(agent, recordingMinSync().method);
+
+			await agent.searchDocuments("who approved the Q3 budget?");
+
+			expect(judge.calls).toHaveLength(2);
+			expect(judge.calls[0]?.state).toContain("The office moved in May");
+			expect(judge.calls[1]?.state).toContain("Mina Park approved the Q3 budget");
+			const stored = new RetrievalMemory({ storagePath: join(root, "memory.json") });
+			stored.load();
+			expect(stored.getJudgedEvidence().map((record) => record.title)).toEqual(["budget"]);
+		});
 	});
 
 	describe("learning-to-rank log", () => {
