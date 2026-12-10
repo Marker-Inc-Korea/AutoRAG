@@ -260,3 +260,65 @@ describe("locateCell on tight and broken tables", () => {
 		});
 	});
 });
+
+describe("locateCell row and caption labels", () => {
+	it("joins the letter-spaced syllables of a row label", () => {
+		const regions = page(
+			line(112, ["2025년", 260], ["2026년", 330]),
+			line(130, ["부", 70], ["산", 95], ["1,390", 260], ["1,426", 330]),
+			line(144, ["대", 70], ["전", 95], ["7,673", 260], ["7,702", 330]),
+		);
+		const located = locateCell(regions, propose("1,426", ["부산"]), "2026년 부산 출생아 수는?");
+		expect(located.found && located.rowLabel).toBe("부 산");
+		expect(locateCell(regions, propose("1,426", ["대전"]), "2026년 대전 출생아 수는?")).toEqual({
+			found: false,
+			reason: "no-cell-matches-names",
+		});
+	});
+
+	it("reads a group label stacked one syllable per row", () => {
+		const bySex = page(
+			line(112, ["2025년", 260], ["2026년", 330]),
+			line(130, ["남", 40], ["25-29세", 110], ["25.0", 260], ["26.3", 330]),
+			line(144, ["자", 40], ["30-34세", 110], ["53.6", 260], ["57.1", 330]),
+			line(158, ["35-39세", 110], ["29.2", 260], ["30.9", 330]),
+			line(172, ["여", 40], ["25-29세", 110], ["44.3", 260], ["47.3", 330]),
+			line(186, ["자", 40], ["30-34세", 110], ["57.6", 260], ["61.2", 330]),
+			line(200, ["35-39세", 110], ["21.1", 260], ["22.6", 330]),
+		);
+		const located = locateCell(bySex, propose("30.9", ["남자", "35-39세"]), "2026년 남자 35-39세 혼인율은?");
+		expect(located.found && located.rowLabel).toBe("남자 35-39세");
+		expect(locateCell(bySex, propose("30.9", ["여자", "35-39세"]), "2026년 여자 35-39세 혼인율은?")).toEqual({
+			found: false,
+			reason: "no-cell-matches-names",
+		});
+	});
+
+	it("leaves a footnote mark out of the label it is attached to", () => {
+		const marked = page(
+			line(112, ["2025년", 260], ["2026년", 330]),
+			line(130, ["계 1)", 80], ["100.0", 260], ["100.0", 330]),
+			line(144, ["첫째아 *", 80], ["62.4", 260], ["63.4", 330]),
+		);
+		const located = locateCell(marked, propose("63.4", ["첫째아"]), "2026년 첫째아 구성비는?");
+		expect(located.found && located.rowLabel).toBe("첫째아");
+		const total = locateCell(marked, propose("100.0", ["계"]), "2026년 계는?");
+		expect(total.found && total.rowLabel).toBe("계");
+	});
+
+	it("takes a period from the caption when the columns carry none", () => {
+		const captioned = page(
+			line(70, ["2025년 시도별 인구동태", 300]),
+			line(112, ["출생아 수", 260], ["사망자 수", 330]),
+			line(130, ["부산", 80], ["1,426", 260], ["2,310", 330]),
+			line(144, ["대전", 80], ["7,673", 260], ["7,702", 330]),
+		);
+		const proposal = propose("1,426", ["부산", "출생아 수"]);
+		const located = locateCell(captioned, proposal, "2025년 부산 출생아 수는?");
+		expect(located.found && located.columnLabel).toBe("출생아 수");
+		expect(locateCell(captioned, proposal, "2024년 부산 출생아 수는?")).toEqual({
+			found: false,
+			reason: "no-cell-matches-names",
+		});
+	});
+});
