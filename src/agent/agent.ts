@@ -3687,10 +3687,11 @@ export class AutoRAGAgent {
 				});
 		}
 		let selection: SearchDatasourceChoice = { datasources: [], web: false };
+		let selectionDiagnostics: readonly SearchDocumentDiagnostic[] = [];
 		if (route === "local") {
 			const outcome = await (selectionOutcome ?? startSelection());
 			if ("error" in outcome) throw outcome.error;
-			routingDiagnostics.push(...outcome.plan.diagnostics);
+			selectionDiagnostics = outcome.plan.diagnostics;
 			selection = outcome.plan.choice;
 		}
 		const probability = routeProbability === undefined ? "" : ` (p=${routeProbability.toFixed(2)})`;
@@ -3716,10 +3717,12 @@ export class AutoRAGAgent {
 		};
 		if (decomposition !== undefined) {
 			decomposition = decomposition.then((list) => {
+				routingDiagnostics.push(...selectionDiagnostics);
 				pushRouted(list);
 				return list;
 			});
 		} else {
+			routingDiagnostics.push(...selectionDiagnostics);
 			pushRouted(queries);
 		}
 		return {

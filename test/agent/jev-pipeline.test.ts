@@ -1126,6 +1126,47 @@ describe("Jev query pipeline before the fast answer", () => {
 			const routed = response.diagnostics?.find((diagnostic) => diagnostic.code === "query-routed");
 			expect(routed?.message).toContain('"when is the release?"');
 		});
+
+		it("keeps the decomposition failure ahead of the datasource selection when selection settles first", async () => {
+			let releaseDecomposition = (): void => {};
+			const selectionJudged = new Promise<void>((resolve) => {
+				releaseDecomposition = resolve;
+			});
+			const decompositionModel = fauxModel(async () => {
+				await selectionJudged;
+				return fauxAssistantMessage("", {
+					stopReason: "error",
+					errorMessage: "decomposition model exploded",
+				}) as AssistantMessage;
+			});
+			const inner = jevRouting("local", 0.9, 0.9, { slack: 0.9 });
+			const backend: JevBackend = {
+				name: inner.name,
+				async judge(request) {
+					const verdict = await inner.judge(request);
+					if (request.questions.some((question) => question.id.startsWith("datasource:"))) releaseDecomposition();
+					return verdict;
+				},
+			};
+			const model = fauxModel(fastAnswer("Fast."), finalAnswer("Verified."));
+			const slack = recordingDatasource("slack", "Company Slack: engineering and release channels");
+			const agent = agentWith({
+				model,
+				jev: { backend },
+				queryDecomposition: { model: decompositionModel },
+				datasourceSkills: [slack.skill],
+			});
+			const minSync = recordingMinSync();
+			injectMinSync(agent, minSync.method);
+
+			const response = await agent.searchDocuments("when is the release?");
+
+			expect(minSync.queries).toEqual(["when is the release?"]);
+			const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
+			expect(codes).toContain("query-decomposition-failed");
+			expect(codes.indexOf("query-decomposition-failed")).toBeLessThan(codes.indexOf("datasources-selected"));
+			expect(codes.indexOf("datasources-selected")).toBeLessThan(codes.indexOf("query-routed"));
+		});
 	});
 
 	it("records the full diagnostic chain in order on a final local answer", async () => {
