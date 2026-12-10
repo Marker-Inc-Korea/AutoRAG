@@ -8,15 +8,18 @@ export const EMPTY_CELL = "-";
 const PERIOD_KINDS = ["years", "months", "quarters"] as const;
 const PARENTHETICAL = /\([^)]*\)/g;
 
-export function foldLabel(text: string): string {
+function foldSpelling(text: string): string {
 	return text
-		.replace(/[·․‧∙•ㆍ・･]/g, "")
+		.replace(/[·․‧∙•ㆍ・･]/g, " ")
 		.normalize("NFKC")
 		.replace(/[‘’`´]/g, "'")
 		.replace(/[‐-―−]/g, "-")
 		.replace(/[∼〜]/g, "~")
-		.replace(/\s+/g, "")
 		.toLowerCase();
+}
+
+export function foldLabel(text: string): string {
+	return foldSpelling(text).replace(/\s+/g, "");
 }
 
 export function parseCellNumber(text: string): string | undefined {
@@ -52,8 +55,13 @@ export function foldIdentifiers(identifiers: readonly string[]): string[] {
 }
 
 export function mentions(label: string, identifier: string): boolean {
-	const folded = foldLabel(label);
-	return folded.includes(identifier) || folded.includes(identifier.replace(PARENTHETICAL, ""));
+	const spelled = foldSpelling(label);
+	const asWholeWords = (name: string) =>
+		new RegExp(
+			`(?<![\\p{L}\\p{N}])${[...name].map((char) => char.replace(/[\\^$.*+?()[\]{}|/]/, "\\$&")).join("\\s*")}(?![\\p{L}\\p{N}])`,
+			"u",
+		).test(spelled);
+	return asWholeWords(identifier) || asWholeWords(identifier.replace(PARENTHETICAL, ""));
 }
 
 export function labelWords(label: string): string[] {

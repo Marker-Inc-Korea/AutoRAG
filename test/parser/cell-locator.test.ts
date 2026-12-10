@@ -83,6 +83,20 @@ describe("locateCell", () => {
 		});
 	});
 
+	it("takes a name only as whole words of a label, so a total does not name a running total", () => {
+		const totals = page(
+			line(112, ["2025년", 190], ["2026년", 260]),
+			row(130, "계", "10.0", "20.0"),
+			row(144, "누계", "11.0", "12.0"),
+		);
+		const total = locateCell(totals, propose("10.0", ["계"]), "2025년 계는?");
+		expect(total.found && total.rowLabel).toBe("계");
+		expect(locateCell(totals, propose("11.0", ["계"]), "2025년 계는?")).toEqual({
+			found: false,
+			reason: "no-cell-matches-names",
+		});
+	});
+
 	it("abstains without identifiers, and when no table row prints the value", () => {
 		const question = "2026년 9월 첫째아 구성비는?";
 		expect(locateCell(MONTHS_UNDER_YEARS, propose("63.4", []), question)).toEqual({
