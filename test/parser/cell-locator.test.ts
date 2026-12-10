@@ -306,6 +306,17 @@ describe("locateCell lets the question pick and the value confirm", () => {
 		line(186, ["하향이동", 40], ["4분위", 110], ["23.5", 260], ["22.2", 330]),
 		line(200, ["5분위", 110], ["14.1", 260], ["13.5", 330]),
 	);
+	const durations = page(
+		line(100, ["Three Months", 225], ["Twelve Months", 365]),
+		line(112, ["2025", 190], ["2024", 260], ["2025", 330], ["2024", 400]),
+		row(130, "Research", "8,866", "7,765", "34,550", "31,370"),
+		row(144, "Selling", "6,523", "6,443", "27,601", "26,097"),
+	);
+	const twelve = "Research in the twelve months of 2024?";
+	cases(durations, [
+		["takes the header the question prints", twelve, "31,370", ["Research"], "Twelve Months 2024 | Research"],
+		["and not its sibling that only the proposal names", twelve, "7,765", ["Research", "Three Months"], NO],
+	]);
 	const growth = ["매출", "등락률"];
 	const revenue = ["매출", "수익"];
 	const down = ["하향이동", "2분위"];
@@ -445,10 +456,12 @@ describe("locateCell table structure", () => {
 		line(112, ["2023", 190], ["2024", 260], ["2025", 530], ["2026", 600]),
 		line(130, ["Apples", 80], ["11", 190], ["12", 260], ["Steel", 430], ["31", 530], ["32", 600]),
 		line(144, ["Bananas", 80], ["21", 190], ["22", 260], ["Oil", 430], ["41", 530], ["42", 600]),
+		line(158, ["Pears", 80], ["27", 190], ["28", 260], ["51", 530], ["52", 600]),
 	);
 	cases(sideBySide, [
 		["reads the first of two tables side by side", "Apples in 2024?", "12", ["Apples"], "Domestic 2024 | Apples"],
 		["does not carry a row label past the second table's label", "Apples in 2026?", "32", ["Apples"], NO],
+		["nor on a row that leaves that label blank", "Pears in 2026?", "52", ["Pears"], NO],
 	]);
 	cases(page(YEARS, ...SALES_AND_COSTS, row(700, "이익", "88", "99")), [
 		["reads a row inside the table", "2025년 비용은?", "33", ["비용"], "2025년 | 비용"],
