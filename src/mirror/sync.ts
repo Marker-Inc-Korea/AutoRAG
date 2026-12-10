@@ -34,7 +34,7 @@ import { ocrImageTooSmallMessage } from "../parser/ocr-engines.ts";
 import type { ParserRegistry } from "../parser/registry.ts";
 import { normalizeMarkdown } from "../parser/text.ts";
 import type { ParseOutput } from "../parser/types.ts";
-import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import { enabledPiiRules, redact, secretRedactionEnabled } from "../privacy/index.ts";
 import { abortReason } from "../process/abort-reason.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { CloudGate } from "./cloud.ts";
@@ -317,6 +317,7 @@ function parseFingerprint(options: ParsedMirrorSyncOptions): string {
 				stable({
 					format: 1,
 					...(secretRedactionEnabled() ? { redact: true } : {}),
+					...(enabledPiiRules().length > 0 ? { pii: enabledPiiRules() } : {}),
 					parser: outputParserOptions(options.parserOptions),
 				}),
 			),
@@ -797,7 +798,7 @@ async function syncWithRegistry(
 						continue;
 					}
 					const normalized = normalizeMarkdown(parsed.markdown);
-					const markdown = secretRedactionEnabled() ? redactSecrets(normalized) : normalized;
+					const markdown = redact(normalized);
 					if (options.singleParseExactDedup === true) {
 						const textHash = canonicalTextSha256(markdown);
 						if (textHash !== null) {

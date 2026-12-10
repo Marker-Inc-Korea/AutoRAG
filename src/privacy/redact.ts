@@ -24,8 +24,10 @@ interface Rule {
 	readonly keywords?: readonly string[];
 	readonly keywordsLower?: readonly string[];
 	readonly regex: RegExp;
-	readonly accept?: (secret: string) => boolean;
+	readonly accept?: (secret: string, before: string) => boolean;
 }
+
+const CONTEXT_CHARS = 30;
 
 const TERMINATOR = String.raw`(?![\w-])`;
 
@@ -83,7 +85,7 @@ const OTP_WORDS = [
 ].join("|");
 const OTP_GAP = String.raw`(?:[\s:：=\-–\[("'은는이가]|\b(?:is|are|was)\b){0,10}`;
 
-const RULES: readonly Rule[] = [
+const SECRET_RULES: readonly Rule[] = [
 	{
 		id: "private-key",
 		keywords: ["-----BEGIN"],
@@ -263,11 +265,80 @@ const RULES: readonly Rule[] = [
 	},
 ];
 
+export const PII_RULE_IDS = ["kr-rrn", "kr-bizno", "kr-phone", "email"] as const;
+export type PiiRuleId = (typeof PII_RULE_IDS)[number];
+
+const NOT_INSIDE_TOKEN = String.raw`(?<![\w-])`;
+const RRN_CONTEXT = /주민|등록번호|외국인|resident|rrn/iu;
+const BIZNO_CONTEXT = /사업자|business/iu;
+const RRN_WEIGHTS = [2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5];
+const BIZNO_WEIGHTS = [1, 3, 7, 1, 3, 7, 1, 3, 5];
+
+function weightedSum(digits: string, weights: readonly number[]): number {
+	let sum = 0;
+	for (const [index, weight] of weights.entries()) sum += Number(digits[index]) * weight;
+	return sum;
+}
+
+function isCalendarDate(year: number, month: number, day: number): boolean {
+	const date = new Date(Date.UTC(year, month - 1, day));
+	return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function acceptRrn(match: string, before: string): boolean {
+	const digits = match.replace("-", "");
+	const gender = Number(digits[6]);
+	const century = gender === 1 || gender === 2 || gender === 5 || gender === 6 ? 1900 : 2000;
+	const year = century + Number(digits.slice(0, 2));
+	if (!isCalendarDate(year, Number(digits.slice(2, 4)), Number(digits.slice(4, 6)))) return false;
+	if (RRN_CONTEXT.test(before)) return true;
+	if (!match.includes("-")) return false;
+	const check = (11 - (weightedSum(digits, RRN_WEIGHTS) % 11)) % 10;
+	const expected = gender >= 5 ? (check + 2) % 10 : check;
+	return expected === Number(digits[12]);
+}
+
+function acceptBizno(match: string, before: string): boolean {
+	const digits = match.replaceAll("-", "");
+	const sum = weightedSum(digits, BIZNO_WEIGHTS) + Math.floor((Number(digits[8]) * 5) / 10);
+	if ((10 - (sum % 10)) % 10 !== Number(digits[9])) return false;
+	return match.includes("-") || BIZNO_CONTEXT.test(before);
+}
+
+const PII_RULES: readonly (Rule & { readonly id: PiiRuleId })[] = [
+	{
+		id: "kr-rrn",
+		regex: new RegExp(
+			String.raw`${NOT_INSIDE_TOKEN}\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-?[1-8]\d{6}${TERMINATOR}`,
+			"u",
+		),
+		accept: acceptRrn,
+	},
+	{
+		id: "kr-bizno",
+		regex: new RegExp(String.raw`${NOT_INSIDE_TOKEN}\d{3}(-?)\d{2}\1\d{5}${TERMINATOR}`, "u"),
+		accept: acceptBizno,
+	},
+	{
+		id: "kr-phone",
+		regex: new RegExp(
+			String.raw`${NOT_INSIDE_TOKEN}(?:01[016789]([-. ]?)\d{3,4}\1\d{4}|\+82[-. ]?1[016789][-. ]?\d{3,4}[-. ]?\d{4}|0(?:2|[3-6][1-5]|70)-\d{3,4}-\d{4})${TERMINATOR}`,
+			"u",
+		),
+	},
+	{
+		id: "email",
+		keywords: ["@"],
+		regex: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}/u,
+	},
+];
+
 export type SecretRedactionSurface = "default" | "mcp";
 
 export interface SecretRedactionSettings {
 	readonly redact?: boolean;
 	readonly redactMcp?: boolean;
+	readonly pii?: boolean | readonly PiiRuleId[];
 }
 
 export const DEFAULT_REDACT_SECRETS = false;
@@ -302,6 +373,55 @@ export function secretRedactionEnabled(
 		: (configured.redact ?? DEFAULT_REDACT_SECRETS);
 }
 
+export function isPiiRuleId(value: unknown): value is PiiRuleId {
+	return (PII_RULE_IDS as readonly unknown[]).includes(value);
+}
+
+function piiEnvOverride(env: Readonly<Record<string, string | undefined>>): readonly PiiRuleId[] | undefined {
+	const value = env.AUTORAG_REDACT_PII?.trim().toLowerCase();
+	if (value === undefined || value === "") return undefined;
+	if (value === "0" || value === "false" || value === "off") return [];
+	if (value === "1" || value === "true" || value === "on") return PII_RULE_IDS;
+	const ids = value.split(",").map((id) => id.trim());
+	return ids.every(isPiiRuleId) ? ids : PII_RULE_IDS;
+}
+
+export function unknownPiiEnvRules(env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+	const value = env.AUTORAG_REDACT_PII?.trim().toLowerCase();
+	if (value === undefined || value === "") return [];
+	if (["0", "false", "off", "1", "true", "on"].includes(value)) return [];
+	return value
+		.split(",")
+		.map((id) => id.trim())
+		.filter((id) => !isPiiRuleId(id));
+}
+
+export function enabledPiiRules(env: Readonly<Record<string, string | undefined>> = process.env): readonly PiiRuleId[] {
+	const selected = piiEnvOverride(env) ?? configured.pii ?? false;
+	if (selected === true) return PII_RULE_IDS;
+	if (selected === false) return [];
+	return PII_RULE_IDS.filter((id) => selected.includes(id));
+}
+
+const NO_RULES: readonly Rule[] = [];
+
+function activeRules(
+	env: Readonly<Record<string, string | undefined>>,
+	surface: SecretRedactionSurface,
+): readonly Rule[] {
+	const secrets = secretRedactionEnabled(env, surface) ? SECRET_RULES : NO_RULES;
+	const pii = enabledPiiRules(env);
+	if (pii.length === 0) return secrets;
+	return [...PII_RULES.filter((rule) => pii.includes(rule.id)), ...secrets];
+}
+
+export function redactionEnabled(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+	surface: SecretRedactionSurface = processSurface,
+): boolean {
+	return activeRules(env, surface).length > 0;
+}
+
 const GLOBAL_FLAGS = (flags: string) => (flags.includes("g") ? flags : `${flags}g`);
 const globalRegex = new Map<Rule, RegExp>();
 function matcherFor(rule: Rule): RegExp {
@@ -325,7 +445,7 @@ function applies(rule: Rule, text: string, lower: () => string): boolean {
 
 const MIN_LENGTH = 6;
 
-export function redactSecretsWithReport(text: string): RedactionResult {
+function redactWith(rules: readonly Rule[], text: string): RedactionResult {
 	if (text.length < MIN_LENGTH) return { text, findings: {} };
 	let current = text;
 	let findings: RedactionFindings | undefined;
@@ -338,7 +458,7 @@ export function redactSecretsWithReport(text: string): RedactionResult {
 		}
 		return lowered as string;
 	};
-	for (const rule of RULES) {
+	for (const rule of rules) {
 		if (!applies(rule, current, lower)) continue;
 		const marker = `[REDACTED:${rule.id}]`;
 		let count = 0;
@@ -346,13 +466,15 @@ export function redactSecretsWithReport(text: string): RedactionResult {
 			const groups = args[args.length - 1] as Record<string, string | undefined> | string;
 			const named = typeof groups === "object" ? groups : undefined;
 			const match = args[0] as string;
+			const offset = args[args.length - (named === undefined ? 2 : 3)] as number;
+			const before = current.slice(Math.max(0, offset - CONTEXT_CHARS), offset);
 			const secret = named?.sec ?? named?.sec2;
 			if (secret === undefined) {
-				if (rule.accept !== undefined && !rule.accept(match)) return match;
+				if (rule.accept !== undefined && !rule.accept(match, before)) return match;
 				count += 1;
 				return marker;
 			}
-			if (rule.accept !== undefined && !rule.accept(secret)) return match;
+			if (rule.accept !== undefined && !rule.accept(secret, before)) return match;
 			count += 1;
 			const at = match.lastIndexOf(secret);
 			return `${match.slice(0, at)}${marker}${match.slice(at + secret.length)}`;
@@ -366,6 +488,26 @@ export function redactSecretsWithReport(text: string): RedactionResult {
 	return { text: current, findings: findings ?? {} };
 }
 
+export function redactSecretsWithReport(text: string): RedactionResult {
+	return redactWith(SECRET_RULES, text);
+}
+
 export function redactSecrets(text: string): string {
 	return redactSecretsWithReport(text).text;
+}
+
+export function redactPiiWithReport(text: string, ids: readonly PiiRuleId[] = PII_RULE_IDS): RedactionResult {
+	return redactWith(
+		PII_RULES.filter((rule) => ids.includes(rule.id)),
+		text,
+	);
+}
+
+export function redact(
+	text: string,
+	env: Readonly<Record<string, string | undefined>> = process.env,
+	surface: SecretRedactionSurface = processSurface,
+): string {
+	const rules = activeRules(env, surface);
+	return rules.length === 0 ? text : redactWith(rules, text).text;
 }

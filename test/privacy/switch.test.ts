@@ -3,8 +3,13 @@ import {
 	configureSecretRedaction,
 	DEFAULT_REDACT_SECRETS,
 	DEFAULT_REDACT_SECRETS_MCP,
+	enabledPiiRules,
+	PII_RULE_IDS,
+	redact,
+	redactionEnabled,
 	secretRedactionEnabled,
 	setSecretRedactionSurface,
+	unknownPiiEnvRules,
 } from "../../src/privacy/index.ts";
 
 afterEach(() => {
@@ -58,5 +63,47 @@ describe("secret redaction switch", () => {
 		// An unrecognised value is not an override.
 		expect(secretRedactionEnabled({ AUTORAG_REDACT_SECRETS: "maybe" }, "default")).toBe(false);
 		expect(secretRedactionEnabled({ AUTORAG_REDACT_SECRETS: "maybe" }, "mcp")).toBe(true);
+	});
+});
+
+describe("PII redaction switch", () => {
+	const text = "850314-1036308 010-2246-6025 kim.minsu@example.com";
+
+	it("is off by default on every surface", () => {
+		expect(enabledPiiRules({})).toEqual([]);
+		expect(redactionEnabled({}, "default")).toBe(false);
+		expect(redact(text, {}, "default")).toBe(text);
+		expect(redact(text, {}, "mcp")).toBe(text);
+	});
+
+	it("turns every rule on with true and only the listed rules with a list", () => {
+		configureSecretRedaction({ pii: true });
+		expect(enabledPiiRules({})).toEqual(PII_RULE_IDS);
+		expect(redact(text, {}, "default")).toBe("[REDACTED:kr-rrn] [REDACTED:kr-phone] [REDACTED:email]");
+		configureSecretRedaction({ pii: ["email", "kr-rrn"] });
+		expect(enabledPiiRules({})).toEqual(["kr-rrn", "email"]);
+		expect(redact(text, {}, "default")).toBe("[REDACTED:kr-rrn] 010-2246-6025 [REDACTED:email]");
+		configureSecretRedaction({ pii: [] });
+		expect(redactionEnabled({}, "default")).toBe(false);
+	});
+
+	it("is independent of the secret switch on both surfaces", () => {
+		configureSecretRedaction({ redact: true });
+		expect(redact(text, {}, "default")).toBe(text);
+		configureSecretRedaction({ redact: false, redactMcp: false, pii: ["kr-phone"] });
+		expect(secretRedactionEnabled({}, "mcp")).toBe(false);
+		expect(redactionEnabled({}, "mcp")).toBe(true);
+		expect(redact(text, {}, "mcp")).toBe("850314-1036308 [REDACTED:kr-phone] kim.minsu@example.com");
+	});
+
+	it("lets AUTORAG_REDACT_PII override the config in both directions", () => {
+		configureSecretRedaction({ pii: ["email"] });
+		expect(enabledPiiRules({ AUTORAG_REDACT_PII: "1" })).toEqual(PII_RULE_IDS);
+		expect(enabledPiiRules({ AUTORAG_REDACT_PII: " OFF " })).toEqual([]);
+		expect(enabledPiiRules({ AUTORAG_REDACT_PII: "kr-phone, kr-rrn" })).toEqual(["kr-rrn", "kr-phone"]);
+		expect(enabledPiiRules({ AUTORAG_REDACT_PII: "kr-phone,passport" })).toEqual(PII_RULE_IDS);
+		expect(unknownPiiEnvRules({ AUTORAG_REDACT_PII: "kr-phone,passport" })).toEqual(["passport"]);
+		expect(unknownPiiEnvRules({ AUTORAG_REDACT_PII: "on" })).toEqual([]);
+		expect(enabledPiiRules({ AUTORAG_REDACT_PII: "" })).toEqual(["email"]);
 	});
 });

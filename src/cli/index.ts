@@ -41,6 +41,7 @@ const VALUE_FLAGS = new Set([
 	"search-paths",
 	"exclude",
 	"languages",
+	"redact-pii",
 	"workspace",
 	"memory-path",
 	"output",
@@ -107,6 +108,7 @@ const COMMANDS = [
 	"automate",
 	"attachments",
 	"connect",
+	"privacy",
 ] as const;
 type CommandName = (typeof COMMANDS)[number];
 
@@ -138,6 +140,7 @@ Commands:
   index reset          Remove parsed/minsync indexes (--method)
   index rebuild        Reset then re-run a refresh (--method minsync|all)
   health               Check model/provider auth and completion access (no index check)
+  privacy audit        Count personal identifiers left in memory.json, run logs, and index state
   lite init|refresh|watch|status|index|duplicates|health
                        Model-free setup, indexing, status, and datasource lifecycle
                        (lite refresh: --full --force --retry-failed --method; watch: --once)
@@ -167,6 +170,7 @@ Global flags:
   --config <path>      Use a specific config file
   --search-paths <csv> Folders to index/search (also AUTORAG_SEARCH_PATHS)
   --languages <csv>    OCR/parser languages (also AUTORAG_LANGUAGES)
+  --redact-pii <all|csv>  For init: write privacy.pii (all rules, or a list such as kr-rrn,email)
   --model-provider <name>  Override the model provider
   --model-id <id>          Override the model
   --permission-mode <m>    Disk permission mode for the agent: readonly (default; OS-level read-only), full
@@ -286,6 +290,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		case "health": {
 			const { runHealth } = await import("./commands/health.ts");
 			return runHealth(ctx);
+		}
+		case "privacy": {
+			const { runPrivacy } = await import("./commands/privacy.ts");
+			return runPrivacy(ctx);
 		}
 		case "duplicates": {
 			const { runDuplicates } = await import("./commands/duplicates.ts");

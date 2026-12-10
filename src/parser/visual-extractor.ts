@@ -4,7 +4,7 @@ import type { Api, AssistantMessage, Context, Model } from "@earendil-works/pi-a
 import { completeSimple } from "@earendil-works/pi-ai/compat";
 import { parse as kordocParse } from "kordoc";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
-import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import { redact } from "../privacy/index.ts";
 import { isStandaloneImagePath } from "./image-metadata.ts";
 import { BUILTIN_OCR_LANGUAGES, createTesseractOcrProvider, type OcrProvider } from "./ocr-engines.ts";
 import type { VisualImageMimeType } from "./page-render.ts";
@@ -150,7 +150,7 @@ function buildVlmUserText(input: VisualExtractInput): string {
 		].join("\n\n");
 	}
 	const rawBaseText = input.extractedText?.trim() ?? "";
-	const baseText = secretRedactionEnabled() ? redactSecrets(rawBaseText) : rawBaseText;
+	const baseText = redact(rawBaseText);
 	const snippet =
 		baseText.length > MAX_CONTEXT_TEXT_CHARS
 			? `${baseText.slice(0, MAX_CONTEXT_TEXT_CHARS)}\n…(truncated)`

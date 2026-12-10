@@ -17,6 +17,16 @@ function usage(lines: readonly string[]): string {
 }
 
 const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
+	privacy: usage([
+		"autorag privacy audit - count personal identifiers left in derived state",
+		"",
+		"Usage: autorag privacy audit [--json]",
+		"",
+		"Scans memory.json, the run logs beside it, and <workspace>/.autorag with the PII rules.",
+		"Prints rule ids and counts per file, never the values. Source documents are not scanned.",
+		"Text files are scanned whole; binary files only in printable runs of 16+ characters (best effort).",
+		"Exits 0 only when nothing is found and no file was skipped.",
+	]),
 	init: usage([
 		"autorag init - write the local AutoRAG config",
 		"",
@@ -31,6 +41,7 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"  --search-paths <csv>          Folders to index/search",
 		"  --exclude <path>              Exclude a file or folder (repeatable; relative to the current directory)",
 		"  --languages <csv>             OCR/parser languages",
+		"  --redact-pii <all|csv>        Mask personal identifiers: all rules, or a list such as kr-rrn,email",
 		"  --workspace <dir>             Workspace that owns .autorag state",
 		"  --memory-path <file>          Retrieval memory file",
 		"  --model-provider <name>       Librarian model provider",
