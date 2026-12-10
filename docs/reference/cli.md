@@ -276,6 +276,28 @@ Keeps the parsed mirror and MinSync indexes current. With no flags it runs a lon
 
 Defaults come from config `refresh.schedule` (`{ power, windows, days }`); flags override it. A `--once` tick skipped by the schedule exits `0` with `skipped: true`. An explicit `autorag refresh` is never gated. SIGINT/SIGTERM stop a `--once` tick with `130`/`143`; the long-running watch handles its own signals and exits `0`.
 
+## listen
+
+```text
+autorag listen --out <file.md> --file <recording> [flags]
+```
+
+Transcribes a recording file segment by segment. ffmpeg splits the input into fixed-length 16 kHz mono WAV segments in a temp folder, and each completed segment is transcribed by the configured `audioParse` provider, appending `[mm:ss] sentence` lines to `--out`. File input only; microphone capture is not part of this command. Audio is sent to the transcription provider, which is remote unless a local provider is configured.
+
+Requires `audioParse` to be configured and enabled (see the config reference); when it is missing or disabled the command exits `2`. `--out` must live under one of the configured search paths so the transcript itself stays indexable; otherwise the command exits `2`. When the output file does not exist it is created with a `# <recording name>` header naming the transcription model; existing files are appended to.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--out <file.md>` | path | required | Transcript markdown file to create or append (under a search path) |
+| `--file <recording>` | path | required | Recording file to transcribe |
+| `--segment-sec <n>` | integer 5–60 | `15` | Segment length in seconds |
+
+When ffmpeg finishes, the remaining segments are transcribed, the temp folder is removed, and the command exits `0`. SIGINT/SIGTERM kill ffmpeg, abort the in-flight transcription, clean up the temp folder, and exit `0`. With `--json` the start line is `{ ok, mode: "listen", out, segmentSec, model }` and the stop line is `{ ok, mode: "listen", stopped: true, transcribed, skipped, failed }`. Exit codes: `0` stopped or finished, `2` usage or config error, `1` runtime error (ffmpeg failures surface its stderr).
+
+```bash
+autorag listen --out ~/Notes/meeting.md --file ~/Recordings/meeting.m4a --segment-sec 20
+```
+
 ## health
 
 ```text

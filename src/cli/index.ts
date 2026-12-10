@@ -85,6 +85,9 @@ const VALUE_FLAGS = new Set([
 	"connection",
 	"email",
 	"client-json",
+	"out",
+	"file",
+	"segment-sec",
 ]);
 
 const COMMANDS = [
@@ -98,6 +101,7 @@ const COMMANDS = [
 	"ltr",
 	"index",
 	"watch",
+	"listen",
 	"health",
 	"duplicates",
 	"tui",
@@ -128,6 +132,7 @@ Commands:
                        (--search-paths a,b  --workspace DIR  --profile ID  --format json)
   refresh              Refresh every configured index; --method narrows the run
   watch                Watch configured roots (or --once for cron/poll tick)
+  listen               Transcribe a recording into a live transcript (--out FILE --file REC)
   status               Show corpus freshness and index health
   search <query>       Search and curate documents (requires a configured model)
   evidence <session>   Show persisted source/chunk evidence (--result N)
@@ -176,6 +181,9 @@ Global flags:
   --power <any|ac>     For watch: with ac, index only while plugged in (overrides refresh.schedule.power)
   --window <HH:MM-HH:MM>    For watch: index only inside this local-time window (repeatable)
   --days <csv>         For watch: index only on these weekdays (mon,tue,...)
+  --out <file.md>      For listen: transcript markdown to create/append (under a search path)
+  --file <recording>   For listen: recording file to transcribe
+  --segment-sec <n>    For listen: segment seconds, 5-60 (default 15)
   --method <csv>       For refresh/index: minsync,parsed,datasources,lightfind,all
   --skip-probes        For health: skip the network completion probe (auth checks still run)
   --timeout-ms <n>     For health: per-probe timeout in ms (default 10000)
@@ -282,6 +290,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		case "watch": {
 			const { runWatch } = await import("./commands/watch.ts");
 			return runWatch(ctx);
+		}
+		case "listen": {
+			const { runListen } = await import("./commands/listen.ts");
+			return runListen(ctx);
 		}
 		case "health": {
 			const { runHealth } = await import("./commands/health.ts");

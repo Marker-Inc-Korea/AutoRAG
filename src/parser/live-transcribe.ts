@@ -1,0 +1,112 @@
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { type AudioTranscriber, formatAudioTimestamp } from "./audio-transcribe.ts";
+
+export function buildFileSegmenterArgs(
+	input: { readonly path: string },
+	opts: { readonly segmentSec: number; readonly outDir: string },
+): string[] {
+	return [
+		"-hide_banner",
+		"-loglevel",
+		"error",
+		"-vn",
+		"-i",
+		input.path,
+		"-ar",
+		"16000",
+		"-ac",
+		"1",
+		"-c:a",
+		"pcm_s16le",
+		"-f",
+		"segment",
+		"-segment_time",
+		String(opts.segmentSec),
+		"-reset_timestamps",
+		"1",
+		join(opts.outDir, "seg-%05d.wav"),
+	];
+}
+
+export function liveSegmentFileName(index: number): string {
+	return `seg-${String(index).padStart(5, "0")}.wav`;
+}
+
+export interface LiveTranscribeOptions {
+	readonly dir: string;
+	readonly segmentSec: number;
+	readonly transcriber: AudioTranscriber;
+	readonly language?: string;
+	readonly onLine: (line: string) => void | Promise<void>;
+	readonly onError?: (error: unknown, index: number) => void;
+	readonly producerDone: () => boolean;
+	readonly signal?: AbortSignal;
+	readonly pollMs?: number;
+}
+
+export interface LiveTranscribeSummary {
+	readonly transcribed: number;
+	readonly skipped: number;
+	readonly failed: number;
+}
+
+function pollDelay(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolvePromise) => {
+		const finish = (): void => {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", finish);
+			resolvePromise();
+		};
+		const timer = setTimeout(finish, ms);
+		signal?.addEventListener("abort", finish, { once: true });
+	});
+}
+
+export async function transcribeLiveSegments(opts: LiveTranscribeOptions): Promise<LiveTranscribeSummary> {
+	const pollMs = opts.pollMs ?? 500;
+	const aborted = (): boolean => opts.signal?.aborted === true;
+	let index = 0;
+	let transcribed = 0;
+	let skipped = 0;
+	let failed = 0;
+
+	while (!aborted()) {
+		const segmentPath = join(opts.dir, liveSegmentFileName(index));
+		const nextSegmentPath = join(opts.dir, liveSegmentFileName(index + 1));
+		const segmentExists = existsSync(segmentPath);
+		if (!segmentExists || (!existsSync(nextSegmentPath) && !opts.producerDone())) {
+			if (segmentExists || !opts.producerDone()) {
+				await pollDelay(pollMs, opts.signal);
+				continue;
+			}
+			break;
+		}
+
+		try {
+			const bytes = await readFile(segmentPath);
+			const output = await opts.transcriber({
+				audio: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+				fileName: liveSegmentFileName(index),
+				mimeType: "audio/wav",
+				...(opts.language !== undefined ? { language: opts.language } : {}),
+				...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+			});
+			const text = output.text.trim();
+			if (text.length === 0) {
+				skipped += 1;
+			} else {
+				await opts.onLine(`[${formatAudioTimestamp(index * opts.segmentSec)}] ${text}`);
+				transcribed += 1;
+			}
+		} catch (error) {
+			if (aborted()) break;
+			failed += 1;
+			opts.onError?.(error, index);
+		}
+		index += 1;
+	}
+
+	return { transcribed, skipped, failed };
+}
