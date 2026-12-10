@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type * as XLSX from "xlsx";
+import * as XLSX from "xlsx";
 import { createDefaultParserRegistry } from "../../src/parser/defaults.ts";
 import { ParseError } from "../../src/parser/errors.ts";
 import { SpreadsheetParser } from "../../src/parser/spreadsheet.ts";
-import { estimateLineTokens, MAX_LINE_TOKENS } from "../../src/parser/spreadsheet-render.ts";
+import {
+	cellAddressPrefix,
+	estimateLineTokens,
+	MAX_LINE_TOKENS,
+	stripCellAddress,
+} from "../../src/parser/spreadsheet-render.ts";
 import {
 	createBudgetWorkbook,
 	createDetailWorkbook,
@@ -231,5 +236,42 @@ describe("SpreadsheetParser workbook structure and values", () => {
 		["/docs/a.xls", Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0])],
 	])("rejects %s bytes that are not a readable workbook with a typed parse error", async (virtualPath, bytes) => {
 		await expect(new SpreadsheetParser().parse({ virtualPath, bytes })).rejects.toBeInstanceOf(ParseError);
+	});
+});
+
+describe("SpreadsheetParser line identity", () => {
+	function sheetOf(rows: readonly (readonly string[])[]): XLSX.WorkBook {
+		const workbook = XLSX.utils.book_new();
+		XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows.map((row) => [...row])), "Plan");
+		return workbook;
+	}
+
+	it("lineKey ignores the cell address so an inserted row shifts no other line", async () => {
+		const parser = new SpreadsheetParser();
+		const header = ["item", "owner", "code"];
+		const first = ["region", "kim", "R-100"];
+		const last = ["launch", "lee", "L-200"];
+		const before = lines((await parse(sheetOf([header, first, last]), "xlsx", parser)).markdown);
+		const after = lines(
+			(await parse(sheetOf([header, first, ["budget", "park", "B-300"], last]), "xlsx", parser)).markdown,
+		);
+		const launchBefore = before.find((line) => line.includes("L-200")) ?? "";
+		const launchAfter = after.find((line) => line.includes("L-200")) ?? "";
+
+		expect(launchBefore).not.toBe("");
+		expect(launchAfter).not.toBe(launchBefore);
+		expect(parser.lineKey(launchAfter)).toBe(parser.lineKey(launchBefore));
+		expect(after.map((line) => parser.lineKey(line))).toEqual(
+			expect.arrayContaining(before.map((line) => parser.lineKey(line))),
+		);
+	});
+
+	it("stripCellAddress inverts cellAddressPrefix for sheet names with brackets and spaces", () => {
+		const row = "owner: kim | note: [draft] see A2:B2";
+
+		expect(stripCellAddress(`${cellAddressPrefix("Q4 plan", "A2:D2")}${row}`)).toBe(row);
+		expect(stripCellAddress(`${cellAddressPrefix("Q4 [draft] plan", "C7")}${row}`)).toBe(row);
+		expect(stripCellAddress(`${cellAddressPrefix("Plan", "A2:D2", " · totals")}${row}`)).toBe(row);
+		expect(stripCellAddress(row)).toBe(row);
 	});
 });
