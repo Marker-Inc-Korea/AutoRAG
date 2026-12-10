@@ -158,6 +158,28 @@ describe("project relations repository", () => {
 		expect(snapshot.autoDecisions).toEqual([checked]);
 	});
 
+	it.each(["new-project", "existing-project"] as const)(
+		"rejects a %s save without anchors and preserves state",
+		async (mode) => {
+			const { workspacePath, statePath, repository } = workspace();
+			const { project, save } = await seedProject(workspacePath);
+			await save();
+			const before = readFileSync(statePath);
+			const anchorless = {
+				...project,
+				projectId: mode === "new-project" ? "new-project" : project.projectId,
+				anchors: [],
+			};
+			await expect(
+				repository.saveProject({ ...anchorless, contextVersion: createContextVersion(anchorless) }),
+			).rejects.toMatchObject({
+				message: expect.stringContaining(statePath),
+				cause: { issues: [expect.objectContaining({ code: "too_small", minimum: 1, path: ["anchors"] })] },
+			});
+			expect(readFileSync(statePath)).toEqual(before);
+			expect(await repository.listProjects()).toEqual([project]);
+		},
+	);
 	it("validates the lead's project identity and anchor references", async () => {
 		const { workspacePath } = workspace();
 		const { repository, project } = await seedProject(workspacePath);

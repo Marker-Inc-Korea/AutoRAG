@@ -28,14 +28,16 @@ export const projectSchema = z.strictObject({
 		period: z.string().optional(),
 		identifiers: z.array(z.string()).optional(),
 	}),
-	anchors: z.array(
-		z.strictObject({
-			resourceId: identifier,
-			contentVersion: versionSchema,
-			viewId: identifier,
-			selection: locationSchema.optional(),
-		}),
-	),
+	anchors: z
+		.array(
+			z.strictObject({
+				resourceId: identifier,
+				contentVersion: versionSchema,
+				viewId: identifier,
+				selection: locationSchema.optional(),
+			}),
+		)
+		.min(1, "Project must have at least one anchor"),
 	contextVersion: versionSchema,
 	createdAt: identifier,
 	updatedAt: identifier,
