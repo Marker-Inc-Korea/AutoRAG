@@ -39,6 +39,7 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `rankingLog` | `boolean` | `true` | `false` stops writing the learning-to-rank log beside the memory file |
 | `ltr` | object | absent (off) | Opt-in learning-to-rank serving and retraining (see below) |
 | `parserOptions` | object | `{}` | Parser and OCR tuning |
+| `visualParse` | object \| `false` | absent (off) | Opt-in visual parsing of pages and images (see below) |
 | `dupey` | object | `{enabled:true}` | Exact/near-duplicate scan settings |
 | `excludeExactDuplicates` | `boolean` | `true` | Drop exact-duplicate copies from the local index |
 | `filee` | object | enabled | `filee-cli` behind the conversion tools; `enabled:false` removes them |
@@ -232,6 +233,22 @@ is masked afterwards. Use a local vision model if the images themselves must not
 | `languages` | `string[]` | global `languages` | Parser-local language override |
 | `fileTimeoutMs` | integer | `120000` | Hard per-file parse deadline; a parse past it is skipped as `parser-failed` |
 | `maxHeapMb` | integer | — | V8 old-generation heap limit for the parse worker |
+
+### visualParse
+
+Opt-in second stage that renders pages (PDF, HWP/HWPX, image files), asks a vision decision gate whether each page needs a VLM, OCR, or nothing more, and writes what is read to a supplementary visual mirror. It runs when a refresh names the `visual` method (`autorag refresh --method visual`). A present block turns it on; `false` or `enabled: false` turns it off. Page images go to the configured gate and extractor (see [privacy](#privacy)).
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | `boolean` | `true` when the block is present | `false` disables visual parsing |
+| `embeddedImages` | `boolean` | `false` | Also extract the PNG, JPEG, and WebP images embedded in `.pptx` and `.docx` (see [Parsing and languages](../indexing/parsing-and-languages.md#embedded-images-in-pptx-and-docx)) |
+| `threshold` | number in (0, 1] | `0.6` | Gate probability at which a page counts as visually rich |
+| `gate` | object | the `jev` decision model | Vision gate override: `{ backend, model, threshold }` |
+| `extractor` | object | none | `{ kind, model, engine, languages, timeoutMs }` with `kind` `"vlm"` or `"ocr"`; a `vlm` extractor without `model` uses `dazzi` / `z-ai/glm-5.3-flash` |
+| `ocr` | object \| `false` | local OCR (`auto`) | OCR for `ocr`-routed pages: `{ engine, model, languages, timeoutMs }` with `engine` `auto`, `kordoc`, `tesseract`, `api`, or `vlm`; `api` requires `model`; `false` disables |
+| `maxPagesPerFile` | integer | `50` | Pages, or embedded images, inspected per file |
+| `maxWidthPx` | integer | `1024` | Maximum width of a rendered page |
+| `concurrency`, `gateConcurrency`, `ocrConcurrency`, `fileConcurrency` | integer | `8`, `12`, `2`, `3` | Concurrent VLM calls, gate calls, local OCR workers, and files |
 
 ### dupey, filee
 

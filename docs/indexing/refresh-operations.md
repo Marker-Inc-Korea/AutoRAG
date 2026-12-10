@@ -39,7 +39,8 @@ Per-file parse and source diagnostics (an error in one file never stops the run)
 | `parser-failed` | warning | kordoc, spreadsheet, CSV, PPTX, or EML parse failed, timed out, overran its heap, or its worker crashed. |
 | `parser-crashed` | warning | The parser threw a plain `Error` or a non-`ParseError` value; `reason` carries the error name. The message is withheld because it may contain a path. |
 | `parser-skipped` | warning | The source exceeds the parse-size cap (default 50 MiB), or an image is too small to OCR. |
-| `parser-warning` | warning | A parser emitted a non-fatal warning (kordoc warnings, a truncated sheet). |
+| `parser-warning` | warning | A parser emitted a non-fatal warning (kordoc warnings, a truncated sheet, a PPTX chart or SmartArt diagram left out). |
+| `visual-render-warning` | warning | Visual parsing skipped an embedded image (unsupported format, empty, or over the size cap), stopped at a cap, or noted that embedded images were extracted (`visualParse.embeddedImages`). |
 | `mirror-write-failed` | warning | Writing the parsed mirror failed; `reason` carries the errno code. |
 | `duplicate-excluded` | info | An older exact duplicate was excluded; the newest copy remains indexed. |
 | `cloud-placeholder-skipped` | info | A File Provider placeholder whose provider has no verified release path was not read; `reason` carries the provider. |

@@ -20,7 +20,7 @@ Supported tags: `ko`, `en`, `ja`, `zh-hans`, `zh-hant`, `fr`, `de`, `es`, `ru`, 
 | `.hwp` `.hwpx` `.hml` `.hwpml` `.pdf` `.docx` | `kordoc` (nested tables, no Java) |
 | `.xlsx` `.xlsm` `.xlsb` `.xls` `.ods` | built-in spreadsheet reader (SheetJS) |
 | `.csv` `.tsv` | built-in CSV reader (CP949/EUC-KR aware) |
-| `.pptx` | built-in PPTX reader |
+| `.pptx` | built-in PPTX reader (paragraphs, tables, charts, SmartArt, and speaker notes in slide order) |
 | `.eml` | built-in mail reader |
 | `.txt` `.text` `.md` `.markdown` | plain text (CP949/EUC-KR aware) |
 | `.png` `.jpg` `.jpeg` `.webp` | `kordoc` image OCR when `parserOptions.ocr.enabled` is `true`, or direct multimodal embedding under `native-multimodal:google/embeddinggemma-2` |
@@ -40,6 +40,18 @@ Values are what the spreadsheet shows: cached formula results with their number 
 
 `.csv` and `.tsv` produce the same lines, with the file name in place of the sheet name. Bytes decode as UTF-8 (with or without BOM) or CP949/EUC-KR, quoted fields keep separators, line breaks, and doubled quotes, and values stay exactly as written (`00123` and `=1+2` are not converted). `.tsv` is tab-separated; a `.csv` follows Excel's `sep=;` first line when present and otherwise picks the separator (`,` `;` tab `|`) that splits its first lines most consistently. CSV and TSV rows are capped at 100,000 per file.
 
+## Presentations (PPTX)
+
+The PPTX reader writes one page per slide, in the order the presentation lists the slides, and keeps the content of a slide in document order:
+
+- **Headings and bullets.** A title placeholder becomes a `#` heading. Paragraphs of a body placeholder become list items indented by their level, unless the paragraph or the slide layout switches the bullet off. A paragraph with an explicit bullet or number is listed wherever it sits.
+- **Tables.** A table becomes a Markdown table with its first row as the header. Merged cells keep every row at the same column count; the cells a merge covers stay empty.
+- **Charts.** An embedded chart becomes its title, its axis titles, and a Markdown table of its cached series, at the chart's place on the slide. Numbers follow the chart's number formats (percentages, dates). Scatter and bubble charts list an `x` column, the series values, and the bubble `size`.
+- **SmartArt.** A diagram becomes a nested list that follows its hierarchy.
+- **Speaker notes** follow the content of their slide.
+
+A deck is read up to 2,200 slide, notes, layout, chart, and diagram parts, 20 MB of XML, and 20,000 text chunks; a deck past a cap is skipped as `parser-failed`. A chart or SmartArt diagram that is missing, broken, or over budget is left out with a `parser-warning` diagnostic, and the rest of the deck is still indexed.
+
 ## Images and scanned pages
 
 Image files and scanned PDF pages become searchable through one switch, `parserOptions.ocr.enabled` (default `false`). It is off by default so indexing downloads no recognition model and never OCRs a photo library. With it off, image files are not parsed and scanned pages stay unrecognized.
@@ -58,6 +70,19 @@ Image files and scanned PDF pages become searchable through one switch, `parserO
 The built-in model has no kana, han, Cyrillic, Thai, Arabic, or Devanagari characters and drops diacritics in accented Latin text, so those languages need Tesseract. Set `parserOptions.ocr.cachePath` to store the Tesseract models elsewhere, or `KORDOC_OFFLINE=1` to block the built-in model download. An explicit `parserOptions.kordoc.ocr` overrides the language-based choice.
 
 Photos and videos are also reachable through the `clawgallery` datasource. With the multimodal embedder (`native-multimodal:google/embeddinggemma-2`) and `ffmpeg` on `PATH` (or `INL_FFMPEG`), standalone audio and video files are indexed as overlapping time windows (30 s windows every 25 s) into the shared dense vector space so text queries find them with their time range (`startSec`/`endSec`). Without that embedder they are not indexed. A text reranker cannot judge a window (it has no prose), so windows, and image hits without a visual mirror, are never cut by `rerank.topN`: they follow the reranked text candidates in the candidate list.
+
+### Embedded images in PPTX and DOCX
+
+`visualParse.embeddedImages` (default `false`) lets the visual stage (`autorag refresh --method visual`) read the pictures inside Office files. It is opt-in because every extracted image goes through the visual gate and, when routed, a VLM or OCR call.
+
+```json
+{ "visualParse": { "embeddedImages": true } }
+```
+
+- `.pptx`: the images each slide links to, in presentation order. Slide master and layout images are not read.
+- `.docx`: the images of the document body, as page 1. Header and footer images are not read.
+
+Only PNG, JPEG, and WebP images are extracted; other formats (`.wmf`, `.emf`, …) and empty files are skipped. An image that repeats in a file (same SHA-256) is extracted once, at its first occurrence. The images of one slide are parts of that page: the visual mirror gathers what is read from them under one `## Page N` block. One image is capped at 10 MB, and one file at 50 MB of images and at `visualParse.maxPagesPerFile` images. Skipped images and reached caps are reported as `visual-render-warning` diagnostics.
 
 ## Bounding and cancelling a parse
 
