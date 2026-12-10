@@ -1,0 +1,3 @@
+Shared operational reference
+Reusable device handout checklist for Poppy Clinic and Iris Clinic.
+Case Coordinator (coordinator@example.test)

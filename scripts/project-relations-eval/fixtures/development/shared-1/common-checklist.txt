@@ -1,0 +1,3 @@
+Shared operational reference
+Reusable training deployment checklist for Fern Session and Garnet Session.
+Case Coordinator (coordinator@example.test)

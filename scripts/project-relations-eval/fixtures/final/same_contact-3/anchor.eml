@@ -1,0 +1,20 @@
+From: coordinator@example.test
+To: reviewer@example.test
+Date: Tue, 08 Dec 2026 10:00:00 +0900
+Subject: Willow project kickoff
+Message-ID: <case-9@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="synthetic-part"
+
+--synthetic-part
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Willow IB-TR2: Indigo Bridge, translation review, 2026.
+
+--synthetic-part
+Content-Type: text/plain; name="brief-9.txt"
+Content-Disposition: attachment; filename="brief-9.txt"
+
+Synthetic attachment placeholder.
+--synthetic-part--
