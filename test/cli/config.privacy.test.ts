@@ -77,6 +77,16 @@ describe("privacy config", () => {
 		expect(enabledPiiRules({})).toEqual([]);
 	});
 
+	it("rejects an AUTORAG_REDACT_PII list with an unknown rule id instead of falling back", () => {
+		resolveFrom({});
+		const resolve = (value: string) =>
+			resolveConfig({ flags: { config: join(root, "config.json") }, cwd: root, env: { AUTORAG_REDACT_PII: value } });
+		expect(() => resolve("kr-rrn,emali")).toThrow(ConfigError);
+		expect(() => resolve("kr-rrn,emali")).toThrow(/unknown rule "emali"/);
+		expect(resolve("kr-rrn,email").privacy).toBeUndefined();
+		expect(resolve("off").privacy).toBeUndefined();
+	});
+
 	it("rejects a privacy.pii that is not a boolean or a list of known rule ids", () => {
 		expect(() => normalizePrivacyConfig({ pii: "kr-rrn" })).toThrow(ConfigError);
 		expect(() => normalizePrivacyConfig({ pii: ["kr-rrn", "passport"] })).toThrow(/unknown rule "passport"/);
