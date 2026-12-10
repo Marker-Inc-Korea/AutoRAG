@@ -93,6 +93,19 @@ autorag init --search-paths "$HOME/docs" --model-provider alibaba --model-id qwe
 
 This provider is distinct from pi-ai's `qwen-token-plan` provider family: those serve the flat-rate Qwen Token Plan product on a different endpoint with their own `QWEN_TOKEN_PLAN*` keys, while `alibaba` serves Model Studio's pay-as-you-go API.
 
+### Visual parsing with Alibaba
+
+`qwen4-max` takes image input, so it can serve as the `visualParse` extractor for scanned documents and photos — behind a separately configured visual gate. The gate is a separate vision decision model that also receives the page images, and it only supports its own backends (`openrouter`, `openai`, `typesafe`, `cloudflare-workers-ai`, `bivia`, `dazzi`); neither `alibaba` nor the `sllm` backend init writes qualifies. With only an Alibaba key, visual parsing fails before any remote call with `No vision decision model credentials found for visualParse.gate`. The extractor model must be a `{ provider, id }` object — the string `"alibaba/qwen4-max"` is rejected — and the gate needs a supported backend with its own credential:
+
+```json
+{
+  "visualParse": {
+    "extractor": { "kind": "vlm", "model": { "provider": "alibaba", "id": "qwen4-max" } },
+    "gate": { "backend": "openai" }
+  }
+}
+```
+
 ## Health check
 
 ```bash
