@@ -1,18 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { ParseError } from "../../src/parser/errors.ts";
 import { PptxParser } from "../../src/parser/office.ts";
-import { createDeckPptxFixture } from "../fixtures/document-formats.ts";
+import { createDeckPptxFixture, createPptxFixture } from "../fixtures/document-formats.ts";
 
 const TABLE_STYLE_ID = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
 
 function paragraph(runs: readonly string[], level?: number | string, properties = ""): string {
-	const paragraphProperties = level === undefined ? "" : `<a:pPr lvl="${level}">${properties}</a:pPr>`;
+	const paragraphProperties =
+		level === undefined && properties === ""
+			? ""
+			: `<a:pPr${level === undefined ? "" : ` lvl="${level}"`}>${properties}</a:pPr>`;
 	return `<a:p>${paragraphProperties}${runs.map((run) => (run === "\n" ? "<a:br/>" : `<a:r><a:rPr b="1"/><a:t>${run}</a:t></a:r>`)).join("")}</a:p>`;
 }
 
 function shape(paragraphs: string, placeholder?: string): string {
-	const properties =
-		placeholder === undefined ? "" : `<p:nvSpPr><p:nvPr><p:ph type="${placeholder}"/></p:nvPr></p:nvSpPr>`;
+	const properties = placeholder === undefined ? "" : `<p:nvSpPr><p:nvPr><p:ph ${placeholder}/></p:nvPr></p:nvSpPr>`;
 	return `<p:sp>${properties}<p:txBody>${paragraphs}</p:txBody></p:sp>`;
 }
 
@@ -69,6 +71,25 @@ async function chartLines(plotArea: string): Promise<string[]> {
 		order: [1],
 	});
 	return blocks.markdown.split("\n");
+}
+
+function diagramFrame(id: string): string {
+	return `<p:graphicFrame><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds r:dm="${id}"/></a:graphicData></a:graphic></p:graphicFrame>`;
+}
+
+function diagramPart(
+	nodes: readonly (readonly [id: string, text: string, type?: string])[],
+	connections: readonly (readonly [source: string, target: string, order: number, type?: string])[],
+): string {
+	const pointList = nodes.map(
+		([id, text, type]) =>
+			`<dgm:pt modelId="${id}"${type === undefined ? "" : ` type="${type}"`}><dgm:t>${paragraph([text])}</dgm:t></dgm:pt>`,
+	);
+	const connectionList = connections.map(
+		([source, target, order, type]) =>
+			`<dgm:cxn srcId="${source}" destId="${target}" srcOrd="${order}"${type === undefined ? "" : ` type="${type}"`}/>`,
+	);
+	return `<?xml version="1.0" encoding="UTF-8"?><dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst>${pointList.join("")}</dgm:ptLst><dgm:cxnLst>${connectionList.join("")}</dgm:cxnLst></dgm:dataModel>`;
 }
 
 async function parseDeck(options: Parameters<typeof createDeckPptxFixture>[0]) {
@@ -196,7 +217,7 @@ describe("PptxParser slide structure", () => {
 
 	it("marks a title placeholder, list levels and line breaks", async () => {
 		const blocks = await slideBlocks(
-			shape(paragraph(["Deck", "\n", "title"]), "ctrTitle") +
+			shape(paragraph(["Deck", "\n", "title"]), 'type="ctrTitle"') +
 				shape(
 					paragraph(["body"], 0) +
 						paragraph(["one"], 1) +
@@ -240,7 +261,9 @@ describe("PptxParser slide structure", () => {
 		const parsed = await parseDeck({
 			slides: { 1: { shapes: shape(paragraph(["slide one"])) }, 2: { shapes: shape(paragraph(["slide two"])) } },
 			order: [1, 2],
-			notes: { 1: { shapes: shape(paragraph(["note ", "one"]), "body") + shape(paragraph(["1"]), "sldNum") } },
+			notes: {
+				1: { shapes: shape(paragraph(["note ", "one"]), 'type="body"') + shape(paragraph(["1"]), 'type="sldNum"') },
+			},
 		});
 		expect(parsed.markdown.split("\n\n")).toEqual(["slide one", "note one", "slide two"]);
 		expect(parsed.pages?.spans).toEqual([
@@ -436,6 +459,151 @@ describe("PptxParser slide structure", () => {
 		});
 		expect((await parseDeck({ slides: { 1: padded(1_000) }, order: [1] })).diagnostics).toHaveLength(1);
 		await expect(parseDeck({ slides: { 1: padded(10_000_001) }, order: [1] })).rejects.toBeInstanceOf(ParseError);
+	});
+
+	it("gives slide body placeholders a bullet from level 0, and leaves notes and switched-off bullets plain", async () => {
+		const body = paragraph(["top"]) + paragraph(["child"], 1) + paragraph(["off"], 0, "<a:buNone/>");
+		const parsed = await parseDeck({
+			slides: {
+				1: {
+					shapes:
+						shape(body, 'idx="1"') +
+						shape(paragraph(["typed"]), 'type="body" idx="2"') +
+						shape(paragraph(["sub"]), 'type="subTitle"'),
+				},
+			},
+			order: [1],
+			notes: { 1: { shapes: shape(paragraph(["note"]), 'type="body" idx="1"') } },
+		});
+		expect(parsed.markdown.split("\n\n")).toEqual(["- top", "  - child", "off", "- typed", "sub", "note"]);
+	});
+
+	it("leaves a body placeholder plain when its layout placeholder switches the bullet off", async () => {
+		const layoutPlaceholder = (attributes: string, firstLevel: string) =>
+			`<p:sp><p:nvSpPr><p:nvPr><p:ph ${attributes}/></p:nvPr></p:nvSpPr><p:txBody><a:lstStyle><a:lvl1pPr>${firstLevel}</a:lvl1pPr></a:lstStyle></p:txBody></p:sp>`;
+		const parsed = await parseDeck({
+			slides: {
+				1: {
+					shapes:
+						shape(paragraph(["caption"]), 'type="body" idx="11"') +
+						shape(paragraph(["point"]), 'idx="1"') +
+						shape(paragraph(["unindexed"]), 'type="body"'),
+					layout:
+						layoutPlaceholder('type="title"', "<a:buNone/>") +
+						layoutPlaceholder('type="body" idx="11"', "<a:buNone/>") +
+						layoutPlaceholder('type="body" idx="1"', ""),
+				},
+			},
+			order: [1],
+		});
+		expect(parsed.markdown.split("\n\n")).toEqual(["caption", "- point", "- unindexed"]);
+	});
+
+	it("lists a paragraph with an explicit bullet or number at any level", async () => {
+		const blocks = await slideBlocks(
+			shape(
+				paragraph(["dot"], undefined, '<a:buChar char="•"/>') +
+					paragraph(["dot child"], 1, '<a:buChar char="•"/>') +
+					paragraph(["step"], undefined, '<a:buAutoNum type="arabicPeriod"/>') +
+					paragraph(["plain"]),
+			) + table([[cell(paragraph(["in cell"], undefined, '<a:buChar char="•"/>')), cell(paragraph(["bare"]))]]),
+		);
+		expect(blocks).toEqual(["- dot", "  - dot child", "1. step", "plain", "| - in cell | bare |\n| --- | --- |"]);
+	});
+
+	it("renders a SmartArt data model as a nested list at the diagram's place", async () => {
+		const model = diagramPart(
+			[
+				["doc", "", "doc"],
+				["b", "second"],
+				["a", "first"],
+				["a1", "first child"],
+				["helper", "assistant", "asst"],
+				["t", "transition", "parTrans"],
+				["p", "presentation", "pres"],
+			],
+			[
+				["doc", "b", 1],
+				["doc", "a", 0],
+				["a", "a1", 0, "parOf"],
+				["a", "helper", 1],
+				["p", "a", 0, "presOf"],
+				["doc", "t", 2],
+			],
+		);
+		const parsed = await parseDeck({
+			slides: {
+				1: {
+					shapes: shape(paragraph(["before"])) + diagramFrame("rIdData") + shape(paragraph(["after"])),
+					diagrams: { rIdData: model },
+				},
+			},
+			order: [1],
+		});
+		expect(parsed.markdown.split("\n\n")).toEqual([
+			"before",
+			"- first",
+			"  - first child",
+			"  - assistant",
+			"- second",
+			"after",
+		]);
+		expect(parsed.diagnostics).toBeUndefined();
+	});
+
+	it("lists every SmartArt node once when the connections form a cycle", async () => {
+		const model = diagramPart(
+			[
+				["a", "one"],
+				["b", "two"],
+			],
+			[
+				["a", "b", 0],
+				["b", "a", 0],
+			],
+		);
+		const parsed = await parseDeck({
+			slides: { 1: { shapes: diagramFrame("rIdData"), diagrams: { rIdData: model } } },
+			order: [1],
+		});
+		expect(parsed.markdown.split("\n\n")).toEqual(["- one", "  - two"]);
+	});
+
+	it("keeps the rest of the deck and reports a warning when a SmartArt part is missing, broken or over budget", async () => {
+		const many = diagramPart(
+			Array.from({ length: 20_001 }, (_, index) => [`n${index}`, "x"] as const),
+			[],
+		);
+		const parsed = await parseDeck({
+			slides: {
+				1: {
+					shapes:
+						shape(paragraph(["before"])) +
+						diagramFrame("rIdMissing") +
+						diagramFrame("rIdBroken") +
+						diagramFrame("rIdMany") +
+						shape(paragraph(["after"])),
+					diagrams: { rIdMissing: null, rIdBroken: "not a data model", rIdMany: many },
+				},
+			},
+			order: [1],
+		});
+		expect(parsed.markdown.split("\n\n")).toEqual(["before", "after"]);
+		expect(parsed.diagnostics?.map((diagnostic) => diagnostic.code)).toEqual(
+			Array.from({ length: 3 }, () => "parser-warning"),
+		);
+	});
+
+	it("renders a deck without presentation order through the same renderer, without pages", async () => {
+		const parser = new PptxParser();
+		const shapes = shape(paragraph(["alpha ", "beta"])) + table([[cell(paragraph(["h1"])), cell(paragraph(["h2"]))]]);
+		const parsed = await parser.parse({ virtualPath: "/docs/deck.pptx", bytes: await createPptxFixture({ shapes }) });
+		expect(parsed.markdown.split("\n\n")).toEqual(["alpha beta", "| h1 | h2 |\n| --- | --- |"]);
+		expect(parsed.pages).toBeUndefined();
+		const tooMany = shape(Array.from({ length: 20_001 }, (_, index) => paragraph([`${index}`])).join(""));
+		await expect(
+			parser.parse({ virtualPath: "/docs/deck.pptx", bytes: await createPptxFixture({ shapes: tooMany }) }),
+		).rejects.toBeInstanceOf(ParseError);
 	});
 
 	it("re-parses mirrors written by the text-node reader", () => {

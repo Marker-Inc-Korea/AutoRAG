@@ -4,14 +4,15 @@ import { assertTextChunkBudget } from "./xml-text.ts";
 
 type XmlNode = Readonly<Record<string, unknown>>;
 
-export interface ChartPart {
+export interface LinkedPart {
 	readonly name: string;
 	readonly xml: string | undefined;
 }
 
 export interface SlideInput {
 	readonly textChunks?: number;
-	readonly charts?: ReadonlyMap<string, ChartPart>;
+	readonly parts?: ReadonlyMap<string, LinkedPart>;
+	readonly unbulleted?: ReadonlySet<string>;
 }
 
 export interface RenderedSlide {
@@ -21,8 +22,14 @@ export interface RenderedSlide {
 }
 
 interface SlideState extends RenderedSlide {
-	readonly charts: ReadonlyMap<string, ChartPart>;
+	readonly parts: ReadonlyMap<string, LinkedPart>;
+	readonly unbulleted: ReadonlySet<string>;
+	readonly bodyBullets: boolean;
 }
+
+type ParagraphKind = "title" | "bulleted" | "plain";
+
+const DIAGRAM_CONTENT_POINTS = new Set(["node", "doc", "asst"]);
 
 const CHART_CACHES = new Set(["c:multiLvlStrCache", "c:strCache", "c:numCache", "c:strLit", "c:numLit"]);
 
@@ -80,22 +87,23 @@ function inlineText(nodes: readonly XmlNode[], slide: RenderedSlide): string {
 	return text;
 }
 
-function placeholderType(shape: XmlNode): string | undefined {
-	return attributeOf(childOf(childOf(childOf(shape, "p:nvSpPr"), "p:nvPr"), "p:ph"), "type");
-}
-
-function paragraph(node: XmlNode, title: boolean, slide: RenderedSlide): string {
+function paragraph(node: XmlNode, kind: ParagraphKind, slide: RenderedSlide): string {
 	const text = inlineText(childrenOf(node), slide)
 		.split("\n")
 		.map((line) => line.trim())
 		.filter((line) => line.length > 0)
-		.join(title ? " " : "\n");
+		.join(kind === "title" ? " " : "\n");
 	if (text.length === 0) return "";
-	if (title) return `# ${text}`;
+	if (kind === "title") return `# ${text}`;
 	const properties = childOf(node, "a:pPr");
+	if (childOf(properties, "a:buNone") !== undefined) return text;
 	const level = Number(attributeOf(properties, "lvl"));
-	if (!Number.isInteger(level) || level < 1 || childOf(properties, "a:buNone") !== undefined) return text;
-	return `${"  ".repeat(Math.min(level, MAX_LIST_LEVEL) - 1)}- ${text}`;
+	const depth = Number.isInteger(level) && level > 0 ? Math.min(level, MAX_LIST_LEVEL) : 0;
+	const numbered = childOf(properties, "a:buAutoNum") !== undefined;
+	if (numbered || kind === "bulleted" || childOf(properties, "a:buChar") !== undefined) {
+		return `${"  ".repeat(depth)}${numbered ? "1. " : "- "}${text}`;
+	}
+	return depth === 0 ? text : `${"  ".repeat(depth - 1)}- ${text}`;
 }
 
 function isMergedAway(cell: XmlNode): boolean {
@@ -121,7 +129,7 @@ function markdownTable(grid: readonly (readonly string[])[], width: number, slid
 
 function cellText(cell: XmlNode, slide: SlideState): string {
 	const start = slide.blocks.length;
-	collectBlocks(childrenOf(cell), false, slide);
+	collectBlocks(childrenOf(cell), "plain", slide);
 	return escapeCell(slide.blocks.splice(start).join("\n"));
 }
 
@@ -240,8 +248,8 @@ function chartTable(header: readonly string[], columns: readonly (readonly strin
 	);
 }
 
-function renderChart(part: ChartPart, slide: RenderedSlide): void {
-	if (part.xml === undefined) throw new Error("chart part is not in the archive");
+function renderChart(part: LinkedPart, slide: RenderedSlide): void {
+	if (part.xml === undefined) throw new Error("part is not in the archive");
 	const space = (xml.parse(part.xml) as XmlNode[]).find((node) => tagOf(node) === "c:chartSpace");
 	const chart = childOf(space, "c:chart");
 	if (chart === undefined) throw new Error("chart part has no c:chart element");
@@ -283,49 +291,138 @@ function renderChart(part: ChartPart, slide: RenderedSlide): void {
 	chartTable(scatter.header, scatter.columns, slide);
 }
 
-function chartBlocks(reference: XmlNode, slide: SlideState): void {
-	const id = attributeOf(reference, "r:id") ?? "";
-	const part = slide.charts.get(id) ?? { name: id, xml: undefined };
-	const start = slide.blocks.length;
-	const used = slide.textChunks;
-	try {
-		renderChart(part, slide);
-	} catch (error) {
-		slide.blocks.length = start;
-		slide.textChunks = used;
-		slide.warnings.push(`chart ${part.name}: ${error instanceof Error ? error.message : String(error)}`);
+function renderDiagram(part: LinkedPart, slide: RenderedSlide): void {
+	if (part.xml === undefined) throw new Error("part is not in the archive");
+	const model = (xml.parse(part.xml) as XmlNode[]).find((node) => tagOf(node) === "dgm:dataModel");
+	const pointList = childOf(model, "dgm:ptLst");
+	if (pointList === undefined) throw new Error("diagram part has no dgm:ptLst element");
+	const texts = new Map<string, string>();
+	for (const point of childrenOf(pointList)) {
+		const id = attributeOf(point, "modelId");
+		if (tagOf(point) !== "dgm:pt" || id === undefined) continue;
+		if (!DIAGRAM_CONTENT_POINTS.has(attributeOf(point, "type") ?? "node")) continue;
+		texts.set(id, caption(childOf(point, "dgm:t"), slide));
+	}
+	const children = new Map<string, { readonly id: string; readonly order: number }[]>();
+	const hasParent = new Set<string>();
+	const connectionList = childOf(model, "dgm:cxnLst");
+	for (const connection of connectionList === undefined ? [] : childrenOf(connectionList)) {
+		const source = attributeOf(connection, "srcId");
+		const target = attributeOf(connection, "destId");
+		if (tagOf(connection) !== "dgm:cxn" || (attributeOf(connection, "type") ?? "parOf") !== "parOf") continue;
+		if (source === undefined || target === undefined || !texts.has(source) || !texts.has(target)) continue;
+		const siblings = children.get(source) ?? [];
+		siblings.push({ id: target, order: Number(attributeOf(connection, "srcOrd")) || 0 });
+		children.set(source, siblings);
+		hasParent.add(target);
+	}
+	const visited = new Set<string>();
+	const ids = [...texts.keys()];
+	for (const start of [...ids.filter((id) => !hasParent.has(id)), ...ids]) {
+		const pending = [{ id: start, depth: 0 }];
+		for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+			if (visited.has(next.id)) continue;
+			visited.add(next.id);
+			const text = texts.get(next.id) ?? "";
+			if (text.length > 0) {
+				assertTextChunkBudget(slide.textChunks);
+				slide.blocks.push(`${"  ".repeat(Math.min(next.depth, MAX_LIST_LEVEL))}- ${text}`);
+			}
+			const depth = text.length > 0 ? next.depth + 1 : next.depth;
+			const ordered = [...(children.get(next.id) ?? [])].sort((left, right) => right.order - left.order);
+			for (const child of ordered) pending.push({ id: child.id, depth });
+		}
 	}
 }
 
-function collectBlocks(nodes: readonly XmlNode[], title: boolean, slide: SlideState): void {
+function linkedBlocks(
+	label: string,
+	id: string | undefined,
+	slide: SlideState,
+	render: (part: LinkedPart, slide: RenderedSlide) => void,
+): void {
+	const part = slide.parts.get(id ?? "") ?? { name: id ?? "", xml: undefined };
+	const start = slide.blocks.length;
+	const used = slide.textChunks;
+	try {
+		render(part, slide);
+	} catch (error) {
+		slide.blocks.length = start;
+		slide.textChunks = used;
+		slide.warnings.push(`${label} ${part.name}: ${error instanceof Error ? error.message : String(error)}`);
+	}
+}
+
+function collectBlocks(nodes: readonly XmlNode[], kind: ParagraphKind, slide: SlideState): void {
 	for (const node of nodes) {
 		const tag = tagOf(node);
 		if (tag === "a:p") {
-			const block = paragraph(node, title, slide);
+			const block = paragraph(node, kind, slide);
 			if (block.length > 0) slide.blocks.push(block);
 		} else if (tag === "a:tbl") {
 			const block = table(node, slide);
 			if (block.length > 0) slide.blocks.push(block);
 		} else if (tag === "c:chart") {
-			chartBlocks(node, slide);
+			linkedBlocks("chart", attributeOf(node, "r:id"), slide, renderChart);
+		} else if (tag === "dgm:relIds") {
+			linkedBlocks("diagram", attributeOf(node, "r:dm"), slide, renderDiagram);
 		} else if (tag === "p:sp") {
-			const type = placeholderType(node);
-			if (type !== "sldNum") collectBlocks(nestedOf(node), type === "title" || type === "ctrTitle", slide);
+			const placeholder = childOf(childOf(childOf(node, "p:nvSpPr"), "p:nvPr"), "p:ph");
+			const type = attributeOf(placeholder, "type");
+			if (type === "sldNum") continue;
+			const inherits =
+				slide.bodyBullets &&
+				placeholder !== undefined &&
+				(type === undefined || type === "body") &&
+				!slide.unbulleted.has(attributeOf(placeholder, "idx") ?? "0");
+			collectBlocks(
+				nestedOf(node),
+				type === "title" || type === "ctrTitle" ? "title" : inherits ? "bulleted" : "plain",
+				slide,
+			);
 		} else {
-			collectBlocks(nestedOf(node), title, slide);
+			collectBlocks(nestedOf(node), kind, slide);
 		}
 	}
 }
 
+function collectUnbulleted(nodes: readonly XmlNode[], found: Set<string>): void {
+	for (const node of nodes) {
+		if (tagOf(node) !== "p:sp") {
+			collectUnbulleted(nestedOf(node), found);
+			continue;
+		}
+		const placeholder = childOf(childOf(childOf(node, "p:nvSpPr"), "p:nvPr"), "p:ph");
+		const type = attributeOf(placeholder, "type");
+		const firstLevel = childOf(childOf(childOf(node, "p:txBody"), "a:lstStyle"), "a:lvl1pPr");
+		const isBody = placeholder !== undefined && (type === undefined || type === "body");
+		if (isBody && childOf(firstLevel, "a:buNone") !== undefined) {
+			found.add(attributeOf(placeholder, "idx") ?? "0");
+		}
+	}
+}
+
+export function unbulletedPlaceholders(layoutSource: string): Set<string> {
+	const found = new Set<string>();
+	try {
+		collectUnbulleted(xml.parse(layoutSource) as XmlNode[], found);
+	} catch {
+		found.clear();
+	}
+	return found;
+}
+
 export function renderSlide(source: string, input: SlideInput = {}): RenderedSlide {
+	const root = (xml.parse(source) as XmlNode[]).find((node) => childOf(node, "p:cSld") !== undefined);
 	const slide: SlideState = {
 		blocks: [],
 		textChunks: input.textChunks ?? 0,
 		warnings: [],
-		charts: input.charts ?? new Map(),
+		parts: input.parts ?? new Map(),
+		unbulleted: input.unbulleted ?? new Set(),
+		bodyBullets: root !== undefined && tagOf(root) === "p:sld",
 	};
-	const root = (xml.parse(source) as XmlNode[]).find((node) => childOf(node, "p:cSld") !== undefined);
 	const tree = childOf(childOf(root, "p:cSld"), "p:spTree");
-	if (tree !== undefined) collectBlocks(childrenOf(tree), false, slide);
+	if (tree !== undefined) collectBlocks(childrenOf(tree), "plain", slide);
 	return slide;
 }
