@@ -8,9 +8,11 @@ import {
 } from "../../crawler-skill.ts";
 import type { CrawlerCliOptions, CrawlerHit, CrawlerProfile } from "../../crawler-types.ts";
 import { grepNotcrawlArchive } from "../../grep.ts";
-import type { DatasourceGrepHit, DatasourceGrepOptions } from "../../types.ts";
+import type { DatasourceGrepHit, DatasourceGrepOptions, DatasourceIndexResult } from "../../types.ts";
 
-export interface NotcrawlOptions extends CrawlerCliOptions {}
+export interface NotcrawlOptions extends CrawlerCliOptions {
+	readonly backend?: "notcrawl" | "notion-context";
+}
 
 const NOTCRAWL_PROFILE: CrawlerProfile = {
 	binaryName: "notcrawl",
@@ -33,6 +35,20 @@ const NOTION_DEFINITION = {
 	nativeCliSearchExample: 'notcrawl search "<query>" --limit 20',
 } as const;
 
+const NOTION_CONTEXT_PROFILE: CrawlerProfile = {
+	...NOTCRAWL_PROFILE,
+	binaryName: "notion-context-autorag",
+	allowedEnvPrefixes: [],
+	searchArgs: (_options, query, topK) => ["search", "--limit", String(Math.min(topK, 100)), "--", query],
+};
+
+const NOTION_CONTEXT_DEFINITION = {
+	...NOTION_DEFINITION,
+	description: "Notion archive datasource via notion-context",
+	backendName: "notion-context",
+	nativeCliSearchExample: 'notion-context search --limit 20 -- "<query>"',
+} as const;
+
 export class NotcrawlClient extends CrawlerCliClient {
 	constructor(options: NotcrawlOptions = {}) {
 		super(NOTCRAWL_PROFILE, options);
@@ -45,23 +61,44 @@ export interface NotionSkillOptions extends Omit<CrawlerDatasourceSkillOptions, 
 }
 
 export class NotionSkill extends CrawlerDatasourceSkill {
+	private readonly usesNotionContext: boolean;
 	private readonly notcrawlDbPath: string;
 	private readonly notionDatasourceId: string;
 	private readonly notionInstanceId: string;
 
 	constructor(options: NotionSkillOptions = {}) {
 		const { client, connectorOptions, ...skillOptions } = options;
-		super(NOTION_DEFINITION, {
+		const usesNotionContext = connectorOptions?.backend === "notion-context";
+		super(usesNotionContext ? NOTION_CONTEXT_DEFINITION : NOTION_DEFINITION, {
 			...skillOptions,
-			client: client ?? new NotcrawlClient(connectorOptions),
+			...(usesNotionContext ? { pollingIntervalMs: 0 } : {}),
+			client:
+				client ??
+				(usesNotionContext
+					? new CrawlerCliClient(NOTION_CONTEXT_PROFILE, connectorOptions)
+					: new NotcrawlClient(connectorOptions)),
 		});
+		this.usesNotionContext = usesNotionContext;
 		this.notcrawlDbPath = connectorOptions?.databasePath ?? join(homedir(), ".notcrawl", "notcrawl.db");
 		this.notionDatasourceId = skillOptions.datasourceId ?? NOTION_DEFINITION.datasourceId;
 		this.notionInstanceId = skillOptions.instanceId ?? "default";
 	}
 
+	override async index(options?: Parameters<CrawlerDatasourceSkill["index"]>[0]): Promise<DatasourceIndexResult> {
+		if (!this.usesNotionContext) return super.index(options);
+		options?.signal?.throwIfAborted();
+		return {
+			ok: true,
+			instanceId: this.notionInstanceId,
+			skill: this.notionDatasourceId,
+			chunkCount: 0,
+			indexedAt: Date.now(),
+			diagnostics: [],
+		};
+	}
+
 	override async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
-		if (pattern.length === 0) return [];
+		if (this.usesNotionContext || pattern.length === 0) return [];
 		options?.signal?.throwIfAborted();
 		return grepNotcrawlArchive({
 			dbPath: this.notcrawlDbPath,

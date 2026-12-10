@@ -30,7 +30,7 @@ appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({
   openai: process.env.OPENAI_API_KEY ?? null,
   updateCheck: process.env.CRAWLKIT_NO_UPDATE_CHECK ?? null,
 }) + "\\n");
-process.stdout.write(process.env.NOTCRAWL_FAKE_OUTPUT ?? "{}");
+process.stdout.write(process.env.NOTCRAWL_FAKE_OUTPUT ?? process.env.CRAWLKIT_FAKE_OUTPUT ?? "{}");
 `,
 	);
 	chmodSync(binaryPath, 0o755);
@@ -151,6 +151,38 @@ describe("NotcrawlClient", () => {
 });
 
 describe("NotionSkill", () => {
+	it("uses the opt-in connector for block citations without polling or reading the notcrawl archive", async () => {
+		writeFakeNotcrawl();
+		const url = "https://www.notion.so/child#block";
+		const skill = new NotionSkill({
+			datasourceId: "notion_context",
+			instanceId: "demo",
+			pollingIntervalMs: 1000,
+			connectorOptions: {
+				backend: "notion-context",
+				binaryPath,
+				configPath: "unused-notcrawl-config",
+				env: {
+					CRAWLKIT_FAKE_OUTPUT: JSON.stringify({
+						results: [{ id: "block", title: "Approvals", parent_title: "Launch", snippet: "Approved", url }],
+					}),
+				},
+			},
+		});
+		expect(skill.polling().mode).toBe("none");
+		expect(await skill.index()).toMatchObject({ ok: true, chunkCount: 0 });
+		expect(await skill.grep("Approved")).toEqual([]);
+		expect(calls()).toEqual([]);
+		const [method] = skill.retrievalMethods();
+		const results = await method?.retrieve("-approver", { topK: 5 });
+		expect(calls().map((call) => call.args)).toEqual([["search", "--limit", "5", "--", "-approver"]]);
+		expect(results?.[0]).toMatchObject({
+			source: "/notion_context/demo/chunks/block",
+			content: "Approved",
+			metadata: { backend: "notion-context", parentTitle: "Launch", title: "Approvals", url },
+		});
+	});
+
 	it("indexes and retrieves Notion pages through the notcrawl surface", async () => {
 		writeFakeNotcrawl();
 		const syncClient = new NotcrawlClient({
