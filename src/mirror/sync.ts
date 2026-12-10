@@ -18,6 +18,7 @@ import {
 } from "../filesystem/cloud-placeholder.ts";
 import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
 import { planSourceRoots, type SourceRoot, sourceIdentifier } from "../filesystem/source-paths.ts";
+import { refreshForms } from "../forms/store.ts";
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import { MinSyncStageSession } from "../minsync/stage.ts";
 import { createDefaultParserRegistry, type DefaultParserRegistryOptions } from "../parser/defaults.ts";
@@ -169,6 +170,7 @@ export type ParsedMirrorDiagnosticCode =
 	| "cloud-placeholder-skipped"
 	| "cloud-evict-failed"
 	| "cloud-fingerprint-failed"
+	| "form-review-unavailable"
 	| "visual-render-failed"
 	| "visual-gate-failed"
 	| "visual-extract-failed";
@@ -1034,6 +1036,25 @@ async function syncWithRegistry(
 					});
 				}
 			}
+		}
+		try {
+			const problems = refreshForms(
+				options.root,
+				() =>
+					written + deleted + skipped === 0 && !options.force
+						? previous
+						: loadMirrorIndex(options.root, { minSyncBinaryPath: binaryPath }),
+				exactDuplicateRecords,
+			);
+			for (const message of problems)
+				diagnostics.push({ code: "form-review-unavailable", severity: "warning", message, source: "form-review" });
+		} catch (error) {
+			diagnostics.push({
+				code: "form-review-unavailable",
+				severity: "warning",
+				message: error instanceof Error ? error.message : String(error),
+				source: "form-review",
+			});
 		}
 		options.onProgress?.({ processed: current.length, total: current.length, written, deleted, skipped });
 		return {
