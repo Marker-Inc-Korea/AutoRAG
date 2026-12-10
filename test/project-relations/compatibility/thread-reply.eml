@@ -1,0 +1,29 @@
+From: Team <team@example.test>
+To: Coordinator <coord@example.test>
+Subject: Re: Synthetic observatory kickoff
+Message-ID: <observatory-reply@example.test>
+In-Reply-To: <observatory-start@example.test>
+References: <observatory-start@example.test>
+Date: Tue, 08 Dec 2026 09:30:00 +0900
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="outer"
+
+--outer
+Content-Type: multipart/alternative; boundary="inner"
+
+--inner
+Content-Type: text/plain; charset=UTF-8
+
+The nested plain-text reply approves the mirror calibration.
+--inner
+Content-Type: text/html; charset=UTF-8
+
+<p>The nested plain-text reply approves the mirror calibration.</p>
+--inner--
+--outer
+Content-Type: application/octet-stream
+Content-Disposition: attachment; filename*=UTF-8''%EC%9D%B4%EB%A6%84%20%EB%B3%B4%EA%B3%A0%EC%84%9C.txt
+Content-Transfer-Encoding: base64
+
+c3ludGhldGljIGF0dGFjaG1lbnQK
+--outer--
