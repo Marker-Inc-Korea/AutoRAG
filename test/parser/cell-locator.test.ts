@@ -40,7 +40,7 @@ describe("locateCell", () => {
 			found: true,
 			cell: { x0: 457, y0: 121, x1: 483, y1: 137 },
 			row: { x0: 65, y0: 121, x1: 480, y1: 137 },
-			column: { x0: 457, y0: 50, x1: 483, y1: 154 },
+			column: { x0: 457, y0: 90, x1: 483, y1: 154 },
 			table: { x0: 65, y0: 50, x1: 480, y1: 154 },
 			rowLabel: "첫째아",
 			columnLabel: "2026년p 9월",

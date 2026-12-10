@@ -335,8 +335,7 @@ function readTable(lines: readonly Line[], at: number, em: number): Table {
 	const headerTop = readHeaders(lines, first, columns, em);
 	carryYears(columns);
 	const above = lines.slice(Math.max(0, headerTop - 2), headerTop).filter((line) => line.dataStart < 0);
-	const top = headerTop > 0 && isNoteLine(lines[headerTop - 1]!) ? headerTop - 1 : headerTop;
-	return { first, last, top, columns, caption: lineText(above.flatMap((line) => line.phrases)) };
+	return { first, last, top: headerTop, columns, caption: lineText(above.flatMap((line) => line.phrases)) };
 }
 
 function readRowLabel(lines: readonly Line[], table: Table, at: number, em: number): { own: string; outer: string } {
@@ -443,7 +442,8 @@ function verifyCell(
 }
 
 function boxCell(lines: readonly Line[], table: Table, at: number, column: Column, em: number) {
-	const printed = lines.slice(table.top, table.last + 1).flatMap((line) => line.phrases);
+	const noteTop = table.top > 0 && isNoteLine(lines[table.top - 1]!) ? table.top - 1 : table.top;
+	const printed = lines.slice(noteTop, table.last + 1).flatMap((line) => line.phrases);
 	const x0 = Math.min(...printed.map((phrase) => phrase.x0));
 	const x1 = Math.max(...printed.map((phrase) => phrase.x1));
 	const margin = (gap: number) => Math.min(0.3 * em, Math.max(0, gap / 2));
@@ -458,11 +458,12 @@ function boxCell(lines: readonly Line[], table: Table, at: number, column: Colum
 	const left = table.columns[side - 1]?.x1 ?? Number.NEGATIVE_INFINITY;
 	const right = table.columns[side + 1]?.x0 ?? Number.POSITIVE_INFINITY;
 	const row = { x0, y0: text.y0 - margin(text.y0 - above.y1), x1, y1: text.y1 + margin(below.y0 - text.y1) };
-	const tableBox = { x0, y0: lines[table.top]!.mid - em, x1, y1: lines[table.last]!.mid + em };
+	const tableBox = { x0, y0: lines[noteTop]!.mid - em, x1, y1: lines[table.last]!.mid + em };
 	const columnBox = {
-		...tableBox,
 		x0: column.x0 - margin(column.x0 - left),
+		y0: lines[table.top]!.mid - em,
 		x1: column.x1 + margin(right - column.x1),
+		y1: tableBox.y1,
 	};
 	return { cell: { ...row, x0: columnBox.x0, x1: columnBox.x1 }, row, column: columnBox, table: tableBox };
 }
