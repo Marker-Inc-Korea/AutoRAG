@@ -342,6 +342,22 @@ describe("locateCell lets the question pick and the value confirm", () => {
 		["abstains when the value stands under both columns", "첫째아 구성비는?", "63.4", ["첫째아", "구성비"], TWO],
 		["takes the one it prints", "여자 첫째아 구성비는?", "63.4", ["첫째아", "여자"], "구성비 여자 | 첫째아"],
 	]);
+	const bracketedTwins = page(
+		YEARS,
+		line(130, ["경제활동인구", 70], ["29,698", 190], ["29,866", 260]),
+		line(144, ["(참가율)", 80], ["(", 177], ["4.8)", 195], ["(64.9)", 260]),
+		line(158, ["남자", 80], ["16,407", 190], ["16,551", 260]),
+		line(172, ["(참가율)", 80], ["(72.6)", 190], ["(72.8)", 260]),
+	);
+	cases(bracketedTwins, [
+		[
+			"reads a number whose bracket stands apart, so its row is a twin",
+			"2026년 경제활동인구 참가율은?",
+			"(72.8)",
+			["경제활동인구", "참가율"],
+			NO,
+		],
+	]);
 	cases(twinRows, [
 		["refuses twin rows the names cannot tell apart", "전년동월비 등락률은?", "2.9", ["전년동월비", "등락률"], NO],
 	]);
