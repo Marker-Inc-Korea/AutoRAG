@@ -655,9 +655,9 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
-			async ({ path, offset, limit, visual }) => {
+			async ({ path, offset, limit, visual }, ctx) => {
 				try {
-					const response = executeMcpRead(lite, { path, offset, limit, visual });
+					const response = await executeMcpRead(lite, { path, offset, limit, visual }, ctx.mcpReq.signal);
 					if (!response.ok) {
 						return toolError(response.errorCode, response.message, response.extra ?? {});
 					}

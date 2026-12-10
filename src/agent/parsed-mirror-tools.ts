@@ -32,7 +32,8 @@ import {
 	minSyncVisualDocumentPath,
 	minSyncWorkspaceRoot,
 } from "../minsync/paths.ts";
-import { isSourceTextPath, readCurrentTextSource } from "../mirror/current-source.ts";
+import type { ChangedSourceReader, CurrentSourceText } from "../mirror/changed-source.ts";
+import { loadMirrorIndex, type ParsedMirrorEntry } from "../mirror/index-store.ts";
 import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
 import { parsedOutputPath, parsedVisualOutputPath } from "../mirror/paths.ts";
 import { type ParsedPages, pageRange } from "../parser/pages.ts";
@@ -200,7 +201,82 @@ function isMirrorStale(sourcePath: string, mirrorPath: string): boolean {
 	}
 }
 
-const CURRENT_TEXT_SOURCE_MAX_BYTES = 16 * 1024 * 1024;
+/** Finds what the last refresh recorded for a source and reads it as it is now when it changed since. */
+export interface ChangedSourceLookup {
+	readonly reader: ChangedSourceReader;
+	/** Every indexed source, as the last refresh recorded it. Loaded once and kept until `release()`. */
+	entries(): readonly ParsedMirrorEntry[];
+	forVirtualPath(virtualPath: string): ParsedMirrorEntry | undefined;
+	/** Drops the loaded index records and the reader's cached parses. */
+	release(): void;
+}
+
+export interface ChangedSourceLookupOptions {
+	readonly workspaceRoot: string;
+	readonly reader: ChangedSourceReader;
+	readonly minSyncBinaryPath?: string;
+}
+
+export function createChangedSourceLookup(options: ChangedSourceLookupOptions): ChangedSourceLookup {
+	let loaded:
+		| { readonly list: readonly ParsedMirrorEntry[]; readonly byPath: Map<string, ParsedMirrorEntry> }
+		| undefined;
+	const load = () => {
+		if (loaded !== undefined) return loaded;
+		let list: readonly ParsedMirrorEntry[] = [];
+		try {
+			list = Object.values(
+				loadMirrorIndex(options.workspaceRoot, {
+					...(options.minSyncBinaryPath === undefined ? {} : { minSyncBinaryPath: options.minSyncBinaryPath }),
+				}).entries,
+			);
+		} catch {
+			// No readable index: nothing can be told apart from its mirror, so nothing is re-read.
+		}
+		loaded = { list, byPath: new Map(list.map((entry) => [entry.virtualPath, entry])) };
+		return loaded;
+	};
+	return {
+		reader: options.reader,
+		entries: () => load().list,
+		forVirtualPath: (virtualPath) => load().byPath.get(virtualPath),
+		release: () => {
+			loaded = undefined;
+			options.reader.release();
+		},
+	};
+}
+
+/** One `read` window over the current text of a changed source, with Pi's output limits. */
+export function sliceCurrentLines(
+	lines: readonly string[],
+	offset: number | undefined,
+	limit: number | undefined,
+): { readonly body: string; readonly text: string; readonly startLine: number; readonly endLine: number } {
+	const startLine = offset ? Math.max(1, Math.floor(offset)) : 1;
+	const wanted =
+		limit !== undefined && limit > 0
+			? lines.slice(startLine - 1, startLine - 1 + Math.floor(limit))
+			: lines.slice(startLine - 1);
+	const body = truncateHead(wanted.join("\n")).content;
+	const endLine = startLine + Math.max(0, body.split("\n").length - 1);
+	const remaining = lines.length - endLine;
+	const text =
+		remaining > 0 ? `${body}\n\n[${remaining} more lines in file. Use offset=${endLine + 1} to continue.]` : body;
+	return { body, text, startLine, endLine };
+}
+
+/** The current text of a mirrored source, when it changed since the last refresh and could be re-read. */
+export async function readChangedSource(
+	lookup: ChangedSourceLookup | undefined,
+	virtualPath: string,
+	signal?: AbortSignal,
+): Promise<CurrentSourceText | undefined> {
+	const entry = lookup?.forVirtualPath(virtualPath);
+	if (lookup === undefined || entry === undefined || !lookup.reader.changed(entry)) return undefined;
+	const current = await lookup.reader.current(entry, signal);
+	return current.state === "current" ? current : undefined;
+}
 
 function grepCurrentLines(
 	file: { readonly mirrorPath: string; readonly sourcePath: string },
@@ -231,15 +307,26 @@ function grepCurrentLines(
 		}));
 }
 
-async function rereadChangedTextSources(
+interface RereadGrepRows {
+	readonly rows: MirrorGrepHit[];
+	/** Current text by mirror path, for every source whose rows now come from the current file. */
+	readonly current: ReadonlyMap<string, CurrentSourceText>;
+}
+
+/**
+ * Replaces the mirror rows of every source in scope that changed since the last refresh with rows
+ * matched in its current text, so a value that exists only in the edited file is found and one
+ * that was removed is not. Sources that cannot be re-read keep their mirror rows.
+ */
+async function rereadChangedSources(
 	rows: readonly MirrorGrepHit[],
 	options: RunMirrorGrepOptions,
 	contextValue: number,
 	maxMatches: number,
-): Promise<{ readonly rows: MirrorGrepHit[]; readonly currentLines: ReadonlyMap<string, readonly string[]> }> {
-	const currentLines = new Map<string, readonly string[]>();
-	const reread = new Map<string, MirrorGrepHit[]>();
-	const checked = new Set<string>();
+): Promise<RereadGrepRows> {
+	const current = new Map<string, CurrentSourceText>();
+	const lookup = options.changedSources;
+	if (lookup === undefined) return { rows: [...rows], current };
 	let matcher: RegExp;
 	try {
 		const flags = options.ignoreCase ? "i" : "";
@@ -247,33 +334,56 @@ async function rereadChangedTextSources(
 			? new RegExp(options.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags)
 			: new RegExp(options.pattern, flags);
 	} catch {
-		return { rows: [...rows], currentLines };
+		return { rows: [...rows], current };
 	}
-	for (const row of rows) {
-		if (checked.has(row.mirrorPath)) continue;
-		checked.add(row.mirrorPath);
-		if (options.mapper.toSourcePath(row.mirrorPath)?.mirrorKind === "visual") continue;
-		if (!isSourceTextPath(row.sourcePath) || !isMirrorStale(row.sourcePath, row.mirrorPath)) continue;
-		if (await options.mapper.isUnderCloudRoot(row.sourcePath)) continue;
-		const current = await readCurrentTextSource(row.sourcePath, CURRENT_TEXT_SOURCE_MAX_BYTES);
-		if (current.text === undefined) continue;
-		const lines = current.text.split("\n");
-		currentLines.set(row.mirrorPath, lines);
-		reread.set(row.mirrorPath, grepCurrentLines(row, lines, matcher, contextValue, maxMatches));
+	const target = options.target;
+	const globSpec = options.glob?.trim();
+	const globMatcher =
+		globSpec !== undefined && globSpec.length > 0 ? compileSimpleGlob(rewriteMirrorGlob(globSpec)) : undefined;
+	const inScope: { readonly entry: ParsedMirrorEntry; readonly mirrorPath: string }[] = [];
+	if (target.kind === "file") {
+		const entry = lookup.forVirtualPath(target.mapping.virtualPath);
+		if (entry !== undefined) inScope.push({ entry, mirrorPath: target.mirrorPath });
+	} else {
+		for (const entry of lookup.entries()) {
+			const mirrorPath = join(options.mapper.filesRoot, `${entry.virtualPath.replace(/^\/+/, "")}.md`);
+			if (!isInsideDir(mirrorPath, target.mirrorPath)) continue;
+			if (globMatcher !== undefined) {
+				const relPosix = relative(target.mirrorPath, mirrorPath).split(sep).join("/");
+				if (!globMatcher(relPosix, basename(mirrorPath))) continue;
+			}
+			inScope.push({ entry, mirrorPath });
+		}
 	}
-	if (reread.size === 0) return { rows: [...rows], currentLines };
+	const reread = new Map<string, MirrorGrepHit[]>();
+	for (const { entry, mirrorPath } of inScope) {
+		if (options.signal?.aborted) throw new Error("Operation aborted");
+		if (!lookup.reader.changed(entry)) continue;
+		const source = await lookup.reader.current(entry, options.signal);
+		if (source.state !== "current") continue;
+		const sourcePath = options.mapper.toSourcePath(mirrorPath)?.sourcePath ?? entry.sourcePath;
+		current.set(mirrorPath, source);
+		reread.set(
+			mirrorPath,
+			grepCurrentLines({ mirrorPath, sourcePath }, source.lines, matcher, contextValue, maxMatches),
+		);
+	}
+	if (reread.size === 0) return { rows: [...rows], current };
 	const emitted = new Set<string>();
 	const merged: MirrorGrepHit[] = [];
 	for (const row of rows) {
-		const current = reread.get(row.mirrorPath);
-		if (current === undefined) {
+		const fresh = reread.get(row.mirrorPath);
+		if (fresh === undefined) {
 			merged.push(row);
 		} else if (!emitted.has(row.mirrorPath)) {
 			emitted.add(row.mirrorPath);
-			merged.push(...current);
+			merged.push(...fresh);
 		}
 	}
-	return { rows: merged, currentLines };
+	for (const [mirrorPath, fresh] of reread) {
+		if (!emitted.has(mirrorPath)) merged.push(...fresh);
+	}
+	return { rows: merged, current };
 }
 
 export function shouldPreferMirrorForRead(filePath: string): boolean {
@@ -725,6 +835,8 @@ export interface RunMirrorGrepOptions {
 	readonly ledger?: EvidenceLedger;
 	readonly rgPath?: string;
 	readonly signal?: AbortSignal;
+	/** When given, sources in scope that changed since the last refresh are searched in their current text. */
+	readonly changedSources?: ChangedSourceLookup;
 }
 
 export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<MirrorGrepExecutionResult> {
@@ -905,12 +1017,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 					});
 				});
 
-	const current = await rereadChangedTextSources(
-		found.rows,
-		options,
-		contextValue,
-		Math.min(maxPerFile, effectiveLimit),
-	);
+	const current = await rereadChangedSources(found.rows, options, contextValue, Math.min(maxPerFile, effectiveLimit));
 	const hits = {
 		...found,
 		rows: current.rows,
@@ -975,7 +1082,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 		if (!matchedSources.has(sourcePath)) {
 			matchedSources.add(sourcePath);
 			const firstMirrorPath = fileBlocks[0]?.mirrorPath;
-			if (firstMirrorPath !== undefined && current.currentLines.has(firstMirrorPath)) {
+			if (firstMirrorPath !== undefined && current.current.has(firstMirrorPath)) {
 				currentSources.add(sourcePath);
 			} else if (firstMirrorPath !== undefined && isMirrorStale(sourcePath, firstMirrorPath)) {
 				staleSources.add(sourcePath);
@@ -994,11 +1101,11 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 			const matchedRows = block.rows.filter((row) => row.isMatch);
 			const matchStart = matchedRows[0]?.lineNumber ?? firstLine;
 			const matchEnd = matchedRows[matchedRows.length - 1]?.lineNumber ?? lastLine;
-			const blockLines = current.currentLines.get(block.mirrorPath);
+			const blockSource = current.current.get(block.mirrorPath);
 			const loc =
-				blockLines === undefined
+				blockSource === undefined
 					? options.mapper.locateLine(block.mirrorPath, matchStart, matchEnd)
-					: locateLines(blockLines, matchStart, matchEnd);
+					: locateLines(blockSource.lines, matchStart, matchEnd, blockSource.pages);
 			const snippet = block.rows.map((row) => row.text).join("\n");
 			const evidenceId = options.ledger?.register({
 				method: "grep",
@@ -1061,7 +1168,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 		const listed = [...currentSources].slice(0, 5).join(", ");
 		const extra = currentSources.size > 5 ? ` (+${currentSources.size - 5} more)` : "";
 		notices.push(
-			`Text files modified after the last refresh were read from the current file, so their lines are current: ${listed}${extra}.`,
+			`Files modified after the last refresh were read from the current file, so their lines are current: ${listed}${extra}.`,
 		);
 	}
 	if (hits.perFileCapped) {
@@ -1152,6 +1259,8 @@ export interface ParsedMirrorToolsExtensionOptions {
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
 	readonly rgPath?: string;
 	readonly datasourceSkills?: readonly DatasourceSkill[];
+	/** When given, `grep` and `read` serve sources that changed since the last refresh from the current file. */
+	readonly changedSources?: ChangedSourceLookup;
 }
 
 const textResult = (text: string): { content: [{ type: "text"; text: string }]; details: undefined } => ({
@@ -1361,6 +1470,7 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 				const target = mapper.toMirrorTarget(params.path, cwd);
 				if (target !== undefined) {
 					if (
+						options.changedSources === undefined &&
 						target.kind === "file" &&
 						!shouldPreferMirrorForRead(target.mapping.sourcePath) &&
 						target.mapping.stale &&
@@ -1380,6 +1490,7 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 						ledger: options.ledger,
 						rgPath: options.rgPath,
 						signal,
+						...(options.changedSources === undefined ? {} : { changedSources: options.changedSources }),
 					});
 					return {
 						content: [{ type: "text", text: result.output }],
@@ -1420,6 +1531,30 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 					const preferMirror =
 						shouldPreferMirrorForRead(mapping.sourcePath) || (await mapper.isUnderCloudRoot(mapping.sourcePath));
 					if (preferMirror) {
+						const currentSource = await readChangedSource(options.changedSources, mapping.virtualPath, signal);
+						if (currentSource !== undefined) {
+							const shown = sliceCurrentLines(currentSource.lines, params.offset, params.limit);
+							const loc = locateLines(currentSource.lines, shown.startLine, shown.endLine, currentSource.pages);
+							const evidenceId = options.ledger?.register({
+								method: "read",
+								source: mapping.sourcePath,
+								content: shown.body,
+								lineNumber: shown.startLine,
+								lineEnd: shown.endLine,
+								...(loc.pageStart !== undefined && loc.pageEnd !== undefined
+									? { pageStart: loc.pageStart, pageEnd: loc.pageEnd }
+									: {}),
+								...(loc.section !== undefined ? { section: loc.section } : {}),
+							});
+							const locLabel = describeLocation(loc);
+							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed from the current ${mapping.sourcePath}${locLabel !== undefined ? ` (${locLabel})` : ""} — modified after the last refresh, read as it is now]`;
+							const combinedText = `${header}\n${shown.text}`;
+							return {
+								content: [{ type: "text", text: combinedText }],
+								details: undefined,
+								structuredContent: combinedText,
+							};
+						}
 						const mirrorResult = await baseRead.execute(
 							toolCallId,
 							{ ...params, path: mapping.mirrorPath },

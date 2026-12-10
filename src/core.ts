@@ -8,6 +8,7 @@ import type {
 	AutoRAGWatchRefreshOptions,
 } from "./agent/agent.ts";
 import { AutoRAGAgent } from "./agent/agent.ts";
+import type { ChangedSourceLookup } from "./agent/parsed-mirror-tools.ts";
 import type { AutoRAGResultsDetails } from "./agent/results.ts";
 import {
 	recordStructuredResultsSession as persistStructuredResultsSession,
@@ -89,6 +90,11 @@ export class AutoRAGLite {
 
 	getRetrievalEngine(): RetrievalEngine {
 		return this.retrievalEngine;
+	}
+
+	/** The reader retrieval, `grep`, and `read` share for sources that changed since the last refresh. */
+	getChangedSources(): ChangedSourceLookup {
+		return this.agent.getChangedSources();
 	}
 
 	listDatasources(): DatasourceCatalogEntry[] {

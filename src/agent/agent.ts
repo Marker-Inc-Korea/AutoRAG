@@ -79,6 +79,7 @@ import {
 import { minSyncWorkspaceRoot } from "../minsync/paths.ts";
 import { MinSyncStageError } from "../minsync/stage.ts";
 import type { FirstBuildSession } from "../minsync/workspace-lock.ts";
+import { createChangedSourceReader } from "../mirror/changed-source.ts";
 import { cloudFingerprintExclusions, loadCloudFingerprints } from "../mirror/cloud-fingerprints.ts";
 import {
 	PARSED_MIRROR_SUBDIR,
@@ -197,7 +198,11 @@ import { createLightFindSearchTool, LIGHTFIND_SEARCH_TOOL_NAME } from "./lightfi
 import { loadLocalAutoRAGModel } from "./local-model.ts";
 import { createManageLtrTool, MANAGE_LTR_TOOL_NAME } from "./ltr-tool.ts";
 import { loadPackagedSkill, ORGANIZE_SKILL_NAME, type PackagedAgentSkill, SETUP_SKILL_NAME } from "./packaged-skill.ts";
-import { createParsedMirrorToolsExtension } from "./parsed-mirror-tools.ts";
+import {
+	type ChangedSourceLookup,
+	createChangedSourceLookup,
+	createParsedMirrorToolsExtension,
+} from "./parsed-mirror-tools.ts";
 import { withAutoIncludedMedia } from "./parser-auto-options.ts";
 import { createPermissionGate, PermissionController, type PermissionMode } from "./permission-gate.ts";
 import {
@@ -1130,6 +1135,7 @@ export class AutoRAGAgent {
 	private readonly cloudRelease: ExtensionFactory;
 	/** pi extension routing `grep` and `read` through parsed markdown mirrors for configured search folders. */
 	private readonly parsedMirrorTools: ExtensionFactory;
+	private readonly changedSources: ChangedSourceLookup;
 	/** pi extension coordinating parallel grep-first exploration with reranked MinSync baseline injection. */
 	private readonly fastPhaseParallelExtension: ExtensionFactory;
 	/** Explicit caller override: `true` forces parallel even without staged mirrors, `false` forces sequential, `undefined` auto-enables whenever parsed mirrors exist. */
@@ -1322,6 +1328,18 @@ export class AutoRAGAgent {
 			...(options.minSync?.sparse === undefined ? {} : { sparse: options.minSync.sparse }),
 			...(options.minSync?.bm25 === undefined ? {} : { bm25: options.minSync.bm25 }),
 		});
+		// One reader for retrieval hits, `grep`, and `read`: a source edited after the last refresh is read
+		// as it is now, in memory, with the parser options refresh uses.
+		const changedSourceReader = createChangedSourceReader({
+			parserOptions: this.parserOptions,
+			visualParseConfigured,
+			cloudRoots: () => this.cloudRoots(),
+		});
+		this.changedSources = createChangedSourceLookup({
+			workspaceRoot: this.workspaceProjectRoot,
+			reader: changedSourceReader,
+			...(options.minSync?.binaryPath === undefined ? {} : { minSyncBinaryPath: options.minSync.binaryPath }),
+		});
 		const minSyncDefaults: MinSyncVectorMethodOptions = {
 			...(options.minSync ?? { autoInstall: true }),
 			...(resolvedMinSyncPlan.embedder === undefined ? {} : { embedder: resolvedMinSyncPlan.embedder }),
@@ -1332,6 +1350,7 @@ export class AutoRAGAgent {
 			scopedTopK: this.limits.minSyncScopedQueryTopK,
 			...(this.limits.recordCut === undefined ? {} : { recordCut: this.limits.recordCut }),
 			cloudRoots: () => this.cloudRoots(),
+			changedSources: changedSourceReader,
 		};
 		const bm25Only = isBm25OnlyConfig(resolvedMinSyncPlan.embedder, resolvedMinSyncPlan.sparse);
 		const sparseOnly = isSparseOnlyEmbedder(resolvedMinSyncPlan.embedder) && !bm25Only;
@@ -1505,6 +1524,7 @@ export class AutoRAGAgent {
 			ledger: this.evidenceLedger,
 			cloudRoots: () => this.cloudRoots(),
 			datasourceSkills: this.datasourceSkills,
+			changedSources: this.changedSources,
 		});
 		this.parallelFastPhaseMode =
 			options.parallelFastPhase === false ? "never" : options.parallelFastPhase === undefined ? "auto" : "always";
@@ -2713,6 +2733,7 @@ export class AutoRAGAgent {
 		}
 		// "Already shown" is per run: an earlier run's tool output may have been compacted away.
 		this.evidenceLedger.beginRun();
+		this.changedSources.release();
 		if (!conversational) this.evidenceOrigins.clear();
 		this.searchToolQueries.clear();
 		this.searchToolWindows.clear();
@@ -5234,6 +5255,11 @@ export class AutoRAGAgent {
 	 * datasource catalog. Model-free — no agent state required.
 	 */
 	private retrievalEngine: RetrievalEngine | undefined;
+	/** The reader retrieval, `grep`, and `read` share for sources that changed since the last refresh. */
+	getChangedSources(): ChangedSourceLookup {
+		return this.changedSources;
+	}
+
 	getRetrievalEngine(): RetrievalEngine {
 		if (this.retrievalEngine === undefined) {
 			this.retrievalEngine = new RetrievalEngine({

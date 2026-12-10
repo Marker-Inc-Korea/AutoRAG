@@ -80,7 +80,7 @@ export interface ChangedSourceReader {
 	passage(entry: IndexedSource, passage: IndexedPassage, signal?: AbortSignal): Promise<RereadPassage>;
 	/** Drops cached parses. */
 	release(): void;
-	/** Stops the parse worker. The owner that created the reader closes it. */
+	/** Drops cached parses and stops the parse worker now. The worker also stops by itself once it is idle. */
 	close(): Promise<void>;
 }
 
@@ -357,6 +357,7 @@ class ParsingChangedSourceReader implements ChangedSourceReader {
 	#registry: ParserRegistry | undefined;
 	#fingerprint: string | undefined;
 	#isolated: IsolatedParseRunner | undefined;
+	#isolatedParses = 0;
 	#cloudRootPaths: Promise<readonly string[]> | undefined;
 
 	constructor(options: ChangedSourceReaderOptions) {
@@ -469,6 +470,22 @@ class ParsingChangedSourceReader implements ChangedSourceReader {
 		return this.#isolated;
 	}
 
+	/** Parses in the isolated worker refresh uses, and stops that worker once no parse is waiting for it. */
+	async #run(parser: Parser, input: ParseInput, signal: AbortSignal | undefined): Promise<ParseOutput> {
+		const isolated = this.#runner(parser);
+		if (isolated === undefined) return parser.parse(input);
+		this.#isolatedParses += 1;
+		try {
+			return await isolated.parse(parser.name, input, signal);
+		} finally {
+			this.#isolatedParses -= 1;
+			if (this.#isolatedParses === 0 && this.#isolated === isolated) {
+				this.#isolated = undefined;
+				await isolated.close();
+			}
+		}
+	}
+
 	async #parse(
 		entry: IndexedSource,
 		parser: Parser,
@@ -484,8 +501,7 @@ class ParsingChangedSourceReader implements ChangedSourceReader {
 		let parsed: ParseOutput;
 		try {
 			const input: ParseInput = { virtualPath: entry.virtualPath, sourcePath: entry.sourcePath, bytes };
-			const isolated = this.#runner(parser);
-			parsed = isolated !== undefined ? await isolated.parse(parser.name, input, signal) : await parser.parse(input);
+			parsed = await this.#run(parser, input, signal);
 		} catch (error) {
 			if (signal?.aborted) throw error;
 			return { state: "kept", reason: "parser-failed", error: describeError(error) };

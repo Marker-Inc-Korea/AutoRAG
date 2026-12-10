@@ -3,12 +3,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createChangedSourceLookup } from "../../src/agent/parsed-mirror-tools.ts";
 import type { AutoRAGLite } from "../../src/core.ts";
 import { planSourceRoots, sourceIdentifier } from "../../src/filesystem/source-paths.ts";
 import { createAutoRAGMcpServer } from "../../src/mcp/server.ts";
 import { minSyncDocumentPath, minSyncVisualDocumentPath, minSyncWorkspaceRoot } from "../../src/minsync/paths.ts";
+import { createChangedSourceReader } from "../../src/mirror/changed-source.ts";
 import { writePagesSidecar } from "../../src/mirror/pages-sidecar.ts";
 import { parsedOutputPath } from "../../src/mirror/paths.ts";
+import { createDefaultParserRegistry } from "../../src/parser/defaults.ts";
 
 const cleanup: (() => Promise<void> | void)[] = [];
 
@@ -49,6 +52,10 @@ function createFixture(ready = true) {
 		return retrieved;
 	});
 
+	const changedSources = createChangedSourceLookup({
+		workspaceRoot: workspace,
+		reader: createChangedSourceReader({ registry: createDefaultParserRegistry() }),
+	});
 	const lite = {
 		config: {
 			searchPaths,
@@ -70,6 +77,7 @@ function createFixture(ready = true) {
 				list: () => [],
 			}),
 		}),
+		getChangedSources: () => changedSources,
 		listDatasources: () => [],
 		searchSelected,
 		searchLightfind: async () => ({ ok: true, backend: "walk", results: [] }),
