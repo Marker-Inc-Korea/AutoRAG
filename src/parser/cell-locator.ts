@@ -50,6 +50,7 @@ interface Phrase extends PagePointBox {
 
 interface Line {
 	readonly mid: number;
+	readonly start: number;
 	readonly phrases: readonly Phrase[];
 	readonly tight: readonly Phrase[];
 	readonly dataStart: number;
@@ -165,7 +166,8 @@ function toLines(words: readonly PageWord[], em: number): Line[] {
 	}
 	return rows.map((row) => {
 		const phrases = toPhrases(row.words);
-		return { mid: row.mid, phrases, tight: toPhrases(row.words, false), dataStart: findDataStart(phrases) };
+		const start = Math.min(...row.words.map((word) => word.x0));
+		return { mid: row.mid, start, phrases, tight: toPhrases(row.words, false), dataStart: findDataStart(phrases) };
 	});
 }
 
@@ -345,10 +347,23 @@ function readRowLabel(lines: readonly Line[], table: Table, at: number, em: numb
 	const mine = labelPhrases(lines[at]!);
 	const outer = mine.slice(0, -1).map((phrase) => phrase.text);
 	let edge = mine[0]?.x0 ?? lines[at]!.phrases[0]!.x0;
-	const further = (index: number) =>
-		labelPhrases(lines[index]!)
-			.slice(0, lines[index]!.dataStart < 0 ? undefined : -1)
+	const indent = (index: number) => (table.first <= index && index <= table.last ? lines[index]!.start : undefined);
+	const apart = (a: number | undefined, b: number | undefined) =>
+		a === undefined || b === undefined || Math.abs(a - b) > 0.25 * em;
+	const headsItsBlock = (index: number) => {
+		const [above, own, below, second] = [index - 1, index, index + 1, index + 2].map(indent);
+		const deeper = own !== undefined && below !== undefined && below - own > 0.25 * em;
+		return deeper && !apart(below, second) && apart(above, own) && lines[index + 2]!.dataStart >= 0;
+	};
+	let inBlock = true;
+	const further = (index: number) => {
+		const line = lines[index]!;
+		const heads = line.dataStart < 0 || (inBlock && headsItsBlock(index));
+		if (line.dataStart >= 0) inBlock &&= !apart(line.start, lines[at]!.start);
+		return labelPhrases(line)
+			.slice(0, heads ? undefined : -1)
 			.filter((phrase) => phrase.x0 < edge - 0.25 * em);
+	};
 	const headers = Math.max(table.top - 1, ...table.columns.map((column) => column.leafLine ?? -1));
 	for (let index = at - 1; index > headers; index--) {
 		const found = further(index);

@@ -612,6 +612,7 @@ describe("locateCell row labels", () => {
 		line(144, ["Products", 80], ["47", 190], ["44", 260]),
 		line(158, ["Services", 80], ["7", 190], ["6", 260]),
 		line(172, ["Total cost", 95], ["54", 190], ["50", 260]),
+		line(186, ["Gross margin", 100], ["48", 190], ["43", 260]),
 	);
 	const parentsWithTotals = page(
 		YEARS,
@@ -621,6 +622,8 @@ describe("locateCell row labels", () => {
 		line(172, ["아내 연상", 80], ["40", 190], ["39", 260]),
 		line(186, ["1~2세", 95], ["22", 190], ["21", 260]),
 		line(200, ["3~5세", 95], ["18", 190], ["18", 260]),
+		line(214, ["기타", 80], ["9", 190], ["8", 260]),
+		line(228, ["6세 이상", 95], ["4", 190], ["3", 260]),
 	);
 	cases(totalUnderItsParts, [
 		[
@@ -631,7 +634,7 @@ describe("locateCell row labels", () => {
 			"2025년 | Cost of sales: Services",
 		],
 		[
-			"does not head a single deeper row with the row above",
+			"does not head the totals under a run of sibling rows with the last of them",
 			"2025년 Services total?",
 			"54",
 			["Services", "Total cost"],
@@ -639,7 +642,16 @@ describe("locateCell row labels", () => {
 		],
 	]);
 	cases(parentsWithTotals, [
-		["does not head rows with a row that has numbers", "2026년 남편 연상 1~2세는?", "26", ["1~2세"], NO],
+		[
+			"heads two or more rows at one deeper indent with the numbered row above them",
+			"2026년 남편 연상 1~2세는?",
+			"26",
+			["1~2세"],
+			"2026년 | 남편 연상 1~2세",
+		],
+		["keeps the same label under the other parent apart", "2026년 아내 연상 1~2세는?", "26", ["1~2세"], NO],
+		["abstains when the question prints neither parent", "2026년 1~2세는?", "26", ["1~2세"], NO],
+		["does not head a single deeper row", "2026년 6세 이상은?", "3", ["6세 이상"], "2026년 | 6세 이상"],
 	]);
 	cases(letterSpaced, [
 		["joins the letter-spaced syllables of a label", "2026년 부산은?", "1,426", ["부산"], "2026년 | 부 산"],
