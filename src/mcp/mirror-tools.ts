@@ -456,15 +456,24 @@ export async function executeMcpGrep(
 	};
 }
 
+const BINARY_SNIFF_BYTES = 8192;
+
 function isLikelyBinaryFile(filePath: string): boolean {
 	try {
 		const fd = openSync(filePath, "r");
 		try {
-			const buf = Buffer.alloc(8192);
-			const bytesRead = readSync(fd, buf, 0, buf.length, 0);
+			const buf = Buffer.alloc(BINARY_SNIFF_BYTES);
+			let bytesRead = 0;
+			while (bytesRead < buf.length) {
+				const n = readSync(fd, buf, bytesRead, buf.length - bytesRead, bytesRead);
+				if (n === 0) break;
+				bytesRead += n;
+			}
 			return buf.subarray(0, bytesRead).includes(0);
 		} finally {
-			closeSync(fd);
+			try {
+				closeSync(fd);
+			} catch {}
 		}
 	} catch {
 		return true;
