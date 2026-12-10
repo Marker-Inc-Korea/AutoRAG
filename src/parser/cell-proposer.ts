@@ -22,7 +22,7 @@ export type CellProposalResult =
 	| { readonly ok: false; readonly diagnostic: CellProposalDiagnostic; readonly detail?: string };
 
 const DEFAULT_TIMEOUT_MS = 25_000;
-const MAX_TOKENS = 512;
+const MAX_TOKENS = 2_048;
 const MAX_ATTEMPTS = 2;
 
 const CELL_PROPOSAL_PROMPT = [
