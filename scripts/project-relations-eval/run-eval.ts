@@ -21,7 +21,7 @@ import {
 	type Fixture,
 	type RunObservation,
 	scoreCase,
-	summarize,
+	summarizeCases,
 } from "./metrics.ts";
 
 export interface EvaluationCase {
@@ -395,7 +395,13 @@ async function main() {
 							configTemplateSha256: createContentVersion(readFileSync(settings[arm].config)),
 							scope: "separate synthetic corpus, workspace, config, index and cache per run",
 						},
-			aggregate: summarize(results.flatMap((value) => value.runs)),
+			aggregate: summarizeCases(results),
+			bySplit: Object.fromEntries(
+				(["development", "final"] as const).flatMap((split) => {
+					const matching = results.filter((result) => result.split === split);
+					return matching.length === 0 ? [] : [[split, summarizeCases(matching)]];
+				}),
+			),
 			results,
 		});
 	}

@@ -262,3 +262,28 @@ export function summarize(rows: readonly { observation: RunObservation; score: R
 		failureCounts,
 	};
 }
+
+export function summarizeCases(
+	cases: readonly {
+		runs: readonly { observation: RunObservation; score: ReturnType<typeof scoreCase> }[];
+		consistency: ReturnType<typeof consistency>;
+	}[],
+) {
+	const combine = (field: "relations" | "inclusions") => {
+		const observations = cases.map((scenario) => scenario.consistency[field]);
+		return ratio(
+			observations.reduce((total, item) => total + item.numerator, 0),
+			observations.reduce((total, item) => total + item.denominator, 0),
+		);
+	};
+	return {
+		cases: cases.length,
+		...summarize(cases.flatMap((scenario) => scenario.runs)),
+		consistency: {
+			relationPairs: cases.reduce((total, item) => total + item.consistency.relationPairs, 0),
+			inclusionPairs: cases.reduce((total, item) => total + item.consistency.inclusionPairs, 0),
+			relations: combine("relations"),
+			inclusions: combine("inclusions"),
+		},
+	};
+}
