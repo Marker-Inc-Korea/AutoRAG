@@ -532,8 +532,9 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			async ({ query, topK, scope, since, until, strict, datasourceIds, methods, local, includeFullContent }) => {
 				const window = windowOrError({ since, until }, { query });
 				if (!window.ok) return window.error;
-				const status = await lite.getRefreshStatus();
+				const statusPromise = lite.getRefreshStatus();
 				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
+					await statusPromise;
 					return toolError(
 						"index-not-ready",
 						"Index has not been refreshed. Call autorag.refresh before searching.",
@@ -543,62 +544,75 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						},
 					);
 				}
-				if (strict === true && status.stale) {
-					return toolError(
-						"stale-index",
-						"The configured corpus is stale and strict search forbids answering from it.",
-						{
-							action: "autorag.refresh",
-							query,
-						},
-					);
+				if (strict === true) {
+					const strictStatus = await statusPromise;
+					if (strictStatus.stale) {
+						return toolError(
+							"stale-index",
+							"The configured corpus is stale and strict search forbids answering from it.",
+							{
+								action: "autorag.refresh",
+								query,
+							},
+						);
+					}
 				}
-				try {
-					const effectiveTopK = topK ?? DEFAULT_MCP_SEARCH_TOP_K;
-					const resolvedScope = resolveSearchScope(
-						scope,
-						lite.config.workspacePath,
-						lite.config.searchPaths,
-						lite.config.excludePaths ?? [],
-					);
-					const retrieved = await lite.searchSelected(
-						query,
-						{ datasourceIds, methods, local },
-						{ topK: effectiveTopK, scope: resolvedScope, ...window.window },
-					);
-					const candidateFiles = buildCandidateFiles(retrieved.results);
-					const fullContent = includeFullContent === true;
-					return jsonResult({
-						ok: true,
-						query,
-						stale: status.stale,
-						selection: { datasourceIds, methods, local },
-						candidateFiles,
-						results: retrieved.results.map((result, index) => {
-							const snippet = fullContent
-								? { text: result.content, truncated: false }
-								: truncateSnippet(result.content, DEFAULT_MCP_SNIPPET_CHARS);
-							return {
-								number: index + 1,
-								source: result.source,
-								method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
-								score: result.score,
-								metadata: result.metadata,
-								content: snippet.text,
-								...(snippet.truncated ? { truncated: true } : {}),
-							};
-						}),
-						unsearched: retrieved.unsearched,
-						...(retrieved.window === undefined ? {} : { window: retrieved.window }),
-						diagnostics: capDiagnostics([...status.diagnostics, ...retrieved.diagnostics]),
-					});
-				} catch (error) {
+				const outcome = (async () => {
+					try {
+						const effectiveTopK = topK ?? DEFAULT_MCP_SEARCH_TOP_K;
+						const resolvedScope = resolveSearchScope(
+							scope,
+							lite.config.workspacePath,
+							lite.config.searchPaths,
+							lite.config.excludePaths ?? [],
+						);
+						const retrieved = await lite.searchSelected(
+							query,
+							{ datasourceIds, methods, local },
+							{ topK: effectiveTopK, scope: resolvedScope, ...window.window },
+						);
+						return { ok: true as const, retrieved };
+					} catch (error) {
+						return { ok: false as const, error };
+					}
+				})();
+				const status = await statusPromise;
+				const settled = await outcome;
+				if (!settled.ok) {
+					const error = settled.error;
 					return toolError(
 						error instanceof RetrievalSelectionError ? "invalid-selection" : "search-failed",
 						error instanceof Error ? error.message : String(error),
 						{ retryable: !(error instanceof RetrievalSelectionError) },
 					);
 				}
+				const retrieved = settled.retrieved;
+				const candidateFiles = buildCandidateFiles(retrieved.results);
+				const fullContent = includeFullContent === true;
+				return jsonResult({
+					ok: true,
+					query,
+					stale: status.stale,
+					selection: { datasourceIds, methods, local },
+					candidateFiles,
+					results: retrieved.results.map((result, index) => {
+						const snippet = fullContent
+							? { text: result.content, truncated: false }
+							: truncateSnippet(result.content, DEFAULT_MCP_SNIPPET_CHARS);
+						return {
+							number: index + 1,
+							source: result.source,
+							method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
+							score: result.score,
+							metadata: result.metadata,
+							content: snippet.text,
+							...(snippet.truncated ? { truncated: true } : {}),
+						};
+					}),
+					unsearched: retrieved.unsearched,
+					...(retrieved.window === undefined ? {} : { window: retrieved.window }),
+					diagnostics: capDiagnostics([...status.diagnostics, ...retrieved.diagnostics]),
+				});
 			},
 		);
 	}
@@ -615,31 +629,40 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile }, ctx) => {
-				const status = await lite.getRefreshStatus();
+				const statusPromise = lite.getRefreshStatus();
 				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
+					await statusPromise;
 					return toolError(
 						"index-not-ready",
 						"Index has not been refreshed. Call autorag.refresh before grepping parsed mirrors.",
 						{ action: "autorag.refresh", pattern },
 					);
 				}
-				try {
-					const response = await executeMcpGrep(
-						lite,
-						{ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile },
-						status.stale,
-						capDiagnostics(status.diagnostics),
-						ctx.mcpReq.signal,
-					);
-					if (!response.ok) {
-						return toolError(response.errorCode, response.message, response.extra ?? {});
-					}
-					return jsonResult(response);
-				} catch (error) {
+				const outcome = executeMcpGrep(
+					lite,
+					{ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile },
+					ctx.mcpReq.signal,
+				).then(
+					(response) => ({ ok: true as const, response }),
+					(error: unknown) => ({ ok: false as const, error }),
+				);
+				const status = await statusPromise;
+				const settled = await outcome;
+				if (!settled.ok) {
+					const error = settled.error;
 					return toolError("grep-failed", error instanceof Error ? error.message : String(error), {
 						retryable: true,
 					});
 				}
+				const response = settled.response;
+				if (!response.ok) {
+					return toolError(response.errorCode, response.message, response.extra ?? {});
+				}
+				return jsonResult({
+					...response,
+					stale: status.stale,
+					diagnostics: capDiagnostics(status.diagnostics),
+				});
 			},
 		);
 	}
@@ -698,8 +721,9 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			async ({ query, topK, scope, since, until }) => {
 				const window = windowOrError({ since, until }, { query, datasourceId: entry.datasourceId });
 				if (!window.ok) return window.error;
-				const status = await lite.getRefreshStatus();
+				const statusPromise = lite.getRefreshStatus();
 				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
+					await statusPromise;
 					return toolError(
 						"index-not-ready",
 						"Index has not been refreshed. Call autorag.refresh before searching.",
@@ -710,36 +734,44 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						},
 					);
 				}
-				try {
-					const retrieved = await lite.searchSelected(
+				const outcome = lite
+					.searchSelected(
 						query,
 						{ datasourceIds: [entry.datasourceId], local: false },
 						{ topK, scope, rerank: false, ...window.window },
+					)
+					.then(
+						(retrieved) => ({ ok: true as const, retrieved }),
+						(error: unknown) => ({ ok: false as const, error }),
 					);
-					return jsonResult({
-						ok: true,
-						query,
-						datasourceId: entry.datasourceId,
-						stale: status.stale,
-						results: retrieved.results.map((result, index) => ({
-							number: index + 1,
-							source: result.source,
-							method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
-							score: result.score,
-							metadata: result.metadata,
-							content: result.content,
-						})),
-						unsearched: retrieved.unsearched,
-						...(retrieved.window === undefined ? {} : { window: retrieved.window }),
-						diagnostics: capDiagnostics([...status.diagnostics, ...retrieved.diagnostics]),
-					});
-				} catch (error) {
+				const status = await statusPromise;
+				const settled = await outcome;
+				if (!settled.ok) {
+					const error = settled.error;
 					return toolError(
 						error instanceof RetrievalSelectionError ? "invalid-selection" : "search-failed",
 						error instanceof Error ? error.message : String(error),
 						{ datasourceId: entry.datasourceId, retryable: !(error instanceof RetrievalSelectionError) },
 					);
 				}
+				const retrieved = settled.retrieved;
+				return jsonResult({
+					ok: true,
+					query,
+					datasourceId: entry.datasourceId,
+					stale: status.stale,
+					results: retrieved.results.map((result, index) => ({
+						number: index + 1,
+						source: result.source,
+						method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
+						score: result.score,
+						metadata: result.metadata,
+						content: result.content,
+					})),
+					unsearched: retrieved.unsearched,
+					...(retrieved.window === undefined ? {} : { window: retrieved.window }),
+					diagnostics: capDiagnostics([...status.diagnostics, ...retrieved.diagnostics]),
+				});
 			},
 		);
 	}

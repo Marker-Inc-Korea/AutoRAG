@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeRefreshProgress } from "../../src/agent/refresh-progress.ts";
 import { AutoRAGAgent } from "../../src/index.ts";
+import * as mirrorSync from "../../src/mirror/sync.ts";
 import { fakeMinSyncStageSimulatorPath } from "../helpers/fake-minsync.ts";
 
 let root: string;
@@ -17,6 +18,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	rmSync(root, { recursive: true, force: true });
 });
 
@@ -39,6 +41,30 @@ describe("getRefreshStatus", () => {
 		expect(status.inFlight).toBe(false);
 		expect(status.stale).toBe(true);
 		expect(status.counts).toBeUndefined();
+	});
+
+	it("shares one in-flight staleness check between concurrent calls and rechecks after it settles", async () => {
+		const agent = makeAgent();
+		const release = deferred<void>();
+		const started = deferred<void>();
+		let scans = 0;
+		vi.spyOn(mirrorSync, "detectMirrorStaleness").mockImplementation(async () => {
+			scans += 1;
+			started.resolve();
+			await release.promise;
+			return [];
+		});
+
+		const first = agent.getRefreshStatus();
+		const second = agent.getRefreshStatus();
+		await started.promise;
+		expect(scans).toBe(1);
+		release.resolve();
+		const [firstStatus, secondStatus] = await Promise.all([first, second]);
+		expect(firstStatus).toBe(secondStatus);
+
+		await agent.getRefreshStatus();
+		expect(scans).toBe(2);
 	});
 
 	it("reads freshness without running a duplicate scan and still reports a refreshed corpus as current", async () => {

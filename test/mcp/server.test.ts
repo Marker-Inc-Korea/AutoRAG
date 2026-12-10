@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as parsedMirrorTools from "../../src/agent/parsed-mirror-tools.ts";
 import type { AutoRAGLite } from "../../src/core.ts";
 import { type AutoRAGMcpServerOptions, createAutoRAGMcpServer } from "../../src/mcp/server.ts";
+import { minSyncWorkspaceRoot } from "../../src/minsync/paths.ts";
 import { configureSecretRedaction } from "../../src/privacy/index.ts";
 
 const roots: string[] = [];
@@ -89,6 +91,11 @@ interface FakeOptions {
 	readonly retrievalDiagnostics?: readonly unknown[];
 	/** Text of the one search hit (default: a refund-policy sentence). */
 	readonly hitContent?: string;
+	readonly statusStale?: boolean;
+	readonly statusGate?: Promise<void>;
+	readonly statusError?: Error;
+	readonly searchGate?: Promise<void>;
+	readonly searchError?: Error;
 }
 
 function fakeLite(options: FakeOptions): {
@@ -113,13 +120,17 @@ function fakeLite(options: FakeOptions): {
 		convertFiles:
 			options.convertFiles ?? (async () => ({ result: { converted: 0, failed: 0, files: [] }, links: [] })),
 		listFileConversions: options.listFileConversions ?? (async () => ""),
-		getRefreshStatus: async () => ({
-			state: "success",
-			inFlight: false,
-			stale: false,
-			diagnostics: options.statusDiagnostics ?? [],
-			components: {},
-		}),
+		getRefreshStatus: async () => {
+			if (options.statusGate !== undefined) await options.statusGate;
+			if (options.statusError !== undefined) throw options.statusError;
+			return {
+				state: "success",
+				inFlight: false,
+				stale: options.statusStale ?? false,
+				diagnostics: options.statusDiagnostics ?? [],
+				components: {},
+			};
+		},
 		getRetrievalEngine: () => ({
 			getMethodRegistry: () => ({
 				list: () =>
@@ -138,6 +149,8 @@ function fakeLite(options: FakeOptions): {
 		listDatasources: () => options.datasources ?? [datasource],
 		searchSelected: async (query: string, selection: unknown, retrievalOptions: unknown) => {
 			searchCalls.push({ query, selection, options: retrievalOptions });
+			if (options.searchGate !== undefined) await options.searchGate;
+			if (options.searchError !== undefined) throw options.searchError;
 			return {
 				results: [
 					{
@@ -1306,5 +1319,184 @@ describe("secret masking in what the MCP server returns", () => {
 	it("returns the text as is when AUTORAG_REDACT_SECRETS=0", async () => {
 		process.env.AUTORAG_REDACT_SECRETS = "0";
 		expect((await searchOnce()).structured).toContain(GITHUB_KEY);
+	});
+});
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((resolver) => {
+		resolve = resolver;
+	});
+	return { promise, resolve };
+}
+
+describe("corpus staleness check overlapped with retrieval", () => {
+	const staleDiagnostic = {
+		code: "stale-index",
+		severity: "warning",
+		message: "Source /docs/refund-policy.md is parser-changed since the last refresh; indexes may be stale.",
+		source: "/docs/refund-policy.md",
+		reason: "parser-changed",
+	};
+
+	it("starts a non-strict autorag.search before the staleness check finishes and keeps the merged response", async () => {
+		const statusGate = deferred<void>();
+		const { lite, searchCalls } = fakeLite({
+			workspacePath: workspace(true),
+			statusGate: statusGate.promise,
+			statusStale: true,
+			statusDiagnostics: [staleDiagnostic],
+		});
+		const { client, server } = await connectedServer(lite);
+		const pending = client.callTool({ name: "autorag.search", arguments: { query: "refund" } });
+		try {
+			await vi.waitFor(() => expect(searchCalls).toHaveLength(1));
+		} finally {
+			statusGate.resolve();
+		}
+		const result = await pending;
+		expect(result.isError).not.toBe(true);
+		expect(result.structuredContent).toMatchObject({ ok: true, stale: true });
+		expect(field(result.structuredContent, "diagnostics")).toContainEqual(staleDiagnostic);
+		await client.close();
+		await server.close();
+	});
+
+	it("starts autorag.grep before the staleness check finishes and keeps stale/diagnostics in the response", async () => {
+		const workspacePath = workspace(true);
+		mkdirSync(join(minSyncWorkspaceRoot(workspacePath), "files"), { recursive: true });
+		const statusGate = deferred<void>();
+		const releaseGrep = deferred<void>();
+		const grepSpy = vi.spyOn(parsedMirrorTools, "runMirrorGrep").mockImplementation(async () => {
+			await releaseGrep.promise;
+			return {
+				output: "L1| refund policy",
+				matchCount: 1,
+				matchedSources: ["docs/refund-policy.md"],
+				details: {
+					method: "grep",
+					source: "parsed-mirror",
+					resultCount: 1,
+					matchCount: 1,
+					sources: ["docs/refund-policy.md"],
+					results: [],
+				},
+			} as unknown as parsedMirrorTools.MirrorGrepExecutionResult;
+		});
+		const { lite } = fakeLite({
+			workspacePath,
+			statusGate: statusGate.promise,
+			statusStale: true,
+			statusDiagnostics: [staleDiagnostic],
+		});
+		const { client, server } = await connectedServer(lite);
+		const pending = client.callTool({ name: "autorag.grep", arguments: { pattern: "refund" } });
+		try {
+			await vi.waitFor(() => expect(grepSpy).toHaveBeenCalledTimes(1));
+		} finally {
+			statusGate.resolve();
+			releaseGrep.resolve();
+		}
+		const result = await pending;
+		grepSpy.mockRestore();
+		expect(result.isError).not.toBe(true);
+		expect(result.structuredContent).toMatchObject({ ok: true, pattern: "refund", stale: true, matchCount: 1 });
+		expect(field(result.structuredContent, "diagnostics")).toContainEqual(staleDiagnostic);
+		await client.close();
+		await server.close();
+	});
+
+	it("starts a datasource search before the staleness check finishes and keeps the merged response", async () => {
+		const statusGate = deferred<void>();
+		const { lite, searchCalls } = fakeLite({
+			workspacePath: workspace(true),
+			statusGate: statusGate.promise,
+			statusStale: true,
+			statusDiagnostics: [staleDiagnostic],
+		});
+		const { client, server } = await connectedServer(lite);
+		const pending = client.callTool({ name: "autorag.search_datasource_kakao", arguments: { query: "refund" } });
+		try {
+			await vi.waitFor(() => expect(searchCalls).toHaveLength(1));
+		} finally {
+			statusGate.resolve();
+		}
+		const result = await pending;
+		expect(result.isError).not.toBe(true);
+		expect(result.structuredContent).toMatchObject({ ok: true, datasourceId: "kakao", stale: true });
+		expect(field(result.structuredContent, "diagnostics")).toContainEqual(staleDiagnostic);
+		await client.close();
+		await server.close();
+	});
+
+	it("keeps strict search serial and refuses a stale index without searching", async () => {
+		const statusGate = deferred<void>();
+		const { lite, searchCalls } = fakeLite({
+			workspacePath: workspace(true),
+			statusGate: statusGate.promise,
+			statusStale: true,
+		});
+		const { client, server } = await connectedServer(lite);
+		const pending = client.callTool({ name: "autorag.search", arguments: { query: "refund", strict: true } });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(searchCalls).toHaveLength(0);
+		statusGate.resolve();
+		const result = await pending;
+		expect(result.isError).toBe(true);
+		expect(result.structuredContent).toMatchObject({ ok: false, errorCode: "stale-index" });
+		expect(searchCalls).toHaveLength(0);
+		await client.close();
+		await server.close();
+	});
+
+	it("propagates a staleness check failure even when the search already succeeded", async () => {
+		const statusGate = deferred<void>();
+		const { lite, searchCalls } = fakeLite({
+			workspacePath: workspace(true),
+			statusGate: statusGate.promise,
+			statusError: new Error("status-scan-exploded"),
+		});
+		const { client, server } = await connectedServer(lite);
+		const pending = client.callTool({ name: "autorag.search", arguments: { query: "refund" } });
+		try {
+			await vi.waitFor(() => expect(searchCalls).toHaveLength(1));
+		} finally {
+			statusGate.resolve();
+		}
+		const result = await pending;
+		expect(result.isError).toBe(true);
+		const text = (result.content as Array<{ type: string; text?: string }>)
+			.map((block) => block.text ?? "")
+			.join("\n");
+		expect(text).toContain("status-scan-exploded");
+		expect(text).not.toContain("refund-policy.md");
+		await client.close();
+		await server.close();
+	});
+
+	it("prefers the staleness check failure over a search failure", async () => {
+		const statusGate = deferred<void>();
+		const { lite, searchCalls } = fakeLite({
+			workspacePath: workspace(true),
+			statusGate: statusGate.promise,
+			statusError: new Error("status-scan-exploded"),
+			searchError: new Error("search-exploded"),
+		});
+		const { client, server } = await connectedServer(lite);
+		const pending = client.callTool({ name: "autorag.search", arguments: { query: "refund" } });
+		try {
+			await vi.waitFor(() => expect(searchCalls).toHaveLength(1));
+		} finally {
+			statusGate.resolve();
+		}
+		const result = await pending;
+		expect(result.isError).toBe(true);
+		const text = (result.content as Array<{ type: string; text?: string }>)
+			.map((block) => block.text ?? "")
+			.join("\n");
+		expect(text).toContain("status-scan-exploded");
+		expect(text).not.toContain("search-exploded");
+		await client.close();
+		await server.close();
 	});
 });
