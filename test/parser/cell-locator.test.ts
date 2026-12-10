@@ -435,6 +435,22 @@ describe("locateCell row and caption labels", () => {
 		});
 	});
 
+	it("reads a year column beside quarter columns as the whole year, whatever quarter the caption prints", () => {
+		const yearAndQuarters = page(
+			line(70, ["2025년 3/4분기 인구동향", 300]),
+			line(112, ["2025년", 190], ["2/4분기", 260], ["3/4분기", 330]),
+			row(130, "출생아 수", "254,341", "60,979", "65,039"),
+			row(144, "사망자 수", "358,400", "84,611", "85,211"),
+		);
+		const asked = "2025년 3/4분기 출생아 수는?";
+		const quarter = locateCell(yearAndQuarters, propose("65,039", ["출생아 수"]), asked);
+		expect(quarter.found && quarter.columnLabel).toBe("3/4분기");
+		expect(locateCell(yearAndQuarters, propose("254,341", ["출생아 수"]), asked)).toEqual({
+			found: false,
+			reason: "cell-unverified",
+		});
+	});
+
 	it("does not take a table that prints no year as evidence for the year the question states", () => {
 		const undated = page(
 			line(112, ["출생아 수", 260], ["사망자 수", 330]),

@@ -367,7 +367,12 @@ function verifyCell(
 	const otherColumns = table.columns.filter((each) => each !== column).map((each) => each.chain.at(-1) ?? "");
 	const verified =
 		ask.identifiers.every((identifier) => mentions(`${rowLabel} ${columnLabel} ${table.caption}`, identifier)) &&
-		periodsFit(ask.stated, mergePeriods(rowPeriods, column.periods), parsePeriods(table.caption)) &&
+		periodsFit(
+			ask.stated,
+			mergePeriods(rowPeriods, column.periods),
+			parsePeriods(table.caption),
+			table.columns.map((each) => each.periods),
+		) &&
 		(named(ownLine) || sharesPeriod(ask.stated, rowPeriods)) &&
 		(named(columnLabel) || sharesPeriod(ask.stated, column.periods)) &&
 		!prefersAnother(ask.question, ask.identifiers, ownLine, otherRows) &&

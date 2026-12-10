@@ -137,11 +137,12 @@ export function mergePeriods(a: Periods, b: Periods): Periods {
 	};
 }
 
-export function periodsFit(stated: Periods, cell: Periods, caption: Periods): boolean {
+export function periodsFit(stated: Periods, cell: Periods, caption: Periods, columns: readonly Periods[]): boolean {
 	return PERIOD_KINDS.every((kind) => {
 		const wanted = stated[kind];
-		const carried = cell[kind].size > 0 ? cell[kind] : caption[kind];
 		if (wanted.size === 0) return cell[kind].size === 0;
+		const wholeYear = kind !== "years" && cell.years.size > 0 && columns.some((column) => column[kind].size > 0);
+		const carried = cell[kind].size > 0 || wholeYear ? cell[kind] : caption[kind];
 		return [...carried].some((value) => wanted.has(value)) && [...cell[kind]].every((value) => wanted.has(value));
 	});
 }
