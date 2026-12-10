@@ -11,6 +11,7 @@ import { resolveSidecarOptions } from "../sidecar/config.ts";
 import { CRAWLER_DESCRIPTORS, type CrawlerDescriptor } from "../sidecar/descriptors.ts";
 import { canonicalDatasourceTemplate } from "../template-aliases.ts";
 import type { DatasourceSkill } from "../types.ts";
+import { CanvasSkill } from "./canvas/index.ts";
 import { ClawGalleryClient, type ClawGalleryOptions, ClawGallerySkill } from "./clawgallery/index.ts";
 import {
 	DiscordAttachmentStore,
@@ -350,6 +351,8 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 			...(sidecar === undefined ? {} : { sidecar }),
 		});
 	},
+	canvas: (config, workspaceRoot, registrationName) =>
+		new CanvasSkill(config.connector ?? {}, { ...common(config, workspaceRoot), skillName: registrationName }),
 	github: (config, workspaceRoot, registrationName) =>
 		new GitHubSkill({
 			...common(config, workspaceRoot),

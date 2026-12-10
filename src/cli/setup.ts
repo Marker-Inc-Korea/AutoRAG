@@ -136,7 +136,10 @@ function safeReason(value: unknown): string {
 		.slice(0, 180);
 }
 function configuredCredentialNames(entry: Record<string, unknown> | undefined, datasource: string): string[] {
-	const names = [...(DEFAULT_CREDENTIALS[datasource] ?? [])];
+	const names =
+		datasource === "canvas" && typeof entry?.tokenEnv !== "string"
+			? ["CANVAS_TOKEN"]
+			: [...(DEFAULT_CREDENTIALS[datasource] ?? [])];
 	for (const key of ["tokenEnv", "apiKeyEnv", "credentialEnv"]) {
 		if (typeof entry?.[key] === "string") names.push(entry[key] as string);
 	}

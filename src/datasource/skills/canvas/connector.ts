@@ -1,0 +1,252 @@
+import { createDefaultParserRegistry } from "../../../parser/defaults.ts";
+import type { ConnectorDocument, ConnectorFetchResult, DatasourceConnector } from "../../connector.ts";
+import { plainHtml } from "./assignments.ts";
+import {
+	CanvasClient,
+	type CanvasConfig,
+	type CanvasCourse,
+	type CanvasFile,
+	CanvasHttpError,
+	errorText,
+} from "./client.ts";
+
+interface Notice {
+	id: number;
+	title: string;
+	message?: string;
+	posted_at?: string;
+	attachments?: CanvasFile[];
+}
+interface ModuleItem {
+	type: string;
+	content_id?: number;
+	published?: boolean;
+}
+export interface Evidence {
+	kind: string;
+	title: string;
+	url: string;
+	text: string;
+	date?: string;
+	parentUrl?: string;
+	parentTitle?: string;
+}
+const policyWords =
+	/출석|결석|중간|기말|성적|평가|attendance|absen|midterm|final exam|grading|(?:과제|기타|참여|assignments?|homework|final|participation|other).{0,15}%/i;
+
+function attachedIds(html: string, origin: string) {
+	const ids = [];
+	for (const match of html.matchAll(/(?:href|data-api-endpoint)\s*=\s*["']([^"']+)["']/gi)) {
+		try {
+			const u = new URL(match[1] ?? "", origin);
+			const id = u.pathname.match(/\/files\/(\d+)(?:\/|$)/)?.[1];
+			if (id && u.origin === origin) ids.push(Number(id));
+		} catch {}
+	}
+	return ids;
+}
+
+async function courseDocuments(client: CanvasClient, id: string, docs: ConnectorDocument[], warnings: string[]) {
+	const base = `/api/v1/courses/${id}`;
+	const link = `${client.origin}/courses/${id}`;
+	const course = await client.get<CanvasCourse>(`${base}?include[]=syllabus_body`);
+	const evidence: Evidence[] = [];
+	const files = new Map<number, CanvasFile | undefined>();
+	const attachments = new Map<number, Evidence[]>();
+	const issues: string[] = [];
+	const record = (entry: Evidence, html: string, attached: CanvasFile[] = []) => {
+		const lines = plainHtml(html)
+			.split("\n")
+			.filter((line) => policyWords.test(line));
+		if (lines.length) evidence.push({ ...entry, text: lines.join("\n") });
+		for (const f of attached) files.set(f.id, f);
+		for (const fid of new Set([...attached.map((f) => f.id), ...attachedIds(html, client.origin)])) {
+			if (!files.has(fid)) files.set(fid, undefined);
+			attachments.set(fid, [...(attachments.get(fid) ?? []), entry]);
+		}
+	};
+	record(
+		{ kind: "syllabus", title: "Syllabus", url: `${link}/assignments/syllabus`, text: "" },
+		course.syllabus_body ?? "",
+	);
+	const attempt = async (label: string, read: () => Promise<void>) => {
+		try {
+			await read();
+		} catch (error) {
+			issues.push(`${label} ${errorText(error)}`);
+		}
+	};
+	await attempt("announcements", async () => {
+		for await (const n of client.list<Notice>(`${base}/discussion_topics?only_announcements=true`)) {
+			record(
+				{
+					kind: "announcement",
+					title: n.title,
+					url: `${link}/discussion_topics/${n.id}`,
+					text: "",
+					...(n.posted_at ? { date: n.posted_at } : {}),
+				},
+				n.message ?? "",
+				n.attachments,
+			);
+		}
+	});
+	if (course.apply_assignment_group_weights)
+		await attempt("assignment groups", async () => {
+			for await (const group of client.list<{ name: string; group_weight: number }>(`${base}/assignment_groups`)) {
+				evidence.push({
+					kind: "group",
+					title: "Canvas assignment groups",
+					url: `${link}/assignments`,
+					text: `${group.name} ${group.group_weight}%`,
+				});
+			}
+		});
+	await attempt("files", async () => {
+		for await (const file of client.list<CanvasFile>(`${base}/files`)) files.set(file.id, file);
+	});
+	await attempt("modules", async () => {
+		for await (const mod of client.list<{ id: number; published?: boolean }>(`${base}/modules`)) {
+			if (mod.published === false) continue;
+			await attempt(`module ${mod.id}`, async () => {
+				for await (const item of client.list<ModuleItem>(`${base}/modules/${mod.id}/items`)) {
+					if (item.published !== false && item.type === "File" && item.content_id && !files.has(item.content_id))
+						files.set(item.content_id, undefined);
+				}
+			});
+		}
+	});
+	const parsers = createDefaultParserRegistry();
+	for (const [fid, listed] of files) {
+		const url = `${link}/files/${fid}`;
+		await attempt(url, async () => {
+			const f = listed?.url ? listed : await client.get<CanvasFile>(`${base}/files/${fid}`);
+			if (f.locked_for_user || f.hidden_for_user) return;
+			const title = f.display_name;
+			const parser = parsers.getForVirtualPath(title);
+			if (!/\.(pdf|pptx)$/i.test(title) || !parser) {
+				if (attachments.has(fid)) issues.push(`${url} unsupported attachment ${title}`);
+				return;
+			}
+			const output = await parser.parse({ virtualPath: title, bytes: await client.download(f) });
+			if (!output.markdown.trim() || output.diagnostics?.some((d) => d.code === "pdf-extract-thin")) {
+				issues.push(`${url} ${title} text unavailable or sparse`);
+			}
+			const lines = output.markdown.split("\n");
+			const parts = output.pages?.spans.length
+				? output.pages.spans.map((s) => ({
+						page: s.page,
+						body: lines.slice(s.lineStart - 1, s.lineEnd).join("\n"),
+					}))
+				: [{ page: null, body: output.markdown }];
+			for (const part of parts) {
+				if (!part.body.trim()) continue;
+				docs.push({
+					docId: [id, "file", fid, part.page ?? 0].join("-"),
+					hierarchy: ["courses", id, "files", String(fid)],
+					title,
+					content: part.body,
+					metadata: {
+						kind: "file",
+						courseId: id,
+						course: course.name,
+						fileId: fid,
+						title,
+						url,
+						page: part.page,
+						origin: client.origin,
+					},
+				});
+				const excerpts = part.body
+					.split("\n")
+					.filter((line) => policyWords.test(line))
+					.join("\n");
+				if (excerpts) {
+					const parents = attachments.get(fid) ?? [];
+					for (const parent of parents.length ? parents : [undefined])
+						evidence.push({
+							kind: parent ? `${parent.kind}-attachment` : "attachment",
+							title,
+							url,
+							text: excerpts,
+							...(parent ? { parentUrl: parent.url, parentTitle: parent.title, date: parent.date } : {}),
+						});
+				}
+			}
+		});
+	}
+	docs.push({
+		docId: `${id}-policy`,
+		hierarchy: ["courses", id, "policy"],
+		title: course.name,
+		content: "Canvas course policy",
+		metadata: {
+			kind: "policy",
+			courseId: id,
+			course: course.name,
+			origin: client.origin,
+			evidence,
+			issues,
+			refreshedAt: new Date().toISOString(),
+		},
+	});
+	warnings.push(...issues.map((i) => `course ${id} ${i}`));
+}
+
+export class CanvasConnector implements DatasourceConnector {
+	readonly config: CanvasConfig;
+	constructor(config: CanvasConfig) {
+		this.config = config;
+	}
+	async fetch(signal?: AbortSignal): Promise<ConnectorFetchResult> {
+		const documents: ConnectorDocument[] = [];
+		const warnings: string[] = [];
+		try {
+			const client = new CanvasClient(this.config, signal);
+			let successes = 0;
+			let lastFailure: unknown;
+			const ids = await client.courseIds();
+			for (const id of ids) {
+				try {
+					await courseDocuments(client, id, documents, warnings);
+					successes++;
+				} catch (error) {
+					lastFailure = error;
+					const problem = `course ${id} ${errorText(error)}`;
+					warnings.push(problem);
+					documents.push({
+						docId: `${id}-policy`,
+						content: problem,
+						metadata: {
+							kind: "policy",
+							courseId: id,
+							course: id,
+							origin: client.origin,
+							issues: [problem],
+							evidence: [],
+							refreshedAt: new Date().toISOString(),
+						},
+					});
+				}
+			}
+			if (ids.length && successes === 0) {
+				const status = lastFailure instanceof CanvasHttpError ? lastFailure.status : undefined;
+				return {
+					ok: false,
+					reason:
+						status === 401
+							? "auth"
+							: status === 403
+								? "permission"
+								: status === 429
+									? "rate-limited"
+									: "unavailable",
+					message: warnings.join("; "),
+				};
+			}
+			return { ok: true, documents, warnings };
+		} catch (error) {
+			return { ok: false, reason: "not-configured", message: errorText(error) };
+		}
+	}
+}
