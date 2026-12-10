@@ -599,7 +599,10 @@ export async function executeMcpRead(
 	}
 
 	if (mapping !== undefined) {
-		const currentSource = await readChangedSource(lite.getChangedSources(), mapping.virtualPath, signal);
+		const changedSources = lite.getChangedSources();
+		const recorded = changedSources.forVirtualPath(mapping.virtualPath);
+		if (recorded === undefined || changedSources.reader.changed(recorded)) changedSources.reload();
+		const currentSource = await readChangedSource(changedSources, mapping.virtualPath, signal);
 		const text = currentSource?.markdown ?? readFileSync(mapping.mirrorPath, "utf8");
 		const allLines = text.length === 0 ? [] : text.split(/\r?\n/);
 		const sliced = sliceNumberedLines(allLines, offset, limit);

@@ -1,6 +1,5 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, normalize } from "node:path";
-import type { CloudRoot } from "../filesystem/cloud-placeholder.ts";
 import { type ChangedSourceReader, createChangedSourceReader } from "../mirror/changed-source.ts";
 import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
 import { DEFAULT_MAX_MEDIA_BYTES, mediaKindOfPath } from "../parser/media-metadata.ts";
@@ -60,7 +59,6 @@ export interface MinSyncVectorMethodOptions {
 	readonly defaultTopK?: number;
 	readonly scopedTopK?: number;
 	readonly recordCut?: RecordCut;
-	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
 	readonly changedSources?: ChangedSourceReader;
 }
 
@@ -111,9 +109,7 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		this.defaultTopK = options.defaultTopK ?? 50;
 		this.scopedTopK = options.scopedTopK ?? 100;
 		this.recordCut = options.recordCut;
-		this.changedSources =
-			options.changedSources ??
-			createChangedSourceReader(options.cloudRoots === undefined ? {} : { cloudRoots: options.cloudRoots });
+		this.changedSources = options.changedSources ?? createChangedSourceReader();
 		if (isBm25OnlyConfig(this.embedder, this.sparse)) {
 			this.mode = "bm25";
 		} else if (isSparseOnlyEmbedder(this.embedder)) {
@@ -428,7 +424,7 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		const indexed = hit.entry.indexed;
 		if (indexed === undefined) return { outcome: "kept", reason: "unlocated" };
 		if (!hit.textual) {
-			return { outcome: "kept", reason: hit.entry.mirrorKind === "visual" ? "visual-mirror" : "not-rereadable" };
+			return { outcome: "kept", reason: "not-rereadable" };
 		}
 		const reread = await this.changedSources.passage(
 			indexed,

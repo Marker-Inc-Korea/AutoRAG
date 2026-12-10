@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createChangedSourceLookup } from "../../src/agent/parsed-mirror-tools.ts";
+import { type ChangedSourceLookup, createChangedSourceLookup } from "../../src/agent/parsed-mirror-tools.ts";
 import type { AutoRAGLite } from "../../src/core.ts";
 import { planSourceRoots, sourceIdentifier } from "../../src/filesystem/source-paths.ts";
 import { createAutoRAGMcpServer } from "../../src/mcp/server.ts";
@@ -362,6 +362,63 @@ describe("MCP autorag.read over parsed mirrors", () => {
 		const escRes = await client.callTool({ name: "autorag.read", arguments: { path: escapeLink } });
 		expect(escRes.isError).toBe(true);
 		expect(payload(escRes)).toMatchObject({ errorCode: "path-out-of-scope" });
+	});
+
+	it("serves the current lines of a source edited after the refresh, and the mirror once the index matches again", async () => {
+		const f = createFixture();
+		const staged = f.stageMirror("notes/plan.md", "# Plan\n- Launch date is December 23.\n", {
+			writeDummySource: false,
+		});
+		mkdirSync(join(staged.sourceFile, ".."), { recursive: true });
+		writeFileSync(staged.sourceFile, "# Plan\n- Launch date is December 23.\n", "utf8");
+		const record = () => {
+			const info = statSync(staged.sourceFile, { bigint: true });
+			return {
+				virtualPath: staged.virtualPath,
+				sourcePath: staged.sourceFile,
+				outputPath: staged.mirrorPath,
+				parserName: "plain-text",
+				sourceMtimeNs: Number(info.mtimeNs),
+				sourceSizeBytes: Number(info.size),
+				updatedAt: new Date().toISOString(),
+			};
+		};
+		let index = [record()];
+		let snapshot = index;
+		let reloads = 0;
+		const reader = createChangedSourceReader({ registry: createDefaultParserRegistry() });
+		const lookup: ChangedSourceLookup = {
+			reader,
+			entries: () => snapshot,
+			forVirtualPath: (virtualPath) => snapshot.find((entry) => entry.virtualPath === virtualPath),
+			unavailable: () => undefined,
+			reload: () => {
+				reloads += 1;
+				snapshot = index;
+			},
+			release: () => reader.release(),
+		};
+		(f.lite as unknown as { getChangedSources: () => ChangedSourceLookup }).getChangedSources = () => lookup;
+		const client = await connect(f.lite, { readOnly: true });
+		const read = async () =>
+			payload(await client.callTool({ name: "autorag.read", arguments: { path: staged.sourceFile } }));
+
+		const unchanged = await read();
+		writeFileSync(staged.sourceFile, "# Plan\n- Launch date is December 30, moved.\n", "utf8");
+		const edited = await read();
+		index = [record()];
+		const refreshed = await read();
+
+		expect(unchanged).toMatchObject({ ok: true, content: expect.stringContaining("December 23") });
+		expect(unchanged.sourceChange).toBeUndefined();
+		expect(edited).toMatchObject({
+			ok: true,
+			sourceChange: "reread",
+			content: expect.stringContaining("December 30"),
+		});
+		expect(refreshed).toMatchObject({ ok: true, content: expect.stringContaining("December 23") });
+		expect(refreshed.sourceChange).toBeUndefined();
+		expect(reloads).toBe(2);
 	});
 
 	it("enforces byte truncation on oversized lines with nextOffset", async () => {

@@ -1347,7 +1347,6 @@ export class AutoRAGAgent {
 			defaultTopK: this.limits.minSyncTopK,
 			scopedTopK: this.limits.minSyncScopedQueryTopK,
 			...(this.limits.recordCut === undefined ? {} : { recordCut: this.limits.recordCut }),
-			cloudRoots: () => this.cloudRoots(),
 			changedSources: changedSourceReader,
 		};
 		const bm25Only = isBm25OnlyConfig(resolvedMinSyncPlan.embedder, resolvedMinSyncPlan.sparse);
@@ -5247,16 +5246,16 @@ export class AutoRAGAgent {
 		return this.methodRegistry;
 	}
 
+	getChangedSources(): ChangedSourceLookup {
+		return this.changedSources;
+	}
+
 	/**
 	 * The standalone retrieval engine for this agent's method pipeline.
 	 * Built on first access using the agent's registered methods and configured
 	 * datasource catalog. Model-free — no agent state required.
 	 */
 	private retrievalEngine: RetrievalEngine | undefined;
-	getChangedSources(): ChangedSourceLookup {
-		return this.changedSources;
-	}
-
 	getRetrievalEngine(): RetrievalEngine {
 		if (this.retrievalEngine === undefined) {
 			this.retrievalEngine = new RetrievalEngine({

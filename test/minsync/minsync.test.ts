@@ -3250,7 +3250,9 @@ describe("hits whose source file changed since the index", () => {
 			binaryPath: minsyncBinary,
 			root,
 			workspacePath: minsyncWorkspace,
-			cloudRoots: async () => [{ path: source, kind: "file-provider" }],
+			changedSources: createChangedSourceReader({
+				cloudRoots: async () => [{ path: source, kind: "file-provider" }],
+			}),
 		});
 		const events: RetrievalSourceChangedEvent[] = [];
 

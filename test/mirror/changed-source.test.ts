@@ -534,6 +534,21 @@ describe("createChangedSourceReader", () => {
 			expect(reread).toEqual({ outcome: "kept", reason: "unlocated" });
 		});
 
+		it("reports unlocated when the changed part of the file is too large to align", async () => {
+			const before = Array.from({ length: 2_100 }, (_, index) => `- before ${index}`);
+			const after = Array.from({ length: 2_100 }, (_, index) => `- after ${index}`);
+			write("ledger.md", ["# Ledger", ...before, "## End"].join("\n"));
+			const entry = indexed("ledger.md", "plain-text");
+			write("ledger.md", ["# Ledger", ...after, "## End"].join("\n"));
+
+			const reread = await reader().passage(entry, {
+				content: "- before 1000\n- before 1001",
+				indexedText: ["# Ledger", ...before, "## End"].join("\n"),
+			});
+
+			expect(reread).toEqual({ outcome: "kept", reason: "unlocated" });
+		});
+
 		it("keeps a spreadsheet row hit to one row when a row is inserted above it", async () => {
 			const rows = Array.from({ length: 30 }, (_, row) => `Staff ${row + 1},Team ${(row % 4) + 1},10${row}`);
 			const before = ["name,team,extension", ...rows].join("\n");

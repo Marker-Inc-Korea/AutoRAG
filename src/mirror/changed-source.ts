@@ -14,7 +14,6 @@ import { DEFAULT_MAX_SOURCE_BYTES, effectiveParserOptions, parserOptionsFingerpr
 export type ChangedSourceKeptReason =
 	| "not-rereadable"
 	| "parser-changed"
-	| "visual-mirror"
 	| "cloud-source"
 	| "source-too-large"
 	| "source-unreadable"
@@ -116,10 +115,11 @@ function alignMiddle(
 	beforeTo: number,
 	afterTo: number,
 	aligned: Int32Array,
-): void {
+): boolean {
 	const rows = beforeTo - from;
 	const columns = afterTo - from;
-	if (rows <= 0 || columns <= 0 || rows * columns > MAX_ALIGNMENT_CELLS) return;
+	if (rows <= 0 || columns <= 0) return true;
+	if (rows * columns > MAX_ALIGNMENT_CELLS) return false;
 	const width = columns + 1;
 	const lengths = new Uint32Array((rows + 1) * width);
 	for (let row = rows - 1; row >= 0; row--) {
@@ -143,9 +143,10 @@ function alignMiddle(
 			column++;
 		}
 	}
+	return true;
 }
 
-function alignLines(before: readonly string[], after: readonly string[]): Int32Array {
+function alignLines(before: readonly string[], after: readonly string[]): Int32Array | undefined {
 	const aligned = new Int32Array(before.length).fill(-1);
 	const shorter = Math.min(before.length, after.length);
 	let prefix = 0;
@@ -158,8 +159,8 @@ function alignLines(before: readonly string[], after: readonly string[]): Int32A
 		aligned[before.length - 1 - suffix] = after.length - 1 - suffix;
 		suffix++;
 	}
-	alignMiddle(before, after, prefix, before.length - suffix, after.length - suffix, aligned);
-	return aligned;
+	const complete = alignMiddle(before, after, prefix, before.length - suffix, after.length - suffix, aligned);
+	return complete ? aligned : undefined;
 }
 
 function remapRange(aligned: Int32Array, afterLength: number, range: LineRange): LineRange | undefined {
@@ -282,6 +283,7 @@ function relocatePassage(
 	let last: { readonly anchor: LineAnchor; readonly before: string } | undefined;
 	if (indexedKeys !== undefined && anchors !== undefined) {
 		const aligned = alignLines(indexedKeys, currentKeys);
+		if (aligned === undefined) return { outcome: "unlocated" };
 		ranges = anchoredRuns(indexedKeys, anchors)
 			.map((run) => remapRange(aligned, currentKeys.length, run))
 			.filter((range): range is LineRange => range !== undefined);
@@ -291,6 +293,7 @@ function relocatePassage(
 		if (lastAnchor?.partial) last = { anchor: lastAnchor, before: indexedKeys[lastAnchor.index] ?? "" };
 	} else {
 		const aligned = alignLines(passageKeys, currentKeys);
+		if (aligned === undefined) return { outcome: "unlocated" };
 		const start = aligned[0] ?? -1;
 		const end = aligned[passageKeys.length - 1] ?? -1;
 		if (start < 0 || end < start) return { outcome: "unlocated" };

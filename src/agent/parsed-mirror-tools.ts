@@ -253,7 +253,7 @@ export function createChangedSourceLookup(options: ChangedSourceLookupOptions): 
 	};
 }
 
-export function sliceCurrentLines(
+function sliceCurrentLines(
 	lines: readonly string[],
 	offset: number | undefined,
 	limit: number | undefined,
@@ -317,6 +317,10 @@ interface RereadGrepRows {
 	readonly kept: ReadonlyMap<string, string>;
 }
 
+function escapeRegExp(literal: string): string {
+	return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function compileRegExp(source: string, flags: string): RegExp | undefined {
 	try {
 		return new RegExp(source, flags);
@@ -359,7 +363,7 @@ async function rereadChangedSources(
 	const lookup = options.changedSources;
 	if (lookup === undefined) return { rows: [...rows], current, kept };
 	const caseFlag = options.ignoreCase ? "i" : "";
-	const expression = options.literal ? options.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : options.pattern;
+	const expression = options.literal ? escapeRegExp(options.pattern) : options.pattern;
 	const matcher = compileRegExp(expression, `${caseFlag}u`) ?? compileRegExp(expression, caseFlag);
 	if (matcher === undefined) return { rows: [...rows], current, kept };
 	const target = options.target;
@@ -687,7 +691,7 @@ function runJsMirrorGrep(options: {
 } {
 	const flags = options.ignoreCase ? "i" : "";
 	const matcher = options.literal
-		? new RegExp(options.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags)
+		? new RegExp(escapeRegExp(options.pattern), flags)
 		: new RegExp(options.pattern, flags);
 
 	const globSpec = options.glob?.trim();
