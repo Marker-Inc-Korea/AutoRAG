@@ -14,13 +14,6 @@ export interface KakaoMessage {
 	readonly body: readonly string[];
 }
 
-export interface KakaoSegment {
-	readonly messageStart: number;
-	readonly messageEnd: number;
-	readonly startLine: number;
-	readonly endLine: number;
-}
-
 export interface KakaoExport {
 	readonly lines: readonly string[];
 	readonly roomName?: { readonly value: string; readonly line: number };
@@ -106,29 +99,6 @@ export function looksLikeKakaoExport(bytes: Uint8Array): boolean {
 	return parsed.roomName !== undefined || parsed.messages.length >= 2;
 }
 
-export function segmentKakaoMessages(messages: readonly KakaoMessage[], gapMinutes = 120): KakaoSegment[] {
-	const segments: KakaoSegment[] = [];
-	let start = 0;
-	for (let index = 1; index <= messages.length; index++) {
-		const previous = messages[index - 1]!;
-		const next = messages[index];
-		const breaks =
-			next === undefined ||
-			next.sentAt.slice(0, 10) !== previous.sentAt.slice(0, 10) ||
-			minutesBetween(previous.sentAt, next.sentAt) > gapMinutes;
-		if (!breaks) continue;
-		const first = messages[start]!;
-		segments.push({
-			messageStart: first.index,
-			messageEnd: previous.index,
-			startLine: first.startLine,
-			endLine: previous.endLine,
-		});
-		start = index;
-	}
-	return segments;
-}
-
 export function extractKakao(resource: Resource, bytes: Uint8Array): Extraction {
 	const parsed = parseKakaoExport(renderKakaoView(bytes));
 	const excerpts: Excerpt[] = [];
@@ -176,8 +146,4 @@ function isoDate(year: string, month: string, day: string): string {
 function clock(meridiem: string, hour: string, minute: string): string {
 	const base = Number(hour) % 12;
 	return `${String(meridiem === "오후" ? base + 12 : base).padStart(2, "0")}:${minute}`;
-}
-
-function minutesBetween(a: string, b: string): number {
-	return (Date.parse(`${b}:00Z`) - Date.parse(`${a}:00Z`)) / 60000;
 }

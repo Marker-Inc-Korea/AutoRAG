@@ -8,12 +8,11 @@ import type {
 	RelationDiagnostic,
 	ResourceObservation,
 	ScopeEntry,
-	SourceLocation,
 } from "../types.ts";
 import { observeProjectContext } from "../versions.ts";
 import { engineDiagnostics } from "./candidates.ts";
+import { overlapsSelection } from "./excerpts.ts";
 import { type ChunkHit, chunkHit, excerptsForHits } from "./hits.ts";
-import { parseKakaoExport, renderKakaoView, segmentKakaoMessages } from "./kakao-view.ts";
 import { extractResource, HitLocator, observeSource, type ProjectRetrievalDeps } from "./sources.ts";
 
 export const DEFAULT_PROJECT_SEARCH_TOP_K = 10;
@@ -116,7 +115,7 @@ export async function searchProject(
 				resourceId: id,
 			});
 		}
-		const scoped = scopeExcerpts(entry, bytes, matched);
+		const scoped = scopeExcerpts(entry, matched);
 		if (scoped.limitation !== undefined) {
 			diagnostics.push({
 				code: "project-scope-resource-only",
@@ -175,12 +174,9 @@ interface ScopedExcerpts {
 	readonly limitation?: string;
 }
 
-function scopeExcerpts(entry: ScopeEntry, bytes: Uint8Array, matched: readonly Excerpt[]): ScopedExcerpts {
+function scopeExcerpts(entry: ScopeEntry, matched: readonly Excerpt[]): ScopedExcerpts {
 	if (entry.resource.sourceKind !== "kakao_txt") return { scopeApplied: "resource", excerpts: matched };
-	const ranges = evidenceSegments(
-		bytes,
-		entry.permittedEvidence.map((item) => item.location),
-	);
+	const ranges = entry.permittedEvidence.map((item) => item.location);
 	if (ranges.length === 0) {
 		return {
 			scopeApplied: "resource",
@@ -190,22 +186,6 @@ function scopeExcerpts(entry: ScopeEntry, bytes: Uint8Array, matched: readonly E
 	}
 	return {
 		scopeApplied: "excerpt",
-		excerpts: matched.filter((excerpt) =>
-			ranges.some(
-				(range) =>
-					excerpt.location.viewId === range.viewId &&
-					excerpt.location.startLine <= range.endLine &&
-					range.startLine <= excerpt.location.endLine,
-			),
-		),
+		excerpts: matched.filter((excerpt) => ranges.some((range) => overlapsSelection(excerpt.location, range))),
 	};
-}
-
-function evidenceSegments(bytes: Uint8Array, evidence: readonly SourceLocation[]): SourceLocation[] {
-	const segments = segmentKakaoMessages(parseKakaoExport(renderKakaoView(bytes)).messages);
-	return evidence.flatMap((location) =>
-		segments
-			.filter((segment) => segment.startLine <= location.endLine && location.startLine <= segment.endLine)
-			.map((segment) => ({ viewId: location.viewId, startLine: segment.startLine, endLine: segment.endLine })),
-	);
 }

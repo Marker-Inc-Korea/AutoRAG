@@ -191,7 +191,7 @@ describe("searchProject", () => {
 		expect(missing.status !== "present" && missing.message).toContain(s.member.locator);
 	});
 
-	it("limits chat hits to the conversation segments of permitted evidence", async () => {
+	it("returns only chat messages that overlap permitted evidence, never the rest of the conversation", async () => {
 		const s = await setup();
 		s.repository.scopeEntries = () => [
 			entry(s.room, { permittedEvidence: [evidence(s.room, 5, 5, "ACME-DASH-2026 착수합니다")] }),
@@ -199,18 +199,35 @@ describe("searchProject", () => {
 		const engine = new FakeEngine([
 			[
 				fileHit(s.room.locator, "room.txt:0", "[이준] [오전 9:12] 견적서_ACME_v2.pdf 확인했어요"),
-				fileHit(s.room.locator, "room.txt:1", "[김민지] [오후 4:40] 다른 건 BETA-CRM-07 일정 공유드려요"),
+				fileHit(s.room.locator, "room.txt:1", "[김민지] [오전 9:10] ACME-DASH-2026 착수합니다"),
+				fileHit(s.room.locator, "room.txt:2", "[김민지] [오후 4:40] 다른 건 BETA-CRM-07 일정 공유드려요"),
 			],
 		]);
 		const result = await createProjectRetrieval({
 			engine,
 			parsers,
 			mirrorIndex: mirrorOf(s.workspace),
-		}).searchProject({ workspacePath: s.workspace, projectId: "proj-acme", query: "견적" }, s.repository);
+		}).searchProject({ workspacePath: s.workspace, projectId: "proj-acme", query: "착수" }, s.repository);
 		const item = result.data.items[0]!;
 		expect(item.scopeApplied).toBe("excerpt");
-		expect(item.excerpts.map((excerpt) => [excerpt.location.startLine, excerpt.location.endLine])).toEqual([[6, 7]]);
+		expect(item.excerpts.map((excerpt) => [excerpt.location.startLine, excerpt.location.endLine])).toEqual([[5, 5]]);
 		expect(result.data.scopeComplete).toBe(false);
+	});
+
+	it("drops a chat whose hits all fall outside permitted evidence instead of widening the scope", async () => {
+		const s = await setup();
+		s.repository.scopeEntries = () => [
+			entry(s.room, { permittedEvidence: [evidence(s.room, 5, 5, "ACME-DASH-2026 착수합니다")] }),
+		];
+		const engine = new FakeEngine([
+			[fileHit(s.room.locator, "room.txt:0", "[이준] [오전 9:12] 견적서_ACME_v2.pdf 확인했어요")],
+		]);
+		const result = await createProjectRetrieval({
+			engine,
+			parsers,
+			mirrorIndex: mirrorOf(s.workspace),
+		}).searchProject({ workspacePath: s.workspace, projectId: "proj-acme", query: "견적" }, s.repository);
+		expect(result.data.items).toEqual([]);
 	});
 
 	it("falls back to resource scope for a chat without current evidence and says so", async () => {

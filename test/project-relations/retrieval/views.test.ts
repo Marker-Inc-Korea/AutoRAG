@@ -10,7 +10,6 @@ import {
 	KAKAO_VIEW_ID,
 	METADATA_VIEW_ID,
 	parseKakaoExport,
-	segmentKakaoMessages,
 } from "../../../src/project-relations/retrieval/index.ts";
 import { matchLine } from "../../../src/project-relations/retrieval/patterns.ts";
 import type { Clue, PreparedAnchors } from "../../../src/project-relations/types.ts";
@@ -133,15 +132,6 @@ describe("kakao:v1 readable view", () => {
 			["이준", "2026-03-02T09:12", 6, 7],
 			["김민지", "2026-03-02T16:40", 8, 8],
 			["이준", "2026-03-03T13:05", 10, 10],
-		]);
-	});
-
-	it("splits a mixed chat into segments by day and time gap", () => {
-		const segments = segmentKakaoMessages(parseKakaoExport(KAKAO_PC.split("\n")).messages);
-		expect(segments.map((segment) => [segment.startLine, segment.endLine])).toEqual([
-			[5, 7],
-			[8, 8],
-			[10, 10],
 		]);
 	});
 
