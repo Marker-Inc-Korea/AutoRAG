@@ -1,0 +1,3 @@
+Alder Transfer | Chalk Lake | data handover | 2026
+CL-AT5 accepts signed JSON for the data handover.
+Case Coordinator (coordinator@example.test)

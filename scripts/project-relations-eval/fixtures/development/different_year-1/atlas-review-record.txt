@@ -1,0 +1,3 @@
+Atlas Review | Cedar Signal | field calibration | 2026
+CS-2607 sets the 2026 reference level to 42 dB.
+Case Coordinator (coordinator@example.test)

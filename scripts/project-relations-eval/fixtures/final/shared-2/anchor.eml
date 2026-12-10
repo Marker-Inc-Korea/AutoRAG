@@ -1,0 +1,20 @@
+From: coordinator@example.test
+To: reviewer@example.test
+Date: Tue, 08 Dec 2026 10:00:00 +0900
+Subject: Poppy Clinic project kickoff
+Message-ID: <case-14@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="synthetic-part"
+
+--synthetic-part
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Poppy Clinic SF-P77: Spruce Field, device handout, 2026.
+
+--synthetic-part
+Content-Type: text/plain; name="brief-14.txt"
+Content-Disposition: attachment; filename="brief-14.txt"
+
+Synthetic attachment placeholder.
+--synthetic-part--

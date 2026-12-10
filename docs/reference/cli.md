@@ -303,6 +303,74 @@ autorag duplicates [DIR]
 
 Scans `DIR`, or the configured search paths when `DIR` is omitted, for exact and near-duplicate document families with `dupey`. Read-only: it never deletes or moves source files. JSON output lists `exactGroups`, `families`, and `extractionErrors` with `action: "review"`. Exit codes: `0` success, `2` config error, `1` runtime error.
 
+## relations
+
+```text
+autorag relations project add --input FILE
+autorag relations project list
+autorag relations build --project ID [--query TEXT] [--max-candidates N] [--max-additional-searches N] [--rejudge]
+autorag relations show --project ID [--query TEXT] [--top-k N]
+autorag relations correct --project ID --resource ID --state include|exclude|auto
+```
+
+Separates sources that belong to different projects handled by the same customer or contact. A project starts from one or more anchor sources (a mail, a chat range, or a document) and keeps the evidence for every link it stores. The CLI only validates arguments and calls the project-relations services; it does not extract, judge, or store anything itself.
+
+| Subcommand | What it does |
+|---|---|
+| `project add` | Registers a project from a draft JSON file and returns its ID |
+| `project list` | Lists registered projects |
+| `build` | Collects candidate sources, asks the configured model to judge each one, checks every cited quote against the source, and stores the automatic decisions. It is an explicit step and never indexes; `refresh` is unchanged |
+| `show` | Without `--query`, previews the saved scope without a search or model call. With `--query`, searches only inside the project's scope |
+| `correct` | Stores a user correction. `exclude` wins over any model output, `include` keeps a source even when its content changed, and `auto` returns to the model decision. Corrections persist across sessions |
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--input <file>` | path | required for `project add` | Project draft JSON, resolved from the current directory |
+| `--project <id>` | string | required for `build`, `show`, `correct` | Project ID from `relations project list` |
+| `--resource <id>` | string | required for `correct` | Resource ID from `relations show` |
+| `--state <s>` | `include`, `exclude`, `auto` | required for `correct` | Correction to store |
+| `--query <text>` | string | none | Focus candidate collection (`build`) or search (`show`) on a question |
+| `--max-candidates <n>` | integer 1–100 | service default (10) | Cap candidate sources for `build` |
+| `--max-additional-searches <n>` | integer 0–1 | service default (1) | Cap follow-up searches after the first one for `build` |
+| `--rejudge` | boolean | off | Ask the model again for collected candidates; corrections still apply |
+| `--top-k <n>` | integer ≥ 1 | service default | Cap returned items for `show` |
+
+A project draft names the project and its anchors. Locators are resolved from the workspace; you never supply resource IDs or hashes:
+
+```json
+{
+  "label": "Hanbit 2026 exhibition booth",
+  "profile": { "customer": "Hanbit", "task": "Exhibition booth", "period": "2026", "identifiers": ["HB-2026-07"] },
+  "anchors": [
+    { "sourceKind": "eml", "locator": "mail/anchor.eml" },
+    { "sourceKind": "kakao_txt", "locator": "kakao/vendor.txt", "selection": { "viewId": "kakao:v1", "startLine": 12, "endLine": 40 } }
+  ]
+}
+```
+
+`sourceKind` is `eml`, `kakao_txt`, or `document`. `selection` lines are one-based and inclusive.
+
+Each stored decision has one of four relations: `member`, `shared_reference`, `other_project`, or `insufficient_evidence`. Only a current `member` or `shared_reference` decision whose citations all validate is included automatically. A source whose content changed since it was judged is reported as `stale` and is not included automatically, and its old evidence is never returned as current.
+
+`build` sends excerpts of candidate sources to the configured model provider. Run it only with a provider you trust with that text. Keep API keys in environment variables, the OS keychain, or a profile, never in the draft or config file.
+
+`build` is the only subcommand that calls the judging model, and it reads its settings only when it runs. `project add`, `project list`, `show`, and `correct` never require them:
+
+| Variable | Meaning |
+|---|---|
+| `AUTORAG_RELATIONS_ALLOW_REMOTE=1` | Required opt-in before any excerpt is sent to the remote judge |
+| `QWEN_API_KEY` | Credential for the OpenAI-compatible endpoint |
+| `QWEN_BASE_URL` | Endpoint base URL, ending before `/chat/completions` |
+| `QWEN_MODEL` | Judge model ID (default `qwen3.8-flash`) |
+
+Each judge request has a 60-second timeout. A slower model or a larger `--max-candidates` value can exceed it and fail with the provider's timeout error; lower `--max-candidates` or choose a faster model.
+
+`build` and `show --query` use the existing index. Run `autorag refresh` first; neither subcommand indexes or installs anything.
+
+With `--json`, success prints `{ "ok": true, "schemaVersion": 1, "command": "relations.build", "data": ..., "diagnostics": [...], "stats": { "durationMs", "retrievalCalls", "modelCalls", "usage"? } }` on stdout. `command` is `relations.project.add`, `relations.project.list`, `relations.build`, `relations.show`, or `relations.correct`. A missing `usage` means the provider did not report it, not zero tokens. Errors print `{ "ok": false, "error": "..." }` on stderr with the underlying message unchanged.
+
+Exit codes: `0` success, `2` invalid arguments, draft, or config, `1` service or model error, `130`/`143` interrupted.
+
 ## lite
 
 ```text

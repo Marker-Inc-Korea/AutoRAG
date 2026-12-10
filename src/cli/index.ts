@@ -35,6 +35,7 @@ const BOOLEAN_FLAGS = new Set([
 	"logout",
 	"no-browser",
 	"sync-hister",
+	"rejudge",
 ]);
 const VALUE_FLAGS = new Set([
 	"config",
@@ -85,6 +86,11 @@ const VALUE_FLAGS = new Set([
 	"connection",
 	"email",
 	"client-json",
+	"project",
+	"resource",
+	"state",
+	"max-candidates",
+	"max-additional-searches",
 ]);
 
 const COMMANDS = [
@@ -107,6 +113,7 @@ const COMMANDS = [
 	"automate",
 	"attachments",
 	"connect",
+	"relations",
 ] as const;
 type CommandName = (typeof COMMANDS)[number];
 
@@ -146,6 +153,9 @@ Commands:
                        (--top-k N  --scope SCOPE  --since ISO  --until ISO  --json  --debug)
   lite report <query>   Persist a structured report (--input FILE)
   duplicates [DIR]     Scan exact/near duplicate document families; never deletes files
+  relations project add|list  Register project anchors (--input FILE) or list projects
+  relations build|show|correct
+                       Judge, show, or correct project relations (--project ID)
   attachments [status|download]
                        Show or fill the Discord attachments folder (--connection NAME)
   connect gmail        Log in to Gmail with Google in your browser; the agent can then send mail (--email ADDRESS)
@@ -290,6 +300,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		case "duplicates": {
 			const { runDuplicates } = await import("./commands/duplicates.ts");
 			return runDuplicates(ctx);
+		}
+		case "relations": {
+			const { runRelations } = await import("./commands/relations.ts");
+			return runRelations(ctx);
 		}
 		case "tui": {
 			const { runTui } = await import("./commands/tui.ts");
