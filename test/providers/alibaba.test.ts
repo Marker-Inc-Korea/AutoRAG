@@ -61,6 +61,7 @@ describe("registerAlibabaProvider", () => {
 		const model = runtime.getModel(ALIBABA_PROVIDER_ID, "qwen4-max");
 		expect(model).toBeDefined();
 		expect(model?.input).toContain("image");
+		expect(model?.cost).toEqual({ input: 1.5, output: 4.5, cacheRead: 0.075, cacheWrite: 1.875 });
 	});
 
 	it("prefers ALIBABA_API_KEY over DASHSCOPE_API_KEY", async () => {

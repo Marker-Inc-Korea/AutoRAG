@@ -20,7 +20,7 @@ export const ALIBABA_BUILTIN_MODELS: readonly ProviderChatModelConfig[] = [
 		reasoning: true,
 		contextWindow: 1_000_000,
 		maxTokens: 131_072,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		cost: { input: 1.5, output: 4.5, cacheRead: 0.075, cacheWrite: 1.875 },
 	},
 ];
 
