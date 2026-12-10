@@ -10,11 +10,19 @@ import type {
 	RetrievalUnsearchedSurface,
 } from "../../retrieval/types.ts";
 import type { ExecutionOptions, ObserveResourcesInput, RelationsRepository } from "../ports.ts";
-import type { RelationDiagnostic, Resource, ResourceObservation, SourceKind, SourceLocation } from "../types.ts";
+import type {
+	Clue,
+	Excerpt,
+	RelationDiagnostic,
+	Resource,
+	ResourceObservation,
+	SourceKind,
+	SourceLocation,
+} from "../types.ts";
 import { createContentVersion } from "../versions.ts";
 import { extractDocument } from "./document-view.ts";
 import { extractEml } from "./eml-view.ts";
-import { contentViewId, type Extraction, METADATA_VIEW_ID, metadataExtraction, overlapsSelection } from "./excerpts.ts";
+import { clipToSelection, contentViewId, type Extraction, METADATA_VIEW_ID, metadataExtraction } from "./excerpts.ts";
 import { extractKakao, looksLikeKakaoExport } from "./kakao-view.ts";
 
 export interface RetrievalPort {
@@ -79,19 +87,42 @@ export async function extractResource(
 			`anchor selection uses view ${selection.viewId}, but ${resource.locator} is read through ${viewId}`,
 		);
 	}
+	if (selection !== undefined) requireValidSelection(resource, selection);
 	const content = await extractContent(resource, bytes, parsers);
-	const kept =
-		selection === undefined
-			? content.excerpts
-			: content.excerpts.filter((excerpt) => overlapsSelection(excerpt.location, selection));
-	const keptIds = new Set(kept.map((excerpt) => excerpt.excerptId));
+	const selected = selection === undefined ? content : selectContent(resource, content, selection);
 	const metadata = metadataExtraction(resource);
 	return {
 		viewIds: content.available ? [viewId, METADATA_VIEW_ID] : [METADATA_VIEW_ID],
-		excerpts: [...metadata.excerpts, ...kept],
-		clues: [...metadata.clues, ...content.clues.filter((item) => keptIds.has(item.excerptId))],
+		excerpts: [...metadata.excerpts, ...selected.excerpts],
+		clues: [...metadata.clues, ...selected.clues],
 		diagnostics: content.diagnostics,
 	};
+}
+
+function requireValidSelection(resource: Resource, selection: SourceLocation): void {
+	const { startLine, endLine } = selection;
+	if (!Number.isInteger(startLine) || !Number.isInteger(endLine) || startLine < 1 || endLine < startLine) {
+		throw new Error(`invalid anchor selection ${startLine}-${endLine} for ${resource.locator}`);
+	}
+}
+
+function selectContent(
+	resource: Resource,
+	content: Extraction,
+	selection: SourceLocation,
+): Pick<Extraction, "excerpts" | "clues"> {
+	const excerpts: Excerpt[] = [];
+	const clues: Clue[] = [];
+	for (const excerpt of content.excerpts) {
+		const clipped = clipToSelection(resource, excerpt, selection);
+		if (clipped === undefined) continue;
+		excerpts.push(clipped);
+		for (const item of content.clues) {
+			if (item.excerptId !== excerpt.excerptId || !clipped.text.includes(item.quote)) continue;
+			clues.push({ ...item, excerptId: clipped.excerptId });
+		}
+	}
+	return { excerpts, clues };
 }
 
 interface ContentExtraction extends Extraction {

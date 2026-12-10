@@ -117,3 +117,14 @@ export function overlapsSelection(location: SourceLocation, selection: SourceLoc
 		selection.startLine <= location.endLine
 	);
 }
+
+export function clipToSelection(resource: Resource, excerpt: Excerpt, selection: SourceLocation): Excerpt | undefined {
+	const { location } = excerpt;
+	if (!overlapsSelection(location, selection)) return undefined;
+	const startLine = Math.max(location.startLine, selection.startLine);
+	const endLine = Math.min(location.endLine, selection.endLine);
+	if (startLine === location.startLine && endLine === location.endLine) return excerpt;
+	const lines = excerpt.text.split("\n");
+	const text = lines.slice(startLine - location.startLine, endLine - location.startLine + 1).join("\n");
+	return makeExcerpt(resource, { viewId: location.viewId, startLine, endLine }, text);
+}
