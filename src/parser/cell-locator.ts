@@ -441,6 +441,10 @@ function verifyCell(
 		.filter((line, offset) => line.dataStart >= 0 && table.first + offset !== at)
 		.map((line) => lineText(labelPhrases(line)));
 	const otherColumns = table.columns.filter((each) => each !== column).map((each) => each.chain.at(-1) ?? "");
+	const otherHeaders = table.columns
+		.filter((each) => each !== column)
+		.flatMap((each) => each.chain)
+		.filter((header) => !column.chain.includes(header));
 	const verified =
 		ask.identifiers.every((identifier) => mentions(`${rowLabel} ${columnLabel} ${table.caption}`, identifier)) &&
 		periodsFit(
@@ -453,7 +457,7 @@ function verifyCell(
 		(named(ownLine) || sharesPeriod(ask.stated, rowPeriods)) &&
 		(named(columnLabel) || sharesPeriod(ask.stated, column.periods)) &&
 		!prefersAnother(ask.question, ask.identifiers, ownLine, otherRows) &&
-		!prefersAnother(ask.question, ask.identifiers, columnLabel, otherColumns) &&
+		!prefersAnother(ask.question, ask.identifiers, columnLabel, otherHeaders) &&
 		!namesAnother(ask.question, ownLine, otherRows) &&
 		!sharesItsOnlyPrintedPart(ask.question, label.own, otherRows) &&
 		!namesAnother(ask.question, column.chain.at(-1) ?? "", otherColumns) &&

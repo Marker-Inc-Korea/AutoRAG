@@ -144,10 +144,10 @@ describe("locateCell periods", () => {
 	);
 	const bracketedHeaderWord = page(
 		line(112, ["2026년", 225]),
-		line(124, ["7월", 190], ["7월", 260]),
-		line(136, ["(H)", 190], ["(누계, I)", 260]),
-		row(150, "매출", "17", "22"),
-		row(164, "비용", "33", "44"),
+		line(124, ["7월", 190], ["7월", 260], ["진도율", 330]),
+		line(136, ["(H)", 190], ["(누계, I)", 260], ["(J)", 330]),
+		row(150, "매출", "17", "22", "40"),
+		row(164, "비용", "33", "44", "50"),
 	);
 	const outlined = page(YEARS, row(130, "I.숙박·음식", "6.7", "7.1"), row(144, "전체 일자리", "20", "22"));
 	const basic = ["Basic income per share"];
@@ -325,6 +325,13 @@ describe("locateCell periods", () => {
 			"2026년 7월 (누계, I) | 매출",
 		],
 		["and reads the plain column when the question does not print it", "2026년 7월 매출은?", "22", ["매출"], NO],
+		[
+			"refuses a column when the question prints a header that stands over another column's mark",
+			"2026년 7월 매출 진도율은?",
+			"17",
+			["매출"],
+			NO,
+		],
 	]);
 	cases(outlined, [
 		["drops an outline mark", "2026년 숙박·음식 일자리는?", "7.1", ["숙박·음식"], "2026년 | I.숙박·음식"],
