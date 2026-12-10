@@ -17,9 +17,19 @@ export interface GitHubPublishRequest {
 	readonly allowPublicRepo: boolean;
 	readonly overwrite: boolean;
 	readonly confirmCreateFolder?: (folder: string, repo: string, branch: string) => Promise<boolean>;
+	readonly preflight?: GitHubPreflight;
 }
 
 export type GitHubFolderState = "exists" | "missing";
+
+export type GitHubTarget = Omit<GitHubPublishRequest, "path" | "content" | "message">;
+
+export interface GitHubPreflight {
+	readonly repo: string;
+	readonly branch: string;
+	readonly isPrivate: boolean;
+	readonly folderState: GitHubFolderState;
+}
 
 export interface GitHubPublishResult {
 	readonly repo: string;
@@ -69,10 +79,23 @@ function headers(token: string): Record<string, string> {
 	};
 }
 
+function statusHint(status: number, repoName: string): string {
+	if (status === 401) {
+		return "\nThe token was rejected (expired, revoked, or not a GitHub token). Re-export it, e.g. export GITHUB_TOKEN=$(gh auth token).";
+	}
+	if (status === 403)
+		return `\nThe token cannot write to ${repoName}; it needs contents write access (classic scope: repo).`;
+	if (status === 404) {
+		return `\n${repoName} was not found, or the token cannot see it. Create it with: gh repo create ${repoName} --private --add-readme`;
+	}
+	return "";
+}
+
 async function call(
 	fetchImpl: GitHubFetch,
 	url: string,
 	init: RequestInit,
+	repoName: string,
 	allowNotFound = false,
 ): Promise<Record<string, unknown> | undefined> {
 	const response = await fetchImpl(url, init);
@@ -80,7 +103,7 @@ async function call(
 	if (allowNotFound && response.status === 404) return undefined;
 	if (!response.ok) {
 		throw new GitHubPublishError(
-			`GitHub ${init.method ?? "GET"} ${url} returned HTTP ${response.status}: ${bounded(text)}`,
+			`GitHub ${init.method ?? "GET"} ${url} returned HTTP ${response.status}: ${bounded(text)}${statusHint(response.status, repoName)}`,
 		);
 	}
 	try {
@@ -90,25 +113,27 @@ async function call(
 	}
 }
 
-export async function publishGitHubFile(
-	request: GitHubPublishRequest,
-	fetchImpl: GitHubFetch = fetch,
-): Promise<GitHubPublishResult> {
-	const repoName = `${request.repo.owner}/${request.repo.name}`;
-	const repoUrl = `${request.apiBase}/repos/${request.repo.owner}/${request.repo.name}`;
-	const auth = headers(request.token);
+function repoParts(target: GitHubTarget): { repoName: string; repoUrl: string; auth: Record<string, string> } {
+	return {
+		repoName: `${target.repo.owner}/${target.repo.name}`,
+		repoUrl: `${target.apiBase}/repos/${target.repo.owner}/${target.repo.name}`,
+		auth: headers(target.token),
+	};
+}
 
-	const repo = await call(fetchImpl, repoUrl, { method: "GET", headers: auth });
+export async function preflightGitHub(target: GitHubTarget, fetchImpl: GitHubFetch = fetch): Promise<GitHubPreflight> {
+	const { repoName, repoUrl, auth } = repoParts(target);
+	const repo = await call(fetchImpl, repoUrl, { method: "GET", headers: auth }, repoName);
 	const isPrivate = repo?.private === true;
-	if (!isPrivate && !request.allowPublicRepo) {
+	if (!isPrivate && !target.allowPublicRepo) {
 		throw new GitHubPublishError(
 			`${repoName} is a public repository; pass --public to publish the retrospective there anyway.`,
 		);
 	}
 	const branch =
-		request.branch ?? (typeof repo?.default_branch === "string" ? repo.default_branch : undefined) ?? "main";
+		target.branch ?? (typeof repo?.default_branch === "string" ? repo.default_branch : undefined) ?? "main";
 
-	const folderUrl = `${repoUrl}/contents/${githubContentsPath(request.folder)}?ref=${encodeURIComponent(branch)}`;
+	const folderUrl = `${repoUrl}/contents/${githubContentsPath(target.folder)}?ref=${encodeURIComponent(branch)}`;
 	const folderResponse = await fetchImpl(folderUrl, { method: "GET", headers: auth });
 	const folderText = await folderResponse.text();
 	let folderState: GitHubFolderState;
@@ -116,31 +141,41 @@ export async function publishGitHubFile(
 		folderState = "missing";
 	} else if (!folderResponse.ok) {
 		throw new GitHubPublishError(
-			`GitHub GET ${folderUrl} returned HTTP ${folderResponse.status}: ${bounded(folderText)}`,
+			`GitHub GET ${folderUrl} returned HTTP ${folderResponse.status}: ${bounded(folderText)}${statusHint(folderResponse.status, repoName)}`,
 		);
 	} else if (folderText.trimStart().startsWith("[")) {
 		folderState = "exists";
 	} else {
-		throw new GitHubPublishError(`${repoName}:${request.folder} is a file, not a folder.`);
+		throw new GitHubPublishError(`${repoName}:${target.folder} is a file, not a folder.`);
 	}
 	if (folderState === "missing") {
-		if (request.confirmCreateFolder === undefined) {
+		if (target.confirmCreateFolder === undefined) {
 			throw new GitHubPublishError(
-				`${repoName} has no folder "${request.folder}" on ${branch}. Run interactively to confirm creating it, or create it on GitHub first.`,
+				`${repoName} has no folder "${target.folder}" on ${branch}. Run interactively to confirm creating it, or create it on GitHub first.`,
 			);
 		}
-		if (!(await request.confirmCreateFolder(request.folder, repoName, branch))) {
+		if (!(await target.confirmCreateFolder(target.folder, repoName, branch))) {
 			throw new GitHubPublishError(
-				`Not publishing: "${request.folder}" was not created in ${repoName}. Set publish.github.folder to the folder you already use.`,
+				`Not publishing: "${target.folder}" was not created in ${repoName}. Set publish.github.folder to the folder you already use.`,
 			);
 		}
 	}
+	return { repo: repoName, branch, isPrivate, folderState };
+}
+
+export async function publishGitHubFile(
+	request: GitHubPublishRequest,
+	fetchImpl: GitHubFetch = fetch,
+): Promise<GitHubPublishResult> {
+	const { repoName, repoUrl, auth } = repoParts(request);
+	const { branch, isPrivate, folderState } = request.preflight ?? (await preflightGitHub(request, fetchImpl));
 
 	const contentsUrl = `${repoUrl}/contents/${githubContentsPath(request.path)}`;
 	const existing = await call(
 		fetchImpl,
 		`${contentsUrl}?ref=${encodeURIComponent(branch)}`,
 		{ method: "GET", headers: auth },
+		repoName,
 		true,
 	);
 	const sha = typeof existing?.sha === "string" ? existing.sha : undefined;
@@ -150,16 +185,21 @@ export async function publishGitHubFile(
 		);
 	}
 
-	const written = await call(fetchImpl, contentsUrl, {
-		method: "PUT",
-		headers: { ...auth, "content-type": "application/json" },
-		body: JSON.stringify({
-			message: request.message,
-			content: Buffer.from(request.content, "utf8").toString("base64"),
-			branch,
-			...(sha === undefined ? {} : { sha }),
-		}),
-	});
+	const written = await call(
+		fetchImpl,
+		contentsUrl,
+		{
+			method: "PUT",
+			headers: { ...auth, "content-type": "application/json" },
+			body: JSON.stringify({
+				message: request.message,
+				content: Buffer.from(request.content, "utf8").toString("base64"),
+				branch,
+				...(sha === undefined ? {} : { sha }),
+			}),
+		},
+		repoName,
+	);
 	const content = written?.content as Record<string, unknown> | undefined;
 	const url =
 		typeof content?.html_url === "string"

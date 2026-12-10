@@ -7,7 +7,7 @@ import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { type CliConfig, normalizePublishConfig } from "../../src/cli/config.ts";
 import { parseArgs } from "../../src/cli/index.ts";
 import type { RetrievalOptions } from "../../src/retrieval/types.ts";
-import type { GitHubPublishRequest, VelogPostRequest } from "../../src/retro/index.ts";
+import type { GitHubPublishRequest, GitHubTarget, VelogPostRequest } from "../../src/retro/index.ts";
 
 let root: string;
 
@@ -227,12 +227,20 @@ describe("runRetro", () => {
 				isPrivate: true,
 			};
 		};
+		const preflights: GitHubTarget[] = [];
+		const preflightGitHub = async (target: GitHubTarget) => {
+			preflights.push(target);
+			if (target.confirmCreateFolder !== undefined)
+				await target.confirmCreateFolder(target.folder, "me/notes", "main");
+			return { repo: "me/notes", branch: "main", isPrivate: true, folderState: "missing" as const };
+		};
 		const optedIn = (interactive: boolean) => {
 			const base = deps();
 			return {
 				...base,
 				env: { GITHUB_TOKEN: "t" },
 				publishGitHub,
+				preflightGitHub,
 				isInteractive: () => interactive,
 				openSource: (ctx: CommandContext) => {
 					const opened = (base.openSource as NonNullable<RetroDeps["openSource"]>)(ctx);
@@ -261,13 +269,26 @@ describe("runRetro", () => {
 		expect(requests[0]?.folder).toBe("회고");
 		expect(requests[0]?.allowPublicRepo).toBe(false);
 		expect(requests[0]?.content).not.toContain("/docs/kickoff.md");
-		expect(await requests[0]?.confirmCreateFolder?.("회고", "me/notes", "main")).toBe(true);
+		expect(requests[0]?.preflight).toMatchObject({ branch: "main", folderState: "missing" });
 		expect(questions).toHaveLength(1);
 
 		const headless = context(flags);
 		headless.ctx.promptYesNo = async () => true;
 		expect(await runRetro(headless.ctx, optedIn(false))).toBe(0);
-		expect(requests[1]?.confirmCreateFolder).toBeUndefined();
+		expect(preflights[1]?.confirmCreateFolder).toBeUndefined();
+
+		const completerCalls: string[] = [];
+		const rejected = {
+			...optedIn(true),
+			...deps({ completerCalls }),
+			env: { GITHUB_TOKEN: "t" },
+			preflightGitHub: async () => {
+				throw new Error("GitHub GET returned HTTP 401");
+			},
+		};
+		const { "evidence-only": _evidenceOnly, ...summarizing } = flags;
+		expect(await runRetro(context(summarizing).ctx, { ...rejected, openSource: optedIn(true).openSource })).toBe(1);
+		expect(completerCalls).toHaveLength(0);
 	});
 
 	it("exits 1 with the model error when summarizing fails", async () => {

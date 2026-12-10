@@ -12,12 +12,15 @@ export {
 export {
 	type GitHubFetch,
 	type GitHubFolderState,
+	type GitHubPreflight,
 	GitHubPublishError,
 	type GitHubPublishRequest,
 	type GitHubPublishResult,
 	type GitHubRepoRef,
+	type GitHubTarget,
 	githubContentsPath,
 	parseGitHubRepo,
+	preflightGitHub,
 	publishGitHubFile,
 } from "./github.ts";
 export {

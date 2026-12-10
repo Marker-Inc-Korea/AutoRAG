@@ -12,12 +12,15 @@ import {
 	collectRetroEvidence,
 	DEFAULT_RETRO_PROBE_TOP_K,
 	DEFAULT_RETRO_PROBES,
+	type GitHubPreflight,
 	type GitHubPublishRequest,
 	type GitHubPublishResult,
+	type GitHubTarget,
 	lastCompletedRange,
 	parseGitHubRepo,
 	parseRetroGranularity,
 	parseRetroLanguage,
+	preflightGitHub,
 	publishGitHubFile,
 	publishVelogPost,
 	type RetroCompleter,
@@ -68,6 +71,7 @@ export interface RetroDeps {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly publishVelog?: (request: VelogPostRequest) => Promise<VelogPostResult>;
 	readonly publishGitHub?: (request: GitHubPublishRequest) => Promise<GitHubPublishResult>;
+	readonly preflightGitHub?: (target: GitHubTarget) => Promise<GitHubPreflight>;
 	readonly isInteractive?: () => boolean;
 }
 
@@ -315,25 +319,34 @@ function folderConfirmer(
 		prompt(`${repo} (${branch}) has no folder "${folder}". Create it and put the retrospective there?`);
 }
 
+function githubTarget(
+	plan: RetroPublishPlan & { target: "github" },
+	ctx: CommandContext,
+	deps: RetroDeps,
+): GitHubTarget {
+	const { target: _target, ...request } = plan;
+	const confirmCreateFolder = folderConfirmer(ctx, deps);
+	return { ...request, ...(confirmCreateFolder === undefined ? {} : { confirmCreateFolder }) };
+}
+
 async function runPublish(
 	plan: RetroPublishPlan,
 	report: RetroReport,
 	ctx: CommandContext,
 	deps: RetroDeps,
+	preflight: GitHubPreflight | undefined,
 ): Promise<RetroPublished> {
 	if (plan.target === "velog") {
 		const { target, ...request } = plan;
 		return { target, ...(await (deps.publishVelog ?? publishVelogPost)({ ...request, ...retroPost(report) })) };
 	}
-	const { target, ...request } = plan;
-	const file = retroRepoFile(report, request.folder);
-	const confirmCreateFolder = folderConfirmer(ctx, deps);
+	const request = githubTarget(plan, ctx, deps);
 	return {
-		target,
+		target: plan.target,
 		...(await (deps.publishGitHub ?? publishGitHubFile)({
 			...request,
-			...file,
-			...(confirmCreateFolder === undefined ? {} : { confirmCreateFolder }),
+			...retroRepoFile(report, request.folder),
+			...(preflight === undefined ? {} : { preflight }),
 		})),
 	};
 }
@@ -411,6 +424,11 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 	};
 
 	try {
+		let preflight: GitHubPreflight | undefined;
+		if (publish?.target === "github") {
+			progress(`retro: checking github ${publish.repo.owner}/${publish.repo.name}`);
+			preflight = await (deps.preflightGitHub ?? preflightGitHub)(githubTarget(publish, ctx, deps));
+		}
 		const completer = evidenceOnly
 			? undefined
 			: await (deps.createCompleter ?? defaultCreateCompleter)(source.config);
@@ -458,7 +476,7 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 		let published: RetroPublished | undefined;
 		if (publish !== undefined) {
 			progress(`retro: publishing to ${publish.target}`);
-			published = await runPublish(publish, report, ctx, deps);
+			published = await runPublish(publish, report, ctx, deps, preflight);
 		}
 		if (ctx.json) {
 			ctx.stdout(
