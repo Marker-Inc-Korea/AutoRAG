@@ -142,6 +142,16 @@ describe("locateCell", () => {
 		expect(otherYear).toEqual({ found: false, reason: "no-cell-matches-names" });
 	});
 
+	it("reads the question's year when it follows a quarter, and refuses the proposal's other year", () => {
+		const asked = "출생아 수 Q3 2025?";
+		const located = locateCell(QUARTERS_UNDER_YEARS, propose("65,039", ["출생아 수"]), asked);
+		expect(located.found && located.columnLabel).toBe("2025년 3/4분기");
+		expect(locateCell(QUARTERS_UNDER_YEARS, propose("66,902", ["출생아 수"], ["2026년 3/4분기"]), asked)).toEqual({
+			found: false,
+			reason: "no-cell-matches-names",
+		});
+	});
+
 	it("carries the year of a dated month to the bare months on its right", () => {
 		const december = locateCell(MONTHS_WITH_ONE_DATED, propose("117.55", ["지수"]), "2025년 12월 지수는?");
 		expect(december.found && december.cell.x0).toBe(242);

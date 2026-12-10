@@ -30,17 +30,19 @@ export function parseCellNumber(text: string): string | undefined {
 }
 
 export function parsePeriods(text: string): Periods {
-	const folded = foldLabel(text)
-		.replace(/\d+~\d+월/g, "")
-		.replace(/\d{4}=\d+/g, "");
+	const spelled = foldSpelling(text)
+		.replace(/\d+\s*~\s*\d+\s*월/g, "")
+		.replace(/\d{4}\s*=\s*\d+/g, "");
 	const collect = (pattern: RegExp, toValue: (match: RegExpMatchArray) => number) =>
-		new Set([...folded.matchAll(pattern)].map(toValue));
+		new Set([...spelled.matchAll(pattern)].map(toValue));
 	return {
 		years: collect(/(?<!\d)(?:((?:19|20)\d{2})|'(\d{2}))(?!\d)/g, ([, full, short]) =>
 			full ? Number(full) : Number(short) + (Number(short) < 50 ? 2000 : 1900),
 		),
-		months: collect(/(?<!\d)(1[0-2]|0?[1-9])월/g, ([, month]) => Number(month)),
-		quarters: collect(/(?<!\d)([1-4])(?:\/4|분기)|q([1-4])/g, ([, korean, latin]) => Number(korean ?? latin)),
+		months: collect(/(?<!\d)(1[0-2]|0?[1-9])\s*월/g, ([, month]) => Number(month)),
+		quarters: collect(/(?<!\d)([1-4])\s*(?:\/\s*4|분기)|(?<![a-z])q\s*([1-4])(?!\d)/g, ([, korean, latin]) =>
+			Number(korean ?? latin),
+		),
 	};
 }
 

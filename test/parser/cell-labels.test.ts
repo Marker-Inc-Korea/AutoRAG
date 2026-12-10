@@ -29,5 +29,7 @@ describe("label normalization", () => {
 		expect(read("2026 년 p 3/4 분기")).toEqual({ years: [2026], months: [], quarters: [3] });
 		expect(read("’23→’24년")).toEqual({ years: [2023, 2024], months: [], quarters: [] });
 		expect(read("1~9월 누계 (2020=100)")).toEqual({ years: [], months: [], quarters: [] });
+		expect(read("Q4 2025")).toEqual({ years: [2025], months: [], quarters: [4] });
+		expect(read("2025 4/4")).toEqual({ years: [2025], months: [], quarters: [4] });
 	});
 });
