@@ -1,8 +1,8 @@
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { planSourceRoots, sourceIdentifier } from "../../src/filesystem/source-paths.ts";
@@ -23,6 +23,7 @@ import {
 	scoreCase,
 	summarizeCases,
 } from "./metrics.ts";
+import { comparableQuestion, type SearchTruth } from "./search-evaluation.ts";
 
 export interface EvaluationCase {
 	caseId: string;
@@ -34,6 +35,7 @@ export interface EvaluationCase {
 	fixtures: Fixture[];
 	expectations: Expectation[];
 	correctionFixtureId: string;
+	searchTruth: SearchTruth;
 }
 
 const corpusRoot = dirname(fileURLToPath(import.meta.url));
@@ -43,9 +45,80 @@ export function loadEvaluationCorpus() {
 	const groundBytes = readFileSync(join(corpusRoot, "ground-truth.json"));
 	const { schemaVersion, cases } = JSON.parse(groundBytes.toString("utf8")) as {
 		schemaVersion: number;
-		cases: EvaluationCase[];
+		cases: Omit<EvaluationCase, "searchTruth">[];
 	};
 	if (schemaVersion !== 1) throw new Error("Unsupported ground-truth schema version");
+	const searchBytes = readFileSync(join(corpusRoot, "search-expectations.json"));
+	type SearchCase = Omit<SearchTruth, "anchorFixtureId" | "mixedChat"> & {
+		caseId: string;
+		mixedChat?: Omit<NonNullable<SearchTruth["mixedChat"]>, "lines">;
+	};
+	const searchData = JSON.parse(searchBytes.toString("utf8")) as {
+		schemaVersion: number;
+		retrievalSha: string;
+		coreSha: string;
+		datasetVersion: string;
+		groundTruthVersion: string;
+		questions: SearchCase[];
+	};
+	const questions = new Map(searchData.questions.map((item) => [item.caseId, item]));
+	if (
+		searchData.schemaVersion !== 1 ||
+		questions.size !== cases.length ||
+		searchData.questions.length !== cases.length
+	) {
+		throw new Error("Search expectations must map uniquely to the frozen cases");
+	}
+	const evaluationCases = cases.map((scenario): EvaluationCase => {
+		const search = questions.get(scenario.caseId);
+		if (search === undefined) throw new Error(`Missing search expectations for ${scenario.caseId}`);
+		const labels = [...search.expectedSearchFixtureIds, ...search.excludedSearchFixtureIds];
+		if (
+			new Set(labels).size !== labels.length ||
+			labels.length === 0 ||
+			labels.some(
+				(id) => id === scenario.anchor.fixtureId || !scenario.fixtures.some((fixture) => fixture.fixtureId === id),
+			)
+		) {
+			throw new Error(`Invalid search fixture labels for ${scenario.caseId}`);
+		}
+		const { mixedChat } = search;
+		const anchor = scenario.fixtures.find((fixture) => fixture.fixtureId === scenario.anchor.fixtureId);
+		if (anchor === undefined || (anchor.sourceKind === "kakao_txt") !== (mixedChat !== undefined)) {
+			throw new Error(`Invalid anchor or mixed-chat expectations for ${scenario.caseId}`);
+		}
+		const lines =
+			mixedChat === undefined
+				? undefined
+				: readFileSync(join(corpusRoot, anchor.relativePath), "utf8")
+						.replace(/^\uFEFF/u, "")
+						.replace(/\r\n?/gu, "\n")
+						.split("\n");
+		if (
+			mixedChat !== undefined &&
+			(mixedChat.fixtureId !== anchor.fixtureId ||
+				mixedChat.viewId !== scenario.anchor.sourceLocation.location.viewId ||
+				[...mixedChat.allowed, ...mixedChat.prohibited].some(
+					({ startLine, endLine }) =>
+						!Number.isSafeInteger(startLine) ||
+						!Number.isSafeInteger(endLine) ||
+						startLine < 1 ||
+						endLine < startLine ||
+						endLine > (lines?.length ?? 0),
+				))
+		) {
+			throw new Error(`Invalid mixed-chat ranges for ${scenario.caseId}`);
+		}
+		return {
+			...scenario,
+			searchTruth: {
+				expectedSearchFixtureIds: search.expectedSearchFixtureIds,
+				excludedSearchFixtureIds: search.excludedSearchFixtureIds,
+				anchorFixtureId: anchor.fixtureId,
+				...(mixedChat === undefined || lines === undefined ? {} : { mixedChat: { ...mixedChat, lines } }),
+			},
+		};
+	});
 	const sourceHashes = cases.flatMap((scenario) =>
 		scenario.fixtures.map((fixture) => [
 			fixture.fixtureId,
@@ -54,7 +127,12 @@ export function loadEvaluationCorpus() {
 		]),
 	);
 	return {
-		cases,
+		cases: evaluationCases,
+		pinnedDatasetVersion: searchData.datasetVersion,
+		pinnedGroundTruthVersion: searchData.groundTruthVersion,
+		verifiedRetrievalSha: searchData.retrievalSha,
+		reviewedCoreSha: searchData.coreSha,
+		searchTruthVersion: createContentVersion(searchBytes),
 		groundTruthVersion: createContentVersion(groundBytes),
 		datasetVersion: createContentVersion(Buffer.from(JSON.stringify(sourceHashes))),
 	};
@@ -248,6 +326,31 @@ function configured(
 	};
 }
 
+export function prepareCorpus(scenario: EvaluationCase, corpus: string): EvaluationSource[] {
+	const sources = scenario.fixtures.map((fixture) => {
+		const name = basename(fixture.relativePath);
+		const source = resolve(corpusRoot, fixture.relativePath);
+		const expectedRoot = resolve(corpusRoot, "fixtures");
+		if (!source.startsWith(expectedRoot + sep)) throw new Error(`Unexpected index input: ${fixture.relativePath}`);
+		return { fixtureId: fixture.fixtureId, path: join(corpus, name), sourceKind: fixture.sourceKind, source };
+	});
+	if (
+		new Set(sources.map((item) => basename(item.path).toLowerCase())).size !== sources.length ||
+		readdirSync(corpus).length > 0
+	) {
+		throw new Error("Corpus requires an empty directory and unique fixture file names");
+	}
+	for (const item of sources) copyFileSync(item.source, item.path);
+	const entries = readdirSync(corpus, { withFileTypes: true });
+	if (
+		entries.length !== sources.length ||
+		entries.some((item) => !item.isFile() || !sources.some((source) => basename(source.path) === item.name))
+	) {
+		throw new Error("Unexpected file in isolated corpus directory");
+	}
+	return sources.map(({ fixtureId, path, sourceKind }) => ({ fixtureId, path, sourceKind }));
+}
+
 export async function runLocalCase(
 	scenario: EvaluationCase,
 	arm: Arm,
@@ -266,11 +369,7 @@ export async function runLocalCase(
 	const workspace = join(caseRoot, "workspace");
 	mkdirSync(corpus);
 	mkdirSync(workspace);
-	const sources: EvaluationSource[] = scenario.fixtures.map((fixture) => {
-		const path = join(corpus, basename(fixture.relativePath));
-		copyFileSync(join(corpusRoot, fixture.relativePath), path);
-		return { fixtureId: fixture.fixtureId, path, sourceKind: fixture.sourceKind };
-	});
+	const sources = prepareCorpus(scenario, corpus);
 	const anchor = sources.find((source) => source.fixtureId === scenario.anchor.fixtureId);
 	if (anchor === undefined) throw new Error(`Missing anchor fixture for ${scenario.caseId}`);
 	const anchorSelection = scenario.anchor.sourceLocation;
@@ -286,7 +385,12 @@ export async function runLocalCase(
 			},
 		],
 	};
-	if (arm === "rules") return evaluateRules(draft, sources, anchor);
+	if (arm === "rules") return { ...evaluateRules(draft, sources, anchor), candidateSource: "rules" };
+	const input = comparableQuestion(scenario.question, draft, {
+		name: basename(anchor.path),
+		quote: anchorSelection.quote,
+		selection: draft.anchors[0]?.selection,
+	});
 	if (arm === "improved" && anchor.sourceKind === "kakao_txt" && anchorSelection.status !== "confirmed") {
 		return {
 			status: "not_run",
@@ -319,7 +423,7 @@ export async function runLocalCase(
 		const evaluationStarted = performance.now();
 		const result =
 			arm === "baseline-autorag"
-				? await evaluateBaselineAutoRag(scenario.question, invoke, fixtureOf)
+				? await evaluateBaselineAutoRag(input.query, invoke, fixtureOf)
 				: await improvedAdapter({
 						invoke,
 						fixtureOf,
@@ -328,12 +432,20 @@ export async function runLocalCase(
 							writeFileSync(file, JSON.stringify(input), { mode: 0o600 });
 							return file;
 						},
-						readRegistered: (id) =>
-							createRelationsRepository({ workspacePath: workspace }).readProjectSnapshot(id),
-					})(draft, scenario.question, scenario.correctionFixtureId);
+						readRegistered: async (id) => {
+							const repository = createRelationsRepository({ workspacePath: workspace });
+							const { overrides } = await repository.readProjectSnapshot(id);
+							return { resources: await repository.listResources(), overrides };
+						},
+					})(draft, input.query, scenario.correctionFixtureId);
 		return {
 			...result,
-			details: { indexing, evaluation: result.details },
+			details: {
+				input,
+				indexInputs: sources.map(({ fixtureId, path }) => ({ fixtureId, fileName: basename(path) })),
+				indexing,
+				evaluation: result.details,
+			},
 			durationMs: result.stats?.durationMs ?? performance.now() - evaluationStarted,
 		};
 	} catch (error) {
@@ -346,7 +458,7 @@ export async function runLocalCase(
 		return {
 			status: "failed",
 			issues: [{ kind, detail: String(error) }],
-			details: { stage, indexing, ...(error instanceof CliFailure ? { exitCode: error.code } : {}) },
+			details: { input, stage, indexing, ...(error instanceof CliFailure ? { exitCode: error.code } : {}) },
 			durationMs: performance.now() - started,
 		};
 	}
@@ -358,6 +470,9 @@ async function main() {
 			output: { type: "string" },
 			scratch: { type: "string" },
 			split: { type: "string", default: "development" },
+			case: { type: "string" },
+			"retrieval-sha": { type: "string" },
+			"core-sha": { type: "string" },
 			repeats: { type: "string", default: "2" },
 			"allow-synthetic-remote": { type: "boolean" },
 			bun: { type: "string" },
@@ -387,7 +502,42 @@ async function main() {
 	const runId = randomUUID();
 	const scratch = resolve(values.scratch ?? join(tmpdir(), "autorag-relations-eval"));
 	mkdirSync(scratch, { recursive: true });
-	const cases = data.cases.filter((scenario) => values.split === "all" || scenario.split === values.split);
+	const cases = data.cases.filter(
+		(scenario) =>
+			(values.split === "all" || scenario.split === values.split) &&
+			(values.case === undefined || values.case === scenario.caseId),
+	);
+	if (cases.length === 0) throw new Error("No evaluation cases match the requested split and case");
+	const retrievalSha = values["retrieval-sha"] ?? data.verifiedRetrievalSha;
+	const coreSha = values["core-sha"] ?? data.reviewedCoreSha;
+	if (![retrievalSha, coreSha].every((sha) => /^[a-f0-9]{40}$/u.test(sha)))
+		throw new Error("Supply full retrieval and core commit IDs");
+	if (
+		(settings.improved !== undefined || settings["baseline-autorag"] !== undefined) &&
+		(data.datasetVersion !== data.pinnedDatasetVersion || data.groundTruthVersion !== data.pinnedGroundTruthVersion)
+	) {
+		throw new Error("Evaluation fixture bytes differ from the frozen hashes");
+	}
+	const commitRelation = (sha: string) => {
+		if (settings.improved === undefined) return null;
+		try {
+			execFileSync("git", ["merge-base", "--is-ancestor", sha, settings.improved.successSha], {
+				cwd: settings.improved.checkout,
+				stdio: "ignore",
+			});
+			return "ancestor";
+		} catch (error) {
+			return error instanceof Error && "status" in error && error.status === 1 ? "not_ancestor" : "unavailable";
+		}
+	};
+	const provenance = {
+		retrievalSha,
+		coreSha,
+		evaluatorSha: currentSha,
+		integratedCliSha: settings.improved?.successSha ?? null,
+		verifiedFixtureViewSha: data.verifiedRetrievalSha,
+		integrationAncestry: { retrieval: commitRelation(retrievalSha), core: commitRelation(coreSha) },
+	};
 	const comparisons = [];
 	for (const arm of ["rules", "baseline-autorag", "improved"] as const) {
 		const results: {
@@ -404,7 +554,7 @@ async function main() {
 			const runs = observations.map((observation, index) => ({
 				repetition: index + 1,
 				observation,
-				score: scoreCase(scenario.expectations, observation),
+				score: scoreCase(scenario.expectations, observation, scenario.searchTruth),
 			}));
 			results.push({
 				caseId: scenario.caseId,
@@ -424,7 +574,9 @@ async function main() {
 					? null
 					: {
 							configTemplateSha256: createContentVersion(readFileSync(settings[arm].config)),
-							scope: "separate synthetic corpus, workspace, config, index and cache per run",
+							refreshMethods: ["parsed", "minsync"],
+							searchMode: arm === "improved" ? "relations.show --query" : "search --json --debug",
+							scope: "separate allowlisted synthetic corpus, workspace, config, index and cache per run",
 						},
 			aggregate: summarizeCases(results),
 			bySplit: Object.fromEntries(
@@ -442,16 +594,29 @@ async function main() {
 		output,
 		`${JSON.stringify(
 			{
-				schemaVersion: 1,
+				schemaVersion: 2,
 				runId,
 				startedAt: start,
 				finishedAt: new Date().toISOString(),
 				runnerCommitSha: currentSha,
 				datasetVersion: data.datasetVersion,
 				groundTruthVersion: data.groundTruthVersion,
+				searchTruthVersion: data.searchTruthVersion,
+				frozenBytesMatch:
+					data.datasetVersion === data.pinnedDatasetVersion &&
+					data.groundTruthVersion === data.pinnedGroundTruthVersion,
+				provenance,
+				comparisonInputs: {
+					query: "Both executable arms receive the exact same question, profile and selected anchor information",
+					improvedOnly: "Native structured project and anchor registration",
+					baselineAnchorHandling:
+						"Context is embedded in question text, with the same raw file available to its index",
+				},
+				exclusionPolicy:
+					"Anchor returns, outside-label IDs and unmapped results are counted separately outside recall and false-link denominators. Mixed chat is scored independently.",
 				split: values.split,
 				repeats,
-				evaluationScope: "Only fixtures with labeled expectations enter relation and inclusion denominators",
+
 				comparisons,
 			},
 			null,

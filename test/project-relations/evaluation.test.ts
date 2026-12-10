@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { simpleParser } from "mailparser";
 import { describe, expect, it } from "vitest";
 import { evaluateBaselineAutoRag, parseBaselineSearch } from "../../scripts/project-relations-eval/baseline-autorag.ts";
@@ -10,7 +12,8 @@ import {
 	scoreCase,
 	summarize,
 } from "../../scripts/project-relations-eval/metrics.ts";
-import { loadEvaluationCorpus } from "../../scripts/project-relations-eval/run-eval.ts";
+import { loadEvaluationCorpus, prepareCorpus } from "../../scripts/project-relations-eval/run-eval.ts";
+import { comparableQuestion, inspectMixedChat } from "../../scripts/project-relations-eval/search-evaluation.ts";
 import type {
 	AutoDecision,
 	BuildRelationsData,
@@ -141,12 +144,13 @@ describe("synthetic project relations evaluation", () => {
 		const result = await evaluateBaselineAutoRag(
 			"Question",
 			async (args) => {
-				expect(args).toEqual(["search", "Question", "--json"]);
+				expect(args).toEqual(["search", "Question", "--json", "--debug"]);
 				return raw;
 			},
 			(source) => (source === "/case/file.txt" ? "required" : undefined),
 		);
-		expect(result.included).toEqual(["required"]);
+		expect(result.search?.items).toEqual([{ fixtureId: "required" }]);
+		expect(result.included).toBeUndefined();
 		expect(result.candidates).toBeUndefined();
 		expect(result.stats?.usage).toBeUndefined();
 	});
@@ -174,7 +178,7 @@ describe("synthetic project relations evaluation", () => {
 		};
 		const build: BuildRelationsData = {
 			projectId,
-			candidateCount: 1,
+			candidateCount: 2,
 			contextVersion: decision.contextVersion,
 			storedCount: 1,
 			decisionCount: 1,
@@ -182,6 +186,8 @@ describe("synthetic project relations evaluation", () => {
 			truncated: false,
 			decisions: [decision],
 		};
+		const trace = { ...build, candidateResourceIds: ["resource", "candidate-without-decision"] };
+		const observedOnly = { resourceId: "candidate-without-decision", locator: "/synthetic/observed.txt" };
 		const wrap = (command: RelationsCommand, data: unknown, modelCalls = 0) =>
 			JSON.stringify({
 				ok: true,
@@ -203,23 +209,35 @@ describe("synthetic project relations evaluation", () => {
 			writeDraft: () => "draft.json",
 			fixtureOf: (locator) => (locator === resource.locator ? "decoy" : undefined),
 			readRegistered: async () => ({
-				resources: [resource],
+				resources: [resource, observedOnly],
 				overrides: choice === "auto" ? [] : [{ projectId, resourceId: resource.resourceId, state: choice }],
 			}),
 			invoke: async (args) => {
 				expect(args).toContain("--json");
 				if (args[1] === "project") return wrap("relations.project.add", { projectId });
-				if (args[1] === "build") return wrap("relations.build", build, 1);
+				if (args[1] === "build") return wrap("relations.build", trace, 1);
 				if (args[1] === "correct") {
 					choice = args[args.indexOf("--state") + 1] as OverrideState;
 					return wrap("relations.correct", { projectId, resourceId: resource.resourceId, state: choice });
 				}
-				return wrap("relations.show", { items: choice === "include" ? [{ resource }] : [], scopeComplete: true });
+				const query = args.includes("--query");
+				return wrap("relations.show", {
+					items: !query && choice === "include" ? [{ resource, evidence: [{ quote: "stored" }] }] : [],
+					scopeComplete: !query,
+				});
 			},
 		});
 		const result = await adapter(draft, "Question", "decoy");
 		expect(result.status).toBe("complete");
-		expect(result.candidates).toEqual(["decoy"]);
+		expect(result.candidates).toEqual(["decoy", "outside-fixtures:/synthetic/observed.txt"]);
+		expect(result.candidateSource).toBe("observed");
+		expect(result.search).toMatchObject({ items: [], scopeComplete: false });
+		expect(result.corrections?.[0]).toMatchObject({
+			passed: true,
+			searchMatched: false,
+			storedScope: { items: [{ fixtureId: "decoy" }] },
+			search: { items: [] },
+		});
 		expect(result.included).toEqual([]);
 		expect(result.stats?.usage).toEqual({ inputTokens: 17 });
 		expect(result.corrections?.map(({ step, passed }) => [step, passed])).toEqual([
@@ -229,5 +247,89 @@ describe("synthetic project relations evaluation", () => {
 			["rejudge_retains_include", true],
 		]);
 		expect(scoreCase(expected, result).correctionRate).toMatchObject({ numerator: 4, denominator: 4 });
+	});
+
+	it("materializes only the case fixtures and shares question/profile/anchor context across arms", () => {
+		const { cases } = loadEvaluationCorpus();
+		const scenario = cases.find((item) => item.caseId === "same_name-1")!;
+		const directory = mkdtempSync(join(tmpdir(), "relation-eval-index-"));
+		try {
+			const sources = prepareCorpus(scenario, directory);
+			expect(sources).toHaveLength(4);
+			expect(readdirSync(directory).sort()).toEqual(
+				scenario.fixtures.map((item) => item.relativePath.split("/").at(-1)).sort(),
+			);
+			const question = comparableQuestion(scenario.question, scenario.project, {
+				name: "project-room.txt",
+				quote: scenario.anchor.sourceLocation.quote,
+				selection: scenario.project.anchors[0]?.selection,
+			});
+			expect(question.userQuestion).toBe(scenario.question);
+			expect(question.suppliedContext.customer).toBe(scenario.project.profile.customer);
+			expect(question.suppliedContext.anchor.selectedLines).toEqual(scenario.project.anchors[0]?.selection);
+			expect(question.query).not.toContain(scenario.searchTruth.expectedSearchFixtureIds[0]);
+			expect(question.query).not.toContain(scenario.expectations[0].evidence?.quote);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	it("scores the saved membership separately from query relevance, and counts out-of-label returns", () => {
+		const observation: RunObservation = {
+			status: "complete",
+			candidates: ["required", "decoy"],
+			storedScope: { items: [{ fixtureId: "required" }, { fixtureId: "omitted" }] },
+			search: {
+				items: [{ fixtureId: "decoy" }, { fixtureId: "anchor" }, { fixtureId: "unknown" }, {}],
+				scopeComplete: false,
+			},
+		};
+		const performance = scoreCase(expected, observation, {
+			expectedSearchFixtureIds: ["required"],
+			excludedSearchFixtureIds: ["decoy", "omitted"],
+			anchorFixtureId: "anchor",
+		});
+		expect(performance.candidateRecall).toMatchObject({ numerator: 2, denominator: 3 });
+		expect(performance.candidateIncludedRecall).toMatchObject({ numerator: 1, denominator: 2 });
+		expect(performance.storedScope.recall).toMatchObject({ numerator: 2, denominator: 2 });
+		expect(performance.querySearch.recall).toMatchObject({ numerator: 0, denominator: 1 });
+		expect(performance.querySearch.falseLinkRate).toMatchObject({ numerator: 1, denominator: 1 });
+		expect(performance.querySearch).toMatchObject({
+			excludedAnchorReturns: 1,
+			excludedOutsideTruthReturns: 1,
+			excludedUnmappedReturns: 1,
+		});
+	});
+
+	it("rejects forbidden ranges and mismatched excerpt text, and requires evidence of excerpt enforcement", () => {
+		const truth = loadEvaluationCorpus().cases.find((item) => item.caseId === "same_name-1")?.searchTruth.mixedChat;
+		expect(truth).toBeDefined();
+		if (truth === undefined) throw new Error("Missing mixed-chat truth");
+		const item = (line: number, scopeApplied: "excerpt" | "resource" = "excerpt") => ({
+			fixtureId: truth.fixtureId,
+			scopeApplied,
+			excerpts: [
+				{ location: { viewId: truth.viewId, startLine: line, endLine: line }, text: truth.lines[line - 1] },
+			],
+		});
+		expect(inspectMixedChat(truth, { items: [item(5)], scopeComplete: false })).toMatchObject({
+			status: "passed",
+			scopeComplete: false,
+			scopeApplied: ["excerpt"],
+		});
+		expect(inspectMixedChat(truth, { items: [item(7)] })).toMatchObject({
+			status: "failed",
+			reason: "outside_allowed_messages",
+		});
+		expect(inspectMixedChat(truth, { items: [item(5, "resource")] })).toMatchObject({ status: "unavailable" });
+		expect(inspectMixedChat(truth, { items: [] })).toMatchObject({ status: "unavailable" });
+		const fabricated = item(5);
+		fabricated.excerpts[0].text = "Incorrect rendered text";
+		expect(inspectMixedChat(truth, { items: [fabricated] })).toMatchObject({
+			status: "unavailable",
+			reason: "excerpt_text_or_location_unverified",
+		});
+		fabricated.excerpts[0].text = truth.lines[6];
+		expect(inspectMixedChat(truth, { items: [fabricated] })).toMatchObject({ status: "failed" });
 	});
 });

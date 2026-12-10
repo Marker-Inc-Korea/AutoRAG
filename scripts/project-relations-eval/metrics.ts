@@ -6,6 +6,8 @@ import {
 	type SourceLocation,
 } from "../../src/project-relations/types.ts";
 
+import { inspectMixedChat, type SearchObservation, type SearchTruth } from "./search-evaluation.ts";
+
 export type Arm = "rules" | "baseline-autorag" | "improved";
 
 export interface Fixture {
@@ -40,21 +42,30 @@ export interface EvaluationIssue {
 		| "execution_failure"
 		| "response_parse_failure"
 		| "evaluation_data_unavailable"
-		| "outside_ground_truth";
+		| "outside_ground_truth"
+		| "mixed_chat_leak"
+		| "mixed_chat_unverified";
 	detail: string;
 	fixtureId?: string;
 }
 
 export interface CorrectionResult {
 	step: "include" | "exclude" | "auto" | "rejudge_retains_include";
+	fixtureId?: string;
 	passed: boolean;
 	effectiveOverride: "include" | "exclude" | "auto";
 	included?: boolean;
+	search?: SearchObservation;
+	storedScope?: SearchObservation;
+	searchMatched?: boolean;
 }
 
 export interface RunObservation {
 	status: "complete" | "failed" | "not_run";
 	candidates?: readonly string[];
+	candidateSource?: "rules" | "observed" | "reconstructed" | "unavailable";
+	storedScope?: SearchObservation;
+	search?: SearchObservation;
 	relations?: Readonly<Record<string, RelationType>>;
 	included?: readonly string[];
 	citations?: readonly { fixtureId: string; status: "valid" | "invalid"; reason?: string }[];
@@ -92,7 +103,35 @@ function relationMetrics(actual: ReadonlyMap<string, RelationType>, truth: Reado
 	) as Record<RelationType, { precision: Ratio; recall: Ratio }>;
 }
 
-export function scoreCase(expectations: readonly Expectation[], observation: RunObservation) {
+function resultScore(
+	items: SearchObservation["items"] | undefined,
+	expected: readonly string[],
+	excluded: readonly string[],
+	anchorId?: string,
+) {
+	const positives = new Set(expected);
+	const negatives = new Set(excluded);
+	const ids = new Set(items?.flatMap(({ fixtureId }) => (fixtureId === undefined ? [] : [fixtureId])));
+	const correct = [...ids].filter((id) => positives.has(id)).length;
+	const wrong = [...ids].filter((id) => negatives.has(id)).length;
+	const outsideTruth = [...ids].filter((id) => id !== anchorId && !positives.has(id) && !negatives.has(id));
+	return {
+		recall: items === undefined ? ratio(0, 0) : ratio(correct, expected.length),
+		falseLinkRate: ratio(wrong, correct + wrong),
+		excludedAnchorReturns:
+			items?.filter((item) => item.fixtureId !== undefined && item.fixtureId === anchorId).length ?? 0,
+		excludedOutsideTruthReturns:
+			items?.filter((item) => item.fixtureId !== undefined && outsideTruth.includes(item.fixtureId)).length ?? 0,
+		excludedUnmappedReturns: items?.filter((item) => item.fixtureId === undefined).length ?? 0,
+		outsideTruth,
+	};
+}
+
+export function scoreCase(
+	expectations: readonly Expectation[],
+	observation: RunObservation,
+	searchTruth?: SearchTruth,
+) {
 	const issues = [...(observation.issues ?? [])];
 	const truth = new Map(expectations.map((item) => [item.fixtureId, item]));
 	const candidates = new Set(observation.candidates);
@@ -103,6 +142,50 @@ export function scoreCase(expectations: readonly Expectation[], observation: Run
 	const relations = new Map(Object.entries(observation.relations ?? {}).filter(([id]) => scoredCandidates.has(id)));
 	const citations = observation.citations ?? [];
 	const corrections = observation.corrections ?? [];
+	const includedIds = expectedIncluded.map((item) => item.fixtureId);
+	const excludedIds = expectations.filter((item) => !item.included).map((item) => item.fixtureId);
+	const storedScope = resultScore(
+		observation.storedScope?.items ?? observation.included?.map((fixtureId) => ({ fixtureId })),
+		includedIds,
+		excludedIds,
+		searchTruth?.anchorFixtureId,
+	);
+	const querySearch = resultScore(
+		observation.search?.items,
+		searchTruth?.expectedSearchFixtureIds ?? [],
+		searchTruth?.excludedSearchFixtureIds ?? [],
+		searchTruth?.anchorFixtureId,
+	);
+	const mixedChat = inspectMixedChat(searchTruth?.mixedChat, observation.search);
+	const correctedMixedChat = corrections.flatMap((correction) => {
+		const result = inspectMixedChat(searchTruth?.mixedChat, correction.search);
+		return result === undefined ? [] : [{ step: correction.step, ...result }];
+	});
+	for (const item of [mixedChat, ...correctedMixedChat]) {
+		if (item === undefined || item.status === "passed") continue;
+		issues.push({
+			kind: item.status === "failed" ? "mixed_chat_leak" : "mixed_chat_unverified",
+			fixtureId: item.fixtureId,
+			detail: item.reason,
+		});
+	}
+	const correctedResults = corrections.map((correction) => ({
+		step: correction.step,
+		fixtureId: correction.fixtureId,
+		storedScope: resultScore(
+			correction.storedScope?.items,
+			includedIds.filter((id) => id !== correction.fixtureId),
+			excludedIds.filter((id) => id !== correction.fixtureId),
+			searchTruth?.anchorFixtureId,
+		),
+		querySearch: resultScore(
+			correction.search?.items,
+			searchTruth?.expectedSearchFixtureIds ?? [],
+			searchTruth?.excludedSearchFixtureIds ?? [],
+			searchTruth?.anchorFixtureId,
+		),
+	}));
+	const measuredCorrectionSearches = corrections.filter((item) => item.searchMatched !== undefined);
 	if (observation.status === "complete") {
 		for (const [field, available] of Object.entries({
 			candidates: observation.candidates,
@@ -143,6 +226,23 @@ export function scoreCase(expectations: readonly Expectation[], observation: Run
 	}
 	return {
 		candidateRecall: observation.candidates === undefined ? ratio(0, 0) : ratio(scoredCandidates.size, truth.size),
+		candidateIncludedRecall:
+			observation.candidates === undefined
+				? ratio(0, 0)
+				: ratio(includedIds.filter((id) => candidates.has(id)).length, includedIds.length),
+		candidateExcludedAnchor: [...candidates].filter((id) => id === searchTruth?.anchorFixtureId).length,
+		candidateExcludedOutsideTruth: [...candidates].filter(
+			(id) => id !== searchTruth?.anchorFixtureId && !truth.has(id),
+		).length,
+		storedScope,
+		querySearch,
+		mixedChat,
+		correctedMixedChat,
+		correctedResults,
+		correctionSearchRate: ratio(
+			measuredCorrectionSearches.filter((item) => item.searchMatched).length,
+			measuredCorrectionSearches.length,
+		),
 		relations:
 			observation.candidates === undefined || observation.relations === undefined
 				? relationMetrics(new Map(), new Map())
@@ -221,6 +321,19 @@ export function summarize(rows: readonly { observation: RunObservation; score: R
 			attempts: rows.length,
 		};
 	};
+	const combineReturns = (field: "storedScope" | "querySearch") => ({
+		recall: combine((score) => score[field].recall),
+		falseLinkRate: combine((score) => score[field].falseLinkRate),
+		excludedAnchorReturns: rows.reduce((sum, row) => sum + row.score[field].excludedAnchorReturns, 0),
+		excludedOutsideTruthReturns: rows.reduce((sum, row) => sum + row.score[field].excludedOutsideTruthReturns, 0),
+		excludedUnmappedReturns: rows.reduce((sum, row) => sum + row.score[field].excludedUnmappedReturns, 0),
+		scorableRuns: rows.filter(({ score }) => score[field].recall.denominator > 0).length,
+	});
+	const mixedCounts = (stages: readonly { status: string }[]) => ({
+		passed: stages.filter((stage) => stage.status === "passed").length,
+		failed: stages.filter((stage) => stage.status === "failed").length,
+		unavailable: stages.filter((stage) => stage.status === "unavailable").length,
+	});
 	const failureCounts: Partial<Record<EvaluationIssue["kind"], number>> = {};
 	for (const { score } of rows) {
 		for (const { kind } of score.issues) failureCounts[kind] = (failureCounts[kind] ?? 0) + 1;
@@ -240,6 +353,20 @@ export function summarize(rows: readonly { observation: RunObservation; score: R
 			corrections: rows.filter(({ score }) => score.correctionRate.denominator > 0).length,
 		},
 		candidateRecall: combine((score) => score.candidateRecall),
+		candidateIncludedRecall: combine((score) => score.candidateIncludedRecall),
+		candidateSources: Object.fromEntries(
+			(["rules", "observed", "reconstructed", "unavailable"] as const).map((source) => [
+				source,
+				rows.filter(({ observation }) => (observation.candidateSource ?? "unavailable") === source).length,
+			]),
+		),
+		candidateExcludedAnchor: rows.reduce((sum, row) => sum + row.score.candidateExcludedAnchor, 0),
+		candidateExcludedOutsideTruth: rows.reduce((sum, row) => sum + row.score.candidateExcludedOutsideTruth, 0),
+		storedScope: combineReturns("storedScope"),
+		querySearch: combineReturns("querySearch"),
+		correctionSearchRate: combine((score) => score.correctionSearchRate),
+		mixedChat: mixedCounts(rows.flatMap(({ score }) => (score.mixedChat === undefined ? [] : [score.mixedChat]))),
+		correctedMixedChat: mixedCounts(rows.flatMap(({ score }) => score.correctedMixedChat)),
 		inclusionRecall: combine((score) => score.inclusionRecall),
 		falseLinkRate: combine((score) => score.falseLinkRate),
 		citationPassRate: combine((score) => score.citationPassRate),

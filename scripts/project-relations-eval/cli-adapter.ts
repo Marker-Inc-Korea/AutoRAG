@@ -2,6 +2,7 @@ import { z } from "zod";
 import { decisionSchema } from "../../src/project-relations/relation-store.ts";
 import type { OperationStats, Override, ProjectDraft, RelationsCommand } from "../../src/project-relations/types.ts";
 import type { CorrectionResult, RunObservation } from "./metrics.ts";
+import type { SearchObservation } from "./search-evaluation.ts";
 
 const operation = z.object({
 	ok: z.literal(true),
@@ -34,6 +35,7 @@ const buildData = z.looseObject({
 	projectId: z.string().min(1),
 	contextVersion: z.string().min(1),
 	candidateCount: z.int().nonnegative(),
+	candidateResourceIds: z.array(z.string().min(1)).optional(),
 	decisionCount: z.int().nonnegative(),
 	storedCount: z.int().nonnegative(),
 	invalidEvidenceCount: z.int().nonnegative(),
@@ -41,7 +43,24 @@ const buildData = z.looseObject({
 	decisions: z.array(decisionSchema),
 });
 const showData = z.looseObject({
-	items: z.array(z.looseObject({ resource: z.looseObject({ locator: z.string().min(1) }) })),
+	items: z.array(
+		z.looseObject({
+			resource: z.looseObject({ locator: z.string().min(1) }),
+			scopeApplied: z.enum(["excerpt", "resource"]).optional(),
+			excerpts: z
+				.array(
+					z.looseObject({
+						location: z.looseObject({
+							viewId: z.string().min(1),
+							startLine: z.int().positive(),
+							endLine: z.int().positive(),
+						}),
+						text: z.string(),
+					}),
+				)
+				.optional(),
+		}),
+	),
 	scopeComplete: z.boolean(),
 });
 
@@ -84,21 +103,22 @@ export function improvedAdapter(metadata: Metadata) {
 				]),
 			);
 		const firstBuild = await build();
-		const firstSearch = await show();
+		const firstScope = await show();
 		const issues: NonNullable<RunObservation["issues"]>[number][] = [];
-		let searchFailed = false;
-		try {
-			await show(query);
-		} catch (error) {
-			searchFailed = true;
-			issues.push({
-				kind:
-					error instanceof SyntaxError || error instanceof z.ZodError
-						? "response_parse_failure"
-						: "execution_failure",
-				detail: String(error),
-			});
-		}
+		const showQuery = async () => {
+			try {
+				return await show(query);
+			} catch (error) {
+				issues.push({
+					kind:
+						error instanceof SyntaxError || error instanceof z.ZodError
+							? "response_parse_failure"
+							: "execution_failure",
+					detail: String(error),
+				});
+			}
+		};
+		const firstSearch = await showQuery();
 		const uncorrectedStats = [...stats];
 		const registered = await metadata.readRegistered(added.projectId);
 		const fixtureId = (locator: string) => metadata.fixtureOf(locator) ?? `outside-fixtures:${locator}`;
@@ -113,7 +133,17 @@ export function improvedAdapter(metadata: Metadata) {
 		const includedOf = (search: z.infer<typeof showData>) => [
 			...new Set(search.items.map((item) => fixtureId(item.resource.locator))),
 		];
-		const included = includedOf(firstSearch);
+		const observe = (result: z.infer<typeof showData>): SearchObservation => ({
+			scopeComplete: result.scopeComplete,
+			response: result,
+			items: result.items.map(({ resource, scopeApplied, excerpts }) => ({
+				fixtureId: fixtureId(resource.locator),
+				scopeApplied,
+				excerpts,
+			})),
+		});
+		const included = includedOf(firstScope);
+		const baselineRetrieved = firstSearch === undefined ? undefined : includedOf(firstSearch).includes(correctionId);
 		const byDecision = firstBuild.decisions.map(
 			(decision) => [fromResourceId(decision.resourceId), decision.relation] as const,
 		);
@@ -122,6 +152,19 @@ export function improvedAdapter(metadata: Metadata) {
 			firstBuild.decisionCount === firstBuild.decisions.length &&
 			firstBuild.storedCount === firstBuild.decisions.length &&
 			new Set(byDecision.map(([id]) => id)).size === byDecision.length;
+		const candidateIds = firstBuild.candidateResourceIds;
+		const explicitlyObserved = candidateIds?.map((id) => mapping.get(id));
+		const observedValid =
+			explicitlyObserved !== undefined &&
+			explicitlyObserved.length === firstBuild.candidateCount &&
+			new Set(explicitlyObserved).size === explicitlyObserved.length &&
+			explicitlyObserved.every((id) => id !== undefined);
+		const candidates = observedValid
+			? explicitlyObserved
+			: candidateIds === undefined && validCandidateList
+				? byDecision.map(([id]) => id)
+				: undefined;
+		const candidateSource = observedValid ? "observed" : candidates === undefined ? "unavailable" : "reconstructed";
 		const citations = firstBuild.decisions.flatMap((decision) =>
 			decision.evidence.map((item) => ({
 				fixtureId: item.status === "valid" ? fromResourceId(item.resourceId) : fromResourceId(decision.resourceId),
@@ -148,15 +191,25 @@ export function improvedAdapter(metadata: Metadata) {
 					expected: Override["state"],
 					expectedIncluded: boolean,
 				) => {
-					const search = await show();
+					const scope = await show();
+					const search = await showQuery();
 					const stored = await metadata.readRegistered(added.projectId);
 					const effectiveOverride =
 						stored.overrides.find((override) => override.resourceId === resourceId)?.state ?? "auto";
-					const includedNow = includedOf(search).includes(correctionId);
+					const includedNow = includedOf(scope).includes(correctionId);
+					const expectedSearch = step === "auto" ? baselineRetrieved : expectedIncluded;
+					const searchMatched =
+						search === undefined || expectedSearch === undefined
+							? undefined
+							: includedOf(search).includes(correctionId) === expectedSearch;
 					corrections.push({
 						step,
+						fixtureId: correctionId,
 						effectiveOverride,
 						included: includedNow,
+						storedScope: observe(scope),
+						...(search === undefined ? {} : { search: observe(search) }),
+						searchMatched,
 						passed: effectiveOverride === expected && includedNow === expectedIncluded,
 					});
 				};
@@ -191,10 +244,13 @@ export function improvedAdapter(metadata: Metadata) {
 			}),
 		);
 		return {
-			status: searchFailed ? "failed" : "complete",
-			...(validCandidateList ? { candidates: byDecision.map(([id]) => id) } : {}),
+			status: firstSearch === undefined ? "failed" : "complete",
+			candidates,
+			candidateSource,
 			relations: Object.fromEntries(byDecision),
 			included,
+			storedScope: observe(firstScope),
+			...(firstSearch === undefined ? {} : { search: observe(firstSearch) }),
 			citations,
 			...(resourceId !== undefined ? { corrections } : {}),
 			stats: {
@@ -206,8 +262,8 @@ export function improvedAdapter(metadata: Metadata) {
 			issues,
 			details: {
 				operations: raw,
-				candidateSource: validCandidateList ? "complete decision batch" : "unavailable",
-				scopeComplete: firstSearch.scopeComplete,
+				candidateSource,
+				scopeComplete: firstSearch?.scopeComplete,
 				correctionOperations: stats.slice(uncorrectedStats.length),
 			},
 		};
