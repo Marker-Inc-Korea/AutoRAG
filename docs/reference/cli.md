@@ -187,6 +187,14 @@ Shows the persisted source and chunk evidence attached to a search session, as r
 
 `--snapshot` works on one result (narrow with `--result <n>`) that cites up to three PDF pages; a chunk that spans pages counts each of them. Each page is tried in turn and the snapshot is written when exactly one verifies a cell (choose a page with `--page <n>` otherwise). For a page it reads the word boxes with `pdftotext -bbox` (Poppler), asks the vision model configured in `visualParse.extractor` which printed value answers the session's query, and highlights a cell only when the value, its row label and its column headers meet in exactly one cell of the PDF's own text layer. Otherwise the evidence is shown as usual and `snapshot` carries the reason (`pdftotext-unavailable`, `no-text-layer`, `vision-model-not-configured`, `geometry-mismatch`, `model-abstained`, `cell-unverified`, `ambiguous-cells`, ...). The SVG embeds the image of the whole page, cropped in view to the table. The exit code is the same with or without `--snapshot`.
 
+The vision model is the one in the `visualParse` block of the config file (see `--config`); `--snapshot` adds no setting of its own:
+
+```json
+{ "visualParse": { "extractor": { "kind": "vlm", "model": { "provider": "<provider>", "id": "<vision model>", "apiKeyEnv": "<ENV_VAR>" } } } }
+```
+
+Add `"baseUrl"` to `model` for an endpoint that is not in the model catalog. `<session>` is the session id that `autorag search --debug` prints.
+
 JSON output serializes `{sessionId, results:[...]}`; with `--snapshot` it adds `snapshot: {status: "written", path, region: {page, kind, boxPerMille}, value, rowLabel, columnLabel}` or `snapshot: {status: "skipped", reason, detail?}`. MCP clients normally use the `autorag.evidence` tool; this command stays available for terminal maintenance.
 
 ## memory
