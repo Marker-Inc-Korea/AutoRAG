@@ -1,36 +1,373 @@
 import { describe, expect, it } from "vitest";
-import { type CellProposal, locateCell } from "../../src/parser/cell-locator.ts";
+import { locateCell } from "../../src/parser/cell-locator.ts";
+import type { PageWords } from "../../src/parser/cell-words.ts";
 import { line, MONTHS_UNDER_YEARS, page, row } from "../fixtures/table-words.ts";
 
-function propose(value: string, identifiers: readonly string[], periods: readonly string[] = []): CellProposal {
-	return { value, identifiers, periods };
+type Case = [why: string, question: string, value: string, names: string[], expected: string, periods?: string[]];
+
+const NO = "cell-unverified";
+const TWO = "ambiguous-cells";
+
+function cases(table: PageWords, rows: Case[]): void {
+	it.each(rows)("%s", (_why, question, value, identifiers, expected, periods = []) => {
+		const located = locateCell(table, { value, identifiers, periods }, question);
+		expect(located.found ? `${located.columnLabel} | ${located.rowLabel}` : located.reason).toBe(expected);
+	});
 }
 
-const QUARTERS_UNDER_YEARS = page(
-	line(100, ["2025년", 225], ["2026년p", 400]),
-	line(112, ["3/4분기", 190], ["4/4분기", 260], ["1/4분기", 330], ["2/4분기", 400], ["3/4분기", 470]),
-	row(130, "출생아 수(명)", "65,039", "62,748", "68,100", "64,301", "66,902"),
-	row(144, "사망자 수(명)", "85,211", "92,709", "97,455", "84,113", "83,960"),
-);
+const BY_MEASURE = [
+	line(112, ["출생아 수", 260], ["사망자 수", 330]),
+	line(130, ["부산", 80], ["1,426", 260], ["2,310", 330]),
+	line(144, ["대전", 80], ["7,673", 260], ["7,702", 330]),
+];
+const TWO_MONTHS = [
+	line(112, ["7월", 260], ["8월", 330]),
+	line(130, ["첫째아", 80], ["62.1", 260], ["63.4", 330]),
+	line(144, ["둘째아", 80], ["30.2", 260], ["29.9", 330]),
+];
+const YEARS = line(112, ["2025년", 190], ["2026년", 260]);
+const SALES_AND_COSTS = [row(130, "매출", "17", "22"), row(144, "비용", "33", "44")];
+const first = ["첫째아"];
+const births = ["출생아 수"];
+const busan = ["부산", "출생아 수"];
 
-const MONTHS_WITH_ONE_DATED = page(
-	line(112, ["’25.11월", 190], ["12월", 260], ["’26.1월", 330], ["2월", 400]),
-	row(130, "지수", "117.20", "117.55", "117.91", "118.03"),
-	row(144, "전월비", "-0.3", "0.3", "0.3", "0.1"),
-);
+describe("locateCell periods", () => {
+	const quartersUnderYears = page(
+		line(100, ["2025년", 225], ["2026년p", 400]),
+		line(112, ["3/4분기", 190], ["4/4분기", 260], ["1/4분기", 330], ["2/4분기", 400], ["3/4분기", 470]),
+		row(130, "출생아 수(명)", "65,039", "62,748", "68,100", "64,301", "66,902"),
+		row(144, "사망자 수(명)", "85,211", "92,709", "97,455", "84,113", "83,960"),
+	);
+	const oneDatedMonth = page(
+		line(112, ["’25.11월", 190], ["12월", 260], ["’26.1월", 330], ["2월", 400]),
+		row(130, "지수", "117.20", "117.55", "117.91", "118.03"),
+		row(144, "전월비", "-0.3", "0.3", "0.3", "0.1"),
+	);
+	const yearBesideQuarters = page(
+		line(70, ["2025년 3/4분기 인구동향", 300]),
+		line(112, ["2025년", 190], ["2/4분기", 260], ["3/4분기", 330]),
+		row(130, "출생아 수", "254,341", "60,979", "65,039"),
+		row(144, "사망자 수", "358,400", "84,611", "85,211"),
+	);
+	cases(MONTHS_UNDER_YEARS, [
+		["follows the month the question names", "2026년 7월 첫째아는?", "63.4", first, "2026년p 7월 | 첫째아"],
+		["reads a year that spans one month", "2025년 9월 첫째아는?", "62.1", first, "2025년 9월 | 첫째아"],
+		["reads a year that heads a whole column", "2024년 첫째아는?", "61.0", first, "2024년 | 첫째아"],
+		["refuses another year", "2025년 9월 첫째아는?", "63.4", first, NO],
+		["refuses another month", "2026년 8월 첫째아는?", "63.4", first, NO],
+		["refuses a month cell for a whole year", "2026년 첫째아는?", "63.4", first, NO],
+		["checks the question's period, not the proposal's", "2025년 9월 첫째아는?", "63.4", first, NO, ["2026년 9월"]],
+		["else uses the proposal's period", "첫째아 구성비는?", "63.4", first, "2026년p 9월 | 첫째아", ["2026년 9월"]],
+	]);
+	cases(quartersUnderYears, [
+		["groups quarters by year", "2025년 4/4분기 출생아 수는?", "62,748", births, "2025년 4/4분기 | 출생아 수(명)"],
+		["refuses the same quarter of another year", "2025년 3/4분기 출생아 수는?", "66,902", births, NO],
+		["reads a year that follows a quarter", "출생아 수 Q3 2025?", "65,039", births, "2025년 3/4분기 | 출생아 수(명)"],
+		["keeps that year against the proposal's", "출생아 수 Q3 2025?", "66,902", births, NO, ["2026년 3/4분기"]],
+	]);
+	cases(oneDatedMonth, [
+		["carries a dated month's year to the months after it", "2025년 12월 지수는?", "117.55", ["지수"], "12월 | 지수"],
+		["and not the next dated month's year", "2026년 12월 지수는?", "117.55", ["지수"], NO],
+	]);
+	cases(page(line(70, ["2025년 시도별 인구동태", 300]), ...BY_MEASURE), [
+		["takes the caption's year without a header's", "2025년 부산 출생아 수는?", "1,426", busan, "출생아 수 | 부산"],
+		["refuses another year than the caption's", "2024년 부산 출생아 수는?", "1,426", busan, NO],
+	]);
+	cases(page(...BY_MEASURE), [
+		["verifies an undated table for an undated question", "부산 출생아 수는?", "1,426", busan, "출생아 수 | 부산"],
+		["needs printed evidence for a year the question states", "2025년 부산 출생아 수는?", "1,426", busan, NO],
+	]);
+	cases(yearBesideQuarters, [
+		["lends the caption's year to a quarter", "2025년 3/4분기 출생아 수는?", "65,039", births, "3/4분기 | 출생아 수"],
+		["reads a year column beside quarters as the whole year", "2025년 3/4분기 출생아 수는?", "254,341", births, NO],
+	]);
+});
 
-const GROUPED_ROWS = page(
-	line(112, ["’22→’23년", 260], ["’23→’24년", 330]),
-	line(130, ["상향이동", 40], ["1분위", 110], ["30.0", 260], ["31.0", 330]),
-	line(144, ["2분위", 110], ["20.5", 260], ["21.5", 330]),
-	line(158, ["하향이동", 40], ["2분위", 110], ["20.5", 260], ["13.5", 330]),
-	line(172, ["3분위", 110], ["15.5", 260], ["16.5", 330]),
-);
+describe("locateCell names", () => {
+	const rates = page(
+		line(112, ["등락률", 190], ["기여도", 260]),
+		row(130, "교통", "5.9", "0.61"),
+		row(144, "식료품", "2.1", "0.33"),
+	);
+	const noted = page(
+		YEARS,
+		row(130, "매출 (순)", "17", "22"),
+		row(144, "매출 (총)", "33", "44"),
+		row(158, "비용 합계", "5", "6"),
+	);
+	const marked = page(
+		line(112, ["외국인·귀화자", 260], ["한국인", 400]),
+		line(118, ["2024", 190], ["2025", 260], ["2024", 330], ["2025", 400]),
+		row(136, "(석유류)", "4.3", "5.1", "1.8", "1.9"),
+		row(150, "20~24세", "4.4", "5.2", "1.7", "2.0"),
+	);
+	const oil = "외국인·귀화자 중 석유류의 2025년 비중은?";
+	const dotted = ["(석유류)", "외국인ㆍ귀화자2)"];
+	cases(MONTHS_UNDER_YEARS, [
+		["refuses a value from another row than the one named", "2026년 9월 둘째아는?", "63.4", ["둘째아"], NO],
+		["refuses a proposal without names", "2026년 9월 첫째아는?", "63.4", [], NO],
+		["refuses a name that is only a bracketed mark", "2026년 9월 첫째아는?", "63.4", ["(A)"], NO],
+		["refuses a value the named cell does not print", "2026년 9월 첫째아는?", "99.9", first, NO],
+	]);
+	cases(page(YEARS, row(130, "계", "10.0", "20.0"), row(144, "누계", "11.0", "12.0")), [
+		["takes a name as whole words of a label", "2025년 계는?", "10.0", ["계"], "2025년 | 계"],
+		["so a total does not name a running total", "2025년 계는?", "11.0", ["계"], NO],
+	]);
+	cases(rates, [
+		["verifies with a name on row and column", "교통 등락률은?", "5.9", ["교통", "등락률"], "등락률 | 교통"],
+		["refuses a cell without a name or period on its column", "교통은?", "5.9", ["교통"], NO],
+		["refuses a cell without a name or period on its row", "등락률은?", "5.9", ["등락률"], NO],
+	]);
+	cases(noted, [
+		["keeps a bracketed qualifier the label prints", "2025년 총매출은?", "33", ["매출 (총)"], "2025년 | 매출 (총)"],
+		["and refuses the row with another qualifier", "2025년 총매출은?", "17", ["매출 (총)"], NO],
+		["lets a name carry a note the label omits", "2025년 비용 합계는?", "5", ["비용 합계 (B)"], "2025년 | 비용 합계"],
+	]);
+	cases(marked, [
+		["ignores brackets, footnote marks, dot variants", oil, "5.1", dotted, "외국인·귀화자 2025 | (석유류)", ["2025"]],
+		["refuses the other header under the same year", oil, "5.1", ["(석유류)", "한국인3)"], NO, ["2025"]],
+	]);
+	cases(page(line(70, ["출산 순위별 구성비", 300]), ...TWO_MONTHS), [
+		["finds a name in the caption", "8월 첫째아 구성비는?", "63.4", ["첫째아", "구성비"], "8월 | 첫째아"],
+		["refuses a name printed nowhere", "8월 첫째아 사망률은?", "63.4", ["첫째아", "사망률"], NO],
+	]);
+	cases(page(line(98, ["사망자", 80], ["358", 260], ["363", 330]), ...TWO_MONTHS), [
+		["does not look for a name in a table printed above", "8월 첫째아 사망자는?", "63.4", ["첫째아", "사망자"], NO],
+	]);
+});
 
-describe("locateCell", () => {
-	it("returns the cell, row, column and table boxes of the one matching cell", () => {
-		const located = locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["첫째아"]), "2026년 9월 첫째아 구성비는?");
-		expect(located).toEqual({
+describe("locateCell lets the question pick and the value confirm", () => {
+	const changes = page(
+		line(100, ["2025년", 225], ["2026년", 365]),
+		line(112, ["등락률", 190], ["기여도", 260], ["등락률", 330], ["기여도", 400]),
+		row(130, "매출", "17", "22", "18", "23"),
+		row(144, "비용", "33", "44", "34", "45"),
+	);
+	const regions = page(line(100, ["수익", 225]), line(112, ["동부", 190], ["서부", 260]), ...SALES_AND_COSTS);
+	const running = page(
+		line(100, ["2025년", 190], ["2025년", 260], ["2025년", 330]),
+		line(112, ["누계", 260], ["전년비", 330]),
+		row(130, "매출", "17", "12", "1.5"),
+		row(144, "비용", "33", "21", "2.5"),
+	);
+	const twoTables = page(
+		YEARS,
+		...SALES_AND_COSTS,
+		line(312, ["2025년", 190], ["2026년", 260]),
+		row(330, "매출", "72", "73"),
+	);
+	const twinRows = page(
+		line(112, ["등락률", 190], ["기여도", 260]),
+		row(130, "전년동월비", "2.9", "0.61"),
+		row(144, "전년동월비", "2.9", "0.33"),
+	);
+	const valueTwice = page(
+		line(98, ["구성비", 295]),
+		line(112, ["남자", 260], ["여자", 330]),
+		line(130, ["첫째아", 80], ["63.4", 260], ["63.4", 330]),
+		line(144, ["둘째아", 80], ["30.2", 260], ["29.9", 330]),
+	);
+	const grouped = page(
+		line(112, ["’22→’23년", 260], ["’23→’24년", 330]),
+		line(130, ["상향이동", 40], ["1분위", 110], ["30.0", 260], ["31.0", 330]),
+		line(144, ["2분위", 110], ["20.5", 260], ["21.5", 330]),
+		line(158, ["하향이동", 40], ["2분위", 110], ["20.5", 260], ["13.5", 330]),
+		line(172, ["3분위", 110], ["15.5", 260], ["16.5", 330]),
+	);
+	const blocksWithAnEmptyRow = page(
+		line(112, ["’22→’23년", 260], ["’23→’24년", 330]),
+		line(130, ["소득이동", 40], ["4분위", 110], ["34.0", 260], ["32.4", 330]),
+		line(144, ["5분위", 110], ["14.1", 260], ["13.5", 330]),
+		line(158, ["상향이동", 40], ["4분위", 110], ["10.5", 260], ["10.3", 330]),
+		line(172, ["5분위", 110], ["-", 260]),
+		line(186, ["하향이동", 40], ["4분위", 110], ["23.5", 260], ["22.2", 330]),
+		line(200, ["5분위", 110], ["14.1", 260], ["13.5", 330]),
+	);
+	const growth = ["매출", "등락률"];
+	const revenue = ["매출", "수익"];
+	const down = ["하향이동", "2분위"];
+	const was = "’22→’23년";
+	cases(changes, [
+		["verifies the cell the question prints", "2025년 매출 등락률은?", "17", growth, "2025년 등락률 | 매출"],
+		["trusts the names when it prints no label", "Sales growth in 2025?", "17", growth, "2025년 등락률 | 매출"],
+		["refuses a row when the question prints another", "2025년 비용 등락률은?", "17", growth, NO],
+		["refuses a column when the question prints another", "2025년 매출 기여도는?", "17", growth, NO],
+	]);
+	cases(regions, [
+		["abstains between columns the question does not tell apart", "매출 수익은?", "17", revenue, TWO],
+		["takes the column the question prints", "동부 매출 수익은?", "17", revenue, "수익 동부 | 매출"],
+		["refuses a value from the other column", "동부 매출 수익은?", "22", revenue, NO],
+	]);
+	cases(running, [
+		["prefers the header the question states whole", "2025년 매출은?", "17", ["매출"], "2025년 | 매출"],
+		["takes the qualified header when printed", "2025년 매출 누계는?", "12", ["매출"], "2025년 누계 | 매출"],
+		["refuses the qualified header's value otherwise", "2025년 매출은?", "12", ["매출"], NO],
+	]);
+	cases(twoTables, [["abstains when a second table prints the same labels", "2025년 매출은?", "17", ["매출"], TWO]]);
+	cases(valueTwice, [
+		["abstains when the value stands under both columns", "첫째아 구성비는?", "63.4", ["첫째아", "구성비"], TWO],
+		["takes the one it prints", "여자 첫째아 구성비는?", "63.4", ["첫째아", "여자"], "구성비 여자 | 첫째아"],
+	]);
+	cases(twinRows, [
+		["refuses twin rows the names cannot tell apart", "전년동월비 등락률은?", "2.9", ["전년동월비", "등락률"], NO],
+	]);
+	cases(grouped, [
+		["takes a repeated label by its group", `${was} 하향이동 2분위는?`, "20.5", down, `${was} | 하향이동 2분위`],
+		["and not when only the proposal names the group", `${was} 2분위는?`, "20.5", down, NO],
+		["nor under another period", "’23→’24년 하향이동 2분위는?", "20.5", down, NO],
+		["gives a row the group above it", `${was} 하향이동 3분위는?`, "15.5", ["3분위"], `${was} | 하향이동 3분위`],
+		["and not another group", `${was} 상향이동 3분위는?`, "15.5", ["상향이동", "3분위"], NO],
+	]);
+	cases(blocksWithAnEmptyRow, [
+		["compares a twin below a row of empty marks", "’23→’24년 5분위는?", "13.5", ["5분위"], NO],
+		["takes that twin by its group", "’23→’24년 하향이동 5분위는?", "13.5", ["5분위"], "’23→’24년 | 하향이동 5분위"],
+	]);
+});
+
+describe("locateCell row labels", () => {
+	const letterSpaced = page(
+		line(112, ["2025년", 260], ["2026년", 330]),
+		line(130, ["부", 70], ["산", 95], ["1,390", 260], ["1,426", 330]),
+		line(144, ["울", 70], ["산", 95], ["1,201", 260], ["1,426", 330]),
+		line(158, ["대", 70], ["전", 95], ["7,673", 260], ["7,702", 330]),
+	);
+	const stacked = page(
+		line(112, ["2025년", 260], ["2026년", 330]),
+		line(130, ["남", 40], ["25-29세", 110], ["25.0", 260], ["26.3", 330]),
+		line(144, ["자", 40], ["30-34세", 110], ["53.6", 260], ["57.1", 330]),
+		line(158, ["35-39세", 110], ["29.2", 260], ["30.9", 330]),
+		line(172, ["여", 40], ["25-29세", 110], ["44.3", 260], ["47.3", 330]),
+		line(186, ["자", 40], ["30-34세", 110], ["57.6", 260], ["61.2", 330]),
+		line(200, ["35-39세", 110], ["21.1", 260], ["22.6", 330]),
+	);
+	const oneSyllableOnTop = page(
+		line(130, ["남", 40], ["25-29세", 110], ["25.0", 260], ["26.3", 330]),
+		line(144, ["30-34세", 110], ["53.6", 260], ["57.1", 330]),
+	);
+	const footnoted = page(
+		line(112, ["2025년", 260], ["2026년", 330]),
+		line(130, ["계 1)", 80], ["100.0", 260], ["100.1", 330]),
+		line(144, ["첫째아 *", 80], ["62.4", 260], ["63.4", 330]),
+	);
+	const ranges = page(
+		line(112, ["2024년", 190], ["2025년", 260], ["2026년", 330]),
+		row(130, "30 - 34세", "48.3", "53.6", "-"),
+		row(144, "35 - 39세", "26.7", "30.9", "30.8"),
+	);
+	const touching = page(
+		line(112, ["2025", 250], ["년", 265], ["2026", 320], ["년", 335], ["p", 342.5]),
+		line(130, ["20~24", 70], ["세", 87.5], ["4.3", 260], ["5.1", 330]),
+	);
+	const cities = (seoul: string, seoulX: number) =>
+		page(
+			line(112, ["2025년", 260], ["2026년", 330]),
+			line(130, [seoul, seoulX], ["9,120", 260], ["9,300", 330]),
+			line(144, ["대전", 80], ["1,390", 260], ["1,426", 330]),
+		);
+	const men = ["남자", "35-39세"];
+	cases(letterSpaced, [
+		["joins the letter-spaced syllables of a label", "2026년 부산은?", "1,426", ["부산"], "2026년 | 부 산"],
+		["and tells such rows apart", "2026년 대전은?", "1,426", ["대전"], NO],
+	]);
+	cases(stacked, [
+		["reads a label stacked a syllable a row", "2026년 남자 35-39세는?", "30.9", men, "2026년 | 남자 35-39세"],
+		["and keeps the groups apart", "2026년 여자 35-39세는?", "30.9", ["여자", "35-39세"], NO],
+	]);
+	cases(oneSyllableOnTop, [
+		["does not look above the table for a stacked label", "30-34세는?", "57.1", ["30-34세"], NO],
+	]);
+	cases(footnoted, [
+		["leaves a footnote mark out of a label", "2026년 첫째아는?", "63.4", first, "2026년 | 첫째아"],
+		["also a numbered one", "2026년 계는?", "100.1", ["계"], "2026년 | 계"],
+	]);
+	cases(ranges, [
+		["reads a dash between numbers into the label", "2025년 35-39세는?", "30.9", ["35 - 39세"], "2025년 | 35 - 39세"],
+		["and a lone dash as an empty cell", "2025년 30-34세는?", "53.6", ["30 - 34세"], "2025년 | 30 - 34세"],
+		["so the rows stay apart", "2025년 30-34세는?", "30.9", ["30 - 34세"], NO],
+	]);
+	cases(touching, [
+		["writes words that touch on the page as one word", "2026년 20~24세는?", "5.1", ["20~24세"], "2026년p | 20~24세"],
+	]);
+	cases(cities("서울특별시", 80), [
+		["needs the name on the row's own line", "2026년 서울특별시는?", "1,426", ["서울특별시"], NO],
+	]);
+	cases(cities("서울", 79), [
+		["takes labels at the same indent as siblings", "2026년 대전은?", "1,426", ["대전"], "2026년 | 대전"],
+	]);
+});
+
+describe("locateCell table structure", () => {
+	const dense = page(
+		line(112, ["7월", 260], ["8월", 283]),
+		line(130, ["첫째아", 80], ["62.1", 260], ["63.4", 283]),
+		line(144, ["둘째아", 80], ["30.2", 260], ["29.9", 283]),
+	);
+	const smallType = (text: string, x0: number, x1: number) => ({ text, x0, y0: 141, x1, y1: 147 });
+	const smallRow = [smallType("둘째아", 230, 248), smallType("30.2", 252, 264), smallType("29.9", 324, 336)];
+	const prose = ["전월보다", "1.3", "0.4", "포인트", "올라", "가장", "높다"].map((word, at): [string, number] => [
+		word,
+		80 + 45 * at,
+	]);
+	const withProse = page(...TWO_MONTHS, line(170, ...prose), line(800, ["-", 280], ["7", 297], ["-", 314]));
+	const shifted = page(line(98, ["2026년", 270]), line(112, ["7월", 235], ["8월", 305]), ...TWO_MONTHS.slice(1));
+	const spaced = page(line(112, ["출생아", 250], ["수", 276], ["사망자", 320], ["수", 346]), ...BY_MEASURE.slice(1));
+	const titled = page(line(84, ["[표", 250], ["4]", 268], ["출산 순위별 구성비", 340]), [...MONTHS_UNDER_YEARS.words]);
+	const fiveMonths = [
+		line(112, ["5월", 190], ["6월", 260], ["7월", 330], ["8월", 400], ["9월", 470]),
+		row(130, "첫째아", "61.0", "62.1", "63.4", "62.8", "63.9"),
+		row(144, "둘째아", "31.0", "30.2", "29.9", "30.1", "29.8"),
+	];
+	const threeYears = page(line(100, ["2024년", 225], ["2025년", 330], ["2026년", 435]), ...fiveMonths);
+	const august: Case = ["reads the table under it", "8월 첫째아는?", "63.4", first, "8월 | 첫째아"];
+	cases(page(YEARS, ...SALES_AND_COSTS, row(700, "이익", "88", "99")), [
+		["reads a row inside the table", "2025년 비용은?", "33", ["비용"], "2025년 | 비용"],
+		["ends the table at a gap of several lines", "2025년 이익은?", "88", ["이익"], NO],
+	]);
+	cases(dense, [august, ["keeps close columns apart", "7월 첫째아는?", "63.4", first, NO]]);
+	cases(page(...TWO_MONTHS.slice(0, 2), smallRow), [
+		["measures a word gap in the type size of its line", "7월 둘째아는?", "30.2", ["둘째아"], "7월 | 첫째아 둘째아"],
+	]);
+	cases(withProse, [
+		august,
+		["does not take a sentence that quotes numbers for a row", "8월 전월보다는?", "0.4", ["전월보다"], NO],
+		["nor a page number", "8월 첫째아는?", "7", first, NO],
+	]);
+	cases(page(line(112, ["7월", 281], ["8월", 351]), ...TWO_MONTHS.slice(1)), [
+		august,
+		["lets an off-centre header head only its own column", "7월 첫째아는?", "63.4", first, NO],
+	]);
+	cases(shifted, [
+		["centres a spanning header on those below", "2026년 8월 첫째아는?", "63.4", first, "2026년 8월 | 첫째아"],
+		["so its year is checked", "2025년 8월 첫째아는?", "63.4", first, NO],
+	]);
+	cases(spaced, [
+		["reads Hangul words set a little apart as one header", "부산 출생아 수는?", "1,426", busan, "출생아 수 | 부산"],
+		["and keeps the two headers apart", "부산 사망자 수는?", "1,426", ["부산", "사망자 수"], NO],
+	]);
+	describe.each([
+		["the last row of a table above", line(98, ["사망자", 80], ["358", 260], ["363", 330])],
+		["a bracketed unit note", line(98, ["(단위: 2025년=100)", 330])],
+		["a line over a column it does not head", line(98, ["2025년 인구동향 출산 순위별 구성비", 250])],
+		["a line several line heights above", line(70, ["2025년", 330])],
+	])("with the header ending at %s", (_why, above) => {
+		cases(page(above, ...TWO_MONTHS), [august]);
+	});
+	cases(titled, [
+		["ends the header where a column has two cells", "2025년 9월 첫째아는?", "62.1", first, "2025년 9월 | 첫째아"],
+	]);
+	cases(page(line(100, ["2026년", 330]), ...fiveMonths), [
+		["widens a centred header to the table edge", "2026년 5월 첫째아는?", "61.0", first, "2026년 5월 | 첫째아"],
+	]);
+	cases(threeYears, [
+		["widens a header beside others", "2024년 6월 첫째아는?", "62.1", first, "2024년 6월 | 첫째아"],
+		["never over a column another header heads", "2025년 6월 첫째아는?", "62.1", first, NO],
+	]);
+});
+
+describe("locateCell boxes", () => {
+	it("returns the cell, row, column and table boxes with the labels and the printed value", () => {
+		const proposal = { value: "63.4", identifiers: first, periods: [] };
+		expect(locateCell(MONTHS_UNDER_YEARS, proposal, "2026년 9월 첫째아는?")).toEqual({
 			found: true,
 			cell: { x0: 457, y0: 121, x1: 483, y1: 137 },
 			row: { x0: 65, y0: 121, x1: 480, y1: 137 },
@@ -42,275 +379,6 @@ describe("locateCell", () => {
 		});
 	});
 
-	it("follows the month the question names when the same value is printed under two months", () => {
-		const july = locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["첫째아"]), "2026년 7월 첫째아 구성비는?");
-		expect(july.found && july.columnLabel).toBe("2026년p 7월");
-		expect(july.found && july.cell.x0).toBe(317);
-	});
-
-	it("reads a year that spans one month or a whole merged column", () => {
-		const september = locateCell(MONTHS_UNDER_YEARS, propose("62.1", ["첫째아"]), "2025년 9월 첫째아 구성비는?");
-		const wholeYear = locateCell(MONTHS_UNDER_YEARS, propose("61.0", ["첫째아"]), "2024년 첫째아 구성비는?");
-		expect(september.found && september.columnLabel).toBe("2025년 9월");
-		expect(wholeYear.found && wholeYear.columnLabel).toBe("2024년");
-	});
-
-	it("abstains when the question's period is not the period of the cell", () => {
-		const otherYear = locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["첫째아"]), "2025년 9월 첫째아 구성비는?");
-		const otherMonth = locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["첫째아"]), "2026년 8월 첫째아 구성비는?");
-		const yearOnly = locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["첫째아"]), "2026년 첫째아 구성비는?");
-		expect(otherYear).toEqual({ found: false, reason: "cell-unverified" });
-		expect(otherMonth).toEqual({ found: false, reason: "cell-unverified" });
-		expect(yearOnly).toEqual({ found: false, reason: "cell-unverified" });
-	});
-
-	it("checks the question's own period, not the period the proposal claims", () => {
-		const proposal = propose("63.4", ["첫째아"], ["2026년 9월"]);
-		expect(locateCell(MONTHS_UNDER_YEARS, proposal, "2025년 9월 첫째아 구성비는?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("uses the proposal's period only when the question states none", () => {
-		const located = locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["첫째아"], ["2026년 9월"]), "첫째아 구성비는?");
-		expect(located.found && located.columnLabel).toBe("2026년p 9월");
-	});
-
-	it("abstains when the value sits in another row than the one named", () => {
-		expect(locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["둘째아"]), "2026년 9월 둘째아 구성비는?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("takes a name only as whole words of a label, so a total does not name a running total", () => {
-		const totals = page(
-			line(112, ["2025년", 190], ["2026년", 260]),
-			row(130, "계", "10.0", "20.0"),
-			row(144, "누계", "11.0", "12.0"),
-		);
-		const total = locateCell(totals, propose("10.0", ["계"]), "2025년 계는?");
-		expect(total.found && total.rowLabel).toBe("계");
-		expect(locateCell(totals, propose("11.0", ["계"]), "2025년 계는?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("refuses a row or column the question does not print when it prints another one of the table", () => {
-		const table = page(
-			line(100, ["2025년", 225], ["2026년", 365]),
-			line(112, ["등락률", 190], ["기여도", 260], ["등락률", 330], ["기여도", 400]),
-			row(130, "매출", "17", "22", "18", "23"),
-			row(144, "비용", "33", "44", "34", "45"),
-		);
-		const sales = locateCell(table, propose("17", ["매출", "등락률"]), "2025년 매출 등락률은?");
-		expect(sales.found && [sales.rowLabel, sales.columnLabel]).toEqual(["매출", "2025년 등락률"]);
-		const translated = locateCell(table, propose("17", ["매출", "등락률"]), "What was the sales growth in 2025?");
-		expect(translated.found && translated.rowLabel).toBe("매출");
-		for (const question of ["2025년 비용 등락률은?", "2025년 매출 기여도는?"]) {
-			expect(locateCell(table, propose("17", ["매출", "등락률"]), question)).toEqual({
-				found: false,
-				reason: "cell-unverified",
-			});
-		}
-	});
-
-	it("lets the names and the question pick the cell, and the value only confirm it", () => {
-		const regions = page(
-			line(100, ["수익", 225]),
-			line(112, ["동부", 190], ["서부", 260]),
-			row(130, "매출", "17", "22"),
-			row(144, "비용", "33", "44"),
-		);
-		expect(locateCell(regions, propose("17", ["매출", "수익"]), "매출 수익은?")).toEqual({
-			found: false,
-			reason: "ambiguous-cells",
-		});
-		const east = locateCell(regions, propose("17", ["매출", "수익"]), "동부 매출 수익은?");
-		expect(east.found && east.columnLabel).toBe("수익 동부");
-		expect(locateCell(regions, propose("22", ["매출", "수익"]), "동부 매출 수익은?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("prefers the header the question states whole to one that adds a word the question lacks", () => {
-		const table = page(
-			line(100, ["2025년", 190], ["2025년", 260], ["2025년", 330]),
-			line(112, ["누계", 260], ["전년비", 330]),
-			row(130, "매출", "17", "12", "1.5"),
-			row(144, "비용", "33", "21", "2.5"),
-		);
-		const whole = locateCell(table, propose("17", ["매출"]), "2025년 매출은?");
-		expect(whole.found && whole.columnLabel).toBe("2025년");
-		const running = locateCell(table, propose("12", ["매출"]), "2025년 매출 누계는?");
-		expect(running.found && running.columnLabel).toBe("2025년 누계");
-		expect(locateCell(table, propose("12", ["매출"]), "2025년 매출은?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("abstains when a second table on the page prints the same row under the same header", () => {
-		const twice = page(
-			line(112, ["2025년", 190], ["2026년", 260]),
-			row(130, "매출", "17", "22"),
-			row(144, "비용", "33", "44"),
-			line(312, ["2025년", 190], ["2026년", 260]),
-			row(330, "매출", "72", "73"),
-			row(344, "비용", "83", "84"),
-		);
-		expect(locateCell(twice, propose("17", ["매출"]), "2025년 매출은?")).toEqual({
-			found: false,
-			reason: "ambiguous-cells",
-		});
-	});
-
-	it("lets a name drop its bracketed note, but not stand for a label with another note", () => {
-		const table = page(
-			line(112, ["2025년", 190], ["2026년", 260]),
-			row(130, "매출 (순)", "17", "22"),
-			row(144, "매출 (총)", "33", "44"),
-			row(158, "비용 합계", "5", "6"),
-		);
-		const gross = locateCell(table, propose("33", ["매출 (총)"]), "2025년 총매출은?");
-		expect(gross.found && gross.rowLabel).toBe("매출 (총)");
-		const noted = locateCell(table, propose("5", ["비용 합계 (B)"]), "2025년 비용 합계는?");
-		expect(noted.found && noted.rowLabel).toBe("비용 합계");
-		expect(locateCell(table, propose("17", ["매출 (총)"]), "2025년 총매출은?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("abstains without identifiers, and when no table row prints the value", () => {
-		const question = "2026년 9월 첫째아 구성비는?";
-		expect(locateCell(MONTHS_UNDER_YEARS, propose("63.4", []), question)).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-		expect(locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["(A)"]), question)).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-		expect(locateCell(MONTHS_UNDER_YEARS, propose("99.9", ["첫째아"]), question)).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("needs a name or period on both the row and the column", () => {
-		const table = page(
-			line(112, ["등락률", 190], ["기여도", 260]),
-			row(130, "교통", "5.9", "0.61"),
-			row(144, "식료품", "2.1", "0.33"),
-		);
-		expect(locateCell(table, propose("5.9", ["교통", "등락률"]), "교통 등락률은?").found).toBe(true);
-		expect(locateCell(table, propose("5.9", ["교통"]), "교통은?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-		expect(locateCell(table, propose("5.9", ["등락률"]), "등락률은?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("groups quarter columns under the year centred over them", () => {
-		const located = locateCell(QUARTERS_UNDER_YEARS, propose("62,748", ["출생아 수"]), "2025년 4/4분기 출생아 수는?");
-		expect(located.found && located.columnLabel).toBe("2025년 4/4분기");
-		expect(located.found && located.rowLabel).toBe("출생아 수(명)");
-		const otherYear = locateCell(
-			QUARTERS_UNDER_YEARS,
-			propose("66,902", ["출생아 수"]),
-			"2025년 3/4분기 출생아 수는?",
-		);
-		expect(otherYear).toEqual({ found: false, reason: "cell-unverified" });
-	});
-
-	it("reads the question's year when it follows a quarter, and refuses the proposal's other year", () => {
-		const asked = "출생아 수 Q3 2025?";
-		const located = locateCell(QUARTERS_UNDER_YEARS, propose("65,039", ["출생아 수"]), asked);
-		expect(located.found && located.columnLabel).toBe("2025년 3/4분기");
-		expect(locateCell(QUARTERS_UNDER_YEARS, propose("66,902", ["출생아 수"], ["2026년 3/4분기"]), asked)).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("carries the year of a dated month to the bare months on its right", () => {
-		const december = locateCell(MONTHS_WITH_ONE_DATED, propose("117.55", ["지수"]), "2025년 12월 지수는?");
-		expect(december.found && december.cell.x0).toBe(242);
-		expect(locateCell(MONTHS_WITH_ONE_DATED, propose("117.55", ["지수"]), "2026년 12월 지수는?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("abstains when two rows share a value, a column and a label the names cannot tell apart", () => {
-		const table = page(
-			line(112, ["등락률", 190], ["기여도", 260]),
-			row(130, "전년동월비", "2.9", "0.61"),
-			row(144, "전년동월비", "2.9", "0.33"),
-		);
-		expect(locateCell(table, propose("2.9", ["전년동월비", "등락률"]), "전년동월비 등락률은?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("takes a repeated row label only when the question names its group", () => {
-		const proposal = propose("20.5", ["하향이동", "2분위"]);
-		const named = locateCell(GROUPED_ROWS, proposal, "’22→’23년 하향이동 2분위의 이동 비율은?");
-		expect(named.found && named.rowLabel).toBe("하향이동 2분위");
-		expect(named.found && named.cell.y0).toBe(151);
-		expect(locateCell(GROUPED_ROWS, proposal, "’22→’23년 2분위의 이동 비율은?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-		expect(locateCell(GROUPED_ROWS, proposal, "’23→’24년 하향이동 2분위의 이동 비율은?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("gives a row the group label printed above it", () => {
-		const located = locateCell(GROUPED_ROWS, propose("15.5", ["하향이동", "3분위"]), "’22→’23년 하향이동 3분위는?");
-		expect(located.found && located.rowLabel).toBe("하향이동 3분위");
-		expect(locateCell(GROUPED_ROWS, propose("15.5", ["상향이동", "3분위"]), "’22→’23년 상향이동 3분위는?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-});
-
-describe("locateCell on tight and broken tables", () => {
-	const BLOCKS_WITH_AN_EMPTY_ROW = page(
-		line(112, ["’22→’23년", 260], ["’23→’24년", 330]),
-		line(130, ["소득이동", 40], ["4분위", 110], ["34.0", 260], ["32.4", 330]),
-		line(144, ["5분위", 110], ["14.1", 260], ["13.5", 330]),
-		line(158, ["상향이동", 40], ["4분위", 110], ["10.5", 260], ["10.3", 330]),
-		line(172, ["5분위", 110], ["-", 260]),
-		line(186, ["하향이동", 40], ["4분위", 110], ["23.5", 260], ["22.2", 330]),
-		line(200, ["5분위", 110], ["14.1", 260], ["13.5", 330]),
-	);
-
-	it("keeps a row of empty marks in the table so the same row below it is still compared", () => {
-		const proposal = propose("13.5", ["5분위"], ["’23→’24년"]);
-		expect(locateCell(BLOCKS_WITH_AN_EMPTY_ROW, proposal, "’23→’24년 5분위의 이동 비율은?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-		const named = locateCell(BLOCKS_WITH_AN_EMPTY_ROW, proposal, "’23→’24년 하향이동 5분위의 이동 비율은?");
-		expect(named.found && [named.rowLabel, named.columnLabel, named.cell.y0]).toEqual([
-			"하향이동 5분위",
-			"’23→’24년",
-			193,
-		]);
-	});
-
 	it("stops the cell box half-way to the neighbouring rows and columns", () => {
 		const tight = page(
 			line(112, ["2025년", 190], ["2026년", 240]),
@@ -318,319 +386,7 @@ describe("locateCell on tight and broken tables", () => {
 			line(143, ["여자", 80], ["300,000.0", 190], ["400,000.0", 240]),
 			line(156, ["합계", 80], ["400,000.0", 190], ["600,000.0", 240]),
 		);
-		const located = locateCell(tight, propose("300,000.0", ["여자"]), "2025년 여자는?");
+		const located = locateCell(tight, { value: "300,000.0", identifiers: ["여자"], periods: [] }, "2025년 여자는?");
 		expect(located.found && located.cell).toEqual({ x0: 164.5, y0: 136.5, x1: 215, y1: 149.5 });
-	});
-
-	it("reads a dash set tight between two numbers as part of the row label, not as an empty cell", () => {
-		const ages = page(
-			line(112, ["2024년", 190], ["2025년", 260], ["2026년", 330]),
-			row(130, "30 - 34세", "48.3", "53.6", "-"),
-			row(144, "35 - 39세", "26.7", "30.9", "30.8"),
-		);
-		const located = locateCell(ages, propose("30.9", ["35 - 39세"]), "2025년 35-39세 혼인율은?");
-		expect(located.found && [located.rowLabel, located.columnLabel]).toEqual(["35 - 39세", "2025년"]);
-		expect(locateCell(ages, propose("30.9", ["30 - 34세"]), "2025년 30-34세 혼인율은?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-		const besideEmpty = locateCell(ages, propose("53.6", ["30 - 34세"]), "2025년 30-34세 혼인율은?");
-		expect(besideEmpty.found && besideEmpty.cell.x1).toBe(273);
-	});
-
-	it("ends the header at a line that gives one column two cells, such as a title", () => {
-		const titled = {
-			...MONTHS_UNDER_YEARS,
-			words: [...line(84, ["[표", 250], ["4]", 268], ["출산 순위별 구성비", 340]), ...MONTHS_UNDER_YEARS.words],
-		};
-		const located = locateCell(titled, propose("62.1", ["첫째아"]), "2025년 9월 첫째아 구성비는?");
-		expect(located.found && located.columnLabel).toBe("2025년 9월");
-	});
-
-	it("writes words that touch on the page as one word in the labels", () => {
-		const touching = page(
-			line(112, ["2025", 250], ["년", 265], ["2026", 320], ["년", 335], ["p", 342.5]),
-			line(130, ["20~24", 70], ["세", 87.5], ["4.3", 260], ["5.1", 330]),
-		);
-		const located = locateCell(touching, propose("5.1", ["20~24세"]), "2026년 20~24세 비중은?");
-		expect(located.found && [located.rowLabel, located.columnLabel]).toEqual(["20~24세", "2026년p"]);
-	});
-
-	it("compares a name without the brackets or footnote mark the model copied with it", () => {
-		const table = page(
-			line(112, ["외국인·귀화자", 260], ["한국인", 400]),
-			line(118, ["2024", 190], ["2025", 260], ["2024", 330], ["2025", 400]),
-			row(136, "(석유류)", "4.3", "5.1", "1.8", "1.9"),
-			row(150, "20~24세", "4.4", "5.2", "1.7", "2.0"),
-		);
-		const question = "외국인·귀화자 중 석유류의 2025년 비중은?";
-		const located = locateCell(table, propose("5.1", ["(석유류)", "외국인ㆍ귀화자2)"], ["2025"]), question);
-		expect(located.found && [located.rowLabel, located.columnLabel]).toEqual(["(석유류)", "외국인·귀화자 2025"]);
-		expect(locateCell(table, propose("5.1", ["(석유류)", "한국인3)"], ["2025"]), question)).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-});
-
-describe("locateCell row and caption labels", () => {
-	it("joins the letter-spaced syllables of a row label", () => {
-		const regions = page(
-			line(112, ["2025년", 260], ["2026년", 330]),
-			line(130, ["부", 70], ["산", 95], ["1,390", 260], ["1,426", 330]),
-			line(144, ["울", 70], ["산", 95], ["1,201", 260], ["1,426", 330]),
-			line(158, ["대", 70], ["전", 95], ["7,673", 260], ["7,702", 330]),
-		);
-		const located = locateCell(regions, propose("1,426", ["부산"]), "2026년 부산 출생아 수는?");
-		expect(located.found && located.rowLabel).toBe("부 산");
-		expect(locateCell(regions, propose("1,426", ["대전"]), "2026년 대전 출생아 수는?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("reads a group label stacked one syllable per row", () => {
-		const bySex = page(
-			line(112, ["2025년", 260], ["2026년", 330]),
-			line(130, ["남", 40], ["25-29세", 110], ["25.0", 260], ["26.3", 330]),
-			line(144, ["자", 40], ["30-34세", 110], ["53.6", 260], ["57.1", 330]),
-			line(158, ["35-39세", 110], ["29.2", 260], ["30.9", 330]),
-			line(172, ["여", 40], ["25-29세", 110], ["44.3", 260], ["47.3", 330]),
-			line(186, ["자", 40], ["30-34세", 110], ["57.6", 260], ["61.2", 330]),
-			line(200, ["35-39세", 110], ["21.1", 260], ["22.6", 330]),
-		);
-		const located = locateCell(bySex, propose("30.9", ["남자", "35-39세"]), "2026년 남자 35-39세 혼인율은?");
-		expect(located.found && located.rowLabel).toBe("남자 35-39세");
-		expect(locateCell(bySex, propose("30.9", ["여자", "35-39세"]), "2026년 여자 35-39세 혼인율은?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("leaves a footnote mark out of the label it is attached to", () => {
-		const marked = page(
-			line(112, ["2025년", 260], ["2026년", 330]),
-			line(130, ["계 1)", 80], ["100.0", 260], ["100.0", 330]),
-			line(144, ["첫째아 *", 80], ["62.4", 260], ["63.4", 330]),
-		);
-		const located = locateCell(marked, propose("63.4", ["첫째아"]), "2026년 첫째아 구성비는?");
-		expect(located.found && located.rowLabel).toBe("첫째아");
-		const total = locateCell(marked, propose("100.0", ["계"]), "2026년 계는?");
-		expect(total.found && total.rowLabel).toBe("계");
-	});
-
-	it("takes a period from the caption when the columns carry none", () => {
-		const captioned = page(
-			line(70, ["2025년 시도별 인구동태", 300]),
-			line(112, ["출생아 수", 260], ["사망자 수", 330]),
-			line(130, ["부산", 80], ["1,426", 260], ["2,310", 330]),
-			line(144, ["대전", 80], ["7,673", 260], ["7,702", 330]),
-		);
-		const proposal = propose("1,426", ["부산", "출생아 수"]);
-		const located = locateCell(captioned, proposal, "2025년 부산 출생아 수는?");
-		expect(located.found && located.columnLabel).toBe("출생아 수");
-		expect(locateCell(captioned, proposal, "2024년 부산 출생아 수는?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("reads a year column beside quarter columns as the whole year, whatever quarter the caption prints", () => {
-		const yearAndQuarters = page(
-			line(70, ["2025년 3/4분기 인구동향", 300]),
-			line(112, ["2025년", 190], ["2/4분기", 260], ["3/4분기", 330]),
-			row(130, "출생아 수", "254,341", "60,979", "65,039"),
-			row(144, "사망자 수", "358,400", "84,611", "85,211"),
-		);
-		const asked = "2025년 3/4분기 출생아 수는?";
-		const quarter = locateCell(yearAndQuarters, propose("65,039", ["출생아 수"]), asked);
-		expect(quarter.found && quarter.columnLabel).toBe("3/4분기");
-		expect(locateCell(yearAndQuarters, propose("254,341", ["출생아 수"]), asked)).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("does not take a table that prints no year as evidence for the year the question states", () => {
-		const undated = page(
-			line(112, ["출생아 수", 260], ["사망자 수", 330]),
-			line(130, ["부산", 80], ["1,426", 260], ["2,310", 330]),
-			line(144, ["대전", 80], ["7,673", 260], ["7,702", 330]),
-		);
-		const proposal = propose("1,426", ["부산", "출생아 수"]);
-		expect(locateCell(undated, proposal, "부산 출생아 수는?").found).toBe(true);
-		expect(locateCell(undated, proposal, "2025년 부산 출생아 수는?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-});
-
-describe("locateCell table structure", () => {
-	const ABSTAIN = { found: false, reason: "cell-unverified" };
-	const MONTHS = [
-		line(112, ["7월", 260], ["8월", 330]),
-		line(130, ["첫째아", 80], ["62.1", 260], ["63.4", 330]),
-		line(144, ["둘째아", 80], ["30.2", 260], ["29.9", 330]),
-	];
-
-	it("ends the table at a gap of several lines, so a row further down the page does not take its headers", () => {
-		const apart = page(
-			line(112, ["2025년", 190], ["2026년", 260]),
-			row(130, "매출", "17", "22"),
-			row(144, "비용", "33", "44"),
-			row(700, "이익", "88", "99"),
-		);
-		const inTable = locateCell(apart, propose("33", ["비용"]), "2025년 비용은?");
-		expect(inTable.found && inTable.columnLabel).toBe("2025년");
-		expect(locateCell(apart, propose("88", ["이익"]), "2025년 이익은?")).toEqual({
-			found: false,
-			reason: "cell-unverified",
-		});
-	});
-
-	it("keeps two numbers as two cells however close they are set", () => {
-		const dense = page(
-			line(112, ["7월", 260], ["8월", 283]),
-			line(130, ["첫째아", 80], ["62.1", 260], ["63.4", 283]),
-			line(144, ["둘째아", 80], ["30.2", 260], ["29.9", 283]),
-		);
-		const located = locateCell(dense, propose("63.4", ["첫째아"]), "8월 첫째아 구성비는?");
-		expect(located.found && located.columnLabel).toBe("8월");
-		expect(locateCell(dense, propose("63.4", ["첫째아"]), "7월 첫째아 구성비는?")).toEqual(ABSTAIN);
-	});
-
-	it("measures the gap between words in the type size of their own line", () => {
-		const smallType = (text: string, x0: number, x1: number) => ({ text, x0, y0: 141, x1, y1: 147 });
-		const footRow = [smallType("둘째아", 230, 248), smallType("30.2", 252, 264), smallType("29.9", 324, 336)];
-		const mixed = page(...MONTHS.slice(0, 2), footRow);
-		const located = locateCell(mixed, propose("30.2", ["둘째아"]), "7월 둘째아 구성비는?");
-		expect(located.found && located.columnLabel).toBe("7월");
-	});
-
-	it("does not take a sentence that quotes numbers, or a page number, for a table row", () => {
-		const withProse = page(
-			...MONTHS,
-			line(
-				170,
-				["전월보다", 80],
-				["1.3", 130],
-				["0.4", 160],
-				["포인트", 200],
-				["올라", 250],
-				["가장", 300],
-				["높다", 350],
-			),
-			line(800, ["-", 280], ["7", 297], ["-", 314]),
-		);
-		const notOnPage = { found: false, reason: "cell-unverified" };
-		expect(locateCell(withProse, propose("0.4", ["전월보다"]), "8월 전월보다 얼마나 올랐나?")).toEqual(notOnPage);
-		expect(locateCell(withProse, propose("7", ["첫째아"]), "8월 첫째아 구성비는?")).toEqual(notOnPage);
-		expect(locateCell(withProse, propose("63.4", ["첫째아"]), "8월 첫째아 구성비는?").found).toBe(true);
-	});
-
-	it("abstains when two columns under one header both satisfy the names", () => {
-		const bySex = page(
-			line(98, ["구성비", 295]),
-			line(112, ["남자", 260], ["여자", 330]),
-			line(130, ["첫째아", 80], ["63.4", 260], ["63.4", 330]),
-			line(144, ["둘째아", 80], ["30.2", 260], ["29.9", 330]),
-		);
-		expect(locateCell(bySex, propose("63.4", ["첫째아", "구성비"]), "첫째아 구성비는?")).toEqual({
-			found: false,
-			reason: "ambiguous-cells",
-		});
-		const named = locateCell(bySex, propose("63.4", ["첫째아", "여자"]), "여자 첫째아 구성비는?");
-		expect(named.found && named.columnLabel).toBe("구성비 여자");
-	});
-
-	it("lets a bottom header set off-centre head only its own column", () => {
-		const offCentre = page(line(112, ["7월", 281], ["8월", 351]), ...MONTHS.slice(1));
-		const located = locateCell(offCentre, propose("63.4", ["첫째아"]), "8월 첫째아 구성비는?");
-		expect(located.found && located.columnLabel).toBe("8월");
-		expect(locateCell(offCentre, propose("63.4", ["첫째아"]), "7월 첫째아 구성비는?")).toEqual(ABSTAIN);
-	});
-
-	it("centres a spanning header on the headers below it, not on the numbers", () => {
-		const shifted = page(line(98, ["2026년", 270]), line(112, ["7월", 235], ["8월", 305]), ...MONTHS.slice(1));
-		const located = locateCell(shifted, propose("63.4", ["첫째아"]), "2026년 8월 첫째아 구성비는?");
-		expect(located.found && located.columnLabel).toBe("2026년 8월");
-		expect(locateCell(shifted, propose("63.4", ["첫째아"]), "2025년 8월 첫째아 구성비는?")).toEqual(ABSTAIN);
-	});
-
-	it("reads Hangul words set a little apart as one header", () => {
-		const spaced = page(
-			line(112, ["출생아", 250], ["수", 276], ["사망자", 320], ["수", 346]),
-			line(130, ["부산", 80], ["1,426", 260], ["2,310", 330]),
-			line(144, ["대전", 80], ["7,673", 260], ["7,702", 330]),
-		);
-		const located = locateCell(spaced, propose("1,426", ["부산", "출생아 수"]), "부산 출생아 수는?");
-		expect(located.found && located.columnLabel).toBe("출생아 수");
-		expect(locateCell(spaced, propose("1,426", ["부산", "사망자 수"]), "부산 사망자 수는?")).toEqual(ABSTAIN);
-	});
-
-	it.each([
-		["the last row of a table printed above", line(98, ["사망자", 80], ["358", 260], ["363", 330])],
-		["a bracketed unit note", line(98, ["(단위: 2025년=100)", 330])],
-		["a line that runs over a column it does not head", line(98, ["2025년 인구동향 출산 순위별 구성비", 250])],
-		["a line more than a few line heights above", line(70, ["2025년", 330])],
-	])("ends the header at %s", (_, above) => {
-		const located = locateCell(page(above, ...MONTHS), propose("63.4", ["첫째아"]), "8월 첫째아 구성비는?");
-		expect(located.found && located.columnLabel).toBe("8월");
-	});
-
-	it("needs a name printed on the row's own line, not only on a wider label above it", () => {
-		const centred = page(
-			line(112, ["2025년", 260], ["2026년", 330]),
-			line(130, ["서울특별시", 80], ["9,120", 260], ["9,300", 330]),
-			line(144, ["대전", 80], ["1,390", 260], ["1,426", 330]),
-		);
-		expect(locateCell(centred, propose("1,426", ["서울특별시"]), "2026년 서울특별시 출생아 수는?")).toEqual(ABSTAIN);
-		expect(locateCell(centred, propose("1,426", ["대전"]), "2026년 대전 출생아 수는?").found).toBe(true);
-	});
-
-	it("widens a centred header to the table edge, and never over a column another header heads", () => {
-		const months = line(112, ["5월", 190], ["6월", 260], ["7월", 330], ["8월", 400], ["9월", 470]);
-		const rows = [
-			row(130, "첫째아", "61.0", "62.1", "63.4", "62.8", "63.9"),
-			row(144, "둘째아", "31.0", "30.2", "29.9", "30.1", "29.8"),
-		];
-		const oneYear = page(line(100, ["2026년", 330]), months, ...rows);
-		const edge = locateCell(oneYear, propose("61.0", ["첫째아"]), "2026년 5월 첫째아 구성비는?");
-		expect(edge.found && edge.columnLabel).toBe("2026년 5월");
-		const threeYears = page(line(100, ["2024년", 225], ["2025년", 330], ["2026년", 435]), months, ...rows);
-		const located = locateCell(threeYears, propose("62.1", ["첫째아"]), "2024년 6월 첫째아 구성비는?");
-		expect(located.found && located.columnLabel).toBe("2024년 6월");
-		expect(locateCell(threeYears, propose("62.1", ["첫째아"]), "2025년 6월 첫째아 구성비는?")).toEqual(ABSTAIN);
-	});
-
-	it("does not look for a name in the rows of a table printed above", () => {
-		const below = page(line(98, ["사망자", 80], ["358", 260], ["363", 330]), ...MONTHS);
-		expect(locateCell(below, propose("63.4", ["첫째아", "사망자"]), "8월 첫째아 사망자는?")).toEqual(ABSTAIN);
-	});
-
-	it("reads a one-syllable group label on the first row without looking above the table", () => {
-		const fromTop = page(
-			line(130, ["남", 40], ["25-29세", 110], ["25.0", 260], ["26.3", 330]),
-			line(144, ["30-34세", 110], ["53.6", 260], ["57.1", 330]),
-		);
-		expect(locateCell(fromTop, propose("57.1", ["30-34세"]), "30-34세 혼인율은?")).toEqual(ABSTAIN);
-	});
-
-	it("takes labels that start at the same indent as siblings, however unevenly they are set", () => {
-		const uneven = page(
-			line(112, ["2025년", 260], ["2026년", 330]),
-			line(130, ["서울", 79], ["9,120", 260], ["9,300", 330]),
-			line(144, ["대전", 80], ["1,390", 260], ["1,426", 330]),
-		);
-		const located = locateCell(uneven, propose("1,426", ["대전"]), "2026년 대전 출생아 수는?");
-		expect(located.found && located.rowLabel).toBe("대전");
-	});
-
-	it("looks for a name in the caption above the table as well", () => {
-		const captioned = page(line(70, ["출산 순위별 구성비", 300]), ...MONTHS);
-		const located = locateCell(captioned, propose("63.4", ["첫째아", "구성비"]), "8월 첫째아 구성비는?");
-		expect(located.found && located.rowLabel).toBe("첫째아");
-		expect(locateCell(captioned, propose("63.4", ["첫째아", "사망률"]), "8월 첫째아 사망률은?")).toEqual(ABSTAIN);
 	});
 });
