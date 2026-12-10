@@ -1,0 +1,260 @@
+import { describe, expect, it } from "vitest";
+import type { RetrievalOptions, RetrievalResult } from "../../src/retrieval/types.ts";
+import {
+	buildRetroReport,
+	collectRetroEvidence,
+	parseRetroGranularity,
+	parseRetroHighlights,
+	RETRO_MAX_HIGHLIGHTS,
+	RETRO_MAX_PERIODS,
+	RetroPeriodError,
+	type RetroRetriever,
+	splitRetroPeriods,
+	summarizeRetroPeriod,
+} from "../../src/retro/index.ts";
+
+const local = (year: number, month: number, day: number, hour = 0) => new Date(year, month - 1, day, hour).getTime();
+
+function result(id: string, timeMs: number | undefined, score: number, source = `/docs/${id}.md`): RetrievalResult {
+	return {
+		id,
+		content: `content of ${id}`,
+		source,
+		score,
+		metadata: { method: "minsync", ...(timeMs === undefined ? {} : { sourceMtimeMs: timeMs }) },
+	};
+}
+
+function retrieverFrom(byQuery: Record<string, readonly RetrievalResult[]>): {
+	retrieve: RetroRetriever;
+	calls: { query: string; options: RetrievalOptions }[];
+} {
+	const calls: { query: string; options: RetrievalOptions }[] = [];
+	const retrieve: RetroRetriever = async (query, options) => {
+		calls.push({ query, options });
+		const results = (byQuery[query] ?? []).filter((item) => {
+			const time = item.metadata.sourceMtimeMs;
+			return typeof time === "number" && time >= (options.since ?? 0) && time < (options.until ?? Infinity);
+		});
+		return { results, diagnostics: [], unsearched: [] };
+	};
+	return { retrieve, calls };
+}
+
+describe("parseRetroGranularity", () => {
+	it("defaults to month and accepts week", () => {
+		expect(parseRetroGranularity(undefined)).toBe("month");
+		expect(parseRetroGranularity("week")).toBe("week");
+	});
+
+	it("rejects unknown values", () => {
+		expect(() => parseRetroGranularity("day")).toThrow(RetroPeriodError);
+		expect(() => parseRetroGranularity(true)).toThrow(RetroPeriodError);
+	});
+});
+
+describe("splitRetroPeriods", () => {
+	it("splits a year into twelve calendar months", () => {
+		const periods = splitRetroPeriods(local(2026, 1, 1), local(2027, 1, 1), "month");
+		expect(periods.map((period) => period.label)).toEqual([
+			"2026-01",
+			"2026-02",
+			"2026-03",
+			"2026-04",
+			"2026-05",
+			"2026-06",
+			"2026-07",
+			"2026-08",
+			"2026-09",
+			"2026-10",
+			"2026-11",
+			"2026-12",
+		]);
+		expect(periods[1]).toEqual({ label: "2026-02", since: local(2026, 2, 1), until: local(2026, 3, 1) });
+	});
+
+	it("clips unaligned edges to the requested range", () => {
+		const periods = splitRetroPeriods(local(2026, 3, 15), local(2026, 5, 10), "month");
+		expect(periods.map((period) => [period.since, period.until])).toEqual([
+			[local(2026, 3, 15), local(2026, 4, 1)],
+			[local(2026, 4, 1), local(2026, 5, 1)],
+			[local(2026, 5, 1), local(2026, 5, 10)],
+		]);
+	});
+
+	it("splits weeks on Mondays", () => {
+		const periods = splitRetroPeriods(local(2026, 12, 2), local(2026, 12, 21), "week");
+		expect(periods.map((period) => period.label)).toEqual(["2026-12-02", "2026-12-07", "2026-12-14"]);
+		expect(
+			periods.every((period) => new Date(period.since).getDay() === 1 || period.since === local(2026, 12, 2)),
+		).toBe(true);
+	});
+
+	it("rejects an empty range and too many periods", () => {
+		expect(() => splitRetroPeriods(local(2026, 1, 1), local(2026, 1, 1), "month")).toThrow(RetroPeriodError);
+		expect(() => splitRetroPeriods(local(2000, 1, 1), local(2000 + RETRO_MAX_PERIODS, 1, 1), "month")).toThrow(
+			RetroPeriodError,
+		);
+	});
+});
+
+describe("collectRetroEvidence", () => {
+	const periods = splitRetroPeriods(local(2026, 1, 1), local(2026, 3, 1), "month");
+
+	it("runs every probe once per period with that period's window", async () => {
+		const { retrieve, calls } = retrieverFrom({});
+		await collectRetroEvidence({ retrieve, periods, probes: ["a", "b"], probeTopK: 7, scope: "local" });
+		expect(
+			calls.map((call) => [
+				call.query,
+				call.options.since,
+				call.options.until,
+				call.options.topK,
+				call.options.scope,
+			]),
+		).toEqual([
+			["a", local(2026, 1, 1), local(2026, 2, 1), 7, "local"],
+			["b", local(2026, 1, 1), local(2026, 2, 1), 7, "local"],
+			["a", local(2026, 2, 1), local(2026, 3, 1), 7, "local"],
+			["b", local(2026, 2, 1), local(2026, 3, 1), 7, "local"],
+		]);
+	});
+
+	it("dedupes across probes, buckets by date, orders chronologically, and numbers refs globally", async () => {
+		const { retrieve } = retrieverFrom({
+			a: [result("late-jan", local(2026, 1, 20), 0.4), result("feb", local(2026, 2, 3), 0.9)],
+			b: [result("early-jan", local(2026, 1, 5), 0.5), result("late-jan", local(2026, 1, 20), 0.8)],
+		});
+		const collection = await collectRetroEvidence({ retrieve, periods, probes: ["a", "b"] });
+		const shape = collection.periods.map((entry) => entry.evidence.map((item) => [item.ref, item.id, item.score]));
+		expect(shape).toEqual([
+			[
+				["e1", "early-jan", 0.5],
+				["e2", "late-jan", 0.8],
+			],
+			[["e3", "feb", 0.9]],
+		]);
+	});
+
+	it("keeps only the highest-scoring evidence per period up to the limit", async () => {
+		const { retrieve } = retrieverFrom({
+			a: [
+				result("low", local(2026, 1, 2), 0.1),
+				result("high", local(2026, 1, 9), 0.9),
+				result("mid", local(2026, 1, 5), 0.5),
+			],
+		});
+		const collection = await collectRetroEvidence({
+			retrieve,
+			periods: periods.slice(0, 1),
+			probes: ["a"],
+			periodEvidenceLimit: 2,
+		});
+		expect(collection.periods[0].evidence.map((item) => item.id)).toEqual(["mid", "high"]);
+	});
+
+	it("drops undated results and results outside the period", async () => {
+		const retrieve: RetroRetriever = async () => ({
+			results: [
+				result("undated", undefined, 1),
+				result("outside", local(2025, 6, 1), 1),
+				result("inside", local(2026, 1, 3), 1),
+			],
+			diagnostics: [],
+			unsearched: [],
+			window: { examined: 3, matched: 1, untimed: 1, ceilingHit: false, fetchDepth: 20 },
+		});
+		const collection = await collectRetroEvidence({ retrieve, periods: periods.slice(0, 1), probes: ["a"] });
+		expect(collection.periods[0].evidence.map((item) => item.id)).toEqual(["inside"]);
+		expect(collection.periods[0].untimed).toBe(1);
+	});
+
+	it("dedupes diagnostics and unsearched surfaces across calls", async () => {
+		const retrieve: RetroRetriever = async () => ({
+			results: [],
+			diagnostics: [{ code: "retrieval-method-failed", severity: "warning", message: "boom", source: "kakao" }],
+			unsearched: [{ surface: "kakao", methods: ["kakao-bm25"], reason: "exit 1: boom" }],
+		});
+		const collection = await collectRetroEvidence({ retrieve, periods, probes: ["a", "b"] });
+		expect(collection.diagnostics.map((d) => d.code)).toEqual(["retrieval-method-failed"]);
+		expect(collection.unsearched.map((entry) => entry.surface)).toEqual(["kakao"]);
+	});
+});
+
+describe("parseRetroHighlights", () => {
+	const refs = new Set(["e1", "e2"]);
+
+	it("keeps highlights with valid citations and drops unknown citations", () => {
+		const parsed = parseRetroHighlights(
+			'```json\n{"highlights":[{"text":"A","evidence":["e1","e9"]},{"text":"B","evidence":["[e2]"]}]}\n```',
+			refs,
+		);
+		expect(parsed.highlights).toEqual([
+			{ text: "A", citations: ["e1"] },
+			{ text: "B", citations: ["e2"] },
+		]);
+		expect(parsed.droppedCitations).toBe(1);
+		expect(parsed.droppedHighlights).toBe(0);
+	});
+
+	it("drops highlights without any supported citation", () => {
+		const parsed = parseRetroHighlights('{"highlights":[{"text":"A","evidence":["e7"]},{"text":"B"}]}', refs);
+		expect(parsed.highlights).toEqual([]);
+		expect(parsed.droppedHighlights).toBe(2);
+	});
+
+	it("caps the number of highlights", () => {
+		const many = Array.from({ length: RETRO_MAX_HIGHLIGHTS + 2 }, (_, i) => ({ text: `h${i}`, evidence: ["e1"] }));
+		const parsed = parseRetroHighlights(JSON.stringify({ highlights: many }), refs);
+		expect(parsed.highlights).toHaveLength(RETRO_MAX_HIGHLIGHTS);
+		expect(parsed.droppedHighlights).toBe(2);
+	});
+
+	it("returns nothing for a reply that is not JSON", () => {
+		expect(parseRetroHighlights("no json here", refs).highlights).toEqual([]);
+	});
+});
+
+describe("summarizeRetroPeriod", () => {
+	it("skips the model when a period has no evidence", async () => {
+		let called = false;
+		const summary = await summarizeRetroPeriod(
+			async () => {
+				called = true;
+				return "{}";
+			},
+			{ label: "2026-01", since: local(2026, 1, 1), until: local(2026, 2, 1) },
+			[],
+		);
+		expect(called).toBe(false);
+		expect(summary.highlights).toEqual([]);
+	});
+});
+
+describe("buildRetroReport", () => {
+	it("marks the report as summarized only when summaries are given and attaches them by period", async () => {
+		const periods = splitRetroPeriods(local(2026, 1, 1), local(2026, 2, 1), "month");
+		const { retrieve } = retrieverFrom({ a: [result("x", local(2026, 1, 4), 1)] });
+		const collection = await collectRetroEvidence({ retrieve, periods, probes: ["a"] });
+		const base = {
+			since: local(2026, 1, 1),
+			until: local(2026, 2, 1),
+			granularity: "month" as const,
+			probes: ["a"],
+			collection,
+		};
+
+		const plain = buildRetroReport(base);
+		expect(plain.summarized).toBe(false);
+		expect(plain.periods[0].evidence.map((item) => [item.ref, item.date])).toEqual([["e1", "2026-01-04"]]);
+
+		const summarized = buildRetroReport({
+			...base,
+			summaries: new Map([
+				["2026-01", { highlights: [{ text: "X", citations: ["e1"] }], droppedCitations: 0, droppedHighlights: 0 }],
+			]),
+		});
+		expect(summarized.summarized).toBe(true);
+		expect(summarized.periods[0].highlights).toEqual([{ text: "X", citations: ["e1"] }]);
+	});
+});

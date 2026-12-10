@@ -303,6 +303,33 @@ autorag duplicates [DIR]
 
 Scans `DIR`, or the configured search paths when `DIR` is omitted, for exact and near-duplicate document families with `dupey`. Read-only: it never deletes or moves source files. JSON output lists `exactGroups`, `families`, and `extractionErrors` with `action: "review"`. Exit codes: `0` success, `2` config error, `1` runtime error.
 
+## retro
+
+```text
+autorag retro --since <iso> --until <iso> [flags]
+```
+
+Builds a dated retrospective timeline of `[since, until)` from what is already indexed. The range is split into calendar months (or Monday-start weeks), each period is searched with a set of topic probes through the shared retrieval engine, and results are placed on the timeline by their date: `publishedAt` for chat, mail, and feed items, and last modification time for local files. Undated results are left out and counted. The configured model then writes up to five highlights per period, each citing the evidence it rests on (`[e1]`); a highlight whose citations do not match collected evidence is dropped. It reads prebuilt indexes only and never changes source files.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--since <iso>` | string | required | Start of the range, inclusive |
+| `--until <iso>` | string | required | End of the range, exclusive (`--until 2027-01-01` covers all of 2026) |
+| `--by <month\|week>` | string | `month` | Period size; at most 60 periods |
+| `--query <text>` | string, repeatable | built-in probes | Topic probes searched in every period; replaces the defaults |
+| `--top-k <n>` | integer | `20` | Results per probe and period |
+| `--scope <scope>` | string | — | Narrow retrieval to a scope |
+| `--output <file>` | string | stdout | Write the Markdown to a file |
+| `--force` | boolean | off | Overwrite an existing `--output` file |
+| `--evidence-only` | boolean | off | List dated evidence per period without calling the model |
+
+With `--json` the report is printed as JSON (`periods[].highlights`, `periods[].evidence`, `diagnostics`, `unsearched`). Exit codes: `0` success, `2` usage error or index not refreshed, `1` retrieval or model error.
+
+```bash
+autorag retro --since 2026-01-01 --until 2027-01-01 --output retro-2026.md
+autorag retro --since 2026-11-01 --until 2026-12-01 --by week --evidence-only
+```
+
 ## lite
 
 ```text
