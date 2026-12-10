@@ -709,6 +709,11 @@ describe("locateCell table structure", () => {
 		["does not carry a row label past the second table's label", "Apples in 2026?", "32", ["Apples"], NO],
 		["nor on a row that leaves that label blank", "Pears in 2026?", "52", ["Pears"], NO],
 	]);
+	cases(page(YEARS, row(130, "매출", "17", "22"), row(144, "증감", "△33", "44")), [
+		["reads past a number that a triangle marks as negative", "2026년 증감은?", "44", ["증감"], "2026년 | 증감"],
+		["confirms it with a minus sign", "2025년 증감은?", "-33", ["증감"], "2025년 | 증감"],
+		["and not without the sign", "2025년 증감은?", "33", ["증감"], NO],
+	]);
 	cases(page(YEARS, ...SALES_AND_COSTS, row(700, "이익", "88", "99")), [
 		["reads a row inside the table", "2025년 비용은?", "33", ["비용"], "2025년 | 비용"],
 		["ends the table at a gap of several lines", "2025년 이익은?", "88", ["이익"], NO],

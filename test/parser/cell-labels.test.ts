@@ -14,6 +14,7 @@ describe("label normalization", () => {
 	it("reads printed numbers and leaves years and words alone", () => {
 		expect(parseCellNumber("1,426")).toBe("1426");
 		expect(parseCellNumber("−8.0")).toBe("-8.0");
+		expect(parseCellNumber("△2.9")).toBe("-2.9");
 		expect(parseCellNumber("5.9%")).toBe("5.9");
 		expect(parseCellNumber("2026")).toBeUndefined();
 		expect(parseCellNumber("65-84")).toBeUndefined();

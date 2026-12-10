@@ -34,7 +34,7 @@ export function foldLabel(text: string): string {
 }
 
 export function parseCellNumber(text: string): string | undefined {
-	const folded = foldLabel(text);
+	const folded = foldLabel(text).replace(/^[△▲](?=\d)/, "-");
 	if (folded === EMPTY_CELL) return folded;
 	const bare = folded.replace(/^\(|\)$/g, "");
 	const spaced = /\d[.,]?\s+\d/.test(text);
