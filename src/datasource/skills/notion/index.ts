@@ -1,14 +1,22 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { parseTimestampMs } from "../../../retrieval/time-window.ts";
 import { CrawlerCliClient } from "../../crawler-client.ts";
 import {
 	CrawlerDatasourceSkill,
 	type CrawlerDatasourceSkillOptions,
 	type CrawlerSkillClient,
 } from "../../crawler-skill.ts";
-import type { CrawlerCliOptions, CrawlerHit, CrawlerProfile } from "../../crawler-types.ts";
+import type {
+	CrawlerCliOptions,
+	CrawlerHit,
+	CrawlerProfile,
+	CrawlerSearchOptions,
+	CrawlerSearchResult,
+} from "../../crawler-types.ts";
 import { grepNotcrawlArchive } from "../../grep.ts";
 import type { DatasourceGrepHit, DatasourceGrepOptions } from "../../types.ts";
+import { notionHitDates, readNotcrawlPageTimes, withNotcrawlPageTimes } from "./page-times.ts";
 
 export interface NotcrawlOptions extends CrawlerCliOptions {}
 
@@ -33,9 +41,27 @@ const NOTION_DEFINITION = {
 	nativeCliSearchExample: 'notcrawl search "<query>" --limit 20',
 } as const;
 
+export function defaultNotcrawlDatabasePath(): string {
+	return join(homedir(), ".notcrawl", "notcrawl.db");
+}
+
 export class NotcrawlClient extends CrawlerCliClient {
+	private readonly notcrawlDbPath: string;
+
 	constructor(options: NotcrawlOptions = {}) {
 		super(NOTCRAWL_PROFILE, options);
+		this.notcrawlDbPath = options.databasePath ?? defaultNotcrawlDatabasePath();
+	}
+
+	override async search(query: string, options: CrawlerSearchOptions = {}): Promise<CrawlerSearchResult> {
+		const result = await super.search(query, options);
+		if (!result.ok || result.hits.length === 0) return result;
+		const times = readNotcrawlPageTimes(
+			this.notcrawlDbPath,
+			result.hits.map((hit) => hit.id),
+		);
+		if (times.size === 0) return result;
+		return { ...result, hits: result.hits.map((hit) => withNotcrawlPageTimes(hit, times.get(hit.id))) };
 	}
 }
 
@@ -55,7 +81,7 @@ export class NotionSkill extends CrawlerDatasourceSkill {
 			...skillOptions,
 			client: client ?? new NotcrawlClient(connectorOptions),
 		});
-		this.notcrawlDbPath = connectorOptions?.databasePath ?? join(homedir(), ".notcrawl", "notcrawl.db");
+		this.notcrawlDbPath = connectorOptions?.databasePath ?? defaultNotcrawlDatabasePath();
 		this.notionDatasourceId = skillOptions.datasourceId ?? NOTION_DEFINITION.datasourceId;
 		this.notionInstanceId = skillOptions.instanceId ?? "default";
 	}
@@ -115,21 +141,22 @@ function parseHits(stdout: string): readonly CrawlerHit[] | undefined {
 		const title = stringValue(row, ["title", "page_title"]);
 		const parentTitle = stringValue(row, ["parent_title", "database_title"]);
 		const url = stringValue(row, ["url"]);
-		const lastEditedTime = stringValue(row, ["last_edited_time", "updated_at"]);
+		const dates = notionHitDates(
+			timeValue(row, ["created_time", "created_at"]),
+			timeValue(row, ["last_edited_time", "updated_at"]),
+		);
 		hits.push({
 			id,
 			content,
 			score: 1 / (index + 1),
 			...(title !== undefined ? { title } : {}),
 			hierarchy: ["pages", ...(parentTitle !== undefined ? [parentTitle] : []), title ?? id],
-			...(lastEditedTime !== undefined && Number.isFinite(Date.parse(lastEditedTime))
-				? { publishedAt: Date.parse(lastEditedTime) }
-				: {}),
+			...(dates.publishedAt === undefined ? {} : { publishedAt: dates.publishedAt }),
 			metadata: {
 				...(title !== undefined ? { title } : {}),
 				...(parentTitle !== undefined ? { parentTitle } : {}),
 				...(url !== undefined ? { url } : {}),
-				...(lastEditedTime !== undefined ? { lastEditedTime } : {}),
+				...dates.metadata,
 			},
 		});
 	}
@@ -177,6 +204,14 @@ function stringValue(record: Record<string, unknown>, keys: readonly string[]): 
 	for (const key of keys) {
 		const value = record[key];
 		if (typeof value === "string" && value.length > 0) return value;
+	}
+	return undefined;
+}
+
+function timeValue(record: Record<string, unknown>, keys: readonly string[]): number | undefined {
+	for (const key of keys) {
+		const parsed = parseTimestampMs(record[key]);
+		if (parsed !== undefined && parsed > 0) return parsed;
 	}
 	return undefined;
 }

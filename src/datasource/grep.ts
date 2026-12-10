@@ -71,7 +71,7 @@ function isDirectoryPath(path: string): boolean {
 	}
 }
 
-function openReadOnlySqlite(dbPath: string): DatabaseSync | undefined {
+export function openReadOnlySqlite(dbPath: string): DatabaseSync | undefined {
 	// Node 24+ supports file://...?mode=ro URIs directly; Bun's node:sqlite shim expects a plain path with readOnly: true.
 	const uri = `${pathToFileURL(dbPath).href}?mode=ro`;
 	try {

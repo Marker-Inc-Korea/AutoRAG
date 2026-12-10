@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NotcrawlClient, NotionSkill } from "../../../src/datasource/skills/notion/index.ts";
 
@@ -147,6 +148,87 @@ describe("NotcrawlClient", () => {
 			env: { NOTCRAWL_FAKE_OUTPUT: "not-json" },
 		});
 		expect(await malformed.search("query")).toMatchObject({ ok: false, reason: "invalid-output" });
+	});
+});
+
+function writeNotcrawlArchive(rows: readonly { id: string; created: number | null; edited: number | null }[]): string {
+	const dbPath = join(root, "notcrawl.db");
+	const db = new DatabaseSync(dbPath);
+	db.exec(
+		"CREATE TABLE pages (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_time INTEGER, last_edited_time INTEGER, alive INTEGER NOT NULL DEFAULT 1)",
+	);
+	const insert = db.prepare("INSERT INTO pages (id, title, created_time, last_edited_time) VALUES (?, ?, ?, ?)");
+	for (const row of rows) insert.run(row.id, row.id, row.created, row.edited);
+	db.close();
+	return dbPath;
+}
+
+describe("Notion hit dates", () => {
+	const created = Date.UTC(2026, 11, 1, 9);
+	const edited = Date.UTC(2026, 11, 9, 18);
+	const tsv = "page\tpage-1\tOnboarding\tNew hires\npage\tpage-2\tRunbook\tRestart\npage\tpage-3\tDraft\tTodo\n";
+
+	it("dates tab-separated hits by the archive's creation time and keeps the edit time", async () => {
+		writeFakeNotcrawl();
+		const databasePath = writeNotcrawlArchive([
+			{ id: "page-1", created, edited },
+			{ id: "page-2", created: null, edited },
+		]);
+		const client = new NotcrawlClient({ binaryPath, databasePath, env: { NOTCRAWL_FAKE_OUTPUT: tsv } });
+		const search = await client.search("q", { topK: 5 });
+		if (!search.ok) throw new Error(`search failed: ${JSON.stringify(search)}`);
+		expect(search.hits.map((hit) => [hit.id, hit.publishedAt])).toEqual([
+			["page-1", created],
+			["page-2", edited],
+			["page-3", undefined],
+		]);
+		expect(search.hits[0]?.metadata).toMatchObject({
+			createdTime: new Date(created).toISOString(),
+			lastEditedTime: new Date(edited).toISOString(),
+		});
+	});
+
+	it("leaves hits undated when the archive is missing", async () => {
+		writeFakeNotcrawl();
+		const client = new NotcrawlClient({
+			binaryPath,
+			databasePath: join(root, "missing.db"),
+			env: { NOTCRAWL_FAKE_OUTPUT: tsv },
+		});
+		const search = await client.search("q", { topK: 5 });
+		if (!search.ok) throw new Error(`search failed: ${JSON.stringify(search)}`);
+		expect(search.hits.every((hit) => hit.publishedAt === undefined)).toBe(true);
+	});
+
+	it("prefers created_time over last_edited_time in JSON output", async () => {
+		writeFakeNotcrawl();
+		const client = new NotcrawlClient({
+			binaryPath,
+			databasePath: join(root, "missing.db"),
+			env: {
+				NOTCRAWL_FAKE_OUTPUT: JSON.stringify([
+					{
+						page_id: "p",
+						snippet: "s",
+						created_time: "2026-12-01T09:00:00Z",
+						last_edited_time: "2026-12-09T18:00:00Z",
+					},
+					{ page_id: "q", snippet: "s", last_edited_time: "2026-12-09T18:00:00Z" },
+				]),
+			},
+		});
+		const search = await client.search("q", { topK: 5 });
+		if (!search.ok) throw new Error(`search failed: ${JSON.stringify(search)}`);
+		expect(search.hits.map((hit) => hit.publishedAt)).toEqual([created, edited]);
+	});
+
+	it("passes the creation date through to retrieval results for time windows", async () => {
+		writeFakeNotcrawl();
+		const databasePath = writeNotcrawlArchive([{ id: "page-1", created, edited }]);
+		const client = new NotcrawlClient({ binaryPath, databasePath, env: { NOTCRAWL_FAKE_OUTPUT: tsv } });
+		const [method] = new NotionSkill({ client, instanceId: "workspace" }).retrievalMethods();
+		const results = await method?.retrieve("q", { topK: 5 });
+		expect(results?.find((result) => result.source.endsWith("/page-1"))?.metadata.publishedAt).toBe(created);
 	});
 });
 
