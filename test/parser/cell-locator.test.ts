@@ -319,6 +319,13 @@ describe("locateCell lets the question pick and the value confirm", () => {
 	cases(durations, [
 		["takes the header the question prints", twelve, "31,370", ["Research"], "Twelve Months 2024 | Research"],
 		["and not its sibling that only the proposal names", twelve, "7,765", ["Research", "Three Months"], NO],
+		[
+			"abstains when only the proposal tells them apart",
+			"Research, 2024?",
+			"7,765",
+			["Research", "Three Months"],
+			TWO,
+		],
 	]);
 	const growth = ["매출", "등락률"];
 	const revenue = ["매출", "수익"];

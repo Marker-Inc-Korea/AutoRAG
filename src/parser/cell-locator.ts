@@ -472,7 +472,7 @@ export function locateCell(page: PageWords, proposal: CellProposal, question: st
 				const read = phrase.number !== undefined && phrase.x0 < table.rightEdge && column;
 				const labels = read && verifyCell(lines, table, at, read, asked, em);
 				if (!labels || !read) continue;
-				const words = questionWords(question, `${labels.rowLabel} ${labels.columnLabel}`);
+				const words = questionWords(question, `${labels.rowLabel} ${labels.columnLabel} ${table.caption}`);
 				cells.push({ table, at, column: read, phrase, labels, words });
 			}
 		});
@@ -481,15 +481,14 @@ export function locateCell(page: PageWords, proposal: CellProposal, question: st
 	const candidates = collect(ask);
 	const printedNames = identifiers.filter((name) => foldLabel(question).includes(name));
 	const rivals = [...candidates, ...collect({ ...ask, identifiers: printedNames })];
-	const [only, ...others] = candidates.filter(
-		(cell) => !rivals.some((other) => fitsQuestionLess(cell.words, other.words)),
-	);
+	const [only] = candidates.filter((cell) => !rivals.some((other) => fitsQuestionLess(cell.words, other.words)));
 	const names = proposal.identifiers.join(", ");
-	if (others.length > 0) {
-		return { found: false, reason: "ambiguous-cells", detail: `${others.length + 1} cells carry ${names}` };
-	}
 	if (!only) {
 		return { found: false, reason: "cell-unverified", detail: `no cell carries ${names} and the question's period` };
+	}
+	const tied = rivals.filter((other) => other.phrase !== only.phrase && !fitsQuestionLess(other.words, only.words));
+	if (tied.length > 0) {
+		return { found: false, reason: "ambiguous-cells", detail: `${tied.length + 1} cells fit the question equally` };
 	}
 	if (only.phrase.number === EMPTY_CELL || only.phrase.number !== parseCellNumber(proposal.value)) {
 		const detail = `the cell under ${names} prints ${only.phrase.text}, not ${proposal.value}`;
