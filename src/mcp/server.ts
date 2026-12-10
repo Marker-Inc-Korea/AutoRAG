@@ -578,41 +578,42 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				})();
 				const status = await statusPromise;
 				const settled = await outcome;
-				if (!settled.ok) {
-					const error = settled.error;
+				try {
+					if (!settled.ok) throw settled.error;
+					const retrieved = settled.retrieved;
+					const candidateFiles = buildCandidateFiles(retrieved.results);
+					const fullContent = includeFullContent === true;
+					return jsonResult({
+						ok: true,
+						query,
+						stale: status.stale,
+						selection: { datasourceIds, methods, local },
+						candidateFiles,
+						results: retrieved.results.map((result, index) => {
+							const snippet = fullContent
+								? { text: result.content, truncated: false }
+								: truncateSnippet(result.content, DEFAULT_MCP_SNIPPET_CHARS);
+							return {
+								number: index + 1,
+								source: result.source,
+								method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
+								score: result.score,
+								metadata: result.metadata,
+								content: snippet.text,
+								...(snippet.truncated ? { truncated: true } : {}),
+							};
+						}),
+						unsearched: retrieved.unsearched,
+						...(retrieved.window === undefined ? {} : { window: retrieved.window }),
+						diagnostics: capDiagnostics([...status.diagnostics, ...retrieved.diagnostics]),
+					});
+				} catch (error) {
 					return toolError(
 						error instanceof RetrievalSelectionError ? "invalid-selection" : "search-failed",
 						error instanceof Error ? error.message : String(error),
 						{ retryable: !(error instanceof RetrievalSelectionError) },
 					);
 				}
-				const retrieved = settled.retrieved;
-				const candidateFiles = buildCandidateFiles(retrieved.results);
-				const fullContent = includeFullContent === true;
-				return jsonResult({
-					ok: true,
-					query,
-					stale: status.stale,
-					selection: { datasourceIds, methods, local },
-					candidateFiles,
-					results: retrieved.results.map((result, index) => {
-						const snippet = fullContent
-							? { text: result.content, truncated: false }
-							: truncateSnippet(result.content, DEFAULT_MCP_SNIPPET_CHARS);
-						return {
-							number: index + 1,
-							source: result.source,
-							method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
-							score: result.score,
-							metadata: result.metadata,
-							content: snippet.text,
-							...(snippet.truncated ? { truncated: true } : {}),
-						};
-					}),
-					unsearched: retrieved.unsearched,
-					...(retrieved.window === undefined ? {} : { window: retrieved.window }),
-					diagnostics: capDiagnostics([...status.diagnostics, ...retrieved.diagnostics]),
-				});
 			},
 		);
 	}
@@ -648,21 +649,22 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				);
 				const status = await statusPromise;
 				const settled = await outcome;
-				if (!settled.ok) {
-					const error = settled.error;
+				try {
+					if (!settled.ok) throw settled.error;
+					const response = settled.response;
+					if (!response.ok) {
+						return toolError(response.errorCode, response.message, response.extra ?? {});
+					}
+					return jsonResult({
+						...response,
+						stale: status.stale,
+						diagnostics: capDiagnostics(status.diagnostics),
+					});
+				} catch (error) {
 					return toolError("grep-failed", error instanceof Error ? error.message : String(error), {
 						retryable: true,
 					});
 				}
-				const response = settled.response;
-				if (!response.ok) {
-					return toolError(response.errorCode, response.message, response.extra ?? {});
-				}
-				return jsonResult({
-					...response,
-					stale: status.stale,
-					diagnostics: capDiagnostics(status.diagnostics),
-				});
 			},
 		);
 	}
@@ -746,32 +748,33 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 					);
 				const status = await statusPromise;
 				const settled = await outcome;
-				if (!settled.ok) {
-					const error = settled.error;
+				try {
+					if (!settled.ok) throw settled.error;
+					const retrieved = settled.retrieved;
+					return jsonResult({
+						ok: true,
+						query,
+						datasourceId: entry.datasourceId,
+						stale: status.stale,
+						results: retrieved.results.map((result, index) => ({
+							number: index + 1,
+							source: result.source,
+							method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
+							score: result.score,
+							metadata: result.metadata,
+							content: result.content,
+						})),
+						unsearched: retrieved.unsearched,
+						...(retrieved.window === undefined ? {} : { window: retrieved.window }),
+						diagnostics: capDiagnostics([...status.diagnostics, ...retrieved.diagnostics]),
+					});
+				} catch (error) {
 					return toolError(
 						error instanceof RetrievalSelectionError ? "invalid-selection" : "search-failed",
 						error instanceof Error ? error.message : String(error),
 						{ datasourceId: entry.datasourceId, retryable: !(error instanceof RetrievalSelectionError) },
 					);
 				}
-				const retrieved = settled.retrieved;
-				return jsonResult({
-					ok: true,
-					query,
-					datasourceId: entry.datasourceId,
-					stale: status.stale,
-					results: retrieved.results.map((result, index) => ({
-						number: index + 1,
-						source: result.source,
-						method: typeof result.metadata.method === "string" ? result.metadata.method : "unknown",
-						score: result.score,
-						metadata: result.metadata,
-						content: result.content,
-					})),
-					unsearched: retrieved.unsearched,
-					...(retrieved.window === undefined ? {} : { window: retrieved.window }),
-					diagnostics: capDiagnostics([...status.diagnostics, ...retrieved.diagnostics]),
-				});
 			},
 		);
 	}

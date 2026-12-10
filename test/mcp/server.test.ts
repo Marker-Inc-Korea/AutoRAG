@@ -12,6 +12,7 @@ import { configureSecretRedaction } from "../../src/privacy/index.ts";
 const roots: string[] = [];
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	while (roots.length > 0) {
 		const root = roots.pop();
 		if (root !== undefined) rmSync(root, { recursive: true, force: true });
@@ -91,6 +92,7 @@ interface FakeOptions {
 	readonly retrievalDiagnostics?: readonly unknown[];
 	/** Text of the one search hit (default: a refund-policy sentence). */
 	readonly hitContent?: string;
+	readonly searchResults?: readonly unknown[];
 	readonly statusStale?: boolean;
 	readonly statusGate?: Promise<void>;
 	readonly statusError?: Error;
@@ -152,7 +154,7 @@ function fakeLite(options: FakeOptions): {
 			if (options.searchGate !== undefined) await options.searchGate;
 			if (options.searchError !== undefined) throw options.searchError;
 			return {
-				results: [
+				results: options.searchResults ?? [
 					{
 						id: "minsync:1",
 						source: "docs/refund-policy.md",
@@ -1496,6 +1498,44 @@ describe("corpus staleness check overlapped with retrieval", () => {
 			.join("\n");
 		expect(text).toContain("status-scan-exploded");
 		expect(text).not.toContain("search-exploded");
+		await client.close();
+		await server.close();
+	});
+
+	it("maps a response assembly failure in autorag.search to a retryable search-failed toolError", async () => {
+		const { lite } = fakeLite({
+			workspacePath: workspace(true),
+			searchResults: [
+				{ id: "minsync:1", source: "docs/refund-policy.md", score: 0.9, content: "hit without metadata" },
+			],
+		});
+		const { client, server } = await connectedServer(lite);
+		const result = await client.callTool({ name: "autorag.search", arguments: { query: "refund" } });
+		expect(result.isError).toBe(true);
+		expect(result.structuredContent).toMatchObject({ ok: false, errorCode: "search-failed", retryable: true });
+		await client.close();
+		await server.close();
+	});
+
+	it("maps a response assembly failure in a datasource search to search-failed with the datasourceId", async () => {
+		const { lite } = fakeLite({
+			workspacePath: workspace(true),
+			searchResults: [
+				{ id: "minsync:1", source: "docs/refund-policy.md", score: 0.9, content: "hit without metadata" },
+			],
+		});
+		const { client, server } = await connectedServer(lite);
+		const result = await client.callTool({
+			name: "autorag.search_datasource_kakao",
+			arguments: { query: "refund" },
+		});
+		expect(result.isError).toBe(true);
+		expect(result.structuredContent).toMatchObject({
+			ok: false,
+			errorCode: "search-failed",
+			retryable: true,
+			datasourceId: "kakao",
+		});
 		await client.close();
 		await server.close();
 	});
