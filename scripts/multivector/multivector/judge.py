@@ -266,7 +266,7 @@ class EvidenceJudge:
             if source is None:
                 continue
             page = self._page(metadata)
-            if page is not None and metadata.get("pageEnd", page) != page:
+            if page is not None and metadata.get("pageEnd") not in (None, page):
                 continue
             if source.suffix.lower() == ".pdf" and page is None:
                 continue
@@ -471,6 +471,11 @@ class EvidenceJudge:
             "diagnostics": diagnostics,
         }
         if not rows:
+            return result
+        if any(row["requires_visual"] for row in requirements) and not any(
+            row.get("image_data_url") for row in rows
+        ):
+            result["errors"].append("Visual requirements need eligible page images")
             return result
         messages = self._messages(query, requirements, rows)
         remaining = None if deadline is None else deadline - time.monotonic()

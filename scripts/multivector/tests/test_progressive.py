@@ -230,3 +230,63 @@ class ProgressiveTests(unittest.TestCase):
         self.assertFalse(
             result["results"][0]["metadata"]["progressiveAssessment"]["sufficient"]
         )
+
+    def test_stage_budgets_must_be_integers_before_any_retrieval(self):
+        for value in [32.0, True, "32"]:
+            runtime = Runtime()
+            runtime.config["progressive"]["visual_stages"][0]["k"] = value
+            with self.subTest(k=value), self.assertRaises(ValueError):
+                search_progressive(runtime, "question")
+            self.assertEqual(runtime.calls, [])
+
+    def test_judge_handoffs_never_receive_zero_or_negative_remaining_time(self):
+        class RecordingJudge(Judge):
+            def __init__(self):
+                super().__init__()
+                self.timeouts = []
+
+            def requirements(self, query, **options):
+                self.timeouts.append(options["timeout_seconds"])
+                return super().requirements(query, **options)
+
+            def assess(self, query, requirements, hits, **options):
+                self.timeouts.append(options["timeout_seconds"])
+                return super().assess(query, requirements, hits, **options)
+
+        for boundary in range(1, 20):
+            runtime, judge = Runtime(), RecordingJudge()
+            runtime.config["progressive"]["time_budget_ms"] = 1000
+            ticks = iter([0.0] * boundary + [1.0] * 100)
+            result = search_progressive(
+                runtime, "question", judge=judge, clock=lambda: next(ticks)
+            )
+            with self.subTest(boundary=boundary):
+                self.assertTrue(all(timeout > 0 for timeout in judge.timeouts))
+                self.assertEqual(
+                    result["statistics"]["judge_invocations"], len(judge.timeouts)
+                )
+
+    def test_skipped_decomposition_cannot_leak_a_reused_judges_report(self):
+        runtime, judge = Runtime(), Judge()
+        judge.last_requirements_report = {"previous_query": "unrelated"}
+        runtime.config["progressive"]["time_budget_ms"] = 5
+        ticks = iter(index * 0.01 for index in range(100))
+        result = search_progressive(
+            runtime, "question", judge=judge, clock=lambda: next(ticks)
+        )
+        self.assertIsNone(result["requirements_report"])
+        self.assertEqual(judge.requirement_calls, 0)
+
+    def test_unavailable_final_visual_stage_retains_earlier_ranking_with_failure_reason(
+        self,
+    ):
+        runtime = Runtime()
+        runtime.fail.add("visual128")
+        result = search_progressive(runtime, "question")
+        self.assertEqual(result["statistics"]["selected_k"], 64)
+        self.assertEqual(result["statistics"]["stop_reason"], "visual_unavailable")
+        self.assertEqual({row["id"] for row in result["results"]}, {"text", "visual64"})
+        self.assertEqual(
+            result["results"][0]["metadata"]["progressiveAssessment"]["stopReason"],
+            "visual_unavailable",
+        )

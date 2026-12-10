@@ -170,9 +170,17 @@ class EvidenceJudgeTests(unittest.TestCase):
 
     def test_visual_requirement_needs_actual_image_basis(self):
         visual = {**self.requirement, "requires_visual": True}
-        judge, _ = self.judge([self.supported()])
+        judge, service = self.judge([])
         result = judge.assess("Question", [visual], [self.hit])
         self.assertFalse(result["sufficient"])
+        self.assertEqual(service.calls, [])
+
+    def test_nullable_page_end_preserves_the_cited_page(self):
+        hit = {**self.hit, "metadata": {"pageStart": 2, "pageEnd": None}}
+        judge, _ = self.judge([self.supported()])
+        result = judge.assess("Question", [self.requirement], [hit])
+        self.assertTrue(result["sufficient"])
+        self.assertEqual(result["evidence"][0]["page_end"], 2)
 
     def test_image_basis_requires_image_actually_sent(self):
         payload = self.supported(

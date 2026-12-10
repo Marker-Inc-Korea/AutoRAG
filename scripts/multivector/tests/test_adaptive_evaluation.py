@@ -168,14 +168,36 @@ class AdaptiveEvaluationTests(unittest.TestCase):
         self.assertEqual(report["adaptive"]["per_query"]["timeout"]["recall_at_10"], 0)
 
     def test_failed_visual_indexes_keep_text_recall_in_comparison(self):
-        text_only = response(["a"], selected=None, total=20, judge=0)
-        text_only["statistics"]["stop_reason"] = "max_k"
+        for reason in ["visual_unavailable", "max_k"]:
+            text_only = response(["a"], selected=None, total=20, judge=0)
+            text_only["statistics"]["stop_reason"] = reason
+            report = evaluate_progressive_runs(
+                {"q": text_only}, {"q": fixed(["a", "b"])}, {"q": {"a": 1, "b": 1}}
+            )
+            with self.subTest(reason=reason):
+                self.assertEqual(report["selected_k_distribution"]["no_visual"], 1)
+                self.assertEqual(report["adaptive"]["aggregate"]["recall_at_10"], 0.5)
+                self.assertEqual(report["eligible_early_query_count"], 0)
+
+    def test_failed_final_stage_is_not_counted_as_an_early_stop(self):
+        adaptive = {}
+        for query, reason in [
+            ("failure", "visual_unavailable"),
+            ("legacy_failure", "max_k"),
+            ("timeout", "time_budget"),
+        ]:
+            adaptive[query] = response([], selected=64)
+            adaptive[query]["statistics"]["stop_reason"] = reason
         report = evaluate_progressive_runs(
-            {"q": text_only}, {"q": fixed(["a", "b"])}, {"q": {"a": 1, "b": 1}}
+            adaptive,
+            {qid: fixed(["a"]) for qid in adaptive},
+            {qid: {"a": 1} for qid in adaptive},
         )
-        self.assertEqual(report["selected_k_distribution"]["no_visual"], 1)
-        self.assertEqual(report["adaptive"]["aggregate"]["recall_at_10"], 0.5)
-        self.assertEqual(report["eligible_early_query_count"], 0)
+        self.assertEqual(report["query_count"], 3)
+        self.assertEqual(report["eligible_early_query_count"], 1)
+        self.assertEqual(report["false_early_stop"]["query_ids"], ["timeout"])
+        self.assertEqual(report["false_early_stop"]["rate_all_queries"], 1 / 3)
+        self.assertEqual(report["adaptive"]["aggregate"]["latency_query_count"], 3)
 
     def test_no_visual_requires_explicit_null_and_valid_reason(self):
         for reason in [None, "supported"]:

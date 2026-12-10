@@ -36,6 +36,7 @@ def _plan(runtime):
         not isinstance(stages, list)
         or len(stages) != 3
         or any(not isinstance(stage, dict) for stage in stages)
+        or any(type(stage.get("k")) is not int for stage in stages)
         or [stage.get("k") for stage in stages] != [32, 64, 128]
     ):
         raise ValueError("Progressive visual stages must be ordered K32, K64, K128")
@@ -191,6 +192,8 @@ def search_progressive(
             }
             diagnostics.append(diagnostic)
             traces.append({"k": k, "ok": False, "error": diagnostic})
+            if k == 128:
+                stop_reason = "visual_unavailable"
             continue
         trace = {
             "k": k,
@@ -198,71 +201,75 @@ def search_progressive(
             "retrieval_ms": (clock() - tick) * 1000,
             "result_ids": [row["id"] for row in results],
         }
-        if judge is not None and not requirements_attempted and clock() < deadline:
-            requirements_attempted = True
+        if judge is not None and not requirements_attempted:
             tick = clock()
-            try:
-                judge_invocations += 1
-                requirements = judge.requirements(
-                    query, timeout_seconds=deadline - clock()
-                )
-            except Exception as error:
-                diagnostics.append(
-                    {
-                        "stage": "requirements",
-                        "type": type(error).__name__,
-                        "message": str(error),
-                    }
-                )
-            elapsed = (clock() - tick) * 1000
-            judge_ms += elapsed
-            trace["requirements_ms"] = elapsed
+            remaining = deadline - tick
+            if remaining > 0:
+                requirements_attempted = True
+                try:
+                    judge_invocations += 1
+                    requirements = judge.requirements(query, timeout_seconds=remaining)
+                except Exception as error:
+                    diagnostics.append(
+                        {
+                            "stage": "requirements",
+                            "type": type(error).__name__,
+                            "message": str(error),
+                        }
+                    )
+                elapsed = (clock() - tick) * 1000
+                judge_ms += elapsed
+                trace["requirements_ms"] = elapsed
         sufficiency = {
             "sufficient": False,
             "requirements": [],
             "unresolved": [row["id"] for row in requirements] or unassessed,
         }
-        if judge is not None and requirements and clock() < deadline:
+        if judge is not None and requirements:
             tick = clock()
-            try:
-                judge_invocations += 1
-                assessed = judge.assess(
-                    query, requirements, results, timeout_seconds=deadline - clock()
-                )
-                if clock() >= deadline:
-                    trace["late_sufficiency"] = assessed
+            remaining = deadline - tick
+            if remaining > 0:
+                try:
+                    judge_invocations += 1
+                    assessed = judge.assess(
+                        query, requirements, results, timeout_seconds=remaining
+                    )
+                    if clock() >= deadline:
+                        trace["late_sufficiency"] = assessed
+                        diagnostics.append(
+                            {
+                                "stage": "evidence_judge",
+                                "k": k,
+                                "type": "TimeoutError",
+                                "message": "Evidence assessment completed after the time budget",
+                            }
+                        )
+                    else:
+                        sufficiency = assessed
+                except Exception as error:
                     diagnostics.append(
                         {
                             "stage": "evidence_judge",
                             "k": k,
-                            "type": "TimeoutError",
-                            "message": "Evidence assessment completed after the time budget",
+                            "type": type(error).__name__,
+                            "message": str(error),
                         }
                     )
-                else:
-                    sufficiency = assessed
-            except Exception as error:
-                diagnostics.append(
-                    {
-                        "stage": "evidence_judge",
-                        "k": k,
-                        "type": type(error).__name__,
-                        "message": str(error),
-                    }
-                )
-            elapsed = (clock() - tick) * 1000
-            judge_ms += elapsed
-            trace["judge_ms"] = elapsed
+                elapsed = (clock() - tick) * 1000
+                judge_ms += elapsed
+                trace["judge_ms"] = elapsed
         trace["sufficiency"] = sufficiency
         traces.append(trace)
         if sufficiency.get("sufficient") is True:
             stop_reason = "supported"
             break
     if not rankings and not results:
-        raise RuntimeError(
-            "All progressive retrieval indexes failed: "
-            + "; ".join(row["message"] for row in diagnostics)
+        reason = (
+            "Progressive time budget expired before usable retrieval completed: "
+            if stop_reason == "time_budget"
+            else "All progressive retrieval indexes failed: "
         )
+        raise RuntimeError(reason + "; ".join(row["message"] for row in diagnostics))
     if clock() >= deadline and stop_reason != "supported":
         stop_reason = "time_budget"
     assessment = {
@@ -289,7 +296,9 @@ def search_progressive(
         "diagnostics": diagnostics,
         "stages": traces,
         "requirements": requirements,
-        "requirements_report": getattr(judge, "last_requirements_report", None),
+        "requirements_report": getattr(judge, "last_requirements_report", None)
+        if requirements_attempted
+        else None,
         "sufficiency": sufficiency,
         "statistics": {
             **totals,

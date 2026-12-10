@@ -45,7 +45,8 @@ def _response(response, label, adaptive):
     no_visual_result = (
         "selected_k" in statistics
         and selected is None
-        and statistics.get("stop_reason") in ("time_budget", "max_k")
+        and statistics.get("stop_reason")
+        in ("time_budget", "visual_unavailable", "max_k")
     )
     if not no_visual_result and (
         type(selected) is not int or selected not in (32, 64, 128)
@@ -90,9 +91,15 @@ def evaluate_progressive_runs(adaptive, fixed128, qrels, k=10, unit="page"):
     }
     false, harmful, per_query = [], [], {}
     lost_count = 0
-    eligible = sum(value in (32, 64) for value in selections.values())
+    early_queries = {
+        qid: selections[qid] in (32, 64)
+        and adaptive[qid]["statistics"].get("stop_reason")
+        not in ("visual_unavailable", "max_k")
+        for qid in adaptive
+    }
+    eligible = sum(early_queries.values())
     for qid in sorted(adaptive):
-        early = selections[qid] in (32, 64)
+        early = early_queries[qid]
         after = set(reports["adaptive"]["per_query"][qid]["retrieved_relevant_ids"])
         before = set(reports["fixed128"]["per_query"][qid]["retrieved_relevant_ids"])
         lost = sorted(before - after)
@@ -105,6 +112,7 @@ def evaluate_progressive_runs(adaptive, fixed128, qrels, k=10, unit="page"):
             lost_count += len(lost)
         per_query[qid] = {
             "selected_k": selections[qid],
+            "stop_reason": adaptive[qid]["statistics"].get("stop_reason"),
             "early": early,
             "false_early_stop": is_false,
             "harmful_early_stop": is_harmful,

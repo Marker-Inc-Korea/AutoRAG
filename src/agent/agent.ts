@@ -4109,9 +4109,7 @@ export class AutoRAGAgent {
 			},
 		);
 		this.multiVectorVisualContent =
-			assessment === undefined
-				? content
-				: [assessment, ...content.filter((part) => !isProgressiveAssessmentContent(part))];
+			assessment === undefined || content.some(isProgressiveAssessmentContent) ? content : [assessment, ...content];
 	}
 
 	private async prefetchMultiVectorCandidates(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
