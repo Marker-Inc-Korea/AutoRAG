@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { lstatSync, readlinkSync, realpathSync } from "node:fs";
-import { appendFile, mkdtemp, open, rm } from "node:fs/promises";
+import { appendFile, mkdtemp, open, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { AutoRAGAgent, type AutoRAGRefreshStatus, type AutoRAGWatchRefreshHandle } from "../../agent/agent.ts";
@@ -188,6 +188,22 @@ async function prepareOutFile(outPath: string, header: string): Promise<void> {
 	}
 }
 
+async function assertDistinctInputOutput(filePath: string, outPath: string): Promise<void> {
+	const samePath = filePath === outPath;
+	const [inputStat, outStat] = await Promise.all([
+		stat(filePath).catch(() => undefined),
+		stat(outPath).catch(() => undefined),
+	]);
+	const sameFile =
+		inputStat !== undefined &&
+		outStat !== undefined &&
+		inputStat.dev === outStat.dev &&
+		inputStat.ino === outStat.ino;
+	if (samePath || sameFile) {
+		throw new ConfigError("--file and --out must be different files; the transcript would overwrite the recording.");
+	}
+}
+
 export async function runListen(ctx: CommandContext): Promise<number> {
 	return runListenWithAgentFactory(ctx, (config) => new AutoRAGAgent(buildAgentOptions(config)));
 }
@@ -262,6 +278,7 @@ export async function runListenWithAgentFactory(
 		const outPath = resolve(ctx.cwd, outFlag);
 		const filePath = fileFlag !== undefined ? resolve(ctx.cwd, fileFlag) : undefined;
 		assertOutUnderSearchPath(outPath, config.searchPaths, ctx.cwd);
+		if (filePath !== undefined) await assertDistinctInputOutput(filePath, outPath);
 
 		const indexing = ctx.flags["no-index"] !== true;
 		if (indexing) {

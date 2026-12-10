@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
+	linkSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
@@ -318,6 +319,68 @@ describe("assertOutUnderSearchPath", () => {
 		symlinkSync(real, link);
 		expect(() => assertOutUnderSearchPath(join(link, "t.md"), [link], root)).not.toThrow();
 		expect(() => assertOutUnderSearchPath(join(real, "t.md"), [link], root)).not.toThrow();
+	});
+});
+
+describe("listen input/output collision", () => {
+	function makeCollisionSetup(): { dir: string; configPath: string; restore: () => void } {
+		const dir = mkdtempSync(join(tmpdir(), "listen-collision-test-"));
+		tempDirs.push(dir);
+		const configPath = join(dir, "config.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				searchPaths: [dir],
+				audioParse: { provider: "inl", baseUrl: "http://127.0.0.1:9" },
+			}),
+		);
+		const saved = {
+			AUTORAG_HOME: process.env.AUTORAG_HOME,
+			AUTORAG_CONFIG: process.env.AUTORAG_CONFIG,
+			INL_FFMPEG: process.env.INL_FFMPEG,
+		};
+		process.env.AUTORAG_HOME = join(dir, "home");
+		process.env.AUTORAG_CONFIG = configPath;
+		process.env.INL_FFMPEG = join(dir, "missing-ffmpeg");
+		const restore = (): void => {
+			for (const [key, value] of Object.entries(saved)) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		};
+		return { dir, configPath, restore };
+	}
+
+	it("exits 2 without touching the recording when --file and --out are the same path", async () => {
+		const { dir, configPath, restore } = makeCollisionSetup();
+		try {
+			const recording = join(dir, "recording.wav");
+			const original = Buffer.from([1, 2, 3, 4]);
+			writeFileSync(recording, original);
+			const { ctx, stderr } = makeCtx({ out: recording, file: recording, config: configPath });
+			expect(await runListenWithAgentFactory(ctx, noopAgentFactory)).toBe(2);
+			expect(stderr.join("\n")).toContain("--file and --out");
+			expect(readFileSync(recording)).toEqual(original);
+		} finally {
+			restore();
+		}
+	});
+
+	it("exits 2 when --out is a hardlink alias of --file", async () => {
+		const { dir, configPath, restore } = makeCollisionSetup();
+		try {
+			const recording = join(dir, "recording.wav");
+			const alias = join(dir, "alias.wav");
+			const original = Buffer.from([1, 2, 3, 4]);
+			writeFileSync(recording, original);
+			linkSync(recording, alias);
+			const { ctx, stderr } = makeCtx({ out: alias, file: recording, config: configPath });
+			expect(await runListenWithAgentFactory(ctx, noopAgentFactory)).toBe(2);
+			expect(stderr.join("\n")).toContain("--file and --out");
+			expect(readFileSync(recording)).toEqual(original);
+		} finally {
+			restore();
+		}
 	});
 });
 
