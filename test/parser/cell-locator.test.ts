@@ -261,6 +261,9 @@ describe("locateCell periods", () => {
 			"2026년 | Shares used Diluted",
 		],
 	]);
+	cases(page(YEARS, ...SALES_AND_COSTS, row(158, "비용", "55", "66")), [
+		["refuses a row when the question prints a label two other rows share", "2026년 비용은?", "22", ["매출"], NO],
+	]);
 	cases(shareBesideAYear, [
 		[
 			"refuses the year's column when the question prints the header beside it",
