@@ -15,6 +15,7 @@ export type AutoRAGRunEvent =
 			sessionId: string;
 			resultCount: number;
 			degraded?: boolean;
+			redacted?: Record<string, number>;
 	  }
 	| {
 			event: "search_failed";

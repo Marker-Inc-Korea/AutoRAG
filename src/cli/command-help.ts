@@ -31,6 +31,7 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"  --search-paths <csv>          Folders to index/search",
 		"  --exclude <path>              Exclude a file or folder (repeatable; relative to the current directory)",
 		"  --languages <csv>             OCR/parser languages",
+		"  --redact-pii <all|csv>        Mask personal identifiers: all rules, or a list such as kr-rrn,email",
 		"  --workspace <dir>             Workspace that owns .autorag state",
 		"  --memory-path <file>          Retrieval memory file",
 		"  --model-provider <name>       Librarian model provider",

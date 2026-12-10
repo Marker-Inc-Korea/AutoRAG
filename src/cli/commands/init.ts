@@ -6,6 +6,7 @@ import {
 	type CliConfig,
 	ConfigError,
 	normalizeLegacyConfigPaths,
+	normalizePrivacyConfig,
 	resolveConfigPath,
 	writeDefaultConfig,
 } from "../config.ts";
@@ -40,6 +41,19 @@ export async function runInit(ctx: CommandContext): Promise<number> {
 	}
 	if (typeof flags.workspace === "string") partial.workspacePath = flags.workspace;
 	if (typeof flags["memory-path"] === "string") partial.memoryPath = flags["memory-path"];
+	const piiInput = flags["redact-pii"];
+	if (typeof piiInput === "string") {
+		try {
+			const pii = piiInput.trim() === "all" ? true : piiInput.split(",").map((id) => id.trim());
+			partial.privacy = normalizePrivacyConfig({ pii });
+		} catch (error) {
+			if (error instanceof ConfigError) {
+				ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
+				return 2;
+			}
+			throw error;
+		}
+	}
 	const languageInput = typeof flags.languages === "string" ? flags.languages : process.env.AUTORAG_LANGUAGES;
 	if (languageInput !== undefined) {
 		try {

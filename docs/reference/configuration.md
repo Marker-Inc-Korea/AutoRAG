@@ -12,7 +12,7 @@ The CLI and the TypeScript API read one JSON config file per run — by default 
 For a given setting, the first source that supplies a value wins:
 
 1. **Command-line flag** (`--search-paths`, `--workspace`, `--memory-path`, `--languages`, `--permission-mode`, `--model-provider`/`--model-id`).
-2. **Environment variable** (`AUTORAG_REDACT_SECRETS`, `AUTORAG_SEARCH_PATHS`, `AUTORAG_WORKSPACE`, `AUTORAG_MEMORY_PATH`, `AUTORAG_LANGUAGES`, `AUTORAG_PERMISSION_MODE`, `AUTORAG_MODEL_PROVIDER`/`AUTORAG_MODEL_ID`).
+2. **Environment variable** (`AUTORAG_REDACT_SECRETS`, `AUTORAG_REDACT_PII`, `AUTORAG_SEARCH_PATHS`, `AUTORAG_WORKSPACE`, `AUTORAG_MEMORY_PATH`, `AUTORAG_LANGUAGES`, `AUTORAG_PERMISSION_MODE`, `AUTORAG_MODEL_PROVIDER`/`AUTORAG_MODEL_ID`).
 3. **Config file**.
 4. **Built-in default**.
 
@@ -216,9 +216,32 @@ query time, so it is off unless you turn it on, except where text leaves for a r
 |---|---|---|---|
 | `redact` | `boolean` | `false` | Mask for the CLI, TUI, library and desktop app: what the parsed mirror and connector chunks store, and what goes to a model (chat, embedding, rerank, decision, visual parsing) |
 | `redactMcp` | `boolean` | `true` | Mask what the MCP server returns to a remote agent, and what the server process itself indexes or sends to a model |
+| `pii` | `boolean` or list of rule ids | `false` | Mask personal identifiers on every surface. `true` turns on every rule; a list such as `["kr-rrn", "kr-phone"]` turns on only those |
 
 `AUTORAG_REDACT_SECRETS=1` (or `true`, `on`) forces masking on and `=0` (or `false`, `off`) forces it off, for every surface,
 ahead of the file. Turning masking on or off re-parses the parsed mirror once, because the stored markdown changes.
+
+`pii` is separate from `redact` and `redactMcp`: either can be on without the other. It applies at the same places
+(parsed mirror, connector chunks, embedding, rerank, decision and chat requests, MCP answers) and also to the retrieval
+memory file (`memory.json`), which is masked when it is written; records saved earlier are masked at the next save.
+
+| Rule id | Masks | Accepted when |
+|---|---|---|
+| `kr-rrn` | Korean resident and foreigner registration numbers | The date part is a real date, and either the check digit matches (hyphenated form) or a word such as `주민`, `등록번호`, `외국인` appears just before it. Numbers issued since October 2020 have no check digit, so they need the context word |
+| `kr-bizno` | Korean business registration numbers | The check digit matches; the unhyphenated form also needs `사업자` or `business` just before it |
+| `kr-phone` | Mobile numbers (`010-1234-5678`, `01012345678`, `+82-10-…`) and hyphenated landline numbers | The shape matches and it is not part of a longer number or identifier |
+| `email` | Email addresses | The address has a domain with a top-level part |
+
+`autorag init --redact-pii all` (or a list, `--redact-pii kr-rrn,email`) writes `privacy.pii` into the new config, so
+an installation starts with masking on.
+
+`AUTORAG_REDACT_PII=1` (or `true`, `on`) turns every rule on, `=0` (or `false`, `off`) turns them all off, and a
+comma-separated list of rule ids (`AUTORAG_REDACT_PII=kr-rrn,email`) selects rules, ahead of the file. A list with an
+unknown rule id is a config error, and code that reads the variable without resolving a config turns every rule on
+rather than none. Changing the set of rules re-parses the parsed mirror once.
+
+PII masking is pattern-based. It does not find names, postal addresses, bank account or card numbers, or representative
+numbers such as `1588-1234`, and it does not change identifiers such as file paths and evidence ids.
 
 Text is masked, not pixels. A page image sent to a vision model (`visualParse`) leaves as is; only the text read from it
 is masked afterwards. Use a local vision model if the images themselves must not leave the machine.
