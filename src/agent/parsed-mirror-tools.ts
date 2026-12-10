@@ -248,12 +248,10 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 			if (isInsideDir(abs, binding.resolvedRoot)) return { binding, resolved: abs };
 		}
 		const real = safeRealpath(abs);
-		if (real !== abs) {
-			for (const binding of bySpecificity) {
-				if (isInsideDir(real, binding.realRoot)) {
-					const rel = relative(binding.realRoot, real);
-					return { binding, resolved: rel === "" ? binding.resolvedRoot : join(binding.resolvedRoot, rel) };
-				}
+		for (const binding of bySpecificity) {
+			if (isInsideDir(real, binding.realRoot)) {
+				const rel = relative(binding.realRoot, real);
+				return { binding, resolved: rel === "" ? binding.resolvedRoot : join(binding.resolvedRoot, rel) };
 			}
 		}
 		return undefined;

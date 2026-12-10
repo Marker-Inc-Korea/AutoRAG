@@ -209,7 +209,13 @@ function findUniqueBasenameInMirrors(
 
 export type ResolvedConfiguredPath =
 	| { readonly ok: true; readonly path: string }
-	| { readonly ok: false; readonly errorCode: "path-out-of-scope" | "file-not-found"; readonly message: string };
+	| {
+			readonly ok: false;
+			readonly errorCode: "path-out-of-scope" | "file-not-found";
+			readonly message: string;
+			readonly hint?: string;
+			readonly suggestedPath?: string;
+	  };
 
 export function resolveConfiguredSourcePath(
 	requestedPath: string,
@@ -275,7 +281,8 @@ export function resolveConfiguredSourcePath(
 		}
 	}
 
-	if (searchPaths.length === 1) {
+	const suggestedPath = suggestRootRelativePath(normalizedSegments, workspacePath, searchPaths, excludePaths);
+	if (searchPaths.length === 1 && suggestedPath === undefined) {
 		const candidate = resolve(searchPaths[0]!, trimmed);
 		if (isLexicallyContained(candidate, searchPaths[0]!)) {
 			return { ok: true, path: candidate };
@@ -286,7 +293,36 @@ export function resolveConfiguredSourcePath(
 		ok: false,
 		errorCode: "file-not-found",
 		message: `Could not locate "${trimmed}" under configured AutoRAG search roots.`,
+		hint: "Pass a `source` returned by autorag.search, autorag.grep, or autorag.search.files unchanged, or a path relative to a search root without the root folder's name.",
+		...(suggestedPath === undefined ? {} : { suggestedPath }),
 	};
+}
+
+function recoveryOf(failure: { readonly hint?: string; readonly suggestedPath?: string }): Record<string, unknown> {
+	return {
+		...(failure.hint === undefined ? {} : { hint: failure.hint }),
+		...(failure.suggestedPath === undefined ? {} : { suggestedPath: failure.suggestedPath }),
+	};
+}
+
+function suggestRootRelativePath(
+	segments: readonly string[],
+	workspacePath: string,
+	searchPaths: readonly string[],
+	excludePaths: readonly string[],
+): string | undefined {
+	if (segments.length < 2) return undefined;
+	const rest = segments.slice(1).join("/");
+	const mapper = createParsedMirrorMapper({ workspaceRoot: workspacePath, searchPaths });
+	for (const root of searchPaths) {
+		if (basename(root) !== segments[0]) continue;
+		const candidate = resolve(root, rest);
+		if (!isLexicallyContained(candidate, root) || isExcludedPath(candidate, excludePaths)) continue;
+		if (!existsSync(candidate) && mapper.toMirrorFile(candidate) === undefined) continue;
+		const retry = resolveConfiguredSourcePath(rest, workspacePath, searchPaths, excludePaths);
+		if (retry.ok && retry.path === candidate) return rest;
+	}
+	return undefined;
 }
 
 export function resolveSearchScope(
@@ -385,9 +421,7 @@ export async function executeMcpGrep(
 	let resolvedPath: string | undefined;
 	if (params.path !== undefined) {
 		const check = resolveConfiguredSourcePath(params.path, lite.config.workspacePath, searchPaths, excludePaths);
-		if (!check.ok) {
-			return { ok: false, errorCode: check.errorCode, message: check.message };
-		}
+		if (!check.ok) return { ok: false, errorCode: check.errorCode, message: check.message, extra: recoveryOf(check) };
 		resolvedPath = check.path;
 	}
 
@@ -548,7 +582,7 @@ export function executeMcpRead(lite: AutoRAGLite, params: McpReadParams): McpRea
 	const excludePaths = lite.config.excludePaths ?? [];
 	const resolved = resolveConfiguredSourcePath(params.path, lite.config.workspacePath, searchPaths, excludePaths);
 	if (!resolved.ok) {
-		return { ok: false, errorCode: resolved.errorCode, message: resolved.message };
+		return { ok: false, errorCode: resolved.errorCode, message: resolved.message, extra: recoveryOf(resolved) };
 	}
 
 	const mapper = createParsedMirrorMapper({
