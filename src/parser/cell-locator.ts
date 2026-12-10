@@ -111,8 +111,8 @@ function centre(box: { readonly x0: number; readonly x1: number }): number {
 	return (box.x0 + box.x1) / 2;
 }
 
-function joinPhrases(left: Phrase, right: PagePointBox & { readonly text: string }): Phrase {
-	const text = `${left.text} ${right.text}`;
+function joinPhrases(left: Phrase, right: PagePointBox & { readonly text: string }, separator = " "): Phrase {
+	const text = `${left.text}${separator}${right.text}`;
 	return {
 		text,
 		number: parseCellNumber(text),
@@ -127,18 +127,20 @@ function toPhrases(words: readonly PageWord[]): Phrase[] {
 	const em = estimateEm(words);
 	const hangul = (text: string) => /^[가-힣]+$/.test(text);
 	const phrases: Phrase[] = [];
+	let last = "";
 	for (const word of [...words].sort((a, b) => a.x0 - b.x0)) {
 		if (/^(\d{1,2}\)|[*†‡]+)$/.test(word.text)) continue;
 		const previous = phrases.at(-1);
 		const number = parseCellNumber(word.text);
-		const last = previous?.text.split(" ").at(-1) ?? "";
+		const gap = previous ? (word.x0 - previous.x1) / em : Number.POSITIVE_INFINITY;
 		const bound = (hangul(last) && hangul(word.text)) || last === EMPTY_CELL || number === EMPTY_CELL;
 		const twoCells = previous?.number !== undefined && number !== undefined && number !== EMPTY_CELL;
-		if (previous && word.x0 - previous.x1 < (bound ? 0.7 : 0.45) * em && !twoCells) {
-			phrases[phrases.length - 1] = joinPhrases(previous, word);
+		if (previous && gap < (bound ? 0.7 : 0.45) && !twoCells) {
+			phrases[phrases.length - 1] = joinPhrases(previous, word, gap < 0.15 ? "" : " ");
 		} else {
 			phrases.push({ ...word, number });
 		}
+		last = word.text;
 	}
 	return phrases;
 }
@@ -243,6 +245,7 @@ function spanHeaders(
 				.map((side) => Math.abs(centre(columns[side]!) - centre(columns[at]!))),
 		);
 	const owner = new Map<number, number>();
+	let contested = false;
 	const spans = phrases.map((phrase, index): [number, number] | undefined => {
 		let best: { from: number; to: number; offset: number } | undefined;
 		columns.forEach((column, at) => {
@@ -259,7 +262,10 @@ function spanHeaders(
 			}
 		});
 		if (!best) return undefined;
-		for (let at = best.from; at <= best.to; at++) owner.set(at, index);
+		for (let at = best.from; at <= best.to; at++) {
+			contested ||= owner.has(at);
+			owner.set(at, index);
+		}
 		return [best.from, best.to];
 	});
 	for (let widened = true; widened; ) {
@@ -275,12 +281,16 @@ function spanHeaders(
 			widened = true;
 		});
 	}
-	const overflows = phrases.some((phrase, index) =>
-		columns.some((column, at) => {
-			const span = spans[index];
-			return (!span || at < span[0] || at > span[1]) && phrase.x0 < column.position && column.position < phrase.x1;
-		}),
-	);
+	const overflows =
+		contested ||
+		phrases.some((phrase, index) =>
+			columns.some((column, at) => {
+				const span = spans[index];
+				return (
+					(!span || at < span[0] || at > span[1]) && phrase.x0 < column.position && column.position < phrase.x1
+				);
+			}),
+		);
 	return overflows ? undefined : spans;
 }
 

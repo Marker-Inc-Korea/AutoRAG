@@ -232,6 +232,24 @@ describe("locateCell on tight and broken tables", () => {
 		expect(besideEmpty.found && besideEmpty.cell.x1).toBe(273);
 	});
 
+	it("ends the header at a line that gives one column two cells, such as a title", () => {
+		const titled = {
+			...MONTHS_UNDER_YEARS,
+			words: [...line(84, ["[표", 250], ["4]", 268], ["출산 순위별 구성비", 340]), ...MONTHS_UNDER_YEARS.words],
+		};
+		const located = locateCell(titled, propose("62.1", ["첫째아"]), "2025년 9월 첫째아 구성비는?");
+		expect(located.found && located.columnLabel).toBe("2025년 9월");
+	});
+
+	it("writes words that touch on the page as one word in the labels", () => {
+		const touching = page(
+			line(112, ["2025", 250], ["년", 265], ["2026", 320], ["년", 335], ["p", 342.5]),
+			line(130, ["20~24", 70], ["세", 87.5], ["4.3", 260], ["5.1", 330]),
+		);
+		const located = locateCell(touching, propose("5.1", ["20~24세"]), "2026년 20~24세 비중은?");
+		expect(located.found && [located.rowLabel, located.columnLabel]).toEqual(["20~24세", "2026년p"]);
+	});
+
 	it("compares a name without the brackets or footnote mark the model copied with it", () => {
 		const table = page(
 			line(112, ["외국인·귀화자", 260], ["한국인", 400]),
