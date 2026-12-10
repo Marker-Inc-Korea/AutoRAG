@@ -4,7 +4,12 @@ import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
 import { DEFAULT_MAX_MEDIA_BYTES, mediaKindOfPath } from "../parser/media-metadata.ts";
 import type { ParsedPages } from "../parser/pages.ts";
 import { abortReason } from "../process/abort-reason.ts";
-import { type ChunkLocation, locateChunk } from "../retrieval/chunk-location.ts";
+import {
+	buildChunkLocationIndex,
+	type ChunkLocation,
+	type ChunkLocationIndex,
+	locateChunkInIndex,
+} from "../retrieval/chunk-location.ts";
 import { OVERFETCH_ABSOLUTE_CAP, type RecordCut } from "../retrieval/record-cut.ts";
 import { matchesVirtualPathScope } from "../retrieval/scope.ts";
 import { describeRetrievalError } from "../retrieval/skip.ts";
@@ -563,7 +568,7 @@ function withoutHeading(text: string, heading: string): string {
 const MAX_MIRROR_BYTES = 16 * 1024 * 1024;
 
 interface MirrorDocument {
-	readonly text: string;
+	readonly index: ChunkLocationIndex;
 	readonly pages: ParsedPages | undefined;
 }
 
@@ -580,12 +585,12 @@ function locateChunkInMirror(
 		try {
 			if (statSync(path).size <= MAX_MIRROR_BYTES) {
 				const text = readFileSync(path, "utf8");
-				document = { text, pages: readPagesSidecar(entry.parsedOutputPath, text) };
+				document = { index: buildChunkLocationIndex(text), pages: readPagesSidecar(entry.parsedOutputPath, text) };
 			}
 		} catch {
 			document = undefined;
 		}
 		cache.set(path, document);
 	}
-	return document === undefined ? undefined : locateChunk(document.text, chunk, document.pages);
+	return document === undefined ? undefined : locateChunkInIndex(document.index, chunk, document.pages);
 }
