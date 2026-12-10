@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent, type AutoRAGRefreshProgress, MinSyncVectorMethod } from "../../src/index.ts";
+import { MinSyncStageSession } from "../../src/minsync/stage.ts";
 import type { MinSyncDiagnosticCode } from "../../src/minsync/types.ts";
 import { loadMirrorIndex } from "../../src/mirror/index.ts";
 import { DEFAULT_MIRROR_BATCH_SIZE } from "../../src/mirror/sync.ts";
@@ -207,6 +208,26 @@ function releaseWhenParsingEnds(holdPath: string, total: number): (progress: Aut
 }
 
 describe("batched refresh", () => {
+	it("reads fresh committed mirrors through one observer per refresh", async () => {
+		const binary = join(root, "batched-minsync.mjs");
+		writeBatchedMinSync(binary, join(root, "minsync.log"), join(root, "minsync.counter"));
+		const agent = makeAgent({ binary, workspacePath: join(root, ".autorag", "minsync") });
+		const inspect = vi.spyOn(MinSyncStageSession.prototype, "inspectPersisted");
+		writeSources(1);
+		await agent.refresh(false, { methods: ["parsed", "minsync"] });
+		const first = inspect.mock.contexts[0];
+		expect(inspect).toHaveBeenCalledTimes(2);
+		expect(new Set(inspect.mock.contexts).size).toBe(1);
+		inspect.mockClear();
+		writeSources(2);
+		await agent.refresh(false, { methods: ["parsed", "minsync"] });
+		expect(inspect).toHaveBeenCalledTimes(3);
+		expect(new Set(inspect.mock.contexts).size).toBe(1);
+		expect(inspect.mock.contexts[0]).not.toBe(first);
+		const reports = await Promise.all(inspect.mock.results.map((call) => call.value));
+		expect(reports.map((report) => report.items.length)).toEqual([1, 2, 2]);
+	});
+
 	it("stops repeated check failures and resumes committed mirrors without premature deletions", async () => {
 		const binary = join(root, "batched-minsync.mjs");
 		writeBatchedMinSync(binary, join(root, "minsync.log"), join(root, "minsync.counter"));

@@ -45,6 +45,7 @@ import {
 	mirrorStageKey,
 	type ParsedMirrorIndex,
 	type ParsedMirrorSkipReason,
+	type ReadMirrorIndex,
 } from "./index-store.ts";
 import { writePagesSidecar } from "./pages-sidecar.ts";
 import { parsedMirrorRoot, parsedOutputPath } from "./paths.ts";
@@ -100,6 +101,7 @@ const SKIP_DIR_NAMES = new Set([
 ]);
 
 export interface ParsedMirrorSyncOptions {
+	readonly readMirrorIndex?: ReadMirrorIndex;
 	readonly root: string;
 	readonly searchPaths: readonly string[];
 	readonly registry?: ParserRegistry;
@@ -433,7 +435,9 @@ async function syncWithRegistry(
 	const listing = await listCurrentFiles(options.searchPaths, supportedExtensionSet(registry), walkLimits(options));
 	const current = listing.entries;
 	const binaryPath = await resolveMinSyncBinary({ root: options.root, binaryPath: options.minSyncBinaryPath });
-	const previous = loadMirrorIndex(options.root, { minSyncBinaryPath: binaryPath });
+	const previous = options.readMirrorIndex
+		? await options.readMirrorIndex(binaryPath)
+		: loadMirrorIndex(options.root, { minSyncBinaryPath: binaryPath });
 	const diagnostics: ParsedMirrorDiagnostic[] = [...listing.diagnostics];
 	const preservedPrefixes = [...listing.unreliablePrefixes];
 	for (const unavailable of listing.unavailableRoots) {
