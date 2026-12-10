@@ -281,12 +281,15 @@ function spanHeaders(phrases: readonly Phrase[], columns: readonly Column[]): (H
 
 function readHeaders(lines: readonly Line[], first: number, columns: readonly Column[], em: number): number {
 	let top = first;
+	let plain = false;
 	for (let at = first - 1; at >= 0; at--) {
 		const line = lines[at]!;
-		if (lines[top]!.mid - line.mid > MAX_ROW_GAP_EM * em || line.dataStart >= 0 || isNoteLine(line)) break;
+		const note = isNoteLine(line);
+		if (lines[top]!.mid - line.mid > MAX_ROW_GAP_EM * em || line.dataStart >= 0 || (note && plain)) break;
 		const phrases = [line.phrases, line.tight].find((each) => spanHeaders(each, columns));
 		const spans = phrases && spanHeaders(phrases, columns);
 		if (!phrases || !spans) break;
+		plain ||= !note && spans.some(Boolean);
 		columns.forEach((column, index) => {
 			const covers = (phrase: number) => spans[phrase] && spans[phrase][0] <= index && index <= spans[phrase][1];
 			const mine = phrases.filter((_, phrase) => covers(phrase));
