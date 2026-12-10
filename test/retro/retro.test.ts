@@ -3,12 +3,14 @@ import type { RetrievalOptions, RetrievalResult } from "../../src/retrieval/type
 import {
 	buildRetroReport,
 	collectRetroEvidence,
+	lastCompletedRange,
 	parseRetroGranularity,
 	parseRetroHighlights,
 	RETRO_MAX_HIGHLIGHTS,
 	RETRO_MAX_PERIODS,
 	RetroPeriodError,
 	type RetroRetriever,
+	retroFileName,
 	splitRetroPeriods,
 	summarizeRetroPeriod,
 } from "../../src/retro/index.ts";
@@ -256,5 +258,31 @@ describe("buildRetroReport", () => {
 		});
 		expect(summarized.summarized).toBe(true);
 		expect(summarized.periods[0].highlights).toEqual([{ text: "X", citations: ["e1"] }]);
+	});
+});
+
+describe("lastCompletedRange", () => {
+	it("returns the last completed Monday-start week", () => {
+		expect(lastCompletedRange("week", local(2026, 12, 10, 15))).toEqual({
+			since: local(2026, 11, 30),
+			until: local(2026, 12, 7),
+		});
+		expect(lastCompletedRange("week", local(2026, 12, 7, 0))).toEqual({
+			since: local(2026, 11, 30),
+			until: local(2026, 12, 7),
+		});
+	});
+
+	it("returns the last completed calendar month, crossing years", () => {
+		expect(lastCompletedRange("month", local(2027, 1, 1, 9))).toEqual({
+			since: local(2026, 12, 1),
+			until: local(2027, 1, 1),
+		});
+	});
+});
+
+describe("retroFileName", () => {
+	it("names the file by local since and until dates", () => {
+		expect(retroFileName(local(2026, 11, 30), local(2026, 12, 7))).toBe("retro-2026-11-30_2026-12-07.md");
 	});
 });

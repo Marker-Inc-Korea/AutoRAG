@@ -87,6 +87,8 @@ const VALUE_FLAGS = new Set([
 	"email",
 	"client-json",
 	"by",
+	"last",
+	"output-dir",
 ]);
 
 const COMMANDS = [
@@ -150,7 +152,8 @@ Commands:
   lite report <query>   Persist a structured report (--input FILE)
   duplicates [DIR]     Scan exact/near duplicate document families; never deletes files
   retro                Build a dated retrospective timeline from the indexed corpus
-                       (--since ISO  --until ISO  --by month|week  --output FILE  --evidence-only)
+                       (--since ISO --until ISO | --last week|month  --by month|week
+                        --output FILE | --output-dir DIR  --evidence-only)
   attachments [status|download]
                        Show or fill the Discord attachments folder (--connection NAME)
   connect gmail        Log in to Gmail with Google in your browser; the agent can then send mail (--email ADDRESS)

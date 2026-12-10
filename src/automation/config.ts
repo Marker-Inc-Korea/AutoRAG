@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } f
 import { resolveAutoRAGHome, resolveUserHome } from "../config/home.ts";
 import { writeFileAtomic } from "../mirror/atomic-write.ts";
 import { getAutomationProfile, listAutomationProfiles } from "../profiles/automation-profiles.ts";
+import { type AutomationSchedule, AutomationScheduleError, parseAutomationSchedule } from "./schedule.ts";
 import { isInProgressDownloadOrTempFile } from "./temp-file-filter.ts";
 
 export {
@@ -42,6 +43,7 @@ export interface Automation {
 	readonly exclude: readonly string[];
 	readonly run?: readonly string[];
 	readonly agent?: AutomationAgent;
+	readonly schedule?: AutomationSchedule;
 	readonly appendFiles: boolean;
 	readonly debounceMs: number;
 	readonly timeoutMs: number;
@@ -92,6 +94,7 @@ const KNOWN_KEYS: Readonly<Record<string, true>> = {
 	exclude: true,
 	run: true,
 	agent: true,
+	schedule: true,
 	appendFiles: true,
 	debounceMs: true,
 	timeoutMs: true,
@@ -178,6 +181,16 @@ function parseAgent(value: unknown, id: string): AutomationAgent {
 	return { profile: record.profile, task: record.task.trim(), retrieval: { searchAll, datasources } };
 }
 
+function parseScheduleField(obj: Record<string, unknown>): AutomationSchedule | undefined {
+	if (obj.schedule === undefined) return undefined;
+	try {
+		return parseAutomationSchedule(obj.schedule, String(obj.id));
+	} catch (error) {
+		if (error instanceof AutomationScheduleError) throw new AutomationConfigError(error.message);
+		throw error;
+	}
+}
+
 export function parseAutomations(raw: unknown, env: NodeJS.ProcessEnv = process.env): Automation[] {
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
 		throw new AutomationConfigError("automations.json must be a JSON object with an `automations` array");
@@ -214,7 +227,14 @@ export function parseAutomations(raw: unknown, env: NodeJS.ProcessEnv = process.
 		}
 		seenIds.add(obj.id);
 
-		const rawPaths = requireStringArray(obj.paths, `${obj.id}.paths`, true);
+		const schedule = parseScheduleField(obj);
+		if (schedule !== undefined && obj.paths !== undefined) {
+			throw new AutomationConfigError(`Automation "${obj.id}" must have either "schedule" or "paths", not both`);
+		}
+		if (schedule !== undefined && obj.agent !== undefined) {
+			throw new AutomationConfigError(`Automation "${obj.id}" with "schedule" must use "run", not "agent"`);
+		}
+		const rawPaths = schedule === undefined ? requireStringArray(obj.paths, `${obj.id}.paths`, true) : [];
 		const paths = rawPaths.map((p) => {
 			const expanded = expandTilde(p, userHome);
 			if (!isAbsolute(expanded)) {
@@ -260,6 +280,7 @@ export function parseAutomations(raw: unknown, env: NodeJS.ProcessEnv = process.
 			exclude,
 			...(run !== undefined ? { run } : {}),
 			...(agent !== undefined ? { agent } : {}),
+			...(schedule !== undefined ? { schedule } : {}),
 			appendFiles: obj.appendFiles === true,
 			debounceMs: parsePositiveInt(obj.debounceMs, `${obj.id}.debounceMs`, DEFAULT_DEBOUNCE_MS),
 			timeoutMs: parsePositiveInt(obj.timeoutMs, `${obj.id}.timeoutMs`, DEFAULT_TIMEOUT_MS),

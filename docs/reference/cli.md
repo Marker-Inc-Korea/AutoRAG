@@ -307,6 +307,7 @@ Scans `DIR`, or the configured search paths when `DIR` is omitted, for exact and
 
 ```text
 autorag retro --since <iso> --until <iso> [flags]
+autorag retro --last <week|month> [flags]
 ```
 
 Builds a dated retrospective timeline of `[since, until)` from what is already indexed. The range is split into calendar months (or Monday-start weeks), each period is searched with a set of topic probes through the shared retrieval engine, and results are placed on the timeline by their date: `publishedAt` for chat, mail, and feed items, and last modification time for local files. Undated results are left out and counted. The configured model then writes up to five highlights per period, each citing the evidence it rests on (`[e1]`); a highlight whose citations do not match collected evidence is dropped. It reads prebuilt indexes only and never changes source files.
@@ -315,12 +316,14 @@ Builds a dated retrospective timeline of `[since, until)` from what is already i
 |---|---|---|---|
 | `--since <iso>` | string | required | Start of the range, inclusive |
 | `--until <iso>` | string | required | End of the range, exclusive (`--until 2027-01-01` covers all of 2026) |
-| `--by <month\|week>` | string | `month` | Period size; at most 60 periods |
+| `--last <week\|month>` | string | — | The last completed Monday-start week or calendar month before now; replaces `--since`/`--until` |
+| `--by <month\|week>` | string | `month`, or the `--last` unit | Period size; at most 60 periods |
 | `--query <text>` | string, repeatable | built-in probes | Topic probes searched in every period; replaces the defaults |
 | `--top-k <n>` | integer | `20` | Results per probe and period |
 | `--scope <scope>` | string | — | Narrow retrieval to a scope |
 | `--output <file>` | string | stdout | Write the Markdown to a file |
-| `--force` | boolean | off | Overwrite an existing `--output` file |
+| `--output-dir <dir>` | string | — | Write `retro-<since>_<until>.md` into the folder. If that file exists, nothing is searched and the run exits `0` as skipped |
+| `--force` | boolean | off | Overwrite an existing `--output` or `--output-dir` file |
 | `--evidence-only` | boolean | off | List dated evidence per period without calling the model |
 
 With `--json` the report is printed as JSON (`periods[].highlights`, `periods[].evidence`, `diagnostics`, `unsearched`). Exit codes: `0` success, `2` usage error or index not refreshed, `1` retrieval or model error.
@@ -328,7 +331,10 @@ With `--json` the report is printed as JSON (`periods[].highlights`, `periods[].
 ```bash
 autorag retro --since 2026-01-01 --until 2027-01-01 --output retro-2026.md
 autorag retro --since 2026-11-01 --until 2026-12-01 --by week --evidence-only
+autorag retro --last week --output-dir ~/Retro
 ```
+
+To get one every week, add a scheduled automation (see [automate](#automate)).
 
 ## lite
 
@@ -521,6 +527,32 @@ Reads `~/.autorag/automations.json` (or `$AUTORAG_HOME/automations.json`). `daem
 | `--event <type:path>` | string, repeatable | synthetic | Provide a synthetic file event for `run` |
 
 Exit codes: `0` success (including `daemon` when another daemon already runs), `1` runtime error, `2` unknown subcommand, unknown automation id, or malformed `--event`.
+
+### Scheduled automations
+
+A rule with `schedule` instead of `paths` runs on a clock rather than on file changes. It needs `run` (not `agent`).
+
+```json
+{
+  "automations": [
+    {
+      "id": "weekly-retro",
+      "schedule": { "every": "week", "at": "09:00" },
+      "run": ["autorag", "retro", "--last", "week", "--output-dir", "~/Retro"],
+      "timeoutMs": 1800000
+    }
+  ]
+}
+```
+
+| Field | Values | Meaning |
+|---|---|---|
+| `schedule.every` | `day`, `week`, `month` | Every day, every Monday, or the 1st of each month |
+| `schedule.at` | `HH:MM`, default `09:00` | Local 24-hour time |
+
+The daemon checks schedules once a minute. A run missed while the computer was off, asleep, or the daemon was stopped happens once when the daemon next runs; the last run is read from the rule's run log. A rule added for the first time waits for its next occurrence. `automate status` prints each scheduled rule's next run, and `automate run <id>` runs it now.
+
+The installed service passes only `PATH`, `AUTORAG_HOME`, and `AUTORAG_CONFIG` to the daemon, so API keys exported in a shell profile such as `~/.zshrc` are not visible to a scheduled run. A model step (for example `retro` without `--evidence-only`) needs credentials the daemon can read, such as a provider login stored with `/login` in `autorag tui`.
 
 ## See also
 

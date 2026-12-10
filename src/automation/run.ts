@@ -111,7 +111,8 @@ export async function runAutomation(
 	const home = options.home ?? resolveAutoRAGHome(env);
 	const selfCommand = options.selfCommand ?? autoragCliCommand();
 	const { command, args, filesOverflow } = resolveSpawnArgv(run, events, automation.appendFiles, selfCommand);
-	const cwd = existsSync(automation.paths[0]) ? automation.paths[0] : resolveUserHome(env);
+	const watchRoot = automation.paths[0];
+	const cwd = watchRoot !== undefined && existsSync(watchRoot) ? watchRoot : resolveUserHome(env);
 	const startedAtMs = Date.now();
 	const startedAt = new Date(startedAtMs).toISOString();
 

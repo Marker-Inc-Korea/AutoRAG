@@ -12,12 +12,15 @@ import {
 	collectRetroEvidence,
 	DEFAULT_RETRO_PROBE_TOP_K,
 	DEFAULT_RETRO_PROBES,
+	lastCompletedRange,
 	parseRetroGranularity,
 	type RetroCompleter,
+	type RetroGranularity,
 	RetroPeriodError,
 	type RetroPeriodSummary,
 	type RetroRetriever,
 	renderRetroMarkdown,
+	retroFileName,
 	splitRetroPeriods,
 	summarizeRetroPeriod,
 } from "../../retro/index.ts";
@@ -25,7 +28,8 @@ import { type CliConfig, ConfigError, resolveAgentModel } from "../config.ts";
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
-export const RETRO_USAGE = "Usage: autorag retro --since ISO --until ISO [--by month|week] [--output FILE]";
+export const RETRO_USAGE =
+	"Usage: autorag retro (--since ISO --until ISO | --last week|month) [--by month|week] [--output FILE | --output-dir DIR]";
 
 const RETRO_SUMMARY_MAX_TOKENS = 2048;
 
@@ -38,7 +42,19 @@ export interface RetroDeps {
 	readonly openSource?: (ctx: CommandContext) => RetroSource;
 	readonly isIndexReady?: (workspacePath: string) => boolean;
 	readonly createCompleter?: (config: CliConfig) => Promise<RetroCompleter>;
+	readonly now?: () => number;
 }
+
+interface RetroRange {
+	readonly since: number;
+	readonly until: number;
+	readonly granularity: RetroGranularity;
+}
+
+type RetroOutputPlan =
+	| { readonly kind: "stdout" }
+	| { readonly kind: "file"; readonly path: string }
+	| { readonly kind: "skip"; readonly path: string };
 
 class RetroUsageError extends Error {
 	constructor(message: string) {
@@ -92,14 +108,23 @@ function stringFlag(value: string | boolean | undefined): string | undefined {
 	return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
 
-function parseRange(ctx: CommandContext): { since: number; until: number } {
+function parseRange(ctx: CommandContext, nowMs: number): RetroRange {
+	const last = ctx.flags.last;
+	if (last !== undefined) {
+		if (ctx.flags.since !== undefined || ctx.flags.until !== undefined) {
+			throw new RetroUsageError(`--last cannot be combined with --since or --until.\n${RETRO_USAGE}`);
+		}
+		const lastGranularity = parseRetroGranularity(last, "--last");
+		const granularity = ctx.flags.by === undefined ? lastGranularity : parseRetroGranularity(ctx.flags.by);
+		return { ...lastCompletedRange(lastGranularity, nowMs), granularity };
+	}
 	const window = parseTimeWindow({ since: stringFlag(ctx.flags.since), until: stringFlag(ctx.flags.until) });
 	if (window?.since === undefined || window.until === undefined) {
 		throw new RetroUsageError(
-			`Both --since and --until are required, e.g. --since 2026-01-01 --until 2027-01-01.\n${RETRO_USAGE}`,
+			`Give --since and --until (e.g. --since 2026-01-01 --until 2027-01-01) or --last week|month.\n${RETRO_USAGE}`,
 		);
 	}
-	return { since: window.since, until: window.until };
+	return { since: window.since, until: window.until, granularity: parseRetroGranularity(ctx.flags.by) };
 }
 
 function parseProbeTopK(value: string | boolean | undefined): number {
@@ -117,14 +142,23 @@ function parseProbes(ctx: CommandContext): readonly string[] {
 	return probes.length > 0 ? probes : DEFAULT_RETRO_PROBES;
 }
 
-function outputTarget(ctx: CommandContext): string | undefined {
+function planOutput(ctx: CommandContext, range: RetroRange): RetroOutputPlan {
 	const output = stringFlag(ctx.flags.output);
-	if (output === undefined) return undefined;
-	const target = resolve(ctx.cwd, output);
-	if (existsSync(target) && ctx.flags.force !== true) {
-		throw new RetroUsageError(`Refusing to overwrite ${target}; pass --force to replace it.`);
+	const outputDir = stringFlag(ctx.flags["output-dir"]);
+	if (output !== undefined && outputDir !== undefined) {
+		throw new RetroUsageError("Give --output or --output-dir, not both.");
 	}
-	return target;
+	const force = ctx.flags.force === true;
+	if (outputDir !== undefined) {
+		const path = resolve(ctx.cwd, outputDir, retroFileName(range.since, range.until));
+		return existsSync(path) && !force ? { kind: "skip", path } : { kind: "file", path };
+	}
+	if (output === undefined) return { kind: "stdout" };
+	const path = resolve(ctx.cwd, output);
+	if (existsSync(path) && !force) {
+		throw new RetroUsageError(`Refusing to overwrite ${path}; pass --force to replace it.`);
+	}
+	return { kind: "file", path };
 }
 
 function isUsageError(error: unknown): boolean {
@@ -142,16 +176,30 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 		return isUsageError(error) ? 2 : 1;
 	};
 
-	let range: { since: number; until: number };
-	let granularity: ReturnType<typeof parseRetroGranularity>;
+	let range: RetroRange;
 	let probeTopK: number;
-	let target: string | undefined;
+	let plan: RetroOutputPlan;
+	try {
+		range = parseRange(ctx, (deps.now ?? Date.now)());
+		probeTopK = parseProbeTopK(ctx.flags["top-k"]);
+		plan = planOutput(ctx, range);
+	} catch (error) {
+		return fail(error);
+	}
+
+	if (plan.kind === "skip") {
+		ctx.stdout(
+			ctx.json
+				? JSON.stringify({ ok: true, skipped: true, output: plan.path })
+				: `retro: ${plan.path} already exists; skipped (pass --force to replace it)`,
+		);
+		return 0;
+	}
+	const target = plan.kind === "file" ? plan.path : undefined;
+	const granularity = range.granularity;
+
 	let source: RetroSource;
 	try {
-		range = parseRange(ctx);
-		granularity = parseRetroGranularity(ctx.flags.by);
-		probeTopK = parseProbeTopK(ctx.flags["top-k"]);
-		target = outputTarget(ctx);
 		source = (deps.openSource ?? defaultOpenSource)(ctx);
 	} catch (error) {
 		return fail(error);

@@ -77,6 +77,13 @@ function deps(overrides: Partial<RetroDeps> & { queries?: string[]; completerCal
 }
 
 describe("autorag retro argument parsing", () => {
+	it("accepts --last and --output-dir", () => {
+		const parsed = parseArgs(["retro", "--last", "week", "--output-dir", "out"]);
+		if ("error" in parsed) throw new Error(parsed.error);
+		expect(parsed.flags.last).toBe("week");
+		expect(parsed.flags["output-dir"]).toBe("out");
+	});
+
 	it("accepts --by, --evidence-only and repeated --query", () => {
 		const parsed = parseArgs(["retro", "--by", "week", "--evidence-only", "--query", "a", "--query", "b"]);
 		if ("error" in parsed) throw new Error(parsed.error);
@@ -157,5 +164,61 @@ describe("runRetro", () => {
 		const forced = context({ since: "2026-01-01", until: "2026-02-01", output, force: true });
 		expect(await runRetro(forced.ctx, deps())).toBe(0);
 		expect(readFileSync(output, "utf8")).not.toBe("keep");
+	});
+
+	it("--last week searches the last completed week as one period", async () => {
+		const windows: [number | undefined, number | undefined][] = [];
+		const base = deps();
+		const { ctx, stdout } = context({ last: "week", "evidence-only": true, json: true }, { query: ["kickoff"] });
+		const code = await runRetro(ctx, {
+			...base,
+			now: () => local(2026, 1, 14),
+			openSource: (c) => {
+				const source = (base.openSource as NonNullable<RetroDeps["openSource"]>)(c);
+				return {
+					...source,
+					retrieve: (query, options) => {
+						windows.push([options.since, options.until]);
+						return source.retrieve(query, options);
+					},
+				};
+			},
+		});
+		expect(code).toBe(0);
+		expect(windows).toEqual([[local(2026, 1, 5), local(2026, 1, 12)]]);
+		const report = JSON.parse(stdout.join("\n"));
+		expect(report.granularity).toBe("week");
+		expect(report.periods[0].evidence.map((item: { ref: string }) => item.ref)).toEqual(["e1"]);
+	});
+
+	it("rejects --last combined with --since", async () => {
+		const { ctx } = context({ last: "week", since: "2026-01-01" });
+		expect(await runRetro(ctx, deps())).toBe(2);
+	});
+
+	it("rejects an invalid --last value", async () => {
+		const { ctx } = context({ last: "year" });
+		expect(await runRetro(ctx, deps())).toBe(2);
+	});
+
+	it("rejects --output together with --output-dir", async () => {
+		const { ctx } = context({ last: "week", output: "a.md", "output-dir": "out" });
+		expect(await runRetro(ctx, deps({ now: () => local(2026, 1, 14) }))).toBe(2);
+	});
+
+	it("--output-dir names the file by range and skips without searching when it exists", async () => {
+		const outDir = join(root, "retros");
+		const expected = join(outDir, "retro-2026-01-05_2026-01-12.md");
+		const first = context({ last: "week", "output-dir": outDir });
+		expect(await runRetro(first.ctx, deps({ now: () => local(2026, 1, 14) }))).toBe(0);
+		expect(existsSync(expected)).toBe(true);
+
+		writeFileSync(expected, "keep", "utf8");
+		const queries: string[] = [];
+		const second = context({ last: "week", "output-dir": outDir, json: true });
+		expect(await runRetro(second.ctx, deps({ now: () => local(2026, 1, 14), queries }))).toBe(0);
+		expect(queries).toEqual([]);
+		expect(JSON.parse(second.stdout.join("\n"))).toMatchObject({ ok: true, skipped: true, output: expected });
+		expect(readFileSync(expected, "utf8")).toBe("keep");
 	});
 });

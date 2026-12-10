@@ -10,12 +10,14 @@ export {
 	type RetroRetriever,
 } from "./collect.ts";
 export {
+	lastCompletedRange,
 	parseRetroGranularity,
 	RETRO_GRANULARITIES,
 	RETRO_MAX_PERIODS,
 	type RetroGranularity,
 	type RetroPeriod,
 	RetroPeriodError,
+	retroFileName,
 	splitRetroPeriods,
 } from "./periods.ts";
 export {

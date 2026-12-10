@@ -17,12 +17,14 @@ export class RetroPeriodError extends Error {
 	}
 }
 
-export function parseRetroGranularity(value: string | boolean | undefined): RetroGranularity {
+export function parseRetroGranularity(value: string | boolean | undefined, flag = "--by"): RetroGranularity {
 	if (value === undefined) return "month";
 	if (typeof value === "string" && (RETRO_GRANULARITIES as readonly string[]).includes(value)) {
 		return value as RetroGranularity;
 	}
-	throw new RetroPeriodError(`Invalid --by value: "${String(value)}". Use one of: ${RETRO_GRANULARITIES.join(", ")}.`);
+	throw new RetroPeriodError(
+		`Invalid ${flag} value: "${String(value)}". Use one of: ${RETRO_GRANULARITIES.join(", ")}.`,
+	);
 }
 
 function pad(value: number): string {
@@ -69,4 +71,23 @@ export function splitRetroPeriods(since: number, until: number, granularity: Ret
 		start = end;
 	}
 	return periods;
+}
+
+export function lastCompletedRange(granularity: RetroGranularity, nowMs: number): { since: number; until: number } {
+	const now = new Date(nowMs);
+	if (granularity === "month") {
+		return {
+			since: new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime(),
+			until: new Date(now.getFullYear(), now.getMonth(), 1).getTime(),
+		};
+	}
+	const daysSinceMonday = (now.getDay() + 6) % 7;
+	return {
+		since: new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysSinceMonday - 7).getTime(),
+		until: new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysSinceMonday).getTime(),
+	};
+}
+
+export function retroFileName(since: number, until: number): string {
+	return `retro-${localDateLabel(since)}_${localDateLabel(until)}.md`;
 }
