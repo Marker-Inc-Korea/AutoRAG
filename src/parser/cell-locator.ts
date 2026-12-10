@@ -1,5 +1,6 @@
 import {
 	EMPTY_CELL,
+	fitsQuestionLess,
 	foldIdentifiers,
 	foldLabel,
 	labelWords,
@@ -10,7 +11,8 @@ import {
 	parsePeriods,
 	periodsFit,
 	prefersAnother,
-	printedWords,
+	type QuestionWords,
+	questionWords,
 	sharesPeriod,
 	statedPeriods,
 } from "./cell-labels.ts";
@@ -76,7 +78,7 @@ interface Candidate {
 	readonly column: Column;
 	readonly phrase: Phrase;
 	readonly labels: CellLabels;
-	readonly printed: readonly string[];
+	readonly words: QuestionWords;
 }
 
 const MAX_ROW_GAP_EM = 3.5;
@@ -423,16 +425,13 @@ export function locateCell(page: PageWords, proposal: CellProposal, question: st
 			const column = table.columns.find((each) => phrase.x0 < each.x1 && each.x0 < phrase.x1);
 			const labels = phrase.number !== undefined && column && verifyCell(lines, table, at, column, ask, em);
 			if (!labels || !column) continue;
-			const printed = printedWords(question, `${labels.rowLabel} ${labels.columnLabel}`);
-			candidates.push({ table, at, column, phrase, labels, printed });
+			const words = questionWords(question, `${labels.rowLabel} ${labels.columnLabel}`);
+			candidates.push({ table, at, column, phrase, labels, words });
 		}
 	});
-	const outprinted = (cell: Candidate) =>
-		candidates.some(
-			(other) =>
-				other.printed.length > cell.printed.length && cell.printed.every((word) => other.printed.includes(word)),
-		);
-	const [only, ...others] = candidates.filter((cell) => !outprinted(cell));
+	const [only, ...others] = candidates.filter(
+		(cell) => !candidates.some((other) => fitsQuestionLess(cell.words, other.words)),
+	);
 	if (others.length > 0) return { found: false, reason: "ambiguous-cells" };
 	if (!only || only.phrase.number === EMPTY_CELL || only.phrase.number !== parseCellNumber(proposal.value)) {
 		return { found: false, reason: "cell-unverified" };

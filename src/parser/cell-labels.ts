@@ -78,9 +78,30 @@ function isUndated(text: string): boolean {
 	return PERIOD_KINDS.every((kind) => parsePeriods(text)[kind].size === 0);
 }
 
-export function printedWords(question: string, label: string): string[] {
+export interface QuestionWords {
+	readonly printed: readonly string[];
+	readonly unprinted: readonly string[];
+}
+
+export function questionWords(question: string, label: string): QuestionWords {
 	const asked = foldLabel(question);
-	return labelWords(label).filter((word) => isUndated(word) && asked.includes(word));
+	const words = labelWords(label).filter(isUndated);
+	return {
+		printed: words.filter((word) => asked.includes(word)),
+		unprinted: words.filter((word) => !asked.includes(word)),
+	};
+}
+
+function isSubset(part: readonly string[], whole: readonly string[]): boolean {
+	return part.every((word) => whole.includes(word));
+}
+
+export function fitsQuestionLess(cell: QuestionWords, other: QuestionWords): boolean {
+	const printedBoth = isSubset(cell.printed, other.printed);
+	const fewerPrinted = printedBoth && cell.printed.length < other.printed.length;
+	const samePrinted = printedBoth && cell.printed.length === other.printed.length;
+	const moreUnprinted = isSubset(other.unprinted, cell.unprinted) && other.unprinted.length < cell.unprinted.length;
+	return fewerPrinted || (samePrinted && moreUnprinted);
 }
 
 export function prefersAnother(
@@ -96,7 +117,7 @@ export function prefersAnother(
 	};
 	const printed =
 		whole(label) ||
-		printedWords(question, label).length > 0 ||
+		questionWords(question, label).printed.length > 0 ||
 		identifiers.some((identifier) => asked.includes(identifier) && mentions(label, identifier));
 	return !printed && others.some(whole);
 }

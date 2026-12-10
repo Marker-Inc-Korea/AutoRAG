@@ -136,6 +136,23 @@ describe("locateCell", () => {
 		});
 	});
 
+	it("prefers the header the question states whole to one that adds a word the question lacks", () => {
+		const table = page(
+			line(100, ["2025년", 190], ["2025년", 260], ["2025년", 330]),
+			line(112, ["누계", 260], ["전년비", 330]),
+			row(130, "매출", "17", "12", "1.5"),
+			row(144, "비용", "33", "21", "2.5"),
+		);
+		const whole = locateCell(table, propose("17", ["매출"]), "2025년 매출은?");
+		expect(whole.found && whole.columnLabel).toBe("2025년");
+		const running = locateCell(table, propose("12", ["매출"]), "2025년 매출 누계는?");
+		expect(running.found && running.columnLabel).toBe("2025년 누계");
+		expect(locateCell(table, propose("12", ["매출"]), "2025년 매출은?")).toEqual({
+			found: false,
+			reason: "cell-unverified",
+		});
+	});
+
 	it("abstains when a second table on the page prints the same row under the same header", () => {
 		const twice = page(
 			line(112, ["2025년", 190], ["2026년", 260]),
