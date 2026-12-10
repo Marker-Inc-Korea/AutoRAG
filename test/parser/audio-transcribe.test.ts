@@ -12,8 +12,10 @@ import { syncParsedMirrors } from "../../src/mirror/sync.ts";
 import {
 	AudioTranscriptionParser,
 	audioTranscriptionModelsFor,
+	createChatAudioTranscriber,
 	createHttpAudioTranscriber,
 	createLocalInlAudioTranscriber,
+	DEFAULT_ALIBABA_AUDIO_MAX_CHUNK_SEC,
 	DEFAULT_AUDIO_TRANSCRIPTION_MODEL,
 	DEFAULT_LOCAL_AUDIO_CONCURRENCY,
 	DEFAULT_LOCAL_AUDIO_MAX_CHUNK_SEC,
@@ -121,6 +123,161 @@ describe("HTTP audio transcriber", () => {
 		await expect(
 			transcriber({ audio: new Uint8Array([1, 2]), fileName: "clip.wav", mimeType: "audio/wav" }),
 		).rejects.toThrow(/400/);
+	});
+});
+
+describe("chat audio transcriber (Alibaba Model Studio)", () => {
+	const alibabaBaseUrl = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1";
+
+	it("posts chat/completions with input_audio data URI and returns trimmed message content", async () => {
+		const audioBytes = new Uint8Array([82, 73, 70, 70, 0, 1, 2, 253, 254, 255]);
+		const fetchMock = vi.fn(
+			async () =>
+				new Response(JSON.stringify({ choices: [{ message: { content: "  안녕하세요 세계  " } }] }), {
+					status: 200,
+				}),
+		);
+		const transcriber = createChatAudioTranscriber({
+			baseUrl: alibabaBaseUrl,
+			apiKey: "sk-test",
+			model: "qwen3.8-omni-flash",
+			fetchImpl: fetchMock as unknown as typeof fetch,
+		});
+		const out = await transcriber({
+			audio: audioBytes,
+			fileName: "seg-0.wav",
+			mimeType: "audio/wav",
+			language: "ko",
+		});
+		expect(out).toEqual({ text: "안녕하세요 세계" });
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe(`${alibabaBaseUrl}/chat/completions`);
+		expect(init.method).toBe("POST");
+		expect((init.headers as Record<string, string>).Authorization).toBe("Bearer sk-test");
+		const body = JSON.parse(String(init.body)) as {
+			model: string;
+			enable_thinking: boolean;
+			messages: Array<{
+				role: string;
+				content: Array<{ type: string; input_audio?: { data: string; format: string }; text?: string }>;
+			}>;
+		};
+		expect(body.model).toBe("qwen3.8-omni-flash");
+		expect(body.enable_thinking).toBe(false);
+		expect(body.messages[0]?.role).toBe("user");
+		const content = body.messages[0]!.content;
+		expect(content[0]?.type).toBe("input_audio");
+		expect(content[0]?.input_audio?.format).toBe("wav");
+		const dataUriPrefix = "data:audio/wav;base64,";
+		expect(content[0]?.input_audio?.data.startsWith(dataUriPrefix)).toBe(true);
+		const decoded = new Uint8Array(Buffer.from(content[0]!.input_audio!.data.slice(dataUriPrefix.length), "base64"));
+		expect(decoded).toEqual(audioBytes);
+		expect(content[1]?.type).toBe("text");
+	});
+
+	it("returns empty text when message content is missing or not a string", async () => {
+		for (const payload of [{}, { choices: [{ message: { content: 42 } }] }, { choices: [] }]) {
+			const fetchMock = vi.fn(async () => new Response(JSON.stringify(payload), { status: 200 }));
+			const transcriber = createChatAudioTranscriber({
+				baseUrl: alibabaBaseUrl,
+				fetchImpl: fetchMock as unknown as typeof fetch,
+			});
+			const out = await transcriber({ audio: new Uint8Array([1]), fileName: "seg-0.wav", mimeType: "audio/wav" });
+			expect(out).toEqual({ text: "" });
+			const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+			expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
+		}
+	});
+
+	it("throws when the upstream returns a non-2xx response", async () => {
+		const fetchMock = vi.fn(async () => new Response("invalid audio payload", { status: 400 }));
+		const transcriber = createChatAudioTranscriber({
+			baseUrl: alibabaBaseUrl,
+			apiKey: "sk-test",
+			fetchImpl: fetchMock as unknown as typeof fetch,
+		});
+		await expect(
+			transcriber({ audio: new Uint8Array([1, 2]), fileName: "seg-0.wav", mimeType: "audio/wav" }),
+		).rejects.toThrow(/HTTP 400/);
+	});
+
+	it("resolves alibaba with default model, 60s chunk cap, key fallback, and base URL override", async () => {
+		const resolved = resolveAudioParserOptions({
+			audioParse: { provider: "alibaba" },
+			env: { ALIBABA_API_KEY: "primary_key" },
+		});
+		expect(resolved?.model).toBe("qwen3.8-omni-flash");
+		expect(resolved?.vad?.maxChunkSec).toBe(DEFAULT_ALIBABA_AUDIO_MAX_CHUNK_SEC);
+		expect(DEFAULT_ALIBABA_AUDIO_MAX_CHUNK_SEC).toBe(60);
+
+		const fallback = resolveAudioParserOptions({
+			audioParse: { provider: "alibaba" },
+			env: { DASHSCOPE_API_KEY: "fallback_key" },
+		});
+		expect(fallback?.model).toBe("qwen3.8-omni-flash");
+
+		const explicitVad = resolveAudioParserOptions({
+			audioParse: { provider: "alibaba", vad: { maxChunkSec: 30 } },
+			env: { ALIBABA_API_KEY: "primary_key" },
+		});
+		expect(explicitVad?.vad?.maxChunkSec).toBe(30);
+
+		expect(() => resolveAudioParserOptions({ audioParse: { provider: "alibaba" }, env: {} })).toThrow(
+			/ALIBABA_API_KEY/,
+		);
+
+		const fetchMock = vi.fn(
+			async () => new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		try {
+			const bothKeys = resolveAudioParserOptions({
+				audioParse: { provider: "alibaba" },
+				env: { ALIBABA_API_KEY: "primary_key", DASHSCOPE_API_KEY: "fallback_key" },
+			});
+			await bothKeys!.transcriber({ audio: new Uint8Array([1]), fileName: "seg-0.wav", mimeType: "audio/wav" });
+			const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+			expect(url).toBe(`${alibabaBaseUrl}/chat/completions`);
+			expect((init.headers as Record<string, string>).Authorization).toBe("Bearer primary_key");
+
+			fetchMock.mockClear();
+			const overridden = resolveAudioParserOptions({
+				audioParse: { provider: "alibaba" },
+				env: { DASHSCOPE_API_KEY: "fallback_key", ALIBABA_BASE_URL: "https://proxy.example.com/v1" },
+			});
+			await overridden!.transcriber({ audio: new Uint8Array([1]), fileName: "seg-0.wav", mimeType: "audio/wav" });
+			const [overrideUrl, overrideInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+			expect(overrideUrl).toBe("https://proxy.example.com/v1/chat/completions");
+			expect((overrideInit.headers as Record<string, string>).Authorization).toBe("Bearer fallback_key");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("keeps existing providers on audio/transcriptions without a chunk cap default", async () => {
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ text: "ok" }), { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+		try {
+			const openrouter = resolveAudioParserOptions({
+				audioParse: { provider: "openrouter" },
+				env: { OPENROUTER_API_KEY: "or_key" },
+			});
+			expect(openrouter?.vad).toBeUndefined();
+			await openrouter!.transcriber({ audio: new Uint8Array([1]), fileName: "seg-0.wav", mimeType: "audio/wav" });
+			const [url] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+			expect(url).toBe("https://openrouter.ai/api/v1/audio/transcriptions");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("defaults the alibaba model in config normalization and keeps Dazzi without a provider", () => {
+		expect(normalizeAudioParseConfig({ provider: "alibaba" })).toMatchObject({
+			provider: "alibaba",
+			model: "qwen3.8-omni-flash",
+		});
+		expect(normalizeAudioParseConfig({})).toMatchObject({ model: "qwen/qwen3-asr-1.7b" });
 	});
 });
 

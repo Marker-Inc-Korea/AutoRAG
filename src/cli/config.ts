@@ -58,6 +58,7 @@ import {
 } from "../minsync/index.ts";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
 import {
+	audioTranscriptionProviderSpec,
 	DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
 	LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
 } from "../parser/audio-transcribe.ts";
@@ -1839,7 +1840,9 @@ export function normalizeAudioParseConfig(raw: unknown, path = "audioParse"): Au
 	const defaultModel =
 		provider === LOCAL_AUDIO_TRANSCRIPTION_PROVIDER
 			? DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL
-			: DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID;
+			: provider === undefined
+				? DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID
+				: (audioTranscriptionProviderSpec(provider)?.models[0]?.id ?? DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID);
 	const model =
 		obj.model === undefined
 			? defaultModel
