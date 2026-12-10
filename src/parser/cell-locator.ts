@@ -299,6 +299,7 @@ function readHeaders(lines: readonly Line[], first: number, columns: readonly Co
 
 function carryYears(columns: readonly Column[]): void {
 	let dated: Column | undefined;
+	const yearsAbove = columns.some((column) => parsePeriods(column.chain.slice(0, -1).join(" ")).years.size > 0);
 	for (const column of columns) {
 		column.periods = parsePeriods(column.chain.join(" "));
 		const leaf = parsePeriods(column.chain.at(-1) ?? "");
@@ -306,7 +307,7 @@ function carryYears(columns: readonly Column[]): void {
 		const follows = dated?.leafLine === column.leafLine && month > Math.max(...(dated?.periods.months ?? []));
 		if (leaf.months.size > 0 && leaf.years.size > 0) {
 			dated = column;
-		} else if (dated && follows && column.periods.years.size === 0) {
+		} else if (dated && follows && !yearsAbove) {
 			column.periods = { ...column.periods, years: dated.periods.years };
 			column.chain.unshift(...[...dated.periods.years].map((year) => `${year}년`));
 			dated = column;

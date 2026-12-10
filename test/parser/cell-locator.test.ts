@@ -44,12 +44,22 @@ describe("locateCell periods", () => {
 	];
 	const oneDatedMonth = page(line(112, ["’25.11월", 190], ["12월", 260], ["’26.1월", 330], ["2월", 400]), ...index);
 	const pastDecember = page(line(112, ["’25.11월", 190], ["12월", 260], ["1월", 330], ["2월", 400]), ...index);
-	const yearOverOneOfTwoMonths = page(
-		line(100, ["2025년", 190], ["2026년", 330]),
-		line(106, ["증감", 400]),
-		line(112, ["10월", 190], ["9월", 260], ["10월", 330]),
+	const jobs = [
 		row(130, "취업자", "28,798", "28,985", "28,934", "-50"),
 		row(144, "실업자", "658", "635", "678", "43"),
+	];
+	const change = line(106, ["증감", 400]);
+	const yearOverOneOfTwoMonths = page(
+		line(100, ["2025년", 190], ["2026년", 330]),
+		change,
+		line(112, ["10월", 190], ["9월", 260], ["10월", 330]),
+		...jobs,
+	);
+	const datedMonthBesideAYear = page(
+		line(100, ["2026년", 330]),
+		change,
+		line(112, ["2025년 8월", 190], ["9월", 260], ["10월", 330]),
+		...jobs,
 	);
 	const yearBesideQuarters = page(
 		line(70, ["2025년 3/4분기 인구동향", 300]),
@@ -118,6 +128,15 @@ describe("locateCell periods", () => {
 		["and not the next dated month's year", "2026년 12월 지수는?", "117.55", ["지수"], NO],
 	]);
 	cases(pastDecember, [["does not carry a year past December", "2025년 1월 지수는?", "117.91", ["지수"], NO]]);
+	cases(datedMonthBesideAYear, [
+		[
+			"carries no year sideways when a year is printed over a column",
+			"2025년 9월 취업자는?",
+			"28,985",
+			["취업자"],
+			NO,
+		],
+	]);
 	cases(yearOverOneOfTwoMonths, [
 		[
 			"reads a month under the year printed over it",
