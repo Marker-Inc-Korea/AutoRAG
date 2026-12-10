@@ -1,0 +1,3 @@
+Poppy Clinic | Spruce Field | device handout | 2026
+SF-P77 assigns device crate P7 to the handout.
+Case Coordinator (coordinator@example.test)

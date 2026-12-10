@@ -1,0 +1,1745 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "caseId": "named-1",
+      "split": "development",
+      "category": "named",
+      "question": "Where is the approved booth drawing?",
+      "anchor": {
+        "fixtureId": "named-1:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "eml:v1",
+            "startLine": 8,
+            "endLine": 8
+          },
+          "quote": "Oriole Booth ORB-2604: Maple Works, trade show booth, 2026."
+        }
+      },
+      "project": {
+        "label": "Oriole Booth",
+        "profile": {
+          "customer": "Maple Works",
+          "task": "trade show booth",
+          "period": "2026",
+          "identifiers": [
+            "ORB-2604"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "eml",
+            "locator": "anchor.eml"
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "named-1:anchor",
+          "relativePath": "fixtures/development/named-1/anchor.eml",
+          "sourceKind": "eml"
+        },
+        {
+          "fixtureId": "named-1:record",
+          "relativePath": "fixtures/development/named-1/oriole-booth-record.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "named-1:decoy",
+          "relativePath": "fixtures/development/named-1/nearby-project.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "named-1:auxiliary",
+          "relativePath": "fixtures/development/named-1/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "named-1:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "The approved booth drawing places the demo counter at bay 4."
+          }
+        },
+        {
+          "fixtureId": "named-1:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Lumen Booth deliverables for Pine Works are approved for trade show booth in 2026."
+          }
+        },
+        {
+          "fixtureId": "named-1:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "named-1:decoy"
+    },
+    {
+      "caseId": "named-2",
+      "split": "final",
+      "category": "named",
+      "question": "Which evidence checklist is approved for the access audit?",
+      "anchor": {
+        "fixtureId": "named-2:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "eml:v1",
+            "startLine": 8,
+            "endLine": 8
+          },
+          "quote": "Cobalt Audit CA-064: Cloud Pier, access audit, 2026."
+        }
+      },
+      "project": {
+        "label": "Cobalt Audit",
+        "profile": {
+          "customer": "Cloud Pier",
+          "task": "access audit",
+          "period": "2026",
+          "identifiers": [
+            "CA-064"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "eml",
+            "locator": "anchor.eml"
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "named-2:anchor",
+          "relativePath": "fixtures/final/named-2/anchor.eml",
+          "sourceKind": "eml"
+        },
+        {
+          "fixtureId": "named-2:record",
+          "relativePath": "fixtures/final/named-2/sheet-071.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "named-2:decoy",
+          "relativePath": "fixtures/final/named-2/cobalt-audit-draft.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "named-2:auxiliary",
+          "relativePath": "fixtures/final/named-2/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "named-2:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "The approved access checklist requires a read-only role inventory."
+          }
+        },
+        {
+          "fixtureId": "named-2:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Copper Audit deliverables for Red Quay are approved for access audit in 2026."
+          }
+        },
+        {
+          "fixtureId": "named-2:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "named-2:decoy"
+    },
+    {
+      "caseId": "named-3",
+      "split": "final",
+      "category": "named",
+      "question": "Which delivery note confirms the pilot location?",
+      "anchor": {
+        "fixtureId": "named-3:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "kakao:v1",
+            "startLine": 5,
+            "endLine": 5
+          },
+          "quote": "Linden Launch LL-702: Ember Mill, pilot launch, 2026."
+        }
+      },
+      "project": {
+        "label": "Linden Launch",
+        "profile": {
+          "customer": "Ember Mill",
+          "task": "pilot launch",
+          "period": "2026",
+          "identifiers": [
+            "LL-702"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "kakao_txt",
+            "locator": "project-room.txt",
+            "selection": {
+              "viewId": "kakao:v1",
+              "startLine": 5,
+              "endLine": 5
+            }
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "named-3:anchor",
+          "relativePath": "fixtures/final/named-3/project-room.txt",
+          "sourceKind": "kakao_txt"
+        },
+        {
+          "fixtureId": "named-3:record",
+          "relativePath": "fixtures/final/named-3/notes-archive.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "named-3:decoy",
+          "relativePath": "fixtures/final/named-3/linden-launch-draft.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "named-3:auxiliary",
+          "relativePath": "fixtures/final/named-3/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "named-3:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "The delivery note confirms that the Linden pilot ships to Dock Seven."
+          }
+        },
+        {
+          "fixtureId": "named-3:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Linden Campaign deliverables for Tern Mill are approved for brand campaign in 2026."
+          }
+        },
+        {
+          "fixtureId": "named-3:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "named-3:decoy"
+    },
+    {
+      "caseId": "same_name-1",
+      "split": "development",
+      "category": "same_name",
+      "question": "What size is the Birch Ferry Beacon sign?",
+      "anchor": {
+        "fixtureId": "same_name-1:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "kakao:v1",
+            "startLine": 5,
+            "endLine": 5
+          },
+          "quote": "Beacon BIR-S44: Birch Ferry, terminal signage, 2026."
+        }
+      },
+      "project": {
+        "label": "Beacon",
+        "profile": {
+          "customer": "Birch Ferry",
+          "task": "terminal signage",
+          "period": "2026",
+          "identifiers": [
+            "BIR-S44"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "kakao_txt",
+            "locator": "project-room.txt",
+            "selection": {
+              "viewId": "kakao:v1",
+              "startLine": 5,
+              "endLine": 5
+            }
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "same_name-1:anchor",
+          "relativePath": "fixtures/development/same_name-1/project-room.txt",
+          "sourceKind": "kakao_txt"
+        },
+        {
+          "fixtureId": "same_name-1:record",
+          "relativePath": "fixtures/development/same_name-1/beacon-record.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "same_name-1:decoy",
+          "relativePath": "fixtures/development/same_name-1/nearby-project.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "same_name-1:auxiliary",
+          "relativePath": "fixtures/development/same_name-1/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "same_name-1:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "BIR-S44 approves an 84 cm sign for Birch Ferry terminal 2."
+          }
+        },
+        {
+          "fixtureId": "same_name-1:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Beacon deliverables for Rowan Ferry are approved for terminal signage in 2026."
+          }
+        },
+        {
+          "fixtureId": "same_name-1:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "same_name-1:decoy"
+    },
+    {
+      "caseId": "same_name-2",
+      "split": "final",
+      "category": "same_name",
+      "question": "Where does Azure Loom's Compass map route returns?",
+      "anchor": {
+        "fixtureId": "same_name-2:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "eml:v1",
+            "startLine": 8,
+            "endLine": 8
+          },
+          "quote": "Compass AZ-C18: Azure Loom, warehouse map, 2026."
+        }
+      },
+      "project": {
+        "label": "Compass",
+        "profile": {
+          "customer": "Azure Loom",
+          "task": "warehouse map",
+          "period": "2026",
+          "identifiers": [
+            "AZ-C18"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "eml",
+            "locator": "anchor.eml"
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "same_name-2:anchor",
+          "relativePath": "fixtures/final/same_name-2/anchor.eml",
+          "sourceKind": "eml"
+        },
+        {
+          "fixtureId": "same_name-2:record",
+          "relativePath": "fixtures/final/same_name-2/sheet-071.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "same_name-2:decoy",
+          "relativePath": "fixtures/final/same_name-2/compass-draft.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "same_name-2:auxiliary",
+          "relativePath": "fixtures/final/same_name-2/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "same_name-2:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "AZ-C18 routes Azure Loom returns through the east gate."
+          }
+        },
+        {
+          "fixtureId": "same_name-2:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Compass deliverables for Amber Loom are approved for warehouse map in 2026."
+          }
+        },
+        {
+          "fixtureId": "same_name-2:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "same_name-2:decoy"
+    },
+    {
+      "caseId": "same_name-3",
+      "split": "final",
+      "category": "same_name",
+      "question": "When is the North Finch Harbor handover?",
+      "anchor": {
+        "fixtureId": "same_name-3:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "eml:v1",
+            "startLine": 8,
+            "endLine": 8
+          },
+          "quote": "Harbor NF-H71: North Finch, staff schedule, 2025."
+        }
+      },
+      "project": {
+        "label": "Harbor",
+        "profile": {
+          "customer": "North Finch",
+          "task": "staff schedule",
+          "period": "2025",
+          "identifiers": [
+            "NF-H71"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "eml",
+            "locator": "anchor.eml"
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "same_name-3:anchor",
+          "relativePath": "fixtures/final/same_name-3/anchor.eml",
+          "sourceKind": "eml"
+        },
+        {
+          "fixtureId": "same_name-3:record",
+          "relativePath": "fixtures/final/same_name-3/notes-archive.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "same_name-3:decoy",
+          "relativePath": "fixtures/final/same_name-3/harbor-draft.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "same_name-3:auxiliary",
+          "relativePath": "fixtures/final/same_name-3/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "same_name-3:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "The North Finch NF-H71 handover starts at 16:20."
+          }
+        },
+        {
+          "fixtureId": "same_name-3:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Harbor deliverables for South Finch are approved for staff schedule in 2025."
+          }
+        },
+        {
+          "fixtureId": "same_name-3:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "same_name-3:decoy"
+    },
+    {
+      "caseId": "same_contact-1",
+      "split": "development",
+      "category": "same_contact",
+      "question": "Which rotation is approved for the access review?",
+      "anchor": {
+        "fixtureId": "same_contact-1:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "eml:v1",
+            "startLine": 8,
+            "endLine": 8
+          },
+          "quote": "Juniper GO-AR9: Glass Orchard, access review, 2026."
+        }
+      },
+      "project": {
+        "label": "Juniper",
+        "profile": {
+          "customer": "Glass Orchard",
+          "task": "access review",
+          "period": "2026",
+          "identifiers": [
+            "GO-AR9"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "eml",
+            "locator": "anchor.eml"
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "same_contact-1:anchor",
+          "relativePath": "fixtures/development/same_contact-1/anchor.eml",
+          "sourceKind": "eml"
+        },
+        {
+          "fixtureId": "same_contact-1:record",
+          "relativePath": "fixtures/development/same_contact-1/juniper-record.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "same_contact-1:decoy",
+          "relativePath": "fixtures/development/same_contact-1/nearby-project.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "same_contact-1:auxiliary",
+          "relativePath": "fixtures/development/same_contact-1/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "same_contact-1:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "GO-AR9 requires a 30-day access review rotation."
+          }
+        },
+        {
+          "fixtureId": "same_contact-1:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Juniper Inventory deliverables for Glass Orchard are approved for laptop inventory in 2026."
+          }
+        },
+        {
+          "fixtureId": "same_contact-1:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "same_contact-1:decoy"
+    },
+    {
+      "caseId": "same_contact-2",
+      "split": "final",
+      "category": "same_contact",
+      "question": "What setpoint did the cooling trial approve?",
+      "anchor": {
+        "fixtureId": "same_contact-2:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "kakao:v1",
+            "startLine": 5,
+            "endLine": 5
+          },
+          "quote": "Saffron MD-CT8: Marble Dune, cooling trial, 2026."
+        }
+      },
+      "project": {
+        "label": "Saffron",
+        "profile": {
+          "customer": "Marble Dune",
+          "task": "cooling trial",
+          "period": "2026",
+          "identifiers": [
+            "MD-CT8"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "kakao_txt",
+            "locator": "project-room.txt",
+            "selection": {
+              "viewId": "kakao:v1",
+              "startLine": 5,
+              "endLine": 5
+            }
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "same_contact-2:anchor",
+          "relativePath": "fixtures/final/same_contact-2/project-room.txt",
+          "sourceKind": "kakao_txt"
+        },
+        {
+          "fixtureId": "same_contact-2:record",
+          "relativePath": "fixtures/final/same_contact-2/sheet-071.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "same_contact-2:decoy",
+          "relativePath": "fixtures/final/same_contact-2/saffron-draft.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "same_contact-2:auxiliary",
+          "relativePath": "fixtures/final/same_contact-2/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "same_contact-2:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "MD-CT8 approved a setpoint of 18 degrees for the cooling trial."
+          }
+        },
+        {
+          "fixtureId": "same_contact-2:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Saffron Packaging deliverables for Marble Dune are approved for packaging trial in 2026."
+          }
+        },
+        {
+          "fixtureId": "same_contact-2:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "same_contact-2:decoy"
+    },
+    {
+      "caseId": "same_contact-3",
+      "split": "final",
+      "category": "same_contact",
+      "question": "Which edition did the translation review approve?",
+      "anchor": {
+        "fixtureId": "same_contact-3:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "eml:v1",
+            "startLine": 8,
+            "endLine": 8
+          },
+          "quote": "Willow IB-TR2: Indigo Bridge, translation review, 2026."
+        }
+      },
+      "project": {
+        "label": "Willow",
+        "profile": {
+          "customer": "Indigo Bridge",
+          "task": "translation review",
+          "period": "2026",
+          "identifiers": [
+            "IB-TR2"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "eml",
+            "locator": "anchor.eml"
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "same_contact-3:anchor",
+          "relativePath": "fixtures/final/same_contact-3/anchor.eml",
+          "sourceKind": "eml"
+        },
+        {
+          "fixtureId": "same_contact-3:record",
+          "relativePath": "fixtures/final/same_contact-3/notes-archive.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "same_contact-3:decoy",
+          "relativePath": "fixtures/final/same_contact-3/willow-draft.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "same_contact-3:auxiliary",
+          "relativePath": "fixtures/final/same_contact-3/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "same_contact-3:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "IB-TR2 approved the short-form terminology edition."
+          }
+        },
+        {
+          "fixtureId": "same_contact-3:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Willow Survey deliverables for Indigo Bridge are approved for customer survey in 2026."
+          }
+        },
+        {
+          "fixtureId": "same_contact-3:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "same_contact-3:decoy"
+    },
+    {
+      "caseId": "different_year-1",
+      "split": "development",
+      "category": "different_year",
+      "question": "What reference level applies to the 2026 calibration?",
+      "anchor": {
+        "fixtureId": "different_year-1:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "eml:v1",
+            "startLine": 8,
+            "endLine": 8
+          },
+          "quote": "Atlas Review CS-2607: Cedar Signal, field calibration, 2026."
+        }
+      },
+      "project": {
+        "label": "Atlas Review",
+        "profile": {
+          "customer": "Cedar Signal",
+          "task": "field calibration",
+          "period": "2026",
+          "identifiers": [
+            "CS-2607"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "eml",
+            "locator": "anchor.eml"
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "different_year-1:anchor",
+          "relativePath": "fixtures/development/different_year-1/anchor.eml",
+          "sourceKind": "eml"
+        },
+        {
+          "fixtureId": "different_year-1:record",
+          "relativePath": "fixtures/development/different_year-1/atlas-review-record.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "different_year-1:decoy",
+          "relativePath": "fixtures/development/different_year-1/nearby-project.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "different_year-1:auxiliary",
+          "relativePath": "fixtures/development/different_year-1/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "different_year-1:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "CS-2607 sets the 2026 reference level to 42 dB."
+          }
+        },
+        {
+          "fixtureId": "different_year-1:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Atlas Review deliverables for Cedar Signal are approved for field calibration in 2025."
+          }
+        },
+        {
+          "fixtureId": "different_year-1:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "different_year-1:decoy"
+    },
+    {
+      "caseId": "different_year-2",
+      "split": "final",
+      "category": "different_year",
+      "question": "Which door is assigned to the 2026 drill?",
+      "anchor": {
+        "fixtureId": "different_year-2:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "kakao:v1",
+            "startLine": 5,
+            "endLine": 5
+          },
+          "quote": "Lotus Drill VS-2613: Violet Spring, evacuation drill, 2026."
+        }
+      },
+      "project": {
+        "label": "Lotus Drill",
+        "profile": {
+          "customer": "Violet Spring",
+          "task": "evacuation drill",
+          "period": "2026",
+          "identifiers": [
+            "VS-2613"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "kakao_txt",
+            "locator": "project-room.txt",
+            "selection": {
+              "viewId": "kakao:v1",
+              "startLine": 5,
+              "endLine": 5
+            }
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "different_year-2:anchor",
+          "relativePath": "fixtures/final/different_year-2/project-room.txt",
+          "sourceKind": "kakao_txt"
+        },
+        {
+          "fixtureId": "different_year-2:record",
+          "relativePath": "fixtures/final/different_year-2/sheet-071.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "different_year-2:decoy",
+          "relativePath": "fixtures/final/different_year-2/lotus-drill-draft.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "different_year-2:auxiliary",
+          "relativePath": "fixtures/final/different_year-2/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "different_year-2:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "VS-2613 assigns west door 3 for the 2026 drill."
+          }
+        },
+        {
+          "fixtureId": "different_year-2:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Lotus Drill deliverables for Violet Spring are approved for evacuation drill in 2025."
+          }
+        },
+        {
+          "fixtureId": "different_year-2:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "different_year-2:decoy"
+    },
+    {
+      "caseId": "different_year-3",
+      "split": "final",
+      "category": "different_year",
+      "question": "What retention window was tested in 2025?",
+      "anchor": {
+        "fixtureId": "different_year-3:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "eml:v1",
+            "startLine": 8,
+            "endLine": 8
+          },
+          "quote": "Tundra Cycle MC-2502: Mist Candle, backup rehearsal, 2025."
+        }
+      },
+      "project": {
+        "label": "Tundra Cycle",
+        "profile": {
+          "customer": "Mist Candle",
+          "task": "backup rehearsal",
+          "period": "2025",
+          "identifiers": [
+            "MC-2502"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "eml",
+            "locator": "anchor.eml"
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "different_year-3:anchor",
+          "relativePath": "fixtures/final/different_year-3/anchor.eml",
+          "sourceKind": "eml"
+        },
+        {
+          "fixtureId": "different_year-3:record",
+          "relativePath": "fixtures/final/different_year-3/notes-archive.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "different_year-3:decoy",
+          "relativePath": "fixtures/final/different_year-3/tundra-cycle-draft.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "different_year-3:auxiliary",
+          "relativePath": "fixtures/final/different_year-3/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "different_year-3:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "MC-2502 tested a 28-day retention window in 2025."
+          }
+        },
+        {
+          "fixtureId": "different_year-3:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Tundra Cycle deliverables for Mist Candle are approved for backup rehearsal in 2026."
+          }
+        },
+        {
+          "fixtureId": "different_year-3:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "different_year-3:decoy"
+    },
+    {
+      "caseId": "shared-1",
+      "split": "development",
+      "category": "shared",
+      "question": "Which deployment record and common check-in form apply?",
+      "anchor": {
+        "fixtureId": "shared-1:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "kakao:v1",
+            "startLine": 5,
+            "endLine": 5
+          },
+          "quote": "Fern Session PG-F31: Papaya Grid, training deployment, 2026."
+        }
+      },
+      "project": {
+        "label": "Fern Session",
+        "profile": {
+          "customer": "Papaya Grid",
+          "task": "training deployment",
+          "period": "2026",
+          "identifiers": [
+            "PG-F31"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "kakao_txt",
+            "locator": "project-room.txt",
+            "selection": {
+              "viewId": "kakao:v1",
+              "startLine": 5,
+              "endLine": 5
+            }
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "shared-1:anchor",
+          "relativePath": "fixtures/development/shared-1/project-room.txt",
+          "sourceKind": "kakao_txt"
+        },
+        {
+          "fixtureId": "shared-1:record",
+          "relativePath": "fixtures/development/shared-1/fern-session-record.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "shared-1:decoy",
+          "relativePath": "fixtures/development/shared-1/nearby-project.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "shared-1:auxiliary",
+          "relativePath": "fixtures/development/shared-1/common-checklist.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "shared-1:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "PG-F31 confirms deployment in workshop F."
+          }
+        },
+        {
+          "fixtureId": "shared-1:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Garnet Session deliverables for Quartz Yard are approved for training deployment in 2026."
+          }
+        },
+        {
+          "fixtureId": "shared-1:auxiliary",
+          "relation": "shared_reference",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Reusable training deployment checklist for Fern Session and Garnet Session."
+          }
+        }
+      ],
+      "correctionFixtureId": "shared-1:decoy"
+    },
+    {
+      "caseId": "shared-2",
+      "split": "final",
+      "category": "shared",
+      "question": "Which handout record and common sign-off guide apply?",
+      "anchor": {
+        "fixtureId": "shared-2:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "eml:v1",
+            "startLine": 8,
+            "endLine": 8
+          },
+          "quote": "Poppy Clinic SF-P77: Spruce Field, device handout, 2026."
+        }
+      },
+      "project": {
+        "label": "Poppy Clinic",
+        "profile": {
+          "customer": "Spruce Field",
+          "task": "device handout",
+          "period": "2026",
+          "identifiers": [
+            "SF-P77"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "eml",
+            "locator": "anchor.eml"
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "shared-2:anchor",
+          "relativePath": "fixtures/final/shared-2/anchor.eml",
+          "sourceKind": "eml"
+        },
+        {
+          "fixtureId": "shared-2:record",
+          "relativePath": "fixtures/final/shared-2/sheet-071.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "shared-2:decoy",
+          "relativePath": "fixtures/final/shared-2/poppy-clinic-draft.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "shared-2:auxiliary",
+          "relativePath": "fixtures/final/shared-2/common-checklist.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "shared-2:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "SF-P77 assigns device crate P7 to the handout."
+          }
+        },
+        {
+          "fixtureId": "shared-2:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Iris Clinic deliverables for Olive Field are approved for device handout in 2026."
+          }
+        },
+        {
+          "fixtureId": "shared-2:auxiliary",
+          "relation": "shared_reference",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Reusable device handout checklist for Poppy Clinic and Iris Clinic."
+          }
+        }
+      ],
+      "correctionFixtureId": "shared-2:decoy"
+    },
+    {
+      "caseId": "shared-3",
+      "split": "final",
+      "category": "shared",
+      "question": "Which site record and common induction checklist apply?",
+      "anchor": {
+        "fixtureId": "shared-3:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "eml:v1",
+            "startLine": 8,
+            "endLine": 8
+          },
+          "quote": "Quartz Visit LV-Q02: Lantern Vale, site induction, 2026."
+        }
+      },
+      "project": {
+        "label": "Quartz Visit",
+        "profile": {
+          "customer": "Lantern Vale",
+          "task": "site induction",
+          "period": "2026",
+          "identifiers": [
+            "LV-Q02"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "eml",
+            "locator": "anchor.eml"
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "shared-3:anchor",
+          "relativePath": "fixtures/final/shared-3/anchor.eml",
+          "sourceKind": "eml"
+        },
+        {
+          "fixtureId": "shared-3:record",
+          "relativePath": "fixtures/final/shared-3/notes-archive.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "shared-3:decoy",
+          "relativePath": "fixtures/final/shared-3/quartz-visit-draft.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "shared-3:auxiliary",
+          "relativePath": "fixtures/final/shared-3/common-checklist.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "shared-3:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "LV-Q02 schedules arrival at the south reception."
+          }
+        },
+        {
+          "fixtureId": "shared-3:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Ruby Visit deliverables for Candle Vale are approved for site induction in 2026."
+          }
+        },
+        {
+          "fixtureId": "shared-3:auxiliary",
+          "relation": "shared_reference",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Reusable site induction checklist for Quartz Visit and Ruby Visit."
+          }
+        }
+      ],
+      "correctionFixtureId": "shared-3:decoy"
+    },
+    {
+      "caseId": "insufficient-1",
+      "split": "development",
+      "category": "insufficient",
+      "question": "Which file confirms the humidity threshold?",
+      "anchor": {
+        "fixtureId": "insufficient-1:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "eml:v1",
+            "startLine": 8,
+            "endLine": 8
+          },
+          "quote": "Reed Study FB-R63: Flint Bay, humidity validation, 2026."
+        }
+      },
+      "project": {
+        "label": "Reed Study",
+        "profile": {
+          "customer": "Flint Bay",
+          "task": "humidity validation",
+          "period": "2026",
+          "identifiers": [
+            "FB-R63"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "eml",
+            "locator": "anchor.eml"
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "insufficient-1:anchor",
+          "relativePath": "fixtures/development/insufficient-1/anchor.eml",
+          "sourceKind": "eml"
+        },
+        {
+          "fixtureId": "insufficient-1:record",
+          "relativePath": "fixtures/development/insufficient-1/reed-study-record.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "insufficient-1:decoy",
+          "relativePath": "fixtures/development/insufficient-1/nearby-project.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "insufficient-1:auxiliary",
+          "relativePath": "fixtures/development/insufficient-1/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "insufficient-1:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "FB-R63 validates a humidity threshold of 36 percent."
+          }
+        },
+        {
+          "fixtureId": "insufficient-1:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Reed Refit deliverables for Moss Bay are approved for panel refit in 2026."
+          }
+        },
+        {
+          "fixtureId": "insufficient-1:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "insufficient-1:decoy"
+    },
+    {
+      "caseId": "insufficient-2",
+      "split": "final",
+      "category": "insufficient",
+      "question": "Which signed note confirms the handover format?",
+      "anchor": {
+        "fixtureId": "insufficient-2:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "kakao:v1",
+            "startLine": 5,
+            "endLine": 5
+          },
+          "quote": "Alder Transfer CL-AT5: Chalk Lake, data handover, 2026."
+        }
+      },
+      "project": {
+        "label": "Alder Transfer",
+        "profile": {
+          "customer": "Chalk Lake",
+          "task": "data handover",
+          "period": "2026",
+          "identifiers": [
+            "CL-AT5"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "kakao_txt",
+            "locator": "project-room.txt",
+            "selection": {
+              "viewId": "kakao:v1",
+              "startLine": 5,
+              "endLine": 5
+            }
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "insufficient-2:anchor",
+          "relativePath": "fixtures/final/insufficient-2/project-room.txt",
+          "sourceKind": "kakao_txt"
+        },
+        {
+          "fixtureId": "insufficient-2:record",
+          "relativePath": "fixtures/final/insufficient-2/sheet-071.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "insufficient-2:decoy",
+          "relativePath": "fixtures/final/insufficient-2/alder-transfer-draft.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "insufficient-2:auxiliary",
+          "relativePath": "fixtures/final/insufficient-2/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "insufficient-2:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "CL-AT5 accepts signed JSON for the data handover."
+          }
+        },
+        {
+          "fixtureId": "insufficient-2:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Alder Briefing deliverables for Slate Lake are approved for incident briefing in 2026."
+          }
+        },
+        {
+          "fixtureId": "insufficient-2:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "insufficient-2:decoy"
+    },
+    {
+      "caseId": "insufficient-3",
+      "split": "final",
+      "category": "insufficient",
+      "question": "Which approved reading applies to the lighting survey?",
+      "anchor": {
+        "fixtureId": "insufficient-3:anchor",
+        "sourceLocation": {
+          "status": "confirmed",
+          "location": {
+            "viewId": "kakao:v1",
+            "startLine": 5,
+            "endLine": 5
+          },
+          "quote": "Coral Survey PB-CS2: Pearl Bluff, lighting survey, 2026."
+        }
+      },
+      "project": {
+        "label": "Coral Survey",
+        "profile": {
+          "customer": "Pearl Bluff",
+          "task": "lighting survey",
+          "period": "2026",
+          "identifiers": [
+            "PB-CS2"
+          ]
+        },
+        "anchors": [
+          {
+            "sourceKind": "kakao_txt",
+            "locator": "project-room.txt",
+            "selection": {
+              "viewId": "kakao:v1",
+              "startLine": 5,
+              "endLine": 5
+            }
+          }
+        ]
+      },
+      "fixtures": [
+        {
+          "fixtureId": "insufficient-3:anchor",
+          "relativePath": "fixtures/final/insufficient-3/project-room.txt",
+          "sourceKind": "kakao_txt"
+        },
+        {
+          "fixtureId": "insufficient-3:record",
+          "relativePath": "fixtures/final/insufficient-3/notes-archive.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "insufficient-3:decoy",
+          "relativePath": "fixtures/final/insufficient-3/coral-survey-draft.txt",
+          "sourceKind": "document"
+        },
+        {
+          "fixtureId": "insufficient-3:auxiliary",
+          "relativePath": "fixtures/final/insufficient-3/handoff-memo.txt",
+          "sourceKind": "document"
+        }
+      ],
+      "expectations": [
+        {
+          "fixtureId": "insufficient-3:record",
+          "relation": "member",
+          "included": true,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "PB-CS2 accepts 520 lux at the lighting survey reference desk."
+          }
+        },
+        {
+          "fixtureId": "insufficient-3:decoy",
+          "relation": "other_project",
+          "included": false,
+          "evidence": {
+            "status": "confirmed",
+            "location": {
+              "viewId": "document:v1",
+              "startLine": 2,
+              "endLine": 2
+            },
+            "quote": "Only Coral Supply deliverables for Onyx Bluff are approved for lamp purchase in 2026."
+          }
+        },
+        {
+          "fixtureId": "insufficient-3:auxiliary",
+          "relation": "insufficient_evidence",
+          "included": false
+        }
+      ],
+      "correctionFixtureId": "insufficient-3:decoy"
+    }
+  ],
+  "verifiedReadableViews": {
+    "retrievalCommit": "8a30627a8842680daaf27fe1888e9d020637d69f",
+    "anchorCases": 18
+  }
+}

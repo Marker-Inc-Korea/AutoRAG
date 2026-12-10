@@ -1,0 +1,3 @@
+Cobalt Audit | Cloud Pier | access audit | 2026
+The approved access checklist requires a read-only role inventory.
+Case Coordinator (coordinator@example.test)
