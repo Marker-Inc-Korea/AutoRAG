@@ -38,10 +38,18 @@ describe("locateCell periods", () => {
 		row(130, "출생아 수(명)", "65,039", "62,748", "68,100", "64,301", "66,902"),
 		row(144, "사망자 수(명)", "85,211", "92,709", "97,455", "84,113", "83,960"),
 	);
-	const oneDatedMonth = page(
-		line(112, ["’25.11월", 190], ["12월", 260], ["’26.1월", 330], ["2월", 400]),
+	const index = [
 		row(130, "지수", "117.20", "117.55", "117.91", "118.03"),
 		row(144, "전월비", "-0.3", "0.3", "0.3", "0.1"),
+	];
+	const oneDatedMonth = page(line(112, ["’25.11월", 190], ["12월", 260], ["’26.1월", 330], ["2월", 400]), ...index);
+	const pastDecember = page(line(112, ["’25.11월", 190], ["12월", 260], ["1월", 330], ["2월", 400]), ...index);
+	const yearOverOneOfTwoMonths = page(
+		line(100, ["2025년", 190], ["2026년", 330]),
+		line(106, ["증감", 400]),
+		line(112, ["10월", 190], ["9월", 260], ["10월", 330]),
+		row(130, "취업자", "28,798", "28,985", "28,934", "-50"),
+		row(144, "실업자", "658", "635", "678", "43"),
 	);
 	const yearBesideQuarters = page(
 		line(70, ["2025년 3/4분기 인구동향", 300]),
@@ -66,8 +74,27 @@ describe("locateCell periods", () => {
 		["keeps that year against the proposal's", "출생아 수 Q3 2025?", "66,902", births, NO, ["2026년 3/4분기"]],
 	]);
 	cases(oneDatedMonth, [
-		["carries a dated month's year to the months after it", "2025년 12월 지수는?", "117.55", ["지수"], "12월 | 지수"],
+		[
+			"carries a dated month's year to the months after it",
+			"2025년 12월 지수는?",
+			"117.55",
+			["지수"],
+			"2025년 12월 | 지수",
+		],
 		["and not the next dated month's year", "2026년 12월 지수는?", "117.55", ["지수"], NO],
+	]);
+	cases(pastDecember, [["does not carry a year past December", "2025년 1월 지수는?", "117.91", ["지수"], NO]]);
+	cases(yearOverOneOfTwoMonths, [
+		[
+			"reads a month under the year printed over it",
+			"2026년 10월 취업자는?",
+			"28,934",
+			["취업자"],
+			"2026년 10월 | 취업자",
+		],
+		["gives a bare month no year from the column beside it", "2025년 9월 취업자는?", "28,985", ["취업자"], NO],
+		["nor the year printed over its other neighbour", "2026년 9월 취업자는?", "28,985", ["취업자"], NO],
+		["and still reads it for a question without a year", "9월 취업자는?", "28,985", ["취업자"], "9월 | 취업자"],
 	]);
 	cases(page(line(70, ["2025년 시도별 인구동태", 300]), ...BY_MEASURE), [
 		["takes the caption's year without a header's", "2025년 부산 출생아 수는?", "1,426", busan, "출생아 수 | 부산"],

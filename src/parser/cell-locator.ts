@@ -299,10 +299,18 @@ function carryYears(columns: readonly Column[]): void {
 	let dated: Column | undefined;
 	for (const column of columns) {
 		column.periods = parsePeriods(column.chain.join(" "));
-		if (column.periods.months.size === 0) continue;
-		if (column.periods.years.size > 0) dated = column;
-		else if (dated && dated.leafLine === column.leafLine)
+		const leaf = parsePeriods(column.chain.at(-1) ?? "");
+		const [month = 0] = column.periods.months;
+		const follows = dated?.leafLine === column.leafLine && month > Math.max(...(dated?.periods.months ?? []));
+		if (leaf.months.size > 0 && leaf.years.size > 0) {
+			dated = column;
+		} else if (dated && follows && column.periods.years.size === 0) {
 			column.periods = { ...column.periods, years: dated.periods.years };
+			column.chain.unshift(...[...dated.periods.years].map((year) => `${year}년`));
+			dated = column;
+		} else {
+			dated = undefined;
+		}
 	}
 }
 
