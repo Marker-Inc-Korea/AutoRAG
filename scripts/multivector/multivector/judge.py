@@ -1,5 +1,6 @@
 import json
 import math
+import time
 from pathlib import Path
 
 from .answer import AnswerService
@@ -443,6 +444,16 @@ class EvidenceJudge:
         }
 
     def assess(self, query, requirements, hits, timeout_seconds=None):
+        deadline = None
+        if timeout_seconds is not None:
+            if (
+                isinstance(timeout_seconds, bool)
+                or not isinstance(timeout_seconds, (int, float))
+                or not math.isfinite(timeout_seconds)
+                or timeout_seconds <= 0
+            ):
+                raise ValueError("Judge timeout must be positive and finite")
+            deadline = time.monotonic() + timeout_seconds
         self._question(query)
         requirements = self._requirements(requirements)
         rows, diagnostics = self._evidence(hits)
@@ -461,10 +472,17 @@ class EvidenceJudge:
         }
         if not rows:
             return result
+        messages = self._messages(query, requirements, rows)
+        remaining = None if deadline is None else deadline - time.monotonic()
+        if remaining is not None and remaining <= 0:
+            result["errors"].append(
+                "Evidence assessment time budget exhausted before the API request"
+            )
+            return result
         completion = self._complete(
-            self._messages(query, requirements, rows),
+            messages,
             "evidence_assessment",
-            timeout_seconds,
+            remaining,
         )
         result.update(
             logprobs=self._logprobs(completion),

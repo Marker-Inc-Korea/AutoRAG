@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -112,6 +113,27 @@ class EvidenceJudgeTests(unittest.TestCase):
         self.assertEqual(result["evidence"][0]["source"], str(self.source))
         payload = json.loads(service.calls[0]["messages"][1]["content"])
         self.assertEqual(payload["question"], "Original question")
+
+    def test_assessment_subtracts_local_preparation_from_remaining_api_timeout(self):
+        judge, service = self.judge([self.supported()])
+        with patch("time.monotonic", side_effect=[10.0, 11.25]):
+            result = judge.assess(
+                "Question", [self.requirement], [self.hit], timeout_seconds=2
+            )
+        self.assertTrue(result["sufficient"])
+        self.assertEqual(service.calls[0]["timeout"], 0.75)
+        self.assertEqual(service.timeout, 45)
+
+    def test_expired_preparation_budget_never_starts_an_api_request(self):
+        judge, service = self.judge([self.supported()])
+        with patch("time.monotonic", side_effect=[10.0, 12.5]):
+            result = judge.assess(
+                "Question", [self.requirement], [self.hit], timeout_seconds=2
+            )
+        self.assertFalse(result["sufficient"])
+        self.assertEqual(result["unresolved"], ["r1"])
+        self.assertEqual(service.calls, [])
+        self.assertTrue(result["errors"])
 
     def test_unknown_citation_or_fabricated_quote_fails_closed(self):
         for citation in ({"id": "e9"}, {"quote": "99 million euros"}, {"quote": ""}):
@@ -258,7 +280,8 @@ class EvidenceJudgeTests(unittest.TestCase):
         judge, service = self.judge([TimeoutError("fixture timeout")])
         with self.assertRaises(TimeoutError):
             judge.assess("Question", [self.requirement], [self.hit], timeout_seconds=2)
-        self.assertEqual(service.calls[0]["timeout"], 2)
+        self.assertGreater(service.calls[0]["timeout"], 0)
+        self.assertLessEqual(service.calls[0]["timeout"], 2)
         self.assertEqual(service.timeout, 45)
 
     def test_partial_logprobs_are_only_telemetry_and_never_a_stop_threshold(self):

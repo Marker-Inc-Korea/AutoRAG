@@ -125,20 +125,6 @@ def search_progressive(
                     "message": str(error),
                 }
             )
-    if judge is not None and clock() < deadline:
-        tick = clock()
-        try:
-            judge_invocations += 1
-            requirements = judge.requirements(query, timeout_seconds=deadline - clock())
-        except Exception as error:
-            diagnostics.append(
-                {
-                    "stage": "requirements",
-                    "type": type(error).__name__,
-                    "message": str(error),
-                }
-            )
-        judge_ms += (clock() - tick) * 1000
 
     def retrieve(names):
         response = runtime.search(
@@ -165,6 +151,21 @@ def search_progressive(
             }
         )
         text_rankings = {}
+    if judge is not None and clock() < deadline:
+        tick = clock()
+        try:
+            judge_invocations += 1
+            requirements = judge.requirements(query, timeout_seconds=deadline - clock())
+        except Exception as error:
+            diagnostics.append(
+                {
+                    "stage": "requirements",
+                    "type": type(error).__name__,
+                    "message": str(error),
+                }
+            )
+        judge_ms += (clock() - tick) * 1000
+
     rankings = dict(text_rankings)
     results = reciprocal_rank_fusion(
         rankings, top_k=top_k, unit="page", rank_constant=runtime.rank_constant

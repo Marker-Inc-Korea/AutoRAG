@@ -169,3 +169,15 @@ class ProgressiveTests(unittest.TestCase):
         self.assertTrue(result["sufficiency"]["unresolved"])
         self.assertFalse(result["sufficiency"]["sufficient"])
         self.assertEqual(len(runtime.calls), 2)
+
+    def test_text_retrieval_can_exhaust_budget_without_a_judge_call(self):
+        runtime = Runtime()
+        runtime.config["progressive"]["time_budget_ms"] = 5
+        judge = Judge()
+        ticks = iter(index * 0.01 for index in range(100))
+        result = search_progressive(
+            runtime, "question", judge=judge, clock=lambda: next(ticks)
+        )
+        self.assertEqual(judge.requirement_calls, 0)
+        self.assertEqual([row["id"] for row in result["results"]], ["text"])
+        self.assertEqual(result["statistics"]["stop_reason"], "time_budget")
