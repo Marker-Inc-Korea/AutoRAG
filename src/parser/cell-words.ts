@@ -54,7 +54,7 @@ function parseBboxXhtml(xhtml: string): PageWords | undefined {
 		const [, tag = "", raw = ""] = match;
 		const text = raw
 			.replace(/&(lt|gt|quot|apos|amp);/g, (_, name: string) => ENTITIES[name] ?? "")
-			.replace(/\p{Cc}/gu, "")
+			.replace(/[\p{Cc}\uFFFD]/gu, "")
 			.trim();
 		const box = {
 			x0: attribute(tag, "xMin"),

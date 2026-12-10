@@ -161,7 +161,8 @@ export function periodsFit(stated: Periods, cell: Periods, caption: Periods, col
 		const wanted = stated[kind];
 		if (wanted.size === 0) return cell[kind].size === 0;
 		const wholeYear = kind !== "years" && cell.years.size > 0 && columns.some((column) => column[kind].size > 0);
-		const carried = cell[kind].size > 0 || wholeYear ? cell[kind] : caption[kind];
+		const captioned = caption[kind].size === 1 ? caption[kind] : cell[kind];
+		const carried = cell[kind].size > 0 || wholeYear ? cell[kind] : captioned;
 		return [...carried].some((value) => wanted.has(value)) && [...cell[kind]].every((value) => wanted.has(value));
 	});
 }

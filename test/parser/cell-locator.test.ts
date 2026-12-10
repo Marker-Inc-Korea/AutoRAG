@@ -196,6 +196,9 @@ describe("locateCell periods", () => {
 		["takes the caption's year without a header's", "2025년 부산 출생아 수는?", "1,426", busan, "출생아 수 | 부산"],
 		["refuses another year than the caption's", "2024년 부산 출생아 수는?", "1,426", busan, NO],
 	]);
+	cases(page(line(70, ["2025년 2026년 인구동태", 300]), ...BY_MEASURE), [
+		["takes no year from a caption that prints two", "2025년 부산 출생아 수는?", "1,426", busan, NO],
+	]);
 	cases(page(...BY_MEASURE), [
 		["verifies an undated table for an undated question", "부산 출생아 수는?", "1,426", busan, "출생아 수 | 부산"],
 		["needs printed evidence for a year the question states", "2025년 부산 출생아 수는?", "1,426", busan, NO],
@@ -357,6 +360,27 @@ describe("locateCell lets the question pick and the value confirm", () => {
 			["경제활동인구", "참가율"],
 			NO,
 		],
+	]);
+	const labelsBelowTheirFirstRow = page(
+		line(112, ["2025년", 260], ["2026년", 330]),
+		line(130, ["공산품", 110], ["32.3", 260], ["33.0", 330]),
+		line(144, ["수출", 40], ["농산품", 110], ["5.0", 260], ["6.0", 330]),
+		line(158, ["공산품", 110], ["15.2", 260], ["16.0", 330]),
+		line(172, ["수입", 40], ["농산품", 110], ["7.0", 260], ["8.0", 330]),
+	);
+	const blockWithoutHeaders = page(
+		YEARS,
+		row(130, "Receipts", "5,485", "5,600"),
+		row(144, "Outlays", "7,266", "7,400"),
+		line(200, ["As a percent of GDP:", 120]),
+		row(214, "Receipts", "18.7", "18.9"),
+		row(228, "Outlays", "24.8", "25.0"),
+	);
+	cases(labelsBelowTheirFirstRow, [
+		["refuses a twin row when the other has no group label", "2026년 수출 공산품은?", "16.0", ["공산품"], NO],
+	]);
+	cases(blockWithoutHeaders, [
+		["refuses a row repeated in a block without headers", "2025년 Receipts?", "5,485", ["Receipts"], NO],
 	]);
 	cases(twinRows, [
 		["refuses twin rows the names cannot tell apart", "전년동월비 등락률은?", "2.9", ["전년동월비", "등락률"], NO],

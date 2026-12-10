@@ -352,10 +352,18 @@ function readRowLabel(lines: readonly Line[], table: Table, at: number, em: numb
 	return { own: mine.at(-1)?.text ?? "", outer: outer.join(" ") };
 }
 
-function isNamedApart(lines: readonly Line[], table: Table, at: number, question: string, em: number): boolean {
+function isNamedApart(
+	lines: readonly Line[],
+	table: Table,
+	at: number,
+	ask: { readonly question: string; readonly orphans: readonly string[] },
+	em: number,
+): boolean {
 	const label = readRowLabel(lines, table, at, em);
 	const distinct = (twin: readonly string[]) =>
-		labelWords(label.outer).some((word) => !twin.includes(word) && foldLabel(question).includes(word));
+		twin.length > 0 &&
+		labelWords(label.outer).some((word) => !twin.includes(word) && foldLabel(ask.question).includes(word));
+	if (ask.orphans.includes(foldLabel(label.own))) return false;
 	return lines.slice(table.first, table.last + 1).every((other, offset) => {
 		if (table.first + offset === at || other.dataStart < 0) return true;
 		const twin = readRowLabel(lines, table, table.first + offset, em);
@@ -368,7 +376,12 @@ function verifyCell(
 	table: Table,
 	at: number,
 	column: Column,
-	ask: { readonly identifiers: readonly string[]; readonly stated: Periods; readonly question: string },
+	ask: {
+		readonly identifiers: readonly string[];
+		readonly stated: Periods;
+		readonly question: string;
+		readonly orphans: readonly string[];
+	},
 	em: number,
 ): CellLabels | undefined {
 	const label = readRowLabel(lines, table, at, em);
@@ -395,7 +408,7 @@ function verifyCell(
 		(named(columnLabel) || sharesPeriod(ask.stated, column.periods)) &&
 		!prefersAnother(ask.question, ask.identifiers, ownLine, otherRows) &&
 		!prefersAnother(ask.question, ask.identifiers, columnLabel, otherColumns) &&
-		isNamedApart(lines, table, at, ask.question, em);
+		isNamedApart(lines, table, at, ask, em);
 	return verified ? { rowLabel, columnLabel } : undefined;
 }
 
@@ -437,16 +450,23 @@ export function locateCell(page: PageWords, proposal: CellProposal, question: st
 	if (identifiers.length === 0) {
 		return { found: false, reason: "cell-unverified", detail: "the model named no row or column" };
 	}
-	const ask = { identifiers, stated: statedPeriods(question, proposal.periods), question };
 	const em = estimateEm(page.words);
 	const lines = toLines(page.words, em);
 	const tables: Table[] = [];
+	lines.forEach((line, at) => {
+		const known = tables.some((table) => table.first <= at && at <= table.last);
+		if (line.dataStart >= 0 && !known) tables.push(readTable(lines, at, em));
+	});
+	const orphans = tables
+		.filter((table) => table.columns.every((column) => column.chain.length === 0))
+		.flatMap((table) => lines.slice(table.first, table.last + 1))
+		.map((line) => foldLabel(labelPhrases(line).at(-1)?.text ?? ""));
+	const ask = { identifiers, stated: statedPeriods(question, proposal.periods), question, orphans };
 	const collect = (asked: typeof ask) => {
 		const cells: Candidate[] = [];
 		lines.forEach((line, at) => {
-			if (line.dataStart < 0) return;
-			const table = tables.find((known) => known.first <= at && at <= known.last) ?? readTable(lines, at, em);
-			if (!tables.includes(table)) tables.push(table);
+			const table = tables.find((known) => known.first <= at && at <= known.last);
+			if (line.dataStart < 0 || !table) return;
 			for (const phrase of line.phrases.slice(line.dataStart)) {
 				const column = table.columns.find((each) => phrase.x0 < each.x1 && each.x0 < phrase.x1);
 				const read = phrase.number !== undefined && phrase.x0 < table.rightEdge && column;

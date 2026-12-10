@@ -8,7 +8,7 @@ import { readPageWords } from "../../src/parser/cell-words.ts";
 const XHTML = `<!DOCTYPE html>
 <html><body><doc>
   <page width="595.220000" height="842.000000">
-    <word xMin="68.0" yMin="516.1" xMax="79.0" yMax="528.4">\u0003A&amp;B</word>
+    <word xMin="68.0" yMin="516.1" xMax="79.0" yMax="528.4">\u0003A&amp;B\uFFFD</word>
     <word xMin="142.5" yMin="516.1" xMax="161.0" yMax="528.4">&lt;0.75&gt;</word>
     <word xMin="195.0" yMin="516.1" xMax="214.0" yMax="528.4">&apos;26</word>
   </page>
