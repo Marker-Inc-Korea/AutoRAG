@@ -343,6 +343,14 @@ describe("locateCell table structure", () => {
 		expect(locateCell(dense, propose("63.4", ["첫째아"]), "7월 첫째아 구성비는?")).toEqual(ABSTAIN);
 	});
 
+	it("measures the gap between words in the type size of their own line", () => {
+		const smallType = (text: string, x0: number, x1: number) => ({ text, x0, y0: 141, x1, y1: 147 });
+		const footRow = [smallType("둘째아", 230, 248), smallType("30.2", 252, 264), smallType("29.9", 324, 336)];
+		const mixed = page(...MONTHS.slice(0, 2), footRow);
+		const located = locateCell(mixed, propose("30.2", ["둘째아"]), "7월 둘째아 구성비는?");
+		expect(located.found && located.columnLabel).toBe("7월");
+	});
+
 	it("does not take a sentence that quotes numbers, or a page number, for a table row", () => {
 		const withProse = page(
 			...MONTHS,
