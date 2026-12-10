@@ -3,6 +3,7 @@ import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { resolveAutoRAGHome, resolveUserHome } from "../config/home.ts";
 import { type ResolvedFileeBinary, type ResolveFileeBinaryOptions, resolveFileeBinary } from "../convert/index.ts";
 import { canonicalDatasourceTemplate, datasourceSkillSupported } from "../datasource/skills/factory.ts";
+import { DRIVE_LOGIN_HINT, isDriveId } from "../datasource/skills/google-drive/auth.ts";
 import {
 	findNogonEntries,
 	type NogonServiceDeps,
@@ -183,6 +184,7 @@ function datasourceNames(config: Record<string, unknown>, platform: NodeJS.Platf
 			"mailcrawl",
 			"notion",
 			"github",
+			"google-drive",
 			"obsidian",
 			"rss",
 			"wombat",
@@ -350,6 +352,10 @@ export async function runSetup(options: {
 				continue;
 			}
 			const connector = entry?.connector as Record<string, unknown> | undefined;
+			if (type === "google-drive" && !isDriveId(connector?.folderId)) {
+				datasources.push({ name, state: "skipped", reason: DRIVE_LOGIN_HINT });
+				continue;
+			}
 			if (binary === undefined) {
 				const missingCredential = configuredCredentialNames(connector, type).find(
 					(key) => env[key] === undefined || env[key] === "",

@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EvidenceLedger } from "../../../src/agent/evidence-ledger.ts";
+import { parseArgs } from "../../../src/cli/index.ts";
+import { buildDatasourceSkills } from "../../../src/datasource/skills/factory.ts";
 import { DRIVE_SCOPE, driveAccessToken, saveDriveLogin } from "../../../src/datasource/skills/google-drive/auth.ts";
 import { DriveClient } from "../../../src/datasource/skills/google-drive/client.ts";
 import { GoogleDriveSkill } from "../../../src/datasource/skills/google-drive/skill.ts";
@@ -87,6 +89,18 @@ afterEach(() => {
 });
 
 describe("Google Drive", () => {
+	it("loads the folder through the trusted factory and parses desktop login flags", () => {
+		const { skills } = buildDatasourceSkills(
+			{ team: { type: "google-drive", connector: { folderId: folder } } },
+			root,
+		);
+		expect(skills[0]?.describe()).toMatchObject({ name: "team", type: "google-drive", instanceId: folder });
+		expect(parseArgs(["connect", "google-drive", "--folder", folder, "--client-json", "client.json"])).toMatchObject({
+			positionals: ["connect", "google-drive"],
+			flags: { folder, "client-json": "client.json" },
+		});
+	});
+
 	it("lists all pages, reuses indexed revisions across restarts, and removes departed documents", async () => {
 		const f = fixture(root);
 		const skill = f.skill();
