@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { acquireFileLock } from "../../src/filesystem/file-lock.ts";
 import { renameWithRetry } from "../../src/mirror/atomic-write.ts";
+import { createContextVersion } from "../../src/project-relations/versions.ts";
 import { seedProject, useWorkspace } from "./repository-fixtures.ts";
 
 vi.mock("../../src/mirror/atomic-write.ts", async (load) => {
@@ -58,6 +59,29 @@ describe("project relation state", () => {
 		}
 	});
 
+	it("reports and preserves an anchorless project already present in corrupt state", async () => {
+		const { statePath, workspacePath, repository } = workspace();
+		const { project, register, save } = await seedProject(workspacePath);
+		await save();
+		const anchorless = { ...project, anchors: [] };
+		const state = JSON.parse(readFileSync(statePath, "utf8"));
+		const corrupt = JSON.stringify({
+			...state,
+			projects: [{ ...anchorless, contextVersion: createContextVersion(anchorless) }],
+		});
+		writeFileSync(statePath, corrupt);
+		const error = {
+			message: expect.stringContaining(statePath),
+			cause: {
+				issues: [expect.objectContaining({ code: "too_small", minimum: 1, path: ["projects", 0, "anchors"] })],
+			},
+		};
+
+		await expect(repository.readProjectSnapshot(project.projectId)).rejects.toMatchObject(error);
+		await expect(register("blocked.txt")).rejects.toMatchObject(error);
+		expect(readFileSync(statePath, "utf8")).toBe(corrupt);
+		expect(readdirSync(dirname(statePath))).toEqual(["state.json"]);
+	});
 	it("keeps the previous bytes and removes its temporary file after replacement fails", async () => {
 		const { statePath, workspacePath } = workspace();
 		const { register, repository } = await seedProject(workspacePath);

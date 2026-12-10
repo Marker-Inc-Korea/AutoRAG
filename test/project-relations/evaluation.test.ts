@@ -215,7 +215,10 @@ describe("synthetic project relations evaluation", () => {
 			invoke: async (args) => {
 				expect(args).toContain("--json");
 				if (args[1] === "project") return wrap("relations.project.add", { projectId });
-				if (args[1] === "build") return wrap("relations.build", trace, 1);
+				if (args[1] === "build") {
+					expect(args[args.indexOf("--query") + 1]).toBe("Question");
+					return wrap("relations.build", trace, 1);
+				}
 				if (args[1] === "correct") {
 					choice = args[args.indexOf("--state") + 1] as OverrideState;
 					return wrap("relations.correct", { projectId, resourceId: resource.resourceId, state: choice });

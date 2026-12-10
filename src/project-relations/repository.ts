@@ -118,7 +118,7 @@ export const createRelationsRepository = (({ workspacePath }: WorkspaceInput) =>
 			contextVersion,
 			contextVerified,
 			observations,
-		}: ResolveProjectScopeInput & { readonly contextVerified?: boolean }) =>
+		}: Omit<ResolveProjectScopeInput, "contextVerified"> & { readonly contextVerified?: boolean }) =>
 			resolveScope(await readProjectSnapshot(projectId), contextVersion, observations, contextVerified),
 	};
 }) satisfies RelationsRepositoryFactory;

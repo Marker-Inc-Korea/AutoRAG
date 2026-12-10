@@ -18,7 +18,7 @@ const fixtureRoot = fileURLToPath(new URL("../../test/project-relations/compatib
 const { renderEmlView } = (await load("eml-view.ts")) as {
 	renderEmlView(bytes: Uint8Array): Promise<{ lines: string[]; headerCount: number }>;
 };
-const { renderKakaoView, parseKakaoExport, segmentKakaoMessages } = await load("kakao-view.ts");
+const { renderKakaoView, parseKakaoExport } = await load("kakao-view.ts");
 const { createProjectRetrieval } = (await load("index.ts")) as {
 	createProjectRetrieval(deps: unknown): ProjectRetrieval & {
 		observeResources(input: {
@@ -126,10 +126,10 @@ test("A uses B's lexical registration, stable UUIDs, snapshot anchors and source
 	}
 });
 
-test("A preserves the message lines of a frozen mixed PC export", async (context) => {
+test("A preserves the message lines of a frozen mixed PC export", async () => {
 	const fixture = new URL("./fixtures/development/same_name-1/project-room.txt", import.meta.url);
 	const chat = parseKakaoExport(renderKakaoView(await readFile(fixture)));
-	const segments = segmentKakaoMessages(chat.messages);
+
 	assert.equal(chat.format, "pc");
 	assert.deepEqual(
 		chat.messages.map((message: { startLine: number; endLine: number }) => [message.startLine, message.endLine]),
@@ -139,10 +139,9 @@ test("A preserves the message lines of a frozen mixed PC export", async (context
 			[7, 7],
 		],
 	);
-	context.diagnostic(`Observed segmentation ranges: ${JSON.stringify(segments)}`);
 });
 
-test("the mixed-chat assessor accepts an actual A response and exposes forbidden returned lines", async (context) => {
+test("A search returns the permitted message and drops the forbidden mixed-chat hit", async (context) => {
 	const workspacePath = await mkdtemp(join(tmpdir(), "relations-mixed-"));
 	try {
 		const repository = createRelationsRepository({ workspacePath });
@@ -208,12 +207,12 @@ test("the mixed-chat assessor accepts an actual A response and exposes forbidden
 			parsers: {},
 			mirrorIndex: () => ({ entries: { "/synthetic/project-room.txt": { sourcePath: locator } } }),
 			engine: {
-				retrieve: async () => ({
+				retrieve: async (query: string) => ({
 					results: [
 						{
 							id: "wrong-project-chunk",
 							source: locator,
-							content: lines[6],
+							content: query === "Permitted message" ? lines[4] : lines[6],
 							score: 1,
 							metadata: { virtualPath: "/synthetic/project-room.txt" },
 						},
@@ -223,10 +222,16 @@ test("the mixed-chat assessor accepts an actual A response and exposes forbidden
 				}),
 			},
 		});
-		const response = await retrieval.searchProject(
-			{ workspacePath, projectId: project.projectId, query: "Synthetic search" },
-			repository,
+		const check = (phase: string) =>
+			retrieval.searchProject({ workspacePath, projectId: project.projectId, query: phase }, repository);
+		const allowed = await check("Permitted message");
+		const response = await check("Forbidden message");
+		assert.deepEqual(
+			allowed.data.items.flatMap((item) => item.excerpts.map(({ location, text }) => ({ location, text }))),
+			[{ location: selection, text: lines[4] }],
 		);
+		assert.equal(allowed.data.items[0]?.scopeApplied, "excerpt");
+		assert.equal(response.data.items.length, 0);
 		const observed = inspectMixedChat(
 			{
 				fixtureId: resource.resourceId,
@@ -241,19 +246,6 @@ test("the mixed-chat assessor accepts an actual A response and exposes forbidden
 			},
 		);
 		assert.ok(observed !== undefined);
-		if (
-			response.data.items.some((item) =>
-				item.excerpts.some(
-					(excerpt) =>
-						excerpt.location.viewId === "kakao:v1" &&
-						excerpt.location.startLine <= 7 &&
-						excerpt.location.endLine >= 7,
-				),
-			)
-		) {
-			assert.equal(observed.status, "failed");
-			assert.ok(observed.prohibited.length > 0);
-		}
 		context.diagnostic(
 			"A response with fixture retrieval hit at line 7: " +
 				JSON.stringify({

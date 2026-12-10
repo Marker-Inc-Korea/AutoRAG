@@ -158,12 +158,20 @@ class CliFailure extends Error {
 	}
 }
 
+interface CliExecution {
+	command: string[];
+	pid: number | null;
+	exitCode?: number | string | null;
+	durationMs?: number;
+}
+
 function makeRuntime(
 	settings: RuntimeConfig,
 	arm: Exclude<Arm, "rules">,
 	caseRoot: string,
 	workspacePath: string,
 	corpus: string,
+	executions: CliExecution[],
 ) {
 	const cleanConfig = join(caseRoot, "config.json");
 	const sourceConfig = readFileSync(settings.config);
@@ -250,8 +258,17 @@ function makeRuntime(
 		.sort((a, b) => b.length - a.length);
 	const redact = (value: string) => secrets.reduce((text, secret) => text.replaceAll(secret, "[redacted]"), value);
 	const invoke = async (args: readonly string[]) => {
+		const started = performance.now();
+		const trace: CliExecution = {
+			command: args.slice(
+				0,
+				args.findIndex((arg) => arg.startsWith("--")),
+			),
+			pid: null,
+		};
+		executions.push(trace);
 		try {
-			const { stdout } = await exec(
+			const running = exec(
 				settings.bun,
 				[
 					"run",
@@ -266,9 +283,13 @@ function makeRuntime(
 				],
 				{ cwd: settings.checkout, env, timeout: 180_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
 			);
+			trace.pid = running.child.pid ?? null;
+			const { stdout } = await running;
+			trace.exitCode = 0;
 			return redact(stdout);
 		} catch (error) {
 			const failure = error as Error & { code?: unknown; stderr?: string };
+			trace.exitCode = typeof failure.code === "number" || typeof failure.code === "string" ? failure.code : null;
 			const stderr = failure.stderr?.trim();
 			const kind =
 				failure.code === 3 ||
@@ -276,6 +297,8 @@ function makeRuntime(
 					? "model_failure"
 					: "execution_failure";
 			throw new CliFailure(kind, redact(stderr || failure.message), failure.code);
+		} finally {
+			trace.durationMs = performance.now() - started;
 		}
 	};
 	return { invoke };
@@ -405,8 +428,10 @@ export async function runLocalCase(
 	if (settings === undefined) throw new Error("Missing runtime settings");
 	let stage: "index" | "evaluate" = "index";
 	let indexing: unknown;
+	const executions: CliExecution[] = [];
+	const isolatedCli = { processModel: "new process per CLI command", workspace, executions };
 	try {
-		const { invoke } = makeRuntime(settings, arm, caseRoot, workspace, corpus);
+		const { invoke } = makeRuntime(settings, arm, caseRoot, workspace, corpus, executions);
 		indexing = JSON.parse(await invoke(["refresh", "--method", "parsed,minsync", "--json"]));
 		if (typeof indexing !== "object" || indexing === null || !("ok" in indexing) || indexing.ok !== true) {
 			throw new CliFailure("execution_failure", "Unexpected refresh result", undefined);
@@ -442,6 +467,7 @@ export async function runLocalCase(
 			...result,
 			details: {
 				input,
+				isolatedCli,
 				indexInputs: sources.map(({ fixtureId, path }) => ({ fixtureId, fileName: basename(path) })),
 				indexing,
 				evaluation: result.details,
@@ -458,7 +484,13 @@ export async function runLocalCase(
 		return {
 			status: "failed",
 			issues: [{ kind, detail: String(error) }],
-			details: { input, stage, indexing, ...(error instanceof CliFailure ? { exitCode: error.code } : {}) },
+			details: {
+				input,
+				stage,
+				indexing,
+				isolatedCli,
+				...(error instanceof CliFailure ? { exitCode: error.code } : {}),
+			},
 			durationMs: performance.now() - started,
 		};
 	}
