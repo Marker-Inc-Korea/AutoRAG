@@ -25,12 +25,6 @@ export interface EvidenceContext {
 	readonly confidence?: number;
 }
 
-export interface EvidenceRegion {
-	readonly page: number;
-	readonly kind: "table-cell";
-	readonly boxPerMille: readonly [x0: number, y0: number, x1: number, y1: number];
-}
-
 export interface EvidenceChunkRecord extends NormalizedEvidenceRef, EvidenceContext {
 	readonly excerptHash: string;
 	readonly firstSeenAt: number;

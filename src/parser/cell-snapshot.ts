@@ -1,13 +1,14 @@
 import { readFile } from "node:fs/promises";
-import type { EvidenceRegion } from "../memory/memory.ts";
 import { type CellAbstainReason, type LocatedCell, locateCell } from "./cell-locator.ts";
 import type { CellProposalDiagnostic, CellProposalRequest, CellProposalResult } from "./cell-proposer.ts";
 import type { PagePointBox, PageWords, PageWordsDiagnostic, PageWordsResult } from "./cell-words.ts";
+import { type ImagePixelSize, readImagePixelSize } from "./ocr-engines.ts";
 import type { PageRenderer } from "./page-render.ts";
 
-export interface RasterSize {
-	readonly widthPx: number;
-	readonly heightPx: number;
+export interface EvidenceRegion {
+	readonly page: number;
+	readonly kind: "table-cell";
+	readonly boxPerMille: readonly [x0: number, y0: number, x1: number, y1: number];
 }
 
 export interface CellSnapshotRequest {
@@ -41,7 +42,6 @@ export type CellSnapshotResult =
 	| ({ readonly ok: true } & CellSnapshot)
 	| { readonly ok: false; readonly diagnostic: CellSnapshotDiagnostic; readonly detail?: string };
 
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const MAX_ASPECT_DRIFT = 0.02;
 const CROP_MARGIN_PX = { top: 24, side: 14, bottom: 10 };
 const CAPTION_HEIGHT_PX = 40;
@@ -54,17 +54,8 @@ const THEME = {
 	verified: "#10B981",
 };
 
-export function readPngSize(png: Uint8Array): RasterSize | undefined {
-	if (png.length < 24 || PNG_SIGNATURE.some((byte, index) => png[index] !== byte)) return undefined;
-	const header = new DataView(png.buffer, png.byteOffset, png.byteLength);
-	return { widthPx: header.getUint32(16), heightPx: header.getUint32(20) };
-}
-
-export function displayedPageSize(
-	page: PageWords,
-	raster: RasterSize,
-): { widthPt: number; heightPt: number } | undefined {
-	const aspect = raster.widthPx / raster.heightPx;
+function displayedPageSize(page: PageWords, raster: ImagePixelSize): { widthPt: number; heightPt: number } | undefined {
+	const aspect = raster.width / raster.height;
 	const upright = { widthPt: page.widthPt, heightPt: page.heightPt };
 	const turned = { widthPt: page.heightPt, heightPt: page.widthPt };
 	return [upright, turned].find((size) => Math.abs(size.widthPt / size.heightPt / aspect - 1) <= MAX_ASPECT_DRIFT);
@@ -83,9 +74,9 @@ function rect(box: PagePointBox, paint: string): string {
 	return `<rect x="${x}" y="${y}" width="${width}" height="${height}" ${paint}/>`;
 }
 
-export function renderCellSnapshotSvg(input: {
+function renderCellSnapshotSvg(input: {
 	readonly png: Uint8Array;
-	readonly raster: RasterSize;
+	readonly raster: ImagePixelSize;
 	readonly located: LocatedCell;
 	readonly pxPerPt: number;
 	readonly value: string;
@@ -97,8 +88,8 @@ export function renderCellSnapshotSvg(input: {
 	const crop = {
 		x0: Math.max(0, table.x0 - CROP_MARGIN_PX.side),
 		y0: Math.max(0, table.y0 - CROP_MARGIN_PX.top),
-		x1: Math.min(raster.widthPx, table.x1 + CROP_MARGIN_PX.side),
-		y1: Math.min(raster.heightPx, table.y1 + CROP_MARGIN_PX.bottom),
+		x1: Math.min(raster.width, table.x1 + CROP_MARGIN_PX.side),
+		y1: Math.min(raster.height, table.y1 + CROP_MARGIN_PX.bottom),
 	};
 	const [width, height] = [crop.x1 - crop.x0, crop.y1 - crop.y0].map((px) => px.toFixed(1));
 	const fullHeight = (crop.y1 - crop.y0 + CAPTION_HEIGHT_PX).toFixed(1);
@@ -111,7 +102,7 @@ export function renderCellSnapshotSvg(input: {
 		`<desc>${escapeXml(`Cited table cell on page ${input.pageNumber} of ${input.source}. The view is cropped to the table; this file embeds the image of the whole page.`)}</desc>`,
 		`<rect width="${width}" height="${fullHeight}" fill="${THEME.canvas}"/>`,
 		`<svg width="${width}" height="${height}" viewBox="${crop.x0.toFixed(1)} ${crop.y0.toFixed(1)} ${width} ${height}">`,
-		`<image href="data:image/png;base64,${png}" width="${raster.widthPx}" height="${raster.heightPx}"/>`,
+		`<image href="data:image/png;base64,${png}" width="${raster.width}" height="${raster.height}"/>`,
 		rect(scaleBox(located.row, pxPerPt), band),
 		rect(scaleBox(located.column, pxPerPt), band),
 		rect(
@@ -154,7 +145,7 @@ export async function snapshotCitedCell(
 		};
 	}
 	if (!png) return { ok: false, diagnostic: "page-not-rendered" };
-	const raster = readPngSize(png);
+	const raster = readImagePixelSize(png);
 	const displayed = raster && displayedPageSize(words.page, raster);
 	if (!raster || !displayed) return { ok: false, diagnostic: "geometry-mismatch" };
 
@@ -171,7 +162,7 @@ export async function snapshotCitedCell(
 			png,
 			raster,
 			located,
-			pxPerPt: raster.widthPx / displayed.widthPt,
+			pxPerPt: raster.width / displayed.widthPt,
 			value: proposed.proposal.value,
 			source: virtualPath,
 			pageNumber,
