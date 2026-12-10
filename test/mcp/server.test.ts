@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AutoRAGLite } from "../../src/core.ts";
 import { type AutoRAGMcpServerOptions, createAutoRAGMcpServer } from "../../src/mcp/server.ts";
 import { configureSecretRedaction } from "../../src/privacy/index.ts";
+import { SlipboxError, SlipboxStore, slipboxPath } from "../../src/slipbox/store.ts";
 
 const roots: string[] = [];
 
@@ -90,6 +91,7 @@ interface FakeOptions {
 	/** Text of the one search hit (default: a refund-policy sentence). */
 	readonly hitContent?: string;
 	readonly hitMetadata?: Record<string, unknown>;
+	readonly slipboxStore?: () => SlipboxStore | undefined;
 }
 
 function fakeLite(options: FakeOptions): {
@@ -110,7 +112,9 @@ function fakeLite(options: FakeOptions): {
 				run: async () => JSON.stringify({ dir: "", files: [], families: [], errors: [] }),
 			},
 			...(options.filee !== undefined ? { filee: options.filee } : {}),
+			...(options.slipboxStore !== undefined ? { slipbox: true } : {}),
 		},
+		slipboxStore: options.slipboxStore,
 		convertFiles:
 			options.convertFiles ?? (async () => ({ result: { converted: 0, failed: 0, files: [] }, links: [] })),
 		listFileConversions: options.listFileConversions ?? (async () => ""),
@@ -1064,6 +1068,155 @@ describe("AutoRAG Lite MCP server", () => {
 			expect(await metadataOf(true)).toEqual({ method: "minsync", section: "Refunds" });
 		},
 	);
+
+	it("offers autorag.slipbox, its reminder and its instructions only while Slipbox can be written", async () => {
+		const surface = async (slipbox: boolean, serverOptions: AutoRAGMcpServerOptions) => {
+			const { lite } = fakeLite({
+				workspacePath: workspace(true),
+				...(slipbox ? { slipboxStore: () => undefined } : {}),
+			});
+			const { client, server } = await connectedServer(lite, serverOptions);
+			const names = (await client.listTools()).tools.map((tool) => tool.name);
+			const search = await client.callTool({ name: "autorag.search", arguments: { query: "refund" } });
+			const instructions = client.getInstructions();
+			await client.close();
+			await server.close();
+			return {
+				instructions,
+				tool: names.includes("autorag.slipbox"),
+				reminder: typeof field(search.structuredContent, "slipboxReminder"),
+			};
+		};
+		const narrowed = { tools: ["autorag.search"] };
+		const on = await surface(true, {});
+		const off = await surface(false, {});
+		const readOnly = await surface(true, { readOnly: true });
+
+		expect(on).toMatchObject({ tool: true, reminder: "string" });
+		expect(off).toMatchObject({ tool: false, reminder: "undefined" });
+		expect(readOnly).toMatchObject({ tool: false, reminder: "undefined" });
+		expect(new Set([on.instructions, off.instructions, readOnly.instructions]).size).toBe(3);
+		expect(await surface(true, narrowed)).toEqual(await surface(false, narrowed));
+		expect((await surface(false, { readOnly: true })).instructions).toBe(off.instructions);
+	});
+
+	describe("autorag.slipbox", () => {
+		const CHAT = "/kakao/default/chunks/C1-10-000001";
+		const OTHER_CHAT = "/kakao/default/chunks/C1-20-000001";
+
+		async function slipboxTool(slipboxStore: () => SlipboxStore | undefined) {
+			const { lite } = fakeLite({ workspacePath: workspace(true), slipboxStore });
+			const { client } = await connectedServer(lite);
+			return async (args: Record<string, unknown>) => {
+				const result = await client.callTool({ name: "autorag.slipbox", arguments: args });
+				return { isError: result.isError === true, body: result.structuredContent as Record<string, unknown> };
+			};
+		}
+
+		async function realSlipbox() {
+			const root = realpathSync(workspace(true));
+			const [first, second] = ["a.md", "b.md"].map((name) => join(root, name)) as [string, string];
+			for (const path of [first, second]) writeFileSync(path, "text");
+			const call = await slipboxTool(
+				() =>
+					new SlipboxStore({
+						path: slipboxPath(join(root, "memory.json")),
+						isDatasourceAddress: (address) => address.startsWith("/kakao/"),
+						isVisible: (address) => address.startsWith("/kakao/") || address.startsWith(root),
+					}),
+			);
+			return { call, root, first, second };
+		}
+
+		it("returns the store's error code and the blocking link", async () => {
+			const link = { id: 3, status: "cut", reason: "old contract", members: [], cutAt: "2026-12-01" } as const;
+			const errors = [
+				new SlipboxError("slipbox-link-suppressed", "blocked", link),
+				new SlipboxError("slipbox-hidden", "hidden", { id: 4, hidden: true }),
+				new SlipboxError("slipbox-invalid", "bad"),
+				new Error("disk full"),
+			];
+			const call = await slipboxTool(
+				() =>
+					({
+						act: () => {
+							throw errors.shift();
+						},
+					}) as unknown as SlipboxStore,
+			);
+			const create = { action: "create", members: [CHAT, OTHER_CHAT], reason: "r" };
+
+			expect(await call(create)).toMatchObject({
+				isError: true,
+				body: { ok: false, errorCode: "slipbox-link-suppressed", link },
+			});
+			expect((await call(create)).body).toMatchObject({
+				errorCode: "slipbox-hidden",
+				link: { id: 4, hidden: true },
+			});
+			const plain = await call(create);
+			expect(plain.body.errorCode).toBe("slipbox-invalid");
+			expect(plain.body).not.toHaveProperty("link");
+			expect((await call(create)).body).toMatchObject({ errorCode: "slipbox-failed", message: "disk full" });
+		});
+
+		it("refuses when the store is gone after registration", async () => {
+			const call = await slipboxTool(() => undefined);
+			expect(await call({ action: "history", id: 1 })).toMatchObject({
+				isError: true,
+				body: { errorCode: "slipbox-disabled" },
+			});
+		});
+
+		it("used records one run, then updates the candidate it returned when given its id", async () => {
+			const { call, first, second } = await realSlipbox();
+			const used = await call({ action: "used", sources: [first, CHAT], reason: "same contract" });
+			expect(used).toMatchObject({ isError: false, body: { ok: true, action: "used", run: 1, dropped: [] } });
+			const link = used.body.link;
+			expect(link).toEqual(expect.any(Number));
+
+			const again = await call({ action: "used", sources: [second, CHAT], reason: "new reason", link });
+			expect(again.body).toMatchObject({ run: 2, link });
+			expect((await call({ action: "history", id: link })).body).toMatchObject({ ok: true, id: link });
+		});
+
+		it("used drops addresses that are not single sources and records the rest without a link", async () => {
+			const { call, root, first } = await realSlipbox();
+			const unusable = [root, join(root, "missing.md"), "/kakao/default", "/kakao/default#channel=C1"];
+			const used = await call({ action: "used", sources: [first, ...unusable], reason: "r" });
+			const dropped = used.body.dropped as { address: string }[];
+
+			expect(used).toMatchObject({ isError: false, body: { run: 1 } });
+			expect(dropped.map((entry) => entry.address).sort()).toEqual([...unusable].sort());
+			expect(used.body).not.toHaveProperty("link");
+		});
+
+		it("confirms, cuts and restores a link, and used still succeeds while its pair is cut", async () => {
+			const { call, first } = await realSlipbox();
+			const members = [first, CHAT];
+			const id = (await call({ action: "used", sources: members, reason: "same contract" })).body.link;
+			expect((await call({ action: "update", id, members, reason: "same contract" })).body).toMatchObject({
+				link: { id, status: "confirmed" },
+			});
+			expect((await call({ action: "delete", id, reason: "unrelated" })).body).toMatchObject({
+				link: { id, status: "cut", reason: "unrelated" },
+			});
+
+			const used = await call({ action: "used", sources: members, reason: "again" });
+			expect(used).toMatchObject({
+				isError: false,
+				body: { links: [{ id, status: "cut", reason: "unrelated", cutAt: expect.any(String) }] },
+			});
+			const blocked = await call({ action: "create", members, reason: "again" });
+			expect(blocked).toMatchObject({
+				isError: true,
+				body: { errorCode: "slipbox-link-suppressed", link: { id, reason: "unrelated" } },
+			});
+			expect((await call({ action: "update", id, members, reason: "agreed", restore: true })).body).toMatchObject({
+				link: { id, status: "confirmed" },
+			});
+		});
+	});
 
 	it("reports index-not-ready from a dynamic datasource tool before refresh", async () => {
 		const { lite, searchCalls } = fakeLite({ workspacePath: workspace(false) });

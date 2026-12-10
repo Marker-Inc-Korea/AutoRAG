@@ -200,7 +200,7 @@ describe("recordRun", () => {
 		expect(JSON.parse(String(rows[0]?.content))).toEqual({
 			status: "candidate",
 			reason: "same context",
-			members: [pdf, note],
+			members: [note, pdf].sort().map((address) => ({ address })),
 		});
 	});
 
@@ -609,6 +609,29 @@ describe("annotate", () => {
 		expect(shown.map((line) => Number(/#(\d+)/u.exec(line)?.[1] ?? 0))).toEqual([confirmed, candidate, 0]);
 		expect(shown.some((line) => line.includes(`#${long}`))).toBe(false);
 		expect(Number(/^\+(\d+) /u.exec(shown[2] ?? "")?.[1])).toBe(1);
+	});
+
+	it("shows one linked line and one cut line for the same link in one call", () => {
+		const id = addLink("confirmed", "live reason", [
+			{ address: note, cutReason: "dropped this one" },
+			{ address: pdf },
+			{ address: other },
+		]);
+		const out = store().annotate([hit(pdf), hit(note), hit(other)]);
+		expect(lines(out, 0)).toStrictEqual([`linked #${id} — live reason · with: ${other}`]);
+		expect(lines(out, 1)).toStrictEqual([`cut #${id}: ${pdf}, ${other} — reason: dropped this one`]);
+		expect(lines(out, 2)).toBeUndefined();
+	});
+
+	it("skips a line the remaining budget cannot hold and keeps a later short one", () => {
+		const long = `${URL}?${"q".repeat(1_800)}`;
+		addLink("confirmed", "first long", [{ address: pdf }, { address: long }], 3);
+		addLink("confirmed", "second long", [{ address: pdf }, { address: `${long}x` }], 2);
+		const short = addLink("confirmed", "short", [{ address: pdf }, { address: note }], 1);
+		const shown = lines(store().annotate([hit(pdf)]), 0) ?? [];
+		expect(shown).toHaveLength(3);
+		expect(shown[1]).toBe(`linked #${short} — short · with: ${note}`);
+		expect(shown[2]).toBe("+1 more slipbox lines");
 	});
 
 	it("shows the link reason when a link with a cut member is cut as a whole", () => {

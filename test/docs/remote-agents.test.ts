@@ -18,7 +18,7 @@ describe("docs/agents/remote-agents.md matches the server", () => {
 
 	it("claims read-only exactly when the write tools are really absent", async () => {
 		const readOnly = await registeredMcpToolNames({ readOnly: true });
-		for (const writer of ["autorag.refresh", "autorag.report", "autorag.convert"]) {
+		for (const writer of ["autorag.refresh", "autorag.report", "autorag.convert", "autorag.slipbox"]) {
 			expect(DOC).toContain(writer);
 			expect(readOnly, writer).not.toContain(writer);
 		}

@@ -704,7 +704,20 @@ export interface McpInstructionsFlags {
 	readonly hasSearchFiles: boolean;
 	readonly hasGrep: boolean;
 	readonly hasRead: boolean;
+	readonly slipbox?: "on" | "read-only";
 }
+
+const SLIPBOX_INSTRUCTIONS = {
+	on: [
+		"Slipbox (`metadata.slipbox` lines link sources that answers used together):",
+		"- After every answer, the first included (not after `autorag.ask`), call `autorag.slipbox` `used` with the addresses you relied on and why they belong together; pass `link` when continuing that context.",
+		"- Lines are hints. A `cut` source whose reason still applies gets low priority, but may be read.",
+		"- Confirm a candidate with `update` on a later turn the user continues without objecting, never in the first answer.",
+		"- Never restore a cut without asking the user. The tool description has the rest.",
+	].join("\n"),
+	"read-only":
+		"Slipbox is on in the AutoRAG config but unavailable here because this server runs read-only; only whoever operates the server can change that.",
+} as const;
 
 export function buildMcpInstructions(flags: McpInstructionsFlags): string | undefined {
 	const steps: string[] = [];
@@ -729,13 +742,15 @@ export function buildMcpInstructions(flags: McpInstructionsFlags): string | unde
 			`${steps.length + 1}. Verify full context: call \`autorag.read\`${grepRef} to inspect the full table, clause, or section before concluding — never rely solely on truncated search snippets for exact numbers, signs, or multi-part rules.`,
 		);
 	}
-	if (steps.length === 0) return undefined;
+	const slipbox = flags.slipbox === undefined ? undefined : SLIPBOX_INSTRUCTIONS[flags.slipbox];
+	if (steps.length === 0) return slipbox;
 	steps.push(
 		`${steps.length + 1}. Original-file fallback: parsed mirrors contain extracted text (not PDF font colors, unindexed images, or skipped oversized binaries). Whenever a question depends on visual layout, colors, images, or files missing a mirror, fall back directly to native Read/Glob/Bash on the original file.`,
 	);
 	return (
 		"AutoRAG indexes local documents (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, text) and connected datasources into pre-parsed markdown mirrors and hybrid search indexes.\n\n" +
 		"Recommended workflow (fast, exact, low-token):\n" +
-		steps.join("\n")
+		steps.join("\n") +
+		(slipbox === undefined ? "" : `\n\n${slipbox}`)
 	);
 }

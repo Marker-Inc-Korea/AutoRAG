@@ -34,7 +34,7 @@ Verified against `node src/mcp/index.ts --help`.
 | `--host HOST` | Bind interface for HTTP (default `127.0.0.1`). Only with `--http`. |
 | `--port PORT` | HTTP port (default `8765`; `0` picks a free one). Only with `--http`. |
 | `--public-url URL` | HTTPS origin the agent reaches this server at; enables the OAuth endpoints and widens the Host/Origin allowlist. Also `AUTORAG_MCP_PUBLIC_URL`. Only with `--http`. |
-| `--allow-write` | Also offer `autorag.refresh`, `autorag.report`, and `autorag.convert` (HTTP is read-only by default). Only with `--http`. |
+| `--allow-write` | Also offer `autorag.refresh`, `autorag.report`, `autorag.convert`, and, with `"slipbox": true`, `autorag.slipbox` (HTTP is read-only by default). Only with `--http`. |
 | `--check URL` | Replay a cloud agent's connect sequence against `URL` (for example your tunnel's `/mcp`) without a host. |
 | `--json` | With `--check`, print one JSON document. Only with `--check`. |
 | `-h`, `--help` | Print usage. |
@@ -50,7 +50,7 @@ available it also runs a real `tools/list`.
 | --- | --- |
 | `AUTORAG_CONFIG` | Path to a specific `config.json`. |
 | `AUTORAG_HOME` | Directory holding `config.json` and `memory.json` (default `~/.autorag`). |
-| `AUTORAG_MCP_READ_ONLY` | stdio read-only mode: `1` or `true` omits `autorag.refresh`, `autorag.report`, and `autorag.convert`, and blocks mutating modes (`organize`, `config`) on `autorag.ask`. |
+| `AUTORAG_MCP_READ_ONLY` | stdio read-only mode: `1` or `true` omits `autorag.refresh`, `autorag.report`, `autorag.convert`, and `autorag.slipbox`, and blocks mutating modes (`organize`, `config`) on `autorag.ask`. |
 | `AUTORAG_MCP_AGENT` | `1` or `true` exposes `autorag.ask` alongside the Lite tools (same effect as `--agent`). |
 | `AUTORAG_MCP_TOOLS` | Comma-separated exact tool allowlist; omitted tools cannot be called (applies to both transports). |
 | `AUTORAG_MCP_PUBLIC_URL` | HTTP public origin; same effect as `--public-url`. |
@@ -109,6 +109,7 @@ Discover the live set with `tools/list`; do not assume a fixed count.
 | `autorag.convert` | Convert local files to another format offline with Filee; writes new files only and never replaces one. | `inputs`, `to`, `outputDir`, `recursive`, `quality`, `keepDates` | mutating |
 | `autorag.convert.formats` | List the formats Filee knows, or what one source format can become. | `from` (optional) | read-only |
 | `autorag.report` | Persist an externally curated Lite search report with opaque source mappings. | `query`, `report` | mutating |
+| `autorag.slipbox` | Record which sources an answer used together, and confirm, edit, cut, or inspect [Slipbox links](../retrieval/slipbox.md#actions). Only with `"slipbox": true`. | `action` (`used`, `create`, `update`, `delete`, `history`), `sources`, `link`, `id`, `members`, `member`, `reason`, `title`, `restore` | mutating |
 | `autorag.evidence` | Return persisted opaque sources and evidence chunks for a curated report session. | `sessionId`, `resultNumber` | read-only |
 | `autorag.refresh` | Refresh configured indexes; never modifies source documents. | `force`, `methods` | mutating |
 | `autorag.ask` | Run the model-backed librarian agent (opt-in via `--agent` / `AUTORAG_MCP_AGENT=1` or `ask` option). `mode` defaults to `auto` (Jev routing); pass `local`, `organize`, `extra`, or `config` (or aliases `find`/`summarize`/`automate`) to skip Jev routing. | `query`, `mode`, `topK`, `scope`, `since`, `until` | depends on `mode` (`organize`/`config` blocked when read-only) |
@@ -155,17 +156,19 @@ server after config changes. The naming rule lives in
 
 ### Read-only mode
 
-`AUTORAG_MCP_READ_ONLY=1` (stdio) omits `autorag.refresh`, `autorag.report`, and
-`autorag.convert`. HTTP is read-only by default and exposes those three only with
-`--allow-write`. A read-only server gets search, evidence, and the read-only
+`AUTORAG_MCP_READ_ONLY=1` (stdio) omits `autorag.refresh`, `autorag.report`,
+`autorag.convert`, and `autorag.slipbox`. HTTP is read-only by default and exposes
+those only with `--allow-write`. A read-only server gets search, evidence, and the read-only
 inspection tools. Build indexes with the CLI before connecting a read-only
 server.
 
 A read-only server turns [Slipbox](../retrieval/slipbox.md) off even when the
 config has `"slipbox": true`: `autorag.ask` records nothing, search results carry
-no `metadata.slipbox`, and the Slipbox database is never opened. A writable server
+no `metadata.slipbox`, there is no `autorag.slipbox`, and the Slipbox database is
+never opened; the server instructions say why. A writable server
 returns the lines in `results[].metadata.slipbox` of `autorag.search` and the
-per-datasource tools, not in `candidateFiles`. Results that leave through a relay
+per-datasource tools, not in `candidateFiles`. While `autorag.slipbox` is offered,
+`autorag.search` also carries a `slipboxReminder` string. Results that leave through a relay
 never carry them.
 
 ### Time windows
@@ -198,7 +201,9 @@ Handlers return `isError: true` with an `errorCode` for the model to act on:
 `index-not-ready`, `stale-index`, `invalid-selection`, `search-failed`,
 `datasource-not-found`, `duplicates-disabled`, `duplicates-failed`,
 `convert-failed`, `invalid-report`, `report-failed`, `evidence-not-found`, and
-`refresh-failed`. `index-not-ready` means refresh has not completed; run
+`refresh-failed`. `autorag.slipbox` returns `slipbox-invalid`, `slipbox-not-found`,
+`slipbox-hidden`, `slipbox-link-exists`, `slipbox-link-suppressed` (with the link in
+the way as `link`), `slipbox-disabled`, or `slipbox-failed`. `index-not-ready` means refresh has not completed; run
 `autorag.refresh` first.
 
 ## Lite CLI fallback

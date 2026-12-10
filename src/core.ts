@@ -30,6 +30,7 @@ import type {
 	RetrievalUnsearchedSurface,
 	RetrievalWindowReport,
 } from "./retrieval/types.ts";
+import type { SlipboxStore } from "./slipbox/store.ts";
 
 export interface AutoRAGLiteOptions {
 	readonly flags?: ResolveConfigInput["flags"];
@@ -94,6 +95,10 @@ export class AutoRAGLite {
 
 	listDatasources(): DatasourceCatalogEntry[] {
 		return this.agent.listDatasources();
+	}
+
+	slipboxStore(): SlipboxStore | undefined {
+		return this.agent.slipboxStore();
 	}
 
 	readSlackMessage(path: string): Promise<DatasourceGrepHit | null | undefined> {

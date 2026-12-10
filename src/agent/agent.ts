@@ -126,6 +126,7 @@ import type {
 	RetrievalResult,
 	RetrievalWindowReport,
 } from "../retrieval/types.ts";
+import { createManageSlipboxMemoTool, MANAGE_SLIPBOX_MEMO_TOOL_NAME } from "../slipbox/memo-tool.ts";
 import { SlipboxStore, slipboxPath } from "../slipbox/store.ts";
 import { executeWebSearch } from "../web/search/index.ts";
 import { type ModelNativeSearchAuth, modelNativeAuthFromAgentModel } from "../web/search/model-auth.ts";
@@ -1455,6 +1456,8 @@ export class AutoRAGAgent {
 			},
 			train: () => trainLtrModel({ memoryPath: memPath }),
 		});
+		const manageSlipboxMemoTool =
+			this.slipboxDbPath === undefined ? undefined : createManageSlipboxMemoTool(() => this.slipboxStore());
 		const calculatorTool = createCalculatorTool();
 		const outboundChannels =
 			options.messaging === undefined
@@ -1577,6 +1580,7 @@ export class AutoRAGAgent {
 			MANAGE_AUTOMATIONS_TOOL_NAME,
 			SEND_MESSAGE_TOOL_NAME,
 			MANAGE_LTR_TOOL_NAME,
+			MANAGE_SLIPBOX_MEMO_TOOL_NAME,
 			JEV_TOOL_NAME,
 			WEB_SEARCH_TOOL_NAME,
 			WEB_FETCH_TOOL_NAME,
@@ -1612,6 +1616,7 @@ export class AutoRAGAgent {
 			manageAutomationsTool,
 			...(sendMessageTool !== undefined ? [sendMessageTool] : []),
 			manageLtrTool,
+			...(manageSlipboxMemoTool !== undefined ? [manageSlipboxMemoTool] : []),
 			...(lightfindSearchTool !== undefined ? [lightfindSearchTool] : []),
 		];
 		const seenToolNames = new Set<string>();
@@ -1985,7 +1990,7 @@ export class AutoRAGAgent {
 		}
 	}
 
-	private slipboxStore(): SlipboxStore | undefined {
+	slipboxStore(): SlipboxStore | undefined {
 		if (this.slipboxDbPath === undefined) return undefined;
 		const whereFound = this.evidenceAttribution(this.listDatasources());
 		const placeOf = (address: string) => whereFound({ source: address, method: "" });

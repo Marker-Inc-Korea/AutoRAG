@@ -21,7 +21,8 @@ import { SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME } from "../../src/agent/search-minsy
 import type { DatasourceSkill } from "../../src/datasource/types.ts";
 import { RankingLogStore, rankingLogPath } from "../../src/memory/ranking-log.ts";
 import type { RetrievalResult } from "../../src/retrieval/types.ts";
-import { slipboxPath } from "../../src/slipbox/store.ts";
+import { MANAGE_SLIPBOX_MEMO_TOOL_NAME } from "../../src/slipbox/memo-tool.ts";
+import { type SlipboxError, slipboxPath } from "../../src/slipbox/store.ts";
 import { BaselineDecisionBackend } from "../helpers/baseline-jev.ts";
 
 const QUESTION = "what is the budget?";
@@ -226,6 +227,10 @@ async function localSearch(options: Partial<AutoRAGAgentOptions> = {}): Promise<
 	const tool = seams.tools.find((entry) => entry.name === SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME);
 	const outcome = await tool?.execute("call", { query: "budget" } as never);
 	return (outcome?.content ?? []).map((part) => (part.type === "text" ? part.text : "")).join("\n");
+}
+
+function memoTool(options: Partial<AutoRAGAgentOptions> = {}): AgentTool | undefined {
+	return agentWith(faux(), options).seams.tools.find((entry) => entry.name === MANAGE_SLIPBOX_MEMO_TOOL_NAME);
 }
 
 async function reversingReranker() {
@@ -449,6 +454,7 @@ describe("slipbox lines in search output", () => {
 	});
 
 	it("changes nothing and creates no database when slipbox is off", async () => {
+		expect(memoTool({ slipbox: false })).toBeUndefined();
 		const session = faux(...citing(ALL_CITED));
 		await agentWith(session, { slipbox: false }).agent.searchDocuments(QUESTION);
 		expect(session.state.callCount).toBe(2);
@@ -457,6 +463,38 @@ describe("slipbox lines in search output", () => {
 		await record();
 		expect(linkLines(await localSearch({ slipbox: false }))).toEqual([]);
 		expect(await localSearch({ slipbox: undefined })).toBe(await localSearch({ slipbox: false }));
+	});
+});
+
+describe("manage_slipbox_memo", () => {
+	it("always owns its name, so a caller tool with that name is dropped", () => {
+		const impostor = { name: MANAGE_SLIPBOX_MEMO_TOOL_NAME, label: "impostor" } as AgentTool;
+		expect(memoTool({ slipbox: false, tools: [impostor] })).toBeUndefined();
+		expect(memoTool({ tools: [impostor] })?.label).not.toBe("impostor");
+	});
+
+	it("confirms and cuts the candidate an answer recorded, and shows the blocking link when refused", async () => {
+		await record(["page four", "chat"]);
+		const tool = memoTool();
+		const act = async (params: Record<string, unknown>) => {
+			const outcome = await tool?.execute("call", params as never);
+			const part = outcome?.content[0];
+			return JSON.parse(part?.type === "text" ? part.text : "null");
+		};
+		const members = [`${pdf}#page=4`, SLACK];
+
+		expect(await act({ action: "update", id: 1, members, reason: REASON })).toMatchObject({
+			link: { id: 1, status: "confirmed" },
+		});
+		expect(linkLines(await localSearch())[0]).toMatch(/^linked #1/u);
+		await act({ action: "delete", id: 1, reason: "unrelated" });
+		expect(linkLines(await localSearch())[0]).toMatch(/^cut #1/u);
+
+		const refused = await act({ action: "create", members, reason: REASON }).catch((error: Error) => error);
+		expect((refused.cause as SlipboxError).code).toBe("slipbox-link-suppressed");
+		const [head, link] = refused.message.split("\n");
+		expect(head.startsWith("slipbox-link-suppressed")).toBe(true);
+		expect(JSON.parse(link)).toMatchObject({ id: 1, status: "cut", reason: "unrelated" });
 	});
 });
 

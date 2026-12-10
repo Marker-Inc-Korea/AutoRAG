@@ -210,6 +210,7 @@ describe("public AutoRAG-lite core facade", () => {
 		const search = async (readOnly: boolean) => {
 			const lite = createAutoRAGLite({ flags: { config: configPath }, env: { HOME: root }, cwd: root, readOnly });
 			expect(lite.config.slipbox).toBe(true);
+			expect(lite.slipboxStore() === undefined).toBe(readOnly);
 			lite.getRetrievalEngine().register({
 				describe: () => ({
 					name: "stub",
