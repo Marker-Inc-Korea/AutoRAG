@@ -3853,6 +3853,8 @@ export class AutoRAGAgent {
 		// `minsync query` fail fast and this source contributes nothing.
 		const formatSearchQueries = (list: readonly string[]): string =>
 			`Search queries (decomposed from the original question):\n${list.map((entry, index) => `[${index + 1}] ${entry}`).join("\n")}`;
+		const progressive = this.multiVectorMethod?.options.progressive === true;
+		const progressiveSearch = progressive ? this.prefetchMultiVectorCandidates(query, retrieveOptions) : undefined;
 		const perQuery = await Promise.all(
 			searchQueries.map((searchQuery) =>
 				Promise.all([
@@ -3879,15 +3881,22 @@ export class AutoRAGAgent {
 								count: (outcome) => outcome.results.length,
 							})
 						: Promise.resolve<PrefetchedWebSearch>({ results: [] }),
-					this.prefetchMultiVectorCandidates(searchQuery, retrieveOptions),
+					progressive ? Promise.resolve([]) : this.prefetchMultiVectorCandidates(searchQuery, retrieveOptions),
 				]),
 			),
 		);
+		const progressiveHits = await progressiveSearch;
 		this.captureMultiVectorVisualEvidence(
-			perQuery.flatMap(([, , , results]) => results),
+			progressiveHits ?? perQuery.flatMap(([, , , results]) => results),
 			(result) => this.evidenceLedger.registerResult("baseline", result),
 			false,
 		);
+		if (progressiveHits !== undefined && progressiveHits.length > 0) {
+			const method = this.multiVectorMethod?.describe().name ?? "multivector";
+			for (const { source, content } of progressiveHits)
+				this.evidenceOrigins.add({ query, method, source, content });
+			this.rankingRun?.retrieved({ surface: "multivector", query, results: progressiveHits });
+		}
 		const webFailures: string[] = [];
 		for (const [index, [vector, perDatasource, webSearch, multiVector]] of perQuery.entries()) {
 			const searchQuery = searchQueries[index];
@@ -3945,7 +3954,9 @@ export class AutoRAGAgent {
 			return true;
 		};
 		const minSyncResults = interleave(perQuery.map(([vector]) => vector)).filter(unseen);
-		const multiVectorResults = interleave(perQuery.map(([, , , results]) => results)).filter(unseen);
+		const multiVectorResults = (progressiveHits ?? interleave(perQuery.map(([, , , results]) => results))).filter(
+			unseen,
+		);
 		const datasourceResults = interleave(perQuery.map(([, perDatasource]) => interleave(perDatasource))).filter(
 			unseen,
 		);

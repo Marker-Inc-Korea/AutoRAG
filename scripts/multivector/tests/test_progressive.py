@@ -111,6 +111,7 @@ class ProgressiveTests(unittest.TestCase):
         self.assertEqual(result["statistics"]["selected_k"], 128)
         self.assertEqual(result["statistics"]["encoded_query_count"], 2)
         self.assertFalse(result["sufficiency"]["sufficient"])
+        self.assertEqual(result["sufficiency"]["unresolved"], [])
 
     def test_supported_requirements_stop_before_loading_larger_index(self):
         runtime, judge = Runtime(), Judge()
@@ -166,7 +167,7 @@ class ProgressiveTests(unittest.TestCase):
         result = search_progressive(runtime, "question", clock=lambda: next(ticks))
         self.assertEqual(result["statistics"]["selected_k"], 32)
         self.assertEqual(result["statistics"]["stop_reason"], "time_budget")
-        self.assertTrue(result["sufficiency"]["unresolved"])
+        self.assertEqual(result["sufficiency"]["unresolved"], [])
         self.assertFalse(result["sufficiency"]["sufficient"])
         self.assertEqual(len(runtime.calls), 2)
 
@@ -181,3 +182,51 @@ class ProgressiveTests(unittest.TestCase):
         self.assertEqual(judge.requirement_calls, 0)
         self.assertEqual([row["id"] for row in result["results"]], ["text"])
         self.assertEqual(result["statistics"]["stop_reason"], "time_budget")
+
+    def test_slow_requirements_cannot_suppress_the_first_healthy_visual_ranking(self):
+        now = [0.0]
+
+        class SlowRequirements(Judge):
+            def requirements(self, query, **options):
+                result = super().requirements(query, **options)
+                now[0] = 2.0
+                return result
+
+        runtime, judge = Runtime(), SlowRequirements()
+        runtime.config["progressive"]["time_budget_ms"] = 1000
+        result = search_progressive(
+            runtime, "question", judge=judge, clock=lambda: now[0]
+        )
+        self.assertEqual(
+            [options["index_names"] for _, options in runtime.calls],
+            [["text"], ["visual32"]],
+        )
+        self.assertEqual(result["statistics"]["selected_k"], 32)
+        self.assertEqual(result["statistics"]["stop_reason"], "time_budget")
+        self.assertEqual(judge.requirement_calls, 1)
+        self.assertEqual(judge.calls, [])
+        self.assertEqual({row["id"] for row in result["results"]}, {"text", "visual32"})
+        self.assertFalse(result["sufficiency"]["sufficient"])
+
+    def test_a_supported_judge_result_after_deadline_cannot_stop_as_supported(self):
+        now = [0.0]
+
+        class LateJudge(Judge):
+            def assess(self, query, requirements, hits, **options):
+                result = super().assess(query, requirements, hits, **options)
+                now[0] = 2.0
+                return result
+
+        runtime = Runtime()
+        runtime.config["progressive"]["time_budget_ms"] = 1000
+        result = search_progressive(
+            runtime, "question", judge=LateJudge(), clock=lambda: now[0]
+        )
+        self.assertEqual(result["statistics"]["selected_k"], 32)
+        self.assertEqual(result["statistics"]["stop_reason"], "time_budget")
+        self.assertFalse(result["sufficiency"]["sufficient"])
+        self.assertEqual(result["sufficiency"]["unresolved"], ["r1"])
+        self.assertEqual(len(runtime.calls), 2)
+        self.assertFalse(
+            result["results"][0]["metadata"]["progressiveAssessment"]["sufficient"]
+        )

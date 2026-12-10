@@ -149,6 +149,36 @@ class AdaptiveEvaluationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             evaluate_progressive_runs(adaptive, baseline, {"q": {"a": 1}})
 
+    def test_explicit_no_visual_timeout_keeps_all_query_metrics_and_denominator(self):
+        timeout = response([], selected=None, total=30000, judge=0)
+        timeout["statistics"]["stop_reason"] = "time_budget"
+        report = evaluate_progressive_runs(
+            {"timeout": timeout, "early": response([])},
+            {"timeout": fixed(["a"]), "early": fixed(["a"])},
+            {"timeout": {"a": 1}, "early": {"a": 1}},
+        )
+        self.assertEqual(report["query_count"], 2)
+        self.assertEqual(report["selected_k_distribution"]["no_visual"], 1)
+        self.assertEqual(report["eligible_early_query_count"], 1)
+        self.assertEqual(report["false_early_stop"]["query_ids"], ["early"])
+        self.assertEqual(report["false_early_stop"]["rate_all_queries"], 0.5)
+        self.assertEqual(report["false_early_stop"]["rate_eligible_early"], 1)
+        self.assertEqual(report["adaptive"]["aggregate"]["latency_query_count"], 2)
+        self.assertEqual(report["p95_total_ms"]["adaptive"], 30000)
+        self.assertEqual(report["adaptive"]["per_query"]["timeout"]["recall_at_10"], 0)
+
+    def test_no_visual_requires_an_explicit_null_and_timeout_reason(self):
+        for reason in [None, "supported", "max_k"]:
+            item = response([], selected=None)
+            item["statistics"]["stop_reason"] = reason
+            with self.subTest(reason=reason), self.assertRaises(ValueError):
+                evaluate_progressive_runs({"q": item}, {"q": fixed([])}, {"q": {}})
+        item = response([])
+        del item["statistics"]["selected_k"]
+        item["statistics"]["stop_reason"] = "time_budget"
+        with self.assertRaises(ValueError):
+            evaluate_progressive_runs({"q": item}, {"q": fixed([])}, {"q": {}})
+
 
 if __name__ == "__main__":
     unittest.main()

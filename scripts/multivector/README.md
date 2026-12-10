@@ -130,7 +130,7 @@ python -m multivector compare-progressive \
   --output /absolute/path/progressive-comparison.json --unit page
 ```
 
-Each response file maps the same query IDs to full responses with `results` and measured `statistics.total_ms`. Adaptive responses also need `statistics.selected_k` equal to 32, 64, or 128 and measured `statistics.judge_ms`, including an explicit zero when no judge ran. End-to-end totals must include query encoding, model and index loading, and every API judgment; the harness does not reconstruct missing timings. Every compared query needs qrels, while unused benchmark qrels may remain in the file and are reported as excluded from this measured subset.
+Each response file maps the same query IDs to full responses with `results` and measured `statistics.total_ms`. Adaptive responses also need `statistics.selected_k` equal to 32, 64, or 128 and measured `statistics.judge_ms`. Record zero when no judge ran. A timeout before visual retrieval uses `selected_k: null` and `stop_reason: "time_budget"`. These queries still contribute to recall and total latency. End-to-end totals must include query encoding, model and index loading, and every API judgment. Every compared query needs qrels. Unused qrels are reported as excluded from the measured subset.
 
 The report includes Recall, nDCG, MRR, total and judge p95 latency, and the selected-K distribution. A false early stop means an adaptive K32/K64 result retrieved no relevant page while fixed K128 retrieved at least one. A harmful early stop means it lost any relevant page found by fixed K128, including partial recall losses. Both report query IDs and rates over all compared queries and over K32/K64 queries. Lost relevant pages are deduplicated at the selected evaluation unit.
 

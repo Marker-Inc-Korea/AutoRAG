@@ -198,6 +198,32 @@ describe("multi-vector shared Agent integration", () => {
 			request: { names: ["text", "visual32"], paths: [root], force: false },
 		});
 	});
+	it("assesses the original question once while prefetching its decomposed queries", async () => {
+		const agent = make(true, {
+			multiVector: { python: "python3", workspace: root, config: "config.json", progressive: true },
+		});
+		const parts = ["2023 revenue", "2024 revenue"];
+		const query = "Compare 2023 and 2024 revenue";
+		const textQueries: string[] = [];
+		const worker = join(root, "multivector", "__main__.py");
+		writeFileSync(worker, readFileSync(worker, "utf8").replace("r['op']=='search'", "r['op']=='search_progressive'"));
+		const instance = internals(agent);
+		instance.minSyncMethod = {
+			isReady: () => true,
+			isBinaryMissing: () => false,
+			retrieve: async (value: string) => {
+				textQueries.push(value);
+				return [];
+			},
+		};
+		await instance.prefetchInitialRetrievalContext(query, parts, {});
+		const requests = readFileSync(join(root, "requests.jsonl"), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(requests).toEqual([expect.objectContaining({ op: "search_progressive", query })]);
+		expect(textQueries).toEqual(parts);
+	});
 	it("waits for a progressive assessment before drafting even when page images are disabled", async () => {
 		mkdirSync(join(root, "agent", ".autorag", "minsync", "files"), { recursive: true });
 		const assessment = {

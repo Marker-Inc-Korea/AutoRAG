@@ -151,31 +151,22 @@ def search_progressive(
             }
         )
         text_rankings = {}
-    if judge is not None and clock() < deadline:
-        tick = clock()
-        try:
-            judge_invocations += 1
-            requirements = judge.requirements(query, timeout_seconds=deadline - clock())
-        except Exception as error:
-            diagnostics.append(
-                {
-                    "stage": "requirements",
-                    "type": type(error).__name__,
-                    "message": str(error),
-                }
-            )
-        judge_ms += (clock() - tick) * 1000
-
     rankings = dict(text_rankings)
     results = reciprocal_rank_fusion(
         rankings, top_k=top_k, unit="page", rank_constant=runtime.rank_constant
     )
     selected_k = None
     stop_reason = "max_k"
+    requirements_attempted = False
+    unassessed = (
+        ["question-not-assessed"]
+        if judge is not None or settings.get("mode") == "evidence"
+        else []
+    )
     sufficiency = {
         "sufficient": False,
         "requirements": [],
-        "unresolved": [row["id"] for row in requirements] or ["question-not-assessed"],
+        "unresolved": unassessed,
     }
     for stage in visual_stages:
         if clock() >= deadline:
@@ -207,19 +198,49 @@ def search_progressive(
             "retrieval_ms": (clock() - tick) * 1000,
             "result_ids": [row["id"] for row in results],
         }
+        if judge is not None and not requirements_attempted and clock() < deadline:
+            requirements_attempted = True
+            tick = clock()
+            try:
+                judge_invocations += 1
+                requirements = judge.requirements(
+                    query, timeout_seconds=deadline - clock()
+                )
+            except Exception as error:
+                diagnostics.append(
+                    {
+                        "stage": "requirements",
+                        "type": type(error).__name__,
+                        "message": str(error),
+                    }
+                )
+            elapsed = (clock() - tick) * 1000
+            judge_ms += elapsed
+            trace["requirements_ms"] = elapsed
         sufficiency = {
             "sufficient": False,
             "requirements": [],
-            "unresolved": [row["id"] for row in requirements]
-            or ["question-not-assessed"],
+            "unresolved": [row["id"] for row in requirements] or unassessed,
         }
         if judge is not None and requirements and clock() < deadline:
             tick = clock()
             try:
                 judge_invocations += 1
-                sufficiency = judge.assess(
+                assessed = judge.assess(
                     query, requirements, results, timeout_seconds=deadline - clock()
                 )
+                if clock() >= deadline:
+                    trace["late_sufficiency"] = assessed
+                    diagnostics.append(
+                        {
+                            "stage": "evidence_judge",
+                            "k": k,
+                            "type": "TimeoutError",
+                            "message": "Evidence assessment completed after the time budget",
+                        }
+                    )
+                else:
+                    sufficiency = assessed
             except Exception as error:
                 diagnostics.append(
                     {

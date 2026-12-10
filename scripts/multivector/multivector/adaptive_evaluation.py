@@ -42,7 +42,14 @@ def _response(response, label, adaptive):
     if judge > total:
         raise ValueError(f"{label} total_ms must include judge_ms")
     selected = statistics.get("selected_k", response.get("selectedK"))
-    if type(selected) is not int or selected not in (32, 64, 128):
+    no_visual_timeout = (
+        "selected_k" in statistics
+        and selected is None
+        and statistics.get("stop_reason") == "time_budget"
+    )
+    if not no_visual_timeout and (
+        type(selected) is not int or selected not in (32, 64, 128)
+    ):
         raise ValueError(f"{label} selected_k must be a measured K32, K64 or K128")
     if "selectedK" in response and response["selectedK"] != selected:
         raise ValueError(f"{label} selectedK conflicts with statistics.selected_k")
@@ -128,8 +135,15 @@ def evaluate_progressive_runs(adaptive, fixed128, qrels, k=10, unit="page"):
         "query_count": count,
         "eligible_early_query_count": eligible,
         "selected_k_distribution": {
-            str(budget): sum(value == budget for value in selections.values())
-            for budget in (32, 64, 128)
+            **{
+                str(budget): sum(value == budget for value in selections.values())
+                for budget in (32, 64, 128)
+            },
+            **(
+                {"no_visual": sum(value is None for value in selections.values())}
+                if any(value is None for value in selections.values())
+                else {}
+            ),
         },
         "false_early_stop": errors(false),
         "harmful_early_stop": errors(harmful),
