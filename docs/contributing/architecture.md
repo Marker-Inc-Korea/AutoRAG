@@ -46,7 +46,7 @@ One librarian turn moves through these stages. Each is a place to look when beha
 7. **Curation.** `deriveResultsFromAnswer` (`src/agent/answer-citations.ts`) resolves the model's inline `[eN]` / `[file:<absolute path>]` citations against the ledger, rewrites the markers to `[1]`, `[2]`, … in order of first appearance, and derives one result per cited source.
 8. **Memory.** After the final answer, cited evidence is mapped back to the method that surfaced it and judged in one batched Jev call (`src/agent/evidence-judgment.ts`). Evidence at or above `EVIDENCE_SUPPORT_THRESHOLD` (0.7) is stored in the retrieval memory; everything below is discarded. Memory is advisory reference and never reorders results.
 
-Search, refresh, and MCP retrieve never index: a query only reads prebuilt indexes. Indexing runs in `refresh`/`watch` (see [Indexing overview](../indexing/overview.md)).
+Search, refresh, and MCP retrieve never index: a query only reads prebuilt indexes. A source that changed since the last refresh is re-read from the current file in memory before it is shown (`src/mirror/changed-source.ts`); nothing is written. Indexing runs in `refresh`/`watch` (see [Indexing overview](../indexing/overview.md)).
 
 ## Source layout
 
@@ -60,7 +60,7 @@ Every area under `src/` owns one concern. The agent loop orchestrates them; they
 | `src/memory/` | Retrieval memory: judged evidence, curated results, similar past questions, long-term insights, and the `check_memory` tool |
 | `src/datasource/` | Datasource skill contracts, scope filtering, diagnostics, the connector/chunk-store framework, crawler and connector skills, and the built-in skills under `src/datasource/skills/` |
 | `src/parser/` | Document parsing (kordoc by default for HWP/PDF/DOCX), OCR engine selection, spreadsheets (SheetJS) and CSV/TSV, and the page index |
-| `src/mirror/` | Parsed-mirror sync, page sidecars, path mapping, atomic writes, and cloud fingerprinting |
+| `src/mirror/` | Parsed-mirror sync, page sidecars, path mapping, atomic writes, cloud fingerprinting, and the query-time re-read of sources changed since the last refresh |
 | `src/find/` | Query planning and ranking for name/content discovery |
 | `src/cli/` | The `autorag` CLI: argument parsing, config resolution, every `commands/*` implementation, and the TUI entry |
 | `src/mcp/` | The `autorag-mcp` MCP server and its HTTP transport, preflight, and reloading-lite surface |
