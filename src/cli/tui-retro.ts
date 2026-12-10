@@ -24,6 +24,8 @@ const RETRO_FLAGS = new Set([
 	"output-dir",
 	"force",
 	"evidence-only",
+	"publish",
+	"public",
 ]);
 
 const PROGRESS_LINE = /^retro: (collecting|summarizing) /u;

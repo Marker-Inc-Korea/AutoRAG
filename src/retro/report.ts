@@ -360,10 +360,35 @@ function sourceLine(item: RetroReportEvidence, report: RetroReport, strings: Ret
 	return `- [${item.ref}] ${shortDay(item.timeMs, report.language)} · ${kindLabel(item.kind, strings)}${label} — ${inlineCode(item.source)}`;
 }
 
-export function renderRetroMarkdown(report: RetroReport): string {
+export type RetroAudience = "file" | "blog";
+
+export interface RenderRetroOptions {
+	readonly audience?: RetroAudience;
+}
+
+export interface RetroPost {
+	readonly title: string;
+	readonly body: string;
+	readonly tags: readonly string[];
+	readonly urlSlug: string;
+}
+
+export function retroPost(report: RetroReport): RetroPost {
+	const strings = retroStrings(report.language, report.granularity, report.periods.length);
+	const lastDay = localDateLabel(addDays(report.untilMs, -1));
+	return {
+		title: strings.postTitle(rangeLabel(report.sinceMs, report.untilMs, report.language)),
+		body: renderRetroMarkdown(report, { audience: "blog" }),
+		tags: strings.tags,
+		urlSlug: `retro-${report.since}-to-${lastDay}`,
+	};
+}
+
+export function renderRetroMarkdown(report: RetroReport, options: RenderRetroOptions = {}): string {
+	const blog = options.audience === "blog";
 	const strings = retroStrings(report.language, report.granularity, report.periods.length);
 	const evidence = report.periods.flatMap((period) => period.evidence);
-	const lines = [`# ${strings.title(rangeLabel(report.sinceMs, report.untilMs, report.language))}`, ""];
+	const lines = blog ? [] : [`# ${strings.title(rangeLabel(report.sinceMs, report.untilMs, report.language))}`, ""];
 
 	if (report.periods.length === 1) {
 		const [period] = report.periods;
@@ -386,7 +411,7 @@ export function renderRetroMarkdown(report: RetroReport): string {
 
 	const refs = citedRefs(report);
 	const sources = evidence.filter((item) => refs.has(item.ref));
-	if (sources.length > 0) {
+	if (!blog && sources.length > 0) {
 		lines.push(`<details>`, `<summary>📎 ${strings.sources(sources.length)}</summary>`, "");
 		for (const item of sources) lines.push(sourceLine(item, report, strings));
 		lines.push("", `</details>`, "");
@@ -394,7 +419,7 @@ export function renderRetroMarkdown(report: RetroReport): string {
 
 	const untimed = report.periods.reduce((count, period) => count + period.untimed, 0);
 	const droppedHighlights = report.periods.reduce((count, period) => count + period.droppedHighlights, 0);
-	if (report.unsearched.length > 0 || untimed > 0 || droppedHighlights > 0) {
+	if (!blog && (report.unsearched.length > 0 || untimed > 0 || droppedHighlights > 0)) {
 		lines.push(`## 🧭 ${strings.coverage}`, "");
 		for (const entry of report.unsearched) {
 			lines.push(`- ${strings.notSearched}: ${entry.surface} (${entry.methods.join(", ")}): ${entry.reason}`);

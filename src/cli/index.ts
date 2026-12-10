@@ -36,6 +36,7 @@ const BOOLEAN_FLAGS = new Set([
 	"no-browser",
 	"sync-hister",
 	"evidence-only",
+	"public",
 ]);
 const VALUE_FLAGS = new Set([
 	"config",
@@ -90,6 +91,7 @@ const VALUE_FLAGS = new Set([
 	"last",
 	"output-dir",
 	"lang",
+	"publish",
 ]);
 
 const COMMANDS = [

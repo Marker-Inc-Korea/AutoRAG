@@ -236,6 +236,9 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"  --output-dir <dir>    Write retro-<since>_<until>.md into DIR; skip if it already exists",
 		"  --force               Overwrite an existing --output or --output-dir file",
 		"  --evidence-only       List dated evidence without calling the model",
+		"  --publish velog       Also post it to velog (needs publish.velog in config and VELOG_ACCESS_TOKEN);",
+		"                        the post leaves out the source list and coverage notes",
+		"  --public              Make the velog post public (default private)",
 	]),
 	connect: usage([
 		"autorag connect - connect a service so the agent can act on it",

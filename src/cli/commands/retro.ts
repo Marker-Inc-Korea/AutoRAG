@@ -15,6 +15,7 @@ import {
 	lastCompletedRange,
 	parseRetroGranularity,
 	parseRetroLanguage,
+	publishVelogPost,
 	type RetroCompleter,
 	type RetroGranularity,
 	RetroLanguageError,
@@ -25,15 +26,25 @@ import {
 	renderRetroMarkdown,
 	resolveRetroLanguage,
 	retroFileName,
+	retroPost,
 	splitRetroPeriods,
 	summarizeRetroPeriod,
+	type VelogPostRequest,
+	type VelogPostResult,
 } from "../../retro/index.ts";
-import { type CliConfig, ConfigError, type ResolvedAgentModelDetailed, resolveAgentModelDetailed } from "../config.ts";
+import {
+	type CliConfig,
+	ConfigError,
+	DEFAULT_VELOG_ACCESS_TOKEN_ENV,
+	DEFAULT_VELOG_REFRESH_TOKEN_ENV,
+	type ResolvedAgentModelDetailed,
+	resolveAgentModelDetailed,
+} from "../config.ts";
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
 export const RETRO_USAGE =
-	"Usage: autorag retro (--since ISO --until ISO | --last week|month) [--by month|week] [--lang auto|ko|en] [--output FILE | --output-dir DIR]";
+	"Usage: autorag retro (--since ISO --until ISO | --last week|month) [--by month|week] [--lang auto|ko|en] [--output FILE | --output-dir DIR] [--publish velog [--public]]";
 
 const RETRO_SUMMARY_MAX_TOKENS = 2048;
 
@@ -47,7 +58,13 @@ export interface RetroDeps {
 	readonly isIndexReady?: (workspacePath: string) => boolean;
 	readonly createCompleter?: (config: CliConfig) => Promise<RetroCompleter>;
 	readonly now?: () => number;
+	readonly env?: NodeJS.ProcessEnv;
+	readonly publishVelog?: (request: VelogPostRequest) => Promise<VelogPostResult>;
 }
+
+export const RETRO_PUBLISH_TARGETS = ["velog"] as const;
+
+type RetroPublishPlan = Omit<VelogPostRequest, "title" | "body" | "tags" | "urlSlug">;
 
 interface RetroRange {
 	readonly since: number;
@@ -202,6 +219,42 @@ function planOutput(ctx: CommandContext, range: RetroRange): RetroOutputPlan {
 	return { kind: "file", path };
 }
 
+function velogOptInMessage(): string {
+	return [
+		"--publish velog sends the retrospective (without the source list) to velog.io, so it needs an explicit opt-in.",
+		'Add "publish": { "velog": {} } to config.json, then export the velog login cookies:',
+		`  ${DEFAULT_VELOG_ACCESS_TOKEN_ENV} (cookie access_token) and ${DEFAULT_VELOG_REFRESH_TOKEN_ENV} (cookie refresh_token).`,
+	].join("\n");
+}
+
+function planPublish(ctx: CommandContext, config: CliConfig, env: NodeJS.ProcessEnv): RetroPublishPlan | undefined {
+	const target = ctx.flags.publish;
+	const makePublic = ctx.flags.public === true;
+	if (target === undefined) {
+		if (makePublic) throw new RetroUsageError("--public only applies with --publish velog.");
+		return undefined;
+	}
+	if (typeof target !== "string" || !(RETRO_PUBLISH_TARGETS as readonly string[]).includes(target)) {
+		throw new RetroUsageError(
+			`Invalid --publish value: "${String(target)}". Use one of: ${RETRO_PUBLISH_TARGETS.join(", ")}.`,
+		);
+	}
+	const velog = config.publish?.velog;
+	if (velog === undefined) throw new RetroUsageError(velogOptInMessage());
+	const accessToken = env[velog.accessTokenEnv]?.trim();
+	if (accessToken === undefined || accessToken === "") {
+		throw new RetroCredentialError(
+			`${velog.accessTokenEnv} is not set. Copy the access_token cookie from a logged-in velog.io browser session into it.`,
+		);
+	}
+	const refreshToken = env[velog.refreshTokenEnv]?.trim();
+	return {
+		endpoint: velog.endpoint,
+		credentials: { accessToken, ...(refreshToken ? { refreshToken } : {}) },
+		isPrivate: !makePublic,
+	};
+}
+
 function isUsageError(error: unknown): boolean {
 	return (
 		error instanceof RetroUsageError ||
@@ -249,8 +302,10 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 
 	let periods: ReturnType<typeof splitRetroPeriods>;
 	let languageOption: RetroLanguageOption;
+	let publish: RetroPublishPlan | undefined;
 	try {
 		languageOption = parseRetroLanguage(ctx.flags.lang);
+		publish = planPublish(ctx, source.config, deps.env ?? process.env);
 		periods = splitRetroPeriods(range.since, range.until, granularity);
 	} catch (error) {
 		return fail(error);
@@ -313,12 +368,31 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 			mkdirSync(dirname(target), { recursive: true });
 			writeFileSync(target, markdown, "utf8");
 		}
+		let published: VelogPostResult | undefined;
+		if (publish !== undefined) {
+			progress("retro: publishing to velog");
+			published = await (deps.publishVelog ?? publishVelogPost)({ ...publish, ...retroPost(report) });
+		}
 		if (ctx.json) {
-			ctx.stdout(JSON.stringify({ ...report, ...(target === undefined ? {} : { output: target }) }, null, 2));
-		} else if (target !== undefined) {
-			ctx.stdout(`retro: wrote ${target}`);
+			ctx.stdout(
+				JSON.stringify(
+					{
+						...report,
+						...(target === undefined ? {} : { output: target }),
+						...(published === undefined ? {} : { published: { target: "velog", ...published } }),
+					},
+					null,
+					2,
+				),
+			);
 		} else {
-			ctx.stdout(markdown.trimEnd());
+			if (target !== undefined) ctx.stdout(`retro: wrote ${target}`);
+			else ctx.stdout(markdown.trimEnd());
+			if (published !== undefined) {
+				const line = `retro: published to velog (${published.isPrivate ? "private" : "public"}) ${published.url}`;
+				if (target === undefined) ctx.stderr(line);
+				else ctx.stdout(line);
+			}
 		}
 		return 0;
 	} catch (error) {

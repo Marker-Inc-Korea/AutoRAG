@@ -364,6 +364,7 @@ export interface CliConfig {
 	permissionMode?: PermissionMode;
 	/** Post-merge reranking. Absent ⇒ reranking disabled. `false` disables it. */
 	rerank?: RerankConfig | false;
+	publish?: PublishConfig;
 	/** Opt-in visual-rich page gating (Bivia/Jev vision decision model) + VLM/OCR supplementary mirror extraction. */
 	visualParse?: VisualParseCliConfig | false;
 	audioParse?: AudioParseAgentOptions | false;
@@ -1397,6 +1398,7 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 		config.datasources = file.datasources as DatasourcesConfig;
 	}
 	if (file.rerank !== undefined) config.rerank = normalizeRerankConfig(file.rerank, "rerank");
+	if (file.publish !== undefined) config.publish = normalizePublishConfig(file.publish, "publish");
 	if (file.visualParse !== undefined) config.visualParse = normalizeVisualParseConfig(file.visualParse, "visualParse");
 	if (file.audioParse !== undefined) config.audioParse = normalizeAudioParseConfig(file.audioParse, "audioParse");
 	if (file.imageGeneration !== undefined) {
@@ -1697,6 +1699,70 @@ export function normalizeLtrConfig(raw: unknown, path: string): LtrConfig {
 		out.autoTrain = autoTrain;
 	}
 	return out;
+}
+
+export const DEFAULT_VELOG_ACCESS_TOKEN_ENV = "VELOG_ACCESS_TOKEN";
+
+export const DEFAULT_VELOG_REFRESH_TOKEN_ENV = "VELOG_REFRESH_TOKEN";
+
+export const DEFAULT_VELOG_ENDPOINT = "https://v2.velog.io/graphql";
+
+export interface VelogPublishConfig {
+	accessTokenEnv: string;
+	refreshTokenEnv: string;
+	endpoint: string;
+}
+
+export interface PublishConfig {
+	velog?: VelogPublishConfig;
+}
+
+const PUBLISH_ALLOWLIST = new Set<string>(["velog"]);
+const VELOG_ALLOWLIST = new Set<string>(["accessTokenEnv", "refreshTokenEnv", "endpoint"]);
+
+function plainObject(raw: unknown, path: string): Record<string, unknown> {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw new ConfigError(`${path} must be an object`);
+	}
+	return raw as Record<string, unknown>;
+}
+
+function envName(value: unknown, fallback: string, path: string): string {
+	if (value === undefined) return fallback;
+	if (typeof value !== "string" || !API_KEY_ENV_PATTERN.test(value)) {
+		throw new ConfigError(`${path} must match ${API_KEY_ENV_PATTERN}`);
+	}
+	return value;
+}
+
+export function normalizePublishConfig(raw: unknown, path: string): PublishConfig {
+	const record = plainObject(raw, path);
+	for (const key of Object.keys(record)) {
+		if (!PUBLISH_ALLOWLIST.has(key)) throw new ConfigError(`${path}.${key} is not a recognized field`);
+	}
+	if (record.velog === undefined) return {};
+	const velog = plainObject(record.velog, `${path}.velog`);
+	for (const key of Object.keys(velog)) {
+		if (!VELOG_ALLOWLIST.has(key)) throw new ConfigError(`${path}.velog.${key} is not a recognized field`);
+	}
+	let endpoint = DEFAULT_VELOG_ENDPOINT;
+	if (velog.endpoint !== undefined) {
+		if (typeof velog.endpoint !== "string" || !/^https:\/\//u.test(velog.endpoint)) {
+			throw new ConfigError(`${path}.velog.endpoint must be an https URL`);
+		}
+		endpoint = velog.endpoint;
+	}
+	return {
+		velog: {
+			accessTokenEnv: envName(velog.accessTokenEnv, DEFAULT_VELOG_ACCESS_TOKEN_ENV, `${path}.velog.accessTokenEnv`),
+			refreshTokenEnv: envName(
+				velog.refreshTokenEnv,
+				DEFAULT_VELOG_REFRESH_TOKEN_ENV,
+				`${path}.velog.refreshTokenEnv`,
+			),
+			endpoint,
+		},
+	};
 }
 
 const RERANK_ALLOWLIST = new Set<string>(["enabled", "provider", "model", "apiKeyEnv", "baseUrl", "topN", "timeoutMs"]);

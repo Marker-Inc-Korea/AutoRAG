@@ -326,6 +326,8 @@ Builds a dated retrospective timeline of `[since, until)` from what is already i
 | `--output-dir <dir>` | string | — | Write `retro-<since>_<until>.md` into the folder. If that file exists, nothing is searched and the run exits `0` as skipped |
 | `--force` | boolean | off | Overwrite an existing `--output` or `--output-dir` file |
 | `--evidence-only` | boolean | off | List dated evidence per period without calling the model |
+| `--publish velog` | string | — | Also post the retrospective to velog. Needs the `publish.velog` config opt-in and `VELOG_ACCESS_TOKEN` (see [configuration](configuration.md#publish)). The post leaves out the source list and coverage notes; the local file keeps them |
+| `--public` | boolean | off | Make the velog post public; posts are private by default |
 
 With `--json` the report is printed as JSON (`language`, `periods[].headline`, `periods[].story`, `periods[].highlights`, `periods[].learned`, `periods[].evidence`, `diagnostics`, `unsearched`). Exit codes: `0` success, `2` usage error or index not refreshed, `1` retrieval or model error.
 
@@ -334,6 +336,7 @@ autorag retro --since 2026-01-01 --until 2027-01-01 --output retro-2026.md
 autorag retro --since 2026-11-01 --until 2026-12-01 --by week --evidence-only
 autorag retro --last week --output-dir ~/Retro
 autorag retro --last month --lang ko --output-dir ~/Retro
+autorag retro --last month --output-dir ~/Retro --publish velog
 ```
 
 To get one every week, add a scheduled automation (see [automate](#automate)).
@@ -477,7 +480,7 @@ Opens Pi's interactive mode over the AutoRAG librarian. Pi owns the terminal UI,
 
 Typing while a search runs steers it: Enter applies a correction before the next model request, Alt+Enter queues a new question, Esc stops the search. Exit code `1` on runtime error.
 
-`/retro` builds the same timeline as [`autorag retro`](#retro) inside the session and posts it as a message without starting a model turn, so you can ask follow-up questions about it. With no argument it covers yesterday; `today`, `week` (last completed week), and `month` (last completed month) pick other ranges, and the retro flags (`--since`, `--until`, `--last`, `--by`, `--lang`, `--query`, `--top-k`, `--scope`, `--evidence-only`, `--output`, `--output-dir`, `--force`) work as on the command line. It uses the session's config and summarizes with the model selected in the session.
+`/retro` builds the same timeline as [`autorag retro`](#retro) inside the session and posts it as a message without starting a model turn, so you can ask follow-up questions about it. With no argument it covers yesterday; `today`, `week` (last completed week), and `month` (last completed month) pick other ranges, and the retro flags (`--since`, `--until`, `--last`, `--by`, `--lang`, `--query`, `--top-k`, `--scope`, `--evidence-only`, `--output`, `--output-dir`, `--force`, `--publish`, `--public`) work as on the command line. It uses the session's config and summarizes with the model selected in the session.
 
 ```text
 /retro

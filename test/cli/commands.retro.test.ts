@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type RetroDeps, runRetro } from "../../src/cli/commands/retro.ts";
 import type { CommandContext } from "../../src/cli/commands/types.ts";
-import type { CliConfig } from "../../src/cli/config.ts";
+import { type CliConfig, normalizePublishConfig } from "../../src/cli/config.ts";
 import { parseArgs } from "../../src/cli/index.ts";
 import type { RetrievalOptions } from "../../src/retrieval/types.ts";
+import type { VelogPostRequest } from "../../src/retro/index.ts";
 
 let root: string;
 
@@ -161,6 +162,54 @@ describe("runRetro", () => {
 
 		const invalid = context({ since: "2026-01-01", until: "2026-02-01", lang: "jp" });
 		expect(await runRetro(invalid.ctx, deps())).toBe(2);
+	});
+
+	it("publishes to velog only with the config opt-in and a token, private by default", async () => {
+		const flags = { since: "2026-01-01", until: "2026-02-01", json: true, "evidence-only": true, publish: "velog" };
+		const requests: VelogPostRequest[] = [];
+		const publishVelog = async (request: VelogPostRequest) => {
+			requests.push(request);
+			return {
+				id: "p",
+				username: "me",
+				urlSlug: request.urlSlug,
+				url: "https://velog.io/@me/x",
+				isPrivate: request.isPrivate,
+			};
+		};
+		const optedIn = (env: NodeJS.ProcessEnv) => {
+			const base = deps();
+			return {
+				...base,
+				env,
+				publishVelog,
+				openSource: (ctx: CommandContext) => {
+					const opened = (base.openSource as NonNullable<RetroDeps["openSource"]>)(ctx);
+					return {
+						...opened,
+						config: { ...opened.config, publish: normalizePublishConfig({ velog: {} }, "publish") },
+					};
+				},
+			};
+		};
+
+		expect(await runRetro(context(flags).ctx, { ...deps(), env: { VELOG_ACCESS_TOKEN: "t" }, publishVelog })).toBe(2);
+		expect(await runRetro(context(flags).ctx, optedIn({}))).toBe(1);
+		expect(requests).toHaveLength(0);
+
+		const ok = context(flags);
+		expect(await runRetro(ok.ctx, optedIn({ VELOG_ACCESS_TOKEN: "t" }))).toBe(0);
+		expect(requests[0]?.isPrivate).toBe(true);
+		expect(requests[0]?.credentials).toEqual({ accessToken: "t" });
+		expect(requests[0]?.body).not.toContain("/docs/kickoff.md");
+		expect(JSON.parse(ok.stdout.join("\n")).published).toMatchObject({ target: "velog", isPrivate: true });
+
+		expect(await runRetro(context({ ...flags, public: true }).ctx, optedIn({ VELOG_ACCESS_TOKEN: "t" }))).toBe(0);
+		expect(requests[1]?.isPrivate).toBe(false);
+
+		const { publish: _publish, ...withoutPublish } = flags;
+		expect(await runRetro(context({ ...withoutPublish, public: true }).ctx, optedIn({}))).toBe(2);
+		expect(await runRetro(context({ ...flags, publish: "tistory" }).ctx, optedIn({}))).toBe(2);
 	});
 
 	it("exits 1 with the model error when summarizing fails", async () => {

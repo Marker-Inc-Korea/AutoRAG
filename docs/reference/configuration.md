@@ -36,6 +36,7 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `queryDecomposition` | object \| `false` | `{model:<default>}` | Question decomposition; `false` lets the session model decompose |
 | `permissionMode` | `"readonly"` \| `"full"` | `"readonly"` | Disk permission mode (`readonly`: OS-sandboxed read-only; `full`: read/write) |
 | `rerank` | object \| `false` | absent (off) | Post-merge reranking; opt-in |
+| `publish` | object | absent (off) | Opt-in targets for `autorag retro --publish` (see below) |
 | `rankingLog` | `boolean` | `true` | `false` stops writing the learning-to-rank log beside the memory file |
 | `ltr` | object | absent (off) | Opt-in learning-to-rank serving and retraining (see below) |
 | `parserOptions` | object | `{}` | Parser and OCR tuning |
@@ -116,6 +117,16 @@ Opt-in: reranking runs only when `model` is named. A block without a model is tr
 | `baseUrl` | `string` | provider default | Override the provider base URL |
 | `topN` | integer > 0 | `25` | Return only the top N merged results |
 | `timeoutMs` | integer > 0 | provider default | Per-request timeout |
+
+### publish
+
+Opt-in: `autorag retro --publish velog` refuses to run unless `publish.velog` is present, because it sends the retrospective text to velog.io. `{ "velog": {} }` turns it on with the defaults. velog has no public API: the post goes through the GraphQL endpoint its web app uses, signed in with the browser login cookies, so it can break if velog changes that endpoint. Posts are private unless `--public` is passed, and the posted body leaves out the source list and coverage notes.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `velog.accessTokenEnv` | `string` | `VELOG_ACCESS_TOKEN` | Env var holding the `access_token` cookie (**name only**) |
+| `velog.refreshTokenEnv` | `string` | `VELOG_REFRESH_TOKEN` | Env var holding the `refresh_token` cookie (**name only**), optional |
+| `velog.endpoint` | `https` URL | `https://v2.velog.io/graphql` | GraphQL endpoint |
 
 ### ltr
 

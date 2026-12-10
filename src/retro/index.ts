@@ -46,12 +46,16 @@ export {
 	type BuildRetroReportInput,
 	buildRetroReport,
 	displayWidth,
+	type RenderRetroOptions,
+	type RetroAudience,
+	type RetroPost,
 	type RetroReport,
 	type RetroReportEvidence,
 	type RetroReportPeriod,
 	type RetroTimelineEntry,
 	renderBarChart,
 	renderRetroMarkdown,
+	retroPost,
 	sourceBars,
 	timeBars,
 } from "./report.ts";
@@ -67,3 +71,14 @@ export {
 	type RetroPeriodSummary,
 	summarizeRetroPeriod,
 } from "./summarize.ts";
+export {
+	publishVelogPost,
+	type VelogCredentials,
+	type VelogFetch,
+	type VelogPostRequest,
+	type VelogPostResult,
+	VelogPublishError,
+	velogCookie,
+	velogPostUrl,
+	velogWritePostBody,
+} from "./velog.ts";
