@@ -42,12 +42,12 @@ def _response(response, label, adaptive):
     if judge > total:
         raise ValueError(f"{label} total_ms must include judge_ms")
     selected = statistics.get("selected_k", response.get("selectedK"))
-    no_visual_timeout = (
+    no_visual_result = (
         "selected_k" in statistics
         and selected is None
-        and statistics.get("stop_reason") == "time_budget"
+        and statistics.get("stop_reason") in ("time_budget", "max_k")
     )
-    if not no_visual_timeout and (
+    if not no_visual_result and (
         type(selected) is not int or selected not in (32, 64, 128)
     ):
         raise ValueError(f"{label} selected_k must be a measured K32, K64 or K128")

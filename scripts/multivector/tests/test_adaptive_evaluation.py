@@ -167,8 +167,18 @@ class AdaptiveEvaluationTests(unittest.TestCase):
         self.assertEqual(report["p95_total_ms"]["adaptive"], 30000)
         self.assertEqual(report["adaptive"]["per_query"]["timeout"]["recall_at_10"], 0)
 
-    def test_no_visual_requires_an_explicit_null_and_timeout_reason(self):
-        for reason in [None, "supported", "max_k"]:
+    def test_failed_visual_indexes_keep_text_recall_in_comparison(self):
+        text_only = response(["a"], selected=None, total=20, judge=0)
+        text_only["statistics"]["stop_reason"] = "max_k"
+        report = evaluate_progressive_runs(
+            {"q": text_only}, {"q": fixed(["a", "b"])}, {"q": {"a": 1, "b": 1}}
+        )
+        self.assertEqual(report["selected_k_distribution"]["no_visual"], 1)
+        self.assertEqual(report["adaptive"]["aggregate"]["recall_at_10"], 0.5)
+        self.assertEqual(report["eligible_early_query_count"], 0)
+
+    def test_no_visual_requires_explicit_null_and_valid_reason(self):
+        for reason in [None, "supported"]:
             item = response([], selected=None)
             item["statistics"]["stop_reason"] = reason
             with self.subTest(reason=reason), self.assertRaises(ValueError):
