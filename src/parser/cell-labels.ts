@@ -108,7 +108,7 @@ export interface QuestionWords {
 	readonly unprinted: readonly string[];
 }
 
-function printedIn(question: string): (word: string) => boolean {
+export function printedIn(question: string): (word: string) => boolean {
 	const asked = foldLabel(question);
 	return (word) => (/^[a-z]/.test(word) ? wholeWords(word).test(foldSpelling(question)) : asked.includes(word));
 }

@@ -652,6 +652,24 @@ describe("locateCell row labels", () => {
 		],
 		["and not when only the proposal names one of them", "2026년 대출 조합은?", "86", ["조합", "회전"], NO],
 	]);
+	const twinUnderALatinParent = page(
+		YEARS,
+		line(130, ["Holders", 70]),
+		line(144, ["Union", 95], ["650", 190], ["660", 260]),
+		line(158, ["Revolving", 80], ["1,000", 190], ["1,100", 260]),
+		line(172, ["Banks", 95], ["915", 190], ["1,014", 260]),
+		line(186, ["Union", 95], ["85", 190], ["86", 260]),
+	);
+	cases(twinUnderALatinParent, [
+		[
+			"takes the twin under the parent the question prints",
+			"Revolving union in 2026?",
+			"86",
+			["Union"],
+			"2026년 | Holders Revolving Union",
+		],
+		["and does not read that parent inside a longer word", "Nonrevolving union in 2026?", "86", ["Union"], NO],
+	]);
 	cases(totalUnderItsParts, [
 		[
 			"reads a group label printed above the first row",

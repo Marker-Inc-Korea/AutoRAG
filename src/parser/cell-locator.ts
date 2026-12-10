@@ -14,6 +14,7 @@ import {
 	parsePeriods,
 	periodsFit,
 	prefersAnother,
+	printedIn,
 	type QuestionWords,
 	questionWords,
 	sharesItsOnlyPrintedPart,
@@ -398,12 +399,8 @@ function isNamedApart(
 	const distinct = (twin: readonly string[]) => {
 		const apart = (level: string) => labelWords(level).filter((word) => !twin.includes(word));
 		const unshared = label.levels.filter((level) => apart(level).length > 0);
-		const asked = foldLabel(ask.question);
-		return (
-			twin.length > 0 &&
-			unshared.length > 0 &&
-			unshared.every((level) => apart(level).some((word) => asked.includes(word)))
-		);
+		const prints = printedIn(ask.question);
+		return twin.length > 0 && unshared.length > 0 && unshared.every((level) => apart(level).some(prints));
 	};
 	const printed = (text: string) => questionWords(ask.question, text).printed.length > 0;
 	const byGroupOnly = !printed(label.own) && printed(label.outer);
