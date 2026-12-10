@@ -89,6 +89,7 @@ const VALUE_FLAGS = new Set([
 	"by",
 	"last",
 	"output-dir",
+	"lang",
 ]);
 
 const COMMANDS = [

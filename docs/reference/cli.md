@@ -310,7 +310,7 @@ autorag retro --since <iso> --until <iso> [flags]
 autorag retro --last <week|month> [flags]
 ```
 
-Builds a dated retrospective timeline of `[since, until)` from what is already indexed. The range is split into calendar months (or Monday-start weeks), each period is searched with a set of topic probes through the shared retrieval engine, and results are placed on the timeline by their date: `publishedAt` for chat, mail, and feed items, and last modification time for local files. Undated results are left out and counted. The configured model then writes up to five highlights per period, each citing the evidence it rests on (`[e1]`); a highlight whose citations do not match collected evidence is dropped. It reads prebuilt indexes only and never changes source files.
+Builds a dated retrospective timeline of `[since, until)` from what is already indexed. The range is split into calendar months (or Monday-start weeks), each period is searched with a set of topic probes through the shared retrieval engine, and results are placed on the timeline by their date: `publishedAt` for chat, mail, and feed items, and last modification time for local files. Undated results are left out and counted. The configured model then writes each period as a short first-person journal entry: a one-line headline, a few story sentences, up to five dated timeline highlights, and up to three things learned, every item citing the evidence it rests on (`[e1]`). Items whose citations do not match collected evidence are dropped. The Markdown adds emoji section headings, ASCII bar charts of activity by source and by day (by week for longer ranges, by period when there are several), and a collapsible source list. It reads prebuilt indexes only and never changes source files.
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
@@ -318,6 +318,7 @@ Builds a dated retrospective timeline of `[since, until)` from what is already i
 | `--until <iso>` | string | required | End of the range, exclusive (`--until 2027-01-01` covers all of 2026) |
 | `--last <week\|month>` | string | — | The last completed Monday-start week or calendar month before now; replaces `--since`/`--until` |
 | `--by <month\|week>` | string | `month`, or the `--last` unit | Period size; at most 60 periods |
+| `--lang <auto\|ko\|en>` | string | `auto` | Report language; `auto` picks Korean when at least 30% of the evidence letters are Hangul |
 | `--query <text>` | string, repeatable | built-in probes | Topic probes searched in every period; replaces the defaults |
 | `--top-k <n>` | integer | `20` | Results per probe and period |
 | `--scope <scope>` | string | — | Narrow retrieval to a scope |
@@ -326,12 +327,13 @@ Builds a dated retrospective timeline of `[since, until)` from what is already i
 | `--force` | boolean | off | Overwrite an existing `--output` or `--output-dir` file |
 | `--evidence-only` | boolean | off | List dated evidence per period without calling the model |
 
-With `--json` the report is printed as JSON (`periods[].highlights`, `periods[].evidence`, `diagnostics`, `unsearched`). Exit codes: `0` success, `2` usage error or index not refreshed, `1` retrieval or model error.
+With `--json` the report is printed as JSON (`language`, `periods[].headline`, `periods[].story`, `periods[].highlights`, `periods[].learned`, `periods[].evidence`, `diagnostics`, `unsearched`). Exit codes: `0` success, `2` usage error or index not refreshed, `1` retrieval or model error.
 
 ```bash
 autorag retro --since 2026-01-01 --until 2027-01-01 --output retro-2026.md
 autorag retro --since 2026-11-01 --until 2026-12-01 --by week --evidence-only
 autorag retro --last week --output-dir ~/Retro
+autorag retro --last month --lang ko --output-dir ~/Retro
 ```
 
 To get one every week, add a scheduled automation (see [automate](#automate)).
@@ -475,7 +477,7 @@ Opens Pi's interactive mode over the AutoRAG librarian. Pi owns the terminal UI,
 
 Typing while a search runs steers it: Enter applies a correction before the next model request, Alt+Enter queues a new question, Esc stops the search. Exit code `1` on runtime error.
 
-`/retro` builds the same timeline as [`autorag retro`](#retro) inside the session and posts it as a message without starting a model turn, so you can ask follow-up questions about it. With no argument it covers yesterday; `today`, `week` (last completed week), and `month` (last completed month) pick other ranges, and the retro flags (`--since`, `--until`, `--last`, `--by`, `--query`, `--top-k`, `--scope`, `--evidence-only`, `--output`, `--output-dir`, `--force`) work as on the command line. It uses the session's config and summarizes with the model selected in the session.
+`/retro` builds the same timeline as [`autorag retro`](#retro) inside the session and posts it as a message without starting a model turn, so you can ask follow-up questions about it. With no argument it covers yesterday; `today`, `week` (last completed week), and `month` (last completed month) pick other ranges, and the retro flags (`--since`, `--until`, `--last`, `--by`, `--lang`, `--query`, `--top-k`, `--scope`, `--evidence-only`, `--output`, `--output-dir`, `--force`) work as on the command line. It uses the session's config and summarizes with the model selected in the session.
 
 ```text
 /retro

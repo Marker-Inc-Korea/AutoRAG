@@ -45,6 +45,8 @@ export interface RetroEvidence {
 	readonly timeMs: number;
 	readonly score: number;
 	readonly content: string;
+	readonly title?: string;
+	readonly fromDatasource: boolean;
 }
 
 export interface RetroPeriodEvidence {
@@ -143,6 +145,7 @@ export async function collectRetroEvidence(input: CollectRetroEvidenceInput): Pr
 				const key = evidenceKey(result);
 				const existing = candidates.get(key);
 				if (existing !== undefined && existing.score >= result.score) continue;
+				const title = typeof result.metadata.title === "string" ? result.metadata.title.trim() : "";
 				candidates.set(key, {
 					id: result.id,
 					source: result.source,
@@ -150,6 +153,8 @@ export async function collectRetroEvidence(input: CollectRetroEvidenceInput): Pr
 					timeMs,
 					score: result.score,
 					content: result.content,
+					...(title.length > 0 ? { title } : {}),
+					fromDatasource: typeof result.metadata.datasourceId === "string",
 				});
 			}
 		}

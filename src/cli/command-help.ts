@@ -228,6 +228,7 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"  --until <iso>         End of the range, exclusive (required)",
 		"  --last <week|month>   The last completed Monday-start week or calendar month",
 		"  --by <month|week>     Period size (default month, or the --last unit)",
+		"  --lang <auto|ko|en>   Report language (default auto: follows the evidence)",
 		"  --query <text>        Topic probe; repeat to replace the default probes",
 		"  --top-k <n>           Results per probe and period (default 20)",
 		"  --scope <scope>       Narrow retrieval to a scope",

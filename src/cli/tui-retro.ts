@@ -16,6 +16,7 @@ const RETRO_FLAGS = new Set([
 	"until",
 	"last",
 	"by",
+	"lang",
 	"query",
 	"top-k",
 	"scope",

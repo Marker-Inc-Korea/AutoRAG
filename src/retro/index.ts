@@ -10,6 +10,19 @@ export {
 	type RetroRetriever,
 } from "./collect.ts";
 export {
+	detectRetroLanguage,
+	parseRetroLanguage,
+	RETRO_LANGUAGES,
+	type RetroLanguage,
+	RetroLanguageError,
+	type RetroLanguageOption,
+	rangeLabel,
+	resolveRetroLanguage,
+	retroStrings,
+	shortDay,
+	sourceKind,
+} from "./labels.ts";
+export {
 	lastCompletedRange,
 	parseRetroGranularity,
 	RETRO_GRANULARITIES,
@@ -23,15 +36,24 @@ export {
 export {
 	type BuildRetroReportInput,
 	buildRetroReport,
+	displayWidth,
+	type RetroBar,
 	type RetroReport,
 	type RetroReportEvidence,
 	type RetroReportPeriod,
+	type RetroTimelineEntry,
+	renderBarChart,
 	renderRetroMarkdown,
+	sourceBars,
+	timeBars,
 } from "./report.ts";
 export {
 	buildRetroPrompt,
-	parseRetroHighlights,
+	EMPTY_RETRO_SUMMARY,
+	parseRetroSummary,
 	RETRO_MAX_HIGHLIGHTS,
+	RETRO_MAX_LEARNED,
+	RETRO_MAX_STORY_SENTENCES,
 	type RetroCompleter,
 	type RetroHighlight,
 	type RetroPeriodSummary,

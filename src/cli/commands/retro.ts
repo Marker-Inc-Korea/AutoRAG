@@ -14,12 +14,16 @@ import {
 	DEFAULT_RETRO_PROBES,
 	lastCompletedRange,
 	parseRetroGranularity,
+	parseRetroLanguage,
 	type RetroCompleter,
 	type RetroGranularity,
+	RetroLanguageError,
+	type RetroLanguageOption,
 	RetroPeriodError,
 	type RetroPeriodSummary,
 	type RetroRetriever,
 	renderRetroMarkdown,
+	resolveRetroLanguage,
 	retroFileName,
 	splitRetroPeriods,
 	summarizeRetroPeriod,
@@ -29,7 +33,7 @@ import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
 export const RETRO_USAGE =
-	"Usage: autorag retro (--since ISO --until ISO | --last week|month) [--by month|week] [--output FILE | --output-dir DIR]";
+	"Usage: autorag retro (--since ISO --until ISO | --last week|month) [--by month|week] [--lang auto|ko|en] [--output FILE | --output-dir DIR]";
 
 const RETRO_SUMMARY_MAX_TOKENS = 2048;
 
@@ -202,6 +206,7 @@ function isUsageError(error: unknown): boolean {
 	return (
 		error instanceof RetroUsageError ||
 		error instanceof RetroPeriodError ||
+		error instanceof RetroLanguageError ||
 		error instanceof TimeWindowError ||
 		error instanceof ConfigError
 	);
@@ -243,7 +248,9 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 	}
 
 	let periods: ReturnType<typeof splitRetroPeriods>;
+	let languageOption: RetroLanguageOption;
 	try {
+		languageOption = parseRetroLanguage(ctx.flags.lang);
 		periods = splitRetroPeriods(range.since, range.until, granularity);
 	} catch (error) {
 		return fail(error);
@@ -275,12 +282,19 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 			onPeriod: (period, index) => progress(`retro: collecting ${period.label} (${index + 1}/${periods.length})`),
 		});
 
+		const language = resolveRetroLanguage(
+			languageOption,
+			collection.periods.flatMap((entry) => entry.evidence.map((item) => item.content)),
+		);
 		let summaries: Map<string, RetroPeriodSummary> | undefined;
 		if (completer !== undefined) {
 			summaries = new Map();
 			for (const [index, entry] of collection.periods.entries()) {
 				progress(`retro: summarizing ${entry.period.label} (${index + 1}/${collection.periods.length})`);
-				summaries.set(entry.period.label, await summarizeRetroPeriod(completer, entry.period, entry.evidence));
+				summaries.set(
+					entry.period.label,
+					await summarizeRetroPeriod(completer, entry.period, entry.evidence, language),
+				);
 			}
 		}
 
@@ -288,6 +302,7 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 			since: range.since,
 			until: range.until,
 			granularity,
+			language,
 			probes,
 			collection,
 			...(summaries === undefined ? {} : { summaries }),

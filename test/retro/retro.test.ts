@@ -3,16 +3,27 @@ import type { RetrievalOptions, RetrievalResult } from "../../src/retrieval/type
 import {
 	buildRetroReport,
 	collectRetroEvidence,
+	detectRetroLanguage,
+	displayWidth,
 	lastCompletedRange,
 	parseRetroGranularity,
-	parseRetroHighlights,
+	parseRetroLanguage,
+	parseRetroSummary,
 	RETRO_MAX_HIGHLIGHTS,
 	RETRO_MAX_PERIODS,
+	RETRO_MAX_STORY_SENTENCES,
+	RetroLanguageError,
 	RetroPeriodError,
 	type RetroRetriever,
+	rangeLabel,
+	renderBarChart,
 	retroFileName,
+	shortDay,
+	sourceBars,
+	sourceKind,
 	splitRetroPeriods,
 	summarizeRetroPeriod,
+	timeBars,
 } from "../../src/retro/index.ts";
 
 const local = (year: number, month: number, day: number, hour = 0) => new Date(year, month - 1, day, hour).getTime();
@@ -219,11 +230,11 @@ describe("collectRetroEvidence", () => {
 	});
 });
 
-describe("parseRetroHighlights", () => {
+describe("parseRetroSummary", () => {
 	const refs = new Set(["e1", "e2"]);
 
 	it("keeps highlights with valid citations and drops unknown citations", () => {
-		const parsed = parseRetroHighlights(
+		const parsed = parseRetroSummary(
 			'```json\n{"highlights":[{"text":"A","evidence":["e1","e9"]},{"text":"B","evidence":["[e2]"]}]}\n```',
 			refs,
 		);
@@ -236,7 +247,7 @@ describe("parseRetroHighlights", () => {
 	});
 
 	it("accepts citations as numbers, upper case ids, and comma-joined strings", () => {
-		const parsed = parseRetroHighlights(
+		const parsed = parseRetroSummary(
 			'{"highlights":[{"text":"A","evidence":[1]},{"text":"B","evidence":"E2, e1"}]}',
 			refs,
 		);
@@ -247,20 +258,44 @@ describe("parseRetroHighlights", () => {
 	});
 
 	it("drops highlights without any supported citation", () => {
-		const parsed = parseRetroHighlights('{"highlights":[{"text":"A","evidence":["e7"]},{"text":"B"}]}', refs);
+		const parsed = parseRetroSummary('{"highlights":[{"text":"A","evidence":["e7"]},{"text":"B"}]}', refs);
 		expect(parsed.highlights).toEqual([]);
 		expect(parsed.droppedHighlights).toBe(2);
 	});
 
 	it("caps the number of highlights", () => {
 		const many = Array.from({ length: RETRO_MAX_HIGHLIGHTS + 2 }, (_, i) => ({ text: `h${i}`, evidence: ["e1"] }));
-		const parsed = parseRetroHighlights(JSON.stringify({ highlights: many }), refs);
+		const parsed = parseRetroSummary(JSON.stringify({ highlights: many }), refs);
 		expect(parsed.highlights).toHaveLength(RETRO_MAX_HIGHLIGHTS);
 		expect(parsed.droppedHighlights).toBe(2);
 	});
 
+	it("parses headline, story, and learned with the same citation rules", () => {
+		const story = Array.from({ length: RETRO_MAX_STORY_SENTENCES + 1 }, (_, i) => ({
+			text: `s${i}`,
+			evidence: ["e2"],
+		}));
+		const parsed = parseRetroSummary(
+			JSON.stringify({
+				headline: { text: "H", evidence: ["e1"] },
+				story,
+				highlights: [],
+				learned: [{ text: "L", evidence: ["e2"] }, { text: "unsupported" }],
+			}),
+			refs,
+		);
+		expect(parsed.headline).toEqual({ text: "H", citations: ["e1"] });
+		expect(parsed.story).toHaveLength(RETRO_MAX_STORY_SENTENCES);
+		expect(parsed.learned).toEqual([{ text: "L", citations: ["e2"] }]);
+		expect(parsed.droppedHighlights).toBe(2);
+	});
+
+	it("omits a headline without a supported citation", () => {
+		expect(parseRetroSummary('{"headline":{"text":"H","evidence":["e9"]}}', refs).headline).toBeUndefined();
+	});
+
 	it("returns nothing for a reply that is not JSON", () => {
-		expect(parseRetroHighlights("no json here", refs).highlights).toEqual([]);
+		expect(parseRetroSummary("no json here", refs).highlights).toEqual([]);
 	});
 });
 
@@ -289,6 +324,7 @@ describe("buildRetroReport", () => {
 			since: local(2026, 1, 1),
 			until: local(2026, 2, 1),
 			granularity: "month" as const,
+			language: "en" as const,
 			probes: ["a"],
 			collection,
 		};
@@ -300,11 +336,166 @@ describe("buildRetroReport", () => {
 		const summarized = buildRetroReport({
 			...base,
 			summaries: new Map([
-				["2026-01", { highlights: [{ text: "X", citations: ["e1"] }], droppedCitations: 0, droppedHighlights: 0 }],
+				[
+					"2026-01",
+					{
+						story: [],
+						highlights: [{ text: "X", citations: ["e1"] }],
+						learned: [],
+						droppedCitations: 0,
+						droppedHighlights: 0,
+					},
+				],
 			]),
 		});
 		expect(summarized.summarized).toBe(true);
-		expect(summarized.periods[0].highlights).toEqual([{ text: "X", citations: ["e1"] }]);
+		expect(summarized.language).toBe("en");
+		expect(summarized.periods[0].highlights).toEqual([
+			{ text: "X", citations: ["e1"], timeMs: local(2026, 1, 4), date: "2026-01-04" },
+		]);
+	});
+
+	it("orders timeline highlights by their earliest cited evidence and keeps undated ones last", async () => {
+		const periods = splitRetroPeriods(local(2026, 1, 1), local(2026, 2, 1), "month");
+		const { retrieve } = retrieverFrom({
+			a: [result("late", local(2026, 1, 20), 2), result("early", local(2026, 1, 3), 1)],
+		});
+		const collection = await collectRetroEvidence({ retrieve, periods, probes: ["a"] });
+		const lateRef = collection.periods[0].evidence.find((item) => item.id === "late")?.ref ?? "";
+		const earlyRef = collection.periods[0].evidence.find((item) => item.id === "early")?.ref ?? "";
+		const report = buildRetroReport({
+			since: local(2026, 1, 1),
+			until: local(2026, 2, 1),
+			granularity: "month",
+			language: "ko",
+			probes: ["a"],
+			collection,
+			summaries: new Map([
+				[
+					"2026-01",
+					{
+						story: [],
+						highlights: [
+							{ text: "none", citations: [] },
+							{ text: "late", citations: [lateRef] },
+							{ text: "early", citations: [lateRef, earlyRef] },
+						],
+						learned: [],
+						droppedCitations: 0,
+						droppedHighlights: 0,
+					},
+				],
+			]),
+		});
+		expect(report.periods[0].highlights.map((entry) => [entry.text, entry.date])).toEqual([
+			["early", "2026-01-03"],
+			["late", "2026-01-20"],
+			["none", undefined],
+		]);
+	});
+
+	it("counts evidence by source kind and by day for a week", async () => {
+		const periods = splitRetroPeriods(local(2026, 11, 30), local(2026, 12, 7), "week");
+		const { retrieve } = retrieverFrom({
+			a: [
+				result("k1", local(2026, 11, 30, 9), 3, "/kakao/main/chunks/1"),
+				result("k2", local(2026, 12, 2, 9), 2, "/kakao/main/chunks/2"),
+				result("f1", local(2026, 12, 2, 10), 1, "/docs/f1.md"),
+			],
+		});
+		const withDatasource: RetroRetriever = async (query, options) => {
+			const found = await retrieve(query, options);
+			return {
+				...found,
+				results: found.results.map((item) =>
+					item.source.startsWith("/kakao/")
+						? { ...item, metadata: { ...item.metadata, datasourceId: "kakao" } }
+						: item,
+				),
+			};
+		};
+		const collection = await collectRetroEvidence({ retrieve: withDatasource, periods, probes: ["a"] });
+		const report = buildRetroReport({
+			since: local(2026, 11, 30),
+			until: local(2026, 12, 7),
+			granularity: "week",
+			language: "ko",
+			probes: ["a"],
+			collection,
+		});
+		expect(report.periods[0].evidence.map((item) => item.kind).sort()).toEqual(["files", "kakao", "kakao"]);
+		expect(sourceBars(report.periods[0].evidence, "ko").map((bar) => bar.count)).toEqual([2, 1]);
+		expect(timeBars(report).map((bar) => bar.count)).toEqual([1, 0, 2, 0, 0, 0, 0]);
+	});
+
+	it("buckets a month by weeks and multiple periods by period", async () => {
+		const month = splitRetroPeriods(local(2026, 11, 1), local(2026, 12, 1), "month");
+		const { retrieve } = retrieverFrom({ a: [result("x", local(2026, 11, 9), 1)] });
+		const collection = await collectRetroEvidence({ retrieve, periods: month, probes: ["a"] });
+		const report = buildRetroReport({
+			since: local(2026, 11, 1),
+			until: local(2026, 12, 1),
+			granularity: "month",
+			language: "en",
+			probes: ["a"],
+			collection,
+		});
+		expect(timeBars(report).map((bar) => bar.count)).toEqual([0, 1, 0, 0, 0]);
+
+		const weeks = splitRetroPeriods(local(2026, 11, 2), local(2026, 11, 16), "week");
+		const weekly = buildRetroReport({
+			since: local(2026, 11, 2),
+			until: local(2026, 11, 16),
+			granularity: "week",
+			language: "en",
+			probes: ["a"],
+			collection: await collectRetroEvidence({ retrieve, periods: weeks, probes: ["a"] }),
+		});
+		expect(timeBars(weekly).map((bar) => bar.count)).toEqual([0, 1]);
+	});
+});
+
+describe("retro labels", () => {
+	it("parses --lang values", () => {
+		expect(parseRetroLanguage(undefined)).toBe("auto");
+		expect(parseRetroLanguage("ko")).toBe("ko");
+		expect(parseRetroLanguage("en")).toBe("en");
+		expect(() => parseRetroLanguage("jp")).toThrow(RetroLanguageError);
+	});
+
+	it("detects Korean from the share of Hangul letters", () => {
+		expect(detectRetroLanguage(["오늘 회의 notes"])).toBe("ko");
+		expect(detectRetroLanguage(["meeting notes 회"])).toBe("en");
+		expect(detectRetroLanguage([])).toBe("en");
+	});
+
+	it("labels days and ranges", () => {
+		expect(shortDay(local(2026, 11, 30), "ko")).toBe("11/30 (월)");
+		expect(shortDay(local(2026, 11, 30), "en")).toBe("Mon Nov 30");
+		expect(rangeLabel(local(2026, 11, 1), local(2026, 12, 1), "ko")).toBe("2026년 11월");
+		expect(rangeLabel(local(2026, 11, 30), local(2026, 12, 7), "ko")).toBe("2026년 11월 30일 ~ 12월 6일");
+		expect(rangeLabel(local(2026, 12, 9), local(2026, 12, 10), "en")).toBe("Dec 9, 2026");
+	});
+
+	it("derives the source kind from datasource identities", () => {
+		expect(sourceKind("/kakao/main/chunks/1", true)).toBe("kakao");
+		expect(sourceKind("/Users/me/notes.md", false)).toBe("files");
+	});
+
+	it("draws bars scaled to the largest count with wide labels aligned", () => {
+		const lines = renderBarChart(
+			[
+				{ label: "카톡", count: 4 },
+				{ label: "files", count: 1 },
+				{ label: "x", count: 0 },
+			],
+			8,
+		);
+		expect(lines.map((line) => line.split(/\s+/u).at(-1))).toEqual(["4", "1", "0"]);
+		expect(lines[0]?.match(/█/gu)).toHaveLength(8);
+		expect(lines[1]?.match(/█/gu)).toHaveLength(2);
+		const barStarts = lines.map((line) => displayWidth(line.slice(0, line.search(/[█·]/u))));
+		expect(new Set(barStarts).size).toBe(1);
 	});
 });
 

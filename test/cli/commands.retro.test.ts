@@ -135,8 +135,32 @@ describe("runRetro", () => {
 		expect(completerCalls).toHaveLength(1);
 		const report = JSON.parse(stdout.join("\n"));
 		expect(report.summarized).toBe(true);
-		expect(report.periods[0].highlights).toEqual([{ text: "Kickoff", citations: ["e1"] }]);
+		expect(
+			report.periods[0].highlights.map((entry: { text: string; citations: string[] }) => [
+				entry.text,
+				entry.citations,
+			]),
+		).toEqual([["Kickoff", ["e1"]]]);
 		expect(report.periods[1].highlights).toEqual([]);
+	});
+
+	it("resolves the report language from --lang or the evidence", async () => {
+		const auto = context({ since: "2026-01-01", until: "2026-02-01", json: true, "evidence-only": true });
+		expect(await runRetro(auto.ctx, deps())).toBe(0);
+		expect(JSON.parse(auto.stdout.join("\n")).language).toBe("en");
+
+		const korean = context({
+			since: "2026-01-01",
+			until: "2026-02-01",
+			json: true,
+			"evidence-only": true,
+			lang: "ko",
+		});
+		expect(await runRetro(korean.ctx, deps())).toBe(0);
+		expect(JSON.parse(korean.stdout.join("\n")).language).toBe("ko");
+
+		const invalid = context({ since: "2026-01-01", until: "2026-02-01", lang: "jp" });
+		expect(await runRetro(invalid.ctx, deps())).toBe(2);
 	});
 
 	it("exits 1 with the model error when summarizing fails", async () => {
