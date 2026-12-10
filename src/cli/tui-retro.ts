@@ -125,7 +125,11 @@ function sessionCompleter(ctx: ExtensionContext): RetroDeps["createCompleter"] {
 	return async () => {
 		const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
 		if (!auth.ok) throw new Error(auth.error);
-		return createModelRetroCompleter({ model, ...(auth.apiKey === undefined ? {} : { apiKey: auth.apiKey }) });
+		return createModelRetroCompleter({
+			model,
+			...(auth.apiKey === undefined ? {} : { apiKey: auth.apiKey }),
+			...(auth.headers === undefined ? {} : { headers: auth.headers }),
+		});
 	};
 }
 

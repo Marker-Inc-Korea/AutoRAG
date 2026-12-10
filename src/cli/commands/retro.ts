@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { dirname, join, resolve } from "node:path";
+import type { Api, AssistantMessage, Model, ProviderHeaders } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
-import type { DecompositionModel } from "../../agent/query-decomposition.ts";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createAutoRAGLite } from "../../core.ts";
 import { isParsedRefreshComplete } from "../../mirror/paths.ts";
 import { redactSecrets, secretRedactionEnabled } from "../../privacy/index.ts";
@@ -24,7 +24,7 @@ import {
 	splitRetroPeriods,
 	summarizeRetroPeriod,
 } from "../../retro/index.ts";
-import { type CliConfig, ConfigError, resolveAgentModel } from "../config.ts";
+import { type CliConfig, ConfigError, type ResolvedAgentModelDetailed, resolveAgentModelDetailed } from "../config.ts";
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
@@ -63,12 +63,25 @@ class RetroUsageError extends Error {
 	}
 }
 
+export interface RetroModelTarget {
+	readonly model: Model<Api>;
+	readonly apiKey?: string;
+	readonly headers?: ProviderHeaders;
+}
+
+export class RetroCredentialError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "RetroCredentialError";
+	}
+}
+
 function defaultOpenSource(ctx: CommandContext): RetroSource {
 	const lite = createAutoRAGLite({ flags: ctx.flags, cwd: ctx.cwd, readOnly: true });
 	return { config: lite.config, retrieve: (query, options) => lite.retrieve(query, options) };
 }
 
-export function createModelRetroCompleter(target: DecompositionModel, signal?: AbortSignal): RetroCompleter {
+export function createModelRetroCompleter(target: RetroModelTarget, signal?: AbortSignal): RetroCompleter {
 	return async (prompt) => {
 		const result: AssistantMessage = await completeSimple(
 			target.model,
@@ -83,6 +96,7 @@ export function createModelRetroCompleter(target: DecompositionModel, signal?: A
 			},
 			{
 				...(target.apiKey !== undefined ? { apiKey: target.apiKey } : {}),
+				...(target.headers !== undefined ? { headers: target.headers } : {}),
 				...(signal !== undefined ? { signal } : {}),
 				reasoning: "minimal",
 				maxTokens: RETRO_SUMMARY_MAX_TOKENS,
@@ -98,10 +112,33 @@ export function createModelRetroCompleter(target: DecompositionModel, signal?: A
 	};
 }
 
-async function defaultCreateCompleter(config: CliConfig): Promise<RetroCompleter> {
-	const resolved = await resolveAgentModel(config);
+export function missingRetroCredentialMessage(
+	resolved: ResolvedAgentModelDetailed,
+	authPath: string = join(getAgentDir(), "auth.json"),
+): string {
+	const { model, role } = resolved;
+	const checked = [`no stored credential for provider "${model.provider}" in ${authPath}`];
+	if (role.auth.envName !== undefined) checked.push(`${role.auth.envName} is not set`);
+	const lines = [`Retro summary model ${model.provider}/${model.id} has no credential: ${checked.join(", ")}.`];
+	if (resolved.storedAuthError !== undefined) {
+		lines.push(`Stored credential lookup failed: ${resolved.storedAuthError}`);
+	}
+	lines.push("Sign in again, set the key, or pass --evidence-only to skip summaries.");
+	return lines.join("\n");
+}
+
+export function retroModelTarget(resolved: ResolvedAgentModelDetailed): RetroModelTarget {
+	if (!resolved.role.auth.present) throw new RetroCredentialError(missingRetroCredentialMessage(resolved));
 	const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
-	return createModelRetroCompleter({ model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) });
+	return {
+		model: resolved.model,
+		...(apiKey !== undefined ? { apiKey } : {}),
+		...(resolved.headers !== undefined ? { headers: resolved.headers } : {}),
+	};
+}
+
+async function defaultCreateCompleter(config: CliConfig): Promise<RetroCompleter> {
+	return createModelRetroCompleter(retroModelTarget(await resolveAgentModelDetailed(config)));
 }
 
 function stringFlag(value: string | boolean | undefined): string | undefined {

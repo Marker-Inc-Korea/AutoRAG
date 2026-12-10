@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { type Api, InMemoryCredentialStore, type Model } from "@earendil-works/pi-ai";
+import { type Api, InMemoryCredentialStore, type Model, type ProviderHeaders } from "@earendil-works/pi-ai";
 import { findEnvKeys, getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AutoRAGAgentOptions, AutoRAGRefreshLimits, AutoRAGRetrievalLimits } from "../agent/agent.ts";
@@ -2482,15 +2482,19 @@ export interface ResolvedAgentModelDetailed {
 	readonly model: Model<Api>;
 	readonly apiKey?: string;
 	readonly providerApiKeys?: Readonly<Record<string, string>>;
+	readonly headers?: ProviderHeaders;
+	readonly storedAuthError?: string;
 	readonly role: ResolvedAgentModelRole;
 }
 
 interface ResolvedModelAuth {
 	readonly apiKey?: string;
 	readonly providerApiKeys?: Readonly<Record<string, string>>;
+	readonly headers?: ProviderHeaders;
 	readonly present: boolean;
 	readonly source: AgentModelAuth["source"];
 	readonly envName?: string;
+	readonly storedAuthError?: string;
 }
 
 interface AgentModelCore {
@@ -2614,38 +2618,46 @@ async function resolveCatalogAuth(
 	model: Model<Api>,
 	env: NodeJS.ProcessEnv,
 ): Promise<ResolvedModelAuth> {
+	let storedAuthError: string | undefined;
 	try {
 		const result = await runtime.getAuth(model);
 		if (result !== undefined) {
 			const apiKey = result.auth.apiKey;
+			const headers = result.auth.headers;
 			if (typeof apiKey === "string" && apiKey.length > 0) {
-				return { apiKey, providerApiKeys: { [model.provider]: apiKey }, present: true, source: "pi_auth" };
+				return {
+					apiKey,
+					providerApiKeys: { [model.provider]: apiKey },
+					...(headers !== undefined ? { headers } : {}),
+					present: true,
+					source: "pi_auth",
+				};
 			}
-			// Headers-only auth (for example OAuth): pi resolves it inside the session.
-			return { present: true, source: "pi_auth" };
+			return { ...(headers !== undefined ? { headers } : {}), present: true, source: "pi_auth" };
 		}
-	} catch {
-		// Fall through to environment-based reporting; a broken stored credential
-		// must not make model resolution itself fail.
+	} catch (error) {
+		storedAuthError = error instanceof Error ? error.message : String(error);
 	}
+	const withStoredError = (auth: ResolvedModelAuth): ResolvedModelAuth =>
+		storedAuthError === undefined ? auth : { ...auth, storedAuthError };
 	const envKeys = findEnvKeys(model.provider);
 	if (envKeys !== undefined && envKeys.length > 0) {
 		for (const key of envKeys) {
 			const fromOptionEnv = env[key];
 			const fromProcessEnv = process.env[key];
 			if (typeof fromOptionEnv === "string" && fromOptionEnv.length > 0) {
-				return { present: true, source: "catalog", envName: key };
+				return withStoredError({ present: true, source: "catalog", envName: key });
 			}
 			if (typeof fromProcessEnv === "string" && fromProcessEnv.length > 0) {
-				return { present: true, source: "catalog", envName: key };
+				return withStoredError({ present: true, source: "catalog", envName: key });
 			}
 		}
-		return { present: false, source: "none", envName: envKeys[0] };
+		return withStoredError({ present: false, source: "none", envName: envKeys[0] });
 	}
 	if (getEnvApiKey(model.provider) !== undefined) {
-		return { present: true, source: "catalog" };
+		return withStoredError({ present: true, source: "catalog" });
 	}
-	return { present: false, source: "none", envName: providerApiKeyEnvName(model.provider) };
+	return withStoredError({ present: false, source: "none", envName: providerApiKeyEnvName(model.provider) });
 }
 
 async function resolveAgentModelCore(
@@ -2899,6 +2911,8 @@ export async function resolveAgentModelDetailed(
 		model: core.model,
 		...(core.auth.apiKey !== undefined ? { apiKey: core.auth.apiKey } : {}),
 		...(core.auth.providerApiKeys !== undefined ? { providerApiKeys: core.auth.providerApiKeys } : {}),
+		...(core.auth.headers !== undefined ? { headers: core.auth.headers } : {}),
+		...(core.auth.storedAuthError !== undefined ? { storedAuthError: core.auth.storedAuthError } : {}),
 		role: buildResolvedRole(core.model, auth, source),
 	};
 }
