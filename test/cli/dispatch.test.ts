@@ -59,6 +59,12 @@ describe("parseArgs", () => {
 		expect(parsed.flags.method).toBe("parsed");
 	});
 
+	it("treats listen --no-index as a boolean flag", () => {
+		const parsed = parseArgs(["listen", "--no-index"]);
+		if ("error" in parsed) throw new Error(parsed.error);
+		expect(parsed.flags["no-index"]).toBe(true);
+	});
+
 	it("parses boolean and value flags", () => {
 		const parsed = parseArgs(["refresh", "--force", "--config", "a.json", "--json"]);
 		if ("error" in parsed) throw new Error(parsed.error);

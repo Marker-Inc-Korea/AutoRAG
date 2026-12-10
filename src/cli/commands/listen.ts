@@ -4,7 +4,7 @@ import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { appendFile, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { AutoRAGAgent, type AutoRAGWatchRefreshHandle } from "../../agent/agent.ts";
+import { AutoRAGAgent, type AutoRAGRefreshStatus, type AutoRAGWatchRefreshHandle } from "../../agent/agent.ts";
 import { type AudioParseAgentOptions, resolveAudioParserOptions } from "../../agent/audio-parse-runtime.ts";
 import { ffmpegBinaries } from "../../minsync/media-support.ts";
 import {
@@ -35,7 +35,9 @@ const MAX_SEGMENT_SEC = 60;
 const CHILD_EXIT_TIMEOUT_MS = 5000;
 const INDEX_DEBOUNCE_MS = 1500;
 
-export type ListenAgentFactory = (config: CliConfig) => Pick<AutoRAGAgent, "startWatchRefresh" | "refresh">;
+export type ListenAgentFactory = (
+	config: CliConfig,
+) => Pick<AutoRAGAgent, "startWatchRefresh" | "refresh" | "getRefreshStatus">;
 
 function requirePathFlag(ctx: CommandContext, name: string): string {
 	const value = ctx.flags[name];
@@ -168,6 +170,32 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 	let watchHandle: AutoRAGWatchRefreshHandle | undefined;
 	let agent: ReturnType<ListenAgentFactory> | undefined;
 	let session: RealtimeSession | undefined;
+	let indexState: AutoRAGRefreshStatus["state"] | undefined;
+
+	async function finalizeIndexing(): Promise<void> {
+		const current = agent;
+		if (current === undefined) return;
+		agent = undefined;
+		let refreshFailed = false;
+		try {
+			await current.refresh();
+		} catch (error) {
+			refreshFailed = true;
+			ctx.stderr(`listen final index refresh failed: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		try {
+			const status = await current.getRefreshStatus();
+			indexState = status.state;
+			if (status.state === "failed" && !refreshFailed) {
+				ctx.stderr(`listen index failed: ${status.lastError ?? "no error recorded"}`);
+			}
+		} catch (error) {
+			ctx.stderr(`listen index status failed: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		watchHandle?.stop();
+		watchHandle = undefined;
+	}
+
 	try {
 		const outFlag = requirePathFlag(ctx, "out");
 		const fileFlag = optionalValueFlag(ctx, "file");
@@ -233,6 +261,7 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 			const producer = spawn(ffmpeg, streamArgs, { stdio: ["ignore", "pipe", "pipe"] });
 			child = producer;
 			stop.signal.addEventListener("abort", () => producer.kill("SIGTERM"), { once: true });
+			if (stop.signal.aborted) producer.kill("SIGTERM");
 			const stderrChunks: Buffer[] = [];
 			producer.stderr?.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
 			let ffmpegError: Error | undefined;
@@ -272,9 +301,16 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 			const summary = await session.done;
 			if (ffmpegError !== undefined && stop.received === undefined) throw ffmpegError;
 			if (!ctx.json) process.stdout.write("\n");
+			await finalizeIndexing();
 			ctx.stdout(
 				ctx.json
-					? JSON.stringify({ ok: true, mode: "listen", stopped: true, ...summary })
+					? JSON.stringify({
+							ok: true,
+							mode: "listen",
+							stopped: true,
+							...summary,
+							...(indexState !== undefined ? { indexState } : {}),
+						})
 					: `AutoRAG listen stopped (transcribed=${summary.transcribed}, skipped=${summary.skipped}, failed=${summary.failed}).`,
 			);
 			return 0;
@@ -302,6 +338,7 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 		});
 		child = segmenter;
 		stop.signal.addEventListener("abort", () => segmenter.kill("SIGTERM"), { once: true });
+		if (stop.signal.aborted) segmenter.kill("SIGTERM");
 		const stderrChunks: Buffer[] = [];
 		segmenter.stderr?.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
 		let producerDone = false;
@@ -352,9 +389,16 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 		});
 		if (ffmpegError !== undefined && stop.received === undefined) throw ffmpegError;
 
+		await finalizeIndexing();
 		ctx.stdout(
 			ctx.json
-				? JSON.stringify({ ok: true, mode: "listen", stopped: true, ...summary })
+				? JSON.stringify({
+						ok: true,
+						mode: "listen",
+						stopped: true,
+						...summary,
+						...(indexState !== undefined ? { indexState } : {}),
+					})
 				: `AutoRAG listen stopped (transcribed=${summary.transcribed}, skipped=${summary.skipped}, failed=${summary.failed}).`,
 		);
 		return 0;
@@ -364,14 +408,7 @@ export async function runListenWithAgentFactory(ctx: CommandContext, createAgent
 	} finally {
 		stop.dispose();
 		session?.close();
-		if (agent !== undefined) {
-			try {
-				await agent.refresh();
-			} catch (error) {
-				ctx.stderr(`listen final index refresh failed: ${error instanceof Error ? error.message : String(error)}`);
-			}
-		}
-		watchHandle?.stop();
+		await finalizeIndexing();
 		if (child !== undefined) {
 			child.kill("SIGTERM");
 			await waitForChildExit(child);

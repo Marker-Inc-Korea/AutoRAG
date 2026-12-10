@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, w
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import type { AutoRAGRefreshResult } from "../../src/agent/agent.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AutoRAGAgent, type AutoRAGRefreshResult, type AutoRAGRefreshStatus } from "../../src/agent/agent.ts";
 import {
 	assertOutUnderSearchPath,
 	type ListenAgentFactory,
@@ -30,9 +30,18 @@ function emptyConfigPath(): string {
 	return configPath;
 }
 
+const successRefreshStatus: AutoRAGRefreshStatus = {
+	state: "success",
+	inFlight: false,
+	stale: false,
+	diagnostics: [],
+	components: {},
+};
+
 const noopAgentFactory: ListenAgentFactory = () => ({
 	startWatchRefresh: () => ({ trigger: () => {}, stop: () => {} }),
 	refresh: async () => ({}) as unknown as AutoRAGRefreshResult,
+	getRefreshStatus: async () => successRefreshStatus,
 });
 
 function makeCtx(flags: CommandContext["flags"]): { ctx: CommandContext; stderr: string[] } {
@@ -302,12 +311,15 @@ describe.skipIf(!ffmpegAvailable())("listen signal handling (real ffmpeg)", () =
 		process.env.TMP = tmpRoot;
 		process.env.TEMP = tmpRoot;
 		try {
+			const stdout: string[] = [];
 			const { ctx } = makeCtx({
 				out: join(docs, "transcript.md"),
 				file: recording,
 				"segment-sec": "5",
 				config: configPath,
 			});
+			ctx.json = true;
+			ctx.stdout = (line) => stdout.push(line);
 			const running = runListenWithAgentFactory(ctx, noopAgentFactory);
 			await requestSeen;
 			const segmentDirs = readdirSync(tmpRoot).filter((name) => name.startsWith("autorag-listen-"));
@@ -317,6 +329,7 @@ describe.skipIf(!ffmpegAvailable())("listen signal handling (real ffmpeg)", () =
 
 			expect(await running).toBe(0);
 			expect(existsSync(join(tmpRoot, segmentDirs[0]!))).toBe(false);
+			expect(JSON.parse(stdout[stdout.length - 1]!).indexState).toBe("success");
 		} finally {
 			for (const [key, value] of saved) {
 				if (value === undefined) delete process.env[key];
@@ -369,6 +382,7 @@ describe("listen built-in indexing", () => {
 					events.push("refresh");
 					return {} as unknown as AutoRAGRefreshResult;
 				},
+				getRefreshStatus: async () => successRefreshStatus,
 			});
 			const stdout: string[] = [];
 			const { ctx } = makeCtx({
@@ -397,6 +411,11 @@ describe("listen built-in indexing", () => {
 					events.push("refresh");
 					throw new Error("minsync sync failed: disk full");
 				},
+				getRefreshStatus: async () => ({
+					...successRefreshStatus,
+					state: "failed",
+					lastError: "minsync sync failed: disk full",
+				}),
 			});
 			const { ctx, stderr } = makeCtx({
 				out: join(dir, "transcript.md"),
@@ -405,7 +424,7 @@ describe("listen built-in indexing", () => {
 			});
 			expect(await runListenWithAgentFactory(ctx, createAgent)).toBe(1);
 			expect(events).toEqual(["refresh", "stop"]);
-			expect(stderr.join("\n")).toContain("minsync sync failed: disk full");
+			expect(stderr.filter((line) => line.includes("minsync sync failed: disk full"))).toHaveLength(1);
 			expect(stderr.join("\n")).toContain("ENOENT");
 		} finally {
 			restore();
@@ -422,6 +441,7 @@ describe("listen built-in indexing", () => {
 					refreshCalls += 1;
 					return {} as unknown as AutoRAGRefreshResult;
 				},
+				getRefreshStatus: async () => successRefreshStatus,
 			});
 			const { ctx } = makeCtx({
 				out: join(dir, "transcript.md"),
@@ -432,6 +452,65 @@ describe("listen built-in indexing", () => {
 			expect(await runListenWithAgentFactory(ctx, createAgent)).toBe(1);
 			expect(refreshCalls).toBe(0);
 		} finally {
+			restore();
+		}
+	});
+
+	it("prints the recorded index failure verbatim when the final status is failed", async () => {
+		const { dir, configPath, restore } = makeSpawnFailureSetup();
+		try {
+			const createAgent: ListenAgentFactory = () => ({
+				startWatchRefresh: () => ({ trigger: () => {}, stop: () => {} }),
+				refresh: async () => ({}) as unknown as AutoRAGRefreshResult,
+				getRefreshStatus: async () => ({
+					...successRefreshStatus,
+					state: "failed",
+					lastError: "minsync sync failed: binary not found",
+				}),
+			});
+			const { ctx, stderr } = makeCtx({
+				out: join(dir, "transcript.md"),
+				file: join(dir, "recording.m4a"),
+				config: configPath,
+			});
+			expect(await runListenWithAgentFactory(ctx, createAgent)).toBe(1);
+			expect(stderr.filter((line) => line.includes("minsync sync failed: binary not found"))).toHaveLength(1);
+		} finally {
+			restore();
+		}
+	});
+
+	it("wires the default agent factory with a 1500 ms debounce and stops the handle", async () => {
+		const { dir, configPath, restore } = makeSpawnFailureSetup();
+		const debounceValues: Array<number | undefined> = [];
+		let stopCalls = 0;
+		const startSpy = vi.spyOn(AutoRAGAgent.prototype, "startWatchRefresh").mockImplementation((options) => {
+			debounceValues.push(options?.debounceMs);
+			return {
+				trigger: () => {},
+				stop: () => {
+					stopCalls += 1;
+				},
+			};
+		});
+		const refreshSpy = vi
+			.spyOn(AutoRAGAgent.prototype, "refresh")
+			.mockResolvedValue({} as unknown as AutoRAGRefreshResult);
+		const statusSpy = vi.spyOn(AutoRAGAgent.prototype, "getRefreshStatus").mockResolvedValue(successRefreshStatus);
+		try {
+			const { ctx } = makeCtx({
+				out: join(dir, "transcript.md"),
+				file: join(dir, "recording.m4a"),
+				config: configPath,
+			});
+			expect(await runListen(ctx)).toBe(1);
+			expect(debounceValues).toEqual([1500]);
+			expect(stopCalls).toBe(1);
+			expect(refreshSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			startSpy.mockRestore();
+			refreshSpy.mockRestore();
+			statusSpy.mockRestore();
 			restore();
 		}
 	});
