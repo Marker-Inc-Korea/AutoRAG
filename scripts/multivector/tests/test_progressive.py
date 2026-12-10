@@ -71,6 +71,29 @@ class Runtime:
         }
 
 
+class ScoreMarginRuntime(Runtime):
+    def __init__(self, k32, k64):
+        super().__init__()
+        for stage, gap in zip(self.config["progressive"]["visual_stages"], (k32, k64)):
+            if gap is not None:
+                stage["min_score_gap"] = gap
+        self.visual_pages = {
+            name: [1, 2] for name in ("visual32", "visual64", "visual128")
+        }
+
+    def search(self, query, **options):
+        result = super().search(query, **options)
+        name = options["index_names"][0]
+        if name in self.visual_pages:
+            result["by_method"][name] = [
+                {**hit(f"{name}-{rank}", page), "score": score}
+                for rank, (page, score) in enumerate(
+                    zip(self.visual_pages[name], (8.0, 6.0))
+                )
+            ]
+        return result
+
+
 class Judge:
     def __init__(self, stop_at=1, fail=False):
         self.stop_at = stop_at
@@ -95,6 +118,62 @@ class Judge:
 
 
 class ProgressiveTests(unittest.TestCase):
+    def test_score_margin_stops_without_a_judge_when_the_leader_is_clear(self):
+        runtime = ScoreMarginRuntime(0.1, 0.1)
+        judge = Judge()
+        result = search_progressive(runtime, "question", judge=judge)
+        self.assertEqual(result["statistics"]["selected_k"], 32)
+        self.assertEqual(result["statistics"]["stop_reason"], "score_margin")
+        self.assertEqual(result["statistics"]["judge_invocations"], 0)
+        self.assertEqual(judge.requirement_calls, 0)
+        self.assertFalse(result["sufficiency"]["sufficient"])
+        self.assertEqual(
+            [row[1]["index_names"] for row in runtime.calls], [["text"], ["visual32"]]
+        )
+
+    def test_score_margin_at_the_threshold_widens_to_k64(self):
+        runtime = ScoreMarginRuntime(0.25, 0.2)
+        result = search_progressive(runtime, "question")
+        self.assertEqual(result["statistics"]["selected_k"], 64)
+        self.assertEqual(
+            [stage["score_margin"]["passed"] for stage in result["stages"]],
+            [False, True],
+        )
+
+    def test_score_margin_needs_an_agreeing_leader_and_two_distinct_pages(self):
+        runtime = ScoreMarginRuntime(0.1, 0.1)
+        runtime.visual_pages["visual32"] = [3, 1]
+        runtime.visual_pages["visual64"] = [1, 1]
+        result = search_progressive(runtime, "question")
+        self.assertEqual(result["statistics"]["selected_k"], 128)
+        self.assertEqual(result["statistics"]["stop_reason"], "max_k")
+
+    def test_score_margin_does_not_stop_if_the_text_index_failed(self):
+        runtime = ScoreMarginRuntime(0.1, 0.1)
+        runtime.fail.add("text")
+        result = search_progressive(runtime, "question")
+        self.assertEqual(result["statistics"]["selected_k"], 128)
+        self.assertEqual(result["statistics"]["judge_invocations"], 0)
+
+    def test_score_margin_rejects_invalid_thresholds_before_retrieval(self):
+        runtime = ScoreMarginRuntime(0.1, False)
+        with self.assertRaisesRegex(ValueError, "min_score_gap"):
+            search_progressive(runtime, "question")
+        self.assertFalse(runtime.calls)
+
+    def test_score_margin_can_be_enabled_only_at_k64(self):
+        runtime = ScoreMarginRuntime(None, 0.1)
+        result = search_progressive(runtime, "question")
+        self.assertEqual(result["statistics"]["selected_k"], 64)
+        self.assertNotIn("score_margin", result["stages"][0])
+
+    def test_score_margin_rejects_an_api_judge_configuration(self):
+        runtime = ScoreMarginRuntime(0.1, 0.1)
+        runtime.config["progressive"]["sufficiency"] = {"mode": "evidence"}
+        with self.assertRaisesRegex(ValueError, "min_score_gap"):
+            search_progressive(runtime, "question")
+        self.assertFalse(runtime.calls)
+
     def test_text_is_searched_once_and_only_current_visual_ranking_is_fused(self):
         runtime = Runtime()
         result = search_progressive(runtime, "question")

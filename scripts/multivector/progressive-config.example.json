@@ -67,10 +67,9 @@
   "progressive": {
     "text_indexes": ["text"],
     "visual_stages": [
-      {"k": 32, "index_names": ["visual32"]},
-      {"k": 64, "index_names": ["visual64"]},
+      {"k": 32, "index_names": ["visual32"], "min_score_gap": 0.10},
+      {"k": 64, "index_names": ["visual64"], "min_score_gap": 0.08},
       {"k": 128, "index_names": ["visual128"]}
-    ],
-    "sufficiency": {"mode": "none"}
+    ]
   }
 }

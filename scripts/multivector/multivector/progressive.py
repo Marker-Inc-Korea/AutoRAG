@@ -3,6 +3,7 @@ import time
 import uuid
 
 from .fusion import reciprocal_rank_fusion
+from .retrieval import result_identity
 
 
 def _names(value, entries, model_types):
@@ -47,7 +48,15 @@ def _plan(runtime):
         if used.intersection(names):
             raise ValueError("Progressive stages must use distinct index names")
         used.update(names)
-        normalized.append({"k": stage["k"], "index_names": names})
+        item = {"k": stage["k"], "index_names": names}
+        if "min_score_gap" in stage:
+            gap = stage["min_score_gap"]
+            if stage["k"] == 128 or type(gap) not in (int, float) or not 0 < gap <= 1:
+                raise ValueError(
+                    "min_score_gap must be in (0, 1] and is only allowed at K32 or K64"
+                )
+            item["min_score_gap"] = gap
+        normalized.append(item)
     budget = plan.get("time_budget_ms", 30000)
     if (
         isinstance(budget, bool)
@@ -75,6 +84,47 @@ def _visual_budget(runtime, names, entries, k):
             raise ValueError(
                 f"Visual index {name} is not a valid compressed K{k} store"
             )
+
+
+def _visual_margin(hits, leader):
+    first = hits[0]
+    if result_identity(first, "page") != leader:
+        return None
+    runner_up = next(
+        (hit for hit in hits[1:] if result_identity(hit, "page") != leader), None
+    )
+    if runner_up is None:
+        return None
+    top_score, next_score = first.get("score"), runner_up.get("score")
+    if any(
+        type(score) not in (int, float) or not math.isfinite(score)
+        for score in (top_score, next_score)
+    ):
+        return None
+    if top_score <= 0 or next_score > top_score:
+        return None
+    margin = (top_score - next_score) / max(top_score, abs(next_score))
+    return margin if math.isfinite(margin) else None
+
+
+def assess_score_margin(results, rankings, text_names, visual_names, threshold):
+    margins = {}
+    complete = bool(results) and all(
+        rankings.get(name) for name in [*text_names, *visual_names]
+    )
+    if complete and type(results[0].get("metadata", {}).get("pageStart")) is int:
+        leader = result_identity(results[0], "page")
+        margins = {
+            name: _visual_margin(rankings[name], leader) for name in visual_names
+        }
+    return {
+        "threshold": threshold,
+        "relative_margins": margins,
+        "passed": bool(margins)
+        and all(
+            margin is not None and margin > threshold for margin in margins.values()
+        ),
+    }
 
 
 def search_progressive(
@@ -113,7 +163,14 @@ def search_progressive(
         "evidence",
     }:
         raise ValueError("Progressive sufficiency mode must be none or evidence")
-    if judge is None and settings.get("mode") == "evidence":
+    mode = settings.get("mode", "none")
+    score_gating = any("min_score_gap" in stage for stage in visual_stages)
+    if score_gating:
+        if mode == "evidence":
+            raise ValueError("Use min_score_gap or the evidence API judge, not both")
+        mode = "score_margin"
+        judge = None
+    if judge is None and mode == "evidence":
         from .judge import EvidenceJudge
 
         try:
@@ -263,6 +320,18 @@ def search_progressive(
         if sufficiency.get("sufficient") is True:
             stop_reason = "supported"
             break
+        if "min_score_gap" in stage and clock() < deadline:
+            decision = assess_score_margin(
+                results,
+                rankings,
+                text_names,
+                stage["index_names"],
+                stage["min_score_gap"],
+            )
+            trace["score_margin"] = decision
+            if decision["passed"]:
+                stop_reason = "score_margin"
+                break
     if not rankings and not results:
         reason = (
             "Progressive time budget expired before usable retrieval completed: "
@@ -270,11 +339,12 @@ def search_progressive(
             else "All progressive retrieval indexes failed: "
         )
         raise RuntimeError(reason + "; ".join(row["message"] for row in diagnostics))
-    if clock() >= deadline and stop_reason != "supported":
+    if clock() >= deadline and stop_reason not in {"supported", "score_margin"}:
         stop_reason = "time_budget"
     assessment = {
         "selectedK": selected_k,
         "stopReason": stop_reason,
+        "decisionMode": mode,
         "sufficient": sufficiency.get("sufficient") is True,
         "requirements": requirements,
         "unresolved": sufficiency.get("unresolved", []),

@@ -94,7 +94,9 @@ Configure the Agent to refresh all four stores in one explicit operation:
 
 Then run `autorag refresh --method multivector`. The batch validates the complete list of configured index names before starting, refreshes them sequentially, and returns one outcome per index. An index failure does not prevent later indexes from refreshing. Each writable index publishes its own atomic snapshot; the batch is not atomic across indexes. A single shared `output` override is rejected for a batch containing multiple indexes. The existing `refreshIndex` option still selects a single index.
 
-The example uses `progressive.sufficiency.mode: "none"`, so API evidence judgments are disabled. To opt into remote evidence judgments, replace that object with an explicitly enabled configuration like this:
+The example enables local early stopping. The K32 stage's `"min_score_gap": 0.10` allows an exit when the top visual page agrees with the top fused page and beats the next distinct visual page by more than the relative gap. Configure K64 independently. Omit a stage's gap to always advance to the next K from that stage. K128 is the fallback. The example values are illustrative. Calibrate them on validation queries for your own models and index.
+
+For remote evidence judging, remove `min_score_gap` from every stage and set `progressive.sufficiency` to an explicitly enabled configuration like this:
 
 ```json
 {

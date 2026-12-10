@@ -53,17 +53,17 @@ Set `multiVector.progressive` to `true` to use the backend's configured text and
   "progressive": {
     "text_indexes": ["text"],
     "visual_stages": [
-      { "k": 32, "index_names": ["visual32"] },
-      { "k": 64, "index_names": ["visual64"] },
+      { "k": 32, "index_names": ["visual32"], "min_score_gap": 0.10 },
+      { "k": 64, "index_names": ["visual64"], "min_score_gap": 0.08 },
       { "k": 128, "index_names": ["visual128"] }
-    ],
-    "time_budget_ms": 60000,
-    "sufficiency": { "mode": "none" }
+    ]
   }
 }
 ```
 
-`none` performs no sufficiency API calls. To enable evidence-based stopping, configure `progressive.sufficiency` with `mode: "evidence"`, `enabled: true`, a model and explicit `api_key_env`/`base_url_env` references. Keep credentials in those environment variables. The judge decomposes the question once, then makes one structured assessment call per stage for supported, missing or conflicting requirements. Code validates cited evidence IDs and text quotations. API or parsing failures advance to the next configured stage within the time budget. Log probabilities are recorded as diagnostics rather than used as a stopping criterion.
+Set `min_score_gap` on any K32 or K64 stage where early stopping is allowed. A gap of `0.10` requires the top visual page to lead the next distinct page by more than 10%, using their score difference divided by the larger absolute MaxSim score. Each visual index must pass its gap check and agree with the top fused page. A missing ranking, missing runner-up, disagreement, or gap at or below the threshold advances to the next stage. K128 is the final fallback. The example values are illustrative. Tune each stage on a validation set for your corpus and models. The gap measures ranking separation. It does not verify the evidence needed to answer the question.
+
+Omit `min_score_gap` from both stages to always proceed to K128 within the budget. For API evidence judging, omit the gaps and configure `progressive.sufficiency` with `mode: "evidence"`, `enabled: true`, a model and explicit `api_key_env`/`base_url_env` references. Keep credentials in those environment variables. The judge decomposes the question once and assesses the evidence in each reached stage. Code validates cited evidence IDs and text quotations. API or parsing failures advance to the next stage within the time budget. Log probabilities are available for analysis.
 
 The backend records the selected K, stop reason and unresolved requirements in `metadata.progressiveAssessment`. The Agent supplies one structured assessment note to the answer model, including when `attachImages` is false. It marks that assessment as unverified retrieval data and asks the answer to state unresolved requirements as limitations. Page-image attachment to the answer model remains controlled by `multiVector.attachImages`; sending images to the separate sufficiency judge requires its own `progressive.sufficiency.send_images` opt-in.
 
