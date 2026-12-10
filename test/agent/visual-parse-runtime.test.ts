@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	DEFAULT_VISUAL_VLM_MODEL_REF,
 	resolveVisualParseSyncOptions,
+	resolveVisualParseVlmModel,
 	type VisualParseAgentOptions,
 } from "../../src/agent/visual-parse-runtime.ts";
 import { buildStoreEntry, mapServerModels } from "../../src/cloud/models.ts";
@@ -124,5 +125,37 @@ describe("visualParse VLM model resolution", () => {
 				},
 			}),
 		).rejects.toThrow(/vision-capable/u);
+	});
+});
+
+describe("resolveVisualParseVlmModel", () => {
+	const model = { provider: "example", id: "vision-1", baseUrl: "http://127.0.0.1:9/v1", apiKeyEnv: "EXAMPLE_KEY" };
+	const env = { EXAMPLE_KEY: "configured-key", AUTORAG_AUTH_MODE: "environment" };
+
+	it("resolves the configured vision model and its credential", async () => {
+		const resolved = await resolveVisualParseVlmModel({
+			visualParse: { extractor: { kind: "vlm", model } },
+			agentDir,
+			env,
+		});
+		expect(resolved?.model).toMatchObject({
+			provider: "example",
+			id: "vision-1",
+			baseUrl: "http://127.0.0.1:9/v1",
+			input: ["text", "image"],
+		});
+		expect(resolved?.apiKey).toBe("configured-key");
+	});
+
+	it("resolves nothing unless a vision model extractor is enabled", async () => {
+		for (const visualParse of [
+			undefined,
+			false as const,
+			{},
+			{ enabled: false, extractor: { kind: "vlm" as const, model } },
+			{ extractor: { kind: "ocr" as const } },
+		]) {
+			expect(await resolveVisualParseVlmModel({ visualParse, agentDir, env })).toBeUndefined();
+		}
 	});
 });

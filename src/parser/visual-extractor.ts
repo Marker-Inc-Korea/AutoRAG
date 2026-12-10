@@ -93,6 +93,15 @@ export type VlmCompleteFn = (
 	},
 ) => Promise<AssistantMessage>;
 
+export const completeVlm: VlmCompleteFn = (model, context, options) =>
+	completeSimple(model, context, {
+		...(options?.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
+		...(options?.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
+		...(options?.signal !== undefined ? { signal: options.signal } : {}),
+		...(options?.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+		...(options?.reasoning !== undefined ? { reasoning: options.reasoning } : {}),
+	});
+
 export interface VlmVisualPageExtractorOptions {
 	readonly model: Model<Api>;
 	readonly apiKey?: string;
@@ -105,7 +114,7 @@ export interface VlmVisualPageExtractorOptions {
 	readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
-function isRetryableVlmError(error: unknown): boolean {
+export function isRetryableVlmError(error: unknown): boolean {
 	const message = error instanceof Error ? error.message : String(error);
 	return /\b(429|500|502|503|504|529)\b|rate[\s-]?limit|too many requests|overloaded|temporar|econnreset|etimedout|fetch failed/iu.test(
 		message,
@@ -131,7 +140,7 @@ function defaultRetrySleep(ms: number, signal?: AbortSignal): Promise<void> {
 	});
 }
 
-function extractAssistantText(message: AssistantMessage): string {
+export function extractAssistantText(message: AssistantMessage): string {
 	if (message.stopReason === "error") {
 		throw new Error(message.errorMessage ?? "VLM visual extraction failed");
 	}
@@ -194,16 +203,7 @@ export function createVlmVisualPageExtractor(options: VlmVisualPageExtractorOpti
 	const maxRetries = Math.max(0, Math.floor(options.maxRetries ?? DEFAULT_VLM_MAX_RETRIES));
 	const retryBaseMs = Math.max(0, options.retryBaseMs ?? DEFAULT_VLM_RETRY_BASE_MS);
 	const sleepFn = options.sleep ?? defaultRetrySleep;
-	const complete: VlmCompleteFn =
-		options.complete ??
-		((targetModel, context, callOptions) =>
-			completeSimple(targetModel, context, {
-				...(callOptions?.apiKey !== undefined ? { apiKey: callOptions.apiKey } : {}),
-				...(callOptions?.maxTokens !== undefined ? { maxTokens: callOptions.maxTokens } : {}),
-				...(callOptions?.signal !== undefined ? { signal: callOptions.signal } : {}),
-				...(callOptions?.sessionId !== undefined ? { sessionId: callOptions.sessionId } : {}),
-				...(callOptions?.reasoning !== undefined ? { reasoning: callOptions.reasoning } : {}),
-			}));
+	const complete = options.complete ?? completeVlm;
 	const sessionId = `autorag-visual-${randomUUID()}`;
 
 	return {
