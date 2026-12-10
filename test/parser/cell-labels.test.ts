@@ -5,6 +5,7 @@ describe("label normalization", () => {
 	it("folds spacing, quote, dash and dot variants to one spelling", () => {
 		expect(foldLabel("전 남")).toBe("전남");
 		expect(foldLabel("숙박․음식")).toBe(foldLabel("숙박·음식"));
+		expect(foldLabel("외국인ㆍ귀화자")).toBe(foldLabel("외국인·귀화자"));
 		expect(foldLabel("’23→’24년")).toBe("'23→'24년");
 		expect(foldLabel("65–84세")).toBe("65-84세");
 		expect(foldLabel("１～２세")).toBe("1~2세");

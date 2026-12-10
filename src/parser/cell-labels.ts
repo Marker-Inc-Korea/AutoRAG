@@ -10,7 +10,7 @@ const PARENTHETICAL = /\([^)]*\)/g;
 
 export function foldLabel(text: string): string {
 	return text
-		.replace(/[·․‧∙•]/g, "")
+		.replace(/[·․‧∙•ㆍ・･]/g, "")
 		.normalize("NFKC")
 		.replace(/[‘’`´]/g, "'")
 		.replace(/[‐-―−]/g, "-")

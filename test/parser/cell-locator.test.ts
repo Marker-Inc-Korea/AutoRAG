@@ -252,7 +252,7 @@ describe("locateCell on tight and broken tables", () => {
 			row(150, "20~24세", "4.4", "5.2", "1.7", "2.0"),
 		);
 		const question = "외국인·귀화자 중 석유류의 2025년 비중은?";
-		const located = locateCell(table, propose("5.1", ["(석유류)", "외국인·귀화자2)"], ["2025"]), question);
+		const located = locateCell(table, propose("5.1", ["(석유류)", "외국인ㆍ귀화자2)"], ["2025"]), question);
 		expect(located.found && [located.rowLabel, located.columnLabel]).toEqual(["(석유류)", "외국인·귀화자 2025"]);
 		expect(locateCell(table, propose("5.1", ["(석유류)", "한국인3)"], ["2025"]), question)).toEqual({
 			found: false,
