@@ -434,7 +434,11 @@ function renderSearch(data: ProjectSearchData): readonly string[] {
 		`  excluded: ${data.excludedResourceIds.length}`,
 		`  stale: ${data.staleResourceIds.length}`,
 	];
-	if (!data.scopeComplete) lines.push("  scope incomplete: some saved exclusions could not be enforced");
+	if (!data.scopeComplete) {
+		lines.push(
+			"  scope incomplete: results were filtered from a bounded global search; lower-ranked project sources may be missing",
+		);
+	}
 	for (const item of data.items) {
 		const relation = item.relation ?? "unjudged";
 		lines.push(
