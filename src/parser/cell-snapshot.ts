@@ -91,6 +91,9 @@ function renderCellSnapshotSvg(input: {
 	const fullHeight = (crop.y1 - crop.y0 + CAPTION_HEIGHT_PX).toFixed(1);
 	const band = `fill="${THEME.band}" fill-opacity="0.28"`;
 	const caption = `${located.columnLabel} · ${located.rowLabel} · ${located.value}`;
+	const room = crop.x1 - crop.x0 - 2 * CROP_MARGIN_PX.side;
+	const wide = [...caption].reduce((sum, char) => sum + (char > "\u2E7F" ? 15 : 8), 0) > room;
+	const fit = wide ? ` textLength="${room.toFixed(1)}" lengthAdjust="spacingAndGlyphs"` : "";
 	const png = Buffer.from(input.png.buffer, input.png.byteOffset, input.png.byteLength).toString("base64");
 	return [
 		`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${fullHeight}" viewBox="0 0 ${width} ${fullHeight}" role="img">`,
@@ -107,7 +110,7 @@ function renderCellSnapshotSvg(input: {
 		),
 		"</svg>",
 		`<line x1="0" y1="${height}" x2="${width}" y2="${height}" stroke="${THEME.rule}"/>`,
-		`<text x="${CROP_MARGIN_PX.side}" y="${(crop.y1 - crop.y0 + 26).toFixed(1)}" font-family="system-ui, sans-serif" font-size="15" fill="${THEME.text}">`,
+		`<text x="${CROP_MARGIN_PX.side}" y="${(crop.y1 - crop.y0 + 26).toFixed(1)}" font-family="system-ui, sans-serif" font-size="15" fill="${THEME.text}"${fit}>`,
 		`<tspan fill="${THEME.periodText}">${escapeXml(located.columnLabel)}</tspan> · ${escapeXml(located.rowLabel)} · <tspan font-weight="700">${escapeXml(located.value)}</tspan>`,
 		"</text>",
 		"</svg>",

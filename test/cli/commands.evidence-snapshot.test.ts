@@ -197,6 +197,7 @@ describe("autorag evidence --snapshot", () => {
 		const svg = readFileSync(output, "utf8");
 		expect(svg).toContain('<rect x="914.0" y="242.0" width="52.0" height="32.0"');
 		expect(svg).not.toContain(CHUNK.source);
+		expect(svg).not.toContain("textLength");
 	});
 
 	it("maps a rotated page through its displayed size", async () => {
@@ -272,6 +273,17 @@ describe("autorag evidence --snapshot", () => {
 		writeSession("2026년 9월 첫째아 구성비는?", pages);
 		expect((await run(fakeTools(overrides))).view.snapshot).toMatchObject({ status: "skipped", reason });
 		expect(existsSync(output)).toBe(false);
+	});
+
+	it("fits a caption that is wider than the table into its width", async () => {
+		const long = "첫째아".repeat(30);
+		const words = MONTHS_UNDER_YEARS.words.map((word) => (word.text === "첫째아" ? { ...word, text: long } : word));
+		const tools = fakeTools({
+			words: { ok: true, page: { ...MONTHS_UNDER_YEARS, words } },
+			answer: { ...ANSWER, identifiers: [long] },
+		});
+		expect((await run(tools)).view.snapshot).toMatchObject({ status: "written", rowLabel: long });
+		expect(readFileSync(output, "utf8")).toContain('lengthAdjust="spacingAndGlyphs"');
 	});
 
 	it("stops asking once two pages verify different cells", async () => {
