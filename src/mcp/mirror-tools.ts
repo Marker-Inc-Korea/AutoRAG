@@ -1,4 +1,15 @@
-import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, type Stats, statSync } from "node:fs";
+import {
+	closeSync,
+	type Dirent,
+	existsSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	readSync,
+	realpathSync,
+	type Stats,
+	statSync,
+} from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	createParsedMirrorMapper,
@@ -446,17 +457,18 @@ export async function executeMcpGrep(
 }
 
 function isLikelyBinaryFile(filePath: string): boolean {
-	let buf: Buffer;
 	try {
-		const raw = readFileSync(filePath);
-		buf = raw.subarray(0, Math.min(raw.length, 8192));
+		const fd = openSync(filePath, "r");
+		try {
+			const buf = Buffer.alloc(8192);
+			const bytesRead = readSync(fd, buf, 0, buf.length, 0);
+			return buf.subarray(0, bytesRead).includes(0);
+		} finally {
+			closeSync(fd);
+		}
 	} catch {
 		return true;
 	}
-	for (let i = 0; i < buf.length; i++) {
-		if (buf[i] === 0) return true;
-	}
-	return false;
 }
 
 export interface McpReadParams {
