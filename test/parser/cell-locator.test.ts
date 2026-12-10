@@ -447,6 +447,48 @@ describe("locateCell row labels", () => {
 			line(144, ["대전", 80], ["1,390", 260], ["1,426", 330]),
 		);
 	const men = ["남자", "35-39세"];
+	const costs = ["Cost of sales", "Services"];
+	const totalUnderItsParts = page(
+		YEARS,
+		line(130, ["Cost of sales:", 75]),
+		line(144, ["Products", 80], ["47", 190], ["44", 260]),
+		line(158, ["Services", 80], ["7", 190], ["6", 260]),
+		line(172, ["Total cost", 95], ["54", 190], ["50", 260]),
+	);
+	const parentsWithTotals = page(
+		YEARS,
+		line(130, ["남편 연상", 80], ["60", 190], ["61", 260]),
+		line(144, ["1~2세", 95], ["25", 190], ["26", 260]),
+		line(158, ["3~5세", 95], ["35", 190], ["35", 260]),
+		line(172, ["아내 연상", 80], ["40", 190], ["39", 260]),
+		line(186, ["1~2세", 95], ["22", 190], ["21", 260]),
+		line(200, ["3~5세", 95], ["18", 190], ["18", 260]),
+	);
+	cases(totalUnderItsParts, [
+		[
+			"reads a group label printed above the first row",
+			"2025년 Services cost of sales?",
+			"7",
+			costs,
+			"2025년 | Cost of sales: Services",
+		],
+		[
+			"does not head a single deeper row with the row above",
+			"2025년 Services total?",
+			"54",
+			["Services", "Total cost"],
+			NO,
+		],
+	]);
+	cases(parentsWithTotals, [
+		[
+			"lets a numbered row head several deeper rows",
+			"2026년 남편 연상 1~2세는?",
+			"26",
+			["1~2세"],
+			"2026년 | 남편 연상 1~2세",
+		],
+	]);
 	cases(letterSpaced, [
 		["joins the letter-spaced syllables of a label", "2026년 부산은?", "1,426", ["부산"], "2026년 | 부 산"],
 		["and tells such rows apart", "2026년 대전은?", "1,426", ["대전"], NO],
@@ -516,7 +558,7 @@ describe("locateCell table structure", () => {
 	]);
 	cases(dense, [august, ["keeps close columns apart", "7월 첫째아는?", "63.4", first, NO]]);
 	cases(page(...TWO_MONTHS.slice(0, 2), smallRow), [
-		["measures a word gap in the type size of its line", "7월 둘째아는?", "30.2", ["둘째아"], "7월 | 첫째아 둘째아"],
+		["measures a word gap in the type size of its line", "7월 둘째아는?", "30.2", ["둘째아"], "7월 | 둘째아"],
 	]);
 	cases(withProse, [
 		august,
