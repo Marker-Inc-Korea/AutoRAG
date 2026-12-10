@@ -14,6 +14,7 @@ import {
 	fileSourceReader,
 	type ProjectRetrievalDeps,
 	registerSource,
+	requireValidSelection,
 	resolveLocator,
 } from "./sources.ts";
 
@@ -35,6 +36,9 @@ export async function prepareAnchorSources(
 	const clues: Clue[] = [];
 	const diagnostics: RelationDiagnostic[] = [];
 	for (const anchor of anchors) {
+		if (anchor.selection !== undefined) requireValidSelection(anchor.sourceKind, anchor.locator, anchor.selection);
+	}
+	for (const anchor of anchors) {
 		options.signal?.throwIfAborted();
 		const bytes = await reader.read(anchor.locator);
 		const resource = await registerSource(repository, anchor.locator, bytes, anchor.sourceKind);
@@ -52,12 +56,13 @@ export async function prepareAnchorSources(
 	return { anchors: references, excerpts, clues, diagnostics };
 }
 
-export function prepareAnchors(
+export async function prepareAnchors(
 	input: PrepareAnchorsInput,
 	repository: RelationsRepository,
 	deps: ProjectRetrievalDeps,
 	options: ExecutionOptions = {},
 ): Promise<PreparedAnchors> {
+	if (input.anchors.length === 0) throw new Error("a project needs at least one anchor source");
 	return prepareAnchorSources(
 		input.anchors.map((anchor) => ({ ...anchor, locator: resolveLocator(input.workspacePath, anchor.locator) })),
 		repository,

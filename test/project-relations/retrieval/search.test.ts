@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { createDefaultParserRegistry } from "../../../src/parser/defaults.ts";
 import {
 	createProjectRetrieval,
+	DEFAULT_RETRIEVAL_TUNING,
 	KAKAO_VIEW_ID,
-	PROJECT_SEARCH_FETCH_DEPTH,
 } from "../../../src/project-relations/retrieval/index.ts";
 import type {
 	AutoDecision,
@@ -166,7 +166,7 @@ describe("searchProject", () => {
 			mirrorIndex: mirrorOf(s.workspace),
 		}).searchProject({ workspacePath: s.workspace, projectId: "proj-acme", query: "지표", topK: 2 }, s.repository);
 		expect(engine.calls).toHaveLength(1);
-		expect(engine.calls[0]!.options?.topK).toBe(PROJECT_SEARCH_FETCH_DEPTH);
+		expect(engine.calls[0]!.options?.topK).toBe(DEFAULT_RETRIEVAL_TUNING.maxFetchDepth);
 		expect(result.stats.retrievalCalls).toBe(1);
 		expect(result.data.scopeComplete).toBe(false);
 		expect(result.data.items.map((item) => [item.resource.resourceId, item.relation, item.score])).toEqual([

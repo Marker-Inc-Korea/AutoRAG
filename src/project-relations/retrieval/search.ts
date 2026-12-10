@@ -15,9 +15,9 @@ import { engineDiagnostics } from "./candidates.ts";
 import { overlapsSelection } from "./excerpts.ts";
 import { type ChunkHit, chunkHit, excerptsForHits } from "./hits.ts";
 import { extractResource, HitLocator, observeSource, type ProjectRetrievalDeps } from "./sources.ts";
+import { resolveTuning } from "./tuning.ts";
 
 export const DEFAULT_PROJECT_SEARCH_TOP_K = 10;
-export const PROJECT_SEARCH_FETCH_DEPTH = 100;
 
 export async function searchProject(
 	input: SearchProjectInput,
@@ -26,6 +26,7 @@ export async function searchProject(
 	options: ExecutionOptions = {},
 ): Promise<OperationResult<ProjectSearchData>> {
 	const started = performance.now();
+	const tuning = resolveTuning(deps.tuning);
 	const diagnostics: RelationDiagnostic[] = [];
 	const snapshot = await repository.readProjectSnapshot(input.projectId);
 
@@ -88,7 +89,7 @@ export async function searchProject(
 	const includedIds = new Set(included.map((entry) => entry.resource.resourceId));
 
 	const response = await deps.engine.retrieve(query, {
-		topK: PROJECT_SEARCH_FETCH_DEPTH,
+		topK: tuning.maxFetchDepth,
 		...(options.signal === undefined ? {} : { signal: options.signal }),
 	});
 	diagnostics.push(...engineDiagnostics(response.diagnostics, response.unsearched));
@@ -121,7 +122,7 @@ export async function searchProject(
 		const hits = hitsById.get(id)!;
 		const resource = current(entry);
 		const extraction = await extractResource(resource, bytes, deps.parsers);
-		const matched = excerptsForHits(hits, extraction.excerpts);
+		const matched = excerptsForHits(hits, extraction.excerpts, tuning.hitProbeChars);
 		if (matched.length === 0) {
 			diagnostics.push({
 				code: "search-hit-unlocated",
@@ -154,7 +155,7 @@ export async function searchProject(
 	diagnostics.push({
 		code: "project-search-post-filtered",
 		severity: "warning",
-		message: `searched the global top ${PROJECT_SEARCH_FETCH_DEPTH} chunks and kept saved-scope matches; ${outOfScope} of ${response.results.length} chunks fell outside the scope, so scoped material ranked lower was not searched`,
+		message: `searched the global top ${tuning.maxFetchDepth} chunks and kept saved-scope matches; ${outOfScope} of ${response.results.length} chunks fell outside the scope, so scoped material ranked lower was not searched`,
 	});
 
 	return {
