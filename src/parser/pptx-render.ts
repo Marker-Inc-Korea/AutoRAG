@@ -1,12 +1,30 @@
 import { XMLParser } from "fast-xml-parser";
+import * as XLSX from "xlsx";
 import { assertTextChunkBudget } from "./xml-text.ts";
 
 type XmlNode = Readonly<Record<string, unknown>>;
 
+export interface ChartPart {
+	readonly name: string;
+	readonly xml: string | undefined;
+}
+
+export interface SlideInput {
+	readonly textChunks?: number;
+	readonly charts?: ReadonlyMap<string, ChartPart>;
+}
+
 export interface RenderedSlide {
 	blocks: string[];
 	textChunks: number;
+	warnings: string[];
 }
+
+interface SlideState extends RenderedSlide {
+	readonly charts: ReadonlyMap<string, ChartPart>;
+}
+
+const CHART_CACHES = new Set(["c:multiLvlStrCache", "c:strCache", "c:numCache", "c:strLit", "c:numLit"]);
 
 const MAX_LIST_LEVEL = 8;
 
@@ -35,6 +53,14 @@ function attributeOf(node: XmlNode | undefined, name: string): string | undefine
 	return typeof value === "string" ? value : undefined;
 }
 
+function textOf(node: XmlNode | undefined): string {
+	let text = "";
+	for (const child of node === undefined ? [] : childrenOf(node)) {
+		if (typeof child["#text"] === "string") text += child["#text"];
+	}
+	return text;
+}
+
 function nestedOf(node: XmlNode): readonly XmlNode[] {
 	if (tagOf(node) !== "mc:AlternateContent") return childrenOf(node);
 	const branch = childOf(node, "mc:Choice") ?? childOf(node, "mc:Fallback");
@@ -48,9 +74,7 @@ function inlineText(nodes: readonly XmlNode[], slide: RenderedSlide): string {
 		if (tag === "a:br") text += "\n";
 		else if (tag === "a:t") {
 			slide.textChunks += 1;
-			for (const child of childrenOf(node)) {
-				if (typeof child["#text"] === "string") text += child["#text"];
-			}
+			text += textOf(node);
 		} else text += inlineText(nestedOf(node), slide);
 	}
 	return text;
@@ -83,17 +107,25 @@ function spanOf(cell: XmlNode, name: string, limit: number): number {
 	return Number.isInteger(value) && value > 1 ? Math.max(Math.min(value, limit), 1) : 1;
 }
 
-function cellText(cell: XmlNode, slide: RenderedSlide): string {
-	const start = slide.blocks.length;
-	collectBlocks(childrenOf(cell), false, slide);
-	return slide.blocks
-		.splice(start)
-		.join("\n")
-		.replace(/(\\*)\|/g, "$1$1\\|")
-		.replaceAll("\n", "<br>");
+function escapeCell(text: string): string {
+	return text.replace(/(\\*)\|/g, "$1$1\\|").replace(/\r?\n/g, "<br>");
 }
 
-function table(node: XmlNode, slide: RenderedSlide): string {
+function markdownTable(grid: readonly (readonly string[])[], width: number, slide: RenderedSlide): string {
+	slide.textChunks += grid.length * width;
+	assertTextChunkBudget(slide.textChunks);
+	const lines = grid.map((line) => `| ${Array.from({ length: width }, (_, x) => line[x] ?? "").join(" | ")} |`);
+	lines.splice(1, 0, `|${" --- |".repeat(width)}`);
+	return lines.join("\n");
+}
+
+function cellText(cell: XmlNode, slide: SlideState): string {
+	const start = slide.blocks.length;
+	collectBlocks(childrenOf(cell), false, slide);
+	return escapeCell(slide.blocks.splice(start).join("\n"));
+}
+
+function table(node: XmlNode, slide: SlideState): string {
 	const declared = childOf(node, "a:tblGrid");
 	const columns =
 		declared === undefined ? 0 : childrenOf(declared).filter((column) => tagOf(column) === "a:gridCol").length;
@@ -120,14 +152,152 @@ function table(node: XmlNode, slide: RenderedSlide): string {
 	});
 	if (!grid.some((line) => line.some((cell) => cell.length > 0))) return "";
 	const width = grid.reduce((widest, line) => Math.max(widest, line.length), columns);
-	slide.textChunks += grid.length * width;
-	assertTextChunkBudget(slide.textChunks);
-	const lines = grid.map((line) => `| ${Array.from({ length: width }, (_, x) => line[x] ?? "").join(" | ")} |`);
-	lines.splice(1, 0, `|${" --- |".repeat(width)}`);
-	return lines.join("\n");
+	return markdownTable(grid, width, slide);
 }
 
-function collectBlocks(nodes: readonly XmlNode[], title: boolean, slide: RenderedSlide): void {
+function caption(node: XmlNode | undefined, slide: RenderedSlide): string {
+	const parts: string[] = [];
+	const visit = (nodes: readonly XmlNode[]): void => {
+		for (const item of nodes) {
+			const tag = tagOf(item);
+			if (tag === "a:p") parts.push(inlineText(childrenOf(item), slide));
+			else if (tag === "c:v") {
+				slide.textChunks += 1;
+				parts.push(textOf(item));
+			} else visit(childrenOf(item));
+		}
+	};
+	if (node !== undefined) visit(childrenOf(node));
+	return parts
+		.map((part) => part.replace(/\s+/g, " ").trim())
+		.filter((part) => part.length > 0)
+		.join(" ");
+}
+
+function formatNumber(raw: string, code: string, date1904: boolean): string {
+	const value = Number(raw);
+	if (raw.trim() === "" || !Number.isFinite(value)) return raw;
+	const plain = String(Number(value.toPrecision(15)));
+	if (code === "" || code === "General" || /\[DBNum\d\]/i.test(code)) return plain;
+	try {
+		return XLSX.SSF.format(code, value, { date1904 }).trim() || plain;
+	} catch {
+		return plain;
+	}
+}
+
+function pointsOf(cache: XmlNode, slide: RenderedSlide, date1904: boolean): string[] {
+	const numeric = tagOf(cache) === "c:numCache" || tagOf(cache) === "c:numLit";
+	const format = textOf(childOf(cache, "c:formatCode"));
+	const values: string[] = [];
+	for (const point of childrenOf(cache)) {
+		if (tagOf(point) !== "c:pt") continue;
+		const index = Number(attributeOf(point, "idx"));
+		if (!Number.isInteger(index) || index < 0) continue;
+		slide.textChunks += 1;
+		assertTextChunkBudget(slide.textChunks + index);
+		const raw = textOf(childOf(point, "c:v"));
+		values[index] = numeric ? formatNumber(raw, attributeOf(point, "formatCode") ?? format, date1904) : raw;
+	}
+	return values;
+}
+
+function valuesOf(source: XmlNode | undefined, slide: RenderedSlide, date1904: boolean): string[] {
+	const candidates = source === undefined ? [] : childrenOf(source).flatMap((child) => [child, ...childrenOf(child)]);
+	const cache = candidates.find((candidate) => CHART_CACHES.has(tagOf(candidate)));
+	if (cache === undefined) return [];
+	if (tagOf(cache) !== "c:multiLvlStrCache") return pointsOf(cache, slide, date1904);
+	const levels = childrenOf(cache)
+		.filter((level) => tagOf(level) === "c:lvl")
+		.map((level) => pointsOf(level, slide, date1904))
+		.reverse();
+	const length = levels.reduce((longest, level) => Math.max(longest, level.length), 0);
+	assertTextChunkBudget(slide.textChunks + levels.length * length);
+	const current: string[] = [];
+	return Array.from({ length }, (_, index) => {
+		levels.forEach((level, depth) => {
+			const value = level[index];
+			if (value !== undefined) {
+				current[depth] = value;
+				current.fill("", depth + 1);
+			} else if (depth === levels.length - 1) current[depth] = "";
+		});
+		return current.filter((part) => part.length > 0).join(" / ");
+	});
+}
+
+function chartTable(header: readonly string[], columns: readonly (readonly string[])[], slide: RenderedSlide): void {
+	const rows = columns.reduce((longest, column) => Math.max(longest, column.length), 0);
+	if (rows === 0) return;
+	assertTextChunkBudget(slide.textChunks + (rows + 1) * header.length);
+	const grid = [header, ...Array.from({ length: rows }, (_, row) => columns.map((column) => column[row] ?? ""))];
+	slide.blocks.push(
+		markdownTable(
+			grid.map((line) => line.map(escapeCell)),
+			header.length,
+			slide,
+		),
+	);
+}
+
+function renderChart(part: ChartPart, slide: RenderedSlide): void {
+	if (part.xml === undefined) throw new Error("chart part is not in the archive");
+	const space = (xml.parse(part.xml) as XmlNode[]).find((node) => tagOf(node) === "c:chartSpace");
+	const chart = childOf(space, "c:chart");
+	if (chart === undefined) throw new Error("chart part has no c:chart element");
+	const date1904 = attributeOf(childOf(space, "c:date1904"), "val") === "1";
+	const title = caption(childOf(chart, "c:title"), slide);
+	if (title.length > 0) slide.blocks.push(`**${title}**`);
+	const plotArea = childOf(chart, "c:plotArea");
+	const plots = plotArea === undefined ? [] : childrenOf(plotArea);
+	const categories = { header: [""], columns: [[]] as string[][] };
+	const scatter = { header: [] as string[], columns: [] as string[][] };
+	for (const axis of plots) {
+		const tag = tagOf(axis);
+		if (!tag.endsWith("Ax")) continue;
+		const axisTitle = caption(childOf(axis, "c:title"), slide);
+		if (tag === "c:catAx" || tag === "c:dateAx") categories.header[0] = axisTitle;
+		else if (axisTitle.length > 0) slide.blocks.push(axisTitle);
+	}
+	for (const series of plots.flatMap((plot) => childrenOf(plot))) {
+		if (tagOf(series) !== "c:ser") continue;
+		const name = caption(childOf(series, "c:tx"), slide);
+		const x = childOf(series, "c:xVal");
+		if (x === undefined) {
+			if (categories.columns[0]?.length === 0) {
+				categories.columns[0] = valuesOf(childOf(series, "c:cat"), slide, date1904);
+			}
+			categories.header.push(name);
+			categories.columns.push(valuesOf(childOf(series, "c:val"), slide, date1904));
+			continue;
+		}
+		scatter.header.push("x", name);
+		scatter.columns.push(valuesOf(x, slide, date1904), valuesOf(childOf(series, "c:yVal"), slide, date1904));
+		const size = childOf(series, "c:bubbleSize");
+		if (size !== undefined) {
+			scatter.header.push("size");
+			scatter.columns.push(valuesOf(size, slide, date1904));
+		}
+	}
+	chartTable(categories.header, categories.columns, slide);
+	chartTable(scatter.header, scatter.columns, slide);
+}
+
+function chartBlocks(reference: XmlNode, slide: SlideState): void {
+	const id = attributeOf(reference, "r:id") ?? "";
+	const part = slide.charts.get(id) ?? { name: id, xml: undefined };
+	const start = slide.blocks.length;
+	const used = slide.textChunks;
+	try {
+		renderChart(part, slide);
+	} catch (error) {
+		slide.blocks.length = start;
+		slide.textChunks = used;
+		slide.warnings.push(`chart ${part.name}: ${error instanceof Error ? error.message : String(error)}`);
+	}
+}
+
+function collectBlocks(nodes: readonly XmlNode[], title: boolean, slide: SlideState): void {
 	for (const node of nodes) {
 		const tag = tagOf(node);
 		if (tag === "a:p") {
@@ -136,6 +306,8 @@ function collectBlocks(nodes: readonly XmlNode[], title: boolean, slide: Rendere
 		} else if (tag === "a:tbl") {
 			const block = table(node, slide);
 			if (block.length > 0) slide.blocks.push(block);
+		} else if (tag === "c:chart") {
+			chartBlocks(node, slide);
 		} else if (tag === "p:sp") {
 			const type = placeholderType(node);
 			if (type !== "sldNum") collectBlocks(nestedOf(node), type === "title" || type === "ctrTitle", slide);
@@ -145,8 +317,13 @@ function collectBlocks(nodes: readonly XmlNode[], title: boolean, slide: Rendere
 	}
 }
 
-export function renderSlide(source: string): RenderedSlide {
-	const slide: RenderedSlide = { blocks: [], textChunks: 0 };
+export function renderSlide(source: string, input: SlideInput = {}): RenderedSlide {
+	const slide: SlideState = {
+		blocks: [],
+		textChunks: input.textChunks ?? 0,
+		warnings: [],
+		charts: input.charts ?? new Map(),
+	};
 	const root = (xml.parse(source) as XmlNode[]).find((node) => childOf(node, "p:cSld") !== undefined);
 	const tree = childOf(childOf(root, "p:cSld"), "p:spTree");
 	if (tree !== undefined) collectBlocks(childrenOf(tree), false, slide);

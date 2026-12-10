@@ -183,7 +183,13 @@ function escapeXml(value: string): string {
 		.replaceAll("'", "&apos;");
 }
 
-type DeckSlide = string | { readonly shapes: string; readonly outside?: string };
+type DeckSlide =
+	| string
+	| {
+			readonly shapes: string;
+			readonly outside?: string;
+			readonly charts?: Readonly<Record<string, string | null>>;
+	  };
 
 /**
  * A PPTX with real slide order. `slides[i]` lives in `ppt/slides/slide{fileNumber}.xml`; `order` lists file
@@ -225,19 +231,31 @@ export async function createDeckPptxFixture(options: {
 	const text = (value: DeckSlide) =>
 		`<p:cSld><p:spTree>${typeof value === "string" ? `<p:sp><p:txBody><a:p><a:r><a:t>${escapeXml(value)}</a:t></a:r></a:p></p:txBody></p:sp>` : value.shapes}</p:spTree></p:cSld>${typeof value === "string" ? "" : (value.outside ?? "")}`;
 	const wrap = (tag: string, value: DeckSlide) =>
-		`<?xml version="1.0" encoding="UTF-8"?><p:${tag} xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${text(value)}</p:${tag}>`;
+		`<?xml version="1.0" encoding="UTF-8"?><p:${tag} xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${text(value)}</p:${tag}>`;
+	const relationshipType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+	let chartCount = 0;
 	for (const [file, value] of Object.entries(options.slides)) {
 		zip.file(`ppt/slides/slide${file}.xml`, wrap("sld", value));
+		const relationships: string[] = [];
 		const note = options.notes?.[Number(file)];
 		if (note !== undefined) {
 			const noteFile = Number(file) + 100;
 			zip.file(`ppt/notesSlides/notesSlide${noteFile}.xml`, wrap("notes", note));
+			relationships.push(
+				`<Relationship Id="rId1" Type="${relationshipType}/notesSlide" Target="../notesSlides/notesSlide${noteFile}.xml"/>`,
+			);
+		}
+		for (const [id, chart] of Object.entries(typeof value === "string" ? {} : (value.charts ?? {}))) {
+			chartCount += 1;
+			if (chart !== null) zip.file(`ppt/charts/chart${chartCount}.xml`, chart);
+			relationships.push(
+				`<Relationship Id="${id}" Type="${relationshipType}/chart" Target="../charts/chart${chartCount}.xml"/>`,
+			);
+		}
+		if (relationships.length > 0) {
 			zip.file(
 				`ppt/slides/_rels/slide${file}.xml.rels`,
-				xml(`<?xml version="1.0" encoding="UTF-8"?>
-				<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-					<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide${noteFile}.xml"/>
-				</Relationships>`),
+				`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationships.join("")}</Relationships>`,
 			);
 		}
 	}

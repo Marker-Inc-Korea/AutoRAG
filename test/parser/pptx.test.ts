@@ -34,6 +34,43 @@ function columnCounts(block: string): number[] {
 	return block.split("\n").map((line) => line.split(/(?<=(?:^|[^\\])(?:\\\\)*)\|/).length - 2);
 }
 
+function chartFrame(id: string): string {
+	return `<p:graphicFrame><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="${id}"/></a:graphicData></a:graphic></p:graphicFrame>`;
+}
+
+function points(values: readonly (string | undefined)[], format?: string): string {
+	const formatCode = format === undefined ? "" : `<c:formatCode>${format}</c:formatCode>`;
+	const list = values.map((value, index) =>
+		value === undefined ? "" : `<c:pt idx="${index}"><c:v>${value}</c:v></c:pt>`,
+	);
+	return `${formatCode}<c:ptCount val="${values.length}"/>${list.join("")}`;
+}
+
+function cached(kind: "str" | "num", values: readonly (string | undefined)[], format?: string): string {
+	return `<c:${kind}Ref><c:f>Sheet1!$A$1</c:f><c:${kind}Cache>${points(values, format)}</c:${kind}Cache></c:${kind}Ref>`;
+}
+
+function series(name: string, data: string): string {
+	return `<c:ser><c:tx>${cached("str", [name])}</c:tx>${data}</c:ser>`;
+}
+
+function chartText(tag: string, text: string): string {
+	return `<c:${tag}><c:title><c:tx><c:rich><a:p><a:r><a:t>${text}</a:t></a:r></a:p></c:rich></c:tx></c:title></c:${tag}>`;
+}
+
+function chartPart(plotArea: string, title = ""): string {
+	const titleXml = title === "" ? "" : chartText("chart", title).slice("<c:chart>".length, -"</c:chart>".length);
+	return `<?xml version="1.0" encoding="UTF-8"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart>${titleXml}<c:plotArea>${plotArea}</c:plotArea></c:chart></c:chartSpace>`;
+}
+
+async function chartLines(plotArea: string): Promise<string[]> {
+	const blocks = await parseDeck({
+		slides: { 1: { shapes: chartFrame("rIdChart"), charts: { rIdChart: chartPart(plotArea) } } },
+		order: [1],
+	});
+	return blocks.markdown.split("\n");
+}
+
 async function parseDeck(options: Parameters<typeof createDeckPptxFixture>[0]) {
 	return new PptxParser().parse({ virtualPath: "/docs/deck.pptx", bytes: await createDeckPptxFixture(options) });
 }
@@ -258,6 +295,147 @@ describe("PptxParser slide structure", () => {
 		await expect(
 			parseDeck({ slides: { 1: padded("one", 10_000_000), 2: padded("two", 10_000_001) }, order: [1, 2] }),
 		).rejects.toBeInstanceOf(ParseError);
+	});
+
+	it("puts a chart's title, axis titles, series names, categories and values at the chart's place", async () => {
+		const sales = `<c:cat>${cached("str", ["Q1", "Q2"])}</c:cat><c:val>${cached("num", ["412", "455"])}</c:val>`;
+		const profit = `<c:cat>${cached("str", ["Q1", "Q2"])}</c:cat><c:val>${cached("num", ["31", "38"])}</c:val>`;
+		const plotArea = `<c:barChart>${series("Sales", sales)}${series("Profit", profit)}</c:barChart>${chartText("catAx", "Quarter")}${chartText("valAx", "KRW")}`;
+		const parsed = await parseDeck({
+			slides: {
+				1: {
+					shapes: shape(paragraph(["before"])) + chartFrame("rIdChart") + shape(paragraph(["after"])),
+					charts: { rIdChart: chartPart(plotArea, "Results") },
+				},
+			},
+			order: [1],
+		});
+		expect(parsed.markdown.split("\n\n")).toEqual([
+			"before",
+			"**Results**",
+			"KRW",
+			"| Quarter | Sales | Profit |\n| --- | --- | --- |\n| Q1 | 412 | 31 |\n| Q2 | 455 | 38 |",
+			"after",
+		]);
+		expect(parsed.diagnostics).toBeUndefined();
+	});
+
+	it("gives a slide that holds only a chart its page", async () => {
+		const data = `<c:cat>${cached("str", ["a"])}</c:cat><c:val>${cached("num", ["1"])}</c:val>`;
+		const parsed = await parseDeck({
+			slides: {
+				1: "text slide",
+				2: {
+					shapes: chartFrame("rIdChart"),
+					charts: { rIdChart: chartPart(`<c:pieChart>${series("s", data)}</c:pieChart>`) },
+				},
+			},
+			order: [1, 2],
+		});
+		expect(parsed.pages?.spans.map((span) => span.page)).toEqual([1, 2]);
+	});
+
+	it("shows chart numbers in their number format and leaves a missing point empty", async () => {
+		const data = `<c:cat>${cached("num", ["45930", "45931", "45932"], "yyyy-mm-dd")}</c:cat><c:val>${cached("num", ["0.105", undefined, "2.2999999999999998"], "0.0%")}</c:val>`;
+		const plain = `<c:val>${cached("num", ["2.2999999999999998", "7", "1e3"], "General")}</c:val>`;
+		expect(await chartLines(`<c:lineChart>${series("rate", data)}${series("plain", plain)}</c:lineChart>`)).toEqual([
+			"|  | rate | plain |",
+			"| --- | --- | --- |",
+			"| 2025-09-30 | 10.5% | 2.3 |",
+			"| 2025-10-01 |  | 7 |",
+			"| 2025-10-02 | 230.0% | 1000 |",
+		]);
+	});
+
+	it("reads scatter and bubble series as x, y and size columns from literal data", async () => {
+		const literal = (values: readonly string[]) => `<c:numLit>${points(values)}</c:numLit>`;
+		const pairs = `<c:xVal>${literal(["1", "2"])}</c:xVal><c:yVal>${literal(["10", "20"])}</c:yVal>`;
+		const sized = `${pairs}<c:bubbleSize>${literal(["5", "6"])}</c:bubbleSize>`;
+		expect(
+			await chartLines(
+				`<c:scatterChart>${series("A", pairs)}</c:scatterChart><c:bubbleChart>${series("B", sized)}</c:bubbleChart>`,
+			),
+		).toEqual([
+			"| x | A | x | B | size |",
+			"| --- | --- | --- | --- | --- |",
+			"| 1 | 10 | 1 | 10 | 5 |",
+			"| 2 | 20 | 2 | 20 | 6 |",
+		]);
+	});
+
+	it("joins the levels of a multi-level category from the outer level in", async () => {
+		const level = (values: readonly (string | undefined)[]) => `<c:lvl>${points(values)}</c:lvl>`;
+		const categories = `<c:cat><c:multiLvlStrRef><c:f>Sheet1!$A$1</c:f><c:multiLvlStrCache><c:ptCount val="4"/>${level(["SF", "LA", "NY", "Albany"])}${level(["CA", undefined, "NY", undefined])}</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>`;
+		const lines = await chartLines(
+			`<c:barChart>${series("s", `${categories}<c:val>${cached("num", ["1", "2", "3", "4"])}</c:val>`)}</c:barChart>`,
+		);
+		expect(lines.slice(2)).toEqual(["| CA / SF | 1 |", "| CA / LA | 2 |", "| NY / NY | 3 |", "| NY / Albany | 4 |"]);
+	});
+
+	it("drops the inner levels of a multi-level category when an outer level changes", async () => {
+		const level = (values: readonly (string | undefined)[]) => `<c:lvl>${points(values)}</c:lvl>`;
+		const levels =
+			level(["SF", "LA", "London"]) + level(["CA", undefined, undefined]) + level(["US", undefined, "UK"]);
+		const categories = `<c:cat><c:multiLvlStrRef><c:multiLvlStrCache>${levels}</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>`;
+		const lines = await chartLines(
+			`<c:barChart>${series("s", `${categories}<c:val>${cached("num", ["1", "2", "3"])}</c:val>`)}</c:barChart>`,
+		);
+		expect(lines.slice(2)).toEqual(["| US / CA / SF | 1 |", "| US / CA / LA | 2 |", "| UK / London | 3 |"]);
+	});
+
+	it("keeps the rest of the deck and reports a warning when a chart is missing, broken or over budget", async () => {
+		const good = `<c:cat>${cached("str", ["a"])}</c:cat><c:val>${cached("num", ["1"])}</c:val>`;
+		const literal = (list: string) =>
+			chartPart(
+				`<c:barChart>${series("s", `<c:val><c:numLit>${list}</c:numLit></c:val>`)}</c:barChart>`,
+				"dropped title",
+			);
+		const point = (index: number) => `<c:pt idx="${index}"><c:v>0.1</c:v></c:pt>`;
+		const parsed = await parseDeck({
+			slides: {
+				1: {
+					shapes:
+						shape(paragraph(["before"])) +
+						chartFrame("rIdMissing") +
+						chartFrame("rIdBroken") +
+						chartFrame("rIdSparse") +
+						chartFrame("rIdBeyondArray") +
+						chartFrame("rIdRepeated") +
+						chartFrame("rIdUnknown") +
+						chartFrame("rIdGood") +
+						shape(paragraph(["after"])),
+					charts: {
+						rIdMissing: null,
+						rIdBroken: "not a chart part",
+						rIdSparse: literal(point(30_000)),
+						rIdBeyondArray: literal(point(4_294_967_295)),
+						rIdRepeated: literal(point(0).repeat(25_000)),
+						rIdGood: chartPart(`<c:barChart>${series("s", good)}</c:barChart>`),
+					},
+				},
+				2: "next slide",
+			},
+			order: [1, 2],
+		});
+		expect(parsed.markdown.split("\n\n")).toEqual([
+			"before",
+			"|  | s |\n| --- | --- |\n| a | 1 |",
+			"after",
+			"next slide",
+		]);
+		expect(parsed.diagnostics?.map((diagnostic) => [diagnostic.code, diagnostic.severity])).toEqual(
+			Array.from({ length: 6 }, () => ["parser-warning", "warning"]),
+		);
+	});
+
+	it("reads chart parts under the same byte cap as the slides", async () => {
+		const padded = (bytes: number) => ({
+			shapes: chartFrame("rIdChart"),
+			outside: `<p:extLst><p:ext>${"x".repeat(10_000_000)}</p:ext></p:extLst>`,
+			charts: { rIdChart: "x".repeat(bytes) },
+		});
+		expect((await parseDeck({ slides: { 1: padded(1_000) }, order: [1] })).diagnostics).toHaveLength(1);
+		await expect(parseDeck({ slides: { 1: padded(10_000_001) }, order: [1] })).rejects.toBeInstanceOf(ParseError);
 	});
 
 	it("re-parses mirrors written by the text-node reader", () => {

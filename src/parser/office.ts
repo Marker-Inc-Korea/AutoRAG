@@ -3,7 +3,7 @@ import { ParseError } from "./errors.ts";
 import { joinPages, type PageMarkdownInput } from "./pages.ts";
 import { renderSlide } from "./pptx-render.ts";
 import { normalizeMarkdown } from "./text.ts";
-import { type ParseInput, type ParseOutput, Parser } from "./types.ts";
+import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
 import { assertTextChunkBudget, readZipXmlFiles, readZipXmlText } from "./xml-text.ts";
 
 const xml = new XMLParser({ ignoreAttributes: false, parseTagValue: false, trimValues: true });
@@ -12,12 +12,19 @@ const PRESENTATION_PART =
 	/^ppt\/(?:presentation\.xml|_rels\/presentation\.xml\.rels|slides\/_rels\/slide\d+\.xml\.rels)$/;
 const SLIDE_PART = /^ppt\/slides\/slide\d+\.xml$/;
 const SLIDE_AND_NOTES = /^ppt\/(?:slides\/slide\d+|notesSlides\/notesSlide\d+)\.xml$/;
+const SLIDE_NOTES_AND_CHARTS = /^ppt\/(?:slides\/slide\d+|notesSlides\/notesSlide\d+|charts\/chart\d+)\.xml$/;
 const MAX_STRUCTURE_PARTS = 2_200;
 const MAX_SLIDE_XML_BYTES = 20_000_000;
 
 interface Relationship {
 	readonly type: string;
 	readonly target: string;
+}
+
+interface OrderedSlide {
+	readonly slide: string;
+	readonly notes?: string;
+	readonly charts: ReadonlyMap<string, string>;
 }
 
 function asArray<T>(value: T | readonly T[] | undefined): readonly T[] {
@@ -53,9 +60,7 @@ function relationships(source: string | undefined, dir: string): ReadonlyMap<str
 	return map;
 }
 
-async function slideOrder(
-	bytes: Uint8Array,
-): Promise<readonly { readonly slide: string; readonly notes?: string }[] | undefined> {
+async function slideOrder(bytes: Uint8Array): Promise<readonly OrderedSlide[] | undefined> {
 	const parts = new Map(
 		(await readZipXmlFiles(bytes, PRESENTATION_PART, { maxFiles: MAX_STRUCTURE_PARTS })).map((part) => [
 			part.name,
@@ -70,7 +75,7 @@ async function slideOrder(
 		| Record<string, unknown>
 		| undefined;
 	const list = (body?.["p:sldIdLst"] ?? body?.sldIdLst) as Record<string, unknown> | undefined;
-	const ordered: { slide: string; notes?: string }[] = [];
+	const ordered: OrderedSlide[] = [];
 	for (const entry of asArray(list?.["p:sldId"] ?? list?.sldId)) {
 		const id = attribute(entry, "r:id");
 		const slide = id === undefined ? undefined : rels.get(id)?.target;
@@ -80,7 +85,10 @@ async function slideOrder(
 			"ppt/slides",
 		);
 		const notes = [...slideRels.values()].find((rel) => rel.type.endsWith("/notesSlide"))?.target;
-		ordered.push({ slide, ...(notes === undefined ? {} : { notes }) });
+		const charts = new Map(
+			[...slideRels].filter(([, rel]) => rel.type.endsWith("/chart")).map(([relId, rel]) => [relId, rel.target]),
+		);
+		ordered.push({ slide, charts, ...(notes === undefined ? {} : { notes }) });
 	}
 	return ordered.length === 0 ? undefined : ordered;
 }
@@ -100,31 +108,42 @@ export class PptxParser extends Parser {
 			}
 			const sources = new Map(
 				(
-					await readZipXmlFiles(input.bytes, SLIDE_AND_NOTES, {
+					await readZipXmlFiles(input.bytes, SLIDE_NOTES_AND_CHARTS, {
 						maxFiles: MAX_STRUCTURE_PARTS,
 						maxBytes: MAX_SLIDE_XML_BYTES,
 					})
 				).map((part) => [part.name, part.xml]),
 			);
 			const slides: PageMarkdownInput[] = [];
+			const diagnostics: ParseDiagnostic[] = [];
 			let textChunks = 0;
-			for (const { slide, notes } of order) {
+			for (const { slide, notes, charts } of order) {
 				const source = sources.get(slide);
 				if (source === undefined) continue;
+				const page = slides.length + 1;
 				const blocks: string[] = [];
+				const chartParts = new Map([...charts].map(([id, name]) => [id, { name, xml: sources.get(name) }]));
 				for (const part of [source, notes === undefined ? undefined : sources.get(notes)]) {
 					if (part === undefined) continue;
-					const rendered = renderSlide(part);
-					textChunks += rendered.textChunks;
+					const rendered = renderSlide(part, { textChunks, ...(part === source ? { charts: chartParts } : {}) });
+					textChunks = rendered.textChunks;
 					assertTextChunkBudget(textChunks);
 					blocks.push(...rendered.blocks);
+					for (const warning of rendered.warnings) {
+						diagnostics.push({
+							code: "parser-warning",
+							severity: "warning",
+							message: `slide ${page}: ${warning}`,
+						});
+					}
 				}
-				slides.push({ page: slides.length + 1, markdown: normalizeMarkdown(blocks.join("\n\n")) });
+				slides.push({ page, markdown: normalizeMarkdown(blocks.join("\n\n")) });
 			}
 			const joined = joinPages(slides, "layout", slides.length);
 			return {
 				markdown: joined.markdown,
 				metadata: { parser: this.name },
+				...(diagnostics.length === 0 ? {} : { diagnostics }),
 				...(joined.pages === undefined ? {} : { pages: joined.pages }),
 			};
 		} catch (cause) {
