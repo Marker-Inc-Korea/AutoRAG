@@ -76,35 +76,44 @@ try {
 	const folderGrep = () =>
 		executeMcpGrep(lite, { pattern: "BENCH-", path: docs, literal: true, limit: 1000 }, false, []);
 
-	console.log(`documents: ${totalDocs} (${FORMATS.join(", ")}), rounds per row: ${rounds}`);
+	console.log(`documents: ${totalDocs} (${FORMATS.join(", ")}), repeat rounds per row: ${rounds}`);
 	console.log("\nfolder grep, by number of documents changed since the refresh");
-	console.log("changed | median ms | matches");
+	console.log("changed | first ms | repeat median ms | matches");
 	let revision = 0;
 	for (const changedCount of [0, Math.ceil(totalDocs / 4), Math.ceil(totalDocs / 2), totalDocs]) {
 		revision += 1;
 		for (let index = 0; index < changedCount; index += 1)
 			writeFileSync(pathOf(index), await bytesOf(index, revision));
-		const samples: number[] = [];
 		let matches = 0;
-		for (let round = 0; round < rounds; round += 1) {
-			samples.push(
-				await timed(async () => {
-					const response = await folderGrep();
-					matches = response.ok ? response.matchCount : -1;
-				}),
-			);
-		}
-		console.log(`${String(changedCount).padStart(7)} | ${median(samples).toFixed(1).padStart(9)} | ${matches}`);
+		const run = async (): Promise<void> => {
+			const response = await folderGrep();
+			matches = response.ok ? response.matchCount : -1;
+		};
+		const first = await timed(run);
+		const repeats: number[] = [];
+		for (let round = 0; round < rounds; round += 1) repeats.push(await timed(run));
+		console.log(
+			`${String(changedCount).padStart(7)} | ${first.toFixed(1).padStart(8)} | ${median(repeats).toFixed(1).padStart(16)} | ${matches}`,
+		);
 	}
 
-	console.log("\nread of one changed document, by format");
+	console.log("\nread of one document right after it changed, by format");
 	console.log("format | median ms");
 	for (const format of FORMATS) {
 		const index = FORMATS.indexOf(format);
 		const samples: number[] = [];
 		for (let round = 0; round < rounds; round += 1) {
-			lite.getChangedSources().release();
-			samples.push(await timed(() => executeMcpRead(lite, { path: pathOf(index) })));
+			revision += 1;
+			writeFileSync(pathOf(index), await bytesOf(index, revision));
+			let content = "";
+			samples.push(
+				await timed(async () => {
+					const response = await executeMcpRead(lite, { path: pathOf(index) });
+					content = response.ok ? response.content : "";
+				}),
+			);
+			if (!content.includes(`BENCH-${index}-R${revision}`))
+				throw new Error(`${format} read did not return revision ${revision}`);
 		}
 		console.log(`${format.padEnd(6)} | ${median(samples).toFixed(1).padStart(9)}`);
 	}
