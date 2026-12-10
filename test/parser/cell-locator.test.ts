@@ -99,6 +99,17 @@ describe("locateCell periods", () => {
 		line(144, ["Net sales", 80], ["$", 160], ["102,466", 190], ["$", 230], ["94,930", 260]),
 		line(158, ["Operating loss", 80], ["(321)", 190], ["(12.3)", 260]),
 	);
+	const monthNames = page(
+		line(112, ["Sep 2026", 190], ["Oct 2026", 260]),
+		row(130, "Basic income per share", "2.14", "2.89"),
+		row(144, "Diluted income per share", "2.12", "2.87"),
+		row(158, "M3", "17764", "17800"),
+		row(172, "Rest of M3", "1223", "1240"),
+		row(186, "Assets", "480", "500"),
+		row(200, "Rent assets", "70", "75"),
+	);
+	const outlined = page(YEARS, row(130, "I.숙박·음식", "6.7", "7.1"), row(144, "전체 일자리", "20", "22"));
+	const basic = ["Basic income per share"];
 	const temp = ["임시근로자"];
 	const ended = "Three Months Ended September";
 	cases(MONTHS_UNDER_YEARS, [
@@ -166,6 +177,29 @@ describe("locateCell periods", () => {
 		],
 		["refuses that sub-column's value otherwise", "2026년 9월 임시근로자는?", "-81", temp, NO],
 		["refuses another year", "2025년 9월 임시근로자는?", "4,912", temp, NO],
+	]);
+	cases(monthNames, [
+		[
+			"reads a month name before a year",
+			"Basic income per share, October 2026?",
+			"2.89",
+			basic,
+			`Oct 2026 | ${basic}`,
+		],
+		["refuses another month name", "Basic income per share, September 2026?", "2.89", basic, NO, ["Oct 2026"]],
+		[
+			"refuses a row when the question words name another",
+			`${basic}, October 2026?`,
+			"2.87",
+			["Diluted income per share"],
+			NO,
+		],
+		["takes the row that prints nothing more", "Level of M3, October 2026?", "17800", ["M3"], "Oct 2026 | M3"],
+		["refuses the row that prints more", "Level of M3, October 2026?", "1240", ["M3"], NO],
+		["matches a Latin word whole", "Current assets, October 2026?", "500", ["Assets"], "Oct 2026 | Assets"],
+	]);
+	cases(outlined, [
+		["drops an outline mark", "2026년 숙박·음식 일자리는?", "7.1", ["숙박·음식"], "2026년 | I.숙박·음식"],
 	]);
 	cases(statement, [
 		[

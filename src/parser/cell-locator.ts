@@ -384,6 +384,7 @@ function verifyCell(
 		readonly stated: Periods;
 		readonly question: string;
 		readonly orphans: readonly string[];
+		readonly worded?: boolean;
 	},
 	em: number,
 ): CellLabels | undefined {
@@ -391,7 +392,10 @@ function verifyCell(
 	const rowLabel = `${label.outer} ${label.own}`.trim();
 	const columnLabel = column.chain.join(" ");
 	const rowPeriods = parsePeriods(rowLabel);
-	const named = (text: string) => ask.identifiers.some((identifier) => mentions(text, identifier));
+	const named = (text: string) =>
+		ask.worded
+			? questionWords(ask.question, text).printed.length > 0
+			: ask.identifiers.some((identifier) => mentions(text, identifier));
 	const ownLine = lineText(labelPhrases(lines[at]!));
 	const otherRows = lines
 		.slice(table.first, table.last + 1)
@@ -464,7 +468,7 @@ export function locateCell(page: PageWords, proposal: CellProposal, question: st
 		.filter((table) => table.columns.every((column) => column.chain.length === 0))
 		.flatMap((table) => lines.slice(table.first, table.last + 1))
 		.map((line) => foldLabel(labelPhrases(line).at(-1)?.text ?? ""));
-	const ask = { identifiers, stated: statedPeriods(question, proposal.periods), question, orphans };
+	const ask = { identifiers, stated: statedPeriods(question, proposal.periods), question, orphans, worded: false };
 	const collect = (asked: typeof ask) => {
 		const cells: Candidate[] = [];
 		lines.forEach((line, at) => {
@@ -484,7 +488,10 @@ export function locateCell(page: PageWords, proposal: CellProposal, question: st
 	const candidates = collect(ask);
 	const printedNames = identifiers.filter((name) => foldLabel(question).includes(name));
 	const rivals = [...candidates, ...collect({ ...ask, identifiers: printedNames })];
-	const [only] = candidates.filter((cell) => !rivals.some((other) => fitsQuestionLess(cell.words, other.words)));
+	const worded = collect({ ...ask, identifiers: [], worded: true });
+	const [only] = candidates.filter(
+		(cell) => ![...rivals, ...worded].some((other) => fitsQuestionLess(cell.words, other.words)),
+	);
 	const names = proposal.identifiers.join(", ");
 	if (!only) {
 		return { found: false, reason: "cell-unverified", detail: `no cell carries ${names} and the question's period` };

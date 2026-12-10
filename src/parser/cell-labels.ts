@@ -8,7 +8,10 @@ export const EMPTY_CELL = "-";
 const PERIOD_KINDS = ["years", "months", "quarters"] as const;
 const PARENTHETICAL = /\([^)]*\)/g;
 const MONTH_NAMES = "janfebmaraprmayjunjulaugsepoctnovdec";
-const DAY = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b|월\s*(\d{1,2})\s*일/g;
+const MONTH =
+	"\\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?\\.?\\s+";
+const DAY = new RegExp(`${MONTH.replace("(jan", "(?:jan")}(\\d{1,2})\\b|월\\s*(\\d{1,2})\\s*일`, "g");
+const FUNCTION_WORD = /^(an|and|as|at|by|for|from|in|of|on|or|the|to|with)$/;
 const RANGE = /(?:19|20)?(\d{2})년?\s*(?:→|->)\s*'?(?:19|20)?(\d{2})/g;
 
 function foldSpelling(text: string): string {
@@ -46,7 +49,10 @@ export function parsePeriods(text: string): Periods {
 			full ? Number(full) : Number(short) + (Number(short) < 50 ? 2000 : 1900),
 		),
 		months: collect(
-			/(?<!\d)(1[0-2]|0?[1-9])\s*월|(?:19|20)\d{2}\s*\.\s*(1[0-2]|0?[1-9])(?!\d|\.\d)|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b/g,
+			new RegExp(
+				`(?<!\\d)(1[0-2]|0?[1-9])\\s*월|(?:19|20)\\d{2}\\s*\\.\\s*(1[0-2]|0?[1-9])(?!\\d|\\.\\d)|${MONTH}(?:\\d{1,2}|(?:19|20)\\d{2})\\b`,
+				"g",
+			),
 			([, korean, dotted, english]) => (english ? MONTH_NAMES.indexOf(english) / 3 + 1 : Number(korean ?? dotted)),
 		),
 		quarters: collect(/(?<!\d)([1-4])\s*(?:\/\s*4|분기)|(?<![a-z])q\s*([1-4])(?!\d)/g, ([, korean, latin]) =>
@@ -80,8 +86,8 @@ export function labelWords(label: string): string[] {
 	return label
 		.replace(/(?<!\S)([가-힣])\s+(?=[가-힣](?!\S))/g, "$1")
 		.split(/\s+/)
-		.map(foldLabel)
-		.filter((word) => /[\p{L}\p{N}]{2}/u.test(word));
+		.map((word) => foldLabel(word).replace(/^(?:[a-z]|\d{1,2})\.(?=\p{L})/u, ""))
+		.filter((word) => /[\p{L}\p{N}]{2}/u.test(word) && !FUNCTION_WORD.test(word));
 }
 
 function isUndated(text: string): boolean {
@@ -96,10 +102,9 @@ export interface QuestionWords {
 export function questionWords(question: string, label: string): QuestionWords {
 	const asked = foldLabel(question);
 	const words = labelWords(label).filter(isUndated);
-	return {
-		printed: words.filter((word) => asked.includes(word)),
-		unprinted: words.filter((word) => !asked.includes(word)),
-	};
+	const prints = (word: string) =>
+		/^[a-z]/.test(word) ? wholeWords(word).test(foldSpelling(question)) : asked.includes(word);
+	return { printed: words.filter(prints), unprinted: words.filter((word) => !prints(word)) };
 }
 
 function isSubset(part: readonly string[], whole: readonly string[]): boolean {
