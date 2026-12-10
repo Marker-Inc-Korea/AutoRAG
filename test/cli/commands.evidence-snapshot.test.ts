@@ -223,6 +223,11 @@ describe("autorag evidence --snapshot", () => {
 		});
 	});
 
+	it("reports the value as the page prints it, not as the model wrote it", async () => {
+		const { view } = await run(fakeTools({ answer: { ...ANSWER, value: "63.4%" } }));
+		expect(view.snapshot).toMatchObject({ status: "written", value: "63.4" });
+	});
+
 	it("refuses a cell from another year than the saved query asks for", async () => {
 		writeSession("2025년 9월 첫째아 구성비는?");
 		const { view } = await run(fakeTools());

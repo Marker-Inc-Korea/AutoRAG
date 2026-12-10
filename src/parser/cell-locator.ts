@@ -31,6 +31,7 @@ export interface LocatedCell {
 	readonly table: PagePointBox;
 	readonly rowLabel: string;
 	readonly columnLabel: string;
+	readonly value: string;
 }
 
 export type CellLocation =
@@ -68,6 +69,15 @@ interface Table {
 type HeaderSpan = [from: number, to: number];
 
 type CellLabels = Pick<LocatedCell, "rowLabel" | "columnLabel">;
+
+interface Candidate {
+	readonly table: Table;
+	readonly at: number;
+	readonly column: Column;
+	readonly phrase: Phrase;
+	readonly labels: CellLabels;
+	readonly printed: readonly string[];
+}
 
 const MAX_ROW_GAP_EM = 3.5;
 
@@ -404,34 +414,29 @@ export function locateCell(page: PageWords, proposal: CellProposal, question: st
 	const em = estimateEm(page.words);
 	const lines = toLines(page.words, em);
 	const tables: Table[] = [];
-	const named: { box: () => ReturnType<typeof boxCell>; labels: CellLabels; number: string; printed: string[] }[] = [];
+	const candidates: Candidate[] = [];
 	lines.forEach((line, at) => {
 		if (line.dataStart < 0) return;
-		let table = tables.find((known) => known.first <= at && at <= known.last);
-		if (!table) {
-			table = readTable(lines, at, em);
-			tables.push(table);
-		}
-		const body = table;
-		for (const { number, x0, x1 } of line.phrases.slice(line.dataStart)) {
-			const column = body.columns.find((each) => x0 < each.x1 && each.x0 < x1);
-			const labels = number !== undefined && column && verifyCell(lines, body, at, column, ask, em);
+		const table = tables.find((known) => known.first <= at && at <= known.last) ?? readTable(lines, at, em);
+		if (!tables.includes(table)) tables.push(table);
+		for (const phrase of line.phrases.slice(line.dataStart)) {
+			const column = table.columns.find((each) => phrase.x0 < each.x1 && each.x0 < phrase.x1);
+			const labels = phrase.number !== undefined && column && verifyCell(lines, table, at, column, ask, em);
 			if (!labels || !column) continue;
 			const printed = printedWords(question, `${labels.rowLabel} ${labels.columnLabel}`);
-			named.push({ box: () => boxCell(lines, body, at, column, em), labels, number, printed });
+			candidates.push({ table, at, column, phrase, labels, printed });
 		}
 	});
-	const asked = named.filter(
-		(cell) =>
-			!named.some(
-				(other) =>
-					other.printed.length > cell.printed.length && cell.printed.every((word) => other.printed.includes(word)),
-			),
-	);
-	const [only] = asked;
-	if (asked.length > 1) return { found: false, reason: "ambiguous-cells" };
-	if (!only || only.number === EMPTY_CELL || only.number !== parseCellNumber(proposal.value)) {
+	const outprinted = (cell: Candidate) =>
+		candidates.some(
+			(other) =>
+				other.printed.length > cell.printed.length && cell.printed.every((word) => other.printed.includes(word)),
+		);
+	const [only, ...others] = candidates.filter((cell) => !outprinted(cell));
+	if (others.length > 0) return { found: false, reason: "ambiguous-cells" };
+	if (!only || only.phrase.number === EMPTY_CELL || only.phrase.number !== parseCellNumber(proposal.value)) {
 		return { found: false, reason: "cell-unverified" };
 	}
-	return { found: true, ...only.box(), ...only.labels };
+	const boxes = boxCell(lines, only.table, only.at, only.column, em);
+	return { found: true, ...boxes, ...only.labels, value: only.phrase.text };
 }

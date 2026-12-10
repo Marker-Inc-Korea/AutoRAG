@@ -38,6 +38,7 @@ describe("locateCell", () => {
 			table: { x0: 65, y0: 50, x1: 480, y1: 154 },
 			rowLabel: "첫째아",
 			columnLabel: "2026년p 9월",
+			value: "63.4",
 		});
 	});
 
