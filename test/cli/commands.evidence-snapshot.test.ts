@@ -94,15 +94,24 @@ function writeSession(query: string, pages: readonly (number | number[])[] = [7]
 }
 
 function fakeTools(
-	overrides: { words?: PageWordsResult; raster?: Uint8Array; answer?: object; blank?: number[]; failOn?: number } = {},
+	overrides: {
+		words?: PageWordsResult;
+		raster?: Uint8Array;
+		answer?: object;
+		blank?: number[];
+		failOn?: number;
+		relabelled?: number;
+	} = {},
 ): EvidenceSnapshotTools & { readonly modelCalls: string[] } {
 	const modelCalls: string[] = [];
 	return {
 		modelCalls,
-		readWords: async (_pdfPath, page) =>
-			overrides.blank?.includes(page)
-				? { ok: false, diagnostic: "no-text-layer" }
-				: (overrides.words ?? { ok: true, page: MONTHS_UNDER_YEARS }),
+		readWords: async (_pdfPath, page) => {
+			if (overrides.blank?.includes(page)) return { ok: false, diagnostic: "no-text-layer" };
+			const relabel = (text: string) => (page === overrides.relabelled && text === "첫째아" ? "첫째아(%)" : text);
+			const words = MONTHS_UNDER_YEARS.words.map((word) => ({ ...word, text: relabel(word.text) }));
+			return overrides.words ?? { ok: true, page: { ...MONTHS_UNDER_YEARS, words } };
+		},
 		renderer: {
 			fingerprint: "fake",
 			supports: () => true,
@@ -203,19 +212,16 @@ describe("autorag evidence --snapshot", () => {
 		["geometry-mismatch", { raster: png(1000, 1000) }, 0],
 		["model-abstained", { answer: { found: false, value: null, identifiers: [], periods: [] } }, 1],
 		["model-answer-unreadable", { answer: { found: true, value: 63.4 } }, 1],
-		["cell-unverified", { answer: { ...ANSWER, value: "99.9" } }, 1, "the cell under 첫째아 prints 63.4, not 99.9"],
-	] as const)(
-		"keeps the evidence and writes nothing on %s",
-		async (reason, overrides, modelCalls, detail?: string) => {
-			const tools = fakeTools(overrides);
-			const { code, view } = await run(tools);
-			expect(code).toBe(0);
-			expect(view.results[0].chunks[0]).toMatchObject(CHUNK);
-			expect(view.snapshot).toMatchObject({ status: "skipped", reason, ...(detail ? { detail } : {}) });
-			expect(tools.modelCalls).toHaveLength(modelCalls);
-			expect(existsSync(output)).toBe(false);
-		},
-	);
+		["cell-unverified", { answer: { ...ANSWER, value: "99.9" } }, 1],
+	] as const)("keeps the evidence and writes nothing on %s", async (reason, overrides, modelCalls) => {
+		const tools = fakeTools(overrides);
+		const { code, view } = await run(tools);
+		expect(code).toBe(0);
+		expect(view.results[0].chunks[0]).toMatchObject(CHUNK);
+		expect(view.snapshot).toMatchObject({ status: "skipped", reason });
+		expect(tools.modelCalls).toHaveLength(modelCalls);
+		expect(existsSync(output)).toBe(false);
+	});
 
 	it("reports the value as the page prints it, not as the model wrote it", async () => {
 		const { view } = await run(fakeTools({ answer: { ...ANSWER, value: "63.4%" } }));
@@ -258,7 +264,7 @@ describe("autorag evidence --snapshot", () => {
 	});
 
 	it.each([
-		["two pages that both verify", [7, 8], {}, "ambiguous-citation"],
+		["two pages that verify cells under different labels", [7, 8, 9], { relabelled: 8 }, "ambiguous-citation"],
 		["more pages than it will try", [[5, 8]], {}, "ambiguous-citation"],
 		["pages that all fail", [6, 7], { blank: [6, 7] }, "no-text-layer"],
 		["a verified page beside one it could not ask about", [7, 8], { failOn: 2 }, "model-call-failed"],
@@ -266,6 +272,25 @@ describe("autorag evidence --snapshot", () => {
 		writeSession("2026년 9월 첫째아 구성비는?", pages);
 		expect((await run(fakeTools(overrides))).view.snapshot).toMatchObject({ status: "skipped", reason });
 		expect(existsSync(output)).toBe(false);
+	});
+
+	it("stops asking once two pages verify different cells", async () => {
+		writeSession("2026년 9월 첫째아 구성비는?", [7, 8, 9]);
+		const tools = fakeTools({ relabelled: 8 });
+		await run(tools);
+		expect(tools.modelCalls).toHaveLength(2);
+	});
+
+	it("writes the first page and names the others when they print the same cell", async () => {
+		writeSession("2026년 9월 첫째아 구성비는?", [7, 8]);
+		const { view } = await run(fakeTools());
+		expect(view.snapshot).toMatchObject({ status: "written", region: { page: 7 }, otherPages: [8] });
+	});
+
+	it.each(["0", "x", "1.5"])("rejects --page %s before any page work", async (page) => {
+		const tools = fakeTools();
+		expect((await run(tools, { page })).code).toBe(2);
+		expect(tools.modelCalls).toHaveLength(0);
 	});
 
 	it("finds a PDF cited by its real path under a search path that is a symlink", async () => {

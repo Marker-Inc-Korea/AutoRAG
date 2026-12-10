@@ -33,7 +33,10 @@ interface EvidenceView {
 }
 
 type SnapshotView =
-	| ({ readonly status: "written"; readonly path: string } & Omit<CellSnapshot, "svg">)
+	| ({ readonly status: "written"; readonly path: string; readonly otherPages?: readonly number[] } & Omit<
+			CellSnapshot,
+			"svg"
+	  >)
 	| { readonly status: "skipped"; readonly reason: string; readonly detail?: string };
 
 export interface EvidenceSnapshotTools extends Omit<CellSnapshotTools, "propose"> {
@@ -146,14 +149,17 @@ async function writeSnapshot(
 	};
 	const verified: (CellSnapshot & { page: number })[] = [];
 	const refused: { page: number; reason: string; detail?: string }[] = [];
+	const differ = () =>
+		new Set(verified.map((cell) => JSON.stringify([cell.value, cell.rowLabel, cell.columnLabel]))).size > 1;
 	for (const { source, page, pdfPath = "" } of candidates) {
+		if (differ()) break;
 		const request = { pdfPath, virtualPath: source, pageNumber: page, question };
 		const snapshot = await snapshotCitedCell(request, snapshotTools);
 		if (snapshot.ok) verified.push({ ...snapshot, page });
 		else refused.push({ page, reason: snapshot.diagnostic, detail: snapshot.detail });
 	}
 	const [only, ...others] = verified;
-	if (others.length > 0) {
+	if (differ()) {
 		return skipped("ambiguous-citation", `pages ${pages(verified)} each verify a cell; choose one with --page <n>`);
 	}
 	const unchecked = refused.find((each) => UNCHECKED_REASONS.has(each.reason));
@@ -167,7 +173,8 @@ async function writeSnapshot(
 	if (!only) return skipped("snapshot-failed");
 	await writeFile(output, only.svg, { flag: overwrite ? "w" : "wx" });
 	const { region, value, rowLabel, columnLabel } = only;
-	return { status: "written", path: output, region, value, rowLabel, columnLabel };
+	const otherPages = others.length > 0 ? { otherPages: others.map((each) => each.page) } : {};
+	return { status: "written", path: output, region, value, rowLabel, columnLabel, ...otherPages };
 }
 
 function renderEvidence(view: ReturnType<typeof evidenceFor> & { snapshot?: SnapshotView }, json: boolean): string {
@@ -190,8 +197,9 @@ function renderEvidence(view: ReturnType<typeof evidenceFor> & { snapshot?: Snap
 		}
 	}
 	if (view.snapshot?.status === "written") {
-		const { path, columnLabel, rowLabel, value } = view.snapshot;
+		const { path, columnLabel, rowLabel, value, otherPages = [] } = view.snapshot;
 		lines.push(`snapshot: ${path}`, `  cell: ${columnLabel} · ${rowLabel} · ${value}`);
+		if (otherPages.length > 0) lines.push(`  same cell on page: ${otherPages.join(", ")}`);
 	} else if (view.snapshot) {
 		const { reason, detail } = view.snapshot;
 		lines.push(`snapshot: not written (${reason})`, ...(detail !== undefined ? [`  detail: ${detail}`] : []));
@@ -201,7 +209,8 @@ function renderEvidence(view: ReturnType<typeof evidenceFor> & { snapshot?: Snap
 
 export async function runEvidence(ctx: CommandContext, tools: Partial<EvidenceSnapshotTools> = {}): Promise<number> {
 	const sessionId = ctx.positionals[0]?.trim();
-	if (!sessionId) {
+	const badPage = ctx.flags.page !== undefined && parseResultNumber(ctx.flags.page) === undefined;
+	if (!sessionId || badPage) {
 		ctx.stderr(
 			renderError(new Error("Usage: autorag evidence <sessionId> [--result N] [--snapshot [--page N] [--open]]"), {
 				json: ctx.json,
