@@ -10,7 +10,16 @@ export {
 	type RetroRetriever,
 } from "./collect.ts";
 export {
+	type RetroBar,
+	type RetroSourceBar,
+	type RetroTimeBar,
+	type RetroTimeUnit,
+	sourceInsight,
+	timeInsight,
+} from "./insights.ts";
+export {
 	detectRetroLanguage,
+	isWholeMonth,
 	parseRetroLanguage,
 	RETRO_LANGUAGES,
 	type RetroLanguage,
@@ -37,7 +46,6 @@ export {
 	type BuildRetroReportInput,
 	buildRetroReport,
 	displayWidth,
-	type RetroBar,
 	type RetroReport,
 	type RetroReportEvidence,
 	type RetroReportPeriod,

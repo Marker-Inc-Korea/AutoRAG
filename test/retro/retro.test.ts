@@ -20,10 +20,12 @@ import {
 	retroFileName,
 	shortDay,
 	sourceBars,
+	sourceInsight,
 	sourceKind,
 	splitRetroPeriods,
 	summarizeRetroPeriod,
 	timeBars,
+	timeInsight,
 } from "../../src/retro/index.ts";
 
 const local = (year: number, month: number, day: number, hour = 0) => new Date(year, month - 1, day, hour).getTime();
@@ -425,7 +427,16 @@ describe("buildRetroReport", () => {
 		});
 		expect(report.periods[0].evidence.map((item) => item.kind).sort()).toEqual(["files", "kakao", "kakao"]);
 		expect(sourceBars(report.periods[0].evidence, "ko").map((bar) => bar.count)).toEqual([2, 1]);
-		expect(timeBars(report).map((bar) => bar.count)).toEqual([1, 0, 2, 0, 0, 0, 0]);
+		expect(timeBars(report).map((bar) => [bar.unit, bar.count])).toEqual([
+			["day", 1],
+			["day", 0],
+			["day", 2],
+			["day", 0],
+			["day", 0],
+			["day", 0],
+			["day", 0],
+		]);
+		expect(sourceBars(report.periods[0].evidence, "ko").map((bar) => bar.kind)).toEqual(["kakao", "files"]);
 	});
 
 	it("buckets a month by weeks and multiple periods by period", async () => {
@@ -440,7 +451,13 @@ describe("buildRetroReport", () => {
 			probes: ["a"],
 			collection,
 		});
-		expect(timeBars(report).map((bar) => bar.count)).toEqual([0, 1, 0, 0, 0]);
+		expect(timeBars(report).map((bar) => [bar.unit, bar.days, bar.count])).toEqual([
+			["week", 7, 0],
+			["week", 7, 1],
+			["week", 7, 0],
+			["week", 7, 0],
+			["week", 2, 0],
+		]);
 
 		const weeks = splitRetroPeriods(local(2026, 11, 2), local(2026, 11, 16), "week");
 		const weekly = buildRetroReport({
@@ -451,7 +468,32 @@ describe("buildRetroReport", () => {
 			probes: ["a"],
 			collection: await collectRetroEvidence({ retrieve, periods: weeks, probes: ["a"] }),
 		});
-		expect(timeBars(weekly).map((bar) => bar.count)).toEqual([0, 1]);
+		expect(timeBars(weekly).map((bar) => [bar.unit, bar.count])).toEqual([
+			["period", 0],
+			["period", 1],
+		]);
+	});
+});
+
+describe("retro insights", () => {
+	it("gives no interpretation without data", () => {
+		expect(sourceInsight([], "ko")).toBeUndefined();
+		expect(timeInsight([], true, "ko")).toBeUndefined();
+		expect(
+			timeInsight(
+				[
+					{ label: "a", count: 0, unit: "week", startMs: 0, days: 7 },
+					{ label: "b", count: 0, unit: "week", startMs: 1, days: 7 },
+				],
+				true,
+				"ko",
+			),
+		).toBeUndefined();
+	});
+
+	it("marks empty buckets with the rest label instead of a count", () => {
+		const [line] = renderBarChart([{ label: "x", count: 0 }], 8, "rest");
+		expect(line?.trim().split(/\s+/u)).toEqual(["x", "·", "rest"]);
 	});
 });
 

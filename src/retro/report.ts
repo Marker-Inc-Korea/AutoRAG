@@ -1,6 +1,15 @@
 import type { RetrievalDiagnostic, RetrievalUnsearchedSurface } from "../retrieval/types.ts";
 import type { RetroCollection, RetroEvidence } from "./collect.ts";
-import { type RetroLanguage, type RetroStrings, rangeLabel, retroStrings, shortDay, sourceKind } from "./labels.ts";
+import { type RetroBar, type RetroSourceBar, type RetroTimeBar, sourceInsight, timeInsight } from "./insights.ts";
+import {
+	isWholeMonth,
+	type RetroLanguage,
+	type RetroStrings,
+	rangeLabel,
+	retroStrings,
+	shortDay,
+	sourceKind,
+} from "./labels.ts";
 import { localDateLabel, type RetroGranularity } from "./periods.ts";
 import type { RetroHighlight, RetroPeriodSummary } from "./summarize.ts";
 
@@ -67,11 +76,6 @@ export interface BuildRetroReportInput {
 	readonly probes: readonly string[];
 	readonly collection: RetroCollection;
 	readonly summaries?: ReadonlyMap<string, RetroPeriodSummary>;
-}
-
-export interface RetroBar {
-	readonly label: string;
-	readonly count: number;
 }
 
 function flatExcerpt(content: string, limit: number): string {
@@ -192,24 +196,24 @@ function padEnd(text: string, width: number): string {
 	return `${text}${" ".repeat(Math.max(0, width - displayWidth(text)))}`;
 }
 
-export function renderBarChart(bars: readonly RetroBar[], width = RETRO_BAR_WIDTH): string[] {
+export function renderBarChart(bars: readonly RetroBar[], width = RETRO_BAR_WIDTH, restLabel = "0"): string[] {
 	if (bars.length === 0) return [];
 	const labelWidth = Math.max(...bars.map((bar) => displayWidth(bar.label)));
 	const max = Math.max(1, ...bars.map((bar) => bar.count));
 	return bars.map((bar) => {
 		const length = bar.count === 0 ? 0 : Math.max(1, Math.round((bar.count / max) * width));
-		const fill = bar.count === 0 ? "·" : "█".repeat(length);
-		return `${padEnd(bar.label, labelWidth)}  ${fill} ${bar.count}`.trimEnd();
+		const fill = bar.count === 0 ? `· ${restLabel}` : `${"█".repeat(length)} ${bar.count}`;
+		return `${padEnd(bar.label, labelWidth)}  ${fill}`;
 	});
 }
 
-export function sourceBars(evidence: readonly RetroReportEvidence[], language: RetroLanguage): RetroBar[] {
+export function sourceBars(evidence: readonly RetroReportEvidence[], language: RetroLanguage): RetroSourceBar[] {
 	const strings = retroStrings(language, "week", 1);
 	const counts = new Map<string, number>();
 	for (const item of evidence) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
 	return [...counts.entries()]
 		.sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
-		.map(([kind, count]) => ({ label: kindLabel(kind, strings), count }));
+		.map(([kind, count]) => ({ kind, label: kindLabel(kind, strings), count }));
 }
 
 function dayStart(timeMs: number): number {
@@ -226,32 +230,60 @@ function countBetween(evidence: readonly RetroReportEvidence[], since: number, u
 	return evidence.filter((item) => item.timeMs >= since && item.timeMs < until).length;
 }
 
-export function timeBars(report: RetroReport): RetroBar[] {
+function weekLabel(
+	index: number,
+	start: number,
+	lastDay: number,
+	partialLast: boolean,
+	language: RetroLanguage,
+): string {
+	const from = new Date(start);
+	const to = new Date(lastDay);
+	if (language === "ko") {
+		const end = from.getMonth() === to.getMonth() ? `${to.getDate()}` : `${to.getMonth() + 1}/${to.getDate()}`;
+		return `${partialLast ? "마지막" : `${index + 1}주차`} (${from.getMonth() + 1}/${from.getDate()}~${end})`;
+	}
+	const startText = shortDay(start, "en").slice(4);
+	const endText = from.getMonth() === to.getMonth() ? `${to.getDate()}` : shortDay(lastDay, "en").slice(4);
+	return `${partialLast ? "Last" : `Week ${index + 1}`} (${startText}–${endText})`;
+}
+
+export function timeBars(report: RetroReport): RetroTimeBar[] {
 	const evidence = report.periods.flatMap((period) => period.evidence);
 	if (report.periods.length > 1) {
 		return report.periods.map((period) => ({
 			label: rangeLabel(period.sinceMs, period.untilMs, report.language),
 			count: period.evidence.length,
+			unit: "period" as const,
+			startMs: period.sinceMs,
+			days: Math.round((period.untilMs - period.sinceMs) / DAY_MS),
 		}));
 	}
-	const bars: RetroBar[] = [];
+	const bars: RetroTimeBar[] = [];
 	if (report.untilMs - report.sinceMs <= RETRO_DAILY_BUCKET_MAX_DAYS * DAY_MS) {
 		for (let start = dayStart(report.sinceMs); start < report.untilMs; start = addDays(start, 1)) {
 			bars.push({
 				label: shortDay(start, report.language),
 				count: countBetween(evidence, start, addDays(start, 1)),
+				unit: "day",
+				startMs: start,
+				days: 1,
 			});
 		}
 		return bars;
 	}
-	for (let start = dayStart(report.sinceMs); start < report.untilMs; start = addDays(start, 7)) {
+	for (let start = dayStart(report.sinceMs), index = 0; start < report.untilMs; start = addDays(start, 7), index++) {
 		const end = Math.min(addDays(start, 7), report.untilMs);
 		const lastDay = addDays(end, -1);
-		const label =
-			report.language === "ko"
-				? `${new Date(start).getMonth() + 1}/${new Date(start).getDate()}~${new Date(lastDay).getMonth() + 1}/${new Date(lastDay).getDate()}`
-				: `${shortDay(start, "en").slice(4)}–${shortDay(lastDay, "en").slice(4)}`;
-		bars.push({ label, count: countBetween(evidence, start, end) });
+		const days = Math.round((dayStart(lastDay) - start) / DAY_MS) + 1;
+		const partialLast = days < 7 && index > 0;
+		bars.push({
+			label: weekLabel(index, start, lastDay, partialLast, report.language),
+			count: countBetween(evidence, start, end),
+			unit: "week",
+			startMs: start,
+			days,
+		});
 	}
 	return bars;
 }
@@ -311,10 +343,16 @@ function citedRefs(report: RetroReport): Set<string> {
 	return refs;
 }
 
-function chartBlock(title: string, bars: readonly RetroBar[]): string[] {
-	const chart = renderBarChart(bars);
+function chartBlock(title: string, bars: readonly RetroBar[], insight: string | undefined, rest: string): string[] {
+	const chart = renderBarChart(bars, RETRO_BAR_WIDTH, rest);
 	if (chart.length === 0) return [];
-	return [title, "", "```text", ...chart, "```", ""];
+	return [title, "", "```text", ...chart, "```", ...(insight === undefined ? [] : [`→ ${insight}`]), ""];
+}
+
+function numbersHeading(report: RetroReport, strings: RetroStrings): string {
+	return report.periods.length === 1 && isWholeMonth(report.sinceMs, report.untilMs)
+		? strings.monthNumbers(new Date(report.sinceMs).getMonth())
+		: strings.numbers;
 }
 
 function sourceLine(item: RetroReportEvidence, report: RetroReport, strings: RetroStrings): string {
@@ -338,14 +376,12 @@ export function renderRetroMarkdown(report: RetroReport): string {
 	}
 
 	if (evidence.length > 0) {
-		lines.push(`## 📊 ${strings.numbers}`, "");
-		lines.push(
-			...chartBlock(
-				report.language === "ko" ? "어디에 남겼나" : "Where it happened",
-				sourceBars(evidence, report.language),
-			),
-		);
-		lines.push(...chartBlock(report.language === "ko" ? "언제 바빴나" : "When it happened", timeBars(report)));
+		const where = sourceBars(evidence, report.language);
+		const when = timeBars(report);
+		const wholeMonth = isWholeMonth(report.sinceMs, report.untilMs);
+		lines.push(`## 📊 ${numbersHeading(report, strings)}`, "");
+		lines.push(...chartBlock(strings.whereTitle, where, sourceInsight(where, report.language), strings.rest));
+		lines.push(...chartBlock(strings.whenTitle, when, timeInsight(when, wholeMonth, report.language), strings.rest));
 	}
 
 	const refs = citedRefs(report);

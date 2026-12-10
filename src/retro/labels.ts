@@ -44,6 +44,20 @@ export function resolveRetroLanguage(option: RetroLanguageOption, texts: readonl
 
 const KO_WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 const EN_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const EN_FULL_MONTHS = [
+	"January",
+	"February",
+	"March",
+	"April",
+	"May",
+	"June",
+	"July",
+	"August",
+	"September",
+	"October",
+	"November",
+	"December",
+];
 const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export function shortDay(timeMs: number, language: RetroLanguage): string {
@@ -59,6 +73,10 @@ function longDay(timeMs: number, language: RetroLanguage, withYear: boolean): st
 		return `${withYear ? `${date.getFullYear()}년 ` : ""}${date.getMonth() + 1}월 ${date.getDate()}일`;
 	}
 	return `${EN_MONTHS[date.getMonth()]} ${date.getDate()}${withYear ? `, ${date.getFullYear()}` : ""}`;
+}
+
+export function isWholeMonth(since: number, until: number): boolean {
+	return isMonthStart(since) && nextMonthStart(since) === until;
 }
 
 function isMonthStart(timeMs: number): boolean {
@@ -81,7 +99,7 @@ function nextMonthStart(timeMs: number): number {
 export function rangeLabel(since: number, until: number, language: RetroLanguage): string {
 	const lastDay = until - DAY_MS;
 	if (lastDay <= since) return longDay(since, language, true);
-	if (isMonthStart(since) && nextMonthStart(since) === until) return monthName(since, language);
+	if (isWholeMonth(since, until)) return monthName(since, language);
 	const sameYear = new Date(since).getFullYear() === new Date(lastDay).getFullYear();
 	const end = longDay(lastDay, language, !sameYear);
 	return `${longDay(since, language, true)} ~ ${end}`;
@@ -94,6 +112,10 @@ export interface RetroStrings {
 	readonly timeline: string;
 	readonly learned: string;
 	readonly numbers: string;
+	readonly monthNumbers: (month: number) => string;
+	readonly whereTitle: string;
+	readonly whenTitle: string;
+	readonly rest: string;
 	readonly sources: (count: number) => string;
 	readonly coverage: string;
 	readonly nothing: string;
@@ -126,6 +148,10 @@ export function retroStrings(language: RetroLanguage, granularity: RetroGranular
 			timeline: "날짜별로",
 			learned: "배운 것",
 			numbers: numbersFor(granularity, periods, language),
+			monthNumbers: (month) => `숫자로 본 ${month + 1}월`,
+			whereTitle: "✍️ 기록이 머문 곳",
+			whenTitle: "🔥 마음이 바빴던 때",
+			rest: "쉼",
 			sources: (count) => `출처 ${count}개`,
 			coverage: "검색 범위 참고",
 			nothing: "_이 기간에 날짜가 확인된 기록이 없어요._",
@@ -158,6 +184,10 @@ export function retroStrings(language: RetroLanguage, granularity: RetroGranular
 		timeline: "Day by day",
 		learned: "What I learned",
 		numbers: numbersFor(granularity, periods, language),
+		monthNumbers: (month) => `${EN_FULL_MONTHS[month]} in numbers`,
+		whereTitle: "✍️ Where the notes landed",
+		whenTitle: "🔥 When my mind was busy",
+		rest: "rest",
 		sources: (count) => `${count} source(s)`,
 		coverage: "About coverage",
 		nothing: "_Nothing dated was found in this period._",
