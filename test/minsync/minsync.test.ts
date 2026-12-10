@@ -19,6 +19,7 @@ import { parse } from "smol-toml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
 import { resolveMinSyncBinary } from "../../src/minsync/binary.ts";
+import { DEFAULT_MINSYNC_SPARSE_ID } from "../../src/minsync/embedder-config.ts";
 import {
 	ensureLocalEmbedder,
 	ensureMinSyncBinary,
@@ -209,6 +210,25 @@ describe("MinSyncClient", () => {
 		expect(readFileSync(config, "utf8")).toBe(original);
 	});
 
+	it.each([
+		{ timeoutMs: 360_000, expected: 360_000 },
+		{ timeoutMs: 2_147_483_648, expected: 2_147_483_647 },
+	])("applies a bounded subprocess timeout for sparse timeout $timeoutMs", async ({ timeoutMs, expected }) => {
+		writeFakeMinSync(JSON.stringify({ results: [] }));
+		const client = new MinSyncClient({
+			binaryPath: minsyncBinary,
+			workspacePath: minsyncWorkspace,
+			sparse: { id: DEFAULT_MINSYNC_SPARSE_ID, timeoutMs },
+		});
+		const timer = vi.spyOn(globalThis, "setTimeout");
+		try {
+			await client.query("renewal cancellation", 2, "sparse");
+			expect(timer).toHaveBeenCalledWith(expect.any(Function), expected);
+		} finally {
+			timer.mockRestore();
+		}
+	});
+
 	it("surfaces the native query failure instead of returning empty hits", async () => {
 		// Given
 		writeFileSync(
@@ -235,37 +255,68 @@ process.exit(2);
 		});
 	});
 
-	it("stops a running query when its retrieval signal aborts", async () => {
-		// A steer aborts the baseline prefetch's MinSync query: the process must
-		// stop and free the workspace instead of running to completion. The fake
-		// query announces itself, then never finishes on its own.
+	it("stops an aborted query process before the next sync starts", async () => {
 		const startedMarker = join(root, "query-started");
 		writeFileSync(
 			minsyncBinary,
 			`#!/usr/bin/env node
-import { writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join } from "node:path";
+const state = join(process.cwd(), ".minsync");
 if (process.argv[2] === "stage") {
   createRequire(import.meta.url)(${JSON.stringify(fakeMinSyncStageSimulatorPath)}).runStage({ stateDir: process.argv[process.argv.indexOf("--state-dir") + 1] });
-} else
-if (process.argv[2] === "query") {
-  writeFileSync(${JSON.stringify(startedMarker)}, "");
-  setInterval(() => {}, 1 << 30);
+} else if (process.argv[2] === "query") {
+  if (process.argv.at(-1) === "blocked query") {
+    writeFileSync(${JSON.stringify(startedMarker)}, String(process.pid));
+    setInterval(() => {}, 1 << 30);
+  } else {
+    console.log(JSON.stringify({ results: [] }));
+  }
+} else if (process.argv[2] === "init") {
+  mkdirSync(state, { recursive: true });
+  writeFileSync(join(state, "config.toml"), '[embedder]\\nid = "none"\\n');
+  console.log(JSON.stringify({ initialized: true }));
+} else if (process.argv[2] === "check") {
+  console.log(JSON.stringify({ vectorstore_ok: true, embedder_ok: true }));
+} else if (process.argv[2] === "sync") {
+  try {
+    process.kill(Number(readFileSync(${JSON.stringify(startedMarker)}, "utf8")), 0);
+    process.exit(2);
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+  writeFileSync(join(state, "cursor.json"), "{}");
+  console.log(JSON.stringify({ files_processed: 1 }));
 } else {
   process.exit(2);
 }
 `,
 		);
 		chmodSync(minsyncBinary, 0o755);
-		const method = new MinSyncVectorMethod({ binaryPath: minsyncBinary, root, workspacePath: minsyncWorkspace });
+		const method = new MinSyncVectorMethod({
+			binaryPath: minsyncBinary,
+			root,
+			workspacePath: minsyncWorkspace,
+			embedder: { id: "none" },
+			sparse: { id: "none" },
+		});
 		const controller = new AbortController();
+		controller.signal.addEventListener("abort", (event) => event.stopImmediatePropagation());
 
-		const query = method.retrieve("renewal cancellation", { topK: 2, signal: controller.signal });
-		// Spawning node is slow under a loaded parallel suite: wait on the marker, not the 1s default.
-		await vi.waitFor(() => expect(existsSync(startedMarker)).toBe(true), { timeout: 15_000 });
-		controller.abort();
-
-		await expect(query).rejects.toThrow(/aborted/i);
+		const query = method.retrieve("blocked query", { topK: 2, signal: controller.signal });
+		const cancelled = expect(query).rejects.toMatchObject({ name: "AbortError" });
+		try {
+			await vi.waitFor(() => expect(existsSync(startedMarker)).toBe(true), { timeout: 15_000 });
+			const refresh = method.sync();
+			controller.abort();
+			await cancelled;
+			await expect(refresh).resolves.toMatchObject({ ok: true });
+			await expect(method.retrieve("follow-up query", { topK: 1 })).resolves.toEqual([]);
+		} finally {
+			controller.abort();
+			await cancelled;
+		}
 	});
 });
 
