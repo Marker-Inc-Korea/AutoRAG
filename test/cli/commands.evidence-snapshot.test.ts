@@ -177,6 +177,7 @@ describe("autorag evidence --snapshot", () => {
 		expect(tools.modelCalls).toEqual(["example/vision-1"]);
 		const svg = readFileSync(output, "utf8");
 		expect(svg).toContain('<rect x="914.0" y="242.0" width="52.0" height="32.0"');
+		expect(svg).not.toContain(CHUNK.source);
 	});
 
 	it("maps a rotated page through its displayed size", async () => {

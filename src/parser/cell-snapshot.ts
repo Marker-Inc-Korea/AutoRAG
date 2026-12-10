@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
 import { type CellAbstainReason, type LocatedCell, locateCell } from "./cell-locator.ts";
 import type { CellProposalDiagnostic, CellProposalRequest, CellProposalResult } from "./cell-proposer.ts";
 import type { PagePointBox, PageWords, PageWordsDiagnostic, PageWordsResult } from "./cell-words.ts";
@@ -94,7 +95,7 @@ function renderCellSnapshotSvg(input: {
 	return [
 		`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${fullHeight}" viewBox="0 0 ${width} ${fullHeight}" role="img">`,
 		`<title>${escapeXml(caption)}</title>`,
-		`<desc>${escapeXml(`Cited table cell on page ${input.pageNumber} of ${input.source}. The view is cropped to the table; this file embeds the image of the whole page.`)}</desc>`,
+		`<desc>${escapeXml(`Cited table cell on page ${input.pageNumber} of ${basename(input.source)}. The view is cropped to the table; this file embeds the image of the whole page.`)}</desc>`,
 		`<rect width="${width}" height="${fullHeight}" fill="${THEME.canvas}"/>`,
 		`<svg width="${width}" height="${height}" viewBox="${crop.x0.toFixed(1)} ${crop.y0.toFixed(1)} ${width} ${height}">`,
 		`<image href="data:image/png;base64,${png}" width="${raster.width}" height="${raster.height}"/>`,
