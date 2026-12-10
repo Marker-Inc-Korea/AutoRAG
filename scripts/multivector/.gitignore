@@ -3,3 +3,7 @@ __pycache__/
 .ruff_cache/
 build/
 dist/
+runs/
+demo-data/
+indexes/
+models/

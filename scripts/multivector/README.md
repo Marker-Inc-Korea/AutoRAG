@@ -87,3 +87,26 @@ python -m unittest discover -s tests -v
 ```
 
 Tests use generated local fixtures and fake encoders. They require no model download, API credentials, or GPU.
+
+## Browser demo
+
+The optional browser demo compares Full, cosine, and Ward indexes, previews the original PDF page, and can index an uploaded PDF after an explicit refresh. It shares a query encoding across matching model configurations. Local processing and remote answer generation are separate actions.
+
+For a self-contained sample, the quickstart creates a public two-page synthetic PDF, builds three indexes with a local ColQwen2 checkpoint, and writes a demo configuration:
+
+```sh
+python scripts/multivector/quickstart.py \
+  --model-path /absolute/path/models/colqwen2 \
+  --revision 8076c402380ee60b54663fbfdea2f6a9feb8ee03 \
+  --device cuda:0 --output /absolute/path/sample-demo
+
+python -m multivector demo --config /absolute/path/sample-demo/demo-config.json
+```
+
+Open `http://127.0.0.1:8765/`. To create only the synthetic PDF without a model, use `python scripts/multivector/quickstart.py --sample-only --output /absolute/path/sample`.
+
+For existing indexes, adapt `demo-config.example.json` instead. Paths resolve relative to that file. No GPU allocation limit is imposed by default; `demo.gpu_memory_fraction` can set a process-local fraction explicitly. Keep the default loopback binding. A trusted reverse proxy can be configured with explicit `demo.allowed_hosts` and `demo.allowed_origins` values.
+
+Answer generation is disabled by default. To enable it, set `answer.enabled`, an explicit compatible `answer.model`, and the endpoint and key through `AUTORAG_QWEN_BASE_URL` and `AUTORAG_QWEN_API_KEY`. An owner-only credential file can also be loaded through `--qwen-key-file`; no credential value belongs in JSON or command arguments. Pressing the answer button sends selected evidence to the configured remote endpoint. `answer.send_images` separately opts into sending page images.
+
+The answer service caches responses and records application request and token limits in the demo data directory. Its counters cover this application rather than every user of a shared provider key. Redirects are rejected, and only evidence registered by the server can be submitted through the demo. The initial example permits at most 20 attempts and 100,000 budgeted tokens; adjust those limits explicitly for the intended deployment.

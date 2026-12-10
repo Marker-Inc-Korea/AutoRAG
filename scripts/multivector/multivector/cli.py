@@ -515,6 +515,12 @@ def _parser():
     doctor.add_argument("--config", required=True)
     doctor.add_argument("--gpu", action="store_true")
     doctor.add_argument("--deep", action="store_true")
+    demo = commands.add_parser("demo")
+    demo.add_argument("--config", required=True)
+    demo.add_argument("--host", default="127.0.0.1")
+    demo.add_argument("--port", type=int, default=8765)
+    demo.add_argument("--qwen-key-file")
+    demo.add_argument("--qwen-base-url")
     serve = commands.add_parser("serve")
     serve.add_argument("--config", required=True)
     for command in [search, refresh, evaluate]:
@@ -535,6 +541,22 @@ def _parser():
 def main(argv=None):
     args = _parser().parse_args(argv)
     try:
+        if args.command == "demo":
+            import os
+
+            from .demo import serve as serve_demo
+
+            if args.qwen_key_file:
+                key_path = Path(args.qwen_key_file).expanduser().resolve()
+                if os.name == "posix" and key_path.stat().st_mode & 0o077:
+                    raise ValueError(
+                        f"Credential file must be owner-only (chmod 600): {key_path}"
+                    )
+                os.environ["AUTORAG_QWEN_API_KEY"] = key_path.read_text().strip()
+            if args.qwen_base_url:
+                os.environ["AUTORAG_QWEN_BASE_URL"] = args.qwen_base_url
+            serve_demo(args.config, host=args.host, port=args.port)
+            return 0
         if args.command == "serve":
             from .rpc import serve
             from .runtime import RetrievalRuntime

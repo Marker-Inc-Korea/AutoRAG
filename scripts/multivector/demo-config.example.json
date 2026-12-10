@@ -1,0 +1,51 @@
+{
+	"source_root": ".",
+	"device": "cuda:0",
+	"unit": "page",
+	"models": {
+		"colqwen2": {
+			"path": "./models/colqwen2",
+			"revision": "8076c402380ee60b54663fbfdea2f6a9feb8ee03"
+		}
+	},
+	"indexes": [
+		{
+			"name": "full",
+			"path": "./indexes/full",
+			"model": "colqwen2"
+		},
+		{
+			"name": "cosine",
+			"path": "./indexes/cosine",
+			"model": "colqwen2"
+		},
+		{
+			"name": "clustering",
+			"path": "./indexes/clustering",
+			"model": "colqwen2"
+		}
+	],
+	"demo": {
+		"data_dir": "./demo-data",
+		"datasets": [
+			{
+				"id": "documents",
+				"label": "Local documents",
+				"index_names": ["full", "cosine", "clustering"]
+			}
+		],
+		"allowed_hosts": [],
+		"allowed_origins": []
+	},
+	"answer": {
+		"enabled": false,
+		"model": "YOUR_MODEL_ID",
+		"base_url_env": "AUTORAG_QWEN_BASE_URL",
+		"api_key_env": "AUTORAG_QWEN_API_KEY",
+		"send_images": false,
+		"max_requests": 20,
+		"max_total_tokens": 100000,
+		"max_output_tokens": 900,
+		"max_evidence_pages": 2
+	}
+}
