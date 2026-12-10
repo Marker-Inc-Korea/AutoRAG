@@ -149,3 +149,83 @@ describe("cellKind", () => {
 		]);
 	});
 });
+
+describe("renderDocumentTables attaches the document's own legends and footnotes to the rows that use them", () => {
+	it("explains O and X from a bracket legend written with ○ and X", () => {
+		const markdown = [
+			"### 지원자격",
+			"<table>",
+			"<tr><th>구분</th><th>추천인재</th><th>기회균형</th></tr>",
+			"<tr><td>과학고</td><td>O</td><td>△</td></tr>",
+			"<tr><td>영재학교</td><td>X</td><td>X</td></tr>",
+			"</table>",
+			"",
+			"[ ○ : 지원 가능 ] [△ : 세부 지원자격에 따라 다름 ] [ X : 지원 불가 ]",
+		].join("\n");
+
+		expect(lines(renderDocumentTables(markdown).markdown).slice(1, 3)).toEqual([
+			"[지원자격] 구분: 과학고 | 추천인재: O | 기회균형: △ (O=지원 가능; △=세부 지원자격에 따라 다름)",
+			"[지원자격] 구분: 영재학교 | 추천인재: X | 기회균형: X (X=지원 불가)",
+		]);
+	});
+
+	it("uses a quoted legend placed before the table for a mark inside a row label", () => {
+		const markdown = [
+			"◦ ‘★’는 교직과정이 설치된 모집단위입니다.",
+			"",
+			"모집인원",
+			"<table>",
+			"<tr><th>모집단위</th><th>인원</th></tr>",
+			"<tr><td>국어국문학과★</td><td>28</td></tr>",
+			"<tr><td>사학과</td><td>20</td></tr>",
+			"</table>",
+		].join("\n");
+
+		expect(lines(renderDocumentTables(markdown).markdown).slice(3)).toEqual([
+			"[모집인원] 모집단위: 국어국문학과★ | 인원: 28 (★=교직과정이 설치된 모집단위입니다)",
+			"[모집인원] 모집단위: 사학과 | 인원: 20",
+		]);
+	});
+
+	it("links numbered and starred footnotes but not a number closing a parenthesis", () => {
+		const markdown = [
+			"<table>",
+			"<tr><th>백신</th><th>간격</th></tr>",
+			"<tr><td>DTaP</td><td>6개월2)</td></tr>",
+			"<tr><td>HPV</td><td>(HPV4) 2개월</td></tr>",
+			"<tr><td>VAR</td><td>전연령*</td></tr>",
+			"</table>",
+			"",
+			"- 2\\) 4개월 이상 간격이면 반복 불필요",
+			"- 4\\) 유행지역 여행 시 접종 가능",
+			"\\* 국가예방접종사업 대상에 한함",
+		].join("\n");
+
+		expect(lines(renderDocumentTables(markdown).markdown).slice(0, 3)).toEqual([
+			"백신: DTaP | 간격: 6개월2) (2)=4개월 이상 간격이면 반복 불필요)",
+			"백신: HPV | 간격: (HPV4) 2개월",
+			"백신: VAR | 간격: 전연령* (*=국가예방접종사업 대상에 한함)",
+		]);
+	});
+
+	it("scopes a numbered footnote to the table right above it", () => {
+		const table = (caption: string) => [
+			caption,
+			"<table>",
+			"<tr><th>횟수</th><th>다음</th></tr>",
+			"<tr><td>4</td><td>Td1)</td></tr>",
+			"</table>",
+		];
+		const markdown = [
+			...table("7~9세"),
+			"- 1\\) 이전 접종 시기와 상관없이 접종",
+			"",
+			...table("10~12세"),
+			"- 1\\) 10세 이후 접종력이 없다면 Tdap 추천",
+		].join("\n");
+		const rendered = lines(renderDocumentTables(markdown).markdown);
+
+		expect(rendered).toContain("[7~9세] 횟수: 4 | 다음: Td1) (1)=이전 접종 시기와 상관없이 접종)");
+		expect(rendered).toContain("[10~12세] 횟수: 4 | 다음: Td1) (1)=10세 이후 접종력이 없다면 Tdap 추천)");
+	});
+});

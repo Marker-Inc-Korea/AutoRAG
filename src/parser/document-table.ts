@@ -16,6 +16,14 @@ const ROW = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
 const CELL = /<(td|th)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
 const SYMBOL = /^(?:[○●◎◯△▲▽▼×✕✖✓✔★☆◆◇■□]|[OXox]|-|–|—)(?:\*{1,3}|\d{1,2}\)|[a-z]\))?$/u;
 const MAX_CAPTION_LINE_CHARS = 80;
+const NOTE_WINDOW = 30;
+const MAX_NOTE_CHARS = 120;
+const MAX_NOTES_PER_ROW = 3;
+const ROW_LINE = /<\/tr>/i;
+const BRACKET_LEGEND = /\[\s*([^[\]:：\s]{1,3})\s*[:：]\s*([^[\]]{1,60}?)\s*\]/gu;
+const QUOTED_LEGEND = /[‘'“"]([^’'”"\s]{1,2})[’'”"]\s*(?:는|은|표시는|:)\s*([^.。\n]{1,160})/gu;
+const NUMBERED_NOTE = /^\s*(?:[-*•◦]\s+)?(\d{1,2})\\?\)\s+(.+)$/u;
+const STARRED_NOTE = /^\s*(?:[-•◦]\s+)?((?:\\?\*){1,3})\s*(?!\*)(.+)$/u;
 const MAX_EXTRA_HEADER_ROWS = 2;
 const MAX_SPAN = 1_000;
 const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
@@ -60,11 +68,12 @@ export function renderDocumentTables(markdown: string): DocumentTablesResult {
 			index++;
 			continue;
 		}
+		const notes = tableNotes(lines, index, end);
 		const blockStart = output.length;
 		const rowOutput = new Map<number, { readonly first: number; readonly last: number }>();
 		for (const row of rendered) {
 			const first = output.length;
-			output.push(...row.lines);
+			output.push(...row.lines.map((line) => annotate(line, notes)));
 			rowOutput.set(row.row, { first, last: output.length - 1 });
 		}
 		const blockEnd = output.length - 1;
@@ -209,6 +218,107 @@ function renderTable(table: ParsedTable, caption: string | undefined) {
 		...(caption === undefined ? {} : { caption }),
 		...(table.headerRows > 0 ? { headerRows: table.headerRows } : {}),
 	});
+}
+
+interface TableNotes {
+	readonly symbols: ReadonlyMap<string, string>;
+	readonly numbered: ReadonlyMap<string, string>;
+	readonly starred: ReadonlyMap<number, string>;
+}
+
+function tableNotes(lines: readonly string[], tableStart: number, tableEnd: number): TableNotes {
+	const symbols = new Map<string, string>();
+	const numbered = new Map<string, string>();
+	const starred = new Map<number, string>();
+	const before: string[] = [];
+	for (let line = tableStart - 1; line >= 0 && line >= tableStart - NOTE_WINDOW; line--) {
+		const text = lines[line] as string;
+		if (TABLE_END.test(text) || ROW_LINE.test(text)) break;
+		before.unshift(text);
+	}
+	const after: string[] = [];
+	for (let line = tableEnd + 1; line < lines.length && line <= tableEnd + NOTE_WINDOW; line++) {
+		const text = lines[line] as string;
+		if (TABLE_START.test(text)) break;
+		after.push(text);
+	}
+	for (const text of [...before, ...after]) collectSymbols(text, symbols);
+	for (const text of after) {
+		const numberedNote = NUMBERED_NOTE.exec(text);
+		if (numberedNote !== null && !numbered.has(numberedNote[1] as string))
+			numbered.set(numberedNote[1] as string, noteText(numberedNote[2] as string));
+		const starredNote = STARRED_NOTE.exec(text);
+		if (starredNote !== null) {
+			const count = (starredNote[1] as string).replace(/\\/g, "").length;
+			if (!starred.has(count)) starred.set(count, noteText(starredNote[2] as string));
+		}
+	}
+	return { symbols, numbered, starred };
+}
+
+function collectSymbols(text: string, symbols: Map<string, string>): void {
+	for (const match of text.matchAll(BRACKET_LEGEND)) {
+		const symbol = canonicalSymbol(match[1] as string);
+		if (!symbols.has(symbol)) symbols.set(symbol, noteText(match[2] as string));
+	}
+	for (const match of text.matchAll(QUOTED_LEGEND)) {
+		const symbol = canonicalSymbol(match[1] as string);
+		if (!symbols.has(symbol)) symbols.set(symbol, noteText(match[2] as string));
+	}
+}
+
+function canonicalSymbol(symbol: string): string {
+	const trimmed = symbol.trim();
+	if (/^[○◯Oo]$/u.test(trimmed)) return "O";
+	if (/^[×✕✖Xx]$/u.test(trimmed)) return "X";
+	return trimmed;
+}
+
+function noteText(text: string): string {
+	const cleaned = text
+		.replace(/\\([\\`*_{}[\]()#+\-.!~|>])/g, "$1")
+		.replace(/\s+/g, " ")
+		.trim();
+	return cleaned.length > MAX_NOTE_CHARS ? `${cleaned.slice(0, MAX_NOTE_CHARS - 1)}…` : cleaned;
+}
+
+function annotate(line: string, notes: TableNotes): string {
+	if (notes.symbols.size === 0 && notes.numbered.size === 0 && notes.starred.size === 0) return line;
+	const body = line.startsWith("[") ? line.slice(line.indexOf("] ") + 2) : line;
+	const values = body.split(" | ").map((item) => item.slice(item.indexOf(": ") + 2));
+	const found: string[] = [];
+	const add = (note: string) => {
+		if (!found.includes(note) && found.length < MAX_NOTES_PER_ROW) found.push(note);
+	};
+	for (const [symbol, meaning] of notes.symbols) {
+		const present =
+			symbol === "O" || symbol === "X"
+				? values.some((value) => new RegExp(`^(?:${symbol === "O" ? "[○◯O]" : "[×✕✖X]"})\\**$`, "u").test(value))
+				: body.includes(symbol);
+		if (present) add(`${symbol}=${meaning}`);
+	}
+	for (const value of values) {
+		for (const marker of footnoteMarkers(value)) {
+			const meaning = notes.numbered.get(marker);
+			if (meaning !== undefined) add(`${marker})=${meaning}`);
+		}
+		const stars = /(\*{1,3})$/.exec(value)?.[1]?.length;
+		const starred = stars === undefined ? undefined : notes.starred.get(stars);
+		if (stars !== undefined && starred !== undefined) add(`${"*".repeat(stars)}=${starred}`);
+	}
+	return found.length === 0 ? line : `${line} (${found.join("; ")})`;
+}
+
+function footnoteMarkers(value: string): string[] {
+	const markers: string[] = [];
+	for (const match of value.matchAll(/(\d{1,2})\)/g)) {
+		const at = match.index ?? 0;
+		const before = value.slice(0, at);
+		const open = (before.match(/\(/g) ?? []).length - (before.match(/\)/g) ?? []).length;
+		if (open > 0 || /\d$/.test(before)) continue;
+		markers.push(match[1] as string);
+	}
+	return markers;
 }
 
 function captionBefore(lines: readonly string[], tableStart: number): string | undefined {
