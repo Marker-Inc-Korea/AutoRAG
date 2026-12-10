@@ -1,4 +1,5 @@
 import { XMLParser } from "fast-xml-parser";
+import { assertTextChunkBudget } from "./xml-text.ts";
 
 type XmlNode = Readonly<Record<string, unknown>>;
 
@@ -73,17 +74,68 @@ function paragraph(node: XmlNode, title: boolean, slide: RenderedSlide): string 
 	return `${"  ".repeat(Math.min(level, MAX_LIST_LEVEL) - 1)}- ${text}`;
 }
 
+function isMergedAway(cell: XmlNode): boolean {
+	return ["hMerge", "vMerge"].some((name) => ["1", "true"].includes(attributeOf(cell, name) ?? ""));
+}
+
+function spanOf(cell: XmlNode, name: string, limit: number): number {
+	const value = Number(attributeOf(cell, name));
+	return Number.isInteger(value) && value > 1 ? Math.max(Math.min(value, limit), 1) : 1;
+}
+
+function cellText(cell: XmlNode, slide: RenderedSlide): string {
+	const start = slide.blocks.length;
+	collectBlocks(childrenOf(cell), false, slide);
+	return slide.blocks
+		.splice(start)
+		.join("\n")
+		.replace(/(\\*)\|/g, "$1$1\\|")
+		.replaceAll("\n", "<br>");
+}
+
+function table(node: XmlNode, slide: RenderedSlide): string {
+	const declared = childOf(node, "a:tblGrid");
+	const columns =
+		declared === undefined ? 0 : childrenOf(declared).filter((column) => tagOf(column) === "a:gridCol").length;
+	const rows = childrenOf(node).filter((row) => tagOf(row) === "a:tr");
+	assertTextChunkBudget(slide.textChunks + rows.length * columns);
+	const coveredUntil: number[] = [];
+	const grid = rows.map((row, y) => {
+		const line: string[] = [];
+		let x = 0;
+		for (const cell of childrenOf(row)) {
+			if (tagOf(cell) !== "a:tc") continue;
+			if (!isMergedAway(cell)) {
+				while ((coveredUntil[x] ?? 0) > y) x += 1;
+				const right = x + spanOf(cell, "gridSpan", columns - x);
+				const bottom = y + spanOf(cell, "rowSpan", rows.length - y);
+				for (let column = x; column < right; column += 1) {
+					coveredUntil[column] = Math.max(coveredUntil[column] ?? 0, bottom);
+				}
+				line[x] = cellText(cell, slide);
+			}
+			x += 1;
+		}
+		return line;
+	});
+	if (!grid.some((line) => line.some((cell) => cell.length > 0))) return "";
+	const width = grid.reduce((widest, line) => Math.max(widest, line.length), columns);
+	slide.textChunks += grid.length * width;
+	assertTextChunkBudget(slide.textChunks);
+	const lines = grid.map((line) => `| ${Array.from({ length: width }, (_, x) => line[x] ?? "").join(" | ")} |`);
+	lines.splice(1, 0, `|${" --- |".repeat(width)}`);
+	return lines.join("\n");
+}
+
 function collectBlocks(nodes: readonly XmlNode[], title: boolean, slide: RenderedSlide): void {
 	for (const node of nodes) {
 		const tag = tagOf(node);
 		if (tag === "a:p") {
 			const block = paragraph(node, title, slide);
 			if (block.length > 0) slide.blocks.push(block);
-		} else if (tag === "a:tc") {
-			const start = slide.blocks.length;
-			collectBlocks(nestedOf(node), false, slide);
-			const cell = slide.blocks.splice(start);
-			if (cell.length > 0) slide.blocks.push(cell.join("\n"));
+		} else if (tag === "a:tbl") {
+			const block = table(node, slide);
+			if (block.length > 0) slide.blocks.push(block);
 		} else if (tag === "p:sp") {
 			const type = placeholderType(node);
 			if (type !== "sldNum") collectBlocks(nestedOf(node), type === "title" || type === "ctrTitle", slide);

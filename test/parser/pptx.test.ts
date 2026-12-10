@@ -20,11 +20,18 @@ function group(shapes: string): string {
 	return `<p:grpSp><p:grpSpPr/>${shapes}</p:grpSp>`;
 }
 
-function table(rows: readonly (readonly string[])[]): string {
-	const body = rows
-		.map((row) => `<a:tr>${row.map((cell) => `<a:tc><a:txBody>${cell}</a:txBody></a:tc>`).join("")}</a:tr>`)
-		.join("");
-	return `<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tblPr><a:tableStyleId>${TABLE_STYLE_ID}</a:tableStyleId></a:tblPr>${body}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+function cell(paragraphs: string, attributes = ""): string {
+	return `<a:tc${attributes}><a:txBody>${paragraphs}</a:txBody></a:tc>`;
+}
+
+function table(rows: readonly (readonly string[])[], columns = rows[0]?.length ?? 0): string {
+	const grid = `<a:tblGrid>${"<a:gridCol/>".repeat(columns)}</a:tblGrid>`;
+	const body = rows.map((row) => `<a:tr>${row.join("")}</a:tr>`).join("");
+	return `<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tblPr><a:tableStyleId>${TABLE_STYLE_ID}</a:tableStyleId></a:tblPr>${grid}${body}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+}
+
+function columnCounts(block: string): number[] {
+	return block.split("\n").map((line) => line.split(/(?<=(?:^|[^\\])(?:\\\\)*)\|/).length - 2);
 }
 
 async function parseDeck(options: Parameters<typeof createDeckPptxFixture>[0]) {
@@ -43,11 +50,11 @@ describe("PptxParser slide structure", () => {
 		]);
 	});
 
-	it("keeps shapes in document order across text boxes and tables", async () => {
+	it("keeps a table at its place between the shapes around it", async () => {
 		const blocks = await slideBlocks(
-			shape(paragraph(["before"])) + table([[paragraph(["cell"])]]) + shape(paragraph(["after"])),
+			shape(paragraph(["before"])) + table([[cell(paragraph(["cell"]))]]) + shape(paragraph(["after"])),
 		);
-		expect(blocks).toEqual(["before", "cell", "after"]);
+		expect(blocks).toEqual(["before", "| cell |\n| --- |", "after"]);
 	});
 
 	it("reads shapes inside nested groups in place", async () => {
@@ -59,14 +66,95 @@ describe("PptxParser slide structure", () => {
 		expect(blocks).toEqual(["first", "grouped", "nested", "last"]);
 	});
 
-	it("keeps each table cell as one block and takes text only from a:t", async () => {
-		const blocks = await slideBlocks(
+	it("renders a table as one header row, one separator and one line per body row", async () => {
+		const [block, ...rest] = await slideBlocks(
 			table([
-				[paragraph(["a1"]), paragraph(["b1"]) + paragraph(["b1 more"])],
-				[paragraph(["a2"]), paragraph(["b2"])],
+				[cell(paragraph(["h1"])), cell(paragraph(["h2"])), cell(paragraph(["h3"]))],
+				[cell(paragraph(["a1"])), cell(paragraph(["a2"])), cell(paragraph(["a3"]))],
+				[cell(paragraph(["b1"])), cell(paragraph(["b2"])), cell(paragraph(["b3"]))],
 			]),
 		);
-		expect(blocks).toEqual(["a1", "b1\nb1 more", "a2", "b2"]);
+		expect(rest).toEqual([]);
+		expect(block?.split("\n")).toEqual([
+			"| h1 | h2 | h3 |",
+			"| --- | --- | --- |",
+			"| a1 | a2 | a3 |",
+			"| b1 | b2 | b3 |",
+		]);
+	});
+
+	it("gives every row the same number of columns when cells are merged or missing", async () => {
+		const [block] = await slideBlocks(
+			table([
+				[
+					cell(paragraph(["wide"]), ' gridSpan="2"'),
+					cell(paragraph(["hidden"]), ' hMerge="1"'),
+					cell(paragraph(["h3"])),
+				],
+				[cell(paragraph(["tall"]), ' rowSpan="2"'), cell(paragraph(["a2"])), cell(paragraph(["a3"]))],
+				[cell(paragraph(["hidden"]), ' vMerge="true"'), cell(paragraph(["b2"]))],
+			]),
+		);
+		expect(block?.split("\n")).toEqual([
+			"| wide |  | h3 |",
+			"| --- | --- | --- |",
+			"| tall | a2 | a3 |",
+			"|  | b2 |  |",
+		]);
+		expect(columnCounts(block ?? "")).toEqual([3, 3, 3, 3]);
+	});
+
+	it("places cells by their spans when the merged cells are left out of the XML", async () => {
+		const [block] = await slideBlocks(
+			table(
+				[
+					[cell(paragraph(["wide"]), ' gridSpan="2"'), cell(paragraph(["h3"]))],
+					[cell(paragraph(["tall"]), ' rowSpan="2"'), cell(paragraph(["a2"])), cell(paragraph(["a3"]))],
+					[cell(paragraph(["b2"])), cell(paragraph(["b3"]))],
+				],
+				3,
+			),
+		);
+		expect(block?.split("\n")).toEqual([
+			"| wide |  | h3 |",
+			"| --- | --- | --- |",
+			"| tall | a2 | a3 |",
+			"|  | b2 | b3 |",
+		]);
+	});
+
+	it("limits a span to the declared grid and the rows that exist", async () => {
+		const [block] = await slideBlocks(
+			table([
+				[cell(paragraph(["h1"]), ' gridSpan="1000000000" rowSpan="1000000000"'), cell("", ' hMerge="1"')],
+				[cell("", ' vMerge="1"'), cell("", ' hMerge="1" vMerge="1"')],
+			]),
+		);
+		expect(columnCounts(block ?? "")).toEqual([2, 2, 2]);
+	});
+
+	it("keeps line breaks, pipes and backslashes inside a cell from adding rows or columns", async () => {
+		const [block, ...rest] = await slideBlocks(
+			table([
+				[cell(paragraph(["a|b", "\n", "c"]) + paragraph(["d"])), cell(paragraph(["h2"]))],
+				[cell(paragraph(["a\\|b"])), cell(paragraph(["x|y|z\\"]))],
+			]),
+		);
+		expect(rest).toEqual([]);
+		expect(columnCounts(block ?? "")).toEqual([2, 2, 2]);
+	});
+
+	it("counts the padded cells of a table against the text chunk budget", async () => {
+		const wideRow = [cell(paragraph(["h1"])), ...Array.from({ length: 149 }, () => cell(""))];
+		const sparse = (rows: number) => table([wideRow, ...Array.from({ length: rows - 1 }, () => [])]);
+		await expect(parseDeck({ slides: { 1: { shapes: sparse(150) } }, order: [1] })).rejects.toBeInstanceOf(
+			ParseError,
+		);
+		expect(columnCounts((await slideBlocks(sparse(100)))[0] ?? "")).toHaveLength(101);
+	});
+
+	it("drops a table that has no text", async () => {
+		expect(await slideBlocks(shape(paragraph(["only"])) + table([[cell(""), cell("")]]))).toEqual(["only"]);
 	});
 
 	it("marks a title placeholder, list levels and line breaks", async () => {
@@ -133,7 +221,7 @@ describe("PptxParser slide structure", () => {
 		const deck = (shapes: string) => parseDeck({ slides: { 1: { shapes } }, order: [1] });
 		await expect(deck(shape(paragraphs(20_001)))).rejects.toBeInstanceOf(ParseError);
 		await expect(deck(shape(paragraph(runs(20_001))))).rejects.toBeInstanceOf(ParseError);
-		await expect(deck(table([[paragraphs(20_001)]]))).rejects.toBeInstanceOf(ParseError);
+		await expect(deck(table([[cell(paragraphs(20_001))]]))).rejects.toBeInstanceOf(ParseError);
 		expect((await deck(shape(paragraph(runs(20_000))))).markdown.split("\n\n")).toHaveLength(1);
 	});
 
