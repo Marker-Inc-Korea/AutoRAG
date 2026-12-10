@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -17,7 +18,7 @@ import { type EvidenceSnapshotTools, runEvidence } from "../../src/cli/commands/
 import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { main, parseArgs } from "../../src/cli/index.ts";
 import type { PageWordsResult } from "../../src/parser/cell-words.ts";
-import { MONTHS_UNDER_YEARS } from "../fixtures/table-words.ts";
+import { MONTHS_UNDER_YEARS, onePagePdf } from "../fixtures/table-words.ts";
 
 const VISION_MODEL = {
 	provider: "example",
@@ -329,6 +330,47 @@ describe("autorag evidence --snapshot", () => {
 		const { code, view } = await run(fakeTools(), { snapshot: false });
 		expect(code).toBe(0);
 		expect("snapshot" in view).toBe(false);
+	});
+});
+
+const noPoppler = ["pdftotext", "pdftoppm"].some((tool) => spawnSync(tool, ["-v"]).error !== undefined);
+
+describe.skipIf(noPoppler)("autorag evidence --snapshot on a PDF it reads and renders itself", () => {
+	it("outlines the cell where the PDF draws its text", async () => {
+		const [widthPt, heightPt, glyphPt, capPt] = [600, 800, 12 * 0.556, 12 * 0.718];
+		const [label, earlier, asked] = [100, 300, 400];
+		const [header, sales, costs] = [700, 670, 650];
+		const drawn: [string, number][] = [
+			["2025", earlier],
+			["2026", asked],
+			["Sales", label],
+			["17", earlier],
+			["22", asked],
+			["Costs", label],
+			["33", earlier],
+			["44", asked],
+		];
+		const baselines = [header, header, sales, sales, sales, costs, costs, costs];
+		writeFileSync(
+			join(root, "docs", "report.pdf"),
+			onePagePdf(`/MediaBox [0 0 ${widthPt} ${heightPt}]`, drawn, baselines),
+		);
+		writeSession("What were sales in 2026?", [1]);
+		const answer = { found: true, value: "22", identifiers: ["Sales"], periods: ["2026"] };
+		const { code, view } = await run({ complete: fakeTools({ answer }).complete });
+		expect(code).toBe(0);
+		expect(view.snapshot).toMatchObject({ status: "written", value: "22", rowLabel: "Sales", columnLabel: "2026" });
+		const [x0, y0, x1, y1] = view.snapshot.region.boxPerMille.map(
+			(perMille: number, index: number) => (perMille * (index % 2 === 0 ? widthPt : heightPt)) / 1000,
+		);
+		expect(x0).toBeGreaterThan(earlier + 2 * glyphPt);
+		expect(x0).toBeLessThanOrEqual(asked + 1);
+		expect(x1).toBeGreaterThanOrEqual(asked + 2 * glyphPt - 1);
+		expect(y0).toBeGreaterThan(heightPt - header);
+		expect(y0).toBeLessThanOrEqual(heightPt - sales - capPt + 1);
+		expect(y1).toBeGreaterThanOrEqual(heightPt - sales - 1);
+		expect(y1).toBeLessThan(heightPt - costs - capPt);
+		expect(readFileSync(output, "utf8")).toContain("data:image/png;base64,");
 	});
 });
 

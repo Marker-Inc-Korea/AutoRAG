@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { readPageWords } from "../../src/parser/cell-words.ts";
+import { onePagePdf } from "../fixtures/table-words.ts";
 
 const XHTML = `<!DOCTYPE html>
 <html><body><doc>
@@ -13,25 +14,6 @@ const XHTML = `<!DOCTYPE html>
     <word xMin="195.0" yMin="516.1" xMax="214.0" yMax="528.4">&apos;26</word>
   </page>
 </doc></body></html>`;
-
-function onePagePdf(pageBoxes: string): string {
-	const text = "BT /F1 12 Tf 250 380 Td (17) Tj ET\n";
-	const objects = [
-		"<< /Type /Catalog /Pages 2 0 R >>",
-		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-		`<< /Type /Page /Parent 2 0 R ${pageBoxes} /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>`,
-		`<< /Length ${text.length} >>\nstream\n${text}endstream`,
-		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-	];
-	let pdf = "%PDF-1.4\n";
-	const offsets = objects.map((object, index) => {
-		const offset = pdf.length;
-		pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
-		return offset;
-	});
-	const xref = offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
-	return `${pdf}xref\n0 6\n0000000000 65535 f \n${xref}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
-}
 
 describe.skipIf(spawnSync("pdftotext", ["-v"]).error !== undefined)("readPageWords with pdftotext", () => {
 	it("reads a page whose boxes agree and abstains on a page cropped inside its media box", async () => {

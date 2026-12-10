@@ -36,3 +36,24 @@ export const MONTHS_UNDER_YEARS = page(
 	row(130, "첫째아", "61.0", "62.1", "63.4", "62.8", "63.4"),
 	row(144, "둘째아", "31.0", "30.2", "29.9", "30.1", "29.8"),
 );
+
+export function onePagePdf(pageBoxes: string, drawn: readonly Placed[] = [["17", 250]], baselines = [380]): string {
+	const text = drawn
+		.map(([word, x], index) => `BT /F1 12 Tf ${x} ${baselines[index] ?? baselines[0]} Td (${word}) Tj ET\n`)
+		.join("");
+	const objects = [
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		`<< /Type /Page /Parent 2 0 R ${pageBoxes} /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>`,
+		`<< /Length ${text.length} >>\nstream\n${text}endstream`,
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+	];
+	let pdf = "%PDF-1.4\n";
+	const offsets = objects.map((object, index) => {
+		const offset = pdf.length;
+		pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+		return offset;
+	});
+	const xref = offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
+	return `${pdf}xref\n0 6\n0000000000 65535 f \n${xref}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
+}
