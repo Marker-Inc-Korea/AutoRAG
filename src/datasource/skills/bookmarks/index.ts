@@ -15,6 +15,7 @@ export {
 } from "./paths.ts";
 export {
 	BOOKMARKS_SKILL_DEFINITION,
+	type BookmarksAccessPolicy,
 	BookmarksLexicalMethod,
 	BookmarksSkill,
 	type BookmarksSkillOptions,

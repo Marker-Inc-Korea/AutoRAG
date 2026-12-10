@@ -42,6 +42,7 @@ export {
 export {
 	BOOKMARKS_SKILL_DEFINITION,
 	type BookmarkBrowser,
+	type BookmarksAccessPolicy,
 	BookmarksConnector,
 	type BookmarksConnectorOptions,
 	BookmarksLexicalMethod,

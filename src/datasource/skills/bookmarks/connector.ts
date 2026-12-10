@@ -11,12 +11,16 @@ import { type BookmarkBrowser, discoverBookmarkFiles } from "./paths.ts";
 
 export interface BookmarksConnectorOptions {
 	readonly profilePath?: string;
+	readonly profileLabel?: string;
 	readonly browsers?: readonly BookmarkBrowser[];
 	readonly profiles?: readonly string[];
 	readonly folders?: readonly string[];
 	readonly maxDocuments?: number;
 	readonly platform?: NodeJS.Platform;
 	readonly env?: NodeJS.ProcessEnv;
+	readonly defaultDeny?: boolean;
+	readonly allowedTags?: readonly string[];
+	readonly allowedScopes?: readonly string[];
 }
 
 const DEFAULT_MAX_DOCUMENTS = 5_000;
@@ -106,16 +110,24 @@ export class BookmarksConnector implements DatasourceConnector {
 		}
 		const discovery = discoverBookmarkFiles({
 			...(this.options.profilePath !== undefined ? { profilePath: this.options.profilePath } : {}),
+			...(this.options.profileLabel !== undefined ? { profileLabel: this.options.profileLabel } : {}),
 			...(this.options.browsers !== undefined ? { browsers: this.options.browsers } : {}),
 			...(this.options.profiles !== undefined ? { profiles: this.options.profiles } : {}),
 			...(this.options.platform !== undefined ? { platform: this.options.platform } : {}),
 			...(this.options.env !== undefined ? { env: this.options.env } : {}),
 		});
-		if (discovery.explicitMissing !== undefined) {
+		if (discovery.explicitError === "permission") {
+			return {
+				ok: false,
+				reason: "permission",
+				message: "configured bookmarks profile path is not accessible (permission denied)",
+			};
+		}
+		if (discovery.explicitError === "missing") {
 			return {
 				ok: false,
 				reason: "unavailable",
-				message: `bookmarks path not found: ${discovery.explicitMissing}`,
+				message: "configured bookmarks profile path not found",
 			};
 		}
 		if (discovery.files.length === 0) {
@@ -133,6 +145,7 @@ export class BookmarksConnector implements DatasourceConnector {
 		const seenDocIds = new Set<string>();
 		let failedFiles = 0;
 		let parseErrors = 0;
+		let permissionErrors = 0;
 
 		for (const [index, file] of discovery.files.entries()) {
 			if (signal?.aborted) {
@@ -145,12 +158,17 @@ export class BookmarksConnector implements DatasourceConnector {
 				rawText = readFileSync(file.filePath, "utf8");
 			} catch (error) {
 				failedFiles += 1;
-				const detail = error instanceof Error ? error.message : String(error);
-				warnings.push(
-					boundDiagnosticText(
-						`bookmarks source ${index + 1} (${file.browser}/${file.profile}) unreadable: ${detail}`,
-					),
-				);
+				const code = (error as NodeJS.ErrnoException | undefined)?.code;
+				if (code === "EACCES" || code === "EPERM") {
+					permissionErrors += 1;
+					warnings.push(`bookmarks source ${index + 1} (${file.browser}/${file.profile}): permission denied`);
+				} else if (code === "ENOENT") {
+					warnings.push(`bookmarks source ${index + 1} (${file.browser}/${file.profile}): file not found`);
+				} else if (typeof code === "string" && /^[A-Z0-9_]+$/u.test(code)) {
+					warnings.push(`bookmarks source ${index + 1} (${file.browser}/${file.profile}): read failed (${code})`);
+				} else {
+					warnings.push(`bookmarks source ${index + 1} (${file.browser}/${file.profile}): read failed`);
+				}
 				continue;
 			}
 
@@ -243,9 +261,15 @@ export class BookmarksConnector implements DatasourceConnector {
 		}
 
 		if (failedFiles === discovery.files.length) {
+			const reason =
+				permissionErrors === failedFiles
+					? "permission"
+					: parseErrors === failedFiles
+						? "invalid-data"
+						: "unavailable";
 			return {
 				ok: false,
-				reason: parseErrors === failedFiles ? "invalid-data" : "unavailable",
+				reason,
 				message: boundDiagnosticText(warnings.join("; ")),
 			};
 		}

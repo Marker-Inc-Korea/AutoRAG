@@ -14,6 +14,7 @@ export interface DiscoveredBookmarkFile {
 
 export interface DiscoverBookmarkFilesOptions {
 	readonly profilePath?: string;
+	readonly profileLabel?: string;
 	readonly browsers?: readonly BookmarkBrowser[];
 	readonly profiles?: readonly string[];
 	readonly platform?: NodeJS.Platform;
@@ -22,7 +23,7 @@ export interface DiscoverBookmarkFilesOptions {
 
 export interface DiscoverBookmarkFilesResult {
 	readonly files: readonly DiscoveredBookmarkFile[];
-	readonly explicitMissing?: string;
+	readonly explicitError?: "missing" | "permission";
 }
 
 const BOOKMARKS_FILE_NAME = "Bookmarks";
@@ -83,17 +84,32 @@ function isDefaultProfileName(name: string): boolean {
 	return name === "Default" || /^Profile \d+$/u.test(name);
 }
 
-function profileDirsUnder(root: string, allowedProfiles: ReadonlySet<string> | undefined): readonly string[] {
+function isPermissionError(error: unknown): boolean {
+	const code = (error as NodeJS.ErrnoException | undefined)?.code;
+	return code === "EACCES" || code === "EPERM";
+}
+
+function opaqueCustomProfile(dirName: string, explicitLabel?: string): string {
+	const trimmed = explicitLabel?.trim();
+	if (trimmed !== undefined && trimmed.length > 0) return trimmed;
+	return isDefaultProfileName(dirName) ? dirName : "custom";
+}
+
+function profileDirsUnder(
+	root: string,
+	allowedProfiles: ReadonlySet<string> | undefined,
+): { readonly dirs: readonly string[]; readonly permissionDenied: boolean } {
 	try {
-		return readdirSync(root, { withFileTypes: true })
+		const dirs = readdirSync(root, { withFileTypes: true })
 			.filter((entry) => {
 				if (!entry.isDirectory()) return false;
 				return allowedProfiles !== undefined ? allowedProfiles.has(entry.name) : isDefaultProfileName(entry.name);
 			})
 			.map((entry) => entry.name)
 			.sort((a, b) => a.localeCompare(b));
-	} catch {
-		return [];
+		return { dirs, permissionDenied: false };
+	} catch (error) {
+		return { dirs: [], permissionDenied: isPermissionError(error) };
 	}
 }
 
@@ -113,7 +129,7 @@ export function defaultBookmarkStoreCandidates(
 	for (const browser of SUPPORTED_BOOKMARK_BROWSERS) {
 		for (const root of roots[browser]) {
 			push(join(root, "Default", BOOKMARKS_FILE_NAME));
-			for (const profile of profileDirsUnder(root, undefined)) {
+			for (const profile of profileDirsUnder(root, undefined).dirs) {
 				const filePath = join(root, profile, BOOKMARKS_FILE_NAME);
 				if (isFile(filePath)) push(filePath);
 			}
@@ -134,15 +150,15 @@ export function discoverBookmarkFiles(options: DiscoverBookmarkFilesOptions = {}
 			const stats = statSync(resolved);
 			isDirectory = stats.isDirectory();
 			isRegularFile = stats.isFile();
-		} catch {
-			return { files: [], explicitMissing: resolved };
+		} catch (error) {
+			return { files: [], explicitError: isPermissionError(error) ? "permission" : "missing" };
 		}
 		if (isRegularFile) {
 			return {
 				files: [
 					{
 						browser: "custom",
-						profile: basename(dirname(resolved)) || "custom",
+						profile: opaqueCustomProfile(basename(dirname(resolved)), options.profileLabel),
 						filePath: resolved,
 					},
 				],
@@ -155,25 +171,29 @@ export function discoverBookmarkFiles(options: DiscoverBookmarkFilesOptions = {}
 					files: [
 						{
 							browser: "custom",
-							profile: basename(resolved) || "custom",
+							profile: opaqueCustomProfile(basename(resolved), options.profileLabel),
 							filePath: direct,
 						},
 					],
 				};
 			}
+			const scanned = profileDirsUnder(resolved, allowedProfiles);
+			if (scanned.permissionDenied) {
+				return { files: [], explicitError: "permission" };
+			}
 			const files: DiscoveredBookmarkFile[] = [];
-			for (const profile of profileDirsUnder(resolved, allowedProfiles)) {
+			for (const profile of scanned.dirs) {
 				const candidate = join(resolved, profile, BOOKMARKS_FILE_NAME);
 				if (isFile(candidate)) {
 					files.push({ browser: "custom", profile, filePath: candidate });
 				}
 			}
 			if (files.length === 0) {
-				return { files: [], explicitMissing: resolved };
+				return { files: [], explicitError: "missing" };
 			}
 			return { files };
 		}
-		return { files: [], explicitMissing: resolved };
+		return { files: [], explicitError: "missing" };
 	}
 
 	const platform = options.platform ?? process.platform;
@@ -185,7 +205,7 @@ export function discoverBookmarkFiles(options: DiscoverBookmarkFilesOptions = {}
 	const files: DiscoveredBookmarkFile[] = [];
 	for (const browser of browsers) {
 		for (const root of roots[browser]) {
-			for (const profile of profileDirsUnder(root, allowedProfiles)) {
+			for (const profile of profileDirsUnder(root, allowedProfiles).dirs) {
 				const filePath = join(root, profile, BOOKMARKS_FILE_NAME);
 				if (seenPaths.has(filePath) || !isFile(filePath)) continue;
 				seenPaths.add(filePath);

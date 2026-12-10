@@ -50,9 +50,13 @@ Or narrow discovery to specific browsers, folders, or a custom `profilePath`:
 | Connector option | Default | Purpose |
 | --- | --- | --- |
 | `profilePath` | auto-discovered | Explicit `Bookmarks` file, profile directory, or user-data directory containing profiles. |
+| `profileLabel` | `"custom"` (or `Default` / `Profile <N>`) | Opaque label used for custom `profilePath` virtual paths instead of exposing directory names. |
 | `browsers` | `["chrome", "arc", "brave", "edge"]` | Subset of browsers to scan when `profilePath` is omitted. |
 | `profiles` | `Default` and `Profile <N>` | Profile directory names to include when scanning a user-data root. |
 | `folders` | all folders | Case-insensitive folder path prefixes to index (for example `"Research"` or `"Bookmarks Bar/AI"`). |
+| `allowedScopes` | unrestricted | Trusted virtual-path prefixes enforced before merge; user `scope` intersects and never widens. |
+| `allowedTags` | unrestricted | Trusted tag allowlist matched against the skill's configured tags. |
+| `defaultDeny` | `false` | Deny retrieval and `grep` unless an explicit `allowedScopes` or `allowedTags` grant matches. |
 | `maxDocuments` | `5000` | Maximum number of bookmarks indexed per fetch. |
 
 Verify detection and run indexing:
@@ -82,6 +86,7 @@ autorag refresh --method datasources
 | Symptom | Diagnostic | Fix |
 | --- | --- | --- |
 | `no Chromium Bookmarks files found` | `datasource-unavailable` | Open your browser or pass `connector.profilePath` to a `Bookmarks` file or profile directory. |
-| `bookmarks path not found` | `datasource-unavailable` | Verify the configured `connector.profilePath` exists and is readable. |
+| `configured bookmarks profile path not found` | `datasource-unavailable` | Verify the configured `connector.profilePath` exists and is readable. |
+| `configured bookmarks profile path is not accessible (permission denied)` | `datasource-permission-denied` | Grant read permission on the configured profile or `Bookmarks` file. |
 | One profile file is malformed JSON | warning `datasource-index-failed` | Other valid profiles still index; inspect the reported browser/profile file. |
 | All discovered bookmark files are empty | `datasource-empty` | Add bookmarks or widen `connector.folders`. |
