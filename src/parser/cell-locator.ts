@@ -336,12 +336,9 @@ function readRowLabel(lines: readonly Line[], table: Table, at: number, em: numb
 	const mine = labelPhrases(lines[at]!);
 	const outer = mine.slice(0, -1).map((phrase) => phrase.text);
 	let edge = mine[0]?.x0 ?? lines[at]!.phrases[0]!.x0;
-	const indent = (index: number) => (lines[index]?.dataStart ?? -1) >= 0 && labelPhrases(lines[index]!)[0]?.x0;
-	const headsSeveral = (index: number) =>
-		[index + 2, index + 3].some((below) => Math.abs(Number(indent(below)) - Number(indent(index + 1))) < 0.25 * em);
 	const further = (index: number) =>
 		labelPhrases(lines[index]!)
-			.slice(0, lines[index]!.dataStart < 0 || headsSeveral(index) ? undefined : -1)
+			.slice(0, lines[index]!.dataStart < 0 ? undefined : -1)
 			.filter((phrase) => phrase.x0 < edge - 0.25 * em);
 	for (let index = at - 1; index >= table.top; index--) {
 		const found = further(index);

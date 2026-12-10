@@ -483,13 +483,7 @@ describe("locateCell row labels", () => {
 		],
 	]);
 	cases(parentsWithTotals, [
-		[
-			"lets a numbered row head several deeper rows",
-			"2026년 남편 연상 1~2세는?",
-			"26",
-			["1~2세"],
-			"2026년 | 남편 연상 1~2세",
-		],
+		["does not head rows with a row that has numbers", "2026년 남편 연상 1~2세는?", "26", ["1~2세"], NO],
 	]);
 	cases(letterSpaced, [
 		["joins the letter-spaced syllables of a label", "2026년 부산은?", "1,426", ["부산"], "2026년 | 부 산"],
