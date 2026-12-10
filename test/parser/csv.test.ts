@@ -89,6 +89,16 @@ describe("CsvParser keeps every value next to its labels", () => {
 		expect(lineContaining(markdown, "Bolt")).toBe("[report!A3:C3 · Report 2026] Bolt | 1,5 | 100");
 	});
 
+	it.each([
+		["commas", "Currency: USD; unaudited", "Item,Rate,Qty", "Bolt,1.5,100", "1.5"],
+		["semicolons", "Currency: EUR, unaudited", "Item;Rate;Qty", "Bolt;1,5;100", "1,5"],
+	])("detects %s after a subtitle with competing punctuation", async (_label, subtitle, header, row, rate) => {
+		const content = `Report 2026\n${subtitle}\n${header}\n${row}\n`;
+		const { markdown } = await parse("/docs/report.csv", content);
+
+		expect(lineContaining(markdown, "Bolt")).toBe(`[report!A4:C4 · Report 2026 · ${subtitle}] Bolt | ${rate} | 100`);
+	});
+
 	it("splits tables stacked in one CSV and labels each with its own title and header", async () => {
 		const { markdown } = await parse("/docs/출장.csv", createStackedCsv());
 
