@@ -56,14 +56,15 @@ export function foldIdentifiers(identifiers: readonly string[]): string[] {
 		.filter((identifier) => identifier.replace(PARENTHETICAL, "") !== "");
 }
 
+function wholeWords(name: string, notBefore = ""): RegExp {
+	const spelled = [...name].map((char) => char.replace(/[\\^$.*+?()[\]{}|/]/, "\\$&")).join("\\s*");
+	return new RegExp(`(?<![\\p{L}\\p{N}])${spelled}(?![\\p{L}\\p{N}]${notBefore})`, "u");
+}
+
 export function mentions(label: string, identifier: string): boolean {
 	const spelled = foldSpelling(label);
-	const asWholeWords = (name: string, notBefore: string) =>
-		new RegExp(
-			`(?<![\\p{L}\\p{N}])${[...name].map((char) => char.replace(/[\\^$.*+?()[\]{}|/]/, "\\$&")).join("\\s*")}(?![\\p{L}\\p{N}]${notBefore})`,
-			"u",
-		).test(spelled);
-	return asWholeWords(identifier, "") || asWholeWords(identifier.replace(PARENTHETICAL, ""), "|\\s*\\(");
+	const withoutNote = identifier.replace(PARENTHETICAL, "");
+	return wholeWords(identifier).test(spelled) || wholeWords(withoutNote, "|\\s*\\(").test(spelled);
 }
 
 export function labelWords(label: string): string[] {
