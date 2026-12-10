@@ -11,7 +11,6 @@ import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
 import type { ParsedMirrorEntry } from "./index-store.ts";
 import { DEFAULT_MAX_SOURCE_BYTES, effectiveParserOptions, parserOptionsFingerprint } from "./sync.ts";
 
-/** Why a changed source was served from its mirror instead of the current file. */
 export type ChangedSourceKeptReason =
 	| "not-rereadable"
 	| "parser-changed"
@@ -38,9 +37,7 @@ export type CurrentSource =
 	| { readonly state: "kept"; readonly reason: ChangedSourceKeptReason; readonly error?: string };
 
 export interface IndexedPassage {
-	/** The passage as the index holds it. */
 	readonly content: string;
-	/** The mirror text the passage was cut from, when the caller has it. */
 	readonly indexedText?: string;
 }
 
@@ -48,7 +45,6 @@ export type RereadPassage =
 	| {
 			readonly outcome: "reread" | "unchanged";
 			readonly content: string;
-			/** 1-based parsed-markdown lines of `source`. */
 			readonly startLine: number;
 			readonly endLine: number;
 			readonly source: CurrentSourceText;
@@ -72,21 +68,15 @@ export type IndexedSource = Pick<
 >;
 
 export interface ChangedSourceReader {
-	/** Stat only: true when size or mtime differ from what the last refresh recorded. */
 	changed(entry: IndexedSource): boolean;
-	/** The text `refresh` would write for this source right now. Parses in memory; writes nothing. */
 	current(entry: IndexedSource, signal?: AbortSignal): Promise<CurrentSource>;
-	/** One indexed passage, relocated in the current text (content and parsed line range). */
 	passage(entry: IndexedSource, passage: IndexedPassage, signal?: AbortSignal): Promise<RereadPassage>;
-	/** Drops cached parses. */
 	release(): void;
-	/** Drops cached parses and stops the parse worker now. The worker also stops by itself once it is idle. */
 	close(): Promise<void>;
 }
 
 export interface ChangedSourceReaderOptions {
 	readonly parserOptions?: DefaultParserRegistryOptions;
-	/** True when `visualParse` is configured, so the parse runs with the options refresh used. */
 	readonly visualParseConfigured?: boolean;
 	readonly registry?: ParserRegistry;
 	readonly maxSourceBytes?: number;
@@ -103,7 +93,6 @@ interface LineRange {
 
 interface LineAnchor {
 	readonly index: number;
-	/** Offset and length of the passage line inside the (trimmed) indexed line, when it is only part of it. */
 	readonly offset: number;
 	readonly length: number;
 	readonly partial: boolean;
@@ -157,7 +146,6 @@ function alignMiddle(
 	}
 }
 
-/** For each line of `before`, the index of the same line in `after`, or -1. */
 function alignLines(before: readonly string[], after: readonly string[]): Int32Array {
 	const aligned = new Int32Array(before.length).fill(-1);
 	const shorter = Math.min(before.length, after.length);
@@ -234,7 +222,6 @@ function withoutBlankEdges(lines: readonly string[], range: LineRange): LineRang
 	return end < start ? undefined : { start, end };
 }
 
-/** Where `offset` of `before` lands in `after`, keeping everything outside the edited middle fixed. */
 function mapOffset(before: string, after: string, offset: number, edge: "start" | "end"): number {
 	if (before === after) return offset;
 	const shorter = Math.min(before.length, after.length);
@@ -272,10 +259,6 @@ type Relocated =
 	| { readonly outcome: "removed" }
 	| { readonly outcome: "unlocated" };
 
-/**
- * Finds an indexed passage in the current text. Lines are aligned by `lineKey`, so a prefix that
- * only encodes position (a spreadsheet cell address) does not make every following line differ.
- */
 function relocatePassage(
 	passage: IndexedPassage,
 	currentRaw: readonly string[],
@@ -322,7 +305,6 @@ function relocatePassage(
 	if (firstRange === undefined || lastRange === undefined) return { outcome: "removed" };
 
 	const pieces = kept.map((range) => currentRaw.slice(range.start, range.end + 1));
-	// A passage that is only part of a long line (a table row rendered as one line) keeps to that part.
 	const singleLine = kept.length === 1 && firstRange.start === firstRange.end;
 	if (singleLine && (first !== undefined || last !== undefined)) {
 		const after = currentKeys[firstRange.start] ?? "";
@@ -402,7 +384,6 @@ class ParsingChangedSourceReader implements ChangedSourceReader {
 		const pending = this.#parse(entry, parser, version, signal);
 		this.#cache.set(entry.sourcePath, { version, pending });
 		const settled = await pending;
-		// Only a finished parse of this exact file version is worth keeping.
 		if (settled.state !== "current" && this.#cache.get(entry.sourcePath)?.pending === pending) {
 			this.#cache.delete(entry.sourcePath);
 		}
@@ -470,7 +451,6 @@ class ParsingChangedSourceReader implements ChangedSourceReader {
 		return this.#isolated;
 	}
 
-	/** Parses in the isolated worker refresh uses, and stops that worker once no parse is waiting for it. */
 	async #run(parser: Parser, input: ParseInput, signal: AbortSignal | undefined): Promise<ParseOutput> {
 		const isolated = this.#runner(parser);
 		if (isolated === undefined) return parser.parse(input);
@@ -538,11 +518,6 @@ class ParsingChangedSourceReader implements ChangedSourceReader {
 	}
 }
 
-/**
- * Reads sources that changed since the last refresh the way `refresh` would mirror them: same
- * parser, options, normalization and secret redaction, in the isolated parse worker. Everything
- * stays in memory; the mirror, page sidecars and index are never written.
- */
 export function createChangedSourceReader(options: ChangedSourceReaderOptions = {}): ChangedSourceReader {
 	return new ParsingChangedSourceReader(options);
 }

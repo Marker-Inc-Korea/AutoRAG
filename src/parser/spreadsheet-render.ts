@@ -394,14 +394,12 @@ function clean(text: string): string {
 		.replace(/\p{Cc}/gu, "");
 }
 
-/** The `[Sheet!A2:D2] ` address that starts every rendered row. */
 export function cellAddressPrefix(sheet: string, range: string, caption = ""): string {
 	return `[${sheet}!${range}${caption}] `;
 }
 
 const CELL_ADDRESS_PREFIX = /^\[.*?![A-Z]+[0-9]+(?::[A-Z]+[0-9]+)?[^\]]*\] /;
 
-/** A rendered row without its address, which shifts whenever a row is inserted above it. */
 export function stripCellAddress(line: string): string {
 	return line.replace(CELL_ADDRESS_PREFIX, "");
 }

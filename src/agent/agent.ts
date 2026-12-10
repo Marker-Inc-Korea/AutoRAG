@@ -1328,8 +1328,6 @@ export class AutoRAGAgent {
 			...(options.minSync?.sparse === undefined ? {} : { sparse: options.minSync.sparse }),
 			...(options.minSync?.bm25 === undefined ? {} : { bm25: options.minSync.bm25 }),
 		});
-		// One reader for retrieval hits, `grep`, and `read`: a source edited after the last refresh is read
-		// as it is now, in memory, with the parser options refresh uses.
 		const changedSourceReader = createChangedSourceReader({
 			parserOptions: this.parserOptions,
 			visualParseConfigured,
@@ -5255,7 +5253,6 @@ export class AutoRAGAgent {
 	 * datasource catalog. Model-free — no agent state required.
 	 */
 	private retrievalEngine: RetrievalEngine | undefined;
-	/** The reader retrieval, `grep`, and `read` share for sources that changed since the last refresh. */
 	getChangedSources(): ChangedSourceLookup {
 		return this.changedSources;
 	}

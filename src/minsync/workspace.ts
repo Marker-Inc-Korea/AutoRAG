@@ -36,7 +36,6 @@ export interface MinSyncWorkspaceEntry {
 	readonly minSyncPath: string;
 	readonly sourceMtimeMs: number;
 	readonly mirrorKind?: MinSyncMirrorKind;
-	/** What the last refresh recorded for the source, used to tell whether it changed since. */
 	readonly indexed?: ParsedMirrorEntry;
 }
 

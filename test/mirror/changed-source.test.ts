@@ -79,7 +79,6 @@ function reader(options: ChangedSourceReaderOptions = {}): ChangedSourceReader {
 	return created;
 }
 
-/** Writes a source and gives it a distinct mtime, so two versions of the same size still differ. */
 function write(name: string, bytes: string | Uint8Array): string {
 	const sourcePath = join(docs, name);
 	writeFileSync(sourcePath, bytes);

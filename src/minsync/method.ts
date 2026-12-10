@@ -61,7 +61,6 @@ export interface MinSyncVectorMethodOptions {
 	readonly scopedTopK?: number;
 	readonly recordCut?: RecordCut;
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
-	/** Reads sources that changed since the last refresh. Shared with `grep`/`read` when the agent passes one. */
 	readonly changedSources?: ChangedSourceReader;
 }
 

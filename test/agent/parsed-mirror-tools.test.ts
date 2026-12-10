@@ -90,7 +90,6 @@ function stageMirror(
 	return { virtualPath, mirrorPath, pagesMirrorPath };
 }
 
-/** Writes a source, parses it the way refresh does, stages its mirror, and returns its index record. */
 async function indexSource(sourceFile: string, bytes: string | Uint8Array): Promise<ParsedMirrorEntry> {
 	writeFileSync(sourceFile, bytes);
 	const indexedAt = new Date(Date.now() - 120_000);

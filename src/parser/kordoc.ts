@@ -99,7 +99,6 @@ export class KordocParser extends Parser {
 	readonly name = "kordoc";
 	readonly version = `${KORDOC_VERSION}+pages1`;
 	readonly extensions: readonly string[];
-	/** OCR is not run on the query path, so an OCR-enabled kordoc keeps the mirror. */
 	override readonly rereadable: boolean;
 
 	readonly #parse: KordocParseFn;

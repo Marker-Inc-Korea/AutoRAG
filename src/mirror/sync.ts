@@ -304,7 +304,6 @@ function parseFingerprint(options: ParsedMirrorSyncOptions): string {
 	return parserOptionsFingerprint(options.parserOptions);
 }
 
-/** The fingerprint refresh records per mirror entry for the parser options that shaped its markdown. */
 export function parserOptionsFingerprint(parserOptions: DefaultParserRegistryOptions | undefined): string {
 	const stable = (value: unknown): unknown => {
 		if (typeof value === "function") return String(value);

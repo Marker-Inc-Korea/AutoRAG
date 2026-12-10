@@ -92,7 +92,6 @@ export class AutoRAGLite {
 		return this.retrievalEngine;
 	}
 
-	/** The reader retrieval, `grep`, and `read` share for sources that changed since the last refresh. */
 	getChangedSources(): ChangedSourceLookup {
 		return this.agent.getChangedSources();
 	}

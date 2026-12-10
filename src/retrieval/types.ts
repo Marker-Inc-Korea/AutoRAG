@@ -36,7 +36,6 @@ export interface RetrievalSourceMissingEvent {
 
 export type RetrievalSourceChangeOutcome = "reread" | "unchanged" | "removed" | "kept";
 
-/** Why a changed source kept its mirror text: the reader's reason, or the passage could not be placed. */
 export type RetrievalSourceKeptReason = ChangedSourceKeptReason | "unlocated";
 
 export interface RetrievalChangedSource {

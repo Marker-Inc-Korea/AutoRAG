@@ -393,7 +393,6 @@ export async function executeMcpGrep(
 		resolvedPath = check.path;
 	}
 
-	// A new search: read the index records again, so a refresh since the last call is seen.
 	const changedSources = lite.getChangedSources();
 	changedSources.release();
 
@@ -488,7 +487,6 @@ export type McpReadResponse =
 			readonly pageEnd?: number;
 			readonly section?: string;
 			readonly stale: boolean;
-			/** Set when the source changed since the last refresh and the content is parsed from the current file. */
 			readonly sourceChange?: "reread";
 			readonly hasVisualMirror: boolean;
 			readonly content: string;
@@ -601,7 +599,6 @@ export async function executeMcpRead(
 	}
 
 	if (mapping !== undefined) {
-		// A source edited after the last refresh is served as it is now, with the same lines `autorag.grep` reports.
 		const currentSource = await readChangedSource(lite.getChangedSources(), mapping.virtualPath, signal);
 		const text = currentSource?.markdown ?? readFileSync(mapping.mirrorPath, "utf8");
 		const allLines = text.length === 0 ? [] : text.split(/\r?\n/);

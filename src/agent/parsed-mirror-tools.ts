@@ -201,13 +201,10 @@ function isMirrorStale(sourcePath: string, mirrorPath: string): boolean {
 	}
 }
 
-/** Finds what the last refresh recorded for a source and reads it as it is now when it changed since. */
 export interface ChangedSourceLookup {
 	readonly reader: ChangedSourceReader;
-	/** Every indexed source, as the last refresh recorded it. Loaded once and kept until `release()`. */
 	entries(): readonly ParsedMirrorEntry[];
 	forVirtualPath(virtualPath: string): ParsedMirrorEntry | undefined;
-	/** Drops the loaded index records and the reader's cached parses. */
 	release(): void;
 }
 
@@ -221,18 +218,20 @@ export function createChangedSourceLookup(options: ChangedSourceLookupOptions): 
 	let loaded:
 		| { readonly list: readonly ParsedMirrorEntry[]; readonly byPath: Map<string, ParsedMirrorEntry> }
 		| undefined;
-	const load = () => {
-		if (loaded !== undefined) return loaded;
-		let list: readonly ParsedMirrorEntry[] = [];
+	const recordedEntries = (): readonly ParsedMirrorEntry[] => {
 		try {
-			list = Object.values(
+			return Object.values(
 				loadMirrorIndex(options.workspaceRoot, {
 					...(options.minSyncBinaryPath === undefined ? {} : { minSyncBinaryPath: options.minSyncBinaryPath }),
 				}).entries,
 			);
 		} catch {
-			// No readable index: nothing can be told apart from its mirror, so nothing is re-read.
+			return [];
 		}
+	};
+	const load = () => {
+		if (loaded !== undefined) return loaded;
+		const list = recordedEntries();
 		loaded = { list, byPath: new Map(list.map((entry) => [entry.virtualPath, entry])) };
 		return loaded;
 	};
@@ -247,7 +246,6 @@ export function createChangedSourceLookup(options: ChangedSourceLookupOptions): 
 	};
 }
 
-/** One `read` window over the current text of a changed source, with Pi's output limits. */
 export function sliceCurrentLines(
 	lines: readonly string[],
 	offset: number | undefined,
@@ -266,7 +264,6 @@ export function sliceCurrentLines(
 	return { body, text, startLine, endLine };
 }
 
-/** The current text of a mirrored source, when it changed since the last refresh and could be re-read. */
 export async function readChangedSource(
 	lookup: ChangedSourceLookup | undefined,
 	virtualPath: string,
@@ -309,15 +306,9 @@ function grepCurrentLines(
 
 interface RereadGrepRows {
 	readonly rows: MirrorGrepHit[];
-	/** Current text by mirror path, for every source whose rows now come from the current file. */
 	readonly current: ReadonlyMap<string, CurrentSourceText>;
 }
 
-/**
- * Replaces the mirror rows of every source in scope that changed since the last refresh with rows
- * matched in its current text, so a value that exists only in the edited file is found and one
- * that was removed is not. Sources that cannot be re-read keep their mirror rows.
- */
 async function rereadChangedSources(
 	rows: readonly MirrorGrepHit[],
 	options: RunMirrorGrepOptions,
@@ -835,7 +826,6 @@ export interface RunMirrorGrepOptions {
 	readonly ledger?: EvidenceLedger;
 	readonly rgPath?: string;
 	readonly signal?: AbortSignal;
-	/** When given, sources in scope that changed since the last refresh are searched in their current text. */
 	readonly changedSources?: ChangedSourceLookup;
 }
 
@@ -1259,7 +1249,6 @@ export interface ParsedMirrorToolsExtensionOptions {
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
 	readonly rgPath?: string;
 	readonly datasourceSkills?: readonly DatasourceSkill[];
-	/** When given, `grep` and `read` serve sources that changed since the last refresh from the current file. */
 	readonly changedSources?: ChangedSourceLookup;
 }
 
