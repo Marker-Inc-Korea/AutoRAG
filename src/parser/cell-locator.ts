@@ -10,6 +10,7 @@ import {
 	parsePeriods,
 	periodsFit,
 	prefersAnother,
+	printedWords,
 	sharesPeriod,
 	statedPeriods,
 } from "./cell-labels.ts";
@@ -21,7 +22,7 @@ export interface CellProposal {
 	readonly periods: readonly string[];
 }
 
-export type CellAbstainReason = "no-identifiers" | "value-not-on-page" | "no-cell-matches-names" | "ambiguous-cells";
+export type CellAbstainReason = "cell-unverified" | "ambiguous-cells";
 
 export interface LocatedCell {
 	readonly cell: PagePointBox;
@@ -65,6 +66,8 @@ interface Table {
 }
 
 type HeaderSpan = [from: number, to: number];
+
+type CellLabels = Pick<LocatedCell, "rowLabel" | "columnLabel">;
 
 const MAX_ROW_GAP_EM = 3.5;
 
@@ -338,7 +341,7 @@ function verifyCell(
 	column: Column,
 	ask: { readonly identifiers: readonly string[]; readonly stated: Periods; readonly question: string },
 	em: number,
-): Pick<LocatedCell, "rowLabel" | "columnLabel"> | undefined {
+): CellLabels | undefined {
 	const label = readRowLabel(lines, table, at, em);
 	const rowLabel = `${label.outer} ${label.own}`.trim();
 	const columnLabel = column.chain.join(" ");
@@ -397,31 +400,39 @@ function boxCell(lines: readonly Line[], table: Table, at: number, column: Colum
 
 export function locateCell(page: PageWords, proposal: CellProposal, question: string): CellLocation {
 	const identifiers = foldIdentifiers(proposal.identifiers);
-	if (identifiers.length === 0) return { found: false, reason: "no-identifiers" };
+	if (identifiers.length === 0) return { found: false, reason: "cell-unverified" };
 	const ask = { identifiers, stated: statedPeriods(question, proposal.periods), question };
-	const value = parseCellNumber(proposal.value);
-	if (value === undefined || value === EMPTY_CELL) return { found: false, reason: "value-not-on-page" };
 	const em = estimateEm(page.words);
 	const lines = toLines(page.words, em);
 	const tables: Table[] = [];
-	const cells: LocatedCell[] = [];
-	let printed = 0;
+	const named: { box: () => ReturnType<typeof boxCell>; labels: CellLabels; number: string; printed: string[] }[] = [];
 	lines.forEach((line, at) => {
-		for (const phrase of line.dataStart < 0 ? [] : line.phrases.slice(line.dataStart)) {
-			if (phrase.number !== value) continue;
-			printed++;
-			let table = tables.find((known) => known.first <= at && at <= known.last);
-			if (!table) {
-				table = readTable(lines, at, em);
-				tables.push(table);
-			}
-			const column = table.columns.find((each) => phrase.x0 < each.x1 && each.x0 < phrase.x1);
-			const labels = column && verifyCell(lines, table, at, column, ask, em);
-			if (column && labels) cells.push({ ...boxCell(lines, table, at, column, em), ...labels });
+		if (line.dataStart < 0) return;
+		let table = tables.find((known) => known.first <= at && at <= known.last);
+		if (!table) {
+			table = readTable(lines, at, em);
+			tables.push(table);
+		}
+		const body = table;
+		for (const { number, x0, x1 } of line.phrases.slice(line.dataStart)) {
+			const column = body.columns.find((each) => x0 < each.x1 && each.x0 < x1);
+			const labels = number !== undefined && column && verifyCell(lines, body, at, column, ask, em);
+			if (!labels || !column) continue;
+			const printed = printedWords(question, `${labels.rowLabel} ${labels.columnLabel}`);
+			named.push({ box: () => boxCell(lines, body, at, column, em), labels, number, printed });
 		}
 	});
-	if (printed === 0) return { found: false, reason: "value-not-on-page" };
-	if (cells.length === 0) return { found: false, reason: "no-cell-matches-names" };
-	if (cells.length > 1) return { found: false, reason: "ambiguous-cells" };
-	return { found: true, ...cells[0]! };
+	const asked = named.filter(
+		(cell) =>
+			!named.some(
+				(other) =>
+					other.printed.length > cell.printed.length && cell.printed.every((word) => other.printed.includes(word)),
+			),
+	);
+	const [only] = asked;
+	if (asked.length > 1) return { found: false, reason: "ambiguous-cells" };
+	if (!only || only.number === EMPTY_CELL || only.number !== parseCellNumber(proposal.value)) {
+		return { found: false, reason: "cell-unverified" };
+	}
+	return { found: true, ...only.box(), ...only.labels };
 }

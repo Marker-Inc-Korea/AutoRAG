@@ -58,16 +58,16 @@ describe("locateCell", () => {
 		const otherYear = locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["첫째아"]), "2025년 9월 첫째아 구성비는?");
 		const otherMonth = locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["첫째아"]), "2026년 8월 첫째아 구성비는?");
 		const yearOnly = locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["첫째아"]), "2026년 첫째아 구성비는?");
-		expect(otherYear).toEqual({ found: false, reason: "no-cell-matches-names" });
-		expect(otherMonth).toEqual({ found: false, reason: "no-cell-matches-names" });
-		expect(yearOnly).toEqual({ found: false, reason: "no-cell-matches-names" });
+		expect(otherYear).toEqual({ found: false, reason: "cell-unverified" });
+		expect(otherMonth).toEqual({ found: false, reason: "cell-unverified" });
+		expect(yearOnly).toEqual({ found: false, reason: "cell-unverified" });
 	});
 
 	it("checks the question's own period, not the period the proposal claims", () => {
 		const proposal = propose("63.4", ["첫째아"], ["2026년 9월"]);
 		expect(locateCell(MONTHS_UNDER_YEARS, proposal, "2025년 9월 첫째아 구성비는?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 
@@ -79,7 +79,7 @@ describe("locateCell", () => {
 	it("abstains when the value sits in another row than the one named", () => {
 		expect(locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["둘째아"]), "2026년 9월 둘째아 구성비는?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 
@@ -93,7 +93,7 @@ describe("locateCell", () => {
 		expect(total.found && total.rowLabel).toBe("계");
 		expect(locateCell(totals, propose("11.0", ["계"]), "2025년 계는?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 
@@ -111,24 +111,58 @@ describe("locateCell", () => {
 		for (const question of ["2025년 비용 등락률은?", "2025년 매출 기여도는?"]) {
 			expect(locateCell(table, propose("17", ["매출", "등락률"]), question)).toEqual({
 				found: false,
-				reason: "no-cell-matches-names",
+				reason: "cell-unverified",
 			});
 		}
+	});
+
+	it("lets the names and the question pick the cell, and the value only confirm it", () => {
+		const regions = page(
+			line(100, ["수익", 225]),
+			line(112, ["동부", 190], ["서부", 260]),
+			row(130, "매출", "17", "22"),
+			row(144, "비용", "33", "44"),
+		);
+		expect(locateCell(regions, propose("17", ["매출", "수익"]), "매출 수익은?")).toEqual({
+			found: false,
+			reason: "ambiguous-cells",
+		});
+		const east = locateCell(regions, propose("17", ["매출", "수익"]), "동부 매출 수익은?");
+		expect(east.found && east.columnLabel).toBe("수익 동부");
+		expect(locateCell(regions, propose("22", ["매출", "수익"]), "동부 매출 수익은?")).toEqual({
+			found: false,
+			reason: "cell-unverified",
+		});
+	});
+
+	it("abstains when a second table on the page prints the same row under the same header", () => {
+		const twice = page(
+			line(112, ["2025년", 190], ["2026년", 260]),
+			row(130, "매출", "17", "22"),
+			row(144, "비용", "33", "44"),
+			line(312, ["2025년", 190], ["2026년", 260]),
+			row(330, "매출", "72", "73"),
+			row(344, "비용", "83", "84"),
+		);
+		expect(locateCell(twice, propose("17", ["매출"]), "2025년 매출은?")).toEqual({
+			found: false,
+			reason: "ambiguous-cells",
+		});
 	});
 
 	it("abstains without identifiers, and when no table row prints the value", () => {
 		const question = "2026년 9월 첫째아 구성비는?";
 		expect(locateCell(MONTHS_UNDER_YEARS, propose("63.4", []), question)).toEqual({
 			found: false,
-			reason: "no-identifiers",
+			reason: "cell-unverified",
 		});
 		expect(locateCell(MONTHS_UNDER_YEARS, propose("63.4", ["(A)"]), question)).toEqual({
 			found: false,
-			reason: "no-identifiers",
+			reason: "cell-unverified",
 		});
 		expect(locateCell(MONTHS_UNDER_YEARS, propose("99.9", ["첫째아"]), question)).toEqual({
 			found: false,
-			reason: "value-not-on-page",
+			reason: "cell-unverified",
 		});
 	});
 
@@ -141,11 +175,11 @@ describe("locateCell", () => {
 		expect(locateCell(table, propose("5.9", ["교통", "등락률"]), "교통 등락률은?").found).toBe(true);
 		expect(locateCell(table, propose("5.9", ["교통"]), "교통은?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 		expect(locateCell(table, propose("5.9", ["등락률"]), "등락률은?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 
@@ -158,7 +192,7 @@ describe("locateCell", () => {
 			propose("66,902", ["출생아 수"]),
 			"2025년 3/4분기 출생아 수는?",
 		);
-		expect(otherYear).toEqual({ found: false, reason: "no-cell-matches-names" });
+		expect(otherYear).toEqual({ found: false, reason: "cell-unverified" });
 	});
 
 	it("reads the question's year when it follows a quarter, and refuses the proposal's other year", () => {
@@ -167,7 +201,7 @@ describe("locateCell", () => {
 		expect(located.found && located.columnLabel).toBe("2025년 3/4분기");
 		expect(locateCell(QUARTERS_UNDER_YEARS, propose("66,902", ["출생아 수"], ["2026년 3/4분기"]), asked)).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 
@@ -176,7 +210,7 @@ describe("locateCell", () => {
 		expect(december.found && december.cell.x0).toBe(242);
 		expect(locateCell(MONTHS_WITH_ONE_DATED, propose("117.55", ["지수"]), "2026년 12월 지수는?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 
@@ -188,7 +222,7 @@ describe("locateCell", () => {
 		);
 		expect(locateCell(table, propose("2.9", ["전년동월비", "등락률"]), "전년동월비 등락률은?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 
@@ -199,11 +233,11 @@ describe("locateCell", () => {
 		expect(named.found && named.cell.y0).toBe(151);
 		expect(locateCell(GROUPED_ROWS, proposal, "’22→’23년 2분위의 이동 비율은?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 		expect(locateCell(GROUPED_ROWS, proposal, "’23→’24년 하향이동 2분위의 이동 비율은?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 
@@ -212,7 +246,7 @@ describe("locateCell", () => {
 		expect(located.found && located.rowLabel).toBe("하향이동 3분위");
 		expect(locateCell(GROUPED_ROWS, propose("15.5", ["상향이동", "3분위"]), "’22→’23년 상향이동 3분위는?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 });
@@ -232,7 +266,7 @@ describe("locateCell on tight and broken tables", () => {
 		const proposal = propose("13.5", ["5분위"], ["’23→’24년"]);
 		expect(locateCell(BLOCKS_WITH_AN_EMPTY_ROW, proposal, "’23→’24년 5분위의 이동 비율은?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 		const named = locateCell(BLOCKS_WITH_AN_EMPTY_ROW, proposal, "’23→’24년 하향이동 5분위의 이동 비율은?");
 		expect(named.found && [named.rowLabel, named.columnLabel, named.cell.y0]).toEqual([
@@ -263,7 +297,7 @@ describe("locateCell on tight and broken tables", () => {
 		expect(located.found && [located.rowLabel, located.columnLabel]).toEqual(["35 - 39세", "2025년"]);
 		expect(locateCell(ages, propose("30.9", ["30 - 34세"]), "2025년 30-34세 혼인율은?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 		const besideEmpty = locateCell(ages, propose("53.6", ["30 - 34세"]), "2025년 30-34세 혼인율은?");
 		expect(besideEmpty.found && besideEmpty.cell.x1).toBe(273);
@@ -299,7 +333,7 @@ describe("locateCell on tight and broken tables", () => {
 		expect(located.found && [located.rowLabel, located.columnLabel]).toEqual(["(석유류)", "외국인·귀화자 2025"]);
 		expect(locateCell(table, propose("5.1", ["(석유류)", "한국인3)"], ["2025"]), question)).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 });
@@ -316,7 +350,7 @@ describe("locateCell row and caption labels", () => {
 		expect(located.found && located.rowLabel).toBe("부 산");
 		expect(locateCell(regions, propose("1,426", ["대전"]), "2026년 대전 출생아 수는?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 
@@ -334,7 +368,7 @@ describe("locateCell row and caption labels", () => {
 		expect(located.found && located.rowLabel).toBe("남자 35-39세");
 		expect(locateCell(bySex, propose("30.9", ["여자", "35-39세"]), "2026년 여자 35-39세 혼인율은?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 
@@ -362,13 +396,13 @@ describe("locateCell row and caption labels", () => {
 		expect(located.found && located.columnLabel).toBe("출생아 수");
 		expect(locateCell(captioned, proposal, "2024년 부산 출생아 수는?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 });
 
 describe("locateCell table structure", () => {
-	const ABSTAIN = { found: false, reason: "no-cell-matches-names" };
+	const ABSTAIN = { found: false, reason: "cell-unverified" };
 	const MONTHS = [
 		line(112, ["7월", 260], ["8월", 330]),
 		line(130, ["첫째아", 80], ["62.1", 260], ["63.4", 330]),
@@ -386,7 +420,7 @@ describe("locateCell table structure", () => {
 		expect(inTable.found && inTable.columnLabel).toBe("2025년");
 		expect(locateCell(apart, propose("88", ["이익"]), "2025년 이익은?")).toEqual({
 			found: false,
-			reason: "no-cell-matches-names",
+			reason: "cell-unverified",
 		});
 	});
 
@@ -424,7 +458,7 @@ describe("locateCell table structure", () => {
 			),
 			line(800, ["-", 280], ["7", 297], ["-", 314]),
 		);
-		const notOnPage = { found: false, reason: "value-not-on-page" };
+		const notOnPage = { found: false, reason: "cell-unverified" };
 		expect(locateCell(withProse, propose("0.4", ["전월보다"]), "8월 전월보다 얼마나 올랐나?")).toEqual(notOnPage);
 		expect(locateCell(withProse, propose("7", ["첫째아"]), "8월 첫째아 구성비는?")).toEqual(notOnPage);
 		expect(locateCell(withProse, propose("63.4", ["첫째아"]), "8월 첫째아 구성비는?").found).toBe(true);

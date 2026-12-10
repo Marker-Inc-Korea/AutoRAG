@@ -202,9 +202,9 @@ describe("autorag evidence --snapshot", () => {
 	it.each([
 		["model-abstained", { found: false, value: null, identifiers: [], periods: [] }],
 		["model-answer-unreadable", { found: true, value: 63.4 }],
-		["no-identifiers", { ...ANSWER, identifiers: [] }],
-		["no-cell-matches-names", { ...ANSWER, identifiers: ["둘째아"] }],
-		["value-not-on-page", { ...ANSWER, value: "99.9" }],
+		["cell-unverified", { ...ANSWER, identifiers: [] }],
+		["cell-unverified", { ...ANSWER, identifiers: ["둘째아"] }],
+		["cell-unverified", { ...ANSWER, value: "99.9" }],
 	] as const)("writes nothing when the model answer gives %s", async (reason, answer) => {
 		const { code, view } = await run(fakeTools({ answer }));
 		expect(code).toBe(0);
@@ -226,7 +226,7 @@ describe("autorag evidence --snapshot", () => {
 	it("refuses a cell from another year than the saved query asks for", async () => {
 		writeSession("2025년 9월 첫째아 구성비는?");
 		const { view } = await run(fakeTools());
-		expect(view.snapshot).toEqual({ status: "skipped", reason: "no-cell-matches-names" });
+		expect(view.snapshot).toEqual({ status: "skipped", reason: "cell-unverified" });
 		expect(existsSync(output)).toBe(false);
 	});
 

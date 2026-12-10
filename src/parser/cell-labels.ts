@@ -73,6 +73,15 @@ export function labelWords(label: string): string[] {
 		.filter((word) => /[\p{L}\p{N}]{2}/u.test(word));
 }
 
+function isUndated(text: string): boolean {
+	return PERIOD_KINDS.every((kind) => parsePeriods(text)[kind].size === 0);
+}
+
+export function printedWords(question: string, label: string): string[] {
+	const asked = foldLabel(question);
+	return labelWords(label).filter((word) => isUndated(word) && asked.includes(word));
+}
+
 export function prefersAnother(
 	question: string,
 	identifiers: readonly string[],
@@ -80,14 +89,13 @@ export function prefersAnother(
 	others: readonly string[],
 ): boolean {
 	const asked = foldLabel(question);
-	const undated = (text: string) => PERIOD_KINDS.every((kind) => parsePeriods(text)[kind].size === 0);
 	const whole = (text: string) => {
 		const folded = foldLabel(text).replace(PARENTHETICAL, "");
-		return folded.length > 1 && undated(text) && asked.includes(folded);
+		return folded.length > 1 && isUndated(text) && asked.includes(folded);
 	};
 	const printed =
 		whole(label) ||
-		labelWords(label).some((word) => undated(word) && asked.includes(word)) ||
+		printedWords(question, label).length > 0 ||
 		identifiers.some((identifier) => asked.includes(identifier) && mentions(label, identifier));
 	return !printed && others.some(whole);
 }
