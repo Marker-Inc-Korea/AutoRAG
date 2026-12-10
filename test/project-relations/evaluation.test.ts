@@ -54,7 +54,7 @@ describe("synthetic project relations evaluation", () => {
 			};
 			const anchor = extract(item.anchor.fixtureId);
 			const reference = item.anchor.sourceLocation;
-			expect(reference.status).toBe("provisional");
+			expect(reference.status).toBe("confirmed");
 			if (item.project.anchors[0]?.sourceKind === "eml") {
 				const mail = await simpleParser(anchor);
 				expect(mail.attachments).toHaveLength(1);

@@ -80,7 +80,13 @@ class CliFailure extends Error {
 	}
 }
 
-function makeRuntime(settings: RuntimeConfig, caseRoot: string, workspacePath: string, corpus: string) {
+function makeRuntime(
+	settings: RuntimeConfig,
+	arm: Exclude<Arm, "rules">,
+	caseRoot: string,
+	workspacePath: string,
+	corpus: string,
+) {
 	const cleanConfig = join(caseRoot, "config.json");
 	const sourceConfig = readFileSync(settings.config);
 	const template = sourceConfig
@@ -114,7 +120,18 @@ function makeRuntime(settings: RuntimeConfig, caseRoot: string, workspacePath: s
 	};
 	writeFileSync(cleanConfig, JSON.stringify(effective), { mode: 0o600 });
 
-	const passthrough = ["PATH", "Path", "SystemRoot", "WINDIR", "ComSpec", "PATHEXT", "SystemDrive", "LANG"];
+	const passthrough = [
+		"PATH",
+		"Path",
+		"SystemRoot",
+		"WINDIR",
+		"ComSpec",
+		"PATHEXT",
+		"SystemDrive",
+		"LANG",
+		"QWEN_BASE_URL",
+		"QWEN_MODEL",
+	];
 	const env: NodeJS.ProcessEnv = Object.fromEntries(passthrough.map((name) => [name, process.env[name]]));
 	for (const name of settings.credentialNames) {
 		const value = process.env[name];
@@ -122,6 +139,7 @@ function makeRuntime(settings: RuntimeConfig, caseRoot: string, workspacePath: s
 			throw new CliFailure("environment_unconfigured", `Required environment variable ${name} is absent`, undefined);
 		env[name] = value;
 	}
+	if (arm === "improved") env.AUTORAG_RELATIONS_ALLOW_REMOTE = "1";
 	const substitutions = {
 		AUTORAG_HOME: join(caseRoot, "home"),
 		AUTORAG_CONFIG: cleanConfig,
@@ -221,7 +239,12 @@ function configured(
 		bun: resolve(bun),
 		successSha,
 		...(typeof modelLabel === "string" ? { modelLabel } : {}),
-		credentialNames: (values["credential-env"] ?? []) as string[],
+		credentialNames: [
+			...new Set([
+				...((values["credential-env"] ?? []) as string[]),
+				...(arm === "improved" ? ["QWEN_API_KEY"] : []),
+			]),
+		],
 	};
 }
 
@@ -257,7 +280,9 @@ export async function runLocalCase(
 			{
 				sourceKind: anchor.sourceKind,
 				locator: anchor.path,
-				...(anchorSelection.status === "confirmed" ? { selection: anchorSelection.location } : {}),
+				...(anchor.sourceKind === "kakao_txt" && anchorSelection.status === "confirmed"
+					? { selection: anchorSelection.location }
+					: {}),
 			},
 		],
 	};
@@ -277,7 +302,7 @@ export async function runLocalCase(
 	let stage: "index" | "evaluate" = "index";
 	let indexing: unknown;
 	try {
-		const { invoke } = makeRuntime(settings, caseRoot, workspace, corpus);
+		const { invoke } = makeRuntime(settings, arm, caseRoot, workspace, corpus);
 		indexing = JSON.parse(await invoke(["refresh", "--method", "parsed,minsync", "--json"]));
 		if (typeof indexing !== "object" || indexing === null || !("ok" in indexing) || indexing.ok !== true) {
 			throw new CliFailure("execution_failure", "Unexpected refresh result", undefined);
