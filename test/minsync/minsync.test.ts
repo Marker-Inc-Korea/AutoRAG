@@ -1402,10 +1402,11 @@ process.exit(2);
 		await refresh;
 	});
 
-	it("runs two queries beside the first sync and shares the limit across workspaces", async () => {
+	it("runs two queries beside the first sync without occupying another workspace's slots", async () => {
 		const writer = holdOperation();
 		const one = holdOperation();
 		const two = holdOperation();
+		const queued = holdOperation();
 		const other = holdOperation();
 		const refresh = runWorkspaceSync(minsyncWorkspace, writer.run);
 		const requests: Promise<void>[] = [refresh];
@@ -1414,18 +1415,23 @@ process.exit(2);
 			mkdirSync(join(minsyncWorkspace, ".minsync"), { recursive: true });
 			writeFileSync(join(minsyncWorkspace, ".minsync", "txn.json"), "{}");
 			const first = runWorkspaceQuery(minsyncWorkspace, one.run);
-			requests.push(first, runWorkspaceQuery(minsyncWorkspace, two.run));
+			requests.push(
+				first,
+				runWorkspaceQuery(minsyncWorkspace, two.run),
+				runWorkspaceQuery(minsyncWorkspace, queued.run),
+			);
 			requests.push(runWorkspaceQuery(join(root, "other-workspace"), other.run));
 			await vi.waitFor(() => {
 				expect(one.run).toHaveBeenCalled();
 				expect(two.run).toHaveBeenCalled();
+				expect(other.run).toHaveBeenCalled();
 			});
-			expect(other.run).not.toHaveBeenCalled();
+			expect(queued.run).not.toHaveBeenCalled();
 			one.release();
 			await first;
-			await vi.waitFor(() => expect(other.run).toHaveBeenCalled());
+			await vi.waitFor(() => expect(queued.run).toHaveBeenCalledOnce());
 		} finally {
-			for (const operation of [writer, one, two, other]) operation.release();
+			for (const operation of [writer, one, two, queued, other]) operation.release();
 			await Promise.all(requests);
 		}
 	});
@@ -1784,12 +1790,17 @@ process.exit(2);
 	it("starts an unrelated sync while its first query waits for capacity in another workspace", async () => {
 		const one = holdOperation();
 		const two = holdOperation();
+		const three = holdOperation();
+		const four = holdOperation();
 		const writer = holdOperation();
 		const queued = vi.fn(async () => {});
 		const otherWorkspace = join(root, "other-workspace");
+		const busyWorkspace = join(root, "busy-workspace");
 		const requests = [
 			runWorkspaceQuery(minsyncWorkspace, one.run),
 			runWorkspaceQuery(minsyncWorkspace, two.run),
+			runWorkspaceQuery(busyWorkspace, three.run),
+			runWorkspaceQuery(busyWorkspace, four.run),
 			runWorkspaceQuery(otherWorkspace, queued),
 			runWorkspaceSync(otherWorkspace, writer.run),
 		];
@@ -1797,9 +1808,11 @@ process.exit(2);
 			await vi.waitFor(() => expect(writer.run).toHaveBeenCalledOnce());
 			expect(one.run).toHaveBeenCalledOnce();
 			expect(two.run).toHaveBeenCalledOnce();
+			expect(three.run).toHaveBeenCalledOnce();
+			expect(four.run).toHaveBeenCalledOnce();
 			expect(queued).not.toHaveBeenCalled();
 		} finally {
-			for (const operation of [one, two, writer]) operation.release();
+			for (const operation of [one, two, three, four, writer]) operation.release();
 			await Promise.all(requests);
 		}
 		expect(queued).toHaveBeenCalledOnce();
@@ -1893,6 +1906,35 @@ process.exit(2);
 			await vi.waitFor(() => expect(sparse.run).toHaveBeenCalledOnce());
 		} finally {
 			for (const operation of [dense, sparse, lexical]) operation.release();
+			await Promise.all(requests);
+		}
+	});
+
+	it("allows four searches across workspaces while limiting model-backed searches to two", async () => {
+		const workspaces = Array.from({ length: 3 }, (_, index) => join(root, `workspace-${index}`));
+		for (const workspace of workspaces) {
+			const config = minSyncConfigPath(workspace);
+			mkdirSync(dirname(config), { recursive: true });
+			writeFileSync(config, '[embedder]\nid = "openai:remote-test"\n');
+		}
+		const models = [holdOperation(), holdOperation(), holdOperation()] as const;
+		const lexical = [holdOperation(), holdOperation(), holdOperation()] as const;
+		const requests = [
+			...models.map((model, index) => runWorkspaceQuery(workspaces[index]!, model.run, { mode: "vector" })),
+			...lexical.map((query, index) => runWorkspaceQuery(workspaces[index]!, query.run)),
+		];
+		try {
+			await vi.waitFor(() => expect(lexical[1].run).toHaveBeenCalledOnce());
+			for (const operation of [models[0], models[1], lexical[0]]) expect(operation.run).toHaveBeenCalledOnce();
+			expect(models[2].run).not.toHaveBeenCalled();
+			expect(lexical[2].run).not.toHaveBeenCalled();
+			lexical[0].release();
+			await vi.waitFor(() => expect(lexical[2].run).toHaveBeenCalledOnce());
+			expect(models[2].run).not.toHaveBeenCalled();
+			models[0].release();
+			await vi.waitFor(() => expect(models[2].run).toHaveBeenCalledOnce());
+		} finally {
+			for (const operation of [...models, ...lexical]) operation.release();
 			await Promise.all(requests);
 		}
 	});

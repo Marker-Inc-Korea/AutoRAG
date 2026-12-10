@@ -18,7 +18,9 @@ const workspaceSyncInFlight = new Map<string, number>();
 const workspaceFirstSyncInFlight = new Map<string, number>();
 const workspaceBuiltSyncInFlight = new Map<string, number>();
 
-const MAX_CONCURRENT_QUERIES = 2;
+const MAX_CONCURRENT_QUERIES = 4;
+const MAX_WORKSPACE_QUERIES = 2;
+const MAX_MODEL_QUERIES = 2;
 const READINESS_RECHECK_MS = 100;
 type LocalQueryModel = "dense" | "sparse" | "exclusive";
 
@@ -34,6 +36,7 @@ interface PendingQuery {
 const waitingQueries = new Set<PendingQuery>();
 const activeLocalModels = new Set<LocalQueryModel>();
 let activeQueries = 0;
+let activeModelQueries = 0;
 let dispatchScheduled = false;
 let readinessTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -103,16 +106,18 @@ function dispatchQueries(): void {
 		for (const query of waitingQueries) {
 			if (activeQueries >= MAX_CONCURRENT_QUERIES) break;
 			if (startingSyncs.has(query.workspace)) continue;
+			const workspaceHasCapacity = (runningWorkspaceQueries.get(query.workspace)?.size ?? 0) < MAX_WORKSPACE_QUERIES;
 			const state = readState(query.workspace, query.duringFirstSync);
 			if (state !== "readable") {
 				if (query.recheckSyncRefusal) {
 					waitingQueries.delete(query);
 					query.refuse();
-				} else if (state === "waiting-for-index") {
+				} else if (state === "waiting-for-index" && workspaceHasCapacity) {
 					waitingForIndex = true;
 				}
 				continue;
 			}
+			if (!workspaceHasCapacity || (query.mode !== "bm25" && activeModelQueries >= MAX_MODEL_QUERIES)) continue;
 			const localModel = localQueryModel(query.workspace, query.mode);
 			if (waitingForExclusiveModel && localModel !== undefined) continue;
 			if (!canRunModel(localModel)) {
@@ -255,6 +260,7 @@ export async function runWorkspaceQuery<T>(
 ): Promise<T> {
 	const workspace = workspaceKey(workspacePath);
 	const { duringFirstSync = true, signal, mode = "bm25" } = options;
+	const usesModel = mode !== "bm25";
 	if (readState(workspace, duringFirstSync) !== "readable") throw refusal(workspacePath);
 	if (signal?.aborted) throw abortReason(signal);
 	return new Promise((resolve, reject) => {
@@ -276,11 +282,13 @@ export async function runWorkspaceQuery<T>(
 				const running = runningWorkspaceQueries.get(workspace) ?? new Set<Promise<unknown>>();
 				runningWorkspaceQueries.set(workspace, running);
 				activeQueries += 1;
+				if (usesModel) activeModelQueries += 1;
 				if (localModel !== undefined) activeLocalModels.add(localModel);
 				const result = (async () => run())().finally(() => {
 					running.delete(result);
 					if (running.size === 0) runningWorkspaceQueries.delete(workspace);
 					activeQueries -= 1;
+					if (usesModel) activeModelQueries -= 1;
 					if (localModel !== undefined) activeLocalModels.delete(localModel);
 					dispatchQueries();
 				});
