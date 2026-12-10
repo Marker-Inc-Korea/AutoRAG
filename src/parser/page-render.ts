@@ -13,6 +13,7 @@ export type VisualImageMimeType = "image/png" | "image/jpeg" | "image/webp";
 
 export interface RenderedPage {
 	readonly page: number;
+	readonly part?: number;
 	readonly data: Uint8Array;
 	readonly mimeType: VisualImageMimeType;
 	readonly sha256: string;
@@ -28,6 +29,7 @@ export interface PageRenderInput {
 	readonly maxPagesPerFile?: number;
 	readonly maxWidthPx?: number;
 	readonly signal?: AbortSignal;
+	readonly onWarning?: (message: string, page?: number) => void;
 }
 
 export interface PageRenderer {
