@@ -36,6 +36,7 @@ const BOOLEAN_FLAGS = new Set([
 	"no-browser",
 	"sync-hister",
 	"snapshot",
+	"open",
 ]);
 const VALUE_FLAGS = new Set([
 	"config",

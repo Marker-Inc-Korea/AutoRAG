@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type EvidenceSnapshotTools, runEvidence } from "../../src/cli/commands/evidence.ts";
@@ -227,6 +228,16 @@ describe("autorag evidence --snapshot", () => {
 		expect(readFileSync(output, "utf8").startsWith("<svg")).toBe(true);
 	});
 
+	it("opens the written snapshot only with --open, and nothing when no snapshot was written", async () => {
+		const opened: string[] = [];
+		const open = (url: string) => void opened.push(url);
+		await run({ ...fakeTools(), open }, { open: true });
+		expect(opened).toEqual([pathToFileURL(output).href]);
+		await run({ ...fakeTools(), open }, { force: true });
+		await run({ ...fakeTools({ answer: { ...ANSWER, value: "99.9" } }), open }, { open: true, force: true });
+		expect(opened).toHaveLength(1);
+	});
+
 	it("does not guess between two cited pages", async () => {
 		writeSession("2026년 9월 첫째아 구성비는?", [7, 8]);
 		const tools = fakeTools();
@@ -259,10 +270,10 @@ describe("autorag evidence --snapshot", () => {
 });
 
 describe("autorag evidence --snapshot through the CLI entry point", () => {
-	it("parses --snapshot as a flag", () => {
-		expect(parseArgs(["evidence", "session-1", "--snapshot", "--output", "cell.svg"])).toMatchObject({
+	it("parses --snapshot and --open as flags", () => {
+		expect(parseArgs(["evidence", "session-1", "--snapshot", "--open", "--output", "cell.svg"])).toMatchObject({
 			positionals: ["evidence", "session-1"],
-			flags: { snapshot: true, output: "cell.svg" },
+			flags: { snapshot: true, open: true, output: "cell.svg" },
 		});
 	});
 

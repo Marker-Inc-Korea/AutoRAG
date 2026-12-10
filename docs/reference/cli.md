@@ -182,6 +182,7 @@ Shows the persisted source and chunk evidence attached to a search session, as r
 | `--snapshot` | boolean | false | Also write an SVG of the cited PDF table with the answer cell highlighted |
 | `--output <path>` | path | `evidence-<session>-<n>.svg` | Where `--snapshot` writes |
 | `--force` | boolean | false | Let `--snapshot` replace an existing file |
+| `--open` | boolean | false | Open the written snapshot (in Dazzi when installed, else the system viewer) |
 
 `--snapshot` works on one cited PDF page (narrow with `--result <n>`). It reads the page's word boxes with `pdftotext -bbox` (Poppler), asks the vision model configured in `visualParse.extractor` which printed value answers the session's query, and highlights a cell only when the value, its row label and its column headers meet in exactly one cell of the PDF's own text layer. Otherwise the evidence is shown as usual and `snapshot` carries the reason (`pdftotext-unavailable`, `no-text-layer`, `vision-model-not-configured`, `model-abstained`, `no-cell-matches-names`, `ambiguous-cells`, ...). The SVG embeds the image of the whole page, cropped in view to the table. The exit code is the same with or without `--snapshot`.
 

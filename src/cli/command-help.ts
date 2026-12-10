@@ -127,6 +127,7 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"  --snapshot       Also write an SVG of the cited PDF table with the answer cell highlighted",
 		"  --output <path>  Where --snapshot writes (default: evidence-<session>-<n>.svg)",
 		"  --force          Let --snapshot replace an existing file",
+		"  --open           Open the written snapshot (in Dazzi when installed, else the system viewer)",
 		"",
 		"--snapshot needs one cited PDF page, pdftotext (Poppler) and a vision model in",
 		"visualParse.extractor. The cell is highlighted only when the PDF's own text places",

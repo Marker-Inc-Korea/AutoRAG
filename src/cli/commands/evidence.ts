@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { resolveVisualParseVlmModel } from "../../agent/visual-parse-runtime.ts";
 import { planSourceRoots, resolveVirtualSource } from "../../filesystem/source-paths.ts";
 import type { EvidenceChunkRecord, EvidenceRegion, MemorySchema } from "../../memory/memory.ts";
@@ -11,6 +12,7 @@ import { readPageWords } from "../../parser/cell-words.ts";
 import { createDefaultPageRenderer } from "../../parser/page-render.ts";
 import type { VlmCompleteFn } from "../../parser/visual-extractor.ts";
 import { buildAgentOptions, type CliConfig, resolveConfig } from "../config.ts";
+import { openCitationTarget } from "../open-target.ts";
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
@@ -43,6 +45,7 @@ type SnapshotView =
 
 export interface EvidenceSnapshotTools extends Omit<CellSnapshotTools, "propose"> {
 	readonly complete?: VlmCompleteFn;
+	readonly open?: (url: string) => void;
 }
 
 function skipped(reason: string, detail?: string): SnapshotView {
@@ -176,7 +179,9 @@ export async function runEvidence(ctx: CommandContext, tools: Partial<EvidenceSn
 	const sessionId = ctx.positionals[0]?.trim();
 	if (!sessionId) {
 		ctx.stderr(
-			renderError(new Error("Usage: autorag evidence <sessionId> [--result N] [--snapshot]"), { json: ctx.json }),
+			renderError(new Error("Usage: autorag evidence <sessionId> [--result N] [--snapshot [--open]]"), {
+				json: ctx.json,
+			}),
 		);
 		return 2;
 	}
@@ -197,6 +202,9 @@ export async function runEvidence(ctx: CommandContext, tools: Partial<EvidenceSn
 					)
 				: undefined;
 		ctx.stdout(renderEvidence(snapshot ? { ...view, snapshot } : view, ctx.json));
+		if (snapshot?.status === "written" && ctx.flags.open === true) {
+			(tools.open ?? openCitationTarget)(pathToFileURL(snapshot.path).href);
+		}
 		return 0;
 	} catch (error) {
 		ctx.stderr(renderError(error, { json: ctx.json }));
