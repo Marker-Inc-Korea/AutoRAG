@@ -9,8 +9,8 @@ import {
 	redactionEnabled,
 	secretRedactionEnabled,
 	setSecretRedactionSurface,
-	takeRedactionFindings,
 	unknownPiiEnvRules,
+	withRedactionTally,
 } from "../../src/privacy/index.ts";
 
 afterEach(() => {
@@ -68,22 +68,45 @@ describe("secret redaction switch", () => {
 });
 
 describe("redaction findings tally", () => {
-	it("counts what redact() masked by rule id, never the values, and resets when taken", () => {
-		takeRedactionFindings();
+	it("counts by rule id inside its own scope, never the values", () => {
 		configureSecretRedaction({ pii: true });
-		redact("850314-1036308 and 010-2246-6025", {}, "default");
-		redact("791102-2983769", {}, "default");
-		redact("nothing to mask here", {}, "default");
-		const taken = takeRedactionFindings();
-		expect(taken).toEqual({ "kr-rrn": 2, "kr-phone": 1 });
-		expect(JSON.stringify(taken)).not.toContain("850314");
-		expect(takeRedactionFindings()).toEqual({});
+		const tally: Record<string, number> = {};
+		withRedactionTally(tally, () => {
+			redact("850314-1036308 and 010-2246-6025", {}, "default");
+			redact("791102-2983769", {}, "default");
+			redact("nothing to mask here", {}, "default");
+		});
+		redact("010-2246-6025", {}, "default");
+		expect(tally).toEqual({ "kr-rrn": 2, "kr-phone": 1 });
+		expect(JSON.stringify(tally)).not.toContain("850314");
+	});
+
+	it("keeps two overlapping searches apart", async () => {
+		configureSecretRedaction({ pii: true });
+		const first: Record<string, number> = {};
+		const second: Record<string, number> = {};
+		let releaseFirst = (): void => {};
+		const gate = new Promise<void>((resolve) => {
+			releaseFirst = resolve;
+		});
+		const a = withRedactionTally(first, async () => {
+			redact("kim.minsu@example.com", {}, "default");
+			await gate;
+			redact("lee@example.com", {}, "default");
+		});
+		const b = withRedactionTally(second, async () => {
+			redact("010-2246-6025", {}, "default");
+			releaseFirst();
+		});
+		await Promise.all([a, b]);
+		expect(first).toEqual({ email: 2 });
+		expect(second).toEqual({ "kr-phone": 1 });
 	});
 
 	it("stays empty while masking is off", () => {
-		takeRedactionFindings();
-		redact("850314-1036308", {}, "default");
-		expect(takeRedactionFindings()).toEqual({});
+		const tally: Record<string, number> = {};
+		withRedactionTally(tally, () => redact("850314-1036308", {}, "default"));
+		expect(tally).toEqual({});
 	});
 });
 

@@ -100,7 +100,7 @@ import {
 } from "../mirror/sync.ts";
 import { AutoRAGRunLogger } from "../observability/run-log.ts";
 import { type DefaultParserRegistryOptions, resolveParserOptions } from "../parser/index.ts";
-import { type RedactionFindings, takeRedactionFindings } from "../privacy/index.ts";
+import { type RedactionFindings, withRedactionTally } from "../privacy/index.ts";
 import { resultContextSuffix } from "../retrieval/chunk-location.ts";
 import { RetrievalEngine } from "../retrieval/engine.ts";
 import { type RecordCut, type RecordCutOptions, recordCutFromOptions } from "../retrieval/record-cut.ts";
@@ -971,9 +971,8 @@ export interface AutoRAGSearchSession {
 	dispose(): void | Promise<void>;
 }
 
-function redactedDuringSearch(): { redacted?: RedactionFindings } {
-	const redacted = takeRedactionFindings();
-	return Object.keys(redacted).length === 0 ? {} : { redacted };
+function redactedField(redacted: RedactionFindings): { redacted?: RedactionFindings } {
+	return Object.keys(redacted).length === 0 ? {} : { redacted: { ...redacted } };
 }
 
 export class AutoRAGAgent {
@@ -2651,6 +2650,15 @@ export class AutoRAGAgent {
 	}
 
 	async searchDocuments(query: string, options: RetrievalOptions = {}): Promise<SearchDocumentsResponse> {
+		const redacted: RedactionFindings = {};
+		return withRedactionTally(redacted, () => this.searchDocumentsTallied(query, options, redacted));
+	}
+
+	private async searchDocumentsTallied(
+		query: string,
+		options: RetrievalOptions,
+		redacted: RedactionFindings,
+	): Promise<SearchDocumentsResponse> {
 		if (this.activeRun) {
 			throw new Error("AutoRAG agent is busy; await the in-flight searchDocuments() call before starting another");
 		}
@@ -2812,7 +2820,6 @@ export class AutoRAGAgent {
 				...(resolved.model.baseUrl !== undefined ? { baseUrl: resolved.model.baseUrl } : {}),
 				modelId: resolved.model.id,
 			});
-			takeRedactionFindings();
 			this.runLogger.write({
 				event: "search_started",
 				timestamp: new Date().toISOString(),
@@ -3135,7 +3142,7 @@ export class AutoRAGAgent {
 					sessionId,
 					resultCount: 0,
 					degraded: true,
-					...redactedDuringSearch(),
+					...redactedField(redacted),
 				});
 				return response;
 			}
@@ -3166,7 +3173,7 @@ export class AutoRAGAgent {
 				timestamp: new Date().toISOString(),
 				sessionId,
 				resultCount: response.results.length,
-				...redactedDuringSearch(),
+				...redactedField(redacted),
 			});
 			return response;
 		} catch (error) {

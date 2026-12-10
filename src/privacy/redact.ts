@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 /**
  * Secret and one-time-code redaction, applied wherever text leaves the user's machine for a model
  * (agent context, decision/judgment requests) or lands in an index (mirror markdown, connector chunks).
@@ -511,14 +512,15 @@ export function redact(
 	const rules = activeRules(env, surface);
 	if (rules.length === 0) return text;
 	const result = redactWith(rules, text);
-	for (const [id, count] of Object.entries(result.findings)) tally[id] = (tally[id] ?? 0) + count;
+	const tally = tallyScope.getStore();
+	if (tally !== undefined) {
+		for (const [id, count] of Object.entries(result.findings)) tally[id] = (tally[id] ?? 0) + count;
+	}
 	return result.text;
 }
 
-let tally: RedactionFindings = {};
+const tallyScope = new AsyncLocalStorage<RedactionFindings>();
 
-export function takeRedactionFindings(): RedactionFindings {
-	const taken = tally;
-	tally = {};
-	return taken;
+export function withRedactionTally<T>(tally: RedactionFindings, run: () => T): T {
+	return tallyScope.run(tally, run);
 }
