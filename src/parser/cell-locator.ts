@@ -345,7 +345,12 @@ function readTable(lines: readonly Line[], at: number, em: number): Table {
 	return { first, last, top: headerTop, columns, caption: lineText(above.flatMap((line) => line.phrases)), rightEdge };
 }
 
-function readRowLabel(lines: readonly Line[], table: Table, at: number, em: number): { own: string; outer: string } {
+function readRowLabel(
+	lines: readonly Line[],
+	table: Table,
+	at: number,
+	em: number,
+): { own: string; outer: string; levels: readonly string[] } {
 	const mine = labelPhrases(lines[at]!);
 	const outer = mine.slice(0, -1).map((phrase) => phrase.text);
 	let edge = mine[0]?.x0 ?? lines[at]!.phrases[0]!.x0;
@@ -379,7 +384,7 @@ function readRowLabel(lines: readonly Line[], table: Table, at: number, em: numb
 		outer.unshift(`${upper?.text ?? ""}${lineText(found)}`);
 		edge = found[0]!.x0;
 	}
-	return { own: mine.at(-1)?.text ?? "", outer: outer.join(" ") };
+	return { own: mine.at(-1)?.text ?? "", outer: outer.join(" "), levels: outer };
 }
 
 function isNamedApart(
@@ -390,9 +395,16 @@ function isNamedApart(
 	em: number,
 ): boolean {
 	const label = readRowLabel(lines, table, at, em);
-	const distinct = (twin: readonly string[]) =>
-		twin.length > 0 &&
-		labelWords(label.outer).some((word) => !twin.includes(word) && foldLabel(ask.question).includes(word));
+	const distinct = (twin: readonly string[]) => {
+		const apart = (level: string) => labelWords(level).filter((word) => !twin.includes(word));
+		const unshared = label.levels.filter((level) => apart(level).length > 0);
+		const asked = foldLabel(ask.question);
+		return (
+			twin.length > 0 &&
+			unshared.length > 0 &&
+			unshared.every((level) => apart(level).some((word) => asked.includes(word)))
+		);
+	};
 	const printed = (text: string) => questionWords(ask.question, text).printed.length > 0;
 	const byGroupOnly = !printed(label.own) && printed(label.outer);
 	if (ask.orphans.includes(foldLabel(label.own))) return false;

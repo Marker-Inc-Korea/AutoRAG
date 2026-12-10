@@ -633,6 +633,25 @@ describe("locateCell row labels", () => {
 		line(214, ["기타", 80], ["9", 190], ["8", 260]),
 		line(228, ["6세 이상", 95], ["4", 190], ["3", 260]),
 	);
+	const twinUnderTwoLevels = page(
+		YEARS,
+		line(130, ["보유 기관", 70]),
+		line(144, ["조합", 90], ["650", 190], ["660", 260]),
+		line(158, ["대출 종류", 70]),
+		line(172, ["회전", 80], ["1,000", 190], ["1,100", 260]),
+		line(186, ["은행", 90], ["900", 190], ["950", 260]),
+		line(200, ["조합", 90], ["85", 190], ["86", 260]),
+	);
+	cases(twinUnderTwoLevels, [
+		[
+			"takes a twin row when the question prints each group label that sets it apart",
+			"2026년 대출 회전 조합은?",
+			"86",
+			["조합", "회전"],
+			"2026년 | 대출 종류 회전 조합",
+		],
+		["and not when only the proposal names one of them", "2026년 대출 조합은?", "86", ["조합", "회전"], NO],
+	]);
 	cases(totalUnderItsParts, [
 		[
 			"reads a group label printed above the first row",
