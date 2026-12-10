@@ -68,8 +68,8 @@ beforeEach(() => {
 	clock = Date.now() - 60_000;
 });
 
-afterEach(async () => {
-	await Promise.all(readers.splice(0).map((reader) => reader.close()));
+afterEach(() => {
+	for (const reader of readers.splice(0)) reader.release();
 	rmSync(root, { recursive: true, force: true });
 });
 

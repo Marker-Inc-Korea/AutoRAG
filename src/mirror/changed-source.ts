@@ -72,7 +72,6 @@ export interface ChangedSourceReader {
 	current(entry: IndexedSource, signal?: AbortSignal): Promise<CurrentSource>;
 	passage(entry: IndexedSource, passage: IndexedPassage, signal?: AbortSignal): Promise<RereadPassage>;
 	release(): void;
-	close(): Promise<void>;
 }
 
 export interface ChangedSourceReaderOptions {
@@ -417,13 +416,6 @@ class ParsingChangedSourceReader implements ChangedSourceReader {
 
 	release(): void {
 		this.#cache.clear();
-	}
-
-	async close(): Promise<void> {
-		this.#cache.clear();
-		const isolated = this.#isolated;
-		this.#isolated = undefined;
-		await isolated?.close();
 	}
 
 	#parserFor(entry: IndexedSource): Parser | undefined {
