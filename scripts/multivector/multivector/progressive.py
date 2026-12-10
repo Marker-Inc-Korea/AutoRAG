@@ -6,18 +6,20 @@ from .fusion import reciprocal_rank_fusion
 from .retrieval import result_identity
 
 
-def _names(value, entries, model_types):
+def _names(value, entries, model_types, *, allow_empty=False):
+    minimum = 0 if allow_empty else 1
     if (
         not isinstance(value, list)
-        or not value
-        or len(value) > 64
+        or not minimum <= len(value) <= 64
         or any(
             not isinstance(name, str) or not name.strip() or len(name) > 256
             for name in value
         )
         or len(set(value)) != len(value)
     ):
-        raise ValueError("Progressive index names must be a nonempty unique list")
+        raise ValueError(
+            f"Progressive index names must be a list of {minimum} to 64 unique nonempty names"
+        )
     for name in value:
         if name not in entries or entries[name].get("enabled", True) is not True:
             raise ValueError(f"Unknown or disabled progressive index: {name}")
@@ -31,7 +33,7 @@ def _plan(runtime):
     if not isinstance(plan, dict):
         raise ValueError("A progressive retrieval plan is required")
     entries = {entry["name"]: entry for entry in runtime.entries}
-    text = _names(plan.get("text_indexes"), entries, {"colbert"})
+    text = _names(plan.get("text_indexes"), entries, {"colbert"}, allow_empty=True)
     stages = plan.get("visual_stages")
     if (
         not isinstance(stages, list)
@@ -198,17 +200,18 @@ def search_progressive(
         diagnostics.extend(response.get("diagnostics", []))
         return response["by_method"]
 
-    try:
-        text_rankings = retrieve(text_names)
-    except Exception as error:
-        diagnostics.append(
-            {
-                "stage": "text_search",
-                "type": type(error).__name__,
-                "message": str(error),
-            }
-        )
-        text_rankings = {}
+    text_rankings = {}
+    if text_names:
+        try:
+            text_rankings = retrieve(text_names)
+        except Exception as error:
+            diagnostics.append(
+                {
+                    "stage": "text_search",
+                    "type": type(error).__name__,
+                    "message": str(error),
+                }
+            )
     rankings = dict(text_rankings)
     results = reciprocal_rank_fusion(
         rankings, top_k=top_k, unit="page", rank_constant=runtime.rank_constant

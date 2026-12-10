@@ -78,6 +78,8 @@ To let the Agent refresh an index, configure its `paths` or `input_manifest`, an
 
 Copy `progressive-config.example.json` to a working directory and set the local ColBERT and ColQwen2 checkpoint paths. It indexes the same documents as text and as three separate Ward-compressed visual stores with 32, 64, and 128 vectors per page. The `progressive` configuration selects text first and visual stages in increasing budget order. Every compressed entry explicitly sets `compression.enabled` to `true`; specifying only a compression method and vector budget leaves compression disabled.
 
+Set `progressive.text_indexes` to `[]` for visual-only search. You can remove the ColBERT index and model entries from that backend configuration and omit the text index from `refreshIndexes`. The visual stages and local score-gap rules still apply.
+
 Configure the Agent to refresh all four stores in one explicit operation:
 
 ```json

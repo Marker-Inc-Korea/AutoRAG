@@ -118,6 +118,28 @@ class Judge:
 
 
 class ProgressiveTests(unittest.TestCase):
+    def test_visual_only_search_skips_the_configured_text_index(self):
+        runtime = Runtime()
+        runtime.config["progressive"]["text_indexes"] = []
+        result = search_progressive(runtime, "question")
+        self.assertEqual(
+            [options["index_names"] for _, options in runtime.calls],
+            [["visual32"], ["visual64"], ["visual128"]],
+        )
+        self.assertEqual(set(result["by_method"]), {"visual128"})
+        self.assertEqual([row["id"] for row in result["results"]], ["visual128"])
+        self.assertFalse(result["diagnostics"])
+
+    def test_visual_only_score_margin_can_stop_at_k32(self):
+        runtime = ScoreMarginRuntime(0.1, 0.1)
+        runtime.config["progressive"]["text_indexes"] = []
+        result = search_progressive(runtime, "question")
+        self.assertEqual(result["statistics"]["stop_reason"], "score_margin")
+        self.assertEqual(result["statistics"]["selected_k"], 32)
+        self.assertEqual(
+            [options["index_names"] for _, options in runtime.calls], [["visual32"]]
+        )
+
     def test_score_margin_stops_without_a_judge_when_the_leader_is_clear(self):
         runtime = ScoreMarginRuntime(0.1, 0.1)
         judge = Judge()
