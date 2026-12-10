@@ -162,14 +162,15 @@ function lineText(phrases: readonly Phrase[]): string {
 	return phrases.map((phrase) => phrase.text).join(" ");
 }
 
-function findBody(lines: readonly Line[], at: number): { first: number; last: number } {
+function findBody(lines: readonly Line[], at: number, em: number): { first: number; last: number } {
 	const numbersLeft = lines[at]!.phrases[lines[at]!.dataStart]!.x0;
 	const belongs = (line: Line) =>
 		line.dataStart >= 0 || line.phrases.every((phrase) => phrase.x1 < numbersLeft || phrase.number === EMPTY_CELL);
+	const near = (upper: number) => lines[upper + 1]!.mid - lines[upper]!.mid <= MAX_ROW_GAP_EM * em;
 	let first = at;
 	let last = at;
-	while (first > 0 && belongs(lines[first - 1]!)) first--;
-	while (last < lines.length - 1 && belongs(lines[last + 1]!)) last++;
+	while (first > 0 && belongs(lines[first - 1]!) && near(first - 1)) first--;
+	while (last < lines.length - 1 && belongs(lines[last + 1]!) && near(last)) last++;
 	while (lines[first]!.dataStart < 0) first++;
 	while (lines[last]!.dataStart < 0) last--;
 	return { first, last };
@@ -290,7 +291,7 @@ function carryYears(columns: readonly Column[]): void {
 }
 
 function readTable(lines: readonly Line[], at: number, em: number): Table {
-	const { first, last } = findBody(lines, at);
+	const { first, last } = findBody(lines, at, em);
 	const columns = findColumns(lines.slice(first, last + 1));
 	const headerTop = readHeaders(lines, first, columns, em);
 	carryYears(columns);

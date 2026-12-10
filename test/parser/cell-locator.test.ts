@@ -356,6 +356,21 @@ describe("locateCell table structure", () => {
 		line(144, ["둘째아", 80], ["30.2", 260], ["29.9", 330]),
 	];
 
+	it("ends the table at a gap of several lines, so a row further down the page does not take its headers", () => {
+		const apart = page(
+			line(112, ["2025년", 190], ["2026년", 260]),
+			row(130, "매출", "17", "22"),
+			row(144, "비용", "33", "44"),
+			row(700, "이익", "88", "99"),
+		);
+		const inTable = locateCell(apart, propose("33", ["비용"]), "2025년 비용은?");
+		expect(inTable.found && inTable.columnLabel).toBe("2025년");
+		expect(locateCell(apart, propose("88", ["이익"]), "2025년 이익은?")).toEqual({
+			found: false,
+			reason: "no-cell-matches-names",
+		});
+	});
+
 	it("keeps two numbers as two cells however close they are set", () => {
 		const dense = page(
 			line(112, ["7월", 260], ["8월", 283]),
