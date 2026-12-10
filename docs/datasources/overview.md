@@ -37,6 +37,7 @@ Every name below is a builtin template accepted under `datasources`. `kakao` and
 | `imessage` | `imsgcrawl` CLI | macOS only | `imsgcrawl` (Full Disk Access) | [iMessage](./imessage.md) |
 | `github` | GitHub REST API | all | AutoRAG (`GITHUB_TOKEN`) | [GitHub](./github.md) |
 | `github-gist` | GitHub REST API | all | AutoRAG (`tokenEnv`, `gh` fallback) | [GitHub Gists](./github-gist.md) |
+| `jupyter` | Jupyter Server Contents API | all | AutoRAG (`tokenEnv`, default `JUPYTER_TOKEN`) | [Jupyter Server](./jupyter.md) |
 | `mailcrawl` | `mailcrawl` CLI | all | `mailcrawl` (Himalaya or files) | [Mail (mailcrawl)](./mailcrawl.md) |
 | `obsidian` | MinSync (no CLI) | all | AutoRAG-owned index | [Obsidian](./obsidian.md) |
 | `rss` | Native HTTP poller | all | none | [RSS](./rss.md) |

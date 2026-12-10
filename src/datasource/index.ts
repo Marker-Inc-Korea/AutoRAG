@@ -76,6 +76,13 @@ export {
 	ImsgcrawlSkill,
 	type ImsgcrawlSkillOptions,
 } from "./skills/imsgcrawl/index.ts";
+export {
+	JUPYTER_SKILL_DEFINITION,
+	JupyterConnector,
+	type JupyterConnectorOptions,
+	JupyterSkill,
+	type JupyterSkillOptions,
+} from "./skills/jupyter/index.ts";
 export { LarkClient, type LarkClientOptions, LarkSkill, type LarkSkillOptions } from "./skills/lark/index.ts";
 export type {
 	LazykatokFailureReason,

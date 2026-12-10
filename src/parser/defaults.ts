@@ -6,6 +6,7 @@ import { EmlParser } from "./eml.ts";
 import { ImageMetadataParser } from "./image-metadata.ts";
 import { KordocParser, type KordocParserOptions } from "./kordoc.ts";
 import { MediaMetadataParser } from "./media-metadata.ts";
+import { NotebookParser } from "./notebook.ts";
 import { BUILTIN_OCR_LANGUAGES, createTesseractOcrProvider, type OcrOptions } from "./ocr-engines.ts";
 import { PptxParser } from "./office.ts";
 import { PlainTextParser } from "./plain-text.ts";
@@ -70,6 +71,7 @@ export function createDefaultParserRegistry(options: DefaultParserRegistryOption
 		new CsvParser(),
 		new PptxParser(),
 		new EmlParser(),
+		new NotebookParser(),
 		...(!ocrEnabled && options.images === true ? [new ImageMetadataParser()] : []),
 		...(audioParser !== undefined ? [audioParser] : []),
 		...(options.media === true && !audioCoversAllMedia ? [new MediaMetadataParser()] : []),
