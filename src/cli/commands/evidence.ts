@@ -42,6 +42,7 @@ export interface EvidenceSnapshotTools extends Omit<CellSnapshotTools, "propose"
 }
 
 const MAX_CANDIDATE_PAGES = 3;
+const UNCHECKED_REASONS: ReadonlySet<string> = new Set(["model-call-failed", "model-answer-unreadable"]);
 
 function skipped(reason: string, detail?: string): SnapshotView {
 	return { status: "skipped", reason, ...(detail !== undefined ? { detail } : {}) };
@@ -95,13 +96,15 @@ async function writeSnapshot(
 	tools: Partial<EvidenceSnapshotTools>,
 ): Promise<SnapshotView> {
 	const wanted = parseResultNumber(ctx.flags.page);
-	const cited = new Map<string, { number: number; source: string; page: number }>();
-	for (const result of view.results) {
-		for (const { source, pageStart, pageEnd = pageStart } of result.chunks) {
+	const roots = planSourceRoots(config.searchPaths);
+	const cited = new Map<string, { number: number; source: string; pdfPath: string | undefined; page: number }>();
+	for (const { number, chunks } of view.results) {
+		for (const { source, pageStart, pageEnd = pageStart } of chunks) {
 			if (!/\.pdf$/i.test(source) || pageStart === undefined) continue;
+			const pdfPath = resolveVirtualSource(normalizeSource(source, roots) ?? "", roots)?.realPath;
 			for (let page = pageStart; page <= (pageEnd ?? pageStart); page++) {
 				if (wanted !== undefined && page !== wanted) continue;
-				cited.set(JSON.stringify([result.number, source, page]), { number: result.number, source, page });
+				cited.set(JSON.stringify([number, pdfPath ?? source, page]), { number, source, pdfPath, page });
 			}
 		}
 	}
@@ -118,11 +121,7 @@ async function writeSnapshot(
 	const question = schema.curatedResults.find(
 		(result) => result.sessionId === view.sessionId && result.number === first.number,
 	)?.query;
-	const roots = planSourceRoots(config.searchPaths);
-	const sources = candidates.map(({ source, page }) => {
-		return { source, page, pdfPath: resolveVirtualSource(normalizeSource(source, roots) ?? "", roots)?.realPath };
-	});
-	const lost = sources.find((each) => each.pdfPath === undefined);
+	const lost = candidates.find((each) => each.pdfPath === undefined);
 	if (!question || lost) return skipped("source-not-found", (lost ?? first).source);
 	const output = resolve(
 		ctx.cwd,
@@ -144,7 +143,7 @@ async function writeSnapshot(
 	};
 	const verified: (CellSnapshot & { page: number })[] = [];
 	const refused: { page: number; reason: string; detail?: string }[] = [];
-	for (const { source, page, pdfPath = "" } of sources) {
+	for (const { source, page, pdfPath = "" } of candidates) {
 		const request = { pdfPath, virtualPath: source, pageNumber: page, question };
 		const snapshot = await snapshotCitedCell(request, snapshotTools);
 		if (snapshot.ok) verified.push({ ...snapshot, page });
@@ -154,11 +153,15 @@ async function writeSnapshot(
 	if (others.length > 0) {
 		return skipped("ambiguous-citation", `pages ${pages(verified)} each verify a cell; choose one with --page <n>`);
 	}
-	if (!only) {
-		const [{ reason, detail } = { reason: "snapshot-failed" }, ...rest] = refused;
-		const each = refused.map((page) => `page ${page.page}: ${page.reason}`).join("; ");
-		return skipped(reason, rest.length > 0 ? each : detail);
+	const unchecked = refused.find((each) => UNCHECKED_REASONS.has(each.reason));
+	const failed = unchecked ?? refused[0];
+	if (failed && (!only || unchecked)) {
+		const each = [...verified.map((page) => ({ ...page, reason: "verified" })), ...refused]
+			.map((page) => `page ${page.page}: ${page.reason}`)
+			.join("; ");
+		return skipped(failed.reason, candidates.length > 1 ? each : failed.detail);
 	}
+	if (!only) return skipped("snapshot-failed");
 	await writeFile(output, only.svg, { flag: overwrite ? "w" : "wx" });
 	const { region, value, rowLabel, columnLabel } = only;
 	return { status: "written", path: output, region, value, rowLabel, columnLabel };

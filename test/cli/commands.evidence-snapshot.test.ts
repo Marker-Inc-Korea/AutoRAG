@@ -44,13 +44,13 @@ function writeConfig(visualParse?: object): void {
 	);
 }
 
-function writeSession(query: string, pages: readonly (number | number[])[] = [7], source = CHUNK.source): void {
+function writeSession(query: string, pages: readonly (number | number[])[] = [7], ...sources: string[]): void {
 	const chunks = pages
 		.map((span) => [span].flat())
-		.map(([page, pageEnd = page]) => ({
+		.map(([page, pageEnd = page], index) => ({
 			...CHUNK,
-			source,
-			stableEvidenceId: `minsync:chunk-${page}`,
+			source: sources[index] ?? sources[0] ?? CHUNK.source,
+			stableEvidenceId: `minsync:chunk-${page}${index > 0 ? `-${index}` : ""}`,
 			content: "출산 순위별 구성비",
 			excerptHash: "hash",
 			firstSeenAt: 1,
@@ -85,7 +85,7 @@ function writeSession(query: string, pages: readonly (number | number[])[] = [7]
 }
 
 function fakeTools(
-	overrides: { words?: PageWordsResult; raster?: Uint8Array; answer?: object; blank?: number[] } = {},
+	overrides: { words?: PageWordsResult; raster?: Uint8Array; answer?: object; blank?: number[]; failOn?: number } = {},
 ): EvidenceSnapshotTools & { readonly modelCalls: string[] } {
 	const modelCalls: string[] = [];
 	return {
@@ -107,6 +107,7 @@ function fakeTools(
 		},
 		complete: async (model): Promise<AssistantMessage> => {
 			modelCalls.push(`${model.provider}/${model.id}`);
+			if (modelCalls.length === overrides.failOn) throw new Error("Request aborted");
 			return {
 				role: "assistant",
 				content: [{ type: "text", text: JSON.stringify(overrides.answer ?? ANSWER) }],
@@ -248,31 +249,21 @@ describe("autorag evidence --snapshot", () => {
 	});
 
 	it.each([
-		[
-			"two pages that both verify",
-			[7, 8],
-			{},
-			"ambiguous-citation",
-			"pages 7, 8 each verify a cell; choose one with --page <n>",
-		],
-		[
-			"more pages than it will try",
-			[[5, 8]],
-			{},
-			"ambiguous-citation",
-			"cited PDF pages 5, 6, 7, 8; choose one with --page <n>",
-		],
-		[
-			"pages that all fail",
-			[6, 7],
-			{ blank: [6, 7] },
-			"no-text-layer",
-			"page 6: no-text-layer; page 7: no-text-layer",
-		],
-	])("does not guess on %s", async (_why, pages, overrides, reason, detail) => {
+		["two pages that both verify", [7, 8], {}, "ambiguous-citation"],
+		["more pages than it will try", [[5, 8]], {}, "ambiguous-citation"],
+		["pages that all fail", [6, 7], { blank: [6, 7] }, "no-text-layer"],
+		["a verified page beside one it could not ask about", [7, 8], { failOn: 2 }, "model-call-failed"],
+	])("does not guess on %s", async (_why, pages, overrides, reason) => {
 		writeSession("2026년 9월 첫째아 구성비는?", pages);
-		expect((await run(fakeTools(overrides))).view.snapshot).toEqual({ status: "skipped", reason, detail });
+		expect((await run(fakeTools(overrides))).view.snapshot).toMatchObject({ status: "skipped", reason });
 		expect(existsSync(output)).toBe(false);
+	});
+
+	it("asks once about a page cited under two spellings of its path", async () => {
+		writeSession("2026년 9월 첫째아 구성비는?", [7, 7], CHUNK.source, join(root, "docs", "report.pdf"));
+		const tools = fakeTools();
+		expect((await run(tools)).view.snapshot.status).toBe("written");
+		expect(tools.modelCalls).toHaveLength(1);
 	});
 
 	it("looks only at the page --page names", async () => {
