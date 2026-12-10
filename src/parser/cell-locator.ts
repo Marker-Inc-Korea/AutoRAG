@@ -353,7 +353,7 @@ function verifyCell(
 	const verified =
 		ask.identifiers.every((identifier) => mentions(`${rowLabel} ${columnLabel} ${table.caption}`, identifier)) &&
 		periodsFit(ask.stated, mergePeriods(rowPeriods, column.periods), parsePeriods(table.caption), columnPeriods) &&
-		(named(rowLabel) || sharesPeriod(ask.stated, rowPeriods)) &&
+		(named(lineText(labelPhrases(lines[at]!))) || sharesPeriod(ask.stated, rowPeriods)) &&
 		(named(columnLabel) || sharesPeriod(ask.stated, column.periods)) &&
 		isNamedApart(lines, table, at, ask.question, em);
 	return verified ? { rowLabel, columnLabel } : undefined;

@@ -413,6 +413,16 @@ describe("locateCell table structure", () => {
 		expect(located.found && located.columnLabel).toBe("8월");
 	});
 
+	it("needs a name printed on the row's own line, not only on a wider label above it", () => {
+		const centred = page(
+			line(112, ["2025년", 260], ["2026년", 330]),
+			line(130, ["서울특별시", 80], ["9,120", 260], ["9,300", 330]),
+			line(144, ["대전", 80], ["1,390", 260], ["1,426", 330]),
+		);
+		expect(locateCell(centred, propose("1,426", ["서울특별시"]), "2026년 서울특별시 출생아 수는?")).toEqual(ABSTAIN);
+		expect(locateCell(centred, propose("1,426", ["대전"]), "2026년 대전 출생아 수는?").found).toBe(true);
+	});
+
 	it("looks for a name in the caption above the table as well", () => {
 		const captioned = page(line(70, ["출산 순위별 구성비", 300]), ...MONTHS);
 		const located = locateCell(captioned, propose("63.4", ["첫째아", "구성비"]), "8월 첫째아 구성비는?");
