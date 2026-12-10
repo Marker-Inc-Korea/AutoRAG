@@ -445,6 +445,11 @@ function verifyCell(
 		.filter((each) => each !== column)
 		.flatMap((each) => each.chain)
 		.filter((header) => !column.chain.includes(header));
+	const prints = printedIn(ask.question);
+	const isMeasure = (header: string) =>
+		foldLabel(header).length > 1 &&
+		!isDated(parsePeriods(header)) &&
+		!foldLabel(`${ownLine} ${columnLabel}`).includes(foldLabel(header));
 	const verified =
 		ask.identifiers.every((identifier) => mentions(`${rowLabel} ${columnLabel} ${table.caption}`, identifier)) &&
 		periodsFit(
@@ -461,6 +466,7 @@ function verifyCell(
 		!namesAnother(ask.question, ownLine, otherRows) &&
 		!sharesItsOnlyPrintedPart(ask.question, label.own, otherRows) &&
 		!namesAnother(ask.question, column.chain.at(-1) ?? "", otherColumns) &&
+		!otherHeaders.some((header) => isMeasure(header) && prints(foldLabel(header))) &&
 		isNamedApart(lines, table, at, ask, em);
 	return verified ? { rowLabel, columnLabel } : undefined;
 }

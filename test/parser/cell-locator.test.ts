@@ -113,6 +113,11 @@ describe("locateCell periods", () => {
 		line(130, ["◦", 40], ["건설업", 80], ["6.5", 190], ["-42", 221]),
 		line(144, ["◉", 40], ["제조업", 80], ["14.9", 190], ["-7", 221]),
 	);
+	const levelBesideItsChange = page(
+		line(112, ["2026. 10", 190], ["증감", 260]),
+		row(130, "건설업", "1,895", "-42"),
+		row(144, "제조업", "4,400", "-7"),
+	);
 	const subRows = page(
 		line(112, ["증감", 190], ["증감률", 260]),
 		row(130, "고용률", "0.1", "0.2"),
@@ -250,6 +255,16 @@ describe("locateCell periods", () => {
 	cases(closeHeaders, [
 		["splits header words set close over two columns", "건설업 증감은?", "-42", ["건설업", "증감"], "증감 | 건설업"],
 		["leaves a bullet out of a row label", "제조업 구성비는?", "14.9", ["제조업", "구성비"], "구성비 | 제조업"],
+	]);
+	cases(levelBesideItsChange, [
+		[
+			"refuses a column when the question prints a measure only another column heads",
+			"2026년 10월 건설업 증감은?",
+			"1,895",
+			["건설업"],
+			NO,
+		],
+		["reads that column otherwise", "2026년 10월 건설업은?", "1,895", ["건설업"], "2026. 10 | 건설업"],
 	]);
 	cases(subRows, [
 		[
