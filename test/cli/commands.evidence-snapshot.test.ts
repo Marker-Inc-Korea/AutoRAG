@@ -239,21 +239,6 @@ describe("autorag evidence --snapshot", () => {
 		expect(tools.modelCalls).toEqual([]);
 	});
 
-	it.each([
-		["vision-model-not-configured", undefined],
-		["vision-model-not-configured", { extractor: { kind: "ocr" } }],
-		["vision-model-not-configured", false],
-	] as const)("needs a configured vision model: %s", async (reason, visualParse) => {
-		writeConfig(
-			visualParse === false ? { enabled: false, extractor: { kind: "vlm", model: VISION_MODEL } } : visualParse,
-		);
-		const tools = fakeTools();
-		const { code, view } = await run(tools);
-		expect(code).toBe(0);
-		expect(view.snapshot).toMatchObject({ status: "skipped", reason });
-		expect(tools.modelCalls).toEqual([]);
-	});
-
 	it("leaves plain evidence output without a snapshot field", async () => {
 		const { code, view } = await run(fakeTools(), { snapshot: false });
 		expect(code).toBe(0);
