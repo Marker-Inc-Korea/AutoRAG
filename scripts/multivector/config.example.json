@@ -1,0 +1,27 @@
+{
+  "source_root": ".",
+  "device": "cuda:0",
+  "unit": "page",
+  "candidate_budget": 100,
+  "models": {
+    "colqwen2": {
+      "path": "./models/colqwen2",
+      "revision": "8076c402380ee60b54663fbfdea2f6a9feb8ee03"
+    }
+  },
+  "indexes": [
+    {
+      "name": "local-pages",
+      "model": "colqwen2",
+      "path": "./indexes/local-pages",
+      "paths": ["./documents"],
+      "batch_size": 1,
+      "render_width": 1024,
+      "compression": {
+        "method": "clustering",
+        "max_vectors": 128,
+        "prompt_policy": "include"
+      }
+    }
+  ]
+}

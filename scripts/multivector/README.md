@@ -1,0 +1,89 @@
+# Local multi-vector backend
+
+This optional Python backend provides token-level MaxSim retrieval for ColBERTv2 text passages and ColPali or ColQwen2 page images. The Agent launches it over a local JSON-lines subprocess connection. Models load from local directories; search never downloads weights or builds indexes.
+
+## Setup
+
+Use a separate Python environment with Python 3.10 or later and install the package from the repository root:
+
+```sh
+python -m pip install -e scripts/multivector
+```
+
+Prepare a local checkpoint, including its tokenizer or processor. Record the exact model revision used to build the index. Supported checkpoint families are:
+
+| Encoder | Checkpoint | Model terms |
+| --- | --- | --- |
+| ColBERT | [colbert-ir/colbertv2.0](https://huggingface.co/colbert-ir/colbertv2.0) | MIT |
+| ColPali | [vidore/colpali-v1.3-merged](https://huggingface.co/vidore/colpali-v1.3-merged) | Gemma terms for merged weights |
+| ColQwen2 | [vidore/colqwen2-v1.0-merged](https://huggingface.co/vidore/colqwen2-v1.0-merged) | Apache 2.0 backbone; MIT adapters |
+
+Weights and datasets are not included. Check the linked model cards and their terms before downloading or redistributing a checkpoint. Python dependencies are separate from the Agent's Node installation.
+
+Copy `config.example.json` into a working directory, place PDFs under its `documents` directory, and set the local model path and revision. Backend configuration paths resolve relative to the configuration file. `cuda:0` is an example device; set `cpu` when appropriate.
+
+Check local files without loading a model:
+
+```sh
+python -m multivector doctor --config /absolute/path/backend.json
+```
+
+Before the first refresh, a missing index is reported by `doctor`; this command does not create it.
+
+## Index and search
+
+To build an uncompressed image index directly:
+
+```sh
+python -m multivector refresh \
+  --paths /absolute/path/documents \
+  --output /absolute/path/indexes/full \
+  --model colqwen2 \
+  --model-path /absolute/path/models/colqwen2 \
+  --revision 8076c402380ee60b54663fbfdea2f6a9feb8ee03 \
+  --device cuda:0 --batch-size 1 --method full
+
+python -m multivector inspect --store /absolute/path/indexes/full
+```
+
+Use `--model colbert` with a local ColBERTv2 checkpoint for text. A JSON-lines manifest passed through `--input` can reuse existing parsed text and source metadata. Each record needs a unique `id` and either `text` or `image_path`. Keep `source_path` or `pdf_path` and `page_number_1based` when available. PDF page rendering preserves one-based original page numbers.
+
+To generate a compressed index while keeping the Full store intact:
+
+```sh
+python -m multivector compress \
+  --store /absolute/path/indexes/full \
+  --output /absolute/path/indexes/clustering-128 \
+  --method clustering --max-vectors 128
+```
+
+The methods are:
+
+- `full`: retain every valid document vector.
+- `cosine`: initialize representatives with cosine farthest-point selection, then refine normalized cluster means with spherical Lloyd iterations.
+- `clustering`: Ward clustering on normalized vectors, followed by normalized cluster means.
+- `attention`: select vectors with the largest intermediate-layer visual attention scores. These scores must be saved during image encoding with `--save-attention`, or extracted while refreshing directly with `--method attention`. ColBERT attention compression is unsupported.
+
+All methods retain the query encoder and MaxSim scoring. `max_vectors` includes prompt vectors. With `--prompt-policy preserve`, prompt vectors consume part of that budget. Compression never uses evaluation queries or qrels.
+
+Point a backend configuration entry at the resulting index, then run:
+
+```sh
+python -m multivector search --config /absolute/path/backend.json --query "What does the chart show?"
+```
+
+To let the Agent refresh an index, configure its `paths` or `input_manifest`, and set the Agent's `multiVector.refreshIndex` to that entry's name. The example configuration builds a writable Ward-compressed index through this path. See [Agent configuration](../../docs/retrieval/multivector.md) for registration, image attachments, and citation behavior.
+
+## Store and evaluation
+
+Stores contain numeric FP16 vector shards, lengths, records, model identity, and checksums. New writable snapshots become visible through an atomic `CURRENT` pointer; an interrupted refresh leaves the preceding snapshot active. Existing prepared stores are read-only, and compression requires a separate output path.
+
+`evaluate` accepts qrels and either original query text with `--live` or a compatible query-vector store. Live timings include query encoding and retrieval after configured warm-up; cached-query timings explicitly exclude encoding. Reports include Recall, nDCG, MRR, p95 latency, active index bytes, and MaxSim operation counts. Use `--unit document` for document qrels or `--unit page` for page qrels. `fuse` combines saved rankings through reciprocal-rank fusion.
+
+Run the CPU tests from this directory:
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+Tests use generated local fixtures and fake encoders. They require no model download, API credentials, or GPU.

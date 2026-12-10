@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autorag-multivector-local"
+version = "0.1.0"
+description = "Local Col-style retrieval with training-free document vector compression"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "torch>=2.7,<3",
+    "transformers==4.53.3",
+    "colpali-engine==0.3.12",
+    "colbert-ai==0.2.22",
+    "Pillow>=10",
+    "pypdfium2>=4",
+]
+
+[project.scripts]
+multivector = "multivector.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["multivector*"]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
