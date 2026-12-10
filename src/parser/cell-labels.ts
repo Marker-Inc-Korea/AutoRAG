@@ -55,8 +55,9 @@ export function parsePeriods(text: string): Periods {
 		months: collect(MONTH, ([, korean, dotted, english]) =>
 			english ? MONTH_NAMES.indexOf(english.slice(0, 3)) / 3 + 1 : Number(korean ?? dotted),
 		),
-		quarters: collect(/(?<!\d)([1-4])\s*(?:\/\s*4|분기)|(?<![a-z])q\s*([1-4])(?!\d)/g, ([, korean, latin]) =>
-			Number(korean ?? latin),
+		quarters: collect(
+			/(?<!\d)([1-4])\s*(?:\/\s*4|분기)|(?<![a-z])q\s*([1-4])(?!\d)|(?<![\d~-])([1-4])qp?(?![a-z\d])/g,
+			([, korean, latin, leading]) => Number(korean ?? latin ?? leading),
 		),
 	};
 }
