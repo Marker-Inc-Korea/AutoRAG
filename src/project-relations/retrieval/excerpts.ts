@@ -1,0 +1,100 @@
+import type { Clue, ClueKind, Excerpt, RelationDiagnostic, Resource, SourceKind, SourceLocation } from "../types.ts";
+import { createExcerptId } from "../versions.ts";
+import { matchLine } from "./patterns.ts";
+
+export const PATH_VIEW_ID = "path:v1";
+export const EML_VIEW_ID = "eml:v1";
+export const KAKAO_VIEW_ID = "kakao:v1";
+export const DOCUMENT_VIEW_ID = "document:v1";
+
+export function contentViewId(sourceKind: SourceKind): string {
+	switch (sourceKind) {
+		case "eml":
+			return EML_VIEW_ID;
+		case "kakao_txt":
+			return KAKAO_VIEW_ID;
+		case "document":
+			return DOCUMENT_VIEW_ID;
+	}
+}
+
+export interface Extraction {
+	readonly excerpts: readonly Excerpt[];
+	readonly clues: readonly Clue[];
+	readonly diagnostics: readonly RelationDiagnostic[];
+}
+
+export interface TextBlock {
+	readonly startLine: number;
+	readonly endLine: number;
+	readonly lines: readonly string[];
+	readonly text: string;
+}
+
+export function viewLines(text: string): string[] {
+	return text
+		.replace(/^\uFEFF/, "")
+		.replace(/\r\n?/g, "\n")
+		.split("\n");
+}
+
+export function makeExcerpt(resource: Resource, location: SourceLocation, text: string): Excerpt {
+	const body = {
+		resourceId: resource.resourceId,
+		contentVersion: resource.contentVersion,
+		location,
+		text,
+	};
+	return { excerptId: createExcerptId(body), ...body };
+}
+
+export function lineExcerpt(resource: Resource, viewId: string, block: TextBlock): Excerpt {
+	return makeExcerpt(resource, { viewId, startLine: block.startLine, endLine: block.endLine }, block.text);
+}
+
+export function paragraphBlocks(lines: readonly string[], firstLine = 1): TextBlock[] {
+	const blocks: TextBlock[] = [];
+	let start = -1;
+	const close = (end: number): void => {
+		if (start < 0) return;
+		const blockLines = lines.slice(start, end);
+		blocks.push({
+			startLine: start + firstLine,
+			endLine: end - 1 + firstLine,
+			lines: blockLines,
+			text: blockLines.join("\n"),
+		});
+		start = -1;
+	};
+	lines.forEach((line, index) => {
+		if (line.trim().length === 0) close(index);
+		else if (start < 0) start = index;
+	});
+	close(lines.length);
+	return blocks;
+}
+
+export function clue(kind: ClueKind, value: string, excerpt: Excerpt, quote: string): Clue {
+	return { kind, value, excerptId: excerpt.excerptId, quote };
+}
+
+export function patternClues(excerpt: Excerpt, lines: readonly string[]): Clue[] {
+	return lines.flatMap((line) => matchLine(line).map((match) => clue(match.kind, match.value, excerpt, line)));
+}
+
+export function pathExtraction(resource: Resource): Extraction {
+	const excerpt = makeExcerpt(resource, { viewId: PATH_VIEW_ID, startLine: 1, endLine: 1 }, resource.locator);
+	return {
+		excerpts: [excerpt],
+		clues: [clue("path", resource.locator, excerpt, resource.locator)],
+		diagnostics: [],
+	};
+}
+
+export function overlapsSelection(location: SourceLocation, selection: SourceLocation): boolean {
+	return (
+		location.viewId === selection.viewId &&
+		location.startLine <= selection.endLine &&
+		selection.startLine <= location.endLine
+	);
+}
