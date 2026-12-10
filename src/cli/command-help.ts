@@ -24,7 +24,8 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"",
 		"Scans memory.json, the run logs beside it, and <workspace>/.autorag with the PII rules.",
 		"Prints rule ids and counts per file, never the values. Source documents are not scanned.",
-		"Exits 1 when anything is found.",
+		"Text files are scanned whole; binary files only in printable runs of 16+ characters (best effort).",
+		"Exits 0 only when nothing is found and no file was skipped.",
 	]),
 	init: usage([
 		"autorag init - write the local AutoRAG config",

@@ -17,7 +17,10 @@ export interface PrivacyAuditFile {
 	findings: RedactionFindings;
 }
 
+export type PrivacyAuditStatus = "found" | "incomplete" | "none-found";
+
 export interface PrivacyAuditReport {
+	status: PrivacyAuditStatus;
 	rules: readonly string[];
 	roots: string[];
 	scannedFiles: number;
@@ -51,6 +54,7 @@ export function auditPrivacy(config: CliConfig): PrivacyAuditReport {
 		resolve(config.workspacePath, ".autorag"),
 	];
 	const report: PrivacyAuditReport = {
+		status: "none-found",
 		rules: PII_RULE_IDS,
 		roots,
 		scannedFiles: 0,
@@ -65,21 +69,26 @@ export function auditPrivacy(config: CliConfig): PrivacyAuditReport {
 			continue;
 		}
 		report.scannedFiles += 1;
-		const text = readFileSync(path, "utf8")
-			.split(NON_TEXT)
-			.filter((run) => run.length >= MIN_TEXT_RUN)
-			.join("\n");
+		const raw = readFileSync(path, "utf8");
+		const text = NON_TEXT.test(raw)
+			? raw
+					.split(NON_TEXT)
+					.filter((run) => run.length >= MIN_TEXT_RUN)
+					.join("\n")
+			: raw;
 		const { findings } = redactPiiWithReport(text);
 		if (Object.keys(findings).length === 0) continue;
 		report.files.push({ path, findings });
 		for (const [id, count] of Object.entries(findings)) report.totals[id] = (report.totals[id] ?? 0) + count;
 	}
+	if (report.files.length > 0) report.status = "found";
+	else if (report.skippedFiles.length > 0) report.status = "incomplete";
 	return report;
 }
 
 function renderReport(report: PrivacyAuditReport): string {
 	const lines = [
-		`privacy audit: ${report.files.length === 0 ? "clean" : "found"}`,
+		`privacy audit: ${report.status}`,
 		`  scanned: files=${report.scannedFiles} skipped=${report.skippedFiles.length}`,
 		`  totals: ${JSON.stringify(report.totals)}`,
 		...report.files.map((file) => `  ${file.path} ${JSON.stringify(file.findings)}`),
@@ -97,7 +106,7 @@ export async function runPrivacy(ctx: CommandContext): Promise<number> {
 	try {
 		const report = auditPrivacy(resolveConfigReadOnly({ flags: ctx.flags, cwd: ctx.cwd }));
 		ctx.stdout(ctx.json ? JSON.stringify(report, null, 2) : renderReport(report));
-		return report.files.length === 0 ? 0 : 1;
+		return report.status === "none-found" ? 0 : 1;
 	} catch (error) {
 		ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
 		return 1;

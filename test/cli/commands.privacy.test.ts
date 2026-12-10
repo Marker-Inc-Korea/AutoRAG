@@ -50,6 +50,7 @@ describe("autorag privacy audit", () => {
 		expect(await runPrivacy(ctx())).toBe(0);
 		const report = JSON.parse(out.join("\n")) as PrivacyAuditReport;
 		expect(report.files).toEqual([]);
+		expect(report.status).toBe("none-found");
 		expect(report.scannedFiles).toBe(1);
 	});
 
@@ -68,6 +69,14 @@ describe("autorag privacy audit", () => {
 		expect(report.files.map((file) => file.path).sort()).toEqual([join(root, "state", "memory.json"), stale].sort());
 		expect(text).not.toContain("2246");
 		expect(text).not.toContain("850314");
+	});
+
+	it("finds a short identifier that is the whole of a text file", async () => {
+		writeFileSync(join(root, "state", "memory.json"), "010-2246-6025");
+		expect(await runPrivacy(ctx())).toBe(1);
+		const report = JSON.parse(out.join("\n")) as PrivacyAuditReport;
+		expect(report.status).toBe("found");
+		expect(report.totals).toEqual({ "kr-phone": 1 });
 	});
 
 	it("rejects an unknown subcommand with exit 2", async () => {

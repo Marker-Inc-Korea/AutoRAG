@@ -222,7 +222,8 @@ query time, so it is off unless you turn it on, except where text leaves for a r
 ahead of the file. Turning masking on or off re-parses the parsed mirror once, because the stored markdown changes.
 
 `autorag privacy audit` counts identifiers still present in `memory.json`, the run logs beside it, and
-`<workspace>/.autorag` (rule ids and counts per file, never the values) and exits 1 when it finds any. Index data
+`<workspace>/.autorag` (rule ids and counts per file, never the values). It exits 0 only when it finds none and skipped no file; binary
+index files are checked best-effort, in printable runs of 16 or more characters. Index data
 written before `pii` was turned on is not rewritten by a refresh, so run the audit after enabling it.
 
 `pii` is separate from `redact` and `redactMcp`: either can be on without the other. It applies at the same places
