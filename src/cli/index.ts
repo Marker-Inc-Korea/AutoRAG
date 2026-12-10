@@ -34,6 +34,7 @@ const BOOLEAN_FLAGS = new Set([
 	"draft",
 	"logout",
 	"no-browser",
+	"no-index",
 	"sync-hister",
 ]);
 const VALUE_FLAGS = new Set([
@@ -186,6 +187,7 @@ Global flags:
   --file <recording>   For listen: recording file to transcribe (default: microphone)
   --mic-device <name>  For listen: microphone device name/index (default system mic)
   --segment-sec <n>    For listen: segment seconds, 5-60 (default 15)
+  --no-index           For listen: skip the built-in index refresh while transcribing
   --method <csv>       For refresh/index: minsync,parsed,datasources,lightfind,all
   --skip-probes        For health: skip the network completion probe (auth checks still run)
   --timeout-ms <n>     For health: per-probe timeout in ms (default 10000)

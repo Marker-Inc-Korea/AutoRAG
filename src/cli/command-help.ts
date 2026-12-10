@@ -211,6 +211,7 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"  --file <recording>   Recording file to transcribe (default: microphone)",
 		"  --mic-device <name>  Microphone device name/index (default system mic; Windows requires it)",
 		"  --segment-sec <n>    Segment length in seconds, 5-60 (default 15)",
+		"  --no-index           Skip the built-in index refresh of transcript appends",
 	]),
 	health: usage([
 		"autorag health - check the curation model's auth and completion access",

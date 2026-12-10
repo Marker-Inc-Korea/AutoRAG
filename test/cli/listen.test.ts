@@ -4,7 +4,12 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { assertOutUnderSearchPath, runListen } from "../../src/cli/commands/listen.ts";
+import {
+	assertOutUnderSearchPath,
+	type ListenAgentFactory,
+	runListen,
+	runListenWithAgentFactory,
+} from "../../src/cli/commands/listen.ts";
 import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { ConfigError } from "../../src/cli/config.ts";
 import { ffmpegAvailable, ffmpegBinaries } from "../../src/minsync/media-support.ts";
@@ -23,6 +28,10 @@ function emptyConfigPath(): string {
 	writeFileSync(configPath, "{}");
 	return configPath;
 }
+
+const noopAgentFactory: ListenAgentFactory = () => ({
+	startWatchRefresh: () => ({ trigger: () => {}, stop: () => {} }),
+});
 
 function makeCtx(flags: CommandContext["flags"]): { ctx: CommandContext; stderr: string[] } {
 	const stderr: string[] = [];
@@ -157,7 +166,7 @@ describe("listen spawn failure", () => {
 				file: join(dir, "recording.m4a"),
 				config: configPath,
 			});
-			expect(await runListen(ctx)).toBe(1);
+			expect(await runListenWithAgentFactory(ctx, noopAgentFactory)).toBe(1);
 			expect(stderr.join("\n")).toContain("ENOENT");
 			expect(stderr.join("\n")).toContain(missingFfmpeg);
 		} finally {
@@ -217,7 +226,7 @@ describe.skipIf(!ffmpegAvailable())("listen signal handling (real ffmpeg)", () =
 				"segment-sec": "5",
 				config: configPath,
 			});
-			const running = runListen(ctx);
+			const running = runListenWithAgentFactory(ctx, noopAgentFactory);
 			await requestSeen;
 			const segmentDirs = readdirSync(tmpRoot).filter((name) => name.startsWith("autorag-listen-"));
 			expect(segmentDirs.length).toBe(1);
@@ -235,4 +244,85 @@ describe.skipIf(!ffmpegAvailable())("listen signal handling (real ffmpeg)", () =
 			await new Promise((resolve) => server.close(resolve));
 		}
 	}, 60_000);
+});
+
+describe("listen built-in indexing", () => {
+	function makeSpawnFailureSetup(): { dir: string; configPath: string; restore: () => void } {
+		const dir = mkdtempSync(join(tmpdir(), "listen-index-test-"));
+		tempDirs.push(dir);
+		const configPath = join(dir, "config.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				searchPaths: [dir],
+				audioParse: { provider: "inl", baseUrl: "http://127.0.0.1:9" },
+			}),
+		);
+		const envKeys = ["AUTORAG_HOME", "AUTORAG_CONFIG", "INL_FFMPEG"] as const;
+		const saved = new Map(envKeys.map((key) => [key, process.env[key]]));
+		process.env.AUTORAG_HOME = join(dir, "home");
+		process.env.AUTORAG_CONFIG = configPath;
+		process.env.INL_FFMPEG = join(dir, "missing-ffmpeg");
+		const restore = (): void => {
+			for (const [key, value] of saved) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		};
+		return { dir, configPath, restore };
+	}
+
+	it("starts the watch refresh by default and stops it on exit", async () => {
+		const { dir, configPath, restore } = makeSpawnFailureSetup();
+		try {
+			const events: string[] = [];
+			const debounceValues: Array<number | undefined> = [];
+			const createAgent: ListenAgentFactory = () => ({
+				startWatchRefresh: (options) => {
+					events.push("start");
+					debounceValues.push(options?.debounceMs);
+					return { trigger: () => events.push("trigger"), stop: () => events.push("stop") };
+				},
+			});
+			const stdout: string[] = [];
+			const { ctx } = makeCtx({
+				out: join(dir, "transcript.md"),
+				file: join(dir, "recording.m4a"),
+				config: configPath,
+			});
+			ctx.json = true;
+			ctx.stdout = (line) => stdout.push(line);
+			expect(await runListenWithAgentFactory(ctx, createAgent)).toBe(1);
+			expect(events).toEqual(["start", "trigger", "stop"]);
+			expect(debounceValues).toEqual([1500]);
+			expect(JSON.parse(stdout[0]!).index).toBe(true);
+		} finally {
+			restore();
+		}
+	});
+
+	it("--no-index skips agent creation and reports index=false", async () => {
+		const { dir, configPath, restore } = makeSpawnFailureSetup();
+		try {
+			let factoryCalls = 0;
+			const createAgent: ListenAgentFactory = (config) => {
+				factoryCalls += 1;
+				return noopAgentFactory(config);
+			};
+			const stdout: string[] = [];
+			const { ctx } = makeCtx({
+				out: join(dir, "transcript.md"),
+				file: join(dir, "recording.m4a"),
+				config: configPath,
+				"no-index": true,
+			});
+			ctx.json = true;
+			ctx.stdout = (line) => stdout.push(line);
+			expect(await runListenWithAgentFactory(ctx, createAgent)).toBe(1);
+			expect(factoryCalls).toBe(0);
+			expect(JSON.parse(stdout[0]!).index).toBe(false);
+		} finally {
+			restore();
+		}
+	});
 });

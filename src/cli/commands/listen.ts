@@ -4,11 +4,12 @@ import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { appendFile, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { AutoRAGAgent, type AutoRAGWatchRefreshHandle } from "../../agent/agent.ts";
 import { resolveAudioParserOptions } from "../../agent/audio-parse-runtime.ts";
 import { ffmpegBinaries } from "../../minsync/media-support.ts";
 import { DEFAULT_AUDIO_TRANSCRIPTION_MODEL } from "../../parser/audio-transcribe.ts";
 import { buildFileSegmenterArgs, buildMicSegmenterArgs, transcribeLiveSegments } from "../../parser/live-transcribe.ts";
-import { ConfigError, resolveConfig } from "../config.ts";
+import { buildAgentOptions, type CliConfig, ConfigError, resolveConfig } from "../config.ts";
 import { renderError } from "../output.ts";
 import { abortOnSignal } from "../signal-abort.ts";
 import type { CommandContext } from "./types.ts";
@@ -17,6 +18,9 @@ const DEFAULT_SEGMENT_SEC = 15;
 const MIN_SEGMENT_SEC = 5;
 const MAX_SEGMENT_SEC = 60;
 const CHILD_EXIT_TIMEOUT_MS = 5000;
+const INDEX_DEBOUNCE_MS = 1500;
+
+export type ListenAgentFactory = (config: CliConfig) => Pick<AutoRAGAgent, "startWatchRefresh">;
 
 function requirePathFlag(ctx: CommandContext, name: string): string {
 	const value = ctx.flags[name];
@@ -113,9 +117,14 @@ async function prepareOutFile(outPath: string, header: string): Promise<void> {
 }
 
 export async function runListen(ctx: CommandContext): Promise<number> {
+	return runListenWithAgentFactory(ctx, (config) => new AutoRAGAgent(buildAgentOptions(config)));
+}
+
+export async function runListenWithAgentFactory(ctx: CommandContext, createAgent: ListenAgentFactory): Promise<number> {
 	const stop = abortOnSignal();
 	let segmentDir: string | undefined;
 	let child: ChildProcess | undefined;
+	let watchHandle: AutoRAGWatchRefreshHandle | undefined;
 	try {
 		const outFlag = requirePathFlag(ctx, "out");
 		const fileFlag = optionalValueFlag(ctx, "file");
@@ -135,6 +144,13 @@ export async function runListen(ctx: CommandContext): Promise<number> {
 		const outPath = resolve(ctx.cwd, outFlag);
 		const filePath = fileFlag !== undefined ? resolve(ctx.cwd, fileFlag) : undefined;
 		assertOutUnderSearchPath(outPath, config.searchPaths, ctx.cwd);
+
+		const indexing = ctx.flags["no-index"] !== true;
+		if (indexing) {
+			const agent = createAgent(config);
+			watchHandle = agent.startWatchRefresh({ debounceMs: INDEX_DEBOUNCE_MS });
+			watchHandle.trigger();
+		}
 
 		const sourceName = microphone ? (micDevice ?? "microphone") : basename(filePath!);
 		const inputLabel = microphone ? `microphone (${micDevice ?? "default"})` : `file ${filePath!}`;
@@ -190,8 +206,9 @@ export async function runListen(ctx: CommandContext): Promise<number> {
 						segmentSec,
 						model,
 						input: microphone ? "microphone" : "file",
+						index: indexing,
 					})
-				: `AutoRAG listen started (model=${model}, segmentSec=${segmentSec}, input=${inputLabel}); audio is sent to the configured transcription provider. Ctrl-C to stop.`,
+				: `AutoRAG listen started (model=${model}, segmentSec=${segmentSec}, input=${inputLabel}, index=${indexing ? "on" : "off"}); audio is sent to the configured transcription provider. Ctrl-C to stop.`,
 		);
 
 		const summary = await transcribeLiveSegments({
@@ -221,6 +238,7 @@ export async function runListen(ctx: CommandContext): Promise<number> {
 		return error instanceof ConfigError ? 2 : 1;
 	} finally {
 		stop.dispose();
+		watchHandle?.stop();
 		if (child !== undefined) {
 			child.kill("SIGTERM");
 			await waitForChildExit(child);

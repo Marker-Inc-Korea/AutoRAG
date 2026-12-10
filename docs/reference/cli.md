@@ -294,8 +294,11 @@ Requires the `audioParse` config block to be configured and enabled; when it is 
 | `--file <recording>` | path | microphone | Recording file to transcribe instead of the microphone |
 | `--mic-device <name>` | string | system default | Microphone device name or index (Windows requires it) |
 | `--segment-sec <n>` | integer 5–60 | `15` | Segment length in seconds |
+| `--no-index` | flag | off | Skip the built-in index refresh while transcribing |
 
-When ffmpeg finishes (file mode), the remaining segments are transcribed, the temp folder is removed, and the command exits `0`. SIGINT/SIGTERM kill ffmpeg, abort the in-flight transcription, clean up the temp folder, and exit `0`. If ffmpeg dies unexpectedly its stderr is surfaced verbatim and the command exits `1`. With `--json` the start line is `{ ok, mode: "listen", out, segmentSec, model, input }` (`input` is `"microphone"` or `"file"`) and the stop line is `{ ok, mode: "listen", stopped: true, transcribed, skipped, failed }`. Exit codes: `0` stopped or finished, `2` usage or config error, `1` runtime error.
+Indexing is built in: `listen` starts the same watch-refresh path that `autorag watch` uses (1500 ms debounce), so transcript appends become searchable without running a separate `watch`. The initial refresh runs asynchronously and never blocks transcription; refresh failures are contained by the watch path and do not stop the run. `--no-index` disables the built-in refresh; running `autorag watch` alongside remains optional.
+
+When ffmpeg finishes (file mode), the remaining segments are transcribed, the temp folder is removed, and the command exits `0`. SIGINT/SIGTERM kill ffmpeg, abort the in-flight transcription, clean up the temp folder, and exit `0`. If ffmpeg dies unexpectedly its stderr is surfaced verbatim and the command exits `1`. With `--json` the start line is `{ ok, mode: "listen", out, segmentSec, model, input, index }` (`input` is `"microphone"` or `"file"`; `index` is `true` unless `--no-index` was given) and the stop line is `{ ok, mode: "listen", stopped: true, transcribed, skipped, failed }`. Exit codes: `0` stopped or finished, `2` usage or config error, `1` runtime error.
 
 ```bash
 autorag listen --out ~/Notes/meeting.md --segment-sec 20
