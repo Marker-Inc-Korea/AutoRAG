@@ -1,10 +1,13 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { assertOutUnderSearchPath, runListen } from "../../src/cli/commands/listen.ts";
 import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { ConfigError } from "../../src/cli/config.ts";
+import { ffmpegAvailable, ffmpegBinaries } from "../../src/minsync/media-support.ts";
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -98,6 +101,24 @@ describe("assertOutUnderSearchPath", () => {
 		expect(() => assertOutUnderSearchPath(join(root, "Notes-old", "t.md"), [notes], root)).toThrow(ConfigError);
 	});
 
+	it("rejects a dangling symlink whose target is outside every search path", () => {
+		const root = makeRoot();
+		const notes = join(root, "Notes");
+		mkdirSync(notes);
+		const outside = join(root, "outside");
+		mkdirSync(outside);
+		symlinkSync(join(outside, "target.md"), join(notes, "link.md"));
+		expect(() => assertOutUnderSearchPath(join(notes, "link.md"), [notes], root)).toThrow(ConfigError);
+	});
+
+	it("accepts a dangling symlink whose target stays under a search path", () => {
+		const root = makeRoot();
+		const notes = join(root, "Notes");
+		mkdirSync(notes);
+		symlinkSync(join(notes, "target.md"), join(notes, "link.md"));
+		expect(() => assertOutUnderSearchPath(join(notes, "link.md"), [notes], root)).not.toThrow();
+	});
+
 	it("accepts an out file under a symlinked search path in both spellings", () => {
 		const root = makeRoot();
 		const real = join(root, "real-notes");
@@ -146,4 +167,72 @@ describe("listen spawn failure", () => {
 			}
 		}
 	});
+});
+
+describe.skipIf(!ffmpegAvailable())("listen signal handling (real ffmpeg)", () => {
+	it("exits 0 on SIGINT and removes the temp segment folder", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "listen-signal-test-"));
+		tempDirs.push(dir);
+		const docs = join(dir, "docs");
+		mkdirSync(docs);
+		const tmpRoot = join(dir, "tmp");
+		mkdirSync(tmpRoot);
+		const { ffmpeg } = ffmpegBinaries();
+		const recording = join(dir, "recording.wav");
+		execFileSync(ffmpeg, ["-y", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "1", recording], {
+			stdio: "ignore",
+		});
+
+		let markRequest: () => void = () => {};
+		const requestSeen = new Promise<void>((resolve) => {
+			markRequest = resolve;
+		});
+		const server = createServer((req) => {
+			req.resume();
+			markRequest();
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address();
+		if (address === null || typeof address === "string") throw new Error("expected a TCP address");
+		const configPath = join(dir, "config.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				searchPaths: [docs],
+				audioParse: { provider: "inl", baseUrl: `http://127.0.0.1:${address.port}` },
+			}),
+		);
+		const envKeys = ["AUTORAG_HOME", "AUTORAG_CONFIG", "INL_FFMPEG", "TMPDIR", "TMP", "TEMP"] as const;
+		const saved = new Map(envKeys.map((key) => [key, process.env[key]]));
+		process.env.AUTORAG_HOME = join(dir, "home");
+		process.env.AUTORAG_CONFIG = configPath;
+		process.env.INL_FFMPEG = ffmpeg;
+		process.env.TMPDIR = tmpRoot;
+		process.env.TMP = tmpRoot;
+		process.env.TEMP = tmpRoot;
+		try {
+			const { ctx } = makeCtx({
+				out: join(docs, "transcript.md"),
+				file: recording,
+				"segment-sec": "5",
+				config: configPath,
+			});
+			const running = runListen(ctx);
+			await requestSeen;
+			const segmentDirs = readdirSync(tmpRoot).filter((name) => name.startsWith("autorag-listen-"));
+			expect(segmentDirs.length).toBe(1);
+
+			process.emit("SIGINT");
+
+			expect(await running).toBe(0);
+			expect(existsSync(join(tmpRoot, segmentDirs[0]!))).toBe(false);
+		} finally {
+			for (const [key, value] of saved) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+			server.closeAllConnections();
+			await new Promise((resolve) => server.close(resolve));
+		}
+	}, 60_000);
 });

@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { realpathSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { appendFile, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -60,8 +60,21 @@ function realpathExistingAncestor(path: string): string {
 	}
 }
 
+function resolveOutSymlink(path: string): string {
+	let current = path;
+	for (let depth = 0; depth < 40; depth += 1) {
+		try {
+			if (!lstatSync(current).isSymbolicLink()) return current;
+			current = resolve(dirname(current), readlinkSync(current));
+		} catch {
+			return current;
+		}
+	}
+	return current;
+}
+
 export function assertOutUnderSearchPath(outPath: string, searchPaths: readonly string[], cwd: string): void {
-	const normalizedOut = realpathExistingAncestor(resolve(cwd, outPath));
+	const normalizedOut = realpathExistingAncestor(resolveOutSymlink(resolve(cwd, outPath)));
 	const covered = searchPaths.some((root) => {
 		const normalizedRoot = realpathExistingAncestor(resolve(cwd, root));
 		return normalizedOut.startsWith(normalizedRoot.endsWith(sep) ? normalizedRoot : `${normalizedRoot}${sep}`);
@@ -147,6 +160,7 @@ export async function runListen(ctx: CommandContext): Promise<number> {
 			stdio: ["ignore", "ignore", "pipe"],
 		});
 		child = segmenter;
+		stop.signal.addEventListener("abort", () => segmenter.kill("SIGTERM"), { once: true });
 		const stderrChunks: Buffer[] = [];
 		segmenter.stderr?.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
 		let producerDone = false;
@@ -211,6 +225,6 @@ export async function runListen(ctx: CommandContext): Promise<number> {
 			child.kill("SIGTERM");
 			await waitForChildExit(child);
 		}
-		if (segmentDir !== undefined) await rm(segmentDir, { recursive: true, force: true });
+		if (segmentDir !== undefined) await rm(segmentDir, { recursive: true, force: true }).catch(() => undefined);
 	}
 }
