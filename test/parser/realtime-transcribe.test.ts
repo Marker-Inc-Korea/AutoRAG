@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	buildRealtimeSessionUpdate,
+	DEFAULT_REALTIME_HANDSHAKE_TIMEOUT_MS,
 	DEFAULT_REALTIME_TRANSCRIPTION_MODEL,
 	openRealtimeSession,
 	parseRealtimeEvent,
@@ -119,6 +120,24 @@ describe("parseRealtimeEvent", () => {
 		});
 	});
 
+	it("reads item_id from speech_started and completed events", () => {
+		expect(
+			parseRealtimeEvent(JSON.stringify({ type: "input_audio_buffer.speech_started", item_id: "item_1" })),
+		).toEqual({ kind: "speech-started", itemId: "item_1" });
+		expect(
+			parseRealtimeEvent(
+				JSON.stringify({
+					type: "conversation.item.input_audio_transcription.completed",
+					item_id: "item_2",
+					transcript: "문장",
+				}),
+			),
+		).toEqual({ kind: "sentence", transcript: "문장", itemId: "item_2" });
+		expect(parseRealtimeEvent(JSON.stringify({ type: "input_audio_buffer.speech_started", item_id: 7 }))).toEqual({
+			kind: "speech-started",
+		});
+	});
+
 	it("reads partial text from the text field and final transcripts from the transcript field", () => {
 		expect(
 			parseRealtimeEvent(JSON.stringify({ type: "conversation.item.input_audio_transcription.text", text: "부분" })),
@@ -229,7 +248,47 @@ describe("openRealtimeSession", () => {
 		expect(partials).toEqual(["안녕하"]);
 		expect(sentences).toEqual([{ text: "안녕하세요.", startSec: 1 }]);
 		session.close();
-		expect(await session.done).toEqual({ transcribed: 1, skipped: 1, failed: 0 });
+		expect(await session.done).toEqual({ transcribed: 1, skipped: 1 });
+	});
+
+	it("pairs each sentence with its own item_id speech-start clock when events interleave", async () => {
+		const { socket, session, sentences } = await openHandshake();
+		session.feed(new Uint8Array(32000));
+		socket.emit({ type: "input_audio_buffer.speech_started", item_id: "item_1" });
+		session.feed(new Uint8Array(32000));
+		socket.emit({ type: "input_audio_buffer.speech_started", item_id: "item_2" });
+		session.feed(new Uint8Array(32000));
+		socket.emit({
+			type: "conversation.item.input_audio_transcription.completed",
+			item_id: "item_1",
+			transcript: "첫 문장",
+		});
+		socket.emit({
+			type: "conversation.item.input_audio_transcription.completed",
+			item_id: "item_2",
+			transcript: "둘째 문장",
+		});
+		session.close();
+		await session.done;
+		expect(sentences).toEqual([
+			{ text: "첫 문장", startSec: 1 },
+			{ text: "둘째 문장", startSec: 2 },
+		]);
+	});
+
+	it("falls back to the current audio clock for an unknown item_id", async () => {
+		const { socket, session, sentences } = await openHandshake();
+		session.feed(new Uint8Array(32000));
+		socket.emit({ type: "input_audio_buffer.speech_started", item_id: "item_1" });
+		session.feed(new Uint8Array(32000));
+		socket.emit({
+			type: "conversation.item.input_audio_transcription.completed",
+			item_id: "item_unknown",
+			transcript: "문장",
+		});
+		session.close();
+		await session.done;
+		expect(sentences).toEqual([{ text: "문장", startSec: 2 }]);
 	});
 
 	it("uses the current audio clock when no speech_started was seen", async () => {
@@ -289,11 +348,36 @@ describe("openRealtimeSession", () => {
 		await expect(session.done).rejects.toThrow("connection dropped");
 	});
 
-	it("resolves done on a normal server close", async () => {
+	it("rejects with the code and reason when the server closes with 1000 after a successful open", async () => {
 		const { socket, session } = await openHandshake();
 		socket.emit({ type: "conversation.item.input_audio_transcription.completed", transcript: "문장" });
+		socket.onclose?.({ code: 1000, reason: "session ended by server" });
+		await expect(session.done).rejects.toThrow("WebSocket closed with code 1000: session ended by server");
+	});
+
+	it("rejects the opening promise when the server closes with 1000 before session.updated", async () => {
+		const { socket, opening } = startSession();
+		socket.onclose?.({ code: 1000, reason: "bye" });
+		await expect(opening).rejects.toThrow("WebSocket closed with code 1000: bye");
+	});
+
+	it("resolves done when the session closes its own socket", async () => {
+		const { socket, session } = await openHandshake();
+		socket.emit({ type: "conversation.item.input_audio_transcription.completed", transcript: "문장" });
+		session.close();
 		socket.onclose?.({ code: 1000, reason: "" });
-		expect(await session.done).toEqual({ transcribed: 1, skipped: 0, failed: 0 });
+		expect(await session.done).toEqual({ transcribed: 1, skipped: 0 });
+	});
+
+	it("rejects the handshake when session.updated never arrives before the timeout", async () => {
+		const { socket, opening } = startSession({ handshakeTimeoutMs: 20 });
+		socket.emit({ type: "session.created" });
+		await expect(opening).rejects.toThrow("realtime handshake timed out after 20ms");
+		expect(socket.closeCalls).toBe(1);
+	});
+
+	it("defaults the handshake timeout to 15000 ms", () => {
+		expect(DEFAULT_REALTIME_HANDSHAKE_TIMEOUT_MS).toBe(15000);
 	});
 
 	it("closes the socket and resolves done on abort", async () => {
@@ -301,7 +385,7 @@ describe("openRealtimeSession", () => {
 		const { socket, session } = await openHandshake({ signal: controller.signal });
 		controller.abort();
 		expect(socket.closeCalls).toBe(1);
-		expect(await session.done).toEqual({ transcribed: 0, skipped: 0, failed: 0 });
+		expect(await session.done).toEqual({ transcribed: 0, skipped: 0 });
 		session.feed(new Uint8Array(3200));
 		expect(socket.sentMessages().filter((message) => message.type === "input_audio_buffer.append")).toEqual([]);
 	});

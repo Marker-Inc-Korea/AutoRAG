@@ -4,6 +4,7 @@ import { defaultSocket } from "../relay/socket.ts";
 export const DEFAULT_REALTIME_TRANSCRIPTION_MODEL = "qwen3-asr-flash-realtime";
 export const REALTIME_SAMPLE_RATE = 16000;
 export const REALTIME_CHUNK_BYTES = 3200;
+export const DEFAULT_REALTIME_HANDSHAKE_TIMEOUT_MS = 15000;
 const REALTIME_BYTES_PER_SECOND = REALTIME_SAMPLE_RATE * 2;
 
 export type RealtimeWsFactory = (url: string, headers: Record<string, string>) => WebSocketLike;
@@ -21,9 +22,9 @@ export function realtimeUrlFromBaseUrl(baseUrl: string, model: string): string {
 export type RealtimeServerEvent =
 	| { readonly kind: "session-created" }
 	| { readonly kind: "session-updated" }
-	| { readonly kind: "speech-started" }
+	| { readonly kind: "speech-started"; readonly itemId?: string }
 	| { readonly kind: "partial"; readonly text: string }
-	| { readonly kind: "sentence"; readonly transcript: string }
+	| { readonly kind: "sentence"; readonly transcript: string; readonly itemId?: string }
 	| { readonly kind: "error"; readonly message: string }
 	| { readonly kind: "other" };
 
@@ -43,16 +44,24 @@ export function parseRealtimeEvent(data: unknown): RealtimeServerEvent {
 		case "session.updated":
 			return { kind: "session-updated" };
 		case "input_audio_buffer.speech_started":
-			return { kind: "speech-started" };
+			return { kind: "speech-started", itemId: eventItemId(event) };
 		case "conversation.item.input_audio_transcription.text":
 			return { kind: "partial", text: typeof event.text === "string" ? event.text : "" };
 		case "conversation.item.input_audio_transcription.completed":
-			return { kind: "sentence", transcript: typeof event.transcript === "string" ? event.transcript : "" };
+			return {
+				kind: "sentence",
+				transcript: typeof event.transcript === "string" ? event.transcript : "",
+				itemId: eventItemId(event),
+			};
 		case "error":
 			return { kind: "error", message: errorMessage(event.error) ?? data };
 		default:
 			return { kind: "other" };
 	}
+}
+
+function eventItemId(event: Record<string, unknown>): string | undefined {
+	return typeof event.item_id === "string" ? event.item_id : undefined;
 }
 
 function errorMessage(value: unknown): string | undefined {
@@ -85,7 +94,6 @@ export interface RealtimeSentence {
 export interface RealtimeTranscribeSummary {
 	readonly transcribed: number;
 	readonly skipped: number;
-	readonly failed: number;
 }
 
 export interface RealtimeTranscribeOptions {
@@ -96,6 +104,7 @@ export interface RealtimeTranscribeOptions {
 	readonly onPartial?: (text: string) => void;
 	readonly signal?: AbortSignal;
 	readonly wsFactory?: RealtimeWsFactory;
+	readonly handshakeTimeoutMs?: number;
 }
 
 export interface RealtimeSession {
@@ -123,6 +132,7 @@ function closeReason(event: unknown): string {
 export async function openRealtimeSession(opts: RealtimeTranscribeOptions): Promise<RealtimeSession> {
 	const ws = (opts.wsFactory ?? defaultSocket)(opts.url, { Authorization: `Bearer ${opts.apiKey}` });
 	let fedBytes = 0;
+	const speechStartSecByItemId = new Map<string, number>();
 	let speechStartSec: number | undefined;
 	let transcribed = 0;
 	let skipped = 0;
@@ -159,6 +169,7 @@ export async function openRealtimeSession(opts: RealtimeTranscribeOptions): Prom
 	const fail = (error: Error): void => {
 		if (settled) return;
 		settled = true;
+		clearHandshakeTimer();
 		closeSocket();
 		rejectOpened(error);
 		rejectDone(error);
@@ -166,13 +177,25 @@ export async function openRealtimeSession(opts: RealtimeTranscribeOptions): Prom
 	const finish = (): void => {
 		if (settled) return;
 		settled = true;
+		clearHandshakeTimer();
 		resolveOpened();
-		pendingAppends.then(() => resolveDone({ transcribed, skipped, failed: 0 }), rejectDone);
+		pendingAppends.then(() => resolveDone({ transcribed, skipped }), rejectDone);
 	};
 	const close = (): void => {
 		closeSocket();
 		finish();
 	};
+
+	const handshakeTimeoutMs = opts.handshakeTimeoutMs ?? DEFAULT_REALTIME_HANDSHAKE_TIMEOUT_MS;
+	let handshakeTimer: NodeJS.Timeout | undefined = setTimeout(() => {
+		fail(new Error(`realtime handshake timed out after ${handshakeTimeoutMs}ms`));
+	}, handshakeTimeoutMs);
+	function clearHandshakeTimer(): void {
+		if (handshakeTimer !== undefined) {
+			clearTimeout(handshakeTimer);
+			handshakeTimer = undefined;
+		}
+	}
 
 	const feed = (pcm: Uint8Array): void => {
 		if (socketClosed) return;
@@ -193,11 +216,15 @@ export async function openRealtimeSession(opts: RealtimeTranscribeOptions): Prom
 				send(buildRealtimeSessionUpdate(opts.language));
 				break;
 			case "session-updated":
+				clearHandshakeTimer();
 				resolveOpened();
 				break;
-			case "speech-started":
-				speechStartSec = fedBytes / REALTIME_BYTES_PER_SECOND;
+			case "speech-started": {
+				const startSec = fedBytes / REALTIME_BYTES_PER_SECOND;
+				if (parsed.itemId !== undefined) speechStartSecByItemId.set(parsed.itemId, startSec);
+				else speechStartSec = startSec;
 				break;
+			}
 			case "partial":
 				if (parsed.text.length > 0) opts.onPartial?.(parsed.text);
 				break;
@@ -208,8 +235,12 @@ export async function openRealtimeSession(opts: RealtimeTranscribeOptions): Prom
 					break;
 				}
 				transcribed += 1;
-				const startSec = speechStartSec ?? fedBytes / REALTIME_BYTES_PER_SECOND;
-				speechStartSec = undefined;
+				let startSec = parsed.itemId !== undefined ? speechStartSecByItemId.get(parsed.itemId) : undefined;
+				if (parsed.itemId !== undefined) speechStartSecByItemId.delete(parsed.itemId);
+				if (startSec === undefined) {
+					startSec = speechStartSec ?? fedBytes / REALTIME_BYTES_PER_SECOND;
+					speechStartSec = undefined;
+				}
 				pendingAppends = pendingAppends.then(() => opts.onSentence({ text, startSec }));
 				break;
 			}
@@ -224,9 +255,8 @@ export async function openRealtimeSession(opts: RealtimeTranscribeOptions): Prom
 		fail(new Error(errorMessage(event) ?? String(event)));
 	};
 	ws.onclose = (event) => {
-		const code = closeCode(event);
-		if (socketClosed || code === 1000) finish();
-		else fail(new Error(`WebSocket closed with code ${code ?? "unknown"}: ${closeReason(event)}`));
+		if (socketClosed) finish();
+		else fail(new Error(`WebSocket closed with code ${closeCode(event) ?? "unknown"}: ${closeReason(event)}`));
 	};
 	opts.signal?.addEventListener("abort", close, { once: true });
 	if (opts.signal?.aborted === true) close();

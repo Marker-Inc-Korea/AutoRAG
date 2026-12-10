@@ -22,6 +22,7 @@ import {
 	DEFAULT_REALTIME_TRANSCRIPTION_MODEL,
 	openRealtimeSession,
 	type RealtimeSession,
+	type RealtimeWsFactory,
 	realtimeUrlFromBaseUrl,
 } from "../../parser/realtime-transcribe.ts";
 import { createTranscriptTranslator, type TranscriptTranslator } from "../../parser/transcript-translate.ts";
@@ -195,6 +196,7 @@ export async function runListenWithAgentFactory(
 	ctx: CommandContext,
 	createAgent: ListenAgentFactory,
 	createTranslator: TranscriptTranslatorFactory = createTranscriptTranslator,
+	options: { readonly wsFactory?: RealtimeWsFactory } = {},
 ): Promise<number> {
 	const stop = abortOnSignal();
 	let translated = 0;
@@ -249,8 +251,7 @@ export async function runListenWithAgentFactory(
 
 		const config = resolveConfig({ flags: ctx.flags, cwd: ctx.cwd });
 		const realtimeTarget = realtime ? resolveRealtimeTarget(config.audioParse) : undefined;
-		const translateTarget =
-			translateLang !== undefined ? (realtimeTarget ?? resolveRealtimeTarget(config.audioParse)) : undefined;
+		const translateTarget = translateLang !== undefined ? resolveRealtimeTarget(config.audioParse) : undefined;
 		const audio = realtime ? undefined : resolveAudioParserOptions({ audioParse: config.audioParse });
 		if (!realtime && audio === undefined) {
 			throw new ConfigError("listen requires audioParse to be configured and enabled in the AutoRAG config.");
@@ -269,28 +270,31 @@ export async function runListenWithAgentFactory(
 			watchHandle.trigger();
 		}
 
-		const translator =
+		const translation =
 			translateLang !== undefined && translateTarget !== undefined
-				? createTranslator({
-						baseUrl: translateTarget.baseUrl,
-						apiKey: translateTarget.apiKey,
+				? {
+						translator: createTranslator({
+							baseUrl: translateTarget.baseUrl,
+							apiKey: translateTarget.apiKey,
+							targetLang: translateLang,
+						}),
 						targetLang: translateLang,
-					})
+					}
 				: undefined;
 		const translationNotice =
 			translateLang !== undefined
 				? ` Translation target: ${translateLang}; transcript text is also sent to the translation provider.`
 				: "";
 		const appendTranscriptLine = async (line: string, text: string): Promise<void> => {
-			if (translator === undefined || translateLang === undefined || stop.signal.aborted) {
+			if (translation === undefined || stop.signal.aborted) {
 				await appendFile(outPath, `${line}\n`);
 				return;
 			}
 			const result = await translateTranscriptLine({
 				line,
 				text,
-				translator,
-				targetLang: translateLang,
+				translator: translation.translator,
+				targetLang: translation.targetLang,
 				signal: stop.signal,
 			});
 			if (result.translated) {
@@ -326,6 +330,7 @@ export async function runListenWithAgentFactory(
 				},
 				...(ctx.json ? {} : { onPartial: (text: string) => process.stdout.write(`\r${text}`) }),
 				signal: stop.signal,
+				...(options.wsFactory !== undefined ? { wsFactory: options.wsFactory } : {}),
 			});
 			const { ffmpeg } = ffmpegBinaries();
 			const producer = spawn(ffmpeg, streamArgs, { stdio: ["ignore", "pipe", "pipe"] });
@@ -383,7 +388,7 @@ export async function runListenWithAgentFactory(
 							translated,
 							...(indexState !== undefined ? { indexState } : {}),
 						})
-					: `AutoRAG listen stopped (transcribed=${summary.transcribed}, skipped=${summary.skipped}, failed=${summary.failed}${translateLang !== undefined ? `, translated=${translated}` : ""}).`,
+					: `AutoRAG listen stopped (transcribed=${summary.transcribed}, skipped=${summary.skipped}${translateLang !== undefined ? `, translated=${translated}` : ""}).`,
 			);
 			return 0;
 		}
@@ -482,11 +487,11 @@ export async function runListenWithAgentFactory(
 	} finally {
 		stop.dispose();
 		session?.close();
-		await finalizeIndexing();
 		if (child !== undefined) {
 			child.kill("SIGTERM");
 			await waitForChildExit(child);
 		}
+		await finalizeIndexing();
 		if (segmentDir !== undefined) await rm(segmentDir, { recursive: true, force: true }).catch(() => undefined);
 	}
 }

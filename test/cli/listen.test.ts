@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -25,6 +26,7 @@ import {
 import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { ConfigError } from "../../src/cli/config.ts";
 import { ffmpegAvailable, ffmpegBinaries } from "../../src/minsync/media-support.ts";
+import type { WebSocketLike } from "../../src/relay/protocol.ts";
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -630,6 +632,158 @@ describe("listen built-in indexing", () => {
 		}
 	});
 });
+
+class RealtimeStubSocket implements WebSocketLike {
+	onmessage: ((event: { data: unknown }) => void) | null = null;
+	onerror: ((event: unknown) => void) | null = null;
+	onclose: ((event: unknown) => void) | null = null;
+	private sentenceSent = false;
+
+	send(data: string): void {
+		const message = JSON.parse(data) as { type?: string };
+		if (message.type === "session.update") {
+			queueMicrotask(() => this.emit({ type: "session.updated" }));
+		}
+		if (message.type === "input_audio_buffer.append" && !this.sentenceSent) {
+			this.sentenceSent = true;
+			queueMicrotask(() => {
+				this.emit({ type: "input_audio_buffer.speech_started", item_id: "item_1" });
+				this.emit({
+					type: "conversation.item.input_audio_transcription.completed",
+					item_id: "item_1",
+					transcript: "hello world",
+				});
+			});
+		}
+	}
+
+	close(): void {}
+
+	emit(payload: Record<string, unknown>): void {
+		this.onmessage?.({ data: JSON.stringify(payload) });
+	}
+}
+
+describe.skipIf(!ffmpegAvailable() || process.platform === "win32")(
+	"listen realtime wiring (fake socket, real ffmpeg)",
+	() => {
+		function makeRealtimeWiringSetup(scriptBody: string): {
+			dir: string;
+			docs: string;
+			configPath: string;
+			restore: () => void;
+		} {
+			const dir = mkdtempSync(join(tmpdir(), "listen-realtime-wiring-"));
+			tempDirs.push(dir);
+			const docs = join(dir, "docs");
+			mkdirSync(docs);
+			const configPath = join(dir, "config.json");
+			writeFileSync(configPath, JSON.stringify({ searchPaths: [docs], audioParse: { provider: "alibaba" } }));
+			const stubPath = join(dir, "ffmpeg-stub");
+			writeFileSync(stubPath, scriptBody);
+			chmodSync(stubPath, 0o755);
+			const envKeys = [
+				"AUTORAG_HOME",
+				"AUTORAG_CONFIG",
+				"INL_FFMPEG",
+				"ALIBABA_API_KEY",
+				"DASHSCOPE_API_KEY",
+				"ALIBABA_BASE_URL",
+			] as const;
+			const saved = new Map(envKeys.map((key) => [key, process.env[key]]));
+			process.env.AUTORAG_HOME = join(dir, "home");
+			process.env.AUTORAG_CONFIG = configPath;
+			process.env.INL_FFMPEG = stubPath;
+			process.env.ALIBABA_API_KEY = "test-key";
+			delete process.env.DASHSCOPE_API_KEY;
+			delete process.env.ALIBABA_BASE_URL;
+			const restore = (): void => {
+				for (const [key, value] of saved) {
+					if (value === undefined) delete process.env[key];
+					else process.env[key] = value;
+				}
+			};
+			return { dir, docs, configPath, restore };
+		}
+
+		it("streams ffmpeg PCM into the session, appends [mm:ss] lines, and exits 0", async () => {
+			const { ffmpeg } = ffmpegBinaries();
+			const wavDir = mkdtempSync(join(tmpdir(), "listen-realtime-wav-"));
+			tempDirs.push(wavDir);
+			const recording = join(wavDir, "recording.wav");
+			execFileSync(ffmpeg, ["-y", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "1", recording], {
+				stdio: "ignore",
+			});
+			const setup = makeRealtimeWiringSetup(
+				`#!/bin/sh\nexec "${ffmpeg}" -nostdin -i "${recording}" -f s16le -ar 16000 -ac 1 pipe:1\n`,
+			);
+			try {
+				const socket = new RealtimeStubSocket();
+				const headers: Array<Record<string, string>> = [];
+				const stdout: string[] = [];
+				const outPath = join(setup.docs, "transcript.md");
+				const { ctx } = makeCtx({ out: outPath, realtime: true, config: setup.configPath });
+				ctx.json = true;
+				ctx.stdout = (line) => stdout.push(line);
+				const wsFactory = (_url: string, hdrs: Record<string, string>): WebSocketLike => {
+					headers.push(hdrs);
+					queueMicrotask(() => socket.emit({ type: "session.created" }));
+					return socket;
+				};
+				expect(await runListenWithAgentFactory(ctx, noopAgentFactory, undefined, { wsFactory })).toBe(0);
+				expect(headers).toEqual([{ Authorization: "Bearer test-key" }]);
+				expect(readFileSync(outPath, "utf8")).toBe(
+					"# microphone\n\nLive transcript (Model: qwen3-asr-flash-realtime).\n\n[00:00] hello world\n",
+				);
+				expect(JSON.parse(stdout[0]!)).toEqual({
+					ok: true,
+					mode: "listen",
+					realtime: true,
+					out: outPath,
+					model: "qwen3-asr-flash-realtime",
+					input: "microphone",
+					index: true,
+					translate: null,
+				});
+				expect(JSON.parse(stdout[stdout.length - 1]!)).toEqual({
+					ok: true,
+					mode: "listen",
+					stopped: true,
+					transcribed: 1,
+					skipped: 0,
+					translated: 0,
+					indexState: "success",
+				});
+			} finally {
+				setup.restore();
+			}
+		}, 60_000);
+
+		it("surfaces the ffmpeg stderr verbatim and exits 1 when the producer fails", async () => {
+			const setup = makeRealtimeWiringSetup("#!/bin/sh\necho 'ffmpeg stub: capture device busy' >&2\nexit 1\n");
+			try {
+				const socket = new RealtimeStubSocket();
+				const stdout: string[] = [];
+				const outPath = join(setup.docs, "transcript.md");
+				const { ctx, stderr } = makeCtx({ out: outPath, realtime: true, config: setup.configPath });
+				ctx.json = true;
+				ctx.stdout = (line) => stdout.push(line);
+				const wsFactory = (): WebSocketLike => {
+					queueMicrotask(() => socket.emit({ type: "session.created" }));
+					return socket;
+				};
+				expect(await runListenWithAgentFactory(ctx, noopAgentFactory, undefined, { wsFactory })).toBe(1);
+				expect(stderr.join("\n")).toContain("ffmpeg exited with code 1");
+				expect(stderr.join("\n")).toContain("ffmpeg stub: capture device busy");
+				expect(readFileSync(outPath, "utf8")).toBe(
+					"# microphone\n\nLive transcript (Model: qwen3-asr-flash-realtime).\n\n",
+				);
+			} finally {
+				setup.restore();
+			}
+		}, 60_000);
+	},
+);
 
 describe.skipIf(!ffmpegAvailable())("listen translation wiring (real ffmpeg)", () => {
 	async function makeTranslationSetup(): Promise<{

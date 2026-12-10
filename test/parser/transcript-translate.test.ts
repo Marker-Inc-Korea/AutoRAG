@@ -48,6 +48,17 @@ describe("createTranscriptTranslator", () => {
 		expect(TRANSCRIPT_TRANSLATION_MODEL).toBe("qwen-mt-flash");
 	});
 
+	it("normalizes a multi-line translation to a single line", async () => {
+		const { fetchImpl } = captureFetch(() => translationResponse("Let's start\n  today's meeting.\n"));
+		const translate = createTranscriptTranslator({
+			baseUrl: "https://example.test/v1",
+			apiKey: "test-key",
+			targetLang: "English",
+			fetchImpl,
+		});
+		expect(await translate("오늘 회의를 시작하겠습니다.")).toBe("Let's start today's meeting.");
+	});
+
 	it("surfaces the HTTP status and body verbatim on failure", async () => {
 		const { fetchImpl } = captureFetch(() => new Response("invalid api key", { status: 401 }));
 		const translate = createTranscriptTranslator({

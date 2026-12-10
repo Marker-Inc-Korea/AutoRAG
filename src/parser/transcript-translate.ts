@@ -47,6 +47,6 @@ export function createTranscriptTranslator(options: TranscriptTranslatorOptions)
 		if (translated.length === 0) {
 			throw new Error("Transcript translation returned an empty response.");
 		}
-		return translated;
+		return translated.replace(/\s*\n\s*/gu, " ");
 	};
 }
