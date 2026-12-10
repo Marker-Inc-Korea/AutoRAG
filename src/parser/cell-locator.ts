@@ -118,7 +118,7 @@ function toPhrases(words: readonly PageWord[]): Phrase[] {
 	const phrases: Phrase[] = [];
 	let last = "";
 	for (const word of [...words].sort((a, b) => a.x0 - b.x0)) {
-		if (/^(\d{1,2}\)|[*†‡]+|[$₩€£¥])$/.test(word.text)) continue;
+		if (/^(\d{1,2}\)|[⁰¹²³⁴-⁹]+⁾|[*†‡]+|[$₩€£¥])$/.test(word.text)) continue;
 		const previous = phrases.at(-1);
 		const number = parseCellNumber(word.text);
 		const gap = previous ? (word.x0 - previous.x1) / em : Number.POSITIVE_INFINITY;

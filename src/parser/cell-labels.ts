@@ -14,6 +14,7 @@ const RANGE = /(?:19|20)?(\d{2})년?\s*(?:→|->)\s*'?(?:19|20)?(\d{2})/g;
 function foldSpelling(text: string): string {
 	return text
 		.replace(/[·․‧∙•ㆍ・･]/g, " ")
+		.replace(/[⁰¹²³⁴-⁹]+⁾/g, "")
 		.normalize("NFKC")
 		.replace(/[‘’`´]/g, "'")
 		.replace(/[‐-―−]/g, "-")
