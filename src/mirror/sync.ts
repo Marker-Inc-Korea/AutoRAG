@@ -158,6 +158,7 @@ export type ParsedMirrorDiagnosticCode =
 	| "mirror-write-failed"
 	| "duplicate-excluded"
 	| "duplicate-scan-failed"
+	| "needs-ocr"
 	| "deleted-mirror"
 	| "stale-index"
 	| "pdf-extract-thin"
@@ -798,6 +799,24 @@ async function syncWithRegistry(
 					}
 					const normalized = normalizeMarkdown(parsed.markdown);
 					const markdown = secretRedactionEnabled() ? redactSecrets(normalized) : normalized;
+					if (markdown.trim() === "" && parsed.diagnostics?.some((d) => d.reason === "NEEDS_OCR") === true) {
+						if (previous.entries[entry.virtualPath]) deleted += 1;
+						removeVisualMirror(options.root, entry.virtualPath);
+						await session.skip(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, "needs-ocr");
+						skipped += 1;
+						diagnostics.push({
+							code: "needs-ocr",
+							severity: "warning",
+							message:
+								options.parserOptions?.ocr?.enabled === true
+									? "No text could be read from this document, so it was skipped instead of indexed empty."
+									: "No text could be read from this document, so it was skipped instead of indexed empty. Scanned pages are read only when parserOptions.ocr.enabled is true.",
+							source: entry.virtualPath,
+						});
+						for (const diagnostic of parsed.diagnostics ?? [])
+							diagnostics.push({ ...diagnostic, source: entry.virtualPath });
+						continue;
+					}
 					if (options.singleParseExactDedup === true) {
 						const textHash = canonicalTextSha256(markdown);
 						if (textHash !== null) {

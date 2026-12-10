@@ -24,9 +24,11 @@ import {
 } from "../../src/mirror/index.ts";
 import {
 	createDefaultParserRegistry,
+	type ParseDiagnostic,
 	ParseError,
 	type ParseInput,
 	type ParseOutput,
+	Parser,
 	ParserRegistry,
 	PlainTextParser,
 } from "../../src/parser/index.ts";
@@ -1354,5 +1356,86 @@ describe("syncParsedMirrors walk hardening", () => {
 		} finally {
 			chmodSync(locked, 0o755);
 		}
+	});
+});
+
+class FixturePdfParser extends Parser {
+	readonly name = "fixture-pdf";
+	readonly extensions = [".pdf"];
+	readonly #output: ParseOutput;
+
+	constructor(output: ParseOutput) {
+		super();
+		this.#output = output;
+	}
+
+	async parse(): Promise<ParseOutput> {
+		return this.#output;
+	}
+}
+
+describe("unreadable empty-body documents", () => {
+	const needsOcrDiagnostic: ParseDiagnostic = {
+		code: "parser-warning",
+		severity: "warning",
+		reason: "NEEDS_OCR",
+		message: "NEEDS_OCR: 이미지 기반 PDF (1페이지, 텍스트 0자)",
+	};
+
+	function pdfRegistry(output: ParseOutput): ParserRegistry {
+		return new ParserRegistry([new PlainTextParser(), new FixturePdfParser(output)]);
+	}
+
+	it("records an empty body with a NEEDS_OCR warning as a needs-ocr skip instead of an empty mirror", async () => {
+		writeFileSync(join(source, "scan.pdf"), Buffer.from([1, 2, 3]));
+		writeFileSync(join(source, "ok.txt"), "Fine\n");
+
+		const result = await syncParsedMirrors({
+			root,
+			searchPaths: [source],
+			registry: pdfRegistry({ markdown: "", diagnostics: [needsOcrDiagnostic] }),
+		});
+
+		expect(result).toMatchObject({ scanned: 2, written: 1, skipped: 1 });
+		const index = loadMirrorIndex(root);
+		expect(index.entries["/docs/scan.pdf"]).toBeUndefined();
+		expect(index.skipped?.["/docs/scan.pdf"]).toMatchObject({ reason: "needs-ocr" });
+		const unreadable = diagnosticsWith(result, "needs-ocr");
+		expect(unreadable).toHaveLength(1);
+		expect(unreadable[0]).toMatchObject({
+			code: "needs-ocr",
+			severity: "warning",
+			source: "/docs/scan.pdf",
+		});
+		expect(diagnosticsWith(result, "parser-warning")).toEqual([{ ...needsOcrDiagnostic, source: "/docs/scan.pdf" }]);
+	});
+
+	it("still indexes an empty body when no NEEDS_OCR warning was emitted", async () => {
+		writeFileSync(join(source, "empty.pdf"), Buffer.from([1]));
+
+		const result = await syncParsedMirrors({
+			root,
+			searchPaths: [source],
+			registry: pdfRegistry({ markdown: "" }),
+		});
+
+		expect(result).toMatchObject({ scanned: 1, written: 1, skipped: 0 });
+		expect(loadMirrorIndex(root).entries["/docs/empty.pdf"]).toBeDefined();
+		expect(diagnosticsWith(result, "needs-ocr")).toEqual([]);
+	});
+
+	it("still indexes a readable body that carries a NEEDS_OCR warning", async () => {
+		writeFileSync(join(source, "mixed.pdf"), Buffer.from([1]));
+
+		const result = await syncParsedMirrors({
+			root,
+			searchPaths: [source],
+			registry: pdfRegistry({ markdown: "readable body", diagnostics: [needsOcrDiagnostic] }),
+		});
+
+		expect(result).toMatchObject({ scanned: 1, written: 1, skipped: 0 });
+		expect(loadMirrorIndex(root).entries["/docs/mixed.pdf"]).toBeDefined();
+		expect(diagnosticsWith(result, "needs-ocr")).toEqual([]);
+		expect(diagnosticsWith(result, "parser-warning")).toEqual([{ ...needsOcrDiagnostic, source: "/docs/mixed.pdf" }]);
 	});
 });

@@ -32,7 +32,7 @@ import {
 } from "../embedding/index.ts";
 import { type CloudFileProbe, type CloudRoot, cloudScope, defaultCloudProbe } from "../filesystem/cloud-placeholder.ts";
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
-import { planSourceRoots } from "../filesystem/source-paths.ts";
+import { planSourceRoots, virtualRootMatches } from "../filesystem/source-paths.ts";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
 import {
 	LightFindClient,
@@ -83,7 +83,9 @@ import { cloudFingerprintExclusions, loadCloudFingerprints } from "../mirror/clo
 import {
 	PARSED_MIRROR_SUBDIR,
 	type PersistedDuplicateScanWarning,
+	type PersistedUnreadableWarning,
 	readPersistedDuplicateScanWarnings,
+	readPersistedUnreadableWarnings,
 	refreshReadinessPath,
 	writeParsedRefreshReadiness,
 } from "../mirror/paths.ts";
@@ -4553,7 +4555,15 @@ export class AutoRAGAgent {
 						reason: d.reason,
 						message: d.message,
 					}));
-				writeParsedRefreshReadiness(this.workspaceProjectRoot, duplicateScanWarnings);
+				const unreadableWarnings: PersistedUnreadableWarning[] = summary.diagnostics
+					.filter((d) => d.code === "needs-ocr")
+					.map((d) => ({
+						code: "needs-ocr",
+						severity: "warning",
+						source: d.source,
+						message: d.message,
+					}));
+				writeParsedRefreshReadiness(this.workspaceProjectRoot, duplicateScanWarnings, unreadableWarnings);
 			}
 			progress = updateRefreshProgress(progress, {
 				state: "success",
@@ -4699,10 +4709,19 @@ export class AutoRAGAgent {
 			...(protocolDiagnostic === undefined ? [] : [protocolDiagnostic]),
 			...(await this.embeddingDiagnostics()),
 		];
-		const activeSourcePrefixes = new Set(planSourceRoots(this.searchPaths).map((root) => root.prefix));
+		const activeSourceRoots = planSourceRoots(this.searchPaths);
+		const activeSourcePrefixes = new Set(activeSourceRoots.map((root) => root.prefix));
 		for (const warning of readPersistedDuplicateScanWarnings(this.workspaceProjectRoot)) {
 			if (
 				activeSourcePrefixes.has(warning.source) &&
+				!diagnostics.some((d) => d.code === warning.code && d.source === warning.source)
+			) {
+				diagnostics.push(warning);
+			}
+		}
+		for (const warning of readPersistedUnreadableWarnings(this.workspaceProjectRoot)) {
+			if (
+				activeSourceRoots.some((root) => virtualRootMatches(warning.source, root)) &&
 				!diagnostics.some((d) => d.code === warning.code && d.source === warning.source)
 			) {
 				diagnostics.push(warning);

@@ -42,7 +42,7 @@ Values are what the spreadsheet shows: cached formula results with their number 
 
 ## Images and scanned pages
 
-Image files and scanned PDF pages become searchable through one switch, `parserOptions.ocr.enabled` (default `false`). It is off by default so indexing downloads no recognition model and never OCRs a photo library. With it off, image files are not parsed and scanned pages stay unrecognized.
+Image files and scanned PDF pages become searchable through one switch, `parserOptions.ocr.enabled` (default `false`). It is off by default so indexing downloads no recognition model and never OCRs a photo library. With it off, image files are not parsed and scanned pages stay unrecognized. A document whose parsed body is empty and whose parser flagged it as needing OCR (a scanned PDF) is recorded as skipped with reason `needs-ocr` instead of committed as an empty mirror; `autorag refresh` and a later `autorag status` name the file with a `needs-ocr` warning until a refresh reads it.
 
 ```json
 { "languages": ["ko", "en"], "parserOptions": { "ocr": { "enabled": true } } }
