@@ -16,9 +16,10 @@ export const FINDER_TAGS_ASSIGN_TOOL_NAME = "finder_tags_assign";
 
 const indexNote =
 	"Spotlight may omit unindexed locations and recent changes. An empty result means Spotlight observed no matches in this scope.";
-const colorNote = "Color indices 0–7 come from file suffixes and may differ from Finder registry colors.";
+const colorNote =
+	"Color indices 0–7 come from file suffixes (0=none, 1=gray, 2=green, 3=purple, 4=blue, 5=yellow, 6=red, 7=orange) and may differ from Finder registry colors.";
 const assignNote =
-	"Use user-specified tag names directly. For an AI-proposed new name, confirm with ask_user first and defer assignment if confirmation is unavailable.";
+	"Use user-specified tag names directly. For an AI-proposed new name, confirm with ask_user first and defer assignment if confirmation is unavailable. Do not use bash, xattr, plutil, or ad-hoc scripts to post-process tags or add color suffixes.";
 const scope = Type.Optional(Type.String({ description: "Narrow the default Spotlight index to this folder." }));
 const tags = Type.Array(Type.String({ minLength: 1, maxLength: 255 }), { minItems: 1 });
 const listSchema = Type.Object({ scope });
