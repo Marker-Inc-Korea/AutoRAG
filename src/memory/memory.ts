@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
+import { redactValue } from "../privacy/index.ts";
 import {
 	isPathOpaqueIdentifier,
 	type NormalizedEvidenceRef,
@@ -434,7 +435,7 @@ export class RetrievalMemory {
 			this.summarizeCompleteBatches();
 			this.data.warnings = this.data.warnings.slice(-MAX_WARNINGS);
 			tmpPath = `${this.storagePath}.${randomUUID()}.tmp`;
-			writeFileSync(tmpPath, `${JSON.stringify(this.data, null, 2)}\n`, "utf-8");
+			writeFileSync(tmpPath, `${JSON.stringify(redactValue(this.data), null, 2)}\n`, "utf-8");
 			lock.assertOwned();
 			renameWithRetry(tmpPath, this.storagePath);
 			this.persistedData = cloneMemory(this.data);
