@@ -8,9 +8,13 @@ export const EMPTY_CELL = "-";
 const PERIOD_KINDS = ["years", "months", "quarters"] as const;
 const PARENTHETICAL = /\([^)]*\)/g;
 const MONTH_NAMES = "janfebmaraprmayjunjulaugsepoctnovdec";
-const MONTH =
-	"\\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?\\.?\\s+";
-const DAY = new RegExp(`${MONTH.replace("(jan", "(?:jan")}(\\d{1,2})\\b|월\\s*(\\d{1,2})\\s*일`, "g");
+const MONTH_NAME =
+	"\\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?\\.?\\s+";
+const DAY = new RegExp(`${MONTH_NAME}(\\d{1,2})\\b|월\\s*(\\d{1,2})\\s*일`, "g");
+const MONTH = new RegExp(
+	`(?<!\\d)(1[0-2]|0?[1-9])\\s*월|(?:19|20)\\d{2}\\s*\\.\\s*(1[0-2]|0?[1-9])(?!\\d|\\.\\d)|(${MONTH_NAME})(?:\\d{1,2}|(?:19|20)\\d{2})\\b`,
+	"g",
+);
 const FUNCTION_WORD = /^(an|and|as|at|by|for|from|in|of|on|or|the|to|with)$/;
 const RANGE = /(?:19|20)?(\d{2})년?\s*(?:→|->)\s*'?(?:19|20)?(\d{2})/g;
 
@@ -48,12 +52,8 @@ export function parsePeriods(text: string): Periods {
 		years: collect(/(?<!\d)(?:((?:19|20)\d{2})|'(\d{2}))(?!\d)/g, ([, full, short]) =>
 			full ? Number(full) : Number(short) + (Number(short) < 50 ? 2000 : 1900),
 		),
-		months: collect(
-			new RegExp(
-				`(?<!\\d)(1[0-2]|0?[1-9])\\s*월|(?:19|20)\\d{2}\\s*\\.\\s*(1[0-2]|0?[1-9])(?!\\d|\\.\\d)|${MONTH}(?:\\d{1,2}|(?:19|20)\\d{2})\\b`,
-				"g",
-			),
-			([, korean, dotted, english]) => (english ? MONTH_NAMES.indexOf(english) / 3 + 1 : Number(korean ?? dotted)),
+		months: collect(MONTH, ([, korean, dotted, english]) =>
+			english ? MONTH_NAMES.indexOf(english.slice(0, 3)) / 3 + 1 : Number(korean ?? dotted),
 		),
 		quarters: collect(/(?<!\d)([1-4])\s*(?:\/\s*4|분기)|(?<![a-z])q\s*([1-4])(?!\d)/g, ([, korean, latin]) =>
 			Number(korean ?? latin),
