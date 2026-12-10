@@ -45,6 +45,15 @@ export function refreshOk(result: AutoRAGRefreshResult): boolean {
 	return minsyncOk && datasourcesOk && everythingOk && fsearchOk && !hasErrorDiagnostics;
 }
 
+function multiVectorRefreshProjection(result: Record<string, unknown>): Record<string, string | number> {
+	const projection: Record<string, string | number> = {};
+	for (const key of ["index", "model", "items", "encoded", "reused", "removed"]) {
+		const value = result[key];
+		if (typeof value === "string" || (typeof value === "number" && Number.isFinite(value))) projection[key] = value;
+	}
+	return projection;
+}
+
 function refreshEnvelope(result: AutoRAGRefreshResult) {
 	const envelope: Record<string, unknown> = {
 		ok: refreshOk(result),
@@ -84,6 +93,7 @@ function refreshEnvelope(result: AutoRAGRefreshResult) {
 			diagnostics: (ds.diagnostics ?? []).map(diagnosticProjection),
 		}));
 	}
+	if (result.multiVector !== undefined) envelope.multiVector = multiVectorRefreshProjection(result.multiVector);
 	if (result.everything !== undefined) envelope.everything = result.everything;
 	if (result.fsearch !== undefined) envelope.fsearch = result.fsearch;
 	return envelope;
@@ -104,6 +114,12 @@ function renderRefreshHuman(result: AutoRAGRefreshResult, debug: boolean): strin
 			parts.push(`reason=${result.minsync.reason}`);
 		}
 		lines.push(`  minsync: ${parts.join(" ")}`);
+	}
+	if (result.multiVector !== undefined) {
+		const fields = Object.entries(multiVectorRefreshProjection(result.multiVector)).map(
+			([key, value]) => `${key}=${value}`,
+		);
+		lines.push(`  multivector: ${fields.join(" ")}`);
 	}
 	if (result.datasources && result.datasources.length > 0) {
 		for (const ds of result.datasources) {

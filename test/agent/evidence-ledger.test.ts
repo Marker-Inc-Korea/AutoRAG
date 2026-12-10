@@ -270,3 +270,25 @@ describe("EvidenceLedger", () => {
 		expect(ledger.lookup(id, allowLocal)[0]).not.toHaveProperty("evidenceLocation");
 	});
 });
+
+describe("page-scoped empty visual evidence", () => {
+	it("retains original content hashes when restoring truncated entries", () => {
+		const ledger = new EvidenceLedger();
+		const full = result("/long.pdf", `${"a".repeat(3000)} tail`, { pageStart: 1, pageEnd: 1 });
+		const id = ledger.registerResult("multivector", full);
+		const restored = new EvidenceLedger();
+		restored.restore(ledger.takeUnsaved());
+		expect(restored.registerResult("multivector", full)).toBe(id);
+	});
+	it("keeps blank pages distinct and restores legacy keys without changing their citation ids", () => {
+		const ledger = new EvidenceLedger();
+		const a = ledger.registerResult("multivector", result("/pages.pdf", "", { pageStart: 1, pageEnd: 1 }));
+		const b = ledger.registerResult("multivector", result("/pages.pdf", "", { pageStart: 2, pageEnd: 2 }));
+		expect(a).not.toBe(b);
+		const entries = ledger.takeUnsaved().map((entry) => ({ ...entry, key: entry.key.split("\0page:")[0] }));
+		const restored = new EvidenceLedger();
+		restored.restore(entries);
+		expect(restored.registerResult("multivector", result("/pages.pdf", "", { pageStart: 2, pageEnd: 2 }))).toBe(b);
+		expect(restored.lookup(a, allowLocal)[0]?.pageStart).toBe(1);
+	});
+});

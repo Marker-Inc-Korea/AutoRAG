@@ -108,6 +108,11 @@ import { AutoRAGRunLogger } from "../observability/run-log.ts";
 import { type DefaultParserRegistryOptions, resolveParserOptions } from "../parser/index.ts";
 import { resultContextSuffix } from "../retrieval/chunk-location.ts";
 import { RetrievalEngine } from "../retrieval/engine.ts";
+import {
+	MultiVectorMethod,
+	type MultiVectorMethodOptions,
+	normalizeMultiVectorOptions,
+} from "../retrieval/multivector.ts";
 import { type RecordCut, type RecordCutOptions, recordCutFromOptions } from "../retrieval/record-cut.ts";
 import { RetrievalMethodRegistry } from "../retrieval/registry.ts";
 import { createReranker, DEFAULT_RERANK_TOP_N, type Reranker, rerankCandidates } from "../retrieval/rerank.ts";
@@ -201,6 +206,7 @@ import { intentOfMessage } from "./intent-tracing.ts";
 import { createJevExtension, JEV_TOOL_NAME, type JevJudge, type JevToolOptions } from "./jev-extension.ts";
 import { loadLocalAutoRAGModel } from "./local-model.ts";
 import { createManageLtrTool, MANAGE_LTR_TOOL_NAME } from "./ltr-tool.ts";
+import { collectMultiVectorVisualEvidence, withMultiVectorVisualEvidence } from "./multivector-context.ts";
 import { loadPackagedSkill, ORGANIZE_SKILL_NAME, type PackagedAgentSkill, SETUP_SKILL_NAME } from "./packaged-skill.ts";
 import { createParsedMirrorToolsExtension } from "./parsed-mirror-tools.ts";
 import { withAutoIncludedMedia } from "./parser-auto-options.ts";
@@ -574,7 +580,15 @@ export interface AutoRefreshOptions {
  *   `visual` only runs when explicitly included in `methods` or when `visualParse.enabled` is configured and
  *   `skipVisual` is not set (onboarding passes `methods: ["parsed", "minsync"]` without `"visual"`, or `skipVisual: true`).
  */
-export type RefreshMethod = "parsed" | "visual" | "audio" | "minsync" | "datasources" | "everything" | "fsearch";
+export type RefreshMethod =
+	| "parsed"
+	| "visual"
+	| "audio"
+	| "minsync"
+	| "multivector"
+	| "datasources"
+	| "everything"
+	| "fsearch";
 
 /**
  * Progress of a refresh phase that can count its work. `parsed` counts source files
@@ -627,6 +641,7 @@ export interface AutoRAGMinSyncRefreshResult {
 export interface AutoRAGRefreshResult extends Omit<ParsedMirrorSyncResult, "diagnostics"> {
 	readonly diagnostics: readonly SearchDocumentDiagnostic[];
 	readonly minsync?: AutoRAGMinSyncRefreshResult;
+	readonly multiVector?: Record<string, unknown>;
 	readonly datasources?: readonly DatasourceIndexResult[];
 	/** Windows-only Everything file-name index outcome; absent on other platforms or when not selected. */
 	readonly everything?: AutoRAGEverythingRefreshResult;
@@ -800,6 +815,7 @@ export interface AutoRAGAgentOptions {
 	 * Absent or `false` leaves parsing text-only.
 	 */
 	visualParse?: VisualParseAgentOptions | false;
+	multiVector?: MultiVectorMethodOptions | false;
 	audioParse?: AudioParseAgentOptions | false;
 	imageGeneration?: ImageGenerationConfig | false;
 	dupey?: DupeyCliOptions | false;
@@ -1134,6 +1150,8 @@ export class AutoRAGAgent {
 	private readonly reranker: Reranker | undefined;
 	private readonly rerankTopN: number | undefined;
 
+	private readonly multiVectorMethod: MultiVectorMethod | undefined;
+	private multiVectorVisualContent: (TextContent | ImageContent)[] = [];
 	private readonly minSyncMethod: MinSyncVectorMethod;
 	/** SPLADE channel of the fast-answer baseline; absent when SPLADE is disabled or already the primary channel. */
 	private readonly minSyncSparseMethod: MinSyncVectorMethod | undefined;
@@ -1382,6 +1400,9 @@ export class AutoRAGAgent {
 				bm25: () => this.minSyncBm25Method,
 			}),
 		);
+		const multiVector = normalizeMultiVectorOptions(options.multiVector);
+		this.multiVectorMethod = multiVector === false ? undefined : new MultiVectorMethod(multiVector);
+		if (this.multiVectorMethod !== undefined) this.methodRegistry.register(this.multiVectorMethod);
 		const registeredDatasourceIds = new Set<string>();
 		for (const skill of this.datasourceSkills) {
 			const datasourceId = skill.describe().datasourceId;
@@ -1789,7 +1810,10 @@ export class AutoRAGAgent {
 				}
 			}
 		}
-		return withMemoryMessages(messages, this.memoryMessages);
+		return withMultiVectorVisualEvidence(
+			withMemoryMessages(messages, this.memoryMessages),
+			this.multiVectorVisualContent,
+		);
 	}
 
 	/**
@@ -2745,6 +2769,7 @@ export class AutoRAGAgent {
 		}
 		this.toolBurstGuard.reset();
 		this.retrievalTrace = [];
+		this.multiVectorVisualContent = [];
 		// A conversation keeps one evidence ledger for its whole life: the transcript still shows the earlier
 		// [eN] ids, and the session rebuilds the ledger on resume, /new, and tree moves. Only a run that owns
 		// no transcript starts over, and result numbers follow the same rule: `[n]` accumulates with the conversation.
@@ -2996,6 +3021,7 @@ export class AutoRAGAgent {
 				const useParallelFastPhase =
 					this.parallelFastPhaseMode === "always" ||
 					(this.parallelFastPhaseMode === "auto" &&
+						this.multiVectorMethod?.options.attachImages !== true &&
 						existsSync(join(minSyncWorkspaceRoot(this.workspaceProjectRoot), "files")));
 				if (useParallelFastPhase) {
 					// Start reranked MinSync + datasource + web prefetch concurrently with
@@ -3848,16 +3874,18 @@ export class AutoRAGAgent {
 								count: (outcome) => outcome.results.length,
 							})
 						: Promise.resolve<PrefetchedWebSearch>({ results: [] }),
+					this.prefetchMultiVectorCandidates(searchQuery, retrieveOptions),
 				]),
 			),
 		);
 		const webFailures: string[] = [];
-		for (const [index, [vector, perDatasource, webSearch]] of perQuery.entries()) {
+		for (const [index, [vector, perDatasource, webSearch, multiVector]] of perQuery.entries()) {
 			const searchQuery = searchQueries[index];
 			if (searchQuery === undefined) continue;
 			if (webSearch.error !== undefined) webFailures.push(`${JSON.stringify(searchQuery)}: ${webSearch.error}`);
 			const labelled = [
 				...vector.map((result) => ({ result, fallback: SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME })),
+				...multiVector.map((result) => ({ result, fallback: "multivector" })),
 				...perDatasource.flatMap((results, datasourceIndex) =>
 					results.map((result) => ({
 						result,
@@ -3877,6 +3905,8 @@ export class AutoRAGAgent {
 			}
 			// Each surface's own ranked list, before interleaving, dedup, rerank, or cut: the raw features a ranker learns from.
 			this.rankingRun?.retrieved({ surface: "minsync", query: searchQuery, results: vector });
+			if (multiVector.length > 0)
+				this.rankingRun?.retrieved({ surface: "multivector", query: searchQuery, results: multiVector });
 			for (const [datasourceIndex, results] of perDatasource.entries()) {
 				this.rankingRun?.retrieved({
 					surface: `datasource:${datasources[datasourceIndex] ?? ""}`,
@@ -3899,12 +3929,13 @@ export class AutoRAGAgent {
 		}
 		const seenChunks = new Set<string>();
 		const unseen = (result: RetrievalResult): boolean => {
-			const key = `${result.source}\0${result.content}`;
+			const key = `${result.source}\0${result.content}\0${result.metadata.pageStart ?? ""}\0${result.metadata.pageEnd ?? ""}`;
 			if (seenChunks.has(key)) return false;
 			seenChunks.add(key);
 			return true;
 		};
 		const minSyncResults = interleave(perQuery.map(([vector]) => vector)).filter(unseen);
+		const multiVectorResults = interleave(perQuery.map(([, , , results]) => results)).filter(unseen);
 		const datasourceResults = interleave(perQuery.map(([, perDatasource]) => interleave(perDatasource))).filter(
 			unseen,
 		);
@@ -3921,7 +3952,15 @@ export class AutoRAGAgent {
 			reranked = await this.searchProgress.step(
 				"rerank",
 				"Ranking the candidates",
-				() => this.rerankPrefetchPool(query, minSyncResults, datasourceResults, webResults, signal),
+				() =>
+					this.rerankPrefetchPool(
+						query,
+						minSyncResults,
+						datasourceResults,
+						webResults,
+						signal,
+						multiVectorResults,
+					),
 				(ranked) => (ranked === undefined ? undefined : `${ranked.length} kept`),
 			);
 		} catch (error) {
@@ -3940,6 +3979,9 @@ export class AutoRAGAgent {
 			const shown = this.applyLtr(reranked);
 			this.rankingRun?.exposed({ surface: "baseline", query, results: shown });
 			reranked = shown;
+			this.captureMultiVectorVisualEvidence(shown, (result) =>
+				this.evidenceLedger.registerResult("baseline", result),
+			);
 			const baseline = formatRerankedBaseline(
 				reranked,
 				reranked.map((result) => this.evidenceLedger.registerResult("baseline", result)),
@@ -3953,13 +3995,14 @@ export class AutoRAGAgent {
 		if (searchQueries.length > 1) sections.push(formatSearchQueries(searchQueries));
 		const idFor = (result: RetrievalResult): string => this.evidenceLedger.registerResult("baseline", result);
 		let shownMinSync = minSyncResults.slice(0, this.limits.prefetch.sectionLimit);
+		let shownMultiVector = multiVectorResults.slice(0, this.limits.prefetch.sectionLimit);
 		let shownDatasource = datasourceResults.slice(0, this.limits.prefetch.sectionLimit);
 		let shownWeb = webResults.slice(0, this.limits.prefetch.sectionLimit);
 		if (rerankFailed && this.rerankTopN !== undefined) {
 			// Retrieval order, not rerank order: fill the cut round-robin by rank
 			// across the sources so one source cannot take every slot, and
 			// each source keeps its own order.
-			const sources = [shownMinSync, shownDatasource, shownWeb];
+			const sources = [shownMinSync, shownDatasource, shownWeb, shownMultiVector];
 			const quota = sources.map(() => 0);
 			for (let taken = 0, rank = 0; taken < this.rerankTopN; rank++) {
 				let advanced = false;
@@ -3974,12 +4017,13 @@ export class AutoRAGAgent {
 			shownMinSync = shownMinSync.slice(0, quota[0]);
 			shownDatasource = shownDatasource.slice(0, quota[1]);
 			shownWeb = shownWeb.slice(0, quota[2]);
+			shownMultiVector = shownMultiVector.slice(0, quota[3]);
 		}
 		// The sections below are shown in this order, so this is the order the model reads the candidates in.
 		this.rankingRun?.exposed({
 			surface: "baseline",
 			query,
-			results: [...shownMinSync, ...shownDatasource, ...shownWeb],
+			results: [...shownMinSync, ...shownDatasource, ...shownMultiVector, ...shownWeb],
 		});
 		if (shownMinSync.length > 0) {
 			sections.push(
@@ -4001,6 +4045,12 @@ export class AutoRAGAgent {
 					.join("\n")}`,
 			);
 		}
+		this.captureMultiVectorVisualEvidence(shownMultiVector, idFor);
+		if (shownMultiVector.length > 0) {
+			sections.push(
+				`Multi-vector initial candidates:\n${shownMultiVector.map((result) => `[${idFor(result)}] ${result.source}${resultContextSuffix(result.metadata)}\n${result.content.replace(/\s+/gu, " ")}`).join("\n")}`,
+			);
+		}
 		if (shownWeb.length > 0) {
 			sections.push(
 				`Web initial candidates:\n${shownWeb
@@ -4011,6 +4061,63 @@ export class AutoRAGAgent {
 		return sections.length === 0
 			? "No initial retrieval candidates were available; use the configured tools and report degradation honestly."
 			: sections.join("\n\n");
+	}
+
+	private captureMultiVectorVisualEvidence(
+		results: readonly RetrievalResult[],
+		idFor: (result: RetrievalResult) => string,
+	): void {
+		const method = this.multiVectorMethod;
+		if (method === undefined) return;
+		this.multiVectorVisualContent = collectMultiVectorVisualEvidence(
+			results.filter((result) => result.metadata.method === method.describe().name),
+			{
+				enabled: method.options.attachImages,
+				roots: [method.options.workspace, ...this.configuredSearchPaths],
+				maxImages: method.options.maxImages,
+				idFor,
+				onFailure: (message) =>
+					this.routingDiagnostics.push({
+						code: "retrieval-method-failed",
+						severity: "warning",
+						source: method.describe().name,
+						message,
+					}),
+			},
+		);
+	}
+
+	private async prefetchMultiVectorCandidates(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
+		const method = this.multiVectorMethod;
+		if (method === undefined) return [];
+		try {
+			return await this.searchProgress.track(
+				method.describe().name,
+				"Multi-vector page search",
+				method.retrieve(query, {
+					...options,
+					onFallback: (event) => {
+						options.onFallback?.(event);
+						this.routingDiagnostics.push({
+							code: "retrieval-method-failed",
+							severity: "warning",
+							source: method.describe().name,
+							message: event.reason,
+						});
+					},
+				}),
+				{ count: (results) => results.length },
+			);
+		} catch (error) {
+			if (!options.signal?.aborted)
+				this.routingDiagnostics.push({
+					code: "retrieval-method-failed",
+					severity: "warning",
+					source: method.describe().name,
+					message: describeRetrievalError(error),
+				});
+			return [];
+		}
 	}
 
 	/**
@@ -4107,12 +4214,14 @@ export class AutoRAGAgent {
 		datasourceResults: readonly RetrievalResult[],
 		webResults: readonly RetrievalResult[],
 		signal: AbortSignal,
+		multiVectorResults: readonly RetrievalResult[] = [],
 	): Promise<RetrievalResult[] | undefined> {
 		const reranker = this.reranker;
 		if (reranker === undefined) return undefined;
 		const rawCandidates: RetrievalResult[] = minSyncResults.slice(0, this.limits.prefetch.minSyncTopK);
 		rawCandidates.push(...datasourceResults.slice(0, this.limits.prefetch.sectionLimit));
 		rawCandidates.push(...webResults.slice(0, this.limits.prefetch.sectionLimit));
+		rawCandidates.push(...multiVectorResults.slice(0, this.limits.prefetch.sectionLimit));
 		if (rawCandidates.length === 0) return undefined;
 		// Shared canonical reranking core: rerank text candidates to `rerank.topN` while preserving
 		// prose-less direct multimodal hits (images without a visual mirror, audio/video windows).
@@ -4576,6 +4685,11 @@ export class AutoRAGAgent {
 					? { ok: true, indexedItems: indexed.indexedItems }
 					: { ok: false, reason: indexed.reason, message: indexed.message };
 			}
+			const multiVector =
+				this.multiVectorMethod?.options.refreshIndex !== undefined &&
+				(allMethods || needsParsed || wants("multivector"))
+					? await this.multiVectorMethod.refresh(this.configuredSearchPaths, force, signal)
+					: undefined;
 			progress = updateRefreshProgress(progress, { phase: "finalizing" });
 			writeRefreshProgress(this.workspaceProjectRoot, progress);
 			this.retrievalScopeBindings = buildRetrievalScopeBindings(
@@ -4668,6 +4782,7 @@ export class AutoRAGAgent {
 					...fsearchDiagnostics,
 				],
 				minsync: publicMinsync,
+				...(multiVector === undefined ? {} : { multiVector }),
 				datasources,
 				...(everything !== undefined ? { everything } : {}),
 				...(fsearch !== undefined ? { fsearch } : {}),
@@ -5309,6 +5424,10 @@ export class AutoRAGAgent {
 	 * datasource catalog. Model-free — no agent state required.
 	 */
 	private retrievalEngine: RetrievalEngine | undefined;
+	async dispose(): Promise<void> {
+		await this.multiVectorMethod?.close();
+	}
+
 	getRetrievalEngine(): RetrievalEngine {
 		if (this.retrievalEngine === undefined) {
 			this.retrievalEngine = new RetrievalEngine({

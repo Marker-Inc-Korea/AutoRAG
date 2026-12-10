@@ -149,6 +149,7 @@ export const SECTIONS: readonly Section[] = [
 				text: "Search and answers",
 				items: [
 					{ text: "Retrieval methods", link: "/retrieval/overview" },
+					{ text: "Multi-vector retrieval", link: "/retrieval/multivector" },
 					{ text: "Reranking", link: "/retrieval/reranking" },
 					{ text: "Jev decisions", link: "/retrieval/jev" },
 					{ text: "Evidence and citations", link: "/retrieval/evidence-and-citations" },

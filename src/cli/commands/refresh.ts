@@ -30,6 +30,7 @@ export async function runRefresh(ctx: CommandContext): Promise<number> {
 const ALL_METHOD_NAMES = [
 	"all",
 	"minsync",
+	"multivector",
 	"parsed",
 	"visual",
 	"audio",
@@ -60,6 +61,7 @@ export function parseMethodFlag(flag: string | boolean | undefined): readonly Re
 		"visual",
 		"audio",
 		"minsync",
+		"multivector",
 		"datasources",
 		"everything",
 		"fsearch",

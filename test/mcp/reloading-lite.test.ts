@@ -135,6 +135,64 @@ describe("createReloadingLite", () => {
 			}),
 		).toThrow("Config file not found");
 	});
+	it("retires a warm runtime after its active request finishes and disposes the current runtime on shutdown", async () => {
+		let signature = "a";
+		let finish!: (value: string) => void;
+		const pending = new Promise<string>((resolve) => {
+			finish = resolve;
+		});
+		const disposed: string[] = [];
+		const lite = createReloadingLite({
+			signature: () => signature,
+			create: () => {
+				const label = signature;
+				return {
+					config: { searchPaths: [label] },
+					refresh: () => (label === "a" ? pending : Promise.resolve(label)),
+					dispose: async () => {
+						disposed.push(label);
+					},
+				} as unknown as AutoRAGLite;
+			},
+		});
+		const first = lite.refresh();
+		signature = "b";
+		expect(await lite.refresh()).toBe("b");
+		expect(disposed).toEqual([]);
+		finish("a");
+		expect(await first).toBe("a");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(disposed).toEqual(["a"]);
+		await lite.dispose();
+		expect(disposed).toEqual(["a", "b"]);
+		await lite.dispose();
+		expect(disposed).toEqual(["a", "b"]);
+	});
+
+	it("waits for an active current request when the host disposes it", async () => {
+		let finish!: () => void;
+		const pending = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		let disposed = false;
+		const lite = createReloadingLite({
+			signature: () => "a",
+			create: () =>
+				({
+					refresh: () => pending,
+					dispose: async () => {
+						disposed = true;
+					},
+				}) as unknown as AutoRAGLite,
+		});
+		const request = lite.refresh();
+		const shutdown = lite.dispose();
+		expect(disposed).toBe(false);
+		finish();
+		await request;
+		await shutdown;
+		expect(disposed).toBe(true);
+	});
 });
 
 describe("configSignature", () => {

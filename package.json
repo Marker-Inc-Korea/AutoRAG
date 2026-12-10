@@ -37,7 +37,8 @@
     "README.md",
     "NOTICE",
     "licenses",
-    "vendor"
+    "vendor",
+    "scripts/multivector"
   ],
   "publishConfig": {
     "access": "public"
