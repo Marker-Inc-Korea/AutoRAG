@@ -232,6 +232,9 @@ memory file (`memory.json`), which is masked when it is written; records saved e
 | `kr-phone` | Mobile numbers (`010-1234-5678`, `01012345678`, `+82-10-…`) and hyphenated landline numbers | The shape matches and it is not part of a longer number or identifier |
 | `email` | Email addresses | The address has a domain with a top-level part |
 
+`autorag init --redact-pii all` (or a list, `--redact-pii kr-rrn,email`) writes `privacy.pii` into the new config, so
+an installation starts with masking on.
+
 `AUTORAG_REDACT_PII=1` (or `true`, `on`) turns every rule on, `=0` (or `false`, `off`) turns them all off, and a
 comma-separated list of rule ids (`AUTORAG_REDACT_PII=kr-rrn,email`) selects rules, ahead of the file. Changing the set
 of rules re-parses the parsed mirror once.

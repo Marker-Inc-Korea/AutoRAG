@@ -41,6 +41,7 @@ const VALUE_FLAGS = new Set([
 	"search-paths",
 	"exclude",
 	"languages",
+	"redact-pii",
 	"workspace",
 	"memory-path",
 	"output",
@@ -167,6 +168,7 @@ Global flags:
   --config <path>      Use a specific config file
   --search-paths <csv> Folders to index/search (also AUTORAG_SEARCH_PATHS)
   --languages <csv>    OCR/parser languages (also AUTORAG_LANGUAGES)
+  --redact-pii <all|csv>  For init: write privacy.pii (all rules, or a list such as kr-rrn,email)
   --model-provider <name>  Override the model provider
   --model-id <id>          Override the model
   --permission-mode <m>    Disk permission mode for the agent: readonly (default; OS-level read-only), full
