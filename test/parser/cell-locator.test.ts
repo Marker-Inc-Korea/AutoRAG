@@ -124,6 +124,12 @@ describe("locateCell periods", () => {
 		row(130, "상용근로자", "10", "11"),
 		row(144, "임시근로자", "20", "21"),
 	);
+	const underAHeading = page(
+		YEARS,
+		line(124, ["Shares used", 55]),
+		row(136, "Basic", "10", "11"),
+		row(150, "Diluted", "20", "21"),
+	);
 	const outlined = page(YEARS, row(130, "I.숙박·음식", "6.7", "7.1"), row(144, "전체 일자리", "20", "22"));
 	const basic = ["Basic income per share"];
 	const temp = ["임시근로자"];
@@ -238,6 +244,16 @@ describe("locateCell periods", () => {
 			"11",
 			["상용근로자"],
 			"2026년 | 상용근로자",
+		],
+	]);
+	cases(underAHeading, [
+		["refuses a row when the question prints only its heading", "Shares used in 2026?", "21", ["Diluted"], NO],
+		[
+			"reads it when the question prints the row",
+			"Diluted shares used, 2026?",
+			"21",
+			["Diluted"],
+			"2026년 | Shares used Diluted",
 		],
 	]);
 	cases(outlined, [

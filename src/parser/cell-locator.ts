@@ -371,10 +371,13 @@ function isNamedApart(
 	const distinct = (twin: readonly string[]) =>
 		twin.length > 0 &&
 		labelWords(label.outer).some((word) => !twin.includes(word) && foldLabel(ask.question).includes(word));
+	const printed = (text: string) => questionWords(ask.question, text).printed.length > 0;
+	const byGroupOnly = !printed(label.own) && printed(label.outer);
 	if (ask.orphans.includes(foldLabel(label.own))) return false;
 	return lines.slice(table.first, table.last + 1).every((other, offset) => {
 		if (table.first + offset === at || other.dataStart < 0) return true;
 		const twin = readRowLabel(lines, table, table.first + offset, em);
+		if (byGroupOnly && twin.outer === label.outer) return false;
 		return foldLabel(twin.own) !== foldLabel(label.own) || distinct(labelWords(twin.outer));
 	});
 }
