@@ -44,9 +44,10 @@ function writeConfig(visualParse?: object): void {
 	);
 }
 
-function writeSession(query: string, pages: readonly number[] = [7]): void {
+function writeSession(query: string, pages: readonly number[] = [7], source = CHUNK.source): void {
 	const chunks = pages.map((page) => ({
 		...CHUNK,
+		source,
 		stableEvidenceId: `minsync:chunk-${page}`,
 		content: "출산 순위별 구성비",
 		excerptHash: "hash",
@@ -209,6 +210,17 @@ describe("autorag evidence --snapshot", () => {
 		expect(code).toBe(0);
 		expect(view.snapshot).toMatchObject({ status: "skipped", reason });
 		expect(existsSync(output)).toBe(false);
+	});
+
+	it("finds the PDF when the citation saved its absolute path, and not one outside the search paths", async () => {
+		writeSession("2026년 9월 첫째아 구성비는?", [7], join(root, "docs", "report.pdf"));
+		expect((await run(fakeTools())).view.snapshot.status).toBe("written");
+		writeFileSync(join(root, "elsewhere.pdf"), "%PDF-1.4");
+		writeSession("2026년 9월 첫째아 구성비는?", [7], join(root, "elsewhere.pdf"));
+		expect((await run(fakeTools(), { force: true })).view.snapshot).toMatchObject({
+			status: "skipped",
+			reason: "source-not-found",
+		});
 	});
 
 	it("refuses a cell from another year than the saved query asks for", async () => {

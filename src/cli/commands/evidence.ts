@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveVisualParseVlmModel } from "../../agent/visual-parse-runtime.ts";
-import { planSourceRoots, resolveVirtualSource } from "../../filesystem/source-paths.ts";
+import { normalizeSource, planSourceRoots, resolveVirtualSource } from "../../filesystem/source-paths.ts";
 import type { EvidenceChunkRecord, EvidenceRegion, MemorySchema } from "../../memory/memory.ts";
 import { RetrievalMemory } from "../../memory/memory.ts";
 import { proposeCell } from "../../parser/cell-proposer.ts";
@@ -116,7 +116,8 @@ async function writeSnapshot(
 	const question = schema.curatedResults.find(
 		(result) => result.sessionId === view.sessionId && result.number === citation.number,
 	)?.query;
-	const pdfPath = resolveVirtualSource(citation.source, planSourceRoots(config.searchPaths))?.realPath;
+	const roots = planSourceRoots(config.searchPaths);
+	const pdfPath = resolveVirtualSource(normalizeSource(citation.source, roots) ?? "", roots)?.realPath;
 	if (!question || !pdfPath) return skipped("source-not-found", citation.source);
 	const output = resolve(
 		ctx.cwd,
