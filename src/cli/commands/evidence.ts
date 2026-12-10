@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -96,12 +96,15 @@ async function writeSnapshot(
 	tools: Partial<EvidenceSnapshotTools>,
 ): Promise<SnapshotView> {
 	const wanted = parseResultNumber(ctx.flags.page);
-	const roots = planSourceRoots(config.searchPaths);
+	const asConfigured = planSourceRoots(config.searchPaths);
+	const asResolved = planSourceRoots(config.searchPaths.filter(existsSync).map((path) => realpathSync(path)));
 	const cited = new Map<string, { number: number; source: string; pdfPath: string | undefined; page: number }>();
 	for (const { number, chunks } of view.results) {
 		for (const { source, pageStart, pageEnd = pageStart } of chunks) {
 			if (!/\.pdf$/i.test(source) || pageStart === undefined) continue;
-			const pdfPath = resolveVirtualSource(normalizeSource(source, roots) ?? "", roots)?.realPath;
+			const pdfPath = [asConfigured, asResolved]
+				.map((roots) => resolveVirtualSource(normalizeSource(source, roots) ?? "", roots)?.realPath)
+				.find((path) => path !== undefined);
 			for (let page = pageStart; page <= (pageEnd ?? pageStart); page++) {
 				if (wanted !== undefined && page !== wanted) continue;
 				cited.set(JSON.stringify([number, pdfPath ?? source, page]), { number, source, pdfPath, page });

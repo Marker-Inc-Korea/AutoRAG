@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,11 +40,11 @@ function png(widthPx: number, heightPx: number): Uint8Array {
 	return bytes;
 }
 
-function writeConfig(visualParse?: object): void {
+function writeConfig(visualParse?: object, searchPath = join(root, "docs")): void {
 	writeFileSync(
 		configPath,
 		JSON.stringify({
-			searchPaths: [join(root, "docs")],
+			searchPaths: [searchPath],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
@@ -257,6 +266,13 @@ describe("autorag evidence --snapshot", () => {
 		writeSession("2026년 9월 첫째아 구성비는?", pages);
 		expect((await run(fakeTools(overrides))).view.snapshot).toMatchObject({ status: "skipped", reason });
 		expect(existsSync(output)).toBe(false);
+	});
+
+	it("finds a PDF cited by its real path under a search path that is a symlink", async () => {
+		symlinkSync(join(root, "docs"), join(root, "linked"));
+		writeConfig({ extractor: { kind: "vlm", model: VISION_MODEL } }, join(root, "linked"));
+		writeSession("2026년 9월 첫째아 구성비는?", [7], realpathSync(join(root, "docs", "report.pdf")));
+		expect((await run(fakeTools())).view.snapshot.status).toBe("written");
 	});
 
 	it("asks once about a page cited under two spellings of its path", async () => {
