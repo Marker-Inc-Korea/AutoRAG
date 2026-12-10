@@ -3053,12 +3053,16 @@ export class AutoRAGAgent {
 					// The follow-up check is not tied to the session abort, so it
 					// can resolve after the run's timeout fired; stop here rather
 					// than publishing or prompting on behalf of a dead run.
-					if (planAbort.signal.aborted || stopped()) return;
+					if (planAbort.signal.aborted || stopped()) {
+						if (speculativeEvidence !== undefined) void speculativeEvidence.catch(() => undefined);
+						return;
+					}
 					if (!followUp && !steered()) {
 						captured = preliminary;
 						pendingEvidence = speculativeEvidence;
 						return;
 					}
+					if (speculativeEvidence !== undefined) void speculativeEvidence.catch(() => undefined);
 					publishPreliminary(preliminary);
 				}
 				setThinking(this.finalThinkingLevel);
@@ -3513,13 +3517,14 @@ export class AutoRAGAgent {
 		readonly organizeSkill?: PackagedAgentSkill;
 	}> {
 		const judge = this.jevJudge;
+		const routingDiagnostics = this.routingDiagnostics;
 		let probeSettled = false;
 		const settleProbe = async (): Promise<void> => {
 			if (probeOutcome === undefined || probeSettled) return;
 			probeSettled = true;
 			const outcome = await probeOutcome;
 			if ("error" in outcome) throw outcome.error;
-			this.routingDiagnostics.push({
+			routingDiagnostics.push({
 				code: "decision-model-checked",
 				severity: "info",
 				message: `Decision model answered the session check: ${describeDecisionModel(outcome.status)}.`,
@@ -3528,7 +3533,7 @@ export class AutoRAGAgent {
 			const jev = outcome.status.fallbackFrom;
 			if (jev !== undefined) {
 				const target = [jev.backend, jev.model].filter((part) => part !== undefined).join(" / ");
-				this.routingDiagnostics.push({
+				routingDiagnostics.push({
 					code: "decision-model-fallback",
 					severity: "warning",
 					message: `Jev${target === "" ? "" : ` (${target})`} is unavailable (${jev.reason}): ${jev.detail} This session decides with the sLLM fallback ${describeDecisionModel(outcome.status)}, whose probabilities are less calibrated than Jev's.`,
@@ -3601,7 +3606,7 @@ export class AutoRAGAgent {
 			const decision = await routing;
 			await settleProbe();
 			if (decision.fallbackReason !== undefined) {
-				this.routingDiagnostics.push({
+				routingDiagnostics.push({
 					code: "query-route-fallback",
 					severity: "warning",
 					message: `Jev query routing fell back to local search. ${decision.fallbackReason}`,
@@ -3624,7 +3629,7 @@ export class AutoRAGAgent {
 			try {
 				selfConfigSkill = loadPackagedSkill(SETUP_SKILL_NAME, this.selfConfig?.skillPath);
 			} catch (error) {
-				this.routingDiagnostics.push({
+				routingDiagnostics.push({
 					code: "self-config-unavailable",
 					severity: "warning",
 					message: `Jev routed the question to AutoRAG configuration, but the setup skill could not be loaded; searching local sources instead. ${error instanceof Error ? error.message : String(error)}`,
@@ -3638,7 +3643,7 @@ export class AutoRAGAgent {
 			try {
 				organizeSkill = loadPackagedSkill(ORGANIZE_SKILL_NAME, this.organizeSkillPath);
 			} catch (error) {
-				this.routingDiagnostics.push({
+				routingDiagnostics.push({
 					code: "organize-skill-unavailable",
 					severity: "warning",
 					message: `Jev routed the question to file organization, but the organize skill could not be loaded; searching local sources instead. ${error instanceof Error ? error.message : String(error)}`,
@@ -3670,7 +3675,7 @@ export class AutoRAGAgent {
 				)
 				.then((outcome) => {
 					if ("error" in outcome) {
-						this.routingDiagnostics.push({
+						routingDiagnostics.push({
 							code: "query-decomposition-failed",
 							severity: "warning",
 							message: `Question decomposition failed; searching with the original question. ${outcome.error instanceof Error ? outcome.error.message : String(outcome.error)}`,
@@ -3685,7 +3690,7 @@ export class AutoRAGAgent {
 		if (route === "local") {
 			const outcome = await (selectionOutcome ?? startSelection());
 			if ("error" in outcome) throw outcome.error;
-			this.routingDiagnostics.push(...outcome.plan.diagnostics);
+			routingDiagnostics.push(...outcome.plan.diagnostics);
 			selection = outcome.plan.choice;
 		}
 		const probability = routeProbability === undefined ? "" : ` (p=${routeProbability.toFixed(2)})`;
@@ -3694,7 +3699,7 @@ export class AutoRAGAgent {
 				? `Caller explicitly routed the question to ${route}`
 				: `Jev routed the question to ${route}${probability}`;
 		const pushRouted = (list: readonly string[]): void => {
-			this.routingDiagnostics.push({
+			routingDiagnostics.push({
 				code: "query-routed",
 				severity: "info",
 				message:

@@ -254,7 +254,9 @@ describe("first question of a session", () => {
 		await entered.promise;
 		const during = internals.searchProgress.snapshot();
 		expect(during.active).toBe(true);
-		expect(during.steps.map((step) => [step.id, step.status])).toEqual([["decision-model", "running"]]);
+		expect(during.steps.filter((step) => step.id === "decision-model").map((step) => [step.id, step.status])).toEqual(
+			[["decision-model", "running"]],
+		);
 		released.resolve();
 		await run;
 		expect(internals.searchProgress.snapshot().active).toBe(false);

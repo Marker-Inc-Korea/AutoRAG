@@ -930,12 +930,6 @@ describe("Jev query pipeline before the fast answer", () => {
 	});
 
 	describe("decision model check and routing run concurrently", () => {
-		/**
-		 * Wraps `inner` and records when the decision-model probe and the route check start and end. The probe
-		 * verdict is held until the route check has started (or `holdMs` passes), so it can only finish after it
-		 * when both calls are in flight at once; a sequential pipeline makes it wait the full `holdMs` and then
-		 * finish first.
-		 */
 		function timeline(inner: JevBackend, holdMs = 400): { backend: JevBackend; events: string[] } {
 			const events: string[] = [];
 			let routeStarted: () => void = () => {};
@@ -1132,6 +1126,30 @@ describe("Jev query pipeline before the fast answer", () => {
 			const routed = response.diagnostics?.find((diagnostic) => diagnostic.code === "query-routed");
 			expect(routed?.message).toContain('"when is the release?"');
 		});
+	});
+
+	it("records the full diagnostic chain in order on a final local answer", async () => {
+		const model = fauxModel(fastAnswer("Mina Park approved the Q3 budget [e2]."));
+		const agent = agentWith({
+			model,
+			jev: { backend: jevRouting("local", 0.1, 0.1, { slack: 0.9 }) },
+			datasourceSkills: [evidenceDatasource()],
+		});
+		injectMinSync(agent, recordingMinSync().method);
+
+		const response = await agent.searchDocuments("who approved the Q3 budget?");
+
+		const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
+		const chain = [
+			"decision-model-checked",
+			"datasources-selected",
+			"query-routed",
+			"follow-up-skipped",
+			"evidence-judged",
+		] as const;
+		const positions = chain.map((code) => codes.indexOf(code));
+		expect(positions.every((position) => position >= 0)).toBe(true);
+		expect([...positions].sort((a, b) => a - b)).toEqual(positions);
 	});
 
 	it("defaults the decomposition model to the session model", async () => {
@@ -1502,12 +1520,6 @@ describe("Jev query pipeline before the fast answer", () => {
 	});
 
 	describe("follow-up check and citation relevance run concurrently", () => {
-		/**
-		 * Wraps `inner` and records when the citation-relevance check and the follow-up check start and end.
-		 * The citation verdict is held until the follow-up check has started (or `holdMs` passes), so it can
-		 * only finish after it when both calls are in flight at once; a sequential pipeline makes it wait the
-		 * full `holdMs` and then finish first.
-		 */
 		function timeline(inner: JevBackend, holdMs = 400): { backend: JevBackend; events: string[] } {
 			const events: string[] = [];
 			let followUpStarted: () => void = () => {};
@@ -1870,12 +1882,6 @@ describe("Jev query pipeline before the fast answer", () => {
 			expect(judge.calls[0]?.questions[0]).toContain("office move date");
 		});
 
-		/**
-		 * Wraps `inner` and records when the follow-up check and the evidence judgment start and end. The
-		 * follow-up verdict is held until the evidence judgment has started (or `holdMs` passes), so it can only
-		 * finish after it when both calls are in flight at once; a sequential pipeline makes it wait the full
-		 * `holdMs` and then finish first.
-		 */
 		function followUpTimeline(inner: JevBackend, holdMs = 400): { backend: JevBackend; events: string[] } {
 			const events: string[] = [];
 			let evidenceStarted: () => void = () => {};
