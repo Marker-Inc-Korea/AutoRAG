@@ -62,6 +62,7 @@ import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import { type MinSyncChannelEntry, retrieveMinSyncChannelUnion } from "../minsync/channel-union.ts";
 import { MinSyncRequiredError, minSyncBinaryMissingError } from "../minsync/errors.ts";
 import {
+	DEFAULT_MINSYNC_EMBEDDER_ID,
 	isBm25Enabled,
 	isBm25OnlyConfig,
 	isSparseDisabled,
@@ -75,6 +76,7 @@ import {
 	MinSyncVectorMethod,
 	type MinSyncVectorMethodOptions,
 	resolveMinSyncRetrieverPlan,
+	stripNativeEmbedderPrefix,
 } from "../minsync/index.ts";
 import { minSyncWorkspaceRoot } from "../minsync/paths.ts";
 import { MinSyncStageError } from "../minsync/stage.ts";
@@ -1104,6 +1106,7 @@ export class AutoRAGAgent {
 	/** BM25 channel of the fast-answer baseline; absent when BM25 is disabled or already the primary channel. */
 	private readonly minSyncBm25Method: MinSyncVectorMethod | undefined;
 	private readonly minSyncEmbedderConfig: MinSyncEmbedderConfig | undefined;
+	private readonly minSyncDenseModel: string | undefined;
 	private readonly minSyncBinaryPath: string | undefined;
 	private readonly lightfindClient: LightFindClient | undefined;
 	private readonly datasourceSkills: readonly DatasourceSkill[];
@@ -1334,6 +1337,10 @@ export class AutoRAGAgent {
 		const sparseOnly = isSparseOnlyEmbedder(resolvedMinSyncPlan.embedder) && !bm25Only;
 		const sparseOff = isSparseDisabled(resolvedMinSyncPlan.sparse);
 		const bm25On = isBm25Enabled(options.minSync?.bm25);
+		this.minSyncDenseModel =
+			sparseOnly || bm25Only
+				? undefined
+				: stripNativeEmbedderPrefix(resolvedMinSyncPlan.embedder?.id ?? DEFAULT_MINSYNC_EMBEDDER_ID);
 		// Primary channel adapts to the active tier: `vector` (full), `sparse` (sparse+bm25), or `bm25` (bm25-only).
 		this.minSyncMethod = new MinSyncVectorMethod(minSyncDefaults);
 		this.minSyncSparseMethod =
@@ -2841,7 +2848,13 @@ export class AutoRAGAgent {
 				};
 				if (conversational) {
 					setThinking(this.finalThinkingLevel);
-					await this.searchProgress.step("answer", "Answering", () => activeSession.prompt(trimmedQuery));
+					await this.searchProgress.step(
+						"answer",
+						"Answering",
+						() => activeSession.prompt(trimmedQuery),
+						undefined,
+						resolved.model.id,
+					);
 					// A steer typed after the turn's last model request is still owed an answer.
 					while (
 						!this.interactive.userAborted &&
@@ -2986,8 +2999,12 @@ export class AutoRAGAgent {
 					);
 					this.activeFastPhaseState = fastState;
 					try {
-						await this.searchProgress.step("fast", "Drafting a first answer", () =>
-							activeSession.prompt(this.buildParallelFastAnswerPrompt(trimmedQuery, options)),
+						await this.searchProgress.step(
+							"fast",
+							"Drafting a first answer",
+							() => activeSession.prompt(this.buildParallelFastAnswerPrompt(trimmedQuery, options)),
+							undefined,
+							resolved.model.id,
 						);
 					} finally {
 						this.activeFastPhaseState = undefined;
@@ -3010,8 +3027,12 @@ export class AutoRAGAgent {
 						plan.web,
 					);
 					if (stopped()) return;
-					await this.searchProgress.step("fast", "Drafting a first answer", () =>
-						activeSession.prompt(this.buildFastAnswerPrompt(trimmedQuery, options, baseline)),
+					await this.searchProgress.step(
+						"fast",
+						"Drafting a first answer",
+						() => activeSession.prompt(this.buildFastAnswerPrompt(trimmedQuery, options, baseline)),
+						undefined,
+						resolved.model.id,
 					);
 					if (stopped()) return;
 					fastText = finalAnswerText(transcript());
@@ -3052,17 +3073,22 @@ export class AutoRAGAgent {
 				// The model gets its own first answer verbatim, with the [eN] ids it
 				// wrote: the caller's copy was renumbered to [n], and the prompt tells
 				// the model its [eN] ids are still valid.
-				await this.searchProgress.step("verify", "Verifying the answer against the sources", () =>
-					activeSession.prompt(
-						this.buildRefinementPrompt(
-							trimmedQuery,
-							options,
-							fastText,
-							fastAnswerDelivered,
-							this.interactive.steers,
-							uninjectedBaseline,
+				await this.searchProgress.step(
+					"verify",
+					"Verifying the answer against the sources",
+					() =>
+						activeSession.prompt(
+							this.buildRefinementPrompt(
+								trimmedQuery,
+								options,
+								fastText,
+								fastAnswerDelivered,
+								this.interactive.steers,
+								uninjectedBaseline,
+							),
 						),
-					),
+					undefined,
+					resolved.model.id,
 				);
 				// A steer typed after verification's last model request is still owed an
 				// answer within this search: pi holds it queued, so verify once more.
@@ -3878,6 +3904,7 @@ export class AutoRAGAgent {
 				"Ranking the candidates",
 				() => this.rerankPrefetchPool(query, minSyncResults, datasourceResults, webResults, signal),
 				(ranked) => (ranked === undefined ? undefined : `${ranked.length} kept`),
+				this.reranker?.describe().model,
 			);
 		} catch (error) {
 			rerankFailed = true;
@@ -3993,7 +4020,12 @@ export class AutoRAGAgent {
 		return retrieveMinSyncChannelUnion(channels, searchQuery, {
 			retrievalOptions: options,
 			track: (entry, run) =>
-				this.searchProgress.track(entry.id, entry.label, run, { count: (found) => found.length }),
+				this.searchProgress.track(entry.id, entry.label, run, {
+					count: (found) => found.length,
+					...(entry.id === "minsync" && this.minSyncDenseModel !== undefined
+						? { model: this.minSyncDenseModel }
+						: {}),
+				}),
 			onChannelFailure: ({ entry, error }) => {
 				const kind = entry.id === "minsync" ? "dense" : entry.id === "minsync-sparse" ? "SPLADE" : "BM25";
 				this.routingDiagnostics.push({
