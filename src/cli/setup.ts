@@ -175,6 +175,7 @@ function datasourceNames(config: Record<string, unknown>, platform: NodeJS.Platf
 			"discord",
 			...(datasourceSkillSupported("kakao", platform) ? ["kakao"] : []),
 			...(datasourceSkillSupported("imessage", platform) ? ["imessage"] : []),
+			...(datasourceSkillSupported("apple-notes", platform) ? ["apple-notes"] : []),
 			"lark",
 			"slack",
 			"teams",

@@ -133,13 +133,14 @@ describe("datasource skill factory", () => {
 	});
 });
 
-describe("macOS-only datasources (kakao, imessage)", () => {
-	const darwinOnly = new Set(["kakao", "imessage"]);
+describe("macOS-only datasources (kakao, imessage, apple-notes)", () => {
+	const darwinOnly = new Set(["kakao", "imessage", "apple-notes"]);
 
-	it("offers kakao and imessage only on darwin and every other built-in on every platform", () => {
+	it("offers kakao, imessage, and apple-notes only on darwin and every other built-in on every platform", () => {
 		const darwin = builtinDatasourceSkillNames("darwin");
 		expect(darwin).toContain("kakao");
 		expect(darwin).toContain("imessage");
+		expect(darwin).toContain("apple-notes");
 		for (const platform of ["linux", "win32"] as const) {
 			const names = builtinDatasourceSkillNames(platform);
 			expect(names).not.toContain("kakao");

@@ -444,7 +444,7 @@ setup. Configure datasources directly in trusted config, wizard-style:
    skipped.
 
 Datasource skills belong in trusted config. Builtin
-template names are `kakao`, `imessage`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
+template names are `kakao`, `imessage`, `apple-notes`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
 `clawgallery`, `notion`, `github`, `github-gist`,
 `mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, and `wombat`. Config keys may be connection
 aliases with `"type": "<template>"`. Unknown names are skipped with an

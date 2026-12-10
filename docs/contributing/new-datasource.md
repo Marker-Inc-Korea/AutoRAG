@@ -11,7 +11,7 @@ This page is the procedure for adding a built-in datasource skill to AutoRAG 2.0
 
 - Read [Architecture](architecture.md) and the datasource contract in [`src/datasource/types.ts`](https://github.com/Marker-Inc-Korea/AutoRAG/blob/main/src/datasource/types.ts).
 - Choose the family your backend belongs to:
-  - Connector-backed (`ConnectorDatasourceSkill`, [`src/datasource/connector-skill.ts`](https://github.com/Marker-Inc-Korea/AutoRAG/blob/main/src/datasource/connector-skill.ts)): AutoRAG fetches documents and owns the chunk store — see `github` and `rss`.
+  - Connector-backed (`ConnectorDatasourceSkill`, [`src/datasource/connector-skill.ts`](https://github.com/Marker-Inc-Korea/AutoRAG/blob/main/src/datasource/connector-skill.ts)): AutoRAG fetches documents and owns the chunk store — see `github` and `rss`. `SemanticConnectorSkill` ([`src/datasource/connector-semantic.ts`](https://github.com/Marker-Inc-Korea/AutoRAG/blob/main/src/datasource/connector-semantic.ts)) adds a vector sidecar and a `<name>-semantic` method on top — see `github-gist` and `apple-notes`.
   - Crawler-backed (`CrawlerDatasourceSkill`, [`src/datasource/crawler-skill.ts`](https://github.com/Marker-Inc-Korea/AutoRAG/blob/main/src/datasource/crawler-skill.ts)): an external crawler CLI owns the archive — see `notion`.
   - A custom `DatasourceSkill` when neither base fits — see `wombat`, `nogon`, `clawgallery`, and `obsidian`.
 - Keep the skill constructible only from trusted config. Model and tool arguments must never reach it, and a query `scope` may only narrow, never widen.
