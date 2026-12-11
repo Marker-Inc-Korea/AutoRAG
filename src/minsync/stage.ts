@@ -183,7 +183,7 @@ const EXTENDED_PROTOCOL_REQUIREMENT =
 
 interface PendingRequest {
 	readonly op: string;
-	readonly resolve: (line: string) => void;
+	readonly resolve: (line: string) => boolean;
 	readonly reject: (error: Error) => void;
 }
 
@@ -302,6 +302,35 @@ export class MinSyncStageSession {
 		return readInspectReport(response);
 	}
 
+	async inspectPersisted(input: MinSyncStageInspectInput): Promise<MinSyncStageInspectReport> {
+		try {
+			return await this.enqueue(() =>
+				this.write({ op: "inspect", ...input }, (line) => readInspectLine(line, this.stderrText())),
+			);
+		} catch (error) {
+			if (!(error instanceof MinSyncStageError) || (error.code !== "eof" && error.op !== "inspect")) throw error;
+			await this.closeReader();
+			if (error.code !== "eof") {
+				throw new MinSyncStageError(error.code, error.message, {
+					op: error.op,
+					stderr: this.stderrText(),
+					exitCode: error.exitCode,
+				});
+			}
+			const exit = await this.exitPromise;
+			throw inspectProcessError({ status: exit.code, signal: exit.signal }, this.stderrText());
+		}
+	}
+
+	async closeReader(): Promise<void> {
+		await this.close();
+		this.signal?.throwIfAborted();
+		const exit = await this.exitPromise;
+		if (exit.signal !== null || (exit.code !== 0 && exit.code !== 1)) {
+			throw inspectProcessError({ status: exit.code, signal: exit.signal }, this.stderrText());
+		}
+	}
+
 	async commit(key: string, version: string, output: MinSyncStageOutput): Promise<MinSyncStageRecordedOutput> {
 		const response = await this.send({
 			op: "commit",
@@ -381,11 +410,7 @@ export class MinSyncStageSession {
 	}
 
 	private async exchange(request: MinSyncStageRequest): Promise<Record<string, unknown>> {
-		const closed = this.closedReason;
-		if (closed !== null) throw closed;
-		const { signal } = this;
-		if (signal?.aborted) throw abortReason(signal);
-		const line = await this.write(request);
+		const line = await this.write(request, (line) => line);
 		const response = parseResponse(line, request.op, this.stderrText());
 		if (response.ok === true) return response;
 		const stderr = this.stderrText();
@@ -394,8 +419,10 @@ export class MinSyncStageSession {
 		throw unsupported ?? refused;
 	}
 
-	private write(request: MinSyncStageRequest): Promise<string> {
-		return new Promise<string>((resolve, reject) => {
+	private write<T>(request: MinSyncStageRequest, read: (line: string) => T | null): Promise<T> {
+		return new Promise<T>((resolve, reject) => {
+			if (this.closedReason !== null) throw this.closedReason;
+			if (this.signal?.aborted) throw abortReason(this.signal);
 			const stdin = this.child.stdin;
 			if (stdin === null || stdin.destroyed || !stdin.writable) {
 				reject(
@@ -403,7 +430,20 @@ export class MinSyncStageSession {
 				);
 				return;
 			}
-			this.pending = { op: request.op, resolve, reject };
+			this.pending = {
+				op: request.op,
+				reject,
+				resolve: (line) => {
+					try {
+						const answer = read(line);
+						if (answer === null) return false;
+						resolve(answer);
+					} catch (error) {
+						reject(error);
+					}
+					return true;
+				},
+			};
 			try {
 				stdin.write(`${JSON.stringify(request)}\n`, (error) => {
 					if (error === null || error === undefined) return;
@@ -437,9 +477,7 @@ export class MinSyncStageSession {
 
 	private onLine(line: string): void {
 		const pending = this.pending;
-		if (pending === null) return;
-		this.pending = null;
-		pending.resolve(line);
+		if (pending?.resolve(line)) this.pending = null;
 	}
 
 	private onExit(code: number | null, signal: NodeJS.Signals | null): void {
@@ -804,11 +842,15 @@ export function readMinSyncStage(
 		const answer = readInspectLine(result.stdout ?? "", stderr);
 		if (answer !== null) return answer;
 	}
+	throw inspectProcessError(result, stderr);
+}
+
+function inspectProcessError(result: Parameters<typeof describeSpawnFailure>[0], stderr: string): MinSyncStageError {
 	const failure = describeSpawnFailure(result);
 	const message = isWindowsDllNotFoundExitCode(result.status)
 		? minSyncWindowsRuntimeMissingError(failure.message).message
 		: `${failure.message} ${EXTENDED_PROTOCOL_REQUIREMENT}`;
-	throw new MinSyncStageError(failure.code, message, {
+	return new MinSyncStageError(failure.code, message, {
 		op: "inspect",
 		stderr,
 		exitCode: result.status,

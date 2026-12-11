@@ -80,6 +80,7 @@ import { minSyncWorkspaceRoot } from "../minsync/paths.ts";
 import { MinSyncStageError } from "../minsync/stage.ts";
 import type { FirstBuildSession } from "../minsync/workspace-lock.ts";
 import { cloudFingerprintExclusions, loadCloudFingerprints } from "../mirror/cloud-fingerprints.ts";
+import { createMirrorIndexReader, type ReadMirrorIndex } from "../mirror/index-store.ts";
 import {
 	PARSED_MIRROR_SUBDIR,
 	type PersistedDuplicateScanWarning,
@@ -110,6 +111,7 @@ import {
 	normalizeVirtualPath,
 	type RetrievalScopeBinding,
 	resolveRetrievalScope,
+	scopeIndexAfterError,
 } from "../retrieval/scope.ts";
 import { type DatasourceCatalogEntry, derivedDatasourceIds } from "../retrieval/selection.ts";
 import { describeRetrievalError } from "../retrieval/skip.ts";
@@ -4341,6 +4343,7 @@ export class AutoRAGAgent {
 		// Syncs run alongside parsing, so a refresh that fails must stop the one in flight rather than leave it
 		// running unattended; a caller's abort reaches it the same way.
 		const syncAbort = new AbortController();
+		const mirrorIndex = createMirrorIndexReader(this.workspaceProjectRoot, syncAbort.signal);
 		const forwardAbort = (): void => syncAbort.abort(signal?.reason);
 		signal?.addEventListener("abort", forwardAbort, { once: true });
 		let minSyncPipeline: PipelinedSync | undefined;
@@ -4383,6 +4386,7 @@ export class AutoRAGAgent {
 									});
 								},
 								firstBuild,
+								mirrorIndex.read,
 							);
 							minSyncBatches.push(result);
 							// Every sync indexes the whole staged mirror, so a successful one also
@@ -4429,6 +4433,7 @@ export class AutoRAGAgent {
 			const pipeline = minSyncPipeline;
 			const summary = needsParsed
 				? await this.syncParsedMirrors(force, {
+						readMirrorIndex: mirrorIndex.read,
 						...(opts?.retrySkipped === true ? { retrySkipped: true } : {}),
 						...(signal === undefined ? {} : { signal }),
 						includeVisual: wantsVisual,
@@ -4524,7 +4529,10 @@ export class AutoRAGAgent {
 				this.searchPaths,
 				this.configuredSearchPaths,
 				this.minSyncBinaryPath,
+				await mirrorIndex.read(this.minSyncBinaryPath).catch(scopeIndexAfterError),
 			);
+			await mirrorIndex.finish();
+			signal?.throwIfAborted();
 			this.refreshState = {
 				...this.refreshState,
 				lastOutcome: "success",
@@ -4631,6 +4639,7 @@ export class AutoRAGAgent {
 		} finally {
 			signal?.removeEventListener("abort", forwardAbort);
 			await minSyncPipeline?.settle();
+			await mirrorIndex.close();
 			firstBuild?.end();
 			this.refreshState = {
 				...this.refreshState,
@@ -4891,7 +4900,10 @@ export class AutoRAGAgent {
 
 	async syncParsedMirrors(
 		force = false,
-		options: Pick<ParsedMirrorSyncOptions, "signal" | "onProgress" | "retrySkipped" | "onBatch" | "batchSize"> & {
+		options: Pick<
+			ParsedMirrorSyncOptions,
+			"signal" | "onProgress" | "retrySkipped" | "onBatch" | "batchSize" | "readMirrorIndex"
+		> & {
 			/** Run Stage 2 (visual-rich VLM + OCR enrichment) on top of Stage 1 base mirrors. Default false (Stage 1 only). */
 			readonly includeVisual?: boolean;
 			readonly includeAudio?: boolean;
@@ -5075,8 +5087,9 @@ export class AutoRAGAgent {
 		signal?: AbortSignal,
 		onProgress?: (progress: MinSyncSyncProgress) => void,
 		session?: FirstBuildSession,
+		readMirrorIndex?: ReadMirrorIndex,
 	): Promise<MinSyncSyncResult> {
-		const result = await this.minSyncMethod.sync(force, signal, onProgress, session);
+		const result = await this.minSyncMethod.sync(force, signal, onProgress, session, readMirrorIndex);
 		this.refreshState = { ...this.refreshState, minsync: result };
 		return result;
 	}

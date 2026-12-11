@@ -641,6 +641,30 @@ describe("MinSyncStageSession transport", () => {
 });
 
 posixOnly("MinSyncStageSession process lifecycle", () => {
+	it.each(["abort", "kill"])("reaps the reader after %s during inspect", async (mode) => {
+		const binary = join(root, "unanswered.mjs");
+		const pidFile = join(root, "reader.pid");
+		writeStub(binary, { kind: "responses", lines: [] }, { pidFile });
+		const controller = new AbortController();
+		await withSession(
+			binary,
+			async (session) => {
+				const reason = new Error("cancel inspect");
+				const pending = session.inspectPersisted(openInput());
+				const pid = await stubPid(pidFile);
+				if (mode === "abort") {
+					controller.abort(reason);
+					await expect(pending).rejects.toBe(reason);
+				} else {
+					process.kill(pid, "SIGKILL");
+					await expect(pending).rejects.toMatchObject({ code: "process_failed", op: "inspect" });
+				}
+				await expectDead(pid);
+			},
+			{ signal: controller.signal },
+		);
+	});
+
 	it("rejects an in-flight request with the caller's abort reason and stops the child", async () => {
 		const binary = join(root, "unanswered.mjs");
 		const pidFile = join(root, "stub.pid");
@@ -1309,6 +1333,60 @@ describe("MinSyncStageSession read-only state", () => {
 });
 
 describe("readMinSyncStage", () => {
+	it.each([0, 1, 2])("preserves empty inspect exit %i in a reusable reader", async (code) => {
+		const binary = join(root, "exit.mjs");
+		writeStub(binary, { kind: "exit-on-request", code }, { stderrText: "test-stderr" });
+		const input = { stage: "parse", source_id: "corpus", output_root: join(root, "out") };
+		const stateDir = join(root, "state");
+		const expected = caughtError(() => readMinSyncStage(binary, stateDir, root, input));
+		await withSession(
+			binary,
+			async (session) => {
+				await expect(session.inspectPersisted(input)).rejects.toMatchObject({
+					code: expected.code,
+					exitCode: code,
+					op: "inspect",
+					stderr: expected.stderr,
+				});
+			},
+			{ stateDir },
+		);
+	});
+
+	it.each([0, 1, 2])("classifies a refused inspect with exit %i like the standalone reader", async (exitCode) => {
+		const binary = join(root, "refused.mjs");
+		const line = JSON.stringify({
+			op: "unknown",
+			ok: false,
+			error: { code: "invalid_request", message: "unknown operation" },
+		});
+		writeStub(binary, { kind: "responses", lines: [line], exitCode }, { stderrText: "test-stderr" });
+		const input = openInput();
+		await withSession(binary, async (session, stateDir) => {
+			const expected = caughtError(() => readMinSyncStage(binary, stateDir, root, input));
+			await expect(session.inspectPersisted(input)).rejects.toMatchObject({
+				code: expected.code,
+				exitCode: expected.exitCode,
+				op: expected.op,
+				stderr: expected.stderr,
+			});
+		});
+	});
+
+	it("recognizes the inspect reply after non-protocol output and checks the final exit", async () => {
+		const binary = join(root, "extra-lines.mjs");
+		writeStub(binary, { kind: "responses", lines: [`diagnostic\n{}\n${INSPECT_OK}`], exitCode: 2 });
+		await withSession(binary, async (session) => {
+			const result = await session.inspectPersisted({
+				stage: "parse",
+				source_id: "corpus",
+				output_root: join(root, "out"),
+			});
+			expect(result.items.length).toBeGreaterThan(0);
+			await expect(session.closeReader()).rejects.toMatchObject({ code: "process_failed", exitCode: 2 });
+		});
+	});
+
 	it("reads a stage's durable state in one synchronous call", async () => {
 		const binary = join(root, "fake-minsync.mjs");
 		writeFakeMinSync(binary);

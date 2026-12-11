@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, normalize } from "node:path";
+import type { ReadMirrorIndex } from "../mirror/index-store.ts";
 import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
 import { DEFAULT_MAX_MEDIA_BYTES, mediaKindOfPath } from "../parser/media-metadata.ts";
 import type { ParsedPages } from "../parser/pages.ts";
@@ -150,8 +151,9 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		signal?: AbortSignal,
 		onProgress?: (progress: MinSyncSyncProgress) => void,
 		session?: FirstBuildSession,
+		readMirrorIndex?: ReadMirrorIndex,
 	): Promise<MinSyncSyncResult> {
-		return runWorkspaceSync(this.workspacePath, () => this.syncUnlocked(force, signal, onProgress), {
+		return runWorkspaceSync(this.workspacePath, () => this.syncUnlocked(force, signal, onProgress, readMirrorIndex), {
 			...(session === undefined ? {} : { session }),
 		});
 	}
@@ -160,10 +162,12 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		force: boolean,
 		signal: AbortSignal | undefined,
 		onProgress?: (progress: MinSyncSyncProgress) => void,
+		readMirrorIndex?: ReadMirrorIndex,
 	): Promise<MinSyncSyncResult> {
 		if (signal?.aborted) throw abortReason(signal);
 		const binaryPath = await this.resolveBinary();
 		const staging = syncMinSyncWorkspace(this.root, {
+			mirrorIndex: await readMirrorIndex?.(binaryPath),
 			workspacePath: this.workspacePath,
 			minSyncBinaryPath: binaryPath,
 			stageRawImages: isMultimodalEmbedder(this.embedder),

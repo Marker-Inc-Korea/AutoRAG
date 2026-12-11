@@ -3,7 +3,7 @@ import { dirname, posix, resolve, win32 } from "node:path";
 import { planSourceRoots } from "../filesystem/source-paths.ts";
 import { MinSyncRequiredError } from "../minsync/errors.ts";
 import { MinSyncStageError } from "../minsync/stage.ts";
-import { loadMirrorIndex } from "../mirror/index-store.ts";
+import { emptyMirrorIndex, loadMirrorIndex, type ParsedMirrorIndex } from "../mirror/index-store.ts";
 
 export interface RetrievalScopeBinding {
 	readonly virtualPrefix: string;
@@ -84,9 +84,10 @@ export function buildRetrievalScopeBindings(
 	searchPaths: readonly string[],
 	configuredSearchPaths: readonly string[] = searchPaths,
 	minSyncBinaryPath?: string,
+	index = loadScopeIndex(workspaceRoot, minSyncBinaryPath),
 ): readonly RetrievalScopeBinding[] {
 	const currentRoots = planSourceRoots(searchPaths);
-	const persistedRoots = persistedScopeRoots(workspaceRoot, minSyncBinaryPath);
+	const persistedRoots = persistedScopeRoots(index);
 	const configuredAliases = configuredPathAliases(configuredSearchPaths);
 	const singlePersisted = persistedRoots.size === 1 ? [...persistedRoots.entries()][0] : undefined;
 
@@ -169,22 +170,25 @@ function configuredPathAliases(paths: readonly string[]): readonly { configured:
 	});
 }
 
-function persistedScopeRoots(
-	workspaceRoot: string,
-	minSyncBinaryPath?: string,
-): ReadonlyMap<string, readonly string[]> {
-	const roots = new Map<string, Set<string>>();
-	let index: ReturnType<typeof loadMirrorIndex>;
+function loadScopeIndex(workspaceRoot: string, minSyncBinaryPath?: string): ParsedMirrorIndex {
 	try {
-		index = loadMirrorIndex(workspaceRoot, { minSyncBinaryPath });
+		return loadMirrorIndex(workspaceRoot, { minSyncBinaryPath });
 	} catch (error) {
-		if (
-			error instanceof MinSyncRequiredError ||
-			(error instanceof MinSyncStageError && error.code === "unsupported_protocol")
-		)
-			return new Map();
-		throw error;
+		return scopeIndexAfterError(error);
 	}
+}
+
+export function scopeIndexAfterError(error: unknown): ParsedMirrorIndex {
+	if (
+		error instanceof MinSyncRequiredError ||
+		(error instanceof MinSyncStageError && error.code === "unsupported_protocol")
+	)
+		return emptyMirrorIndex();
+	throw error;
+}
+
+function persistedScopeRoots(index: ParsedMirrorIndex): ReadonlyMap<string, readonly string[]> {
+	const roots = new Map<string, Set<string>>();
 	for (const entry of Object.values(index.entries)) {
 		const normalized = normalizeVirtualPath(entry.virtualPath);
 		const segments = normalized.slice(1).split("/");

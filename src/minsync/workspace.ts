@@ -13,7 +13,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { normalizeVirtualPath } from "../filesystem/source-paths.ts";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
-import { loadMirrorIndex } from "../mirror/index-store.ts";
+import { loadMirrorIndex, type ParsedMirrorIndex } from "../mirror/index-store.ts";
 import { parsedVisualOutputPath } from "../mirror/paths.ts";
 import { isStandaloneImagePath } from "../parser/image-metadata.ts";
 import { isStandaloneMediaPath } from "../parser/media-metadata.ts";
@@ -70,13 +70,14 @@ export function syncMinSyncWorkspace(
 	options: {
 		readonly workspacePath?: string;
 		readonly minSyncBinaryPath?: string;
+		readonly mirrorIndex?: ParsedMirrorIndex;
 		readonly stageRawImages?: boolean;
 		readonly stageRawMedia?: boolean;
 	} = {},
 ): MinSyncWorkspaceSyncResult {
 	const workspacePath = options.workspacePath ?? minSyncWorkspaceRoot(root);
 	const filesRoot = join(workspacePath, "files");
-	const index = loadMirrorIndex(root, options);
+	const index = options.mirrorIndex ?? loadMirrorIndex(root, options);
 	const candidates = Object.values(index.entries).sort((a, b) => a.virtualPath.localeCompare(b.virtualPath));
 	const excluded = candidates
 		.filter((entry) => normalizeVirtualPath(entry.virtualPath) !== entry.virtualPath || !existsSync(entry.outputPath))

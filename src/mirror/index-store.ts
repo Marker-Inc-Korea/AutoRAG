@@ -5,7 +5,7 @@ import { z } from "zod";
 import { lookupMinSyncInPath } from "../minsync/binary.ts";
 import { minSyncBinaryMissingError } from "../minsync/errors.ts";
 import { executableName } from "../minsync/installer.ts";
-import { type MinSyncStageInspectReport, readMinSyncStage } from "../minsync/stage.ts";
+import { type MinSyncStageInspectReport, MinSyncStageSession, readMinSyncStage } from "../minsync/stage.ts";
 import { parsedMirrorRoot } from "./paths.ts";
 
 const mirrorSourceSchema = z.object({
@@ -68,21 +68,52 @@ export function loadMirrorIndex(
 	root: string,
 	options: { readonly minSyncBinaryPath?: string } = {},
 ): ParsedMirrorIndex {
+	const stage = mirrorStageReaderInput(root, options.minSyncBinaryPath);
+	if (stage === undefined) return emptyMirrorIndex();
+	return mirrorIndexFromStage(root, readMinSyncStage(stage.binaryPath, stage.stateDir, root, stage.input));
+}
+
+function mirrorStageReaderInput(root: string, minSyncBinaryPath?: string) {
 	const stateDir = join(parsedMirrorRoot(root), "stage");
-	if (!existsSync(stateDir)) return emptyMirrorIndex();
+	if (!existsSync(stateDir)) return undefined;
 	const binaryPath =
-		options.minSyncBinaryPath ??
+		minSyncBinaryPath ??
 		lookupMinSyncInPath(process.env) ??
 		join(root, ".autorag", "bin", executableName(process.platform));
 	if (!existsSync(binaryPath)) throw minSyncBinaryMissingError();
-	return mirrorIndexFromStage(
-		root,
-		readMinSyncStage(binaryPath, stateDir, root, {
-			stage: "parse",
-			source_id: "autorag-parsed-mirror",
-			output_root: join(parsedMirrorRoot(root), "files"),
-		}),
-	);
+	return {
+		binaryPath,
+		stateDir,
+		input: { stage: "parse", source_id: "autorag-parsed-mirror", output_root: join(parsedMirrorRoot(root), "files") },
+	};
+}
+
+export type ReadMirrorIndex = (minSyncBinaryPath?: string) => Promise<ParsedMirrorIndex>;
+
+export function createMirrorIndexReader(root: string, signal: AbortSignal) {
+	let session: MinSyncStageSession | undefined;
+	let sessionBinary: string | undefined;
+	const read: ReadMirrorIndex = async (minSyncBinaryPath) => {
+		signal.throwIfAborted();
+		const stage = mirrorStageReaderInput(root, minSyncBinaryPath);
+		if (stage === undefined) return emptyMirrorIndex();
+		if (session !== undefined && sessionBinary !== stage.binaryPath) {
+			await session.closeReader();
+			session = undefined;
+		}
+		if (session === undefined) {
+			session = new MinSyncStageSession(stage.binaryPath, stage.stateDir, root, signal);
+			sessionBinary = stage.binaryPath;
+		}
+		try {
+			return mirrorIndexFromStage(root, await session.inspectPersisted(stage.input));
+		} catch (error) {
+			await session.close();
+			session = undefined;
+			throw error;
+		}
+	};
+	return { read, finish: () => session?.closeReader(), close: () => session?.close() };
 }
 
 export function mirrorSourceMetadata(
