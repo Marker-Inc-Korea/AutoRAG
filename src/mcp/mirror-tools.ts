@@ -365,12 +365,10 @@ export type McpGrepResponse =
 	| {
 			readonly ok: true;
 			readonly pattern: string;
-			readonly stale: boolean;
 			readonly matchCount: number;
 			readonly matchedSources: readonly string[];
 			readonly truncated: boolean;
 			readonly output: string;
-			readonly diagnostics: readonly unknown[];
 	  }
 	| {
 			readonly ok: false;
@@ -382,8 +380,6 @@ export type McpGrepResponse =
 export async function executeMcpGrep(
 	lite: AutoRAGLite,
 	params: McpGrepParams,
-	stale: boolean,
-	diagnostics: readonly unknown[],
 	signal?: AbortSignal,
 ): Promise<McpGrepResponse> {
 	const searchPaths = lite.config.searchPaths;
@@ -447,12 +443,10 @@ export async function executeMcpGrep(
 	return {
 		ok: true,
 		pattern: params.pattern,
-		stale,
 		matchCount: result.matchCount,
 		matchedSources: filteredSources,
 		truncated,
 		output,
-		diagnostics,
 	};
 }
 

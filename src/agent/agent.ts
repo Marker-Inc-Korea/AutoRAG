@@ -4761,6 +4761,8 @@ export class AutoRAGAgent {
 		];
 	}
 
+	private refreshStatusInFlight: Promise<AutoRAGRefreshStatus> | undefined;
+
 	/**
 	 * Path-opaque snapshot of corpus freshness and the last refresh outcome. Runs
 	 * a cheap parse-free staleness scan (stat only); never parses in this path.
@@ -4770,7 +4772,16 @@ export class AutoRAGAgent {
 	 * corpus as current when the last refresh left parsed mirrors behind and no
 	 * source has changed since.
 	 */
-	async getRefreshStatus(): Promise<AutoRAGRefreshStatus> {
+	getRefreshStatus(): Promise<AutoRAGRefreshStatus> {
+		if (this.refreshStatusInFlight !== undefined) return this.refreshStatusInFlight;
+		const pending = this.computeRefreshStatus().finally(() => {
+			this.refreshStatusInFlight = undefined;
+		});
+		this.refreshStatusInFlight = pending;
+		return pending;
+	}
+
+	private async computeRefreshStatus(): Promise<AutoRAGRefreshStatus> {
 		const persistedProgress = readRefreshProgress(this.workspaceProjectRoot);
 		let engineUnavailable = this.minSyncMethod.isBinaryMissing();
 		let staleDiagnostics: readonly ParsedMirrorDiagnostic[] = [];
