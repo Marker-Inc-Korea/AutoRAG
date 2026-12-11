@@ -42,7 +42,41 @@ export function refreshOk(result: AutoRAGRefreshResult): boolean {
 	const lightfindOk =
 		result.lightfind === undefined || result.lightfind.ok || result.lightfind.reason === "binary-missing";
 	const hasErrorDiagnostics = (result.diagnostics ?? []).some((d) => d.severity === "error");
-	return minsyncOk && datasourcesOk && lightfindOk && !hasErrorDiagnostics;
+	const multiVectorOk =
+		result.multiVector?.ok !== false &&
+		(!Array.isArray(result.multiVector?.indexes) ||
+			result.multiVector.indexes.every(
+				(entry: unknown) => typeof entry !== "object" || entry === null || !("ok" in entry) || entry.ok !== false,
+			));
+	return minsyncOk && datasourcesOk && lightfindOk && multiVectorOk && !hasErrorDiagnostics;
+}
+
+function multiVectorRefreshProjection(result: Record<string, unknown>): Record<string, unknown> {
+	const projection: Record<string, unknown> = {};
+	for (const key of ["index", "model"]) if (typeof result[key] === "string") projection[key] = result[key];
+	for (const key of ["items", "encoded", "reused", "removed", "scanned", "written", "deleted", "skipped"]) {
+		const value = result[key];
+		if (typeof value === "number" && Number.isFinite(value)) projection[key] = value;
+	}
+	if (typeof result.ok === "boolean") projection.ok = result.ok;
+	if (Array.isArray(result.indexes))
+		projection.indexes = result.indexes
+			.filter(
+				(entry): entry is Record<string, unknown> =>
+					typeof entry === "object" && entry !== null && !Array.isArray(entry),
+			)
+			.map(multiVectorRefreshProjection);
+	const error = result.error;
+	if (
+		typeof error === "object" &&
+		error !== null &&
+		"type" in error &&
+		"message" in error &&
+		typeof error.type === "string" &&
+		typeof error.message === "string"
+	)
+		projection.error = { type: error.type, message: error.message };
+	return projection;
 }
 
 function refreshEnvelope(result: AutoRAGRefreshResult) {
@@ -84,6 +118,7 @@ function refreshEnvelope(result: AutoRAGRefreshResult) {
 			diagnostics: (ds.diagnostics ?? []).map(diagnosticProjection),
 		}));
 	}
+	if (result.multiVector !== undefined) envelope.multiVector = multiVectorRefreshProjection(result.multiVector);
 	if (result.lightfind !== undefined) envelope.lightfind = result.lightfind;
 	return envelope;
 }
@@ -103,6 +138,27 @@ function renderRefreshHuman(result: AutoRAGRefreshResult, debug: boolean): strin
 			parts.push(`reason=${result.minsync.reason}`);
 		}
 		lines.push(`  minsync: ${parts.join(" ")}`);
+	}
+	if (result.multiVector !== undefined) {
+		const projection = multiVectorRefreshProjection(result.multiVector);
+		const fields = Object.entries(projection)
+			.filter(([, value]) => typeof value !== "object")
+			.map(([key, value]) => `${key}=${value}`);
+		lines.push(`  multivector: ${fields.join(" ")}`);
+		if (Array.isArray(projection.indexes))
+			for (const entry of projection.indexes as Record<string, unknown>[]) {
+				const values = Object.entries(entry)
+					.filter(([, value]) => typeof value !== "object")
+					.map(([key, value]) => `${key}=${value}`);
+				lines.push(`  multivector index: ${values.join(" ")}`);
+				if (
+					typeof entry.error === "object" &&
+					entry.error !== null &&
+					"type" in entry.error &&
+					"message" in entry.error
+				)
+					lines.push(`    ${entry.error.type}: ${entry.error.message}`);
+			}
 	}
 	if (result.datasources && result.datasources.length > 0) {
 		for (const ds of result.datasources) {

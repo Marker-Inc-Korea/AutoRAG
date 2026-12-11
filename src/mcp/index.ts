@@ -99,14 +99,18 @@ export function createMcpAskHandler(
 			...(request.approveSend === undefined ? {} : { approveSend: request.approveSend }),
 		};
 		const agent = new AutoRAGAgent(agentOptions);
-		return agent.searchDocuments(request.query, {
-			...(request.routeOverride === undefined ? {} : { routeOverride: request.routeOverride }),
-			...(request.topK === undefined ? {} : { topK: request.topK }),
-			...(request.scope === undefined ? {} : { scope: request.scope }),
-			...(request.since === undefined ? {} : { since: request.since }),
-			...(request.until === undefined ? {} : { until: request.until }),
-			...(request.signal === undefined ? {} : { signal: request.signal }),
-		});
+		try {
+			return await agent.searchDocuments(request.query, {
+				...(request.routeOverride === undefined ? {} : { routeOverride: request.routeOverride }),
+				...(request.topK === undefined ? {} : { topK: request.topK }),
+				...(request.scope === undefined ? {} : { scope: request.scope }),
+				...(request.since === undefined ? {} : { since: request.since }),
+				...(request.until === undefined ? {} : { until: request.until }),
+				...(request.signal === undefined ? {} : { signal: request.signal }),
+			});
+		} finally {
+			await agent.dispose();
+		}
 	};
 }
 
@@ -215,6 +219,21 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 	};
 	if (values.http !== true) {
 		const server = createAutoRAGMcpServer(lite, { readOnly, tools, ask });
+		const onClose = server.server.onclose;
+		server.server.onclose = () => {
+			onClose?.();
+			void lite
+				.dispose()
+				.catch((error: unknown) => process.stderr.write(`autorag-mcp: shutdown: ${String(error)}\n`));
+		};
+		const stop = (): void => {
+			void server
+				.close()
+				.finally(() => lite.dispose())
+				.finally(() => process.exit(0));
+		};
+		process.once("SIGTERM", stop);
+		process.once("SIGINT", stop);
 		await server.connect(new StdioServerTransport());
 		await connectRelay();
 		return;
@@ -242,7 +261,10 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 	if (http.publicMcpUrl !== undefined) process.stderr.write(`autorag-mcp: public endpoint ${http.publicMcpUrl}\n`);
 	process.stderr.write(`autorag-mcp: listening on ${http.url} (${readOnly ? "read-only" : "read-write"})\n`);
 	const stop = (): void => {
-		http.close().finally(() => process.exit(0));
+		http
+			.close()
+			.finally(() => lite.dispose())
+			.finally(() => process.exit(0));
 	};
 	process.once("SIGTERM", stop);
 	process.once("SIGINT", stop);

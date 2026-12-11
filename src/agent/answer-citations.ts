@@ -33,8 +33,24 @@ interface CitedSource {
 	readonly claim: string;
 }
 
-export function citedChunkKey(ref: { readonly source: string; readonly content?: string }): string {
-	return evidenceChunkKey(ref.source, ref.content ?? "");
+export function citedChunkKey(ref: {
+	readonly source: string;
+	readonly content?: string;
+	readonly pageStart?: number;
+	readonly pageEnd?: number;
+}): string {
+	const page = ref.pageStart;
+	const end = ref.pageEnd;
+	const location =
+		page !== undefined &&
+		end !== undefined &&
+		Number.isInteger(page) &&
+		Number.isInteger(end) &&
+		page > 0 &&
+		end >= page
+			? `\0page:${page}-${end}`
+			: "";
+	return `${evidenceChunkKey(ref.source, ref.content ?? "")}${location}`;
 }
 
 function claimBefore(text: string, end: number): string {

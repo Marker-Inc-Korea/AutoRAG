@@ -3,6 +3,14 @@ export { DEFAULT_RERANK_CANDIDATE_TOP_K, RetrievalEngine, type RetrievalEngineOp
 export { FallbackRetrievalMethod } from "./fallback.ts";
 export type { MergeOptions } from "./merger.ts";
 export { ParallelRetriever, ResultMerger } from "./merger.ts";
+export {
+	findPackagedMultiVectorWorkspace,
+	MultiVectorMethod,
+	type MultiVectorMethodOptions,
+	type MultiVectorRetrievalOptions,
+	type NormalizedMultiVectorOptions,
+	normalizeMultiVectorOptions,
+} from "./multivector.ts";
 export { RetrievalMethodRegistry } from "./registry.ts";
 export {
 	type CreateRerankerOptions,

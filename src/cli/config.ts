@@ -68,6 +68,7 @@ import {
 	registerOpenRouterDynamicCatalog,
 	registerUpstageProvider,
 } from "../providers/index.ts";
+import { type MultiVectorMethodOptions, normalizeMultiVectorOptions } from "../retrieval/multivector.ts";
 import { MAX_FUSION_DEPTH, MAX_PER_RECORD, type RecordCutOptions } from "../retrieval/record-cut.ts";
 import {
 	DEFAULT_RERANK_PROVIDER,
@@ -366,6 +367,7 @@ export interface CliConfig {
 	rerank?: RerankConfig | false;
 	/** Opt-in visual-rich page gating (Bivia/Jev vision decision model) + VLM/OCR supplementary mirror extraction. */
 	visualParse?: VisualParseCliConfig | false;
+	multiVector?: MultiVectorMethodOptions | false;
 	audioParse?: AudioParseAgentOptions | false;
 	imageGeneration?: ImageGenerationConfig | false;
 	/**
@@ -1396,6 +1398,13 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 		}
 		config.datasources = file.datasources as DatasourcesConfig;
 	}
+	if (file.multiVector !== undefined) {
+		try {
+			config.multiVector = normalizeMultiVectorOptions(file.multiVector, dirname(configPath));
+		} catch (error) {
+			throw new ConfigError(error instanceof Error ? error.message : String(error));
+		}
+	}
 	if (file.rerank !== undefined) config.rerank = normalizeRerankConfig(file.rerank, "rerank");
 	if (file.visualParse !== undefined) config.visualParse = normalizeVisualParseConfig(file.visualParse, "visualParse");
 	if (file.audioParse !== undefined) config.audioParse = normalizeAudioParseConfig(file.audioParse, "audioParse");
@@ -2109,6 +2118,7 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 	}
 	opts.webSearch = buildWebSearchAgentOption(config.webSearch);
 	if (config.messaging !== undefined) opts.messaging = config.messaging;
+	if (config.multiVector !== undefined) opts.multiVector = config.multiVector;
 	opts.jev = buildJevAgentOption(config.jev, agentDir);
 	opts.permissionMode = config.permissionMode;
 	// The Jev `config` branch edits the very file this process resolved, so the
@@ -2968,6 +2978,13 @@ export function writeDefaultConfig(
 	if (partial.refresh !== undefined) full.refresh = normalizeRefreshConfig(partial.refresh);
 	if (partial.privacy !== undefined) full.privacy = normalizePrivacyConfig(partial.privacy);
 	if (partial.parserOptions) full.parserOptions = partial.parserOptions;
+	if (partial.multiVector !== undefined) {
+		try {
+			full.multiVector = normalizeMultiVectorOptions(partial.multiVector, dirname(path));
+		} catch (error) {
+			throw new ConfigError(error instanceof Error ? error.message : String(error));
+		}
+	}
 	if (partial.visualParse !== undefined) {
 		full.visualParse = normalizeVisualParseConfig(partial.visualParse, "visualParse");
 	}

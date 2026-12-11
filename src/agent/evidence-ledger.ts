@@ -131,6 +131,27 @@ function toEvidenceRef(entry: LedgerEntry): AutoRAGEvidenceRef {
 
 export type EvidenceResultsObserver = (tool: string, query: string, results: readonly RetrievalResult[]) => void;
 
+function ledgerEvidenceKey(
+	input: Pick<LedgerEvidenceInput, "source" | "content" | "pageStart" | "pageEnd">,
+	savedKey?: string,
+): string {
+	const key =
+		savedKey ??
+		`${input.source}\0${createHash("sha256").update(input.content.replace(/\s+/gu, " ").trim()).digest("hex")}`;
+	const page = input.pageStart;
+	const end = input.pageEnd;
+	const location =
+		page !== undefined &&
+		end !== undefined &&
+		Number.isInteger(page) &&
+		Number.isInteger(end) &&
+		page > 0 &&
+		end >= page
+			? `\0page:${page}-${end}`
+			: "";
+	return key.endsWith(location) ? key : `${key}${location}`;
+}
+
 export class EvidenceLedger {
 	private entries: LedgerEntry[] = [];
 	private readonly byKey = new Map<string, LedgerEntry>();
@@ -167,8 +188,7 @@ export class EvidenceLedger {
 
 	register(input: LedgerEvidenceInput): string {
 		const content = input.content.slice(0, MAX_CONTENT_CHARS);
-		const digest = createHash("sha256").update(input.content.replace(/\s+/gu, " ").trim()).digest("hex");
-		const key = `${input.source}\0${digest}`;
+		const key = ledgerEvidenceKey(input);
 		const existing = this.byKey.get(key);
 		if (existing !== undefined) {
 			if (!existing.retrieverMix.includes(input.method)) {
@@ -259,7 +279,7 @@ export class EvidenceLedger {
 		for (const entry of entries) latest.set(entry.id, { ...entry, retrieverMix: [...entry.retrieverMix] });
 		for (const entry of latest.values()) {
 			this.entries.push(entry);
-			this.byKey.set(entry.key, entry);
+			this.byKey.set(ledgerEvidenceKey(entry, entry.key), entry);
 			this.byId.set(entry.id, entry);
 		}
 		this.lastOrdinal = Math.max(this.lastOrdinal, ordinalFloor, highestOrdinal(this.entries));

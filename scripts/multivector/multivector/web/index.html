@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>AutoRAG Visual Search</title>
+<link rel="stylesheet" href="./demo.css">
+<script src="./demo.js" defer></script>
+</head>
+<body>
+<header class="site-header">
+  <a class="brand" href="./" aria-label="AutoRAG Visual Search home"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M8 5h12l5 5v17H8z" stroke="currentColor" stroke-width="2"/><path d="M20 5v6h5M12 15h9M12 19h6M4 10v18" stroke="currentColor" stroke-width="2"/></svg></span><span>AutoRAG <b>Visual Search</b></span><span class="preview-tag">LOCAL DEMO</span></a>
+  <nav aria-label="메인 메뉴"><a href="#search-section">검색 비교</a><a href="#benchmark-section">평가 결과</a><span id="connection-badge" class="connection"><i></i>연결 확인 중</span></nav>
+</header>
+<main>
+  <section class="hero" id="search-section">
+    <div class="eyebrow"><span></span>MULTI-VECTOR DOCUMENT RETRIEVAL</div>
+    <h1>표와 그래프까지,<br class="mobile-only"> 원본 페이지로 검색하세요.</h1>
+    <p class="hero-description">같은 질문의 검색 결과를 나란히 보고, 벡터 압축이 근거와 저장 공간에 미치는 변화를 확인하세요.</p>
+  </section>
+  <section class="search-panel" aria-label="문서 검색">
+    <div class="search-panel-top"><label for="dataset-select">문서 모음 <select id="dataset-select" disabled><option>불러오는 중</option></select></label><button id="upload-open" class="text-button" hidden><span aria-hidden="true">＋</span> PDF 추가</button></div>
+    <form id="search-form">
+      <label class="sr-only" for="query-input">검색 질문</label>
+      <textarea id="query-input" name="query" rows="2" placeholder="문서에서 확인하고 싶은 내용을 질문하세요." required maxlength="8000"></textarea>
+      <button id="search-button" class="primary-button" type="submit" disabled><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.8"/></svg><span>비교 검색</span></button>
+    </form>
+    <div class="examples-row"><span class="examples-label">예시 질문</span><div id="examples" class="examples"></div></div>
+    <div class="search-panel-footer"><span id="privacy-note">검색과 문서 처리는 이 서버에서 실행됩니다.</span><span>Enter로 검색 · Shift + Enter로 줄바꿈</span></div>
+  </section>
+  <div id="message" class="message" role="status" hidden></div>
+  <section id="upload-panel" class="upload-panel" hidden aria-label="새 PDF 색인">
+    <div><h2>새 문서로 비교하기</h2><p>PDF를 추가한 뒤 색인을 실행하면 각 페이지를 세 가지 설정으로 검색할 수 있어요.</p></div>
+    <input id="pdf-file" type="file" accept="application/pdf,.pdf"><button id="refresh-button" class="secondary-button" disabled>문서 색인</button><button id="upload-close" class="icon-button" aria-label="PDF 추가 닫기">×</button>
+  </section>
+  <section class="results-section" aria-labelledby="results-title">
+    <div class="section-heading"><div><div class="eyebrow small">SIDE BY SIDE</div><h2 id="results-title">검색 결과 비교</h2></div><div class="live-statistics" id="live-statistics" hidden><span>질의 인코딩 <b id="query-time">—</b></span><span>서버 처리 <b id="total-time">—</b></span><span class="warm-badge" id="warm-state"></span></div></div>
+    <p id="results-query" class="results-query" hidden></p>
+    <div id="results-grid" class="results-grid" aria-live="polite"></div>
+    <p class="results-note">각 열의 점수는 해당 인덱스의 MaxSim 점수입니다. 검색시간은 각 열의 검색·순위 정렬을 포함하며, 공통 질의 인코딩 시간은 위에 따로 표시합니다.</p>
+  </section>
+  <section id="answer-section" class="answer-section" hidden aria-labelledby="answer-title">
+    <div class="answer-top"><div><div class="eyebrow small">GROUNDED ANSWER</div><h2 id="answer-title">찾은 근거로 답변 받기</h2></div><div class="answer-controls"><label class="sr-only" for="answer-method">답변에 사용할 검색 결과</label><select id="answer-method"></select><button id="answer-button" class="primary-button" disabled>Qwen 답변 생성</button></div></div>
+    <p class="answer-note">선택한 검색 결과의 근거를 Qwen API에 보내 답변을 생성합니다. 버튼을 누를 때만 호출하며, 같은 근거의 답변은 재사용합니다.</p>
+    <div id="answer-content" class="answer-content" hidden></div><div id="answer-citations" class="answer-citations"></div><div id="answer-usage" class="answer-usage"></div>
+  </section>
+  <section id="benchmark-section" class="benchmark-section" aria-labelledby="benchmark-title">
+    <div class="section-heading"><div><div class="eyebrow small">MEASURED, NOT SIMULATED</div><h2 id="benchmark-title">평가셋에서 확인한 변화</h2></div><label class="sr-only" for="benchmark-select">평가 조건</label><select id="benchmark-select"></select></div>
+    <p id="benchmark-scope" class="benchmark-scope"></p>
+    <div class="table-scroll"><table><thead><tr><th>설정</th><th>Recall@10</th><th>nDCG@10</th><th>MRR@10</th><th>p95</th><th>인덱스 용량</th></tr></thead><tbody id="benchmark-body"></tbody></table></div>
+    <p id="benchmark-note" class="benchmark-note">평가 결과를 불러오는 중입니다.</p>
+  </section>
+  <footer class="site-footer"><span>AutoRAG · 로컬 멀티벡터 검색과 학습 없는 문서 압축</span><span>원본 근거를 확인하고 답변을 검증하세요.</span></footer>
+</main>
+<dialog id="preview-dialog"><div class="dialog-header"><div><span class="eyebrow small">SOURCE EVIDENCE</span><h2 id="preview-title">원본 페이지</h2></div><button id="preview-close" class="icon-button" aria-label="미리보기 닫기">×</button></div><div class="preview-paper"><img id="preview-image" alt="검색된 원본 문서 페이지"></div><div class="dialog-footer"><span id="preview-description"></span><a id="preview-pdf" class="secondary-button" target="_blank" rel="noopener noreferrer">원본 PDF 열기 ↗</a></div></dialog>
+</body>
+</html>

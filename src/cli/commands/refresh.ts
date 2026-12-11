@@ -27,7 +27,16 @@ export async function runRefresh(ctx: CommandContext): Promise<number> {
 	}
 }
 
-const ALL_METHOD_NAMES = ["all", "minsync", "parsed", "visual", "audio", "datasources", "lightfind"] as const;
+const ALL_METHOD_NAMES = [
+	"all",
+	"minsync",
+	"multivector",
+	"parsed",
+	"visual",
+	"audio",
+	"datasources",
+	"lightfind",
+] as const;
 
 export function parseMethodFlag(flag: string | boolean | undefined): readonly RefreshMethod[] | undefined {
 	if (flag === undefined || flag === true || flag === false) return undefined;
@@ -46,7 +55,15 @@ export function parseMethodFlag(flag: string | boolean | undefined): readonly Re
 	if (entries.includes("all")) {
 		return ["parsed", "minsync", "datasources", "lightfind"] as const;
 	}
-	const order: readonly RefreshMethod[] = ["parsed", "visual", "audio", "minsync", "datasources", "lightfind"];
+	const order: readonly RefreshMethod[] = [
+		"parsed",
+		"visual",
+		"audio",
+		"minsync",
+		"multivector",
+		"datasources",
+		"lightfind",
+	];
 	const seen = new Set<RefreshMethod>();
 	for (const m of order) {
 		if (entries.includes(m)) seen.add(m);

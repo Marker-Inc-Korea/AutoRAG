@@ -52,6 +52,10 @@ export class AutoRAGLite {
 		this.memory.load();
 	}
 
+	dispose(): Promise<void> {
+		return this.agent.dispose();
+	}
+
 	refresh(force = false, options?: AutoRAGRefreshOptions): Promise<AutoRAGRefreshResult> {
 		return this.agent.refresh(force, options);
 	}
