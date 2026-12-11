@@ -85,10 +85,18 @@ describe("renderDocumentTables turns kordoc HTML tables into self-describing row
 		]);
 	});
 
-	it("leaves a table that contains another table as HTML", () => {
+	it("preserves out-of-range numeric entities and decodes valid ones", () => {
+		const markdown =
+			"<table><tr><th>A</th></tr><tr><td>&#99999999; &#x110000; &#65; &#X42; &#x10ffff;</td></tr></table>";
+
+		expect(renderDocumentTables(markdown).markdown).toBe("A: &#99999999; &#x110000; A B \u{10ffff}");
+	});
+
+	it.each(["", "\n"])("leaves nested tables as HTML with inner-table separator %j", (separator) => {
 		const markdown = [
 			"<table>",
-			"<tr><td>outer</td><td><table>",
+			`<tr><td>outer</td><td>${separator}<table>`,
+			"<tr><th>key</th></tr>",
 			"<tr><td>inner</td></tr>",
 			"</table></td></tr>",
 			"</table>",
@@ -96,9 +104,55 @@ describe("renderDocumentTables turns kordoc HTML tables into self-describing row
 
 		expect(renderDocumentTables(markdown).markdown).toBe(markdown);
 	});
+
+	it("preserves content after the closing tag on the same line", () => {
+		const markdown = [
+			"<table>",
+			"<tr><th>A</th><th>B</th></tr>",
+			"<tr><td>1</td><td>2</td></tr>",
+			"</table> 중요 참고사항",
+		].join("\n");
+		const result = renderDocumentTables(markdown);
+
+		expect(lines(result.markdown)).toEqual(["A: 1 | B: 2", "중요 참고사항"]);
+		const span = { page: 1, lineStart: 1, lineEnd: 4 };
+		expect(result.remapPages({ mode: "layout", spans: [span] }).spans).toEqual([{ ...span, lineEnd: 2 }]);
+	});
 });
 
 describe("renderDocumentTables keeps page spans on the rendered lines", () => {
+	it("maps a single source line onto every rendered row of an inline table", () => {
+		const markdown = "<table><tr><th>A</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table>";
+		const result = renderDocumentTables(markdown);
+		const span = { page: 1, lineStart: 1, lineEnd: 1 };
+
+		expect(lines(result.markdown)).toEqual(["A: 1", "A: 2"]);
+		expect(result.remapPages({ mode: "layout", spans: [span] }).spans).toEqual([{ ...span, lineEnd: 2 }]);
+	});
+
+	it("keeps the full range of rows sharing a source line, including the closing line", () => {
+		const markdown = [
+			"<table>",
+			"<tr><th>A</th></tr>",
+			"<tr><td>1</td></tr><tr><td>2</td></tr>",
+			"<tr><td>3</td></tr><tr><td>4</td></tr></table>",
+		].join("\n");
+		const result = renderDocumentTables(markdown);
+
+		expect(
+			result.remapPages({
+				mode: "layout",
+				spans: [
+					{ page: 1, lineStart: 3, lineEnd: 3 },
+					{ page: 2, lineStart: 4, lineEnd: 4 },
+				],
+			}).spans,
+		).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 2 },
+			{ page: 2, lineStart: 3, lineEnd: 4 },
+		]);
+	});
+
 	it("maps spans that start, end, or cross a table onto the rows that replaced it", () => {
 		const markdown = [
 			"page one text",
@@ -151,6 +205,33 @@ describe("cellKind", () => {
 });
 
 describe("renderDocumentTables attaches the document's own legends and footnotes to the rows that use them", () => {
+	it("keeps headerless cell values when looking up symbols and footnotes", () => {
+		const markdown = [
+			"<table>",
+			"<tr><td>과학고</td><td>O</td><td>△</td><td>1)</td></tr>",
+			"<tr><td>영재학교</td><td>X</td><td>X</td></tr>",
+			"</table>",
+			"[ ○ : 지원 가능 ] [ △ : 조건부 ] [ X : 지원 불가 ]",
+			"1) 별도 서류 제출",
+		].join("\n");
+
+		expect(lines(renderDocumentTables(markdown).markdown).slice(0, 2)).toEqual([
+			"과학고 | O | △ | 1) (O=지원 가능; △=조건부; 1)=별도 서류 제출)",
+			"영재학교 | X | X (X=지원 불가)",
+		]);
+	});
+
+	it("keeps a leading bracketed cell available for legend matching", () => {
+		const markdown = [
+			"<table>",
+			"<tr><td>[필수★]</td><td>O</td></tr>",
+			"</table>",
+			"[ ★ : 우선 제출 ] [ O : 지원 가능 ]",
+		].join("\n");
+
+		expect(lines(renderDocumentTables(markdown).markdown)[0]).toBe("[필수★] | O (★=우선 제출; O=지원 가능)");
+	});
+
 	it("explains O and X from a bracket legend written with ○ and X", () => {
 		const markdown = [
 			"### 지원자격",

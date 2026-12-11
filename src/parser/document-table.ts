@@ -70,10 +70,12 @@ export function renderDocumentTables(markdown: string): DocumentTablesResult {
 		const table = end === -1 ? undefined : parseTable(lines, index, end);
 		const rendered = table === undefined ? [] : renderTable(table, captionBefore(lines, index));
 		if (end === -1 || table === undefined || rendered.length === 0) {
-			startOf[index] = output.length;
-			endOf[index] = output.length;
-			output.push(line);
-			index++;
+			const lastLine = Math.max(index, end);
+			for (; index <= lastLine; index++) {
+				startOf[index] = output.length;
+				endOf[index] = output.length;
+				output.push(lines[index] as string);
+			}
 			continue;
 		}
 		const notes = tableNotes(lines, index, end);
@@ -81,7 +83,7 @@ export function renderDocumentTables(markdown: string): DocumentTablesResult {
 		const rowOutput = new Map<number, { readonly first: number; readonly last: number }>();
 		for (const row of rendered) {
 			const first = output.length;
-			output.push(...row.lines.map((line) => annotate(line, notes)));
+			output.push(...row.lines.map((line) => annotate(line, notes, row.captionPrefixLength)));
 			rowOutput.set(row.row, { first, last: output.length - 1 });
 		}
 		const blockEnd = output.length - 1;
@@ -90,19 +92,28 @@ export function renderDocumentTables(markdown: string): DocumentTablesResult {
 			endOf[line] = blockStart;
 		}
 		let lastRendered = blockStart;
+		let lastPlacedLine = -1;
 		for (const [row, line] of table.rowLines.entries()) {
 			const placed = rowOutput.get(row);
 			if (placed === undefined) {
-				startOf[line] = Math.min(lastRendered + (row >= table.headerRows ? 1 : 0), blockEnd);
-				endOf[line] = lastRendered;
+				if (line !== lastPlacedLine) {
+					startOf[line] = Math.min(lastRendered + (row >= table.headerRows ? 1 : 0), blockEnd);
+					endOf[line] = lastRendered;
+				}
 				continue;
 			}
-			startOf[line] = placed.first;
+			if (line !== lastPlacedLine) startOf[line] = placed.first;
 			endOf[line] = placed.last;
 			lastRendered = placed.last;
+			lastPlacedLine = line;
 		}
-		startOf[end] = blockEnd;
-		endOf[end] = blockEnd;
+		const closingLine = lines[end] as string;
+		const closingTag = TABLE_END.exec(closingLine);
+		const trailingText =
+			closingTag === null ? "" : closingLine.slice(closingTag.index + closingTag[0].length).trimStart();
+		if (trailingText !== "") output.push(trailingText);
+		if (lastPlacedLine !== end) startOf[end] = blockEnd;
+		endOf[end] = output.length - 1;
 		index = end + 1;
 	}
 	return {
@@ -198,9 +209,12 @@ function cellText(html: string): string {
 }
 
 function decodeEntity(entity: string, body: string): string {
-	if (body.startsWith("#x") || body.startsWith("#X")) return String.fromCodePoint(Number.parseInt(body.slice(2), 16));
-	if (body.startsWith("#")) return String.fromCodePoint(Number.parseInt(body.slice(1), 10));
-	return ENTITIES[body.toLowerCase()] ?? entity;
+	if (!body.startsWith("#")) return ENTITIES[body.toLowerCase()] ?? entity;
+	const hex = body.startsWith("#x") || body.startsWith("#X");
+	const codePoint = Number.parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10);
+	return Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+		? String.fromCodePoint(codePoint)
+		: entity;
 }
 
 function headerRowCount(rows: readonly ParsedCell[][], cells: readonly (SheetCell | undefined)[][]): number {
@@ -331,10 +345,13 @@ function noteText(text: string): string {
 	return cleaned.length > MAX_NOTE_CHARS ? `${cleaned.slice(0, MAX_NOTE_CHARS - 1)}…` : cleaned;
 }
 
-function annotate(line: string, notes: TableNotes): string {
+function annotate(line: string, notes: TableNotes, captionPrefixLength: number): string {
 	if (notes.symbols.size === 0 && notes.numbered.size === 0 && notes.starred.size === 0) return line;
-	const body = line.startsWith("[") ? line.slice(line.indexOf("] ") + 2) : line;
-	const values = body.split(" | ").map((item) => item.slice(item.indexOf(": ") + 2));
+	const body = line.slice(captionPrefixLength);
+	const values = body.split(" | ").map((item) => {
+		const separator = item.indexOf(": ");
+		return separator === -1 ? item : item.slice(separator + 2);
+	});
 	const found: string[] = [];
 	const add = (note: string) => {
 		if (!found.includes(note) && found.length < MAX_NOTES_PER_ROW) found.push(note);

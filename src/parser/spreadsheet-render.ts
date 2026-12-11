@@ -63,6 +63,7 @@ export interface DocumentTableOptions {
 export interface RenderedTableRow {
 	readonly row: number;
 	readonly lines: readonly string[];
+	readonly captionPrefixLength: number;
 }
 
 export function renderDocumentTable(grid: SheetGrid, options: DocumentTableOptions = {}): RenderedTableRow[] {
@@ -85,7 +86,11 @@ export function renderDocumentTable(grid: SheetGrid, options: DocumentTableOptio
 	const prefix = shown === "" ? "" : `[${shown}] `;
 	const firstDataRow = dataRows[0] as number;
 	return dataRows
-		.map((row) => ({ row, lines: renderRow(view, band, row, firstDataRow, header, () => prefix, DOCUMENT_STYLE) }))
+		.map((row) => ({
+			row,
+			lines: renderRow(view, band, row, firstDataRow, header, () => prefix, DOCUMENT_STYLE),
+			captionPrefixLength: prefix.length,
+		}))
 		.filter((rendered) => rendered.lines.length > 0);
 }
 
