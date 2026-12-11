@@ -32,7 +32,7 @@ import {
 } from "../embedding/index.ts";
 import { type CloudFileProbe, type CloudRoot, cloudScope, defaultCloudProbe } from "../filesystem/cloud-placeholder.ts";
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
-import { planSourceRoots } from "../filesystem/source-paths.ts";
+import { planSourceRoots, virtualRootMatches } from "../filesystem/source-paths.ts";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
 import {
 	LightFindClient,
@@ -70,6 +70,7 @@ import {
 	type MinSyncEmbedderConfig,
 	type MinSyncFileFailure,
 	MinSyncHybridMethod,
+	type MinSyncIndexingTier,
 	type MinSyncSyncProgress,
 	type MinSyncSyncResult,
 	MinSyncVectorMethod,
@@ -83,7 +84,9 @@ import { cloudFingerprintExclusions, loadCloudFingerprints } from "../mirror/clo
 import {
 	PARSED_MIRROR_SUBDIR,
 	type PersistedDuplicateScanWarning,
+	type PersistedNeedsOcrWarning,
 	readPersistedDuplicateScanWarnings,
+	readPersistedNeedsOcrWarnings,
 	refreshReadinessPath,
 	writeParsedRefreshReadiness,
 } from "../mirror/paths.ts";
@@ -581,6 +584,14 @@ export interface AutoRAGRefreshProgress {
 	readonly currentVirtualPath?: string;
 }
 
+export interface AutoRAGRefreshStage1Info {
+	readonly stage1Tier: "bm25-only";
+	readonly targetTier: MinSyncIndexingTier;
+	readonly scanned: number;
+	readonly written: number;
+	readonly synced: number;
+}
+
 export interface AutoRAGRefreshOptions {
 	/** Restrict refresh to specific methods. Defaults to all when undefined. */
 	readonly methods?: readonly RefreshMethod[];
@@ -603,6 +614,10 @@ export interface AutoRAGRefreshOptions {
 	 */
 	readonly skipVisual?: boolean;
 	readonly skipAudio?: boolean;
+	readonly progressive?: boolean;
+	readonly tierOverride?: MinSyncIndexingTier;
+	readonly stage1Only?: boolean;
+	readonly onStage1Ready?: (info: AutoRAGRefreshStage1Info) => void;
 }
 
 export interface AutoRAGMinSyncRefreshResult {
@@ -621,6 +636,9 @@ export interface AutoRAGRefreshResult extends Omit<ParsedMirrorSyncResult, "diag
 	readonly minsync?: AutoRAGMinSyncRefreshResult;
 	readonly datasources?: readonly DatasourceIndexResult[];
 	readonly lightfind?: AutoRAGLightFindRefreshResult;
+	readonly tier?: MinSyncIndexingTier;
+	readonly staged?: boolean;
+	readonly pendingUpgradeTier?: MinSyncIndexingTier;
 }
 
 export interface AutoRAGLightFindRefreshResult {
@@ -4344,13 +4362,18 @@ export class AutoRAGAgent {
 		const forwardAbort = (): void => syncAbort.abort(signal?.reason);
 		signal?.addEventListener("abort", forwardAbort, { once: true });
 		let minSyncPipeline: PipelinedSync | undefined;
-		// A refresh that builds the index from nothing lets queries read beside all its syncs, not only the first.
 		const firstBuild = needsParsed && needsMinSync ? this.minSyncMethod.beginFirstBuild() : undefined;
+		const targetTier = opts?.tierOverride ?? this.minSyncMethod.resolvedTier();
+		const shouldStage =
+			needsParsed &&
+			needsMinSync &&
+			targetTier !== "bm25-only" &&
+			((opts?.progressive === true && firstBuild !== undefined && opts?.tierOverride === undefined) ||
+				opts?.stage1Only === true);
+		const stage1TierOverride: MinSyncIndexingTier | undefined =
+			opts?.tierOverride ?? (shouldStage ? "bm25-only" : undefined);
 		try {
 			writeRefreshProgress(this.workspaceProjectRoot, progress);
-			// MinSync indexes the parsed mirrors. When both run, the first committed batch starts a sync while
-			// parsing carries on, and each later sync covers every batch committed meanwhile: the first batch is
-			// searchable long before the last, and a large corpus costs a few syncs instead of one per batch.
 			const batchedMinSync = needsParsed && needsMinSync;
 			const minSyncBatches: MinSyncSyncResult[] = [];
 			const minSyncBatchFailures: SearchDocumentDiagnostic[] = [];
@@ -4358,8 +4381,6 @@ export class AutoRAGAgent {
 			let minSyncFailureIdentity: string | undefined;
 			let minSyncFailureStreak = 0;
 			let minSyncSystemicStop = false;
-			// Cumulative offsets keep the persisted MinSync counters monotonic
-			// across syncs instead of restarting at zero per sync.
 			let minSyncSyncedBase = 0;
 			let minSyncTotalBase = 0;
 			minSyncPipeline = batchedMinSync
@@ -4383,6 +4404,7 @@ export class AutoRAGAgent {
 									});
 								},
 								firstBuild,
+								stage1TierOverride === undefined ? undefined : { tierOverride: stage1TierOverride },
 							);
 							minSyncBatches.push(result);
 							// Every sync indexes the whole staged mirror, so a successful one also
@@ -4486,7 +4508,73 @@ export class AutoRAGAgent {
 				},
 			});
 			writeRefreshProgress(this.workspaceProjectRoot, progress);
-			const minsync = batchedMinSync ? aggregateMinSyncBatches(minSyncBatches) : undefined;
+			let minsync = batchedMinSync ? aggregateMinSyncBatches(minSyncBatches) : undefined;
+			let pendingUpgradeTier: MinSyncIndexingTier | undefined;
+			if (shouldStage && minsync?.ok && !minSyncSystemicStop) {
+				writeParsedRefreshReadiness(this.workspaceProjectRoot, []);
+				try {
+					opts?.onStage1Ready?.({
+						stage1Tier: "bm25-only",
+						targetTier,
+						scanned: summary.scanned,
+						written: summary.written,
+						synced: minsync.synced,
+					});
+				} catch {}
+				if (opts?.stage1Only === true) {
+					pendingUpgradeTier = targetTier;
+				} else {
+					signal?.throwIfAborted();
+					progress = updateRefreshProgress(progress, { phase: "minsync" });
+					writeRefreshProgress(this.workspaceProjectRoot, progress);
+					let upgradeResult = await this.syncMinSync(
+						false,
+						syncAbort.signal,
+						(minsyncProgress) => {
+							progress = updateRefreshProgress(progress, {
+								minsync: { synced: minsyncProgress.processed, total: minsyncProgress.total },
+							});
+							writeRefreshProgress(this.workspaceProjectRoot, progress);
+							emitProgress({
+								phase: "minsync",
+								processed: minsyncProgress.processed,
+								total: minsyncProgress.total,
+							});
+						},
+						firstBuild,
+					);
+					if (
+						!upgradeResult.ok &&
+						targetTier === "full" &&
+						upgradeResult.diagnostic?.code === "embedder-unavailable"
+					) {
+						const sparseFallback = await this.syncMinSync(
+							false,
+							syncAbort.signal,
+							(minsyncProgress) => {
+								progress = updateRefreshProgress(progress, {
+									minsync: { synced: minsyncProgress.processed, total: minsyncProgress.total },
+								});
+								writeRefreshProgress(this.workspaceProjectRoot, progress);
+								emitProgress({
+									phase: "minsync",
+									processed: minsyncProgress.processed,
+									total: minsyncProgress.total,
+								});
+							},
+							firstBuild,
+							{ tierOverride: "sparse+bm25" },
+						);
+						if (sparseFallback.ok) {
+							upgradeResult = sparseFallback;
+						}
+					}
+					minsync = {
+						...upgradeResult,
+						synced: Math.max(minsync.synced, upgradeResult.synced),
+					};
+				}
+			}
 			if (minsync !== undefined) {
 				progress = updateRefreshProgress(progress, {
 					minsync: {
@@ -4553,7 +4641,15 @@ export class AutoRAGAgent {
 						reason: d.reason,
 						message: d.message,
 					}));
-				writeParsedRefreshReadiness(this.workspaceProjectRoot, duplicateScanWarnings);
+				const needsOcrWarnings: PersistedNeedsOcrWarning[] = summary.diagnostics
+					.filter((d) => d.code === "needs-ocr")
+					.map((d) => ({
+						code: "needs-ocr",
+						severity: "warning",
+						source: d.source,
+						message: d.message,
+					}));
+				writeParsedRefreshReadiness(this.workspaceProjectRoot, duplicateScanWarnings, needsOcrWarnings);
 			}
 			progress = updateRefreshProgress(progress, {
 				state: "success",
@@ -4608,6 +4704,9 @@ export class AutoRAGAgent {
 				minsync: publicMinsync,
 				datasources,
 				...(lightfind !== undefined ? { lightfind } : {}),
+				...(needsMinSync ? { tier: targetTier } : {}),
+				...(shouldStage ? { staged: true } : {}),
+				...(pendingUpgradeTier !== undefined ? { pendingUpgradeTier } : {}),
 			};
 		} catch (error) {
 			syncAbort.abort(error);
@@ -4699,10 +4798,19 @@ export class AutoRAGAgent {
 			...(protocolDiagnostic === undefined ? [] : [protocolDiagnostic]),
 			...(await this.embeddingDiagnostics()),
 		];
-		const activeSourcePrefixes = new Set(planSourceRoots(this.searchPaths).map((root) => root.prefix));
+		const activeSourceRoots = planSourceRoots(this.searchPaths);
+		const activeSourcePrefixes = new Set(activeSourceRoots.map((root) => root.prefix));
 		for (const warning of readPersistedDuplicateScanWarnings(this.workspaceProjectRoot)) {
 			if (
 				activeSourcePrefixes.has(warning.source) &&
+				!diagnostics.some((d) => d.code === warning.code && d.source === warning.source)
+			) {
+				diagnostics.push(warning);
+			}
+		}
+		for (const warning of readPersistedNeedsOcrWarnings(this.workspaceProjectRoot)) {
+			if (
+				activeSourceRoots.some((root) => virtualRootMatches(warning.source, root)) &&
 				!diagnostics.some((d) => d.code === warning.code && d.source === warning.source)
 			) {
 				diagnostics.push(warning);
@@ -5075,8 +5183,9 @@ export class AutoRAGAgent {
 		signal?: AbortSignal,
 		onProgress?: (progress: MinSyncSyncProgress) => void,
 		session?: FirstBuildSession,
+		options?: { readonly tierOverride?: MinSyncIndexingTier },
 	): Promise<MinSyncSyncResult> {
-		const result = await this.minSyncMethod.sync(force, signal, onProgress, session);
+		const result = await this.minSyncMethod.sync(force, signal, onProgress, session, options);
 		this.refreshState = { ...this.refreshState, minsync: result };
 		return result;
 	}

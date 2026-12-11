@@ -223,6 +223,9 @@ const refreshInput = z
 			.array(z.enum(["parsed", "minsync", "datasources", "lightfind"]))
 			.min(1)
 			.optional(),
+		progressive: z.boolean().optional(),
+		stage1Only: z.boolean().optional(),
+		tier: z.enum(["bm25-only", "sparse+bm25", "full"]).optional(),
 	})
 	.strict();
 
@@ -973,12 +976,15 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: false, idempotentHint: true, destructiveHint: false, openWorldHint: false },
 			},
-			async ({ force, methods }) => {
+			async ({ force, methods, progressive, stage1Only, tier }) => {
 				try {
-					const result = await lite.refresh(
-						force === true,
-						methods === undefined ? undefined : { methods: methods as RefreshMethod[] },
-					);
+					const opts = {
+						...(methods === undefined ? {} : { methods: methods as RefreshMethod[] }),
+						...(tier === undefined ? {} : { tierOverride: tier }),
+						...(progressive !== undefined ? { progressive } : tier === undefined ? { progressive: true } : {}),
+						...(stage1Only === true ? { stage1Only: true } : {}),
+					};
+					const result = await lite.refresh(force === true, Object.keys(opts).length === 0 ? undefined : opts);
 					return jsonResult({ ok: true, ...result });
 				} catch (error) {
 					return toolError("refresh-failed", error instanceof Error ? error.message : String(error), {
