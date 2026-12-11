@@ -11,9 +11,14 @@ This page documents what `autorag refresh` reports when part of a run fails, how
 
 ```bash
 autorag refresh --method parsed,minsync --json
+autorag refresh --background-upgrade
 ```
 
-`--force` re-indexes even when the mirror looks unchanged, and also lets the mass-deletion valve delete what it would otherwise suppress. `--retry-failed` retries files whose parse or read failed earlier, once, even if they are unchanged. The command is model-free and exits 0 on success, 2 on a config error, and 1 on a runtime error. `SIGINT`/`SIGTERM` exit 130/143.
+- **Progressive 2-stage initial indexing**: on a fresh workspace with `sparse+bm25` or `full` hardware, `autorag refresh` (and `autorag index rebuild`) commits Stage 1 (`bm25-only`, single-parse) first so queries work immediately, then upgrades MinSync to the hardware tier (`sparse+bm25` or `full`) in Stage 2 without re-parsing documents.
+  - `--background-upgrade` returns immediately after Stage 1 (`bm25-only`) and runs the Stage 2 `minsync` ML upgrade in a detached background process (logged to `<workspace>/.autorag/upgrade.log`).
+  - `--no-progressive` skips Stage 1 and builds directly at the target hardware tier.
+  - `--tier <bm25-only|sparse+bm25|full>` overrides the MinSync tier for a single run.
+- `--force` re-indexes even when the mirror looks unchanged, and also lets the mass-deletion valve delete what it would otherwise suppress. `--retry-failed` retries files whose parse or read failed earlier, once, even if they are unchanged. The command is model-free and exits 0 on success, 2 on a config error, and 1 on a runtime error. `SIGINT`/`SIGTERM` exit 130/143.
 
 ## Searching while a refresh runs
 

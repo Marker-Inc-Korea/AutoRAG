@@ -85,6 +85,9 @@ function refreshEnvelope(result: AutoRAGRefreshResult) {
 		}));
 	}
 	if (result.lightfind !== undefined) envelope.lightfind = result.lightfind;
+	if (result.tier !== undefined) envelope.tier = result.tier;
+	if (result.staged !== undefined) envelope.staged = result.staged;
+	if (result.pendingUpgradeTier !== undefined) envelope.pendingUpgradeTier = result.pendingUpgradeTier;
 	return envelope;
 }
 
@@ -98,6 +101,9 @@ function renderRefreshHuman(result: AutoRAGRefreshResult, debug: boolean): strin
 	);
 	if (result.minsync !== undefined) {
 		const parts = [`ok=${result.minsync.ok}`, `synced=${result.minsync.synced}`];
+		if (result.tier !== undefined) parts.push(`tier=${result.tier}`);
+		if (result.staged === true) parts.push("staged=true");
+		if (result.pendingUpgradeTier !== undefined) parts.push(`pendingUpgrade=${result.pendingUpgradeTier}`);
 		if (result.minsync.filesSkippedCount !== undefined) parts.push(`skipped=${result.minsync.filesSkippedCount}`);
 		if (result.minsync.reason !== undefined) {
 			parts.push(`reason=${result.minsync.reason}`);

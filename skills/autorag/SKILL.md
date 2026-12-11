@@ -36,11 +36,14 @@ autorag health --json
 ### Duplicate-file review
 
 Use `autorag duplicates` when the user asks to find duplicate files, choose
-likely latest copies, or reduce corpus/index space. The command and the
+likely latest copies, or reduce corpus/index space. When a workspace already has
+parsed mirrors, `autorag duplicates` scans them via `dupey scan-mirrors` without
+re-parsing source documents; pass `--raw` for a raw directory scan or
+`--images-only` for image duplicate detection. The command and the
 `scan_duplicate_documents` Agent tool are read-only and never delete or move
-source files. Exact means dupey's canonical extracted-text hash matches;
-near/contains families require human review. Exact duplicate exclusion during
-refresh is enabled by default and can be disabled with
+source files. Exact means canonical text or byte SHA-256 hash matches;
+near/contains families require human review. Single-parse exact duplicate
+exclusion during refresh is enabled by default and can be disabled with
 `"excludeExactDuplicates": false` in `config.json`.
 
 ### Converting files
