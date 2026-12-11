@@ -10,7 +10,6 @@ on:
       - main
     paths:
       - "docs/**"
-      - "legacy/docs/**"
       - "scripts/docs/**"
       - "src/cli/**"
       - "src/mcp/**"
@@ -19,7 +18,6 @@ on:
   pull_request:
     paths:
       - "docs/**"
-      - "legacy/docs/**"
       - "scripts/docs/**"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
@@ -51,26 +49,8 @@ jobs:
         working-directory: docs
         run: bun run build
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-
-      - name: Build the legacy Sphinx docs
-        working-directory: legacy
-        run: |
-          uv python install 3.10
-          uv venv
-          uv pip install -r docs/requirements.txt
-          uv run sphinx-build -b html docs/source docs/build/html
-
       - name: Assemble the site
-        run: |
-          mkdir -p docs/.vitepress/dist/legacy
-          cp -R legacy/docs/build/html/. docs/.vitepress/dist/legacy/
-          rm -f docs/.vitepress/dist/legacy/CNAME
-          # Old marker-inc-korea.github.io/AutoRAG/<page>.html links keep working: a stub at the old path sends the
-          # reader to the same page under /legacy/.
-          node scripts/docs/legacy-redirects.mjs legacy/docs/build/html docs/.vitepress/dist
-          touch docs/.vitepress/dist/.nojekyll
+        run: touch docs/.vitepress/dist/.nojekyll
 
       - uses: actions/upload-pages-artifact@v5
         with:

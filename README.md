@@ -45,9 +45,9 @@
 
 > [!IMPORTANT]
 > **Looking for the original AutoRAG (RAG AutoML / pipeline optimization tool)?**
-> This repository now hosts **AutoRAG 2.0**, a complete reimagining of AutoRAG as a personal librarian agent and agentic RAG harness. The original Python-based AutoRAG — the RAG AutoML tool for automatically finding an optimal RAG pipeline for your data — now lives in the [`legacy/`](legacy/) directory of this repository.
+> This repository now hosts **AutoRAG 2.0**, a complete reimagining of AutoRAG as a personal librarian agent and agentic RAG harness. The original Python-based AutoRAG — the RAG AutoML tool for automatically finding an optimal RAG pipeline for your data — has moved to its own standalone repository: [**Marker-Inc-Korea/AutoRAG-legacy**](https://github.com/Marker-Inc-Korea/AutoRAG-legacy).
 >
-> **The legacy AutoRAG is NOT abandoned.** It continues to be maintained (bug fixes, dependency updates, and PyPI releases via `pip install AutoRAG`) in maintenance mode. Existing users can keep using it exactly as before — see the [legacy README](legacy/README.md) for its documentation, and file issues in this repository as usual. New feature development is focused on AutoRAG Agent (2.0).
+> **The legacy AutoRAG is NOT abandoned.** It continues to be maintained (bug fixes, dependency updates, and PyPI releases via `pip install AutoRAG`) in [**AutoRAG-legacy**](https://github.com/Marker-Inc-Korea/AutoRAG-legacy). Existing users can keep using it exactly as before — see the [AutoRAG-legacy README](https://github.com/Marker-Inc-Korea/AutoRAG-legacy#readme) for its documentation, and file legacy issues in [Marker-Inc-Korea/AutoRAG-legacy/issues](https://github.com/Marker-Inc-Korea/AutoRAG-legacy/issues). New feature development is focused on AutoRAG Agent (2.0).
 
 ---
 
@@ -223,7 +223,7 @@ Visit the [AutoRAG MCP server listing on Glama](https://glama.ai/mcp/servers/Mar
 - **Architecture:** [how it works](docs/contributing/architecture.md) · [indexing options](docs/indexing/overview.md) · [retrieval methods](docs/retrieval/overview.md) · [Jev decisions](docs/retrieval/jev.md) · [retrieval memory](docs/retrieval/memory.md) · [learning to rank](docs/retrieval/learning-to-rank.md) · [permissions](docs/agents/permissions.md) · [sending messages](docs/agents/messaging.md)
 - **Reference:** [CLI commands](docs/reference/cli.md) · [configuration](docs/reference/configuration.md) · [TypeScript API](docs/reference/typescript-api.md) · [MCP and Lite](docs/agents/mcp-server.md) · [datasources](docs/datasources/overview.md) · [hosted Dazzi Models](docs/guide/models.md) · [troubleshooting](docs/guide/troubleshooting.md)
 - **Connect:** [Telegram](docs/agents/telegram.md) · [WhatsApp](docs/agents/whatsapp.md) · [Discord](docs/agents/discord.md) · [all messengers](docs/agents/messengers.md)
-- **Why in-place federation:** [competitive landscape](docs/contributing/design-notes.md) · **Supply chain:** [SBOM and audits](docs/contributing/supply-chain.md) · **Legacy AutoML:** [legacy/](legacy/README.md)
+- **Why in-place federation:** [competitive landscape](docs/contributing/design-notes.md) · **Supply chain:** [SBOM and audits](docs/contributing/supply-chain.md) · **Legacy AutoML:** [Marker-Inc-Korea/AutoRAG-legacy](https://github.com/Marker-Inc-Korea/AutoRAG-legacy)
 
 ## Community
 
@@ -235,4 +235,4 @@ Built on [Pi](https://github.com/earendil-works/pi-mono), [MinSync](https://gith
 
 ## License
 
-AutoRAG Agent is [Apache-2.0](LICENSE); legacy `legacy/` is [Apache-2.0](legacy/LICENSE). Third-party notices: [`NOTICE`](NOTICE), [details](docs/contributing/supply-chain.md#licenses-and-notices).
+AutoRAG Agent is [Apache-2.0](LICENSE); the standalone legacy repository [AutoRAG-legacy](https://github.com/Marker-Inc-Korea/AutoRAG-legacy) is also [Apache-2.0](https://github.com/Marker-Inc-Korea/AutoRAG-legacy/blob/main/LICENSE). Third-party notices: [`NOTICE`](NOTICE), [details](docs/contributing/supply-chain.md#licenses-and-notices).

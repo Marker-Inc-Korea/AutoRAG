@@ -5,8 +5,8 @@ title: "[BUG] "
 labels: ["bug", "AutoRAG-2.0"]
 ---
 
-For defects in the legacy Python AutoRAG pipeline (the `legacy/` directory), use the
-[legacy Python bug report](./legacy-bug-report.md) instead.
+For defects in the legacy Python AutoRAG pipeline (RAG AutoML), please open an issue in
+[Marker-Inc-Korea/AutoRAG-legacy](https://github.com/Marker-Inc-Korea/AutoRAG-legacy/issues) instead.
 
 ## Summary
 
