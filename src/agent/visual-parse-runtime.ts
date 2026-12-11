@@ -83,6 +83,7 @@ export interface VisualParseAgentOptions {
 	readonly ocr?: VisualParseOcrAgentConfig | false;
 	readonly ocrExtractor?: VisualPageExtractor;
 	readonly renderer?: PageRenderer;
+	readonly embeddedImages?: boolean;
 	readonly maxPagesPerFile?: number;
 	readonly maxWidthPx?: number;
 	readonly concurrency?: number;
@@ -385,6 +386,7 @@ export async function resolveVisualParseSyncOptions(input: {
 		createDefaultPageRenderer({
 			maxPagesPerFile: visualParse.maxPagesPerFile,
 			maxWidthPx: visualParse.maxWidthPx,
+			embeddedImages: visualParse.embeddedImages,
 		});
 
 	return {

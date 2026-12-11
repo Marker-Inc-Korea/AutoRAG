@@ -135,11 +135,18 @@ function extractAssistantText(message: AssistantMessage): string {
 	if (message.stopReason === "error") {
 		throw new Error(message.errorMessage ?? "VLM visual extraction failed");
 	}
-	return message.content
+	if (message.stopReason === "aborted") {
+		throw new Error(message.errorMessage ?? "VLM visual extraction was aborted");
+	}
+	const text = message.content
 		.filter((block): block is { type: "text"; text: string } => block.type === "text")
 		.map((block) => block.text)
 		.join("\n")
 		.trim();
+	if (text.length === 0 && message.stopReason === "length") {
+		throw new Error("VLM visual extraction reached its output token limit before returning any text");
+	}
+	return text;
 }
 
 function buildVlmUserText(input: VisualExtractInput): string {

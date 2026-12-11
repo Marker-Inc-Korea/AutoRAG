@@ -170,6 +170,7 @@ export type ParsedMirrorDiagnosticCode =
 	| "cloud-evict-failed"
 	| "cloud-fingerprint-failed"
 	| "visual-render-failed"
+	| "visual-render-warning"
 	| "visual-gate-failed"
 	| "visual-extract-failed";
 
