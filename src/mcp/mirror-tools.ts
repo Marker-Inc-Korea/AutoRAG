@@ -3,12 +3,14 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	createParsedMirrorMapper,
 	type MirrorFileMapping,
+	readChangedSource,
 	runMirrorGrep,
 	shouldPreferMirrorForRead,
 } from "../agent/parsed-mirror-tools.ts";
 import type { AutoRAGLite } from "../core.ts";
 import { isPathInside } from "../filesystem/cloud-placeholder.ts";
 import { MINSYNC_VISUAL_SUFFIX, minSyncWorkspaceRoot } from "../minsync/paths.ts";
+import { locateLines } from "../retrieval/chunk-location.ts";
 import { buildRetrievalScopeBindings, resolveRetrievalScope } from "../retrieval/scope.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
 
@@ -391,6 +393,9 @@ export async function executeMcpGrep(
 		resolvedPath = check.path;
 	}
 
+	const changedSources = lite.getChangedSources();
+	changedSources.reload();
+
 	const target = mapper.toMirrorTarget(resolvedPath);
 	if (target === undefined) {
 		const displayPath = resolvedPath ?? lite.config.workspacePath;
@@ -415,6 +420,7 @@ export async function executeMcpGrep(
 		limit: params.limit ?? DEFAULT_MCP_GREP_LIMIT,
 		maxMatchesPerFile: params.maxMatchesPerFile ?? DEFAULT_MCP_GREP_MAX_PER_FILE,
 		...(signal !== undefined ? { signal } : {}),
+		changedSources,
 	});
 
 	const filteredSources =
@@ -481,6 +487,7 @@ export type McpReadResponse =
 			readonly pageEnd?: number;
 			readonly section?: string;
 			readonly stale: boolean;
+			readonly sourceChange?: "reread";
 			readonly hasVisualMirror: boolean;
 			readonly content: string;
 	  }
@@ -543,7 +550,11 @@ function sliceNumberedLines(
 	};
 }
 
-export function executeMcpRead(lite: AutoRAGLite, params: McpReadParams): McpReadResponse {
+export async function executeMcpRead(
+	lite: AutoRAGLite,
+	params: McpReadParams,
+	signal?: AbortSignal,
+): Promise<McpReadResponse> {
 	const searchPaths = lite.config.searchPaths;
 	const excludePaths = lite.config.excludePaths ?? [];
 	const resolved = resolveConfiguredSourcePath(params.path, lite.config.workspacePath, searchPaths, excludePaths);
@@ -588,11 +599,19 @@ export function executeMcpRead(lite: AutoRAGLite, params: McpReadParams): McpRea
 	}
 
 	if (mapping !== undefined) {
-		const text = readFileSync(mapping.mirrorPath, "utf8");
+		const changedSources = lite.getChangedSources();
+		const recorded = changedSources.forVirtualPath(mapping.virtualPath);
+		if (recorded === undefined || changedSources.reader.changed(recorded)) changedSources.reload();
+		const currentSource = await readChangedSource(changedSources, mapping.virtualPath, signal);
+		const text = currentSource?.markdown ?? readFileSync(mapping.mirrorPath, "utf8");
 		const allLines = text.length === 0 ? [] : text.split(/\r?\n/);
 		const sliced = sliceNumberedLines(allLines, offset, limit);
 		const loc =
-			sliced.lineStart > 0 ? mapper.locateLine(mapping.mirrorPath, sliced.lineStart, sliced.lineEnd) : undefined;
+			sliced.lineStart <= 0
+				? undefined
+				: currentSource !== undefined
+					? locateLines(currentSource.lines, sliced.lineStart, sliced.lineEnd, currentSource.pages)
+					: mapper.locateLine(mapping.mirrorPath, sliced.lineStart, sliced.lineEnd);
 		return {
 			ok: true,
 			source: mapping.sourcePath,
@@ -606,7 +625,8 @@ export function executeMcpRead(lite: AutoRAGLite, params: McpReadParams): McpRea
 			...(loc?.pageStart !== undefined ? { pageStart: loc.pageStart } : {}),
 			...(loc?.pageEnd !== undefined ? { pageEnd: loc.pageEnd } : {}),
 			...(loc?.section !== undefined ? { section: loc.section } : {}),
-			stale: mapping.stale,
+			stale: currentSource === undefined && mapping.stale,
+			...(currentSource !== undefined ? { sourceChange: "reread" as const } : {}),
 			hasVisualMirror: mapping.visualMirrorPath !== undefined,
 			content: sliced.content,
 		};

@@ -34,14 +34,23 @@ import {
 } from "../../src/minsync/index.ts";
 import type { MinSyncEmbedderConfig } from "../../src/minsync/types.ts";
 import { MINSYNC_MIN_VERSION } from "../../src/minsync/version.ts";
+import { createChangedSourceReader } from "../../src/mirror/changed-source.ts";
 import type { ParsedMirrorEntry } from "../../src/mirror/index-store.ts";
 import { writePagesSidecar } from "../../src/mirror/pages-sidecar.ts";
 import { parsedOutputPath } from "../../src/mirror/paths.ts";
+import { createDefaultParserRegistry } from "../../src/parser/defaults.ts";
 import type { ParsedPages } from "../../src/parser/pages.ts";
+import { normalizeMarkdown } from "../../src/parser/text.ts";
 import { RetrievalEngine } from "../../src/retrieval/engine.ts";
 import { ParallelRetriever } from "../../src/retrieval/merger.ts";
 import { RecordCut } from "../../src/retrieval/record-cut.ts";
-import type { RetrievalFallbackEvent, RetrievalSourceMissingEvent } from "../../src/retrieval/types.ts";
+import type {
+	RetrievalFallbackEvent,
+	RetrievalSourceChangedEvent,
+	RetrievalSourceMissingEvent,
+} from "../../src/retrieval/types.ts";
+import { createDocxFixture } from "../fixtures/document-formats.ts";
+import { createMultiPagePdfBuffer } from "../fixtures/minimal-pdf.ts";
 import { fakeMinSyncStageSimulatorPath } from "../helpers/fake-minsync.ts";
 import { seedMinSyncStage } from "../helpers/seed-minsync-stage.ts";
 
@@ -73,7 +82,7 @@ beforeEach(async () => {
 				sourcePath: join(source, "policy.txt"),
 				outputPath: parsedOutput,
 				parserName: "plain-text",
-				sourceMtimeNs: 1,
+				sourceMtimeNs: 1_000_000,
 				sourceSizeBytes: 18,
 				updatedAt: "2026-01-01T00:00:00.000Z",
 			},
@@ -346,7 +355,7 @@ describe("MinSyncVectorMethod", () => {
 					sourcePath: join(source, "guide.txt"),
 					outputPath: guideOutput,
 					parserName: "plain-text",
-					sourceMtimeNs: 1,
+					sourceMtimeNs: 1_000_000,
 					sourceSizeBytes: 17,
 					updatedAt: "2026-01-01T00:00:00.000Z",
 				},
@@ -355,7 +364,7 @@ describe("MinSyncVectorMethod", () => {
 					sourcePath: join(source, "policy.txt"),
 					outputPath: parsedOutput,
 					parserName: "plain-text",
-					sourceMtimeNs: 1,
+					sourceMtimeNs: 1_000_000,
 					sourceSizeBytes: 18,
 					updatedAt: "2026-01-01T00:00:00.000Z",
 				},
@@ -383,7 +392,7 @@ describe("MinSyncVectorMethod", () => {
 					sourcePath: join(source, "guide.txt"),
 					outputPath: guideOutput,
 					parserName: "plain-text",
-					sourceMtimeNs: 1,
+					sourceMtimeNs: 1_000_000,
 					sourceSizeBytes: 17,
 					updatedAt: "2026-01-01T00:00:00.000Z",
 				},
@@ -392,7 +401,7 @@ describe("MinSyncVectorMethod", () => {
 					sourcePath: join(source, "policy.txt"),
 					outputPath: parsedOutput,
 					parserName: "plain-text",
-					sourceMtimeNs: 2,
+					sourceMtimeNs: 2_000_000,
 					sourceSizeBytes: 18,
 					updatedAt: "2026-01-02T00:00:00.000Z",
 				},
@@ -419,7 +428,7 @@ describe("MinSyncVectorMethod", () => {
 					sourcePath: join(source, "archive.txt"),
 					outputPath: archiveOutput,
 					parserName: "plain-text",
-					sourceMtimeNs: 1,
+					sourceMtimeNs: 1_000_000,
 					sourceSizeBytes: 19,
 					updatedAt: "2026-01-01T00:00:00.000Z",
 				},
@@ -428,7 +437,7 @@ describe("MinSyncVectorMethod", () => {
 					sourcePath: join(source, "policy.txt"),
 					outputPath: parsedOutput,
 					parserName: "plain-text",
-					sourceMtimeNs: 1,
+					sourceMtimeNs: 1_000_000,
 					sourceSizeBytes: 18,
 					updatedAt: "2026-01-01T00:00:00.000Z",
 				},
@@ -456,7 +465,7 @@ describe("MinSyncVectorMethod", () => {
 					sourcePath: join(source, "notice.txt"),
 					outputPath: noticeOutput,
 					parserName: "plain-text",
-					sourceMtimeNs: 2,
+					sourceMtimeNs: 2_000_000,
 					sourceSizeBytes: 18,
 					updatedAt: "2026-01-02T00:00:00.000Z",
 				},
@@ -465,7 +474,7 @@ describe("MinSyncVectorMethod", () => {
 					sourcePath: join(source, "policy.txt"),
 					outputPath: parsedOutput,
 					parserName: "plain-text",
-					sourceMtimeNs: 1,
+					sourceMtimeNs: 1_000_000,
 					sourceSizeBytes: 18,
 					updatedAt: "2026-01-01T00:00:00.000Z",
 				},
@@ -504,7 +513,7 @@ describe("MinSyncVectorMethod", () => {
 					sourcePath: join(source, "policy.txt"),
 					outputPath: parsedOutput,
 					parserName: "plain-text",
-					sourceMtimeNs: 1,
+					sourceMtimeNs: 1_000_000,
 					sourceSizeBytes: 18,
 					updatedAt: "2026-01-01T00:00:00.000Z",
 				},
@@ -513,7 +522,7 @@ describe("MinSyncVectorMethod", () => {
 					sourcePath: join(source, "receipt #2832-1476.txt"),
 					outputPath: receiptOutput,
 					parserName: "plain-text",
-					sourceMtimeNs: 1,
+					sourceMtimeNs: 1_000_000,
 					sourceSizeBytes: 18,
 					updatedAt: "2026-01-01T00:00:00.000Z",
 				},
@@ -524,7 +533,7 @@ describe("MinSyncVectorMethod", () => {
 								sourcePath: join(source, "what ? query.txt"),
 								outputPath: queryOutput,
 								parserName: "plain-text",
-								sourceMtimeNs: 1,
+								sourceMtimeNs: 1_000_000,
 								sourceSizeBytes: 25,
 								updatedAt: "2026-01-01T00:00:00.000Z",
 							},
@@ -725,7 +734,7 @@ describe("MinSyncVectorMethod", () => {
 						sourcePath: join(source, "policy.txt"),
 						outputPath: parsedOutput,
 						parserName: "kordoc",
-						sourceMtimeNs: 2,
+						sourceMtimeNs: 2_000_000,
 						sourceSizeBytes: 18,
 						updatedAt: "2026-01-02T00:00:00.000Z",
 					},
@@ -770,7 +779,7 @@ describe("MinSyncVectorMethod", () => {
 						sourcePath: join(source, "policy.txt"),
 						outputPath: parsedOutput,
 						parserName: "kordoc",
-						sourceMtimeNs: 2,
+						sourceMtimeNs: 2_000_000,
 						sourceSizeBytes: 18,
 						updatedAt: "2026-01-02T00:00:00.000Z",
 					},
@@ -804,7 +813,7 @@ describe("MinSyncVectorMethod", () => {
 						sourcePath: join(source, "policy.txt"),
 						outputPath: parsedOutput,
 						parserName: "plain-text",
-						sourceMtimeNs: 2,
+						sourceMtimeNs: 2_000_000,
 						sourceSizeBytes: 18,
 						updatedAt: "2026-01-02T00:00:00.000Z",
 					},
@@ -838,7 +847,7 @@ describe("MinSyncVectorMethod", () => {
 				sourcePath: join(source, name),
 				outputPath: stub(name),
 				parserName,
-				sourceMtimeNs: 2,
+				sourceMtimeNs: 2_000_000,
 				sourceSizeBytes: 16,
 				updatedAt: "2026-01-02T00:00:00.000Z",
 			});
@@ -945,7 +954,7 @@ describe("MinSyncVectorMethod", () => {
 						sourcePath: join(source, "policy.txt"),
 						outputPath: parsedOutput,
 						parserName: "kordoc",
-						sourceMtimeNs: 2,
+						sourceMtimeNs: 2_000_000,
 						sourceSizeBytes: 18,
 						updatedAt: "2026-01-02T00:00:00.000Z",
 					},
@@ -980,7 +989,7 @@ describe("MinSyncVectorMethod", () => {
 					sourcePath: join(source, "policy.txt"),
 					outputPath: parsedOutput,
 					parserName: "plain-text",
-					sourceMtimeNs: 2,
+					sourceMtimeNs: 2_000_000,
 					sourceSizeBytes: 18,
 					updatedAt: "2026-01-02T00:00:00.000Z",
 				},
@@ -1055,7 +1064,7 @@ describe("MinSyncVectorMethod", () => {
 				sourcePath,
 				outputPath,
 				parserName: "plain-text",
-				sourceMtimeNs: 1,
+				sourceMtimeNs: 1_000_000,
 				sourceSizeBytes: 18,
 				updatedAt: "2026-01-01T00:00:00.000Z",
 			});
@@ -1138,7 +1147,7 @@ describe("MinSyncVectorMethod", () => {
 							sourcePath: join(locked, "secret.txt"),
 							outputPath: parsedOutput,
 							parserName: "plain-text",
-							sourceMtimeNs: 1,
+							sourceMtimeNs: 1_000_000,
 							sourceSizeBytes: 2,
 							updatedAt: "2026-01-01T00:00:00.000Z",
 						},
@@ -3114,5 +3123,323 @@ describe("MinSync version floor", () => {
 		process.env.PATH = dirname(custom);
 
 		await expect(resolveMinSyncBinary({ root, install: false })).resolves.toBe(custom);
+	});
+});
+
+describe("hits whose source file changed since the index", () => {
+	const INDEXED = ["# Launch plan", "- Launch date is December 23.", "- Owner: Kim", "", "## Notes", "- Budget 120"];
+	let planSource: string;
+	let planOutput: string;
+
+	const indexedEntry = (
+		virtualPath: string,
+		sourcePath: string,
+		outputPath: string,
+		parserName = "plain-text",
+	): ParsedMirrorEntry => {
+		const info = statSync(sourcePath, { bigint: true });
+		return {
+			virtualPath,
+			sourcePath,
+			outputPath,
+			parserName,
+			sourceMtimeNs: Number(info.mtimeNs),
+			sourceSizeBytes: Number(info.size),
+			updatedAt: "2026-01-01T00:00:00.000Z",
+		};
+	};
+
+	const rewriteSource = (lines: readonly string[]): void => {
+		writeFileSync(planSource, `${lines.join("\n")}\n`);
+		const later = new Date(Date.now() + 5_000);
+		utimesSync(planSource, later, later);
+	};
+
+	const planMethod = (): MinSyncVectorMethod =>
+		new MinSyncVectorMethod({ binaryPath: minsyncBinary, root, workspacePath: minsyncWorkspace });
+
+	beforeEach(async () => {
+		planSource = join(source, "plan.md");
+		planOutput = parsedOutputPath(root, "/docs/plan.md");
+		writeFileSync(planSource, `${INDEXED.join("\n")}\n`);
+		writeFileSync(planOutput, `${INDEXED.join("\n")}\n`);
+		await seedMinSyncStage(root, {
+			version: 1,
+			entries: { "/docs/plan.md": indexedEntry("/docs/plan.md", planSource, planOutput) },
+		});
+		writeFakeMinSync(
+			JSON.stringify({
+				results: [
+					{
+						path: planOutput,
+						score: 0.9,
+						doc_id: "plan-1",
+						heading_path: "files/docs/plan.md.md",
+						text: "files/docs/plan.md.md\n# Launch plan\n- Launch date is December 23.\n- Owner: Kim",
+					},
+					{ path: planOutput, score: 0.5, doc_id: "plan-2", text: "## Notes\n- Budget 120" },
+				],
+			}),
+		);
+	});
+
+	it("leaves hits alone while the source matches the index", async () => {
+		const events: RetrievalSourceChangedEvent[] = [];
+
+		const results = await planMethod().retrieve("launch", {
+			topK: 2,
+			onSourceChanged: (event) => events.push(event),
+		});
+
+		expect(results.map((result) => result.metadata.sourceChange)).toEqual([undefined, undefined]);
+		expect(events).toEqual([]);
+	});
+
+	it("re-reads the passage of a changed text source and measures its lines on the current file", async () => {
+		rewriteSource([
+			"Updated on December 10.",
+			"",
+			...INDEXED.map((line) => line.replace("December 23", "December 30")),
+		]);
+		const events: RetrievalSourceChangedEvent[] = [];
+
+		const results = await planMethod().retrieve("launch", {
+			topK: 2,
+			onSourceChanged: (event) => events.push(event),
+		});
+
+		const [edited, untouched] = results;
+		expect(edited?.content).toBe("files/docs/plan.md.md\n# Launch plan\n- Launch date is December 30.\n- Owner: Kim");
+		expect(edited?.metadata).toMatchObject({
+			sourceChange: "reread",
+			lineNumber: 3,
+			lineEnd: 5,
+			section: "Launch plan",
+			sourceMtimeMs: Math.floor(Number(statSync(planSource, { bigint: true }).mtimeNs) / 1_000_000),
+		});
+		expect(untouched?.content).toBe("## Notes\n- Budget 120");
+		expect(untouched?.metadata).toMatchObject({
+			sourceChange: "unchanged",
+			lineNumber: 7,
+			lineEnd: 8,
+			section: "Notes",
+		});
+		expect(events).toHaveLength(1);
+		expect(events[0]?.changed.map((entry) => [entry.virtualPath, entry.outcome])).toEqual([
+			["/docs/plan.md", "reread"],
+			["/docs/plan.md", "unchanged"],
+		]);
+	});
+
+	it("drops a hit whose passage is no longer in the source", async () => {
+		rewriteSource(INDEXED.slice(0, 3));
+		const events: RetrievalSourceChangedEvent[] = [];
+
+		const results = await planMethod().retrieve("launch", {
+			topK: 2,
+			onSourceChanged: (event) => events.push(event),
+		});
+
+		expect(results.map((result) => result.metadata.minsyncChunkId)).toEqual(["minsync:/docs/plan.md:plan-1"]);
+		expect(events[0]?.changed.map((entry) => entry.outcome)).toEqual(["unchanged", "removed"]);
+	});
+
+	it("keeps the indexed text and marks the hit for a source under a cloud root", async () => {
+		rewriteSource(INDEXED.map((line) => line.replace("December 23", "December 30")));
+		const method = new MinSyncVectorMethod({
+			binaryPath: minsyncBinary,
+			root,
+			workspacePath: minsyncWorkspace,
+			changedSources: createChangedSourceReader({
+				cloudRoots: async () => [{ path: source, kind: "file-provider" }],
+			}),
+		});
+		const events: RetrievalSourceChangedEvent[] = [];
+
+		const results = await method.retrieve("launch", { topK: 1, onSourceChanged: (event) => events.push(event) });
+
+		expect(results[0]?.content).toBe(
+			"files/docs/plan.md.md\n# Launch plan\n- Launch date is December 23.\n- Owner: Kim",
+		);
+		expect(results[0]?.metadata).toMatchObject({ sourceChange: "kept", lineNumber: 1, lineEnd: 3 });
+		expect(events[0]?.changed).toEqual([
+			{
+				virtualPath: "/docs/plan.md",
+				sourcePath: realpathSync(planSource),
+				outcome: "kept",
+				reason: "cloud-source",
+			},
+		]);
+	});
+
+	it("keeps the indexed text when the lines now in the passage's place are too long to stand in for it", async () => {
+		const replacement = Array.from({ length: 400 }, (_, index) => `- Rewritten clause ${index} of the launch plan.`);
+		rewriteSource([...replacement, "", "## Notes", "- Budget 120"]);
+		const events: RetrievalSourceChangedEvent[] = [];
+
+		const results = await planMethod().retrieve("launch", {
+			topK: 1,
+			onSourceChanged: (event) => events.push(event),
+		});
+
+		expect(results[0]?.content).toBe(
+			"files/docs/plan.md.md\n# Launch plan\n- Launch date is December 23.\n- Owner: Kim",
+		);
+		expect(results[0]?.metadata.sourceChange).toBe("kept");
+		expect(events[0]?.changed.map((entry) => [entry.outcome, entry.reason])).toEqual([["kept", "unlocated"]]);
+	});
+
+	it("keeps the indexed text when the source was indexed by a different parser", async () => {
+		await seedMinSyncStage(root, {
+			version: 1,
+			entries: { "/docs/plan.md": indexedEntry("/docs/plan.md", planSource, planOutput, "kordoc") },
+		});
+		rewriteSource(INDEXED.map((line) => line.replace("December 23", "December 30")));
+		const events: RetrievalSourceChangedEvent[] = [];
+
+		const results = await planMethod().retrieve("launch", {
+			topK: 1,
+			onSourceChanged: (event) => events.push(event),
+		});
+
+		expect(results[0]?.metadata.sourceChange).toBe("kept");
+		expect(events[0]?.changed.map((entry) => entry.reason)).toEqual(["parser-changed"]);
+	});
+
+	describe("document formats", () => {
+		const parseMirror = async (virtualPath: string, sourcePath: string, outputPath: string): Promise<string> => {
+			const parser = createDefaultParserRegistry().getForVirtualPath(virtualPath);
+			if (parser === undefined) throw new Error(`no parser for ${virtualPath}`);
+			const parsed = await parser.parse({ virtualPath, sourcePath, bytes: readFileSync(sourcePath) });
+			const markdown = normalizeMarkdown(parsed.markdown);
+			writeFileSync(outputPath, markdown);
+			writePagesSidecar(outputPath, markdown, parsed.pages);
+			return markdown;
+		};
+
+		const indexDocument = async (name: string, parserName: string, bytes: Uint8Array, marker: string) => {
+			const sourcePath = join(source, name);
+			const virtualPath = `/docs/${name}`;
+			const outputPath = parsedOutputPath(root, virtualPath);
+			writeFileSync(sourcePath, bytes);
+			const markdown = await parseMirror(virtualPath, sourcePath, outputPath);
+			await seedMinSyncStage(root, {
+				version: 1,
+				entries: { [virtualPath]: indexedEntry(virtualPath, sourcePath, outputPath, parserName) },
+			});
+			const text = markdown.split("\n").find((line) => line.includes(marker));
+			if (text === undefined) throw new Error(`${marker} is not in the parsed ${name}`);
+			writeFakeMinSync(JSON.stringify({ results: [{ path: outputPath, score: 0.9, doc_id: "doc-1", text }] }));
+			return { sourcePath, outputPath, text };
+		};
+
+		const edit = (sourcePath: string, bytes: Uint8Array): void => {
+			writeFileSync(sourcePath, bytes);
+			const later = new Date(Date.now() + 5_000);
+			utimesSync(sourcePath, later, later);
+		};
+
+		it("replaces the hit of an edited DOCX with the passage parsed from the current file", async () => {
+			const { sourcePath, outputPath } = await indexDocument(
+				"sla.docx",
+				"kordoc",
+				await createDocxFixture("Escalation ticket code SLA-4409-OPS"),
+				"SLA-4409-OPS",
+			);
+			const mirrorBefore = readFileSync(outputPath, "utf8");
+			edit(sourcePath, await createDocxFixture("Escalation ticket code SLA-7755-OPS"));
+			const events: RetrievalSourceChangedEvent[] = [];
+
+			const results = await planMethod().retrieve("escalation", {
+				topK: 1,
+				onSourceChanged: (event) => events.push(event),
+			});
+
+			expect(results[0]?.content).toContain("SLA-7755-OPS");
+			expect(results[0]?.content).not.toContain("SLA-4409-OPS");
+			expect(results[0]?.metadata.sourceChange).toBe("reread");
+			expect(events[0]?.changed.map((entry) => entry.outcome)).toEqual(["reread"]);
+			expect(readFileSync(outputPath, "utf8")).toBe(mirrorBefore);
+		});
+
+		it("keeps an edited spreadsheet row hit to that row when a row is inserted above it", async () => {
+			const rows = Array.from({ length: 12 }, (_, row) => `Staff ${row + 1},Team ${(row % 3) + 1}`);
+			const { sourcePath } = await indexDocument(
+				"staff.csv",
+				"csv",
+				Buffer.from(["name,team", ...rows].join("\n")),
+				"Staff 9",
+			);
+			edit(sourcePath, Buffer.from(["name,team", "New hire,Team 9", ...rows].join("\n")));
+
+			const results = await planMethod().retrieve("staff", { topK: 1 });
+
+			expect(results[0]?.metadata.sourceChange).toBe("reread");
+			expect(results[0]?.content.split("\n")).toHaveLength(1);
+			expect(results[0]?.content).toContain("Staff 9");
+			expect(results[0]?.metadata.lineNumber).toBe(results[0]?.metadata.lineEnd);
+		});
+
+		it("recomputes the page of a PDF passage when a page is added before it", async () => {
+			const { sourcePath } = await indexDocument(
+				"policy.pdf",
+				"kordoc",
+				createMultiPagePdfBuffer([["Refund Policy Overview"], ["Exception Code REF-7721-DIRECTOR"]]),
+				"REF-7721-DIRECTOR",
+			);
+			const before = await planMethod().retrieve("exception", { topK: 1 });
+			edit(
+				sourcePath,
+				createMultiPagePdfBuffer([
+					["Refund Policy Overview"],
+					["Notice added in December"],
+					["Exception Code REF-7721-DIRECTOR"],
+				]),
+			);
+
+			const after = await planMethod().retrieve("exception", { topK: 1 });
+
+			expect(before[0]?.metadata).toMatchObject({ pageStart: 2, pageEnd: 2 });
+			expect(after[0]?.metadata).toMatchObject({ sourceChange: "unchanged", pageStart: 3, pageEnd: 3 });
+		});
+
+		it("keeps the mirror text of a document while OCR is enabled and says why", async () => {
+			const { sourcePath } = await indexDocument(
+				"sla.docx",
+				"kordoc",
+				await createDocxFixture("Escalation ticket code SLA-4409-OPS"),
+				"SLA-4409-OPS",
+			);
+			edit(sourcePath, await createDocxFixture("Escalation ticket code SLA-7755-OPS"));
+			const changedSources = createChangedSourceReader({
+				registry: createDefaultParserRegistry({ ocr: { enabled: true } }),
+			});
+			const events: RetrievalSourceChangedEvent[] = [];
+
+			const results = await new MinSyncVectorMethod({
+				binaryPath: minsyncBinary,
+				root,
+				workspacePath: minsyncWorkspace,
+				changedSources,
+			}).retrieve("escalation", { topK: 1, onSourceChanged: (event) => events.push(event) });
+
+			expect(results[0]?.content).toContain("SLA-4409-OPS");
+			expect(results[0]?.metadata.sourceChange).toBe("kept");
+			expect(events[0]?.changed.map((entry) => [entry.outcome, entry.reason])).toEqual([["kept", "not-rereadable"]]);
+		});
+	});
+
+	it("reports one retrieval-source-changed diagnostic through the shared retriever", async () => {
+		rewriteSource(INDEXED.map((line) => line.replace("December 23", "December 30")));
+
+		const { results, diagnostics } = await new ParallelRetriever().retrieveWithDiagnostics([planMethod()], "launch", {
+			topK: 2,
+		});
+
+		expect(results.get("minsync")).toHaveLength(2);
+		expect(diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.severity])).toEqual([
+			["retrieval-source-changed", "info"],
+		]);
+		expect(diagnostics[0]?.reason).toContain(realpathSync(planSource));
 	});
 });

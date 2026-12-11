@@ -87,6 +87,7 @@ export class PptxParser extends Parser {
 	readonly name = "pptx";
 	readonly extensions = [".pptx"] as const;
 	override readonly version = "2";
+	override readonly rereadable = true;
 
 	async parse(input: ParseInput): Promise<ParseOutput> {
 		try {

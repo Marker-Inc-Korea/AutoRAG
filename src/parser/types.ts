@@ -27,6 +27,11 @@ export abstract class Parser {
 	abstract readonly extensions: readonly string[];
 	readonly version: string = "1";
 	readonly readsBytes: boolean = true;
+	readonly rereadable: boolean = false;
 
 	abstract parse(input: ParseInput): Promise<ParseOutput>;
+
+	lineKey(line: string): string {
+		return line.trim();
+	}
 }

@@ -210,13 +210,19 @@ no path for `grep`):
   lines of the original file.
 - **No cloud downloads.** The mirror is a local file, so neither tool hydrates an online-only
   placeholder. `read` serves the mirror for any file inside a cloud folder.
-- **Never stale without saying so.** A plain-text file edited after the last refresh is searched and
-  read from disk; for a document format whose original is newer than its mirror, the result says
-  the source changed since the last refresh.
+- **Never stale without saying so.** A file edited after the last refresh is searched and read as it
+  is now, in `grep`, in `read`, and in the semantic search evidence (`retrieval-source-changed`):
+  plain text from disk, and PDF, HWP/HWPX, DOCX, XLSX, CSV/TSV, PPTX and EML by parsing the current
+  file in memory with the parser `refresh` used. Line numbers and pages are those of the current
+  file. When the current file cannot be re-read (a PDF, HWP/HWPX or DOCX while OCR is enabled, a
+  file in a cloud folder or above the refresh size limit, or a parser or parser options that
+  changed since the refresh), the result
+  keeps the mirror text and says the source changed since the last refresh.
 - **Falls back to Pi.** A path outside the search folders, or a file with no mirror yet, goes to
   Pi's own `grep`/`read`. When `rg` is not installed the search runs in-process instead.
 
-Like every query path, this only reads what `refresh` built: it never parses or indexes.
+Like every query path, this never indexes and never writes a mirror. The one thing it parses is a
+source that changed since the last refresh, in memory, with the parser `refresh` used.
 
 The librarian may organize, create, and modify local files with `bash`/`write`/`edit` when the user
 asks, but never performs permanent, unrecoverable deletion: files are moved to the OS trash instead.

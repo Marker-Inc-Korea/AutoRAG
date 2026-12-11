@@ -79,6 +79,7 @@ import {
 import { minSyncWorkspaceRoot } from "../minsync/paths.ts";
 import { MinSyncStageError } from "../minsync/stage.ts";
 import type { FirstBuildSession } from "../minsync/workspace-lock.ts";
+import { createChangedSourceReader } from "../mirror/changed-source.ts";
 import { cloudFingerprintExclusions, loadCloudFingerprints } from "../mirror/cloud-fingerprints.ts";
 import {
 	PARSED_MIRROR_SUBDIR,
@@ -100,6 +101,7 @@ import {
 } from "../mirror/sync.ts";
 import { AutoRAGRunLogger } from "../observability/run-log.ts";
 import { type DefaultParserRegistryOptions, resolveParserOptions } from "../parser/index.ts";
+import { changedSourceDiagnostic, mergeChangedSources } from "../retrieval/changed-source.ts";
 import { resultContextSuffix } from "../retrieval/chunk-location.ts";
 import { RetrievalEngine } from "../retrieval/engine.ts";
 import { type RecordCut, type RecordCutOptions, recordCutFromOptions } from "../retrieval/record-cut.ts";
@@ -115,6 +117,7 @@ import { type DatasourceCatalogEntry, derivedDatasourceIds } from "../retrieval/
 import { describeRetrievalError } from "../retrieval/skip.ts";
 import { parseTimeWindow, type TimeWindow } from "../retrieval/time-window.ts";
 import type {
+	RetrievalChangedSource,
 	RetrievalDiagnostic,
 	RetrievalOptions,
 	RetrievalResult,
@@ -195,7 +198,11 @@ import { createLightFindSearchTool, LIGHTFIND_SEARCH_TOOL_NAME } from "./lightfi
 import { loadLocalAutoRAGModel } from "./local-model.ts";
 import { createManageLtrTool, MANAGE_LTR_TOOL_NAME } from "./ltr-tool.ts";
 import { loadPackagedSkill, ORGANIZE_SKILL_NAME, type PackagedAgentSkill, SETUP_SKILL_NAME } from "./packaged-skill.ts";
-import { createParsedMirrorToolsExtension } from "./parsed-mirror-tools.ts";
+import {
+	type ChangedSourceLookup,
+	createChangedSourceLookup,
+	createParsedMirrorToolsExtension,
+} from "./parsed-mirror-tools.ts";
 import { withAutoIncludedMedia } from "./parser-auto-options.ts";
 import { createPermissionGate, PermissionController, type PermissionMode } from "./permission-gate.ts";
 import {
@@ -1128,6 +1135,7 @@ export class AutoRAGAgent {
 	private readonly cloudRelease: ExtensionFactory;
 	/** pi extension routing `grep` and `read` through parsed markdown mirrors for configured search folders. */
 	private readonly parsedMirrorTools: ExtensionFactory;
+	private readonly changedSources: ChangedSourceLookup;
 	/** pi extension coordinating parallel grep-first exploration with reranked MinSync baseline injection. */
 	private readonly fastPhaseParallelExtension: ExtensionFactory;
 	/** Explicit caller override: `true` forces parallel even without staged mirrors, `false` forces sequential, `undefined` auto-enables whenever parsed mirrors exist. */
@@ -1320,6 +1328,16 @@ export class AutoRAGAgent {
 			...(options.minSync?.sparse === undefined ? {} : { sparse: options.minSync.sparse }),
 			...(options.minSync?.bm25 === undefined ? {} : { bm25: options.minSync.bm25 }),
 		});
+		const changedSourceReader = createChangedSourceReader({
+			parserOptions: this.parserOptions,
+			visualParseConfigured,
+			cloudRoots: () => this.cloudRoots(),
+		});
+		this.changedSources = createChangedSourceLookup({
+			workspaceRoot: this.workspaceProjectRoot,
+			reader: changedSourceReader,
+			...(options.minSync?.binaryPath === undefined ? {} : { minSyncBinaryPath: options.minSync.binaryPath }),
+		});
 		const minSyncDefaults: MinSyncVectorMethodOptions = {
 			...(options.minSync ?? { autoInstall: true }),
 			...(resolvedMinSyncPlan.embedder === undefined ? {} : { embedder: resolvedMinSyncPlan.embedder }),
@@ -1329,6 +1347,7 @@ export class AutoRAGAgent {
 			defaultTopK: this.limits.minSyncTopK,
 			scopedTopK: this.limits.minSyncScopedQueryTopK,
 			...(this.limits.recordCut === undefined ? {} : { recordCut: this.limits.recordCut }),
+			changedSources: changedSourceReader,
 		};
 		const bm25Only = isBm25OnlyConfig(resolvedMinSyncPlan.embedder, resolvedMinSyncPlan.sparse);
 		const sparseOnly = isSparseOnlyEmbedder(resolvedMinSyncPlan.embedder) && !bm25Only;
@@ -1502,6 +1521,7 @@ export class AutoRAGAgent {
 			ledger: this.evidenceLedger,
 			cloudRoots: () => this.cloudRoots(),
 			datasourceSkills: this.datasourceSkills,
+			changedSources: this.changedSources,
 		});
 		this.parallelFastPhaseMode =
 			options.parallelFastPhase === false ? "never" : options.parallelFastPhase === undefined ? "auto" : "always";
@@ -2710,6 +2730,7 @@ export class AutoRAGAgent {
 		}
 		// "Already shown" is per run: an earlier run's tool output may have been compacted away.
 		this.evidenceLedger.beginRun();
+		this.changedSources.release();
 		if (!conversational) this.evidenceOrigins.clear();
 		this.searchToolQueries.clear();
 		this.searchToolWindows.clear();
@@ -3772,7 +3793,13 @@ export class AutoRAGAgent {
 		// A steer typed during the prefetch stops it: the fast phase then starts with
 		// whatever already returned plus the steer, instead of waiting on a slow source.
 		const signal = this.interactive.steerInterrupt.signal;
-		const retrieveOptions = { topK: this.limits.prefetch.minSyncTopK, scope: options.scope, signal };
+		const changedSources = new Map<string, RetrievalChangedSource>();
+		const retrieveOptions: RetrievalOptions = {
+			topK: this.limits.prefetch.minSyncTopK,
+			scope: options.scope,
+			signal,
+			onSourceChanged: ({ changed }) => mergeChangedSources(changedSources, changed),
+		};
 		// Queries only read the prebuilt MinSync index; an unbuilt workspace makes
 		// `minsync query` fail fast and this source contributes nothing.
 		const formatSearchQueries = (list: readonly string[]): string =>
@@ -3840,6 +3867,11 @@ export class AutoRAGAgent {
 				});
 			}
 			this.rankingRun?.retrieved({ surface: "web", query: searchQuery, results: webSearch.results });
+		}
+		if (changedSources.size > 0) {
+			this.routingDiagnostics.push(
+				changedSourceDiagnostic(SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME, [...changedSources.values()]),
+			);
 		}
 		if (webFailures.length > 0) {
 			this.routingDiagnostics.push({
@@ -5212,6 +5244,10 @@ export class AutoRAGAgent {
 	/** The retrieval method registry (posix, MinSync, and datasource methods). */
 	getMethodRegistry(): RetrievalMethodRegistry {
 		return this.methodRegistry;
+	}
+
+	getChangedSources(): ChangedSourceLookup {
+		return this.changedSources;
 	}
 
 	/**

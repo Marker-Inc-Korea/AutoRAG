@@ -214,3 +214,29 @@ describe("ParserRegistry", () => {
 		expect(parsed?.markdown).toContain("[Details!A3:B3] Boolean | TRUE");
 	});
 });
+
+describe("Parser.rereadable", () => {
+	it("marks plain-text, kordoc, spreadsheet, csv, pptx and eml as rereadable and leaves other parsers off", () => {
+		const registry = createDefaultParserRegistry();
+		const rereadable = (extension: string) => registry.getForVirtualPath(`/docs/a${extension}`)?.rereadable;
+
+		expect(
+			[".txt", ".md", ".pdf", ".hwp", ".hwpx", ".docx", ".xlsx", ".xls", ".csv", ".tsv", ".pptx", ".eml"].map(
+				rereadable,
+			),
+		).toEqual(Array.from({ length: 12 }, () => true));
+		expect(new UppercaseParser().rereadable).toBe(false);
+	});
+
+	it("kordoc is not rereadable when OCR is enabled", () => {
+		const registry = createDefaultParserRegistry({ ocr: { enabled: true } });
+
+		expect(registry.getForVirtualPath("/docs/scan.pdf")?.name).toBe("kordoc");
+		expect(registry.getForVirtualPath("/docs/scan.pdf")?.rereadable).toBe(false);
+		expect(registry.getForVirtualPath("/docs/notes.txt")?.rereadable).toBe(true);
+	});
+
+	it("lineKey is the trimmed line unless a parser overrides it", () => {
+		expect(new UppercaseParser().lineKey("  [Sheet1!A2:B2] value  ")).toBe("[Sheet1!A2:B2] value");
+	});
+});

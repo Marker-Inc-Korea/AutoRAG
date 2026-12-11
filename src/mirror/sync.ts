@@ -261,7 +261,9 @@ async function withTransientRetry<T>(operation: () => T | Promise<T>, retries: n
 
 const STANDALONE_OCR_IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(KORDOC_IMAGE_EXTENSIONS);
 
-function effectiveParserOptions(options: ParsedMirrorSyncOptions): DefaultParserRegistryOptions {
+export function effectiveParserOptions(
+	options: Pick<ParsedMirrorSyncOptions, "parserOptions" | "registry"> & { readonly visualParse?: unknown },
+): DefaultParserRegistryOptions {
 	const base = options.parserOptions ?? {};
 	if (
 		options.registry === undefined &&
@@ -299,6 +301,10 @@ export async function syncParsedMirrors(options: ParsedMirrorSyncOptions): Promi
 }
 
 function parseFingerprint(options: ParsedMirrorSyncOptions): string {
+	return parserOptionsFingerprint(options.parserOptions);
+}
+
+export function parserOptionsFingerprint(parserOptions: DefaultParserRegistryOptions | undefined): string {
 	const stable = (value: unknown): unknown => {
 		if (typeof value === "function") return String(value);
 		if (Array.isArray(value)) return value.map(stable);
@@ -317,7 +323,7 @@ function parseFingerprint(options: ParsedMirrorSyncOptions): string {
 				stable({
 					format: 1,
 					...(secretRedactionEnabled() ? { redact: true } : {}),
-					parser: outputParserOptions(options.parserOptions),
+					parser: outputParserOptions(parserOptions),
 				}),
 			),
 		)

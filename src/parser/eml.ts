@@ -7,6 +7,7 @@ import { type ParseInput, type ParseOutput, Parser } from "./types.ts";
 export class EmlParser extends Parser {
 	readonly name = "eml";
 	readonly extensions = [".eml"] as const;
+	override readonly rereadable = true;
 
 	async parse(input: ParseInput): Promise<ParseOutput> {
 		try {

@@ -1,19 +1,23 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, normalize } from "node:path";
+import { type ChangedSourceReader, createChangedSourceReader, type IndexedSource } from "../mirror/changed-source.ts";
 import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
 import { DEFAULT_MAX_MEDIA_BYTES, mediaKindOfPath } from "../parser/media-metadata.ts";
 import type { ParsedPages } from "../parser/pages.ts";
 import { abortReason } from "../process/abort-reason.ts";
-import { type ChunkLocation, locateChunk } from "../retrieval/chunk-location.ts";
+import { mergeChangedSources } from "../retrieval/changed-source.ts";
+import { type ChunkLocation, locateChunk, locateLines } from "../retrieval/chunk-location.ts";
 import { OVERFETCH_ABSOLUTE_CAP, type RecordCut } from "../retrieval/record-cut.ts";
 import { matchesVirtualPathScope } from "../retrieval/scope.ts";
 import { describeRetrievalError } from "../retrieval/skip.ts";
 import type {
+	RetrievalChangedSource,
 	RetrievalMethod,
 	RetrievalMethodDescriptor,
 	RetrievalMissingSource,
 	RetrievalOptions,
 	RetrievalResult,
+	RetrievalSourceKeptReason,
 } from "../retrieval/types.ts";
 import { isMinSyncBinaryMissing, resolveMinSyncBinary } from "./binary.ts";
 import { type MinSyncChannelEntry, retrieveMinSyncChannelUnion } from "./channel-union.ts";
@@ -39,7 +43,7 @@ import type {
 	MinSyncSyncProgress,
 	MinSyncSyncResult,
 } from "./types.ts";
-import { buildMinSyncPathMap, syncMinSyncWorkspace } from "./workspace.ts";
+import { buildMinSyncPathMap, type MinSyncWorkspaceEntry, syncMinSyncWorkspace } from "./workspace.ts";
 import { beginFirstBuild, type FirstBuildSession, runWorkspaceQuery, runWorkspaceSync } from "./workspace-lock.ts";
 
 export interface MinSyncVectorMethodOptions {
@@ -56,6 +60,7 @@ export interface MinSyncVectorMethodOptions {
 	readonly defaultTopK?: number;
 	readonly scopedTopK?: number;
 	readonly recordCut?: RecordCut;
+	readonly changedSources?: ChangedSourceReader;
 }
 
 export type MinSyncHybridMethodOptions = Omit<MinSyncVectorMethodOptions, "mode">;
@@ -85,6 +90,7 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 	private readonly defaultTopK: number;
 	private readonly scopedTopK: number;
 	private readonly recordCut: RecordCut | undefined;
+	private readonly changedSources: ChangedSourceReader;
 
 	constructor(options: MinSyncVectorMethodOptions) {
 		this.root = options.root;
@@ -104,6 +110,7 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		this.defaultTopK = options.defaultTopK ?? 50;
 		this.scopedTopK = options.scopedTopK ?? 100;
 		this.recordCut = options.recordCut;
+		this.changedSources = options.changedSources ?? createChangedSourceReader();
 		if (isBm25OnlyConfig(this.embedder, this.sparse)) {
 			this.mode = "bm25";
 		} else if (isSparseOnlyEmbedder(this.embedder)) {
@@ -199,10 +206,16 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 	}
 
 	async retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
-		return runWorkspaceQuery(this.workspacePath, () => this.retrieveUnlocked(query, options));
+		const { results, changedHits } = await runWorkspaceQuery(this.workspacePath, () =>
+			this.retrieveUnlocked(query, options),
+		);
+		return changedHits.size === 0 ? results : this.settleChangedHits(results, changedHits, options);
 	}
 
-	private async retrieveUnlocked(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
+	private async retrieveUnlocked(
+		query: string,
+		options: RetrievalOptions,
+	): Promise<{ results: RetrievalResult[]; changedHits: Map<RetrievalResult, ChangedHit> }> {
 		const topK = options.topK ?? this.defaultTopK;
 		const scopedK = options.scope ? Math.min(Math.max(topK * 5, topK + 20), this.scopedTopK) : topK;
 		const baseQueryK =
@@ -249,6 +262,8 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		}
 		const results: RetrievalResult[] = [];
 		const missingSources: RetrievalMissingSource[] = [];
+		const changedHits = new Map<RetrievalResult, ChangedHit>();
+		const sourceChanges = new Map<string, boolean>();
 		const mirrorTexts = new Map<string, MirrorDocument | undefined>();
 		for (const hit of hits) {
 			const entry = byPath.get(hit.path);
@@ -267,17 +282,20 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 			const isImageHit = entry.mirrorKind === "image";
 			const mediaKind = entry.mirrorKind === "media" ? mediaKindOfPath(entry.sourcePath) : undefined;
 			const mediaSpan = mediaKind === undefined ? undefined : parseMediaWindowHeading(hit.headingPath);
+			const heading = hit.headingPath ?? hit.path;
+			const document = isImageHit || mediaKind !== undefined ? undefined : loadMirrorDocument(mirrorTexts, entry);
 			const location =
-				isImageHit || mediaKind !== undefined
+				document === undefined
 					? undefined
-					: locateChunkInMirror(mirrorTexts, entry, withoutHeading(hit.text, hit.headingPath ?? hit.path));
+					: locateChunk(document.text, withoutHeading(hit.text, heading), document.pages);
+			const changed = this.sourceChangedSinceIndex(sourceChanges, entry, resolvedSource);
 			const content =
 				mediaKind !== undefined
 					? describeMediaHit(mediaKind, basename(entry.sourcePath), mediaSpan)
 					: isImageHit
 						? `Image file: ${basename(entry.sourcePath)} (direct multimodal visual embedding match — use \`read\` on this path to inspect the image directly)`
 						: hit.text;
-			results.push({
+			const result: RetrievalResult = {
 				id: chunkId,
 				content,
 				source: resolvedSource,
@@ -298,6 +316,7 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 							}
 						: {}),
 					sourceMtimeMs: entry.sourceMtimeMs,
+					...(changed ? { sourceChange: "kept" } : {}),
 					...(location !== undefined
 						? {
 								lineNumber: location.lineStart,
@@ -309,14 +328,137 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 							}
 						: {}),
 				},
-			});
+			};
+			results.push(result);
+			if (changed && entry.indexed !== undefined) {
+				changedHits.set(result, {
+					indexed: entry.indexed,
+					heading,
+					indexedText: document?.text,
+					textual: entry.mirrorKind === "text" && !isImageHit && mediaKind === undefined,
+				});
+			}
 			if (!hasVisualMirrors && this.recordCut === undefined && results.length >= topK) break;
 		}
 		if (missingSources.length > 0)
 			options.onSourceMissing?.({ method: this.describe().name, missing: missingSources });
 		const merged = hasVisualMirrors ? coalesceCrossMirrorPageHits(results) : results;
-		if (this.recordCut === undefined) return merged.slice(0, topK);
-		return this.recordCut.cut(merged, topK, (result) => result.source);
+		return {
+			results:
+				this.recordCut === undefined
+					? merged.slice(0, topK)
+					: this.recordCut.cut(merged, topK, (result) => result.source),
+			changedHits,
+		};
+	}
+
+	private async settleChangedHits(
+		results: readonly RetrievalResult[],
+		changedHits: ReadonlyMap<RetrievalResult, ChangedHit>,
+		options: RetrievalOptions,
+	): Promise<RetrievalResult[]> {
+		const settled = await Promise.all(
+			results.map(async (result) => {
+				if (result.metadata.sourceChange !== "kept") return { result, change: undefined };
+				const hit = changedHits.get(result);
+				const change: SettledChange =
+					hit === undefined
+						? { outcome: "kept", reason: "unlocated" }
+						: await this.settleChangedHit(result, hit, options.signal);
+				return { result, change };
+			}),
+		);
+		const changed = new Map<string, RetrievalChangedSource>();
+		const kept: RetrievalResult[] = [];
+		for (const { result, change } of settled) {
+			if (change === undefined) {
+				kept.push(result);
+				continue;
+			}
+			const reason = change.outcome === "kept" ? change.reason : undefined;
+			const error = change.outcome === "kept" ? change.error : undefined;
+			mergeChangedSources(changed, [
+				{
+					virtualPath: String(result.metadata.virtualPath ?? ""),
+					sourcePath: result.source,
+					outcome: change.outcome,
+					...(reason === undefined ? {} : { reason }),
+					...(error === undefined ? {} : { error }),
+				},
+			]);
+			if (change.outcome === "removed") continue;
+			if (change.outcome === "kept") {
+				kept.push(result);
+				continue;
+			}
+			const {
+				lineNumber: _lineNumber,
+				lineEnd: _lineEnd,
+				pageStart: _pageStart,
+				pageEnd: _pageEnd,
+				section: _section,
+				...metadata
+			} = result.metadata;
+			kept.push({
+				...result,
+				content: change.content ?? result.content,
+				metadata: {
+					...metadata,
+					sourceMtimeMs: change.mtimeMs,
+					sourceChange: change.outcome,
+					lineNumber: change.location.lineStart,
+					lineEnd: change.location.lineEnd,
+					...(change.location.pageStart !== undefined && change.location.pageEnd !== undefined
+						? { pageStart: change.location.pageStart, pageEnd: change.location.pageEnd }
+						: {}),
+					...(change.location.section !== undefined ? { section: change.location.section } : {}),
+				},
+			});
+		}
+		if (changed.size > 0) options.onSourceChanged?.({ method: this.describe().name, changed: [...changed.values()] });
+		return kept;
+	}
+
+	private async settleChangedHit(
+		result: RetrievalResult,
+		hit: ChangedHit,
+		signal: AbortSignal | undefined,
+	): Promise<SettledChange> {
+		if (!hit.textual) {
+			return { outcome: "kept", reason: "not-rereadable" };
+		}
+		const reread = await this.changedSources.passage(
+			hit.indexed,
+			{
+				content: withoutHeading(result.content, hit.heading),
+				...(hit.indexedText === undefined ? {} : { indexedText: hit.indexedText }),
+			},
+			signal,
+		);
+		if (reread.outcome === "removed" || reread.outcome === "kept") return reread;
+		const location = locateLines(reread.source.lines, reread.startLine, reread.endLine, reread.source.pages);
+		if (reread.outcome === "unchanged") return { outcome: "unchanged", location, mtimeMs: reread.source.mtimeMs };
+		if (reread.content.length > MAX_COALESCED_CONTENT_CHARS && reread.content.length > result.content.length)
+			return { outcome: "kept", reason: "unlocated" };
+		return {
+			outcome: "reread",
+			content: withHeading(result.content, hit.heading, reread.content),
+			location,
+			mtimeMs: reread.source.mtimeMs,
+		};
+	}
+
+	private sourceChangedSinceIndex(
+		cache: Map<string, boolean>,
+		entry: MinSyncWorkspaceEntry,
+		resolvedSource: string,
+	): boolean {
+		if (entry.indexed === undefined) return false;
+		const known = cache.get(resolvedSource);
+		if (known !== undefined) return known;
+		const changed = this.changedSources.changed(entry.indexed);
+		cache.set(resolvedSource, changed);
+		return changed;
 	}
 
 	resolveBinary(options: { readonly install?: boolean } = {}): Promise<string> {
@@ -560,6 +702,27 @@ function withoutHeading(text: string, heading: string): string {
 	return text.startsWith(`${heading}\n`) ? text.slice(heading.length + 1) : text;
 }
 
+function withHeading(indexedText: string, heading: string, body: string): string {
+	return indexedText.startsWith(`${heading}\n`) ? `${heading}\n${body}` : body;
+}
+
+interface ChangedHit {
+	readonly indexed: IndexedSource;
+	readonly heading: string;
+	readonly indexedText: string | undefined;
+	readonly textual: boolean;
+}
+
+type SettledChange =
+	| {
+			readonly outcome: "reread" | "unchanged";
+			readonly content?: string;
+			readonly location: ChunkLocation;
+			readonly mtimeMs: number;
+	  }
+	| { readonly outcome: "removed" }
+	| { readonly outcome: "kept"; readonly reason: RetrievalSourceKeptReason; readonly error?: string };
+
 const MAX_MIRROR_BYTES = 16 * 1024 * 1024;
 
 interface MirrorDocument {
@@ -567,11 +730,10 @@ interface MirrorDocument {
 	readonly pages: ParsedPages | undefined;
 }
 
-function locateChunkInMirror(
+function loadMirrorDocument(
 	cache: Map<string, MirrorDocument | undefined>,
 	entry: { readonly minSyncPath: string; readonly parsedOutputPath: string },
-	chunk: string,
-): ChunkLocation | undefined {
+): MirrorDocument | undefined {
 	const path = existsSync(entry.minSyncPath) ? entry.minSyncPath : entry.parsedOutputPath;
 	let document: MirrorDocument | undefined;
 	if (cache.has(path)) {
@@ -587,5 +749,5 @@ function locateChunkInMirror(
 		}
 		cache.set(path, document);
 	}
-	return document === undefined ? undefined : locateChunk(document.text, chunk, document.pages);
+	return document;
 }

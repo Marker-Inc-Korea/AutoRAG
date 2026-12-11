@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -12,6 +21,7 @@ import { deriveResultsFromAnswer } from "../../src/agent/answer-citations.ts";
 import { CitationNumbers } from "../../src/agent/citation-numbers.ts";
 import { EvidenceLedger } from "../../src/agent/evidence-ledger.ts";
 import {
+	type ChangedSourceLookup,
 	createParsedMirrorMapper,
 	createParsedMirrorToolsExtension,
 	rewriteMirrorGlob,
@@ -26,8 +36,14 @@ import {
 import { buildSystemPrompt } from "../../src/agent/system-prompt.ts";
 import { planSourceRoots, sourceIdentifier } from "../../src/filesystem/source-paths.ts";
 import { minSyncDocumentPath, minSyncWorkspaceRoot } from "../../src/minsync/paths.ts";
+import { createChangedSourceReader } from "../../src/mirror/changed-source.ts";
+import type { ParsedMirrorEntry } from "../../src/mirror/index-store.ts";
 import { writePagesSidecar } from "../../src/mirror/pages-sidecar.ts";
 import { parsedOutputPath } from "../../src/mirror/paths.ts";
+import { createDefaultParserRegistry } from "../../src/parser/defaults.ts";
+import { normalizeMarkdown } from "../../src/parser/text.ts";
+import { createDocxFixture } from "../fixtures/document-formats.ts";
+import { createMultiPagePdfBuffer } from "../fixtures/minimal-pdf.ts";
 import { citationsRelevant } from "../helpers/citations-relevant.ts";
 
 let root: string;
@@ -72,6 +88,45 @@ function stageMirror(
 		writePagesSidecar(pagesMirrorPath, markdown, pages);
 	}
 	return { virtualPath, mirrorPath, pagesMirrorPath };
+}
+
+async function indexSource(sourceFile: string, bytes: string | Uint8Array): Promise<ParsedMirrorEntry> {
+	writeFileSync(sourceFile, bytes);
+	const indexedAt = new Date(Date.now() - 120_000);
+	utimesSync(sourceFile, indexedAt, indexedAt);
+	const roots = planSourceRoots([docs]);
+	const owner = roots.find((r) => resolve(sourceFile).startsWith(resolve(r.rootPath)));
+	if (!owner) throw new Error(`No source root owns ${sourceFile}`);
+	const virtualPath = sourceIdentifier(owner, sourceFile);
+	const parser = createDefaultParserRegistry().getForVirtualPath(virtualPath);
+	if (parser === undefined) throw new Error(`No parser for ${sourceFile}`);
+	const parsed = await parser.parse({ virtualPath, sourcePath: sourceFile, bytes: readFileSync(sourceFile) });
+	const pages = parsed.pages === undefined ? undefined : { ...parsed.pages, spans: [...parsed.pages.spans] };
+	const staged = stageMirror([docs], sourceFile, normalizeMarkdown(parsed.markdown), pages);
+	const refreshedAt = new Date(Date.now() - 60_000);
+	utimesSync(staged.mirrorPath, refreshedAt, refreshedAt);
+	const info = statSync(sourceFile, { bigint: true });
+	return {
+		virtualPath,
+		sourcePath: sourceFile,
+		outputPath: staged.pagesMirrorPath,
+		parserName: parser.name,
+		sourceMtimeNs: Number(info.mtimeNs),
+		sourceSizeBytes: Number(info.size),
+		updatedAt: refreshedAt.toISOString(),
+	};
+}
+
+function changedSourcesFor(entries: readonly ParsedMirrorEntry[]): ChangedSourceLookup {
+	const reader = createChangedSourceReader({ registry: createDefaultParserRegistry() });
+	return {
+		reader,
+		entries: () => entries,
+		forVirtualPath: (virtualPath) => entries.find((entry) => entry.virtualPath === virtualPath),
+		unavailable: () => undefined,
+		reload: () => undefined,
+		release: () => reader.release(),
+	};
 }
 
 function registerExtensionTools(
@@ -307,6 +362,201 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 		);
 		expect(derived.diagnostics).toEqual([]);
 		expect(derived.details.mapping.map((m) => m.source).sort()).toEqual([resolve(pdf), resolve(hwp)].sort());
+	});
+
+	it("reads a text file that changed since the last refresh from the current file in a folder grep", async () => {
+		const plan = join(docs, "plan.md");
+		const scan = join(docs, "scan.pdf");
+		const planEntry = await indexSource(plan, "# Launch plan\n- Launch date is December 23.\n- Owner: Kim\n");
+		writeFileSync(scan, Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00]));
+		const scanMirror = stageMirror([docs], scan, "# Memo\nLaunch date is December 23.\n");
+		const refreshedAt = new Date(Date.now() - 60_000);
+		utimesSync(scanMirror.mirrorPath, refreshedAt, refreshedAt);
+		writeFileSync(plan, "Updated on December 10.\n\n# Launch plan\n- Launch date is December 30.\n- Owner: Kim\n");
+		const ledger = new EvidenceLedger();
+
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+
+		const result = await runMirrorGrep({
+			mapper,
+			target: mapper.toMirrorTarget(docs)!,
+			pattern: "Launch date",
+			ledger,
+			changedSources: changedSourcesFor([planEntry]),
+		});
+
+		const evidence = ledger
+			.takeUnsaved()
+			.map((entry) => ({
+				source: entry.source,
+				content: entry.content,
+				lineNumber: entry.lineNumber,
+				section: entry.section,
+			}))
+			.sort((left, right) => left.source.localeCompare(right.source));
+		expect(evidence).toEqual([
+			{ source: resolve(plan), content: "- Launch date is December 30.", lineNumber: 4, section: "Launch plan" },
+			{ source: resolve(scan), content: "Launch date is December 23.", lineNumber: 2, section: "Memo" },
+		]);
+		expect(result.matchCount).toBe(2);
+	});
+
+	it("drops a folder grep match that is no longer in the changed text file", async () => {
+		const plan = join(docs, "plan.md");
+		const planEntry = await indexSource(plan, "# Launch plan\n- Launch date is December 23.\n");
+		writeFileSync(plan, "# Launch plan\n- Postponed.\n");
+		const ledger = new EvidenceLedger();
+
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+
+		const result = await runMirrorGrep({
+			mapper,
+			target: mapper.toMirrorTarget(docs)!,
+			pattern: "Launch date",
+			ledger,
+			changedSources: changedSourcesFor([planEntry]),
+		});
+
+		expect(result.matchCount).toBe(0);
+		expect(ledger.takeUnsaved()).toEqual([]);
+	});
+
+	it("grep finds a string that exists only in the edited document and no longer returns the one it replaced", async () => {
+		const sla = join(docs, "contracts", "vendor-sla.docx");
+		const untouched = join(docs, "contracts", "terms.docx");
+		const slaEntry = await indexSource(sla, await createDocxFixture("Escalation ticket code SLA-4409-OPS"));
+		const termsEntry = await indexSource(untouched, await createDocxFixture("Escalation contact code SLA-1000-OPS"));
+		writeFileSync(sla, await createDocxFixture("Escalation ticket code SLA-7755-OPS"));
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+		const changedSources = changedSourcesFor([slaEntry, termsEntry]);
+		const grep = (pattern: string, glob?: string) =>
+			runMirrorGrep({
+				mapper,
+				target: mapper.toMirrorTarget(docs)!,
+				pattern,
+				...(glob === undefined ? {} : { glob }),
+				changedSources,
+			});
+
+		const fresh = await grep("SLA-7755-OPS");
+		const replaced = await grep("SLA-4409-OPS");
+		const all = await grep("SLA-[0-9]+-OPS", "*.docx");
+		const otherGlob = await grep("SLA-7755-OPS", "*.pdf");
+
+		expect(fresh.matchedSources).toEqual([resolve(sla)]);
+		expect(replaced.matchCount).toBe(0);
+		expect([...all.matchedSources].sort()).toEqual([resolve(untouched), resolve(sla)].sort());
+		expect(otherGlob.matchCount).toBe(0);
+	});
+
+	it("grep keeps to the match limit when edited documents add matches", async () => {
+		const entries: ParsedMirrorEntry[] = [];
+		for (const name of ["a.md", "b.md", "c.md"]) {
+			const file = join(docs, "contracts", name);
+			entries.push(await indexSource(file, "CODE-1\n"));
+			writeFileSync(file, "CODE-2\nCODE-3\n");
+		}
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+
+		const result = await runMirrorGrep({
+			mapper,
+			target: mapper.toMirrorTarget(docs)!,
+			pattern: "CODE-",
+			limit: 2,
+			changedSources: changedSourcesFor(entries),
+		});
+
+		expect(result.matchCount).toBe(2);
+		expect(result.details.matchLimitReached).toBe(2);
+	});
+
+	it("grep matches a Unicode property class in an edited document", async () => {
+		const plan = join(docs, "contracts", "plan.md");
+		const entry = await indexSource(plan, "출시 코드 가-1\n");
+		writeFileSync(plan, "출시 코드 나-2\n");
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+
+		const result = await runMirrorGrep({
+			mapper,
+			target: mapper.toMirrorTarget(docs)!,
+			pattern: "\\p{L}-2",
+			changedSources: changedSourcesFor([entry]),
+		});
+
+		expect(result.matchCount).toBe(1);
+		expect(result.matchedSources).toEqual([resolve(plan)]);
+	});
+
+	it("read serves the current parsed lines of an edited PDF with the same L# and page grep reports", async () => {
+		const pdf = join(docs, "contracts", "refund-policy.pdf");
+		const entry = await indexSource(
+			pdf,
+			createMultiPagePdfBuffer([["Refund Policy Overview"], ["Exception Code REF-7721-DIRECTOR"]]),
+		);
+		writeFileSync(
+			pdf,
+			createMultiPagePdfBuffer([
+				["Refund Policy Overview"],
+				["Notice added in December"],
+				["Exception Code REF-9900-DIRECTOR"],
+			]),
+		);
+		const ledger = new EvidenceLedger();
+		const changedSources = changedSourcesFor([entry]);
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+		const tools = registerExtensionTools(
+			createParsedMirrorToolsExtension({ workspaceRoot: workspace, searchPaths: [docs], ledger, changedSources }),
+		);
+
+		await runMirrorGrep({
+			mapper,
+			target: mapper.toMirrorTarget(docs)!,
+			pattern: "REF-9900",
+			ledger,
+			changedSources,
+		});
+		const [grepped] = ledger.takeUnsaved();
+		const readResult = await tools
+			.get("read")!
+			.execute("r1", { path: pdf, offset: grepped?.lineNumber, limit: 1 }, undefined, undefined, {
+				cwd: workspace,
+			} as never);
+		const [read] = ledger.takeUnsaved();
+		const readText = readResult.content.find((c) => c.type === "text")?.text ?? "";
+
+		expect(grepped).toMatchObject({ source: resolve(pdf), pageStart: 3, pageEnd: 3 });
+		expect(grepped?.content).toContain("REF-9900-DIRECTOR");
+		expect(read).toMatchObject({
+			source: resolve(pdf),
+			lineNumber: grepped?.lineNumber,
+			pageStart: 3,
+			pageEnd: 3,
+		});
+		expect(read?.content).toContain("REF-9900-DIRECTOR");
+		expect(readText).not.toContain("REF-7721-DIRECTOR");
+	});
+
+	it("read keeps serving the mirror when the changed source cannot be re-read", async () => {
+		const sla = join(docs, "contracts", "vendor-sla.docx");
+		const entry = await indexSource(sla, await createDocxFixture("Escalation ticket code SLA-4409-OPS"));
+		writeFileSync(sla, await createDocxFixture("Escalation ticket code SLA-7755-OPS"));
+		const reader = createChangedSourceReader({ registry: createDefaultParserRegistry({ ocr: { enabled: true } }) });
+		const changedSources: ChangedSourceLookup = {
+			reader,
+			entries: () => [entry],
+			forVirtualPath: () => entry,
+			unavailable: () => undefined,
+			reload: () => undefined,
+			release: () => reader.release(),
+		};
+		const ledger = new EvidenceLedger();
+		const tools = registerExtensionTools(
+			createParsedMirrorToolsExtension({ workspaceRoot: workspace, searchPaths: [docs], ledger, changedSources }),
+		);
+
+		await tools.get("read")!.execute("r1", { path: sla }, undefined, undefined, { cwd: workspace } as never);
+
+		expect(ledger.takeUnsaved()[0]?.content).toContain("SLA-4409-OPS");
 	});
 
 	it("groups multiple non-contiguous matches from the same file under one absolute path header", async () => {

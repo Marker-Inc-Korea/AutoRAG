@@ -99,6 +99,7 @@ export class KordocParser extends Parser {
 	readonly name = "kordoc";
 	readonly version = `${KORDOC_VERSION}+pages1`;
 	readonly extensions: readonly string[];
+	override readonly rereadable: boolean;
 
 	readonly #parse: KordocParseFn;
 	readonly #ocr: KordocParserOptions["ocr"];
@@ -107,6 +108,7 @@ export class KordocParser extends Parser {
 		super();
 		this.#parse = options.parse ?? defaultParse;
 		this.#ocr = options.ocr;
+		this.rereadable = options.ocr === undefined || options.ocr === false;
 		this.extensions =
 			options.images === true ? [...KORDOC_EXTENSIONS, ...KORDOC_IMAGE_EXTENSIONS] : KORDOC_EXTENSIONS;
 	}

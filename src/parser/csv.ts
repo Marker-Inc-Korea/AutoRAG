@@ -1,5 +1,5 @@
 import { basename, extname } from "node:path";
-import { classifyText, renderWorkbook, type SheetCell } from "./spreadsheet-render.ts";
+import { classifyText, renderWorkbook, type SheetCell, stripCellAddress } from "./spreadsheet-render.ts";
 import { decodeText, normalizeMarkdown } from "./text.ts";
 import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
@@ -18,11 +18,16 @@ export class CsvParser extends Parser {
 	readonly name = "csv";
 	readonly extensions = DELIMITED_EXTENSIONS;
 	readonly version = "2";
+	override readonly rereadable = true;
 	readonly #maxRows: number;
 
 	constructor(options: CsvParserOptions = {}) {
 		super();
 		this.#maxRows = options.maxRows ?? DEFAULT_MAX_ROWS;
+	}
+
+	override lineKey(line: string): string {
+		return stripCellAddress(line.trim());
 	}
 
 	async parse(input: ParseInput): Promise<ParseOutput> {

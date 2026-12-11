@@ -54,6 +54,7 @@ export type SearchDocumentDiagnosticCode =
 	| "pdf-extract-thin"
 	| "retrieval-method-failed"
 	| "retrieval-source-missing"
+	| "retrieval-source-changed"
 	| "time-window-untimed"
 	| "time-window-ceiling"
 	| "rerank-failed"
