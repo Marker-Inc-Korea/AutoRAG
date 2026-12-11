@@ -42,6 +42,7 @@ Per-file parse and source diagnostics (an error in one file never stops the run)
 | `parser-warning` | warning | A parser emitted a non-fatal warning (kordoc warnings, a truncated sheet). |
 | `mirror-write-failed` | warning | Writing the parsed mirror failed; `reason` carries the errno code. |
 | `duplicate-excluded` | info | An older exact duplicate was excluded; the newest copy remains indexed. |
+| `secrets-redacted` | info | With `privacy.redact` on, secrets in this file were masked before indexing; the message lists each rule and its count. |
 | `cloud-placeholder-skipped` | info | A File Provider placeholder whose provider has no verified release path was not read; `reason` carries the provider. |
 | `cloud-evict-failed` | warning | The file was indexed but its local copy could not be released after the retries; the message carries the release helper's error and attempt count. |
 | `cloud-fingerprint-failed` | warning | A cloud or network file was indexed but its duplicate fingerprint could not be read or saved. It stays indexed and does not take part in exact-duplicate exclusion. |

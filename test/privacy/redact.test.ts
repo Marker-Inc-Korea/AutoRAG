@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { redactSecrets, redactSecretsWithReport } from "../../src/privacy/redact.ts";
+import { describeRedactionFindings, redactSecrets, redactSecretsWithReport } from "../../src/privacy/redact.ts";
 
 // Fixtures are assembled at runtime so no literal credential-shaped string sits in the repository.
 const rep = (chunk: string, n: number) => chunk.repeat(n);
@@ -183,5 +183,74 @@ describe("redactSecrets: regressions found in review", () => {
 		for (const secret of [anthropic, gitlab, pem]) {
 			expect(redactSecrets(`x ${secret} y`)).not.toContain(secret.slice(20, 60));
 		}
+	});
+});
+
+describe("redactSecrets: keys left in notebook code", () => {
+	const qwen = `sk-${["Qw3nK9", "aB7cD5", "eF1gH2", "iJ4kL6", "mN8oP0", "qRsTuv"].join("_")}`;
+	const hexKey = `sk-${"0123456789abcdef".repeat(2)}`;
+	const serviceKey = `${["Zm9vYmFy", "QkFTRTY0", "a2V5MTIz", "NDU2Nzg5", "TWFzaw"].join("")}%2B${"dGVzdA".repeat(6)}%3D%3D`;
+	const alibaba = `LTAI${"5tBcD9eF".repeat(2)}k3Mn`;
+	const envToken = ["Zq8Lp4", "Wm2Rt7", "Nv5Kc1"].join("x");
+
+	it.each([
+		["sk-api-key", `api_key = "${qwen}"`, qwen],
+		["sk-api-key", `os.environ["DASHSCOPE_API_KEY"] = "${qwen}"`, qwen],
+		[
+			"sk-api-key",
+			`client = OpenAI(api_key="${qwen}", base_url="https://dashscope.aliyuncs.com/compatible-mode/v1")`,
+			qwen,
+		],
+		["sk-api-key", `DEEPSEEK = "${hexKey}"`, hexKey],
+		["public-data-service-key", `SERVICE_KEY = "${serviceKey}"`, serviceKey],
+		[
+			"public-data-service-key",
+			`url = f"https://apis.data.go.kr/x/getList?serviceKey=${serviceKey}&numOfRows=10"`,
+			serviceKey,
+		],
+		["alibaba-access-key-id", `access_key_id = '${alibaba}'`, alibaba],
+		["generic-secret", `os.environ["MY_SERVICE_TOKEN"] = "${envToken}"`, envToken],
+	])("masks %s in %j", (rule, text, secret) => {
+		const out = redactSecrets(text);
+		expect(out).not.toContain(secret);
+		expect(out).toContain(`[REDACTED:${rule}]`);
+	});
+
+	it("keeps the code around a masked key", () => {
+		expect(redactSecrets(`url = "https://apis.data.go.kr/x?serviceKey=${serviceKey}&numOfRows=10"`)).toBe(
+			'url = "https://apis.data.go.kr/x?serviceKey=[REDACTED:public-data-service-key]&numOfRows=10"',
+		);
+		expect(redactSecrets(`OpenAI(api_key="${qwen}", base_url="https://dashscope.aliyuncs.com")`)).toBe(
+			'OpenAI(api_key="[REDACTED:sk-api-key]", base_url="https://dashscope.aliyuncs.com")',
+		);
+	});
+
+	it.each([
+		"pip install scikit-learn",
+		"model = sk-learn-random-forest-classifier-v2-final",
+		`slug = "sk-${"abcdefghijklmnopqrstuvwxyz"}abcdef"`,
+		"macro_f1 = 0.517825",
+		'run_id = "exp-015-threshold-sweep-final"',
+		'api_key = os.environ["DASHSCOPE_API_KEY"]',
+		"SERVICE_KEY = os.getenv('DATA_GO_KR_KEY')",
+	])("leaves notebook code without a key %j unchanged", (text) => {
+		expect(redactSecrets(text)).toBe(text);
+	});
+
+	it("counts each masked key by rule", () => {
+		const cell = [`api_key = "${qwen}"`, `SERVICE_KEY = "${serviceKey}"`, `backup = "${hexKey}"`].join("\n");
+		expect(redactSecretsWithReport(cell).findings).toEqual({ "sk-api-key": 2, "public-data-service-key": 1 });
+	});
+});
+
+describe("describeRedactionFindings", () => {
+	it("returns undefined when nothing was masked", () => {
+		expect(describeRedactionFindings({})).toBeUndefined();
+	});
+
+	it("totals the masked secrets and lists each rule with its count", () => {
+		expect(describeRedactionFindings({ "sk-api-key": 2, "public-data-service-key": 1 })).toBe(
+			"3 secrets (public-data-service-key 1, sk-api-key 2)",
+		);
 	});
 });

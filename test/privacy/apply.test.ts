@@ -221,7 +221,10 @@ describe("indexing and retrieval redaction", () => {
 			join(docs, "runbook.txt"),
 			`Production runbook\nAWS key: ${AWS_KEY}\nYour verification code is ${OTP_EN}.\nKeep this safe.\n`,
 		);
-		await syncParsedMirrors({ root, searchPaths: [docs], registry: createDefaultParserRegistry() });
+		const result = await syncParsedMirrors({ root, searchPaths: [docs], registry: createDefaultParserRegistry() });
+		expect(result.diagnostics.filter((diagnostic) => diagnostic.code === "secrets-redacted")).toEqual([
+			expect.objectContaining({ severity: "info", source: "/docs/runbook.txt" }),
+		]);
 		const entry = loadMirrorIndex(root).entries["/docs/runbook.txt"];
 		expect(entry).toBeDefined();
 		const mirrored = readFileSync(entry!.outputPath, "utf8");
