@@ -34,7 +34,7 @@ function baseConfig(jev?: CliConfig["jev"]): CliConfig {
 
 describe("jev CLI config", () => {
 	it("enables Jev on OpenRouter by default when unconfigured and not signed in", () => {
-		expect(buildAgentOptions(baseConfig(), join(root, "agent")).jev).toEqual({ backend: "openrouter" });
+		expect(buildAgentOptions(baseConfig(), join(root, "agent"), {}).jev).toEqual({ backend: "openrouter" });
 	});
 
 	it("defaults Jev to Dazzi Models when signed in", () => {
@@ -86,7 +86,7 @@ describe("jev CLI config", () => {
 	});
 
 	it("keeps the OpenRouter default for an empty section", () => {
-		expect(buildAgentOptions(baseConfig({})).jev).toEqual({ backend: "openrouter" });
+		expect(buildAgentOptions(baseConfig({}), join(root, "agent"), {}).jev).toEqual({ backend: "openrouter" });
 	});
 
 	it("accepts every pi provider that serves decision models, and custom provider ids", () => {
