@@ -110,6 +110,30 @@ describe("locateChunk", () => {
 		});
 	});
 
+	it("locates split GFM table chunks whose repeated header contains escaped pipes", () => {
+		const doc = [
+			"## 지원 한도",
+			"",
+			"| Item \\| Alias | Limit |",
+			"| --- | --- |",
+			"| Row 1 | 100 |",
+			"| A \\| B | 200 |",
+			"| Row 3 | 300 |",
+		].join("\n");
+		const chunk = ["| Item \\| Alias | Limit |", "| --- | --- |", "| Row 3 | 300 |"].join("\n");
+		expect(locateChunk(doc, chunk)).toEqual({
+			lineStart: 7,
+			lineEnd: 7,
+			section: "지원 한도",
+		});
+	});
+
+	it("declines a verbatim first-table match when a later table has the same interior rows", () => {
+		const header = "| A |\n| --- |";
+		const chunk = `${header}\n| x |`;
+		expect(locateChunk(`## A\n${chunk}\n\n## B\n${header}\n| y |\n| x |`, chunk)).toBeUndefined();
+	});
+
 	it("refuses a repeated GFM header when the rows belong to a different header or occur twice", () => {
 		const doc = [
 			"| 구분 | 금액 |",

@@ -30,9 +30,31 @@ const WHITESPACE = /\s/u;
 const GFM_DELIMITER_CELL = /^:?-{3,}:?$/u;
 
 export function parseGfmPipeCells(row: string): string[] | undefined {
-	if (!row.includes("|")) return undefined;
-	const inner = row.replace(/^\|/u, "").replace(/\|$/u, "");
-	const cells = inner.split("|").map((cell) => cell.trim());
+	const trimmed = row.trim();
+	const pipePositions: number[] = [];
+	let backslashes = 0;
+	for (let index = 0; index < trimmed.length; index++) {
+		const char = trimmed[index];
+		if (char === "\\") {
+			backslashes++;
+			continue;
+		}
+		if (char === "|" && backslashes % 2 === 0) pipePositions.push(index);
+		backslashes = 0;
+	}
+	if (pipePositions.length === 0) return undefined;
+
+	const start = pipePositions[0] === 0 ? 1 : 0;
+	const end = pipePositions[pipePositions.length - 1] === trimmed.length - 1 ? trimmed.length - 1 : trimmed.length;
+	if (start > end) return undefined;
+	const innerPipes = pipePositions.filter((pos) => pos >= start && pos < end);
+	const cells: string[] = [];
+	let cellStart = start;
+	for (const pos of innerPipes) {
+		cells.push(trimmed.slice(cellStart, pos).trim());
+		cellStart = pos + 1;
+	}
+	cells.push(trimmed.slice(cellStart, end).trim());
 	return cells.length > 0 ? cells : undefined;
 }
 
@@ -130,11 +152,6 @@ export function alignPages(
 	let lastPage = 0;
 	let needUnique = false;
 
-	const isContinuingTableAt = (at: number): boolean => {
-		if (at <= 0 || at >= flat.lineOf.length) return false;
-		const prevLine = docLines[(flat.lineOf[at - 1] ?? 1) - 1] ?? "";
-		return prevLine.includes("|");
-	};
 	const validAt = (at: number, text: string, next: string | undefined): boolean => {
 		if (at !== cursor && !flat.lineStarts.has(at)) return false;
 		const end = at + text.length;
@@ -142,43 +159,50 @@ export function alignPages(
 		const remainder = flat.text.slice(end, flat.lineEndOf[end - 1]);
 		return remainder.length === 0 || next?.startsWith(remainder) === true;
 	};
-	const find = (from: number, text: string, next: string | undefined, accept?: (at: number) => boolean): number => {
+	const find = (from: number, text: string, next: string | undefined): number => {
 		for (let at = flat.text.indexOf(text, from); at !== -1; at = flat.text.indexOf(text, at + 1)) {
-			if (validAt(at, text, next) && (accept === undefined || accept(at))) return at;
+			if (validAt(at, text, next)) return at;
 		}
 		return -1;
 	};
 
 	for (const [index, page] of wanted.entries()) {
 		if (page.text.length === 0 || page.page <= lastPage) continue;
+		const hasPageGap = lastPage > 0 && page.page > lastPage + 1;
 		const next = wanted.slice(index + 1).find((candidate) => candidate.text.length > 0)?.text;
 		let matchedText = page.text;
-		let matchedAccept: ((at: number) => boolean) | undefined;
 		let at = find(cursor, matchedText, next);
-		if (at === -1 && cursor > 0) {
-			const variants = continuedTableVariants(page.markdown);
-			if (variants.withoutSyntheticDelimiter !== undefined) {
-				const accept = (pos: number): boolean => isContinuingTableAt(pos);
-				const candidateAt = find(cursor, variants.withoutSyntheticDelimiter, next, accept);
-				if (candidateAt !== -1) {
-					matchedText = variants.withoutSyntheticDelimiter;
-					matchedAccept = accept;
-					at = candidateAt;
-				}
-			}
-			if (at === -1 && variants.withoutRepeatedHeader !== undefined) {
-				const { headerText, bodyText } = variants.withoutRepeatedHeader;
-				const accept = (pos: number): boolean =>
-					isContinuingTableAt(pos) && flat.text.slice(0, pos).includes(headerText);
-				const candidateAt = find(cursor, bodyText, next, accept);
-				if (candidateAt !== -1) {
-					matchedText = bodyText;
-					matchedAccept = accept;
-					at = candidateAt;
+		if (at !== cursor && !needUnique && mode === "layout" && flat.lineStarts.has(cursor)) {
+			const row = (flat.lineOf[cursor] ?? 0) - 1;
+			let header = row;
+			while (header > 0 && docLines[header - 1]?.includes("|")) header--;
+			if (
+				header + 2 <= row &&
+				docLines[row]?.includes("|") &&
+				isGfmTableHeader(docLines[header]!.trim(), docLines[header + 1]!.trim())
+			) {
+				const variants = continuedTableVariants(page.markdown);
+				const repeated = variants.withoutRepeatedHeader;
+				const originalHeader = stripWhitespace(docLines[header]! + docLines[header + 1]!);
+				const candidates = [
+					variants.withoutSyntheticDelimiter,
+					repeated?.headerText === originalHeader ? repeated.bodyText : undefined,
+				];
+				const matches = candidates.filter(
+					(candidate): candidate is string =>
+						candidate !== undefined &&
+						flat.text.startsWith(candidate, cursor) &&
+						validAt(cursor, candidate, next),
+				);
+				if (matches.length > 0 && (at !== -1 || matches.length > 1)) {
+					at = -1;
+				} else if (matches.length === 1) {
+					matchedText = matches[0]!;
+					at = cursor;
 				}
 			}
 		}
-		if (at === -1 || (needUnique && find(at + 1, matchedText, next, matchedAccept) !== -1)) {
+		if (at === -1 || ((needUnique || hasPageGap) && find(at + 1, matchedText, next) !== -1)) {
 			needUnique = true;
 			continue;
 		}

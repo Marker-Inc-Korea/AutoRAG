@@ -154,6 +154,29 @@ describe("alignPages", () => {
 		expect(pages?.spans).toEqual([{ page: 2, lineStart: 3, lineEnd: 3 }]);
 	});
 
+	it.each(["| A |", "| y |"])("does not move a continuation into a later table (%s)", (firstRow) => {
+		const first = "| A |\n| --- |\n| x |";
+		const last = "## B\n| B |\n| --- |\n| y |\n| z |";
+		const missing = `${firstRow}\n| --- |\n${firstRow === "| A |" ? "| y |\n| z |" : "| z |"}`;
+		const pages = [first, missing, last].map((markdown, i) => ({ page: i + 1, markdown }));
+		expect(alignPages(`${first}\n\n${last}`, pages, "layout")?.spans).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 3 },
+			{ page: 3, lineStart: 5, lineEnd: 9 },
+		]);
+	});
+
+	it("withholds a repeated header when both a continuation and a later verbatim table fit", () => {
+		const header = "| A |\n| --- |";
+		const first = `${header}\n| x |`;
+		const last = `## B\n${header}\n| y |`;
+		const doc = `${first}\n| y |\n\n${last}`;
+		const pages = [first, `${header}\n| y |`, last].map((markdown, i) => ({ page: i + 1, markdown }));
+		expect(alignPages(doc, pages, "layout")?.spans).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 3 },
+			{ page: 3, lineStart: 6, lineEnd: 9 },
+		]);
+	});
+
 	it("aligns continued multi-page GFM tables when per-page markdown inserts a synthetic delimiter or repeats the table header", () => {
 		const doc = [
 			"## 제10장 총괄표",
@@ -452,6 +475,71 @@ describe("KordocParser page index", () => {
 			pageStart: 10,
 			pageEnd: 10,
 		});
+	});
+
+	it("handles escaped pipes in GFM table headers/rows across PDF continuation alignment and HWP overflow guards", async () => {
+		const escapedDoc = [
+			"## Table",
+			"",
+			"| Item \\| Alias | Limit |",
+			"| --- | --- |",
+			"| Row 1 | 100 |",
+			"| A \\| B | 200 |",
+			"| Row 3 | 300 |",
+		].join("\n");
+		const escapedPdf = alignPages(
+			escapedDoc,
+			[
+				{ page: 1, markdown: "## Table\n\n| Item \\| Alias | Limit |\n| --- | --- |\n| Row 1 | 100 |" },
+				{ page: 2, markdown: "| A \\| B | 200 |\n| --- | --- |\n| Row 3 | 300 |" },
+			],
+			"layout",
+			2,
+		);
+		expect(escapedPdf?.spans).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 5 },
+			{ page: 2, lineStart: 6, lineEnd: 7 },
+		]);
+
+		const escapedRows = Array.from({ length: 30 }, (_, i) => `| Row ${i + 1} | ${i + 10} |`).join("\n");
+		const escapedHwpPage = `## 표\n\n| Item \\| Alias | Limit |\n| --- | --- |\n${escapedRows}`;
+		const escapedHwpParser = new KordocParser({
+			parse: async () => ({
+				success: true,
+				fileType: "hwp",
+				markdown: escapedHwpPage,
+				pages: [{ pageNumber: 1, markdown: escapedHwpPage }],
+				metadata: { pageCount: 1, pageMode: "layout" },
+			}),
+		});
+		const escapedHwpParsed = await escapedHwpParser.parse({
+			virtualPath: "/docs/escaped.hwp",
+			bytes: new Uint8Array(),
+		});
+		expect(
+			locateChunk(escapedHwpParsed.markdown, "| Row 30 | 39 |", escapedHwpParsed.pages)?.pageStart,
+		).toBeUndefined();
+	});
+
+	it("requires unique matches across page gaps so truncated HWP pages never stamp the next page onto stripped tail lines", async () => {
+		const gapRows = Array.from({ length: 30 }, (_, i) => `| 품목${i + 1} | ${i + 1} |`).join("\n");
+		const gapPage1 = `## 표\n\n| 항목 | 값 |\n| --- | --- |\n${gapRows}\n\n계속`;
+		const gapPage5 = "계속";
+		const gapDoc = `${gapPage1}\n\n${gapPage5}`;
+		const gapParser = new KordocParser({
+			parse: async () => ({
+				success: true,
+				fileType: "hwp",
+				markdown: gapDoc,
+				pages: [
+					{ pageNumber: 1, markdown: gapPage1 },
+					{ pageNumber: 5, markdown: gapPage5 },
+				],
+				metadata: { pageCount: 5, pageMode: "layout" },
+			}),
+		});
+		const gapParsed = await gapParser.parse({ virtualPath: "/docs/gap.hwp", bytes: new Uint8Array() });
+		expect(gapParsed.pages?.spans).toEqual([{ page: 1, lineStart: 1, lineEnd: 1 }]);
 	});
 });
 

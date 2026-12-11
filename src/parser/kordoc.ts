@@ -44,7 +44,6 @@ export interface KordocParseSuccess {
 	readonly markdown: string;
 	readonly pages?: readonly KordocPageMarkdown[];
 	readonly metadata?: { readonly pageCount?: number; readonly pageMode?: string };
-	readonly blocks?: readonly unknown[];
 	readonly warnings?: readonly KordocWarning[];
 }
 
@@ -89,7 +88,6 @@ const defaultParse: KordocParseFn = async (bytes, options) => {
 			markdown: result.markdown,
 			warnings: result.warnings,
 			...(result.pages === undefined ? {} : { pages: result.pages }),
-			...(result.blocks === undefined ? {} : { blocks: result.blocks }),
 			metadata: { pageCount: result.metadata?.pageCount, pageMode: result.metadata?.pageMode },
 		};
 	}
