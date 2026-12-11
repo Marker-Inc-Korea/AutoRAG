@@ -154,7 +154,7 @@ bundled by AutoRAG). Run `autorag setup --format json` and read the `nogon` obje
 extension in the user's browser.
 
 Nogon embeds with its own `semantic_search` config, so it must use the same model as
-AutoRAG (the `inl serve` daemon, `Qwen/Qwen3-Embedding-0.6B`, 1024 dimensions) or
+AutoRAG (the `inl serve` daemon, `google/embeddinggemma-2`, 768 dimensions) or
 its vectors stop lining up without any error. `autorag setup --sync-nogon` copies the
 shared settings into Nogon's `config.yml` (backup kept), restarts the service, waits
 for it, and runs `nogon reindex` when needed; it is idempotent, and it refuses a
@@ -179,14 +179,14 @@ AUTORAG_CONFIG=/absolute/path/to/.autorag/config.json autorag lite refresh --jso
 - Refresh syncs parsed mirrors, MinSync, and configured datasources.
 - CLI `--full` and `--force` request a full resync; MCP uses `force: true`.
 - CLI `--method <csv>` accepts `parsed`, `minsync`, `datasources`,
-  `everything` (Windows), `fsearch` (macOS/Linux), and `all`. MCP `methods`
+  `lightfind`, and `all`. MCP `methods`
   accepts the same individual methods, not `all`. Unknown values are rejected.
 - Indexing never runs while answering: retrieval only reads what refresh built.
   MinSync auto-installs during refresh (never during a query). If it
   is missing or broken, run a full refresh or return to setup rather than
   silently degrading to lexical-only search.
 - AutoRAG owns no embedding model; im-not-llm provisions
-  `Qwen/Qwen3-Embedding-0.6B` (1024 dimensions) in `~/.cache/im-not-llm/models`. A
+  `google/embeddinggemma-2` (768 dimensions) in `~/.cache/im-not-llm/models`. A
   configured remote `minSync.embedder` is used first; otherwise the
   `inl serve` daemon, which AutoRAG starts on demand (falling back to
   `minsync serve`) unless `minSync.autoInstall` is `false`. The local default

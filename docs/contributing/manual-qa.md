@@ -88,7 +88,7 @@ The summary separates the core MinSync result (`commandsSummary.core`) from `dat
 
 When validating local-file retrieval changes, run a real semantic query through the shared embedder. The local MinSync backend is the default; a remote embedding service is used only when the operator explicitly configures `minSync.embedder`.
 
-The default path uses MinSync's Qwen3-Embedding-0.6B engine (1024 dimensions; queries carry Qwen3's `Instruct: …\nQuery:` header, passages are raw). Vectors come from a loopback `inl serve` daemon. When none answers and `minSync.autoInstall` is not `false`, `autorag setup` starts one (`inl serve`, falling back to `minsync serve`) and the shared embedder starts one on demand; `autorag status` only probes. `autorag setup` and `autorag status` report the resolved `embedding.backend` (`daemon` or `remote`) with its provider, model, and dimension, or why none is alive.
+The default path uses MinSync's `google/embeddinggemma-2` engine (768 dimensions; queries carry the `task: search result | query: ` prompt and passages the `title: none | text: ` prompt). Vectors come from a loopback `inl serve` daemon. When none answers and `minSync.autoInstall` is not `false`, `autorag setup` starts one (`inl serve`, falling back to `minsync serve`) and the shared embedder starts one on demand; `autorag status` only probes. `autorag setup` and `autorag status` report the resolved `embedding.backend` (`daemon` or `remote`) with its provider, model, and dimension, or why none is alive.
 
 Run the isolated experiment. Both AutoRAG variables point inside the temp workspace, so `init --force` cannot reach the shared `~/.autorag`:
 

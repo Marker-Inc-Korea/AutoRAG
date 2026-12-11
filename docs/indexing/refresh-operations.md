@@ -26,7 +26,7 @@ Two things are worth knowing:
 
 ## Refresh diagnostics
 
-Every diagnostic carries a stable code, a severity (`info`, `warning`, or `error`), a message, and a `source`. Human output prints diagnostics when the run did not fully succeed, or always with `--debug`; the JSON envelope always carries them.
+Every diagnostic carries a stable code, a severity (`info`, `warning`, or `error`), a message, and a `source`. Human output prints diagnostics when the run did not fully succeed, or always with `--debug`; `duplicate-scan-failed` and `needs-ocr` warnings are printed even on a successful run, and a printed diagnostic with a `source` shows it as `source=<path>`. The JSON envelope always carries them.
 
 Per-file parse and source diagnostics (an error in one file never stops the run):
 
@@ -40,6 +40,7 @@ Per-file parse and source diagnostics (an error in one file never stops the run)
 | `parser-crashed` | warning | The parser threw a plain `Error` or a non-`ParseError` value; `reason` carries the error name. The message is withheld because it may contain a path. |
 | `parser-skipped` | warning | The source exceeds the parse-size cap (default 50 MiB), or an image is too small to OCR. |
 | `parser-warning` | warning | A parser emitted a non-fatal warning (kordoc warnings, a truncated sheet). |
+| `needs-ocr` | warning | The parser read no text at all and flagged the document as needing OCR (a scanned PDF with OCR off). The file is recorded as skipped with reason `needs-ocr` instead of committed as an empty mirror, and the warning stays visible in `autorag refresh` and `autorag status` until a refresh reads the file. Enable `parserOptions.ocr.enabled` to read scanned pages. |
 | `mirror-write-failed` | warning | Writing the parsed mirror failed; `reason` carries the errno code. |
 | `duplicate-excluded` | info | An older exact duplicate was excluded; the newest copy remains indexed. |
 | `cloud-placeholder-skipped` | info | A File Provider placeholder whose provider has no verified release path was not read; `reason` carries the provider. |

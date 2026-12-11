@@ -68,7 +68,7 @@ Writes the config (default `~/.autorag/config.json`) for a local collection. An 
 | `--memory-path <file>` | string | `$AUTORAG_HOME/memory.json` | Retrieval-memory file |
 | `--model-provider <name>` | string | — | Librarian model provider (with `--model-id`) |
 | `--model-id <id>` | string | — | Librarian model id (with `--model-provider`) |
-| `--embedder-id <id>` | string | MinSync native Qwen3-Embedding-0.6B | MinSync embedder id; `none` selects a sparse-only SPLADE index with no dense model |
+| `--embedder-id <id>` | string | `auto` (MinSync native EmbeddingGemma 2 when the hardware runs a dense model) | MinSync embedder id; `none` selects a sparse-only SPLADE index with no dense model |
 | `--embedder-base-url <url>` | string | — | MinSync embedder endpoint |
 | `--embedder-api-key-env <var>` | string | — | Env var holding the embedder key (name only, never the key) |
 | `--embedder-dimension <n>` | integer > 0 | — | Embedding dimension |
@@ -119,13 +119,13 @@ Parses configured search paths, then resyncs the parsed mirror, MinSync, datasou
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
-| `--method <csv>` | `minsync,parsed,datasources,everything,fsearch,all` | all | Restrict the run; `all` expands to every method |
+| `--method <csv>` | `minsync,parsed,datasources,lightfind,all` | all | Restrict the run; `all` expands to every method |
 | `--force` | boolean | off | Re-index even when the mirror looks unchanged |
 | `--retry-failed` | boolean | off | Retry files whose parse or read failed earlier, once, even if unchanged |
 
 SIGINT/SIGTERM abort the run (children stopped, run recorded as `failed`) and exit `130`/`143`.
 
-JSON output (`--json`) returns an envelope with `ok`, `counts` (`scanned`, `written`, `deleted`, `skipped`), `diagnostics`, and per-component blocks (`minsync`, `datasources`, `everything`, `fsearch`). `ok` is `true` only when every index the run touched succeeded; a missing optional `fsearch-cli` is a warning, not a failure.
+JSON output (`--json`) returns an envelope with `ok`, `counts` (`scanned`, `written`, `deleted`, `skipped`), `diagnostics`, and per-component blocks (`minsync`, `datasources`, `lightfind`). `ok` is `true` only when every index the run touched succeeded; a missing optional `lightfind` binary is a warning, not a failure.
 
 ```bash
 autorag refresh
