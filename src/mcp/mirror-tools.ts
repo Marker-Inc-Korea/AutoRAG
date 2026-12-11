@@ -1,4 +1,15 @@
-import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, type Stats, statSync } from "node:fs";
+import {
+	closeSync,
+	type Dirent,
+	existsSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	readSync,
+	realpathSync,
+	type Stats,
+	statSync,
+} from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	createParsedMirrorMapper,
@@ -354,12 +365,10 @@ export type McpGrepResponse =
 	| {
 			readonly ok: true;
 			readonly pattern: string;
-			readonly stale: boolean;
 			readonly matchCount: number;
 			readonly matchedSources: readonly string[];
 			readonly truncated: boolean;
 			readonly output: string;
-			readonly diagnostics: readonly unknown[];
 	  }
 	| {
 			readonly ok: false;
@@ -371,8 +380,6 @@ export type McpGrepResponse =
 export async function executeMcpGrep(
 	lite: AutoRAGLite,
 	params: McpGrepParams,
-	stale: boolean,
-	diagnostics: readonly unknown[],
 	signal?: AbortSignal,
 ): Promise<McpGrepResponse> {
 	const searchPaths = lite.config.searchPaths;
@@ -436,27 +443,35 @@ export async function executeMcpGrep(
 	return {
 		ok: true,
 		pattern: params.pattern,
-		stale,
 		matchCount: result.matchCount,
 		matchedSources: filteredSources,
 		truncated,
 		output,
-		diagnostics,
 	};
 }
 
+const BINARY_SNIFF_BYTES = 8192;
+
 function isLikelyBinaryFile(filePath: string): boolean {
-	let buf: Buffer;
 	try {
-		const raw = readFileSync(filePath);
-		buf = raw.subarray(0, Math.min(raw.length, 8192));
+		const fd = openSync(filePath, "r");
+		try {
+			const buf = Buffer.alloc(BINARY_SNIFF_BYTES);
+			let bytesRead = 0;
+			while (bytesRead < buf.length) {
+				const n = readSync(fd, buf, bytesRead, buf.length - bytesRead, bytesRead);
+				if (n === 0) break;
+				bytesRead += n;
+			}
+			return buf.subarray(0, bytesRead).includes(0);
+		} finally {
+			try {
+				closeSync(fd);
+			} catch {}
+		}
 	} catch {
 		return true;
 	}
-	for (let i = 0; i < buf.length; i++) {
-		if (buf[i] === 0) return true;
-	}
-	return false;
 }
 
 export interface McpReadParams {

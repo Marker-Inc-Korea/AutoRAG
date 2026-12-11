@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -26,9 +26,11 @@ import {
 import { buildSystemPrompt } from "../../src/agent/system-prompt.ts";
 import { planSourceRoots, sourceIdentifier } from "../../src/filesystem/source-paths.ts";
 import { minSyncDocumentPath, minSyncWorkspaceRoot } from "../../src/minsync/paths.ts";
-import { writePagesSidecar } from "../../src/mirror/pages-sidecar.ts";
+import { readPagesSidecar, writePagesSidecar } from "../../src/mirror/pages-sidecar.ts";
 import { parsedOutputPath } from "../../src/mirror/paths.ts";
+import { type ParsedPages, pageRange } from "../../src/parser/pages.ts";
 import { citationsRelevant } from "../helpers/citations-relevant.ts";
+import { refSectionLabel } from "../helpers/section-scan-reference.ts";
 
 let root: string;
 let docs: string;
@@ -648,5 +650,118 @@ describe("buildSystemPrompt parsed-mirror guidance", () => {
 		expect(prompt).toContain("PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML");
 		expect(prompt).toContain("offset=L#");
 		expect(prompt).toContain("prefer the `grep` tool over `bash` `grep`/`rg`");
+	});
+});
+
+function refLocateLine(
+	lines: readonly string[],
+	pages: ParsedPages | undefined,
+	lineNumber: number,
+	lineEnd: number = lineNumber,
+): { pageStart?: number; pageEnd?: number; section?: string } | undefined {
+	if (lineNumber < 1 || lineNumber > lines.length) return undefined;
+	let section: string | undefined;
+	for (let index = lineNumber - 1; index >= 0 && section === undefined; index -= 1) {
+		section = refSectionLabel(lines[index] ?? "");
+	}
+	let contentStart = lineNumber;
+	let contentEnd = Math.min(lineEnd, lines.length);
+	while (contentStart < contentEnd && (lines[contentStart - 1]?.trim() ?? "") === "") contentStart += 1;
+	while (contentEnd > contentStart && (lines[contentEnd - 1]?.trim() ?? "") === "") contentEnd -= 1;
+	const range = pages?.mode === "layout" ? pageRange(pages, contentStart, contentEnd) : undefined;
+	if (range === undefined && section === undefined) return undefined;
+	return { ...(range ?? {}), ...(section !== undefined ? { section } : {}) };
+}
+
+function buildMirrorMarkdown(seed: number): string {
+	let state = seed >>> 0;
+	const rng = () => {
+		state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+		return state / 0x1_0000_0000;
+	};
+	const lines: string[] = [];
+	const total = 50 + Math.floor(rng() * 40);
+	for (let i = 0; i < total; i++) {
+		const roll = rng();
+		if (roll < 0.1) lines.push(`## 절 ${i}`);
+		else if (roll < 0.18) lines.push(`제${(i % 9) + 1}조(범위 ${i})`);
+		else if (roll < 0.3) lines.push("");
+		else lines.push(`| ${i} | 값 ${i * 3} | 비고 |`);
+	}
+	return lines.join("\n");
+}
+
+describe("locateLine section index matches the pre-index scan", () => {
+	it("returns identical locations for every line and range across a generated corpus", () => {
+		for (let seed = 1; seed <= 20; seed++) {
+			const markdown = buildMirrorMarkdown(seed);
+			const source = join(docs, `gen-${seed}.xlsx`);
+			writeFileSync(source, "stub");
+			const { mirrorPath } = stageMirror([docs], source, markdown);
+			const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+			const lines = markdown.split("\n");
+			for (let line = 1; line <= lines.length; line++) {
+				expect(mapper.locateLine(mirrorPath, line)).toEqual(refLocateLine(lines, undefined, line));
+				const end = Math.min(lines.length, line + 3);
+				expect(mapper.locateLine(mirrorPath, line, end)).toEqual(refLocateLine(lines, undefined, line, end));
+			}
+		}
+	});
+
+	it("matches the scan with a layout pages sidecar attached", () => {
+		const markdown = buildMirrorMarkdown(31);
+		const source = join(docs, "paged.xlsx");
+		writeFileSync(source, "stub");
+		const lineCount = markdown.split("\n").length;
+		const spans = [] as { page: number; lineStart: number; lineEnd: number }[];
+		for (let page = 1, at = 1; at <= lineCount; page++, at += 9) {
+			spans.push({ page, lineStart: at, lineEnd: Math.min(lineCount, at + 8) });
+		}
+		const { mirrorPath, pagesMirrorPath } = stageMirror([docs], source, markdown, {
+			mode: "layout",
+			pageCount: spans.length,
+			spans,
+		});
+		const pages = readPagesSidecar(pagesMirrorPath, markdown);
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+		const lines = markdown.split("\n");
+		for (let line = 1; line <= lines.length; line++) {
+			expect(mapper.locateLine(mirrorPath, line, line + 2)).toEqual(refLocateLine(lines, pages, line, line + 2));
+		}
+	});
+
+	it("omits the section for non-integer line numbers and returns nothing for out-of-range starts", () => {
+		const source = join(docs, "edges.xlsx");
+		writeFileSync(source, "stub");
+		const markdown = "# A\nbody";
+		const { mirrorPath } = stageMirror([docs], source, markdown, {
+			mode: "layout",
+			pageCount: 1,
+			spans: [{ page: 1, lineStart: 1, lineEnd: 2 }],
+		});
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+		expect(mapper.locateLine(mirrorPath, 0)).toBeUndefined();
+		expect(mapper.locateLine(mirrorPath, 3)).toBeUndefined();
+		expect(mapper.locateLine(mirrorPath, 1.5)).toEqual({ pageStart: 1, pageEnd: 1 });
+		expect(mapper.locateLine(mirrorPath, 1)).toEqual({ pageStart: 1, pageEnd: 1, section: "A" });
+	});
+
+	it("rebuilds the section index when the mirror mtime changes and reuses it when the mtime is unchanged", () => {
+		const source = join(docs, "refresh.xlsx");
+		writeFileSync(source, "stub");
+		const { mirrorPath } = stageMirror([docs], source, "# Old Heading\nbody line\n");
+		const base = new Date(Math.floor(Date.now() / 1_000) * 1_000 - 10_000);
+		utimesSync(mirrorPath, base, base);
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [docs] });
+		expect(mapper.locateLine(mirrorPath, 2)?.section).toBe("Old Heading");
+		expect(statSync(mirrorPath).mtimeMs).toBe(base.getTime());
+
+		writeFileSync(mirrorPath, "# New Heading\nbody line\n", "utf8");
+		utimesSync(mirrorPath, base, base);
+		expect(mapper.locateLine(mirrorPath, 2)?.section).toBe("Old Heading");
+
+		const future = new Date(base.getTime() + 5_000);
+		utimesSync(mirrorPath, future, future);
+		expect(mapper.locateLine(mirrorPath, 2)?.section).toBe("New Heading");
 	});
 });
