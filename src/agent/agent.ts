@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, watch as fsWatch, mkdirSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Agent, AgentEvent, AgentMessage, AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Api, ImageContent, Model, TextContent } from "@earendil-works/pi-ai";
 import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
@@ -169,7 +169,12 @@ import {
 } from "./dupey-tool.ts";
 import { createEmbeddingControls } from "./embedding-controls.ts";
 import { type EvidenceJudgment, type EvidenceJudgmentUnit, judgeEvidence } from "./evidence-judgment.ts";
-import { EvidenceLedger, isRegularFile } from "./evidence-ledger.ts";
+import {
+	createLocalFileScopePredicate,
+	EvidenceLedger,
+	type LocalFilePredicate,
+	type LookupEvidenceOptions,
+} from "./evidence-ledger.ts";
 import { EvidenceOriginIndex } from "./evidence-origins.ts";
 import { createEvidencePersistence } from "./evidence-persistence.ts";
 import {
@@ -1194,6 +1199,7 @@ export class AutoRAGAgent {
 	private readonly excludeExactDuplicates: boolean;
 	private readonly exactDuplicateMode: "dupey" | "single-parse";
 	private readonly excludePaths: readonly string[];
+	private readonly localFileCitationAllowed: LocalFilePredicate;
 	private readonly baseSystemPromptConfig: SystemPromptConfig;
 	private readonly droppedCallerToolNames: readonly string[];
 	private readonly piAgentDir: string | undefined;
@@ -1324,6 +1330,10 @@ export class AutoRAGAgent {
 			options.exactDuplicateMode ??
 			(options.dupey !== false && options.dupey?.run !== undefined ? "dupey" : "single-parse");
 		this.excludePaths = (options.excludePaths ?? []).map(pinExcludedPath);
+		this.localFileCitationAllowed = createLocalFileScopePredicate({
+			searchPaths: this.searchPaths,
+			excludePaths: this.excludePaths,
+		});
 		this.limits = resolveRetrievalLimits(options.limits, rerankOptions !== false);
 		this.refreshLimits = validateRefreshLimits(options.refresh);
 		this.reranker = createReranker(
@@ -2376,8 +2386,12 @@ export class AutoRAGAgent {
 	 * the user typed in this conversation; a chunk Jev finds unrelated (a table of contents, a footer) is dropped
 	 * from the citations before the answer is returned or judged for memory.
 	 */
+	private citationLookupOptions(): LookupEvidenceOptions {
+		return { allowLocalFiles: true, isAllowedLocalFile: this.localFileCitationAllowed };
+	}
+
 	private async deriveAnswer(text: string): Promise<AutoRAGResultsDetails> {
-		const options = { allowLocalFiles: true };
+		const options = this.citationLookupOptions();
 		let excludedChunks: ReadonlySet<string> | undefined;
 		let removedSources: readonly string[] = [];
 		const chunks = citedChunks(text, this.evidenceLedger, options);
@@ -2424,12 +2438,12 @@ export class AutoRAGAgent {
 
 	/** How the revision tool reads citations: against this run's evidence, and as the numbers the caller is shown. */
 	private revisionCitations(): RevisionCitations {
-		const options = { allowLocalFiles: true };
+		const options = this.citationLookupOptions();
 		return {
 			inspect: (text) => {
 				let resolved = 0;
 				const unresolved: string[] = [];
-				for (const marker of answerMarkers(text, isLocalFile)) {
+				for (const marker of answerMarkers(text, this.localFileCitationAllowed)) {
 					if (marker.kind === "number") {
 						unresolved.push(`[${marker.number}]`);
 						continue;
@@ -2454,7 +2468,7 @@ export class AutoRAGAgent {
 	 * citation in the same turn instead of losing it silently afterwards.
 	 */
 	private async unsupportedCitations(text: string): Promise<readonly string[]> {
-		const chunks = citedChunks(text, this.evidenceLedger, { allowLocalFiles: true });
+		const chunks = citedChunks(text, this.evidenceLedger, this.citationLookupOptions());
 		const relevance = await judgeCitationRelevance(this.jevJudge, {
 			userMessages: this.conversationQueries.all(),
 			chunks,
@@ -3121,7 +3135,7 @@ export class AutoRAGAgent {
 				} else {
 					// The answer is the first answer with every correction applied. The model's closing reply is a note on
 					// what changed, unless it cites evidence: then it also wrote something new, and dropping it would lose it.
-					const revised = composeRevisedAnswer(revisions.revisedText(), finalText);
+					const revised = composeRevisedAnswer(revisions.revisedText(), finalText, this.localFileCitationAllowed);
 					if (revised !== "") captured = await this.deriveAnswer(revised);
 				}
 			})().finally(() => {
@@ -5592,19 +5606,10 @@ function buildSteerContinuationPrompt(steers: readonly string[], correctWithTool
 	return `${formatSteerContext(steers)}Apply the latest correction: search or verify further if it needs that, ${finish}`;
 }
 
-function isLocalFile(path: string): boolean {
-	return isAbsolute(path) && isRegularFile(path);
-}
-
-/**
- * The first answer with the model's corrections applied, followed by the model's closing reply only when that reply
- * cites evidence: a plain closing note ("removed the payout claim") only describes corrections the tool already
- * carries. When every claim was retracted, the closing reply is all there is to say.
- */
-function composeRevisedAnswer(revised: string, closing: string | undefined): string {
+function composeRevisedAnswer(revised: string, closing: string | undefined, isFile: LocalFilePredicate): string {
 	if (closing === undefined) return revised;
 	if (revised === "") return closing;
-	const cites = answerMarkers(closing, isLocalFile).some((marker) => marker.kind !== "number");
+	const cites = answerMarkers(closing, isFile).some((marker) => marker.kind !== "number");
 	return cites ? `${revised}\n\n${closing}` : revised;
 }
 

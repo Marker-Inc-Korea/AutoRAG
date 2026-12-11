@@ -1,8 +1,7 @@
-import { isAbsolute } from "node:path";
 import { evidenceChunkKey } from "../retrieval/evidence-id.ts";
 import type { CitationNumbers } from "./citation-numbers.ts";
 import { answerMarkers } from "./citations.ts";
-import { type EvidenceLedger, isRegularFile } from "./evidence-ledger.ts";
+import { type EvidenceLedger, type LookupEvidenceOptions, resolveLocalFilePredicate } from "./evidence-ledger.ts";
 import { findUnverifiedLineClaims, findUnverifiedPageClaims } from "./location-claims.ts";
 import type {
 	AutoRAGEmittedResult,
@@ -59,19 +58,19 @@ export interface CitedChunk {
 	readonly sentences: readonly string[];
 }
 
-export function citedChunks(
-	text: string,
-	ledger: EvidenceLedger,
-	options: { readonly allowLocalFiles: boolean },
-): CitedChunk[] {
-	const isFile = (path: string): boolean => options.allowLocalFiles && isAbsolute(path) && isRegularFile(path);
+export function citedChunks(text: string, ledger: EvidenceLedger, options: LookupEvidenceOptions): CitedChunk[] {
+	const isFile = resolveLocalFilePredicate(options);
+	const lookupOptions: LookupEvidenceOptions = {
+		allowLocalFiles: options.allowLocalFiles,
+		isAllowedLocalFile: isFile,
+	};
 	const chunks = new Map<string, { source: string; content: string; sentences: string[] }>();
 	for (const marker of answerMarkers(text, isFile)) {
 		if (marker.kind === "number") continue;
 		const references = marker.kind === "evidence" ? marker.ids : [marker.path];
 		const sentence = claimBefore(text, marker.start);
 		for (const reference of references) {
-			for (const ref of ledger.lookup(reference, options)) {
+			for (const ref of ledger.lookup(reference, lookupOptions)) {
 				const key = citedChunkKey(ref);
 				const chunk = chunks.get(key) ?? { source: ref.source, content: ref.content ?? "", sentences: [] };
 				if (sentence !== "" && !chunk.sentences.includes(sentence)) chunk.sentences.push(sentence);
@@ -85,13 +84,16 @@ export function citedChunks(
 export function deriveResultsFromAnswer(
 	text: string,
 	ledger: EvidenceLedger,
-	options: {
-		readonly allowLocalFiles: boolean;
+	options: LookupEvidenceOptions & {
 		readonly numbers: CitationNumbers;
 		readonly excludedChunks?: ReadonlySet<string>;
 	},
 ): DerivedAnswer {
-	const isFile = (path: string): boolean => options.allowLocalFiles && isAbsolute(path) && isRegularFile(path);
+	const isFile = resolveLocalFilePredicate(options);
+	const lookupOptions: LookupEvidenceOptions = {
+		allowLocalFiles: options.allowLocalFiles,
+		isAllowedLocalFile: isFile,
+	};
 	const sources = new Map<string, CitedSource>();
 	const dropped = new Set<string>();
 	let answer = "";
@@ -99,7 +101,7 @@ export function deriveResultsFromAnswer(
 	let lastEmitted: { readonly number: number; readonly end: number } | undefined;
 
 	const cite = (reference: string, claimEnd: number): number | undefined => {
-		const found = ledger.lookup(reference, options);
+		const found = ledger.lookup(reference, lookupOptions);
 		if (found.length === 0) {
 			dropped.add(reference);
 			return undefined;
