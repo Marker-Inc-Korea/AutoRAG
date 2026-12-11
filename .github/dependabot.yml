@@ -8,10 +8,6 @@ updates:
       directory: "/docs"
       schedule:
           interval: "weekly"
-    - package-ecosystem: "pip" # Legacy AutoRAG (Python)
-      directory: "/legacy"
-      schedule:
-          interval: "daily"
     - package-ecosystem: "github-actions"
       directory: "/"
       schedule:
