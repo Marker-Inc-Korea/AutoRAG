@@ -99,6 +99,45 @@ describe("answer citations resolve to results (#1788)", () => {
 		expect(complete.response.answer).not.toContain("[7]");
 	});
 
+	it("scopes local-file citation fallback to configured searchPaths and excludePaths", async () => {
+		const outside = join(root, "outside");
+		const excludedDir = join(docs, "private");
+		mkdirSync(outside, { recursive: true });
+		mkdirSync(excludedDir, { recursive: true });
+		const outsideFile = join(outside, "secret.txt");
+		const excludedFile = join(excludedDir, "excluded.txt");
+		const excludedGlobFile = join(docs, "creds.env");
+		const allowedFile = join(docs, "fromis.txt");
+		writeFileSync(outsideFile, "OUTSIDE_SECRET_PAYLOAD\n");
+		writeFileSync(excludedFile, "EXCLUDED_DIR_PAYLOAD\n");
+		writeFileSync(excludedGlobFile, "EXCLUDED_GLOB_PAYLOAD\n");
+
+		const answerText = [
+			`- allowed [file:${allowedFile}]`,
+			`- outside [file:${outsideFile}]`,
+			`- excluded dir [file:${excludedFile}]`,
+			`- excluded glob [file:${excludedGlobFile}]`,
+		].join("\n");
+		const model = fauxModel(
+			fauxAssistantMessage(answerText, { stopReason: "stop" }),
+			fauxAssistantMessage(answerText, { stopReason: "stop" }),
+		);
+		const agent = new AutoRAGAgent({
+			...agentOptions(model),
+			excludePaths: [excludedDir, "**/*.env"],
+		});
+		const events: SearchDocumentsStreamEvent[] = [];
+		for await (const event of agent.searchDocumentsStream("check files")) events.push(event);
+
+		const complete = events.find((event) => event.type === "complete");
+		if (complete?.type !== "complete") throw new Error("missing complete event");
+		expect(complete.response.results.map((result) => result.title)).toEqual(["fromis.txt"]);
+		const excerpts = complete.response.results.flatMap((result) => result.evidence.map((entry) => entry.excerpt));
+		expect(excerpts.join("\n")).not.toContain("OUTSIDE_SECRET_PAYLOAD");
+		expect(excerpts.join("\n")).not.toContain("EXCLUDED_DIR_PAYLOAD");
+		expect(excerpts.join("\n")).not.toContain("EXCLUDED_GLOB_PAYLOAD");
+	});
+
 	it("strips unmatched citations from externally curated reports and reports a diagnostic", () => {
 		const configPath = join(root, "config.json");
 		writeFileSync(

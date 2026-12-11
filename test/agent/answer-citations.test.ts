@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { deriveResultsFromAnswer } from "../../src/agent/answer-citations.ts";
+import { citedChunks, deriveResultsFromAnswer } from "../../src/agent/answer-citations.ts";
 import { CitationNumbers } from "../../src/agent/citation-numbers.ts";
 import { answerMarkers } from "../../src/agent/citations.ts";
 import { EvidenceLedger } from "../../src/agent/evidence-ledger.ts";
@@ -195,6 +195,34 @@ describe("deriveResultsFromAnswer", () => {
 		const denied = deriveResultsFromAnswer(`Found [file:${file}].`, new EvidenceLedger(), denyLocal());
 		expect(denied.details.results).toEqual([]);
 		expect(denied.details.answer).toContain(`[file:${file}]`);
+	});
+
+	it("rejects [file:<abs>] outside localFileScope in citedChunks and deriveResultsFromAnswer", () => {
+		const docs = join(root, "docs");
+		const excluded = join(docs, "secret");
+		const outside = join(root, "outside");
+		mkdirSync(excluded, { recursive: true });
+		mkdirSync(outside, { recursive: true });
+		const allowedFile = join(docs, "pub.txt");
+		const excludedFile = join(excluded, "priv.txt");
+		const outsideFile = join(outside, "ext.txt");
+		writeFileSync(allowedFile, "public text");
+		writeFileSync(excludedFile, "private text");
+		writeFileSync(outsideFile, "external text");
+
+		const localFileScope = { searchPaths: [docs], excludePaths: [excluded] };
+		const answerText = `A [file:${allowedFile}]. B [file:${excludedFile}]. C [file:${outsideFile}].`;
+
+		const chunks = citedChunks(answerText, new EvidenceLedger(), { allowLocalFiles: true, localFileScope });
+		expect(chunks.map((chunk) => chunk.source)).toEqual([allowedFile]);
+
+		const derived = deriveResultsFromAnswer(answerText, new EvidenceLedger(), {
+			allowLocalFiles: true,
+			localFileScope,
+			numbers: new CitationNumbers(),
+		});
+		expect(derived.details.mapping.map((entry) => entry.source)).toEqual([allowedFile]);
+		expect(derived.details.results.map((result) => result.title)).toEqual(["pub.txt"]);
 	});
 
 	it("carries the ledger's source, method, content, and evidenceRefs, never model text", () => {

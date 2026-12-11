@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -150,6 +150,55 @@ describe("EvidenceLedger", () => {
 	it("never resolves a directory as evidence", () => {
 		const ledger = new EvidenceLedger();
 		expect(ledger.lookup(root, allowLocal)).toEqual([]);
+	});
+
+	it("enforces localFileScope searchPaths and excludePaths on local-file fallback", () => {
+		const docs = join(root, "docs");
+		const sibling = join(root, "docs-secret");
+		const excludedDir = join(docs, "private");
+		mkdirSync(excludedDir, { recursive: true });
+		mkdirSync(sibling, { recursive: true });
+		const allowedFile = join(docs, "ok.txt");
+		const outsideFile = join(sibling, "leak.txt");
+		const excludedDirFile = join(excludedDir, "hidden.txt");
+		const excludedGlobFile = join(docs, "tokens.env");
+		writeFileSync(allowedFile, "allowed content");
+		writeFileSync(outsideFile, "outside content");
+		writeFileSync(excludedDirFile, "excluded dir content");
+		writeFileSync(excludedGlobFile, "excluded glob content");
+
+		const scoped = {
+			allowLocalFiles: true,
+			localFileScope: {
+				searchPaths: [docs],
+				excludePaths: [excludedDir, "**/*.env"],
+			},
+		};
+		const ledger = new EvidenceLedger();
+
+		expect(ledger.lookup(allowedFile, scoped)).toMatchObject([
+			{ method: "bash", source: allowedFile, content: "allowed content" },
+		]);
+		expect(ledger.lookup(outsideFile, scoped)).toEqual([]);
+		expect(ledger.lookup(join(docs, "..", "docs-secret", "leak.txt"), scoped)).toEqual([]);
+		expect(ledger.lookup(excludedDirFile, scoped)).toEqual([]);
+		expect(ledger.lookup(excludedGlobFile, scoped)).toEqual([]);
+		expect(ledger.lookup(allowedFile, { allowLocalFiles: true, localFileScope: { searchPaths: [] } })).toEqual([]);
+
+		const escapeLink = join(docs, "escape.txt");
+		const excludedLink = join(docs, "to-private.txt");
+		let symlinksCreated = false;
+		try {
+			symlinkSync(outsideFile, escapeLink);
+			symlinkSync(excludedDirFile, excludedLink);
+			symlinksCreated = true;
+		} catch {
+			symlinksCreated = false;
+		}
+		if (symlinksCreated) {
+			expect(ledger.lookup(escapeLink, scoped)).toEqual([]);
+			expect(ledger.lookup(excludedLink, scoped)).toEqual([]);
+		}
 	});
 
 	it("forgets everything on clear and never reissues an id, so a stale id cannot alias new evidence", () => {

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { closeSync, openSync, readSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { closeSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
+import { createPathExclusionMatcher, isGlobExclusion } from "../filesystem/path-exclusions.ts";
 import { EVIDENCE_CONTENT_CHARS } from "../retrieval/evidence-id.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
 import type { AutoRAGEvidenceRef } from "./results.ts";
@@ -69,8 +70,77 @@ export function highestOrdinal(entries: readonly LedgerEntry[]): number {
 	return highest;
 }
 
+export interface LocalFileScope {
+	readonly searchPaths: readonly string[];
+	readonly excludePaths?: readonly string[];
+}
+
+export type LocalFilePredicate = (path: string) => boolean;
+
 export interface LookupEvidenceOptions {
 	readonly allowLocalFiles: boolean;
+	readonly localFileScope?: LocalFileScope;
+	readonly isAllowedLocalFile?: LocalFilePredicate;
+}
+
+function safeRealpath(path: string): string | undefined {
+	try {
+		return realpathSync(path);
+	} catch {
+		return undefined;
+	}
+}
+
+function pinPathWithRealParent(path: string): string {
+	const resolved = resolve(path);
+	const realParent = safeRealpath(dirname(resolved));
+	return realParent === undefined ? resolved : join(realParent, basename(resolved));
+}
+
+function isWithinDirectory(candidate: string, root: string): boolean {
+	const rel = relative(root, candidate);
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+export function createLocalFileScopePredicate(scope: LocalFileScope): LocalFilePredicate {
+	const roots = scope.searchPaths.map((root) => {
+		const resolved = resolve(root);
+		return safeRealpath(resolved) ?? resolved;
+	});
+	const excludePaths: string[] = [];
+	for (const entry of scope.excludePaths ?? []) {
+		if (isGlobExclusion(entry)) {
+			excludePaths.push(entry);
+			continue;
+		}
+		const pinned = pinPathWithRealParent(entry);
+		excludePaths.push(pinned);
+		const real = safeRealpath(resolve(entry));
+		if (real !== undefined && real !== pinned) excludePaths.push(real);
+	}
+	const isExcluded = createPathExclusionMatcher(excludePaths);
+	return (candidate: string): boolean => {
+		if (!isAbsolute(candidate) || roots.length === 0) return false;
+		const resolvedCandidate = resolve(candidate);
+		const pinnedCandidate = pinPathWithRealParent(resolvedCandidate);
+		const realCandidate = safeRealpath(resolvedCandidate);
+		if (realCandidate === undefined) return false;
+		if (!roots.some((root) => isWithinDirectory(realCandidate, root))) return false;
+		if (isExcluded(resolvedCandidate) || isExcluded(pinnedCandidate) || isExcluded(realCandidate)) return false;
+		return isRegularFile(realCandidate);
+	};
+}
+
+export function resolveLocalFilePredicate(options: LookupEvidenceOptions): LocalFilePredicate {
+	if (!options.allowLocalFiles) return () => false;
+	if (options.isAllowedLocalFile !== undefined) {
+		const predicate = options.isAllowedLocalFile;
+		return (path: string): boolean => isAbsolute(path) && predicate(path) && isRegularFile(path);
+	}
+	if (options.localFileScope !== undefined) {
+		return createLocalFileScopePredicate(options.localFileScope);
+	}
+	return (path: string): boolean => isAbsolute(path) && isRegularFile(path);
 }
 
 function metadataString(metadata: Record<string, unknown>, key: string): string | undefined {
@@ -233,7 +303,7 @@ export class EvidenceLedger {
 		if (byId !== undefined) return [toEvidenceRef(byId)];
 		const bySource = this.entries.filter((entry) => entry.source === ref);
 		if (bySource.length > 0) return bySource.map(toEvidenceRef);
-		if (options.allowLocalFiles && isAbsolute(ref) && isRegularFile(ref)) {
+		if (resolveLocalFilePredicate(options)(ref)) {
 			return [{ method: "bash", source: ref, content: readFileExcerpt(ref) }];
 		}
 		return [];
