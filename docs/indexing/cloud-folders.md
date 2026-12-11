@@ -73,7 +73,7 @@ The rclone-backed `cloud-drive` datasource is removed and is not migrated or shi
 
 The `spotlight` datasource is also removed: a config entry that names it is skipped with the `retired-datasource-skill` warning. Delete those entries and use the parsed mirror (`searchPaths`) plus fsearch name search instead.
 
-Google Docs, Sheets, and Slides are a known gap: in a sync folder they appear only as small `.gdoc`/`.gsheet`/`.gslides` pointer files with no document content, so they are not indexed beyond their names. Whether `rclone mount` / `rclone serve webdav` exports them as readable files is unverified.
+To index Docs, Sheets, Slides and uploaded PDFs and Office files directly through the Drive API, connect the [Google Drive datasource](../datasources/google-drive.md). In a desktop sync folder, Docs, Sheets, and Slides appear as small `.gdoc`/`.gsheet`/`.gslides` pointer files with no document content, so they are not indexed beyond their names. Whether `rclone mount` / `rclone serve webdav` exports them as readable files is unverified.
 
 ## Related pages
 

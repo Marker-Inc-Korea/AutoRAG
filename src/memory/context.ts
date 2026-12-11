@@ -6,6 +6,7 @@ import { findSimilarQuestions, SIMILAR_QUESTION_LIMIT, type SimilarQuestion } fr
 
 export interface MemoryContextOptions {
 	readonly conversationId: string;
+	readonly canReuseSource?: (source: string, quote?: string) => Promise<boolean>;
 	readonly isVisible?: (record: JudgedEvidenceRecord) => boolean;
 	readonly isInsightVisible?: (insight: RetrievalInsight) => boolean;
 	readonly embedder?: Embedder;
@@ -32,7 +33,7 @@ export async function loadMemoryContext(
 	const { isVisible } = options;
 	const currentConversation = memory.getConversationEvidence(options.conversationId);
 	const pastEvidence = memory.getJudgedEvidence();
-	const current = isVisible === undefined ? currentConversation : currentConversation.filter(isVisible);
+	let current = isVisible === undefined ? currentConversation : currentConversation.filter(isVisible);
 	const past = isVisible === undefined ? pastEvidence : pastEvidence.filter(isVisible);
 	const currentQuestions = new Set(current.map((record) => record.question)).size;
 	const similarResult = await findSimilarQuestions(past, query, {
@@ -40,8 +41,8 @@ export async function loadMemoryContext(
 		...(options.embedder !== undefined ? { embedder: options.embedder } : {}),
 		...(options.vectorStorePath !== undefined ? { vectorStorePath: options.vectorStorePath } : {}),
 	});
-	const related = similarResult.questions.slice(0, SIMILAR_QUESTION_LIMIT);
-	const similar = similarResult.questions
+	let related = similarResult.questions.slice(0, SIMILAR_QUESTION_LIMIT);
+	let similar = similarResult.questions
 		.map((question) => ({
 			...question,
 			records: question.records.filter((record) => record.conversationId !== options.conversationId),
@@ -49,12 +50,53 @@ export async function loadMemoryContext(
 		.filter((question) => question.records.length > 0)
 		.slice(0, SIMILAR_QUESTION_LIMIT);
 	const matchedInsights = memory.getInsights(query);
-	const insights =
+	let insights =
 		options.isInsightVisible === undefined ? matchedInsights : matchedInsights.filter(options.isInsightVisible);
-	const text = renderMemoryContext({ current, similar, insights });
+	let withheld = false;
+	if (options.canReuseSource) {
+		const recent = current.slice(-CURRENT_CONVERSATION_RECORD_LIMIT);
+		const records = [
+			...new Map(
+				[...recent, ...related.flatMap((q) => q.records), ...similar.flatMap((q) => q.records)].map((record) => [
+					record.id,
+					record,
+				]),
+			).values(),
+		];
+		const hidden = new Set<string>();
+		const canReuse = options.canReuseSource;
+		for (let start = 0; start < records.length; start += 4) {
+			await Promise.all(
+				records.slice(start, start + 4).map(async (record) => {
+					if (!(await canReuse(record.source, record.excerpt))) hidden.add(record.id);
+				}),
+			);
+		}
+		if (hidden.size > 0) {
+			const keep = (record: JudgedEvidenceRecord) => !hidden.has(record.id);
+			const filterGroups = (groups: readonly SimilarQuestion[]) =>
+				groups
+					.map((group) => ({ ...group, records: group.records.filter(keep) }))
+					.filter((group) => group.records.length > 0);
+			current = recent.filter(keep);
+			related = filterGroups(related);
+			similar = filterGroups(similar);
+			withheld = true;
+		}
+		const visibleInsights = [];
+		for (const insight of insights) {
+			const usable = await Promise.all(insight.recommendedSources.map((source) => canReuse(source)));
+			if (usable.every(Boolean)) visibleInsights.push(insight);
+		}
+		insights = visibleInsights;
+	}
+	const rendered = renderMemoryContext({ current, similar, insights });
+	const text = withheld
+		? `${rendered}\nSome previous evidence changed or could not be verified. Search again and refresh the datasource if needed.`
+		: rendered;
 	return {
 		text,
-		empty: current.length === 0 && similar.length === 0 && insights.length === 0,
+		empty: !withheld && current.length === 0 && similar.length === 0 && insights.length === 0,
 		current,
 		related,
 		similar,

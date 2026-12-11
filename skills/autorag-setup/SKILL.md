@@ -445,7 +445,7 @@ setup. Configure datasources directly in trusted config, wizard-style:
 
 Datasource skills belong in trusted config. Builtin
 template names are `kakao`, `imessage`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
-`clawgallery`, `notion`, `github`, `github-gist`,
+`clawgallery`, `notion`, `github`, `github-gist`, `google-drive`,
 `mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, and `wombat`. Config keys may be connection
 aliases with `"type": "<template>"`. Unknown names are skipped with an
 `unknown-datasource-skill` warning; they do not fail config resolution.
@@ -478,6 +478,8 @@ in LanceDB. Switching from the old native model rebuilds the semantic index on
 the next `index`. kakao needs `lazykatok` 0.3.3 or newer for the same reason.
 Use mailcrawl for Gmail, IMAP, Maildir, and static `.eml`/`.mbox` mailbox retrieval. The former Gmail REST and `mail-export`
 datasources are removed.
+
+To index My Drive and its subfolders, run `autorag connect google-drive --client-json FILE` with a Desktop OAuth client. Add `--folder FOLDER_ID` to select a specific folder or shared drive. The connector reads Google Docs, Sheets, Slides and uploaded PDFs and Office files. After browser approval, run `autorag refresh --method datasources`.
 
 ### Browser history (Nogon) and the shared embedding model
 

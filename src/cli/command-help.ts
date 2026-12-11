@@ -217,6 +217,7 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"autorag connect - connect a service so the agent can act on it",
 		"",
 		"Usage: autorag connect gmail [--email ADDRESS] [--draft] [--logout] [--client-json FILE]",
+		"       autorag connect google-drive [--folder ID] [--client-json FILE] [--no-browser]",
 		"",
 		"gmail: log in with Google in your browser (OAuth, no app password). Google's own page asks for one permission,",
 		"sending mail. The login is kept in the OS's protected store (macOS Keychain, Linux libsecret, Windows DPAPI)",

@@ -36,6 +36,7 @@ Every name below is a builtin template accepted under `datasources`. `kakao` and
 | `kakao` | `lazykatok` CLI | macOS only | `lazykatok` | [KakaoTalk](./kakao.md) |
 | `imessage` | `imsgcrawl` CLI | macOS only | `imsgcrawl` (Full Disk Access) | [iMessage](./imessage.md) |
 | `github` | GitHub REST API | all | AutoRAG (`GITHUB_TOKEN`) | [GitHub](./github.md) |
+| `google-drive` | Google Drive API | all | Desktop OAuth and OS credential store | [Google Drive](./google-drive.md) |
 | `github-gist` | GitHub REST API | all | AutoRAG (`tokenEnv`, `gh` fallback) | [GitHub Gists](./github-gist.md) |
 | `mailcrawl` | `mailcrawl` CLI | all | `mailcrawl` (Himalaya or files) | [Mail (mailcrawl)](./mailcrawl.md) |
 | `obsidian` | MinSync (no CLI) | all | AutoRAG-owned index | [Obsidian](./obsidian.md) |
@@ -46,9 +47,9 @@ CLI-backed skills own their archive, index, and credentials, so `autorag setup` 
 
 ## Cloud drives and local documents
 
-Cloud storage and network shares are not datasource skills. They are folders: add the provider's desktop-sync folder to `searchPaths` and the parsed mirror indexes it like any other folder. The sync app owns the mount, its authentication, and its placeholder lifecycle. See [Cloud and network folders](../indexing/cloud-folders.md).
+Add a provider’s desktop-sync folder or a network share to `searchPaths` to index it through the parsed mirror. The sync app owns the mount, its authentication, and its placeholder lifecycle. See [Cloud and network folders](../indexing/cloud-folders.md).
 
-Local documents (the filesystem trees under `searchPaths`) are served by the same file index, not by a datasource skill. Google Docs, Sheets, and Slides that appear in a sync folder as pointer files are a known gap.
+Local documents (the filesystem trees under `searchPaths`) are served by the same file index, not by a datasource skill. Sync folders expose Google Docs, Sheets and Slides as pointer files. To search Google Docs, Sheets, Slides and uploaded documents across a Drive folder tree, connect the [Google Drive datasource](./google-drive.md).
 
 ## Migrating from removed templates
 

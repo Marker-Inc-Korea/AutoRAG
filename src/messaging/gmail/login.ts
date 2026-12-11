@@ -76,7 +76,7 @@ export interface GmailConnectReport {
 	readonly next: readonly string[];
 }
 
-async function openInBrowser(url: string, platform: NodeJS.Platform, run: CommandRunner): Promise<void> {
+export async function openInBrowser(url: string, platform: NodeJS.Platform, run: CommandRunner): Promise<void> {
 	const [command, args]: [string, string[]] =
 		platform === "darwin"
 			? ["open", [url]]

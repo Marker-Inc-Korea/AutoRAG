@@ -50,6 +50,7 @@ export function buildAuthUrl(input: {
 	readonly redirectUri: string;
 	readonly state: string;
 	readonly challenge: string;
+	readonly scopes?: readonly string[];
 	readonly loginHint?: string;
 }): string {
 	const url = new URL(GOOGLE_AUTH_ENDPOINT);
@@ -57,7 +58,7 @@ export function buildAuthUrl(input: {
 	params.set("client_id", input.client.clientId);
 	params.set("redirect_uri", input.redirectUri);
 	params.set("response_type", "code");
-	params.set("scope", LOGIN_SCOPES.join(" "));
+	params.set("scope", (input.scopes ?? LOGIN_SCOPES).join(" "));
 	params.set("code_challenge", input.challenge);
 	params.set("code_challenge_method", "S256");
 	params.set("state", input.state);
@@ -120,11 +121,16 @@ async function postForm(
 	return { status: response.status, reply };
 }
 
-function failure(status: number, reply: TokenReply, secrets: readonly string[]): GoogleOAuthError {
+function failure(
+	status: number,
+	reply: TokenReply,
+	secrets: readonly string[],
+	reloginHint = RELOGIN_HINT,
+): GoogleOAuthError {
 	const code = reply.error ?? `http_${status}`;
 	const detail = reply.error_description === undefined ? "" : `: ${scrubSecretsIn(reply.error_description, secrets)}`;
 	if (code === "invalid_grant") {
-		return new GoogleOAuthError(`Google no longer accepts this login (${code}${detail}). ${RELOGIN_HINT}`, true);
+		return new GoogleOAuthError(`Google no longer accepts this login (${code}${detail}). ${reloginHint}`, true);
 	}
 	return new GoogleOAuthError(`Google refused the login (${code}${detail}).`);
 }
@@ -140,6 +146,7 @@ export async function exchangeCode(
 		readonly code: string;
 		readonly verifier: string;
 		readonly redirectUri: string;
+		readonly reloginHint?: string;
 		readonly now?: () => number;
 	},
 ): Promise<GoogleTokens> {
@@ -157,7 +164,8 @@ export async function exchangeCode(
 		},
 		secrets,
 	);
-	if (status < 200 || status >= 300 || reply.access_token === undefined) throw failure(status, reply, secrets);
+	if (status < 200 || status >= 300 || reply.access_token === undefined)
+		throw failure(status, reply, secrets, input.reloginHint);
 	if (reply.refresh_token === undefined) {
 		throw new GoogleOAuthError(
 			"Google did not return a refresh token, so this login would end within the hour. " +
@@ -179,6 +187,7 @@ export async function refreshAccessToken(
 	client: GoogleClient,
 	refreshToken: string,
 	now: () => number = Date.now,
+	reloginHint = RELOGIN_HINT,
 ): Promise<{ accessToken: string; expiresAt: number }> {
 	const secrets = [client.clientSecret, refreshToken];
 	const { status, reply } = await postForm(
@@ -192,7 +201,8 @@ export async function refreshAccessToken(
 		},
 		secrets,
 	);
-	if (status < 200 || status >= 300 || reply.access_token === undefined) throw failure(status, reply, secrets);
+	if (status < 200 || status >= 300 || reply.access_token === undefined)
+		throw failure(status, reply, secrets, reloginHint);
 	return { accessToken: reply.access_token, expiresAt: now() + (reply.expires_in ?? 3600) * 1000 };
 }
 
@@ -206,6 +216,8 @@ export interface BrowserLoginOptions {
 	readonly client: GoogleClient;
 	readonly fetch: typeof fetch;
 	readonly openUrl: (url: string) => Promise<void>;
+	readonly requiredScope?: string;
+	readonly reloginHint?: string;
 	readonly loginHint?: string;
 	readonly timeoutMs?: number;
 	readonly signal?: AbortSignal;
@@ -275,6 +287,7 @@ export async function loginWithBrowser(options: BrowserLoginOptions): Promise<Go
 				redirectUri,
 				state,
 				challenge,
+				...(options.requiredScope === undefined ? {} : { scopes: [options.requiredScope] }),
 				...(options.loginHint === undefined ? {} : { loginHint: options.loginHint }),
 			}),
 		);
@@ -290,12 +303,15 @@ export async function loginWithBrowser(options: BrowserLoginOptions): Promise<Go
 			code: result.code,
 			verifier,
 			redirectUri,
+			reloginHint: options.reloginHint,
 			...(options.now === undefined ? {} : { now: options.now }),
 		});
-		if (!tokens.scopes.includes(GMAIL_SEND_SCOPE)) {
+		if (!tokens.scopes.includes(options.requiredScope ?? GMAIL_SEND_SCOPE)) {
 			await revokeToken(options.fetch, tokens.refreshToken);
 			throw new GoogleOAuthError(
-				"The permission to send mail was not granted (its box was left unticked on Google's page), so Gmail cannot be used. Log in again and keep it ticked.",
+				options.requiredScope !== undefined
+					? `Google did not grant the requested permission: ${options.requiredScope}.`
+					: "The permission to send mail was not granted (its box was left unticked on Google's page), so Gmail cannot be used. Log in again and keep it ticked.",
 			);
 		}
 		return tokens;
