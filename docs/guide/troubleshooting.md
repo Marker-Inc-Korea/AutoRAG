@@ -140,7 +140,7 @@ A refresh killed mid-run can leave an `inl serve` daemon or a `minsync` child al
 autorag index rebuild --method minsync
 ```
 
-The default is MinSync's local `Qwen/Qwen3-Embedding-0.6B` engine at 1024 dimensions, reached through a running daemon or MinSync's in-process engine (both report the identity `provider: minsync`). Changing the embedder's `dimension` in config **without** a rebuild leaves retrieval silently empty.
+The default is MinSync's local `google/embeddinggemma-2` engine at 768 dimensions, reached through a running daemon or MinSync's in-process engine (both report the identity `provider: minsync`). Changing the embedder's `dimension` in config **without** a rebuild leaves retrieval silently empty.
 
 ### Stale index
 
