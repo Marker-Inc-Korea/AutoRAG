@@ -1,6 +1,6 @@
 ---
 name: autorag
-description: Search, summarize, compare, and answer questions from an already configured AutoRAG librarian over local documents and configured datasources. Use when the user asks AutoRAG to search PDFs, wikis, notes, or a knowledge base. Use autorag-setup for install, model, roots, indexing, or datasource changes.
+description: Search, summarize, compare, and answer questions from an already configured AutoRAG librarian over local documents and configured datasources. Use when the user asks AutoRAG to search PDFs, wikis, notes, or a knowledge base, or to work with Finder tags on macOS. Use autorag-setup for install, model, roots, indexing, or datasource changes.
 license: Apache-2.0
 ---
 
@@ -8,7 +8,8 @@ license: Apache-2.0
 
 Use this skill when AutoRAG is already configured and the user asks to search,
 summarize, compare, or answer questions from local PDFs, wikis, notes, research
-papers, knowledge bases, or configured datasources.
+papers, knowledge bases, or configured datasources. Use it for user-requested
+Finder tag tasks on macOS as well.
 
 AutoRAG is the specialized librarian agent. One configured model plans the
 search, calls MinSync, datasource, and filesystem tools, reads
@@ -49,9 +50,8 @@ The `convert_files` and `list_file_conversions` Agent tools run the
 [Filee](https://github.com/KnifeLemon/Filee) command line to convert local
 files offline: documents, spreadsheets, slides, HWP/HWPX, images, e-books,
 archives, audio, video, data, and subtitles. They work on any path the user
-names, not only the configured roots. This is the one exception to the
-"never write source files" rule above: a conversion writes a new file and
-never touches its source. An existing output name gets a number added unless
+names, not only the configured roots. A conversion writes a new file and
+preserves its source. An existing output name gets a number added unless
 the user asks to replace it, in which case pass `overwrite: true`. Never
 delete the source unless the user asked.
 
@@ -70,6 +70,37 @@ converts to which, and the two-step chain when no direct route exists), so plan
 from it instead of probing. `"filee": { "enabled": false }` in `config.json` removes both
 tools; `filee.timeoutMs` (default 30 minutes) and `filee.dataDir` (Filee's
 own settings and engines, `FILEE_DATA_DIR`) tune them.
+
+### Finder tags on macOS
+
+Use `finder_tags_list` to see existing tags in scope and `finder_tags_search`
+to find files or folders matching any or all requested tags. Use
+`finder_tags_assign` to add tags to explicit paths when the user asks.
+The optional `color` argument (0–7) applies only to newly added tags. Existing tags and their suffixes are preserved.
+Prefer these tools to shell commands for Finder tags.
+
+For goal-based classification, find candidates with several search queries
+and review candidate contents against the goal. Apply tags only to confirmed
+matches. Report applied tags, failures, and deferred judgments separately.
+List existing tags first and reuse them where appropriate. Describe a missing
+tag as unobserved in the searched scope. Apply a new name the user explicitly
+requests without further confirmation. If you propose a new name, confirm it
+via `ask_user` before applying it. Defer assignment if confirmation is unavailable.
+
+Listing and search are read-only. Assignment is blocked in `readonly` mode
+and throughout a Discord, Telegram, or WhatsApp bridge session, including
+requests entered at a local terminal in that session. Any defined SDK
+`piExtensionPaths` setting, including an empty array, also blocks assignment.
+Other remote paths remain unverified.
+
+Spotlight can lag or omit unindexed paths. A search with zero results can still
+miss tagged items. Reported colors (`colorSource: "file-suffix"`) come from
+the file's tag suffix and can differ from the color Finder displays.
+Leave file permissions and flags intact. The assignment tool rejects a
+symbolic link at the final path component. A concurrent edit by Finder or
+another process can overwrite tag changes. In `full` mode, the Finder tag
+tool's checks apply only to calls through that tool. Shell commands can bypass
+those checks.
 
 ### Calculating numbers and dates
 

@@ -240,6 +240,21 @@ describe("describeReadOnlyBlock", () => {
 		);
 	});
 
+	it("blocks Finder tag assignment even for trusted and scratch paths", () => {
+		const scratch = join(root, "scratch");
+		const trustedFile = join(root, "config.json");
+		const trusted = new Set([trustedFile]);
+		for (const path of [join(root, "report.txt"), trustedFile, join(scratch, "report.txt")]) {
+			expect(
+				describeReadOnlyBlock("finder_tags_assign", { paths: [path], tags: ["Review"] }, root, trusted, scratch),
+			).toBeDefined();
+		}
+	});
+
+	it.each(["finder_tags_list", "finder_tags_search"])("allows %s in readonly", (toolName) => {
+		expect(describeReadOnlyBlock(toolName, {}, root, new Set(), undefined)).toBeUndefined();
+	});
+
 	it("allows read-only tools, bash/powershell (sandboxed at OS level), listing/status queries, trusted paths, and scratch-dir writes", () => {
 		const configFile = join(root, "config.json");
 		const scratch = join(root, "scratch");
@@ -330,6 +345,25 @@ describe("createPermissionGate extension", () => {
 		expect(await h.call("edit", { path: join(root, "x.txt"), edits: [] })).toBeUndefined();
 		expect(await h.call("convert_files", { inputs: ["a.pdf"], to: "md" })).toBeUndefined();
 		expect(await h.call("manage_automations", { action: "save", id: "r1" })).toBeUndefined();
+	});
+
+	it("blocks Finder tag assignment in readonly and allows it in full mode", async () => {
+		const scratch = join(root, "scratch");
+		const trustedFile = join(root, "config.json");
+		const h = harness({ mode: "readonly", trustedPaths: [trustedFile], sandbox: fakeSandbox(scratch).sandbox });
+		const input = { paths: [trustedFile, join(scratch, "report.txt")], tags: ["Review"] };
+
+		expect((await h.call("finder_tags_assign", input))?.block).toBe(true);
+		h.controller.set("full");
+		expect(await h.call("finder_tags_assign", input)).toBeUndefined();
+
+		await h.shutdown();
+	});
+
+	it.each(["finder_tags_list", "finder_tags_search"])("allows %s through the readonly hook", async (toolName) => {
+		const h = harness({ mode: "readonly" });
+
+		expect(await h.call(toolName, {})).toBeUndefined();
 	});
 
 	it("still allows editing trustedPaths (such as config.json) in readonly mode", async () => {
