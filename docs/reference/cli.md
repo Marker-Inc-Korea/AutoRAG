@@ -68,7 +68,7 @@ Writes the config (default `~/.autorag/config.json`) for a local collection. An 
 | `--memory-path <file>` | string | `$AUTORAG_HOME/memory.json` | Retrieval-memory file |
 | `--model-provider <name>` | string | — | Librarian model provider (with `--model-id`) |
 | `--model-id <id>` | string | — | Librarian model id (with `--model-provider`) |
-| `--embedder-id <id>` | string | MinSync native Qwen3-Embedding-0.6B | MinSync embedder id; `none` selects a sparse-only SPLADE index with no dense model |
+| `--embedder-id <id>` | string | `auto` (MinSync native EmbeddingGemma 2 when the hardware runs a dense model) | MinSync embedder id; `none` selects a sparse-only SPLADE index with no dense model |
 | `--embedder-base-url <url>` | string | — | MinSync embedder endpoint |
 | `--embedder-api-key-env <var>` | string | — | Env var holding the embedder key (name only, never the key) |
 | `--embedder-dimension <n>` | integer > 0 | — | Embedding dimension |
