@@ -30,6 +30,7 @@ import { isParsedRefreshComplete } from "../mirror/paths.ts";
 import { redactValue, secretRedactionEnabled } from "../privacy/index.ts";
 import { RetrievalSelectionError } from "../retrieval/index.ts";
 import { parseTimeWindow, TimeWindowError } from "../retrieval/time-window.ts";
+import { CODE_TOOL_INSTRUCTIONS, CODE_TOOL_NAME, captureCallableTools, registerCodeTool } from "./code-tool.ts";
 import {
 	buildCandidateFiles,
 	buildMcpInstructions,
@@ -43,6 +44,7 @@ import {
 	resolveSearchScope,
 	truncateSnippet,
 } from "./mirror-tools.ts";
+import { describeContract, PATH_RULE } from "./tool-contracts.ts";
 
 const windowFields = {
 	since: z
@@ -285,6 +287,7 @@ export interface AutoRAGMcpServerOptions {
 	readonly tools?: readonly string[];
 	readonly platform?: NodeJS.Platform;
 	readonly ask?: AutoRAGMcpAskHandler;
+	readonly code?: boolean;
 }
 
 function jsonResult<T extends object>(value: T, isError = false) {
@@ -457,7 +460,18 @@ async function searchConfiguredFileNames(
 				offset: providerOffset,
 				maxResults: maxResults + 1,
 			});
-			if (!result.ok) return { ...result, backend: "lightfind" };
+			if (!result.ok && result.reason === "unsupported-platform" && providerOffset === 0) {
+				const walked = await searchFileNames(lite.config.searchPaths, request, lite.config.excludePaths ?? []);
+				return {
+					...walked,
+					backend: "walk",
+					diagnostics: [
+						...walked.diagnostics,
+						{ code: "lightfind-unavailable", severity: "warning", source: "lightfind", message: result.message },
+					],
+				};
+			}
+			if (!result.ok) return { ...result, errorCode: result.reason, backend: "lightfind" };
 			backend = result.backend;
 			note = result.note;
 			const batch = result.results.map(({ path, type }) => ({ path, type }));
@@ -487,17 +501,27 @@ async function searchConfiguredFileNames(
 	return searchFileNames(lite.config.searchPaths, request, lite.config.excludePaths ?? []);
 }
 
+function withContract(name: string): string {
+	const contract = describeContract(name);
+	return contract === undefined ? "" : `\n\n${contract} ${PATH_RULE}`;
+}
+
 export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpServerOptions = {}): McpServer {
-	const instructions = buildMcpInstructions({
+	const codeEnabled = options.code === true && isToolEnabled(CODE_TOOL_NAME, options);
+	const baseInstructions = buildMcpInstructions({
 		hasSearch: isToolEnabled("autorag.search", options),
 		hasSearchFiles: isToolEnabled("autorag.search.files", options),
 		hasGrep: isToolEnabled("autorag.grep", options),
 		hasRead: isToolEnabled("autorag.read", options),
 	});
+	const instructions = codeEnabled
+		? [baseInstructions, CODE_TOOL_INSTRUCTIONS].filter((part) => part !== undefined).join("\n\n")
+		: baseInstructions;
 	const server = new McpServer(
 		{ name: "autorag-lite", version: readPackageVersion() },
 		instructions === undefined ? undefined : { instructions },
 	);
+	const codeRecorder = codeEnabled ? captureCallableTools(server) : undefined;
 	const readOnly = options.readOnly === true;
 	const platform = options.platform ?? process.platform;
 
@@ -524,7 +548,11 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Search AutoRAG Lite Corpus",
 				description:
-					"Hybrid semantic + keyword search across indexed local documents and datasources. Returns a ranked, deduplicated `candidateFiles` list plus compact chunk snippets (pass `includeFullContent: true` for full chunks). Inspect `candidateFiles` first, then follow up with `autorag.grep` and `autorag.read` on the exact target file(s) to verify complete tables, numbers, and clauses.",
+					"Hybrid semantic + keyword search across indexed local documents and datasources. Returns a ranked, deduplicated `candidateFiles` list plus compact chunk snippets (pass `includeFullContent: true` for full chunks). Inspect `candidateFiles` first, then follow up with `autorag.grep` and `autorag.read` on the exact target file(s) to verify complete tables, numbers, and clauses." +
+					(codeEnabled
+						? " When the task needs several searches or reads, batch them in one autorag.code script instead."
+						: "") +
+					withContract("autorag.search"),
 				inputSchema: searchInput,
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -609,7 +637,8 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Grep Parsed Document Mirrors",
 				description:
-					"Fast exact or regex ripgrep search directly over AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, visual OCR mirrors, and text files) in milliseconds — avoiding Bash pdftotext/Python or raw PDF reads. Returns original file paths, `L#` line numbers, and page/section locations ready to pass to `autorag.read`.",
+					"Fast exact or regex ripgrep search directly over AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, visual OCR mirrors, and text files) in milliseconds — avoiding Bash pdftotext/Python or raw PDF reads. Returns original file paths, `L#` line numbers, and page/section locations ready to pass to `autorag.read`." +
+					withContract("autorag.grep"),
 				inputSchema: grepInput,
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -650,7 +679,8 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Read Parsed Document Mirror",
 				description:
-					"Read line slices from AutoRAG's pre-parsed markdown mirror for PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, and indexed text files (or plain UTF-8 text files inside configured roots) with page/section locations and `L#` line numbers matching `autorag.grep`. Use `offset` and `limit` to inspect complete tables, clauses, or sections cleanly without reading raw PDF binaries.",
+					"Read line slices from AutoRAG's pre-parsed markdown mirror for PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, and indexed text files (or plain UTF-8 text files inside configured roots) with page/section locations and `L#` line numbers matching `autorag.grep`. Use `offset` and `limit` to inspect complete tables, clauses, or sections cleanly without reading raw PDF binaries." +
+					withContract("autorag.read"),
 				inputSchema: readInput,
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -800,7 +830,8 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Search Configured File Names",
 				description:
-					"Search file and folder names under configured roots using lightfind (macOS/Windows/Linux); degrades to a bounded filesystem walk when lightfind is unavailable. Never reads file contents.",
+					"Search file and folder names under configured roots using lightfind (macOS/Windows/Linux); degrades to a bounded filesystem walk when lightfind is unavailable. Never reads file contents." +
+					withContract("autorag.search.files"),
 				inputSchema: fileSearchInput,
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -821,7 +852,9 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			"autorag.datasources.list",
 			{
 				title: "List Configured Datasources",
-				description: "List the datasources connected under the server's configuration.",
+				description:
+					"List the datasources connected under the server's configuration." +
+					withContract("autorag.datasources.list"),
 				inputSchema: emptyInput,
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -1073,5 +1106,6 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 		);
 	}
 
+	if (codeRecorder !== undefined) registerCodeTool(server, codeRecorder);
 	return server;
 }

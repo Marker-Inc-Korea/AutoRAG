@@ -16,6 +16,7 @@ export interface McpHttpOptions {
 	readonly readOnly?: boolean;
 	readonly tools?: readonly string[];
 	readonly ask?: AutoRAGMcpAskHandler;
+	readonly code?: boolean;
 	readonly maxBodyBytes?: number;
 	readonly now?: () => number;
 	readonly onError?: (error: Error) => void;
@@ -241,7 +242,8 @@ export async function startMcpHttpServer(options: McpHttpOptions): Promise<McpHt
 	};
 
 	const handler = createMcpHandler(
-		() => createAutoRAGMcpServer(options.lite, { readOnly, tools: options.tools, ask: options.ask }),
+		() =>
+			createAutoRAGMcpServer(options.lite, { readOnly, tools: options.tools, ask: options.ask, code: options.code }),
 		{
 			legacy: "stateless",
 			onerror: onError,
