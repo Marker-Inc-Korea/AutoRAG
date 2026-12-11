@@ -96,6 +96,17 @@ describe("PII redaction switch", () => {
 		expect(redact(text, {}, "mcp")).toBe("850314-1036308 [REDACTED:kr-phone] kim.minsu@example.com");
 	});
 
+	it("runs secret rules first so a URL password is masked and the host survives", () => {
+		const url = "postgres://admin:myS3cr3tP4ss@db.example.com:5432/app";
+		const masked = "postgres://admin:[REDACTED:url-credentials]@db.example.com:5432/app";
+		configureSecretRedaction({ redact: true, pii: true });
+		expect(redact(url, {}, "default")).toBe(masked);
+		expect(redact(masked, {}, "default")).toBe(masked);
+		configureSecretRedaction({ pii: true });
+		expect(redact(url, {}, "mcp")).toBe(masked);
+		expect(redact(`${url} kim.minsu@example.com`, {}, "mcp")).toBe(`${masked} [REDACTED:email]`);
+	});
+
 	it("lets AUTORAG_REDACT_PII override the config in both directions", () => {
 		configureSecretRedaction({ pii: ["email"] });
 		expect(enabledPiiRules({ AUTORAG_REDACT_PII: "1" })).toEqual(PII_RULE_IDS);

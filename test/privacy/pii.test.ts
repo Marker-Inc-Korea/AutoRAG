@@ -49,6 +49,25 @@ describe("PII rules: report and isolation", () => {
 		expect(redactPiiWithReport(text).text).toBe(text);
 	});
 
+	it.each([
+		"/Users/alice/Documents/screenshot@2x.png",
+		"See assets/icon@3x.webp for details",
+		"sprites/logo@1.5x.PNG, hero@2x.jpeg",
+	])("leaves the density-suffixed asset name in %j unchanged", (text) => {
+		expect(redactPiiWithReport(text).text).toBe(text);
+	});
+
+	it("still masks an address whose domain only looks like a density suffix", () => {
+		expect(redactPiiWithReport("photo@1x.com, a@2x.png.kr").findings).toEqual({ email: 2 });
+	});
+
+	it.each(["+82-010-2246-6025", "+82 010 2246 6025", "+8201022466025", "+82-10-2246-6025"])(
+		"masks the +82 mobile number %j as one finding",
+		(text) => {
+			expect(redactPiiWithReport(text)).toEqual({ text: "[REDACTED:kr-phone]", findings: { "kr-phone": 1 } });
+		},
+	);
+
 	it("is not part of secret redaction", () => {
 		const input = "850314-1036308 010-2246-6025 kim.minsu@example.com";
 		expect(redactSecrets(input)).toBe(input);

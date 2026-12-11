@@ -229,8 +229,8 @@ memory file (`memory.json`), which is masked when it is written; records saved e
 |---|---|---|
 | `kr-rrn` | Korean resident and foreigner registration numbers | The date part is a real date, and either the check digit matches (hyphenated form) or a word such as `주민`, `등록번호`, `외국인` appears just before it. Numbers issued since October 2020 have no check digit, so they need the context word |
 | `kr-bizno` | Korean business registration numbers | The check digit matches; the unhyphenated form also needs `사업자` or `business` just before it |
-| `kr-phone` | Mobile numbers (`010-1234-5678`, `01012345678`, `+82-10-…`) and hyphenated landline numbers | The shape matches and it is not part of a longer number or identifier |
-| `email` | Email addresses | The address has a domain with a top-level part |
+| `kr-phone` | Mobile numbers (`010-1234-5678`, `01012345678`, `+82-10-…`, `+82-010-…`) and hyphenated landline numbers | The shape matches and it is not part of a longer number or identifier |
+| `email` | Email addresses | The address has a domain with a top-level part and is not a density-suffixed asset name such as `icon@2x.png` |
 
 `autorag init --redact-pii all` (or a list, `--redact-pii kr-rrn,email`) writes `privacy.pii` into the new config, so
 an installation starts with masking on.

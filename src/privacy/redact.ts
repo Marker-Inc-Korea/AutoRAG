@@ -305,6 +305,8 @@ function acceptBizno(match: string, before: string): boolean {
 	return match.includes("-") || BIZNO_CONTEXT.test(before);
 }
 
+const DENSITY_SUFFIXED_ASSET = /@\d+(?:\.\d+)?x\.(?:png|jpe?g|gif|webp|avif|svg|ico|bmp|tiff?|heic|pdf)$/iu;
+
 const PII_RULES: readonly (Rule & { readonly id: PiiRuleId })[] = [
 	{
 		id: "kr-rrn",
@@ -322,7 +324,7 @@ const PII_RULES: readonly (Rule & { readonly id: PiiRuleId })[] = [
 	{
 		id: "kr-phone",
 		regex: new RegExp(
-			String.raw`${NOT_INSIDE_TOKEN}(?:01[016789]([-. ]?)\d{3,4}\1\d{4}|\+82[-. ]?1[016789][-. ]?\d{3,4}[-. ]?\d{4}|0(?:2|[3-6][1-5]|70)-\d{3,4}-\d{4})${TERMINATOR}`,
+			String.raw`${NOT_INSIDE_TOKEN}(?:01[016789]([-. ]?)\d{3,4}\1\d{4}|\+82[-. ]?0?1[016789][-. ]?\d{3,4}[-. ]?\d{4}|0(?:2|[3-6][1-5]|70)-\d{3,4}-\d{4})${TERMINATOR}`,
 			"u",
 		),
 	},
@@ -330,6 +332,7 @@ const PII_RULES: readonly (Rule & { readonly id: PiiRuleId })[] = [
 		id: "email",
 		keywords: ["@"],
 		regex: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}/u,
+		accept: (match) => !DENSITY_SUFFIXED_ASSET.test(match),
 	},
 ];
 
@@ -412,7 +415,7 @@ function activeRules(
 	const secrets = secretRedactionEnabled(env, surface) ? SECRET_RULES : NO_RULES;
 	const pii = enabledPiiRules(env);
 	if (pii.length === 0) return secrets;
-	return [...PII_RULES.filter((rule) => pii.includes(rule.id)), ...secrets];
+	return [...secrets, ...PII_RULES.filter((rule) => pii.includes(rule.id))];
 }
 
 export function redactionEnabled(
