@@ -35,6 +35,7 @@ import {
 import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
 import { parsedOutputPath, parsedVisualOutputPath } from "../mirror/paths.ts";
 import { type ParsedPages, pageRange } from "../parser/pages.ts";
+import { buildSectionIndex, type SectionIndex, sectionAt } from "../parser/sections.ts";
 import { pathEnvValue } from "../process/path-env.ts";
 import { describeLocation } from "../retrieval/chunk-location.ts";
 import type { EvidenceLedger } from "./evidence-ledger.ts";
@@ -71,9 +72,6 @@ const PARSED_DOCUMENT_READ_EXTENSIONS = new Set([
 	".eml",
 ]);
 
-const ARTICLE_LINE = /^제\s*\d+(?:의\d+)?\s*[조장절관](?:\s|\(|$)/u;
-const MARKDOWN_HEADING = /^#{1,6}\s+(.+?)\s*#*$/u;
-const MAX_SECTION_CHARS = 80;
 const DEFAULT_GREP_LIMIT = 100;
 const DEFAULT_PER_FILE_MATCH_CAP = 20;
 const GREP_MAX_LINE_LENGTH = 500;
@@ -182,13 +180,6 @@ function isDirectoryPath(path: string): boolean {
 	}
 }
 
-function sectionLabel(line: string): string | undefined {
-	const text = line.trim();
-	const heading = MARKDOWN_HEADING.exec(text);
-	if (heading?.[1] !== undefined) return heading[1].slice(0, MAX_SECTION_CHARS);
-	return ARTICLE_LINE.test(text) ? text.slice(0, MAX_SECTION_CHARS) : undefined;
-}
-
 function isMirrorStale(sourcePath: string, mirrorPath: string): boolean {
 	try {
 		const sourceStat = statSync(sourcePath);
@@ -238,6 +229,7 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		readonly mtimeMs: number;
 		readonly lines: readonly string[];
 		readonly pages: ParsedPages | undefined;
+		readonly sections: SectionIndex;
 	}
 	const docCache = new Map<string, CachedMirrorDoc>();
 	let cachedCloudRoots: Promise<readonly string[]> | undefined;
@@ -367,7 +359,8 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		}
 		const resolved = toSourcePath(mirrorFilePath);
 		const pages = resolved !== undefined ? readPagesSidecar(resolved.pagesMirrorPath, markdown) : undefined;
-		const entry: CachedMirrorDoc = { mtimeMs, lines: markdown.split("\n"), pages };
+		const lines = markdown.split("\n");
+		const entry: CachedMirrorDoc = { mtimeMs, lines, pages, sections: buildSectionIndex(lines) };
 		if (docCache.size > 256) docCache.clear();
 		docCache.set(mirrorFilePath, entry);
 		return entry;
@@ -380,10 +373,7 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 	): MirrorLineLocation | undefined => {
 		const doc = loadMirrorDoc(mirrorFilePath);
 		if (doc === undefined || lineNumber < 1 || lineNumber > doc.lines.length) return undefined;
-		let section: string | undefined;
-		for (let index = lineNumber - 1; index >= 0 && section === undefined; index -= 1) {
-			section = sectionLabel(doc.lines[index] ?? "");
-		}
+		const section = Number.isInteger(lineNumber) ? sectionAt(doc.sections, lineNumber - 1) : undefined;
 		let contentStart = lineNumber;
 		let contentEnd = Math.min(lineEnd, doc.lines.length);
 		while (contentStart < contentEnd && (doc.lines[contentStart - 1]?.trim() ?? "") === "") contentStart += 1;

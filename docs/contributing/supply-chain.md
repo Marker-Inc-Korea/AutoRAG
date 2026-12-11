@@ -54,8 +54,7 @@ Full texts live in [`NOTICE`](https://github.com/Marker-Inc-Korea/AutoRAG/blob/m
 
 - **AutoRAG 2.0** is released under the Apache License 2.0; **legacy Python AutoRAG** (`legacy/`) is also Apache-2.0.
 - Production third-party notices and licenses are documented in `NOTICE`.
-- The bundled Windows binaries keep their own licenses: Everything (MIT, plus PCRE BSD-3-Clause) in `licenses/everything-MIT-and-PCRE-BSD.txt`, and ES (MIT) in `licenses/es-MIT.txt`. Everything's source code is not public; AutoRAG redistributes the unmodified voidtools portable ZIPs.
-- **FSearch / fsearch-cli** (GPL-2.0-or-later) is **not** distributed with AutoRAG: no code is copied, linked, or bundled. Users install fsearch-cli themselves and AutoRAG talks to it only through its CLI and daemon socket — separate programs, per the [FSF mere-aggregation FAQ](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation).
+- **[lightfind](https://github.com/NomaDamas/lightfind)** (MIT) is not bundled in the npm package: users install `lightfind` separately and AutoRAG spawns it as an external process for cross-platform file-name search (falling back to a bounded walk when absent).
 - **Nogon** (AGPL-3.0-or-later) is **not** distributed with AutoRAG: no Nogon code is copied, linked, bundled, or modified. Users run an unmodified Nogon release; AutoRAG talks to that separate process only over its public HTTP API (`licenses/nogon-AGPL-3.0-notice.txt`). Running Nogon as a service for other people makes AGPL section 13 apply to its operator.
 - **Filee** (MIT) is not bundled either: AutoRAG downloads the SHA-256-pinned [`filee-cli`](https://github.com/NomaDamas/filee-cli) release into `<AUTORAG_HOME>/tools/filee-cli/` and spawns it as a separate process.
 
@@ -64,9 +63,8 @@ Full texts live in [`NOTICE`](https://github.com/Marker-Inc-Korea/AutoRAG/blob/m
 AutoRAG stands on other open-source projects:
 
 - **[Pi](https://github.com/earendil-works/pi-mono)** by @earendil-works — the agent framework powering AutoRAG's reasoning loop.
-- **[MinSync](https://github.com/Marker-Inc-Korea/minsync)** — incremental Change Data Capture chunking, local sparse/vector indexing, and the Qwen3-Embedding-0.6B embedding engine.
-- **[Everything](https://www.voidtools.com/)** and **[ES](https://github.com/voidtools/ES)** by voidtools — Windows file-name indexing and its CLI, bundled under the MIT License.
-- **[FSearch](https://github.com/cboxdoerfer/fsearch)** and **[fsearch-cli](https://github.com/NomaDamas/fsearch-mac)** — Everything-style file-name search for macOS/Linux (GPL-2.0-or-later), never bundled or linked.
+- **[MinSync](https://github.com/Marker-Inc-Korea/minsync)** — incremental Change Data Capture chunking, local sparse/vector indexing, and the local embedding engine (EmbeddingGemma 2 by default).
+- **[lightfind](https://github.com/NomaDamas/lightfind)** by NomaDamas — cross-platform mmap trigram and Hangul 2-gram file-name search engine in Rust (MIT).
 - **[Nogon](https://github.com/asciimoo/nogon)** — self-hosted browser web-history search (AGPL-3.0-or-later), never bundled, linked, copied, or modified.
 - **[dupey](https://github.com/NomaDamas/dupey)** by NomaDamas — duplicate and near-duplicate document family detection.
 - **[Filee](https://github.com/KnifeLemon/Filee)** by KnifeLemon — offline conversion of 290+ file formats (MIT), downloaded as the separate `filee-cli` process.
