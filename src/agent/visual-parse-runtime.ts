@@ -198,6 +198,27 @@ async function resolveVlmModelRef(
 	return { model, ...(apiKey !== undefined ? { apiKey } : {}) };
 }
 
+function resolveExtractorVlmModel(
+	extractor: VisualParseExtractorAgentConfig,
+	agentDir: string,
+	env: NodeJS.ProcessEnv | undefined,
+): Promise<VisualParseResolvedModel> | VisualParseResolvedModel {
+	const model = extractor.model ?? DEFAULT_VISUAL_VLM_MODEL_REF;
+	return isResolvedModel(model) ? model : resolveVlmModelRef(model, agentDir, env);
+}
+
+export async function resolveVisualParseVlmModel(input: {
+	readonly visualParse: VisualParseAgentOptions | false | undefined;
+	readonly agentDir?: string;
+	readonly env?: NodeJS.ProcessEnv;
+}): Promise<VisualParseResolvedModel | undefined> {
+	const { visualParse } = input;
+	if (visualParse === undefined || visualParse === false || visualParse.enabled === false) return undefined;
+	const { extractor } = visualParse;
+	if (extractor === undefined || isVisualPageExtractor(extractor) || extractor.kind !== "vlm") return undefined;
+	return resolveExtractorVlmModel(extractor, input.agentDir ?? getAgentDir(), input.env);
+}
+
 async function resolveProviderApiKey(input: {
 	readonly provider: string;
 	readonly apiKeyEnv?: string;
@@ -365,10 +386,7 @@ export async function resolveVisualParseSyncOptions(input: {
 	} else if (visualParse.extractor.kind === "ocr") {
 		ocrExtractor = await resolveOcrConfig(visualParse.ocr, visualParse.extractor);
 	} else {
-		const extractorModel = visualParse.extractor.model ?? DEFAULT_VISUAL_VLM_MODEL_REF;
-		const resolved = isResolvedModel(extractorModel)
-			? extractorModel
-			: await resolveVlmModelRef(extractorModel, agentDir, input.env);
+		const resolved = await resolveExtractorVlmModel(visualParse.extractor, agentDir, input.env);
 		vlmExtractor = createVlmVisualPageExtractor({
 			model: resolved.model,
 			...(resolved.apiKey !== undefined ? { apiKey: resolved.apiKey } : {}),

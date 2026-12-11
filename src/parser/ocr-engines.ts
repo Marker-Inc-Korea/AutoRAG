@@ -157,12 +157,12 @@ export function ocrImageTooSmallMessage(bytes: Uint8Array): string | undefined {
 	return `Image is too small to scale (${size.width}x${size.height} vs minimum of ${MIN_LEPTONICA_SIDE_PIXELS} pixels).`;
 }
 
-interface ImagePixelSize {
+export interface ImagePixelSize {
 	readonly width: number;
 	readonly height: number;
 }
 
-function readImagePixelSize(bytes: Uint8Array): ImagePixelSize | undefined {
+export function readImagePixelSize(bytes: Uint8Array): ImagePixelSize | undefined {
 	if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50) return readPngSize(bytes);
 	if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) return readJpegSize(bytes);
 	if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49) return readWebpSize(bytes);

@@ -35,6 +35,8 @@ const BOOLEAN_FLAGS = new Set([
 	"logout",
 	"no-browser",
 	"sync-hister",
+	"snapshot",
+	"open",
 ]);
 const VALUE_FLAGS = new Set([
 	"config",
@@ -55,6 +57,7 @@ const VALUE_FLAGS = new Set([
 	"groups",
 	"query",
 	"result",
+	"page",
 	"debounce-ms",
 	"power",
 	"window",
@@ -130,7 +133,7 @@ Commands:
   watch                Watch configured roots (or --once for cron/poll tick)
   status               Show corpus freshness and index health
   search <query>       Search and curate documents (requires a configured model)
-  evidence <session>   Show persisted source/chunk evidence (--result N)
+  evidence <session>   Show persisted source/chunk evidence (--result N, --snapshot)
   memory inspect       Inspect the retrieval memory snapshot
   memory export-ltr    Export the learning-to-rank log as LightGBM files (--output)
   ltr status|list|train  Learning-to-rank: train a ranking model from the search log
