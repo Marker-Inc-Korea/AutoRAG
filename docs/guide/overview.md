@@ -23,7 +23,7 @@ One engine, several ways in. The desktop app is the polished entry point; everyt
 
 | Surface | Use it for | Start here |
 |---|---|---|
-| Desktop app (Dazzi) | Browsing and asking in one window | [dazziapp.com](https://dazziapp.com) · [NomaDamas/AutoRAG-app](https://github.com/NomaDamas/AutoRAG-app) |
+| Desktop app (Dazzi) | Browsing and asking in one window | [dazziapp.com](https://dazziapp.com) |
 | Terminal UI | Interactive, steerable search sessions | [CLI and TUI](../reference/cli.md) |
 | Messenger | Asking the librarian from a chat app | [Messengers](../agents/messengers.md) |
 | CLI | Scripts, indexing, health checks, repair | [CLI reference](../reference/cli.md) |
