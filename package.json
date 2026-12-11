@@ -36,8 +36,7 @@
     "internal-skills",
     "README.md",
     "NOTICE",
-    "licenses",
-    "vendor"
+    "licenses"
   ],
   "publishConfig": {
     "access": "public"
