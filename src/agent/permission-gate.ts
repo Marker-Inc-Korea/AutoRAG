@@ -1,4 +1,5 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	type BashOperations,
 	createBashToolDefinition,
@@ -116,9 +117,77 @@ function resolveToolPath(raw: string, cwd: string): string {
 	return resolve(cwd, raw);
 }
 
+export interface ScratchPathFs {
+	readonly lstatSync: (path: string) => { isSymbolicLink(): boolean };
+	readonly realpathSync: (path: string) => string;
+}
+
+const DEFAULT_SCRATCH_PATH_FS: ScratchPathFs = {
+	lstatSync,
+	realpathSync,
+};
+
+function fsErrorCode(error: unknown): string | undefined {
+	return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+		? error.code
+		: undefined;
+}
+
 function isWithinDir(candidate: string, dir: string): boolean {
 	const rel = relative(dir, candidate);
 	return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
+}
+
+function resolveCanonicalPath(target: string, fsOps: ScratchPathFs): string | undefined {
+	const missing: string[] = [];
+	let current = resolve(target);
+	while (true) {
+		try {
+			const real = fsOps.realpathSync(current);
+			return missing.length === 0 ? real : join(real, ...missing.reverse());
+		} catch (error) {
+			const code = fsErrorCode(error);
+			if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;
+			try {
+				if (fsOps.lstatSync(current).isSymbolicLink()) return undefined;
+			} catch {}
+			const parent = dirname(current);
+			if (parent === current) return undefined;
+			missing.push(basename(current));
+			current = parent;
+		}
+	}
+}
+
+function isWithinScratchDir(candidate: string, scratchDir: string, fsOps: ScratchPathFs): boolean {
+	const realScratch = resolveCanonicalPath(scratchDir, fsOps);
+	if (realScratch === undefined) return false;
+
+	const missing: string[] = [];
+	let current = resolve(candidate);
+	while (true) {
+		let stat: { isSymbolicLink(): boolean };
+		try {
+			stat = fsOps.lstatSync(current);
+		} catch (error) {
+			const code = fsErrorCode(error);
+			if (code !== "ENOENT" && code !== "ENOTDIR") return false;
+			const parent = dirname(current);
+			if (parent === current) return false;
+			missing.push(basename(current));
+			current = parent;
+			continue;
+		}
+		if (missing.length === 0 && stat.isSymbolicLink()) return false;
+		let realCurrent: string;
+		try {
+			realCurrent = fsOps.realpathSync(current);
+		} catch {
+			return false;
+		}
+		const resolvedTarget = missing.length === 0 ? realCurrent : join(realCurrent, ...missing.reverse());
+		return isWithinDir(resolvedTarget, realScratch);
+	}
 }
 
 export function describeReadOnlyBlock(
@@ -128,6 +197,7 @@ export function describeReadOnlyBlock(
 	trustedPaths: ReadonlySet<string>,
 	scratchDir: string | undefined,
 	mutatingSubagents: ReadonlySet<string> = new Set(),
+	fsOps: ScratchPathFs = DEFAULT_SCRATCH_PATH_FS,
 ): string | undefined {
 	if (toolName === SUBAGENT_TOOL_NAME) {
 		const writers = [...new Set(subagentNamesInCall(input).filter((name) => mutatingSubagents.has(name)))];
@@ -138,13 +208,13 @@ export function describeReadOnlyBlock(
 		if (rawPath !== "") {
 			const abs = resolveToolPath(rawPath, cwd);
 			if (trustedPaths.has(abs)) return undefined;
-			if (scratchDir !== undefined && isWithinDir(abs, scratchDir)) return undefined;
+			if (scratchDir !== undefined && isWithinScratchDir(abs, scratchDir, fsOps)) return undefined;
 		}
 		return `${toolName} (${rawPath || "file"})`;
 	}
 	if (toolName === "convert_files") {
 		const outputDir = typeof input.outputDir === "string" ? resolveToolPath(input.outputDir, cwd) : undefined;
-		if (outputDir !== undefined && scratchDir !== undefined && isWithinDir(outputDir, scratchDir)) {
+		if (outputDir !== undefined && scratchDir !== undefined && isWithinScratchDir(outputDir, scratchDir, fsOps)) {
 			return undefined;
 		}
 		return "convert_files";
