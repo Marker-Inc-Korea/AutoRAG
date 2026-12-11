@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { parse as kordocParse } from "kordoc";
 import { ParseError } from "./errors.ts";
-import { alignPages, isGfmTableHeader, type PageMode } from "./pages.ts";
+import { alignPages, isGfmTableHeader, isGfmTableRow, type PageMode } from "./pages.ts";
 import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
 function installedKordocVersion(): string {
@@ -144,6 +144,9 @@ export class KordocParser extends Parser {
 
 const PAGE_MODES: ReadonlySet<string> = new Set<PageMode>(["layout", "section"]);
 const HANCOM_LAYOUT_FORMATS: ReadonlySet<string> = new Set(["hwp", "hwpx", "hml", "hwpml"]);
+// HWP/HWPX cells store cell-relative vertical offsets (0) unless a single cell splits across a page break,
+// so kordoc does not observe row-boundary page breaks inside overflowing tables. Two-line wrapped A4 tables
+// fit ~23 rows per page in Hancom Office 2020; >25 rows is a conservative upper bound to avoid false page stamps.
 const MAX_VERIFIED_HANCOM_TABLE_ROWS = 25;
 
 interface MarkdownTableSpan {
@@ -164,7 +167,7 @@ function findMarkdownTables(markdown: string): MarkdownTableSpan[] {
 			let endLine = index + 1;
 			while (endLine + 1 < lines.length) {
 				const candidate = (lines[endLine + 1] ?? "").trim();
-				if (candidate.length === 0 || !candidate.includes("|")) break;
+				if (!isGfmTableRow(candidate)) break;
 				endLine++;
 			}
 			tables.push({ startLine, endLine, rowCount: endLine - startLine });

@@ -128,6 +128,28 @@ describe("locateChunk", () => {
 		});
 	});
 
+	it("locates verbatim and split table chunks immediately preceded by a heading or prose line containing pipes", () => {
+		const doc = ["# Pricing | retail", "| Item | Price |", "| --- | --- |", "| Bolt | 10 |", "| Nut | 20 |"].join(
+			"\n",
+		);
+		expect(locateChunk(doc, "| Item | Price |\n| --- | --- |\n| Bolt | 10 |")).toEqual({
+			lineStart: 2,
+			lineEnd: 4,
+			section: "Pricing | retail",
+		});
+		expect(locateChunk(doc, "| Item | Price |\n| --- | --- |\n| Nut | 20 |")).toEqual({
+			lineStart: 5,
+			lineEnd: 5,
+			section: "Pricing | retail",
+		});
+
+		const proseDoc = ["Note: retail | wholesale", "| Item | Price |", "| --- | --- |", "| Bolt | 10 |"].join("\n");
+		expect(locateChunk(proseDoc, "| Item | Price |\n| --- | --- |\n| Bolt | 10 |")).toEqual({
+			lineStart: 2,
+			lineEnd: 4,
+		});
+	});
+
 	it("declines a verbatim first-table match when a later table has the same interior rows", () => {
 		const header = "| A |\n| --- |";
 		const chunk = `${header}\n| x |`;

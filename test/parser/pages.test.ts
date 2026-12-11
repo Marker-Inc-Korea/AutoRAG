@@ -521,6 +521,51 @@ describe("KordocParser page index", () => {
 		).toBeUndefined();
 	});
 
+	it("aligns continued GFM tables immediately preceded by a pipe-containing heading without a blank line", () => {
+		const singleRowDoc = [
+			"# Pricing | retail",
+			"| Item | Price |",
+			"| --- | --- |",
+			"| Bolt | 10 |",
+			"| Nut | 20 |",
+		].join("\n");
+		const singleRowPages = alignPages(
+			singleRowDoc,
+			[
+				{ page: 1, markdown: "# Pricing | retail\n| Item | Price |\n| --- | --- |\n| Bolt | 10 |" },
+				{ page: 2, markdown: "| Nut | 20 |\n| --- | --- |" },
+			],
+			"layout",
+			2,
+		);
+		expect(singleRowPages?.spans).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 4 },
+			{ page: 2, lineStart: 5, lineEnd: 5 },
+		]);
+
+		const multiRowDoc = [
+			"# Pricing | retail",
+			"| Item | Price |",
+			"| --- | --- |",
+			"| Bolt | 10 |",
+			"| Nut | 20 |",
+			"| Washer | 5 |",
+		].join("\n");
+		const multiRowPages = alignPages(
+			multiRowDoc,
+			[
+				{ page: 1, markdown: "# Pricing | retail\n| Item | Price |\n| --- | --- |\n| Bolt | 10 |" },
+				{ page: 2, markdown: "| Nut | 20 |\n| --- | --- |\n| Washer | 5 |" },
+			],
+			"layout",
+			2,
+		);
+		expect(multiRowPages?.spans).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 4 },
+			{ page: 2, lineStart: 5, lineEnd: 6 },
+		]);
+	});
+
 	it("requires unique matches across page gaps so truncated HWP pages never stamp the next page onto stripped tail lines", async () => {
 		const gapRows = Array.from({ length: 30 }, (_, i) => `| 품목${i + 1} | ${i + 1} |`).join("\n");
 		const gapPage1 = `## 표\n\n| 항목 | 값 |\n| --- | --- |\n${gapRows}\n\n계속`;

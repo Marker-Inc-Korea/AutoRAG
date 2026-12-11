@@ -28,6 +28,7 @@ function pageLines(markdown: string): string[] {
 
 const WHITESPACE = /\s/u;
 const GFM_DELIMITER_CELL = /^:?-{3,}:?$/u;
+const TABLE_INTERRUPT_LINE = /^(?:#{1,6}(?:\s|$)|>|`{3,}|~{3,})/u;
 
 export function parseGfmPipeCells(row: string): string[] | undefined {
 	const trimmed = row.trim();
@@ -58,12 +59,42 @@ export function parseGfmPipeCells(row: string): string[] | undefined {
 	return cells.length > 0 ? cells : undefined;
 }
 
+export function isGfmTableRow(line: string): boolean {
+	const trimmed = line.trim();
+	if (trimmed.length === 0 || TABLE_INTERRUPT_LINE.test(trimmed)) return false;
+	return parseGfmPipeCells(trimmed) !== undefined;
+}
+
 export function isGfmTableHeader(header: string, delimiter: string): boolean {
-	const headerCells = parseGfmPipeCells(header);
-	const delimiterCells = parseGfmPipeCells(delimiter);
+	const trimmedHeader = header.trim();
+	const trimmedDelimiter = delimiter.trim();
+	if (
+		trimmedHeader.length === 0 ||
+		trimmedDelimiter.length === 0 ||
+		TABLE_INTERRUPT_LINE.test(trimmedHeader) ||
+		TABLE_INTERRUPT_LINE.test(trimmedDelimiter)
+	) {
+		return false;
+	}
+	const headerCells = parseGfmPipeCells(trimmedHeader);
+	const delimiterCells = parseGfmPipeCells(trimmedDelimiter);
 	if (headerCells === undefined || delimiterCells === undefined) return false;
 	if (headerCells.length !== delimiterCells.length) return false;
 	return delimiterCells.every((cell) => GFM_DELIMITER_CELL.test(cell));
+}
+
+export function findEnclosingGfmTableHeader(lines: readonly string[], rowIndex: number): number | undefined {
+	if (!isGfmTableRow(lines[rowIndex] ?? "")) return undefined;
+	let scanStart = rowIndex;
+	while (scanStart > 0 && isGfmTableRow(lines[scanStart - 1] ?? "")) {
+		scanStart--;
+	}
+	for (let candidate = scanStart; candidate + 2 <= rowIndex; candidate++) {
+		if (isGfmTableHeader(lines[candidate] ?? "", lines[candidate + 1] ?? "")) {
+			return candidate;
+		}
+	}
+	return undefined;
 }
 
 function stripWhitespace(text: string): string {
@@ -174,13 +205,8 @@ export function alignPages(
 		let at = find(cursor, matchedText, next);
 		if (at !== cursor && !needUnique && mode === "layout" && flat.lineStarts.has(cursor)) {
 			const row = (flat.lineOf[cursor] ?? 0) - 1;
-			let header = row;
-			while (header > 0 && docLines[header - 1]?.includes("|")) header--;
-			if (
-				header + 2 <= row &&
-				docLines[row]?.includes("|") &&
-				isGfmTableHeader(docLines[header]!.trim(), docLines[header + 1]!.trim())
-			) {
+			const header = findEnclosingGfmTableHeader(docLines, row);
+			if (header !== undefined) {
 				const variants = continuedTableVariants(page.markdown);
 				const repeated = variants.withoutRepeatedHeader;
 				const originalHeader = stripWhitespace(docLines[header]! + docLines[header + 1]!);

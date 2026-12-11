@@ -1,4 +1,10 @@
-import { isGfmTableHeader, type ParsedPages, pageRange } from "../parser/pages.ts";
+import {
+	findEnclosingGfmTableHeader,
+	isGfmTableHeader,
+	isGfmTableRow,
+	type ParsedPages,
+	pageRange,
+} from "../parser/pages.ts";
 
 export interface ChunkLocation {
 	readonly lineStart: number;
@@ -39,12 +45,8 @@ function hasEnclosingTableHeader(
 	header: string,
 	delimiter: string,
 ): boolean {
-	if (!(lines[rowStart]?.includes("|") ?? false)) return false;
-	let top = rowStart;
-	while (top > 0 && lines[top - 1] !== "" && (lines[top - 1]?.includes("|") ?? false)) {
-		top--;
-	}
-	return top + 1 < rowStart && lines[top] === header && lines[top + 1] === delimiter;
+	const top = findEnclosingGfmTableHeader(lines, rowStart);
+	return top !== undefined && lines[top] === header && lines[top + 1] === delimiter;
 }
 
 function findUniqueContiguousMatch(
@@ -81,7 +83,7 @@ export function locateChunk(document: string, chunk: string, pages?: ParsedPages
 	const lines = document.split("\n").map((line) => line.trim());
 
 	let found = findUniqueContiguousMatch(lines, wanted);
-	if (wanted.length >= 3 && wanted[2]!.includes("|") && isGfmTableHeader(wanted[0]!, wanted[1]!)) {
+	if (wanted.length >= 3 && isGfmTableRow(wanted[2]!) && isGfmTableHeader(wanted[0]!, wanted[1]!)) {
 		const rows = findUniqueContiguousMatch(lines, wanted.slice(2), (start) =>
 			hasEnclosingTableHeader(lines, start, wanted[0]!, wanted[1]!),
 		);
