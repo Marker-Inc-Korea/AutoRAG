@@ -273,7 +273,7 @@ reply is the `stdout` of its log entry.
 Prefer a full refresh so parsed mirrors, MinSync, configured
 datasources, and native file-name indexes stay
 aligned. `--method` accepts
-`parsed,minsync,datasources,everything,fsearch,all`. BM25 is a MinSync retrieval mode, not
+`parsed,minsync,datasources,lightfind,all`. BM25 is a MinSync retrieval mode, not
 a `--method` name. Use `--method` only for deliberate narrowing. Scheduled
 maintenance should use non-daemon `autorag watch --once`, typically every
 1 hour, with the same config used by search and no overlapping runs.

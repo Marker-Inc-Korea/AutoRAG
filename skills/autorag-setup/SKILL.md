@@ -556,7 +556,7 @@ autorag search "summarize the collection" --top-k 3 --json --debug
   not prove live provider access.
 - `refresh` syncs parsed mirrors, MinSync, configured datasources, and
   native file-name indexes. `--method <csv>` may
-  deliberately narrow it (`parsed,minsync,datasources,everything,fsearch,all`).
+  deliberately narrow it (`parsed,minsync,datasources,lightfind,all`).
 - Use `refresh --force` for a full resync only when incremental refresh is not
   enough. Keep destructive reset/rebuild operations scoped to workspace
   `.autorag` indexes, never source documents.

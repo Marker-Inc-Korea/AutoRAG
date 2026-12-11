@@ -65,8 +65,7 @@ Every area under `src/` owns one concern. The agent loop orchestrates them; they
 | `src/cli/` | The `autorag` CLI: argument parsing, config resolution, every `commands/*` implementation, and the TUI entry |
 | `src/mcp/` | The `autorag-mcp` MCP server and its HTTP transport, preflight, and reloading-lite surface |
 | `src/cloud/` | The hosted model provider, OAuth login and token storage, model listing, and the Jev backend |
-| `src/fsearch/` | The macOS/Linux `fsearch-cli` client: per-workspace DB, watch daemon, and the slow-walk fallback |
-| `src/everything/` | Windows-only bundled Everything extraction/verification and the per-workspace instance client |
+| `src/lightfind/` | Cross-platform `lightfind` file-name search client: per-workspace DB, daemon socket, and the slow-walk fallback |
 | `src/calculator/` | Exact decimal arithmetic plus calendar and clock math for the `calculator` tool |
 | `src/dupey/` | Duplicate and near-duplicate document family detection |
 | `src/convert/` | Offline file conversion through the pinned `filee-cli` |
@@ -107,8 +106,7 @@ Two roots hold mutable state. Neither ever touches source documents; indexing wr
 | `minsync/` | The MinSync workspace: `files/` (managed staging copy) and `.minsync/{config.toml,cursor.json,autorag-embedding-identity.json}` |
 | `bin/minsync` | Cached external MinSync binary |
 | `refresh-complete.json`, `refresh-progress.json` | Refresh readiness and progress markers |
-| `fsearch/fsearch.db`, `fsearch/watch.pid` | The fsearch-cli database and its watch daemon pid file |
-| `everything/<version>/<arch>/` | The extracted Windows Everything instance |
+| `lightfind/lightfind.lfdb` | Cross-platform `lightfind` file-name database (plus daemon socket on Windows; `/tmp/autorag-lightfind-*.sock` on Unix) |
 | `datasources/<skill>/<instance>/chunks.json` | AutoRAG-managed chunk stores for connector skills that own storage |
 
 A `minSync.workspacePath` override moves the MinSync state elsewhere: with the default, `cursor.json` lives at `<workspace>/.autorag/minsync/.minsync/cursor.json`, while the live-E2E runner sets `minSync.workspacePath` to the workspace root, putting it at `<workspace>/.minsync/cursor.json`.
