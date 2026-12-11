@@ -82,6 +82,54 @@ describe("CsvParser keeps every value next to its labels", () => {
 		expect(markdown).not.toContain("sep=");
 	});
 
+	it("detects semicolons after a standalone title and keeps decimal commas intact", async () => {
+		const content = "Report 2026\nItem;Rate;Qty\nBolt;1,5;100\n";
+		const { markdown } = await parse("/docs/report.csv", content);
+
+		expect(lineContaining(markdown, "Bolt")).toBe("[report!A3:C3 · Report 2026] Bolt | 1,5 | 100");
+	});
+
+	it.each([
+		[
+			"a subtitle with a semicolon",
+			"Report 2026\nCurrency: USD; unaudited\nItem,Rate,Qty\nBolt,1.5,100\n",
+			"[report!A4:C4 · Report 2026 · Currency: USD; unaudited] Bolt | 1.5 | 100",
+		],
+		[
+			"an omitted trailing field",
+			"Report 2026\nItem,Status,Qty,Comment\nBolt,ready; checked,100\nNut,ready; checked,200,ok\n",
+			"[report!A3:D3 · Report 2026] Bolt | ready; checked | 100",
+		],
+		[
+			"several preamble rows with semicolons",
+			"Report 2026\nCurrency: USD; unaudited\nRegion: North; South; West\nPeriods: Q1; Q2\nItem,Rate,Qty\nBolt,1.5,100\n",
+			"[report!A6:C6 · Report 2026 · Currency: USD; unaudited · Region: North; South; West · Periods: Q1; Q2] Bolt | 1.5 | 100",
+		],
+	])("keeps the comma delimiter with %s", async (_label, content, expected) => {
+		const { markdown } = await parse("/docs/report.csv", content);
+
+		expect(lineContaining(markdown, "Bolt")).toBe(expected);
+	});
+
+	it("keeps the comma delimiter when a semicolon pattern stops before the table", async () => {
+		const content = "Report 2026\nRegion: North; South; West\nPeriods: Q1; Q2; Q3\nItem,Rate,Qty\nBolt,1.5,100\n";
+		const { markdown } = await parse("/docs/report.csv", content);
+
+		expect(lineContaining(markdown, "Bolt")).toBe(
+			"[report!A5:C5 · Report 2026 · Region: North; South; West · Periods: Q1; Q2; Q3] Bolt | 1.5 | 100",
+		);
+	});
+
+	it("keeps the comma delimiter when repeated semicolons appear inside comma-delimited cells", async () => {
+		const content =
+			"Report 2026\nNotes: one; two; three\nItem,Flag; Detail,Qty; Unit\nBolt,ready; checked,100; each\n";
+		const { markdown } = await parse("/docs/report.csv", content);
+
+		expect(lineContaining(markdown, "Bolt")).toBe(
+			"[report!A4:C4 · Report 2026 · Notes: one; two; three] Bolt | ready; checked | 100; each",
+		);
+	});
+
 	it("splits tables stacked in one CSV and labels each with its own title and header", async () => {
 		const { markdown } = await parse("/docs/출장.csv", createStackedCsv());
 

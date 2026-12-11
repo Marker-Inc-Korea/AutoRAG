@@ -35,6 +35,11 @@ const BOOLEAN_FLAGS = new Set([
 	"logout",
 	"no-browser",
 	"sync-hister",
+	"no-progressive",
+	"background-upgrade",
+	"mirrors",
+	"raw",
+	"images-only",
 ]);
 const VALUE_FLAGS = new Set([
 	"config",
@@ -85,6 +90,7 @@ const VALUE_FLAGS = new Set([
 	"connection",
 	"email",
 	"client-json",
+	"tier",
 ]);
 
 const COMMANDS = [
@@ -140,7 +146,7 @@ Commands:
   health               Check model/provider auth and completion access (no index check)
   lite init|refresh|watch|status|index|duplicates|health
                        Model-free setup, indexing, status, and datasource lifecycle
-                       (lite refresh: --full --force --retry-failed --method; watch: --once)
+                       (lite refresh: --full --force --retry-failed --method --tier --no-progressive --background-upgrade; watch: --once)
   lite retrieve <query>
                        Retrieve documents without model curation
                        (--top-k N  --scope SCOPE  --since ISO  --until ISO  --json  --debug)
