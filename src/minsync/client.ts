@@ -52,6 +52,8 @@ export interface MinSyncClientOptions {
 export type MinSyncQueryMode = "vector" | "sparse" | "bm25" | "hybrid";
 
 const API_KEY_ENV_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const DEFAULT_QUERY_TIMEOUT_MS = 5 * 60_000;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 const MINSYNC_LOCK_HELD_EXIT_CODE = 3;
 
@@ -414,11 +416,7 @@ export class MinSyncClient {
 		signal?: AbortSignal,
 	): Promise<readonly MinSyncQueryHit[]> {
 		if (!existsSync(this.binaryPath)) throw minSyncBinaryMissingError();
-		const result = await this.spawn(["query", "--format", "json", "--mode", mode, "-k", String(topK), text], {
-			...(signal === undefined ? {} : { signal }),
-		});
-		if (!result.ok) throw new MinSyncQueryError(result.code, result.stderr);
-		return parseQueryHits(result.stdout);
+		return this.runQuery(["query", "--format", "json", "--mode", mode, "-k", String(topK), text], signal);
 	}
 
 	async queryWithRetrievers(
@@ -433,8 +431,21 @@ export class MinSyncClient {
 		if (retrievers.sparse !== undefined) args.push(retrievers.sparse ? "--sparse" : "--sparse=false");
 		if (retrievers.bm25 !== undefined) args.push(retrievers.bm25 ? "--bm25" : "--bm25=false");
 		args.push(text);
+		return this.runQuery(args, signal);
+	}
+
+	private async runQuery(
+		args: readonly string[],
+		signal: AbortSignal | undefined,
+	): Promise<readonly MinSyncQueryHit[]> {
+		const configuredTimeout = Math.max(
+			DEFAULT_QUERY_TIMEOUT_MS,
+			this.embedder?.timeoutMs ?? 0,
+			this.sparse?.timeoutMs ?? 0,
+		);
 		const result = await this.spawn(args, {
 			...(signal === undefined ? {} : { signal }),
+			timeoutMs: Math.min(configuredTimeout, MAX_TIMER_DELAY_MS),
 		});
 		if (!result.ok) throw new MinSyncQueryError(result.code, result.stderr);
 		return parseQueryHits(result.stdout);

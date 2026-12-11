@@ -233,7 +233,10 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 	}
 
 	async retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
-		return runWorkspaceQuery(this.workspacePath, () => this.retrieveUnlocked(query, options));
+		return runWorkspaceQuery(this.workspacePath, () => this.retrieveUnlocked(query, options), {
+			signal: options.signal,
+			mode: this.mode,
+		});
 	}
 
 	private async retrieveUnlocked(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {

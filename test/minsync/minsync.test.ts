@@ -5,6 +5,7 @@ import {
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
@@ -19,6 +20,8 @@ import { parse } from "smol-toml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
 import { resolveMinSyncBinary } from "../../src/minsync/binary.ts";
+import { DEFAULT_MINSYNC_EMBEDDER_ID, DEFAULT_MINSYNC_SPARSE_ID } from "../../src/minsync/embedder-config.ts";
+import * as minSyncHardware from "../../src/minsync/hardware.ts";
 import {
 	ensureLocalEmbedder,
 	ensureMinSyncBinary,
@@ -34,6 +37,7 @@ import {
 } from "../../src/minsync/index.ts";
 import type { MinSyncEmbedderConfig } from "../../src/minsync/types.ts";
 import { MINSYNC_MIN_VERSION } from "../../src/minsync/version.ts";
+import { runWorkspaceQuery, runWorkspaceSync } from "../../src/minsync/workspace-lock.ts";
 import type { ParsedMirrorEntry } from "../../src/mirror/index-store.ts";
 import { writePagesSidecar } from "../../src/mirror/pages-sidecar.ts";
 import { parsedOutputPath } from "../../src/mirror/paths.ts";
@@ -209,6 +213,25 @@ describe("MinSyncClient", () => {
 		expect(readFileSync(config, "utf8")).toBe(original);
 	});
 
+	it.each([
+		{ timeoutMs: 360_000, expected: 360_000 },
+		{ timeoutMs: 2_147_483_648, expected: 2_147_483_647 },
+	])("applies a bounded subprocess timeout for sparse timeout $timeoutMs", async ({ timeoutMs, expected }) => {
+		writeFakeMinSync(JSON.stringify({ results: [] }));
+		const client = new MinSyncClient({
+			binaryPath: minsyncBinary,
+			workspacePath: minsyncWorkspace,
+			sparse: { id: DEFAULT_MINSYNC_SPARSE_ID, timeoutMs },
+		});
+		const timer = vi.spyOn(globalThis, "setTimeout");
+		try {
+			await client.query("renewal cancellation", 2, "sparse");
+			expect(timer).toHaveBeenCalledWith(expect.any(Function), expected);
+		} finally {
+			timer.mockRestore();
+		}
+	});
+
 	it("surfaces the native query failure instead of returning empty hits", async () => {
 		// Given
 		writeFileSync(
@@ -235,37 +258,68 @@ process.exit(2);
 		});
 	});
 
-	it("stops a running query when its retrieval signal aborts", async () => {
-		// A steer aborts the baseline prefetch's MinSync query: the process must
-		// stop and free the workspace instead of running to completion. The fake
-		// query announces itself, then never finishes on its own.
+	it("stops an aborted query process before the next sync starts", async () => {
 		const startedMarker = join(root, "query-started");
 		writeFileSync(
 			minsyncBinary,
 			`#!/usr/bin/env node
-import { writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join } from "node:path";
+const state = join(process.cwd(), ".minsync");
 if (process.argv[2] === "stage") {
   createRequire(import.meta.url)(${JSON.stringify(fakeMinSyncStageSimulatorPath)}).runStage({ stateDir: process.argv[process.argv.indexOf("--state-dir") + 1] });
-} else
-if (process.argv[2] === "query") {
-  writeFileSync(${JSON.stringify(startedMarker)}, "");
-  setInterval(() => {}, 1 << 30);
+} else if (process.argv[2] === "query") {
+  if (process.argv.at(-1) === "blocked query") {
+    writeFileSync(${JSON.stringify(startedMarker)}, String(process.pid));
+    setInterval(() => {}, 1 << 30);
+  } else {
+    console.log(JSON.stringify({ results: [] }));
+  }
+} else if (process.argv[2] === "init") {
+  mkdirSync(state, { recursive: true });
+  writeFileSync(join(state, "config.toml"), '[embedder]\\nid = "none"\\n');
+  console.log(JSON.stringify({ initialized: true }));
+} else if (process.argv[2] === "check") {
+  console.log(JSON.stringify({ vectorstore_ok: true, embedder_ok: true }));
+} else if (process.argv[2] === "sync") {
+  try {
+    process.kill(Number(readFileSync(${JSON.stringify(startedMarker)}, "utf8")), 0);
+    process.exit(2);
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+  writeFileSync(join(state, "cursor.json"), "{}");
+  console.log(JSON.stringify({ files_processed: 1 }));
 } else {
   process.exit(2);
 }
 `,
 		);
 		chmodSync(minsyncBinary, 0o755);
-		const method = new MinSyncVectorMethod({ binaryPath: minsyncBinary, root, workspacePath: minsyncWorkspace });
+		const method = new MinSyncVectorMethod({
+			binaryPath: minsyncBinary,
+			root,
+			workspacePath: minsyncWorkspace,
+			embedder: { id: "none" },
+			sparse: { id: "none" },
+		});
 		const controller = new AbortController();
+		controller.signal.addEventListener("abort", (event) => event.stopImmediatePropagation());
 
-		const query = method.retrieve("renewal cancellation", { topK: 2, signal: controller.signal });
-		// Spawning node is slow under a loaded parallel suite: wait on the marker, not the 1s default.
-		await vi.waitFor(() => expect(existsSync(startedMarker)).toBe(true), { timeout: 15_000 });
-		controller.abort();
-
-		await expect(query).rejects.toThrow(/aborted/i);
+		const query = method.retrieve("blocked query", { topK: 2, signal: controller.signal });
+		const cancelled = expect(query).rejects.toMatchObject({ name: "AbortError" });
+		try {
+			await vi.waitFor(() => expect(existsSync(startedMarker)).toBe(true), { timeout: 15_000 });
+			const refresh = method.sync();
+			controller.abort();
+			await cancelled;
+			await expect(refresh).resolves.toMatchObject({ ok: true });
+			await expect(method.retrieve("follow-up query", { topK: 1 })).resolves.toEqual([]);
+		} finally {
+			controller.abort();
+			await cancelled;
+		}
 	});
 });
 
@@ -1193,56 +1247,50 @@ describe("MinSyncVectorMethod", () => {
 		expect(results.map((result) => result.content)).toEqual(["First passage.", "Second passage.", "Third passage."]);
 	});
 
-	it("serializes parallel retrievals that share one MinSync workspace", async () => {
-		// MinSync allows a single operation per workspace: a second concurrent
-		// operation fails with "another sync is in progress". AutoRAG registers the
-		// vector and hybrid methods, and the retriever runs them in parallel.
+	it("runs parallel retrieval processes that share one MinSync workspace", async () => {
+		const hold = join(root, "hold-queries");
+		const started = join(root, "started-queries");
+		writeFileSync(hold, "");
+		mkdirSync(started);
 		writeFileSync(
 			minsyncBinary,
 			`#!/usr/bin/env node
-import { closeSync, mkdirSync, openSync, unlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { createRequire } from "node:module";
 if (process.argv[2] === "stage") {
   createRequire(import.meta.url)(${JSON.stringify(fakeMinSyncStageSimulatorPath)}).runStage({ stateDir: process.argv[process.argv.indexOf("--state-dir") + 1] });
 } else {
-
-const lock = join(process.cwd(), ".minsync", "lock");
-mkdirSync(dirname(lock), { recursive: true });
-let fd;
-try {
-  fd = openSync(lock, "wx");
-} catch (error) {
-  if (error.code === "EEXIST") {
-    console.error("another sync is in progress");
-    process.exit(2);
-  }
-  throw error;
-}
-closeSync(fd);
-await new Promise((resolve) => setTimeout(resolve, 120));
-unlinkSync(lock);
-console.log(JSON.stringify({ results: [{ path: ${JSON.stringify(parsedOutput)}, score: 0.9, text: "Parsed renewal policy with cancellation terms." }] }));
-process.exit(0);
+  writeFileSync(join(${JSON.stringify(started)}, String(process.pid)), "");
+  while (existsSync(${JSON.stringify(hold)})) await setTimeout(10);
+  console.log(JSON.stringify({ results: [{ path: ${JSON.stringify(parsedOutput)}, score: 0.9, text: "Parsed renewal policy with cancellation terms." }] }));
 }
 `,
 		);
 		chmodSync(minsyncBinary, 0o755);
-		const vector = new MinSyncVectorMethod({ binaryPath: minsyncBinary, root, workspacePath: minsyncWorkspace });
-		const hybrid = new MinSyncVectorMethod({
+		const options = {
 			binaryPath: minsyncBinary,
 			root,
 			workspacePath: minsyncWorkspace,
-			mode: "hybrid",
-		});
-
-		const [semantic, hybridResults] = await Promise.all([
+			embedder: { id: "openai:text-embedding-3-small" },
+			sparse: { id: "none" },
+		};
+		const vector = new MinSyncVectorMethod({ ...options, mode: "vector" });
+		const bm25 = new MinSyncVectorMethod({ ...options, mode: "bm25" });
+		const results = Promise.all([
 			vector.retrieve("renewal cancellation", { topK: 2 }),
-			hybrid.retrieve("renewal cancellation", { topK: 2 }),
+			bm25.retrieve("renewal cancellation", { topK: 2 }),
 		]);
-
+		try {
+			await vi.waitFor(() => expect(readdirSync(started)).toHaveLength(2), { timeout: 5_000 });
+		} finally {
+			rmSync(hold, { force: true });
+			await results;
+		}
+		const [semantic, lexical] = await results;
 		expect(semantic).toHaveLength(1);
-		expect(hybridResults).toHaveLength(1);
+		expect(lexical).toHaveLength(1);
 	});
 
 	it("answers a failed hybrid query from sparse retrieval and tells the pipeline the semantic half was down", async () => {
@@ -1289,26 +1337,12 @@ console.log(JSON.stringify({ results: [{ path: ${JSON.stringify(parsedOutput)}, 
 		await refresh;
 	});
 
-	/**
-	 * A fake MinSync that behaves like the real one around a first sync: `sync` first does its preparation (`prepMs`, during which
-	 * there is no `txn.json`), then opens its transaction unless one is already there (an interrupted run's), works for `syncMs`, and
-	 * writes `cursor.json` when it ends. `query` records itself as a file while it runs, so the peak count of queries at one moment
-	 * is the number of files seen at once, with no read-modify-write between processes.
-	 */
-	function writeFirstSyncFake(opts: { prepMs?: number; syncMs: number; queryMs?: number }): {
-		/** The most `minsync query` processes alive at one moment. */
-		readonly overlap: () => number;
-		/** For each `minsync sync` that started: how many queries were running at that moment. */
-		readonly queriesAliveAtSyncStart: () => number[];
-	} {
-		const liveDir = join(root, "live-queries");
-		const peakLog = join(root, "peak-queries.log");
-		const syncSawLog = join(root, "sync-saw-queries.log");
+	function writeFirstSyncFake(opts: { prepMs?: number; syncMs: number }): void {
 		const started = join(root, "sync-started");
 		writeFileSync(
 			minsyncBinary,
 			`#!/usr/bin/env node
-import { appendFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 const args = process.argv.slice(2);
@@ -1318,8 +1352,6 @@ if (args[0] === "stage") { createRequire(import.meta.url)(${JSON.stringify(fakeM
 if (args[0] === "init") { mkdirSync(state, { recursive: true }); writeFileSync(join(state, "config.toml"), "[embedder]\\nid = \\"openai\\"\\n"); console.log(JSON.stringify({ initialized: true })); process.exit(0); }
 if (args[0] === "check") { console.log(JSON.stringify({ vectorstore_ok: true, embedder_ok: true })); process.exit(0); }
 if (args[0] === "sync") {
-  mkdirSync(${JSON.stringify(liveDir)}, { recursive: true });
-  appendFileSync(${JSON.stringify(syncSawLog)}, readdirSync(${JSON.stringify(liveDir)}).length + "\\n");
   writeFileSync(${JSON.stringify(started)}, "1");
   await wait(${opts.prepMs ?? 0});
   mkdirSync(state, { recursive: true });
@@ -1330,12 +1362,6 @@ if (args[0] === "sync") {
   process.exit(0);
 }
 if (args[0] === "query") {
-  mkdirSync(${JSON.stringify(liveDir)}, { recursive: true });
-  const mine = join(${JSON.stringify(liveDir)}, String(process.pid));
-  writeFileSync(mine, "1");
-  appendFileSync(${JSON.stringify(peakLog)}, readdirSync(${JSON.stringify(liveDir)}).length + "\\n");
-  await wait(${opts.queryMs ?? 0});
-  rmSync(mine);
   console.log(JSON.stringify({ results: [] }));
   process.exit(0);
 }
@@ -1344,17 +1370,14 @@ process.exit(2);
 `,
 		);
 		chmodSync(minsyncBinary, 0o755);
-		const lines = (file: string): number[] =>
-			existsSync(file)
-				? readFileSync(file, "utf8")
-						.split("\n")
-						.filter((line) => line.trim() !== "")
-						.map(Number)
-				: [];
-		return {
-			overlap: () => Math.max(0, ...lines(peakLog)),
-			queriesAliveAtSyncStart: () => lines(syncSawLog),
-		};
+	}
+
+	function holdOperation() {
+		let release!: () => void;
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		return { run: vi.fn(() => released), release };
 	}
 
 	/** Resolves once the fake `minsync sync` process is running, whether or not it has opened its transaction yet. */
@@ -1379,15 +1402,38 @@ process.exit(2);
 		await refresh;
 	});
 
-	it("runs the queries of a first sync one at a time, not all at once", async () => {
-		const fake = writeFirstSyncFake({ syncMs: 1_200, queryMs: 150 });
-		const method = new MinSyncVectorMethod({ binaryPath: minsyncBinary, root, workspacePath: minsyncWorkspace });
-		const refresh = method.sync();
-		await untilFirstSyncOpened();
-
-		await Promise.all([1, 2, 3].map((n) => method.retrieve(`renewal cancellation ${n}`, { topK: 1 })));
-		await refresh;
-		expect(fake.overlap()).toBe(1);
+	it("runs two queries beside the first sync without occupying another workspace's slots", async () => {
+		const writer = holdOperation();
+		const one = holdOperation();
+		const two = holdOperation();
+		const queued = holdOperation();
+		const other = holdOperation();
+		const refresh = runWorkspaceSync(minsyncWorkspace, writer.run);
+		const requests: Promise<void>[] = [refresh];
+		try {
+			await vi.waitFor(() => expect(writer.run).toHaveBeenCalled());
+			mkdirSync(join(minsyncWorkspace, ".minsync"), { recursive: true });
+			writeFileSync(join(minsyncWorkspace, ".minsync", "txn.json"), "{}");
+			const first = runWorkspaceQuery(minsyncWorkspace, one.run);
+			requests.push(
+				first,
+				runWorkspaceQuery(minsyncWorkspace, two.run),
+				runWorkspaceQuery(minsyncWorkspace, queued.run),
+			);
+			requests.push(runWorkspaceQuery(join(root, "other-workspace"), other.run));
+			await vi.waitFor(() => {
+				expect(one.run).toHaveBeenCalled();
+				expect(two.run).toHaveBeenCalled();
+				expect(other.run).toHaveBeenCalled();
+			});
+			expect(queued.run).not.toHaveBeenCalled();
+			one.release();
+			await first;
+			await vi.waitFor(() => expect(queued.run).toHaveBeenCalledOnce());
+		} finally {
+			for (const operation of [writer, one, two, queued, other]) operation.release();
+			await Promise.all(requests);
+		}
 	});
 
 	it("refuses a query in the gap before MinSync has opened its transaction, as before", async () => {
@@ -1438,43 +1484,54 @@ process.exit(2);
 		await refresh;
 	});
 
-	it("never runs a normal sync under a query that was queued beside the first sync", async () => {
-		const fake = writeFirstSyncFake({ syncMs: 300, queryMs: 500 });
-		const method = new MinSyncVectorMethod({ binaryPath: minsyncBinary, root, workspacePath: minsyncWorkspace });
-		const first = method.sync();
-		await untilFirstSyncOpened();
-		// Two queries beside the first sync: the second waits behind the first, and the first sync ends while it waits.
-		const settled = Promise.allSettled([
-			method.retrieve("renewal one", { topK: 1 }),
-			method.retrieve("renewal two", { topK: 1 }),
-		]);
-		await first;
-		// A refresh of the now built index starts at once, while the second query is still queued or running.
-		const later = method.sync();
-		const [one, two] = await settled;
-		await later;
-		expect(one?.status).toBe("fulfilled");
-		// The second query either ran before the later sync began or was refused: never beside it.
-		expect(
-			two?.status === "fulfilled" ||
-				String((two as PromiseRejectedResult).reason).includes("another sync is in progress"),
-		).toBe(true);
-		// Both syncs started with no query running: the later one waited for the queries instead of starting under them.
-		expect(fake.queriesAliveAtSyncStart()).toEqual([0, 0]);
-		expect(fake.overlap()).toBeLessThanOrEqual(1);
+	it("starts a sync after both prior queries finish and before a query admitted during that wait", async () => {
+		mkdirSync(join(minsyncWorkspace, ".minsync"), { recursive: true });
+		writeFileSync(join(minsyncWorkspace, ".minsync", "cursor.json"), "{}");
+		const one = holdOperation();
+		const two = holdOperation();
+		const writer = holdOperation();
+		const late = vi.fn(async () => expect(writer.run).toHaveBeenCalled());
+		const first = runWorkspaceQuery(minsyncWorkspace, one.run);
+		const second = runWorkspaceQuery(minsyncWorkspace, two.run);
+		const refresh = runWorkspaceSync(minsyncWorkspace, writer.run);
+		const requests: Promise<unknown>[] = [first, second, refresh];
+		try {
+			await vi.waitFor(() => expect(two.run).toHaveBeenCalled());
+			const later = runWorkspaceQuery(minsyncWorkspace, late);
+			requests.push(later);
+			one.release();
+			await first;
+			expect(writer.run).not.toHaveBeenCalled();
+			expect(late).not.toHaveBeenCalled();
+			two.release();
+			await later;
+		} finally {
+			for (const operation of [one, two, writer]) operation.release();
+			await Promise.all(requests);
+		}
 	});
 
-	it("makes a query with no sync pending wait for the queries still running from the first sync", async () => {
-		const fake = writeFirstSyncFake({ syncMs: 200, queryMs: 600 });
-		const method = new MinSyncVectorMethod({ binaryPath: minsyncBinary, root, workspacePath: minsyncWorkspace });
-		const first = method.sync();
-		await untilFirstSyncOpened();
-		const beside = method.retrieve("renewal beside", { topK: 1 });
-		await first;
-		// The first sync is over and no sync is pending, but the first query is still running.
-		await expect(method.retrieve("renewal after", { topK: 1 })).resolves.toEqual([]);
-		await beside;
-		expect(fake.overlap()).toBe(1);
+	it("runs a new query alongside a query that outlasts the first sync", async () => {
+		const writer = holdOperation();
+		const original = holdOperation();
+		const refresh = runWorkspaceSync(minsyncWorkspace, writer.run);
+		const requests: Promise<void>[] = [refresh];
+		try {
+			await vi.waitFor(() => expect(writer.run).toHaveBeenCalled());
+			mkdirSync(join(minsyncWorkspace, ".minsync"), { recursive: true });
+			writeFileSync(join(minsyncWorkspace, ".minsync", "txn.json"), "{}");
+			requests.push(runWorkspaceQuery(minsyncWorkspace, original.run));
+			await vi.waitFor(() => expect(original.run).toHaveBeenCalled());
+			writer.release();
+			await refresh;
+			const later = vi.fn(async () => {});
+			requests.push(runWorkspaceQuery(minsyncWorkspace, later));
+			await vi.waitFor(() => expect(later).toHaveBeenCalled());
+		} finally {
+			writer.release();
+			original.release();
+			await Promise.all(requests);
+		}
 	});
 
 	it("searches beside every sync of a refresh that builds the index from nothing, not only the first", async () => {
@@ -1627,24 +1684,366 @@ process.exit(2);
 		await second;
 	});
 
-	it("lets a queued query run beside a normal sync of a built index, which still waits for the query before it starts", async () => {
-		const fake = writeFirstSyncFake({ syncMs: 250, queryMs: 700 });
-		const method = new MinSyncVectorMethod({ binaryPath: minsyncBinary, root, workspacePath: minsyncWorkspace });
-		const first = method.sync();
-		await untilFirstSyncOpened();
-		// Query one runs for a while beside the first sync; query two waits behind it.
-		const one = method.retrieve("renewal one", { topK: 1 });
-		const two = method.retrieve("renewal two", { topK: 1 });
-		const settledTwo = Promise.allSettled([two]);
-		await first;
-		// The normal sync is registered while query two is still queued. It is a sync of a built index, so query two may run beside it,
-		// but the sync itself holds its turn until every queued query is done and never starts under one.
-		const later = method.sync();
-		await one;
-		const [outcomeTwo] = await settledTwo;
-		await later;
-		expect(outcomeTwo?.status).toBe("fulfilled");
-		expect(fake.queriesAliveAtSyncStart()).toEqual([0, 0]);
+	it("starts a follow-up sync after running queries finish and before a third queued query", async () => {
+		const writer = holdOperation();
+		const one = holdOperation();
+		const two = holdOperation();
+		const queued = holdOperation();
+		const later = holdOperation();
+		const first = runWorkspaceSync(minsyncWorkspace, writer.run);
+		const requests: Promise<void>[] = [first];
+		try {
+			await vi.waitFor(() => expect(writer.run).toHaveBeenCalled());
+			const state = join(minsyncWorkspace, ".minsync");
+			mkdirSync(state, { recursive: true });
+			writeFileSync(join(state, "txn.json"), "{}");
+			const queryOne = runWorkspaceQuery(minsyncWorkspace, one.run);
+			const queryTwo = runWorkspaceQuery(minsyncWorkspace, two.run);
+			const queryThree = runWorkspaceQuery(minsyncWorkspace, queued.run);
+			requests.push(queryOne, queryTwo, queryThree);
+			await vi.waitFor(() => expect(two.run).toHaveBeenCalled());
+			expect(queued.run).not.toHaveBeenCalled();
+			writeFileSync(join(state, "cursor.json"), "{}");
+			writer.release();
+			await first;
+			requests.push(runWorkspaceSync(minsyncWorkspace, later.run));
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			one.release();
+			await queryOne;
+			expect(queued.run).not.toHaveBeenCalled();
+			expect(later.run).not.toHaveBeenCalled();
+			two.release();
+			await vi.waitFor(() => expect(queued.run).toHaveBeenCalled());
+			expect(later.run).toHaveBeenCalledOnce();
+			queued.release();
+		} finally {
+			for (const operation of [writer, one, two, queued, later]) operation.release();
+			await Promise.all(requests);
+		}
+	});
+
+	it("cancels a queued query before spawning it and reuses slots after a query fails", async () => {
+		const one = holdOperation();
+		const two = holdOperation();
+		const cancelled = vi.fn(async () => {});
+		const next = vi.fn(async () => {});
+		const controller = new AbortController();
+		const first = runWorkspaceQuery(minsyncWorkspace, async () => {
+			await one.run();
+			throw new Error("query failed");
+		});
+		const failed = expect(first).rejects.toThrow("query failed");
+		const second = runWorkspaceQuery(minsyncWorkspace, two.run);
+		const queued = runWorkspaceQuery(minsyncWorkspace, cancelled, { signal: controller.signal });
+		const aborted = expect(queued).rejects.toMatchObject({ name: "AbortError" });
+		const later = runWorkspaceQuery(minsyncWorkspace, next);
+		try {
+			controller.abort();
+			await aborted;
+			expect(cancelled).not.toHaveBeenCalled();
+			expect(next).not.toHaveBeenCalled();
+			one.release();
+			await later;
+			expect(next).toHaveBeenCalledOnce();
+		} finally {
+			one.release();
+			two.release();
+			await Promise.all([failed, second, aborted, later]);
+		}
+	});
+
+	it("refuses queued first-build queries and new queries when an incompatible sync is queued", async () => {
+		const writer = holdOperation();
+		const one = holdOperation();
+		const two = holdOperation();
+		const foreign = holdOperation();
+		const queued = vi.fn(async () => {});
+		const refresh = runWorkspaceSync(minsyncWorkspace, writer.run);
+		const requests: Promise<void>[] = [refresh];
+		try {
+			await vi.waitFor(() => expect(writer.run).toHaveBeenCalled());
+			mkdirSync(join(minsyncWorkspace, ".minsync"), { recursive: true });
+			writeFileSync(join(minsyncWorkspace, ".minsync", "txn.json"), "{}");
+			requests.push(runWorkspaceQuery(minsyncWorkspace, one.run), runWorkspaceQuery(minsyncWorkspace, two.run));
+			await vi.waitFor(() => expect(two.run).toHaveBeenCalled());
+			const queuedQuery = runWorkspaceQuery(minsyncWorkspace, queued);
+			const refused = expect(queuedQuery).rejects.toThrow(`another sync is in progress (${minsyncWorkspace})`);
+			requests.push(runWorkspaceSync(minsyncWorkspace, foreign.run));
+			await expect(runWorkspaceQuery(minsyncWorkspace, queued)).rejects.toThrow(
+				`another sync is in progress (${minsyncWorkspace})`,
+			);
+			one.release();
+			await refused;
+			expect(queued).not.toHaveBeenCalled();
+			writer.release();
+			two.release();
+			await vi.waitFor(() => expect(foreign.run).toHaveBeenCalled());
+			expect(queued).not.toHaveBeenCalled();
+			foreign.release();
+		} finally {
+			for (const operation of [writer, one, two, foreign]) operation.release();
+			await Promise.all(requests);
+		}
+		expect(queued).not.toHaveBeenCalled();
+	});
+
+	it("starts an unrelated sync while its first query waits for capacity in another workspace", async () => {
+		const one = holdOperation();
+		const two = holdOperation();
+		const three = holdOperation();
+		const four = holdOperation();
+		const writer = holdOperation();
+		const queued = vi.fn(async () => {});
+		const otherWorkspace = join(root, "other-workspace");
+		const busyWorkspace = join(root, "busy-workspace");
+		const requests = [
+			runWorkspaceQuery(minsyncWorkspace, one.run),
+			runWorkspaceQuery(minsyncWorkspace, two.run),
+			runWorkspaceQuery(busyWorkspace, three.run),
+			runWorkspaceQuery(busyWorkspace, four.run),
+			runWorkspaceQuery(otherWorkspace, queued),
+			runWorkspaceSync(otherWorkspace, writer.run),
+		];
+		try {
+			await vi.waitFor(() => expect(writer.run).toHaveBeenCalledOnce());
+			expect(one.run).toHaveBeenCalledOnce();
+			expect(two.run).toHaveBeenCalledOnce();
+			expect(three.run).toHaveBeenCalledOnce();
+			expect(four.run).toHaveBeenCalledOnce();
+			expect(queued).not.toHaveBeenCalled();
+		} finally {
+			for (const operation of [one, two, three, four, writer]) operation.release();
+			await Promise.all(requests);
+		}
+		expect(queued).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		{ duringFirstSync: true, marker: "txn.json" },
+		{ duringFirstSync: false, marker: "cursor.json" },
+	])("starts an accepted query when $marker appears during the first sync", async ({ duringFirstSync, marker }) => {
+		const one = holdOperation();
+		const two = holdOperation();
+		const writer = holdOperation();
+		const queued = vi.fn(async () => {});
+		const otherWorkspace = join(root, "other-workspace");
+		const state = join(otherWorkspace, ".minsync");
+		const blockers = [runWorkspaceQuery(minsyncWorkspace, one.run), runWorkspaceQuery(minsyncWorkspace, two.run)];
+		const search = runWorkspaceQuery(otherWorkspace, queued, { duringFirstSync });
+		const refresh = runWorkspaceSync(otherWorkspace, writer.run);
+		try {
+			await vi.waitFor(() => expect(writer.run).toHaveBeenCalledOnce());
+			await expect(runWorkspaceQuery(otherWorkspace, queued, { duringFirstSync })).rejects.toThrow(
+				/another sync is in progress/,
+			);
+			one.release();
+			two.release();
+			await Promise.all(blockers);
+			expect(queued).not.toHaveBeenCalled();
+			mkdirSync(state, { recursive: true });
+			writeFileSync(join(state, "txn.json"), "{}");
+			if (marker === "cursor.json") {
+				await expect(runWorkspaceQuery(otherWorkspace, queued, { duringFirstSync })).rejects.toThrow(
+					/another sync is in progress/,
+				);
+				expect(queued).not.toHaveBeenCalled();
+				writeFileSync(join(state, marker), "{}");
+			}
+			await vi.waitFor(() => expect(queued).toHaveBeenCalledOnce());
+		} finally {
+			for (const operation of [one, two, writer]) operation.release();
+			await Promise.all([...blockers, search, refresh]);
+		}
+	});
+
+	it("cancels a query waiting for a sync even when another abort listener stops propagation", async () => {
+		const state = join(minsyncWorkspace, ".minsync");
+		mkdirSync(state, { recursive: true });
+		writeFileSync(join(state, "cursor.json"), "{}");
+		const prior = holdOperation();
+		const writer = holdOperation();
+		const skipped = vi.fn(async () => {});
+		const controller = new AbortController();
+		controller.signal.addEventListener("abort", (event) => event.stopImmediatePropagation());
+		const first = runWorkspaceQuery(minsyncWorkspace, prior.run);
+		const sync = runWorkspaceSync(minsyncWorkspace, writer.run);
+		const requests = [first, sync];
+		try {
+			await vi.waitFor(() => expect(prior.run).toHaveBeenCalled());
+			const late = runWorkspaceQuery(minsyncWorkspace, skipped, { signal: controller.signal });
+			const cancelled = expect(late).rejects.toMatchObject({ name: "AbortError" });
+			controller.abort();
+			await cancelled;
+			expect(writer.run).not.toHaveBeenCalled();
+			prior.release();
+			writer.release();
+			await sync;
+			await runWorkspaceSync(minsyncWorkspace, async () => {});
+			expect(skipped).not.toHaveBeenCalled();
+		} finally {
+			prior.release();
+			writer.release();
+			await Promise.all(requests);
+		}
+	});
+
+	it("allows BM25 to fill a slot while an unclassified model query waits", async () => {
+		const dense = holdOperation();
+		const sparse = holdOperation();
+		const lexical = holdOperation();
+		const first = runWorkspaceQuery(minsyncWorkspace, dense.run, { mode: "vector" });
+		const requests = [
+			first,
+			runWorkspaceQuery(join(root, "other-workspace"), sparse.run, { mode: "sparse" }),
+			runWorkspaceQuery(minsyncWorkspace, lexical.run),
+		];
+		try {
+			await vi.waitFor(() => expect(lexical.run).toHaveBeenCalledOnce());
+			expect(dense.run).toHaveBeenCalledOnce();
+			expect(sparse.run).not.toHaveBeenCalled();
+			dense.release();
+			await first;
+			await vi.waitFor(() => expect(sparse.run).toHaveBeenCalledOnce());
+		} finally {
+			for (const operation of [dense, sparse, lexical]) operation.release();
+			await Promise.all(requests);
+		}
+	});
+
+	it("allows four searches across workspaces while limiting model-backed searches to two", async () => {
+		const workspaces = Array.from({ length: 3 }, (_, index) => join(root, `workspace-${index}`));
+		for (const workspace of workspaces) {
+			const config = minSyncConfigPath(workspace);
+			mkdirSync(dirname(config), { recursive: true });
+			writeFileSync(config, '[embedder]\nid = "openai:remote-test"\n');
+		}
+		const models = [holdOperation(), holdOperation(), holdOperation()] as const;
+		const lexical = [holdOperation(), holdOperation(), holdOperation()] as const;
+		const requests = [
+			...models.map((model, index) => runWorkspaceQuery(workspaces[index]!, model.run, { mode: "vector" })),
+			...lexical.map((query, index) => runWorkspaceQuery(workspaces[index]!, query.run)),
+		];
+		try {
+			await vi.waitFor(() => expect(lexical[1].run).toHaveBeenCalledOnce());
+			for (const operation of [models[0], models[1], lexical[0]]) expect(operation.run).toHaveBeenCalledOnce();
+			expect(models[2].run).not.toHaveBeenCalled();
+			expect(lexical[2].run).not.toHaveBeenCalled();
+			lexical[0].release();
+			await vi.waitFor(() => expect(lexical[2].run).toHaveBeenCalledOnce());
+			expect(models[2].run).not.toHaveBeenCalled();
+			models[0].release();
+			await vi.waitFor(() => expect(models[2].run).toHaveBeenCalledOnce());
+		} finally {
+			for (const operation of [...models, ...lexical]) operation.release();
+			await Promise.all(requests);
+		}
+	});
+
+	it.each([
+		{ id: "openai:remote-test", ramGiB: 8, overlaps: true, nextMode: "bm25" },
+		{ id: DEFAULT_MINSYNC_EMBEDDER_ID, ramGiB: 24, overlaps: true, nextMode: "vector" },
+		{ id: DEFAULT_MINSYNC_EMBEDDER_ID, ramGiB: 16, overlaps: false, nextMode: "bm25" },
+	] as const)("schedules dense and SPLADE with $id and $ramGiB GiB", async ({ id, ramGiB, overlaps, nextMode }) => {
+		const hardware = vi.spyOn(minSyncHardware, "probeMinSyncHardware").mockReturnValue({
+			platform: "darwin",
+			arch: "arm64",
+			cores: 8,
+			totalRamBytes: ramGiB * 1024 ** 3,
+			cudaGpus: [],
+		});
+		mkdirSync(dirname(minSyncConfigPath(minsyncWorkspace)));
+		writeFileSync(
+			minSyncConfigPath(minsyncWorkspace),
+			`[embedder]\nid = "${id}"\n[sparse]\nid = "${DEFAULT_MINSYNC_SPARSE_ID}"\n`,
+		);
+		const dense = holdOperation();
+		const sparse = holdOperation();
+		const next = holdOperation();
+		const first = runWorkspaceQuery(minsyncWorkspace, dense.run, { mode: "vector" });
+		const second = runWorkspaceQuery(minsyncWorkspace, sparse.run, { mode: "sparse" });
+		const third = runWorkspaceQuery(minsyncWorkspace, next.run, { mode: nextMode });
+		try {
+			await vi.waitFor(() => expect(dense.run).toHaveBeenCalledOnce());
+			if (overlaps) {
+				await vi.waitFor(() => expect(sparse.run).toHaveBeenCalledOnce());
+				expect(next.run).not.toHaveBeenCalled();
+				sparse.release();
+				await second;
+				if (nextMode === "vector") expect(next.run).not.toHaveBeenCalled();
+			} else {
+				await vi.waitFor(() => expect(next.run).toHaveBeenCalledOnce());
+				expect(sparse.run).not.toHaveBeenCalled();
+			}
+			dense.release();
+			await first;
+			await vi.waitFor(() => {
+				expect(sparse.run).toHaveBeenCalledOnce();
+				expect(next.run).toHaveBeenCalledOnce();
+			});
+		} finally {
+			for (const operation of [dense, sparse, next]) operation.release();
+			await Promise.all([first, second, third]);
+			hardware.mockRestore();
+		}
+	});
+
+	it("lets a queued hybrid query reserve the next local-model slot before later model queries", async () => {
+		const hardware = vi.spyOn(minSyncHardware, "probeMinSyncHardware").mockReturnValue({
+			platform: "darwin",
+			arch: "arm64",
+			cores: 8,
+			totalRamBytes: 24 * 1024 ** 3,
+			cudaGpus: [],
+		});
+		mkdirSync(dirname(minSyncConfigPath(minsyncWorkspace)));
+		writeFileSync(
+			minSyncConfigPath(minsyncWorkspace),
+			`[embedder]\nid = "${DEFAULT_MINSYNC_EMBEDDER_ID}"\n[sparse]\nid = "${DEFAULT_MINSYNC_SPARSE_ID}"\n`,
+		);
+		const dense = holdOperation();
+		const hybrid = holdOperation();
+		const sparse = holdOperation();
+		const lexical = vi.fn(async () => {});
+		const first = runWorkspaceQuery(minsyncWorkspace, dense.run, { mode: "vector" });
+		const second = runWorkspaceQuery(minsyncWorkspace, hybrid.run, { mode: "hybrid" });
+		const third = runWorkspaceQuery(minsyncWorkspace, sparse.run, { mode: "sparse" });
+		const fourth = runWorkspaceQuery(minsyncWorkspace, lexical);
+		try {
+			await vi.waitFor(() => expect(lexical).toHaveBeenCalledOnce());
+			expect(dense.run).toHaveBeenCalledOnce();
+			expect(hybrid.run).not.toHaveBeenCalled();
+			expect(sparse.run).not.toHaveBeenCalled();
+			dense.release();
+			await vi.waitFor(() => expect(hybrid.run).toHaveBeenCalledOnce());
+			expect(sparse.run).not.toHaveBeenCalled();
+			hybrid.release();
+			await vi.waitFor(() => expect(sparse.run).toHaveBeenCalledOnce());
+		} finally {
+			for (const operation of [dense, hybrid, sparse]) operation.release();
+			await Promise.all([first, second, third, fourth]);
+			hardware.mockRestore();
+		}
+	});
+
+	it("shares a writer queue through a directory alias before the workspace exists", async () => {
+		const folder = join(root, "parent");
+		const alias = join(root, "alias");
+		mkdirSync(folder);
+		symlinkSync(folder, alias, process.platform === "win32" ? "junction" : "dir");
+		const workspace = join(folder, "new-index");
+		const first = holdOperation();
+		const second = vi.fn(async () => {});
+		const running = runWorkspaceSync(workspace, first.run);
+		const waiting = runWorkspaceSync(join(alias, "new-index"), second);
+		try {
+			await vi.waitFor(() => expect(first.run).toHaveBeenCalledOnce());
+			expect(second).not.toHaveBeenCalled();
+			mkdirSync(workspace);
+		} finally {
+			first.release();
+			await Promise.all([running, waiting]);
+		}
+		expect(second).toHaveBeenCalledOnce();
 	});
 
 	it.each([

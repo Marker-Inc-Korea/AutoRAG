@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { addAbortListener } from "node:events";
 import { abortReason } from "../process/abort-reason.ts";
 import { trackLiveChild, untrackLiveChild } from "../process/lifecycle.ts";
 import { portableSpawnCommand } from "../process/portable-spawn.ts";
@@ -44,6 +45,7 @@ export function spawnProcess(
 		let stderr = "";
 		let stdoutLine = "";
 		let timedOut = false;
+		let childError: string | undefined;
 		let escalation: ReturnType<typeof setTimeout> | undefined;
 		child.stdout.setEncoding("utf8");
 		child.stderr.setEncoding("utf8");
@@ -72,14 +74,18 @@ export function spawnProcess(
 						terminate();
 					}, options.timeoutMs)
 				: undefined;
-		signal?.addEventListener("abort", terminate, { once: true });
+		const abortListener = signal === undefined ? undefined : addAbortListener(signal, terminate);
 		const settle = (): void => {
 			clearTimeout(timer);
 			clearTimeout(escalation);
-			signal?.removeEventListener("abort", terminate);
+			abortListener?.[Symbol.dispose]();
 			untrackLiveChild(child);
 		};
 		child.on("error", (error) => {
+			if (child.pid !== undefined) {
+				childError = error.message;
+				return;
+			}
 			settle();
 			if (signal?.aborted) reject(abortReason(signal));
 			else resolve({ ok: false, stdout, stderr: error.message, code: null });
@@ -90,7 +96,15 @@ export function spawnProcess(
 			if (signal?.aborted) {
 				reject(abortReason(signal));
 			} else if (timedOut) {
-				resolve({ ok: false, stdout, stderr: "process timed out", code: null, timedOut: true });
+				resolve({
+					ok: false,
+					stdout,
+					stderr: ["process timed out", stderr, childError].filter(Boolean).join("\n"),
+					code: null,
+					timedOut: true,
+				});
+			} else if (childError !== undefined) {
+				resolve({ ok: false, stdout, stderr: [stderr, childError].filter(Boolean).join("\n"), code });
 			} else {
 				resolve({ ok: code === 0, stdout, stderr, code });
 			}
