@@ -847,6 +847,7 @@ export interface AutoRAGAgentOptions {
 	 */
 	queryDecomposition?: { readonly model?: Model<Api>; readonly apiKey?: string };
 	excludeExactDuplicates?: boolean;
+	exactDuplicateMode?: "dupey" | "single-parse";
 	excludePaths?: readonly string[];
 	/**
 	 * Hard caps on retrieval, baseline prefetch, and model-facing candidate
@@ -1162,6 +1163,7 @@ export class AutoRAGAgent {
 	/** Routing diagnostics for the in-flight search; reset per run. */
 	private routingDiagnostics: SearchDocumentDiagnostic[] = [];
 	private readonly excludeExactDuplicates: boolean;
+	private readonly exactDuplicateMode: "dupey" | "single-parse";
 	private readonly excludePaths: readonly string[];
 	private readonly baseSystemPromptConfig: SystemPromptConfig;
 	private readonly droppedCallerToolNames: readonly string[];
@@ -1289,6 +1291,9 @@ export class AutoRAGAgent {
 		this.fileeOptions = options.filee ?? {};
 		this.cloudProbe = options.cloudProbe ?? defaultCloudProbe();
 		this.excludeExactDuplicates = options.excludeExactDuplicates ?? true;
+		this.exactDuplicateMode =
+			options.exactDuplicateMode ??
+			(options.dupey !== false && options.dupey?.run !== undefined ? "dupey" : "single-parse");
 		this.excludePaths = (options.excludePaths ?? []).map(pinExcludedPath);
 		this.limits = resolveRetrievalLimits(options.limits, rerankOptions !== false);
 		this.refreshLimits = validateRefreshLimits(options.refresh);
@@ -4920,6 +4925,8 @@ export class AutoRAGAgent {
 			parserOptions: effectiveParserOptions,
 			...(visualParse !== undefined ? { visualParse } : {}),
 			excludeSourcePaths: duplicateFilter.excluded,
+			singleParseExactDedup:
+				this.excludeExactDuplicates && this.dupeyOptions !== false && this.exactDuplicateMode === "single-parse",
 			userExcludedSourcePaths: new Set(this.excludePaths),
 			cloudProbe: this.cloudProbe,
 			// Cloud fingerprints feed the exact-duplicate exclusion, so they are recorded only when that is on.
@@ -5004,7 +5011,8 @@ export class AutoRAGAgent {
 		readonly excluded: ReadonlySet<string>;
 		readonly diagnostics: readonly ParsedMirrorDiagnostic[];
 	}> {
-		if (!this.excludeExactDuplicates || this.dupeyOptions === false) return { excluded: new Set(), diagnostics: [] };
+		if (!this.excludeExactDuplicates || this.dupeyOptions === false || this.exactDuplicateMode === "single-parse")
+			return { excluded: new Set(), diagnostics: [] };
 		const excluded = new Set<string>();
 		const diagnostics: ParsedMirrorDiagnostic[] = [];
 		const userExcluded = new Set(this.excludePaths);

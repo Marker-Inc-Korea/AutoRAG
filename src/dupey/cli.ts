@@ -1,6 +1,11 @@
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { loadMirrorIndex } from "../mirror/index-store.ts";
 import { portableSpawnCommand } from "../process/portable-spawn.ts";
+import { loadExactDuplicateMap } from "./byte-exact.ts";
 import { DUPEY_MIN_VERSION, isSupportedDupeyVersion, parseDupeyVersion } from "./version.ts";
 
 export interface DupeyScanFile {
@@ -89,12 +94,20 @@ async function runDupey(args: readonly string[], options: DupeyCliOptions): Prom
 	return spawnDupey(executable, args, options);
 }
 
+export interface MirrorScanEntry {
+	readonly sourcePath: string;
+	readonly textPath: string | null;
+	readonly mtimeNs?: number;
+	readonly byteHash?: string;
+}
+
 export async function scanWithDupey(
 	dir: string,
-	options: DupeyCliOptions & { readonly excludeDirs?: readonly string[] } = {},
+	options: DupeyCliOptions & { readonly excludeDirs?: readonly string[]; readonly imagesOnly?: boolean } = {},
 ): Promise<DupeyScanResult> {
 	const absoluteDir = resolve(dir);
 	const args = ["scan", absoluteDir, "--json"];
+	if (options.imagesOnly === true) args.push("--images-only");
 	for (const name of options.excludeDirs ?? []) args.push("--exclude-dir", name);
 	const stdout = await runDupey(args, options);
 	let parsed: unknown;
@@ -105,6 +118,87 @@ export async function scanWithDupey(
 	}
 	if (!isScanResult(parsed)) throw new DupeyCliError("dupey returned an unsupported scan result.");
 	return parsed;
+}
+
+export async function scanMirrorsWithDupey(
+	dir: string,
+	entries: readonly MirrorScanEntry[],
+	options: DupeyCliOptions = {},
+): Promise<DupeyScanResult> {
+	const absoluteDir = resolve(dir);
+	if (entries.length === 0) {
+		return { dir: absoluteDir, files: [], families: [], errors: [] };
+	}
+	const manifestPath = join(tmpdir(), `autorag-dupey-mirrors-${process.pid}-${randomUUID()}.json`);
+	const payload = {
+		dir: absoluteDir,
+		entries: entries.map((entry) => ({
+			source_path: resolve(entry.sourcePath),
+			text_path: entry.textPath === null ? null : resolve(entry.textPath),
+			...(entry.mtimeNs === undefined ? {} : { mtime_ns: entry.mtimeNs }),
+			...(entry.byteHash === undefined ? {} : { byte_hash: entry.byteHash }),
+		})),
+	};
+	writeFileSync(manifestPath, JSON.stringify(payload), "utf8");
+	try {
+		const stdout = await runDupey(["scan-mirrors", manifestPath, "--json"], options);
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(stdout);
+		} catch {
+			throw new DupeyCliError("dupey returned invalid JSON.");
+		}
+		if (!isScanResult(parsed)) throw new DupeyCliError("dupey returned an unsupported scan result.");
+		return parsed;
+	} finally {
+		try {
+			unlinkSync(manifestPath);
+		} catch {}
+	}
+}
+
+export async function scanWorkspaceMirrorsWithDupey(
+	workspaceRoot: string,
+	options: DupeyCliOptions & {
+		readonly extraEntries?: readonly MirrorScanEntry[];
+		readonly minSyncBinaryPath?: string;
+	} = {},
+): Promise<DupeyScanResult> {
+	const absoluteRoot = resolve(workspaceRoot);
+	const index = loadMirrorIndex(absoluteRoot, {
+		...(options.minSyncBinaryPath === undefined ? {} : { minSyncBinaryPath: options.minSyncBinaryPath }),
+	});
+	const entries: MirrorScanEntry[] = [];
+	const mirrorBySource = new Map<string, string>();
+	const seenSources = new Set<string>();
+	for (const entry of Object.values(index.entries)) {
+		const sourcePath = resolve(entry.sourcePath);
+		mirrorBySource.set(sourcePath, entry.outputPath);
+		seenSources.add(sourcePath);
+		entries.push({
+			sourcePath,
+			textPath: entry.outputPath,
+			mtimeNs: entry.sourceMtimeNs,
+		});
+	}
+	for (const dup of loadExactDuplicateMap(absoluteRoot)) {
+		const duplicatePath = resolve(dup.duplicatePath);
+		if (seenSources.has(duplicatePath)) continue;
+		seenSources.add(duplicatePath);
+		const keeperMirror = mirrorBySource.get(resolve(dup.keeperPath)) ?? null;
+		entries.push({
+			sourcePath: duplicatePath,
+			textPath: keeperMirror,
+			...(dup.byteHash === undefined ? {} : { byteHash: dup.byteHash }),
+		});
+	}
+	for (const extra of options.extraEntries ?? []) {
+		const sourcePath = resolve(extra.sourcePath);
+		if (seenSources.has(sourcePath)) continue;
+		seenSources.add(sourcePath);
+		entries.push(extra);
+	}
+	return scanMirrorsWithDupey(absoluteRoot, entries, options);
 }
 
 export async function fingerprintWithDupey(path: string, options: DupeyCliOptions = {}): Promise<DupeyFingerprint> {
@@ -231,24 +325,27 @@ function spawnDupey(executable: string, args: readonly string[], options: DupeyC
 		const stdoutChunks: Buffer[] = [];
 		const stderrChunks: Buffer[] = [];
 		let settled = false;
-		const timeout = setTimeout(() => {
-			child.kill("SIGTERM");
-			if (!settled) {
-				settled = true;
-				reject(new DupeyCliError("dupey timed out.", { timedOut: true }));
-			}
-		}, options.timeoutMs ?? 120_000);
+		const timeout =
+			options.timeoutMs !== undefined && options.timeoutMs > 0
+				? setTimeout(() => {
+						child.kill("SIGTERM");
+						if (!settled) {
+							settled = true;
+							reject(new DupeyCliError("dupey timed out.", { timedOut: true }));
+						}
+					}, options.timeoutMs)
+				: undefined;
 		child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
 		child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
 		child.once("error", (error) => {
-			clearTimeout(timeout);
+			if (timeout !== undefined) clearTimeout(timeout);
 			if (!settled) {
 				settled = true;
 				reject(new DupeyCliError(`Unable to run dupey: ${error.message}`));
 			}
 		});
 		child.once("close", (code) => {
-			clearTimeout(timeout);
+			if (timeout !== undefined) clearTimeout(timeout);
 			if (settled) return;
 			settled = true;
 			const stdout = Buffer.concat(stdoutChunks).toString("utf8");
