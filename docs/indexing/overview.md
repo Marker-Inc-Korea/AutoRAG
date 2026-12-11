@@ -14,9 +14,9 @@ Indexing is model-free. No LLM is constructed, and a query never indexes.
 1. **Search roots.** The configured `searchPaths` are walked. Files that no parser claims, files that exceed the parse-size cap, and byte-identical exact duplicates (size + streaming SHA-256) are skipped before parsing.
 2. **Parsed mirrors (single-parse).** Every parseable source is parsed **once** into Markdown under `<workspace>/.autorag/parsed/files/<sha256>.md`, keyed by the SHA-256 of its virtual path. Exact canonical-text duplicates are also deduplicated in-process and recorded in `<workspace>/.autorag/parsed/exact-duplicates.json`, so `autorag duplicates` (`dupey scan-mirrors`) clusters exact and near-duplicate document families directly from mirrors without re-parsing source files. Parsing is incremental and durable: unchanged, verified mirrors are never read or parsed again, and the recording of completed work is owned by MinSync's stage protocol.
 3. **MinSync workspace (hardware-tiered & progressive).** Parsed mirrors are staged into `<workspace>/.autorag/minsync/files/`, and MinSync performs Change Data Capture over the active hardware tier:
-   - **`bm25-only`** (low-spec RAM, or Windows/Linux without a discrete GPU): multilingual BM25 only, zero ML models downloaded or executed.
-   - **`sparse+bm25`** (mid-spec with hardware accelerator): `KURE-Sparse-nano` SPLADE + multilingual BM25.
-   - **`full`** (Apple Silicon ≥ 16 GiB unified RAM, or CUDA ≥ 12 GiB VRAM + ≥ 16 GiB RAM): Dense (`EmbeddingGemma-2`) + SPLADE + BM25.
+   - **`bm25-only`** (RAM < 16 GiB, or Windows/Linux without a discrete GPU): multilingual BM25 only, zero ML models downloaded or executed.
+   - **`sparse+bm25`** (RAM ≥ 16 GiB with hardware accelerator — Apple Silicon 16–23 GiB or CUDA < 8 GB VRAM): `KURE-Sparse-nano` SPLADE + multilingual BM25.
+   - **`full`** (Apple Silicon ≥ 24 GiB unified RAM, or CUDA ≥ 8 GB VRAM + ≥ 16 GiB RAM): Dense (`EmbeddingGemma-2`) + SPLADE + BM25.
    On a fresh workspace with `sparse+bm25` or `full` hardware, `autorag refresh` builds **Stage 1 (`bm25-only`)** first so search works immediately, then runs **Stage 2** (`minsync`-only) to download/build SPLADE and Dense vectors without re-parsing any documents. Pass `--background-upgrade` to return right after Stage 1 while Stage 2 runs in the background.
 4. **Local indexes.** Retrieval reads these indexes: MinSync `bm25`, `sparse`, `vector`, and `hybrid` modes over the CDC chunks, and a cross-platform file-name index (`lightfind`).
 

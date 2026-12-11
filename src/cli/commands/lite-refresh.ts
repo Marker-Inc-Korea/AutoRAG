@@ -12,7 +12,20 @@ export async function runLiteRefresh(ctx: CommandContext): Promise<number> {
 		const methods = parseMethodFlag(ctx.flags.method);
 		const force = ctx.flags.force === true || ctx.flags.full === true;
 		const { options, backgroundUpgrade } = buildProgressiveRefreshOptions(ctx, stop.signal, methods);
-		const result = await lite.refresh(force, options);
+		let result = await lite.refresh(force, options);
+		if (
+			process.env.AUTORAG_STAGE2_UPGRADE === "1" &&
+			result.minsync?.ok === false &&
+			result.tier === "full" &&
+			result.minsync.diagnostics?.some((d) => d.code === "embedder-unavailable")
+		) {
+			result = await lite.refresh(false, {
+				methods: ["minsync"],
+				tierOverride: "sparse+bm25",
+				progressive: false,
+				signal: stop.signal,
+			});
+		}
 		if (backgroundUpgrade && result.pendingUpgradeTier !== undefined) {
 			spawnBackgroundMinSyncUpgrade(ctx, lite.config.workspacePath, { lite: true });
 		}

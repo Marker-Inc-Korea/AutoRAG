@@ -203,9 +203,9 @@ probes host hardware and selects an automatic indexing tier:
 
 | Tier | Hardware rule | Indexes built |
 |---|---|---|
-| `bm25-only` | Low-spec RAM, or Windows/Linux **without a discrete GPU** | Multilingual BM25 only (zero ML models downloaded or run) |
-| `sparse+bm25` | Mid-spec with hardware accelerator (Apple Silicon < 16 GiB or discrete GPU < 12 GiB VRAM) | `KURE-Sparse-nano` SPLADE + BM25 |
-| `full` | High-spec (Apple Silicon ≥ 16 GiB unified RAM, or CUDA ≥ 12 GiB VRAM + ≥ 16 GiB RAM) | Dense (`EmbeddingGemma-2`) + SPLADE + BM25 |
+| `bm25-only` | RAM < 16 GiB, or Windows/Linux **without a discrete GPU** | Multilingual BM25 only (zero ML models downloaded or run) |
+| `sparse+bm25` | RAM ≥ 16 GiB with hardware accelerator (Apple Silicon 16–23 GiB, or CUDA GPU < 8 GB VRAM) | `KURE-Sparse-nano` SPLADE + BM25 |
+| `full` | High-spec (Apple Silicon ≥ 24 GiB unified RAM, or CUDA ≥ 8 GB VRAM + ≥ 16 GiB RAM) | Dense (`EmbeddingGemma-2`) + SPLADE + BM25 |
 
 On a fresh workspace with `sparse+bm25` or `full` hardware, `autorag refresh`
 (and `autorag index rebuild`) runs **progressive 2-stage indexing** by default:

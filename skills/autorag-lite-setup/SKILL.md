@@ -178,10 +178,11 @@ AUTORAG_CONFIG=/absolute/path/to/.autorag/config.json autorag lite refresh --jso
 
 - Refresh syncs parsed mirrors, MinSync, and configured datasources.
 - **Hardware-based indexing tiers**: when `minSync.embedder`/`sparse` are left on
-  default (`auto`), AutoRAG assigns `bm25-only` on low-spec hosts or
+  default (`auto`), AutoRAG assigns `bm25-only` on hosts with RAM < 16 GiB or
   Windows/Linux machines with **no discrete GPU** (zero ML models),
-  `sparse+bm25` on mid-spec hosts with an accelerator, and `full` (Dense +
-  SPLADE + BM25) on Apple Silicon ≥ 16 GiB RAM or CUDA ≥ 12 GiB VRAM.
+  `sparse+bm25` on hosts with RAM ≥ 16 GiB and an accelerator (Apple Silicon
+  16–23 GiB or CUDA < 8 GB VRAM), and `full` (Dense + SPLADE + BM25) on Apple
+  Silicon ≥ 24 GiB RAM or CUDA ≥ 8 GB VRAM + ≥ 16 GiB RAM.
 - **Progressive 2-stage initial refresh**: on a fresh workspace with
   `sparse+bm25` or `full` hardware, `autorag lite refresh` (and MCP
   `autorag.refresh`) runs Stage 1 (`bm25-only`, single-parse) first so search is

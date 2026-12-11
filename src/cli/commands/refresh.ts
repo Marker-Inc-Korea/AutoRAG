@@ -83,7 +83,7 @@ export function spawnBackgroundMinSyncUpgrade(
 	try {
 		const child = spawn(process.execPath, args, {
 			cwd: ctx.cwd,
-			env: process.env,
+			env: { ...process.env, AUTORAG_STAGE2_UPGRADE: "1" },
 			detached: true,
 			stdio: ["ignore", outFd, outFd],
 			windowsHide: true,
@@ -102,7 +102,20 @@ export async function runRefresh(ctx: CommandContext): Promise<number> {
 		const agent = new AutoRAGAgent(buildAgentOptions(config));
 		const methods = parseMethodFlag(ctx.flags.method);
 		const { options, backgroundUpgrade } = buildProgressiveRefreshOptions(ctx, stop.signal, methods);
-		const result = await agent.refresh(ctx.flags.force === true, options);
+		let result = await agent.refresh(ctx.flags.force === true, options);
+		if (
+			process.env.AUTORAG_STAGE2_UPGRADE === "1" &&
+			result.minsync?.ok === false &&
+			result.tier === "full" &&
+			result.minsync.diagnostics?.some((d) => d.code === "embedder-unavailable")
+		) {
+			result = await agent.refresh(false, {
+				methods: ["minsync"],
+				tierOverride: "sparse+bm25",
+				progressive: false,
+				signal: stop.signal,
+			});
+		}
 		if (backgroundUpgrade && result.pendingUpgradeTier !== undefined) {
 			spawnBackgroundMinSyncUpgrade(ctx, config.workspacePath);
 		}

@@ -20,11 +20,15 @@ import { type MinSyncChannelEntry, retrieveMinSyncChannelUnion } from "./channel
 import type { MinSyncQueryMode } from "./client.ts";
 import { MinSyncClient } from "./client.ts";
 import {
+	configuredEmbedderId,
+	configuredSparseId,
 	isBm25Enabled,
 	isBm25OnlyConfig,
 	isMultimodalEmbedder,
 	isSparseDisabled,
 	isSparseOnlyEmbedder,
+	NONE_SPARSE_ID,
+	SPARSE_ONLY_EMBEDDER_ID,
 } from "./embedder-config.ts";
 import { type MinSyncIndexingTier, resolveMinSyncRetrieverPlan } from "./hardware.ts";
 import type { EnsureMinSyncBinaryOptions } from "./installer.ts";
@@ -64,6 +68,12 @@ export interface MinSyncHybridChannelProviders {
 	readonly primary: () => MinSyncVectorMethod;
 	readonly sparse?: () => MinSyncVectorMethod | undefined;
 	readonly bm25?: () => MinSyncVectorMethod | undefined;
+}
+
+function readBuiltWorkspaceTier(workspacePath: string): "bm25-only" | "sparse+bm25" | undefined {
+	const embedderId = configuredEmbedderId(workspacePath);
+	if (embedderId !== SPARSE_ONLY_EMBEDDER_ID) return undefined;
+	return configuredSparseId(workspacePath) === NONE_SPARSE_ID ? "bm25-only" : "sparse+bm25";
 }
 
 function fileSystemErrorCode(error: unknown): string | undefined {
@@ -236,17 +246,25 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 			}
 		}
 		const queryK = hasVisualMirrors ? Math.min(baseQueryK + 8, OVERFETCH_ABSOLUTE_CAP) : baseQueryK;
+		const builtTier = readBuiltWorkspaceTier(this.workspacePath);
+		const effectiveMode: MinSyncQueryMode =
+			builtTier === "bm25-only"
+				? "bm25"
+				: builtTier === "sparse+bm25" && (this.mode === "hybrid" || this.mode === "vector")
+					? "sparse"
+					: this.mode;
 		const client = new MinSyncClient({
 			binaryPath,
 			workspacePath: this.workspacePath,
-			embedder: this.embedder,
-			sparse: this.sparse,
-			bm25: this.bm25,
+			embedder: builtTier !== undefined ? { id: SPARSE_ONLY_EMBEDDER_ID } : this.embedder,
+			sparse: builtTier === "bm25-only" ? { id: NONE_SPARSE_ID } : this.sparse,
+			bm25:
+				builtTier === "bm25-only" ? { enabled: true, language: this.bm25?.language ?? "multilingual" } : this.bm25,
 			maxChunkSize: this.maxChunkSize,
 		});
 		let hits: readonly MinSyncQueryHit[];
 		try {
-			if (this.mode === "hybrid" && isSparseDisabled(this.sparse) && isBm25Enabled(this.bm25)) {
+			if (effectiveMode === "hybrid" && isSparseDisabled(this.sparse) && isBm25Enabled(this.bm25)) {
 				hits = await client.queryWithRetrievers(
 					query,
 					queryK,
@@ -254,17 +272,40 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 					options.signal,
 				);
 			} else {
-				hits = await client.query(query, queryK, this.mode, options.signal);
+				hits = await client.query(query, queryK, effectiveMode, options.signal);
 			}
 		} catch (error) {
-			if (this.mode !== "hybrid" || options.signal?.aborted) throw error;
-			const fallbackMode: MinSyncQueryMode = isSparseDisabled(this.sparse) ? "bm25" : "sparse";
-			hits = await client.query(query, queryK, fallbackMode, options.signal);
-			options.onFallback?.({
-				method: this.describe().name,
-				fallback: fallbackMode,
-				reason: describeRetrievalError(error),
-			});
+			if (options.signal?.aborted) throw error;
+			if (effectiveMode === "hybrid") {
+				const primaryFallback: MinSyncQueryMode = isSparseDisabled(this.sparse) ? "bm25" : "sparse";
+				try {
+					hits = await client.query(query, queryK, primaryFallback, options.signal);
+					options.onFallback?.({
+						method: this.describe().name,
+						fallback: primaryFallback,
+						reason: describeRetrievalError(error),
+					});
+				} catch (secondaryError) {
+					if (primaryFallback === "bm25" || !isBm25Enabled(this.bm25) || options.signal?.aborted) {
+						throw secondaryError;
+					}
+					hits = await client.query(query, queryK, "bm25", options.signal);
+					options.onFallback?.({
+						method: this.describe().name,
+						fallback: "bm25",
+						reason: describeRetrievalError(secondaryError),
+					});
+				}
+			} else if ((effectiveMode === "vector" || effectiveMode === "sparse") && isBm25Enabled(this.bm25)) {
+				hits = await client.query(query, queryK, "bm25", options.signal);
+				options.onFallback?.({
+					method: this.describe().name,
+					fallback: "bm25",
+					reason: describeRetrievalError(error),
+				});
+			} else {
+				throw error;
+			}
 		}
 		const results: RetrievalResult[] = [];
 		const missingSources: RetrievalMissingSource[] = [];
@@ -410,6 +451,13 @@ export class MinSyncHybridMethod extends MinSyncVectorMethod {
 	override async retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
 		if (options.forRerank !== true) {
 			return super.retrieve(query, options);
+		}
+		if (
+			readBuiltWorkspaceTier(this.baseOptions.workspacePath ?? minSyncWorkspaceRoot(this.baseOptions.root)) ===
+			"bm25-only"
+		) {
+			const { forRerank: _forRerank, ...channelOptions } = options;
+			return super.retrieve(query, channelOptions);
 		}
 		const { primary, sparse, bm25 } = this.resolveChannels();
 		const activeBm25 = bm25?.isReady() ? bm25 : undefined;

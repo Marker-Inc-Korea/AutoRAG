@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import { buildProgressiveRefreshOptions, parseTierFlag } from "../../src/cli/com
 import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { MinSyncClient } from "../../src/minsync/client.ts";
 import type { MinSyncIndexingTier } from "../../src/minsync/hardware.ts";
+import { MinSyncVectorMethod } from "../../src/minsync/method.ts";
 import { fakeMinSyncStageSimulatorPath } from "../helpers/fake-minsync.ts";
 
 let root: string;
@@ -192,6 +193,131 @@ describe("progressive tiered indexing in AutoRAGAgent", () => {
 		expect(result.pendingUpgradeTier).toBeUndefined();
 		expect(stage1Events).toHaveLength(0);
 		expect(recordedSyncConfigs).toHaveLength(1);
+	});
+
+	it("degrades Stage 2 from full to sparse+bm25 when dense embedder is unavailable", async () => {
+		const recordedTiers: Array<{ embedder: unknown; sparse: unknown }> = [];
+		vi.spyOn(MinSyncClient.prototype, "sync").mockImplementation(async function (this: MinSyncClient) {
+			const internal = this as unknown as {
+				embedder?: { id?: string };
+				sparse?: { id?: string };
+				workspacePath: string;
+			};
+			recordedTiers.push({ embedder: internal.embedder, sparse: internal.sparse });
+			if (internal.embedder?.id === "native:google/embeddinggemma-2") {
+				return {
+					ok: false,
+					synced: 0,
+					workspacePath: internal.workspacePath,
+					reason: "check-failed: embedder unavailable",
+					diagnostic: { code: "embedder-unavailable", message: "dense down", retryable: true },
+				};
+			}
+			return { ok: true, synced: 1, workspacePath: internal.workspacePath };
+		});
+
+		const agent = new AutoRAGAgent({
+			workspacePath: root,
+			searchPaths: [docs],
+			memoryPath: join(root, "memory.json"),
+			lightfind: false,
+			dupey: false,
+			minSync: {
+				binaryPath: fakeMinSyncBin,
+				autoInstall: false,
+				embedder: { id: "native:google/embeddinggemma-2" },
+				sparse: { id: "native:KURE-Sparse-nano" },
+				bm25: { enabled: true, language: "multilingual" },
+			},
+		});
+
+		const result = await agent.refresh(false, {
+			methods: ["parsed", "minsync"],
+			progressive: true,
+		});
+
+		expect(result.minsync?.ok).toBe(true);
+		expect(recordedTiers).toEqual([
+			{ embedder: { id: "none" }, sparse: { id: "none" } },
+			{ embedder: { id: "native:google/embeddinggemma-2" }, sparse: { id: "native:KURE-Sparse-nano" } },
+			{ embedder: { id: "none" }, sparse: { id: "native:KURE-Sparse-nano" } },
+		]);
+	});
+
+	it("queries Stage 1 bm25-only workspace directly in bm25 mode even on a full-tier retriever", async () => {
+		const minsyncDir = join(root, ".autorag", "minsync", ".minsync");
+		mkdirSync(minsyncDir, { recursive: true });
+		writeFileSync(
+			join(minsyncDir, "config.toml"),
+			'[embedder]\nid = "none"\n\n[sparse]\nid = "none"\n\n[bm25]\nenabled = true\nlanguage = "multilingual"\n',
+			"utf8",
+		);
+		writeFileSync(join(minsyncDir, "cursor.json"), '{"ready":true}', "utf8");
+		const queriedModes: string[] = [];
+		vi.spyOn(MinSyncClient.prototype, "query").mockImplementation(async (_q, _k, mode) => {
+			queriedModes.push(mode ?? "default");
+			return [];
+		});
+
+		const method = new MinSyncVectorMethod({
+			root,
+			binaryPath: fakeMinSyncBin,
+			workspacePath: join(root, ".autorag", "minsync"),
+			autoInstall: false,
+			embedder: { id: "native:google/embeddinggemma-2" },
+			sparse: { id: "native:KURE-Sparse-nano" },
+			bm25: { enabled: true, language: "multilingual" },
+			mode: "hybrid",
+		});
+
+		await method.retrieve("custody appeal", { topK: 5 });
+		expect(queriedModes).toEqual(["bm25"]);
+	});
+
+	it("preserves Stage 1 bm25-only workspace when mode-switch preflight embedder check fails", async () => {
+		const wsDir = join(root, "minsync-preserve");
+		const dotDir = join(wsDir, ".minsync");
+		mkdirSync(dotDir, { recursive: true });
+		const stage1Config = '[embedder]\nid = "none"\n\n[sparse]\nid = "none"\n\n[bm25]\nenabled = true\n';
+		writeFileSync(join(dotDir, "config.toml"), stage1Config, "utf8");
+		writeFileSync(join(dotDir, "cursor.json"), '{"stage1":true}', "utf8");
+
+		const logPath = join(root, "calls.log");
+		const fakeBin = join(root, "preflight-fail-minsync.mjs");
+		writeFileSync(
+			fakeBin,
+			`#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(args) + "\\n");
+if (args[0] === "check") {
+  console.log(JSON.stringify({ embedder_ok: false, vectorstore_ok: true }));
+  console.error("embedder check failed: 500 Internal Server Error");
+  process.exit(2);
+}
+console.log(JSON.stringify({ ok: true }));
+`,
+			{ mode: 0o755 },
+		);
+
+		const client = new MinSyncClient({
+			binaryPath: fakeBin,
+			workspacePath: wsDir,
+			embedder: { id: "native:google/embeddinggemma-2" },
+			sparse: { id: "native:KURE-Sparse-nano" },
+			bm25: { enabled: true, language: "multilingual" },
+		});
+
+		const res = await client.sync(false);
+		expect(res.ok).toBe(false);
+		expect(res.diagnostic?.code).toBe("embedder-unavailable");
+		expect(readFileSync(join(dotDir, "config.toml"), "utf8")).toBe(stage1Config);
+		expect(existsSync(join(dotDir, "cursor.json"))).toBe(true);
+		const calls = readFileSync(logPath, "utf8")
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l) as string[]);
+		expect(calls.some((c) => c[0] === "init")).toBe(false);
 	});
 });
 

@@ -4527,7 +4527,7 @@ export class AutoRAGAgent {
 					signal?.throwIfAborted();
 					progress = updateRefreshProgress(progress, { phase: "minsync" });
 					writeRefreshProgress(this.workspaceProjectRoot, progress);
-					const upgradeResult = await this.syncMinSync(
+					let upgradeResult = await this.syncMinSync(
 						false,
 						syncAbort.signal,
 						(minsyncProgress) => {
@@ -4543,6 +4543,32 @@ export class AutoRAGAgent {
 						},
 						firstBuild,
 					);
+					if (
+						!upgradeResult.ok &&
+						targetTier === "full" &&
+						upgradeResult.diagnostic?.code === "embedder-unavailable"
+					) {
+						const sparseFallback = await this.syncMinSync(
+							false,
+							syncAbort.signal,
+							(minsyncProgress) => {
+								progress = updateRefreshProgress(progress, {
+									minsync: { synced: minsyncProgress.processed, total: minsyncProgress.total },
+								});
+								writeRefreshProgress(this.workspaceProjectRoot, progress);
+								emitProgress({
+									phase: "minsync",
+									processed: minsyncProgress.processed,
+									total: minsyncProgress.total,
+								});
+							},
+							firstBuild,
+							{ tierOverride: "sparse+bm25" },
+						);
+						if (sparseFallback.ok) {
+							upgradeResult = sparseFallback;
+						}
+					}
 					minsync = {
 						...upgradeResult,
 						synced: Math.max(minsync.synced, upgradeResult.synced),
