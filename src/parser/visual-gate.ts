@@ -11,7 +11,7 @@ import {
 } from "../agent/decision-backends.ts";
 import { isDazziSignedIn } from "../cloud/credential.ts";
 import { DazziJevBackend, type DazziJevBackendOptions } from "../cloud/jev-backend.ts";
-import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import { redact } from "../privacy/index.ts";
 import { isStandaloneImagePath } from "./image-metadata.ts";
 import type { VisualImageMimeType } from "./page-render.ts";
 
@@ -211,7 +211,7 @@ function buildStateText(input: VisualGateInput): string {
 		].join("\n");
 	}
 	const raw = input.extractedText?.trim() ?? "";
-	const text = secretRedactionEnabled() ? redactSecrets(raw) : raw;
+	const text = redact(raw);
 	const snippet = text.length > MAX_STATE_TEXT_CHARS ? `${text.slice(0, MAX_STATE_TEXT_CHARS)}\n…(truncated)` : text;
 	return [
 		`Document: ${basename(input.virtualPath)}`,

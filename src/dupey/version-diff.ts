@@ -3,7 +3,7 @@ import { basename, resolve } from "node:path";
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
 import { createDefaultParserRegistry, type ParserRegistry } from "../parser/index.ts";
-import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import { redact } from "../privacy/index.ts";
 import type { DupeyRelation } from "./cli.ts";
 
 export type DiffLineKind = "context" | "added" | "removed";
@@ -708,7 +708,7 @@ export function createModelVersionDiffCompleter(
 				messages: [
 					{
 						role: "user",
-						content: secretRedactionEnabled() ? redactSecrets(userPrompt) : userPrompt,
+						content: redact(userPrompt),
 						timestamp: Date.now(),
 					},
 				],
