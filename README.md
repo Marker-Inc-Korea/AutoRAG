@@ -136,7 +136,7 @@ Cloud drives (Google Drive, iCloud Drive, OneDrive, Dropbox, and others) are sea
 ### Private by design
 
 - **Embedded on your machine.** Semantic indexing runs on MinSync's local
-  Qwen3-Embedding-0.6B engine (1024 dimensions), which MinSync provisions and
+  EmbeddingGemma 2 engine (768 dimensions), which MinSync provisions and
   runs; AutoRAG owns no embedding model. File contents are never sent to a
   remote embedder unless you explicitly configure a remote `minSync.embedder`.
 - **Keys stay encrypted.** Sign-in tokens and API keys live in the system's
