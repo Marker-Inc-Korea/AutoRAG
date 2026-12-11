@@ -158,6 +158,7 @@ export type ParsedMirrorDiagnosticCode =
 	| "mirror-write-failed"
 	| "duplicate-excluded"
 	| "duplicate-scan-failed"
+	| "needs-ocr"
 	| "deleted-mirror"
 	| "stale-index"
 	| "pdf-extract-thin"
@@ -212,6 +213,12 @@ interface CurrentEntry {
 
 const PARSER_FAILURE_MESSAGE = "The registered parser failed on this file; it was skipped during indexing.";
 const PARSER_CRASH_MESSAGE = "The registered parser crashed unexpectedly on this file; it was skipped during indexing.";
+
+function needsOcrSkippedMessage(ocrEnabled: boolean): string {
+	return ocrEnabled
+		? "No text could be read from this document, so it was skipped instead of indexed empty."
+		: "No text could be read from this document, so it was skipped instead of indexed empty. Scanned pages are read only when parserOptions.ocr.enabled is true.";
+}
 
 export const DEFAULT_TRANSIENT_RETRIES = 3;
 const DEFAULT_TRANSIENT_BACKOFF_MS = 50;
@@ -703,6 +710,15 @@ async function syncWithRegistry(
 					batchEnd = position;
 					break;
 				}
+				if (!basePending && previous.skipped?.[entry.virtualPath]?.reason === "needs-ocr") {
+					skipped += 1;
+					diagnostics.push({
+						code: "needs-ocr",
+						severity: "warning",
+						source: entry.virtualPath,
+						message: needsOcrSkippedMessage(options.parserOptions?.ocr?.enabled === true),
+					});
+				}
 				if (pending.has(mirrorStageKey(entry.virtualPath))) {
 					let bytes: Awaited<ReturnType<typeof readFile>>;
 					try {
@@ -798,91 +814,107 @@ async function syncWithRegistry(
 					}
 					const normalized = normalizeMarkdown(parsed.markdown);
 					const markdown = secretRedactionEnabled() ? redactSecrets(normalized) : normalized;
-					if (options.singleParseExactDedup === true) {
-						const textHash = canonicalTextSha256(markdown);
-						if (textHash !== null) {
-							const existingKeeper = seenTextHashes.get(textHash);
-							if (existingKeeper !== undefined && existingKeeper !== entry.sourcePath) {
-								if (previous.entries[entry.virtualPath]) deleted += 1;
-								removeVisualMirror(options.root, entry.virtualPath);
-								await session.skip(
-									mirrorStageKey(entry.virtualPath),
-									versions.get(entry.virtualPath)!,
-									"duplicate-excluded",
-								);
-								skipped += 1;
-								diagnostics.push({
-									code: "duplicate-excluded",
-									severity: "info",
-									message: "Skipped exact duplicate document matching an indexed copy.",
-									source: entry.virtualPath,
-								});
-								exactDuplicateRecords.push({
-									duplicatePath: entry.sourcePath,
-									keeperPath: existingKeeper,
-								});
-								continue;
-							}
-							seenTextHashes.set(textHash, entry.sourcePath);
-						}
-					}
-					try {
-						await withTransientRetry(
-							() => writeFileAtomic(outputPath, markdown),
-							transientRetries,
-							transientBackoffMs,
-						);
-					} catch (error) {
-						const code = errorCode(error);
-						if (code !== undefined && Object.hasOwn(WORKSPACE_ERROR_CODES, code))
-							throw new MirrorWorkspaceError(options.root, error);
-						await skipFile(entry, {
-							code: "mirror-write-failed",
-							severity: "warning",
-							message: error instanceof Error ? error.message : String(error),
-							...(code !== undefined ? { reason: code } : {}),
-						});
-						continue;
-					}
-					try {
-						writePagesSidecar(outputPath, markdown, parsed.pages);
-					} catch (error) {
+					const unreadable =
+						markdown.trim() === "" && parsed.diagnostics?.some((d) => d.reason === "NEEDS_OCR") === true;
+					if (unreadable) {
+						if (previous.entries[entry.virtualPath]) deleted += 1;
+						await session.skip(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, "needs-ocr");
+						skipped += 1;
 						diagnostics.push({
-							code: "mirror-write-failed",
+							code: "needs-ocr",
 							severity: "warning",
-							message: `The page index could not be saved, so evidence from this document names no page: ${error instanceof Error ? error.message : String(error)}`,
+							message: needsOcrSkippedMessage(options.parserOptions?.ocr?.enabled === true),
 							source: entry.virtualPath,
 						});
-					}
-					await session.commit(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, {
-						path: basename(outputPath),
-						size: Buffer.byteLength(markdown),
-					});
-					for (const diagnostic of parsed.diagnostics ?? [])
-						diagnostics.push({ ...diagnostic, source: entry.virtualPath });
-					written += 1;
-					if (fingerprintCloud && cloudFilePaths.has(entry.sourcePath)) {
-						const existing = cloudFingerprintEntries[entry.sourcePath];
-						if (existing === undefined || existing.sourceVersion !== entry.sourceVersion) {
-							try {
-								const fingerprintResult = await fingerprintWithDupey(
-									entry.sourcePath,
-									options.cloudFingerprints?.dupey ?? {},
-								);
-								cloudFingerprintEntries[entry.sourcePath] = {
-									sourceVersion: entry.sourceVersion,
-									exact: fingerprintResult.exact,
-									modified: fingerprintResult.modified,
-									revision: fingerprintResult.revision,
-								};
-								cloudFingerprintsDirty = true;
-							} catch (error) {
-								diagnostics.push({
-									code: "cloud-fingerprint-failed",
-									severity: "warning",
-									message: `The cloud or network file was indexed but its duplicate fingerprint could not be read, so it will not take part in exact-duplicate exclusion: ${error instanceof Error ? error.message : String(error)}`,
-									source: entry.virtualPath,
-								});
+						for (const diagnostic of parsed.diagnostics ?? [])
+							diagnostics.push({ ...diagnostic, source: entry.virtualPath });
+					} else {
+						if (options.singleParseExactDedup === true) {
+							const textHash = canonicalTextSha256(markdown);
+							if (textHash !== null) {
+								const existingKeeper = seenTextHashes.get(textHash);
+								if (existingKeeper !== undefined && existingKeeper !== entry.sourcePath) {
+									if (previous.entries[entry.virtualPath]) deleted += 1;
+									removeVisualMirror(options.root, entry.virtualPath);
+									await session.skip(
+										mirrorStageKey(entry.virtualPath),
+										versions.get(entry.virtualPath)!,
+										"duplicate-excluded",
+									);
+									skipped += 1;
+									diagnostics.push({
+										code: "duplicate-excluded",
+										severity: "info",
+										message: "Skipped exact duplicate document matching an indexed copy.",
+										source: entry.virtualPath,
+									});
+									exactDuplicateRecords.push({
+										duplicatePath: entry.sourcePath,
+										keeperPath: existingKeeper,
+									});
+									continue;
+								}
+								seenTextHashes.set(textHash, entry.sourcePath);
+							}
+						}
+						try {
+							await withTransientRetry(
+								() => writeFileAtomic(outputPath, markdown),
+								transientRetries,
+								transientBackoffMs,
+							);
+						} catch (error) {
+							const code = errorCode(error);
+							if (code !== undefined && Object.hasOwn(WORKSPACE_ERROR_CODES, code))
+								throw new MirrorWorkspaceError(options.root, error);
+							await skipFile(entry, {
+								code: "mirror-write-failed",
+								severity: "warning",
+								message: error instanceof Error ? error.message : String(error),
+								...(code !== undefined ? { reason: code } : {}),
+							});
+							continue;
+						}
+						try {
+							writePagesSidecar(outputPath, markdown, parsed.pages);
+						} catch (error) {
+							diagnostics.push({
+								code: "mirror-write-failed",
+								severity: "warning",
+								message: `The page index could not be saved, so evidence from this document names no page: ${error instanceof Error ? error.message : String(error)}`,
+								source: entry.virtualPath,
+							});
+						}
+						await session.commit(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, {
+							path: basename(outputPath),
+							size: Buffer.byteLength(markdown),
+						});
+						for (const diagnostic of parsed.diagnostics ?? [])
+							diagnostics.push({ ...diagnostic, source: entry.virtualPath });
+						written += 1;
+						if (fingerprintCloud && cloudFilePaths.has(entry.sourcePath)) {
+							const existing = cloudFingerprintEntries[entry.sourcePath];
+							if (existing === undefined || existing.sourceVersion !== entry.sourceVersion) {
+								try {
+									const fingerprintResult = await fingerprintWithDupey(
+										entry.sourcePath,
+										options.cloudFingerprints?.dupey ?? {},
+									);
+									cloudFingerprintEntries[entry.sourcePath] = {
+										sourceVersion: entry.sourceVersion,
+										exact: fingerprintResult.exact,
+										modified: fingerprintResult.modified,
+										revision: fingerprintResult.revision,
+									};
+									cloudFingerprintsDirty = true;
+								} catch (error) {
+									diagnostics.push({
+										code: "cloud-fingerprint-failed",
+										severity: "warning",
+										message: `The cloud or network file was indexed but its duplicate fingerprint could not be read, so it will not take part in exact-duplicate exclusion: ${error instanceof Error ? error.message : String(error)}`,
+										source: entry.virtualPath,
+									});
+								}
 							}
 						}
 					}
