@@ -14,7 +14,7 @@ AutoRAG 2.0 lives at the repository root and is the TypeScript/Bun librarian age
 Three values drive every design decision. A change that conflicts with one of them should be rejected or reshaped.
 
 1. **Never migrate your data to search it.** AutoRAG federates CLI-owned stores (`lazykatok`, `discrawl`, crawlers) in place. There is no forced ingestion into a central index and no third-party server holding a copy of the corpus; results carry source-native identities such as `/kakao/<instance>/chunks/<chunk>`, and secrets stay with the tool that owns them.
-2. **Just works, no RAG degree required.** A non-developer installs it and it works with minimal configuration: no pipeline tuning, no vector-database operations, no OpenAI key. The local MinSync embedder (Qwen3-Embedding-0.6B) and MinSync auto-install hide the RAG plumbing.
+2. **Just works, no RAG degree required.** A non-developer installs it and it works with minimal configuration: no pipeline tuning, no vector-database operations, no OpenAI key. The local MinSync embedder (EmbeddingGemma 2) and MinSync auto-install hide the RAG plumbing.
 3. **Fast by design.** One configured model owns the whole loop. Retrieval runs locally over MinSync CDC chunks (sparse / vector / hybrid), and interactive search is optimized for low latency across several model turns.
 
 See [Design notes](design-notes.md) for why in-place federation is the durable differentiator.

@@ -10,7 +10,7 @@
   <a href="https://www.npmjs.com/package/@autorag/librarian"><img src="https://img.shields.io/npm/v/@autorag/librarian.svg?style=flat-square&color=38bdf8" alt="npm version" /></a>
   <a href="https://www.npmjs.com/package/@autorag/librarian"><img src="https://img.shields.io/npm/dm/@autorag/librarian.svg?style=flat-square&color=818cf8" alt="npm downloads" /></a>
   <a href="https://github.com/Marker-Inc-Korea/AutoRAG/stargazers"><img src="https://img.shields.io/github/stars/Marker-Inc-Korea/AutoRAG?style=flat-square&logo=github&color=f59e0b" alt="GitHub stars" /></a>
-  <a href="https://github.com/Marker-Inc-Korea/AutoRAG/actions/workflows/ci.yml"><img src="https://github.com/Marker-Inc-Korea/AutoRAG/actions/workflows/ci.yml/badge.svg?branch=main&label=CI&style=flat-square" alt="CI Status" /></a>
+  <a href="https://github.com/Marker-Inc-Korea/AutoRAG/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Marker-Inc-Korea/AutoRAG/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status" /></a>
   <a href="https://autorag-docs.nomadamas.org"><img src="https://img.shields.io/badge/docs-autorag--docs.nomadamas.org-0ea5e9.svg?style=flat-square&logo=readthedocs&logoColor=white" alt="Documentation" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green.svg?style=flat-square" alt="License: Apache-2.0" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-0f766e.svg?style=flat-square" alt="Platforms: macOS | Linux | Windows" />
@@ -137,7 +137,7 @@ Cloud drives (Google Drive, iCloud Drive, OneDrive, Dropbox, and others) are sea
 
 ### Private by design
 
-- **Embedded on your machine.** Semantic indexing runs locally via [im-not-llm](https://github.com/NomaDamas/im-not-llm) (`Qwen/Qwen3-Embedding-0.6B`, 1024 dimensions), which MinSync provisions and runs; AutoRAG owns no embedding model. File contents are never sent to a remote embedder unless you explicitly configure a remote `minSync.embedder`.
+- **Embedded on your machine.** Semantic indexing runs locally via [im-not-llm](https://github.com/NomaDamas/im-not-llm) (`EmbeddingGemma 2`, 768 dimensions), which MinSync provisions and runs; AutoRAG owns no embedding model. File contents are never sent to a remote embedder unless you explicitly configure a remote `minSync.embedder`.
 - **Keys stay encrypted.** Sign-in tokens and API keys live in the system's encrypted store, never in a config file.
 - **Bring your own model.** Use the [hosted Dazzi Models plan](docs/guide/models.md), or connect your own provider key and pay the provider directly.
 
@@ -147,7 +147,7 @@ Cloud drives (Google Drive, iCloud Drive, OneDrive, Dropbox, and others) are sea
 
 Everything behind Dazzi's search and curation is **Apache-2.0** in `@autorag/librarian` — runnable standalone on **macOS, Linux, and Windows** (`>= 8 GB RAM`) with zero desktop app required:
 
-- **Hybrid local retrieval + instant file-name search:** Incremental CDC chunking, SPLADE sparse search, and local `Qwen3-Embedding-0.6B` vectors via [MinSync](https://github.com/Marker-Inc-Korea/minsync), paired with cross-platform [lightfind](https://github.com/NomaDamas/lightfind).
+- **Hybrid local retrieval + instant file-name search:** Incremental CDC chunking, SPLADE sparse search, and local `EmbeddingGemma 2` vectors via [MinSync](https://github.com/Marker-Inc-Korea/minsync), paired with cross-platform [lightfind](https://github.com/NomaDamas/lightfind).
 - **Two-phase verified answers & evidence ledger:** Streams a fast first answer, then verifies claims in place (`revise_answer`) against retrieved chunks in `EvidenceLedger`.
 - **Retrieval memory & Learning-to-Rank (LTR):** Logs candidate pools, channel ranks, and exposure positions (`ranking.db`) to export and serve LightGBM / XGBoost rankers.
 - **Model-free Lite & MCP server:** Drive hybrid search, parsed-mirror grep/read, duplicate detection (`dupey`), and offline conversion (`filee-cli`) from Claude Code, Codex, Cursor, Hermes, or your own TypeScript app.

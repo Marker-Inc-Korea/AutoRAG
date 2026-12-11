@@ -3,6 +3,12 @@ import type { BigIntStats, Dir } from "node:fs";
 import { opendir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import {
+	canonicalTextSha256,
+	type ExactDuplicateRecord,
+	findByteExactDuplicates,
+	saveExactDuplicateMap,
+} from "../dupey/byte-exact.ts";
 import { type DupeyCliOptions, fingerprintWithDupey } from "../dupey/cli.ts";
 import {
 	type CloudFileProbe,
@@ -103,6 +109,7 @@ export interface ParsedMirrorSyncOptions {
 	readonly maxSourceBytes?: number;
 	readonly maxMediaBytes?: number;
 	readonly excludeSourcePaths?: ReadonlySet<string>;
+	readonly singleParseExactDedup?: boolean;
 	readonly reuseRecordedDuplicateExclusions?: boolean;
 	readonly userExcludedSourcePaths?: ReadonlySet<string>;
 	readonly retrySkipped?: boolean;
@@ -474,7 +481,27 @@ async function syncWithRegistry(
 					.map((entry) => entry.sourcePath),
 	);
 	let cloudFingerprintsDirty = false;
-	const { versions, omitted } = sourcePlan(current, registry, options);
+	const exactDuplicateRecords: ExactDuplicateRecord[] = [];
+	const effectiveExcludeSourcePaths = new Set<string>(options.excludeSourcePaths ?? []);
+	if (options.singleParseExactDedup === true) {
+		const userExcludedMatcher = createPathExclusionMatcher([...(options.userExcludedSourcePaths ?? [])]);
+		const byteCandidates = current
+			.filter((entry) => !cloudFilePaths.has(entry.sourcePath) && !userExcludedMatcher(entry.sourcePath))
+			.map((entry) => ({
+				sourcePath: entry.sourcePath,
+				sizeBytes: entry.sizeBytes,
+				mtimeMs: entry.mtimeNs / 1_000_000,
+			}));
+		const byteDedup = await findByteExactDuplicates(byteCandidates);
+		for (const dupPath of byteDedup.excluded) effectiveExcludeSourcePaths.add(dupPath);
+		exactDuplicateRecords.push(...byteDedup.records);
+	}
+	const effectiveOptions =
+		options.singleParseExactDedup === true
+			? { ...options, excludeSourcePaths: effectiveExcludeSourcePaths }
+			: options;
+	const seenTextHashes = new Map<string, string>();
+	const { versions, omitted } = sourcePlan(current, registry, effectiveOptions);
 	const currentPaths = new Set(current.map((entry) => entry.virtualPath));
 	const pathsByKey = new Map([...currentPaths, ...(previous.known ?? [])].map((path) => [mirrorStageKey(path), path]));
 	const staleCandidates = new Set(
@@ -771,6 +798,34 @@ async function syncWithRegistry(
 					}
 					const normalized = normalizeMarkdown(parsed.markdown);
 					const markdown = secretRedactionEnabled() ? redactSecrets(normalized) : normalized;
+					if (options.singleParseExactDedup === true) {
+						const textHash = canonicalTextSha256(markdown);
+						if (textHash !== null) {
+							const existingKeeper = seenTextHashes.get(textHash);
+							if (existingKeeper !== undefined && existingKeeper !== entry.sourcePath) {
+								if (previous.entries[entry.virtualPath]) deleted += 1;
+								removeVisualMirror(options.root, entry.virtualPath);
+								await session.skip(
+									mirrorStageKey(entry.virtualPath),
+									versions.get(entry.virtualPath)!,
+									"duplicate-excluded",
+								);
+								skipped += 1;
+								diagnostics.push({
+									code: "duplicate-excluded",
+									severity: "info",
+									message: "Skipped exact duplicate document matching an indexed copy.",
+									source: entry.virtualPath,
+								});
+								exactDuplicateRecords.push({
+									duplicatePath: entry.sourcePath,
+									keeperPath: existingKeeper,
+								});
+								continue;
+							}
+							seenTextHashes.set(textHash, entry.sourcePath);
+						}
+					}
 					try {
 						await withTransientRetry(
 							() => writeFileAtomic(outputPath, markdown),
@@ -955,6 +1010,11 @@ async function syncWithRegistry(
 			batchStart = batchEnd;
 		}
 		await session.finish();
+		if (options.singleParseExactDedup === true) {
+			try {
+				saveExactDuplicateMap(options.root, exactDuplicateRecords);
+			} catch {}
+		}
 		if (fingerprintCloud) {
 			for (const path of Object.keys(cloudFingerprintEntries)) {
 				if (!cloudFilePaths.has(path)) {

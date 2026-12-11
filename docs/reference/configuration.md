@@ -73,13 +73,13 @@ The same shape is used by `jev.sllm.model` and `queryDecomposition.model`.
 | `workspacePath` | `string` | workspace | Override where MinSync stores its workspace |
 | `maxChunkSize` | integer > 0 | MinSync default | Chunk size limit |
 | `installer` | object | — | Installer tuning forwarded to the MinSync binary fetcher |
-| `embedder` | object | native Qwen3-Embedding-0.6B | Vector embedder (below) |
+| `embedder` | object | `auto` | Vector embedder (below) |
 
 `minSync.embedder` fields (unknown keys are rejected):
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `id` | `string` | `native:Qwen/Qwen3-Embedding-0.6B` | Embedder id; `none` selects a sparse-only SPLADE index |
+| `id` | `string` | `auto` | Embedder id; omitted or `auto` picks by hardware (`native:google/embeddinggemma-2` at 768 dimensions where a dense model fits, otherwise `none`); `none` selects a sparse-only SPLADE index |
 | `baseUrl` | `string` | — | Remote embedder endpoint |
 | `apiKeyEnv` | `string` | — | Env var holding the bearer key (**name only**) |
 | `dimension` | integer > 0 | — | Vector dimension |
@@ -279,9 +279,9 @@ Secrets never appear in the config: a connector references a credential by envir
     "autoInstall": true,
     "maxChunkSize": 1500,
     "embedder": {
-      "id": "native:Qwen/Qwen3-Embedding-0.6B",
-      "dimension": 1024,
-      "queryPrefix": "Instruct: retrieve\nQuery:",
+      "id": "native:google/embeddinggemma-2",
+      "dimension": 768,
+      "queryPrefix": "task: search result | query: ",
       "batchSize": 32
     }
   },

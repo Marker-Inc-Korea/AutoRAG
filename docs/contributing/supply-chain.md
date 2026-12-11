@@ -63,7 +63,7 @@ Full texts live in [`NOTICE`](https://github.com/Marker-Inc-Korea/AutoRAG/blob/m
 AutoRAG stands on other open-source projects:
 
 - **[Pi](https://github.com/earendil-works/pi-mono)** by @earendil-works — the agent framework powering AutoRAG's reasoning loop.
-- **[MinSync](https://github.com/Marker-Inc-Korea/minsync)** — incremental Change Data Capture chunking, local sparse/vector indexing, and the Qwen3-Embedding-0.6B embedding engine.
+- **[MinSync](https://github.com/Marker-Inc-Korea/minsync)** — incremental Change Data Capture chunking, local sparse/vector indexing, and the local embedding engine (EmbeddingGemma 2 by default).
 - **[lightfind](https://github.com/NomaDamas/lightfind)** by NomaDamas — cross-platform mmap trigram and Hangul 2-gram file-name search engine in Rust (MIT).
 - **[Nogon](https://github.com/asciimoo/nogon)** — self-hosted browser web-history search (AGPL-3.0-or-later), never bundled, linked, copied, or modified.
 - **[dupey](https://github.com/NomaDamas/dupey)** by NomaDamas — duplicate and near-duplicate document family detection.

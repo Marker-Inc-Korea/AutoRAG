@@ -154,7 +154,7 @@ bundled by AutoRAG). Run `autorag setup --format json` and read the `nogon` obje
 extension in the user's browser.
 
 Nogon embeds with its own `semantic_search` config, so it must use the same model as
-AutoRAG (the `inl serve` daemon, `Qwen/Qwen3-Embedding-0.6B`, 1024 dimensions) or
+AutoRAG (the `inl serve` daemon, `google/embeddinggemma-2`, 768 dimensions) or
 its vectors stop lining up without any error. `autorag setup --sync-nogon` copies the
 shared settings into Nogon's `config.yml` (backup kept), restarts the service, waits
 for it, and runs `nogon reindex` when needed; it is idempotent, and it refuses a
@@ -186,7 +186,7 @@ AUTORAG_CONFIG=/absolute/path/to/.autorag/config.json autorag lite refresh --jso
   is missing or broken, run a full refresh or return to setup rather than
   silently degrading to lexical-only search.
 - AutoRAG owns no embedding model; im-not-llm provisions
-  `Qwen/Qwen3-Embedding-0.6B` (1024 dimensions) in `~/.cache/im-not-llm/models`. A
+  `google/embeddinggemma-2` (768 dimensions) in `~/.cache/im-not-llm/models`. A
   configured remote `minSync.embedder` is used first; otherwise the
   `inl serve` daemon, which AutoRAG starts on demand (falling back to
   `minsync serve`) unless `minSync.autoInstall` is `false`. The local default
