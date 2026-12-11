@@ -121,9 +121,11 @@ function renderRefreshHuman(result: AutoRAGRefreshResult, debug: boolean): strin
 	const visibleDiagnostics =
 		debug || !ok
 			? (result.diagnostics ?? [])
-			: (result.diagnostics ?? []).filter((d) => d.code === "duplicate-scan-failed");
+			: (result.diagnostics ?? []).filter((d) => d.code === "duplicate-scan-failed" || d.code === "needs-ocr");
 	for (const d of visibleDiagnostics) {
-		lines.push(`  diagnostic: [${d.severity}] ${d.code}: ${d.message}`);
+		lines.push(
+			`  diagnostic: [${d.severity}] ${d.code}: ${d.message}${d.source === undefined ? "" : ` source=${d.source}`}`,
+		);
 	}
 	return lines.join("\n");
 }
@@ -169,7 +171,9 @@ function renderStatusHuman(status: AutoRAGRefreshStatus, debug: boolean): string
 	if (status.lastError) lines.push(`  lastError: ${status.lastError}`);
 	if (debug || status.diagnostics.length > 0) {
 		for (const d of status.diagnostics) {
-			lines.push(`  diagnostic: [${d.severity}] ${d.code}: ${d.message}`);
+			lines.push(
+				`  diagnostic: [${d.severity}] ${d.code}: ${d.message}${d.source === undefined ? "" : ` source=${d.source}`}`,
+			);
 		}
 	}
 	return lines.join("\n");

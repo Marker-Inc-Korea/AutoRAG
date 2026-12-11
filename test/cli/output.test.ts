@@ -240,6 +240,44 @@ describe("renderRefresh", () => {
 		expect(debugStr).toContain("parser-warning");
 	});
 
+	it("surfaces needs-ocr warnings with their source path in non-debug human refresh output while keeping ok: true", () => {
+		const result: AutoRAGRefreshResult = {
+			scanned: 2,
+			written: 1,
+			deleted: 0,
+			skipped: 1,
+			indexPath: "/secret/path",
+			diagnostics: [
+				{
+					code: "needs-ocr",
+					severity: "warning",
+					source: "/root-a/scan.pdf",
+					message: "No text could be read from this document, so it was skipped instead of indexed empty.",
+				},
+				{
+					code: "parser-warning",
+					severity: "warning",
+					source: "/root-a/scan.pdf",
+					message: "minor parser warning",
+				},
+			],
+		};
+
+		const parsed = JSON.parse(renderRefresh(result, { json: true }));
+		expect(parsed.ok).toBe(true);
+		expect(parsed.counts.skipped).toBe(1);
+		expect(parsed.diagnostics[0]).toMatchObject({ code: "needs-ocr", source: "/root-a/scan.pdf" });
+
+		const humanStr = renderRefresh(result, { json: false });
+		expect(humanStr).toContain("refresh: ok");
+		expect(humanStr).toContain("diagnostic: [warning] needs-ocr:");
+		expect(humanStr).toContain("source=/root-a/scan.pdf");
+		expect(humanStr).not.toContain("parser-warning");
+
+		const debugStr = renderRefresh(result, { json: false, debug: true });
+		expect(debugStr).toContain("parser-warning");
+	});
+
 	it("reports ok: false when an installed lightfind fails to index", () => {
 		const result: AutoRAGRefreshResult = {
 			scanned: 4,
@@ -302,5 +340,30 @@ describe("renderStatus", () => {
 		const output = renderStatus(status, { json: false });
 		expect(output).toContain("minsync: synced=2 filesSkipped=1");
 		expect(JSON.parse(renderStatus(status, { json: true })).progress.minsync.filesSkipped).toBe(1);
+	});
+
+	it("shows the source path of a needs-ocr diagnostic in human and JSON status output", () => {
+		const status: AutoRAGRefreshStatus = {
+			state: "success",
+			inFlight: false,
+			stale: false,
+			diagnostics: [
+				{
+					code: "needs-ocr",
+					severity: "warning",
+					source: "/docs/scan.pdf",
+					message: "No text could be read from this document, so it was skipped instead of indexed empty.",
+				},
+			],
+			components: {},
+		};
+
+		const output = renderStatus(status, { json: false });
+		expect(output).toContain("diagnostic: [warning] needs-ocr:");
+		expect(output).toContain("source=/docs/scan.pdf");
+		expect(JSON.parse(renderStatus(status, { json: true })).diagnostics[0]).toMatchObject({
+			code: "needs-ocr",
+			source: "/docs/scan.pdf",
+		});
 	});
 });
