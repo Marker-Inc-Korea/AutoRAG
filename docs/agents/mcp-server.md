@@ -177,6 +177,11 @@ Handlers return `isError: true` with an `errorCode` for the model to act on:
 `refresh-failed`. `index-not-ready` means refresh has not completed; run
 `autorag.refresh` first.
 
+`autorag.refresh` returns `isError: true`, `ok: false`, and `errorCode: "refresh-failed"`
+when a component reports failure or a refresh diagnostic has error severity.
+The payload retains the refresh counts, component results, and diagnostics.
+A missing optional LightFind binary alone leaves the refresh successful.
+
 ## Lite CLI fallback
 
 The CLI is the bootstrap and repair interface when the MCP server is unavailable
