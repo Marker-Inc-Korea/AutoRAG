@@ -82,7 +82,7 @@
     "pdfjs-dist": "^6.4.299",
     "pi-ask-user": "0.17.2",
     "pi-discord-remote": "0.2.4",
-    "puppeteer-core": "^25.16.0",
+    "puppeteer-core": "^26.1.0",
     "slides-grab": "^1.5.2",
     "smol-toml": "1.9.1",
     "tesseract.js": "^7.0.0",
