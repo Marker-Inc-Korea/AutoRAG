@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type * as XLSX from "xlsx";
+import * as XLSX from "xlsx";
 import { createDefaultParserRegistry } from "../../src/parser/defaults.ts";
 import { ParseError } from "../../src/parser/errors.ts";
 import { SpreadsheetParser } from "../../src/parser/spreadsheet.ts";
@@ -126,6 +126,29 @@ describe("SpreadsheetParser keeps every value next to its labels", () => {
 			expect(estimateLineTokens(line), line.slice(0, 40)).toBeLessThanOrEqual(MAX_LINE_TOKENS);
 		expect(lineContaining(markdown, "세부사업237 집행액: 4321987")).toContain("구분: 인건비 | ");
 		expect(pieces.join(" ").match(/세부사업\d{3} 집행액: /g)).toHaveLength(250);
+	});
+
+	it.each([
+		["ASCII", "X".repeat(1600)],
+		["mixed Unicode", "한😀".repeat(200)],
+		["nearly full", "Y".repeat(1510)],
+	])("keeps a long %s first cell intact across bounded lines", async (_, key) => {
+		const sheet = XLSX.utils.aoa_to_sheet([
+			["Item", "Qty"],
+			[key, 100],
+			["Nut", 200],
+			["Pin", 300],
+		]);
+		const workbook = XLSX.utils.book_new();
+		XLSX.utils.book_append_sheet(workbook, sheet, "Parts");
+		const { markdown } = await parse(workbook);
+		const pieces = lines(markdown).filter((line) => /^\[Parts![AB]2\b/.test(line));
+
+		expect(pieces.length).toBeGreaterThan(1);
+		for (const line of pieces) expect(estimateLineTokens(line)).toBeLessThanOrEqual(MAX_LINE_TOKENS);
+		const values = pieces.map((line) => line.replace(/^\[Parts!A2(?::B2)?\] Item: /, "")).join("");
+		expect(values.replace(/(?: \| |\[Parts!B2\] )Qty: 100$/, "")).toBe(key);
+		expect(lineContaining(markdown, "Qty: 100")).toMatch(/^\[Parts!(?:A2:)?B2\] /);
 	});
 });
 
