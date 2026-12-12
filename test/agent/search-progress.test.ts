@@ -65,6 +65,18 @@ describe("SearchProgressTracker", () => {
 		});
 	});
 
+	it("carries the model that runs a step on both stepped and tracked work", async () => {
+		const tracker = new SearchProgressTracker(clock().now);
+		tracker.begin("q");
+		await tracker.step("rerank", "Ranking", async () => 1, undefined, "qwen/qwen3-reranker-8b");
+		await tracker.track("minsync", "MinSync", Promise.resolve([]), { model: "Qwen/Qwen3-Embedding-0.6B" });
+		await tracker.step("route", "Routing", async () => 1);
+		const [rerank, minsync, route] = tracker.snapshot().steps;
+		expect(rerank?.model).toBe("qwen/qwen3-reranker-8b");
+		expect(minsync?.model).toBe("Qwen/Qwen3-Embedding-0.6B");
+		expect(route).not.toHaveProperty("model");
+	});
+
 	it("tracks concurrent work on one source as a single step that ends with the summed hit count", async () => {
 		const tracker = new SearchProgressTracker(clock().now);
 		tracker.begin("q");
@@ -194,6 +206,15 @@ describe("renderSearchProgress", () => {
 					},
 					{ id: "minsync", label: "MinSync semantic search", status: "running", startedAt: 1_000 },
 					{
+						id: "rerank",
+						label: "Ranking the candidates",
+						status: "done",
+						detail: "25 kept",
+						model: "qwen/qwen3-reranker-8b",
+						startedAt: 1_000,
+						endedAt: 2_000,
+					},
+					{
 						id: "fsearch",
 						label: "FSearch",
 						status: "failed",
@@ -212,6 +233,7 @@ describe("renderSearchProgress", () => {
 		expect(lines.slice(1)).toEqual([
 			"  ✓ Routing the question — local · 1s",
 			`  ${frame} MinSync semantic search · 3s`,
+			"  ✓ Ranking the candidates — 25 kept · qwen/qwen3-reranker-8b · 1s",
 			"  ✗ FSearch — exit 2 · 1s",
 		]);
 	});

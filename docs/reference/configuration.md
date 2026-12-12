@@ -35,6 +35,7 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `queryDecomposition` | object \| `false` | `{model:<default>}` | Question decomposition; `false` lets the session model decompose |
 | `permissionMode` | `"readonly"` \| `"full"` | `"readonly"` | Disk permission mode (`readonly`: OS-sandboxed read-only; `full`: read/write) |
 | `rerank` | object \| `false` | absent (off) | Post-merge reranking; opt-in |
+| `publish` | object | absent (off) | Opt-in targets for `autorag retro --publish` (see below) |
 | `rankingLog` | `boolean` | `true` | `false` stops writing the learning-to-rank log beside the memory file |
 | `ltr` | object | absent (off) | Opt-in learning-to-rank serving and retraining (see below) |
 | `parserOptions` | object | `{}` | Parser and OCR tuning |
@@ -115,6 +116,21 @@ Opt-in: reranking runs only when `model` is named. A block without a model is tr
 | `baseUrl` | `string` | provider default | Override the provider base URL |
 | `topN` | integer > 0 | `25` | Return only the top N merged results |
 | `timeoutMs` | integer > 0 | provider default | Per-request timeout |
+
+### publish
+
+Opt-in: `autorag retro --publish github` refuses to run unless `publish.github` is present, because it sends the retrospective text off the machine. Files are committed only to private repositories unless `--public` is passed or `github.allowPublicRepo` is `true`, and the committed text leaves out the source list and coverage notes.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `github.repo` | `"owner/name"` | — (required) | Repository that receives the retrospective files |
+| `github.folder` | `string` | `회고` | Folder inside the repository; each run writes `<folder>/<since>_<short title>.md`, e.g. `회고/2026-11-01_11월-회고.md` |
+| `github.branch` | `string` | repository default branch | Branch to commit to |
+| `github.tokenEnv` | `string` | `GITHUB_TOKEN` | Env var holding a token with contents write access (**name only**). When it is unset or empty, the token from `gh auth token --hostname <host>` is used |
+| `github.apiBase` | `https` URL | `https://api.github.com` | API base, for GitHub Enterprise |
+| `github.allowPublicRepo` | `boolean` | `false` | Allow a public repository without passing `--public` on every run |
+
+`--publish github` first checks that the folder exists on the branch. If it does not, an interactive run asks before creating it; a non-interactive run (`--json`, automation, no terminal) stops without writing, so set `github.folder` to a folder you already use or create it on GitHub first. It refuses a public repository unless `--public` is passed or `github.allowPublicRepo` is `true`, and an existing file unless `--force` is passed.
 
 ### ltr
 

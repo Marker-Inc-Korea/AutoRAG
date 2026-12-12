@@ -12,7 +12,8 @@ import {
 	PACKAGE_BUNDLE_EXCLUDES,
 } from "./config.ts";
 import { runRule } from "./dispatch.ts";
-import type { AutomationRunRecord } from "./run.ts";
+import { type AutomationRunRecord, readLastAutomationRun } from "./run.ts";
+import { isScheduleDue, SCHEDULE_TICK_MS } from "./schedule.ts";
 
 export const DEFAULT_MAX_RUNS_PER_MINUTE = 20;
 export const DEFAULT_MAX_AGENT_RUNS_PER_MINUTE = 6;
@@ -59,6 +60,8 @@ export interface AutomationDaemonOptions {
 	readonly maxRunsPerMinute?: number;
 	readonly watchConfigFile?: boolean;
 	readonly verifyRegularFiles?: boolean;
+	readonly now?: () => number;
+	readonly scheduleTickMs?: number;
 	readonly onRun?: (automation: Automation, record: AutomationRunRecord) => void;
 	readonly onError?: (message: string) => void;
 }
@@ -236,6 +239,58 @@ function createRuleScheduler(deps: {
 	})();
 }
 
+function lastRunStartMs(home: string, id: string): number | undefined {
+	const startedAt = readLastAutomationRun(home, id)?.startedAt;
+	const parsed = startedAt === undefined ? Number.NaN : Date.parse(startedAt);
+	return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function createScheduledRule(deps: {
+	readonly automation: Automation;
+	readonly home: string;
+	readonly runner: AutomationRunner;
+	readonly now: () => number;
+	readonly tickMs: number;
+	readonly onRun?: (automation: Automation, record: AutomationRunRecord) => void;
+	readonly onError: (message: string) => void;
+}): RuleScheduler {
+	const { automation, home, runner, now, onRun, onError } = deps;
+	const schedule = automation.schedule;
+	if (schedule === undefined) throw new Error(`Automation "${automation.id}" has no schedule`);
+	let lastRunMs = lastRunStartMs(home, automation.id) ?? now();
+	let inFlight = false;
+	let stopped = false;
+
+	const tick = (): void => {
+		if (stopped || inFlight) return;
+		const current = now();
+		if (!isScheduleDue(schedule, lastRunMs, current)) return;
+		lastRunMs = current;
+		inFlight = true;
+		void runner(automation, [])
+			.then((record) => {
+				if (!stopped) onRun?.(automation, record);
+			})
+			.catch((err) => {
+				onError(`Automation "${automation.id}" failed: ${err instanceof Error ? err.message : String(err)}`);
+			})
+			.finally(() => {
+				inFlight = false;
+			});
+	};
+
+	const interval = setInterval(tick, deps.tickMs);
+	interval.unref?.();
+	tick();
+
+	return {
+		async stop(): Promise<void> {
+			stopped = true;
+			clearInterval(interval);
+		},
+	};
+}
+
 export async function startAutomationDaemon(options: AutomationDaemonOptions = {}): Promise<AutomationDaemonHandle> {
 	const env = options.env ?? process.env;
 	const home = resolve(options.home ?? resolveAutoRAGHome(env));
@@ -256,6 +311,8 @@ export async function startAutomationDaemon(options: AutomationDaemonOptions = {
 	const maxRunsPerMinute = options.maxRunsPerMinute ?? DEFAULT_MAX_RUNS_PER_MINUTE;
 	const verifyRegularFiles = options.verifyRegularFiles ?? options.watcher === undefined;
 	const onError = options.onError ?? ((msg: string) => process.stderr.write(`[automate] ${msg}\n`));
+	const now = options.now ?? Date.now;
+	const scheduleTickMs = options.scheduleTickMs ?? SCHEDULE_TICK_MS;
 
 	let schedulers: RuleScheduler[] = [];
 	let stopped = false;
@@ -264,6 +321,20 @@ export async function startAutomationDaemon(options: AutomationDaemonOptions = {
 		const built: RuleScheduler[] = [];
 		for (const automation of automations) {
 			if (!automation.enabled) continue;
+			if (automation.schedule !== undefined) {
+				built.push(
+					createScheduledRule({
+						automation,
+						home,
+						runner,
+						now,
+						tickMs: scheduleTickMs,
+						onRun: options.onRun,
+						onError,
+					}),
+				);
+				continue;
+			}
 			built.push(
 				await createRuleScheduler({
 					automation,

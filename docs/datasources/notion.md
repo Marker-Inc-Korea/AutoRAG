@@ -9,7 +9,7 @@ The `notion` datasource searches an archive of Notion pages, databases, titles, 
 
 ## Prerequisites
 
-- The `notcrawl` CLI installed and its credentials configured in notcrawl itself. AutoRAG never reads the Notion API directly and never opens notcrawl's database.
+- The `notcrawl` CLI installed and its credentials configured in notcrawl itself. AutoRAG never reads the Notion API directly. It opens notcrawl's archive only read-only, for `grep` and to look up each search hit's page dates.
 - A notcrawl archive present. `autorag setup` reports the connection as `skipped: missing notcrawl binary` when the CLI is absent and `skipped: native store is not present` when no archive exists.
 
 ## Connect
@@ -47,12 +47,12 @@ autorag refresh --method datasources
 
 - notcrawl owns the archive; refresh runs `notcrawl [--config <path>] sync` and maps the reported page count.
 - Chunk identity is the opaque source `/notion/<instance>/chunks/<chunk-id>`. Source descriptions list hierarchy paths such as `/notion/<instance>/pages/<page-id>`.
-- Each hit carries `title`, an optional `parentTitle`, a `url`, and `lastEditedTime`; the time is notcrawl's `last_edited_time`.
+- Each hit carries `title`, an optional `parentTitle`, a `url`, and `createdTime` / `lastEditedTime` from the page's `created_time` / `last_edited_time`. notcrawl 0.6 `search` prints no dates, so AutoRAG reads them for the returned page ids from the archive at `connector.databasePath` (default `~/.notcrawl/notcrawl.db`).
 
 ## Search behavior
 
 - Retrieval is lexical FTS5 (`notion-fts`), scoped to the instance path (see [Scope narrowing](search-semantics.md#scope-narrowing)). There is no semantic method for Notion.
-- A `since`/`until` window is applied after the search over the hit's `last_edited_time` (see [Time windows](search-semantics.md#time-windows)).
+- A hit is dated by its page's creation time, or its last-edited time when no creation time is recorded. A `since`/`until` window is applied after the search over that date (see [Time windows](search-semantics.md#time-windows)); a hit whose page is missing from the archive stays undated and is excluded and reported.
 - The agent may also call notcrawl directly through `bash`, for example `notcrawl search "<query>" --limit 20`.
 
 ## Migrating

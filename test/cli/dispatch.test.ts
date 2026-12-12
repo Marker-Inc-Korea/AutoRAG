@@ -347,6 +347,7 @@ const COMMANDS_WITH_OWN_HELP = [
 	"watch",
 	"health",
 	"duplicates",
+	"retro",
 	"tui",
 	"models",
 ] as const;
@@ -364,6 +365,7 @@ const COMMAND_HELP_TOKENS: Record<(typeof COMMANDS_WITH_OWN_HELP)[number], reado
 	watch: ["--once", "--immediate", "--debounce-ms"],
 	health: ["--skip-probes", "--timeout-ms"],
 	duplicates: ["DIR"],
+	retro: ["--since", "--until", "--by", "--output", "--evidence-only"],
 	tui: ["Usage: autorag tui", "--telegram", "/telegram-connect"],
 	models: ["list", "--provider", "--available"],
 };

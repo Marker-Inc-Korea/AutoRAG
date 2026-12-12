@@ -35,6 +35,9 @@ const BOOLEAN_FLAGS = new Set([
 	"logout",
 	"no-browser",
 	"sync-hister",
+	"evidence-only",
+	"public",
+	"today",
 	"no-progressive",
 	"background-upgrade",
 	"mirrors",
@@ -90,6 +93,11 @@ const VALUE_FLAGS = new Set([
 	"connection",
 	"email",
 	"client-json",
+	"by",
+	"last",
+	"output-dir",
+	"lang",
+	"publish",
 	"tier",
 ]);
 
@@ -106,6 +114,7 @@ const COMMANDS = [
 	"watch",
 	"health",
 	"duplicates",
+	"retro",
 	"tui",
 	"lite",
 	"models",
@@ -152,6 +161,9 @@ Commands:
                        (--top-k N  --scope SCOPE  --since ISO  --until ISO  --json  --debug)
   lite report <query>   Persist a structured report (--input FILE)
   duplicates [DIR]     Scan exact/near duplicate document families; never deletes files
+  retro                Build a dated retrospective timeline from the indexed corpus
+                       (--since ISO --until ISO | --last week|month  --by month|week
+                        --output FILE | --output-dir DIR  --evidence-only)
   attachments [status|download]
                        Show or fill the Discord attachments folder (--connection NAME)
   connect gmail        Log in to Gmail with Google in your browser; the agent can then send mail (--email ADDRESS)
@@ -228,6 +240,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs | { error: string
 			repeatedFlags[key] ??= [];
 			repeatedFlags[key].push(value);
 		}
+		if (key === "query") {
+			repeatedFlags[key] ??= [];
+			repeatedFlags[key].push(value);
+		}
 		flags[key] = value;
 	}
 	return {
@@ -296,6 +312,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		case "duplicates": {
 			const { runDuplicates } = await import("./commands/duplicates.ts");
 			return runDuplicates(ctx);
+		}
+		case "retro": {
+			const { runRetro } = await import("./commands/retro.ts");
+			return runRetro(ctx);
 		}
 		case "tui": {
 			const { runTui } = await import("./commands/tui.ts");

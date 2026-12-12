@@ -13,6 +13,7 @@ import {
 } from "../config.ts";
 import { openCitationTarget } from "../open-target.ts";
 import { renderError } from "../output.ts";
+import { createRetroCommand } from "../tui-retro.ts";
 import { checkAutoRAGUpdate, renderAutoRAGUpdateNotice } from "../update-check.ts";
 import { readPackageVersion } from "../version.ts";
 import { resolveWhatsAppExtension } from "../whatsapp-extension.ts";
@@ -55,6 +56,7 @@ export async function createTuiAgent(ctx: CommandContext): Promise<AutoRAGAgent>
 	options.updateNotice = async () =>
 		renderAutoRAGUpdateNotice(await checkAutoRAGUpdate({ currentVersion: readPackageVersion() }));
 	options.welcomeVersion = readPackageVersion();
+	options.interactiveExtensionFactories = [createRetroCommand({ flags: ctx.flags, cwd: ctx.cwd })];
 	if (ctx.flags.telegram === true) options.telegram = true;
 	if (ctx.flags.discord === true) options.discordRemote = true;
 	const thinking = parseThinkingFlags(ctx.flags);

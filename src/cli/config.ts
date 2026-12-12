@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { type Api, InMemoryCredentialStore, type Model } from "@earendil-works/pi-ai";
+import { type Api, InMemoryCredentialStore, type Model, type ProviderHeaders } from "@earendil-works/pi-ai";
 import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AutoRAGAgentOptions, AutoRAGRefreshLimits, AutoRAGRetrievalLimits } from "../agent/agent.ts";
@@ -374,6 +374,7 @@ export interface CliConfig {
 	permissionMode?: PermissionMode;
 	/** Post-merge reranking. Absent ⇒ reranking disabled. `false` disables it. */
 	rerank?: RerankConfig | false;
+	publish?: PublishConfig;
 	/** Opt-in visual-rich page gating (Bivia/Jev vision decision model) + VLM/OCR supplementary mirror extraction. */
 	visualParse?: VisualParseCliConfig | false;
 	audioParse?: AudioParseAgentOptions | false;
@@ -1407,6 +1408,7 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 		config.datasources = file.datasources as DatasourcesConfig;
 	}
 	if (file.rerank !== undefined) config.rerank = normalizeRerankConfig(file.rerank, "rerank");
+	if (file.publish !== undefined) config.publish = normalizePublishConfig(file.publish, "publish");
 	if (file.visualParse !== undefined) config.visualParse = normalizeVisualParseConfig(file.visualParse, "visualParse");
 	if (file.audioParse !== undefined) config.audioParse = normalizeAudioParseConfig(file.audioParse, "audioParse");
 	if (file.imageGeneration !== undefined) {
@@ -1706,6 +1708,89 @@ export function normalizeLtrConfig(raw: unknown, path: string): LtrConfig {
 		out.autoTrain = autoTrain;
 	}
 	return out;
+}
+
+export const DEFAULT_GITHUB_TOKEN_ENV = "GITHUB_TOKEN";
+
+export const DEFAULT_GITHUB_API_BASE = "https://api.github.com";
+
+export const DEFAULT_GITHUB_RETRO_FOLDER = "회고";
+
+export interface GitHubPublishConfig {
+	repo: string;
+	branch?: string;
+	folder: string;
+	tokenEnv: string;
+	apiBase: string;
+	allowPublicRepo: boolean;
+}
+
+export interface PublishConfig {
+	github?: GitHubPublishConfig;
+}
+
+const PUBLISH_ALLOWLIST = new Set<string>(["github"]);
+const GITHUB_ALLOWLIST = new Set<string>(["repo", "branch", "folder", "tokenEnv", "apiBase", "allowPublicRepo"]);
+const GITHUB_REPO_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/u;
+
+function nonEmptyString(value: unknown, path: string): string {
+	if (typeof value !== "string" || value.trim() === "") throw new ConfigError(`${path} must be a non-empty string`);
+	return value.trim();
+}
+
+function normalizeGitHubPublish(raw: unknown, path: string): GitHubPublishConfig {
+	const record = plainObject(raw, path);
+	for (const key of Object.keys(record)) {
+		if (!GITHUB_ALLOWLIST.has(key)) throw new ConfigError(`${path}.${key} is not a recognized field`);
+	}
+	const repo = nonEmptyString(record.repo, `${path}.repo`);
+	if (!GITHUB_REPO_PATTERN.test(repo)) throw new ConfigError(`${path}.repo must look like "owner/name"`);
+	let folder = DEFAULT_GITHUB_RETRO_FOLDER;
+	if (record.folder !== undefined) {
+		folder = nonEmptyString(record.folder, `${path}.folder`).replace(/^\/+|\/+$/gu, "");
+		if (folder === "" || folder.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
+			throw new ConfigError(`${path}.folder must be a relative folder path without "." or ".." segments`);
+		}
+	}
+	let apiBase = DEFAULT_GITHUB_API_BASE;
+	if (record.apiBase !== undefined) {
+		apiBase = nonEmptyString(record.apiBase, `${path}.apiBase`).replace(/\/+$/u, "");
+		if (!apiBase.startsWith("https://")) throw new ConfigError(`${path}.apiBase must be an https URL`);
+	}
+	if (record.allowPublicRepo !== undefined && typeof record.allowPublicRepo !== "boolean") {
+		throw new ConfigError(`${path}.allowPublicRepo must be a boolean`);
+	}
+	return {
+		repo,
+		allowPublicRepo: record.allowPublicRepo === true,
+		...(record.branch === undefined ? {} : { branch: nonEmptyString(record.branch, `${path}.branch`) }),
+		folder,
+		tokenEnv: envName(record.tokenEnv, DEFAULT_GITHUB_TOKEN_ENV, `${path}.tokenEnv`),
+		apiBase,
+	};
+}
+
+function plainObject(raw: unknown, path: string): Record<string, unknown> {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw new ConfigError(`${path} must be an object`);
+	}
+	return raw as Record<string, unknown>;
+}
+
+function envName(value: unknown, fallback: string, path: string): string {
+	if (value === undefined) return fallback;
+	if (typeof value !== "string" || !API_KEY_ENV_PATTERN.test(value)) {
+		throw new ConfigError(`${path} must match ${API_KEY_ENV_PATTERN}`);
+	}
+	return value;
+}
+
+export function normalizePublishConfig(raw: unknown, path: string): PublishConfig {
+	const record = plainObject(raw, path);
+	for (const key of Object.keys(record)) {
+		if (!PUBLISH_ALLOWLIST.has(key)) throw new ConfigError(`${path}.${key} is not a recognized field`);
+	}
+	return record.github === undefined ? {} : { github: normalizeGitHubPublish(record.github, `${path}.github`) };
 }
 
 const RERANK_ALLOWLIST = new Set<string>(["enabled", "provider", "model", "apiKeyEnv", "baseUrl", "topN", "timeoutMs"]);
@@ -2495,15 +2580,19 @@ export interface ResolvedAgentModelDetailed {
 	readonly model: Model<Api>;
 	readonly apiKey?: string;
 	readonly providerApiKeys?: Readonly<Record<string, string>>;
+	readonly headers?: ProviderHeaders;
+	readonly storedAuthError?: string;
 	readonly role: ResolvedAgentModelRole;
 }
 
 interface ResolvedModelAuth {
 	readonly apiKey?: string;
 	readonly providerApiKeys?: Readonly<Record<string, string>>;
+	readonly headers?: ProviderHeaders;
 	readonly present: boolean;
 	readonly source: AgentModelAuth["source"];
 	readonly envName?: string;
+	readonly storedAuthError?: string;
 }
 
 interface AgentModelCore {
@@ -2624,34 +2713,46 @@ async function resolveCatalogAuth(
 	strictEnv = false,
 	agentDir: string = getAgentDir(),
 ): Promise<ResolvedModelAuth> {
+	let storedAuthError: string | undefined;
 	const envOnly = isEnvironmentOnlyAuth(env);
 	if (!envOnly && (!strictEnv || hasStoredCredentialForProvider(model.provider, agentDir, env))) {
 		try {
 			const result = await runtime.getAuth(model);
 			if (result !== undefined) {
 				const apiKey = result.auth.apiKey;
+				const headers = result.auth.headers;
 				if (typeof apiKey === "string" && apiKey.length > 0) {
-					return { apiKey, providerApiKeys: { [model.provider]: apiKey }, present: true, source: "pi_auth" };
+					return {
+						apiKey,
+						providerApiKeys: { [model.provider]: apiKey },
+						...(headers !== undefined ? { headers } : {}),
+						present: true,
+						source: "pi_auth",
+					};
 				}
-				return { present: true, source: "pi_auth" };
+				return { ...(headers !== undefined ? { headers } : {}), present: true, source: "pi_auth" };
 			}
-		} catch {}
+		} catch (error) {
+			storedAuthError = error instanceof Error ? error.message : String(error);
+		}
 	}
+	const withStoredError = (auth: ResolvedModelAuth): ResolvedModelAuth =>
+		storedAuthError === undefined ? auth : { ...auth, storedAuthError };
 	const envCred = resolveProviderEnvCredential(model.provider, env, !strictEnv);
 	if (envCred !== undefined) {
-		return {
+		return withStoredError({
 			apiKey: envCred.apiKey,
 			providerApiKeys: { [model.provider]: envCred.apiKey },
 			present: true,
 			source: "catalog",
 			envName: envCred.envName,
-		};
+		});
 	}
 	if (!strictEnv && getEnvApiKey(model.provider) !== undefined) {
-		return { present: true, source: "catalog" };
+		return withStoredError({ present: true, source: "catalog" });
 	}
 	const fallbackEnvName = getProviderEnvKeys(model.provider)[0] ?? providerApiKeyEnvName(model.provider);
-	return { present: false, source: "none", envName: fallbackEnvName };
+	return withStoredError({ present: false, source: "none", envName: fallbackEnvName });
 }
 
 async function resolveAgentModelCore(
@@ -2965,6 +3066,8 @@ export async function resolveAgentModelDetailed(
 		model: core.model,
 		...(core.auth.apiKey !== undefined ? { apiKey: core.auth.apiKey } : {}),
 		...(core.auth.providerApiKeys !== undefined ? { providerApiKeys: core.auth.providerApiKeys } : {}),
+		...(core.auth.headers !== undefined ? { headers: core.auth.headers } : {}),
+		...(core.auth.storedAuthError !== undefined ? { storedAuthError: core.auth.storedAuthError } : {}),
 		role: buildResolvedRole(core.model, auth, source),
 	};
 }

@@ -37,7 +37,8 @@ No store filters by time on its own, so the pipeline over-fetches when a window 
 | Slack, Telegram, WhatsApp, Discord, KakaoTalk sidecar (`*-sidecar-bm25`, `*-hybrid`) | `publishedAt` from the crawler's message time | native SQL, before `topK` |
 | RSS, GitHub, GitHub Gist lexical (connector chunk store) | `publishedAt` | native, before `topK`; chunks with no date rank last and are excluded and reported |
 | GitHub Gist semantic | `publishedAt` | post-filter over over-fetch |
-| Slack / Telegram / WhatsApp / Notion CLI-backed `*-fts` | `publishedAt` from the hit timestamp | post-filter over over-fetch |
+| Slack / Telegram / WhatsApp CLI-backed `*-fts` | `publishedAt` from the hit timestamp | post-filter over over-fetch |
+| Notion (`notion-fts`) | `publishedAt` from the page's `created_time` (else `last_edited_time`), read from the notcrawl archive | post-filter over over-fetch |
 | Discord (`discrawl` methods) | `publishedAt` from `timestamp` | post-filter over over-fetch |
 | KakaoTalk (`lazykatok` methods) | `publishedAt` from `startedAt` of the chat chunk | post-filter over over-fetch |
 | Mailcrawl | `publishedAt` from the message `date` | post-filter over over-fetch |
