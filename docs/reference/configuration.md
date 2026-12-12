@@ -156,6 +156,12 @@ Without `lightfind`, name search falls back to a bounded filesystem walk.
 
 The default chain is credential-free: model-native providers reuse the agent's own model credentials; a self-hosted `SEARXNG_ENDPOINT` is the only env-gated option. Set `"fetch": false` to disable page fetching alone.
 
+### Google Docs links
+
+In `autorag search` or the TUI, the `read_google_doc` tool can open a Google Docs edit link found in a mail or chat result when Google allows anonymous text export. It returns a bounded excerpt, an evidence ID, and the document's edit URL. For more text, use the next offset reported by the tool.
+
+The tool uses the existing web-fetch setting and requires no Google account configuration. A Google Doc shared with anyone who has the link can be read when downloading is allowed. Sign-in requirements and denied exports return a read failure. Excerpts follow the session's existing model and evidence history settings.
+
 ### limits
 
 | Field | Type | Default | Meaning |
