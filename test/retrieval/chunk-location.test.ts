@@ -1,11 +1,52 @@
 import { describe, expect, it } from "vitest";
-import type { ParsedPages } from "../../src/parser/pages.ts";
+import { type ParsedPages, pageRange } from "../../src/parser/pages.ts";
 import {
+	buildChunkLocationIndex,
 	describeLocation,
 	locateChunk,
+	locateChunkInIndex,
 	locationSuffix,
 	resultContextSuffix,
 } from "../../src/retrieval/chunk-location.ts";
+import { refSectionLabel } from "../helpers/section-scan-reference.ts";
+
+function refLocateChunk(document: string, chunk: string, pages?: ParsedPages): ReturnType<typeof locateChunk> {
+	const wanted = chunk
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0);
+	if (wanted.length === 0) return undefined;
+	const lines = document.split("\n").map((line) => line.trim());
+	let found: { start: number; end: number } | undefined;
+	for (let start = 0; start < lines.length; start++) {
+		if (lines[start] !== wanted[0]) continue;
+		let end = start;
+		let matched = 1;
+		for (let next = start + 1; matched < wanted.length && next < lines.length; next++) {
+			if (lines[next] === "") continue;
+			if (lines[next] !== wanted[matched]) break;
+			matched++;
+			end = next;
+		}
+		if (matched !== wanted.length) continue;
+		if (found !== undefined) return undefined;
+		found = { start, end };
+	}
+	if (found === undefined) return undefined;
+	let section: string | undefined;
+	for (let index = found.start; index >= 0 && section === undefined; index--) {
+		section = refSectionLabel(lines[index] ?? "");
+	}
+	const lineStart = found.start + 1;
+	const lineEnd = found.end + 1;
+	const range = pages?.mode === "layout" ? pageRange(pages, lineStart, lineEnd) : undefined;
+	return {
+		lineStart,
+		lineEnd,
+		...(range ?? {}),
+		...(section !== undefined ? { section } : {}),
+	};
+}
 
 const STATUTE = [
 	"# 이용약관",
@@ -354,5 +395,91 @@ describe("page rendering", () => {
 	it("annotates a retrieval result with the measured page", () => {
 		expect(locationSuffix({ lineNumber: 4, lineEnd: 5, pageStart: 2, pageEnd: 3 })).toBe(" (lines 4-5, pages 2-3)");
 		expect(locationSuffix({ pageStart: "2" })).toBe("");
+	});
+});
+
+function makeRng(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+		return state / 0x1_0000_0000;
+	};
+}
+
+function buildCorpusDoc(seed: number): string {
+	const rng = makeRng(seed);
+	const lines: string[] = [];
+	const total = 40 + Math.floor(rng() * 40);
+	for (let i = 0; i < total; i++) {
+		const roll = rng();
+		if (roll < 0.12) lines.push(`## 섹션 ${i}`);
+		else if (roll < 0.2) lines.push(`제${(i % 9) + 1}조(의무 ${i})`);
+		else if (roll < 0.32) lines.push("");
+		else if (roll < 0.4) lines.push(`  중복 본문 ${i % 5}  `);
+		else lines.push(`  본문 ${i}: 금액 ${i * 7} 원  `);
+	}
+	return lines.join("\n");
+}
+
+describe("chunk location index matches the pre-index scan", () => {
+	it("returns identical locations for every chunk start and length across a generated corpus", () => {
+		for (let seed = 1; seed <= 40; seed++) {
+			const doc = buildCorpusDoc(seed);
+			const index = buildChunkLocationIndex(doc);
+			const rawLines = doc.split("\n");
+			for (let start = 0; start < rawLines.length; start++) {
+				for (const length of [1, 2, 3]) {
+					const chunk = rawLines.slice(start, start + length).join("\n");
+					expect(locateChunkInIndex(index, chunk)).toEqual(refLocateChunk(doc, chunk));
+				}
+			}
+		}
+	});
+
+	it("matches the scan when layout pages are attached", () => {
+		const doc = buildCorpusDoc(7);
+		const lineCount = doc.split("\n").length;
+		const spans = [] as { page: number; lineStart: number; lineEnd: number }[];
+		for (let page = 1, at = 1; at <= lineCount; page++, at += 7) {
+			spans.push({ page, lineStart: at, lineEnd: Math.min(lineCount, at + 6) });
+		}
+		const pages: ParsedPages = { mode: "layout", pageCount: spans.length, spans };
+		const index = buildChunkLocationIndex(doc);
+		const rawLines = doc.split("\n");
+		for (let start = 0; start < rawLines.length; start++) {
+			const chunk = rawLines.slice(start, start + 2).join("\n");
+			expect(locateChunkInIndex(index, chunk, pages)).toEqual(refLocateChunk(doc, chunk, pages));
+		}
+	});
+
+	it("keeps the public locateChunk equal to the scan for absent, empty, and ambiguous chunks", () => {
+		const doc = buildCorpusDoc(11);
+		for (const chunk of ["없는 본문 999999", " \n\n", "중복 본문 2", "## 섹션 0"]) {
+			expect(locateChunk(doc, chunk)).toEqual(refLocateChunk(doc, chunk));
+		}
+	});
+});
+
+describe("chunk location index edge positions", () => {
+	const doc = ["머리말", "", "# 제목 A", "본문 a", "", "## 제목 B", "본문 b", "제3조(범위)", "본문 c"].join("\n");
+
+	it("labels a chunk between headings with the nearer preceding heading", () => {
+		expect(locateChunk(doc, "본문 b")).toEqual({ lineStart: 7, lineEnd: 7, section: "제목 B" });
+	});
+
+	it("labels a chunk on the heading line with that heading", () => {
+		expect(locateChunk(doc, "## 제목 B")).toEqual({ lineStart: 6, lineEnd: 6, section: "제목 B" });
+	});
+
+	it("omits the section for a chunk before any heading", () => {
+		expect(locateChunk(doc, "머리말")).toEqual({ lineStart: 1, lineEnd: 1 });
+	});
+
+	it("prefers the article line over an earlier markdown heading", () => {
+		expect(locateChunk(doc, "본문 c")).toEqual({ lineStart: 9, lineEnd: 9, section: "제3조(범위)" });
+	});
+
+	it("returns nothing for a chunk that is not in the document", () => {
+		expect(locateChunk(doc, "본문 z")).toBeUndefined();
 	});
 });

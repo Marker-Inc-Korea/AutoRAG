@@ -130,6 +130,7 @@ export class KordocParser extends Parser {
 			code: "parser-warning",
 			severity: "warning",
 			message: warning.code ? `${warning.code}: ${warning.message}` : warning.message,
+			...(warning.code === undefined ? {} : { reason: warning.code }),
 		}));
 
 		const pages = kordocPages(result);

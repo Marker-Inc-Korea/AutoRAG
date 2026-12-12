@@ -32,7 +32,7 @@ import {
 } from "../embedding/index.ts";
 import { type CloudFileProbe, type CloudRoot, cloudScope, defaultCloudProbe } from "../filesystem/cloud-placeholder.ts";
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
-import { planSourceRoots } from "../filesystem/source-paths.ts";
+import { planSourceRoots, virtualRootMatches } from "../filesystem/source-paths.ts";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
 import {
 	LightFindClient,
@@ -70,6 +70,7 @@ import {
 	type MinSyncEmbedderConfig,
 	type MinSyncFileFailure,
 	MinSyncHybridMethod,
+	type MinSyncIndexingTier,
 	type MinSyncSyncProgress,
 	type MinSyncSyncResult,
 	MinSyncVectorMethod,
@@ -83,7 +84,9 @@ import { cloudFingerprintExclusions, loadCloudFingerprints } from "../mirror/clo
 import {
 	PARSED_MIRROR_SUBDIR,
 	type PersistedDuplicateScanWarning,
+	type PersistedNeedsOcrWarning,
 	readPersistedDuplicateScanWarnings,
+	readPersistedNeedsOcrWarnings,
 	refreshReadinessPath,
 	writeParsedRefreshReadiness,
 } from "../mirror/paths.ts";
@@ -165,7 +168,7 @@ import {
 	type ScanDuplicateDocumentsDetails,
 } from "./dupey-tool.ts";
 import { createEmbeddingControls } from "./embedding-controls.ts";
-import { type EvidenceJudgmentUnit, judgeEvidence } from "./evidence-judgment.ts";
+import { type EvidenceJudgment, type EvidenceJudgmentUnit, judgeEvidence } from "./evidence-judgment.ts";
 import { EvidenceLedger, isRegularFile } from "./evidence-ledger.ts";
 import { EvidenceOriginIndex } from "./evidence-origins.ts";
 import { createEvidencePersistence } from "./evidence-persistence.ts";
@@ -213,6 +216,7 @@ import { createModelDecompositionCompleter, type DecompositionModel, decomposeQu
 import {
 	type DatasourceCandidate,
 	FALLBACK_QUERY_ROUTE,
+	type FollowUpDecision,
 	needsFollowUp,
 	type PastSearchHint,
 	type QueryRoute,
@@ -318,6 +322,16 @@ const SIMILAR_PAST_SEARCH_LIMIT = 5;
 const SIMILAR_PAST_RESULT_LIMIT = 4;
 /** Evidence cited by one answer is truncated to this many characters when stored in memory. */
 const MEMORY_EXCERPT_CHARACTERS = 1_500;
+
+type MemoryEvidenceUnit = EvidenceJudgmentUnit & {
+	readonly chunkKey: string;
+	readonly record: Omit<JudgedEvidenceRecord, "probability" | "createdAt">;
+};
+
+interface PendingEvidenceJudgment {
+	readonly judgment: EvidenceJudgment;
+	readonly units: readonly MemoryEvidenceUnit[];
+}
 
 /**
  * Safety limits for the parsed-mirror refresh. Every field is optional; an
@@ -581,6 +595,14 @@ export interface AutoRAGRefreshProgress {
 	readonly currentVirtualPath?: string;
 }
 
+export interface AutoRAGRefreshStage1Info {
+	readonly stage1Tier: "bm25-only";
+	readonly targetTier: MinSyncIndexingTier;
+	readonly scanned: number;
+	readonly written: number;
+	readonly synced: number;
+}
+
 export interface AutoRAGRefreshOptions {
 	/** Restrict refresh to specific methods. Defaults to all when undefined. */
 	readonly methods?: readonly RefreshMethod[];
@@ -603,6 +625,10 @@ export interface AutoRAGRefreshOptions {
 	 */
 	readonly skipVisual?: boolean;
 	readonly skipAudio?: boolean;
+	readonly progressive?: boolean;
+	readonly tierOverride?: MinSyncIndexingTier;
+	readonly stage1Only?: boolean;
+	readonly onStage1Ready?: (info: AutoRAGRefreshStage1Info) => void;
 }
 
 export interface AutoRAGMinSyncRefreshResult {
@@ -621,6 +647,9 @@ export interface AutoRAGRefreshResult extends Omit<ParsedMirrorSyncResult, "diag
 	readonly minsync?: AutoRAGMinSyncRefreshResult;
 	readonly datasources?: readonly DatasourceIndexResult[];
 	readonly lightfind?: AutoRAGLightFindRefreshResult;
+	readonly tier?: MinSyncIndexingTier;
+	readonly staged?: boolean;
+	readonly pendingUpgradeTier?: MinSyncIndexingTier;
 }
 
 export interface AutoRAGLightFindRefreshResult {
@@ -1843,12 +1872,18 @@ export class AutoRAGAgent {
 		question: string,
 		details: AutoRAGResultsDetails,
 	): Promise<SearchDocumentDiagnostic | undefined> {
+		const pending = await this.judgeEvidenceForMemory(sessionId, question, details);
+		return pending === undefined ? undefined : this.commitJudgedEvidence(pending);
+	}
+
+	private async judgeEvidenceForMemory(
+		sessionId: string,
+		question: string,
+		details: AutoRAGResultsDetails,
+	): Promise<PendingEvidenceJudgment | undefined> {
 		if (details.mapping.length === 0) return undefined;
 		const resultByNumber = new Map(details.results.map((result) => [result.number, result]));
-		const units: (EvidenceJudgmentUnit & {
-			readonly chunkKey: string;
-			readonly record: Omit<JudgedEvidenceRecord, "probability" | "createdAt">;
-		})[] = [];
+		const units: MemoryEvidenceUnit[] = [];
 		for (const entry of details.mapping) {
 			const result = resultByNumber.get(entry.number);
 			const refs = normalizeEntryEvidenceRefs(entry);
@@ -1887,6 +1922,11 @@ export class AutoRAGAgent {
 		}
 		if (units.length === 0) return undefined;
 		const judgment = await judgeEvidence(this.jevJudge, { question, answer: details.answer, units });
+		return { judgment, units };
+	}
+
+	private commitJudgedEvidence(pending: PendingEvidenceJudgment): SearchDocumentDiagnostic {
+		const { judgment, units } = pending;
 		if (judgment.fallbackReason !== undefined) this.rankingRun?.supported(undefined);
 		else {
 			const support = new Map<string, number>();
@@ -2674,30 +2714,25 @@ export class AutoRAGAgent {
 		this.activeRun = true;
 		// Progress is up the moment the question is submitted, before any network call.
 		this.searchProgress.begin(trimmedQuery);
-		// The decision model is required: the first question of a session checks
-		// that it answers, and a session whose decision model cannot fails here,
-		// before any model call, with `decision-model-unavailable`.
-		let decisionModel: DecisionModelStatus | undefined;
 		// The check is kept per session: the bound pi session in the TUI (so `/new` checks again), else this agent.
 		const decisionSession = this.boundPiRuntime?.session.sessionId ?? UNBOUND_DECISION_SESSION;
-		if (!conversational && this.decisionModelCheckedSession !== decisionSession) {
-			try {
-				decisionModel = await this.searchProgress.step(
-					"decision-model",
-					"Checking the decision model",
-					() => this.decisionModels.check(),
-					(status) =>
-						status.fallbackFrom === undefined
-							? describeDecisionModel(status)
-							: `sLLM fallback ${describeDecisionModel(status)} (Jev: ${status.fallbackFrom.reason})`,
-				);
-			} catch (error) {
-				this.searchProgress.end();
-				this.activeRun = false;
-				throw error;
-			}
-			this.decisionModelCheckedSession = decisionSession;
-		}
+		const probeOutcome =
+			!conversational && this.decisionModelCheckedSession !== decisionSession
+				? this.searchProgress
+						.step(
+							"decision-model",
+							"Checking the decision model",
+							() => this.decisionModels.check(),
+							(status) =>
+								status.fallbackFrom === undefined
+									? describeDecisionModel(status)
+									: `sLLM fallback ${describeDecisionModel(status)} (Jev: ${status.fallbackFrom.reason})`,
+						)
+						.then(
+							(status): { readonly status: DecisionModelStatus } => ({ status }),
+							(error: unknown): { readonly error: unknown } => ({ error }),
+						)
+				: undefined;
 		this.toolBurstGuard.reset();
 		this.retrievalTrace = [];
 		// A conversation keeps one evidence ledger for its whole life: the transcript still shows the earlier
@@ -2719,24 +2754,6 @@ export class AutoRAGAgent {
 		if (this.boundPiRuntime === undefined) this.memoryMessages = [];
 		this.routingDiagnostics = [];
 		this.revisionSession = undefined;
-		if (decisionModel !== undefined) {
-			this.routingDiagnostics.push({
-				code: "decision-model-checked",
-				severity: "info",
-				message: `Decision model answered the session check: ${describeDecisionModel(decisionModel)}.`,
-				source: "jev",
-			});
-			const jev = decisionModel.fallbackFrom;
-			if (jev !== undefined) {
-				const target = [jev.backend, jev.model].filter((part) => part !== undefined).join(" / ");
-				this.routingDiagnostics.push({
-					code: "decision-model-fallback",
-					severity: "warning",
-					message: `Jev${target === "" ? "" : ` (${target})`} is unavailable (${jev.reason}): ${jev.detail} This session decides with the sLLM fallback ${describeDecisionModel(decisionModel)}, whose probabilities are less calibrated than Jev's.`,
-					source: "jev",
-				});
-			}
-		}
 		this.lastQuery = trimmedQuery;
 		// A run that owns no TUI session is its own conversation. In the TUI the log is the session's and is fed
 		// as the user types, so a follow-up or a steer is never missing and a phase prompt is never in it.
@@ -2757,6 +2774,7 @@ export class AutoRAGAgent {
 					});
 		let captured: AutoRAGResultsDetails | undefined;
 		let fastCaptured: AutoRAGResultsDetails | undefined;
+		let pendingEvidence: Promise<PendingEvidenceJudgment | undefined> | undefined;
 		/** True when this run took a Jev branch whose report is not retrieved evidence (`config`, `organize`, or an `extra` turn that cited nothing); it never feeds retrieval memory. */
 		let isolatedRun = false;
 		let published = false;
@@ -2856,7 +2874,14 @@ export class AutoRAGAgent {
 					if (turnText !== undefined) captured = await this.deriveAnswer(turnText);
 					return;
 				}
-				const plan = await this.planQuery(trimmedQuery, resolved, planAbort.signal, routeOverride);
+				const plan = await this.planQuery(
+					trimmedQuery,
+					resolved,
+					planAbort.signal,
+					routeOverride,
+					probeOutcome,
+					decisionSession,
+				);
 				if (plan.route === "config" && plan.selfConfigSkill !== undefined && this.selfConfig !== undefined) {
 					// Self-configuration: no retrieval and no fast answer. The model
 					// gets the full setup skill and edits the config itself, then
@@ -2942,7 +2967,11 @@ export class AutoRAGAgent {
 				// Esc aborted the phase that just ran: the user stopped the search.
 				const stopped = (): boolean => this.interactive.userAborted;
 				if (stopped()) return;
-				this.rankingRun?.plan({ searchQueries: plan.queries, datasources: plan.datasources, web: plan.web });
+				const queriesPromise = plan.decomposition ?? Promise.resolve(plan.queries);
+				const rankingRun = this.rankingRun;
+				void queriesPromise.then((searchQueries) => {
+					rankingRun?.plan({ searchQueries, datasources: plan.datasources, web: plan.web });
+				});
 				// Only `local` reaches here: `config`, `organize`, and `extra` ended
 				// the run in their own single turn above.
 				let fastText: string | undefined;
@@ -2960,7 +2989,7 @@ export class AutoRAGAgent {
 					// further fast-phase tool calls so the model emits its immediate fast answer.
 					const baselinePromise = this.prefetchInitialRetrievalContext(
 						trimmedQuery,
-						plan.queries,
+						queriesPromise,
 						options,
 						plan.datasources,
 						plan.web,
@@ -3004,7 +3033,7 @@ export class AutoRAGAgent {
 				} else {
 					const baseline = await this.prefetchInitialRetrievalContext(
 						trimmedQuery,
-						plan.queries,
+						queriesPromise,
 						options,
 						plan.datasources,
 						plan.web,
@@ -3016,30 +3045,42 @@ export class AutoRAGAgent {
 					if (stopped()) return;
 					fastText = finalAnswerText(transcript());
 				}
+				const followUpAnswer = fastText;
+				const followUpCheck =
+					followUpAnswer === undefined || steered()
+						? undefined
+						: this.searchProgress.step(
+								"followup",
+								"Checking whether the first answer needs verification",
+								() => needsFollowUp(this.jevJudge, trimmedQuery, followUpAnswer),
+								(decision) => (decision.followUp ? "verifying" : "final"),
+							);
 				const preliminary = fastText === undefined ? undefined : await this.deriveAnswer(fastText);
 				if (preliminary !== undefined) {
 					emitPreliminary(preliminary);
+					const speculativeEvidence = steered()
+						? undefined
+						: this.judgeEvidenceForMemory(sessionId, trimmedQuery, preliminary);
 					// A fast answer that needs no correction, clarification, or
 					// further research ends the run here. A steer means the search
 					// is going wrong, so it always verifies. Publishing waits for
 					// this check: an answer that turns out to be final reaches the
 					// caller once, as the complete response.
 					const followUp =
-						steered() ||
-						(await this.searchProgress.step(
-							"followup",
-							"Checking whether the first answer needs verification",
-							() => this.shouldFollowUp(trimmedQuery, preliminary),
-							(needed) => (needed ? "verifying" : "final"),
-						));
+						followUpCheck === undefined ? true : steered() || this.recordFollowUpDecision(await followUpCheck);
 					// The follow-up check is not tied to the session abort, so it
 					// can resolve after the run's timeout fired; stop here rather
 					// than publishing or prompting on behalf of a dead run.
-					if (planAbort.signal.aborted || stopped()) return;
-					if (!followUp && !steered()) {
-						captured = preliminary;
+					if (planAbort.signal.aborted || stopped()) {
+						if (speculativeEvidence !== undefined) void speculativeEvidence.catch(() => undefined);
 						return;
 					}
+					if (!followUp && !steered()) {
+						captured = preliminary;
+						pendingEvidence = speculativeEvidence;
+						return;
+					}
+					if (speculativeEvidence !== undefined) void speculativeEvidence.catch(() => undefined);
 					publishPreliminary(preliminary);
 				}
 				setThinking(this.finalThinkingLevel);
@@ -3142,9 +3183,15 @@ export class AutoRAGAgent {
 			);
 			// A config or organize report, or an extra turn that cited no evidence,
 			// is not retrieved evidence.
-			const memoryDiagnostic = isolatedRun
-				? undefined
-				: await this.recordJudgedEvidence(sessionId, trimmedQuery, captured);
+			let memoryDiagnostic: SearchDocumentDiagnostic | undefined;
+			if (!isolatedRun) {
+				if (pendingEvidence !== undefined) {
+					const pending = await pendingEvidence;
+					memoryDiagnostic = pending === undefined ? undefined : this.commitJudgedEvidence(pending);
+				} else {
+					memoryDiagnostic = await this.recordJudgedEvidence(sessionId, trimmedQuery, captured);
+				}
+			}
 			const rankingDiagnostic = isolatedRun ? undefined : await this.persistRankingRun(captured);
 			const extraDiagnostics = [memoryDiagnostic, rankingDiagnostic].filter(
 				(diagnostic): diagnostic is SearchDocumentDiagnostic => diagnostic !== undefined,
@@ -3432,14 +3479,7 @@ export class AutoRAGAgent {
 		return diagnostics;
 	}
 
-	/**
-	 * Jev check run after the fast answer: does the answer need correction,
-	 * clarification, or further research? "No" ends the run with the fast
-	 * answer as the final answer. When the check fails, the run continues into
-	 * verification.
-	 */
-	private async shouldFollowUp(query: string, fastAnswer: AutoRAGResultsDetails): Promise<boolean> {
-		const decision = await needsFollowUp(this.jevJudge, query, fastAnswer.answer);
+	private recordFollowUpDecision(decision: FollowUpDecision): boolean {
 		if (decision.fallbackReason !== undefined) {
 			this.routingDiagnostics.push({
 				code: "follow-up-check-fallback",
@@ -3482,9 +3522,12 @@ export class AutoRAGAgent {
 		},
 		signal: AbortSignal,
 		routeOverride?: QueryRoute,
+		probeOutcome?: Promise<{ readonly status: DecisionModelStatus } | { readonly error: unknown }>,
+		decisionSession?: string,
 	): Promise<{
 		readonly route: QueryRoute;
 		readonly queries: readonly string[];
+		readonly decomposition?: Promise<readonly string[]>;
 		readonly datasources: readonly string[];
 		/** True when Jev selected the public web, prefetched with the datasources. */
 		readonly web: boolean;
@@ -3492,6 +3535,32 @@ export class AutoRAGAgent {
 		readonly organizeSkill?: PackagedAgentSkill;
 	}> {
 		const judge = this.jevJudge;
+		const routingDiagnostics = this.routingDiagnostics;
+		let probeSettled = false;
+		const settleProbe = async (): Promise<void> => {
+			if (probeOutcome === undefined || probeSettled) return;
+			probeSettled = true;
+			const outcome = await probeOutcome;
+			if ("error" in outcome) throw outcome.error;
+			routingDiagnostics.push({
+				code: "decision-model-checked",
+				severity: "info",
+				message: `Decision model answered the session check: ${describeDecisionModel(outcome.status)}.`,
+				source: "jev",
+			});
+			const jev = outcome.status.fallbackFrom;
+			if (jev !== undefined) {
+				const target = [jev.backend, jev.model].filter((part) => part !== undefined).join(" / ");
+				routingDiagnostics.push({
+					code: "decision-model-fallback",
+					severity: "warning",
+					message: `Jev${target === "" ? "" : ` (${target})`} is unavailable (${jev.reason}): ${jev.detail} This session decides with the sLLM fallback ${describeDecisionModel(outcome.status)}, whose probabilities are less calibrated than Jev's.`,
+					source: "jev",
+				});
+			}
+			if (decisionSession !== undefined) this.decisionModelCheckedSession = decisionSession;
+		};
+		if (this.decisionModels.fallbackConfigured) await settleProbe();
 		// When the caller explicitly chose a route (e.g. an explicit Find / Summarize / Organize / Automate mode),
 		// bypass Jev's initial branch classification and take that route directly.
 		let route: QueryRoute;
@@ -3524,13 +3593,14 @@ export class AutoRAGAgent {
 			route = explicitRoute;
 			if (route === "local") {
 				selectionOutcome = startSelection();
-				const decomp = await this.searchProgress.step(
+				const decomp = this.searchProgress.step(
 					"route",
 					"Planning search queries",
 					() => shouldDecomposeQuery(judge, query),
 					() => route,
 				);
-				decomposeWanted = decomp.decompose;
+				await settleProbe();
+				decomposeWanted = (await decomp).decompose;
 			} else {
 				await this.searchProgress.step(
 					"route",
@@ -3538,6 +3608,7 @@ export class AutoRAGAgent {
 					async () => route,
 					(routed) => routed,
 				);
+				await settleProbe();
 			}
 		} else {
 			const routing = this.searchProgress.step(
@@ -3551,8 +3622,9 @@ export class AutoRAGAgent {
 			// captured here so a failure that lands before it is read cannot surface as an unhandled rejection.
 			selectionOutcome = startSelection();
 			const decision = await routing;
+			await settleProbe();
 			if (decision.fallbackReason !== undefined) {
-				this.routingDiagnostics.push({
+				routingDiagnostics.push({
 					code: "query-route-fallback",
 					severity: "warning",
 					message: `Jev query routing fell back to local search. ${decision.fallbackReason}`,
@@ -3575,7 +3647,7 @@ export class AutoRAGAgent {
 			try {
 				selfConfigSkill = loadPackagedSkill(SETUP_SKILL_NAME, this.selfConfig?.skillPath);
 			} catch (error) {
-				this.routingDiagnostics.push({
+				routingDiagnostics.push({
 					code: "self-config-unavailable",
 					severity: "warning",
 					message: `Jev routed the question to AutoRAG configuration, but the setup skill could not be loaded; searching local sources instead. ${error instanceof Error ? error.message : String(error)}`,
@@ -3589,7 +3661,7 @@ export class AutoRAGAgent {
 			try {
 				organizeSkill = loadPackagedSkill(ORGANIZE_SKILL_NAME, this.organizeSkillPath);
 			} catch (error) {
-				this.routingDiagnostics.push({
+				routingDiagnostics.push({
 					code: "organize-skill-unavailable",
 					severity: "warning",
 					message: `Jev routed the question to file organization, but the organize skill could not be loaded; searching local sources instead. ${error instanceof Error ? error.message : String(error)}`,
@@ -3599,7 +3671,8 @@ export class AutoRAGAgent {
 			}
 		}
 		if (route !== "local") discardSelection();
-		let queries: readonly string[] = [query];
+		const queries: readonly string[] = [query];
+		let decomposition: Promise<readonly string[]> | undefined;
 		if (decomposeWanted && route === "local") {
 			const target = this.queryDecompositionModel ?? {
 				model: resolved.model,
@@ -3607,27 +3680,36 @@ export class AutoRAGAgent {
 					? { apiKey: resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider] }
 					: {}),
 			};
-			try {
-				queries = await this.searchProgress.step(
+			decomposition = this.searchProgress
+				.step(
 					"decompose",
 					"Splitting the question into search queries",
 					() => decomposeQuery(createModelDecompositionCompleter(target, signal), query),
 					(list) => `${list.length} ${list.length === 1 ? "query" : "queries"}`,
-				);
-			} catch (error) {
-				this.routingDiagnostics.push({
-					code: "query-decomposition-failed",
-					severity: "warning",
-					message: `Question decomposition failed; searching with the original question. ${error instanceof Error ? error.message : String(error)}`,
-					source: "query-decomposition",
+				)
+				.then(
+					(list): { readonly queries: readonly string[] } => ({ queries: list }),
+					(error: unknown): { readonly error: unknown } => ({ error }),
+				)
+				.then((outcome) => {
+					if ("error" in outcome) {
+						routingDiagnostics.push({
+							code: "query-decomposition-failed",
+							severity: "warning",
+							message: `Question decomposition failed; searching with the original question. ${outcome.error instanceof Error ? outcome.error.message : String(outcome.error)}`,
+							source: "query-decomposition",
+						});
+						return queries;
+					}
+					return outcome.queries;
 				});
-			}
 		}
 		let selection: SearchDatasourceChoice = { datasources: [], web: false };
+		let selectionDiagnostics: readonly SearchDocumentDiagnostic[] = [];
 		if (route === "local") {
 			const outcome = await (selectionOutcome ?? startSelection());
 			if ("error" in outcome) throw outcome.error;
-			this.routingDiagnostics.push(...outcome.plan.diagnostics);
+			selectionDiagnostics = outcome.plan.diagnostics;
 			selection = outcome.plan.choice;
 		}
 		const probability = routeProbability === undefined ? "" : ` (p=${routeProbability.toFixed(2)})`;
@@ -3635,23 +3717,36 @@ export class AutoRAGAgent {
 			explicitRoute !== undefined
 				? `Caller explicitly routed the question to ${route}`
 				: `Jev routed the question to ${route}${probability}`;
-		this.routingDiagnostics.push({
-			code: "query-routed",
-			severity: "info",
-			message:
-				`${routedBy}; ` +
-				(route === "config"
-					? "configuring AutoRAG with the full setup skill; no retrieval and no fast answer."
-					: route === "organize"
-						? "organizing files and folders with the organize skill loaded into the turn; every tool stays available, and no retrieval or verification runs."
-						: route === "extra"
-							? "carrying out the request with every tool; no retrieval and no verification."
-							: `searching with ${queries.length} ${queries.length === 1 ? "query" : "queries"}: ${queries.map((entry) => JSON.stringify(entry)).join(", ")}.`),
-			source: explicitRoute !== undefined ? "route-override" : "jev",
-		});
+		const pushRouted = (list: readonly string[]): void => {
+			routingDiagnostics.push({
+				code: "query-routed",
+				severity: "info",
+				message:
+					`${routedBy}; ` +
+					(route === "config"
+						? "configuring AutoRAG with the full setup skill; no retrieval and no fast answer."
+						: route === "organize"
+							? "organizing files and folders with the organize skill loaded into the turn; every tool stays available, and no retrieval or verification runs."
+							: route === "extra"
+								? "carrying out the request with every tool; no retrieval and no verification."
+								: `searching with ${list.length} ${list.length === 1 ? "query" : "queries"}: ${list.map((entry) => JSON.stringify(entry)).join(", ")}.`),
+				source: explicitRoute !== undefined ? "route-override" : "jev",
+			});
+		};
+		if (decomposition !== undefined) {
+			decomposition = decomposition.then((list) => {
+				routingDiagnostics.push(...selectionDiagnostics);
+				pushRouted(list);
+				return list;
+			});
+		} else {
+			routingDiagnostics.push(...selectionDiagnostics);
+			pushRouted(queries);
+		}
 		return {
 			route,
 			queries,
+			...(decomposition !== undefined ? { decomposition } : {}),
 			datasources: selection.datasources,
 			web: selection.web,
 			...(selfConfigSkill !== undefined ? { selfConfigSkill } : {}),
@@ -3764,11 +3859,12 @@ export class AutoRAGAgent {
 	 */
 	private async prefetchInitialRetrievalContext(
 		query: string,
-		searchQueries: readonly string[],
+		searchQueries: readonly string[] | Promise<readonly string[]>,
 		options: RetrievalOptions,
 		datasources: readonly string[] = [],
 		web = false,
 	): Promise<string> {
+		const queries = await searchQueries;
 		// A steer typed during the prefetch stops it: the fast phase then starts with
 		// whatever already returned plus the steer, instead of waiting on a slow source.
 		const signal = this.interactive.steerInterrupt.signal;
@@ -3778,7 +3874,7 @@ export class AutoRAGAgent {
 		const formatSearchQueries = (list: readonly string[]): string =>
 			`Search queries (decomposed from the original question):\n${list.map((entry, index) => `[${index + 1}] ${entry}`).join("\n")}`;
 		const perQuery = await Promise.all(
-			searchQueries.map((searchQuery) =>
+			queries.map((searchQuery) =>
 				Promise.all([
 					this.prefetchMinSyncCandidates(searchQuery, retrieveOptions),
 					Promise.all(
@@ -3808,7 +3904,7 @@ export class AutoRAGAgent {
 		);
 		const webFailures: string[] = [];
 		for (const [index, [vector, perDatasource, webSearch]] of perQuery.entries()) {
-			const searchQuery = searchQueries[index];
+			const searchQuery = queries[index];
 			if (searchQuery === undefined) continue;
 			if (webSearch.error !== undefined) webFailures.push(`${JSON.stringify(searchQuery)}: ${webSearch.error}`);
 			const labelled = [
@@ -3846,8 +3942,8 @@ export class AutoRAGAgent {
 				code: "web-search-failed",
 				severity: "warning",
 				message:
-					`The web search before the fast answer failed for ${webFailures.length} of ${searchQueries.length} ` +
-					`${searchQueries.length === 1 ? "query" : "queries"}: ${webFailures.join("; ")}. ` +
+					`The web search before the fast answer failed for ${webFailures.length} of ${queries.length} ` +
+					`${queries.length === 1 ? "query" : "queries"}: ${webFailures.join("; ")}. ` +
 					`The run continued without that web evidence.`,
 				source: "web",
 			});
@@ -3899,13 +3995,13 @@ export class AutoRAGAgent {
 				reranked,
 				reranked.map((result) => this.evidenceLedger.registerResult("baseline", result)),
 			);
-			return searchQueries.length > 1 ? `${formatSearchQueries(searchQueries)}\n\n${baseline}` : baseline;
+			return queries.length > 1 ? `${formatSearchQueries(queries)}\n\n${baseline}` : baseline;
 		}
 
 		// Evidence ids are issued once per candidate and never restart, so a
 		// candidate id never means two different candidates.
 		const sections: string[] = [];
-		if (searchQueries.length > 1) sections.push(formatSearchQueries(searchQueries));
+		if (queries.length > 1) sections.push(formatSearchQueries(queries));
 		const idFor = (result: RetrievalResult): string => this.evidenceLedger.registerResult("baseline", result);
 		let shownMinSync = minSyncResults.slice(0, this.limits.prefetch.sectionLimit);
 		let shownDatasource = datasourceResults.slice(0, this.limits.prefetch.sectionLimit);
@@ -4344,13 +4440,18 @@ export class AutoRAGAgent {
 		const forwardAbort = (): void => syncAbort.abort(signal?.reason);
 		signal?.addEventListener("abort", forwardAbort, { once: true });
 		let minSyncPipeline: PipelinedSync | undefined;
-		// A refresh that builds the index from nothing lets queries read beside all its syncs, not only the first.
 		const firstBuild = needsParsed && needsMinSync ? this.minSyncMethod.beginFirstBuild() : undefined;
+		const targetTier = opts?.tierOverride ?? this.minSyncMethod.resolvedTier();
+		const shouldStage =
+			needsParsed &&
+			needsMinSync &&
+			targetTier !== "bm25-only" &&
+			((opts?.progressive === true && firstBuild !== undefined && opts?.tierOverride === undefined) ||
+				opts?.stage1Only === true);
+		const stage1TierOverride: MinSyncIndexingTier | undefined =
+			opts?.tierOverride ?? (shouldStage ? "bm25-only" : undefined);
 		try {
 			writeRefreshProgress(this.workspaceProjectRoot, progress);
-			// MinSync indexes the parsed mirrors. When both run, the first committed batch starts a sync while
-			// parsing carries on, and each later sync covers every batch committed meanwhile: the first batch is
-			// searchable long before the last, and a large corpus costs a few syncs instead of one per batch.
 			const batchedMinSync = needsParsed && needsMinSync;
 			const minSyncBatches: MinSyncSyncResult[] = [];
 			const minSyncBatchFailures: SearchDocumentDiagnostic[] = [];
@@ -4358,8 +4459,6 @@ export class AutoRAGAgent {
 			let minSyncFailureIdentity: string | undefined;
 			let minSyncFailureStreak = 0;
 			let minSyncSystemicStop = false;
-			// Cumulative offsets keep the persisted MinSync counters monotonic
-			// across syncs instead of restarting at zero per sync.
 			let minSyncSyncedBase = 0;
 			let minSyncTotalBase = 0;
 			minSyncPipeline = batchedMinSync
@@ -4383,6 +4482,7 @@ export class AutoRAGAgent {
 									});
 								},
 								firstBuild,
+								stage1TierOverride === undefined ? undefined : { tierOverride: stage1TierOverride },
 							);
 							minSyncBatches.push(result);
 							// Every sync indexes the whole staged mirror, so a successful one also
@@ -4486,7 +4586,73 @@ export class AutoRAGAgent {
 				},
 			});
 			writeRefreshProgress(this.workspaceProjectRoot, progress);
-			const minsync = batchedMinSync ? aggregateMinSyncBatches(minSyncBatches) : undefined;
+			let minsync = batchedMinSync ? aggregateMinSyncBatches(minSyncBatches) : undefined;
+			let pendingUpgradeTier: MinSyncIndexingTier | undefined;
+			if (shouldStage && minsync?.ok && !minSyncSystemicStop) {
+				writeParsedRefreshReadiness(this.workspaceProjectRoot, []);
+				try {
+					opts?.onStage1Ready?.({
+						stage1Tier: "bm25-only",
+						targetTier,
+						scanned: summary.scanned,
+						written: summary.written,
+						synced: minsync.synced,
+					});
+				} catch {}
+				if (opts?.stage1Only === true) {
+					pendingUpgradeTier = targetTier;
+				} else {
+					signal?.throwIfAborted();
+					progress = updateRefreshProgress(progress, { phase: "minsync" });
+					writeRefreshProgress(this.workspaceProjectRoot, progress);
+					let upgradeResult = await this.syncMinSync(
+						false,
+						syncAbort.signal,
+						(minsyncProgress) => {
+							progress = updateRefreshProgress(progress, {
+								minsync: { synced: minsyncProgress.processed, total: minsyncProgress.total },
+							});
+							writeRefreshProgress(this.workspaceProjectRoot, progress);
+							emitProgress({
+								phase: "minsync",
+								processed: minsyncProgress.processed,
+								total: minsyncProgress.total,
+							});
+						},
+						firstBuild,
+					);
+					if (
+						!upgradeResult.ok &&
+						targetTier === "full" &&
+						upgradeResult.diagnostic?.code === "embedder-unavailable"
+					) {
+						const sparseFallback = await this.syncMinSync(
+							false,
+							syncAbort.signal,
+							(minsyncProgress) => {
+								progress = updateRefreshProgress(progress, {
+									minsync: { synced: minsyncProgress.processed, total: minsyncProgress.total },
+								});
+								writeRefreshProgress(this.workspaceProjectRoot, progress);
+								emitProgress({
+									phase: "minsync",
+									processed: minsyncProgress.processed,
+									total: minsyncProgress.total,
+								});
+							},
+							firstBuild,
+							{ tierOverride: "sparse+bm25" },
+						);
+						if (sparseFallback.ok) {
+							upgradeResult = sparseFallback;
+						}
+					}
+					minsync = {
+						...upgradeResult,
+						synced: Math.max(minsync.synced, upgradeResult.synced),
+					};
+				}
+			}
 			if (minsync !== undefined) {
 				progress = updateRefreshProgress(progress, {
 					minsync: {
@@ -4553,7 +4719,15 @@ export class AutoRAGAgent {
 						reason: d.reason,
 						message: d.message,
 					}));
-				writeParsedRefreshReadiness(this.workspaceProjectRoot, duplicateScanWarnings);
+				const needsOcrWarnings: PersistedNeedsOcrWarning[] = summary.diagnostics
+					.filter((d) => d.code === "needs-ocr")
+					.map((d) => ({
+						code: "needs-ocr",
+						severity: "warning",
+						source: d.source,
+						message: d.message,
+					}));
+				writeParsedRefreshReadiness(this.workspaceProjectRoot, duplicateScanWarnings, needsOcrWarnings);
 			}
 			progress = updateRefreshProgress(progress, {
 				state: "success",
@@ -4608,6 +4782,9 @@ export class AutoRAGAgent {
 				minsync: publicMinsync,
 				datasources,
 				...(lightfind !== undefined ? { lightfind } : {}),
+				...(needsMinSync ? { tier: targetTier } : {}),
+				...(shouldStage ? { staged: true } : {}),
+				...(pendingUpgradeTier !== undefined ? { pendingUpgradeTier } : {}),
 			};
 		} catch (error) {
 			syncAbort.abort(error);
@@ -4662,6 +4839,8 @@ export class AutoRAGAgent {
 		];
 	}
 
+	private refreshStatusInFlight: Promise<AutoRAGRefreshStatus> | undefined;
+
 	/**
 	 * Path-opaque snapshot of corpus freshness and the last refresh outcome. Runs
 	 * a cheap parse-free staleness scan (stat only); never parses in this path.
@@ -4671,7 +4850,16 @@ export class AutoRAGAgent {
 	 * corpus as current when the last refresh left parsed mirrors behind and no
 	 * source has changed since.
 	 */
-	async getRefreshStatus(): Promise<AutoRAGRefreshStatus> {
+	getRefreshStatus(): Promise<AutoRAGRefreshStatus> {
+		if (this.refreshStatusInFlight !== undefined) return this.refreshStatusInFlight;
+		const pending = this.computeRefreshStatus().finally(() => {
+			this.refreshStatusInFlight = undefined;
+		});
+		this.refreshStatusInFlight = pending;
+		return pending;
+	}
+
+	private async computeRefreshStatus(): Promise<AutoRAGRefreshStatus> {
 		const persistedProgress = readRefreshProgress(this.workspaceProjectRoot);
 		let engineUnavailable = this.minSyncMethod.isBinaryMissing();
 		let staleDiagnostics: readonly ParsedMirrorDiagnostic[] = [];
@@ -4699,10 +4887,19 @@ export class AutoRAGAgent {
 			...(protocolDiagnostic === undefined ? [] : [protocolDiagnostic]),
 			...(await this.embeddingDiagnostics()),
 		];
-		const activeSourcePrefixes = new Set(planSourceRoots(this.searchPaths).map((root) => root.prefix));
+		const activeSourceRoots = planSourceRoots(this.searchPaths);
+		const activeSourcePrefixes = new Set(activeSourceRoots.map((root) => root.prefix));
 		for (const warning of readPersistedDuplicateScanWarnings(this.workspaceProjectRoot)) {
 			if (
 				activeSourcePrefixes.has(warning.source) &&
+				!diagnostics.some((d) => d.code === warning.code && d.source === warning.source)
+			) {
+				diagnostics.push(warning);
+			}
+		}
+		for (const warning of readPersistedNeedsOcrWarnings(this.workspaceProjectRoot)) {
+			if (
+				activeSourceRoots.some((root) => virtualRootMatches(warning.source, root)) &&
 				!diagnostics.some((d) => d.code === warning.code && d.source === warning.source)
 			) {
 				diagnostics.push(warning);
@@ -5075,8 +5272,9 @@ export class AutoRAGAgent {
 		signal?: AbortSignal,
 		onProgress?: (progress: MinSyncSyncProgress) => void,
 		session?: FirstBuildSession,
+		options?: { readonly tierOverride?: MinSyncIndexingTier },
 	): Promise<MinSyncSyncResult> {
-		const result = await this.minSyncMethod.sync(force, signal, onProgress, session);
+		const result = await this.minSyncMethod.sync(force, signal, onProgress, session, options);
 		this.refreshState = { ...this.refreshState, minsync: result };
 		return result;
 	}

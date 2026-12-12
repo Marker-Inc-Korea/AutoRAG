@@ -145,11 +145,13 @@ describe("KordocParser failure transparency", () => {
 				code: "parser-warning",
 				severity: "warning",
 				message: "NEEDS_OCR: 텍스트 레이어가 없어 OCR이 필요합니다.",
+				reason: "NEEDS_OCR",
 			},
 			{
 				code: "parser-warning",
 				severity: "warning",
 				message: "BROKEN_ZIP_RECOVERY: 손상된 zip을 복구했습니다.",
+				reason: "BROKEN_ZIP_RECOVERY",
 			},
 		]);
 	});

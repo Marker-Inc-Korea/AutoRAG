@@ -1,6 +1,7 @@
 import { API_PATH, DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID, resolveBaseUrl } from "../cloud/config.ts";
 import { readDazziLoginToken } from "../cloud/credential.ts";
 import {
+	AUDIO_TRANSCRIPTION_PROVIDERS,
 	type AudioTranscriptionParserOptions,
 	type AudioVadOptions,
 	audioTranscriptionProviderSpec,
@@ -73,14 +74,27 @@ export function resolveAudioParserOptions(params: {
 	let sendZdr = false;
 
 	if (explicitProvider === undefined || explicitProvider === "") {
-		const dazziKey = cfg.apiKeyEnv ? undefined : readDazziLoginToken(params.agentDir);
+		const envOnly = env.AUTORAG_AUTH_MODE === "environment" || process.env.AUTORAG_AUTH_MODE === "environment";
+		const dazziKey = cfg.apiKeyEnv || envOnly ? undefined : readDazziLoginToken(params.agentDir);
 		if (dazziKey) {
 			provider = "dazzi";
 			apiKey = dazziKey;
 			baseUrl = cfg.baseUrl ?? `${resolveBaseUrl(env)}${API_PATH}`;
 		} else {
-			const spec = audioTranscriptionProviderSpec("openrouter")!;
-			provider = "openrouter";
+			const remoteProviders = Object.values(AUDIO_TRANSCRIPTION_PROVIDERS).filter(
+				(candidate) => candidate.id !== LOCAL_AUDIO_TRANSCRIPTION_PROVIDER && candidate.id !== "dazzi",
+			);
+			const matched =
+				cfg.apiKeyEnv === undefined
+					? remoteProviders.find((candidate) => {
+							const envName = candidate.defaultApiKeyEnv;
+							if (envName === undefined) return false;
+							const val = env[envName];
+							return typeof val === "string" && val.trim().length > 0;
+						})
+					: undefined;
+			const spec = matched ?? audioTranscriptionProviderSpec("openrouter")!;
+			provider = spec.id;
 			apiKey = env[cfg.apiKeyEnv ?? spec.defaultApiKeyEnv ?? "OPENROUTER_API_KEY"];
 			baseUrl = cfg.baseUrl ?? spec.defaultBaseUrl;
 			sendZdr = spec.sendZdr === true;
