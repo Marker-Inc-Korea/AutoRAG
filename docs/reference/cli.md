@@ -324,17 +324,19 @@ JSON output lists `mode` (`mirrors`, `images-only`, or `raw`), `exactGroups`, `f
 
 ```text
 autorag retro --since <iso> --until <iso> [flags]
-autorag retro --last <week|month> [flags]
+autorag retro --today [flags]
+autorag retro --last <day|week|month> [flags]
 ```
 
-Builds a dated retrospective timeline of `[since, until)` from what is already indexed. The range is split into calendar months (or Monday-start weeks), each period is searched with a set of topic probes through the shared retrieval engine, and results are placed on the timeline by their date: `publishedAt` for chat, mail, and feed items, and last modification time for local files. Undated results are left out and counted. The configured model then writes each period as a short first-person journal entry: a one-line headline, a few story sentences, up to five dated timeline highlights, and up to three things learned, every item citing the evidence it rests on. Items whose citations do not match collected evidence are dropped. The Markdown keeps the prose free of `[eN]` marks and lists the cited evidence in the source list; `--json` keeps each item's `citations`. The Markdown adds emoji section headings, ASCII bar charts of where the records landed (by source) and when they clustered (by day, by week for longer ranges, by period when there are several), each followed by a one-line reading derived from the counts alone (no model call), and a collapsible source list. It reads prebuilt indexes only and never changes source files.
+Builds a dated retrospective timeline of `[since, until)` from what is already indexed. The range is split into calendar months (or Monday-start weeks, or days), each period is searched with a set of topic probes through the shared retrieval engine, and results are placed on the timeline by their date: `publishedAt` for chat, mail, and feed items, and last modification time for local files. Undated results are left out and counted. The configured model then writes each period as a short first-person journal entry: a one-line headline, a few story sentences, up to five dated timeline highlights, up to three things learned, and up to three things to pick up next, every item citing the evidence it rests on. Items whose citations do not match collected evidence are dropped. The Markdown keeps the prose free of `[eN]` marks and lists the cited evidence in the source list; `--json` keeps each item's `citations`. The Markdown adds emoji section headings, ASCII bar charts of where the records landed (by source) and when they clustered (by day, by week for longer ranges, by period when there are several), each followed by a one-line reading derived from the counts alone (no model call), and a collapsible source list. A single-day range (`--today`, `--last day`) is written as a work log for the next morning's stand-up: the timeline shows times instead of dates, the activity chart uses 3-hour blocks, and the GitHub file is named `<date>_업무일지.md` (`<date>_work-log.md` in English). It reads prebuilt indexes only and never changes source files.
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
 | `--since <iso>` | string | required | Start of the range, inclusive |
 | `--until <iso>` | string | required | End of the range, exclusive (`--until 2027-01-01` covers all of 2026) |
-| `--last <week\|month>` | string | — | The last completed Monday-start week or calendar month before now; replaces `--since`/`--until` |
-| `--by <month\|week>` | string | `month`, or the `--last` unit | Period size; at most 60 periods |
+| `--today` | boolean | off | Today from midnight, as a work log; replaces `--since`/`--until` |
+| `--last <day\|week\|month>` | string | — | Yesterday, the last completed Monday-start week, or the last calendar month before now; replaces `--since`/`--until` |
+| `--by <month\|week\|day>` | string | `month`, or the `--last`/`--today` unit | Period size; at most 60 periods |
 | `--lang <auto\|ko\|en>` | string | `auto` | Report language; `auto` picks Korean when at least 30% of the evidence letters are Hangul |
 | `--query <text>` | string, repeatable | built-in probes | Topic probes searched in every period; replaces the defaults |
 | `--top-k <n>` | integer | `20` | Results per probe and period |
@@ -352,6 +354,7 @@ With `--json` the report is printed as JSON (`language`, `periods[].headline`, `
 autorag retro --since 2026-01-01 --until 2027-01-01 --output retro-2026.md
 autorag retro --since 2026-11-01 --until 2026-12-01 --by week --evidence-only
 autorag retro --last week --output-dir ~/Retro
+autorag retro --today --output-dir ~/Worklog
 autorag retro --last month --lang ko --output-dir ~/Retro
 autorag retro --last month --output-dir ~/Retro --publish velog
 autorag retro --last month --output-dir ~/Retro --publish github
@@ -567,6 +570,12 @@ A rule with `schedule` instead of `paths` runs on a clock rather than on file ch
 {
   "automations": [
     {
+      "id": "daily-worklog",
+      "schedule": { "every": "day", "at": "18:30" },
+      "run": ["autorag", "retro", "--today", "--output-dir", "~/Worklog", "--publish", "github"],
+      "timeoutMs": 1800000
+    },
+    {
       "id": "weekly-retro",
       "schedule": { "every": "week", "at": "09:00" },
       "run": ["autorag", "retro", "--last", "week", "--output-dir", "~/Retro"],
@@ -581,7 +590,7 @@ A rule with `schedule` instead of `paths` runs on a clock rather than on file ch
 | `schedule.every` | `day`, `week`, `month` | Every day, every Monday, or the 1st of each month |
 | `schedule.at` | `HH:MM`, default `09:00` | Local 24-hour time |
 
-The daemon checks schedules once a minute. A run missed while the computer was off, asleep, or the daemon was stopped happens once when the daemon next runs; the last run is read from the rule's run log. A rule added for the first time waits for its next occurrence. `automate status` prints each scheduled rule's next run, and `automate run <id>` runs it now.
+The first rule writes the day's work log at the end of each workday so it is ready for the next morning's stand-up. The daemon checks schedules once a minute. A run missed while the computer was off, asleep, or the daemon was stopped happens once when the daemon next runs; the last run is read from the rule's run log. A rule added for the first time waits for its next occurrence. `automate status` prints each scheduled rule's next run, and `automate run <id>` runs it now.
 
 The installed service passes only `PATH`, `AUTORAG_HOME`, and `AUTORAG_CONFIG` to the daemon, so API keys exported in a shell profile such as `~/.zshrc` are not visible to a scheduled run. A model step (for example `retro` without `--evidence-only`) needs credentials the daemon can read, such as a provider login stored with `/login` in `autorag tui`.
 

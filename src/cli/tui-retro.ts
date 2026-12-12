@@ -26,12 +26,13 @@ const RETRO_FLAGS = new Set([
 	"evidence-only",
 	"publish",
 	"public",
+	"today",
 ]);
 
 const PROGRESS_LINE = /^retro: (collecting|summarizing) /u;
 
 export const RETRO_COMMAND_USAGE =
-	"/retro [yesterday|today|week|month] [--since ISO --until ISO] [--by month|week] [--query TEXT] [--evidence-only] [--output FILE]";
+	"/retro [yesterday|today|week|month] [--since ISO --until ISO] [--by month|week|day] [--query TEXT] [--evidence-only] [--output FILE]";
 
 export class RetroCommandError extends Error {
 	constructor(message: string) {

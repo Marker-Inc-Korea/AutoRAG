@@ -8,9 +8,10 @@ import {
 	rangeLabel,
 	retroStrings,
 	shortDay,
+	shortTime,
 	sourceKind,
 } from "./labels.ts";
-import { localDateLabel, type RetroGranularity } from "./periods.ts";
+import { isSingleDay, localDateLabel, type RetroGranularity } from "./periods.ts";
 import type { RetroHighlight, RetroPeriodSummary } from "./summarize.ts";
 
 export const RETRO_LIST_EXCERPT_CHARS = 140;
@@ -18,6 +19,8 @@ export const RETRO_LIST_EXCERPT_CHARS = 140;
 export const RETRO_BAR_WIDTH = 20;
 
 export const RETRO_DAILY_BUCKET_MAX_DAYS = 14;
+
+export const RETRO_HOUR_BLOCK = 3;
 
 const DAY_MS = 86_400_000;
 
@@ -47,6 +50,7 @@ export interface RetroReportPeriod {
 	readonly story: readonly RetroHighlight[];
 	readonly highlights: readonly RetroTimelineEntry[];
 	readonly learned: readonly RetroHighlight[];
+	readonly next: readonly RetroHighlight[];
 	readonly evidence: readonly RetroReportEvidence[];
 	readonly untimed: number;
 	readonly droppedCitations: number;
@@ -143,6 +147,7 @@ export function buildRetroReport(input: BuildRetroReportInput): RetroReport {
 				story: summary?.story ?? [],
 				highlights: datedHighlights(summary?.highlights ?? [], items),
 				learned: summary?.learned ?? [],
+				next: summary?.next ?? [],
 				evidence: items,
 				untimed,
 				droppedCitations: summary?.droppedCitations ?? 0,
@@ -159,8 +164,21 @@ function hasSummary(period: RetroReportPeriod): boolean {
 		period.headline !== undefined ||
 		period.story.length > 0 ||
 		period.highlights.length > 0 ||
-		period.learned.length > 0
+		period.learned.length > 0 ||
+		period.next.length > 0
 	);
+}
+
+export function isDailyReport(report: RetroReport): boolean {
+	return report.periods.length === 1 && isSingleDay(report.sinceMs, report.untilMs);
+}
+
+function stringsFor(report: RetroReport): RetroStrings {
+	return retroStrings(report.language, report.granularity, report.periods.length, isDailyReport(report));
+}
+
+function moment(timeMs: number, daily: boolean, language: RetroLanguage): string {
+	return daily ? shortTime(timeMs) : shortDay(timeMs, language);
 }
 
 function cited(item: RetroHighlight): string {
@@ -260,6 +278,28 @@ export function timeBars(report: RetroReport): RetroTimeBar[] {
 		}));
 	}
 	const bars: RetroTimeBar[] = [];
+	if (isDailyReport(report)) {
+		if (evidence.length === 0) return bars;
+		const blocks = evidence.map((item) => Math.floor(new Date(item.timeMs).getHours() / RETRO_HOUR_BLOCK));
+		const base = new Date(report.sinceMs);
+		for (let block = Math.min(...blocks); block <= Math.max(...blocks); block++) {
+			const from = block * RETRO_HOUR_BLOCK;
+			const to = from + RETRO_HOUR_BLOCK;
+			const start = new Date(base.getFullYear(), base.getMonth(), base.getDate(), from).getTime();
+			const end = new Date(base.getFullYear(), base.getMonth(), base.getDate(), to).getTime();
+			bars.push({
+				label:
+					report.language === "ko"
+						? `${from}~${to}시`
+						: `${String(from).padStart(2, "0")}–${String(to).padStart(2, "0")}h`,
+				count: countBetween(evidence, start, end),
+				unit: "hour",
+				startMs: start,
+				days: 0,
+			});
+		}
+		return bars;
+	}
 	if (report.untilMs - report.sinceMs <= RETRO_DAILY_BUCKET_MAX_DAYS * DAY_MS) {
 		for (let start = dayStart(report.sinceMs); start < report.untilMs; start = addDays(start, 1)) {
 			bars.push({
@@ -289,17 +329,18 @@ export function timeBars(report: RetroReport): RetroTimeBar[] {
 }
 
 function timelineLines(period: RetroReportPeriod, report: RetroReport, strings: RetroStrings): string[] {
+	const daily = isSingleDay(period.sinceMs, period.untilMs);
 	if (report.summarized && period.highlights.length > 0) {
 		return period.highlights.map((entry) =>
 			entry.timeMs === undefined
 				? `- ${cited(entry)}`
-				: `- **${shortDay(entry.timeMs, report.language)}** ${cited(entry)}`,
+				: `- **${moment(entry.timeMs, daily, report.language)}** ${cited(entry)}`,
 		);
 	}
 	const lines = report.summarized && !hasSummary(period) ? [strings.unsupported, ""] : [];
 	for (const item of period.evidence) {
 		lines.push(
-			`- **${shortDay(item.timeMs, report.language)}** · ${kindLabel(item.kind, strings)} · ${item.excerpt}`,
+			`- **${moment(item.timeMs, daily, report.language)}** · ${kindLabel(item.kind, strings)} · ${item.excerpt}`,
 		);
 	}
 	return lines;
@@ -316,10 +357,16 @@ function periodLines(period: RetroReportPeriod, report: RetroReport, strings: Re
 	if (period.story.length > 0) {
 		lines.push(`${depth} 📖 ${strings.story}`, "", period.story.map(cited).join(" "), "");
 	}
-	lines.push(`${depth} 🗓️ ${strings.timeline}`, "", ...timelineLines(period, report, strings), "");
+	const icon = isSingleDay(period.sinceMs, period.untilMs) ? "⏱️" : "🗓️";
+	lines.push(`${depth} ${icon} ${strings.timeline}`, "", ...timelineLines(period, report, strings), "");
 	if (period.learned.length > 0) {
 		lines.push(`${depth} 🌱 ${strings.learned}`, "");
 		for (const item of period.learned) lines.push(`- ${cited(item)}`);
+		lines.push("");
+	}
+	if (period.next.length > 0) {
+		lines.push(`${depth} 🔜 ${strings.next}`, "");
+		for (const item of period.next) lines.push(`- ${cited(item)}`);
 		lines.push("");
 	}
 	return lines;
@@ -334,6 +381,7 @@ function citedRefs(report: RetroReport): Set<string> {
 				...period.story,
 				...period.highlights,
 				...period.learned,
+				...period.next,
 			];
 			for (const item of items) for (const ref of item.citations) refs.add(ref);
 		} else {
@@ -357,7 +405,7 @@ function numbersHeading(report: RetroReport, strings: RetroStrings): string {
 
 function sourceLine(item: RetroReportEvidence, report: RetroReport, strings: RetroStrings): string {
 	const label = item.title === undefined ? "" : ` · ${item.title}`;
-	return `- [${item.ref}] ${shortDay(item.timeMs, report.language)} · ${kindLabel(item.kind, strings)}${label} — ${inlineCode(item.source)}`;
+	return `- [${item.ref}] ${moment(item.timeMs, isDailyReport(report), report.language)} · ${kindLabel(item.kind, strings)}${label} — ${inlineCode(item.source)}`;
 }
 
 export type RetroAudience = "file" | "blog";
@@ -374,7 +422,7 @@ export interface RetroPost {
 }
 
 export function retroPost(report: RetroReport): RetroPost {
-	const strings = retroStrings(report.language, report.granularity, report.periods.length);
+	const strings = stringsFor(report);
 	const lastDay = localDateLabel(addDays(report.untilMs, -1));
 	return {
 		title: strings.postTitle(rangeLabel(report.sinceMs, report.untilMs, report.language)),
@@ -407,6 +455,7 @@ const EN_MONTH_SLUGS = [
 
 export function retroShortTitle(report: RetroReport): string {
 	const ko = report.language === "ko";
+	if (isDailyReport(report)) return ko ? "업무일지" : "work-log";
 	if (report.periods.length === 1 && isWholeMonth(report.sinceMs, report.untilMs)) {
 		const month = new Date(report.sinceMs).getMonth();
 		return ko ? `${month + 1}월-회고` : `${EN_MONTH_SLUGS[month]}-retro`;
@@ -416,7 +465,7 @@ export function retroShortTitle(report: RetroReport): string {
 }
 
 export function retroRepoFile(report: RetroReport, folder: string): RetroRepoFile {
-	const strings = retroStrings(report.language, report.granularity, report.periods.length);
+	const strings = stringsFor(report);
 	const range = rangeLabel(report.sinceMs, report.untilMs, report.language);
 	return {
 		path: `${folder}/${report.since}_${retroShortTitle(report)}.md`,
@@ -427,7 +476,7 @@ export function retroRepoFile(report: RetroReport, folder: string): RetroRepoFil
 
 export function renderRetroMarkdown(report: RetroReport, options: RenderRetroOptions = {}): string {
 	const blog = options.audience === "blog";
-	const strings = retroStrings(report.language, report.granularity, report.periods.length);
+	const strings = stringsFor(report);
 	const evidence = report.periods.flatMap((period) => period.evidence);
 	const lines = blog ? [] : [`# ${strings.title(rangeLabel(report.sinceMs, report.untilMs, report.language))}`, ""];
 

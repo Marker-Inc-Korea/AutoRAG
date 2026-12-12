@@ -67,6 +67,11 @@ export function shortDay(timeMs: number, language: RetroLanguage): string {
 		: `${EN_WEEKDAYS[date.getDay()]} ${EN_MONTHS[date.getMonth()]} ${date.getDate()}`;
 }
 
+export function shortTime(timeMs: number): string {
+	const date = new Date(timeMs);
+	return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
 function longDay(timeMs: number, language: RetroLanguage, withYear: boolean): string {
 	const date = new Date(timeMs);
 	if (language === "ko") {
@@ -113,6 +118,7 @@ export interface RetroStrings {
 	readonly story: string;
 	readonly timeline: string;
 	readonly learned: string;
+	readonly next: string;
 	readonly numbers: string;
 	readonly monthNumbers: (month: number) => string;
 	readonly whereTitle: string;
@@ -141,7 +147,39 @@ function numbersFor(granularity: RetroGranularity, periods: number, language: Re
 	return periods === 1 && granularity === "week" ? "The week in numbers" : "In numbers";
 }
 
-export function retroStrings(language: RetroLanguage, granularity: RetroGranularity, periods: number): RetroStrings {
+export function retroStrings(
+	language: RetroLanguage,
+	granularity: RetroGranularity,
+	periods: number,
+	daily = false,
+): RetroStrings {
+	const base = baseStrings(language, granularity, periods);
+	if (!daily) return base;
+	if (language === "ko") {
+		return {
+			...base,
+			title: (range) => `📝 ${range} 업무일지`,
+			postTitle: (range) => `${range} 업무일지`,
+			tags: ["업무일지"],
+			headline: "오늘 한 줄",
+			story: "오늘 한 일",
+			timeline: "시간순으로",
+			numbers: "숫자로 본 하루",
+		};
+	}
+	return {
+		...base,
+		title: (range) => `📝 Work log · ${range}`,
+		postTitle: (range) => `Work log · ${range}`,
+		tags: ["work-log"],
+		headline: "The day in one line",
+		story: "What I did",
+		timeline: "Through the day",
+		numbers: "The day in numbers",
+	};
+}
+
+function baseStrings(language: RetroLanguage, granularity: RetroGranularity, periods: number): RetroStrings {
 	if (language === "ko") {
 		return {
 			title: (range) => `🗓️ ${range} 회고`,
@@ -151,6 +189,7 @@ export function retroStrings(language: RetroLanguage, granularity: RetroGranular
 			story: "돌아보기",
 			timeline: "날짜별로",
 			learned: "배운 것",
+			next: "이어서 할 일",
 			numbers: numbersFor(granularity, periods, language),
 			monthNumbers: (month) => `숫자로 본 ${month + 1}월`,
 			whereTitle: "✍️ 기록이 머문 곳",
@@ -189,6 +228,7 @@ export function retroStrings(language: RetroLanguage, granularity: RetroGranular
 		story: "Looking back",
 		timeline: "Day by day",
 		learned: "What I learned",
+		next: "Up next",
 		numbers: numbersFor(granularity, periods, language),
 		monthNumbers: (month) => `${EN_FULL_MONTHS[month]} in numbers`,
 		whereTitle: "✍️ Where the notes landed",

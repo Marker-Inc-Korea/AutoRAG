@@ -5,11 +5,14 @@ import {
 	collectRetroEvidence,
 	detectRetroLanguage,
 	displayWidth,
+	isDailyReport,
+	isSingleDay,
 	lastCompletedRange,
 	parseRetroGranularity,
 	parseRetroLanguage,
 	parseRetroSummary,
 	RETRO_MAX_HIGHLIGHTS,
+	RETRO_MAX_NEXT,
 	RETRO_MAX_PERIODS,
 	RETRO_MAX_STORY_SENTENCES,
 	RetroLanguageError,
@@ -18,6 +21,7 @@ import {
 	rangeLabel,
 	renderBarChart,
 	retroFileName,
+	retroRepoFile,
 	shortDay,
 	sourceBars,
 	sourceInsight,
@@ -26,6 +30,7 @@ import {
 	summarizeRetroPeriod,
 	timeBars,
 	timeInsight,
+	todayRange,
 } from "../../src/retro/index.ts";
 
 const local = (year: number, month: number, day: number, hour = 0) => new Date(year, month - 1, day, hour).getTime();
@@ -63,7 +68,8 @@ describe("parseRetroGranularity", () => {
 	});
 
 	it("rejects unknown values", () => {
-		expect(() => parseRetroGranularity("day")).toThrow(RetroPeriodError);
+		expect(() => parseRetroGranularity("year")).toThrow(RetroPeriodError);
+		expect(parseRetroGranularity("day")).toBe("day");
 		expect(() => parseRetroGranularity(true)).toThrow(RetroPeriodError);
 	});
 });
@@ -344,6 +350,7 @@ describe("buildRetroReport", () => {
 						story: [],
 						highlights: [{ text: "X", citations: ["e1"] }],
 						learned: [],
+						next: [],
 						droppedCitations: 0,
 						droppedHighlights: 0,
 					},
@@ -383,6 +390,7 @@ describe("buildRetroReport", () => {
 							{ text: "early", citations: [lateRef, earlyRef] },
 						],
 						learned: [],
+						next: [],
 						droppedCitations: 0,
 						droppedHighlights: 0,
 					},
@@ -494,6 +502,79 @@ describe("retro insights", () => {
 	it("marks empty buckets with the rest label instead of a count", () => {
 		const [line] = renderBarChart([{ label: "x", count: 0 }], 8, "rest");
 		expect(line?.trim().split(/\s+/u)).toEqual(["x", "·", "rest"]);
+	});
+});
+
+describe("daily work log", () => {
+	it("splits days and resolves today and yesterday", () => {
+		expect(
+			splitRetroPeriods(local(2026, 12, 7), local(2026, 12, 10), "day").map((p) => [p.label, p.since, p.until]),
+		).toEqual([
+			["2026-12-07", local(2026, 12, 7), local(2026, 12, 8)],
+			["2026-12-08", local(2026, 12, 8), local(2026, 12, 9)],
+			["2026-12-09", local(2026, 12, 9), local(2026, 12, 10)],
+		]);
+		expect(todayRange(local(2026, 12, 12, 18))).toEqual({ since: local(2026, 12, 12), until: local(2026, 12, 13) });
+		expect(lastCompletedRange("day", local(2026, 12, 12, 9))).toEqual({
+			since: local(2026, 12, 11),
+			until: local(2026, 12, 12),
+		});
+		expect(isSingleDay(local(2026, 12, 12), local(2026, 12, 13))).toBe(true);
+		expect(isSingleDay(local(2026, 12, 12), local(2026, 12, 14))).toBe(false);
+		expect(isSingleDay(local(2026, 12, 12, 9), local(2026, 12, 13))).toBe(false);
+	});
+
+	it("parses up-next items with the same citation rules", () => {
+		const many = Array.from({ length: RETRO_MAX_NEXT + 1 }, (_, i) => ({ text: `n${i}`, evidence: ["e1"] }));
+		const parsed = parseRetroSummary(
+			JSON.stringify({ next: [...many, { text: "bad", evidence: ["e9"] }] }),
+			new Set(["e1"]),
+		);
+		expect(parsed.next).toHaveLength(RETRO_MAX_NEXT);
+		expect(parsed.droppedHighlights).toBe(2);
+	});
+
+	it("buckets a single day by hour, names it a work log, and keeps up-next items", async () => {
+		const day = splitRetroPeriods(local(2026, 12, 12), local(2026, 12, 13), "day");
+		const { retrieve } = retrieverFrom({
+			a: [
+				result("m", local(2026, 12, 12, 9), 2),
+				result("x", local(2026, 12, 12, 9), 3),
+				result("y", local(2026, 12, 12, 11), 1),
+				result("z", local(2026, 12, 12, 16), 1),
+			],
+		});
+		const collection = await collectRetroEvidence({ retrieve, periods: day, probes: ["a"] });
+		const ref = collection.periods[0].evidence[0]?.ref ?? "";
+		const report = buildRetroReport({
+			since: local(2026, 12, 12),
+			until: local(2026, 12, 13),
+			granularity: "day",
+			language: "ko",
+			probes: ["a"],
+			collection,
+			summaries: new Map([
+				[
+					"2026-12-12",
+					{
+						story: [],
+						highlights: [],
+						learned: [],
+						next: [{ text: "follow up", citations: [ref] }],
+						droppedCitations: 0,
+						droppedHighlights: 0,
+					},
+				],
+			]),
+		});
+		expect(isDailyReport(report)).toBe(true);
+		expect(timeBars(report).map((bar) => [bar.unit, new Date(bar.startMs).getHours(), bar.count])).toEqual([
+			["hour", 9, 3],
+			["hour", 12, 0],
+			["hour", 15, 1],
+		]);
+		expect(report.periods[0].next).toEqual([{ text: "follow up", citations: [ref] }]);
+		expect(retroRepoFile(report, "업무일지").path).toBe("업무일지/2026-12-12_업무일지.md");
 	});
 });
 

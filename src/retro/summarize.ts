@@ -1,12 +1,14 @@
 import type { RetroEvidence } from "./collect.ts";
 import type { RetroLanguage } from "./labels.ts";
-import { localDateLabel, type RetroPeriod } from "./periods.ts";
+import { isSingleDay, localDateLabel, type RetroPeriod } from "./periods.ts";
 
 export const RETRO_MAX_HIGHLIGHTS = 5;
 
 export const RETRO_MAX_STORY_SENTENCES = 4;
 
 export const RETRO_MAX_LEARNED = 3;
+
+export const RETRO_MAX_NEXT = 3;
 
 export const RETRO_EVIDENCE_EXCERPT_CHARS = 600;
 
@@ -22,6 +24,7 @@ export interface RetroPeriodSummary {
 	readonly story: readonly RetroHighlight[];
 	readonly highlights: readonly RetroHighlight[];
 	readonly learned: readonly RetroHighlight[];
+	readonly next: readonly RetroHighlight[];
 	readonly droppedCitations: number;
 	readonly droppedHighlights: number;
 }
@@ -30,6 +33,7 @@ export const EMPTY_RETRO_SUMMARY: RetroPeriodSummary = {
 	story: [],
 	highlights: [],
 	learned: [],
+	next: [],
 	droppedCitations: 0,
 	droppedHighlights: 0,
 };
@@ -41,36 +45,50 @@ function excerpt(content: string, limit: number): string {
 	return flat.length <= limit ? flat : `${flat.slice(0, limit)}…`;
 }
 
+function timeOfDay(timeMs: number): string {
+	const date = new Date(timeMs);
+	return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
 export function buildRetroPrompt(
 	period: RetroPeriod,
 	evidence: readonly RetroEvidence[],
 	language?: RetroLanguage,
 ): string {
-	const lines = evidence.map(
-		(item) =>
-			`[${item.ref}] ${localDateLabel(item.timeMs)} · ${item.title ?? item.source}\n${excerpt(item.content, RETRO_EVIDENCE_EXCERPT_CHARS)}`,
-	);
+	const daily = isSingleDay(period.since, period.until);
+	const lines = evidence.map((item) => {
+		const when = daily ? `${localDateLabel(item.timeMs)} ${timeOfDay(item.timeMs)}` : localDateLabel(item.timeMs);
+		return `[${item.ref}] ${when} · ${item.title ?? item.source}\n${excerpt(item.content, RETRO_EVIDENCE_EXCERPT_CHARS)}`;
+	});
 	const voice =
 		language === undefined
 			? "Write in the language most of the evidence is written in."
 			: `Write in ${LANGUAGE_NAMES[language]}.`;
+	const intro = daily
+		? `You are writing someone's work log for ${localDateLabel(period.since)}, so they can skim it the next morning ` +
+			`before a stand-up or meeting. Whatever their job, summarize what they worked on in their own voice ` +
+			`("I" or no subject), plainly and concretely, using only what the evidence below shows.\n\n`
+		: `You are helping someone look back on their own life for the period ${period.label} ` +
+			`(${localDateLabel(period.since)} to before ${localDateLabel(period.until)}). ` +
+			`Write a warm, personal retrospective in their own voice ("I" or no subject), like a short journal entry, ` +
+			`using only what the evidence below shows.\n\n`;
+	const unit = daily ? "day" : "period";
 	return (
-		`You are helping someone look back on their own life for the period ${period.label} ` +
-		`(${localDateLabel(period.since)} to before ${localDateLabel(period.until)}). ` +
-		`Write a warm, personal retrospective in their own voice ("I" or no subject), like a short journal entry, ` +
-		`using only what the evidence below shows.\n\n` +
-		`Return four parts:\n` +
-		`- headline: one short line that captures the period.\n` +
-		`- story: ${RETRO_MAX_STORY_SENTENCES} sentences at most that read as a small narrative of the period, in time order.\n` +
+		intro +
+		`Return five parts:\n` +
+		`- headline: one short line that captures the ${unit}.\n` +
+		`- story: ${RETRO_MAX_STORY_SENTENCES} sentences at most that read as a small narrative of the ${unit}, in time order.\n` +
 		`- highlights: at most ${RETRO_MAX_HIGHLIGHTS} concrete things that happened, one short sentence each.\n` +
-		`- learned: at most ${RETRO_MAX_LEARNED} things learned or realized, only when the evidence shows it; otherwise an empty list.\n\n` +
+		`- learned: at most ${RETRO_MAX_LEARNED} things learned or realized, only when the evidence shows it; otherwise an empty list.\n` +
+		`- next: at most ${RETRO_MAX_NEXT} things to pick up next: unfinished work, follow-ups, or plans the evidence states; otherwise an empty list.\n\n` +
 		`Rules:\n` +
 		`- Every item, including the headline and each story sentence, cites the evidence it rests on by id, e.g. "e3".\n` +
 		`- No speculation, no advice, no feelings or facts the evidence does not show.\n` +
 		`- ${voice}\n` +
 		`- If nothing notable happened, return empty lists and omit the headline.\n` +
 		`- Reply with JSON only, no prose: {"headline": {"text": "...", "evidence": ["e1"]}, "story": [{"text": "...", "evidence": ["e1"]}], ` +
-		`"highlights": [{"text": "...", "evidence": ["e1", "e2"]}], "learned": [{"text": "...", "evidence": ["e2"]}]}\n\n` +
+		`"highlights": [{"text": "...", "evidence": ["e1", "e2"]}], "learned": [{"text": "...", "evidence": ["e2"]}], ` +
+		`"next": [{"text": "...", "evidence": ["e3"]}]}\n\n` +
 		`Evidence:\n\n${lines.join("\n\n")}`
 	);
 }
@@ -144,11 +162,13 @@ export function parseRetroSummary(text: string, validRefs: ReadonlySet<string>):
 	const story = citedList(field(parsed, "story"), RETRO_MAX_STORY_SENTENCES, validRefs, tally);
 	const highlights = citedList(field(parsed, "highlights"), RETRO_MAX_HIGHLIGHTS, validRefs, tally);
 	const learned = citedList(field(parsed, "learned"), RETRO_MAX_LEARNED, validRefs, tally);
+	const next = citedList(field(parsed, "next"), RETRO_MAX_NEXT, validRefs, tally);
 	return {
 		...(headline === undefined ? {} : { headline }),
 		story,
 		highlights,
 		learned,
+		next,
 		droppedCitations: tally.droppedCitations,
 		droppedHighlights: tally.droppedHighlights,
 	};

@@ -39,6 +39,7 @@ import {
 	retroRepoFile,
 	splitRetroPeriods,
 	summarizeRetroPeriod,
+	todayRange,
 	type VelogPostRequest,
 	type VelogPostResult,
 } from "../../retro/index.ts";
@@ -55,7 +56,7 @@ import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
 export const RETRO_USAGE =
-	"Usage: autorag retro (--since ISO --until ISO | --last week|month) [--by month|week] [--lang auto|ko|en] [--output FILE | --output-dir DIR] [--publish velog|github [--public]]";
+	"Usage: autorag retro (--since ISO --until ISO | --today | --last day|week|month) [--by month|week|day] [--lang auto|ko|en] [--output FILE | --output-dir DIR] [--publish velog|github [--public]]";
 
 const RETRO_SUMMARY_MAX_TOKENS = 2048;
 
@@ -188,6 +189,13 @@ function stringFlag(value: string | boolean | undefined): string | undefined {
 }
 
 function parseRange(ctx: CommandContext, nowMs: number): RetroRange {
+	if (ctx.flags.today === true) {
+		if (ctx.flags.since !== undefined || ctx.flags.until !== undefined || ctx.flags.last !== undefined) {
+			throw new RetroUsageError(`--today cannot be combined with --since, --until, or --last.\n${RETRO_USAGE}`);
+		}
+		const granularity = ctx.flags.by === undefined ? "day" : parseRetroGranularity(ctx.flags.by);
+		return { ...todayRange(nowMs), granularity };
+	}
 	const last = ctx.flags.last;
 	if (last !== undefined) {
 		if (ctx.flags.since !== undefined || ctx.flags.until !== undefined) {
@@ -200,7 +208,7 @@ function parseRange(ctx: CommandContext, nowMs: number): RetroRange {
 	const window = parseTimeWindow({ since: stringFlag(ctx.flags.since), until: stringFlag(ctx.flags.until) });
 	if (window?.since === undefined || window.until === undefined) {
 		throw new RetroUsageError(
-			`Give --since and --until (e.g. --since 2026-01-01 --until 2027-01-01) or --last week|month.\n${RETRO_USAGE}`,
+			`Give --since and --until (e.g. --since 2026-01-01 --until 2027-01-01), --today, or --last day|week|month.\n${RETRO_USAGE}`,
 		);
 	}
 	return { since: window.since, until: window.until, granularity: parseRetroGranularity(ctx.flags.by) };

@@ -1,6 +1,6 @@
-export type RetroGranularity = "month" | "week";
+export type RetroGranularity = "month" | "week" | "day";
 
-export const RETRO_GRANULARITIES: readonly RetroGranularity[] = ["month", "week"];
+export const RETRO_GRANULARITIES: readonly RetroGranularity[] = ["month", "week", "day"];
 
 export const RETRO_MAX_PERIODS = 60;
 
@@ -52,11 +52,30 @@ function nextWeekStart(timeMs: number): number {
 	return new Date(date.getFullYear(), date.getMonth(), date.getDate() - daysSinceMonday + 7).getTime();
 }
 
+function nextDayStart(timeMs: number): number {
+	const date = new Date(timeMs);
+	return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
+}
+
+function startOfDay(timeMs: number): number {
+	const date = new Date(timeMs);
+	return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+export function isSingleDay(since: number, until: number): boolean {
+	return startOfDay(since) === since && nextDayStart(since) === until;
+}
+
+export function todayRange(nowMs: number): { since: number; until: number } {
+	const since = startOfDay(nowMs);
+	return { since, until: nextDayStart(since) };
+}
+
 export function splitRetroPeriods(since: number, until: number, granularity: RetroGranularity): RetroPeriod[] {
 	if (!(since < until)) {
 		throw new RetroPeriodError("The retrospective range is empty: --since must be before --until.");
 	}
-	const next = granularity === "month" ? nextMonthStart : nextWeekStart;
+	const next = granularity === "month" ? nextMonthStart : granularity === "week" ? nextWeekStart : nextDayStart;
 	const label = granularity === "month" ? monthLabel : localDateLabel;
 	const periods: RetroPeriod[] = [];
 	let start = since;
@@ -75,6 +94,10 @@ export function splitRetroPeriods(since: number, until: number, granularity: Ret
 
 export function lastCompletedRange(granularity: RetroGranularity, nowMs: number): { since: number; until: number } {
 	const now = new Date(nowMs);
+	if (granularity === "day") {
+		const until = startOfDay(nowMs);
+		return { since: new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime(), until };
+	}
 	if (granularity === "month") {
 		return {
 			since: new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime(),

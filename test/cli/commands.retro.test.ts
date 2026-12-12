@@ -102,8 +102,23 @@ describe("runRetro", () => {
 	});
 
 	it("exits 2 for an invalid --by value", async () => {
-		const { ctx } = context({ since: "2026-01-01", until: "2026-03-01", by: "day" });
+		const { ctx } = context({ since: "2026-01-01", until: "2026-03-01", by: "year" });
 		expect(await runRetro(ctx, deps())).toBe(2);
+	});
+
+	it("resolves --today and --last day to single days and rejects --today with a range", async () => {
+		const now = () => local(2026, 1, 10) + 18 * 3_600_000;
+		const today = context({ today: true, json: true, "evidence-only": true });
+		expect(await runRetro(today.ctx, { ...deps(), now })).toBe(0);
+		const report = JSON.parse(today.stdout.join("\n"));
+		expect([report.since, report.until, report.granularity]).toEqual(["2026-01-10", "2026-01-11", "day"]);
+
+		const yesterday = context({ last: "day", json: true, "evidence-only": true });
+		expect(await runRetro(yesterday.ctx, { ...deps(), now })).toBe(0);
+		expect(JSON.parse(yesterday.stdout.join("\n")).since).toBe("2026-01-09");
+
+		expect(await runRetro(context({ today: true, since: "2026-01-01" }).ctx, { ...deps(), now })).toBe(2);
+		expect(await runRetro(context({ today: true, last: "week" }).ctx, { ...deps(), now })).toBe(2);
 	});
 
 	it("exits 2 when the index has not been refreshed", async () => {

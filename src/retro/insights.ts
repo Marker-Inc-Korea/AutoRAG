@@ -9,7 +9,7 @@ export interface RetroSourceBar extends RetroBar {
 	readonly kind: string;
 }
 
-export type RetroTimeUnit = "day" | "week" | "period";
+export type RetroTimeUnit = "hour" | "day" | "week" | "period";
 
 export interface RetroTimeBar extends RetroBar {
 	readonly unit: RetroTimeUnit;
@@ -22,6 +22,8 @@ export const RETRO_DOMINANT_SHARE = 0.6;
 export const RETRO_RARE_NOTES_SHARE = 0.25;
 
 export const RETRO_QUIET_SHARE_OF_PEAK = 0.15;
+
+export const RETRO_INSIGHT_HOUR_BLOCK = 3;
 
 const CHAT_KINDS = new Set(["kakao", "slack", "telegram", "discord", "whatsapp"]);
 const NOTE_KINDS = new Set(["notion", "obsidian", "files"]);
@@ -72,16 +74,18 @@ function quietPhrase(bars: readonly RetroTimeBar[], quiet: readonly number[], la
 	const count = quiet.length;
 	if (language === "ko") {
 		const amount =
-			unit === "week"
-				? count === 1
-					? "한 주"
-					: `${count}주`
-				: unit === "day"
-					? (KO_DAY_COUNTS[count] ?? `${count}일`)
-					: `${count}개 기간`;
+			unit === "hour"
+				? `${count}시간`
+				: unit === "week"
+					? count === 1
+						? "한 주"
+						: `${count}주`
+					: unit === "day"
+						? (KO_DAY_COUNTS[count] ?? `${count}일`)
+						: `${count}개 기간`;
 		return `${middle ? "중간 " : ""}${amount}${hasFinalConsonant(amount) ? "은" : "는"} 조용했고`;
 	}
-	const noun = unit === "week" ? "week" : unit === "day" ? "day" : "period";
+	const noun = unit === "hour" ? "hour" : unit === "week" ? "week" : unit === "day" ? "day" : "period";
 	const amount = `${count} ${noun}${count === 1 ? "" : "s"}`;
 	return `${middle ? "The middle " : ""}${middle ? amount : amount.charAt(0).toUpperCase() + amount.slice(1)} ${count === 1 ? "was" : "were"} quiet`;
 }
@@ -95,6 +99,11 @@ function peakPhrase(
 	const bar = bars[index];
 	if (bar === undefined) return "";
 	const ko = language === "ko";
+	if (bar.unit === "hour") {
+		const from = new Date(bar.startMs).getHours();
+		const to = from + RETRO_INSIGHT_HOUR_BLOCK;
+		return ko ? `${from}~${to}시 사이에` : `between ${from}:00 and ${to}:00`;
+	}
 	if (bar.unit === "day") return ko ? `${shortDay(bar.startMs, language)}에` : shortDay(bar.startMs, language);
 	if (bar.unit === "period") return ko ? `${bar.label}에` : bar.label;
 	const first = index === 0;
@@ -120,6 +129,15 @@ function peakPhrase(
 	return `week ${index + 1}`;
 }
 
+function hourInsight(bars: readonly RetroTimeBar[], peakIndex: number, language: RetroLanguage): string {
+	const first = new Date(bars[0]?.startMs ?? 0).getHours();
+	const last = new Date(bars.at(-1)?.startMs ?? 0).getHours() + RETRO_INSIGHT_HOUR_BLOCK;
+	const where = peakPhrase(bars, peakIndex, false, language);
+	return language === "ko"
+		? `${first}시부터 ${last}시까지 기록이 이어졌고, ${where} 가장 많이 기록했다.`
+		: `Records ran from ${first}:00 to ${last}:00, and the busiest stretch was ${where}.`;
+}
+
 export function timeInsight(
 	bars: readonly RetroTimeBar[],
 	wholeMonth: boolean,
@@ -129,6 +147,7 @@ export function timeInsight(
 	const peak = Math.max(...bars.map((bar) => bar.count));
 	if (peak === 0) return undefined;
 	const peakIndex = bars.findIndex((bar) => bar.count === peak);
+	if (bars[0]?.unit === "hour") return hourInsight(bars, peakIndex, language);
 	const quiet = peak > 1 ? quietIndexes(bars, peak) : [];
 	const where = peakPhrase(bars, peakIndex, wholeMonth, language);
 	if (language === "ko") {

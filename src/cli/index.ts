@@ -37,6 +37,7 @@ const BOOLEAN_FLAGS = new Set([
 	"sync-hister",
 	"evidence-only",
 	"public",
+	"today",
 	"no-progressive",
 	"background-upgrade",
 	"mirrors",

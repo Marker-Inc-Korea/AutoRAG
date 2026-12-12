@@ -43,9 +43,11 @@ export {
 	resolveRetroLanguage,
 	retroStrings,
 	shortDay,
+	shortTime,
 	sourceKind,
 } from "./labels.ts";
 export {
+	isSingleDay,
 	lastCompletedRange,
 	parseRetroGranularity,
 	RETRO_GRANULARITIES,
@@ -55,11 +57,13 @@ export {
 	RetroPeriodError,
 	retroFileName,
 	splitRetroPeriods,
+	todayRange,
 } from "./periods.ts";
 export {
 	type BuildRetroReportInput,
 	buildRetroReport,
 	displayWidth,
+	isDailyReport,
 	type RenderRetroOptions,
 	type RetroAudience,
 	type RetroPost,
@@ -82,6 +86,7 @@ export {
 	parseRetroSummary,
 	RETRO_MAX_HIGHLIGHTS,
 	RETRO_MAX_LEARNED,
+	RETRO_MAX_NEXT,
 	RETRO_MAX_STORY_SENTENCES,
 	type RetroCompleter,
 	type RetroHighlight,
