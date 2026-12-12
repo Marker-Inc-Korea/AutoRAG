@@ -84,10 +84,10 @@ export function createMcpAskHandler(
 	return async (request) => {
 		const env = options.env ?? process.env;
 		const config = resolveConfig({ flags: {}, env });
-		const resolvedModel = await resolveAgentModel(config);
-		const decompositionModel = await resolveQueryDecompositionModel(config);
-		const decisionSllm = await resolveSllmDecisionModel(config);
-		const baseOptions = buildAgentOptions(config);
+		const resolvedModel = await resolveAgentModel(config, { env });
+		const decompositionModel = await resolveQueryDecompositionModel(config, { env });
+		const decisionSllm = await resolveSllmDecisionModel(config, { env });
+		const baseOptions = buildAgentOptions(config, undefined, env);
 		const agentOptions: AutoRAGAgentOptions = {
 			...baseOptions,
 			model: resolvedModel.model,

@@ -51,7 +51,7 @@ describe("retro model credentials", () => {
 		const storedError = `token refresh failed: HTTP 401 reading ${join(root, "auth.json")}`;
 		vi.spyOn(pi, "getAuth").mockRejectedValue(new Error(storedError));
 
-		const resolved = await resolveAgentModelDetailed(config(), { runtime: pi, agentDir: root, env: {} });
+		const resolved = await resolveAgentModelDetailed(config(), { runtime: pi, agentDir: root });
 
 		expect(resolved.role.auth).toEqual({ present: false, source: "none", envName: "OPENAI_API_KEY" });
 		expect(resolved.storedAuthError).toBe(storedError);
@@ -68,7 +68,7 @@ describe("retro model credentials", () => {
 		const headers = { authorization: "Bearer stored-token" };
 		vi.spyOn(pi, "getAuth").mockResolvedValue({ auth: { headers } } as Awaited<ReturnType<ModelRuntime["getAuth"]>>);
 
-		const resolved = await resolveAgentModelDetailed(config(), { runtime: pi, agentDir: root, env: {} });
+		const resolved = await resolveAgentModelDetailed(config(), { runtime: pi, agentDir: root });
 		const target = retroModelTarget(resolved);
 
 		expect(resolved.role.auth.source).toBe("pi_auth");

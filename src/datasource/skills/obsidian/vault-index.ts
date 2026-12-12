@@ -160,13 +160,23 @@ export class ObsidianVaultIndex {
 		const workspaceRoot = this.workspaceRoot;
 		if (workspaceRoot === undefined) throw new Error("no workspace is configured to hold the vault index");
 		const workspace = obsidianMinSyncWorkspace(workspaceRoot, this.instanceId);
-		return runWorkspaceQuery(workspace, () => this.queryLocked(mode, query, options, workspaceRoot, workspace), {
-			duringFirstSync: false,
+		const resolved = resolveMinSyncRetrieverPlan({
+			...(this.minSync.embedder === undefined ? {} : { embedder: this.minSync.embedder }),
+			...(this.minSync.sparse === undefined ? {} : { sparse: this.minSync.sparse }),
+			...(this.minSync.bm25 === undefined ? {} : { bm25: this.minSync.bm25 }),
 		});
+		const effectiveMode: MinSyncQueryMode =
+			mode === "sparse" && isBm25OnlyConfig(resolved.embedder, resolved.sparse) ? "bm25" : QUERY_MODES[mode];
+		return runWorkspaceQuery(
+			workspace,
+			() => this.queryLocked(mode, effectiveMode, query, options, workspaceRoot, workspace),
+			{ duringFirstSync: false, signal: options.signal, mode: effectiveMode },
+		);
 	}
 
 	private async queryLocked(
 		mode: ObsidianSearchMode,
+		effectiveMode: MinSyncQueryMode,
 		query: string,
 		options: ObsidianSearchOptions,
 		workspaceRoot: string,
@@ -188,21 +198,15 @@ export class ObsidianVaultIndex {
 			binaryPath,
 			workspacePath: workspace,
 			embedder: this.minSync.embedder,
+			sparse: this.minSync.sparse,
 			maxChunkSize: this.minSync.maxChunkSize,
 		});
 		const staged = loadStagingState(obsidianStagingStatePath(workspaceRoot, this.instanceId));
 		const topK = options.topK ?? DEFAULT_TOP_K;
 		const scope = options.scope?.normalize("NFC");
 		let fetch = scope === undefined ? topK : Math.max(topK * 5, MIN_SCOPED_FETCH);
-		const resolved = resolveMinSyncRetrieverPlan({
-			...(this.minSync.embedder === undefined ? {} : { embedder: this.minSync.embedder }),
-			...(this.minSync.sparse === undefined ? {} : { sparse: this.minSync.sparse }),
-			...(this.minSync.bm25 === undefined ? {} : { bm25: this.minSync.bm25 }),
-		});
-		const effectiveQueryMode: MinSyncQueryMode =
-			mode === "sparse" && isBm25OnlyConfig(resolved.embedder, resolved.sparse) ? "bm25" : QUERY_MODES[mode];
 		for (;;) {
-			const hits = await client.query(query, fetch, effectiveQueryMode, options.signal);
+			const hits = await client.query(query, fetch, effectiveMode, options.signal);
 			const results: RetrievalResult[] = [];
 			for (const hit of hits) {
 				const relativePath = hit.path.startsWith("files/")

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { type Api, InMemoryCredentialStore, type Model, type ProviderHeaders } from "@earendil-works/pi-ai";
-import { findEnvKeys, getEnvApiKey } from "@earendil-works/pi-ai/compat";
+import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AutoRAGAgentOptions, AutoRAGRefreshLimits, AutoRAGRetrievalLimits } from "../agent/agent.ts";
 import type { AudioParseAgentOptions } from "../agent/audio-parse-runtime.ts";
@@ -76,6 +76,16 @@ import {
 	SUPPORTED_RERANK_PROVIDERS,
 } from "../retrieval/rerank.ts";
 import { isSearchProviderId } from "../web/search/types.ts";
+import {
+	getProviderEnvKeys,
+	hasProviderCredentialAsync,
+	hasStoredCredentialForProvider,
+	isEnvironmentOnlyAuth,
+	resolveProviderEnvCredential,
+	selectAvailableProviderChatModel,
+	selectDefaultDecisionBackend,
+	selectProviderCatalogModel,
+} from "./provider-defaults.ts";
 
 export const DEFAULT_CONFIG_FILENAME = "config.json";
 export const LEGACY_CONFIG_FILENAME = "autorag.config.json";
@@ -1528,12 +1538,12 @@ export function normalizeJevConfig(raw: unknown): JevCliConfig {
 	return out;
 }
 
-/**
- * Jev backend used when the config names none (absent section or `{}`): the
- * hosted Dazzi Models plan when the user is signed in, else OpenRouter.
- */
-export function defaultJevBackend(agentDir: string = getAgentDir()): string {
-	return isDazziSignedIn(agentDir) ? "dazzi" : "openrouter";
+export function defaultJevBackend(
+	agentDir: string = getAgentDir(),
+	env: NodeJS.ProcessEnv = process.env,
+	preferredProvider?: string,
+): string {
+	return selectDefaultDecisionBackend(agentDir, env, preferredProvider);
 }
 
 /** The OpenRouter fallback decomposition model, used when not signed in to Dazzi Models. */
@@ -1568,15 +1578,14 @@ export function normalizeQueryDecompositionConfig(raw: unknown): QueryDecomposit
 	return model === undefined ? {} : { model };
 }
 
-/**
- * Map the `jev` config section onto the agent option. An absent section or
- * `{}` uses {@link defaultJevBackend} (Dazzi Models when signed in, else
- * OpenRouter).
- */
-function buildJevAgentOption(raw: JevCliConfig | undefined, agentDir: string | undefined): JevToolOptions {
-	// The sLLM needs its credential resolved; resolveSllmDecisionModel adds it.
+function buildJevAgentOption(
+	raw: JevCliConfig | undefined,
+	agentDir: string | undefined,
+	env: NodeJS.ProcessEnv | undefined,
+	preferredProvider: string | undefined,
+): JevToolOptions {
 	const { sllm: _sllm, fallback: _fallback, ...fields } = normalizeJevConfig(raw ?? {});
-	return { backend: defaultJevBackend(agentDir), ...fields };
+	return { backend: defaultJevBackend(agentDir, env, preferredProvider), ...fields };
 }
 
 /** Validate the `messaging` section; a bad one is a config error that names the field and never echoes a value. */
@@ -2215,7 +2224,11 @@ export function normalizeVisualParseConfig(raw: unknown, path = "visualParse"): 
 	return out;
 }
 
-export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<AutoRAGAgentOptions, "model"> {
+export function buildAgentOptions(
+	config: CliConfig,
+	agentDir?: string,
+	env?: NodeJS.ProcessEnv,
+): Omit<AutoRAGAgentOptions, "model"> {
 	const opts: Record<string, unknown> = {
 		searchPaths: config.searchPaths,
 		languages: config.languages,
@@ -2233,7 +2246,7 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 	}
 	opts.webSearch = buildWebSearchAgentOption(config.webSearch);
 	if (config.messaging !== undefined) opts.messaging = config.messaging;
-	opts.jev = buildJevAgentOption(config.jev, agentDir);
+	opts.jev = buildJevAgentOption(config.jev, agentDir, env, config.model?.provider);
 	opts.permissionMode = config.permissionMode;
 	// The Jev `config` branch edits the very file this process resolved, so the
 	// option is always safe to pass.
@@ -2671,7 +2684,7 @@ async function resolvePiDefaultModel(
 	runtime: ModelRuntime,
 	options: ResolveAgentModelOptions,
 ): Promise<Model<Api> | undefined> {
-	if (process.env.AUTORAG_AUTH_MODE === "environment") return undefined;
+	if (isEnvironmentOnlyAuth(options.env)) return undefined;
 	let provider: string | undefined;
 	let id: string | undefined;
 	try {
@@ -2700,7 +2713,7 @@ async function resolvePiDefaultModel(
  * then apply).
  */
 function resolveDazziDefaultModel(runtime: ModelRuntime, options: ResolveAgentModelOptions): Model<Api> | undefined {
-	if (!isDazziSignedIn(resolveAgentDir(options))) return undefined;
+	if (isEnvironmentOnlyAuth(options.env) || !isDazziSignedIn(resolveAgentDir(options))) return undefined;
 	const catalog = runtime.getModels(DAZZI_PROVIDER_ID) as readonly Model<Api>[];
 	return catalog.find((model) => model.id === DEFAULT_DAZZI_CHAT_MODEL_ID) ?? catalog[0];
 }
@@ -2732,56 +2745,53 @@ function resolveConfiguredEndpointAuth(
 	};
 }
 
-/**
- * Resolve credentials for a catalog/custom model through the pi runtime: the
- * stored `auth.json` credential (including refreshed OAuth) wins, then the
- * provider's environment variables, then an explicit none.
- */
 async function resolveCatalogAuth(
 	runtime: ModelRuntime,
 	model: Model<Api>,
 	env: NodeJS.ProcessEnv,
+	strictEnv = false,
+	agentDir: string = getAgentDir(),
 ): Promise<ResolvedModelAuth> {
 	let storedAuthError: string | undefined;
-	try {
-		const result = await runtime.getAuth(model);
-		if (result !== undefined) {
-			const apiKey = result.auth.apiKey;
-			const headers = result.auth.headers;
-			if (typeof apiKey === "string" && apiKey.length > 0) {
-				return {
-					apiKey,
-					providerApiKeys: { [model.provider]: apiKey },
-					...(headers !== undefined ? { headers } : {}),
-					present: true,
-					source: "pi_auth",
-				};
+	const envOnly = isEnvironmentOnlyAuth(env);
+	if (!envOnly && (!strictEnv || hasStoredCredentialForProvider(model.provider, agentDir, env))) {
+		try {
+			const result = await runtime.getAuth(model);
+			if (result !== undefined) {
+				const apiKey = result.auth.apiKey;
+				const headers = result.auth.headers;
+				if (typeof apiKey === "string" && apiKey.length > 0) {
+					return {
+						apiKey,
+						providerApiKeys: { [model.provider]: apiKey },
+						...(headers !== undefined ? { headers } : {}),
+						present: true,
+						source: "pi_auth",
+					};
+				}
+				return { ...(headers !== undefined ? { headers } : {}), present: true, source: "pi_auth" };
 			}
-			return { ...(headers !== undefined ? { headers } : {}), present: true, source: "pi_auth" };
+		} catch (error) {
+			storedAuthError = error instanceof Error ? error.message : String(error);
 		}
-	} catch (error) {
-		storedAuthError = error instanceof Error ? error.message : String(error);
 	}
 	const withStoredError = (auth: ResolvedModelAuth): ResolvedModelAuth =>
 		storedAuthError === undefined ? auth : { ...auth, storedAuthError };
-	const envKeys = findEnvKeys(model.provider);
-	if (envKeys !== undefined && envKeys.length > 0) {
-		for (const key of envKeys) {
-			const fromOptionEnv = env[key];
-			const fromProcessEnv = process.env[key];
-			if (typeof fromOptionEnv === "string" && fromOptionEnv.length > 0) {
-				return withStoredError({ present: true, source: "catalog", envName: key });
-			}
-			if (typeof fromProcessEnv === "string" && fromProcessEnv.length > 0) {
-				return withStoredError({ present: true, source: "catalog", envName: key });
-			}
-		}
-		return withStoredError({ present: false, source: "none", envName: envKeys[0] });
+	const envCred = resolveProviderEnvCredential(model.provider, env, !strictEnv);
+	if (envCred !== undefined) {
+		return withStoredError({
+			apiKey: envCred.apiKey,
+			providerApiKeys: { [model.provider]: envCred.apiKey },
+			present: true,
+			source: "catalog",
+			envName: envCred.envName,
+		});
 	}
-	if (getEnvApiKey(model.provider) !== undefined) {
+	if (!strictEnv && getEnvApiKey(model.provider) !== undefined) {
 		return withStoredError({ present: true, source: "catalog" });
 	}
-	return withStoredError({ present: false, source: "none", envName: providerApiKeyEnvName(model.provider) });
+	const fallbackEnvName = getProviderEnvKeys(model.provider)[0] ?? providerApiKeyEnvName(model.provider);
+	return withStoredError({ present: false, source: "none", envName: fallbackEnvName });
 }
 
 async function resolveAgentModelCore(
@@ -2789,12 +2799,13 @@ async function resolveAgentModelCore(
 	options: ResolveAgentModelOptions = {},
 ): Promise<AgentModelCore> {
 	const env = options.env ?? process.env;
-	const runtime = options.runtime ?? (await getModelRuntime(resolveAgentDir(options)));
+	const strictEnv = options.env !== undefined;
+	const agentDir = resolveAgentDir(options);
+	const runtime = options.runtime ?? (await getModelRuntime(agentDir));
 	const modelRef = config.model;
-	await refreshDazziCatalogIfMissing(runtime, modelRef, resolveAgentDir(options));
+	await refreshDazziCatalogIfMissing(runtime, modelRef, agentDir);
 	await refreshOpenRouterCatalogIfMissing(runtime, modelRef);
 
-	// 1. Explicit OpenAI-compatible endpoint in config wins over pi credentials.
 	if (modelRef !== undefined && isConfiguredEndpoint(modelRef)) {
 		const catalogModel = resolveRuntimeCatalogModel(runtime, modelRef);
 		const model = catalogModel ?? buildModelFromConfiguredEndpoint(modelRef);
@@ -2806,11 +2817,10 @@ async function resolveAgentModelCore(
 			catalog: catalogModel !== undefined,
 			local: undefined,
 			env,
-			auth: resolveConfiguredEndpointAuth(modelRef, model, env, resolveAgentDir(options)),
+			auth: resolveConfiguredEndpointAuth(modelRef, model, env, agentDir),
 		};
 	}
 
-	// 2. Config model id resolves against the pi runtime catalog.
 	const registered = resolveBuiltInModel(runtime, modelRef);
 	if (registered !== undefined) {
 		return {
@@ -2821,12 +2831,10 @@ async function resolveAgentModelCore(
 			catalog: true,
 			local: undefined,
 			env,
-			auth: await resolveCatalogAuth(runtime, registered, env),
+			auth: await resolveCatalogAuth(runtime, registered, env, strictEnv, agentDir),
 		};
 	}
 
-	// 3. No model configured: prefer a pi-selected usable model, then the hosted
-	// Dazzi Models default when signed in, then the local default runtime.
 	if (modelRef === undefined) {
 		const piDefault = await resolvePiDefaultModel(runtime, options);
 		if (piDefault !== undefined) {
@@ -2838,7 +2846,7 @@ async function resolveAgentModelCore(
 				catalog: true,
 				local: undefined,
 				env,
-				auth: await resolveCatalogAuth(runtime, piDefault, env),
+				auth: await resolveCatalogAuth(runtime, piDefault, env, strictEnv, agentDir),
 			};
 		}
 		const dazziDefault = resolveDazziDefaultModel(runtime, options);
@@ -2851,16 +2859,26 @@ async function resolveAgentModelCore(
 				catalog: true,
 				local: undefined,
 				env,
-				auth: await resolveCatalogAuth(runtime, dazziDefault, env),
+				auth: await resolveCatalogAuth(runtime, dazziDefault, env, strictEnv, agentDir),
+			};
+		}
+		const providerDefault = await selectAvailableProviderChatModel(runtime, env, agentDir, strictEnv);
+		if (providerDefault !== undefined) {
+			return {
+				model: providerDefault,
+				modelRef,
+				fromLocal: false,
+				configuredEndpoint: false,
+				catalog: true,
+				local: undefined,
+				env,
+				auth: await resolveCatalogAuth(runtime, providerDefault, env, strictEnv, agentDir),
 			};
 		}
 		let local: LocalAutoRAGModel;
 		try {
 			local = loadLocalAutoRAGModel(localFallbackOptions(options, undefined));
 		} catch (error) {
-			// The local Codex runtime is only a last-resort fallback; when it is
-			// absent or incomplete, tell a first-run user how to pick a model
-			// instead of surfacing a bare ENOENT for ~/.codex/config.toml.
 			throw new ConfigError(noModelConfiguredMessage(error));
 		}
 		return {
@@ -2875,7 +2893,6 @@ async function resolveAgentModelCore(
 		};
 	}
 
-	// 4. Config names a provider outside the catalog: a local runtime may supply it.
 	const local = loadLocalAutoRAGModel(localFallbackOptions(options, modelRef.id));
 	const fromLocal = modelRef.provider === local.provider;
 	const model = fromLocal ? (local.model as Model<Api>) : resolveRegisteredModel(runtime, modelRef);
@@ -2887,7 +2904,7 @@ async function resolveAgentModelCore(
 		catalog: !fromLocal,
 		local: fromLocal ? local : undefined,
 		env,
-		auth: fromLocal ? localRuntimeAuth(local) : await resolveCatalogAuth(runtime, model, env),
+		auth: fromLocal ? localRuntimeAuth(local) : await resolveCatalogAuth(runtime, model, env, strictEnv, agentDir),
 	};
 }
 
@@ -2915,10 +2932,15 @@ export async function resolveTuiAgentModel(
 ): Promise<ResolvedAgentModel | undefined> {
 	if (config.model !== undefined) return resolveAgentModel(config, options);
 	const env = options.env ?? process.env;
-	const runtime = options.runtime ?? (await getModelRuntime(resolveAgentDir(options)));
-	const model = (await resolvePiDefaultModel(runtime, options)) ?? resolveDazziDefaultModel(runtime, options);
+	const strictEnv = options.env !== undefined;
+	const agentDir = resolveAgentDir(options);
+	const runtime = options.runtime ?? (await getModelRuntime(agentDir));
+	const model =
+		(await resolvePiDefaultModel(runtime, options)) ??
+		resolveDazziDefaultModel(runtime, options) ??
+		(await selectAvailableProviderChatModel(runtime, env, agentDir, strictEnv));
 	if (model === undefined) return undefined;
-	const auth = await resolveCatalogAuth(runtime, model, env);
+	const auth = await resolveCatalogAuth(runtime, model, env, strictEnv, agentDir);
 	return {
 		model,
 		...(auth.apiKey !== undefined ? { apiKey: auth.apiKey } : {}),
@@ -2948,40 +2970,88 @@ export async function validateAgentConfigFile(
 	}
 }
 
-/**
- * Resolve the question-decomposition model and its credential through the same
- * chain as the agent model. An absent section or `{}` uses
- * {@link defaultQueryDecompositionModel}; `queryDecomposition: false`
- * returns undefined so the agent's own model decomposes.
- */
+async function resolveSessionAuxiliaryModel(
+	config: CliConfig,
+	options: ResolveAgentModelOptions,
+	fallbackToSessionModel: boolean,
+): Promise<DecompositionModel | undefined> {
+	const env = options.env ?? process.env;
+	const strictEnv = options.env !== undefined;
+	const agentDir = resolveAgentDir(options);
+	const runtime = options.runtime ?? (await getModelRuntime(agentDir));
+	if (hasStoredCredentialForProvider(DAZZI_PROVIDER_ID, agentDir, env)) {
+		const resolved = await resolveAgentModel(
+			{ ...config, model: { provider: DAZZI_PROVIDER_ID, id: DEFAULT_DAZZI_QUERY_DECOMPOSITION_MODEL_ID } },
+			{ ...options, runtime },
+		);
+		const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
+		return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	}
+	if (await hasProviderCredentialAsync(OPENROUTER_PROVIDER_ID, runtime, env, agentDir, strictEnv)) {
+		const resolved = await resolveAgentModel(
+			{ ...config, model: { ...OPENROUTER_QUERY_DECOMPOSITION_MODEL } },
+			{ ...options, runtime },
+		);
+		const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
+		return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	}
+	let core: AgentModelCore | undefined;
+	try {
+		core = await resolveAgentModelCore(config, { ...options, runtime });
+	} catch {
+		core = undefined;
+	}
+	if (core !== undefined && (core.auth.present || core.configuredEndpoint)) {
+		if (!core.configuredEndpoint && !core.fromLocal) {
+			const fast = selectProviderCatalogModel(runtime, core.model.provider, "fast");
+			if (fast !== undefined) {
+				const fastAuth = await resolveCatalogAuth(runtime, fast, env, strictEnv, agentDir);
+				const apiKey =
+					fastAuth.apiKey ??
+					fastAuth.providerApiKeys?.[fast.provider] ??
+					core.auth.apiKey ??
+					core.auth.providerApiKeys?.[fast.provider];
+				return { model: fast, ...(apiKey !== undefined ? { apiKey } : {}) };
+			}
+		}
+		if (!fallbackToSessionModel) return undefined;
+		const apiKey = core.auth.apiKey ?? core.auth.providerApiKeys?.[core.model.provider];
+		return { model: core.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	}
+	const resolved = await resolveAgentModel(
+		{ ...config, model: { ...OPENROUTER_QUERY_DECOMPOSITION_MODEL } },
+		{ ...options, runtime },
+	);
+	const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
+	return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+}
+
 export async function resolveQueryDecompositionModel(
 	config: CliConfig,
 	options: ResolveAgentModelOptions = {},
 ): Promise<DecompositionModel | undefined> {
 	if (config.queryDecomposition === false) return undefined;
-	const reference = config.queryDecomposition?.model ?? defaultQueryDecompositionModel(resolveAgentDir(options));
-	const resolved = await resolveAgentModel({ ...config, model: reference }, options);
-	const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
-	return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	if (config.queryDecomposition?.model !== undefined) {
+		const resolved = await resolveAgentModel({ ...config, model: config.queryDecomposition.model }, options);
+		const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
+		return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	}
+	return resolveSessionAuxiliaryModel(config, options, false);
 }
 
-/**
- * Resolve the sLLM and its credential through the same chain as the agent model. `jev.sllm.model` names it;
- * absent, it is the question-decomposition model (its configured one, else {@link defaultQueryDecompositionModel}).
- * It decides in Jev's place when `jev.backend` is `sllm`, and otherwise is Jev's fallback; `jev.fallback: false`
- * returns undefined for the fallback, so a session without Jev fails.
- */
 export async function resolveSllmDecisionModel(
 	config: CliConfig,
 	options: ResolveAgentModelOptions = {},
 ): Promise<SllmDecisionModel | undefined> {
 	if (config.jev?.backend !== SLLM_BACKEND && config.jev?.fallback === false) return undefined;
-	const decomposition = config.queryDecomposition === false ? undefined : config.queryDecomposition?.model;
-	const reference =
-		config.jev?.sllm?.model ?? decomposition ?? defaultQueryDecompositionModel(resolveAgentDir(options));
-	const resolved = await resolveAgentModel({ ...config, model: reference }, options);
-	const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
-	return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	const explicit =
+		config.jev?.sllm?.model ?? (config.queryDecomposition === false ? undefined : config.queryDecomposition?.model);
+	if (explicit !== undefined) {
+		const resolved = await resolveAgentModel({ ...config, model: explicit }, options);
+		const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
+		return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	}
+	return resolveSessionAuxiliaryModel(config, options, true);
 }
 
 function providerApiKeyEnvName(provider: string): string {
@@ -3114,10 +3184,8 @@ export function writeDefaultConfig(
 	}
 	// Reranking is opt-in and sends text to a remote model, so a new config carries no `rerank` block.
 	if (partial.rerank !== undefined) full.rerank = partial.rerank;
-	// Jev routing and question decomposition are on by default; new configs
-	// spell the defaults out so they are visible and editable.
-	full.jev = partial.jev ?? { backend: defaultJevBackend() };
-	full.queryDecomposition = partial.queryDecomposition ?? { model: defaultQueryDecompositionModel() };
+	if (partial.jev !== undefined) full.jev = partial.jev;
+	if (partial.queryDecomposition !== undefined) full.queryDecomposition = partial.queryDecomposition;
 	mkdirSync(dirname(path), { recursive: true });
 	const contents = `${JSON.stringify(full, null, 2)}\n`;
 	const lock = acquireConfigWriteLock(path);

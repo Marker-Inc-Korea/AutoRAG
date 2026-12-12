@@ -1,17 +1,21 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveEmbeddingPrefixes } from "../embedding/prefixes.ts";
 import {
 	configuredEmbedderId,
 	configuredMaxChunkSize,
+	configuredSparseId,
 	configuredVectorDimension,
 	DEFAULT_MINSYNC_EMBEDDER_ID,
 	defaultNativeEmbedderDimension,
 	isNativeEmbedderId,
+	isSparseDisabled,
 	isSparseOnlyEmbedder,
 	type MinSyncEmbeddingIdentity,
 	minSyncConfigPath,
 	minSyncEmbeddingIdentityPath,
+	NONE_SPARSE_ID,
 	rewriteEmbedderConfig,
 	SPARSE_ONLY_EMBEDDER_ID,
 	stripNativeEmbedderPrefix,
@@ -48,6 +52,8 @@ export interface MinSyncClientOptions {
 export type MinSyncQueryMode = "vector" | "sparse" | "bm25" | "hybrid";
 
 const API_KEY_ENV_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const DEFAULT_QUERY_TIMEOUT_MS = 5 * 60_000;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 const MINSYNC_LOCK_HELD_EXIT_CODE = 3;
 
@@ -189,10 +195,56 @@ export class MinSyncClient {
 			}
 		}
 		const spawnOptions = signal === undefined ? {} : { signal };
-		const initialized = existsSync(minSyncConfigPath(this.workspacePath));
+		const configPath = minSyncConfigPath(this.workspacePath);
+		const initialized = existsSync(configPath);
 		const sparseOnly = isSparseOnlyEmbedder(this.embedder);
 		const modeSwitched =
 			initialized && (configuredEmbedderId(this.workspacePath) === SPARSE_ONLY_EMBEDDER_ID) !== sparseOnly;
+		const sparseSwitched =
+			initialized && (configuredSparseId(this.workspacePath) === NONE_SPARSE_ID) !== isSparseDisabled(this.sparse);
+		const preSwitchConfig = initialized ? readConfigSnapshot(configPath) : undefined;
+
+		if (modeSwitched && !sparseOnly && preSwitchConfig !== undefined) {
+			const probeDir = mkdtempSync(join(tmpdir(), "autorag-minsync-preflight-"));
+			let preflight: ProcessResult;
+			try {
+				mkdirSync(join(probeDir, ".minsync"), { recursive: true });
+				writeFileSync(minSyncConfigPath(probeDir), preSwitchConfig);
+				rewriteEmbedderConfig(probeDir, embedder, {
+					...(this.maxChunkSize === undefined ? {} : { maxChunkSize: this.maxChunkSize }),
+					...(this.maxFileBytes === undefined ? {} : { maxFileBytes: this.maxFileBytes }),
+					...(this.sparse === undefined ? {} : { sparse: this.sparse }),
+					...(this.bm25 === undefined ? {} : { bm25: this.bm25 }),
+				});
+				preflight = await spawnProcess(this.binaryPath, ["check", "--format", "json"], probeDir, {
+					...spawnOptions,
+					env: this.childEnv(),
+				});
+			} finally {
+				rmSync(probeDir, { recursive: true, force: true });
+			}
+			const preflightFailure = readCheckFailure(preflight.stdout, preflight.code);
+			if (preflightFailure || !preflight.ok) {
+				const reason = preflightFailure ?? "check-failed";
+				const isEmbedder =
+					preflight.code === MINSYNC_EMBEDDER_UNHEALTHY_EXIT_CODE ||
+					(preflightFailure?.includes("embedder") ?? false);
+				const stderrMessage = preflight.stderr ? preflight.stderr.trim() : undefined;
+				return {
+					ok: false,
+					synced: 0,
+					workspacePath: this.workspacePath,
+					reason: isEmbedder ? `${reason}: embedder unavailable` : reason,
+					diagnostic: {
+						code: isEmbedder ? "embedder-unavailable" : "sync-failed",
+						message:
+							stderrMessage ||
+							(isEmbedder ? "MinSync embedder check failed." : `MinSync check failed: ${reason}`),
+						retryable: true,
+					},
+				};
+			}
+		}
 
 		if (!initialized || modeSwitched) {
 			const initArgs = ["init", "--format", "json"];
@@ -201,7 +253,8 @@ export class MinSyncClient {
 				initArgs.push("--embedder", this.embedder.id);
 			}
 			const init = await this.spawn(initArgs, spawnOptions);
-			if (!init.ok || !existsSync(minSyncConfigPath(this.workspacePath))) {
+			if (!init.ok || !existsSync(configPath)) {
+				if (preSwitchConfig !== undefined) writeFileSync(configPath, preSwitchConfig);
 				if (isWindowsDllNotFoundExitCode(init.code)) {
 					throw minSyncWindowsRuntimeMissingError(init.stderr.trim() || undefined);
 				}
@@ -221,7 +274,6 @@ export class MinSyncClient {
 			this.maxChunkSize !== undefined && configuredMaxChunkSize(this.workspacePath) !== this.maxChunkSize;
 		const dimensionChanged =
 			embedder.dimension !== undefined && configuredVectorDimension(this.workspacePath) !== embedder.dimension;
-		const configPath = minSyncConfigPath(this.workspacePath);
 		const originalConfig = readConfigSnapshot(configPath);
 		const configRewritten = rewriteEmbedderConfig(this.workspacePath, embedder, {
 			...(this.maxChunkSize === undefined ? {} : { maxChunkSize: this.maxChunkSize }),
@@ -230,11 +282,13 @@ export class MinSyncClient {
 			...(this.bm25 === undefined ? {} : { bm25: this.bm25 }),
 		});
 		const restoreConfig = () => {
-			if (configRewritten && originalConfig !== undefined) writeFileSync(configPath, originalConfig);
+			if (configRewritten && originalConfig !== undefined) {
+				writeFileSync(configPath, originalConfig);
+			}
 		};
 		try {
 			return await this.checkAndSync(
-				force || modeSwitched || chunkSizeChanged || dimensionChanged,
+				force || modeSwitched || sparseSwitched || chunkSizeChanged || dimensionChanged,
 				signal,
 				effective,
 				restoreConfig,
@@ -362,11 +416,7 @@ export class MinSyncClient {
 		signal?: AbortSignal,
 	): Promise<readonly MinSyncQueryHit[]> {
 		if (!existsSync(this.binaryPath)) throw minSyncBinaryMissingError();
-		const result = await this.spawn(["query", "--format", "json", "--mode", mode, "-k", String(topK), text], {
-			...(signal === undefined ? {} : { signal }),
-		});
-		if (!result.ok) throw new MinSyncQueryError(result.code, result.stderr);
-		return parseQueryHits(result.stdout);
+		return this.runQuery(["query", "--format", "json", "--mode", mode, "-k", String(topK), text], signal);
 	}
 
 	async queryWithRetrievers(
@@ -381,8 +431,21 @@ export class MinSyncClient {
 		if (retrievers.sparse !== undefined) args.push(retrievers.sparse ? "--sparse" : "--sparse=false");
 		if (retrievers.bm25 !== undefined) args.push(retrievers.bm25 ? "--bm25" : "--bm25=false");
 		args.push(text);
+		return this.runQuery(args, signal);
+	}
+
+	private async runQuery(
+		args: readonly string[],
+		signal: AbortSignal | undefined,
+	): Promise<readonly MinSyncQueryHit[]> {
+		const configuredTimeout = Math.max(
+			DEFAULT_QUERY_TIMEOUT_MS,
+			this.embedder?.timeoutMs ?? 0,
+			this.sparse?.timeoutMs ?? 0,
+		);
 		const result = await this.spawn(args, {
 			...(signal === undefined ? {} : { signal }),
+			timeoutMs: Math.min(configuredTimeout, MAX_TIMER_DELAY_MS),
 		});
 		if (!result.ok) throw new MinSyncQueryError(result.code, result.stderr);
 		return parseQueryHits(result.stdout);

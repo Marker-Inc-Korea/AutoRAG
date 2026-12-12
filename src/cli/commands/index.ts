@@ -7,7 +7,7 @@ import { PARSED_MIRROR_SUBDIR, refreshReadinessPath } from "../../mirror/paths.t
 import { buildAgentOptions, type CliConfig, resolveConfig } from "../config.ts";
 import { renderError, renderIndex } from "../output.ts";
 import { abortOnSignal, SIGNAL_EXIT_CODES } from "../signal-abort.ts";
-import { parseMethodFlag } from "./refresh.ts";
+import { buildProgressiveRefreshOptions, parseMethodFlag, spawnBackgroundMinSyncUpgrade } from "./refresh.ts";
 import type { CommandContext } from "./types.ts";
 
 const ALL_RESET_TARGETS = [PARSED_MIRROR_SUBDIR, MINSYNC_SUBDIR] as const;
@@ -86,10 +86,11 @@ export async function runIndex(ctx: CommandContext): Promise<number> {
 	let rebuilt: AutoRAGRefreshResult;
 	try {
 		const agent = new AutoRAGAgent(buildAgentOptions(config));
-		rebuilt = await agent.refresh(true, {
-			...(refreshMethods ? { methods: refreshMethods } : {}),
-			signal: stop.signal,
-		});
+		const { options, backgroundUpgrade } = buildProgressiveRefreshOptions(ctx, stop.signal, refreshMethods);
+		rebuilt = await agent.refresh(true, options);
+		if (backgroundUpgrade && rebuilt.pendingUpgradeTier !== undefined) {
+			spawnBackgroundMinSyncUpgrade(ctx, config.workspacePath);
+		}
 	} catch (error) {
 		ctx.stderr(renderError(error, { json: ctx.json }));
 		return stop.received === undefined ? 1 : SIGNAL_EXIT_CODES[stop.received];
