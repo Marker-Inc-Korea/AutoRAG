@@ -1,0 +1,21 @@
+[project]
+name = "rag-with-autorag"
+version = "0.1.0"
+description = "Learn RAG step by step with AutoRAG: a bilingual (Korean/English) notebook series"
+requires-python = ">=3.10"
+# Packages the notebooks need. Add one here only when a notebook starts using it,
+# and name it at the top of that notebook.
+dependencies = []
+
+[dependency-groups]
+# Installed by default with `uv run` / `uv sync`: what you need to open and verify the notebooks.
+dev = [
+    "jupyterlab>=4",
+    "nbconvert>=7",
+    "nbclient>=0.10",
+    "nbformat>=5",
+    "ipykernel>=6",
+]
+
+[tool.uv]
+package = false

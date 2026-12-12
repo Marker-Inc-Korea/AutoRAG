@@ -1,0 +1,7 @@
+.venv/
+.autorag-cli/
+.executed/
+.ipynb_checkpoints/
+__pycache__/
+.env.local
+uv.lock
