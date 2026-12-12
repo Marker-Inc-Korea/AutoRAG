@@ -97,6 +97,7 @@ const COMMANDS = [
 	"init",
 	"setup",
 	"refresh",
+	"form",
 	"status",
 	"search",
 	"evidence",
@@ -133,6 +134,7 @@ Commands:
   setup                Probe and configure local runtime and datasources
                        (--search-paths a,b  --workspace DIR  --profile ID  --format json)
   refresh              Refresh every configured index; --method narrows the run
+  form register|check  Track a Markdown submission against a required-field template
   watch                Watch configured roots (or --once for cron/poll tick)
   status               Show corpus freshness and index health
   search <query>       Search and curate documents (requires a configured model)
@@ -256,6 +258,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		case "setup": {
 			const { runSetupCommand } = await import("./commands/setup.ts");
 			return runSetupCommand(ctx);
+		}
+		case "form": {
+			const { runForm } = await import("./commands/form.ts");
+			return runForm(ctx);
 		}
 		case "refresh": {
 			const { runRefresh } = await import("./commands/refresh.ts");
