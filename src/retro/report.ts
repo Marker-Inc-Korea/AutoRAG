@@ -414,24 +414,6 @@ export interface RenderRetroOptions {
 	readonly audience?: RetroAudience;
 }
 
-export interface RetroPost {
-	readonly title: string;
-	readonly body: string;
-	readonly tags: readonly string[];
-	readonly urlSlug: string;
-}
-
-export function retroPost(report: RetroReport): RetroPost {
-	const strings = stringsFor(report);
-	const lastDay = localDateLabel(addDays(report.untilMs, -1));
-	return {
-		title: strings.postTitle(rangeLabel(report.sinceMs, report.untilMs, report.language)),
-		body: renderRetroMarkdown(report, { audience: "blog" }),
-		tags: strings.tags,
-		urlSlug: `retro-${report.since}-to-${lastDay}`,
-	};
-}
-
 export interface RetroRepoFile {
 	readonly path: string;
 	readonly content: string;

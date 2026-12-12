@@ -113,7 +113,6 @@ export function rangeLabel(since: number, until: number, language: RetroLanguage
 export interface RetroStrings {
 	readonly title: (range: string) => string;
 	readonly postTitle: (range: string) => string;
-	readonly tags: readonly string[];
 	readonly headline: string;
 	readonly story: string;
 	readonly timeline: string;
@@ -160,7 +159,6 @@ export function retroStrings(
 			...base,
 			title: (range) => `📝 ${range} 업무일지`,
 			postTitle: (range) => `${range} 업무일지`,
-			tags: ["업무일지"],
 			headline: "오늘 한 줄",
 			story: "오늘 한 일",
 			timeline: "시간순으로",
@@ -171,7 +169,6 @@ export function retroStrings(
 		...base,
 		title: (range) => `📝 Work log · ${range}`,
 		postTitle: (range) => `Work log · ${range}`,
-		tags: ["work-log"],
 		headline: "The day in one line",
 		story: "What I did",
 		timeline: "Through the day",
@@ -184,7 +181,6 @@ function baseStrings(language: RetroLanguage, granularity: RetroGranularity, per
 		return {
 			title: (range) => `🗓️ ${range} 회고`,
 			postTitle: (range) => `${range} 회고`,
-			tags: ["회고"],
 			headline: headlineFor(granularity, periods, language),
 			story: "돌아보기",
 			timeline: "날짜별로",
@@ -223,7 +219,6 @@ function baseStrings(language: RetroLanguage, granularity: RetroGranularity, per
 	return {
 		title: (range) => `🗓️ Retrospective · ${range}`,
 		postTitle: (range) => `Retrospective · ${range}`,
-		tags: ["retrospective"],
 		headline: headlineFor(granularity, periods, language),
 		story: "Looking back",
 		timeline: "Day by day",

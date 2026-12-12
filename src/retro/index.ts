@@ -66,7 +66,6 @@ export {
 	isDailyReport,
 	type RenderRetroOptions,
 	type RetroAudience,
-	type RetroPost,
 	type RetroRepoFile,
 	type RetroReport,
 	type RetroReportEvidence,
@@ -74,7 +73,6 @@ export {
 	type RetroTimelineEntry,
 	renderBarChart,
 	renderRetroMarkdown,
-	retroPost,
 	retroRepoFile,
 	retroShortTitle,
 	sourceBars,
@@ -93,14 +91,3 @@ export {
 	type RetroPeriodSummary,
 	summarizeRetroPeriod,
 } from "./summarize.ts";
-export {
-	publishVelogPost,
-	type VelogCredentials,
-	type VelogFetch,
-	type VelogPostRequest,
-	type VelogPostResult,
-	VelogPublishError,
-	velogCookie,
-	velogPostUrl,
-	velogWritePostBody,
-} from "./velog.ts";

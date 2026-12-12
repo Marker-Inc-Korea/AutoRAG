@@ -1710,18 +1710,6 @@ export function normalizeLtrConfig(raw: unknown, path: string): LtrConfig {
 	return out;
 }
 
-export const DEFAULT_VELOG_ACCESS_TOKEN_ENV = "VELOG_ACCESS_TOKEN";
-
-export const DEFAULT_VELOG_REFRESH_TOKEN_ENV = "VELOG_REFRESH_TOKEN";
-
-export const DEFAULT_VELOG_ENDPOINT = "https://v2.velog.io/graphql";
-
-export interface VelogPublishConfig {
-	accessTokenEnv: string;
-	refreshTokenEnv: string;
-	endpoint: string;
-}
-
 export const DEFAULT_GITHUB_TOKEN_ENV = "GITHUB_TOKEN";
 
 export const DEFAULT_GITHUB_API_BASE = "https://api.github.com";
@@ -1738,11 +1726,10 @@ export interface GitHubPublishConfig {
 }
 
 export interface PublishConfig {
-	velog?: VelogPublishConfig;
 	github?: GitHubPublishConfig;
 }
 
-const PUBLISH_ALLOWLIST = new Set<string>(["velog", "github"]);
+const PUBLISH_ALLOWLIST = new Set<string>(["github"]);
 const GITHUB_ALLOWLIST = new Set<string>(["repo", "branch", "folder", "tokenEnv", "apiBase", "allowPublicRepo"]);
 const GITHUB_REPO_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/u;
 
@@ -1782,7 +1769,6 @@ function normalizeGitHubPublish(raw: unknown, path: string): GitHubPublishConfig
 		apiBase,
 	};
 }
-const VELOG_ALLOWLIST = new Set<string>(["accessTokenEnv", "refreshTokenEnv", "endpoint"]);
 
 function plainObject(raw: unknown, path: string): Record<string, unknown> {
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -1804,32 +1790,7 @@ export function normalizePublishConfig(raw: unknown, path: string): PublishConfi
 	for (const key of Object.keys(record)) {
 		if (!PUBLISH_ALLOWLIST.has(key)) throw new ConfigError(`${path}.${key} is not a recognized field`);
 	}
-	const github =
-		record.github === undefined ? {} : { github: normalizeGitHubPublish(record.github, `${path}.github`) };
-	if (record.velog === undefined) return github;
-	const velog = plainObject(record.velog, `${path}.velog`);
-	for (const key of Object.keys(velog)) {
-		if (!VELOG_ALLOWLIST.has(key)) throw new ConfigError(`${path}.velog.${key} is not a recognized field`);
-	}
-	let endpoint = DEFAULT_VELOG_ENDPOINT;
-	if (velog.endpoint !== undefined) {
-		if (typeof velog.endpoint !== "string" || !/^https:\/\//u.test(velog.endpoint)) {
-			throw new ConfigError(`${path}.velog.endpoint must be an https URL`);
-		}
-		endpoint = velog.endpoint;
-	}
-	return {
-		...github,
-		velog: {
-			accessTokenEnv: envName(velog.accessTokenEnv, DEFAULT_VELOG_ACCESS_TOKEN_ENV, `${path}.velog.accessTokenEnv`),
-			refreshTokenEnv: envName(
-				velog.refreshTokenEnv,
-				DEFAULT_VELOG_REFRESH_TOKEN_ENV,
-				`${path}.velog.refreshTokenEnv`,
-			),
-			endpoint,
-		},
-	};
+	return record.github === undefined ? {} : { github: normalizeGitHubPublish(record.github, `${path}.github`) };
 }
 
 const RERANK_ALLOWLIST = new Set<string>(["enabled", "provider", "model", "apiKeyEnv", "baseUrl", "topN", "timeoutMs"]);

@@ -119,13 +119,10 @@ Opt-in: reranking runs only when `model` is named. A block without a model is tr
 
 ### publish
 
-Opt-in: `autorag retro --publish velog|github` refuses to run unless `publish.velog` or `publish.github` is present, because it sends the retrospective text off the machine. `{ "velog": {} }` turns it on with the defaults. velog has no public API: the post goes through the GraphQL endpoint its web app uses, signed in with the browser login cookies, so it can break if velog changes that endpoint. Posts are private unless `--public` is passed, and the posted body leaves out the source list and coverage notes.
+Opt-in: `autorag retro --publish github` refuses to run unless `publish.github` is present, because it sends the retrospective text off the machine. Files are committed only to private repositories unless `--public` is passed or `github.allowPublicRepo` is `true`, and the committed text leaves out the source list and coverage notes.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `velog.accessTokenEnv` | `string` | `VELOG_ACCESS_TOKEN` | Env var holding the `access_token` cookie (**name only**) |
-| `velog.refreshTokenEnv` | `string` | `VELOG_REFRESH_TOKEN` | Env var holding the `refresh_token` cookie (**name only**), optional |
-| `velog.endpoint` | `https` URL | `https://v2.velog.io/graphql` | GraphQL endpoint |
 | `github.repo` | `"owner/name"` | — (required) | Repository that receives the retrospective files |
 | `github.folder` | `string` | `회고` | Folder inside the repository; each run writes `<folder>/<since>_<short title>.md`, e.g. `회고/2026-11-01_11월-회고.md` |
 | `github.branch` | `string` | repository default branch | Branch to commit to |
