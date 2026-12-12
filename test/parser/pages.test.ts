@@ -153,6 +153,142 @@ describe("alignPages", () => {
 		);
 		expect(pages?.spans).toEqual([{ page: 2, lineStart: 3, lineEnd: 3 }]);
 	});
+
+	it.each(["| A |", "| y |"])("does not move a continuation into a later table (%s)", (firstRow) => {
+		const first = "| A |\n| --- |\n| x |";
+		const last = "## B\n| B |\n| --- |\n| y |\n| z |";
+		const missing = `${firstRow}\n| --- |\n${firstRow === "| A |" ? "| y |\n| z |" : "| z |"}`;
+		const pages = [first, missing, last].map((markdown, i) => ({ page: i + 1, markdown }));
+		expect(alignPages(`${first}\n\n${last}`, pages, "layout")?.spans).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 3 },
+			{ page: 3, lineStart: 5, lineEnd: 9 },
+		]);
+	});
+
+	it("withholds a repeated header when both a continuation and a later verbatim table fit", () => {
+		const header = "| A |\n| --- |";
+		const first = `${header}\n| x |`;
+		const last = `## B\n${header}\n| y |`;
+		const doc = `${first}\n| y |\n\n${last}`;
+		const pages = [first, `${header}\n| y |`, last].map((markdown, i) => ({ page: i + 1, markdown }));
+		expect(alignPages(doc, pages, "layout")?.spans).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 3 },
+			{ page: 3, lineStart: 6, lineEnd: 9 },
+		]);
+	});
+
+	it("aligns continued multi-page GFM tables when per-page markdown inserts a synthetic delimiter or repeats the table header", () => {
+		const doc = [
+			"## 제10장 총괄표",
+			"",
+			"| 연도 | 항목 | 한도 |",
+			"| --- | --- | --- |",
+			"| 2025년 | 정밀장비비 | 320만 원 |",
+			"| 2026년 | 비교품목100 | 70만 원 |",
+			"| 2026년 | 비교품목101 | 71만 원 |",
+			"| 2026년 | 비교품목198 | 48만 원 |",
+			"| 2026년 | 정밀장비비 | 480만 원 |",
+			"",
+			"부칙: 공고일 기준 적용",
+		].join("\n");
+
+		const syntheticDelimiterPages = alignPages(
+			doc,
+			[
+				{
+					page: 10,
+					markdown: [
+						"## 제10장 총괄표",
+						"",
+						"| 연도 | 항목 | 한도 |",
+						"| --- | --- | --- |",
+						"| 2025년 | 정밀장비비 | 320만 원 |",
+					].join("\n"),
+				},
+				{
+					page: 14,
+					markdown: [
+						"| 2026년 | 비교품목100 | 70만 원 |",
+						"| --- | --- | --- |",
+						"| 2026년 | 비교품목101 | 71만 원 |",
+					].join("\n"),
+				},
+				{
+					page: 19,
+					markdown: [
+						"| 2026년 | 비교품목198 | 48만 원 |",
+						"| --- | --- | --- |",
+						"| 2026년 | 정밀장비비 | 480만 원 |",
+						"",
+						"부칙: 공고일 기준 적용",
+					].join("\n"),
+				},
+			],
+			"layout",
+			19,
+		);
+		expect(syntheticDelimiterPages?.spans).toEqual([
+			{ page: 10, lineStart: 1, lineEnd: 5 },
+			{ page: 14, lineStart: 6, lineEnd: 7 },
+			{ page: 19, lineStart: 8, lineEnd: 11 },
+		]);
+
+		const repeatedChunk = [
+			"| 연도 | 항목 | 한도 |",
+			"| --- | --- | --- |",
+			"| 2026년 | 정밀장비비 | 480만 원 |",
+		].join("\n");
+		expect(locateChunk(doc, repeatedChunk, syntheticDelimiterPages)).toEqual({
+			lineStart: 9,
+			lineEnd: 9,
+			pageStart: 19,
+			pageEnd: 19,
+			section: "제10장 총괄표",
+		});
+
+		const repeatedHeaderPages = alignPages(
+			doc,
+			[
+				{
+					page: 10,
+					markdown: [
+						"## 제10장 총괄표",
+						"",
+						"| 연도 | 항목 | 한도 |",
+						"| --- | --- | --- |",
+						"| 2025년 | 정밀장비비 | 320만 원 |",
+					].join("\n"),
+				},
+				{
+					page: 14,
+					markdown: [
+						"| 연도 | 항목 | 한도 |",
+						"| --- | --- | --- |",
+						"| 2026년 | 비교품목100 | 70만 원 |",
+						"| 2026년 | 비교품목101 | 71만 원 |",
+					].join("\n"),
+				},
+				{
+					page: 19,
+					markdown: [
+						"| 연도 | 항목 | 한도 |",
+						"| --- | --- | --- |",
+						"| 2026년 | 비교품목198 | 48만 원 |",
+						"| 2026년 | 정밀장비비 | 480만 원 |",
+						"",
+						"부칙: 공고일 기준 적용",
+					].join("\n"),
+				},
+			],
+			"layout",
+			19,
+		);
+		expect(repeatedHeaderPages?.spans).toEqual([
+			{ page: 10, lineStart: 1, lineEnd: 5 },
+			{ page: 14, lineStart: 6, lineEnd: 7 },
+			{ page: 19, lineStart: 8, lineEnd: 11 },
+		]);
+	});
 });
 
 import { readFile } from "node:fs/promises";
@@ -268,8 +404,187 @@ describe("KordocParser page index", () => {
 	});
 
 	it("changes the parser version so existing mirrors re-parse and gain pages", () => {
-		expect(new KordocParser().version).toMatch(/\+pages1$/u);
+		expect(new KordocParser().version).toMatch(/\+pages2$/u);
 		expect(new PptxParser().version).not.toBe("1");
+	});
+
+	it("keeps single-page HWP/HWPX table pages intact while unplacing overflowing multi-page tables and drifted trailing pages", async () => {
+		const header = "| 연도 | 항목 | 한도 |\n| --- | --- | --- |";
+		const compactRows = Array.from({ length: 4 }, (_, i) => `| 2026 | 품목${i + 1} | 100 |`).join("\n");
+		const compactDoc = `# 안내\n\n${header}\n${compactRows}`;
+		const compactParser = new KordocParser({
+			parse: async () => ({
+				success: true,
+				fileType: "hwp",
+				markdown: compactDoc,
+				pages: [{ pageNumber: 1, markdown: compactDoc }],
+				metadata: { pageCount: 1, pageMode: "layout" },
+			}),
+		});
+		const compactParsed = await compactParser.parse({ virtualPath: "/docs/compact.hwp", bytes: new Uint8Array() });
+		expect(locateChunk(compactParsed.markdown, "| 2026 | 품목4 | 100 |", compactParsed.pages)).toMatchObject({
+			pageStart: 1,
+			pageEnd: 1,
+		});
+
+		const longRows = Array.from({ length: 40 }, (_, i) => `| 2026 | 광역품목${i + 1} | ${i + 10} |`).join("\n");
+		const page1 = "# 제1장 개요\n\n본문 안내";
+		const page10 = `## 제10장 총괄표\n\n${header}\n${longRows}`;
+		const page11Drifted = "부칙: 공고일 기준 적용";
+		const driftDoc = [page1, page10, page11Drifted].join("\n\n");
+		const driftParser = new KordocParser({
+			parse: async () => ({
+				success: true,
+				fileType: "hwpx",
+				markdown: driftDoc,
+				pages: [
+					{ pageNumber: 1, markdown: page1 },
+					{ pageNumber: 10, markdown: page10 },
+					{ pageNumber: 11, markdown: page11Drifted },
+				],
+				metadata: { pageCount: 11, pageMode: "layout" },
+			}),
+		});
+		const driftParsed = await driftParser.parse({ virtualPath: "/docs/drift.hwpx", bytes: new Uint8Array() });
+		expect(locateChunk(driftParsed.markdown, "본문 안내", driftParsed.pages)).toMatchObject({
+			pageStart: 1,
+			pageEnd: 1,
+		});
+		expect(locateChunk(driftParsed.markdown, "## 제10장 총괄표", driftParsed.pages)).toMatchObject({
+			pageStart: 10,
+			pageEnd: 10,
+		});
+		const lateRowLoc = locateChunk(driftParsed.markdown, "| 2026 | 광역품목40 | 49 |", driftParsed.pages);
+		expect(lateRowLoc).toMatchObject({ section: "제10장 총괄표" });
+		expect(lateRowLoc?.pageStart).toBeUndefined();
+		const driftedTailLoc = locateChunk(driftParsed.markdown, page11Drifted, driftParsed.pages);
+		expect(driftedTailLoc?.pageStart).toBeUndefined();
+
+		// PDF layout pages come from real PDF page streams and keep large per-page tables intact.
+		const pdfParser = new KordocParser({
+			parse: async () => ({
+				success: true,
+				fileType: "pdf",
+				markdown: page10,
+				pages: [{ pageNumber: 10, markdown: page10 }],
+				metadata: { pageCount: 10, pageMode: "layout" },
+			}),
+		});
+		const pdfParsed = await pdfParser.parse({ virtualPath: "/docs/real.pdf", bytes: new Uint8Array() });
+		expect(locateChunk(pdfParsed.markdown, "| 2026 | 광역품목40 | 49 |", pdfParsed.pages)).toMatchObject({
+			pageStart: 10,
+			pageEnd: 10,
+		});
+	});
+
+	it("handles escaped pipes in GFM table headers/rows across PDF continuation alignment and HWP overflow guards", async () => {
+		const escapedDoc = [
+			"## Table",
+			"",
+			"| Item \\| Alias | Limit |",
+			"| --- | --- |",
+			"| Row 1 | 100 |",
+			"| A \\| B | 200 |",
+			"| Row 3 | 300 |",
+		].join("\n");
+		const escapedPdf = alignPages(
+			escapedDoc,
+			[
+				{ page: 1, markdown: "## Table\n\n| Item \\| Alias | Limit |\n| --- | --- |\n| Row 1 | 100 |" },
+				{ page: 2, markdown: "| A \\| B | 200 |\n| --- | --- |\n| Row 3 | 300 |" },
+			],
+			"layout",
+			2,
+		);
+		expect(escapedPdf?.spans).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 5 },
+			{ page: 2, lineStart: 6, lineEnd: 7 },
+		]);
+
+		const escapedRows = Array.from({ length: 30 }, (_, i) => `| Row ${i + 1} | ${i + 10} |`).join("\n");
+		const escapedHwpPage = `## 표\n\n| Item \\| Alias | Limit |\n| --- | --- |\n${escapedRows}`;
+		const escapedHwpParser = new KordocParser({
+			parse: async () => ({
+				success: true,
+				fileType: "hwp",
+				markdown: escapedHwpPage,
+				pages: [{ pageNumber: 1, markdown: escapedHwpPage }],
+				metadata: { pageCount: 1, pageMode: "layout" },
+			}),
+		});
+		const escapedHwpParsed = await escapedHwpParser.parse({
+			virtualPath: "/docs/escaped.hwp",
+			bytes: new Uint8Array(),
+		});
+		expect(
+			locateChunk(escapedHwpParsed.markdown, "| Row 30 | 39 |", escapedHwpParsed.pages)?.pageStart,
+		).toBeUndefined();
+	});
+
+	it("aligns continued GFM tables immediately preceded by a pipe-containing heading without a blank line", () => {
+		const singleRowDoc = [
+			"# Pricing | retail",
+			"| Item | Price |",
+			"| --- | --- |",
+			"| Bolt | 10 |",
+			"| Nut | 20 |",
+		].join("\n");
+		const singleRowPages = alignPages(
+			singleRowDoc,
+			[
+				{ page: 1, markdown: "# Pricing | retail\n| Item | Price |\n| --- | --- |\n| Bolt | 10 |" },
+				{ page: 2, markdown: "| Nut | 20 |\n| --- | --- |" },
+			],
+			"layout",
+			2,
+		);
+		expect(singleRowPages?.spans).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 4 },
+			{ page: 2, lineStart: 5, lineEnd: 5 },
+		]);
+
+		const multiRowDoc = [
+			"# Pricing | retail",
+			"| Item | Price |",
+			"| --- | --- |",
+			"| Bolt | 10 |",
+			"| Nut | 20 |",
+			"| Washer | 5 |",
+		].join("\n");
+		const multiRowPages = alignPages(
+			multiRowDoc,
+			[
+				{ page: 1, markdown: "# Pricing | retail\n| Item | Price |\n| --- | --- |\n| Bolt | 10 |" },
+				{ page: 2, markdown: "| Nut | 20 |\n| --- | --- |\n| Washer | 5 |" },
+			],
+			"layout",
+			2,
+		);
+		expect(multiRowPages?.spans).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 4 },
+			{ page: 2, lineStart: 5, lineEnd: 6 },
+		]);
+	});
+
+	it("requires unique matches across page gaps so truncated HWP pages never stamp the next page onto stripped tail lines", async () => {
+		const gapRows = Array.from({ length: 30 }, (_, i) => `| 품목${i + 1} | ${i + 1} |`).join("\n");
+		const gapPage1 = `## 표\n\n| 항목 | 값 |\n| --- | --- |\n${gapRows}\n\n계속`;
+		const gapPage5 = "계속";
+		const gapDoc = `${gapPage1}\n\n${gapPage5}`;
+		const gapParser = new KordocParser({
+			parse: async () => ({
+				success: true,
+				fileType: "hwp",
+				markdown: gapDoc,
+				pages: [
+					{ pageNumber: 1, markdown: gapPage1 },
+					{ pageNumber: 5, markdown: gapPage5 },
+				],
+				metadata: { pageCount: 5, pageMode: "layout" },
+			}),
+		});
+		const gapParsed = await gapParser.parse({ virtualPath: "/docs/gap.hwp", bytes: new Uint8Array() });
+		expect(gapParsed.pages?.spans).toEqual([{ page: 1, lineStart: 1, lineEnd: 1 }]);
 	});
 });
 
@@ -311,4 +626,22 @@ describe("PptxParser page index", () => {
 		expect(parsed.markdown).toBe("Orderless marker");
 		expect(parsed.pages).toBeUndefined();
 	});
+});
+
+it("aligns a continued row only under the nearest adjacent table header", () => {
+	const first = "| A |\n| --- |";
+	const second = "| B |\n| --- |";
+	const prefix = [first, "| x |", second, "| y |"].join("\n");
+	const spans = (header: string) =>
+		alignPages(
+			`${prefix}\n| z |`,
+			[
+				{ page: 1, markdown: prefix },
+				{ page: 2, markdown: `${header}\n| z |` },
+			],
+			"layout",
+			2,
+		)?.spans;
+	expect(spans(second)).toContainEqual({ page: 2, lineStart: 7, lineEnd: 7 });
+	expect(spans(first)).toEqual([{ page: 1, lineStart: 1, lineEnd: 6 }]);
 });

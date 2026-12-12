@@ -105,6 +105,110 @@ describe("locateChunk", () => {
 	it("returns nothing for an empty chunk", () => {
 		expect(locateChunk(STATUTE, " \n\n")).toBeUndefined();
 	});
+
+	it("locates interior rows of a split GFM table chunk that repeats its two-line header", () => {
+		const doc = [
+			"## 제10장 지원 한도 총괄표",
+			"",
+			"| 연도 | 사업 | 항목 | 지원 한도 |",
+			"| --- | --- | --- | --- |",
+			"| 2025년 | 광역형 | 장비비 | 320만 원 |",
+			"| 2026년 | 광역형 | 교육비 | 85만 원 |",
+			"| 2026년 | 광역형 | 장비비 | 480만 원 |",
+			"| 2026년 | 광역형 | 인증비 | 95만 원 |",
+			"",
+			"부칙: 공고일로부터 적용한다.",
+		].join("\n");
+		const pages: ParsedPages = {
+			mode: "layout",
+			pageCount: 2,
+			spans: [
+				{ page: 1, lineStart: 1, lineEnd: 6 },
+				{ page: 2, lineStart: 7, lineEnd: 10 },
+			],
+		};
+		const interiorChunk = [
+			"| 연도 | 사업 | 항목 | 지원 한도 |",
+			"| --- | --- | --- | --- |",
+			"| 2026년 | 광역형 | 장비비 | 480만 원 |",
+			"| 2026년 | 광역형 | 인증비 | 95만 원 |",
+		].join("\n");
+		expect(locateChunk(doc, interiorChunk, pages)).toEqual({
+			lineStart: 7,
+			lineEnd: 8,
+			pageStart: 2,
+			pageEnd: 2,
+			section: "제10장 지원 한도 총괄표",
+		});
+
+		const tailChunkWithPostscript = `${interiorChunk}\n\n부칙: 공고일로부터 적용한다.`;
+		expect(locateChunk(doc, tailChunkWithPostscript, pages)).toEqual({
+			lineStart: 7,
+			lineEnd: 10,
+			pageStart: 2,
+			pageEnd: 2,
+			section: "제10장 지원 한도 총괄표",
+		});
+	});
+
+	it("locates split GFM table chunks whose repeated header contains escaped pipes", () => {
+		const doc = [
+			"## 지원 한도",
+			"",
+			"| Item \\| Alias | Limit |",
+			"| --- | --- |",
+			"| Row 1 | 100 |",
+			"| A \\| B | 200 |",
+			"| Row 3 | 300 |",
+		].join("\n");
+		const chunk = ["| Item \\| Alias | Limit |", "| --- | --- |", "| Row 3 | 300 |"].join("\n");
+		expect(locateChunk(doc, chunk)).toEqual({
+			lineStart: 7,
+			lineEnd: 7,
+			section: "지원 한도",
+		});
+	});
+
+	it("locates verbatim and split table chunks immediately preceded by a heading or prose line containing pipes", () => {
+		const doc = ["# Pricing | retail", "| Item | Price |", "| --- | --- |", "| Bolt | 10 |", "| Nut | 20 |"].join(
+			"\n",
+		);
+		expect(locateChunk(doc, "| Item | Price |\n| --- | --- |\n| Bolt | 10 |")).toEqual({
+			lineStart: 2,
+			lineEnd: 4,
+			section: "Pricing | retail",
+		});
+		expect(locateChunk(doc, "| Item | Price |\n| --- | --- |\n| Nut | 20 |")).toEqual({
+			lineStart: 5,
+			lineEnd: 5,
+			section: "Pricing | retail",
+		});
+
+		const proseDoc = ["Note: retail | wholesale", "| Item | Price |", "| --- | --- |", "| Bolt | 10 |"].join("\n");
+		expect(locateChunk(proseDoc, "| Item | Price |\n| --- | --- |\n| Bolt | 10 |")).toEqual({
+			lineStart: 2,
+			lineEnd: 4,
+		});
+	});
+
+	it("declines a verbatim first-table match when a later table has the same interior rows", () => {
+		const header = "| A |\n| --- |";
+		const chunk = `${header}\n| x |`;
+		expect(locateChunk(`## A\n${chunk}\n\n## B\n${header}\n| y |\n| x |`, chunk)).toBeUndefined();
+	});
+
+	it("refuses a repeated GFM header when the rows belong to a different header or occur twice", () => {
+		const doc = [
+			"| 구분 | 금액 |",
+			"| --- | --- |",
+			"| 교육비 | 30만 원 |",
+			"| 장비비 | 100만 원 |",
+			"| 홍보비 | 50만 원 |",
+			"| 장비비 | 100만 원 |",
+		].join("\n");
+		expect(locateChunk(doc, "| 다른열 | 금액 |\n| --- | --- |\n| 홍보비 | 50만 원 |")).toBeUndefined();
+		expect(locateChunk(doc, "| 구분 | 금액 |\n| --- | --- |\n| 장비비 | 100만 원 |")).toBeUndefined();
+	});
 });
 
 describe("describeLocation", () => {
@@ -378,4 +482,12 @@ describe("chunk location index edge positions", () => {
 	it("returns nothing for a chunk that is not in the document", () => {
 		expect(locateChunk(doc, "본문 z")).toBeUndefined();
 	});
+});
+
+it("locates a split row only under the nearest adjacent table header", () => {
+	const first = "| A |\n| --- |";
+	const second = "| B |\n| --- |";
+	const index = buildChunkLocationIndex([first, "| x |", second, "| y |", "| z |"].join("\n"));
+	expect(locateChunkInIndex(index, `${second}\n| z |`)).toEqual({ lineStart: 7, lineEnd: 7 });
+	expect(locateChunkInIndex(index, `${first}\n| z |`)).toBeUndefined();
 });
