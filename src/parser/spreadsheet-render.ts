@@ -22,6 +22,7 @@ export interface SheetGrid {
 
 export const MAX_LINE_TOKENS = 768;
 
+const MIN_VALUE_TOKENS = 16;
 const MIN_HEADER_DATA_ROWS = 3;
 const MIN_TYPED_SHARE = 0.8;
 const MAX_COLUMNS = 16_384;
@@ -35,13 +36,19 @@ const NUMBER_TEXT =
 const DATE_TEXT = /^\d{4}[-./]\d{1,2}(?:[-./]\d{1,2})?\.?$/;
 const YEAR_TEXT = /^(?:19|20)\d{2}$/;
 
+function characterTokens(char: string): number {
+	const code = char.codePointAt(0) ?? 0;
+	return code < 0x80 ? 0.5 : code < 0x800 ? 1 : 2;
+}
+
+function tokenWeight(text: string): number {
+	let tokens = 0;
+	for (const char of text) tokens += characterTokens(char);
+	return tokens;
+}
+
 export function estimateLineTokens(text: string): number {
-	let halves = 0;
-	for (const char of text) {
-		const code = char.codePointAt(0) ?? 0;
-		halves += code < 0x80 ? 1 : code < 0x800 ? 2 : 4;
-	}
-	return Math.ceil(halves / 2);
+	return Math.ceil(tokenWeight(text));
 }
 
 export function classifyText(text: string): CellKind {
@@ -139,7 +146,11 @@ function renderSheet(grid: SheetGrid): string {
 			}
 			blocks.push(
 				rows
-					.map((row) => `[${grid.name}!${cellRange(band.left, band.right, row)}] ${singleValue(view, row, band)}`)
+					.flatMap((row) => {
+						const prefix = `[${grid.name}!${cellRange(band.left, band.right, row)}] `;
+						const value = singleValue(view, row, band) as string;
+						return splitValue(value, MAX_LINE_TOKENS - tokenWeight(prefix)).map((part) => prefix + part);
+					})
 					.join("\n"),
 			);
 			continue;
@@ -327,24 +338,31 @@ function renderRow(
 
 function splitRow(items: readonly Item[], prefix: (left: number, right: number) => string): string[] {
 	const [key, ...rest] = items as [Item, ...Item[]];
-	const keyText = itemText(key);
+	const keyHead = `${itemText(key)} | `;
+	const budget = (item: Item, head: string) =>
+		MAX_LINE_TOKENS - tokenWeight(prefix(item.col, item.col) + head + itemLabel(item));
+	const repeatKey =
+		rest.length > 0 &&
+		rest.every((item) => {
+			const available = budget(item, keyHead);
+			return available >= MIN_VALUE_TOKENS || tokenWeight(item.value) <= available;
+		});
 	const lines: string[] = [];
 	let piece: Item[] = [];
+	const render = (parts: Item[]) => {
+		const head = lines.length > 0 && repeatKey ? keyHead : "";
+		return prefix((parts[0] as Item).col, (parts.at(-1) as Item).col) + head + parts.map(itemText).join(" | ");
+	};
 	const flush = () => {
 		if (piece.length === 0) return;
-		const head = lines.length === 0 ? "" : `${keyText} | `;
-		const first = lines.length === 0 ? key : (piece[0] as Item);
-		lines.push(prefix(first.col, (piece.at(-1) as Item).col) + head + piece.map(itemText).join(" | "));
+		lines.push(render(piece));
 		piece = [];
 	};
-	piece.push(key);
-	for (const item of rest) {
-		for (const part of fitItem(item, prefix, keyText)) {
-			const candidate = [...piece, part];
-			const head = lines.length === 0 ? "" : `${keyText} | `;
-			const start = lines.length === 0 ? key : (candidate[0] as Item);
-			const text = prefix(start.col, part.col) + head + candidate.map(itemText).join(" | ");
-			if (piece.length > 0 && estimateLineTokens(text) > MAX_LINE_TOKENS) flush();
+	for (const item of items) {
+		const available = budget(item, repeatKey && item !== key ? keyHead : "");
+		for (const value of splitValue(item.value, available)) {
+			const part = { ...item, value };
+			if (piece.length > 0 && estimateLineTokens(render([...piece, part])) > MAX_LINE_TOKENS) flush();
 			piece.push(part);
 		}
 	}
@@ -352,20 +370,22 @@ function splitRow(items: readonly Item[], prefix: (left: number, right: number) 
 	return lines;
 }
 
-function fitItem(item: Item, prefix: (left: number, right: number) => string, keyText: string): Item[] {
-	const overhead = estimateLineTokens(`${prefix(item.col, item.col)}${keyText} | ${item.label ?? ""}: `);
-	const budget = Math.max(16, MAX_LINE_TOKENS - overhead);
-	if (estimateLineTokens(item.value) <= budget) return [item];
-	const parts: Item[] = [];
+function splitValue(value: string, budget: number): string[] {
+	if (tokenWeight(value) <= budget) return [value];
+	const parts: string[] = [];
 	let current = "";
-	for (const char of item.value) {
-		if (current !== "" && estimateLineTokens(current + char) > budget) {
-			parts.push({ ...item, value: current });
+	let tokens = 0;
+	for (const char of value) {
+		const cost = characterTokens(char);
+		if (current !== "" && tokens + cost > budget) {
+			parts.push(current);
 			current = "";
+			tokens = 0;
 		}
 		current += char;
+		tokens += cost;
 	}
-	if (current !== "") parts.push({ ...item, value: current });
+	if (current !== "") parts.push(current);
 	return parts;
 }
 
@@ -373,8 +393,12 @@ function fillsDown(merge: SheetMerge | undefined): boolean {
 	return merge !== undefined && merge.left === merge.right;
 }
 
+function itemLabel(item: Item): string {
+	return item.label === undefined ? "" : `${item.label}: `;
+}
+
 function itemText(item: Item): string {
-	return item.label === undefined ? item.value : `${item.label}: ${item.value}`;
+	return itemLabel(item) + item.value;
 }
 
 function captionText(captions: readonly string[]): string {
