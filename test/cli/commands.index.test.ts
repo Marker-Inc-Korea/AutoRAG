@@ -1,9 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runIndex } from "../../src/cli/commands/index.ts";
 import type { CommandContext } from "../../src/cli/commands/types.ts";
+import * as minSyncBinary from "../../src/minsync/binary.ts";
+import { refreshProgressPath, refreshReadinessPath } from "../../src/mirror/paths.ts";
+import { writeFakeMinSync } from "../helpers/fake-minsync.ts";
 
 let tmpDir: string;
 let previousHome: string | undefined;
@@ -15,6 +18,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	if (previousHome === undefined) delete process.env.HOME;
 	else process.env.HOME = previousHome;
 	rmSync(tmpDir, { recursive: true, force: true });
@@ -200,7 +204,7 @@ describe("runIndex", () => {
 		mkdirSync(join(escapeTarget, "parsed"), { recursive: true });
 		const sentinel = join(escapeTarget, "parsed", "SENTINEL.txt");
 		writeFileSync(sentinel, "must survive");
-		symlinkSync(escapeTarget, join(workspace, ".autorag"));
+		symlinkSync(escapeTarget, join(workspace, ".autorag"), process.platform === "win32" ? "junction" : "dir");
 
 		const { ctx, stderr } = makeCtx({
 			positionals: ["reset"],
@@ -215,8 +219,34 @@ describe("runIndex", () => {
 		expect(existsSync(sentinel)).toBe(true);
 	});
 
+	it("preserves indexes and refresh state when an invalid rebuild tier is supplied with --yes", async () => {
+		const fx = seedWorkspace();
+		const readiness = refreshReadinessPath(fx.workspace);
+		const progress = refreshProgressPath(fx.workspace);
+		writeFileSync(readiness, '{"version":1}');
+		writeFileSync(progress, '{"state":"success"}');
+		const { ctx, stdout, stderr } = makeCtx({
+			positionals: ["rebuild"],
+			flags: { yes: true, tier: "bm25", workspace: fx.workspace },
+			cwd: fx.workspace,
+			json: true,
+		});
+
+		expect(await runIndex(ctx)).toBe(1);
+		expect(stdout).toEqual([]);
+		expect(JSON.parse(stderr[0])).toMatchObject({ ok: false, error: expect.stringContaining("bm25") });
+		expect(readFileSync(join(fx.parsed, "index.json"), "utf8")).toBe("{}");
+		expect(readFileSync(join(fx.minsync, "data.bin"), "utf8")).toBe("bytes");
+		expect(readFileSync(readiness, "utf8")).toBe('{"version":1}');
+		expect(readFileSync(progress, "utf8")).toBe('{"state":"success"}');
+	});
+
 	it("rebuild --yes removes then re-creates the parsed index via refresh", async () => {
 		const fx = seedWorkspace();
+		const binary = join(tmpDir, "minsync.mjs");
+		writeFakeMinSync(binary);
+		vi.spyOn(minSyncBinary, "resolveMinSyncBinary").mockResolvedValue(binary);
+		vi.spyOn(minSyncBinary, "lookupMinSyncInPath").mockReturnValue(binary);
 		mkdirSync(join(tmpDir, "home", ".autorag"), { recursive: true });
 		writeFileSync(
 			join(tmpDir, "home", ".autorag", "config.json"),
@@ -239,6 +269,7 @@ describe("runIndex", () => {
 
 		// Reset removed the stale targets; refresh re-created at least the parsed mirror.
 		expect(existsSync(fx.parsed)).toBe(true);
+		expect(existsSync(join(fx.minsync, "data.bin"))).toBe(false);
 		// bin/datasources/memory still intact.
 		expect(existsSync(fx.bin)).toBe(true);
 		expect(existsSync(fx.datasources)).toBe(true);
