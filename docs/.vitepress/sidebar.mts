@@ -136,6 +136,7 @@ export const SECTIONS: readonly Section[] = [
 					{ text: "Browser history (Nogon)", link: "/datasources/nogon" },
 					{ text: "Coding-agent sessions (wombat)", link: "/datasources/wombat" },
 					{ text: "ClawGallery", link: "/datasources/clawgallery" },
+					{ text: "Apple Notes", link: "/datasources/apple-notes" },
 					{ text: "Apple Calendar and Reminders", link: "/datasources/apple-calendar" },
 				],
 			},

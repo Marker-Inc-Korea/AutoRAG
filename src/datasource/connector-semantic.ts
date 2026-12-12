@@ -1,22 +1,29 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import type { Embedder, EmbeddingIdentity } from "../../../embedding/embedder.ts";
+import { dirname, join } from "node:path";
+import type { Embedder, EmbeddingIdentity } from "../embedding/embedder.ts";
 import type {
 	RetrievalMethod,
 	RetrievalMethodDescriptor,
 	RetrievalOptions,
 	RetrievalResult,
-} from "../../../retrieval/types.ts";
-import type { DatasourceChunkStore, StoredChunk } from "../../chunk-store.ts";
-import { datasourceSourcePath, matchesDatasourceScope } from "../../scope.ts";
+} from "../retrieval/types.ts";
+import { type DatasourceChunkStore, datasourceChunkStorePath, type StoredChunk } from "./chunk-store.ts";
+import { boundDiagnosticText } from "./connector.ts";
+import {
+	ConnectorDatasourceSkill,
+	type ConnectorSkillDefinition,
+	type ConnectorSkillOptions,
+} from "./connector-skill.ts";
+import { datasourceSourcePath, matchesDatasourceScope } from "./scope.ts";
+import type { DatasourceIndexOptions, DatasourceIndexResult } from "./types.ts";
 
-export interface GistSemanticSyncOk {
+export interface ConnectorSemanticSyncOk {
 	readonly ok: true;
 	readonly embedded: number;
 }
 
-export interface GistSemanticSyncFail {
+export interface ConnectorSemanticSyncFail {
 	readonly ok: false;
 	readonly message: string;
 }
@@ -60,7 +67,7 @@ function cosine(a: readonly number[], b: readonly number[]): number {
 	return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
-export class GistSemanticIndex {
+export class ConnectorSemanticIndex {
 	private readonly statePath: string | undefined;
 	private identity: EmbeddingIdentity | undefined;
 	private entries: Record<string, VectorEntry> = {};
@@ -70,7 +77,10 @@ export class GistSemanticIndex {
 		this.statePath = options.statePath;
 	}
 
-	async sync(chunks: readonly StoredChunk[], embedder: Embedder): Promise<GistSemanticSyncOk | GistSemanticSyncFail> {
+	async sync(
+		chunks: readonly StoredChunk[],
+		embedder: Embedder,
+	): Promise<ConnectorSemanticSyncOk | ConnectorSemanticSyncFail> {
 		this.ensureLoaded();
 		let identity: EmbeddingIdentity;
 		try {
@@ -162,22 +172,22 @@ export class GistSemanticIndex {
 	}
 }
 
-export interface GitHubGistSemanticMethodOptions {
+export interface ConnectorSemanticMethodOptions {
 	readonly skillName: string;
 	readonly skillType: string;
 	readonly instanceId: string;
 	readonly tags: readonly string[];
 	readonly store: DatasourceChunkStore;
-	readonly index: GistSemanticIndex;
+	readonly index: ConnectorSemanticIndex;
 	readonly embedder: Embedder;
 }
 
 const DEFAULT_TOP_K = 20;
 
-export class GitHubGistSemanticMethod implements RetrievalMethod {
-	private readonly options: GitHubGistSemanticMethodOptions;
+export class ConnectorSemanticMethod implements RetrievalMethod {
+	private readonly options: ConnectorSemanticMethodOptions;
 
-	constructor(options: GitHubGistSemanticMethodOptions) {
+	constructor(options: ConnectorSemanticMethodOptions) {
 		this.options = options;
 	}
 
@@ -234,5 +244,80 @@ export class GitHubGistSemanticMethod implements RetrievalMethod {
 			if (mapped.length >= topK) break;
 		}
 		return mapped;
+	}
+}
+
+export interface ConnectorSemanticOptions {
+	readonly enabled?: boolean;
+	readonly embedder?: Embedder;
+	readonly statePath?: string;
+}
+
+export interface SemanticConnectorSkillOptions extends ConnectorSkillOptions {
+	readonly semantic?: ConnectorSemanticOptions;
+}
+
+const DEFAULT_INSTANCE_ID = "default";
+
+export function connectorDataPath(
+	workspaceRoot: string | undefined,
+	skillName: string,
+	instanceId: string | undefined,
+	file: string,
+): string | undefined {
+	if (workspaceRoot === undefined) return undefined;
+	return join(dirname(datasourceChunkStorePath(workspaceRoot, skillName, instanceId ?? DEFAULT_INSTANCE_ID)), file);
+}
+
+export class SemanticConnectorSkill extends ConnectorDatasourceSkill {
+	private readonly semanticIndex: ConnectorSemanticIndex | undefined;
+	private readonly semanticEmbedder: Embedder | undefined;
+	private readonly semanticMethod: ConnectorSemanticMethod | undefined;
+
+	constructor(definition: ConnectorSkillDefinition, options: SemanticConnectorSkillOptions) {
+		const { semantic, ...rest } = options;
+		super(definition, rest);
+		if (semantic?.enabled !== false && semantic?.embedder !== undefined) {
+			this.semanticIndex = new ConnectorSemanticIndex({
+				statePath:
+					semantic.statePath ??
+					connectorDataPath(options.workspaceRoot, definition.skillName, options.instanceId, "vectors.json"),
+			});
+			this.semanticEmbedder = semantic.embedder;
+			this.semanticMethod = new ConnectorSemanticMethod({
+				skillName: this.describe().name,
+				skillType: definition.skillType,
+				instanceId: this.instanceId,
+				tags: this.describe().tags,
+				store: this.store,
+				index: this.semanticIndex,
+				embedder: this.semanticEmbedder,
+			});
+		}
+	}
+
+	override async index(options?: DatasourceIndexOptions): Promise<DatasourceIndexResult> {
+		const result = await super.index(options);
+		if (!result.ok || this.semanticIndex === undefined || this.semanticEmbedder === undefined) return result;
+		const sync = await this.semanticIndex.sync(this.store.chunks(), this.semanticEmbedder);
+		if (sync.ok) return result;
+		return {
+			...result,
+			diagnostics: [
+				...result.diagnostics,
+				{
+					code: "datasource-index-failed" as const,
+					severity: "warning" as const,
+					message: boundDiagnosticText(`semantic-unavailable: ${sync.message}`),
+					instanceId: this.instanceId,
+					source: this.describe().name,
+				},
+			],
+		};
+	}
+
+	override retrievalMethods(): readonly RetrievalMethod[] {
+		const methods = super.retrievalMethods();
+		return this.semanticMethod === undefined ? methods : [...methods, this.semanticMethod];
 	}
 }

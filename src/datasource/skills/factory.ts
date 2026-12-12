@@ -5,12 +5,14 @@ import type { Embedder } from "../../embedding/embedder.ts";
 import { resolveMinSyncBinary } from "../../minsync/binary.ts";
 import { AliasedDatasourceSkill } from "../aliased-skill.ts";
 import { AttachmentRootsSkill, resolveAttachmentRoots } from "../attachments.ts";
+import type { ConnectorSemanticOptions } from "../connector-semantic.ts";
 import { DescribedDatasourceSkill } from "../described-skill.ts";
 import type { EmbeddingEndpointSource } from "../embedding-env.ts";
 import { resolveSidecarOptions } from "../sidecar/config.ts";
 import { CRAWLER_DESCRIPTORS, type CrawlerDescriptor } from "../sidecar/descriptors.ts";
 import { canonicalDatasourceTemplate } from "../template-aliases.ts";
 import type { DatasourceSkill } from "../types.ts";
+import { type AppleNotesConnectorOptions, AppleNotesSkill } from "./apple-notes/index.ts";
 import { ClawGalleryClient, type ClawGalleryOptions, ClawGallerySkill } from "./clawgallery/index.ts";
 import {
 	DiscordAttachmentStore,
@@ -356,24 +358,18 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 			skillName: registrationName,
 			connectorOptions: config.connector as GitHubConnectorOptions,
 		}),
-	"github-gist": (config, workspaceRoot, registrationName, embedding) => {
-		const { semantic, ...connectorOptions } = (config.connector ?? {}) as GitHubGistConnectorOptions & {
-			readonly semantic?: unknown;
-		};
-		const semanticOff =
-			semantic === false ||
-			(typeof semantic === "object" && semantic !== null && (semantic as { enabled?: unknown }).enabled === false);
-		return new GitHubGistSkill({
+	"apple-notes": (config, workspaceRoot, registrationName, embedding) =>
+		new AppleNotesSkill({
 			...common(config, workspaceRoot),
 			skillName: registrationName,
-			connectorOptions,
-			...(semanticOff
-				? { semantic: { enabled: false } }
-				: embedding.embedder === undefined
-					? {}
-					: { semantic: { embedder: embedding.embedder } }),
-		});
-	},
+			...semanticConnector<AppleNotesConnectorOptions>(config, embedding),
+		}),
+	"github-gist": (config, workspaceRoot, registrationName, embedding) =>
+		new GitHubGistSkill({
+			...common(config, workspaceRoot),
+			skillName: registrationName,
+			...semanticConnector<GitHubGistConnectorOptions>(config, embedding),
+		}),
 	mailcrawl: (config, workspaceRoot, registrationName, embedding) =>
 		new MailcrawlSkill({
 			...common(config, workspaceRoot),
@@ -439,6 +435,7 @@ function wombatSharedMinSync(
 const PLATFORM_ONLY_SKILLS: Readonly<Record<string, NodeJS.Platform>> = {
 	kakao: "darwin",
 	imessage: "darwin",
+	"apple-notes": "darwin",
 };
 
 export function datasourceSkillSupported(name: string, platform: NodeJS.Platform = process.platform): boolean {
@@ -461,6 +458,24 @@ function larkConnectorOptions(connector: Record<string, unknown> | undefined): {
 	return {
 		...(typeof binaryPath === "string" ? { binaryPath } : {}),
 		...(typeof embedderBaseUrl === "string" ? { embedderBaseUrl } : {}),
+	};
+}
+
+function semanticConnector<T extends object>(
+	config: DatasourceSkillConfig,
+	embedding: DatasourceEmbeddingOptions,
+): { readonly connectorOptions: T; readonly semantic?: ConnectorSemanticOptions } {
+	const { semantic, ...connectorOptions } = (config.connector ?? {}) as T & { readonly semantic?: unknown };
+	const semanticOff =
+		semantic === false ||
+		(typeof semantic === "object" && semantic !== null && (semantic as { enabled?: unknown }).enabled === false);
+	return {
+		connectorOptions: connectorOptions as T,
+		...(semanticOff
+			? { semantic: { enabled: false } }
+			: embedding.embedder === undefined
+				? {}
+				: { semantic: { embedder: embedding.embedder } }),
 	};
 }
 

@@ -13,7 +13,7 @@ AutoRAG owns no embedding model, no llama.cpp, and no GGUF assets, and it does n
 
 MinSync is required. AutoRAG auto-installs its binary when no usable executable is found on `PATH` or in the workspace cache. `minSync: false` and `minSync.enabled: false` are rejected as config errors; `minSync.autoInstall: false` only stops the auto-install. A search or query never starts indexing infrastructure, and never answers from the other retrieval paths when MinSync is missing — it fails with a `MinSyncRequiredError` and a non-zero exit.
 
-One shared embedder serves everything that embeds inside AutoRAG: MinSync indexing and query, retrieval-memory similar-question search, the chat-crawler sidecars (Slack, Telegram, WhatsApp, Kakao), the github-gist vector index, and the endpoint external CLIs such as discrawl are pointed at.
+One shared embedder serves everything that embeds inside AutoRAG: MinSync indexing and query, retrieval-memory similar-question search, the chat-crawler sidecars (Slack, Telegram, WhatsApp, Kakao), the github-gist and apple-notes vector indexes, and the endpoint external CLIs such as discrawl are pointed at.
 
 ## Backend resolution order
 
@@ -143,7 +143,7 @@ A workspace indexed with the previous default, `Qwen/Qwen3-Embedding-0.6B` at 10
 
 Daemon and in-process vectors are identical, so stores keyed on that identity do not re-embed when the daemon appears or disappears. The vectors from the removed llama-server runtime are not compatible.
 
-- Memory vector stores (`memory.json.vectors.db`), chat-sidecar semantic stores, and the github-gist `vectors.json` re-embed automatically on the next refresh because their recorded identity changed.
+- Memory vector stores (`memory.json.vectors.db`), chat-sidecar semantic stores, and the github-gist and apple-notes `vectors.json` re-embed automatically on the next refresh because their recorded identity changed.
 - A MinSync workspace created through the old gateway profile (a `tei:Qwen3-Embedding-0.6B-Q8_0.gguf` id, or an old `profile` field) must be rebuilt explicitly:
 
   ```bash

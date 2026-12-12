@@ -20,7 +20,7 @@ Each skill also returns `describeSources()` (what data exists) and a progressive
 
 ## Builtin datasources
 
-Every name below is a builtin template accepted under `datasources`. `kakao` and `imessage` are built only on macOS; every other name is available wherever its backing program runs.
+Every name below is a builtin template accepted under `datasources`. `kakao`, `imessage`, and `apple-notes` are built only on macOS; every other name is available wherever its backing program runs.
 
 | Name | Backend | Platform | Authentication owner | Page |
 |---|---|---|---|---|
@@ -39,10 +39,11 @@ Every name below is a builtin template accepted under `datasources`. `kakao` and
 | `github-gist` | GitHub REST API | all | AutoRAG (`tokenEnv`, `gh` fallback) | [GitHub Gists](./github-gist.md) |
 | `mailcrawl` | `mailcrawl` CLI | all | `mailcrawl` (Himalaya or files) | [Mail (mailcrawl)](./mailcrawl.md) |
 | `obsidian` | MinSync (no CLI) | all | AutoRAG-owned index | [Obsidian](./obsidian.md) |
+| `apple-notes` | Notes app database (no CLI) | macOS only | none (Full Disk Access) | [Apple Notes](./apple-notes.md) |
 | `rss` | Native HTTP poller | all | none | [RSS](./rss.md) |
 | `wombat` | `wombat` CLI + MinSync | all | `wombat` | [Coding-agent sessions (wombat)](./wombat.md) |
 
-CLI-backed skills own their archive, index, and credentials, so `autorag setup` never requires an environment token for them. AutoRAG-owned stores (`obsidian`, `github-gist`, chat sidecars) embed through the one shared embedder; see [Connecting a datasource](./connecting.md).
+CLI-backed skills own their archive, index, and credentials, so `autorag setup` never requires an environment token for them. AutoRAG-owned stores (`obsidian`, `github-gist`, `apple-notes`, chat sidecars) embed through the one shared embedder; see [Connecting a datasource](./connecting.md).
 
 ## Cloud drives and local documents
 
