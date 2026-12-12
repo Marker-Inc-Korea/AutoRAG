@@ -1,4 +1,4 @@
-export type CellKind = "text" | "number" | "date" | "boolean" | "error" | "formula";
+export type CellKind = "text" | "number" | "date" | "boolean" | "error" | "formula" | "symbol";
 
 export interface SheetCell {
 	readonly text: string;
@@ -53,6 +53,66 @@ export function classifyText(text: string): CellKind {
 
 export function renderWorkbook(sheets: readonly SheetGrid[]): string {
 	return sheets.map(renderSheet).join("\n\n");
+}
+
+export interface DocumentTableOptions {
+	readonly caption?: string;
+	readonly headerRows?: number;
+}
+
+export interface RenderedTableRow {
+	readonly row: number;
+	readonly lines: readonly string[];
+	readonly captionPrefixLength: number;
+}
+
+export function renderDocumentTable(grid: SheetGrid, options: DocumentTableOptions = {}): RenderedTableRow[] {
+	const view = new SheetView(grid);
+	if (view.rowCount === 0 || view.colCount === 0) return [];
+	const band: Band = { top: 0, bottom: view.rowCount - 1, left: 0, right: view.colCount - 1 };
+	const rows = range(band.top, band.bottom);
+	let header: Header | undefined;
+	let dataRows: number[];
+	if (options.headerRows !== undefined && options.headerRows > 0) {
+		header = { labels: stackedLabels(view, band, rows.slice(0, options.headerRows)), typedColumns: [] };
+		dataRows = rows.slice(options.headerRows);
+	} else {
+		const detected = detectHeader(view, band, rows);
+		header = detected?.header;
+		dataRows = detected === undefined ? rows : rows.slice(detected.headerRows);
+	}
+	const caption = options.caption === undefined ? "" : clean(options.caption);
+	const shown = caption.length > MAX_CAPTION_CHARS ? `${caption.slice(0, MAX_CAPTION_CHARS - 1)}…` : caption;
+	const prefix = shown === "" ? "" : `[${shown}] `;
+	const firstDataRow = dataRows[0] as number;
+	return dataRows
+		.map((row) => ({
+			row,
+			lines: renderRow(view, band, row, firstDataRow, header, () => prefix, DOCUMENT_STYLE),
+			captionPrefixLength: prefix.length,
+		}))
+		.filter((rendered) => rendered.lines.length > 0);
+}
+
+interface RowStyle {
+	readonly joinRepeatedLabels: boolean;
+	readonly labelUnnamedColumns: boolean;
+}
+
+const SHEET_STYLE: RowStyle = { joinRepeatedLabels: false, labelUnnamedColumns: true };
+const DOCUMENT_STYLE: RowStyle = { joinRepeatedLabels: true, labelUnnamedColumns: false };
+
+function stackedLabels(view: SheetView, band: Band, headerRows: readonly number[]): Map<number, string> {
+	const labels = new Map<number, string>();
+	for (let col = band.left; col <= band.right; col++) {
+		const parts: string[] = [];
+		for (const row of headerRows) {
+			const label = labelAt(view, row, col);
+			if (label !== "" && parts.at(-1) !== label) parts.push(label);
+		}
+		if (parts.length > 0) labels.set(col, parts.join(" > "));
+	}
+	return labels;
 }
 
 interface Resolved {
@@ -162,8 +222,17 @@ function renderSheet(grid: SheetGrid): string {
 			if (captions.length === 0) captions = [...previous.captions];
 		}
 		if (header !== undefined) previous = { band, header, captions };
+		const caption = captionText(captions);
 		const lines = dataRows.flatMap((row) =>
-			renderRow(grid.name, view, band, row, dataRows[0] as number, header, captions),
+			renderRow(
+				view,
+				band,
+				row,
+				dataRows[0] as number,
+				header,
+				(left, right) => `[${grid.name}!${cellRange(left, right, row)}${caption}] `,
+				SHEET_STYLE,
+			),
 		);
 		if (lines.length > 0) blocks.push(lines.join("\n"));
 	}
@@ -292,13 +361,13 @@ function continuesTable(view: SheetView, band: Band, body: readonly number[], pr
 }
 
 function renderRow(
-	sheet: string,
 	view: SheetView,
 	band: Band,
 	row: number,
 	firstDataRow: number,
 	header: Header | undefined,
-	captions: readonly string[],
+	prefix: (left: number, right: number) => string,
+	style: RowStyle,
 ): string[] {
 	const items: Item[] = [];
 	let spanning: number | undefined;
@@ -310,16 +379,19 @@ function renderRow(
 		const text = clean(resolved.cell.text);
 		const value = comment === "" ? text : `${text} (comment: ${comment})`;
 		if (resolved.merge !== undefined && resolved.merge.right > resolved.merge.left) spanning = col;
-		items.push(
-			header === undefined ? { col, value } : { col, label: header.labels.get(col) ?? columnName(col), value },
-		);
+		const label =
+			header?.labels.get(col) ?? (header !== undefined && style.labelUnnamedColumns ? columnName(col) : undefined);
+		const previousItem = items.at(-1);
+		if (style.joinRepeatedLabels && label !== undefined && previousItem?.label === label) {
+			items[items.length - 1] = { ...previousItem, value: `${previousItem.value} > ${value}` };
+			continue;
+		}
+		items.push(label === undefined ? { col, value } : { col, label, value });
 	}
 	if (items.length === 0) return [];
 	const [only] = items;
 	if (items.length === 1 && only !== undefined && only.col === spanning)
 		items[0] = { col: only.col, value: only.value };
-	const caption = captionText(captions);
-	const prefix = (left: number, right: number) => `[${sheet}!${cellRange(left, right, row)}${caption}] `;
 	const whole = prefix(band.left, band.right) + items.map(itemText).join(" | ");
 	if (estimateLineTokens(whole) <= MAX_LINE_TOKENS) return [whole];
 	return splitRow(items, prefix);
