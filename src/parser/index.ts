@@ -28,6 +28,14 @@ export {
 	STANDALONE_VIDEO_EXTENSIONS,
 } from "./media-metadata.ts";
 export {
+	type NotebookCell,
+	type NotebookCellType,
+	NotebookParser,
+	notebookCellMarker,
+	parseNotebookJson,
+	renderNotebookCell,
+} from "./notebook.ts";
+export {
 	BUILTIN_OCR_LANGUAGES,
 	createTesseractOcrProvider,
 	type OcrOptions,

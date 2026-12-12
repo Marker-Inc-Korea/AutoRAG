@@ -22,6 +22,7 @@ Supported tags: `ko`, `en`, `ja`, `zh-hans`, `zh-hant`, `fr`, `de`, `es`, `ru`, 
 | `.csv` `.tsv` | built-in CSV reader (CP949/EUC-KR aware) |
 | `.pptx` | built-in PPTX reader |
 | `.eml` | built-in mail reader |
+| `.ipynb` | built-in Jupyter notebook reader (nbformat 4; Markdown, code, and saved text outputs per cell; images and code execution are skipped) |
 | `.txt` `.text` `.md` `.markdown` | plain text (CP949/EUC-KR aware) |
 | `.png` `.jpg` `.jpeg` `.webp` | `kordoc` image OCR when `parserOptions.ocr.enabled` is `true`, or direct multimodal embedding under `native-multimodal:google/embeddinggemma-2` |
 | `.mp3` `.m4a` `.wav` `.flac` `.ogg` `.opus` `.aac` `.mp4` `.m4v` `.mov` `.mkv` `.webm` | direct multimodal time-window embedding, only when `native-multimodal:google/embeddinggemma-2` is configured and `ffmpeg` is available |
