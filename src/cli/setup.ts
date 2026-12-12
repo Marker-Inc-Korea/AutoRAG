@@ -2,6 +2,7 @@ import { accessSync, constants, existsSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { resolveAutoRAGHome, resolveUserHome } from "../config/home.ts";
 import { type ResolvedFileeBinary, type ResolveFileeBinaryOptions, resolveFileeBinary } from "../convert/index.ts";
+import { defaultBookmarkStoreCandidates } from "../datasource/skills/bookmarks/paths.ts";
 import { canonicalDatasourceTemplate, datasourceSkillSupported } from "../datasource/skills/factory.ts";
 import {
 	findNogonEntries,
@@ -147,9 +148,16 @@ function storesFor(
 	entry: Record<string, unknown> | undefined,
 	workspace: string,
 	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
 ): readonly string[] {
 	for (const key of ["storePath", "databasePath", "dataDir", "vaultPath", "configPath"]) {
 		if (typeof entry?.[key] === "string") return [entry[key] as string];
+	}
+	if (name === "bookmarks") {
+		if (typeof entry?.profilePath === "string") {
+			return [entry.profilePath, join(entry.profilePath, "Bookmarks")];
+		}
+		return defaultBookmarkStoreCandidates(platform, env);
 	}
 	if (name === "discord") return discrawlStoreCandidates(workspace, env);
 	if (name === "kakao") return [join(workspace, ".autorag", "datasources", "lazykatok")];
@@ -186,6 +194,7 @@ function datasourceNames(config: Record<string, unknown>, platform: NodeJS.Platf
 			"obsidian",
 			"rss",
 			"wombat",
+			"bookmarks",
 		]),
 	];
 }
@@ -368,6 +377,7 @@ export async function runSetup(options: {
 				entry?.connector as Record<string, unknown> | undefined,
 				options.workspacePath,
 				env,
+				platform,
 			);
 			if (stores.length > 0 && !stores.some((store) => exists(store))) {
 				datasources.push({ name, state: "skipped", reason: "native store is not present" });

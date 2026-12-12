@@ -743,3 +743,65 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 		expect(report.embedding.reason ?? "").toContain("inl serve");
 	});
 });
+
+describe("setup bookmarks probe", () => {
+	it("reports bookmarks as configured when profilePath exists and skipped when missing", async () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-setup-bookmarks-"));
+		roots.push(root);
+		const profileDir = join(root, "Chrome", "Default");
+		mkdirSync(profileDir, { recursive: true });
+		const bookmarksFile = join(profileDir, "Bookmarks");
+		writeFileSync(bookmarksFile, JSON.stringify({ version: 1, roots: {} }));
+		const configPath = join(root, "config.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				searchPaths: [join(root, "docs")],
+				workspacePath: root,
+				datasources: {
+					bookmarks: { connector: { profilePath: profileDir } },
+				},
+			}),
+		);
+		const configured = await runSetup({
+			configPath,
+			workspacePath: root,
+			deps: {
+				env: { HOME: root, PATH: "/bin" },
+				executable: () => undefined,
+				acquireLock: fakeLock,
+				embedder: fakeEmbedder({}),
+			},
+		});
+		expect(configured.datasources.find((entry) => entry.name === "bookmarks")).toEqual({
+			name: "bookmarks",
+			state: "configured",
+		});
+
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				searchPaths: [join(root, "docs")],
+				workspacePath: root,
+				datasources: {
+					bookmarks: { connector: { profilePath: join(root, "missing-profile") } },
+				},
+			}),
+		);
+		const missing = await runSetup({
+			configPath,
+			workspacePath: root,
+			deps: {
+				env: { HOME: root, PATH: "/bin" },
+				executable: () => undefined,
+				acquireLock: fakeLock,
+				embedder: fakeEmbedder({}),
+			},
+		});
+		expect(missing.datasources.find((entry) => entry.name === "bookmarks")).toEqual({
+			name: "bookmarks",
+			state: "skipped",
+			reason: "native store is not present",
+		});
+	});
+});
