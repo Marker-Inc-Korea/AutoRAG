@@ -128,6 +128,7 @@ export const SECTIONS: readonly Section[] = [
 			{
 				text: "Knowledge and code",
 				items: [
+					{ text: "Canvas LMS", link: "/datasources/canvas" },
 					{ text: "GitHub", link: "/datasources/github" },
 					{ text: "GitHub Gists", link: "/datasources/github-gist" },
 					{ text: "Notion", link: "/datasources/notion" },
