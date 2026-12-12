@@ -483,3 +483,11 @@ describe("chunk location index edge positions", () => {
 		expect(locateChunk(doc, "본문 z")).toBeUndefined();
 	});
 });
+
+it("locates a split row only under the nearest adjacent table header", () => {
+	const first = "| A |\n| --- |";
+	const second = "| B |\n| --- |";
+	const index = buildChunkLocationIndex([first, "| x |", second, "| y |", "| z |"].join("\n"));
+	expect(locateChunkInIndex(index, `${second}\n| z |`)).toEqual({ lineStart: 7, lineEnd: 7 });
+	expect(locateChunkInIndex(index, `${first}\n| z |`)).toBeUndefined();
+});

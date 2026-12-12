@@ -89,7 +89,7 @@ export function findEnclosingGfmTableHeader(lines: readonly string[], rowIndex: 
 	while (scanStart > 0 && isGfmTableRow(lines[scanStart - 1] ?? "")) {
 		scanStart--;
 	}
-	for (let candidate = scanStart; candidate + 2 <= rowIndex; candidate++) {
+	for (let candidate = rowIndex - 2; candidate >= scanStart; candidate--) {
 		if (isGfmTableHeader(lines[candidate] ?? "", lines[candidate + 1] ?? "")) {
 			return candidate;
 		}

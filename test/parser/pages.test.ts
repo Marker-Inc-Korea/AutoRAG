@@ -627,3 +627,21 @@ describe("PptxParser page index", () => {
 		expect(parsed.pages).toBeUndefined();
 	});
 });
+
+it("aligns a continued row only under the nearest adjacent table header", () => {
+	const first = "| A |\n| --- |";
+	const second = "| B |\n| --- |";
+	const prefix = [first, "| x |", second, "| y |"].join("\n");
+	const spans = (header: string) =>
+		alignPages(
+			`${prefix}\n| z |`,
+			[
+				{ page: 1, markdown: prefix },
+				{ page: 2, markdown: `${header}\n| z |` },
+			],
+			"layout",
+			2,
+		)?.spans;
+	expect(spans(second)).toContainEqual({ page: 2, lineStart: 7, lineEnd: 7 });
+	expect(spans(first)).toEqual([{ page: 1, lineStart: 1, lineEnd: 6 }]);
+});
