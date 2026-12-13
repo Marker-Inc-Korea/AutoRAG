@@ -1,4 +1,11 @@
-import { type ParsedPages, pageRange } from "../parser/pages.ts";
+import {
+	findEnclosingGfmTableHeader,
+	isGfmTableHeader,
+	isGfmTableRow,
+	type ParsedPages,
+	pageRange,
+} from "../parser/pages.ts";
+
 import { buildSectionIndex, type SectionIndex, sectionAt } from "../parser/sections.ts";
 
 export interface ChunkLocation {
@@ -43,6 +50,41 @@ export function buildChunkLocationIndex(document: string): ChunkLocationIndex {
 	return { lines, startsByLine, sections: buildSectionIndex(lines) };
 }
 
+function hasEnclosingTableHeader(
+	lines: readonly string[],
+	rowStart: number,
+	header: string,
+	delimiter: string,
+): boolean {
+	const top = findEnclosingGfmTableHeader(lines, rowStart);
+	return top !== undefined && lines[top] === header && lines[top + 1] === delimiter;
+}
+
+function findUniqueContiguousMatch(
+	index: ChunkLocationIndex,
+	wanted: readonly string[],
+	accept?: (start: number) => boolean,
+): { readonly start: number; readonly end: number } | undefined {
+	if (wanted.length === 0) return undefined;
+	let found: { start: number; end: number } | undefined;
+	const lines = index.lines;
+	for (const start of index.startsByLine.get(wanted[0]!) ?? []) {
+		if (accept !== undefined && !accept(start)) continue;
+		let end = start;
+		let matched = 1;
+		for (let next = start + 1; matched < wanted.length && next < lines.length; next++) {
+			if (lines[next] === "") continue;
+			if (lines[next] !== wanted[matched]) break;
+			matched++;
+			end = next;
+		}
+		if (matched !== wanted.length) continue;
+		if (found !== undefined) return undefined;
+		found = { start, end };
+	}
+	return found;
+}
+
 export function locateChunkInIndex(
 	index: ChunkLocationIndex,
 	chunk: string,
@@ -55,19 +97,13 @@ export function locateChunkInIndex(
 	if (wanted.length === 0) return undefined;
 	const lines = index.lines;
 
-	let found: { start: number; end: number } | undefined;
-	for (const start of index.startsByLine.get(wanted[0] as string) ?? []) {
-		let end = start;
-		let matched = 1;
-		for (let next = start + 1; matched < wanted.length && next < lines.length; next++) {
-			if (lines[next] === "") continue;
-			if (lines[next] !== wanted[matched]) break;
-			matched++;
-			end = next;
-		}
-		if (matched !== wanted.length) continue;
-		if (found !== undefined) return undefined;
-		found = { start, end };
+	let found = findUniqueContiguousMatch(index, wanted);
+	if (wanted.length >= 3 && isGfmTableRow(wanted[2]!) && isGfmTableHeader(wanted[0]!, wanted[1]!)) {
+		const rows = findUniqueContiguousMatch(index, wanted.slice(2), (start) =>
+			hasEnclosingTableHeader(lines, start, wanted[0]!, wanted[1]!),
+		);
+		if (rows === undefined || (found !== undefined && found.end !== rows.end)) return undefined;
+		found ??= rows;
 	}
 	if (found === undefined) return undefined;
 
