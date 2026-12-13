@@ -79,7 +79,9 @@ function toKordocInput(bytes: Uint8Array): Buffer {
 const defaultParse: KordocParseFn = async (bytes, options) => {
 	const result = await kordocParse(toKordocInput(bytes), {
 		plain: true,
-		...(options.ocr === undefined ? {} : { ocr: options.ocr }),
+		images: false,
+		ocr: options.ocr ?? false,
+		hancomFallback: false,
 	});
 	if (result.success) {
 		return {
