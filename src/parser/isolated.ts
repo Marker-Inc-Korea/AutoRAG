@@ -9,7 +9,14 @@ import type { ParseInput, ParseOutput } from "./types.ts";
 
 export const DEFAULT_PARSE_FILE_TIMEOUT_MS = 120_000;
 
-export const ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set(["kordoc", "spreadsheet", "csv", "pptx", "eml"]);
+export const ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set([
+	"kordoc",
+	"spreadsheet",
+	"csv",
+	"pptx",
+	"eml",
+	"html",
+]);
 
 export interface WorkerParserOptions {
 	readonly languages?: DefaultParserRegistryOptions["languages"];

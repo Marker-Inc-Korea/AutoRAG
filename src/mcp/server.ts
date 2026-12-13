@@ -163,7 +163,7 @@ const readInput = z
 			.trim()
 			.min(1)
 			.describe(
-				"File path to read (absolute path, path relative to a configured search root, or unique filename). Reads AutoRAG's pre-parsed markdown mirror for PDF/Office/HWP/EML documents.",
+				"File path to read (absolute path, path relative to a configured search root, or unique filename). Reads AutoRAG's pre-parsed markdown mirror for PDF/Office/HWP/EML/HTML documents.",
 			),
 		offset: z
 			.number()
@@ -625,7 +625,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Grep Parsed Document Mirrors",
 				description:
-					"Fast exact or regex ripgrep search directly over AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, visual OCR mirrors, and text files) in milliseconds — avoiding Bash pdftotext/Python or raw PDF reads. Returns original file paths, `L#` line numbers, and page/section locations ready to pass to `autorag.read`.",
+					"Fast exact or regex ripgrep search directly over AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, HTML, visual OCR mirrors, and text files) in milliseconds — avoiding Bash pdftotext/Python or raw PDF reads. Returns original file paths, `L#` line numbers, and page/section locations ready to pass to `autorag.read`.",
 				inputSchema: grepInput,
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -678,7 +678,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Read Parsed Document Mirror",
 				description:
-					"Read line slices from AutoRAG's pre-parsed markdown mirror for PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, and indexed text files (or plain UTF-8 text files inside configured roots) with page/section locations and `L#` line numbers matching `autorag.grep`. Use `offset` and `limit` to inspect complete tables, clauses, or sections cleanly without reading raw PDF binaries.",
+					"Read line slices from AutoRAG's pre-parsed markdown mirror for PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, HTML, and indexed text files (or plain UTF-8 text files inside configured roots) with page/section locations and `L#` line numbers matching `autorag.grep`. Use `offset` and `limit` to inspect complete tables, clauses, or sections cleanly without reading raw PDF binaries.",
 				inputSchema: readInput,
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },

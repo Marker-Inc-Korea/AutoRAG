@@ -6,6 +6,7 @@ export {
 } from "./defaults.ts";
 export { EmlParser } from "./eml.ts";
 export { ParseError } from "./errors.ts";
+export { HtmlParser } from "./html.ts";
 export {
 	ImageMetadataParser,
 	isStandaloneImagePath,
