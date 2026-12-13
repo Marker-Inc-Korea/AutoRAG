@@ -260,6 +260,17 @@ function isUnsupportedRefreshSubcommand(result: LightFindRunResult): boolean {
 	return /unrecognized\s+subcommand\s+['"]?refresh['"]?/i.test(output);
 }
 
+function withDiskFormScope(request: LightFindSearchRequest): LightFindSearchRequest {
+	if (request.path === undefined) return request;
+	try {
+		const onDisk = realpathSync.native(request.path);
+		if (onDisk === request.path || onDisk.normalize("NFC") !== resolve(request.path).normalize("NFC")) return request;
+		return { ...request, path: onDisk };
+	} catch {
+		return request;
+	}
+}
+
 function canonicalFolderKey(folder: string): string {
 	try {
 		return realpathSync(folder);
@@ -382,7 +393,8 @@ export class LightFindClient {
 		);
 	}
 
-	search(request: LightFindSearchRequest): Promise<LightFindSearchResult> {
+	search(input: LightFindSearchRequest): Promise<LightFindSearchResult> {
+		const request = withDiskFormScope(input);
 		return this.queue.shared(async () => {
 			const unsupported = this.unsupportedFailure();
 			if (unsupported !== undefined) return unsupported;
@@ -427,8 +439,12 @@ export class LightFindClient {
 				entries = entries.filter((entry) => !isExcluded(entry.path));
 			}
 			if (request.path !== undefined) {
-				const prefix = request.path.endsWith(sep) ? request.path : `${request.path}${sep}`;
-				entries = entries.filter((entry) => entry.path === request.path || entry.path.startsWith(prefix));
+				const scope = request.path.normalize("NFC");
+				const prefix = scope.endsWith(sep) ? scope : `${scope}${sep}`;
+				entries = entries.filter((entry) => {
+					const path = entry.path.normalize("NFC");
+					return path === scope || path.startsWith(prefix);
+				});
 			}
 			if (request.offset !== undefined && request.offset > 0) entries = entries.slice(request.offset);
 			const maxResults = Math.min(request.maxResults ?? DEFAULT_MAX_RESULTS, MAX_RESULTS_CAP);
