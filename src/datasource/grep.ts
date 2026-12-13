@@ -72,18 +72,34 @@ function isDirectoryPath(path: string): boolean {
 	}
 }
 
-function openReadOnlySqlite(dbPath: string): DatabaseSync | undefined {
-	// Node 24+ supports file://...?mode=ro URIs directly; Bun's node:sqlite shim expects a plain path with readOnly: true.
-	const uri = `${pathToFileURL(dbPath).href}?mode=ro`;
+export type ReadOnlySqliteOpener = (location: string, options: { readonly readOnly: true }) => DatabaseSync;
+
+const defaultReadOnlySqliteOpener: ReadOnlySqliteOpener = (location, options) => new DatabaseSync(location, options);
+
+export function openReadOnlySqlite(
+	dbPath: string,
+	opener: ReadOnlySqliteOpener = defaultReadOnlySqliteOpener,
+): DatabaseSync | undefined {
+	let fileUrl: string;
 	try {
-		return new DatabaseSync(uri, { readOnly: true });
+		fileUrl = pathToFileURL(dbPath).href;
 	} catch {
+		return undefined;
+	}
+	const candidates = [`${fileUrl}?mode=ro`, dbPath, `${fileUrl}?mode=ro&immutable=1`] as const;
+	for (const location of candidates) {
+		let db: DatabaseSync | undefined;
 		try {
-			return new DatabaseSync(dbPath, { readOnly: true });
+			db = opener(location, { readOnly: true });
+			db.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get();
+			return db;
 		} catch {
-			return undefined;
+			try {
+				db?.close();
+			} catch {}
 		}
 	}
+	return undefined;
 }
 
 export function resolveRipgrepBinaryForDatasource(override?: string): string | undefined {

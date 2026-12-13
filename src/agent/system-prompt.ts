@@ -121,6 +121,13 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 	const convertLine = toolAvailable(config, "convert_files")
 		? `- **File conversion**: use \`convert_files\` for offline conversion (check \`list_file_conversions\` when unsure of a route, chain two conversions via a scratch \`outputDir\` when no direct route exists, and never delete the source unless asked).\n`
 		: "";
+	const finderTagsLine = ["finder_tags_list", "finder_tags_search", "finder_tags_assign"].every((name) =>
+		toolAvailable(config, name),
+	)
+		? "- **Finder tags**: use `finder_tags_*` instead of `bash`, `xattr`, `plutil`, or ad-hoc scripts to inspect, verify, post-process, or add color suffixes to Finder tags. For goal-based classification, use several searches to find candidates and review only their contents against the goal. Tag only confirmed matches and report applied tags and deferred judgments separately.\n" +
+			"  Check `finder_tags_list` first and reuse existing tags. Describe a missing tag as unobserved in the searched scope. Apply a new tag explicitly named by the user without further confirmation. For a new name you propose, call `finder_tags_assign` only after confirmation via `ask_user`. Defer assignment if confirmation is unavailable.\n" +
+			"  Never unlock files with `chmod` or `chflags`. To match an observed tag color on a new assignment, pass the optional color index to finder_tags_assign. Use the suffix color legend (0=none, 1=gray, 2=green, 3=purple, 4=blue, 5=yellow, 6=red, 7=orange) when reporting file-suffix colors, and note that Finder registry colors may differ. Spotlight can lag or omit unindexed paths. Report what the search found and leave open the possibility of missed candidates, including when it returns zero results.\n"
+		: "";
 	const automationLine = toolAvailable(config, "manage_automations")
 		? `- **File automations**: when asked to trigger actions on folder/file changes, configure, test with synthetic \`events\`, and ensure the daemon is installed via \`manage_automations\` instead of describing manual steps.\n`
 		: "";
@@ -140,6 +147,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 			guardLine +
 			`- **Truthfulness & recency**: never fabricate claims or sources. When sources conflict, treat the freshest (most recent) information as authoritative.\n` +
 			discoveryLine +
+			finderTagsLine +
 			parsedMirrorLine +
 			`- **Virtual datasource paths**: slash-prefixed ids like \`/kakao/...\`, \`/mailcrawl/...\`, \`/slack/...\`, \`/discord/...\`, \`/github/...\` are virtual datasource identifiers, not OS paths — never pass them to \`bash\` or \`read\`; query them with exact-match \`grep\` (\`path="/<id>"\` or \`path="/datasources"\`), their \`search_datasource_<id>\` tool, or \`search_all_documents\`.\n` +
 			calcLine +
