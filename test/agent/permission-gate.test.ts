@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BashOperations, ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -13,6 +13,7 @@ import {
 	type PermissionMode,
 	parsePermissionMode,
 	READONLY_PROMPT_ADDENDUM,
+	type ScratchPathFs,
 	SEND_ALLOW_ONCE,
 	SEND_APPROVAL_HEADING,
 	SEND_DENY,
@@ -266,6 +267,193 @@ describe("describeReadOnlyBlock", () => {
 			),
 		).toBeUndefined();
 	});
+
+	it("blocks write, edit, and convert_files when a symlink inside scratch escapes the scratch directory", () => {
+		const scratch = join(root, "scratch");
+		const outside = join(root, "outside");
+		mkdirSync(scratch, { recursive: true });
+		mkdirSync(outside, { recursive: true });
+		const existingOutside = join(outside, "existing.txt");
+		writeFileSync(existingOutside, "original");
+		const linkDir = join(scratch, "escape");
+		symlinkSync(outside, linkDir, process.platform === "win32" ? "junction" : "dir");
+
+		const trusted = new Set<string>();
+		expect(describeReadOnlyBlock("write", { path: join(linkDir, "note.txt") }, root, trusted, scratch)).toBe(
+			`write (${join(linkDir, "note.txt")})`,
+		);
+		expect(
+			describeReadOnlyBlock("write", { path: join(linkDir, "nested", "note.txt") }, root, trusted, scratch),
+		).toBe(`write (${join(linkDir, "nested", "note.txt")})`);
+		expect(describeReadOnlyBlock("edit", { path: join(linkDir, "existing.txt") }, root, trusted, scratch)).toBe(
+			`edit (${join(linkDir, "existing.txt")})`,
+		);
+		expect(
+			describeReadOnlyBlock(
+				"convert_files",
+				{ inputs: ["a.pdf"], to: "md", outputDir: linkDir },
+				root,
+				trusted,
+				scratch,
+			),
+		).toBe("convert_files");
+		expect(
+			describeReadOnlyBlock(
+				"convert_files",
+				{ inputs: ["a.pdf"], to: "md", outputDir: join(linkDir, "out") },
+				root,
+				trusted,
+				scratch,
+			),
+		).toBe("convert_files");
+
+		const innerDir = join(scratch, "inner");
+		mkdirSync(innerDir, { recursive: true });
+		const innerLinkDir = join(scratch, "inner-link");
+		symlinkSync(innerDir, innerLinkDir, process.platform === "win32" ? "junction" : "dir");
+		expect(
+			describeReadOnlyBlock(
+				"convert_files",
+				{ inputs: ["a.pdf"], to: "md", outputDir: innerLinkDir },
+				root,
+				trusted,
+				scratch,
+			),
+		).toBe("convert_files");
+		expect(
+			describeReadOnlyBlock("write", { path: join(innerDir, "ok.txt") }, root, trusted, scratch),
+		).toBeUndefined();
+
+		const innerFile = join(innerDir, "real.txt");
+		writeFileSync(innerFile, "safe");
+		const fileLinkOut = join(scratch, "file-out.txt");
+		const fileLinkIn = join(scratch, "file-in.txt");
+		const fileLinkDangling = join(scratch, "file-dangling.txt");
+		let fileSymlinksCreated = false;
+		try {
+			symlinkSync(existingOutside, fileLinkOut);
+			symlinkSync(innerFile, fileLinkIn);
+			symlinkSync(join(outside, "missing.txt"), fileLinkDangling);
+			fileSymlinksCreated = true;
+		} catch {
+			fileSymlinksCreated = false;
+		}
+		if (fileSymlinksCreated) {
+			expect(describeReadOnlyBlock("write", { path: fileLinkOut }, root, trusted, scratch)).toBe(
+				`write (${fileLinkOut})`,
+			);
+			expect(describeReadOnlyBlock("edit", { path: fileLinkOut }, root, trusted, scratch)).toBe(
+				`edit (${fileLinkOut})`,
+			);
+			expect(describeReadOnlyBlock("write", { path: fileLinkIn }, root, trusted, scratch)).toBe(
+				`write (${fileLinkIn})`,
+			);
+			expect(describeReadOnlyBlock("write", { path: fileLinkDangling }, root, trusted, scratch)).toBe(
+				`write (${fileLinkDangling})`,
+			);
+		}
+	});
+
+	it("rejects symlink targets, dangling symlink ancestors, and fs errors while allowing symlinked scratch prefixes", () => {
+		const scratchAlias = join(root, "var-scratch");
+		const scratchReal = join(root, "private-var-scratch");
+		const outsideReal = join(root, "outside");
+		const symlinkTargetInside = join(scratchAlias, "self-link.txt");
+		const danglingTarget = join(scratchAlias, "dangling.txt");
+		const danglingDir = join(scratchAlias, "dangling-dir");
+		const loopPath = join(scratchAlias, "loop.txt");
+		const validNested = join(scratchAlias, "nested", "new.txt");
+		const trusted = new Set<string>();
+		const emptySubagents = new Set<string>();
+
+		const enoent = (): Error & { code: string } => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+		const eloop = (): Error & { code: string } => Object.assign(new Error("ELOOP"), { code: "ELOOP" });
+
+		const fsOps: ScratchPathFs = {
+			lstatSync: (target) => {
+				if (target === symlinkTargetInside || target === danglingTarget || target === danglingDir) {
+					return { isSymbolicLink: () => true };
+				}
+				if (target === loopPath) throw eloop();
+				if (target === scratchAlias || target === scratchReal) {
+					return { isSymbolicLink: () => false };
+				}
+				throw enoent();
+			},
+			realpathSync: (target) => {
+				if (target === scratchAlias || target === scratchReal) return scratchReal;
+				if (target === symlinkTargetInside) return join(scratchReal, "real.txt");
+				if (target === danglingTarget || target === danglingDir) throw enoent();
+				if (target === loopPath) throw eloop();
+				return join(outsideReal, "fallback");
+			},
+		};
+
+		expect(
+			describeReadOnlyBlock(
+				"write",
+				{ path: symlinkTargetInside },
+				root,
+				trusted,
+				scratchAlias,
+				emptySubagents,
+				fsOps,
+			),
+		).toBe(`write (${symlinkTargetInside})`);
+		expect(
+			describeReadOnlyBlock(
+				"edit",
+				{ path: symlinkTargetInside },
+				root,
+				trusted,
+				scratchAlias,
+				emptySubagents,
+				fsOps,
+			),
+		).toBe(`edit (${symlinkTargetInside})`);
+		expect(
+			describeReadOnlyBlock("write", { path: danglingTarget }, root, trusted, scratchAlias, emptySubagents, fsOps),
+		).toBe(`write (${danglingTarget})`);
+		expect(
+			describeReadOnlyBlock(
+				"write",
+				{ path: join(danglingDir, "note.txt") },
+				root,
+				trusted,
+				scratchAlias,
+				emptySubagents,
+				fsOps,
+			),
+		).toBe(`write (${join(danglingDir, "note.txt")})`);
+		expect(
+			describeReadOnlyBlock(
+				"convert_files",
+				{ inputs: ["a.pdf"], to: "md", outputDir: join(danglingDir, "out") },
+				root,
+				trusted,
+				scratchAlias,
+				emptySubagents,
+				fsOps,
+			),
+		).toBe("convert_files");
+		expect(
+			describeReadOnlyBlock("write", { path: loopPath }, root, trusted, scratchAlias, emptySubagents, fsOps),
+		).toBe(`write (${loopPath})`);
+		expect(
+			describeReadOnlyBlock("write", { path: validNested }, root, trusted, scratchAlias, emptySubagents, fsOps),
+		).toBeUndefined();
+		expect(
+			describeReadOnlyBlock(
+				"convert_files",
+				{ inputs: ["a.pdf"], to: "md", outputDir: join(scratchAlias, "out") },
+				root,
+				trusted,
+				scratchAlias,
+				emptySubagents,
+				fsOps,
+			),
+		).toBeUndefined();
+	});
 });
 
 describe("createPermissionGate extension", () => {
@@ -340,6 +528,26 @@ describe("createPermissionGate extension", () => {
 		expect(await h.call("write", { path: cfg, content: "{}" })).toBeUndefined();
 		const other = await h.call("write", { path: join(root, "other.json"), content: "{}" });
 		expect(other?.block).toBe(true);
+	});
+
+	it("blocks readonly tool_call writes through symlinks inside the sandbox scratch directory", async () => {
+		const scratch = join(root, "scratch");
+		const outside = join(root, "outside");
+		mkdirSync(scratch, { recursive: true });
+		mkdirSync(outside, { recursive: true });
+		const linkDir = join(scratch, "h");
+		symlinkSync(outside, linkDir, process.platform === "win32" ? "junction" : "dir");
+		const sb = fakeSandbox(scratch);
+		const h = harness({ mode: "readonly", sandbox: sb.sandbox });
+
+		await h.emit("user_bash", { command: "pwd", cwd: root });
+
+		expect(await h.call("write", { path: join(scratch, "ok.txt"), content: "ok" })).toBeUndefined();
+		expect((await h.call("write", { path: join(linkDir, "escape.txt"), content: "no" }))?.block).toBe(true);
+		expect((await h.call("edit", { path: join(linkDir, "escape.txt"), edits: [] }))?.block).toBe(true);
+		expect(
+			(await h.call("convert_files", { inputs: ["a.pdf"], to: "md", outputDir: join(linkDir, "out") }))?.block,
+		).toBe(true);
 	});
 
 	it("appends READONLY_PROMPT_ADDENDUM in readonly mode and nothing in full mode", async () => {
