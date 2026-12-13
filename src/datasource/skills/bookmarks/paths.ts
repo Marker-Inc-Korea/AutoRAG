@@ -204,7 +204,9 @@ export function discoverBookmarkFiles(options: DiscoverBookmarkFilesOptions = {}
 	const seenPaths = new Set<string>();
 	const files: DiscoveredBookmarkFile[] = [];
 	for (const browser of browsers) {
-		for (const root of roots[browser]) {
+		const browserRoots = roots[browser];
+		if (browserRoots === undefined) continue;
+		for (const root of browserRoots) {
 			for (const profile of profileDirsUnder(root, allowedProfiles).dirs) {
 				const filePath = join(root, profile, BOOKMARKS_FILE_NAME);
 				if (seenPaths.has(filePath) || !isFile(filePath)) continue;

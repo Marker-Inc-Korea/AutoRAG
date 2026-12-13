@@ -8,6 +8,7 @@ import {
 } from "../../connector.ts";
 import { asRecord, asString } from "../../http.ts";
 import { type BookmarkBrowser, discoverBookmarkFiles } from "./paths.ts";
+import { sanitizeBookmarkTitle, sanitizeBookmarkUrl } from "./url.ts";
 
 export interface BookmarksConnectorOptions {
 	readonly profilePath?: string;
@@ -68,15 +69,6 @@ function matchesFolderFilter(folderSegments: readonly string[], filters: readonl
 		}
 	}
 	return false;
-}
-
-function safeHostname(url: string): string | undefined {
-	try {
-		const host = new URL(url).hostname.trim();
-		return host.length > 0 ? host : undefined;
-	} catch {
-		return undefined;
-	}
 }
 
 function fallbackHash(browser: string, profile: string, folderSegments: readonly string[], url: string): string {
@@ -206,12 +198,14 @@ export class BookmarksConnector implements DatasourceConnector {
 					}
 					return;
 				}
-				const url = asString(node.url);
-				if (nodeType !== "url" || url === undefined) return;
+				const rawUrl = asString(node.url);
+				if (nodeType !== "url" || rawUrl === undefined) return;
 				if (!matchesFolderFilter(folderSegments, folderFilters)) return;
+				const sanitized = sanitizeBookmarkUrl(rawUrl);
+				if (sanitized === undefined) return;
+				const { url, host } = sanitized;
 
-				const title = asString(node.name) ?? url;
-				const host = safeHostname(url);
+				const title = sanitizeBookmarkTitle(asString(node.name), rawUrl, url);
 				const guid = asString(node.guid);
 				const nodeId = asString(node.id);
 				const publishedAt = parseChromiumTimestampMs(node.date_added);
@@ -239,7 +233,7 @@ export class BookmarksConnector implements DatasourceConnector {
 						folderPath,
 						folders: folderSegments,
 						rootKey,
-						...(host !== undefined ? { host } : {}),
+						host,
 						...(guid !== undefined ? { guid } : {}),
 						...(publishedAt !== undefined ? { addedAt: new Date(publishedAt).toISOString() } : {}),
 						...(lastUsedAt !== undefined ? { lastUsedAt } : {}),

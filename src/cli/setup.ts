@@ -2,7 +2,11 @@ import { accessSync, constants, existsSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { resolveAutoRAGHome, resolveUserHome } from "../config/home.ts";
 import { type ResolvedFileeBinary, type ResolveFileeBinaryOptions, resolveFileeBinary } from "../convert/index.ts";
-import { defaultBookmarkStoreCandidates } from "../datasource/skills/bookmarks/paths.ts";
+import {
+	type BookmarkBrowser,
+	type DiscoverBookmarkFilesOptions,
+	discoverBookmarkFiles,
+} from "../datasource/skills/bookmarks/paths.ts";
 import { canonicalDatasourceTemplate, datasourceSkillSupported } from "../datasource/skills/factory.ts";
 import {
 	findNogonEntries,
@@ -143,21 +147,35 @@ function configuredCredentialNames(entry: Record<string, unknown> | undefined, d
 	}
 	return [...new Set(names)];
 }
+function bookmarkDiscoveryOptions(
+	entry: Record<string, unknown> | undefined,
+	platform: NodeJS.Platform,
+	env: NodeJS.ProcessEnv,
+): DiscoverBookmarkFilesOptions {
+	const browsers = Array.isArray(entry?.browsers)
+		? entry.browsers.filter((item): item is BookmarkBrowser => typeof item === "string" && item.trim().length > 0)
+		: undefined;
+	const profiles = Array.isArray(entry?.profiles)
+		? entry.profiles.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+		: undefined;
+	return {
+		...(typeof entry?.profilePath === "string" ? { profilePath: entry.profilePath } : {}),
+		...(typeof entry?.profileLabel === "string" ? { profileLabel: entry.profileLabel } : {}),
+		...(browsers !== undefined && browsers.length > 0 ? { browsers } : {}),
+		...(profiles !== undefined && profiles.length > 0 ? { profiles } : {}),
+		platform,
+		env,
+	};
+}
+
 function storesFor(
 	name: string,
 	entry: Record<string, unknown> | undefined,
 	workspace: string,
 	env: NodeJS.ProcessEnv,
-	platform: NodeJS.Platform,
 ): readonly string[] {
 	for (const key of ["storePath", "databasePath", "dataDir", "vaultPath", "configPath"]) {
 		if (typeof entry?.[key] === "string") return [entry[key] as string];
-	}
-	if (name === "bookmarks") {
-		if (typeof entry?.profilePath === "string") {
-			return [entry.profilePath, join(entry.profilePath, "Bookmarks")];
-		}
-		return defaultBookmarkStoreCandidates(platform, env);
 	}
 	if (name === "discord") return discrawlStoreCandidates(workspace, env);
 	if (name === "kakao") return [join(workspace, ".autorag", "datasources", "lazykatok")];
@@ -372,16 +390,25 @@ export async function runSetup(options: {
 					continue;
 				}
 			}
-			const stores = storesFor(
-				type,
-				entry?.connector as Record<string, unknown> | undefined,
-				options.workspacePath,
-				env,
-				platform,
-			);
-			if (stores.length > 0 && !stores.some((store) => exists(store))) {
-				datasources.push({ name, state: "skipped", reason: "native store is not present" });
-				continue;
+			if (type === "bookmarks") {
+				const discovered = discoverBookmarkFiles(bookmarkDiscoveryOptions(connector, platform, env));
+				if (!discovered.files.some((file) => exists(file.filePath))) {
+					datasources.push({
+						name,
+						state: "skipped",
+						reason:
+							discovered.explicitError === "permission"
+								? "native store is not accessible (permission denied)"
+								: "native store is not present",
+					});
+					continue;
+				}
+			} else {
+				const stores = storesFor(type, connector, options.workspacePath, env);
+				if (stores.length > 0 && !stores.some((store) => exists(store))) {
+					datasources.push({ name, state: "skipped", reason: "native store is not present" });
+					continue;
+				}
 			}
 			if (value === undefined) {
 				datasources.push({ name, state: "skipped", reason: "not configured" });

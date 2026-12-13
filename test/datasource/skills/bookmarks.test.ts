@@ -8,10 +8,14 @@ import {
 	BookmarksConnector,
 	BookmarksSkill,
 	buildDatasourceSkills,
+	DatasourceChunkStore,
+	datasourceChunkStorePath,
 	discoverBookmarkFiles,
 	parseChromiumTimestampMs,
 	resolveDefaultBrowserRoots,
+	sanitizeIdSegment,
 } from "../../../src/datasource/index.ts";
+import { configureSecretRedaction } from "../../../src/privacy/index.ts";
 import { RetrievalEngine } from "../../../src/retrieval/engine.ts";
 
 const roots: string[] = [];
@@ -763,5 +767,823 @@ describe("bookmarks issue #1312 acceptance criteria", () => {
 				chmodSync(permFile, 0o644);
 			}
 		}
+	});
+});
+
+function realisticBookmarksPayload(tag: string) {
+	return {
+		checksum: `chk-${tag}`,
+		version: 1,
+		roots: {
+			bookmark_bar: {
+				id: "1",
+				name: "Bookmarks Bar",
+				type: "folder",
+				children: [
+					{
+						id: "2",
+						name: "Research",
+						type: "folder",
+						children: [
+							{
+								id: "3",
+								guid: `guid-${tag}-research`,
+								name: `${tag} Retrieval Survey`,
+								type: "url",
+								url: `https://research.example.org/${tag}/survey`,
+								date_added: webkitMicros("2026-06-10T08:30:00Z"),
+							},
+							{
+								id: "4",
+								name: "Deep Dive",
+								type: "folder",
+								children: [
+									{
+										id: "5",
+										guid: `guid-${tag}-deep`,
+										name: `${tag} BM25 Notes`,
+										type: "url",
+										url: `https://research.example.org/${tag}/deep-dive`,
+										date_added: webkitMicros("2026-06-15T09:00:00Z"),
+									},
+								],
+							},
+						],
+					},
+					{
+						id: "6",
+						name: "R&D (2026)",
+						type: "folder",
+						children: [
+							{
+								id: "7",
+								guid: `guid-${tag}-rnd`,
+								name: `${tag} R&D Roadmap`,
+								type: "url",
+								url: `https://rnd.example.org/${tag}/roadmap`,
+								date_added: webkitMicros("2026-06-16T09:00:00Z"),
+							},
+						],
+					},
+					{
+						id: "8",
+						name: "연구 자료",
+						type: "folder",
+						children: [
+							{
+								id: "9",
+								guid: `guid-${tag}-unicode`,
+								name: `${tag} Korean Retrieval`,
+								type: "url",
+								url: `https://unicode.example.org/${tag}/notes`,
+								date_added: webkitMicros("2026-06-17T09:00:00Z"),
+							},
+						],
+					},
+					{
+						id: "10",
+						name: "Node.js",
+						type: "folder",
+						children: [
+							{
+								id: "11",
+								guid: `guid-${tag}-nodejs`,
+								name: `${tag} Runtime Retrieval`,
+								type: "url",
+								url: `https://nodejs.example.org/${tag}/runtime`,
+								date_added: webkitMicros("2026-06-18T09:00:00Z"),
+							},
+						],
+					},
+					{
+						id: "12",
+						name: "Dr. Smith",
+						type: "folder",
+						children: [
+							{
+								id: "13",
+								guid: `guid-${tag}-dr`,
+								name: `${tag} Clinical Retrieval`,
+								type: "url",
+								url: `https://clinic.example.org/${tag}/notes`,
+								date_added: webkitMicros("2026-06-19T09:00:00Z"),
+							},
+						],
+					},
+					{
+						id: "14",
+						name: "Personal",
+						type: "folder",
+						children: [
+							{
+								id: "15",
+								guid: `guid-${tag}-personal`,
+								name: `${tag} Private Retrieval`,
+								type: "url",
+								url: `https://personal.example.org/${tag}/private`,
+								date_added: webkitMicros("2026-06-20T09:00:00Z"),
+							},
+						],
+					},
+				],
+			},
+			other: {
+				id: "16",
+				name: "Other Bookmarks",
+				type: "folder",
+				children: [
+					{
+						id: "17",
+						guid: `guid-${tag}-other`,
+						name: `${tag} Other Archive`,
+						type: "url",
+						url: `https://other.example.org/${tag}/archive`,
+						date_added: webkitMicros("2026-06-21T09:00:00Z"),
+					},
+				],
+			},
+		},
+	};
+}
+
+describe("PR #2382 regression: realistic Chromium scope normalization", () => {
+	it("matches realistic profile and folder names via raw scopes, canonical scopes, RetrievalEngine, grep, and aliases", async () => {
+		const root = tempRoot("autorag-bm-realistic-scope-");
+		const workspace = join(root, "workspace");
+		const home = join(root, "home");
+		const env = { HOME: home };
+		const darwinRoots = resolveDefaultBrowserRoots("darwin", env);
+
+		const defaultPayload = realisticBookmarksPayload("default");
+		defaultPayload.roots.bookmark_bar.children.push({
+			id: "100",
+			name: "Bookmarks-Bar",
+			type: "folder",
+			children: [
+				{
+					id: "101",
+					name: "Research",
+					type: "folder",
+					children: [
+						{
+							id: "102",
+							guid: "guid-literal-hyphen",
+							name: "Literal Hyphenated Retrieval",
+							type: "url",
+							url: "https://literal-hyphen.example.org/item",
+							date_added: webkitMicros("2026-06-22T09:00:00Z"),
+						},
+					],
+				},
+			],
+		});
+		writeBookmarksFile(join(darwinRoots.chrome[0]!, "Default", "Bookmarks"), defaultPayload);
+		writeBookmarksFile(join(darwinRoots.chrome[0]!, "Profile 1", "Bookmarks"), realisticBookmarksPayload("p1"));
+		writeBookmarksFile(join(darwinRoots.chrome[0]!, "Profile 2", "Bookmarks"), realisticBookmarksPayload("p2"));
+
+		const skill = new BookmarksSkill({
+			workspaceRoot: workspace,
+			connectorOptions: { platform: "darwin", env },
+		});
+		await skill.index();
+
+		const engine = new RetrievalEngine();
+		engine.registerMany(skill.retrievalMethods());
+
+		const profile1Hits = await engine.retrieve("Retrieval", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Profile 1",
+		});
+		expect(profile1Hits.results.map((r) => r.metadata.title)).toEqual(
+			expect.arrayContaining([
+				"p1 Retrieval Survey",
+				"p1 Korean Retrieval",
+				"p1 Runtime Retrieval",
+				"p1 Clinical Retrieval",
+				"p1 Private Retrieval",
+			]),
+		);
+		expect(profile1Hits.results.map((r) => r.metadata.title)).not.toContain("default Retrieval Survey");
+		expect(profile1Hits.results.map((r) => r.metadata.title)).not.toContain("p2 Retrieval Survey");
+
+		const canonicalProfile1 = sanitizeIdSegment("Profile 1");
+		const canonicalBookmarksBar = sanitizeIdSegment("Bookmarks Bar");
+		expect(canonicalProfile1).toBe("Profile-1-e7be810d");
+		expect(canonicalBookmarksBar).toBe("Bookmarks-Bar-d6700cd2");
+
+		const canonicalHits = await engine.retrieve("Retrieval", {
+			topK: 20,
+			scope: `/bookmarks/default/chrome/${canonicalProfile1}/${canonicalBookmarksBar}/Research`,
+		});
+		expect(canonicalHits.results.map((r) => r.metadata.title)).toEqual(["p1 Retrieval Survey"]);
+
+		const rawBarResearch = await engine.retrieve("Retrieval", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Default/Bookmarks Bar/Research",
+		});
+		expect(rawBarResearch.results.map((r) => r.metadata.title)).toEqual(["default Retrieval Survey"]);
+
+		const nestedDeep = await engine.retrieve("BM25", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Default/Bookmarks Bar/Research/Deep Dive",
+		});
+		expect(nestedDeep.results.map((r) => r.metadata.title)).toEqual(["default BM25 Notes"]);
+
+		const otherHits = await engine.retrieve("Archive", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Default/Other Bookmarks",
+		});
+		expect(otherHits.results.map((r) => r.metadata.title)).toEqual(["default Other Archive"]);
+
+		const rndHits = await engine.retrieve("Roadmap", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Default/Bookmarks Bar/R&D (2026)",
+		});
+		expect(rndHits.results.map((r) => r.metadata.title)).toEqual(["default R&D Roadmap"]);
+
+		const unicodeHits = await engine.retrieve("Korean", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Default/Bookmarks Bar/연구 자료",
+		});
+		expect(unicodeHits.results.map((r) => r.metadata.title)).toEqual(["default Korean Retrieval"]);
+
+		const dotFolderHits = await engine.retrieve("Runtime", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Default/Bookmarks Bar/Node.js",
+		});
+		expect(dotFolderHits.results.map((r) => r.metadata.title)).toEqual(["default Runtime Retrieval"]);
+
+		const dotSpaceFolderHits = await engine.retrieve("Clinical", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Default/Bookmarks Bar/Dr. Smith",
+		});
+		expect(dotSpaceFolderHits.results.map((r) => r.metadata.title)).toEqual(["default Clinical Retrieval"]);
+
+		const hyphenGuessHits = await engine.retrieve("Retrieval", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Default/Bookmarks-Bar/Research",
+		});
+		expect(hyphenGuessHits.results).toEqual([]);
+
+		const hyphenNestedHits = await engine.retrieve("Literal", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Default/Bookmarks Bar/Bookmarks-Bar/Research",
+		});
+		expect(hyphenNestedHits.results.map((r) => r.metadata.title)).toEqual(["Literal Hyphenated Retrieval"]);
+
+		const wildcardProfile = await engine.retrieve("Retrieval Survey", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/*/Bookmarks Bar/Research/**",
+		});
+		expect(wildcardProfile.results.map((r) => r.metadata.title)).toEqual(
+			expect.arrayContaining(["default Retrieval Survey", "p1 Retrieval Survey", "p2 Retrieval Survey"]),
+		);
+
+		const wildcardLiteralNoTrailingGlob = await engine.retrieve("Retrieval Survey", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/*/Bookmarks Bar/Research",
+		});
+		expect(wildcardLiteralNoTrailingGlob.results).toEqual([]);
+
+		const wildcardProfilePrefix = await engine.retrieve("Retrieval Survey", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Profile*/**",
+		});
+		expect(wildcardProfilePrefix.results.map((r) => r.metadata.title)).toEqual(
+			expect.arrayContaining(["p1 Retrieval Survey", "p2 Retrieval Survey"]),
+		);
+		expect(wildcardProfilePrefix.results.map((r) => r.metadata.title)).not.toContain("default Retrieval Survey");
+
+		const wildcardSubtree = await engine.retrieve("BM25", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Profile 1/**",
+		});
+		expect(wildcardSubtree.results.map((r) => r.metadata.title)).toEqual(["p1 BM25 Notes"]);
+
+		const grepHits = await skill.grep("research.example.org/p1", {
+			scope: "/bookmarks/default/chrome/Profile 1/Bookmarks Bar/Research",
+		});
+		expect(grepHits).toHaveLength(2);
+
+		for (const malformed of [
+			"/bookmarks/default/chrome/Profile 1/../Profile 2",
+			"/bookmarks/default/chrome/./Profile 1",
+			"/bookmarks/default/chrome/Profile 1#frag",
+			"/bookmarks/default/chrome/Profile 1\\..\\Profile 2",
+		]) {
+			const bad = await engine.retrieve("Retrieval", { topK: 10, scope: malformed });
+			expect(bad.results).toEqual([]);
+			expect(await skill.grep("example.org", { scope: malformed })).toEqual([]);
+		}
+
+		const { skills } = buildDatasourceSkills(
+			{
+				"work-bookmarks": {
+					type: "bookmarks",
+					connector: { platform: "darwin", env },
+				},
+			},
+			join(root, "ws-alias"),
+		);
+		const aliased = skills[0]!;
+		await aliased.index();
+		const aliasEngine = new RetrievalEngine();
+		aliasEngine.registerMany(aliased.retrievalMethods());
+		const aliasHits = await aliasEngine.retrieve("Retrieval", {
+			topK: 20,
+			scope: "/work-bookmarks/work-bookmarks/chrome/Profile 1/Bookmarks Bar/Research",
+		});
+		expect(aliasHits.results.map((r) => r.metadata.title)).toEqual(["p1 Retrieval Survey"]);
+	});
+
+	it("enforces normalized allowedScopes without expanding access or permitting collisions", async () => {
+		const root = tempRoot("autorag-bm-acl-realistic-");
+		const home = join(root, "home");
+		const env = { HOME: home };
+		const darwinRoots = resolveDefaultBrowserRoots("darwin", env);
+
+		writeBookmarksFile(join(darwinRoots.chrome[0]!, "Profile 1", "Bookmarks"), realisticBookmarksPayload("p1"));
+		writeBookmarksFile(join(darwinRoots.chrome[0]!, "Profile 2", "Bookmarks"), realisticBookmarksPayload("p2"));
+		writeBookmarksFile(join(darwinRoots.chrome[0]!, "Profile-1", "Bookmarks"), realisticBookmarksPayload("hyphen"));
+
+		const skill = new BookmarksSkill({
+			workspaceRoot: join(root, "ws"),
+			allowedTags: ["bookmarks"],
+			allowedScopes: ["/bookmarks/default/chrome/Profile 1/Bookmarks Bar/Research"],
+			connectorOptions: { platform: "darwin", env },
+		});
+		await skill.index();
+
+		const engine = new RetrievalEngine();
+		engine.registerMany(skill.retrievalMethods());
+
+		const unscoped = await engine.retrieve("Retrieval", { topK: 20 });
+		expect(unscoped.results.map((r) => r.metadata.title)).toEqual(["p1 Retrieval Survey"]);
+
+		const widened = await engine.retrieve("Retrieval", {
+			topK: 20,
+			scope: "/bookmarks/default",
+		});
+		expect(widened.results.map((r) => r.metadata.title)).toEqual(["p1 Retrieval Survey"]);
+
+		const wildcardWidened = await engine.retrieve("Retrieval", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/**",
+		});
+		expect(wildcardWidened.results.map((r) => r.metadata.title)).toEqual(["p1 Retrieval Survey"]);
+
+		const literalStarScope = await engine.retrieve("Retrieval", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/*",
+		});
+		expect(literalStarScope.results).toEqual([]);
+
+		const sibling = await engine.retrieve("Private", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Profile 1/Bookmarks Bar/Personal",
+		});
+		expect(sibling.results).toEqual([]);
+
+		const collision = await engine.retrieve("Retrieval", {
+			topK: 20,
+			scope: "/bookmarks/default/chrome/Profile-1",
+		});
+		expect(collision.results).toEqual([]);
+
+		const grepPrivate = await skill.grep("personal.example.org");
+		expect(grepPrivate).toEqual([]);
+		const grepHyphen = await skill.grep("research.example.org/hyphen");
+		expect(grepHyphen).toEqual([]);
+		const grepAllowed = await skill.grep("research.example.org");
+		expect(grepAllowed.length).toBeGreaterThan(0);
+		for (const hit of grepAllowed) {
+			expect(hit.source).toContain(
+				`/chrome/${sanitizeIdSegment("Profile 1")}/${sanitizeIdSegment("Bookmarks Bar")}/Research`,
+			);
+		}
+
+		const described = skill.describeSources().filter((entry) => entry.metadata.hierarchy !== undefined);
+		expect(described.length).toBeGreaterThan(0);
+		for (const entry of described) {
+			expect(entry.source).toContain(
+				`/chrome/${sanitizeIdSegment("Profile 1")}/${sanitizeIdSegment("Bookmarks Bar")}/Research`,
+			);
+		}
+	});
+});
+
+describe("PR #2382 regression: bookmark URL privacy, scheme filtering, and stale cache safety", () => {
+	it("excludes unsafe schemes, strips credentials/sensitive query params/fragments independently of secretRedactionEnabled, and cleans stale caches", async () => {
+		const root = tempRoot("autorag-bm-url-security-");
+		const workspace = join(root, "workspace");
+		const filePath = join(root, "Profile 1", "Bookmarks");
+		const payload = {
+			version: 1,
+			roots: {
+				bookmark_bar: {
+					id: "1",
+					name: "Bookmarks Bar",
+					type: "folder",
+					children: [
+						{
+							id: "2",
+							guid: "guid-file-url",
+							name: "Local Private PDF",
+							type: "url",
+							url: "file:///Users/synthetic-user/Documents/private.pdf",
+							date_added: webkitMicros("2026-06-10T00:00:00Z"),
+						},
+						{
+							id: "3",
+							guid: "guid-cred-query",
+							name: "Portal Dashboard",
+							type: "url",
+							url: "https://synth-user:synth-pass-999@portal.example.com/app?page=2&token=toksynthalpha&API_KEY=key_synth_2&%74oken=tok_synth_3&access%5Ftoken=tok_synth_4&token=tok_synth_5&code=code_synth_6&secret=sec_synth_7&password=pw_synth_8&auth=auth_synth_9&session=sess_synth_10&session_id=sid_synth_11&sig=sig_synth_12&signature=sign_synth_13&refresh_token=rt_synth_14&id_token=id_synth_15&client_secret=cs_synth_16&authorization=az_synth_17&apikey=ak_synth_18&key=k_synth_19&empty_secret=&SECRET=&user[password]=bracketpassalpha#access_token=frag_test_aaa",
+							date_added: webkitMicros("2026-06-11T00:00:00Z"),
+						},
+						{
+							id: "4",
+							guid: "guid-title-url",
+							name: "https://title-user:title-pass-888@copy.example.com/login?access_token=title_tok_synth#frag_secret_synth",
+							type: "url",
+							url: "https://title-user:title-pass-888@copy.example.com/login?access_token=title_tok_synth&view=full#frag_secret_synth",
+							date_added: webkitMicros("2026-06-12T00:00:00Z"),
+						},
+						{
+							id: "4b",
+							guid: "guid-title-embedded-url",
+							name: "Embedded Summary (https://emb-user:embpassalpha@embed.example.com/auth?token=embtokalpha#frag_emb)",
+							type: "url",
+							url: "https://embed.example.com/home?tab=overview",
+							date_added: webkitMicros("2026-06-12T00:30:00Z"),
+						},
+						{
+							id: "5",
+							guid: "guid-js",
+							name: "Bookmarklet",
+							type: "url",
+							url: "javascript:alert('synth-xss')",
+							date_added: webkitMicros("2026-06-12T01:00:00Z"),
+						},
+						{
+							id: "6",
+							guid: "guid-chrome",
+							name: "Chrome Passwords",
+							type: "url",
+							url: "chrome://settings/passwords",
+							date_added: webkitMicros("2026-06-12T02:00:00Z"),
+						},
+						{
+							id: "7",
+							guid: "guid-edge",
+							name: "Edge Privacy",
+							type: "url",
+							url: "edge://settings/privacy",
+							date_added: webkitMicros("2026-06-12T03:00:00Z"),
+						},
+						{
+							id: "8",
+							guid: "guid-brave",
+							name: "Brave Wallet",
+							type: "url",
+							url: "brave://wallet",
+							date_added: webkitMicros("2026-06-12T04:00:00Z"),
+						},
+						{
+							id: "9",
+							guid: "guid-arc",
+							name: "Arc Settings",
+							type: "url",
+							url: "arc://settings",
+							date_added: webkitMicros("2026-06-12T05:00:00Z"),
+						},
+						{
+							id: "10",
+							guid: "guid-about",
+							name: "About Blank",
+							type: "url",
+							url: "about:blank",
+							date_added: webkitMicros("2026-06-12T06:00:00Z"),
+						},
+						{
+							id: "11",
+							guid: "guid-data",
+							name: "Inline Data",
+							type: "url",
+							url: "data:text/html,<h1>synth-data</h1>",
+							date_added: webkitMicros("2026-06-12T07:00:00Z"),
+						},
+						{
+							id: "12",
+							guid: "guid-malformed",
+							name: "Broken Bookmark",
+							type: "url",
+							url: "not-a-valid-url-synth",
+							date_added: webkitMicros("2026-06-12T08:00:00Z"),
+						},
+						{
+							id: "13",
+							guid: "guid-valid-http",
+							name: "HTTP Guide",
+							type: "url",
+							url: "http://docs.example.org/guide?lang=en&page=3#section-2",
+							date_added: webkitMicros("2026-06-13T00:00:00Z"),
+						},
+						{
+							id: "14",
+							guid: "guid-valid-https",
+							name: "HTTPS Search",
+							type: "url",
+							url: "https://arxiv.org/search/?query=hybrid+retrieval&sort=date",
+							date_added: webkitMicros("2026-06-14T00:00:00Z"),
+						},
+					],
+				},
+			},
+		};
+		writeBookmarksFile(filePath, payload);
+		const originalBytes = readFileSync(filePath, "utf8");
+
+		configureSecretRedaction({ redact: false });
+		try {
+			const connector = new BookmarksConnector({ profilePath: filePath });
+			const fetched = await connector.fetch();
+			expect(fetched.ok).toBe(true);
+			if (fetched.ok) {
+				expect(fetched.documents.map((d) => d.metadata?.guid)).toEqual([
+					"guid-cred-query",
+					"guid-title-url",
+					"guid-title-embedded-url",
+					"guid-valid-http",
+					"guid-valid-https",
+				]);
+				const embeddedTitleDoc = fetched.documents.find((d) => d.metadata?.guid === "guid-title-embedded-url");
+				expect(embeddedTitleDoc?.title).toBe("Embedded Summary (https://embed.example.com/auth)");
+				const portal = fetched.documents.find((d) => d.metadata?.guid === "guid-cred-query");
+				expect(portal?.metadata?.url).toBe("https://portal.example.com/app?page=2");
+				expect(portal?.content).toContain("https://portal.example.com/app?page=2");
+				const serializedFetched = JSON.stringify(fetched);
+				for (const secretMarker of [
+					"synthetic-user",
+					"synth-user",
+					"synth-pass-999",
+					"toksynthalpha",
+					"key_synth_2",
+					"tok_synth_3",
+					"tok_synth_4",
+					"tok_synth_5",
+					"code_synth_6",
+					"sec_synth_7",
+					"pw_synth_8",
+					"auth_synth_9",
+					"sess_synth_10",
+					"sid_synth_11",
+					"sig_synth_12",
+					"sign_synth_13",
+					"rt_synth_14",
+					"id_synth_15",
+					"cs_synth_16",
+					"az_synth_17",
+					"ak_synth_18",
+					"k_synth_19",
+					"frag_test_aaa",
+					"title-user",
+					"title-pass-888",
+					"title_tok_synth",
+					"frag_secret_synth",
+					"bracketpassalpha",
+					"emb-user",
+					"embpassalpha",
+					"embtokalpha",
+					"frag_emb",
+					"synth-xss",
+					"synth-data",
+					"not-a-valid-url-synth",
+					"file://",
+					"javascript:",
+					"chrome://",
+					"edge://",
+					"brave://",
+					"arc://",
+					"about:",
+					"data:",
+				]) {
+					expect(serializedFetched).not.toContain(secretMarker);
+				}
+
+				const httpDoc = fetched.documents.find((d) => d.metadata?.guid === "guid-valid-http");
+				expect(httpDoc?.metadata?.url).toBe("http://docs.example.org/guide?lang=en&page=3");
+				const httpsDoc = fetched.documents.find((d) => d.metadata?.guid === "guid-valid-https");
+				expect(httpsDoc?.metadata?.url).toBe("https://arxiv.org/search/?query=hybrid+retrieval&sort=date");
+			}
+
+			const skill = new BookmarksSkill({
+				workspaceRoot: workspace,
+				connectorOptions: { profilePath: filePath },
+			});
+			const indexResult = await skill.index();
+			expect(indexResult).toMatchObject({ ok: true, chunkCount: 5 });
+			expect(JSON.stringify(indexResult.diagnostics)).not.toContain("synth");
+
+			const engine = new RetrievalEngine();
+			engine.registerMany(skill.retrievalMethods());
+
+			const portalSearch = await engine.retrieve("Portal Dashboard", { topK: 10 });
+			expect(portalSearch.results).toHaveLength(1);
+			expect(portalSearch.results[0]?.metadata.url).toBe("https://portal.example.com/app?page=2");
+
+			expect((await engine.retrieve("toksynthalpha", { topK: 10 })).results).toEqual([]);
+			expect((await engine.retrieve("synth-pass-999", { topK: 10 })).results).toEqual([]);
+			expect((await engine.retrieve("private.pdf", { topK: 10 })).results).toEqual([]);
+			expect(await skill.grep("toksynthalpha")).toEqual([]);
+			expect(await skill.grep("synth-pass-999")).toEqual([]);
+			expect(await skill.grep("file://")).toEqual([]);
+
+			const storePath = datasourceChunkStorePath(workspace, "bookmarks", "default");
+			const persisted = readFileSync(storePath, "utf8");
+			expect(persisted).not.toContain("synth-pass-999");
+			expect(persisted).not.toContain("toksynthalpha");
+			expect(persisted).not.toContain("file://");
+		} finally {
+			configureSecretRedaction({ redact: false });
+		}
+
+		configureSecretRedaction({ redact: true });
+		try {
+			const skillRedacted = new BookmarksSkill({
+				workspaceRoot: join(root, "ws-redact-on"),
+				connectorOptions: { profilePath: filePath },
+			});
+			await skillRedacted.index();
+			const hits = await skillRedacted.retrievalMethods()[0]?.retrieve("Portal Dashboard", { topK: 5 });
+			expect(hits?.[0]?.metadata.url).toBe("https://portal.example.com/app?page=2");
+		} finally {
+			configureSecretRedaction({ redact: false });
+		}
+
+		const staleWorkspace = join(root, "ws-stale");
+		const staleStore = new DatasourceChunkStore({
+			skillName: "bookmarks",
+			instanceId: "default",
+			workspaceRoot: staleWorkspace,
+		});
+		staleStore.replaceDocuments([
+			...Array.from({ length: 30 }, (_, index) => ({
+				docId: `legacy-file-${index}`,
+				hierarchy: ["custom", "Profile 1", "Bookmarks Bar"],
+				title: "Legacy Portal",
+				content: `Legacy Portal\nURL: file:///Users/synthetic-user/staleprivateonly-${index}.pdf\nFolder: Bookmarks Bar`,
+				metadata: { url: `file:///Users/synthetic-user/staleprivateonly-${index}.pdf` },
+			})),
+			{
+				docId: "legacy-cred",
+				hierarchy: ["custom", "Profile 1", "Bookmarks Bar"],
+				title: "Legacy Portal (https://legacy-user:legacypasswordbeta@legacy.example.com/path?token=legacytokalpha)",
+				content:
+					"Legacy Portal (https://legacy-user:legacypasswordbeta@legacy.example.com/path?token=legacytokalpha)\nURL: https://legacy-user:legacypasswordbeta@legacy.example.com/path?ok=1&token=legacytokalpha#access_token=legacy_frag\nFolder: Bookmarks Bar",
+				metadata: {
+					url: "https://legacy-user:legacypasswordbeta@legacy.example.com/path?ok=1&token=legacytokalpha#access_token=legacy_frag",
+				},
+			},
+		]);
+
+		const cleanWorkspace = join(root, "ws-clean-compare");
+		const cleanStore = new DatasourceChunkStore({
+			skillName: "bookmarks",
+			instanceId: "default",
+			workspaceRoot: cleanWorkspace,
+		});
+		cleanStore.replaceDocuments([
+			{
+				docId: "legacy-cred",
+				hierarchy: ["custom", "Profile 1", "Bookmarks Bar"],
+				title: "Legacy Portal (https://legacy.example.com/path)",
+				content:
+					"Legacy Portal (https://legacy.example.com/path)\nURL: https://legacy.example.com/path?ok=1\nFolder: Bookmarks Bar",
+				metadata: {
+					url: "https://legacy.example.com/path?ok=1",
+				},
+			},
+		]);
+		const cleanSkill = new BookmarksSkill({
+			workspaceRoot: cleanWorkspace,
+			connectorOptions: { profilePath: filePath },
+		});
+		const cleanMethod = cleanSkill.retrievalMethods()[0]!;
+
+		const staleSkill = new BookmarksSkill({
+			workspaceRoot: staleWorkspace,
+			connectorOptions: { profilePath: filePath },
+		});
+		const staleMethod = staleSkill.retrievalMethods()[0]!;
+		expect(await staleMethod.retrieve("staleprivateonly", { topK: 10 })).toEqual([]);
+		expect(await staleMethod.retrieve("legacytokalpha", { topK: 10 })).toEqual([]);
+		expect(await staleMethod.retrieve("legacypasswordbeta", { topK: 10 })).toEqual([]);
+		const topOneNoStarve = await staleMethod.retrieve("Legacy Portal", { topK: 1 });
+		expect(topOneNoStarve).toHaveLength(1);
+		expect(topOneNoStarve[0]?.metadata.chunkId).toBe("legacy-cred");
+		const legacyPortalHits = await staleMethod.retrieve("Legacy Portal legacypasswordbeta", { topK: 10 });
+		const cleanPortalHits = await cleanMethod.retrieve("Legacy Portal legacypasswordbeta", { topK: 10 });
+		expect(legacyPortalHits).toHaveLength(1);
+		expect(legacyPortalHits[0]?.score).toBe(cleanPortalHits[0]?.score);
+		expect(legacyPortalHits[0]?.metadata.url).toBe("https://legacy.example.com/path?ok=1");
+		expect(legacyPortalHits[0]?.metadata.title).toBe("Legacy Portal (https://legacy.example.com/path)");
+		expect(legacyPortalHits[0]?.content).not.toContain("legacypasswordbeta");
+		expect(legacyPortalHits[0]?.content).not.toContain("legacytokalpha");
+		expect(await staleSkill.grep("legacytokalpha")).toEqual([]);
+		expect(await staleSkill.grep("file://")).toEqual([]);
+
+		await staleSkill.index();
+		const staleDiskAfterRefresh = readFileSync(
+			datasourceChunkStorePath(staleWorkspace, "bookmarks", "default"),
+			"utf8",
+		);
+		expect(staleDiskAfterRefresh).not.toContain("legacypasswordbeta");
+		expect(staleDiskAfterRefresh).not.toContain("legacytokalpha");
+		expect(staleDiskAfterRefresh).not.toContain("file://");
+		expect(readFileSync(filePath, "utf8")).toBe(originalBytes);
+	});
+
+	it("blocks canonical-looking raw folder and profile names from bypassing raw allowedScopes", async () => {
+		const root = tempRoot("autorag-bm-spoof-");
+		const home = join(root, "home");
+		const env = { HOME: home };
+		const darwinRoots = resolveDefaultBrowserRoots("darwin", env);
+
+		const canonicalProfileSlug = sanitizeIdSegment("Profile 1");
+		const canonicalFolderSlug = sanitizeIdSegment("R&D (2026)");
+
+		writeBookmarksFile(join(darwinRoots.chrome[0]!, "Profile 1", "Bookmarks"), realisticBookmarksPayload("legit"));
+		writeBookmarksFile(join(darwinRoots.chrome[0]!, canonicalProfileSlug, "Bookmarks"), {
+			version: 1,
+			roots: {
+				bookmark_bar: {
+					id: "1",
+					name: "Bookmarks Bar",
+					type: "folder",
+					children: [
+						{
+							id: "2",
+							name: canonicalFolderSlug,
+							type: "folder",
+							children: [
+								{
+									id: "3",
+									guid: "guid-spoofed-profile",
+									name: "Spoofed Profile R&D Roadmap",
+									type: "url",
+									url: "https://spoof.example.org/roadmap",
+									date_added: webkitMicros("2026-06-16T09:00:00Z"),
+								},
+							],
+						},
+					],
+				},
+			},
+		});
+
+		const realPayload = realisticBookmarksPayload("real");
+		realPayload.roots.bookmark_bar.children.push({
+			id: "99",
+			name: canonicalFolderSlug,
+			type: "folder",
+			children: [
+				{
+					id: "100",
+					guid: "guid-spoofed-folder",
+					name: "Spoofed Folder R&D Roadmap",
+					type: "url",
+					url: "https://spoof-folder.example.org/roadmap",
+					date_added: webkitMicros("2026-06-16T09:00:00Z"),
+				},
+			],
+		});
+		writeBookmarksFile(join(darwinRoots.chrome[0]!, "Profile 1", "Bookmarks"), realPayload);
+
+		const skill = new BookmarksSkill({
+			workspaceRoot: join(root, "ws"),
+			allowedScopes: ["/bookmarks/default/chrome/Profile 1/Bookmarks Bar/R&D (2026)"],
+			connectorOptions: {
+				platform: "darwin",
+				env,
+				profiles: ["Profile 1", canonicalProfileSlug],
+			},
+		});
+		await skill.index();
+
+		const engine = new RetrievalEngine();
+		engine.registerMany(skill.retrievalMethods());
+
+		const hits = await engine.retrieve("Roadmap", { topK: 10 });
+		expect(hits.results.map((r) => r.metadata.guid)).toEqual(["guid-real-rnd"]);
+
+		const spoofScopeAttempt = await engine.retrieve("Roadmap", {
+			topK: 10,
+			scope: `/bookmarks/default/chrome/${canonicalProfileSlug}/Bookmarks Bar/${canonicalFolderSlug}`,
+		});
+		expect(spoofScopeAttempt.results.map((r) => r.metadata.guid)).toEqual(["guid-real-rnd"]);
+
+		const grepSpoof = await skill.grep("spoof");
+		expect(grepSpoof).toEqual([]);
 	});
 });
