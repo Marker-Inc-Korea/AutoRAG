@@ -223,6 +223,9 @@ const refreshInput = z
 			.array(z.enum(["parsed", "minsync", "datasources", "lightfind"]))
 			.min(1)
 			.optional(),
+		progressive: z.boolean().optional(),
+		stage1Only: z.boolean().optional(),
+		tier: z.enum(["bm25-only", "sparse+bm25", "full"]).optional(),
 	})
 	.strict();
 
@@ -532,7 +535,29 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			async ({ query, topK, scope, since, until, strict, datasourceIds, methods, local, includeFullContent }) => {
 				const window = windowOrError({ since, until }, { query });
 				if (!window.ok) return window.error;
-				const status = await lite.getRefreshStatus();
+				const statusPromise = lite.getRefreshStatus();
+				const readyAtStart = isParsedRefreshComplete(lite.config.workspacePath);
+				const runSearch = async () => {
+					try {
+						const effectiveTopK = topK ?? DEFAULT_MCP_SEARCH_TOP_K;
+						const resolvedScope = resolveSearchScope(
+							scope,
+							lite.config.workspacePath,
+							lite.config.searchPaths,
+							lite.config.excludePaths ?? [],
+						);
+						const retrieved = await lite.searchSelected(
+							query,
+							{ datasourceIds, methods, local },
+							{ topK: effectiveTopK, scope: resolvedScope, ...window.window },
+						);
+						return { ok: true as const, retrieved };
+					} catch (error) {
+						return { ok: false as const, error };
+					}
+				};
+				const outcome = readyAtStart && strict !== true ? runSearch() : undefined;
+				const status = await statusPromise;
 				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
 					return toolError(
 						"index-not-ready",
@@ -553,19 +578,10 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						},
 					);
 				}
+				const settled = await (outcome ?? runSearch());
 				try {
-					const effectiveTopK = topK ?? DEFAULT_MCP_SEARCH_TOP_K;
-					const resolvedScope = resolveSearchScope(
-						scope,
-						lite.config.workspacePath,
-						lite.config.searchPaths,
-						lite.config.excludePaths ?? [],
-					);
-					const retrieved = await lite.searchSelected(
-						query,
-						{ datasourceIds, methods, local },
-						{ topK: effectiveTopK, scope: resolvedScope, ...window.window },
-					);
+					if (!settled.ok) throw settled.error;
+					const retrieved = settled.retrieved;
 					const candidateFiles = buildCandidateFiles(retrieved.results);
 					const fullContent = includeFullContent === true;
 					return jsonResult({
@@ -615,7 +631,19 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile }, ctx) => {
-				const status = await lite.getRefreshStatus();
+				const statusPromise = lite.getRefreshStatus();
+				const readyAtStart = isParsedRefreshComplete(lite.config.workspacePath);
+				const runGrep = () =>
+					executeMcpGrep(
+						lite,
+						{ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile },
+						ctx.mcpReq.signal,
+					).then(
+						(response) => ({ ok: true as const, response }),
+						(error: unknown) => ({ ok: false as const, error }),
+					);
+				const outcome = readyAtStart ? runGrep() : undefined;
+				const status = await statusPromise;
 				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
 					return toolError(
 						"index-not-ready",
@@ -623,18 +651,18 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						{ action: "autorag.refresh", pattern },
 					);
 				}
+				const settled = await (outcome ?? runGrep());
 				try {
-					const response = await executeMcpGrep(
-						lite,
-						{ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile },
-						status.stale,
-						capDiagnostics(status.diagnostics),
-						ctx.mcpReq.signal,
-					);
+					if (!settled.ok) throw settled.error;
+					const response = settled.response;
 					if (!response.ok) {
 						return toolError(response.errorCode, response.message, response.extra ?? {});
 					}
-					return jsonResult(response);
+					return jsonResult({
+						...response,
+						stale: status.stale,
+						diagnostics: capDiagnostics(status.diagnostics),
+					});
 				} catch (error) {
 					return toolError("grep-failed", error instanceof Error ? error.message : String(error), {
 						retryable: true,
@@ -698,7 +726,21 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			async ({ query, topK, scope, since, until }) => {
 				const window = windowOrError({ since, until }, { query, datasourceId: entry.datasourceId });
 				if (!window.ok) return window.error;
-				const status = await lite.getRefreshStatus();
+				const statusPromise = lite.getRefreshStatus();
+				const readyAtStart = isParsedRefreshComplete(lite.config.workspacePath);
+				const runSearch = () =>
+					lite
+						.searchSelected(
+							query,
+							{ datasourceIds: [entry.datasourceId], local: false },
+							{ topK, scope, rerank: false, ...window.window },
+						)
+						.then(
+							(retrieved) => ({ ok: true as const, retrieved }),
+							(error: unknown) => ({ ok: false as const, error }),
+						);
+				const outcome = readyAtStart ? runSearch() : undefined;
+				const status = await statusPromise;
 				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
 					return toolError(
 						"index-not-ready",
@@ -710,12 +752,10 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						},
 					);
 				}
+				const settled = await (outcome ?? runSearch());
 				try {
-					const retrieved = await lite.searchSelected(
-						query,
-						{ datasourceIds: [entry.datasourceId], local: false },
-						{ topK, scope, rerank: false, ...window.window },
-					);
+					if (!settled.ok) throw settled.error;
+					const retrieved = settled.retrieved;
 					return jsonResult({
 						ok: true,
 						query,
@@ -973,12 +1013,15 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: false, idempotentHint: true, destructiveHint: false, openWorldHint: false },
 			},
-			async ({ force, methods }) => {
+			async ({ force, methods, progressive, stage1Only, tier }) => {
 				try {
-					const result = await lite.refresh(
-						force === true,
-						methods === undefined ? undefined : { methods: methods as RefreshMethod[] },
-					);
+					const opts = {
+						...(methods === undefined ? {} : { methods: methods as RefreshMethod[] }),
+						...(tier === undefined ? {} : { tierOverride: tier }),
+						...(progressive !== undefined ? { progressive } : tier === undefined ? { progressive: true } : {}),
+						...(stage1Only === true ? { stage1Only: true } : {}),
+					};
+					const result = await lite.refresh(force === true, Object.keys(opts).length === 0 ? undefined : opts);
 					return jsonResult({ ok: true, ...result });
 				} catch (error) {
 					return toolError("refresh-failed", error instanceof Error ? error.message : String(error), {

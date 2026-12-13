@@ -3,12 +3,7 @@ import { windowNotice } from "../../agent/time-window-tool.ts";
 import { createAutoRAGLite } from "../../core.ts";
 import { isParsedRefreshComplete } from "../../mirror/paths.ts";
 import { parseTimeWindow, TimeWindowError } from "../../retrieval/time-window.ts";
-import type {
-	RetrievalDiagnostic,
-	RetrievalResult,
-	RetrievalUnsearchedSurface,
-	RetrievalWindowReport,
-} from "../../retrieval/types.ts";
+import type { RetrievalUnsearchedSurface, RetrievalWindowReport } from "../../retrieval/types.ts";
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
@@ -327,7 +322,21 @@ export async function runLiteRetrieve(ctx: CommandContext): Promise<number> {
 		}
 	}
 
-	const refreshStatus = await lite.getRefreshStatus();
+	const statusPromise = lite.getRefreshStatus();
+	const options = buildRetrieveOptions(ctx.flags);
+	const startRetrieve = () =>
+		lite
+			.retrieve(query, {
+				topK: topKResult.value ?? options.topK,
+				scope: options.scope,
+				...window,
+			})
+			.then(
+				(retrieved) => ({ ok: true as const, retrieved }),
+				(error: unknown) => ({ ok: false as const, error }),
+			);
+	const outcome = ctx.flags.strict === true ? undefined : startRetrieve();
+	const refreshStatus = await statusPromise;
 	const protocolFailure = refreshStatus.diagnostics.find((diagnostic) => diagnostic.reason === "unsupported_protocol");
 	if (protocolFailure !== undefined) {
 		ctx.stderr(renderError(new Error(protocolFailure.message), { json: ctx.json, debug: ctx.debug }));
@@ -355,23 +364,12 @@ export async function runLiteRetrieve(ctx: CommandContext): Promise<number> {
 		return 2;
 	}
 
-	const options = buildRetrieveOptions(ctx.flags);
-	let retrievalResult: {
-		results: RetrievalResult[];
-		diagnostics: RetrievalDiagnostic[];
-		unsearched: RetrievalUnsearchedSurface[];
-		window?: RetrievalWindowReport;
-	};
-	try {
-		retrievalResult = await lite.retrieve(query, {
-			topK: topKResult.value ?? options.topK,
-			scope: options.scope,
-			...window,
-		});
-	} catch (error) {
-		ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
+	const settled = await (outcome ?? startRetrieve());
+	if (!settled.ok) {
+		ctx.stderr(renderError(settled.error, { json: ctx.json, debug: ctx.debug }));
 		return 1;
 	}
+	const retrievalResult = settled.retrieved;
 
 	const staleEnvelopeDiagnostics = staleSourceDiagnostics(staleDiagnostics);
 	const diagnostics = [

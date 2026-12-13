@@ -9,10 +9,10 @@ import {
 	EMBEDDING_TOGGLE_KEY,
 	embeddingStatusText,
 } from "../../src/agent/embedding-controls.ts";
-import { probeInlDaemon } from "../../src/embedding/daemon.ts";
+import { probeInlDaemon, stopInlDaemon } from "../../src/embedding/daemon.ts";
 import type { EmbedderHealth, ManagedEmbedder } from "../../src/embedding/embedder.ts";
 import { createManagedEmbedder } from "../../src/embedding/managed.ts";
-import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
+import { writeFakeInlExecutable } from "../helpers/fake-inl-serve.ts";
 
 describe("embeddingStatusText", () => {
 	it("names the backend and whether it answers, and tells the user the key when nothing runs", () => {
@@ -88,17 +88,28 @@ function install(
 describe("createEmbeddingControls", () => {
 	let home: string;
 	let bin: string;
+	let previousCwd: string;
 	beforeEach(() => {
 		home = mkdtempSync(join(tmpdir(), "autorag-controls-home-"));
 		bin = mkdtempSync(join(tmpdir(), "autorag-controls-bin-"));
 		vi.stubEnv("HOME", home);
 		// Only the fake may launch: an `inl` installed on the developer's PATH would otherwise win over it.
 		vi.stubEnv("PATH", bin);
+		if (process.platform === "win32") {
+			vi.stubEnv("LOCALAPPDATA", join(home, ".cache"));
+			previousCwd = process.cwd();
+			process.chdir(home);
+		}
 	});
-	afterEach(() => {
-		vi.unstubAllEnvs();
-		rmSync(home, { recursive: true, force: true });
-		rmSync(bin, { recursive: true, force: true });
+	afterEach(async () => {
+		try {
+			await stopInlDaemon({ home });
+		} finally {
+			if (process.platform === "win32") process.chdir(previousCwd);
+			vi.unstubAllEnvs();
+			rmSync(home, { recursive: true, force: true, maxRetries: 10 });
+			rmSync(bin, { recursive: true, force: true, maxRetries: 10 });
+		}
 	});
 
 	it("registers the toggle key and shows the probed state as soon as the session starts", async () => {
@@ -145,7 +156,7 @@ describe("createEmbeddingControls", () => {
 				throw new Error("no addon");
 			},
 		});
-		const binaryPath = writeFakeInlServe(bin, { dimension: 4 });
+		const binaryPath = writeFakeInlExecutable(bin, home, { dimension: 4 });
 		const harness = install(embedder, { remote: false, resolveMinSyncBinary: async () => binaryPath });
 
 		await harness.press();
@@ -174,7 +185,8 @@ describe("createEmbeddingControls", () => {
 		});
 		const harness = install(embedder, {
 			remote: false,
-			resolveMinSyncBinary: async () => writeFakeInlServe(bin, { failWith: "cannot load model: no cached weights" }),
+			resolveMinSyncBinary: async () =>
+				writeFakeInlExecutable(bin, home, { failWith: "cannot load model: no cached weights" }),
 		});
 		await harness.press();
 		expect(harness.notes).toEqual([{ message: expect.stringContaining("no cached weights"), type: "error" }]);
@@ -254,7 +266,7 @@ describe("createEmbeddingControls", () => {
 		it("starts with `on`, is idempotent, stops with `off`, and says so when there is nothing to do", async () => {
 			const harness = install(localEmbedder(), {
 				remote: false,
-				resolveMinSyncBinary: async () => writeFakeInlServe(bin, { dimension: 4 }),
+				resolveMinSyncBinary: async () => writeFakeInlExecutable(bin, home, { dimension: 4 }),
 			});
 			await harness.run("off");
 			expect(harness.notes.at(-1)?.message).toBe("No embedding daemon is running.");
@@ -274,7 +286,7 @@ describe("createEmbeddingControls", () => {
 		it("toggles with no argument and with `toggle`, exactly like the key", async () => {
 			const harness = install(localEmbedder(), {
 				remote: false,
-				resolveMinSyncBinary: async () => writeFakeInlServe(bin, { dimension: 4 }),
+				resolveMinSyncBinary: async () => writeFakeInlExecutable(bin, home, { dimension: 4 }),
 			});
 			await harness.run("");
 			expect(await probeInlDaemon({ home })).toBeDefined();

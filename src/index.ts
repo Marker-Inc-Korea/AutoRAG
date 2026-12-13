@@ -5,6 +5,7 @@ export {
 	type AutoRAGRefreshOptions,
 	type AutoRAGRefreshProgress,
 	type AutoRAGRefreshResult,
+	type AutoRAGRefreshStage1Info,
 	type AutoRAGRefreshStatus,
 	type AutoRAGWatchRefreshHandle,
 	type AutoRAGWatchRefreshOptions,

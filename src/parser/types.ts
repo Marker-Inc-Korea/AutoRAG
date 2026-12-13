@@ -20,6 +20,7 @@ export interface ParseDiagnostic {
 	readonly code: ParseDiagnosticCode;
 	readonly severity: "warning";
 	readonly message: string;
+	readonly reason?: string;
 }
 
 export abstract class Parser {

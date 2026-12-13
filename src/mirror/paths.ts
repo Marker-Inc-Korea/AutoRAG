@@ -17,6 +17,13 @@ export interface PersistedDuplicateScanWarning {
 	readonly message: string;
 }
 
+export interface PersistedNeedsOcrWarning {
+	readonly code: "needs-ocr";
+	readonly severity: "warning";
+	readonly source: string;
+	readonly message: string;
+}
+
 export function parsedMirrorRoot(root: string): string {
 	return join(root, PARSED_MIRROR_SUBDIR);
 }
@@ -66,13 +73,17 @@ export function isParsedRefreshComplete(workspacePath: string): boolean {
 export function writeParsedRefreshReadiness(
 	workspacePath: string,
 	duplicateScanWarnings: readonly PersistedDuplicateScanWarning[] = [],
+	needsOcrWarnings: readonly PersistedNeedsOcrWarning[] = [],
 ): void {
 	const markerPath = refreshReadinessPath(workspacePath);
 	mkdirSync(dirname(markerPath), { recursive: true });
-	const payload =
-		duplicateScanWarnings.length === 0
-			? { version: 1, completed: true, parsed: true }
-			: { version: 1, completed: true, parsed: true, duplicateScanWarnings };
+	const payload = {
+		version: 1,
+		completed: true,
+		parsed: true,
+		...(duplicateScanWarnings.length === 0 ? {} : { duplicateScanWarnings }),
+		...(needsOcrWarnings.length === 0 ? {} : { needsOcrWarnings }),
+	};
 	writeFileSync(markerPath, `${JSON.stringify(payload)}\n`);
 }
 
@@ -97,6 +108,31 @@ export function readPersistedDuplicateScanWarnings(workspacePath: string): reado
 		const warnings = (marker as { readonly duplicateScanWarnings?: unknown }).duplicateScanWarnings;
 		if (!Array.isArray(warnings)) return [];
 		return warnings.filter(isPersistedDuplicateScanWarning);
+	} catch {
+		return [];
+	}
+}
+
+function isPersistedNeedsOcrWarning(value: unknown): value is PersistedNeedsOcrWarning {
+	if (typeof value !== "object" || value === null) return false;
+	const record = value as Record<string, unknown>;
+	return (
+		record.code === "needs-ocr" &&
+		record.severity === "warning" &&
+		typeof record.source === "string" &&
+		typeof record.message === "string"
+	);
+}
+
+export function readPersistedNeedsOcrWarnings(workspacePath: string): readonly PersistedNeedsOcrWarning[] {
+	const markerPath = refreshReadinessPath(workspacePath);
+	if (!existsSync(markerPath)) return [];
+	try {
+		const marker: unknown = JSON.parse(readFileSync(markerPath, "utf8"));
+		if (typeof marker !== "object" || marker === null || !("needsOcrWarnings" in marker)) return [];
+		const warnings = (marker as { readonly needsOcrWarnings?: unknown }).needsOcrWarnings;
+		if (!Array.isArray(warnings)) return [];
+		return warnings.filter(isPersistedNeedsOcrWarning);
 	} catch {
 		return [];
 	}

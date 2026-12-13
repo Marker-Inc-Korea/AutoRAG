@@ -10,11 +10,13 @@ import { type JevBackend, MockBackend } from "jev-use";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent, type AutoRAGAgentOptions } from "../../src/agent/agent.ts";
+import { AnswerRevisionSession, type RevisionCitations } from "../../src/agent/answer-revision.ts";
 import { CITATION_QUESTION_ID_PREFIX } from "../../src/agent/citation-relevance.ts";
 import {
 	createAutoRAGPiInteractiveRuntime,
 	createAutoRAGPiSession,
 	PI_BUILTIN_TOOL_NAMES,
+	toToolDefinition,
 } from "../../src/agent/pi-session.ts";
 import {
 	DECOMPOSE_QUESTION_ID,
@@ -24,6 +26,7 @@ import {
 	type QueryRoute,
 	WEB_DATASOURCE_ID,
 } from "../../src/agent/query-routing.ts";
+import { createReviseAnswerTool } from "../../src/agent/revise-answer-tool.ts";
 import type { DatasourceSkill } from "../../src/datasource/types.ts";
 import { RetrievalMemory } from "../../src/memory/memory.ts";
 import type { RetrievalMethod, RetrievalOptions, RetrievalResult } from "../../src/retrieval/types.ts";
@@ -482,6 +485,126 @@ describe("AutoRAG pi coding-agent host", () => {
 			});
 			expect(unlisted.session.getActiveToolNames()).not.toContain("extension_probe");
 			unlisted.session.dispose();
+		} finally {
+			registration.unregister();
+		}
+	});
+
+	it("preserves executionMode, outputSchema, and constrainedSampling in the tool definition", () => {
+		const outputSchema = Type.Object({ ok: Type.Boolean() });
+		const constrainedSampling = { type: "json_schema", strict: "prefer" } as const;
+		const tool: AgentTool = {
+			...customTool(),
+			executionMode: "sequential",
+			outputSchema,
+			constrainedSampling,
+		};
+		const definition = toToolDefinition(tool);
+		expect(definition.executionMode).toBe("sequential");
+		expect(definition.outputSchema).toBe(outputSchema);
+		expect(definition.constrainedSampling).toBe(constrainedSampling);
+	});
+
+	it("preserves an explicit constrainedSampling disable and omits unset execution fields", () => {
+		const disabled = toToolDefinition({ ...customTool(), constrainedSampling: false });
+		expect(disabled.constrainedSampling).toBe(false);
+		const plain = toToolDefinition(customTool());
+		expect("executionMode" in plain).toBe(false);
+		expect("outputSchema" in plain).toBe(false);
+		expect("constrainedSampling" in plain).toBe(false);
+	});
+
+	it("runs a sequential custom tool one call at a time within a turn", async () => {
+		const registration = registerFauxProvider({
+			api: `faux-sequential-${Date.now()}`,
+			models: [{ id: "sequential-model" }],
+		});
+		let running = 0;
+		let maxRunning = 0;
+		const tool: AgentTool = {
+			name: "sequential_probe",
+			label: "Sequential probe",
+			description: "Sequential AutoRAG test tool",
+			parameters: Type.Object({ n: Type.Number() }),
+			executionMode: "sequential",
+			async execute() {
+				running += 1;
+				maxRunning = Math.max(maxRunning, running);
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				running -= 1;
+				return { content: [{ type: "text", text: "ok" }], details: {} };
+			},
+		};
+		registration.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("sequential_probe", { n: 1 }),
+					fauxToolCall("sequential_probe", { n: 2 }),
+					fauxToolCall("sequential_probe", { n: 3 }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done", { stopReason: "stop" }),
+		]);
+		try {
+			const hosted = await createAutoRAGPiSession({
+				cwd: root,
+				agentDir: join(root, "agent"),
+				model: registration.getModel(),
+				getSystemPrompt: () => "AutoRAG system prompt",
+				customTools: [tool],
+			});
+			await hosted.session.prompt("go");
+			hosted.session.dispose();
+			expect(maxRunning).toBe(1);
+		} finally {
+			registration.unregister();
+		}
+	});
+
+	it("applies revise_answer calls in the model's order when support checks finish out of order", async () => {
+		const registration = registerFauxProvider({
+			api: `faux-revise-order-${Date.now()}`,
+			models: [{ id: "revise-order-model" }],
+		});
+		const citations: RevisionCitations = {
+			inspect: (text) => ({ resolved: [...text.matchAll(/\[e\d\]/gu)].length, unresolved: [] }),
+			display: (text) => text,
+		};
+		const revisionSession = new AnswerRevisionSession("- Refunds need approval [e1]", citations);
+		const announced: string[] = [];
+		const tool = createReviseAnswerTool({
+			session: () => revisionSession,
+			announce: (revision) => announced.push(revision.replacement ?? revision.op),
+			unsupported: async (text) => {
+				await new Promise((resolve) => setTimeout(resolve, text.startsWith("First") ? 80 : 10));
+				return [];
+			},
+		});
+		registration.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("revise_answer", { op: "add", text: "First finding [e1]", reason: "new" }),
+					fauxToolCall("revise_answer", { op: "add", text: "Second finding [e1]", reason: "new" }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done", { stopReason: "stop" }),
+		]);
+		try {
+			const hosted = await createAutoRAGPiSession({
+				cwd: root,
+				agentDir: join(root, "agent"),
+				model: registration.getModel(),
+				getSystemPrompt: () => "AutoRAG system prompt",
+				customTools: [tool],
+			});
+			await hosted.session.prompt("go");
+			hosted.session.dispose();
+			expect(announced).toEqual(["First finding [e1]", "Second finding [e1]"]);
+			expect(revisionSession.revisedText()).toBe(
+				"- Refunds need approval [e1]\n\nFirst finding [e1]\n\nSecond finding [e1]",
+			);
 		} finally {
 			registration.unregister();
 		}

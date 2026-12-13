@@ -85,6 +85,9 @@ function refreshEnvelope(result: AutoRAGRefreshResult) {
 		}));
 	}
 	if (result.lightfind !== undefined) envelope.lightfind = result.lightfind;
+	if (result.tier !== undefined) envelope.tier = result.tier;
+	if (result.staged !== undefined) envelope.staged = result.staged;
+	if (result.pendingUpgradeTier !== undefined) envelope.pendingUpgradeTier = result.pendingUpgradeTier;
 	return envelope;
 }
 
@@ -98,6 +101,9 @@ function renderRefreshHuman(result: AutoRAGRefreshResult, debug: boolean): strin
 	);
 	if (result.minsync !== undefined) {
 		const parts = [`ok=${result.minsync.ok}`, `synced=${result.minsync.synced}`];
+		if (result.tier !== undefined) parts.push(`tier=${result.tier}`);
+		if (result.staged === true) parts.push("staged=true");
+		if (result.pendingUpgradeTier !== undefined) parts.push(`pendingUpgrade=${result.pendingUpgradeTier}`);
 		if (result.minsync.filesSkippedCount !== undefined) parts.push(`skipped=${result.minsync.filesSkippedCount}`);
 		if (result.minsync.reason !== undefined) {
 			parts.push(`reason=${result.minsync.reason}`);
@@ -121,9 +127,11 @@ function renderRefreshHuman(result: AutoRAGRefreshResult, debug: boolean): strin
 	const visibleDiagnostics =
 		debug || !ok
 			? (result.diagnostics ?? [])
-			: (result.diagnostics ?? []).filter((d) => d.code === "duplicate-scan-failed");
+			: (result.diagnostics ?? []).filter((d) => d.code === "duplicate-scan-failed" || d.code === "needs-ocr");
 	for (const d of visibleDiagnostics) {
-		lines.push(`  diagnostic: [${d.severity}] ${d.code}: ${d.message}`);
+		lines.push(
+			`  diagnostic: [${d.severity}] ${d.code}: ${d.message}${d.source === undefined ? "" : ` source=${d.source}`}`,
+		);
 	}
 	return lines.join("\n");
 }
@@ -169,7 +177,9 @@ function renderStatusHuman(status: AutoRAGRefreshStatus, debug: boolean): string
 	if (status.lastError) lines.push(`  lastError: ${status.lastError}`);
 	if (debug || status.diagnostics.length > 0) {
 		for (const d of status.diagnostics) {
-			lines.push(`  diagnostic: [${d.severity}] ${d.code}: ${d.message}`);
+			lines.push(
+				`  diagnostic: [${d.severity}] ${d.code}: ${d.message}${d.source === undefined ? "" : ` source=${d.source}`}`,
+			);
 		}
 	}
 	return lines.join("\n");

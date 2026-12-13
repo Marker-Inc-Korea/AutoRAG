@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,7 @@ import { runSetup } from "../../src/cli/setup.ts";
 import { stopInlDaemon } from "../../src/embedding/daemon.ts";
 import type { ManagedEmbedder } from "../../src/embedding/embedder.ts";
 import type { CloudFileProbe, CloudRoot } from "../../src/filesystem/cloud-placeholder.ts";
-import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
+import { writeFakeInlExecutable } from "../helpers/fake-inl-serve.ts";
 
 function fakeCloudProbe(roots: readonly CloudRoot[]): CloudFileProbe {
 	return {
@@ -687,17 +687,9 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 		try {
 			if (process.platform === "win32") {
 				vi.stubEnv("LOCALAPPDATA", join(root, ".cache"));
-				// Windows launches a native inl.exe. Let Node handle its `serve` subcommand in the fixture directory.
-				const script = writeFakeInlServe(bin, { name: "daemon.cjs", dimension: 768 });
-				copyFileSync(process.execPath, join(bin, "inl.exe"));
-				writeFileSync(
-					join(root, "serve"),
-					`process.argv.splice(2, 0, "serve"); require(${JSON.stringify(script)});\n`,
-				);
 				process.chdir(root);
-			} else {
-				writeFakeInlServe(bin, { dimension: 768 });
 			}
+			writeFakeInlExecutable(bin, root, { dimension: 768 });
 			const report = await runSetup({
 				configPath,
 				workspacePath: root,

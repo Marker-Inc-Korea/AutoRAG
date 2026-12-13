@@ -9,6 +9,7 @@ const DEFAULT_MAX_ROWS = 100_000;
 const SNIFF_LINES = 50;
 const CSV_DELIMITERS = [",", ";", "\t", "|"] as const;
 const SEPARATOR_DIRECTIVE = /^sep=(.)\r?\n/i;
+const DECIMAL_COMMA = /^[-+]?\d+,\d+$/;
 
 export interface CsvParserOptions {
 	readonly maxRows?: number;
@@ -17,7 +18,7 @@ export interface CsvParserOptions {
 export class CsvParser extends Parser {
 	readonly name = "csv";
 	readonly extensions = DELIMITED_EXTENSIONS;
-	readonly version = "2";
+	readonly version = "3";
 	readonly #maxRows: number;
 
 	constructor(options: CsvParserOptions = {}) {
@@ -127,7 +128,23 @@ function sniffDelimiter(text: string): string {
 			bestScore = score;
 		}
 	}
-	return best;
+	return bestScore === 0 && hasSemicolonTableAfterTitle(lines) ? ";" : best;
+}
+
+function hasSemicolonTableAfterTitle(lines: readonly string[]): boolean {
+	const [, header, ...data] = lines;
+	if (header === undefined || data.length === 0) return false;
+	const separatorCount = countOutsideQuotes(header, ";");
+	if (
+		separatorCount < 2 ||
+		CSV_DELIMITERS.some((delimiter) => delimiter !== ";" && countOutsideQuotes(header, delimiter) > 0) ||
+		data.some((line) => countOutsideQuotes(line, ";") !== separatorCount)
+	) {
+		return false;
+	}
+	const { rows } = parseRows(data.join("\n"), ";", data.length);
+	const commaFields = rows.flat().filter((field) => field.includes(","));
+	return commaFields.length > 0 && commaFields.every((field) => DECIMAL_COMMA.test(field.trim()));
 }
 
 function leadingLines(text: string): string[] {
