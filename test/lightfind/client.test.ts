@@ -13,6 +13,7 @@ import {
 	lightfindSocketPath,
 	parseLightFindJsonLines,
 	parseLightFindStats,
+	walkFileSearch,
 } from "../../src/lightfind/index.ts";
 
 const tempDirs: string[] = [];
@@ -266,6 +267,22 @@ describe("LightFindClient", () => {
 			}
 		},
 	);
+
+	it("walk matches NFC queries and folder scopes against NFD names", async () => {
+		const root = makeTempDir("autorag-lf-walk-nfc-");
+		const folder = join(root, "보고서".normalize("NFD"));
+		mkdirSync(folder, { recursive: true });
+		const target = join(folder, "결산.md".normalize("NFD"));
+		writeFileSync(target, "x");
+		writeFileSync(join(root, "결산-other.md".normalize("NFD")), "x");
+
+		const walked = await walkFileSearch([root], {
+			query: "결산".normalize("NFC"),
+			path: join(root, "보고서".normalize("NFC")),
+		});
+
+		expect(walked.entries.map((entry) => entry.path)).toEqual([target]);
+	});
 
 	it("maps legacy fsearch and everything config fields to lightfind without throwing", () => {
 		const root = makeTempDir("autorag-lf-cfg-");
