@@ -528,6 +528,61 @@ function parsePositiveTimestampMs(value: unknown): number | undefined {
 	return parsed !== undefined && parsed > 0 ? parsed : undefined;
 }
 
+function tableColumns(db: DatabaseSync, tableName: string): ReadonlySet<string> {
+	return new Set(
+		(db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name?: string }>)
+			.map((row) => row.name)
+			.filter((name): name is string => typeof name === "string"),
+	);
+}
+
+function queryTableTimestamps(
+	db: DatabaseSync,
+	tableName: "pages" | "comments",
+	ids: readonly string[],
+	hasCreated: boolean,
+	hasEdited: boolean,
+	hasPageId: boolean,
+): {
+	readonly timestamps: Map<string, NotcrawlPageTimestamps>;
+	readonly missingParentIds: Map<string, string>;
+} {
+	const timestamps = new Map<string, NotcrawlPageTimestamps>();
+	const missingParentIds = new Map<string, string>();
+	const selectCols = [
+		"id",
+		...(hasCreated ? ["created_time"] : []),
+		...(hasEdited ? ["last_edited_time"] : []),
+		...(hasPageId ? ["page_id"] : []),
+	].join(", ");
+	for (let offset = 0; offset < ids.length; offset += NOTCRAWL_ID_CHUNK_SIZE) {
+		const batch = ids.slice(offset, offset + NOTCRAWL_ID_CHUNK_SIZE);
+		const placeholders = batch.map(() => "?").join(", ");
+		const rows = db
+			.prepare(`SELECT ${selectCols} FROM ${tableName} WHERE id IN (${placeholders})`)
+			.all(...batch) as Array<{
+			id?: string;
+			created_time?: unknown;
+			last_edited_time?: unknown;
+			page_id?: unknown;
+		}>;
+		for (const row of rows) {
+			if (typeof row.id !== "string" || row.id.length === 0) continue;
+			const createdTime = hasCreated ? parsePositiveTimestampMs(row.created_time) : undefined;
+			const lastEditedTime = hasEdited ? parsePositiveTimestampMs(row.last_edited_time) : undefined;
+			if (createdTime !== undefined || lastEditedTime !== undefined) {
+				timestamps.set(row.id, {
+					...(createdTime !== undefined ? { createdTime } : {}),
+					...(lastEditedTime !== undefined ? { lastEditedTime } : {}),
+				});
+			} else if (hasPageId && typeof row.page_id === "string" && row.page_id.length > 0) {
+				missingParentIds.set(row.id, row.page_id);
+			}
+		}
+	}
+	return { timestamps, missingParentIds };
+}
+
 export function readNotcrawlPageTimestamps(
 	dbPath: string,
 	pageIds: readonly string[],
@@ -540,39 +595,61 @@ export function readNotcrawlPageTimestamps(
 	if (db === undefined) return timestamps;
 
 	try {
-		const columns = new Set(
-			(db.prepare("PRAGMA table_info(pages)").all() as Array<{ name?: string }>)
-				.map((row) => row.name)
-				.filter((name): name is string => typeof name === "string"),
-		);
-		const hasCreated = columns.has("created_time");
-		const hasEdited = columns.has("last_edited_time");
-		if (!hasCreated && !hasEdited) return timestamps;
+		const pageColumns = tableColumns(db, "pages");
+		const pagesHaveCreated = pageColumns.has("created_time");
+		const pagesHaveEdited = pageColumns.has("last_edited_time");
+		if (pagesHaveCreated || pagesHaveEdited) {
+			const pageRows = queryTableTimestamps(db, "pages", uniqueIds, pagesHaveCreated, pagesHaveEdited, false);
+			for (const [id, value] of pageRows.timestamps) {
+				timestamps.set(id, value);
+			}
+		}
 
-		const selectCols = [
-			"id",
-			...(hasCreated ? ["created_time"] : []),
-			...(hasEdited ? ["last_edited_time"] : []),
-		].join(", ");
-		for (let offset = 0; offset < uniqueIds.length; offset += NOTCRAWL_ID_CHUNK_SIZE) {
-			const batch = uniqueIds.slice(offset, offset + NOTCRAWL_ID_CHUNK_SIZE);
-			const placeholders = batch.map(() => "?").join(", ");
-			const rows = db
-				.prepare(`SELECT ${selectCols} FROM pages WHERE id IN (${placeholders})`)
-				.all(...batch) as Array<{
-				id?: string;
-				created_time?: unknown;
-				last_edited_time?: unknown;
-			}>;
-			for (const row of rows) {
-				if (typeof row.id !== "string" || row.id.length === 0) continue;
-				const createdTime = hasCreated ? parsePositiveTimestampMs(row.created_time) : undefined;
-				const lastEditedTime = hasEdited ? parsePositiveTimestampMs(row.last_edited_time) : undefined;
-				if (createdTime === undefined && lastEditedTime === undefined) continue;
-				timestamps.set(row.id, {
-					...(createdTime !== undefined ? { createdTime } : {}),
-					...(lastEditedTime !== undefined ? { lastEditedTime } : {}),
-				});
+		const remainingIds = uniqueIds.filter((id) => !timestamps.has(id));
+		if (remainingIds.length > 0) {
+			const commentColumns = tableColumns(db, "comments");
+			const commentsHaveCreated = commentColumns.has("created_time");
+			const commentsHaveEdited = commentColumns.has("last_edited_time");
+			const commentsHavePageId = commentColumns.has("page_id");
+			if (commentsHaveCreated || commentsHaveEdited || commentsHavePageId) {
+				const commentRows = queryTableTimestamps(
+					db,
+					"comments",
+					remainingIds,
+					commentsHaveCreated,
+					commentsHaveEdited,
+					commentsHavePageId,
+				);
+				for (const [id, value] of commentRows.timestamps) {
+					timestamps.set(id, value);
+				}
+				if (commentRows.missingParentIds.size > 0 && (pagesHaveCreated || pagesHaveEdited)) {
+					const unresolvedParents = [
+						...new Set(
+							[...commentRows.missingParentIds.values()].filter((parentId) => !timestamps.has(parentId)),
+						),
+					];
+					const parentLookup = new Map<string, NotcrawlPageTimestamps>(timestamps);
+					if (unresolvedParents.length > 0) {
+						const parentRows = queryTableTimestamps(
+							db,
+							"pages",
+							unresolvedParents,
+							pagesHaveCreated,
+							pagesHaveEdited,
+							false,
+						);
+						for (const [parentId, value] of parentRows.timestamps) {
+							parentLookup.set(parentId, value);
+						}
+					}
+					for (const [commentId, parentId] of commentRows.missingParentIds) {
+						const parentTimestamps = parentLookup.get(parentId);
+						if (parentTimestamps !== undefined) {
+							timestamps.set(commentId, parentTimestamps);
+						}
+					}
+				}
 			}
 		}
 		return timestamps;

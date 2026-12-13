@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { parse as parseToml } from "smol-toml";
 import { parseTimestampMs } from "../../../retrieval/time-window.ts";
 import { CrawlerCliClient } from "../../crawler-client.ts";
 import {
@@ -45,7 +47,7 @@ export class NotcrawlClient extends CrawlerCliClient {
 
 	constructor(options: NotcrawlOptions = {}) {
 		super(NOTCRAWL_PROFILE, options);
-		this.dbPath = resolveNotcrawlDbPath(options.databasePath);
+		this.dbPath = resolveNotcrawlDbPath(options);
 	}
 
 	override async search(query: string, options: CrawlerSearchOptions = {}): Promise<CrawlerSearchResult> {
@@ -70,11 +72,13 @@ export class NotionSkill extends CrawlerDatasourceSkill {
 
 	constructor(options: NotionSkillOptions = {}) {
 		const { client, connectorOptions, ...skillOptions } = options;
-		const notcrawlDbPath = resolveNotcrawlDbPath(connectorOptions?.databasePath);
+		const notcrawlDbPath = resolveNotcrawlDbPath(connectorOptions);
 		const resolvedClient =
 			client === undefined
 				? new NotcrawlClient(connectorOptions)
-				: wrapClientWithArchiveDates(client, notcrawlDbPath);
+				: client instanceof NotcrawlClient
+					? client
+					: wrapClientWithArchiveDates(client, notcrawlDbPath);
 		super(NOTION_DEFINITION, {
 			...skillOptions,
 			client: resolvedClient,
@@ -206,8 +210,31 @@ function stringValue(record: Record<string, unknown>, keys: readonly string[]): 
 	return undefined;
 }
 
-function resolveNotcrawlDbPath(databasePath?: string): string {
-	return databasePath ?? join(homedir(), ".notcrawl", "notcrawl.db");
+function expandHome(path: string): string {
+	if (path === "~") return homedir();
+	const prefixed = path.startsWith("~/") || (sep === "\\" && path.startsWith("~\\"));
+	return prefixed ? join(homedir(), path.slice(2)) : path;
+}
+
+function archivePathFromConfig(configPath?: string): string | undefined {
+	if (configPath === undefined || configPath.length === 0) return undefined;
+	const file = expandHome(configPath);
+	try {
+		const dbPath = parseToml(readFileSync(file, "utf8")).db_path;
+		if (typeof dbPath !== "string" || dbPath.length === 0) return undefined;
+		const expanded = expandHome(dbPath);
+		return isAbsolute(expanded) ? expanded : resolve(dirname(file), expanded);
+	} catch {
+		return undefined;
+	}
+}
+
+function resolveNotcrawlDbPath(options?: NotcrawlOptions): string {
+	const configured = options?.databasePath;
+	if (configured !== undefined && configured.length > 0) {
+		return expandHome(configured);
+	}
+	return archivePathFromConfig(options?.configPath) ?? join(homedir(), ".notcrawl", "notcrawl.db");
 }
 
 function parsePositiveTimestampMs(value: unknown): number | undefined {

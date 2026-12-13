@@ -347,6 +347,85 @@ describe("NotionSkill", () => {
 			lastEditedTime: "2026-11-25T16:00:00.000Z",
 		});
 	});
+
+	it("dates comment hits from comments table with parent page fallback and resolves db_path from configPath", async () => {
+		writeFakeNotcrawl();
+		const configDir = join(root, "cfg");
+		mkdirSync(configDir, { recursive: true });
+		const dbPath = join(configDir, "custom-archive.db");
+		const configPath = join(configDir, "config.toml");
+		writeFileSync(configPath, 'db_path = "./custom-archive.db"\n');
+
+		const parentCreated = Date.parse("2026-11-05T09:00:00.000Z");
+		const commentCreated = Date.parse("2026-11-14T11:30:00.000Z");
+		const commentEdited = Date.parse("2026-11-15T12:00:00.000Z");
+
+		const db = new DatabaseSync(dbPath);
+		db.exec(`
+			PRAGMA journal_mode = WAL;
+			CREATE TABLE pages (
+				id TEXT PRIMARY KEY,
+				title TEXT NOT NULL,
+				created_time INTEGER,
+				last_edited_time INTEGER,
+				alive INTEGER NOT NULL
+			);
+			CREATE TABLE comments (
+				id TEXT PRIMARY KEY,
+				page_id TEXT NOT NULL,
+				created_time INTEGER,
+				last_edited_time INTEGER
+			);
+		`);
+		db.prepare("INSERT INTO pages (id, title, created_time, last_edited_time, alive) VALUES (?, ?, ?, ?, 1)").run(
+			"page-parent",
+			"Design Review",
+			parentCreated,
+			parentCreated,
+		);
+		db.prepare("INSERT INTO comments (id, page_id, created_time, last_edited_time) VALUES (?, ?, ?, ?)").run(
+			"comment-dated",
+			"page-parent",
+			commentCreated,
+			commentEdited,
+		);
+		db.prepare("INSERT INTO comments (id, page_id, created_time, last_edited_time) VALUES (?, ?, ?, ?)").run(
+			"comment-parent-fallback",
+			"page-parent",
+			null,
+			0,
+		);
+		db.close();
+
+		const tsv = [
+			"comment\tcomment-dated\tDesign Review\tLooks good to ship",
+			"comment\tcomment-parent-fallback\tDesign Review\tFollow up note",
+		].join("\n");
+
+		const skill = new NotionSkill({
+			instanceId: "workspace",
+			connectorOptions: {
+				binaryPath,
+				configPath,
+				env: { NOTCRAWL_FAKE_OUTPUT: `${tsv}\n` },
+			},
+		});
+
+		const [method] = skill.retrievalMethods();
+		const results = await method!.retrieve("design review", { topK: 10 });
+		const byId = new Map(results.map((r) => [r.id, r]));
+
+		expect(byId.get("notion:workspace:comment-dated")?.metadata).toMatchObject({
+			publishedAt: commentCreated,
+			createdTime: "2026-11-14T11:30:00.000Z",
+			lastEditedTime: "2026-11-15T12:00:00.000Z",
+		});
+		expect(byId.get("notion:workspace:comment-parent-fallback")?.metadata).toMatchObject({
+			publishedAt: parentCreated,
+			createdTime: "2026-11-05T09:00:00.000Z",
+			lastEditedTime: "2026-11-05T09:00:00.000Z",
+		});
+	});
 });
 
 function isCall(
