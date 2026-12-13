@@ -1,13 +1,20 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { parseTimestampMs } from "../../../retrieval/time-window.ts";
 import { CrawlerCliClient } from "../../crawler-client.ts";
 import {
 	CrawlerDatasourceSkill,
 	type CrawlerDatasourceSkillOptions,
 	type CrawlerSkillClient,
 } from "../../crawler-skill.ts";
-import type { CrawlerCliOptions, CrawlerHit, CrawlerProfile } from "../../crawler-types.ts";
-import { grepNotcrawlArchive } from "../../grep.ts";
+import type {
+	CrawlerCliOptions,
+	CrawlerHit,
+	CrawlerProfile,
+	CrawlerSearchOptions,
+	CrawlerSearchResult,
+} from "../../crawler-types.ts";
+import { grepNotcrawlArchive, readNotcrawlPageTimestamps } from "../../grep.ts";
 import type { DatasourceGrepHit, DatasourceGrepOptions } from "../../types.ts";
 
 export interface NotcrawlOptions extends CrawlerCliOptions {}
@@ -34,8 +41,20 @@ const NOTION_DEFINITION = {
 } as const;
 
 export class NotcrawlClient extends CrawlerCliClient {
+	private readonly dbPath: string;
+
 	constructor(options: NotcrawlOptions = {}) {
 		super(NOTCRAWL_PROFILE, options);
+		this.dbPath = resolveNotcrawlDbPath(options.databasePath);
+	}
+
+	override async search(query: string, options: CrawlerSearchOptions = {}): Promise<CrawlerSearchResult> {
+		const result = await super.search(query, options);
+		if (!result.ok || result.hits.length === 0) return result;
+		return {
+			...result,
+			hits: enrichNotcrawlHitsWithArchiveDates(result.hits, this.dbPath),
+		};
 	}
 }
 
@@ -51,11 +70,16 @@ export class NotionSkill extends CrawlerDatasourceSkill {
 
 	constructor(options: NotionSkillOptions = {}) {
 		const { client, connectorOptions, ...skillOptions } = options;
+		const notcrawlDbPath = resolveNotcrawlDbPath(connectorOptions?.databasePath);
+		const resolvedClient =
+			client === undefined
+				? new NotcrawlClient(connectorOptions)
+				: wrapClientWithArchiveDates(client, notcrawlDbPath);
 		super(NOTION_DEFINITION, {
 			...skillOptions,
-			client: client ?? new NotcrawlClient(connectorOptions),
+			client: resolvedClient,
 		});
-		this.notcrawlDbPath = connectorOptions?.databasePath ?? join(homedir(), ".notcrawl", "notcrawl.db");
+		this.notcrawlDbPath = notcrawlDbPath;
 		this.notionDatasourceId = skillOptions.datasourceId ?? NOTION_DEFINITION.datasourceId;
 		this.notionInstanceId = skillOptions.instanceId ?? "default";
 	}
@@ -115,21 +139,22 @@ function parseHits(stdout: string): readonly CrawlerHit[] | undefined {
 		const title = stringValue(row, ["title", "page_title"]);
 		const parentTitle = stringValue(row, ["parent_title", "database_title"]);
 		const url = stringValue(row, ["url"]);
-		const lastEditedTime = stringValue(row, ["last_edited_time", "updated_at"]);
+		const created = parseTimestampField(row, ["created_time", "created_at"]);
+		const lastEdited = parseTimestampField(row, ["last_edited_time", "updated_at"]);
+		const publishedAt = created.ms ?? lastEdited.ms;
 		hits.push({
 			id,
 			content,
 			score: 1 / (index + 1),
 			...(title !== undefined ? { title } : {}),
 			hierarchy: ["pages", ...(parentTitle !== undefined ? [parentTitle] : []), title ?? id],
-			...(lastEditedTime !== undefined && Number.isFinite(Date.parse(lastEditedTime))
-				? { publishedAt: Date.parse(lastEditedTime) }
-				: {}),
+			...(publishedAt !== undefined ? { publishedAt } : {}),
 			metadata: {
 				...(title !== undefined ? { title } : {}),
 				...(parentTitle !== undefined ? { parentTitle } : {}),
 				...(url !== undefined ? { url } : {}),
-				...(lastEditedTime !== undefined ? { lastEditedTime } : {}),
+				...(created.label !== undefined ? { createdTime: created.label } : {}),
+				...(lastEdited.label !== undefined ? { lastEditedTime: lastEdited.label } : {}),
 			},
 		});
 	}
@@ -179,4 +204,89 @@ function stringValue(record: Record<string, unknown>, keys: readonly string[]): 
 		if (typeof value === "string" && value.length > 0) return value;
 	}
 	return undefined;
+}
+
+function resolveNotcrawlDbPath(databasePath?: string): string {
+	return databasePath ?? join(homedir(), ".notcrawl", "notcrawl.db");
+}
+
+function parsePositiveTimestampMs(value: unknown): number | undefined {
+	const parsed = parseTimestampMs(value);
+	return parsed !== undefined && parsed > 0 ? parsed : undefined;
+}
+
+function parseTimestampField(
+	record: Record<string, unknown>,
+	keys: readonly string[],
+): { readonly ms?: number; readonly label?: string } {
+	for (const key of keys) {
+		const raw = record[key];
+		if (raw === undefined || raw === null) continue;
+		if (typeof raw === "string") {
+			if (raw.length === 0) continue;
+			const ms = parsePositiveTimestampMs(raw);
+			return { ...(ms !== undefined ? { ms } : {}), label: raw };
+		}
+		if (typeof raw === "number") {
+			const ms = parsePositiveTimestampMs(raw);
+			if (ms !== undefined) return { ms, label: new Date(ms).toISOString() };
+		}
+	}
+	return {};
+}
+
+function wrapClientWithArchiveDates(client: CrawlerSkillClient, dbPath: string): CrawlerSkillClient {
+	return {
+		sync: (signal) => client.sync(signal),
+		search: async (query, options) => {
+			const result = await client.search(query, options);
+			if (!result.ok || result.hits.length === 0) return result;
+			return {
+				...result,
+				hits: enrichNotcrawlHitsWithArchiveDates(result.hits, dbPath),
+			};
+		},
+	};
+}
+
+function enrichNotcrawlHitsWithArchiveDates(hits: readonly CrawlerHit[], dbPath: string): readonly CrawlerHit[] {
+	const idsToLookup: string[] = [];
+	for (const hit of hits) {
+		const hasCreated = hit.metadata !== undefined && stringValue(hit.metadata, ["createdTime"]) !== undefined;
+		const hasEdited = hit.metadata !== undefined && stringValue(hit.metadata, ["lastEditedTime"]) !== undefined;
+		if (!hasCreated || !hasEdited || hit.publishedAt === undefined) {
+			idsToLookup.push(hit.id);
+		}
+	}
+	if (idsToLookup.length === 0) return hits;
+
+	const timestamps = readNotcrawlPageTimestamps(dbPath, idsToLookup);
+	if (timestamps.size === 0) return hits;
+
+	return hits.map((hit) => {
+		const archive = timestamps.get(hit.id);
+		if (archive === undefined) return hit;
+
+		const existingCreated = hit.metadata !== undefined ? stringValue(hit.metadata, ["createdTime"]) : undefined;
+		const existingEdited = hit.metadata !== undefined ? stringValue(hit.metadata, ["lastEditedTime"]) : undefined;
+		const createdMs = parsePositiveTimestampMs(existingCreated) ?? archive.createdTime;
+		const editedMs = parsePositiveTimestampMs(existingEdited) ?? archive.lastEditedTime;
+		const publishedAt = createdMs ?? editedMs ?? hit.publishedAt;
+		const createdTime =
+			existingCreated ??
+			(archive.createdTime !== undefined ? new Date(archive.createdTime).toISOString() : undefined);
+		const lastEditedTime =
+			existingEdited ??
+			(archive.lastEditedTime !== undefined ? new Date(archive.lastEditedTime).toISOString() : undefined);
+
+		return {
+			...hit,
+			...(publishedAt !== undefined ? { publishedAt } : {}),
+			metadata: {
+				...(hit.metadata ?? {}),
+				...(createdTime !== undefined ? { createdTime } : {}),
+				...(lastEditedTime !== undefined ? { lastEditedTime } : {}),
+			},
+		};
+	});
 }

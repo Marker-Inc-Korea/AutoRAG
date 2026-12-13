@@ -14,6 +14,7 @@ import {
 import type { EvidenceLedger } from "../agent/evidence-ledger.ts";
 import type { SearchDocumentRetrievalTraceResult } from "../agent/search-documents.ts";
 import { pathEnvValue } from "../process/path-env.ts";
+import { parseTimestampMs } from "../retrieval/time-window.ts";
 import { datasourceSourcePath, matchesDatasourceScope } from "./scope.ts";
 import type { DatasourceGrepHit, DatasourceGrepOptions, DatasourceSkill } from "./types.ts";
 
@@ -494,6 +495,73 @@ export function grepNotcrawlArchive(options: {
 		return hits;
 	} catch {
 		return [];
+	} finally {
+		db.close();
+	}
+}
+
+export interface NotcrawlPageTimestamps {
+	readonly createdTime?: number;
+	readonly lastEditedTime?: number;
+}
+
+const NOTCRAWL_ID_CHUNK_SIZE = 500;
+
+function parsePositiveTimestampMs(value: unknown): number | undefined {
+	const parsed = parseTimestampMs(value);
+	return parsed !== undefined && parsed > 0 ? parsed : undefined;
+}
+
+export function readNotcrawlPageTimestamps(
+	dbPath: string,
+	pageIds: readonly string[],
+): ReadonlyMap<string, NotcrawlPageTimestamps> {
+	const timestamps = new Map<string, NotcrawlPageTimestamps>();
+	const uniqueIds = [...new Set(pageIds.filter((id) => id.length > 0))];
+	if (uniqueIds.length === 0 || !isRegularFile(dbPath)) return timestamps;
+
+	const db = openReadOnlySqlite(dbPath);
+	if (db === undefined) return timestamps;
+
+	try {
+		const columns = new Set(
+			(db.prepare("PRAGMA table_info(pages)").all() as Array<{ name?: string }>)
+				.map((row) => row.name)
+				.filter((name): name is string => typeof name === "string"),
+		);
+		const hasCreated = columns.has("created_time");
+		const hasEdited = columns.has("last_edited_time");
+		if (!hasCreated && !hasEdited) return timestamps;
+
+		const selectCols = [
+			"id",
+			...(hasCreated ? ["created_time"] : []),
+			...(hasEdited ? ["last_edited_time"] : []),
+		].join(", ");
+		for (let offset = 0; offset < uniqueIds.length; offset += NOTCRAWL_ID_CHUNK_SIZE) {
+			const batch = uniqueIds.slice(offset, offset + NOTCRAWL_ID_CHUNK_SIZE);
+			const placeholders = batch.map(() => "?").join(", ");
+			const rows = db
+				.prepare(`SELECT ${selectCols} FROM pages WHERE id IN (${placeholders})`)
+				.all(...batch) as Array<{
+				id?: string;
+				created_time?: unknown;
+				last_edited_time?: unknown;
+			}>;
+			for (const row of rows) {
+				if (typeof row.id !== "string" || row.id.length === 0) continue;
+				const createdTime = hasCreated ? parsePositiveTimestampMs(row.created_time) : undefined;
+				const lastEditedTime = hasEdited ? parsePositiveTimestampMs(row.last_edited_time) : undefined;
+				if (createdTime === undefined && lastEditedTime === undefined) continue;
+				timestamps.set(row.id, {
+					...(createdTime !== undefined ? { createdTime } : {}),
+					...(lastEditedTime !== undefined ? { lastEditedTime } : {}),
+				});
+			}
+		}
+		return timestamps;
+	} catch {
+		return timestamps;
 	} finally {
 		db.close();
 	}
