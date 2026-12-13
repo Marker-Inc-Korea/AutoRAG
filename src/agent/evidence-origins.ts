@@ -81,7 +81,8 @@ export class EvidenceOriginIndex {
 			return this.resolveSourceless(rawText);
 		}
 
-		const matches = this.candidates.filter((candidate) => candidate.source === ref.source);
+		const sourceKey = ref.source.normalize("NFC");
+		const matches = this.candidates.filter((candidate) => candidate.source.normalize("NFC") === sourceKey);
 		if (matches.length === 0) {
 			return undefined;
 		}
