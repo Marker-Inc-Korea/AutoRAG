@@ -25,6 +25,7 @@ import {
 } from "./methods.ts";
 import { DiscrawlRankedMethod, type DiscrawlRankedMethodOptions } from "./ranked-method.ts";
 import { DiscrawlSidecar, type DiscrawlSidecarOptions, type DiscrawlStatusClient } from "./sidecar.ts";
+import { loadDiscordThreadParents } from "./threads.ts";
 import type {
 	DiscrawlDoctorResult,
 	DiscrawlEmbedResult,
@@ -242,6 +243,10 @@ export class DiscrawlSkill implements DatasourceSkill {
 				}),
 				nativeFts: fts,
 				semantic,
+				resolveThreadParents: async (signal) => {
+					const resolved = await sidecar.get(signal);
+					return resolved.readCrawler((db) => loadDiscordThreadParents(db, "crawler.")) ?? new Map();
+				},
 				...this.retrievalScope,
 			}),
 		];
