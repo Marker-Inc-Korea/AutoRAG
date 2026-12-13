@@ -439,12 +439,8 @@ export class LightFindClient {
 				entries = entries.filter((entry) => !isExcluded(entry.path));
 			}
 			if (request.path !== undefined) {
-				const scope = request.path.normalize("NFC");
-				const prefix = scope.endsWith(sep) ? scope : `${scope}${sep}`;
-				entries = entries.filter((entry) => {
-					const path = entry.path.normalize("NFC");
-					return path === scope || path.startsWith(prefix);
-				});
+				const prefix = request.path.endsWith(sep) ? request.path : `${request.path}${sep}`;
+				entries = entries.filter((entry) => entry.path === request.path || entry.path.startsWith(prefix));
 			}
 			if (request.offset !== undefined && request.offset > 0) entries = entries.slice(request.offset);
 			const maxResults = Math.min(request.maxResults ?? DEFAULT_MAX_RESULTS, MAX_RESULTS_CAP);
