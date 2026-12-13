@@ -100,11 +100,26 @@ function matchesFilter(filter: RuleFilter, node: TurndownNode, options: Resolved
 	return filter.some((tag) => name === tag.toLowerCase());
 }
 
+function trailingRunLength(text: string, matches: (character: string) => boolean): number {
+	let start = text.length;
+	while (start > 0 && matches(text.charAt(start - 1))) start--;
+	return text.length - start;
+}
+
+const isWhitespace = (character: string): boolean => /\s/.test(character);
+const isNewline = (character: string): boolean => character === "\n";
+const isTrailingBlank = (character: string): boolean =>
+	character === "\t" || character === "\r" || character === "\n" || character === " ";
+
+function trimEndRun(text: string, matches: (character: string) => boolean): string {
+	return text.slice(0, text.length - trailingRunLength(text, matches));
+}
+
 function contentWithFlankingWhitespace(content: string, delimiter: string): string {
 	const leading = content.match(/^\s+/)?.[0] ?? "";
-	const trailing = content.match(/\s+$/)?.[0] ?? "";
-	const body = content.slice(leading.length, trailing ? -trailing.length : undefined);
-	return body ? `${leading}${delimiter}${body}${delimiter}${trailing}` : "";
+	const bodyEnd = content.length - trailingRunLength(content, isWhitespace);
+	const body = content.slice(leading.length, bodyEnd);
+	return body ? `${leading}${delimiter}${body}${delimiter}${content.slice(bodyEnd)}` : "";
 }
 
 function languageFromCode(node: TurndownNode): string {
@@ -120,11 +135,16 @@ function listItemPrefix(node: TurndownNode, options: ResolvedTurndownOptions): s
 	const siblings = Array.from(parent.children);
 	return `${(Number.isFinite(start) ? start : 1) + siblings.indexOf(node)}.  `;
 }
-function hasNonblankDescendant(node: TurndownNode): boolean {
-	for (const child of Array.from(node.children)) {
-		if (NONBLANK_EMPTY_ELEMENTS[child.nodeName] || hasNonblankDescendant(child)) return true;
+function isBlank(node: TurndownNode, blank: Set<TurndownNode>): boolean {
+	if (blank.has(node)) return true;
+	if (NONBLANK_EMPTY_ELEMENTS[node.nodeName]) return false;
+	const children = node.childNodes;
+	for (let index = 0; index < children.length; index++) {
+		const child = children[index] as TurndownNode;
+		if (child.nodeType === 3 ? /\S/.test(child.textContent ?? "") : !isBlank(child, blank)) return false;
 	}
-	return false;
+	blank.add(node);
+	return true;
 }
 
 export default class TurndownService {
@@ -134,6 +154,7 @@ export default class TurndownService {
 	readonly #removeFilters: RuleFilter[] = [];
 	#references: Reference[] = [];
 	#previousSourceWhitespace = false;
+	#blankNodes = new Set<TurndownNode>();
 
 	constructor(options: TurndownOptions = {}) {
 		this.options = { ...DEFAULT_OPTIONS, ...options };
@@ -178,12 +199,10 @@ export default class TurndownService {
 		const root = typeof input === "string" ? parseHtmlFragment(input) : input;
 		this.#references = [];
 		this.#previousSourceWhitespace = false;
+		this.#blankNodes = new Set();
 		let markdown =
 			root.nodeType === 9 || root.nodeType === 11 ? this.#convertChildren(root) : this.#convertNode(root);
-		markdown = markdown
-			.replace(/^[\t\r\n]+/, "")
-			.replace(/[\t\r\n ]+$/, "")
-			.replace(/\n{3,}/g, "\n\n");
+		markdown = trimEndRun(markdown.replace(/^[\t\r\n]+/, ""), isTrailingBlank).replace(/\n{3,}/g, "\n\n");
 		if (this.#references.length > 0) {
 			markdown += `\n\n${this.#references.map((reference) => reference.destination).join("\n")}`;
 		}
@@ -210,7 +229,7 @@ export default class TurndownService {
 			return node.parentNode?.nodeName === "CODE" ? collapsed : this.escape(collapsed);
 		}
 		if (node.nodeType !== 1) return this.#convertChildren(node);
-		if (!(node.textContent ?? "").trim() && !NONBLANK_EMPTY_ELEMENTS[node.nodeName] && !hasNonblankDescendant(node)) {
+		if (isBlank(node, this.#blankNodes)) {
 			return (
 				this.options.blankReplacement?.("", node, this.options) ?? (BLOCK_ELEMENTS[node.nodeName] ? "\n\n" : "")
 			);
@@ -251,11 +270,13 @@ export default class TurndownService {
 			return body ? `\n\n${body}\n\n` : "";
 		}
 		if (name === "UL" || name === "OL") {
-			const body = content.replace(/^\n+|\n+$/g, "");
+			const body = trimEndRun(content.replace(/^\n+/, ""), isNewline);
 			return node.parentNode?.nodeName === "LI" ? `\n${body}` : `\n\n${body}\n\n`;
 		}
 		if (name === "LI") {
-			const body = content.replace(/^\n+/, "").replace(/\n+$/, "\n").replace(/\n/gm, "\n    ");
+			const lines = content.replace(/^\n+/, "");
+			const trimmed = trimEndRun(lines, isNewline);
+			const body = (trimmed.length < lines.length ? `${trimmed}\n` : lines).replace(/\n/gm, "\n    ");
 			return `${listItemPrefix(node, this.options)}${body}${node.nextSibling ? "\n" : ""}`;
 		}
 		if (name === "PRE" && Array.from(node.children).some((child) => child.nodeName === "CODE")) {
