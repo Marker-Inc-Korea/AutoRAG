@@ -217,3 +217,36 @@ describe("undici 2026 CVE advisory floors", () => {
 		}
 	});
 });
+
+describe("2026 transitive dependency CVE advisory floors", () => {
+	const bunLock = readFileSync(join(repoRoot, "bun.lock"), "utf8");
+	const floors: Readonly<Record<string, string>> = {
+		"cross-spawn": "7.1.1",
+		minimatch: "11.0.8",
+		sharp: "0.35.5",
+		ws: "8.23.0",
+		"body-parser": "2.4.0",
+		hono: "4.13.16",
+		"@hono/node-server": "2.1.6",
+		"fast-uri": "3.1.9",
+		qs: "6.16.1",
+		"image-size": "2.0.3",
+	};
+
+	it("pins all resolved transitive versions in bun.lock at or above patched CVE floors", () => {
+		for (const [pkg, floor] of Object.entries(floors)) {
+			const escaped = pkg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+			const pattern = new RegExp(`"(?:[^"]+/)?${escaped}": \\["${escaped}@(\\d+\\.\\d+\\.\\d+)`, "g");
+			const versions: string[] = [];
+			for (const match of bunLock.matchAll(pattern)) {
+				if (match[1] !== undefined) versions.push(match[1]);
+			}
+			expect(versions.length, `${pkg} should be present in bun.lock`).toBeGreaterThan(0);
+			for (const version of versions) {
+				expect(compareVersions(version, floor) >= 0, `${pkg}@${version} is below patched floor ${floor}`).toBe(
+					true,
+				);
+			}
+		}
+	});
+});
