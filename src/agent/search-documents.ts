@@ -49,6 +49,7 @@ export type SearchDocumentDiagnosticCode =
 	| "cloud-placeholder-skipped"
 	| "cloud-evict-failed"
 	| "cloud-fingerprint-failed"
+	| "form-review-unavailable"
 	| "visual-render-failed"
 	| "visual-gate-failed"
 	| "visual-extract-failed"
