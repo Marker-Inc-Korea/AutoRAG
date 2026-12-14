@@ -6,6 +6,7 @@ import {
 } from "../../messaging/gmail/login.ts";
 import { ConfigError, resolveConfigPath } from "../config.ts";
 import { renderError } from "../output.ts";
+import { connectGoogleDrive } from "./connect-google-drive.ts";
 import type { CommandContext } from "./types.ts";
 
 export interface ConnectDeps {
@@ -20,7 +21,7 @@ const DEFAULTS: ConnectDeps = {
 	autoragConfigPath: (ctx) => resolveConfigPath({ flags: ctx.flags, env: process.env, cwd: ctx.cwd }).configPath,
 };
 
-const SERVICES = ["gmail"] as const;
+const SERVICES = ["gmail", "google-drive"] as const;
 
 function flagText(ctx: CommandContext, name: string): string | undefined {
 	const value = ctx.flags[name];
@@ -37,6 +38,14 @@ export async function runConnect(ctx: CommandContext, overrides: Partial<Connect
 				: `Unknown connection: ${service}. Connections: ${SERVICES.join(", ")}.`,
 		);
 		return 2;
+	}
+	if (service === "google-drive") {
+		try {
+			return await connectGoogleDrive(ctx, deps.autoragConfigPath(ctx), deps.env);
+		} catch (error) {
+			ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
+			return 1;
+		}
 	}
 	const email = flagText(ctx, "email");
 	const logout = ctx.flags.logout === true;

@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { writeFileAtomic } from "../mirror/atomic-write.ts";
 import { redactSecrets, redactValue, secretRedactionEnabled } from "../privacy/index.ts";
 import { bm25Scores, tokenize } from "../retrieval/bm25.ts";
 import { inTimeWindow, type TimeWindow } from "../retrieval/time-window.ts";
@@ -26,6 +27,7 @@ export interface DatasourceChunkStoreOptions {
 	readonly instanceId: string;
 	readonly workspaceRoot?: string;
 	readonly maxChunkChars?: number;
+	readonly strictPersistence?: boolean;
 }
 
 const STORE_VERSION = 1;
@@ -57,9 +59,11 @@ export class DatasourceChunkStore {
 	private readonly maxChunkChars: number;
 	private chunkList: StoredChunk[] = [];
 	private loaded = false;
+	private readonly strictPersistence: boolean;
 
 	constructor(options: DatasourceChunkStoreOptions) {
 		this.skillName = options.skillName;
+		this.strictPersistence = options.strictPersistence === true;
 		this.instanceId = options.instanceId;
 		this.maxChunkChars = options.maxChunkChars ?? DEFAULT_MAX_CHUNK_CHARS;
 		this.storePath =
@@ -69,10 +73,7 @@ export class DatasourceChunkStore {
 	}
 
 	replaceDocuments(documents: readonly ConnectorDocument[]): number {
-		this.chunkList = buildChunks(documents, this.maxChunkChars);
-		this.loaded = true;
-		this.persist();
-		return this.chunkList.length;
+		return this.commit(buildChunks(documents, this.maxChunkChars));
 	}
 
 	updateDocuments(documents: readonly ConnectorDocument[], deletedDocIds: readonly string[] = []): number {
@@ -81,10 +82,7 @@ export class DatasourceChunkStore {
 		const deleted = new Set(deletedDocIds);
 		const unchanged = this.chunkList.filter((chunk) => !replaced.has(chunk.docId) && !deleted.has(chunk.docId));
 		const additions = buildChunks(documents, this.maxChunkChars, new Set(unchanged.map((chunk) => chunk.chunkId)));
-		this.chunkList = [...unchanged, ...additions];
-		this.loaded = true;
-		this.persist();
-		return this.chunkList.length;
+		return this.commit([...unchanged, ...additions]);
 	}
 
 	load(): boolean {
@@ -148,19 +146,24 @@ export class DatasourceChunkStore {
 		return scored.slice(0, topK);
 	}
 
-	private persist(): void {
-		if (this.storePath === undefined) return;
-		try {
-			mkdirSync(dirname(this.storePath), { recursive: true });
-			const payload: PersistedStore = {
-				version: STORE_VERSION,
-				skill: this.skillName,
-				instance: this.instanceId,
-				updatedAt: Date.now(),
-				chunks: this.chunkList,
-			};
-			writeFileSync(this.storePath, `${JSON.stringify(payload)}\n`, "utf8");
-		} catch {}
+	private commit(chunks: StoredChunk[]): number {
+		if (this.storePath !== undefined) {
+			try {
+				const payload: PersistedStore = {
+					version: STORE_VERSION,
+					skill: this.skillName,
+					instance: this.instanceId,
+					updatedAt: Date.now(),
+					chunks,
+				};
+				writeFileAtomic(this.storePath, `${JSON.stringify(payload)}\n`);
+			} catch (error) {
+				if (this.strictPersistence) throw error;
+			}
+		}
+		this.chunkList = chunks;
+		this.loaded = true;
+		return chunks.length;
 	}
 }
 

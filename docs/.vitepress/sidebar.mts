@@ -130,6 +130,7 @@ export const SECTIONS: readonly Section[] = [
 				items: [
 					{ text: "GitHub", link: "/datasources/github" },
 					{ text: "GitHub Gists", link: "/datasources/github-gist" },
+					{ text: "Google Drive", link: "/datasources/google-drive" },
 					{ text: "Notion", link: "/datasources/notion" },
 					{ text: "Obsidian", link: "/datasources/obsidian" },
 					{ text: "RSS", link: "/datasources/rss" },
