@@ -268,6 +268,46 @@ describe("HtmlParser charset", () => {
 			"Größe café",
 		],
 		[
+			"Shift_JIS without a charset",
+			createEncodedHtmlFixture("図書館は本日から年末年始の休館に入ります。開館は一月四日の予定です。", "shift_jis"),
+			"図書館は本日から年末年始の休館に入ります。開館は一月四日の予定です。",
+		],
+		[
+			"EUC-JP without a charset",
+			createEncodedHtmlFixture("図書館は本日から年末年始の休館に入ります。開館は一月四日の予定です。", "euc-jp"),
+			"図書館は本日から年末年始の休館に入ります。開館は一月四日の予定です。",
+		],
+		[
+			"GBK without a charset",
+			createEncodedHtmlFixture("图书馆将于本周六进行系统维护，届时暂停借阅服务，敬请谅解。", "gbk"),
+			"图书馆将于本周六进行系统维护，届时暂停借阅服务，敬请谅解。",
+		],
+		[
+			"Big5 without a charset",
+			createEncodedHtmlFixture("圖書館將於本週六進行系統維護，屆時暫停借閱服務，敬請見諒。", "big5"),
+			"圖書館將於本週六進行系統維護，屆時暫停借閱服務，敬請見諒。",
+		],
+		[
+			"KOI8-R without a charset",
+			createEncodedHtmlFixture("Библиотека закрыта на техническое обслуживание до понедельника.", "koi8-r"),
+			"Библиотека закрыта на техническое обслуживание до понедельника.",
+		],
+		[
+			"windows-1251 without a charset",
+			createEncodedHtmlFixture("Библиотека закрыта на техническое обслуживание до понедельника.", "win1251"),
+			"Библиотека закрыта на техническое обслуживание до понедельника.",
+		],
+		[
+			"a short EUC-KR page without a charset that chardet calls windows-1252",
+			createEncodedHtmlFixture("한글 공지", "euc-kr"),
+			"한글 공지",
+		],
+		[
+			"windows-1252 without a charset whose bytes also read as CP949",
+			createEncodedHtmlFixture("Don’t miss the library’s talks: it’s free, and we’re open late.", "win1252"),
+			"Don’t miss the library’s talks: it’s free, and we’re open late.",
+		],
+		[
 			"EUC-KR under a windows-1252 label, as a browser shows it",
 			createEncodedHtmlFixture("한글", "euc-kr", '<meta charset="iso-8859-1">'),
 			"ÇÑ±Û",
