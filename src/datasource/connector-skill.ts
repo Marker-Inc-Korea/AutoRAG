@@ -48,6 +48,7 @@ export interface ConnectorSkillOptions {
 	readonly lastIndexedAt?: number;
 	readonly workspaceRoot?: string;
 	readonly maxChunkChars?: number;
+	readonly storeInstanceId?: string;
 	readonly dedupeWindowMs?: number;
 }
 
@@ -87,7 +88,7 @@ export class ConnectorDatasourceSkill implements DatasourceSkill {
 		this.dedupeWindowMs = options.dedupeWindowMs ?? 0;
 		this.store = new DatasourceChunkStore({
 			skillName: definition.skillName,
-			instanceId: this.instanceId,
+			instanceId: options.storeInstanceId ?? this.instanceId,
 			workspaceRoot: options.workspaceRoot,
 			maxChunkChars: options.maxChunkChars,
 		});

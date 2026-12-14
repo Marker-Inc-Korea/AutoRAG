@@ -63,7 +63,7 @@ const DEFAULT_CANDIDATES_BY_PLATFORM: Readonly<Record<string, readonly string[]>
 	],
 };
 
-function defaultCandidates(env: NodeJS.ProcessEnv): string[] {
+export function defaultCandidates(env: NodeJS.ProcessEnv): string[] {
 	const fromEnv = [env.AUTORAG_WEB_BROWSER_PATH, env.CHROME_PATH, env.PUPPETEER_EXECUTABLE_PATH]
 		.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
 		.map((value) => value.trim());
