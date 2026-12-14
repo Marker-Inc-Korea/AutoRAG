@@ -37,7 +37,7 @@ jobs:
 
       - name: Skip TypeScript CI
         if: steps.filter.outputs.autorag != 'true'
-        run: echo "No AutoRAG 2.0 paths in this diff; succeeding required build check. Legacy workflows (test.yml / sphinx.yml) own legacy/**."
+        run: echo "No AutoRAG 2.0 paths in this diff; succeeding required build check."
 
       # Pin official upstream tools with checksums; Ubuntu mirror DNS is not a build dependency.
       - name: Install ripgrep and fd
