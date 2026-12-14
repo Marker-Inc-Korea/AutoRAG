@@ -1,5 +1,6 @@
 // Vendored from oh-my-pi (MIT). See ./index.ts for provenance.
 
+import { HTML4_ENTITIES } from "./entities.ts";
 import type { TurndownNode } from "./types.ts";
 
 const VOID_ELEMENTS: Readonly<Record<string, true>> = {
@@ -36,7 +37,7 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
 };
 
 function decodeEntities(value: string): string {
-	return value.replace(/&(#(?:x[\da-f]+|\d+)|[a-z][\da-z]+);?/gi, (entity, name: string) => {
+	return value.replace(/&(#(?:x[\da-f]+|\d+)|[a-z][\da-z]+)(;?)/gi, (entity, name: string, semicolon: string) => {
 		if (name.charAt(0) === "#") {
 			const hexadecimal = name.charAt(1).toLowerCase() === "x";
 			const number = Number.parseInt(name.slice(hexadecimal ? 2 : 1), hexadecimal ? 16 : 10);
@@ -47,7 +48,10 @@ function decodeEntities(value: string): string {
 				return "�";
 			}
 		}
-		return NAMED_ENTITIES[name.toLowerCase()] ?? entity;
+		const lowerName = name.toLowerCase();
+		if (Object.hasOwn(NAMED_ENTITIES, lowerName)) return NAMED_ENTITIES[lowerName] ?? entity;
+		const codePoint = semicolon && Object.hasOwn(HTML4_ENTITIES, name) ? HTML4_ENTITIES[name] : undefined;
+		return codePoint === undefined ? entity : String.fromCodePoint(codePoint);
 	});
 }
 
@@ -58,6 +62,7 @@ function escapeAttribute(value: string): string {
 abstract class HtmlNode implements TurndownNode {
 	parentNode: HtmlNode | null = null;
 	readonly childNodes: HtmlNode[] = [];
+	#index = -1;
 	abstract readonly nodeType: number;
 	abstract readonly nodeName: string;
 
@@ -74,15 +79,19 @@ abstract class HtmlNode implements TurndownNode {
 	}
 
 	get previousSibling(): HtmlNode | null {
-		if (!this.parentNode) return null;
-		const index = this.parentNode.childNodes.indexOf(this);
-		return index > 0 ? (this.parentNode.childNodes[index - 1] ?? null) : null;
+		const index = this.#siblingIndex();
+		return index > 0 ? (this.parentNode?.childNodes[index - 1] ?? null) : null;
 	}
 
 	get nextSibling(): HtmlNode | null {
-		if (!this.parentNode) return null;
-		const index = this.parentNode.childNodes.indexOf(this);
-		return index >= 0 ? (this.parentNode.childNodes[index + 1] ?? null) : null;
+		const index = this.#siblingIndex();
+		return index >= 0 ? (this.parentNode?.childNodes[index + 1] ?? null) : null;
+	}
+
+	#siblingIndex(): number {
+		const siblings = this.parentNode?.childNodes;
+		if (!siblings) return -1;
+		return siblings[this.#index] === this ? this.#index : siblings.indexOf(this);
 	}
 
 	get textContent(): string {
@@ -101,6 +110,7 @@ abstract class HtmlNode implements TurndownNode {
 
 	append(child: HtmlNode): void {
 		child.parentNode = this;
+		child.#index = this.childNodes.length;
 		this.childNodes.push(child);
 	}
 }
@@ -327,12 +337,15 @@ const IMPLIED_END_TAGS: Readonly<Record<string, readonly string[]>> = {
 	DT: ["DT", "DD", "P"],
 	DD: ["DT", "DD", "P"],
 	OPTION: ["OPTION"],
-	TD: ["TD", "TH"],
-	TH: ["TD", "TH"],
-	TR: ["TD", "TH", "TR"],
-	THEAD: TABLE_PARTS,
-	TBODY: TABLE_PARTS,
-	TFOOT: TABLE_PARTS,
+	TD: ["TD", "TH", "CAPTION"],
+	TH: ["TD", "TH", "CAPTION"],
+	TR: ["TD", "TH", "TR", "CAPTION"],
+	THEAD: [...TABLE_PARTS, "CAPTION"],
+	TBODY: [...TABLE_PARTS, "CAPTION"],
+	TFOOT: [...TABLE_PARTS, "CAPTION"],
+	CAPTION: ["CAPTION"],
+	COLGROUP: ["CAPTION"],
+	COL: ["CAPTION"],
 };
 
 const IMPLIED_END_SCOPE: Readonly<Record<string, true>> = {

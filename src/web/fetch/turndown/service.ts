@@ -80,6 +80,8 @@ const NONBLANK_EMPTY_ELEMENTS: Readonly<Record<string, true>> = {
 type RuleEntry = { key: string; rule: TurndownRule };
 type Reference = { destination: string };
 
+const TABLE_PARTS: Readonly<Record<string, true>> = { CAPTION: true, TD: true, TH: true };
+
 const DEFAULT_OPTIONS: ResolvedTurndownOptions = {
 	headingStyle: "setext",
 	hr: "* * *",
@@ -128,12 +130,22 @@ function languageFromCode(node: TurndownNode): string {
 	return /(?:^|\s)language-([^\s]+)/.exec(className)?.[1] ?? "";
 }
 
-function listItemPrefix(node: TurndownNode, options: ResolvedTurndownOptions): string {
+type ListPositions = Map<TurndownNode, Map<TurndownNode, number>>;
+
+function listPosition(listPositions: ListPositions, parent: TurndownNode, node: TurndownNode): number {
+	let positions = listPositions.get(parent);
+	if (!positions) {
+		positions = new Map(Array.from(parent.children, (child, index) => [child, index]));
+		listPositions.set(parent, positions);
+	}
+	return positions.get(node) ?? -1;
+}
+
+function listItemPrefix(node: TurndownNode, options: ResolvedTurndownOptions, listPositions: ListPositions): string {
 	const parent = node.parentNode;
 	if (parent?.nodeName !== "OL") return `${options.bulletListMarker}   `;
 	const start = Number(parent.getAttribute("start") ?? "1");
-	const siblings = Array.from(parent.children);
-	return `${(Number.isFinite(start) ? start : 1) + siblings.indexOf(node)}.  `;
+	return `${(Number.isFinite(start) ? start : 1) + listPosition(listPositions, parent, node)}.  `;
 }
 function isBlank(node: TurndownNode, blank: Set<TurndownNode>): boolean {
 	if (blank.has(node)) return true;
@@ -155,6 +167,10 @@ export default class TurndownService {
 	#references: Reference[] = [];
 	#previousSourceWhitespace = false;
 	#blankNodes = new Set<TurndownNode>();
+	#listPositions: ListPositions = new Map();
+	#conversionDepth = 0;
+	readonly #openTables: Map<TurndownNode, string>[] = [];
+	#tableParts: Map<TurndownNode, string> | undefined;
 
 	constructor(options: TurndownOptions = {}) {
 		this.options = { ...DEFAULT_OPTIONS, ...options };
@@ -190,9 +206,9 @@ export default class TurndownService {
 		return text
 			.replace(/\\/g, "\\\\")
 			.replace(/([*_[\]])/g, "\\$1")
-			.replace(/^(\s*)(#{1,6}|[+>])(?=\s)/gm, "$1\\$2")
-			.replace(/^(\s*)-(?=\s)/gm, "$1\\-")
-			.replace(/^(\s*\d+)\.(?=\s)/gm, "$1\\.");
+			.replace(/^([^\S\n\r\u2028\u2029]*)(#{1,6}|[+>])(?=\s)/gm, "$1\\$2")
+			.replace(/^([^\S\n\r\u2028\u2029]*)-(?=\s)/gm, "$1\\-")
+			.replace(/^([^\S\n\r\u2028\u2029]*\d+)\.(?=\s)/gm, "$1\\.");
 	}
 
 	turndown(input: string | TurndownNode): string {
@@ -200,8 +216,11 @@ export default class TurndownService {
 		this.#references = [];
 		this.#previousSourceWhitespace = false;
 		this.#blankNodes = new Set();
-		let markdown =
-			root.nodeType === 9 || root.nodeType === 11 ? this.#convertChildren(root) : this.#convertNode(root);
+		this.#openTables.length = 0;
+		this.#tableParts = undefined;
+		let markdown = this.#withListPositions(() =>
+			root.nodeType === 9 || root.nodeType === 11 ? this.#convertChildren(root) : this.#convertNode(root),
+		);
 		markdown = trimEndRun(markdown.replace(/^[\t\r\n]+/, ""), isTrailingBlank).replace(/\n{3,}/g, "\n\n");
 		if (this.#references.length > 0) {
 			markdown += `\n\n${this.#references.map((reference) => reference.destination).join("\n")}`;
@@ -210,7 +229,18 @@ export default class TurndownService {
 	}
 
 	convertChildren(node: TurndownNode): string {
-		return this.#convertChildren(node);
+		return this.#tableParts?.get(node) ?? this.#withListPositions(() => this.#convertChildren(node));
+	}
+
+	#withListPositions(convert: () => string): string {
+		if (this.#conversionDepth === 0) this.#listPositions = new Map();
+		this.#conversionDepth++;
+		try {
+			return convert();
+		} finally {
+			this.#conversionDepth--;
+			if (this.#conversionDepth === 0) this.#listPositions = new Map();
+		}
 	}
 
 	#convertChildren(node: TurndownNode): string {
@@ -237,11 +267,20 @@ export default class TurndownService {
 
 		const block = Boolean(BLOCK_ELEMENTS[node.nodeName]);
 		if (block) this.#previousSourceWhitespace = false;
+		if (node.nodeName === "TABLE") this.#openTables.push(new Map());
 		const content = this.#convertChildren(node);
+		const parts = node.nodeName === "TABLE" ? this.#openTables.pop() : undefined;
+		if (TABLE_PARTS[node.nodeName]) this.#openTables.at(-1)?.set(node, content);
 		if (block) this.#previousSourceWhitespace = false;
 		if (node.nodeName === "CODE") this.#previousSourceWhitespace = false;
-		const custom = this.#rules.find((entry) => matchesFilter(entry.rule.filter, node, this.options));
-		if (custom) return custom.rule.replacement(content, node, this.options);
+		const outerParts = this.#tableParts;
+		this.#tableParts = parts;
+		try {
+			const custom = this.#rules.find((entry) => matchesFilter(entry.rule.filter, node, this.options));
+			if (custom) return custom.rule.replacement(content, node, this.options);
+		} finally {
+			this.#tableParts = outerParts;
+		}
 		if (this.#keepFilters.some((filter) => matchesFilter(filter, node, this.options))) {
 			return this.options.keepReplacement?.(content, node, this.options) ?? serializeNode(node);
 		}
@@ -277,7 +316,7 @@ export default class TurndownService {
 			const lines = content.replace(/^\n+/, "");
 			const trimmed = trimEndRun(lines, isNewline);
 			const body = (trimmed.length < lines.length ? `${trimmed}\n` : lines).replace(/\n/gm, "\n    ");
-			return `${listItemPrefix(node, this.options)}${body}${node.nextSibling ? "\n" : ""}`;
+			return `${listItemPrefix(node, this.options, this.#listPositions)}${body}${node.nextSibling ? "\n" : ""}`;
 		}
 		if (name === "PRE" && Array.from(node.children).some((child) => child.nodeName === "CODE")) {
 			return this.#replacePre(node);
