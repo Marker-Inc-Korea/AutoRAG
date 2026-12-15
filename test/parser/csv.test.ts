@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CsvParser } from "../../src/parser/csv.ts";
 import { createDefaultParserRegistry } from "../../src/parser/defaults.ts";
+import { estimateLineTokens, MAX_LINE_TOKENS } from "../../src/parser/spreadsheet-render.ts";
 import {
 	createBudgetCsv,
 	createLongCsv,
@@ -38,6 +39,25 @@ describe("CsvParser routing", () => {
 });
 
 describe("CsvParser keeps every value next to its labels", () => {
+	it("repeats a row key when the continuation fits the token limit exactly", async () => {
+		const key = "X".repeat(1508);
+		const { markdown } = await parse("/docs/Parts.csv", `Item,Qty\n${key},100\nNut,200\nPin,300\n`);
+		const continuation = lineContaining(markdown, "Qty: 100");
+
+		expect(continuation).toBe(`[Parts!B2] Item: ${key} | Qty: 100`);
+		expect(estimateLineTokens(continuation)).toBe(MAX_LINE_TOKENS);
+	});
+
+	it("splits a standalone value without losing its cell address or text", async () => {
+		const value = "abcdefgh".repeat(500);
+		const { markdown } = await parse("/docs/notes.csv", value);
+		const parts = markdown.split("\n").filter((line) => line.startsWith("[notes!A1] "));
+
+		expect(parts.length).toBeGreaterThan(1);
+		for (const line of parts) expect(estimateLineTokens(line)).toBeLessThanOrEqual(MAX_LINE_TOKENS);
+		expect(parts.map((line) => line.slice("[notes!A1] ".length)).join("")).toBe(value);
+	});
+
 	it("renders an Excel CSV export with its caption, header and quoted line break", async () => {
 		const { markdown } = await parse("/docs/예산총괄.csv", createBudgetCsv());
 		const caption = "2026년 연구개발비 편성표 (단위: 천원)";

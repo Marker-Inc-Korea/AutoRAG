@@ -18,7 +18,7 @@ export interface SpreadsheetParserOptions {
 export class SpreadsheetParser extends Parser {
 	readonly name = "spreadsheet";
 	readonly extensions = SPREADSHEET_EXTENSIONS;
-	readonly version = `2+sheetjs-${XLSX.version}`;
+	readonly version = `3+sheetjs-${XLSX.version}`;
 	readonly #maxRowsPerSheet: number;
 
 	constructor(options: SpreadsheetParserOptions = {}) {
