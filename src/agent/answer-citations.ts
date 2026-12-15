@@ -27,6 +27,7 @@ export interface DerivedAnswer {
 }
 
 interface CitedSource {
+	readonly source: string;
 	readonly number: number;
 	readonly refs: AutoRAGEvidenceRef[];
 	readonly chunkKeys: Set<string>;
@@ -34,7 +35,7 @@ interface CitedSource {
 }
 
 export function citedChunkKey(ref: { readonly source: string; readonly content?: string }): string {
-	return evidenceChunkKey(ref.source, ref.content ?? "");
+	return evidenceChunkKey(ref.source.normalize("NFC"), ref.content ?? "");
 }
 
 function claimBefore(text: string, end: number): string {
@@ -107,15 +108,17 @@ export function deriveResultsFromAnswer(
 		const refs = found.filter((ref) => options.excludedChunks?.has(citedChunkKey(ref)) !== true);
 		const [primary] = refs;
 		if (primary === undefined) return undefined;
-		let cited = sources.get(primary.source);
+		const sourceKey = primary.source.normalize("NFC");
+		let cited = sources.get(sourceKey);
 		if (cited === undefined) {
 			cited = {
+				source: primary.source,
 				number: options.numbers.numberFor(primary.source),
 				refs: [],
 				chunkKeys: new Set(),
 				claim: claimBefore(text, claimEnd),
 			};
-			sources.set(primary.source, cited);
+			sources.set(sourceKey, cited);
 		}
 		for (const ref of refs) {
 			const chunkKey = citedChunkKey(ref);
@@ -151,7 +154,8 @@ export function deriveResultsFromAnswer(
 
 	const results: AutoRAGEmittedResult[] = [];
 	const mapping: AutoRAGMappingEntry[] = [];
-	for (const [source, cited] of sources) {
+	for (const cited of sources.values()) {
+		const { source } = cited;
 		const [primary] = cited.refs;
 		if (primary === undefined) continue;
 		results.push({

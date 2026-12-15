@@ -802,6 +802,24 @@ describe("MinSyncVectorMethod", () => {
 			],
 		};
 
+		it("recovers an interior table row and rejects ambiguous rows through the cached index", async () => {
+			const header = "| Item | Limit |\n| --- | --- |";
+			const shared = "| Shared | 10 |";
+			const unique = "| Bolt | 20 |";
+			const markdown = ["# Report", header, shared, unique, "", "# Other", header, "| Nut | 30 |", shared].join(
+				"\n",
+			);
+			const [row, ambiguous] = await retrieveWith(
+				LAYOUT,
+				[`${header}\n${unique}`, `${header}\n${shared}`],
+				markdown,
+			);
+			expect(row).toMatchObject({ lineNumber: 5, lineEnd: 5, section: "Report", pageStart: 2, pageEnd: 2 });
+			expect(ambiguous).not.toHaveProperty("lineNumber");
+			expect(ambiguous).not.toHaveProperty("section");
+			expect(ambiguous).not.toHaveProperty("pageStart");
+		});
+
 		it("stamps the page range next to the line range, both pages for a chunk across a break", async () => {
 			const [one, across, last] = await retrieveWith(LAYOUT, [
 				"bravo page two",
