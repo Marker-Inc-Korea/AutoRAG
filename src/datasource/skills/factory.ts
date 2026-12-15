@@ -24,6 +24,7 @@ import { resolveDiscrawlSidecarOptions } from "./discrawl/sidecar.ts";
 import { type GitHubConnectorOptions, GitHubSkill } from "./github/index.ts";
 import { type GitHubGistConnectorOptions, GitHubGistSkill } from "./github-gist/index.ts";
 import { ImsgcrawlSkill } from "./imsgcrawl/index.ts";
+import { type JupyterConnectorOptions, JupyterSkill } from "./jupyter/index.ts";
 import { LarkSkill } from "./lark/index.ts";
 import { LazykatokClient, type LazykatokOptions, LazykatokSkill } from "./lazykatok/index.ts";
 import { type MailcrawlOptions, MailcrawlSkill } from "./mailcrawl/index.ts";
@@ -374,6 +375,22 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 					: { semantic: { embedder: embedding.embedder } }),
 		});
 	},
+	jupyter: (config, workspaceRoot, registrationName, embedding) => {
+		const semantic = config.connector?.semantic;
+		const semanticOff =
+			semantic === false ||
+			(typeof semantic === "object" && semantic !== null && (semantic as { enabled?: unknown }).enabled === false);
+		return new JupyterSkill({
+			...common(config, workspaceRoot),
+			skillName: registrationName,
+			connectorOptions: jupyterConnectorOptions(config.connector),
+			...(semanticOff
+				? { semantic: { enabled: false } }
+				: embedding.embedder === undefined
+					? {}
+					: { semantic: { embedder: embedding.embedder } }),
+		});
+	},
 	mailcrawl: (config, workspaceRoot, registrationName, embedding) =>
 		new MailcrawlSkill({
 			...common(config, workspaceRoot),
@@ -461,6 +478,19 @@ function larkConnectorOptions(connector: Record<string, unknown> | undefined): {
 	return {
 		...(typeof binaryPath === "string" ? { binaryPath } : {}),
 		...(typeof embedderBaseUrl === "string" ? { embedderBaseUrl } : {}),
+	};
+}
+
+function jupyterConnectorOptions(connector: Record<string, unknown> | undefined): JupyterConnectorOptions {
+	if (connector === undefined) return {};
+	const { baseUrl, root, tokenEnv, timeoutMs, maxNotebooks, maxDepth } = connector;
+	return {
+		...(typeof baseUrl === "string" ? { baseUrl } : {}),
+		...(typeof root === "string" ? { root } : {}),
+		...(typeof tokenEnv === "string" ? { tokenEnv } : {}),
+		...(typeof timeoutMs === "number" ? { timeoutMs } : {}),
+		...(typeof maxNotebooks === "number" ? { maxNotebooks } : {}),
+		...(typeof maxDepth === "number" ? { maxDepth } : {}),
 	};
 }
 

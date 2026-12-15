@@ -94,7 +94,7 @@ approval before indexing:
 | Windows | Documents, Downloads, Desktop shell folders | OneDrive document roots, user-named project docs |
 
 Supported parsed formats are `md`, `markdown`, `txt`, `text`, `pdf`, `docx`,
-`pptx`, `xlsx`, `xlsm`, `xlsb`, `xls`, `ods`, `csv`, `tsv`, `hwp`, `hwpx`, and `eml`. OCR for `png`, `jpg`, `jpeg`,
+`pptx`, `xlsx`, `xlsm`, `xlsb`, `xls`, `ods`, `csv`, `tsv`, `hwp`, `hwpx`, `eml`, and `ipynb`. OCR for `png`, `jpg`, `jpeg`,
 and `webp` is optional (`parserOptions.ocr.enabled`); `bmp` and `tiff` are not parsed. Do not present legacy
 `.doc` as a supported parsed format.
 
@@ -475,7 +475,7 @@ setup. Configure datasources directly in trusted config, wizard-style:
 
 Datasource skills belong in trusted config. Builtin
 template names are `kakao`, `imessage`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
-`clawgallery`, `notion`, `github`, `github-gist`,
+`clawgallery`, `notion`, `github`, `github-gist`, `jupyter`,
 `mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, and `wombat`. Config keys may be connection
 aliases with `"type": "<template>"`. Unknown names are skipped with an
 `unknown-datasource-skill` warning; they do not fail config resolution.
