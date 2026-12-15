@@ -43,6 +43,7 @@ export {
 	detectMirrorStaleness,
 	isPathExcluded,
 	MirrorWorkspaceError,
+	resolveDefaultParseConcurrency,
 	syncParsedMirrors,
 } from "./sync.ts";
 export type {
