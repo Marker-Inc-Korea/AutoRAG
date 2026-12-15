@@ -65,6 +65,7 @@
     "@bubblyworld/xgboost-ts": "1.0.0",
     "@earendil-works/pi-agent-core": "^1.7.0",
     "@earendil-works/pi-ai": "^1.7.0",
+    "@earendil-works/pi-codemode": "1.7.0",
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@earendil-works/pi-tui": "^1.7.0",
     "@llblab/pi-telegram": "0.60.1",

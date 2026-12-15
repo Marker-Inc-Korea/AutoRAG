@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -162,9 +162,8 @@ describe("autorag.code tool contract", () => {
 		const description = (await filtered.listTools()).tools.find((tool) => tool.name === "autorag.code")?.description;
 		expect(description).toContain("tools.autorag_read(");
 		expect(description).not.toContain("tools.autorag_search(");
-		expect(description).toContain("How to use it:");
-		expect(description).not.toContain(`Example: ${CODE_TOOL_EXAMPLES[0]!.title}`);
-		expect(description).toContain(`Example: ${CODE_TOOL_EXAMPLES[2]!.title}`);
+		expect(description).not.toContain(CODE_TOOL_EXAMPLES[0]!.code);
+		expect(description).toContain(CODE_TOOL_EXAMPLES[2]!.code);
 	});
 
 	it("passes search sources unchanged to read and grep, and continues reads with nextOffset", async () => {
@@ -245,6 +244,16 @@ describe("autorag.code tool contract", () => {
 		expect(conforms(out.missing, TOOL_ERROR_SCHEMA)).toBe(true);
 	});
 
+	it("describes callable tools by script name and by MCP name, and nothing else", async () => {
+		const { lite } = createFixture();
+		const client = await connect(lite);
+		const { value } = await runScript(
+			client,
+			"return [await describeTool('autorag_read'), await describeTool('autorag.read'), await describeTool('autorag.refresh')].map((d) => typeof d);",
+		);
+		expect(value).toEqual(["string", "string", "undefined"]);
+	});
+
 	it("throws on invalid arguments", async () => {
 		const { lite } = createFixture();
 		const client = await connect(lite);
@@ -282,13 +291,23 @@ describe("autorag.code tool contract", () => {
 
 	it("does not suggest a retry path that resolves outside the search roots", async () => {
 		const { root, docs, lite } = createFixture();
-		writeFileSync(join(root, "outside.md"), "secret\n");
-		symlinkSync(join(root, "outside.md"), join(docs, "notes", "escape.md"));
+		mkdirSync(join(root, "outside"));
+		writeFileSync(join(root, "outside", "secret.md"), "secret\n");
+		symlinkSync(
+			join(root, "outside"),
+			join(docs, "notes", "escape"),
+			process.platform === "win32" ? "junction" : "dir",
+		);
 		const client = await connect(lite);
-		const result = await client.callTool({ name: "autorag.read", arguments: { path: "docs/notes/escape.md" } });
+		const result = await client.callTool({
+			name: "autorag.read",
+			arguments: { path: "docs/notes/escape/secret.md" },
+		});
 		expect(result.isError).toBe(true);
 		expect(result.structuredContent).toMatchObject({ ok: false });
 		expect((result.structuredContent as Record<string, unknown>).suggestedPath).toBeUndefined();
+		const direct = await client.callTool({ name: "autorag.read", arguments: { path: "notes/escape/secret.md" } });
+		expect(direct.isError).toBe(true);
 	});
 
 	it("rejects in the script when a tool crashes", async () => {
@@ -302,6 +321,72 @@ describe("autorag.code tool contract", () => {
 			"try { await tools.autorag_datasources_list({}); return 'resolved'; } catch (e) { return 'rejected'; }",
 		);
 		expect(value).toBe("rejected");
+	});
+
+	it("stops a running script when the request is cancelled and frees its worker", async () => {
+		const { lite } = createFixture();
+		const client = await connect(lite);
+		expect((await runScript(client, "return 0")).value).toBe(0);
+		const loops = [0, 1].map(() => {
+			const controller = new AbortController();
+			const call = client.callTool(
+				{ name: "autorag.code", arguments: { code: "while (true) {}" } },
+				{ signal: controller.signal },
+			);
+			setTimeout(() => controller.abort(), 300);
+			return call.then(
+				() => "finished",
+				() => "cancelled",
+			);
+		});
+		expect(await Promise.all(loops)).toEqual(["cancelled", "cancelled"]);
+		const started = performance.now();
+		const { isError, value } = await runScript(client, "return 1 + 1");
+		expect(isError).toBe(false);
+		expect(value).toBe(2);
+		expect(performance.now() - started).toBeLessThan(10_000);
+	}, 30_000);
+
+	it("keeps output under the server cap whatever @options asks, and writes no temp files", async () => {
+		const { lite } = createFixture();
+		const client = await connect(lite);
+		const temp = mkdtempSync(join(tmpdir(), "autorag-code-temp-"));
+		const saved = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP };
+		cleanup.push(() => {
+			for (const [key, value] of Object.entries(saved)) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+			rmSync(temp, { recursive: true, force: true });
+		});
+		process.env.TMPDIR = temp;
+		process.env.TEMP = temp;
+		process.env.TMP = temp;
+		const raised = await runScript(client, '// @options: {"max_output_tokens": 1000000}\nreturn "x".repeat(500000);');
+		expect(raised.isError).toBe(false);
+		expect(raised.text.length).toBeLessThan(40_000 + 1_000);
+		const lowered = await runScript(client, '// @options: {"max_output_tokens": 100}\nreturn "x".repeat(5000);');
+		expect(lowered.isError).toBe(false);
+		expect(lowered.text.length).toBeLessThan(400 + 1_000);
+		const result = await client.callTool({
+			name: "autorag.code",
+			arguments: {
+				code: 'image("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg=="); return "done";',
+			},
+		});
+		expect(result.isError).not.toBe(true);
+		expect(result.content.map((part) => part.type)).toEqual(["text"]);
+		expect(readdirSync(temp)).toEqual([]);
+	});
+
+	it("rejects a misplaced @options line without starting the script", async () => {
+		const { lite } = createFixture();
+		const client = await connect(lite);
+		const { isError } = await runScript(
+			client,
+			'const a = 1;\n// @options: {"max_output_tokens": 1000000}\nreturn a;',
+		);
+		expect(isError).toBe(true);
 	});
 
 	describe("description examples run against the real codemode runtime", () => {

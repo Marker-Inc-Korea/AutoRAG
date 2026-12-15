@@ -118,7 +118,7 @@ describe("ParsedMirrorMapper", () => {
 
 	it("maps a real path to the mirror of a search path configured through a symlink", () => {
 		const linked = join(root, "linked-docs");
-		symlinkSync(docs, linked);
+		symlinkSync(docs, linked, process.platform === "win32" ? "junction" : "dir");
 		const linkedFile = join(linked, "contracts", "gamma.md");
 		writeFileSync(join(docs, "contracts", "gamma.md"), "# Gamma\n");
 		const { mirrorPath } = stageMirror([linked], linkedFile, "# Gamma\n");

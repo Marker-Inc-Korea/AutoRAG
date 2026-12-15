@@ -1,5 +1,15 @@
-import { randomUUID } from "node:crypto";
-import { createCodemodeExtension, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import {
+	type CodemodeCall,
+	type CodemodeError,
+	type CodemodeResult,
+	CodemodeSandbox,
+	CodemodeSourceError,
+	type CodemodeTool,
+	type ParsedCodemodeSource,
+	parseCodemodeSource,
+	renderToolSample,
+	toCodemodeIdentifier,
+} from "@earendil-works/pi-codemode";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { contractOutputSchema, describeContract, PATH_RULE } from "./tool-contracts.ts";
@@ -17,6 +27,10 @@ export const CODE_CALLABLE_TOOLS: ReadonlySet<string> = new Set([
 const objectOutputSchema = { type: "object" };
 const CODE_TOOL_TIMEOUT_MS = 60_000;
 const CODE_TOOL_MAX_CALLS = 60;
+const CODE_TOOL_MAX_OUTPUT_TOKENS = 10_000;
+const CHARS_PER_TOKEN = 4;
+const CODE_TOOL_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024;
+const CODE_TOOL_MAX_WORKERS = 2;
 
 export const CODE_TOOL_EXAMPLES: readonly { readonly title: string; readonly code: string }[] = [
 	{
@@ -206,39 +220,163 @@ function toJsonSchema(schema: unknown): unknown {
 	}
 }
 
-function errorOutcome(toolCall: unknown, text: string) {
-	return { toolCall, isError: true, result: { content: [{ type: "text", text }] } };
-}
-
 function requestSignal(extra: unknown): AbortSignal | undefined {
-	const signal = (extra as { signal?: unknown } | undefined)?.signal;
+	const record = extra as { mcpReq?: { signal?: unknown }; signal?: unknown } | undefined;
+	const signal = record?.mcpReq?.signal ?? record?.signal;
 	return signal instanceof AbortSignal ? signal : undefined;
 }
 
-function codemodeToolDefinition(tools: readonly CapturedTool[]): ToolDefinition {
-	let definition: ToolDefinition | undefined;
-	const pi = {
-		registerTool: (tool: ToolDefinition) => {
-			definition = tool;
+let activeWorkers = 0;
+const workerWaiters: (() => void)[] = [];
+
+function admitWorkers(): void {
+	while (workerWaiters.length > 0 && activeWorkers < CODE_TOOL_MAX_WORKERS) {
+		activeWorkers += 1;
+		workerWaiters.shift()?.();
+	}
+}
+
+function releaseWorker(): void {
+	activeWorkers -= 1;
+	admitWorkers();
+}
+
+function reserveWorker(signal: AbortSignal): Promise<boolean> {
+	if (signal.aborted) return Promise.resolve(false);
+	return new Promise((resolve) => {
+		const grant = () => {
+			signal.removeEventListener("abort", onAbort);
+			resolve(true);
+		};
+		const onAbort = () => {
+			const index = workerWaiters.indexOf(grant);
+			if (index >= 0) workerWaiters.splice(index, 1);
+			resolve(false);
+		};
+		workerWaiters.push(grant);
+		signal.addEventListener("abort", onAbort, { once: true });
+		admitWorkers();
+	});
+}
+
+function textOf(result: McpToolResult): string {
+	return (result.content ?? [])
+		.filter((part) => part.type === "text")
+		.map((part) => part.text ?? "")
+		.join("\n");
+}
+
+async function runNestedTool(
+	tool: CapturedTool,
+	args: unknown,
+	extra: unknown,
+	signal: AbortSignal,
+	countCall: () => number,
+): Promise<unknown> {
+	if (signal.aborted) throw new Error("Script stopped: time limit reached or request cancelled.");
+	if (countCall() > CODE_TOOL_MAX_CALLS) {
+		throw new Error(`Script exceeded ${CODE_TOOL_MAX_CALLS} tool calls; batch fewer lookups.`);
+	}
+	const parsed = tool.validator?.safeParse(args ?? {});
+	if (parsed !== undefined && !parsed.success) {
+		throw new Error(`Invalid arguments for ${tool.name}: ${z.prettifyError(parsed.error)}`);
+	}
+	const result = await tool.handler(parsed?.data ?? args ?? {}, extra);
+	if (result.structuredContent !== undefined) return result.structuredContent;
+	const text = textOf(result);
+	if (result.isError === true) throw new Error(text || `Tool "${tool.name}" failed`);
+	return text;
+}
+
+function valueText(value: unknown): string {
+	return typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
+}
+
+function formatError(error: CodemodeError, calls: readonly CodemodeCall[]): string {
+	const head =
+		error.kind === "script"
+			? (error.stack ?? `${error.name ?? "Error"}: ${error.message}`)
+			: error.kind === "timeout"
+				? `Script timed out: ${error.message}`
+				: error.kind === "aborted"
+					? `Script aborted: ${error.message}`
+					: `Script sandbox failed: ${error.message}`;
+	const summary =
+		calls.length === 0
+			? "No tool calls were made."
+			: `Tool calls made before the failure: ${calls.map((call) => `${call.name} (${call.status})`).join(", ")}`;
+	return `${head}\n\n${summary}`;
+}
+
+function capOutput(text: string, maxChars: number): string {
+	if (text.length <= maxChars) return text;
+	const headChars = Math.floor(maxChars / 2);
+	const tailChars = maxChars - headChars;
+	return [
+		`Warning: output truncated to ${maxChars} of ${text.length} characters. Return less, or page with offset/limit.`,
+		"",
+		text.slice(0, headChars),
+		`…${text.length - maxChars} characters truncated…`,
+		text.slice(text.length - tailChars),
+	].join("\n");
+}
+
+function renderOutput(result: CodemodeResult, maxChars: number): string {
+	const output = [...result.output];
+	if (result.ok && result.value !== undefined) output.push({ type: "text", text: valueText(result.value) });
+	const texts = output.flatMap((item) => (item.type === "text" && item.console !== true ? [item.text] : []));
+	const consoleLines = output.flatMap((item) => (item.type === "text" && item.console === true ? [item.text] : []));
+	const images = output.filter((item) => item.type === "image").length;
+	const parts = texts.map((text, index) =>
+		texts.length > 1 ? `==> text ${index + 1}/${texts.length} <==\n${text}` : text,
+	);
+	if (consoleLines.length > 0) parts.push(`<console_output>\n${consoleLines.join("\n")}\n</console_output>`);
+	if (images > 0) parts.push(`Note: ${CODE_TOOL_NAME} returns text only; ${images} image() item(s) were dropped.`);
+	if (!result.ok) parts.push(`Script error:\n${formatError(result.error, result.calls)}`);
+	return capOutput(parts.join("\n"), maxChars);
+}
+
+function scriptResult(ok: boolean, startedAt: number, body: string) {
+	const wallTime = ((performance.now() - startedAt) / 1000).toFixed(1);
+	return {
+		content: [
+			{
+				type: "text" as const,
+				text: `${ok ? "Script completed" : "Script failed"}\nWall time ${wallTime} seconds\nOutput:\n${body}`,
+			},
+		],
+		...(ok ? {} : { isError: true }),
+	};
+}
+
+function describeToolGlobal(samples: ReadonlyMap<string, string>): CodemodeTool {
+	return {
+		name: "describeTool",
+		spread: true,
+		execute: (args) => {
+			const [name] = args as unknown[];
+			if (typeof name !== "string") throw new Error("describeTool() expects a tool name");
+			for (const [toolName, sample] of samples) {
+				if (toolName === name || toCodemodeIdentifier(toolName) === name) return sample;
+			}
+			return undefined;
 		},
-		getSettings: () => ({}),
-		getAllTools: () => tools.map((tool) => ({ name: tool.name, promptGuidelines: [] })),
-		appendEntry: () => undefined,
-	} as unknown as ExtensionAPI;
-	createCodemodeExtension({ models: false })(pi);
-	if (definition === undefined) throw new Error("codemode tool definition was not registered");
-	return definition;
+	};
 }
 
 export function registerCodeTool(server: McpServer, recorder: CodeToolRecorder): void {
 	const tools = [...recorder.captured.values()];
-	const definition = codemodeToolDefinition(tools);
-	const toolInfos = tools.map((tool) => ({
-		name: tool.name,
-		description: tool.description,
-		parameters: tool.parameters,
-		outputSchema: contractOutputSchema(tool.name) ?? objectOutputSchema,
+	const declarations = tools.map((tool) => ({
+		tool,
+		inputSchema: tool.parameters as Record<string, unknown>,
+		outputSchema: (contractOutputSchema(tool.name) ?? objectOutputSchema) as Record<string, unknown>,
 	}));
+	const samples = new Map(
+		declarations.map(({ tool, inputSchema, outputSchema }) => [
+			tool.name,
+			renderToolSample({ name: tool.name, description: tool.description, inputSchema, outputSchema }),
+		]),
+	);
 	server.registerTool(
 		CODE_TOOL_NAME,
 		{
@@ -248,58 +386,56 @@ export function registerCodeTool(server: McpServer, recorder: CodeToolRecorder):
 			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		},
 		async ({ code }: { code: string }, extra: unknown) => {
+			const startedAt = performance.now();
+			let source: ParsedCodemodeSource;
+			try {
+				source = parseCodemodeSource(code);
+			} catch (error) {
+				if (!(error instanceof CodemodeSourceError)) throw error;
+				return scriptResult(false, startedAt, `Script error:\n${error.message}\n\nThe script did not start.`);
+			}
+			const timeoutMs = Math.min(source.options.timeoutMs ?? CODE_TOOL_TIMEOUT_MS, CODE_TOOL_TIMEOUT_MS);
+			const maxOutputChars =
+				Math.min(source.options.maxOutputTokens ?? CODE_TOOL_MAX_OUTPUT_TOKENS, CODE_TOOL_MAX_OUTPUT_TOKENS) *
+				CHARS_PER_TOKEN;
 			const parent = requestSignal(extra);
-			const timeout = AbortSignal.timeout(CODE_TOOL_TIMEOUT_MS);
-			const signal = parent === undefined ? timeout : AbortSignal.any([parent, timeout]);
+			const deadline = AbortSignal.timeout(timeoutMs);
+			if (!(await reserveWorker(parent === undefined ? deadline : AbortSignal.any([parent, deadline])))) {
+				const reason =
+					parent?.aborted === true ? "Request cancelled" : `No sandbox worker became free within ${timeoutMs} ms`;
+				return scriptResult(false, startedAt, `Script error:\n${reason}\n\nThe script did not start.`);
+			}
 			let calls = 0;
-			const ctx = {
-				tools: toolInfos,
-				sessionManager: { getBranch: () => [] },
-				executeTool: async (name: string, args: unknown, options?: { signal?: AbortSignal }) => {
-					const tool = recorder.captured.get(name);
-					const toolCall = { id: randomUUID(), name, arguments: args };
-					if (tool === undefined) return errorOutcome(toolCall, `Tool "${name}" is not callable from scripts.`);
-					if (signal.aborted || options?.signal?.aborted === true) {
-						return errorOutcome(
-							toolCall,
-							`Script stopped: ${CODE_TOOL_TIMEOUT_MS} ms limit reached or request cancelled.`,
-						);
-					}
-					calls += 1;
-					if (calls > CODE_TOOL_MAX_CALLS) {
-						return errorOutcome(
-							toolCall,
-							`Script exceeded ${CODE_TOOL_MAX_CALLS} tool calls; batch fewer lookups.`,
-						);
-					}
-					const parsed = tool.validator?.safeParse(args ?? {});
-					if (parsed !== undefined && !parsed.success) {
-						return errorOutcome(toolCall, `Invalid arguments for ${name}: ${z.prettifyError(parsed.error)}`);
-					}
-					try {
-						const result = await tool.handler(parsed?.data ?? args ?? {}, extra);
-						return { toolCall, isError: result.isError === true, result };
-					} catch (error) {
-						return {
-							toolCall,
-							isError: true,
-							result: {
-								content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
-							},
-						};
-					}
-				},
-			};
-			const result = (await definition.execute(randomUUID(), { code }, signal, undefined, ctx as never)) as {
-				content: { type: string; text?: string }[];
-				isError?: boolean;
-			};
-			return {
-				content: result.content
-					.filter((part) => part.type === "text")
-					.map((part) => ({ type: "text" as const, text: part.text ?? "" })),
-				...(result.isError === true ? { isError: true } : {}),
-			};
+			let reserved = true;
+			let sandbox: CodemodeSandbox | undefined;
+			let result: CodemodeResult;
+			try {
+				sandbox = new CodemodeSandbox({
+					tools: declarations.map(({ tool, inputSchema, outputSchema }) => ({
+						name: tool.name,
+						description: samples.get(tool.name),
+						inputSchema,
+						outputSchema,
+						execute: (args, context) => runNestedTool(tool, args, extra, context.signal, () => ++calls),
+					})),
+					globals: [describeToolGlobal(samples)],
+					timeoutMs: Math.max(1, Math.round(timeoutMs - (performance.now() - startedAt))),
+					memoryLimitBytes: CODE_TOOL_MEMORY_LIMIT_BYTES,
+					acquireWorker: () => {
+						if (!reserved) throw new Error("The script already settled");
+						reserved = false;
+						return releaseWorker;
+					},
+				});
+				result = await sandbox.execute(source.code, parent === undefined ? {} : { signal: parent });
+			} finally {
+				await sandbox?.close();
+				if (reserved) {
+					reserved = false;
+					releaseWorker();
+				}
+			}
+			return scriptResult(result.ok, startedAt, renderOutput(result, maxOutputChars));
 		},
 	);
 }
