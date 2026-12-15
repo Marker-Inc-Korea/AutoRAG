@@ -154,7 +154,7 @@ bundled by AutoRAG). Run `autorag setup --format json` and read the `nogon` obje
 extension in the user's browser.
 
 Nogon embeds with its own `semantic_search` config, so it must use the same model as
-AutoRAG (the `inl serve` daemon, `Qwen/Qwen3-Embedding-0.6B`, 1024 dimensions) or
+AutoRAG (the `inl serve` daemon, `google/embeddinggemma-2`, 768 dimensions) or
 its vectors stop lining up without any error. `autorag setup --sync-nogon` copies the
 shared settings into Nogon's `config.yml` (backup kept), restarts the service, waits
 for it, and runs `nogon reindex` when needed; it is idempotent, and it refuses a
@@ -177,26 +177,42 @@ AUTORAG_CONFIG=/absolute/path/to/.autorag/config.json autorag lite refresh --jso
 ```
 
 - Refresh syncs parsed mirrors, MinSync, and configured datasources.
+- **Hardware-based indexing tiers**: when `minSync.embedder`/`sparse` are left on
+  default (`auto`), AutoRAG assigns `bm25-only` on hosts with RAM < 16 GiB or
+  Windows/Linux machines with **no discrete GPU** (zero ML models),
+  `sparse+bm25` on hosts with RAM ≥ 16 GiB and an accelerator (Apple Silicon
+  16–23 GiB or CUDA < 8 GB VRAM), and `full` (Dense + SPLADE + BM25) on Apple
+  Silicon ≥ 24 GiB RAM or CUDA ≥ 8 GB VRAM + ≥ 16 GiB RAM.
+- **Progressive 2-stage initial refresh**: on a fresh workspace with
+  `sparse+bm25` or `full` hardware, `autorag lite refresh` (and MCP
+  `autorag.refresh`) runs Stage 1 (`bm25-only`, single-parse) first so search is
+  ready immediately, then Stage 2 upgrades MinSync to the target hardware tier
+  (SPLADE / Dense) without re-parsing documents. Pass `--background-upgrade`
+  (CLI) or `{"stage1Only":true}` (MCP) to return right after Stage 1 (`bm25-only`)
+  while upgrading ML indexes later/in background; `--no-progressive` or
+  `--tier <bm25-only|sparse+bm25|full>` overrides this for one run.
 - CLI `--full` and `--force` request a full resync; MCP uses `force: true`.
 - CLI `--method <csv>` accepts `parsed`, `minsync`, `datasources`,
-  `everything` (Windows), `fsearch` (macOS/Linux), and `all`. MCP `methods`
+  `lightfind`, and `all`. MCP `methods`
   accepts the same individual methods, not `all`. Unknown values are rejected.
 - Indexing never runs while answering: retrieval only reads what refresh built.
   MinSync auto-installs during refresh (never during a query). If it
   is missing or broken, run a full refresh or return to setup rather than
   silently degrading to lexical-only search.
-- AutoRAG owns no embedding model; im-not-llm provisions
-  `Qwen/Qwen3-Embedding-0.6B` (1024 dimensions) in `~/.cache/im-not-llm/models`. A
+- AutoRAG owns no embedding model; im-not-llm provisions local dense/sparse
+  models (`google/embeddinggemma-2`, 768 dimensions, and `KURE-Sparse-nano`) in
+  `~/.cache/im-not-llm/models` only when the hardware tier enables them. A
   configured remote `minSync.embedder` is used first; otherwise the
   `inl serve` daemon, which AutoRAG starts on demand (falling back to
   `minsync serve`) unless `minSync.autoInstall` is `false`. The local default
   needs no embedder flags and no API key. Override the embedder only when
   intentionally using a remote provider.
-- Exact duplicate exclusion during refresh is enabled by default via the
-  external `dupey` CLI. Install dupey during setup when it is missing
-  (`command -v dupey || cargo install dupey --locked`) and tell the user the feature is
-  available; when installation is impossible, refresh continues without it
-  and the user is told duplicate exclusion is off. Set
+- Exact duplicate exclusion during refresh uses single-parse in-process byte and
+  canonical-text SHA-256 deduplication (persisted to
+  `.autorag/parsed/exact-duplicates.json`). `autorag lite duplicates` scans
+  parsed mirrors via `dupey scan-mirrors` with zero document re-parsing (pass
+  `--raw` or `--images-only` when needed). Install dupey during setup when it is
+  missing (`command -v dupey || cargo install dupey --locked`). Set
   `"excludeExactDuplicates": false` to index every copy.
 
 Content search requires a completed refresh. MCP `autorag.search` returns

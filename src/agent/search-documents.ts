@@ -38,6 +38,7 @@ export type SearchDocumentDiagnosticCode =
 	| "parser-warning"
 	| "duplicate-excluded"
 	| "duplicate-scan-failed"
+	| "needs-ocr"
 	| "unsupported-file"
 	| "stale-index"
 	| "deleted-mirror"

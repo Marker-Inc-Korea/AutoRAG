@@ -297,7 +297,7 @@ export function createSubagentTool(
 				for (const step of params.chain) {
 					const outcome = await runOne(
 						step.agent,
-						step.task.replaceAll("{previous}", previous),
+						step.task.replaceAll("{previous}", () => previous),
 						step.files ?? [],
 						signal,
 						progress,

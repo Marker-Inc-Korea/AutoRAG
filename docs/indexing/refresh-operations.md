@@ -11,22 +11,29 @@ This page documents what `autorag refresh` reports when part of a run fails, how
 
 ```bash
 autorag refresh --method parsed,minsync --json
+autorag refresh --background-upgrade
 ```
 
-`--force` re-indexes even when the mirror looks unchanged, and also lets the mass-deletion valve delete what it would otherwise suppress. `--retry-failed` retries files whose parse or read failed earlier, once, even if they are unchanged. The command is model-free and exits 0 on success, 2 on a config error, and 1 on a runtime error. `SIGINT`/`SIGTERM` exit 130/143.
+- **Progressive 2-stage initial indexing**: on a fresh workspace with `sparse+bm25` or `full` hardware, `autorag refresh` (and `autorag index rebuild`) commits Stage 1 (`bm25-only`, single-parse) first so queries work immediately, then upgrades MinSync to the hardware tier (`sparse+bm25` or `full`) in Stage 2 without re-parsing documents.
+  - `--background-upgrade` returns immediately after Stage 1 (`bm25-only`) and runs the Stage 2 `minsync` ML upgrade in a detached background process (logged to `<workspace>/.autorag/upgrade.log`).
+  - `--no-progressive` skips Stage 1 and builds directly at the target hardware tier.
+  - `--tier <bm25-only|sparse+bm25|full>` overrides the MinSync tier for a single run.
+- `--force` re-indexes even when the mirror looks unchanged, and also lets the mass-deletion valve delete what it would otherwise suppress. `--retry-failed` retries files whose parse or read failed earlier, once, even if they are unchanged. The command is model-free and exits 0 on success, 2 on a config error, and 1 on a runtime error. `SIGINT`/`SIGTERM` exit 130/143.
 
 ## Searching while a refresh runs
 
-Search is not blocked by a refresh. `minsync query` takes no lock and reads the index as of the moment it opens, so a search issued while `AutoRAGAgent.refresh` is updating an index that already exists answers from what is committed, and AutoRAG runs it beside the refresh instead of refusing it. The first index works the same way: the batches it has committed so far answer while the rest are still being read. Searches run one at a time per workspace, and a sync never starts under a running search.
+MinSync reads a committed snapshot when it opens the index. AutoRAG allows searches beside compatible refreshes, including the readable batches of a clean first build. Each AutoRAG process runs up to four MinSync searches concurrently, with at most two per workspace and at most two model-backed searches across all workspaces. BM25 can use the remaining slots. Single-channel searches using an HTTP embedding endpoint can share their slots with a local model search. The default native dense and SPLADE models can run together on hosts that meet the full hardware tier. Searches that may load the same local model wait for each other. Hybrid searches, searches with other local models, and model searches against a workspace being refreshed each reserve the local-model capacity for both channels. Each query subprocess has a five-minute execution timeout, extended if a configured model timeout is longer, up to the runtime's timer limit.
+
+AutoRAG serializes refresh callbacks for the same workspace directory, including aliases that resolve through an existing parent. Each refresh waits for searches already running in that workspace before it starts. A search queued before any refresh was registered can resume as soon as the index becomes readable.
 
 Two things are worth knowing:
 
-- A search is refused (`another sync is in progress`, reported as a `retrieval-method-failed` diagnostic) only while the index has nothing to read yet (no `cursor.json` and no `txn.json`), for example the first moments of a first sync or a forced rebuild, or while a sync follows an interrupted first sync, whose rows may belong to another embedder. This is why AutoRAG requires MinSync 0.7.4: from that version every query is checked against the embedder recorded in the index's `cursor.json`, so a search that reads beside a rewrite of a built index cannot score against another model's vectors.
+- A search is refused (`another sync is in progress`, reported as a `retrieval-method-failed` diagnostic) when a registered sync prevents a safe read at submission. Searches submitted beside a compatible sync also receive this error if the read becomes unsafe before they start. Unsafe states include the start of a first build, a rebuild without readable state, and a resume after an interrupted first build whose rows may belong to another embedder. MinSync checks the embedder recorded in the index's `cursor.json` when reading a built index during a rewrite.
 - During an incremental refresh an **edited** document can briefly miss the lexical half of a search while its batch is being swapped. MinSync replaces an edited batch's dense rows first and encodes the new sparse vectors a moment later; MinSync 0.7.4 sweeps the old rows only after the new ones are sparse-encoded, so an edited document answers throughout. `scripts/manual-qa/run-qa-refresh-search-live.ts` runs this against a real index and fails if a search is refused or an edited document is never found during the refresh.
 
 ## Refresh diagnostics
 
-Every diagnostic carries a stable code, a severity (`info`, `warning`, or `error`), a message, and a `source`. Human output prints diagnostics when the run did not fully succeed, or always with `--debug`; the JSON envelope always carries them.
+Every diagnostic carries a stable code, a severity (`info`, `warning`, or `error`), a message, and a `source`. Human output prints diagnostics when the run did not fully succeed, or always with `--debug`; `duplicate-scan-failed` and `needs-ocr` warnings are printed even on a successful run, and a printed diagnostic with a `source` shows it as `source=<path>`. The JSON envelope always carries them.
 
 Per-file parse and source diagnostics (an error in one file never stops the run):
 
@@ -40,6 +47,7 @@ Per-file parse and source diagnostics (an error in one file never stops the run)
 | `parser-crashed` | warning | The parser threw a plain `Error` or a non-`ParseError` value; `reason` carries the error name. The message is withheld because it may contain a path. |
 | `parser-skipped` | warning | The source exceeds the parse-size cap (default 50 MiB), or an image is too small to OCR. |
 | `parser-warning` | warning | A parser emitted a non-fatal warning (kordoc warnings, a truncated sheet). |
+| `needs-ocr` | warning | The parser read no text at all and flagged the document as needing OCR (a scanned PDF with OCR off). The file is recorded as skipped with reason `needs-ocr` instead of committed as an empty mirror, and the warning stays visible in `autorag refresh` and `autorag status` until a refresh reads the file. Enable `parserOptions.ocr.enabled` to read scanned pages. |
 | `mirror-write-failed` | warning | Writing the parsed mirror failed; `reason` carries the errno code. |
 | `duplicate-excluded` | info | An older exact duplicate was excluded; the newest copy remains indexed. |
 | `cloud-placeholder-skipped` | info | A File Provider placeholder whose provider has no verified release path was not read; `reason` carries the provider. |

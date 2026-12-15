@@ -24,6 +24,7 @@ export interface AutomationEvent {
 
 export interface AutomationAgentRetrieval {
 	readonly searchAll: boolean;
+	readonly lightfind?: boolean;
 	readonly datasources: readonly string[];
 }
 
@@ -133,7 +134,7 @@ function parsePositiveInt(value: unknown, field: string, fallback: number): numb
 }
 
 const AGENT_KEYS: Readonly<Record<string, true>> = { profile: true, task: true, retrieval: true };
-const RETRIEVAL_KEYS: Readonly<Record<string, true>> = { searchAll: true, datasources: true };
+const RETRIEVAL_KEYS: Readonly<Record<string, true>> = { searchAll: true, lightfind: true, datasources: true };
 
 function parseAgent(value: unknown, id: string): AutomationAgent {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -155,6 +156,7 @@ function parseAgent(value: unknown, id: string): AutomationAgent {
 		throw new AutomationConfigError(`Automation "${id}.agent.task" must be a non-empty string`);
 	}
 	let searchAll = false;
+	let lightfind: boolean | undefined;
 	let datasources: string[] = [];
 	if (record.retrieval !== undefined) {
 		const retrieval = record.retrieval;
@@ -171,11 +173,25 @@ function parseAgent(value: unknown, id: string): AutomationAgent {
 			throw new AutomationConfigError(`Automation "${id}.agent.retrieval.searchAll" must be a boolean`);
 		}
 		searchAll = fields.searchAll === true;
+		if (fields.lightfind !== undefined && typeof fields.lightfind !== "boolean") {
+			throw new AutomationConfigError(`Automation "${id}.agent.retrieval.lightfind" must be a boolean`);
+		}
+		if (fields.lightfind !== undefined) {
+			lightfind = fields.lightfind;
+		}
 		if (fields.datasources !== undefined) {
 			datasources = requireStringArray(fields.datasources, `${id}.agent.retrieval.datasources`, false);
 		}
 	}
-	return { profile: record.profile, task: record.task.trim(), retrieval: { searchAll, datasources } };
+	return {
+		profile: record.profile,
+		task: record.task.trim(),
+		retrieval: {
+			searchAll,
+			...(lightfind !== undefined ? { lightfind } : {}),
+			datasources,
+		},
+	};
 }
 
 export function parseAutomations(raw: unknown, env: NodeJS.ProcessEnv = process.env): Automation[] {

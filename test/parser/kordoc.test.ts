@@ -79,7 +79,7 @@ describe("KordocParser structure fidelity", () => {
 
 	it("runs on kordoc >= 4.25.37 and preserves per-page PDF text", async () => {
 		const parser = new KordocParser();
-		const match = /^(\d+)\.(\d+)\.(\d+)\+pages1$/.exec(parser.version);
+		const match = /^(\d+)\.(\d+)\.(\d+)\+pages2$/.exec(parser.version);
 		expect(match, `unexpected KordocParser version: ${parser.version}`).not.toBeNull();
 		const [, major, minor, patch] = match!.map(Number);
 		const isAtLeast42537 = major > 4 || (major === 4 && (minor > 25 || (minor === 25 && patch >= 37)));
@@ -145,11 +145,13 @@ describe("KordocParser failure transparency", () => {
 				code: "parser-warning",
 				severity: "warning",
 				message: "NEEDS_OCR: 텍스트 레이어가 없어 OCR이 필요합니다.",
+				reason: "NEEDS_OCR",
 			},
 			{
 				code: "parser-warning",
 				severity: "warning",
 				message: "BROKEN_ZIP_RECOVERY: 손상된 zip을 복구했습니다.",
+				reason: "BROKEN_ZIP_RECOVERY",
 			},
 		]);
 	});
