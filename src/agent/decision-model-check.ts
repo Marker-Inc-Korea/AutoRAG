@@ -134,6 +134,7 @@ export async function checkDecisionModel(judge: JevJudge): Promise<DecisionModel
 
 export interface DecisionModels {
 	readonly judge: JevJudge;
+	readonly fallbackConfigured: boolean;
 	check(): Promise<DecisionModelStatus>;
 }
 
@@ -153,6 +154,7 @@ export function createDecisionModels(options: JevJudgeOptions): DecisionModels {
 	let selected = primary;
 	return {
 		judge: (state, questions, callOptions) => selected(state, questions, callOptions),
+		fallbackConfigured: secondary !== undefined,
 		async check() {
 			let primaryFailure: DecisionModelUnavailableError;
 			try {
