@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EvidenceLedger } from "../../src/agent/evidence-ledger.ts";
@@ -14,6 +15,8 @@ import {
 	formatDatasourceGrepOutput,
 	grepDatasourceSkills,
 	grepDirectoryWithRipgrep,
+	grepNotcrawlArchive,
+	openReadOnlySqlite,
 	resolveDatasourceGrepTarget,
 } from "../../src/datasource/grep.ts";
 import { CRAWLER_DESCRIPTORS } from "../../src/datasource/sidecar/descriptors.ts";
@@ -557,5 +560,122 @@ describe("grep tool integration with virtual datasource paths", () => {
 		expect(hits[0]?.lineNumber).toBe(2);
 		expect(hits[0]?.snippet).toContain("alpha");
 		expect(hits[0]?.snippet).toContain("omega");
+	});
+});
+
+describe("openReadOnlySqlite", () => {
+	it("probes read-only handles and falls back to mode=ro&immutable=1 when earlier opens fail on first query", () => {
+		const dbPath = join(root, "wal-fallback.db");
+		const writer = new DatabaseSync(dbPath);
+		writer.exec("PRAGMA journal_mode=WAL;");
+		writer.exec("CREATE TABLE pages (id TEXT PRIMARY KEY, title TEXT NOT NULL);");
+		writer.exec("INSERT INTO pages VALUES ('pg-wal', 'WAL Fallback Page');");
+		writer.close();
+
+		const fileUrl = pathToFileURL(dbPath).href;
+		const attempts: Array<{ readonly location: string; readonly readOnly: boolean; closed: boolean }> = [];
+
+		const db = openReadOnlySqlite(dbPath, (location, options) => {
+			const record = { location, readOnly: options.readOnly, closed: false };
+			attempts.push(record);
+			if (location === `${fileUrl}?mode=ro`) {
+				return {
+					prepare() {
+						throw new Error("unable to open database file");
+					},
+					close() {
+						record.closed = true;
+					},
+				} as unknown as DatabaseSync;
+			}
+			if (location === dbPath) {
+				return {
+					prepare() {
+						return {
+							get() {
+								throw new Error("unable to open database file");
+							},
+						};
+					},
+					close() {
+						record.closed = true;
+					},
+				} as unknown as DatabaseSync;
+			}
+			return new DatabaseSync(location, options);
+		});
+
+		expect(db).toBeDefined();
+		try {
+			expect(attempts.map((a) => a.location)).toEqual([
+				`${fileUrl}?mode=ro`,
+				dbPath,
+				`${fileUrl}?mode=ro&immutable=1`,
+			]);
+			expect(attempts.every((a) => a.readOnly)).toBe(true);
+			expect(attempts[0]?.closed).toBe(true);
+			expect(attempts[1]?.closed).toBe(true);
+			const row = db!.prepare("SELECT id, title FROM pages WHERE id = ?").get("pg-wal") as
+				| { id: string; title: string }
+				| undefined;
+			expect(row).toEqual({ id: "pg-wal", title: "WAL Fallback Page" });
+		} finally {
+			db?.close();
+		}
+	});
+
+	it("uses normal mode=ro without falling back to immutable=1 when the first probe succeeds on a WAL archive", () => {
+		const dbPath = join(root, "wal-normal.db");
+		const writer = new DatabaseSync(dbPath);
+		writer.exec("PRAGMA journal_mode=WAL;");
+		writer.exec(
+			"CREATE TABLE pages (id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT, last_edited_time INTEGER, alive INTEGER NOT NULL);",
+		);
+		writer.exec(
+			"CREATE TABLE blocks (id TEXT PRIMARY KEY, page_id TEXT, type TEXT NOT NULL, text TEXT, display_order INTEGER NOT NULL DEFAULT 0, alive INTEGER NOT NULL);",
+		);
+		writer.exec("INSERT INTO pages VALUES ('pg-1', 'Active WAL Note', 'https://notion.so/pg-1', 1760000000000, 1);");
+		writer.exec("INSERT INTO blocks VALUES ('blk-1', 'pg-1', 'paragraph', 'WAL_TOKEN_2430 present.', 1, 1);");
+
+		const fileUrl = pathToFileURL(dbPath).href;
+		const attemptedLocations: string[] = [];
+		try {
+			const db = openReadOnlySqlite(dbPath, (location, options) => {
+				attemptedLocations.push(location);
+				return new DatabaseSync(location, options);
+			});
+			expect(db).toBeDefined();
+			try {
+				expect(attemptedLocations).toEqual([`${fileUrl}?mode=ro`]);
+				const row = db!.prepare("SELECT title FROM pages WHERE id = ?").get("pg-1") as
+					| { title: string }
+					| undefined;
+				expect(row).toEqual({ title: "Active WAL Note" });
+			} finally {
+				db?.close();
+			}
+
+			const hits = grepNotcrawlArchive({
+				dbPath,
+				datasourceId: "notion",
+				instanceId: "default",
+				pattern: "WAL_TOKEN_2430",
+				grepOptions: { literal: true },
+			});
+			expect(hits).toHaveLength(1);
+			expect(hits[0]?.metadata?.pageId).toBe("pg-1");
+		} finally {
+			writer.close();
+		}
+	});
+
+	it("returns undefined for corrupt or missing files without creating missing files", () => {
+		const corruptPath = join(root, "corrupt.db");
+		writeFileSync(corruptPath, "not a sqlite file", "utf8");
+		expect(openReadOnlySqlite(corruptPath)).toBeUndefined();
+
+		const missingPath = join(root, "does-not-exist.db");
+		expect(openReadOnlySqlite(missingPath)).toBeUndefined();
+		expect(existsSync(missingPath)).toBe(false);
 	});
 });
