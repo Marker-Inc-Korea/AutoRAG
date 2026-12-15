@@ -22,6 +22,7 @@ import {
 	createDefaultParserRegistry,
 	type ParseInput,
 	type ParseOutput,
+	Parser,
 	ParserRegistry,
 	PlainTextParser,
 } from "../../src/parser/index.ts";
@@ -136,6 +137,20 @@ class EditingParser extends PlainTextParser {
 		if (input.sourcePath !== undefined)
 			writeFileSync(input.sourcePath, "edited while parsing, and longer than before\n");
 		return parsed;
+	}
+}
+
+class NeedsOcrPdfParser extends Parser {
+	readonly name = "needs-ocr-pdf";
+	readonly extensions = [".pdf"];
+
+	async parse(): Promise<ParseOutput> {
+		return {
+			markdown: "",
+			diagnostics: [
+				{ code: "parser-warning", severity: "warning", reason: "NEEDS_OCR", message: "NEEDS_OCR fixture" },
+			],
+		};
 	}
 }
 
@@ -327,6 +342,20 @@ describe("iCloud placeholders are indexed, then released", () => {
 		expect(parser.parsed).toEqual([]);
 		expect(result.written).toBe(0);
 		expect(cloud.evicted).toEqual([]);
+	});
+});
+
+describe("a downloaded file that skips as needs-ocr", () => {
+	it("records the needs-ocr skip and still releases the local copy", async () => {
+		const cloud = new FakeCloud();
+		const scan = write("scan.pdf", "scanned bytes\n");
+		cloud.markDataless(scan, "icloud");
+
+		const result = await sync(cloud, { registry: new ParserRegistry([new NeedsOcrPdfParser()]) });
+
+		expect(result).toMatchObject({ written: 0, skipped: 1 });
+		expect(loadMirrorIndex(root).skipped?.["/docs/scan.pdf"]).toMatchObject({ reason: "needs-ocr" });
+		expect(cloud.evicted).toEqual([scan]);
 	});
 });
 

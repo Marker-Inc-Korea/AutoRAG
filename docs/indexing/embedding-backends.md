@@ -9,7 +9,7 @@ This page explains which embedding model AutoRAG uses, how it resolves a backend
 
 ## im-not-llm owns the embedding model
 
-AutoRAG owns no embedding model, no llama.cpp, and no GGUF assets, and it does not download, cache, import, or verify model weights. The im-not-llm daemon (`inl`) provisions `Qwen/Qwen3-Embedding-0.6B` at 1024 dimensions in its own cache at `~/.cache/im-not-llm/models` and runs the engine. MinSync links the same `inl-server` and serves the same models through the same cache, so the two share one runtime. The default local path needs no Ollama, no TEI adapter, and no API key.
+AutoRAG owns no embedding model, no llama.cpp, and no GGUF assets, and it does not download, cache, import, or verify model weights. The im-not-llm daemon (`inl`) provisions `google/embeddinggemma-2` at 768 dimensions in its own cache at `~/.cache/im-not-llm/models` and runs the engine. MinSync links the same `inl-server` and serves the same models through the same cache, so the two share one runtime. The default local path needs no Ollama, no TEI adapter, and no API key.
 
 MinSync is required. AutoRAG auto-installs its binary when no usable executable is found on `PATH` or in the workspace cache. `minSync: false` and `minSync.enabled: false` are rejected as config errors; `minSync.autoInstall: false` only stops the auto-install. A search or query never starts indexing infrastructure, and never answers from the other retrieval paths when MinSync is missing — it fails with a `MinSyncRequiredError` and a non-zero exit.
 
@@ -52,21 +52,21 @@ autorag init \
 
 ## Query instruction and passage prefix
 
-Qwen3-Embedding is instruction-aware: a search query is embedded as `Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:<query>` and a document is embedded raw. AutoRAG applies this on every semantic path:
+EmbeddingGemma 2 is prompt-aware: a search query is embedded as `task: search result | query: <query>` and a document as `title: none | text: <document>`. AutoRAG applies these prompts on every semantic path:
 
-- MinSync's own index and search get it through `[embedder].query_prefix` in MinSync's config file, which MinSync prepends to the query only.
-- AutoRAG-owned stores (chat sidecars, GitHub Gist) embed through the shared embedder: the embedder prepends the prefix itself, so neither the daemon nor a remote server is asked to.
-- mailcrawl receives the prefix through `MAILCRAWL_QUERY_PREFIX`.
+- MinSync's own index and search get them through `[embedder].query_prefix` and `[embedder].passage_prefix` in MinSync's config file, which MinSync prepends to the query and to each passage.
+- AutoRAG-owned stores (chat sidecars, GitHub Gist) embed through the shared embedder: the embedder prepends the prefixes itself, so neither the daemon nor a remote server is asked to.
+- mailcrawl receives the prefixes through `MAILCRAWL_QUERY_PREFIX` and `MAILCRAWL_PASSAGE_PREFIX`.
 - Nogon keeps its own vector store and is pointed at the shared daemon through its own `config.yml` `semantic_search` block; `autorag setup --sync-nogon` writes those keys from the resolved shared endpoint, byte for byte.
-- Similar-past-question lookup compares a question with questions, so both sides are embedded the same way, without the instruction.
+- Similar-past-question lookup compares a question with questions, so both sides are embedded the same way, as passages (with the passage prompt, without the query prompt).
 
-The default applies only to MinSync's local Qwen3 (no `id`, or `native:Qwen/Qwen3-Embedding-0.6B`, and no `baseUrl`). An operator-set `minSync.embedder.queryPrefix` or `passagePrefix`, including `""`, always wins, and a remote endpoint or another model gets no default prefix.
+These prompts apply only to the local EmbeddingGemma 2 (no `id`, or `native:google/embeddinggemma-2` / `native-multimodal:google/embeddinggemma-2`, and no `baseUrl`). An explicitly configured local `native:Qwen/Qwen3-Embedding-0.6B` (1024 dimensions) keeps Qwen3's query instruction, `Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:<query>`, with raw passages. An operator-set `minSync.embedder.queryPrefix` or `passagePrefix`, including `""`, always wins, and a remote endpoint or another model gets no default prefix.
 
 ## Running the embedding daemon
 
 Semantic search over everything except the MinSync datasource needs an embedding backend that is alive: a remote endpoint, a running `inl serve`, or the optional in-process addon. Without one, memory, the chat-sidecar semantic search, gist, discrawl, mailcrawl, lazykatok, and Nogon fall back to keyword search or report `embedding-unavailable`; the MinSync datasource keeps working because `minsync` embeds in-process by itself.
 
-Without a remote endpoint, keep the daemon running. From inl-server 0.3.4 `inl serve` serves until stopped by default, and a restarted instance comes back on the port it used before. Older versions (and `minsync serve` before the MinSync release that takes 0.3.4) exit after 300 s without a request, which frees the ~2.8 GB model but makes the next semantic call fail until the daemon is started again, and choose a new port on every start; pass `--idle-timeout 0` there. Do not pass `--state-dir`: only the default state directory is discovered.
+Without a remote endpoint, keep the daemon running. From inl-server 0.3.4 `inl serve` serves until stopped by default, and a restarted instance comes back on the port it used before. Older versions (and `minsync serve` before the MinSync release that takes 0.3.4) exit after 300 s without a request, which frees the model's memory but makes the next semantic call fail until the daemon is started again, and choose a new port on every start; pass `--idle-timeout 0` there. Do not pass `--state-dir`: only the default state directory is discovered.
 
 **macOS (launchd).** Save as `~/Library/LaunchAgents/dev.im-not-llm.inl-serve.plist` (replace `YOU` and the path from `which inl`):
 
@@ -135,9 +135,9 @@ Set `"minSync": { "embedder": { "id": "none" } }` to build a SPLADE-only index: 
 
 ## Model cache
 
-im-not-llm provisions `Qwen/Qwen3-Embedding-0.6B` at 1024 dimensions in `~/.cache/im-not-llm/models`. The daemon and the in-process addon read that cache; AutoRAG makes no model download of its own. There is no `AUTORAG_HOME` model or runtime cache and no AutoRAG prefetch, import, or verify command for embedding weights. `autorag models list` lists chat models only.
+im-not-llm provisions `google/embeddinggemma-2` at 768 dimensions in `~/.cache/im-not-llm/models`. The daemon and the in-process addon read that cache; AutoRAG makes no model download of its own. There is no `AUTORAG_HOME` model or runtime cache and no AutoRAG prefetch, import, or verify command for embedding weights. `autorag models list` lists chat models only.
 
-A 768-dimensional workspace cannot be kept by choosing a profile: reindex for the default MinSync identity, or configure an explicit remote endpoint (`minSync.embedder.id` and `baseUrl`). AutoRAG writes only the supported MinSync embedder fields and never writes secrets.
+A workspace indexed with the previous default, `Qwen/Qwen3-Embedding-0.6B` at 1024 dimensions, records that identity. Once the default resolves to `google/embeddinggemma-2`, the next MinSync sync sees a changed identity, runs a full reindex, and reports `embedding-identity-mismatch`. To keep the Qwen3 vectors instead, set `minSync.embedder.id` to `native:Qwen/Qwen3-Embedding-0.6B`, or configure an explicit remote endpoint (`minSync.embedder.id` and `baseUrl`). AutoRAG writes only the supported MinSync embedder fields and never writes secrets.
 
 ## Rebuilding after the embedding gateway
 

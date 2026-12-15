@@ -4,7 +4,12 @@ import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
 import { DEFAULT_MAX_MEDIA_BYTES, mediaKindOfPath } from "../parser/media-metadata.ts";
 import type { ParsedPages } from "../parser/pages.ts";
 import { abortReason } from "../process/abort-reason.ts";
-import { type ChunkLocation, locateChunk } from "../retrieval/chunk-location.ts";
+import {
+	buildChunkLocationIndex,
+	type ChunkLocation,
+	type ChunkLocationIndex,
+	locateChunkInIndex,
+} from "../retrieval/chunk-location.ts";
 import { OVERFETCH_ABSOLUTE_CAP, type RecordCut } from "../retrieval/record-cut.ts";
 import { matchesVirtualPathScope } from "../retrieval/scope.ts";
 import { describeRetrievalError } from "../retrieval/skip.ts";
@@ -20,13 +25,17 @@ import { type MinSyncChannelEntry, retrieveMinSyncChannelUnion } from "./channel
 import type { MinSyncQueryMode } from "./client.ts";
 import { MinSyncClient } from "./client.ts";
 import {
+	configuredEmbedderId,
+	configuredSparseId,
 	isBm25Enabled,
 	isBm25OnlyConfig,
 	isMultimodalEmbedder,
 	isSparseDisabled,
 	isSparseOnlyEmbedder,
+	NONE_SPARSE_ID,
+	SPARSE_ONLY_EMBEDDER_ID,
 } from "./embedder-config.ts";
-import { resolveMinSyncRetrieverPlan } from "./hardware.ts";
+import { type MinSyncIndexingTier, resolveMinSyncRetrieverPlan } from "./hardware.ts";
 import type { EnsureMinSyncBinaryOptions } from "./installer.ts";
 import { describeMediaHit, parseMediaWindowHeading } from "./media-hit.ts";
 import { mediaIndexingEnabled } from "./media-support.ts";
@@ -66,6 +75,12 @@ export interface MinSyncHybridChannelProviders {
 	readonly bm25?: () => MinSyncVectorMethod | undefined;
 }
 
+function readBuiltWorkspaceTier(workspacePath: string): "bm25-only" | "sparse+bm25" | undefined {
+	const embedderId = configuredEmbedderId(workspacePath);
+	if (embedderId !== SPARSE_ONLY_EMBEDDER_ID) return undefined;
+	return configuredSparseId(workspacePath) === NONE_SPARSE_ID ? "bm25-only" : "sparse+bm25";
+}
+
 function fileSystemErrorCode(error: unknown): string | undefined {
 	const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
 	return typeof code === "string" ? code : undefined;
@@ -80,6 +95,7 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 	private readonly embedder: MinSyncEmbedderConfig | undefined;
 	private readonly sparse: MinSyncSparseConfig | undefined;
 	private readonly bm25: MinSyncBm25Config | undefined;
+	private readonly resolvedTierValue: MinSyncIndexingTier;
 	private readonly maxChunkSize: number | undefined;
 	private readonly mode: MinSyncQueryMode;
 	private readonly defaultTopK: number;
@@ -100,6 +116,7 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		this.embedder = resolved.embedder;
 		this.sparse = resolved.sparse;
 		this.bm25 = options.bm25 === undefined ? undefined : resolved.bm25;
+		this.resolvedTierValue = resolved.tier;
 		this.maxChunkSize = options.maxChunkSize;
 		this.defaultTopK = options.defaultTopK ?? 50;
 		this.scopedTopK = options.scopedTopK ?? 100;
@@ -141,6 +158,10 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		};
 	}
 
+	resolvedTier(): MinSyncIndexingTier {
+		return this.resolvedTierValue;
+	}
+
 	beginFirstBuild(): FirstBuildSession | undefined {
 		return beginFirstBuild(this.workspacePath);
 	}
@@ -150,24 +171,37 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		signal?: AbortSignal,
 		onProgress?: (progress: MinSyncSyncProgress) => void,
 		session?: FirstBuildSession,
+		options?: { readonly tierOverride?: MinSyncIndexingTier },
 	): Promise<MinSyncSyncResult> {
-		return runWorkspaceSync(this.workspacePath, () => this.syncUnlocked(force, signal, onProgress), {
-			...(session === undefined ? {} : { session }),
-		});
+		return runWorkspaceSync(
+			this.workspacePath,
+			() => this.syncUnlocked(force, signal, onProgress, options?.tierOverride),
+			{
+				...(session === undefined ? {} : { session }),
+			},
+		);
 	}
 
 	private async syncUnlocked(
 		force: boolean,
 		signal: AbortSignal | undefined,
 		onProgress?: (progress: MinSyncSyncProgress) => void,
+		tierOverride?: MinSyncIndexingTier,
 	): Promise<MinSyncSyncResult> {
 		if (signal?.aborted) throw abortReason(signal);
 		const binaryPath = await this.resolveBinary();
+		const effectiveEmbedder =
+			tierOverride === "bm25-only" || tierOverride === "sparse+bm25" ? { id: "none" } : this.embedder;
+		const effectiveSparse = tierOverride === "bm25-only" ? { id: "none" } : this.sparse;
+		const effectiveBm25 =
+			tierOverride === "bm25-only" || tierOverride === "sparse+bm25"
+				? { enabled: true, language: this.bm25?.language ?? "multilingual" }
+				: this.bm25;
 		const staging = syncMinSyncWorkspace(this.root, {
 			workspacePath: this.workspacePath,
 			minSyncBinaryPath: binaryPath,
-			stageRawImages: isMultimodalEmbedder(this.embedder),
-			stageRawMedia: mediaIndexingEnabled(this.embedder),
+			stageRawImages: isMultimodalEmbedder(effectiveEmbedder),
+			stageRawMedia: mediaIndexingEnabled(effectiveEmbedder),
 		});
 		const withStaging = (result: MinSyncSyncResult): MinSyncSyncResult => ({
 			...result,
@@ -177,11 +211,11 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		const client = new MinSyncClient({
 			binaryPath,
 			workspacePath: this.workspacePath,
-			embedder: this.embedder,
-			sparse: this.sparse,
-			bm25: this.bm25,
+			embedder: effectiveEmbedder,
+			sparse: effectiveSparse,
+			bm25: effectiveBm25,
 			maxChunkSize: this.maxChunkSize,
-			...(mediaIndexingEnabled(this.embedder) ? { maxFileBytes: DEFAULT_MAX_MEDIA_BYTES } : {}),
+			...(mediaIndexingEnabled(effectiveEmbedder) ? { maxFileBytes: DEFAULT_MAX_MEDIA_BYTES } : {}),
 		});
 		return withStaging(await client.sync(force, signal, onProgress));
 	}
@@ -199,7 +233,10 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 	}
 
 	async retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
-		return runWorkspaceQuery(this.workspacePath, () => this.retrieveUnlocked(query, options));
+		return runWorkspaceQuery(this.workspacePath, () => this.retrieveUnlocked(query, options), {
+			signal: options.signal,
+			mode: this.mode,
+		});
 	}
 
 	private async retrieveUnlocked(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
@@ -217,17 +254,25 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 			}
 		}
 		const queryK = hasVisualMirrors ? Math.min(baseQueryK + 8, OVERFETCH_ABSOLUTE_CAP) : baseQueryK;
+		const builtTier = readBuiltWorkspaceTier(this.workspacePath);
+		const effectiveMode: MinSyncQueryMode =
+			builtTier === "bm25-only"
+				? "bm25"
+				: builtTier === "sparse+bm25" && (this.mode === "hybrid" || this.mode === "vector")
+					? "sparse"
+					: this.mode;
 		const client = new MinSyncClient({
 			binaryPath,
 			workspacePath: this.workspacePath,
-			embedder: this.embedder,
-			sparse: this.sparse,
-			bm25: this.bm25,
+			embedder: builtTier !== undefined ? { id: SPARSE_ONLY_EMBEDDER_ID } : this.embedder,
+			sparse: builtTier === "bm25-only" ? { id: NONE_SPARSE_ID } : this.sparse,
+			bm25:
+				builtTier === "bm25-only" ? { enabled: true, language: this.bm25?.language ?? "multilingual" } : this.bm25,
 			maxChunkSize: this.maxChunkSize,
 		});
 		let hits: readonly MinSyncQueryHit[];
 		try {
-			if (this.mode === "hybrid" && isSparseDisabled(this.sparse) && isBm25Enabled(this.bm25)) {
+			if (effectiveMode === "hybrid" && isSparseDisabled(this.sparse) && isBm25Enabled(this.bm25)) {
 				hits = await client.queryWithRetrievers(
 					query,
 					queryK,
@@ -235,17 +280,40 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 					options.signal,
 				);
 			} else {
-				hits = await client.query(query, queryK, this.mode, options.signal);
+				hits = await client.query(query, queryK, effectiveMode, options.signal);
 			}
 		} catch (error) {
-			if (this.mode !== "hybrid" || options.signal?.aborted) throw error;
-			const fallbackMode: MinSyncQueryMode = isSparseDisabled(this.sparse) ? "bm25" : "sparse";
-			hits = await client.query(query, queryK, fallbackMode, options.signal);
-			options.onFallback?.({
-				method: this.describe().name,
-				fallback: fallbackMode,
-				reason: describeRetrievalError(error),
-			});
+			if (options.signal?.aborted) throw error;
+			if (effectiveMode === "hybrid") {
+				const primaryFallback: MinSyncQueryMode = isSparseDisabled(this.sparse) ? "bm25" : "sparse";
+				try {
+					hits = await client.query(query, queryK, primaryFallback, options.signal);
+					options.onFallback?.({
+						method: this.describe().name,
+						fallback: primaryFallback,
+						reason: describeRetrievalError(error),
+					});
+				} catch (secondaryError) {
+					if (primaryFallback === "bm25" || !isBm25Enabled(this.bm25) || options.signal?.aborted) {
+						throw secondaryError;
+					}
+					hits = await client.query(query, queryK, "bm25", options.signal);
+					options.onFallback?.({
+						method: this.describe().name,
+						fallback: "bm25",
+						reason: describeRetrievalError(secondaryError),
+					});
+				}
+			} else if ((effectiveMode === "vector" || effectiveMode === "sparse") && isBm25Enabled(this.bm25)) {
+				hits = await client.query(query, queryK, "bm25", options.signal);
+				options.onFallback?.({
+					method: this.describe().name,
+					fallback: "bm25",
+					reason: describeRetrievalError(error),
+				});
+			} else {
+				throw error;
+			}
 		}
 		const results: RetrievalResult[] = [];
 		const missingSources: RetrievalMissingSource[] = [];
@@ -391,6 +459,13 @@ export class MinSyncHybridMethod extends MinSyncVectorMethod {
 	override async retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
 		if (options.forRerank !== true) {
 			return super.retrieve(query, options);
+		}
+		if (
+			readBuiltWorkspaceTier(this.baseOptions.workspacePath ?? minSyncWorkspaceRoot(this.baseOptions.root)) ===
+			"bm25-only"
+		) {
+			const { forRerank: _forRerank, ...channelOptions } = options;
+			return super.retrieve(query, channelOptions);
 		}
 		const { primary, sparse, bm25 } = this.resolveChannels();
 		const activeBm25 = bm25?.isReady() ? bm25 : undefined;
@@ -563,7 +638,7 @@ function withoutHeading(text: string, heading: string): string {
 const MAX_MIRROR_BYTES = 16 * 1024 * 1024;
 
 interface MirrorDocument {
-	readonly text: string;
+	readonly index: ChunkLocationIndex;
 	readonly pages: ParsedPages | undefined;
 }
 
@@ -580,12 +655,12 @@ function locateChunkInMirror(
 		try {
 			if (statSync(path).size <= MAX_MIRROR_BYTES) {
 				const text = readFileSync(path, "utf8");
-				document = { text, pages: readPagesSidecar(entry.parsedOutputPath, text) };
+				document = { index: buildChunkLocationIndex(text), pages: readPagesSidecar(entry.parsedOutputPath, text) };
 			}
 		} catch {
 			document = undefined;
 		}
 		cache.set(path, document);
 	}
-	return document === undefined ? undefined : locateChunk(document.text, chunk, document.pages);
+	return document === undefined ? undefined : locateChunkInIndex(document.index, chunk, document.pages);
 }

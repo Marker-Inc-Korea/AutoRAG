@@ -1,4 +1,12 @@
-import { type ParsedPages, pageRange } from "../parser/pages.ts";
+import {
+	findEnclosingGfmTableHeader,
+	isGfmTableHeader,
+	isGfmTableRow,
+	type ParsedPages,
+	pageRange,
+} from "../parser/pages.ts";
+
+import { buildSectionIndex, type SectionIndex, sectionAt } from "../parser/sections.ts";
 
 export interface ChunkLocation {
 	readonly lineStart: number;
@@ -8,9 +16,6 @@ export interface ChunkLocation {
 	readonly section?: string;
 }
 
-const ARTICLE_LINE = /^제\s*\d+(?:의\d+)?\s*[조장절관](?:\s|\(|$)/u;
-const MARKDOWN_HEADING = /^#{1,6}\s+(.+?)\s*#*$/u;
-const MAX_SECTION_CHARS = 80;
 const MAX_CONTEXT_CHARS = 120;
 const MAX_CONTEXT_VALUE_CHARS = 32;
 const EPOCH_SECONDS_THRESHOLD = 100_000_000_000;
@@ -26,24 +31,45 @@ export interface ResultContextFormatOptions {
 	readonly timeZone?: string;
 }
 
-function sectionLabel(line: string): string | undefined {
-	const text = line.trim();
-	const heading = MARKDOWN_HEADING.exec(text);
-	if (heading?.[1] !== undefined) return heading[1].slice(0, MAX_SECTION_CHARS);
-	return ARTICLE_LINE.test(text) ? text.slice(0, MAX_SECTION_CHARS) : undefined;
+export interface ChunkLocationIndex {
+	readonly lines: readonly string[];
+	readonly startsByLine: ReadonlyMap<string, readonly number[]>;
+	readonly sections: SectionIndex;
 }
 
-export function locateChunk(document: string, chunk: string, pages?: ParsedPages): ChunkLocation | undefined {
-	const wanted = chunk
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0);
-	if (wanted.length === 0) return undefined;
+export function buildChunkLocationIndex(document: string): ChunkLocationIndex {
 	const lines = document.split("\n").map((line) => line.trim());
+	const startsByLine = new Map<string, number[]>();
+	for (let index = 0; index < lines.length; index++) {
+		const line = lines[index] as string;
+		if (line.length === 0) continue;
+		const starts = startsByLine.get(line);
+		if (starts === undefined) startsByLine.set(line, [index]);
+		else starts.push(index);
+	}
+	return { lines, startsByLine, sections: buildSectionIndex(lines) };
+}
 
+function hasEnclosingTableHeader(
+	lines: readonly string[],
+	rowStart: number,
+	header: string,
+	delimiter: string,
+): boolean {
+	const top = findEnclosingGfmTableHeader(lines, rowStart);
+	return top !== undefined && lines[top] === header && lines[top + 1] === delimiter;
+}
+
+function findUniqueContiguousMatch(
+	index: ChunkLocationIndex,
+	wanted: readonly string[],
+	accept?: (start: number) => boolean,
+): { readonly start: number; readonly end: number } | undefined {
+	if (wanted.length === 0) return undefined;
 	let found: { start: number; end: number } | undefined;
-	for (let start = 0; start < lines.length; start++) {
-		if (lines[start] !== wanted[0]) continue;
+	const lines = index.lines;
+	for (const start of index.startsByLine.get(wanted[0]!) ?? []) {
+		if (accept !== undefined && !accept(start)) continue;
 		let end = start;
 		let matched = 1;
 		for (let next = start + 1; matched < wanted.length && next < lines.length; next++) {
@@ -56,12 +82,32 @@ export function locateChunk(document: string, chunk: string, pages?: ParsedPages
 		if (found !== undefined) return undefined;
 		found = { start, end };
 	}
+	return found;
+}
+
+export function locateChunkInIndex(
+	index: ChunkLocationIndex,
+	chunk: string,
+	pages?: ParsedPages,
+): ChunkLocation | undefined {
+	const wanted = chunk
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0);
+	if (wanted.length === 0) return undefined;
+	const lines = index.lines;
+
+	let found = findUniqueContiguousMatch(index, wanted);
+	if (wanted.length >= 3 && isGfmTableRow(wanted[2]!) && isGfmTableHeader(wanted[0]!, wanted[1]!)) {
+		const rows = findUniqueContiguousMatch(index, wanted.slice(2), (start) =>
+			hasEnclosingTableHeader(lines, start, wanted[0]!, wanted[1]!),
+		);
+		if (rows === undefined || (found !== undefined && found.end !== rows.end)) return undefined;
+		found ??= rows;
+	}
 	if (found === undefined) return undefined;
 
-	let section: string | undefined;
-	for (let index = found.start; index >= 0 && section === undefined; index--) {
-		section = sectionLabel(lines[index] ?? "");
-	}
+	const section = sectionAt(index.sections, found.start);
 	const lineStart = found.start + 1;
 	const lineEnd = found.end + 1;
 	const range = pages?.mode === "layout" ? pageRange(pages, lineStart, lineEnd) : undefined;
@@ -71,6 +117,10 @@ export function locateChunk(document: string, chunk: string, pages?: ParsedPages
 		...(range ?? {}),
 		...(section !== undefined ? { section } : {}),
 	};
+}
+
+export function locateChunk(document: string, chunk: string, pages?: ParsedPages): ChunkLocation | undefined {
+	return locateChunkInIndex(buildChunkLocationIndex(document), chunk, pages);
 }
 
 export function describeLocation(location: {

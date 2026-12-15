@@ -20,13 +20,16 @@ import {
 	type ParsedMirrorSyncOptions,
 	type ParsedMirrorSyncResult,
 	parsedMirrorRoot,
+	resolveDefaultParseConcurrency,
 	syncParsedMirrors,
 } from "../../src/mirror/index.ts";
 import {
 	createDefaultParserRegistry,
+	type ParseDiagnostic,
 	ParseError,
 	type ParseInput,
 	type ParseOutput,
+	Parser,
 	ParserRegistry,
 	PlainTextParser,
 } from "../../src/parser/index.ts";
@@ -1354,5 +1357,166 @@ describe("syncParsedMirrors walk hardening", () => {
 		} finally {
 			chmodSync(locked, 0o755);
 		}
+	});
+});
+
+class FixturePdfParser extends Parser {
+	readonly name = "fixture-pdf";
+	readonly extensions = [".pdf"];
+	readonly attempted: string[] = [];
+	readonly #output: ParseOutput;
+
+	constructor(output: ParseOutput) {
+		super();
+		this.#output = output;
+	}
+
+	async parse(input: ParseInput): Promise<ParseOutput> {
+		this.attempted.push(input.virtualPath);
+		return this.#output;
+	}
+}
+
+describe("unreadable empty-body documents", () => {
+	const needsOcrDiagnostic: ParseDiagnostic = {
+		code: "parser-warning",
+		severity: "warning",
+		reason: "NEEDS_OCR",
+		message: "NEEDS_OCR: 이미지 기반 PDF (1페이지, 텍스트 0자)",
+	};
+
+	function pdfRegistry(output: ParseOutput): ParserRegistry {
+		return new ParserRegistry([new PlainTextParser(), new FixturePdfParser(output)]);
+	}
+
+	it("records an empty body with a NEEDS_OCR warning as a needs-ocr skip instead of an empty mirror", async () => {
+		writeFileSync(join(source, "scan.pdf"), Buffer.from([1, 2, 3]));
+		writeFileSync(join(source, "ok.txt"), "Fine\n");
+
+		const result = await syncParsedMirrors({
+			root,
+			searchPaths: [source],
+			registry: pdfRegistry({ markdown: "", diagnostics: [needsOcrDiagnostic] }),
+		});
+
+		expect(result).toMatchObject({ scanned: 2, written: 1, skipped: 1 });
+		const index = loadMirrorIndex(root);
+		expect(index.entries["/docs/scan.pdf"]).toBeUndefined();
+		expect(index.skipped?.["/docs/scan.pdf"]).toMatchObject({ reason: "needs-ocr" });
+		const unreadable = diagnosticsWith(result, "needs-ocr");
+		expect(unreadable).toHaveLength(1);
+		expect(unreadable[0]).toMatchObject({
+			code: "needs-ocr",
+			severity: "warning",
+			source: "/docs/scan.pdf",
+		});
+		expect(diagnosticsWith(result, "parser-warning")).toEqual([{ ...needsOcrDiagnostic, source: "/docs/scan.pdf" }]);
+	});
+
+	it("re-emits the needs-ocr warning on a plain refresh that does not reparse the file", async () => {
+		writeFileSync(join(source, "scan.pdf"), Buffer.from([1, 2, 3]));
+		const parser = new FixturePdfParser({ markdown: "", diagnostics: [needsOcrDiagnostic] });
+		const registry = new ParserRegistry([new PlainTextParser(), parser]);
+
+		const first = await syncParsedMirrors({ root, searchPaths: [source], registry });
+		const second = await syncParsedMirrors({ root, searchPaths: [source], registry });
+
+		expect(parser.attempted).toEqual(["/docs/scan.pdf"]);
+		expect(second).toMatchObject({ scanned: 1, written: 0, skipped: 1 });
+		const unreadable = diagnosticsWith(second, "needs-ocr");
+		expect(unreadable).toHaveLength(1);
+		expect(unreadable[0]).toMatchObject({
+			code: "needs-ocr",
+			severity: "warning",
+			source: "/docs/scan.pdf",
+		});
+		expect(unreadable[0]?.message).toBe(diagnosticsWith(first, "needs-ocr")[0]?.message);
+		expect(loadMirrorIndex(root).skipped?.["/docs/scan.pdf"]).toMatchObject({ reason: "needs-ocr" });
+	});
+
+	it("stops re-emitting the needs-ocr warning once the source is deleted", async () => {
+		const file = join(source, "scan.pdf");
+		writeFileSync(file, Buffer.from([1, 2, 3]));
+		const registry = pdfRegistry({ markdown: "", diagnostics: [needsOcrDiagnostic] });
+		await syncParsedMirrors({ root, searchPaths: [source], registry });
+
+		unlinkSync(file);
+		const second = await syncParsedMirrors({ root, searchPaths: [source], registry });
+
+		expect(diagnosticsWith(second, "needs-ocr")).toEqual([]);
+		expect(second).toMatchObject({ scanned: 0, skipped: 0 });
+	});
+
+	it("still indexes an empty body when no NEEDS_OCR warning was emitted", async () => {
+		writeFileSync(join(source, "empty.pdf"), Buffer.from([1]));
+
+		const result = await syncParsedMirrors({
+			root,
+			searchPaths: [source],
+			registry: pdfRegistry({ markdown: "" }),
+		});
+
+		expect(result).toMatchObject({ scanned: 1, written: 1, skipped: 0 });
+		expect(loadMirrorIndex(root).entries["/docs/empty.pdf"]).toBeDefined();
+		expect(diagnosticsWith(result, "needs-ocr")).toEqual([]);
+	});
+
+	it("still indexes a readable body that carries a NEEDS_OCR warning", async () => {
+		writeFileSync(join(source, "mixed.pdf"), Buffer.from([1]));
+
+		const result = await syncParsedMirrors({
+			root,
+			searchPaths: [source],
+			registry: pdfRegistry({ markdown: "readable body", diagnostics: [needsOcrDiagnostic] }),
+		});
+
+		expect(result).toMatchObject({ scanned: 1, written: 1, skipped: 0 });
+		expect(loadMirrorIndex(root).entries["/docs/mixed.pdf"]).toBeDefined();
+		expect(diagnosticsWith(result, "needs-ocr")).toEqual([]);
+		expect(diagnosticsWith(result, "parser-warning")).toEqual([{ ...needsOcrDiagnostic, source: "/docs/mixed.pdf" }]);
+	});
+});
+
+describe("syncParsedMirrors parseConcurrency", () => {
+	it("sizes default parse concurrency safely by RAM and CPU cores", () => {
+		const GIB = 1024 ** 3;
+		expect(resolveDefaultParseConcurrency(8 * GIB, 8)).toBe(1);
+		expect(resolveDefaultParseConcurrency(16 * GIB, 4)).toBe(1);
+		expect(resolveDefaultParseConcurrency(16 * GIB, 8)).toBe(2);
+		expect(resolveDefaultParseConcurrency(24 * GIB, 6)).toBe(2);
+		expect(resolveDefaultParseConcurrency(32 * GIB, 12)).toBe(3);
+	});
+
+	it("overlaps local file parses up to parseConcurrency while preserving deterministic order", async () => {
+		for (const name of ["a.txt", "b.txt", "c.txt", "d.txt"]) {
+			writeFileSync(join(source, name), `body ${name}\n`);
+		}
+		let active = 0;
+		let maxActive = 0;
+		class SlowParser extends Parser {
+			readonly name = "slow";
+			readonly version = "1";
+			readonly extensions = [".txt"];
+			async parse(input: ParseInput): Promise<ParseOutput> {
+				active += 1;
+				maxActive = Math.max(maxActive, active);
+				await new Promise((resolve) => setTimeout(resolve, 40));
+				active -= 1;
+				return { markdown: new TextDecoder().decode(input.bytes) };
+			}
+		}
+		const seenProgress: string[] = [];
+		const result = await syncParsedMirrors({
+			root,
+			searchPaths: [source],
+			registry: new ParserRegistry([new SlowParser()]),
+			parseConcurrency: 2,
+			onProgress: (p) => {
+				if (p.currentVirtualPath) seenProgress.push(p.currentVirtualPath);
+			},
+		});
+		expect(result).toMatchObject({ scanned: 4, written: 4, skipped: 0 });
+		expect(maxActive).toBe(2);
+		expect(seenProgress).toEqual(["/docs/a.txt", "/docs/b.txt", "/docs/c.txt", "/docs/d.txt"]);
 	});
 });

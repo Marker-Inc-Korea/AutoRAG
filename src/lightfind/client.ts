@@ -226,6 +226,19 @@ export function buildLightFindRefreshArgs(
 	return args;
 }
 
+export function buildLightFindWatchArgs(
+	dbPath: string,
+	socketPath: string,
+	options?: { readonly excludeFromFile?: string },
+): string[] {
+	const args = ["watch", "--db", dbPath, "--socket", socketPath];
+	if (options?.excludeFromFile !== undefined) {
+		args.push("--exclude-from", options.excludeFromFile);
+	}
+	args.push("--quiet");
+	return args;
+}
+
 function excludeArgsExceedBudget(
 	dbPath: string,
 	folders: readonly string[],
@@ -258,6 +271,17 @@ function isUnsupportedRefreshSubcommand(result: LightFindRunResult): boolean {
 	if (result.code === 0 || result.code === null) return false;
 	const output = `${result.stderr}\n${result.stdout}`;
 	return /unrecognized\s+subcommand\s+['"]?refresh['"]?/i.test(output);
+}
+
+function withDiskFormScope(request: LightFindSearchRequest): LightFindSearchRequest {
+	if (request.path === undefined) return request;
+	try {
+		const onDisk = realpathSync.native(request.path);
+		if (onDisk === request.path || onDisk.normalize("NFC") !== resolve(request.path).normalize("NFC")) return request;
+		return { ...request, path: onDisk };
+	} catch {
+		return request;
+	}
 }
 
 function canonicalFolderKey(folder: string): string {
@@ -359,6 +383,7 @@ export class LightFindClient {
 	private readonly stateDir: string;
 	private readonly dbPath: string;
 	private readonly pidPath: string;
+	private readonly watchExcludesPath: string;
 	private binary: Promise<{ readonly ok: true; readonly path: string } | LightFindFailure> | undefined;
 	private readonly queue = new SharedExclusiveQueue();
 
@@ -373,6 +398,7 @@ export class LightFindClient {
 		this.stateDir = join(options.root, ".autorag", "lightfind");
 		this.dbPath = join(this.stateDir, "lightfind.lfdb");
 		this.pidPath = join(this.stateDir, "watch.pid");
+		this.watchExcludesPath = join(this.stateDir, "watch-excludes.txt");
 	}
 
 	isSupported(): boolean {
@@ -382,7 +408,8 @@ export class LightFindClient {
 		);
 	}
 
-	search(request: LightFindSearchRequest): Promise<LightFindSearchResult> {
+	search(input: LightFindSearchRequest): Promise<LightFindSearchResult> {
+		const request = withDiskFormScope(input);
 		return this.queue.shared(async () => {
 			const unsupported = this.unsupportedFailure();
 			if (unsupported !== undefined) return unsupported;
@@ -571,7 +598,8 @@ export class LightFindClient {
 		} catch (error) {
 			return { ok: false, reason: "index-failed", message: (error as Error).message };
 		}
-		const watchLive = this.options.watch === false ? undefined : await this.ensureWatch(binaryPath);
+		const watchExcludeFile = this.writeWatchExcludesFile(allExcludes);
+		const watchLive = this.options.watch === false ? undefined : await this.ensureWatch(binaryPath, watchExcludeFile);
 		return {
 			ok: true,
 			indexedFolders: [...this.options.folders],
@@ -580,7 +608,19 @@ export class LightFindClient {
 		};
 	}
 
-	private async ensureWatch(binaryPath: string): Promise<boolean> {
+	private writeWatchExcludesFile(allExcludes: readonly string[]): string | undefined {
+		const lineSafeExcludes = allExcludes.filter(
+			(path) => path.length > 0 && !path.includes("\n") && !path.includes("\r"),
+		);
+		if (lineSafeExcludes.length === 0) {
+			rmSync(this.watchExcludesPath, { force: true });
+			return undefined;
+		}
+		writeFileSync(this.watchExcludesPath, `${lineSafeExcludes.join("\n")}\n`, "utf8");
+		return this.watchExcludesPath;
+	}
+
+	private async ensureWatch(binaryPath: string, excludeFromFile?: string): Promise<boolean> {
 		const pollMs = this.options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
 		const tracked = this.readWatchPid();
 		if (tracked !== undefined) {
@@ -591,7 +631,12 @@ export class LightFindClient {
 		}
 		if (await this.serving(binaryPath)) return true;
 		rmSync(this.socketPath(), { force: true });
-		const pid = this.launch(binaryPath, ["watch", "--db", this.dbPath, "--socket", this.socketPath(), "--quiet"]);
+		const watchArgs = buildLightFindWatchArgs(
+			this.dbPath,
+			this.socketPath(),
+			excludeFromFile !== undefined ? { excludeFromFile } : undefined,
+		);
+		const pid = this.launch(binaryPath, watchArgs);
 		if (pid === undefined) return false;
 		writeFileSync(this.pidPath, String(pid));
 		const deadline = Date.now() + (this.options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS);

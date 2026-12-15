@@ -99,6 +99,11 @@ export function toToolDefinition<TParameters extends TSchema, TDetails>(
 		label: tool.label,
 		description: tool.description,
 		parameters: tool.parameters,
+		...(tool.executionMode === undefined ? {} : { executionMode: tool.executionMode }),
+		...(tool.outputSchema === undefined
+			? {}
+			: { outputSchema: tool.outputSchema as ToolDefinition<TParameters, TDetails>["outputSchema"] }),
+		...(tool.constrainedSampling === undefined ? {} : { constrainedSampling: tool.constrainedSampling }),
 		...(tool.prepareArguments === undefined
 			? {}
 			: { prepareArguments: tool.prepareArguments as ToolDefinition<TParameters, TDetails>["prepareArguments"] }),

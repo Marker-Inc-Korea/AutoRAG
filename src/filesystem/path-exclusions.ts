@@ -16,12 +16,12 @@ export function createPathExclusionMatcher(
 ): (path: string) => boolean {
 	const paths = platform === "win32" ? win32 : posix;
 	const normalize = (path: string) => {
-		const absolute = paths.resolve(path);
+		const absolute = paths.resolve(path).normalize("NFC");
 		return platform === "win32" ? absolute.toLowerCase() : absolute;
 	};
 	const globs = excludedPaths
 		.filter(isGlobExclusion)
-		.map((glob) => (platform === "win32" ? glob.toLowerCase() : glob));
+		.map((glob) => (platform === "win32" ? glob.toLowerCase() : glob).normalize("NFC"));
 	const excluded = excludedPaths
 		.filter((path) => !isGlobExclusion(path))
 		.map((path) => {

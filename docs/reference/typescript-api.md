@@ -13,7 +13,7 @@ AutoRAG is published as the `@autorag/librarian` package with three entry points
 
 | Import specifier | Source | Contents |
 |---|---|---|
-| `@autorag/librarian` | `dist/index.js` | Everything below plus all node/backend exports (`cloud`, `convert`, `datasource`, `dupey`, `everything`, `fsearch`, `memory`, `minsync`, `mirror`, `parser`, `retrieval`) |
+| `@autorag/librarian` | `dist/index.js` | Everything below plus all node/backend exports (`cloud`, `convert`, `datasource`, `dupey`, `lightfind`, `memory`, `minsync`, `mirror`, `parser`, `retrieval`) |
 | `@autorag/librarian/core` | `dist/core.js` | The model-free runtime facade, config loaders, and model resolution |
 | `@autorag/librarian/profiles` | `dist/profiles.js` | Agent profiles for helper features (smart indexing, file-triggered automations) |
 

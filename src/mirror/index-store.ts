@@ -36,7 +36,8 @@ export type ParsedMirrorSkipReason =
 	| "user-excluded"
 	| "parser-skipped"
 	| "parser-failed"
-	| "source-unreadable";
+	| "source-unreadable"
+	| "needs-ocr";
 
 export interface ParsedMirrorSkipEntry {
 	readonly virtualPath: string;
@@ -135,6 +136,7 @@ function isSkipReason(value: string): value is ParsedMirrorSkipReason {
 		value === "user-excluded" ||
 		value === "parser-skipped" ||
 		value === "parser-failed" ||
-		value === "source-unreadable"
+		value === "source-unreadable" ||
+		value === "needs-ocr"
 	);
 }

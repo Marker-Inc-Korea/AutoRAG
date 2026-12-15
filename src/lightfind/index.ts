@@ -2,6 +2,7 @@ export {
 	buildLightFindIndexArgs,
 	buildLightFindRefreshArgs,
 	buildLightFindSearchArgs,
+	buildLightFindWatchArgs,
 	type LightFindBackend,
 	LightFindClient,
 	type LightFindClientOptions,
