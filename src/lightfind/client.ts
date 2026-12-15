@@ -273,6 +273,17 @@ function isUnsupportedRefreshSubcommand(result: LightFindRunResult): boolean {
 	return /unrecognized\s+subcommand\s+['"]?refresh['"]?/i.test(output);
 }
 
+function withDiskFormScope(request: LightFindSearchRequest): LightFindSearchRequest {
+	if (request.path === undefined) return request;
+	try {
+		const onDisk = realpathSync.native(request.path);
+		if (onDisk === request.path || onDisk.normalize("NFC") !== resolve(request.path).normalize("NFC")) return request;
+		return { ...request, path: onDisk };
+	} catch {
+		return request;
+	}
+}
+
 function canonicalFolderKey(folder: string): string {
 	try {
 		return realpathSync(folder);
@@ -397,7 +408,8 @@ export class LightFindClient {
 		);
 	}
 
-	search(request: LightFindSearchRequest): Promise<LightFindSearchResult> {
+	search(input: LightFindSearchRequest): Promise<LightFindSearchResult> {
+		const request = withDiskFormScope(input);
 		return this.queue.shared(async () => {
 			const unsupported = this.unsupportedFailure();
 			if (unsupported !== undefined) return unsupported;

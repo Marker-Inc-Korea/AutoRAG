@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -14,6 +14,7 @@ import {
 	lightfindSocketPath,
 	parseLightFindJsonLines,
 	parseLightFindStats,
+	walkFileSearch,
 } from "../../src/lightfind/index.ts";
 
 const tempDirs: string[] = [];
@@ -244,6 +245,65 @@ describe("LightFindClient", () => {
 			expect(result.backend).toBe("walk");
 			expect(result.results.map((r) => r.path)).toEqual([target]);
 		}
+	});
+
+	it.runIf(process.platform === "darwin")(
+		"finds files under a folder scope typed in NFC when the folder is stored in NFD",
+		async () => {
+			const root = realpathSync(makeTempDir("autorag-lf-nfc-"));
+			const docs = join(root, "docs");
+			const folder = join(docs, "보고서".normalize("NFD"));
+			mkdirSync(folder, { recursive: true });
+			const target = join(folder, "결산.md".normalize("NFD"));
+			const outside = join(docs, "other.md");
+			writeFileSync(target, "x");
+			writeFileSync(outside, "x");
+			mkdirSync(join(root, ".autorag", "lightfind"), { recursive: true });
+			writeFileSync(join(root, ".autorag", "lightfind", "lightfind.lfdb"), "lfdb");
+			const run: LightFindRunner = async (_cmd, args) => {
+				if (args[0] === "--version") return { code: 0, stdout: "lightfind 0.2.0\n", stderr: "" };
+				if (args[0] !== "search") return { code: 1, stdout: "", stderr: "unexpected" };
+				const scope = args[args.indexOf("--scope") + 1]!;
+				const hits = [target, outside].filter((path) => path.startsWith(scope));
+				const lines = hits.map((path) => JSON.stringify({ path, name: path, type: "file", size: 1, mtime: 0 }));
+				return {
+					code: 0,
+					stdout: [...lines, JSON.stringify({ done: true, total: hits.length })].join("\n"),
+					stderr: "",
+				};
+			};
+			const client = new LightFindClient({
+				root,
+				folders: [docs],
+				binaryPath: "/fake/lightfind",
+				watch: false,
+				run,
+			});
+
+			const result = await client.search({ query: "md", path: join(docs, "보고서".normalize("NFC")) });
+
+			expect(result.ok).toBe(true);
+			if (result.ok) {
+				expect(result.backend).toBe("lightfind");
+				expect(result.results.map((r) => r.path)).toEqual([target]);
+			}
+		},
+	);
+
+	it("walk matches NFC queries and folder scopes against NFD names", async () => {
+		const root = makeTempDir("autorag-lf-walk-nfc-");
+		const folder = join(root, "보고서".normalize("NFD"));
+		mkdirSync(folder, { recursive: true });
+		const target = join(folder, "결산.md".normalize("NFD"));
+		writeFileSync(target, "x");
+		writeFileSync(join(root, "결산-other.md".normalize("NFD")), "x");
+
+		const walked = await walkFileSearch([root], {
+			query: "결산".normalize("NFC"),
+			path: join(root, "보고서".normalize("NFC")),
+		});
+
+		expect(walked.entries.map((entry) => entry.path)).toEqual([target]);
 	});
 
 	it("maps legacy fsearch and everything config fields to lightfind without throwing", () => {
