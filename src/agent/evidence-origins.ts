@@ -51,14 +51,15 @@ export class EvidenceOriginIndex {
 
 	add(candidate: EvidenceOriginCandidate): void {
 		const content = normalize(candidate.content).slice(0, MAX_CONTENT_LENGTH);
-		const seenContents = this.seen.get(candidate.source);
+		const sourceKey = candidate.source.normalize("NFC");
+		const seenContents = this.seen.get(sourceKey);
 		if (seenContents?.has(content)) {
 			return;
 		}
 		if (seenContents) {
 			seenContents.add(content);
 		} else {
-			this.seen.set(candidate.source, new Set([content]));
+			this.seen.set(sourceKey, new Set([content]));
 		}
 		this.candidates.push({
 			query: candidate.query,
@@ -69,7 +70,7 @@ export class EvidenceOriginIndex {
 		if (this.candidates.length > MAX_CANDIDATES) {
 			const dropped = this.candidates.shift();
 			if (dropped) {
-				this.seen.get(dropped.source)?.delete(dropped.content);
+				this.seen.get(dropped.source.normalize("NFC"))?.delete(dropped.content);
 			}
 		}
 	}
