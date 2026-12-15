@@ -58,6 +58,17 @@ The `Makefile` is the entry point; each target wraps a `bun run …` script.
 | `make test-linux` | lint, typecheck, the suite, and build inside a `linux/amd64` container |
 | `make tui` | run the current sources in the TUI without a build (extra flags via `TUI_ARGS`) |
 
+The Linux test image runs as the unprivileged `node` user, with Git and npm available for the repository and package tests. It copies the current checkout (including uncommitted edits) into a temporary directory in the container, so dependency installation and build output do not write to the host checkout.
+
+On an ARM64 Docker host, use the same test image and script natively if Bun crashes under AMD64 emulation:
+
+```bash
+docker build --platform linux/arm64 -f scripts/ci/linux.Dockerfile -t autorag-ci-linux-arm64 scripts/ci
+docker run --rm --platform linux/arm64 -v "$PWD:/workspace:ro" autorag-ci-linux-arm64
+```
+
+This checks Linux ARM64, not the AMD64 target used by `make test-linux`.
+
 Run one test file while iterating:
 
 ```bash
