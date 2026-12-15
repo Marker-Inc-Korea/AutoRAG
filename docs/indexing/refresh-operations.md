@@ -43,7 +43,7 @@ Per-file parse and source diagnostics (an error in one file never stops the run)
 | `source-unreadable` | warning | The source could not be read (`EACCES`, `EPERM`). Paced with a skip record until the source, parser, or retry policy changes. |
 | `source-read-failed` | warning | A read error not listed above (`EMFILE`, `EIO`, `EBUSY`, `ETIMEDOUT`, …); `reason` carries the errno code. |
 | `source-changed` | warning | The source identity changed during parsing; no completion is committed and the next refresh retries it. |
-| `parser-failed` | warning | kordoc, spreadsheet, CSV, PPTX, or EML parse failed, timed out, overran its heap, or its worker crashed. |
+| `parser-failed` | warning | kordoc, spreadsheet, CSV, PPTX, EML, or HTML parse failed, timed out, overran its heap, or its worker crashed. |
 | `parser-crashed` | warning | The parser threw a plain `Error` or a non-`ParseError` value; `reason` carries the error name. The message is withheld because it may contain a path. |
 | `parser-skipped` | warning | The source exceeds the parse-size cap (default 50 MiB), or an image is too small to OCR. |
 | `parser-warning` | warning | A parser emitted a non-fatal warning (kordoc warnings, a truncated sheet). |

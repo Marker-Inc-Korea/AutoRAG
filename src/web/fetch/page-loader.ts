@@ -83,11 +83,12 @@ function charsetFromContentType(header: string): string | undefined {
 	return /charset\s*=\s*"?([\w-]+)"?/i.exec(header)?.[1];
 }
 
+export function metaCharset(bytes: Uint8Array): string | undefined {
+	return /<meta[^>]+charset\s*=\s*["']?([\w-]+)/i.exec(Buffer.from(bytes.subarray(0, 2048)).toString("latin1"))?.[1];
+}
+
 function decodeBody(bytes: Buffer, contentTypeHeader: string): string {
-	let label = charsetFromContentType(contentTypeHeader);
-	if (!label) {
-		label = /<meta[^>]+charset\s*=\s*["']?([\w-]+)/i.exec(bytes.subarray(0, 2048).toString("latin1"))?.[1];
-	}
+	const label = charsetFromContentType(contentTypeHeader) || metaCharset(bytes);
 	if (label && !/^utf-?8$/i.test(label)) {
 		try {
 			return new TextDecoder(label).decode(bytes);

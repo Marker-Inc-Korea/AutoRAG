@@ -70,6 +70,9 @@ const PARSED_DOCUMENT_READ_EXTENSIONS = new Set([
 	".ods",
 	".pptx",
 	".eml",
+	".html",
+	".htm",
+	".xhtml",
 ]);
 
 const DEFAULT_GREP_LIMIT = 100;
@@ -944,7 +947,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 	const truncation = truncateHead(rawOutput, { maxLines: Number.MAX_SAFE_INTEGER });
 	let output = truncation.content;
 	const notices: string[] = [
-		"Searched parsed markdown mirrors (includes PDF/HWP/DOCX/XLSX/PPTX); line numbers (L#) are parsed-markdown lines — pass offset=L# to `read` on the original path to inspect surrounding context.",
+		"Searched parsed markdown mirrors (includes PDF/HWP/DOCX/XLSX/PPTX/HTML); line numbers (L#) are parsed-markdown lines — pass offset=L# to `read` on the original path to inspect surrounding context.",
 	];
 	if (staleSources.size > 0) {
 		const listed = [...staleSources].slice(0, 5).join(", ");
@@ -1211,7 +1214,7 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 			...baseGrep,
 			name: "grep",
 			label: "grep",
-			description: `Search file or datasource contents for an exact string or regex pattern. For configured search folders (or when path is omitted), searches AutoRAG's local parsed markdown mirrors with ripgrep — covering PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML, and text files rapidly without downloading cloud placeholders, and returns original file paths with [eN] citation ids, parsed line numbers (L#), and page/section locations. For configured datasource virtual paths, runs exact-match grep directly over each datasource's parsed mirror or read-only SQLite archive without invoking embedding/ranking models.${configuredGrepHint} Falls back to raw filesystem grep for paths outside search folders or unmirrored files. Output is truncated to ${DEFAULT_GREP_LIMIT} matches or ${DEFAULT_MAX_BYTES / 1024}KB.`,
+			description: `Search file or datasource contents for an exact string or regex pattern. For configured search folders (or when path is omitted), searches AutoRAG's local parsed markdown mirrors with ripgrep — covering PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML, HTML, and text files rapidly without downloading cloud placeholders, and returns original file paths with [eN] citation ids, parsed line numbers (L#), and page/section locations. For configured datasource virtual paths, runs exact-match grep directly over each datasource's parsed mirror or read-only SQLite archive without invoking embedding/ranking models.${configuredGrepHint} Falls back to raw filesystem grep for paths outside search folders or unmirrored files. Output is truncated to ${DEFAULT_GREP_LIMIT} matches or ${DEFAULT_MAX_BYTES / 1024}KB.`,
 			parameters: dynamicGrepSchema,
 			async execute(toolCallId, params, signal, onUpdate, ctx) {
 				const dsTarget = resolveDatasourceGrepTarget(params.path, options.datasourceSkills ?? []);
@@ -1282,7 +1285,7 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 			name: "read",
 			label: "read",
 			description:
-				'Read the contents of a file. For parsed documents (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML) and cloud-hosted indexed files, reads AutoRAG\'s parsed markdown mirror directly with page/section context and an [eN] citation id — matching line numbers returned by `grep`. Supports plain text, code, and images (jpg, png, gif, webp, bmp) directly from disk. Use offset/limit for large files. For video files (mp4, m4v, mov, mkv, webm) it returns still frames of one time range as images: pass start (seconds or m:ss), duration and frames to look at the range a search hit names (e.g. "Video file: a.mp4, 1:15–1:45") or to scan another part; the audio track is not included. An audio file (mp3, m4a, wav, flac, ogg, opus, aac) cannot be played: read returns its length and a note, not sound.',
+				'Read the contents of a file. For parsed documents (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML, HTML) and cloud-hosted indexed files, reads AutoRAG\'s parsed markdown mirror directly with page/section context and an [eN] citation id — matching line numbers returned by `grep`. Supports plain text, code, and images (jpg, png, gif, webp, bmp) directly from disk. Use offset/limit for large files. For video files (mp4, m4v, mov, mkv, webm) it returns still frames of one time range as images: pass start (seconds or m:ss), duration and frames to look at the range a search hit names (e.g. "Video file: a.mp4, 1:15–1:45") or to scan another part; the audio track is not included. An audio file (mp3, m4a, wav, flac, ogg, opus, aac) cannot be played: read returns its length and a note, not sound.',
 			parameters: readSchema,
 			async execute(toolCallId, params, signal, onUpdate, ctx) {
 				const dsReadTarget = resolveDatasourceGrepTarget(params.path, options.datasourceSkills ?? []);

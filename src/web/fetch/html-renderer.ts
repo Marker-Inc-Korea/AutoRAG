@@ -68,7 +68,14 @@ function hasCommand(cmd: string): boolean {
 	}
 }
 
-export function htmlToBasicMarkdown(html: string): string {
+export interface BasicMarkdownOptions {
+	readonly escape?: boolean;
+	readonly dataUris?: boolean;
+}
+
+const DATA_URI = /^\s*data:/i;
+
+export function htmlToBasicMarkdown(html: string, options: BasicMarkdownOptions = {}): string {
 	const turndown = new TurndownService({
 		headingStyle: "atx",
 		codeBlockStyle: "fenced",
@@ -87,6 +94,15 @@ export function htmlToBasicMarkdown(html: string): string {
 			return `~~${content}~~`;
 		},
 	});
+	if (options.escape === false) turndown.escape = (text) => text;
+	if (options.dataUris === false) {
+		turndown.addRule("dataUriText", {
+			filter: (node) =>
+				(node.nodeName === "IMG" && DATA_URI.test(node.getAttribute("src") ?? "")) ||
+				(node.nodeName === "A" && DATA_URI.test(node.getAttribute("href") ?? "")),
+			replacement: (content, node) => (node.nodeName === "IMG" ? (node.getAttribute("alt") ?? "") : content),
+		});
+	}
 	return turndown.turndown(html).trim();
 }
 

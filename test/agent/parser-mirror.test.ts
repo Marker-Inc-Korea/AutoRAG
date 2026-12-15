@@ -7,9 +7,12 @@ import { loadMirrorIndex } from "../../src/mirror/index.ts";
 import {
 	createDocxFixture,
 	createEmlFixture,
+	createEncodedHtmlFixture,
 	createEucKrEmlFixture,
+	createHtmlFixture,
 	createHwpxFixture,
 	createPptxFixture,
+	createXhtmlFixture,
 	createXlsxFixture,
 } from "../fixtures/document-formats.ts";
 import { createMinimalPdfBuffer } from "../fixtures/minimal-pdf.ts";
@@ -232,6 +235,9 @@ describe("AutoRAGAgent parsed mirror integration", () => {
 		writeFileSync(join(docs, "thread.eml"), createEmlFixture("Mirror EML marker"));
 		writeFileSync(join(docs, "korean.eml"), createEucKrEmlFixture("미러 메일 marker"));
 		writeFileSync(join(docs, "korean.txt"), Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]));
+		writeFileSync(join(docs, "page.html"), createHtmlFixture("Mirror HTML marker"));
+		writeFileSync(join(docs, "notice.htm"), createEncodedHtmlFixture("미러 공지 marker", "euc-kr"));
+		writeFileSync(join(docs, "event.xhtml"), createXhtmlFixture("Mirror XHTML marker"));
 		writeFileSync(join(docs, "legacy.hwp"), Buffer.from("unsupported hwp"));
 		const agent = new AutoRAGAgent({
 			searchPaths: [docs],
@@ -255,6 +261,9 @@ describe("AutoRAGAgent parsed mirror integration", () => {
 		expect(rendered).toContain("Mirror HWPX marker");
 		expect(rendered).toContain("Mirror EML marker");
 		expect(rendered).toContain("미러 메일 marker");
+		expect(rendered).toContain("Mirror HTML marker");
+		expect(rendered).toContain("미러 공지 marker");
+		expect(rendered).toContain("Mirror XHTML marker");
 		expect(rendered).toContain("한글");
 		expect(rendered).toBe(rendered.normalize("NFC"));
 		expect(index.entries["/docs/legacy.hwp"]).toBeUndefined();

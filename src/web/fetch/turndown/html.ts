@@ -1,5 +1,6 @@
 // Vendored from oh-my-pi (MIT). See ./index.ts for provenance.
 
+import { HTML4_ENTITIES } from "./entities.ts";
 import type { TurndownNode } from "./types.ts";
 
 const VOID_ELEMENTS: Readonly<Record<string, true>> = {
@@ -36,7 +37,7 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
 };
 
 function decodeEntities(value: string): string {
-	return value.replace(/&(#(?:x[\da-f]+|\d+)|[a-z][\da-z]+);?/gi, (entity, name: string) => {
+	return value.replace(/&(#(?:x[\da-f]+|\d+)|[a-z][\da-z]+)(;?)/gi, (entity, name: string, semicolon: string) => {
 		if (name.charAt(0) === "#") {
 			const hexadecimal = name.charAt(1).toLowerCase() === "x";
 			const number = Number.parseInt(name.slice(hexadecimal ? 2 : 1), hexadecimal ? 16 : 10);
@@ -47,7 +48,10 @@ function decodeEntities(value: string): string {
 				return "�";
 			}
 		}
-		return NAMED_ENTITIES[name.toLowerCase()] ?? entity;
+		const lowerName = name.toLowerCase();
+		if (Object.hasOwn(NAMED_ENTITIES, lowerName)) return NAMED_ENTITIES[lowerName] ?? entity;
+		const codePoint = semicolon && Object.hasOwn(HTML4_ENTITIES, name) ? HTML4_ENTITIES[name] : undefined;
+		return codePoint === undefined ? entity : String.fromCodePoint(codePoint);
 	});
 }
 
@@ -58,6 +62,7 @@ function escapeAttribute(value: string): string {
 abstract class HtmlNode implements TurndownNode {
 	parentNode: HtmlNode | null = null;
 	readonly childNodes: HtmlNode[] = [];
+	#index = -1;
 	abstract readonly nodeType: number;
 	abstract readonly nodeName: string;
 
@@ -74,15 +79,19 @@ abstract class HtmlNode implements TurndownNode {
 	}
 
 	get previousSibling(): HtmlNode | null {
-		if (!this.parentNode) return null;
-		const index = this.parentNode.childNodes.indexOf(this);
-		return index > 0 ? (this.parentNode.childNodes[index - 1] ?? null) : null;
+		const index = this.#siblingIndex();
+		return index > 0 ? (this.parentNode?.childNodes[index - 1] ?? null) : null;
 	}
 
 	get nextSibling(): HtmlNode | null {
-		if (!this.parentNode) return null;
-		const index = this.parentNode.childNodes.indexOf(this);
-		return index >= 0 ? (this.parentNode.childNodes[index + 1] ?? null) : null;
+		const index = this.#siblingIndex();
+		return index >= 0 ? (this.parentNode?.childNodes[index + 1] ?? null) : null;
+	}
+
+	#siblingIndex(): number {
+		const siblings = this.parentNode?.childNodes;
+		if (!siblings) return -1;
+		return siblings[this.#index] === this ? this.#index : siblings.indexOf(this);
 	}
 
 	get textContent(): string {
@@ -101,6 +110,7 @@ abstract class HtmlNode implements TurndownNode {
 
 	append(child: HtmlNode): void {
 		child.parentNode = this;
+		child.#index = this.childNodes.length;
 		this.childNodes.push(child);
 	}
 }
@@ -174,14 +184,58 @@ function parseAttributes(source: string): Map<string, string> {
 	return attributes;
 }
 
-function* htmlTokens(html: string): Generator<string> {
+const RAW_TEXT_ELEMENTS = ["script", "style"] as const;
+
+interface RawText {
+	readonly raw: string;
+}
+
+function rawTextElement(token: string): string | undefined {
+	if (/\/\s*>$/.test(token)) return undefined;
+	return RAW_TEXT_ELEMENTS.find(
+		(name) => token.slice(1, name.length + 1).toLowerCase() === name && /[\s/>]/.test(token.charAt(name.length + 1)),
+	);
+}
+
+function rawTextEnd(html: string, from: number, name: string): number {
+	for (let index = html.indexOf("</", from); index >= 0; index = html.indexOf("</", index + 2)) {
+		const after = index + 2 + name.length;
+		if (html.slice(index + 2, after).toLowerCase() === name && /[\s/>]/.test(html.charAt(after))) return index;
+	}
+	return html.length;
+}
+
+function tagEndsFrom(html: string, from: number): Map<number, number> {
+	const ends = new Map<number, number>();
+	let outside = -1;
+	let inDouble = -1;
+	let inSingle = -1;
+	for (let index = html.length - 1; index >= from; index--) {
+		const character = html.charAt(index);
+		if (character === "<") ends.set(index, outside);
+		const nextOutside =
+			character === ">" ? index : character === '"' ? inDouble : character === "'" ? inSingle : outside;
+		if (character === '"') inDouble = outside;
+		if (character === "'") inSingle = outside;
+		outside = nextOutside;
+	}
+	return ends;
+}
+
+function* htmlTokens(html: string): Generator<string | RawText> {
 	let cursor = 0;
+	let tagEnds: Map<number, number> | undefined;
 	while (cursor < html.length) {
 		if (html.charAt(cursor) !== "<") {
 			const nextTag = html.indexOf("<", cursor);
 			const end = nextTag < 0 ? html.length : nextTag;
 			yield html.slice(cursor, end);
 			cursor = end;
+			continue;
+		}
+		if (html.startsWith("<?", cursor)) {
+			const end = html.indexOf(">", cursor + 2);
+			cursor = end < 0 ? html.length : end + 1;
 			continue;
 		}
 		if (!/[/!a-z]/i.test(html.charAt(cursor + 1))) {
@@ -196,33 +250,152 @@ function* htmlTokens(html: string): Generator<string> {
 			cursor = end;
 			continue;
 		}
-		let quote: string | undefined;
-		let tagEnd = cursor + 1;
-		for (; tagEnd < html.length; tagEnd++) {
-			const character = html.charAt(tagEnd);
-			if (quote) {
-				if (character === quote) quote = undefined;
-			} else if (character === '"' || character === "'") {
-				quote = character;
-			} else if (character === ">") {
-				break;
+		let tagEnd = tagEnds?.get(cursor) ?? cursor + 1;
+		if (tagEnds === undefined) {
+			let quote: string | undefined;
+			for (; tagEnd < html.length; tagEnd++) {
+				const character = html.charAt(tagEnd);
+				if (quote) {
+					if (character === quote) quote = undefined;
+				} else if (character === '"' || character === "'") {
+					quote = character;
+				} else if (character === ">") {
+					break;
+				}
 			}
+			if (tagEnd >= html.length) tagEnds = tagEndsFrom(html, cursor + 1);
 		}
-		if (tagEnd >= html.length) {
+		if (tagEnd < 0 || tagEnd >= html.length) {
 			yield "<";
 			cursor++;
 			continue;
 		}
-		yield html.slice(cursor, tagEnd + 1);
+		const token = html.slice(cursor, tagEnd + 1);
+		yield token;
 		cursor = tagEnd + 1;
+		const rawText = rawTextElement(token);
+		if (rawText !== undefined) {
+			const end = rawTextEnd(html, cursor, rawText);
+			if (end > cursor) yield { raw: html.slice(cursor, end) };
+			cursor = end;
+		}
 	}
 }
+
+const CLOSES_P = [
+	"ADDRESS",
+	"ARTICLE",
+	"ASIDE",
+	"BLOCKQUOTE",
+	"CENTER",
+	"DETAILS",
+	"DIALOG",
+	"DIR",
+	"DIV",
+	"DL",
+	"FIELDSET",
+	"FIGCAPTION",
+	"FIGURE",
+	"FOOTER",
+	"FORM",
+	"H1",
+	"H2",
+	"H3",
+	"H4",
+	"H5",
+	"H6",
+	"HEADER",
+	"HGROUP",
+	"HR",
+	"LISTING",
+	"MAIN",
+	"MENU",
+	"NAV",
+	"OL",
+	"P",
+	"PLAINTEXT",
+	"PRE",
+	"SEARCH",
+	"SECTION",
+	"SUMMARY",
+	"TABLE",
+	"UL",
+	"XMP",
+] as const;
+const TABLE_PARTS = ["TD", "TH", "TR", "THEAD", "TBODY", "TFOOT"] as const;
+const TABLE_STRUCTURE: Readonly<Record<string, true>> = {
+	TABLE: true,
+	THEAD: true,
+	TBODY: true,
+	TFOOT: true,
+	TR: true,
+};
+
+const IMPLIED_END_TAGS: Readonly<Record<string, readonly string[]>> = {
+	...Object.fromEntries(CLOSES_P.map((name) => [name, ["P"]])),
+	LI: ["LI", "P"],
+	DT: ["DT", "DD", "P"],
+	DD: ["DT", "DD", "P"],
+	OPTION: ["OPTION"],
+	TD: ["TD", "TH", "CAPTION"],
+	TH: ["TD", "TH", "CAPTION"],
+	TR: ["TD", "TH", "TR", "CAPTION"],
+	THEAD: [...TABLE_PARTS, "CAPTION"],
+	TBODY: [...TABLE_PARTS, "CAPTION"],
+	TFOOT: [...TABLE_PARTS, "CAPTION"],
+	CAPTION: ["CAPTION"],
+	COLGROUP: ["CAPTION"],
+	COL: ["CAPTION"],
+};
+
+const IMPLIED_END_SCOPE: Readonly<Record<string, true>> = {
+	BUTTON: true,
+	CAPTION: true,
+	DATALIST: true,
+	DL: true,
+	MENU: true,
+	OBJECT: true,
+	OL: true,
+	SELECT: true,
+	TABLE: true,
+	TBODY: true,
+	TD: true,
+	TEMPLATE: true,
+	TFOOT: true,
+	TH: true,
+	THEAD: true,
+	UL: true,
+};
+
+const IMPLIED_END_REACH = 64;
+
+function closeImpliedElements(stack: HtmlNode[], name: string): void {
+	const closes = IMPLIED_END_TAGS[name];
+	if (closes === undefined) return;
+	let end = stack.length;
+	for (let index = stack.length - 1; index > 0 && stack.length - index <= IMPLIED_END_REACH; index--) {
+		const open = stack[index]?.nodeName ?? "";
+		if (closes.includes(open)) {
+			end = index;
+			if (open === name) break;
+		} else if (IMPLIED_END_SCOPE[open]) {
+			break;
+		}
+	}
+	stack.length = end;
+}
+
+const MAX_OPEN_ELEMENTS = 512;
 
 export function parseHtmlFragment(html: string): TurndownNode {
 	const root = new HtmlFragment();
 	const stack: HtmlNode[] = [root];
 	for (const token of htmlTokens(html)) {
 		const parent = stack[stack.length - 1] ?? root;
+		if (typeof token !== "string") {
+			parent.append(new HtmlText(token.raw));
+			continue;
+		}
 		if (token.startsWith("<!--") || token.startsWith("<!")) continue;
 		if (!token.startsWith("<")) {
 			parent.append(new HtmlText(decodeEntities(token)));
@@ -238,14 +411,23 @@ export function parseHtmlFragment(html: string): TurndownNode {
 			}
 			continue;
 		}
-		const opening = /^<\s*([a-z][\w:-]*)([\s\S]*?)\/?\s*>$/i.exec(token);
+		const opening = /^<\s*([a-z][\w:-]*)/i.exec(token);
 		if (!opening?.[1]) {
 			parent.append(new HtmlText("<"));
 			continue;
 		}
-		const element = new HtmlElement(opening[1], parseAttributes(opening[2] ?? ""));
-		parent.append(element);
-		if (!VOID_ELEMENTS[element.nodeName] && !/\/\s*>$/.test(token)) stack.push(element);
+		let attributesEnd = token.length - 1;
+		while (attributesEnd > opening[0].length && /\s/.test(token.charAt(attributesEnd - 1))) attributesEnd--;
+		if (attributesEnd > opening[0].length && token.charAt(attributesEnd - 1) === "/") attributesEnd--;
+		const element = new HtmlElement(opening[1], parseAttributes(token.slice(opening[0].length, attributesEnd)));
+		closeImpliedElements(stack, element.nodeName);
+		const opens = !VOID_ELEMENTS[element.nodeName] && !/\/\s*>$/.test(token);
+		if (opens && stack.length > MAX_OPEN_ELEMENTS) {
+			stack.length = MAX_OPEN_ELEMENTS / 2;
+			while (stack.length > 1 && TABLE_STRUCTURE[stack[stack.length - 1]?.nodeName ?? ""]) stack.length--;
+		}
+		(stack[stack.length - 1] ?? root).append(element);
+		if (opens) stack.push(element);
 	}
 	return root;
 }

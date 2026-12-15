@@ -705,7 +705,7 @@ export function buildMcpInstructions(flags: McpInstructionsFlags): string | unde
 	}
 	if (flags.hasGrep) {
 		steps.push(
-			`${steps.length + 1}. Pinpoint exact lines: call \`autorag.grep\` on a candidate file/folder (or the whole corpus for exact terms, figures, tickers, or clauses) to search AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, text) in milliseconds — much faster and lighter than running pdftotext/Python in Bash or opening raw PDFs.`,
+			`${steps.length + 1}. Pinpoint exact lines: call \`autorag.grep\` on a candidate file/folder (or the whole corpus for exact terms, figures, tickers, or clauses) to search AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, HTML, text) in milliseconds — much faster and lighter than running pdftotext/Python in Bash or opening raw PDFs.`,
 		);
 	}
 	if (flags.hasRead) {
@@ -719,7 +719,7 @@ export function buildMcpInstructions(flags: McpInstructionsFlags): string | unde
 		`${steps.length + 1}. Original-file fallback: parsed mirrors contain extracted text (not PDF font colors, unindexed images, or skipped oversized binaries). Whenever a question depends on visual layout, colors, images, or files missing a mirror, fall back directly to native Read/Glob/Bash on the original file.`,
 	);
 	return (
-		"AutoRAG indexes local documents (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, text) and connected datasources into pre-parsed markdown mirrors and hybrid search indexes.\n\n" +
+		"AutoRAG indexes local documents (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, HTML, text) and connected datasources into pre-parsed markdown mirrors and hybrid search indexes.\n\n" +
 		"Recommended workflow (fast, exact, low-token):\n" +
 		steps.join("\n")
 	);

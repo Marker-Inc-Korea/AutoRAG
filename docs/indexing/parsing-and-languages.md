@@ -22,11 +22,14 @@ Supported tags: `ko`, `en`, `ja`, `zh-hans`, `zh-hant`, `fr`, `de`, `es`, `ru`, 
 | `.csv` `.tsv` | built-in CSV reader (CP949/EUC-KR aware) |
 | `.pptx` | built-in PPTX reader |
 | `.eml` | built-in mail reader |
+| `.html` `.htm` `.xhtml` | built-in HTML reader (`<meta>` charset and CP949/EUC-KR aware) |
 | `.txt` `.text` `.md` `.markdown` | plain text (CP949/EUC-KR aware) |
 | `.png` `.jpg` `.jpeg` `.webp` | `kordoc` image OCR when `parserOptions.ocr.enabled` is `true`, or direct multimodal embedding under `native-multimodal:google/embeddinggemma-2` |
 | `.mp3` `.m4a` `.wav` `.flac` `.ogg` `.opus` `.aac` `.mp4` `.m4v` `.mov` `.mkv` `.webm` | direct multimodal time-window embedding, only when `native-multimodal:google/embeddinggemma-2` is configured and `ffmpeg` is available |
 
 `.bmp` and `.tiff` are not parsed: kordoc rejects both as unsupported. A file with no registered parser is not parsed. A source larger than the parse-size cap (default 50 MiB), or an image too small to OCR, is skipped with a `parser-skipped` diagnostic.
+
+`.html`, `.htm`, and `.xhtml` files are converted to markdown with the same converter web fetch uses: headings, lists, tables with a header row, and links are kept, and `<script>` and `<style>` content is dropped. Text is written without markdown escapes, so an exact grep finds `config_file_name`, and a `data:` image or link keeps only its alt or link text. In `.xhtml` files, `<![CDATA[...]]>` content is kept as text. The encoding is the byte-order mark when there is one; otherwise a declared ISO-2022-JP charset when the bytes contain its escape sequences; otherwise UTF-8 when the bytes are valid UTF-8 or have at most one bad byte per hundred non-ASCII characters, even if the page declares another charset; otherwise the `<meta>` charset unless it names a UTF encoding; otherwise UTF-8 with stray bytes; otherwise, from the first MiB, chardet's Shift_JIS, EUC-JP, GB18030 or Big5 guess at confidence 50 or more, or, when its guess is a single-byte encoding and the non-ASCII bytes do not all pair up as KS X 1001 Korean, the single-byte encoding the text outside tags, script and style points to, so a page whose server named the charset only in the HTTP header still reads; otherwise the detection `.txt` files use (UTF-8, then CP949/EUC-KR, then chardet on the whole file). A UTF-8 page under a wrong legacy label with more stray bytes than that, such as a short page with one stray byte, is read as the label says.
 
 ## Spreadsheets, CSV, and TSV
 
@@ -61,7 +64,7 @@ Photos and videos are also reachable through the `clawgallery` datasource. With 
 
 ## Bounding and cancelling a parse
 
-`kordoc` (PDF, HWP/HWPX, DOCX, images), the spreadsheet reader, `.pptx`, and `.eml` parse in a worker thread during a refresh, so one corrupt or hostile file cannot hang or crash the run. A `Promise.race` deadline cannot stop a synchronous parse; terminating the worker can.
+`kordoc` (PDF, HWP/HWPX, DOCX, images), the spreadsheet and CSV readers, `.pptx`, `.eml`, and HTML parse in a worker thread during a refresh, so one corrupt or hostile file cannot hang or crash the run. A `Promise.race` deadline cannot stop a synchronous parse; terminating the worker can.
 
 | `parserOptions` key | Default | Effect |
 | --- | --- | --- |

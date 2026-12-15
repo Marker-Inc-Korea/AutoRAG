@@ -3,6 +3,7 @@ import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
 import { AudioTranscriptionParser, type AudioTranscriptionParserOptions } from "./audio-transcribe.ts";
 import { CsvParser } from "./csv.ts";
 import { EmlParser } from "./eml.ts";
+import { HtmlParser } from "./html.ts";
 import { ImageMetadataParser } from "./image-metadata.ts";
 import { KordocParser, type KordocParserOptions } from "./kordoc.ts";
 import { MediaMetadataParser } from "./media-metadata.ts";
@@ -70,6 +71,7 @@ export function createDefaultParserRegistry(options: DefaultParserRegistryOption
 		new CsvParser(),
 		new PptxParser(),
 		new EmlParser(),
+		new HtmlParser(),
 		...(!ocrEnabled && options.images === true ? [new ImageMetadataParser()] : []),
 		...(audioParser !== undefined ? [audioParser] : []),
 		...(options.media === true && !audioCoversAllMedia ? [new MediaMetadataParser()] : []),

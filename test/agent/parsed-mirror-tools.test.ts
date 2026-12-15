@@ -237,8 +237,22 @@ describe("rewriteMirrorGlob", () => {
 });
 
 describe("shouldPreferMirrorForRead", () => {
-	it("prefers mirror for parsed document formats (pdf, hwp, hwpx, docx, xlsx, pptx, eml)", () => {
-		for (const ext of [".pdf", ".hwp", ".hwpx", ".hml", ".docx", ".xlsx", ".xls", ".ods", ".pptx", ".eml"]) {
+	it("prefers mirror for parsed document formats (pdf, hwp, hwpx, docx, xlsx, pptx, eml, html)", () => {
+		for (const ext of [
+			".pdf",
+			".hwp",
+			".hwpx",
+			".hml",
+			".docx",
+			".xlsx",
+			".xls",
+			".ods",
+			".pptx",
+			".eml",
+			".html",
+			".htm",
+			".xhtml",
+		]) {
 			expect(shouldPreferMirrorForRead(`/docs/sample${ext}`)).toBe(true);
 		}
 	});
