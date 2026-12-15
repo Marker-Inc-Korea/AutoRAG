@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { XMLParser } from "fast-xml-parser";
 import { parse as kordocParse } from "kordoc";
 import { ParseError } from "./errors.ts";
 import { alignPages, isGfmTableHeader, isGfmTableRow, type PageMode } from "./pages.ts";
 import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
+import { readZipXmlFiles } from "./xml-text.ts";
 
 function installedKordocVersion(): string {
 	try {
@@ -29,6 +31,7 @@ export type KordocOcrProvider = (
 ) => Promise<string>;
 
 export interface KordocWarning {
+	readonly page?: number;
 	readonly code?: string;
 	readonly message: string;
 }
@@ -98,7 +101,7 @@ const defaultParse: KordocParseFn = async (bytes, options) => {
 
 export class KordocParser extends Parser {
 	readonly name = "kordoc";
-	readonly version = `${KORDOC_VERSION}+pages2`;
+	readonly version = `${KORDOC_VERSION}+pages3`;
 	readonly extensions: readonly string[];
 
 	readonly #parse: KordocParseFn;
@@ -135,7 +138,7 @@ export class KordocParser extends Parser {
 			...(warning.code === undefined ? {} : { reason: warning.code }),
 		}));
 
-		const pages = kordocPages(result);
+		const pages = await kordocPages(result, input.bytes);
 		return {
 			markdown: result.markdown,
 			metadata: { parser: this.name, format: result.fileType ?? "unknown" },
@@ -199,9 +202,69 @@ function findMarkdownTables(markdown: string): MarkdownTableSpan[] {
 	return tables;
 }
 
+async function singlePageHwpxTableOverflows(bytes: Uint8Array): Promise<boolean> {
+	try {
+		const [section] = await readZipXmlFiles(bytes, /^Contents\/section\d+\.xml$/i, { maxFiles: 1 });
+		if (!section) return false;
+		let paper = 0;
+		let height = 0;
+		let tables = 0;
+		let splittable = false;
+		const parser = new XMLParser({
+			processEntities: false,
+			ignoreAttributes: false,
+			removeNSPrefix: true,
+			updateTag(tag, path, attrs) {
+				if (tag !== "pagePr" && tag !== "tbl" && tag !== "sz") return tag;
+				const localPath = String(path)
+					.split(".")
+					.map((part) => part.slice(part.lastIndexOf(":") + 1))
+					.join(".");
+				if (localPath === "sec.p.run.secPr.pagePr") {
+					const width = Number(attrs["@_width"]);
+					const length = Number(attrs["@_height"]);
+					if (width > 0 && length > 0) paper = Math.max(width, length);
+				} else if (localPath === "sec.p.run.tbl") {
+					tables++;
+					splittable = attrs["@_pageBreak"] === "CELL" || attrs["@_pageBreak"] === "TABLE";
+				} else if (localPath === "sec.p.run.tbl.sz" && attrs["@_heightRelTo"] === "ABSOLUTE") {
+					height = Number(attrs["@_height"]);
+				}
+				return tag;
+			},
+		});
+		parser.parse(section.xml);
+		return tables === 1 && splittable && paper > 0 && Number.isFinite(height) && height > paper;
+	} catch {
+		return false;
+	}
+}
+
+async function uncertainHancomPage(result: KordocParseSuccess, bytes: Uint8Array): Promise<number | undefined> {
+	if (result.fileType !== "hwp" && result.fileType !== "hwpx") return undefined;
+	let first: number | undefined;
+	for (const { code, page } of result.warnings ?? []) {
+		if (code === "PAGE_BOUNDARY_APPROXIMATE" && page !== undefined && Number.isSafeInteger(page) && page > 0) {
+			first = Math.min(first ?? page, page);
+		}
+	}
+	if (first !== undefined) return first;
+	if (
+		result.fileType === "hwpx" &&
+		result.metadata?.pageCount === 1 &&
+		result.pages?.length === 1 &&
+		findMarkdownTables(result.pages[0].markdown).length === 1 &&
+		(await singlePageHwpxTableOverflows(bytes))
+	) {
+		return 1;
+	}
+	return undefined;
+}
+
 function sanitizeHancomLayoutPages(
 	pages: readonly KordocPageMarkdown[],
 	pageCount: number | undefined,
+	uncertainFrom: number | undefined,
 ): KordocPageMarkdown[] {
 	const sanitized: KordocPageMarkdown[] = [];
 	for (const [index, page] of pages.entries()) {
@@ -210,6 +273,15 @@ function sanitizeHancomLayoutPages(
 				? (pages[index + 1]?.pageNumber ?? page.pageNumber + 1)
 				: Math.max(pageCount ?? page.pageNumber, page.pageNumber) + 1;
 		const tables = findMarkdownTables(page.markdown);
+		if (uncertainFrom !== undefined && page.pageNumber >= uncertainFrom) {
+			if (page.pageNumber === uncertainFrom && tables.length > 0) {
+				sanitized.push({
+					pageNumber: page.pageNumber,
+					markdown: page.markdown.split("\n").slice(0, tables[0].startLine).join("\n"),
+				});
+			}
+			break;
+		}
 		if (tables.length === 0) {
 			sanitized.push(page);
 			continue;
@@ -242,12 +314,12 @@ function sanitizeHancomLayoutPages(
 	return sanitized;
 }
 
-function kordocPages(result: KordocParseSuccess): ParseOutput["pages"] {
+async function kordocPages(result: KordocParseSuccess, bytes: Uint8Array): Promise<ParseOutput["pages"]> {
 	const mode = result.metadata?.pageMode;
 	if (result.pages === undefined || mode === undefined || !PAGE_MODES.has(mode)) return undefined;
 	const rawPages =
 		mode === "layout" && result.fileType !== undefined && HANCOM_LAYOUT_FORMATS.has(result.fileType)
-			? sanitizeHancomLayoutPages(result.pages, result.metadata?.pageCount)
+			? sanitizeHancomLayoutPages(result.pages, result.metadata?.pageCount, await uncertainHancomPage(result, bytes))
 			: result.pages;
 	return alignPages(
 		result.markdown.normalize("NFC"),
