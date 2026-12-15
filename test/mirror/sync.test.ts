@@ -20,6 +20,7 @@ import {
 	type ParsedMirrorSyncOptions,
 	type ParsedMirrorSyncResult,
 	parsedMirrorRoot,
+	resolveDefaultParseConcurrency,
 	syncParsedMirrors,
 } from "../../src/mirror/index.ts";
 import {
@@ -1473,5 +1474,49 @@ describe("unreadable empty-body documents", () => {
 		expect(loadMirrorIndex(root).entries["/docs/mixed.pdf"]).toBeDefined();
 		expect(diagnosticsWith(result, "needs-ocr")).toEqual([]);
 		expect(diagnosticsWith(result, "parser-warning")).toEqual([{ ...needsOcrDiagnostic, source: "/docs/mixed.pdf" }]);
+	});
+});
+
+describe("syncParsedMirrors parseConcurrency", () => {
+	it("sizes default parse concurrency safely by RAM and CPU cores", () => {
+		const GIB = 1024 ** 3;
+		expect(resolveDefaultParseConcurrency(8 * GIB, 8)).toBe(1);
+		expect(resolveDefaultParseConcurrency(16 * GIB, 4)).toBe(1);
+		expect(resolveDefaultParseConcurrency(16 * GIB, 8)).toBe(2);
+		expect(resolveDefaultParseConcurrency(24 * GIB, 6)).toBe(2);
+		expect(resolveDefaultParseConcurrency(32 * GIB, 12)).toBe(3);
+	});
+
+	it("overlaps local file parses up to parseConcurrency while preserving deterministic order", async () => {
+		for (const name of ["a.txt", "b.txt", "c.txt", "d.txt"]) {
+			writeFileSync(join(source, name), `body ${name}\n`);
+		}
+		let active = 0;
+		let maxActive = 0;
+		class SlowParser extends Parser {
+			readonly name = "slow";
+			readonly version = "1";
+			readonly extensions = [".txt"];
+			async parse(input: ParseInput): Promise<ParseOutput> {
+				active += 1;
+				maxActive = Math.max(maxActive, active);
+				await new Promise((resolve) => setTimeout(resolve, 40));
+				active -= 1;
+				return { markdown: new TextDecoder().decode(input.bytes) };
+			}
+		}
+		const seenProgress: string[] = [];
+		const result = await syncParsedMirrors({
+			root,
+			searchPaths: [source],
+			registry: new ParserRegistry([new SlowParser()]),
+			parseConcurrency: 2,
+			onProgress: (p) => {
+				if (p.currentVirtualPath) seenProgress.push(p.currentVirtualPath);
+			},
+		});
+		expect(result).toMatchObject({ scanned: 4, written: 4, skipped: 0 });
+		expect(maxActive).toBe(2);
+		expect(seenProgress).toEqual(["/docs/a.txt", "/docs/b.txt", "/docs/c.txt", "/docs/d.txt"]);
 	});
 });

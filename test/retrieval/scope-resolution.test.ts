@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as scopeModule from "../../src/retrieval/scope.js";
 
@@ -75,5 +78,44 @@ describe("retrieval scope resolution", () => {
 		];
 
 		expect(resolveScope("/srv/repo/docs/guide.md", bindings, "darwin")).toBe("/docs/guide.md");
+	});
+
+	it("matches a virtual scope written in a different Unicode normalization form than the indexed path", () => {
+		const indexed = "/docs/보고서/2025/결산.pdf".normalize("NFD");
+		const matches = (scopeModule as Record<string, unknown>).matchesVirtualPathScope as (
+			path: string,
+			scope: string | undefined,
+		) => boolean;
+
+		expect(matches(indexed, "/docs/보고서".normalize("NFC"))).toBe(true);
+		expect(matches(indexed, "/docs/보고서/**".normalize("NFC"))).toBe(true);
+		expect(matches(indexed.normalize("NFC"), "/docs/보고서".normalize("NFD"))).toBe(true);
+		expect(matches(indexed, "/docs/보고서2".normalize("NFC"))).toBe(false);
+	});
+
+	it("maps a physical scope typed in NFC under a root recorded in NFD", () => {
+		const resolveScope = resolver();
+		const bindings = [{ virtualPrefix: "/docs", physicalRoots: ["/nonexistent-autorag/자료".normalize("NFD")] }];
+
+		expect(resolveScope("/nonexistent-autorag/자료/2025".normalize("NFC"), bindings, "linux")).toBe("/docs/2025");
+	});
+
+	it("maps an existing folder stored in NFD when the physical scope is typed in NFC", () => {
+		const resolveScope = resolver();
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "autorag-scope-nfd-")));
+		try {
+			mkdirSync(join(root, "보고서".normalize("NFD")));
+			const bindings = [{ virtualPrefix: "/docs", physicalRoots: [root] }];
+			const matches = (scopeModule as Record<string, unknown>).matchesVirtualPathScope as (
+				path: string,
+				scope: string | undefined,
+			) => boolean;
+
+			const scope = resolveScope(join(root, "보고서".normalize("NFC")), bindings);
+
+			expect(matches(`/docs/${"보고서".normalize("NFD")}/a.pdf`, scope)).toBe(true);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });

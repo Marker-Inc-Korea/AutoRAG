@@ -51,6 +51,13 @@ describe("pii redactor", () => {
 			},
 		);
 		expect(text).toBe("mail [EMAIL] card [CARD] other 4111-1111-1111-1112 ip [IP_ADDR]");
+		expect(redactText("mc 5500-0000-0000-0004 amex 3782 822463 10005 kr 9410-1234-5678-9010").text).toBe(
+			"mc [CARD] amex [CARD] kr [CARD]",
+		);
+		const discordPath =
+			"/Users/jeffrey/.autorag/attachments/discord/nomadamas/Discord Desktop Guild 1512354544628011068/뉴진스";
+		expect(redactText(discordPath).text).toBe(discordPath);
+		expect(redactText("mtime 1795440641320").text).toBe("mtime 1795440641320");
 	});
 
 	it("redacts API keys, bearer tokens, IBANs and bank account hints", () => {
