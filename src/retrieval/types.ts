@@ -50,6 +50,7 @@ export interface RetrievalOptions {
 export interface RetrievalMethod {
 	describe(): RetrievalMethodDescriptor;
 	retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]>;
+	normalizeScope?(scope: string | undefined): string | undefined;
 }
 
 export type RetrievalDiagnosticCode =

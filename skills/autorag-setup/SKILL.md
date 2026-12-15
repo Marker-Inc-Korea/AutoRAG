@@ -476,7 +476,7 @@ setup. Configure datasources directly in trusted config, wizard-style:
 Datasource skills belong in trusted config. Builtin
 template names are `kakao`, `imessage`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
 `clawgallery`, `notion`, `github`, `github-gist`,
-`mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, and `wombat`. Config keys may be connection
+`mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, `wombat`, and `bookmarks`. Config keys may be connection
 aliases with `"type": "<template>"`. Unknown names are skipped with an
 `unknown-datasource-skill` warning; they do not fail config resolution.
 `scope` narrows a query to a sub-path as ordinary filtering. Tags are descriptive metadata only, not search filters. MCP `datasourceIds` selects configured connections before retrieval; discover their IDs with `autorag.datasources.list`.
@@ -489,7 +489,8 @@ aliases with `"type": "<template>"`. Unknown names are skipped with an
     "mailcrawl": { "instanceId": "personal", "connector": { "account": "personal", "mailbox": "INBOX", "binaryPath": "mailcrawl" } },
     "wombat": { "connector": { "binaryPath": "wombat", "agents": ["codex", "claude-code"] } },
     "obsidian": { "connector": { "vaultPath": "/path/to/vault" } },
-    "rss": { "connector": { "feeds": [{ "url": "https://example.com/feed.xml" }] } }
+    "rss": { "connector": { "feeds": [{ "url": "https://example.com/feed.xml" }] } },
+    "bookmarks": { "connector": { "browsers": ["chrome", "arc", "brave", "edge"] } }
   }
 }
 ```
