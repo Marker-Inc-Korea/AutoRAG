@@ -84,15 +84,6 @@ License: MIT
 xlsx@0.20.3
 License: Apache-2.0
 
-Bundled Windows binaries (vendor/everything, extracted only on Windows):
-Everything 1.4.1.1032 portable (voidtools, David Carpenter)
-License: MIT (closed source); includes PCRE (BSD-3-Clause)
-licenses/everything-MIT-and-PCRE-BSD.txt
-
-ES 1.1.0.38 command-line interface (voidtools)
-License: MIT
-licenses/es-MIT.txt
-
 Ported secret-detection rule patterns (src/privacy/redact.ts):
 Gitleaks (https://github.com/gitleaks/gitleaks, Zachary Rice and Gitleaks contributors)
 License: MIT
