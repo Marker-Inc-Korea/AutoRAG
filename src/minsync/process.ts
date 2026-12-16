@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { addAbortListener } from "node:events";
+import { cpus, constants as osConstants, setPriority, totalmem } from "node:os";
 import { abortReason } from "../process/abort-reason.ts";
 import { trackLiveChild, untrackLiveChild } from "../process/lifecycle.ts";
 import { portableSpawnCommand } from "../process/portable-spawn.ts";
@@ -14,6 +15,16 @@ export interface ProcessResult {
 }
 
 const TERMINATE_GRACE_MS = 5_000;
+const LOW_SPEC_RAM_BYTES = 8 * 1024 ** 3;
+
+function buildMinSyncEnv(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv | undefined {
+	const base = env ?? process.env;
+	if (base.LANCE_CPU_THREADS !== undefined) return env;
+	if (cpus().length <= 4 || totalmem() <= LOW_SPEC_RAM_BYTES) {
+		return { ...base, LANCE_CPU_THREADS: "1" };
+	}
+	return env;
+}
 
 export function spawnProcess(
 	command: string,
@@ -34,12 +45,19 @@ export function spawnProcess(
 		}
 		const portable = portableSpawnCommand(command, args);
 		const posix = process.platform !== "win32";
+		const env = buildMinSyncEnv(options.env);
 		const child = spawn(portable.command, [...portable.args], {
 			cwd,
-			...(options.env === undefined ? {} : { env: options.env }),
+			...(env === undefined ? {} : { env }),
 			detached: posix,
 			stdio: ["ignore", "pipe", "pipe"],
+			windowsHide: true,
 		});
+		if (child.pid !== undefined) {
+			try {
+				setPriority(child.pid, osConstants.priority.PRIORITY_BELOW_NORMAL);
+			} catch {}
+		}
 		trackLiveChild(child);
 		let stdout = "";
 		let stderr = "";
