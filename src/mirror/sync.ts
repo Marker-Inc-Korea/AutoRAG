@@ -626,6 +626,13 @@ async function syncWithRegistry(
 				.filter((decision) => decision.action === "process" || decision.action === "retry")
 				.map((decision) => decision.key),
 		);
+		if (options.force === true || options.retrySkipped === true) {
+			for (const entry of current) {
+				if (!omitted.has(entry.virtualPath) && previous.skipped?.[entry.virtualPath]?.reason === "needs-ocr") {
+					pending.add(mirrorStageKey(entry.virtualPath));
+				}
+			}
+		}
 		const deferred = new Map(
 			plan.decisions.filter((decision) => decision.deferred === true).map((decision) => [decision.key, decision]),
 		);
