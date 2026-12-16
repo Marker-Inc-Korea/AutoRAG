@@ -1005,7 +1005,7 @@ async function syncWithRegistry(
 								continue;
 							}
 							try {
-								writePagesSidecar(outputPath, markdown, parsed.pages);
+								writePagesSidecar(outputPath, markdown, parsed.pages, parsed.outline);
 							} catch (error) {
 								diagnostics.push({
 									code: "mirror-write-failed",

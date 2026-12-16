@@ -32,10 +32,11 @@ import {
 	minSyncVisualDocumentPath,
 	minSyncWorkspaceRoot,
 } from "../minsync/paths.ts";
-import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
+import { readOutlineSidecar, readPagesSidecar } from "../mirror/pages-sidecar.ts";
 import { parsedOutputPath, parsedVisualOutputPath } from "../mirror/paths.ts";
 import { type ParsedPages, pageRange } from "../parser/pages.ts";
 import { buildSectionIndex, type SectionIndex, sectionAt } from "../parser/sections.ts";
+import type { OutlineEntry } from "../parser/types.ts";
 import { pathEnvValue } from "../process/path-env.ts";
 import { describeLocation } from "../retrieval/chunk-location.ts";
 import type { EvidenceLedger } from "./evidence-ledger.ts";
@@ -43,11 +44,13 @@ import type { SearchDocumentRetrievalTraceResult } from "./search-documents.ts";
 import {
 	DEFAULT_VIDEO_FRAMES,
 	DEFAULT_VIDEO_SECONDS,
+	detectSceneFrameTimes,
 	extractVideoFrames,
 	FINE_FRAME_GAP_SECONDS,
 	formatVideoTime,
 	isAudioPath,
 	isVideoPath,
+	MAX_SCENE_VIDEO_SECONDS,
 	MAX_VIDEO_FRAMES,
 	MAX_VIDEO_SECONDS,
 	parseTimeSpec,
@@ -70,6 +73,8 @@ const PARSED_DOCUMENT_READ_EXTENSIONS = new Set([
 	".ods",
 	".pptx",
 	".eml",
+	".ics",
+	".ipynb",
 ]);
 
 const DEFAULT_GREP_LIMIT = 100;
@@ -127,6 +132,9 @@ export interface ParsedMirrorMapper {
 	toMirrorTarget(requestedPath: string | undefined, cwd?: string): MirrorTarget | undefined;
 	toSourcePath(mirrorFilePath: string): MirrorSourceResolution | undefined;
 	locateLine(mirrorFilePath: string, lineNumber: number, lineEnd?: number): MirrorLineLocation | undefined;
+	getOutline(
+		mirrorFilePath: string,
+	): { readonly entries: readonly OutlineEntry[]; readonly lineCount: number } | undefined;
 	isUnderCloudRoot(sourcePath: string): Promise<boolean>;
 }
 
@@ -229,6 +237,7 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		readonly mtimeMs: number;
 		readonly lines: readonly string[];
 		readonly pages: ParsedPages | undefined;
+		readonly outline: readonly OutlineEntry[] | undefined;
 		readonly sections: SectionIndex;
 	}
 	const docCache = new Map<string, CachedMirrorDoc>();
@@ -359,11 +368,39 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		}
 		const resolved = toSourcePath(mirrorFilePath);
 		const pages = resolved !== undefined ? readPagesSidecar(resolved.pagesMirrorPath, markdown) : undefined;
+		const outline = resolved !== undefined ? readOutlineSidecar(resolved.pagesMirrorPath, markdown) : undefined;
 		const lines = markdown.split("\n");
-		const entry: CachedMirrorDoc = { mtimeMs, lines, pages, sections: buildSectionIndex(lines) };
+		const entry: CachedMirrorDoc = { mtimeMs, lines, pages, outline, sections: buildSectionIndex(lines) };
 		if (docCache.size > 256) docCache.clear();
 		docCache.set(mirrorFilePath, entry);
 		return entry;
+	};
+
+	const getOutline = (
+		mirrorFilePath: string,
+	): { readonly entries: readonly OutlineEntry[]; readonly lineCount: number } | undefined => {
+		const doc = loadMirrorDoc(mirrorFilePath);
+		if (doc === undefined) return undefined;
+		if (doc.outline !== undefined && doc.outline.length > 0) {
+			return { entries: doc.outline, lineCount: doc.lines.length };
+		}
+		if (doc.sections.headingLines.length === 0) return undefined;
+		const entries: OutlineEntry[] = [];
+		for (let index = 0; index < doc.sections.headingLines.length; index++) {
+			const lineIndex = doc.sections.headingLines[index] as number;
+			const rawLine = (doc.lines[lineIndex] ?? "").trim();
+			const hashMatch = /^(#{1,6})\s+/u.exec(rawLine);
+			const level = hashMatch?.[1]?.length ?? 1;
+			const lineStart = lineIndex + 1;
+			const page = doc.pages?.mode === "layout" ? pageRange(doc.pages, lineStart, lineStart)?.pageStart : undefined;
+			entries.push({
+				level,
+				text: doc.sections.labels[index] as string,
+				...(page !== undefined ? { pageNumber: page } : {}),
+				lineStart,
+			});
+		}
+		return entries.length > 0 ? { entries, lineCount: doc.lines.length } : undefined;
 	};
 
 	const locateLine = (
@@ -405,6 +442,7 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		toMirrorTarget,
 		toSourcePath,
 		locateLine,
+		getOutline,
 		isUnderCloudRoot,
 	};
 }
@@ -1014,6 +1052,12 @@ const readSchema = Type.Object({
 	path: Type.String({ description: "Path to the file to read (relative or absolute)" }),
 	offset: Type.Optional(Type.Number({ description: "Line number to start reading from (1-indexed)" })),
 	limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read" })),
+	outline: Type.Optional(
+		Type.Boolean({
+			description:
+				"Documents only: when true, return the document's table of contents / heading outline with page numbers and L# line offsets instead of body text. Useful for jumping straight to a chapter or section in long PDFs, manuals, books, or 10-Ks.",
+		}),
+	),
 	start: Type.Optional(
 		Type.Union([Type.Number(), Type.String()], {
 			description:
@@ -1022,12 +1066,24 @@ const readSchema = Type.Object({
 	),
 	duration: Type.Optional(
 		Type.Number({
-			description: `Video files only: how many seconds to look at from start (default ${DEFAULT_VIDEO_SECONDS}, at most ${MAX_VIDEO_SECONDS}).`,
+			description: `Video files only: how many seconds to look at from start (default ${DEFAULT_VIDEO_SECONDS}, at most ${MAX_VIDEO_SECONDS} in uniform mode or ${MAX_SCENE_VIDEO_SECONDS} in scene mode).`,
 		}),
 	),
 	frames: Type.Optional(
 		Type.Number({
-			description: `Video files only: how many still frames to take, evenly spread over the range (default ${DEFAULT_VIDEO_FRAMES}, at most ${MAX_VIDEO_FRAMES}). Use fewer for a quick look, more to catch a short event.`,
+			description: `Video files only: how many still frames to take over the range (default ${DEFAULT_VIDEO_FRAMES}, at most ${MAX_VIDEO_FRAMES}). Use fewer for a quick look, more to catch a short event.`,
+		}),
+	),
+	mode: Type.Optional(
+		Type.Union([Type.Literal("uniform"), Type.Literal("scene")], {
+			description:
+				'Video files only: "uniform" (default) takes evenly spaced frames; "scene" detects visual scene or slide transitions across up to 600 s so slide decks, screen recordings, and long videos can be scanned without missing cuts.',
+		}),
+	),
+	highRes: Type.Optional(
+		Type.Boolean({
+			description:
+				"Video files only: when true, extract frames at higher resolution (up to 1280px edge instead of 768px) to read small equations, tables, code, or dense slide text.",
 		}),
 	),
 });
@@ -1095,9 +1151,55 @@ async function readAudioNote(
 	);
 }
 
+const MAX_OUTLINE_LINES = 200;
+const OUTLINE_HINT_MIN_LINES = 150;
+
+function formatSourceFileMeta(sourcePath: string): string | undefined {
+	try {
+		const st = statSync(sourcePath);
+		if (!st.isFile()) return undefined;
+		const iso = new Date(st.mtimeMs).toISOString().slice(0, 16).replace("T", " ");
+		return `modified=${iso} UTC, size=${formatSize(st.size)}`;
+	} catch {
+		return undefined;
+	}
+}
+
+function hasAudioTranscriptMirror(mirrorPath: string): boolean {
+	try {
+		const text = readFileSync(mirrorPath, "utf8").trim();
+		if (text.length === 0) return false;
+		if (/^# [^\n]+\n\nAudio file \(Format: [^)]+\)\.$/u.test(text)) return false;
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function formatOutlineLines(entries: readonly OutlineEntry[]): string {
+	const capped = entries.slice(0, MAX_OUTLINE_LINES);
+	const lines = capped.map((entry) => {
+		const indent = "  ".repeat(Math.max(0, entry.level - 1));
+		const loc: string[] = [];
+		if (entry.pageNumber !== undefined) loc.push(`p.${entry.pageNumber}`);
+		if (entry.lineStart !== undefined) loc.push(`L${entry.lineStart}`);
+		return `${indent}- ${entry.text}${loc.length > 0 ? ` (${loc.join(", ")})` : ""}`;
+	});
+	if (entries.length > MAX_OUTLINE_LINES) {
+		lines.push(`… (${entries.length - MAX_OUTLINE_LINES} more entries omitted)`);
+	}
+	return lines.join("\n");
+}
+
 async function readVideoRange(
 	abs: string,
-	params: { readonly start?: unknown; readonly duration?: unknown; readonly frames?: unknown },
+	params: {
+		readonly start?: unknown;
+		readonly duration?: unknown;
+		readonly frames?: unknown;
+		readonly mode?: unknown;
+		readonly highRes?: unknown;
+	},
 	ledger: EvidenceLedger | undefined,
 	ctx: unknown,
 	signal: AbortSignal | undefined,
@@ -1125,6 +1227,8 @@ async function readVideoRange(
 	const duration =
 		typeof requestedDuration === "number" && Number.isFinite(requestedDuration) ? requestedDuration : undefined;
 	const frames = typeof requestedFrames === "number" && Number.isFinite(requestedFrames) ? requestedFrames : undefined;
+	const mode = params.mode === "scene" ? "scene" : "uniform";
+	const highRes = params.highRes === true;
 	if (!ffmpegAvailable())
 		return textResult(`Cannot show ${name}: ffmpeg and ffprobe are not installed or not on PATH.`);
 	let total: number;
@@ -1135,14 +1239,17 @@ async function readVideoRange(
 			`Could not read ${name} as a video, so no frames can be shown. The file may be damaged or not a video.`,
 		);
 	}
-	const plan = planFrameTimes({ start, duration, frames, total });
+	const plan =
+		mode === "scene"
+			? await detectSceneFrameTimes(abs, { start, duration, frames, total }, signal)
+			: planFrameTimes({ start, duration, frames, total });
 	if (plan === undefined)
 		return textResult(
 			`start ${clock(start)} is past the end of ${name}, which is only ${clock(total)} long. Pick a start before ${clock(total)}.`,
 		);
 	let shots: Awaited<ReturnType<typeof extractVideoFrames>>;
 	try {
-		shots = await extractVideoFrames(abs, plan.times, signal);
+		shots = await extractVideoFrames(abs, plan.times, signal, { highRes });
 	} catch {
 		return textResult(`Could not decode frames of ${name} between ${clock(plan.start)} and ${clock(plan.end)}.`);
 	}
@@ -1150,7 +1257,9 @@ async function readVideoRange(
 	const at = (seconds: number): string => formatVideoTime(seconds, fine);
 	const span = `${at(plan.start)}–${at(plan.end)}`;
 	const times = shots.map((shot) => at(shot.time)).join(", ");
-	const summary = `Video file: ${name}, ${span} of ${clock(total)}: ${shots.length} frame${shots.length === 1 ? "" : "s"} viewed at ${times}`;
+	const modeNote = mode === "scene" ? ", scene-change keyframes" : "";
+	const resNote = highRes ? ", high-res" : "";
+	const summary = `Video file: ${name}, ${span} of ${clock(total)}: ${shots.length} frame${shots.length === 1 ? "" : "s"} viewed at ${times}${modeNote}${resNote}`;
 	const evidenceId = ledger?.register({
 		method: "read",
 		source: abs,
@@ -1161,7 +1270,7 @@ async function readVideoRange(
 	});
 	const gap = (plan.end - plan.start) / shots.length;
 	const gapLabel = String(gap >= 10 ? Math.round(gap) : Math.round(gap * 10) / 10);
-	const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}${summary}. Still frames only, about ${gapLabel} s apart: motion between them and any sound are not shown, and an event shorter than the gap can be missed, so these frames alone do not show that something is absent. Use start/duration/frames to look at another range or more closely.]`;
+	const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}${summary}. Still frames only, about ${gapLabel} s apart: motion between them and any sound are not shown, and an event shorter than the gap can be missed, so these frames alone do not show that something is absent. Use start/duration/frames/mode/highRes to look at another range or more closely.]`;
 	const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
 		{ type: "text", text: header },
 	];
@@ -1300,12 +1409,60 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 				}
 				const cwd = ctx?.cwd || options.workspaceRoot;
 				const abs = resolveUserPath(params.path, cwd);
-				if (isVideoPath(abs) && isRegularFile(abs)) return readVideoRange(abs, params, options.ledger, ctx, signal);
-				if (isAudioPath(abs) && isRegularFile(abs)) return readAudioNote(abs, params, options.ledger, signal);
 				const mapping = mapper.toMirrorFile(abs);
+				if (params.outline === true) {
+					if (mapping !== undefined) {
+						const outlineInfo = mapper.getOutline(mapping.mirrorPath);
+						if (outlineInfo !== undefined && outlineInfo.entries.length > 0) {
+							const body = formatOutlineLines(outlineInfo.entries);
+							const fileMeta = formatSourceFileMeta(mapping.sourcePath);
+							const evidenceId = options.ledger?.register({
+								method: "read",
+								source: mapping.sourcePath,
+								content: body,
+								lineNumber: 1,
+								lineEnd: outlineInfo.lineCount,
+							});
+							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Outline of ${mapping.sourcePath} (${outlineInfo.entries.length} entries, ${outlineInfo.lineCount} lines${fileMeta !== undefined ? `, ${fileMeta}` : ""}) — use read(path, offset=L#) to open a section]`;
+							return textResult(`${header}\n${body}`);
+						}
+					}
+					if (isRegularFile(abs)) {
+						try {
+							const rawLines = readFileSync(abs, "utf8").split("\n");
+							const sections = buildSectionIndex(rawLines);
+							if (sections.headingLines.length > 0) {
+								const entries: OutlineEntry[] = sections.headingLines.map((lineIndex, idx) => {
+									const hashMatch = /^(#{1,6})\s+/u.exec((rawLines[lineIndex] ?? "").trim());
+									return {
+										level: hashMatch?.[1]?.length ?? 1,
+										text: sections.labels[idx] as string,
+										lineStart: lineIndex + 1,
+									};
+								});
+								const body = formatOutlineLines(entries);
+								const fileMeta = formatSourceFileMeta(abs);
+								return textResult(
+									`[Outline of ${abs} (${entries.length} entries, ${rawLines.length} lines${fileMeta !== undefined ? `, ${fileMeta}` : ""}) — use read(path, offset=L#) to open a section]\n${body}`,
+								);
+							}
+						} catch {}
+					}
+					return textResult(
+						`No outline or headings found for ${abs}. Use read(path, offset=1) or grep to inspect it.`,
+					);
+				}
+				if (isVideoPath(abs) && isRegularFile(abs)) return readVideoRange(abs, params, options.ledger, ctx, signal);
+				if (isAudioPath(abs) && isRegularFile(abs)) {
+					if (mapping === undefined || !hasAudioTranscriptMirror(mapping.mirrorPath)) {
+						return readAudioNote(abs, params, options.ledger, signal);
+					}
+				}
 				if (mapping !== undefined) {
 					const preferMirror =
-						shouldPreferMirrorForRead(mapping.sourcePath) || (await mapper.isUnderCloudRoot(mapping.sourcePath));
+						shouldPreferMirrorForRead(mapping.sourcePath) ||
+						(isAudioPath(mapping.sourcePath) && hasAudioTranscriptMirror(mapping.mirrorPath)) ||
+						(await mapper.isUnderCloudRoot(mapping.sourcePath));
 					if (preferMirror) {
 						const mirrorResult = await baseRead.execute(
 							toolCallId,
@@ -1341,12 +1498,19 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 								...(loc?.pageStart !== undefined ? { pageStart: loc.pageStart, pageEnd: loc.pageEnd } : {}),
 								...(loc?.section !== undefined ? { section: loc.section } : {}),
 							});
+							const fileMeta = formatSourceFileMeta(mapping.sourcePath);
+							const metaParts = [locLabel, fileMeta].filter((part): part is string => part !== undefined);
+							const outlineInfo = startLine === 1 ? mapper.getOutline(mapping.mirrorPath) : undefined;
+							const outlineNote =
+								outlineInfo !== undefined && outlineInfo.lineCount >= OUTLINE_HINT_MIN_LINES
+									? ` · outline available (${outlineInfo.entries.length} entries; call read with outline=true)`
+									: "";
 							const staleNote = mapping.stale ? " — warning: source modified after last refresh" : "";
 							const visualNote =
 								mapping.visualMirrorPath !== undefined
 									? ` · visual extraction mirror available: ${mapping.visualMirrorPath}`
 									: "";
-							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed mirror of ${mapping.sourcePath}${locLabel !== undefined ? ` (${locLabel})` : ""}${staleNote}${visualNote}]`;
+							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed mirror of ${mapping.sourcePath}${metaParts.length > 0 ? ` (${metaParts.join("; ")})` : ""}${outlineNote}${staleNote}${visualNote}]`;
 							const combinedText = `${header}\n${textBlock.text}`;
 							return {
 								...mirrorResult,
