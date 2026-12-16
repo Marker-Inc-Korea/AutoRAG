@@ -21,7 +21,7 @@ function buildMinSyncEnv(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv 
 	const base = env ?? process.env;
 	if (base.LANCE_CPU_THREADS !== undefined) return env;
 	if (cpus().length <= 4 || totalmem() <= LOW_SPEC_RAM_BYTES) {
-		return { ...base, LANCE_CPU_THREADS: "1" };
+		return { ...base, LANCE_CPU_THREADS: "2" };
 	}
 	return env;
 }
