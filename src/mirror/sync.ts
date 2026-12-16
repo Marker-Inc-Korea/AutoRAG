@@ -24,8 +24,9 @@ import { MinSyncStageSession } from "../minsync/stage.ts";
 import { createDefaultParserRegistry, type DefaultParserRegistryOptions } from "../parser/defaults.ts";
 import { ParseError, ParseIsolationError } from "../parser/errors.ts";
 import {
-	ISOLATED_PARSER_NAMES,
+	findDefaultParseWorkerUrl,
 	IsolatedParseRunner,
+	isolatedParserNames,
 	validateIsolationOptions,
 	workerParserOptions,
 } from "../parser/isolated.ts";
@@ -41,7 +42,7 @@ import { writeFileAtomic } from "./atomic-write.ts";
 import { CloudGate } from "./cloud.ts";
 import { type CloudFingerprint, loadCloudFingerprints, saveCloudFingerprints } from "./cloud-fingerprints.ts";
 import {
-	loadMirrorIndex,
+	loadMirrorIndexAsync,
 	mirrorIndexFromStage,
 	mirrorStageKey,
 	type ParsedMirrorIndex,
@@ -301,18 +302,20 @@ export async function syncParsedMirrors(options: ParsedMirrorSyncOptions): Promi
 	const effectiveOptions: ParsedMirrorSyncOptions =
 		resolvedParserOptions === options.parserOptions ? options : { ...options, parserOptions: resolvedParserOptions };
 	const registry = effectiveOptions.registry ?? createDefaultParserRegistry(effectiveOptions.parserOptions);
-	const workerOptions =
-		effectiveOptions.registry === undefined ? workerParserOptions(effectiveOptions.parserOptions ?? {}) : undefined;
+	const resolvedOptions = effectiveOptions.parserOptions ?? {};
+	const workerUrl = effectiveOptions.registry === undefined ? findDefaultParseWorkerUrl() : undefined;
+	const isolatedNames = isolatedParserNames(resolvedOptions);
 	const isolated =
-		workerOptions === undefined
+		workerUrl === undefined
 			? undefined
 			: new IsolatedParseRunner({
-					parserOptions: workerOptions,
+					parserOptions: workerParserOptions(resolvedOptions),
 					fileTimeoutMs: effectiveOptions.parserOptions?.fileTimeoutMs,
 					maxHeapMb: effectiveOptions.parserOptions?.maxHeapMb,
+					workerUrl,
 				});
 	try {
-		return await syncWithRegistry(effectiveOptions, registry, isolated);
+		return await syncWithRegistry(effectiveOptions, registry, isolated, isolatedNames);
 	} finally {
 		await isolated?.close();
 	}
@@ -344,9 +347,33 @@ function parseFingerprint(options: ParsedMirrorSyncOptions): string {
 		.digest("hex");
 }
 
+function outputKordocOptions(kordoc: DefaultParserRegistryOptions["kordoc"]): Record<string, unknown> | undefined {
+	if (kordoc === undefined) return undefined;
+	const { parse: _parse, ocr, ...rest } = kordoc;
+	const normalized: Record<string, unknown> = { ...rest };
+	if (ocr !== undefined) {
+		normalized.ocr = typeof ocr === "function" ? "custom" : ocr;
+	}
+	return Object.keys(normalized).length === 0 ? undefined : normalized;
+}
+
 function outputParserOptions(options: DefaultParserRegistryOptions = {}): unknown {
-	const { fileTimeoutMs: _timeout, maxHeapMb: _heap, images: _images, media: _media, ocr, ...parser } = options;
-	return { ...parser, ...(ocr === undefined ? {} : { ocr: { enabled: ocr.enabled } }) };
+	const {
+		fileTimeoutMs: _timeout,
+		maxHeapMb: _heap,
+		images: _images,
+		media: _media,
+		audio: _audio,
+		kordoc,
+		ocr,
+		...parser
+	} = options;
+	const normalizedKordoc = outputKordocOptions(kordoc);
+	return {
+		...parser,
+		...(normalizedKordoc === undefined ? {} : { kordoc: normalizedKordoc }),
+		...(ocr === undefined ? {} : { ocr: { enabled: ocr.enabled } }),
+	};
 }
 
 function retryFingerprint(options: ParsedMirrorSyncOptions, fingerprint: string): string {
@@ -449,11 +476,12 @@ async function syncWithRegistry(
 	options: ParsedMirrorSyncOptions,
 	registry: ParserRegistry,
 	isolated: IsolatedParseRunner | undefined,
+	isolatedNames: ReadonlySet<string>,
 ): Promise<ParsedMirrorSyncResult> {
 	const listing = await listCurrentFiles(options.searchPaths, supportedExtensionSet(registry), walkLimits(options));
 	const current = listing.entries;
 	const binaryPath = await resolveMinSyncBinary({ root: options.root, binaryPath: options.minSyncBinaryPath });
-	const previous = loadMirrorIndex(options.root, { minSyncBinaryPath: binaryPath });
+	const previous = await loadMirrorIndexAsync(options.root, { minSyncBinaryPath: binaryPath });
 	const diagnostics: ParsedMirrorDiagnostic[] = [...listing.diagnostics];
 	const preservedPrefixes = [...listing.unreliablePrefixes];
 	for (const unavailable of listing.unavailableRoots) {
@@ -567,10 +595,11 @@ async function syncWithRegistry(
 		diagnostic: Omit<ParsedMirrorDiagnostic, "source">,
 		reason?: ParsedMirrorSkipReason,
 	): Promise<void> => {
-		if (previous.entries[entry.virtualPath]) deleted += 1;
+		const preserveExistingMirror = diagnostic.code === "source-read-failed";
+		if (!preserveExistingMirror && previous.entries[entry.virtualPath]) deleted += 1;
 		skipped += 1;
 		diagnostics.push({ ...diagnostic, source: entry.virtualPath });
-		removeVisualMirror(options.root, entry.virtualPath);
+		if (!preserveExistingMirror) removeVisualMirror(options.root, entry.virtualPath);
 		if (reason === "parser-skipped")
 			await session.skip(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, reason);
 		else {
@@ -580,7 +609,7 @@ async function syncWithRegistry(
 					: diagnostic.code;
 			await session.fail(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, stageError, {
 				defer: reason === "parser-failed" || reason === "source-unreadable",
-				discard_output: true,
+				discard_output: !preserveExistingMirror,
 			});
 		}
 	};
@@ -601,6 +630,13 @@ async function syncWithRegistry(
 				.filter((decision) => decision.action === "process" || decision.action === "retry")
 				.map((decision) => decision.key),
 		);
+		if (options.force === true || options.retrySkipped === true) {
+			for (const entry of current) {
+				if (!omitted.has(entry.virtualPath) && previous.skipped?.[entry.virtualPath]?.reason === "needs-ocr") {
+					pending.add(mirrorStageKey(entry.virtualPath));
+				}
+			}
+		}
 		const deferred = new Map(
 			plan.decisions.filter((decision) => decision.deferred === true).map((decision) => [decision.key, decision]),
 		);
@@ -628,7 +664,9 @@ async function syncWithRegistry(
 			1,
 			Math.floor(
 				options.parseConcurrency ??
-					(isolated === undefined && options.registry === undefined ? resolveDefaultParseConcurrency() : 1),
+					((isolated === undefined || !isolatedNames.has("kordoc")) && options.registry === undefined
+						? resolveDefaultParseConcurrency()
+						: 1),
 			),
 		);
 		let batchIndex = 0;
@@ -697,7 +735,7 @@ async function syncWithRegistry(
 					...(parser.readsBytes === false ? { sizeBytes: entry.sizeBytes } : {}),
 				};
 				parsed =
-					isolated !== undefined && ISOLATED_PARSER_NAMES.has(parser.name)
+					isolated !== undefined && isolatedNames.has(parser.name)
 						? await isolated.parse(parser.name, input, options.signal)
 						: await parser.parse(input);
 			} catch (error) {
