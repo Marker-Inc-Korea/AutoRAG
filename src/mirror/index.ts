@@ -15,7 +15,7 @@ export {
 	saveCloudFingerprints,
 } from "./cloud-fingerprints.ts";
 export type { ParsedMirrorEntry, ParsedMirrorIndex } from "./index-store.ts";
-export { emptyMirrorIndex, loadMirrorIndex } from "./index-store.ts";
+export { emptyMirrorIndex, loadMirrorIndex, loadMirrorIndexAsync } from "./index-store.ts";
 export { pagesSidecarPath, readPagesSidecar, writePagesSidecar } from "./pages-sidecar.ts";
 export type { PersistedDuplicateScanWarning } from "./paths.ts";
 export {

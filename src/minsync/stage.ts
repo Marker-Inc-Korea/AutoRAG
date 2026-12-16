@@ -815,6 +815,73 @@ export function readMinSyncStage(
 	});
 }
 
+export function readMinSyncStageAsync(
+	binaryPath: string,
+	stateDir: string,
+	cwd: string,
+	input: MinSyncStageInspectInput,
+): Promise<MinSyncStageInspectReport> {
+	const portable = portableSpawnCommand(binaryPath, ["stage", "--state-dir", stateDir]);
+	const request = JSON.stringify({
+		op: "inspect",
+		stage: input.stage,
+		source_id: input.source_id,
+		output_root: input.output_root,
+		verify: input.verify,
+	});
+	return new Promise((resolve, reject) => {
+		const child = spawn(portable.command, [...portable.args], {
+			cwd,
+			stdio: ["pipe", "pipe", "pipe"],
+			windowsHide: true,
+		});
+		trackLiveChild(child);
+		const stdoutChunks: string[] = [];
+		let stderr = "";
+		let spawnError: Error | undefined;
+		child.stdout.setEncoding("utf8");
+		child.stderr.setEncoding("utf8");
+		child.stdout.on("data", (chunk: string) => {
+			stdoutChunks.push(chunk);
+		});
+		child.stderr.on("data", (chunk: string) => {
+			stderr = (stderr + chunk).slice(-STDERR_LIMIT);
+		});
+		child.on("error", (error) => {
+			spawnError = error;
+		});
+		child.on("close", (status, signal) => {
+			untrackLiveChild(child);
+			const trimmedStderr = stderr.trim();
+			if (spawnError === undefined && signal === null && (status === 0 || status === 1)) {
+				try {
+					const answer = readInspectLine(stdoutChunks.join(""), trimmedStderr);
+					if (answer !== null) {
+						resolve(answer);
+						return;
+					}
+				} catch (error) {
+					reject(error);
+					return;
+				}
+			}
+			const failure = describeSpawnFailure({ error: spawnError, status, signal });
+			const message = isWindowsDllNotFoundExitCode(status)
+				? minSyncWindowsRuntimeMissingError(failure.message).message
+				: `${failure.message} ${EXTENDED_PROTOCOL_REQUIREMENT}`;
+			reject(
+				new MinSyncStageError(failure.code, message, {
+					op: "inspect",
+					stderr: trimmedStderr,
+					exitCode: status,
+				}),
+			);
+		});
+		child.stdin.on("error", () => {});
+		child.stdin.end(`${request}\n`);
+	});
+}
+
 function readInspectLine(stdout: string, stderr: string): MinSyncStageInspectReport | null {
 	for (const line of stdout.split("\n")) {
 		const text = line.trim();

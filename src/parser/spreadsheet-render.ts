@@ -336,9 +336,12 @@ function renderRow(
 	return splitRow(items, prefix);
 }
 
+const ITEM_SEPARATOR_TOKENS = tokenWeight(" | ");
+
 function splitRow(items: readonly Item[], prefix: (left: number, right: number) => string): string[] {
 	const [key, ...rest] = items as [Item, ...Item[]];
 	const keyHead = `${itemText(key)} | `;
+	const keyHeadTokens = tokenWeight(keyHead);
 	const budget = (item: Item, head: string) =>
 		MAX_LINE_TOKENS - tokenWeight(prefix(item.col, item.col) + head + itemLabel(item));
 	const repeatKey =
@@ -349,6 +352,7 @@ function splitRow(items: readonly Item[], prefix: (left: number, right: number) 
 		});
 	const lines: string[] = [];
 	let piece: Item[] = [];
+	let pieceBodyTokens = 0;
 	const render = (parts: Item[]) => {
 		const head = lines.length > 0 && repeatKey ? keyHead : "";
 		return prefix((parts[0] as Item).col, (parts.at(-1) as Item).col) + head + parts.map(itemText).join(" | ");
@@ -357,12 +361,25 @@ function splitRow(items: readonly Item[], prefix: (left: number, right: number) 
 		if (piece.length === 0) return;
 		lines.push(render(piece));
 		piece = [];
+		pieceBodyTokens = 0;
 	};
 	for (const item of items) {
 		const available = budget(item, repeatKey && item !== key ? keyHead : "");
+		const labelTokens = tokenWeight(itemLabel(item));
 		for (const value of splitValue(item.value, available)) {
 			const part = { ...item, value };
-			if (piece.length > 0 && estimateLineTokens(render([...piece, part])) > MAX_LINE_TOKENS) flush();
+			const partTokens = labelTokens + tokenWeight(value);
+			if (piece.length > 0) {
+				const headTokens = lines.length > 0 && repeatKey ? keyHeadTokens : 0;
+				const prefixTokens = tokenWeight(prefix((piece[0] as Item).col, part.col));
+				if (
+					Math.ceil(prefixTokens + headTokens + pieceBodyTokens + ITEM_SEPARATOR_TOKENS + partTokens) >
+					MAX_LINE_TOKENS
+				) {
+					flush();
+				}
+			}
+			pieceBodyTokens += (piece.length > 0 ? ITEM_SEPARATOR_TOKENS : 0) + partTokens;
 			piece.push(part);
 		}
 	}
