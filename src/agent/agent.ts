@@ -1315,12 +1315,14 @@ export class AutoRAGAgent {
 		// (`parserOptions.images: false`).
 		const visualParseConfigured =
 			options.visualParse !== undefined && options.visualParse !== false && options.visualParse.enabled !== false;
-		// Standalone audio and video follow the same embedder, and also need ffmpeg to cut their windows.
+		const audioParseConfigured =
+			options.audioParse !== undefined && options.audioParse !== false && options.audioParse.enabled !== false;
 		this.parserOptions = resolveParserOptions(
 			withAutoIncludedMedia({
 				parserOptions: options.parserOptions,
 				embedder: options.minSync?.embedder,
 				visualParseConfigured,
+				audioParseConfigured,
 			}),
 			this.languages,
 			this.workspaceProjectRoot,
