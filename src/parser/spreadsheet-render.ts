@@ -21,6 +21,7 @@ export interface SheetGrid {
 }
 
 export const MAX_LINE_TOKENS = 768;
+export const MAX_HEADER_TOKENS = 256;
 
 const MIN_VALUE_TOKENS = 16;
 const MIN_HEADER_DATA_ROWS = 3;
@@ -62,6 +63,14 @@ export function renderWorkbook(sheets: readonly SheetGrid[]): string {
 	return sheets.map(renderSheet).join("\n\n");
 }
 
+const ITEM_SEPARATOR_TOKENS = tokenWeight(" | ");
+const TABLE_OPEN_TOKENS = tokenWeight("| ");
+const TABLE_SEP_TOKENS = tokenWeight(" | ");
+const TABLE_CLOSE_TOKENS = tokenWeight(" |");
+const ROW_HEADER_TOKENS = tokenWeight("Row");
+const SEP_OPEN_TOKENS = tokenWeight("|");
+const SEP_CELL_TOKENS = tokenWeight("---|");
+
 interface Resolved {
 	readonly cell: SheetCell;
 	readonly row: number;
@@ -89,8 +98,18 @@ interface TableContext {
 
 interface Item {
 	readonly col: number;
-	readonly label?: string;
 	readonly value: string;
+}
+
+interface TableColumn {
+	readonly col: number;
+	readonly label: string;
+	readonly labelWeight: number;
+}
+
+interface TableRow {
+	readonly row: number;
+	readonly cells: ReadonlyMap<number, string>;
 }
 
 class SheetView {
@@ -130,6 +149,7 @@ function renderSheet(grid: SheetGrid): string {
 	const blocks: string[] = [];
 	let pendingCaptions: readonly string[] = [];
 	let previous: TableContext | undefined;
+	let lastCaptionHeading: string | undefined;
 	const bands = findBands(view);
 	for (const [index, band] of bands.entries()) {
 		const rows = range(band.top, band.bottom);
@@ -153,6 +173,7 @@ function renderSheet(grid: SheetGrid): string {
 					})
 					.join("\n"),
 			);
+			lastCaptionHeading = undefined;
 			continue;
 		}
 		let start = 0;
@@ -167,16 +188,26 @@ function renderSheet(grid: SheetGrid): string {
 		const detected = detectHeader(view, band, body);
 		let header = detected?.header;
 		let dataRows = detected === undefined ? body : body.slice(detected.headerRows);
+		let continued = false;
 		if (header === undefined && previous !== undefined && continuesTable(view, band, body, previous)) {
 			header = previous.header;
 			dataRows = body;
+			continued = true;
 			if (captions.length === 0) captions = [...previous.captions];
 		}
-		if (header !== undefined) previous = { band, header, captions };
-		const lines = dataRows.flatMap((row) =>
-			renderRow(grid.name, view, band, row, dataRows[0] as number, header, captions),
-		);
-		if (lines.length > 0) blocks.push(lines.join("\n"));
+		const renderedBlocks =
+			header === undefined
+				? renderHeaderlessBlock(grid.name, view, band, dataRows)
+				: renderTableBlocks(view, band, dataRows, header);
+		if (renderedBlocks.length > 0) {
+			const section = captionHeading(captions);
+			if (section !== undefined && !(continued && section === lastCaptionHeading)) blocks.push(section);
+			lastCaptionHeading = section;
+			blocks.push(...renderedBlocks);
+			if (header !== undefined) {
+				previous = { band: continued ? (previous as TableContext).band : band, header, captions };
+			}
+		}
 	}
 	return [heading, ...blocks].join("\n\n");
 }
@@ -302,48 +333,258 @@ function continuesTable(view: SheetView, band: Band, body: readonly number[], pr
 	return columns.every((col) => typed.includes(col));
 }
 
-function renderRow(
-	sheet: string,
-	view: SheetView,
-	band: Band,
-	row: number,
-	firstDataRow: number,
-	header: Header | undefined,
-	captions: readonly string[],
-): string[] {
-	const items: Item[] = [];
-	let spanning: number | undefined;
-	for (let col = band.left; col <= band.right; col++) {
-		const resolved = view.resolve(row, col);
-		if (resolved === undefined || resolved.col !== col) continue;
-		if (resolved.row !== row && (resolved.row < firstDataRow || !fillsDown(resolved.merge))) continue;
-		const comment = resolved.row === row && resolved.cell.comment !== undefined ? clean(resolved.cell.comment) : "";
-		const text = clean(resolved.cell.text);
-		const value = comment === "" ? text : `${text} (comment: ${comment})`;
-		if (resolved.merge !== undefined && resolved.merge.right > resolved.merge.left) spanning = col;
-		items.push(
-			header === undefined ? { col, value } : { col, label: header.labels.get(col) ?? columnName(col), value },
-		);
-	}
-	if (items.length === 0) return [];
-	const [only] = items;
-	if (items.length === 1 && only !== undefined && only.col === spanning)
-		items[0] = { col: only.col, value: only.value };
-	const caption = captionText(captions);
-	const prefix = (left: number, right: number) => `[${sheet}!${cellRange(left, right, row)}${caption}] `;
-	const whole = prefix(band.left, band.right) + items.map(itemText).join(" | ");
-	if (estimateLineTokens(whole) <= MAX_LINE_TOKENS) return [whole];
-	return splitRow(items, prefix);
+function readCellValue(view: SheetView, row: number, col: number, firstDataRow: number): string | undefined {
+	const resolved = view.resolve(row, col);
+	if (resolved === undefined || resolved.col !== col) return undefined;
+	if (resolved.row !== row && (resolved.row < firstDataRow || !fillsDown(resolved.merge))) return undefined;
+	const comment = resolved.row === row && resolved.cell.comment !== undefined ? clean(resolved.cell.comment) : "";
+	const text = clean(resolved.cell.text);
+	return comment === "" ? text : `${text} (comment: ${comment})`;
 }
 
-const ITEM_SEPARATOR_TOKENS = tokenWeight(" | ");
+function renderTableBlocks(view: SheetView, band: Band, dataRows: readonly number[], header: Header): string[] {
+	const firstDataRow = dataRows[0];
+	if (firstDataRow === undefined) return [];
+	const rows: TableRow[] = [];
+	const populated = new Set<number>();
+	for (const row of dataRows) {
+		const cells = new Map<number, string>();
+		for (let col = band.left; col <= band.right; col++) {
+			const value = readCellValue(view, row, col, firstDataRow);
+			if (value === undefined) continue;
+			cells.set(col, value);
+			populated.add(col);
+		}
+		if (cells.size > 0) rows.push({ row, cells });
+	}
+	if (rows.length === 0) return [];
+	const columns: TableColumn[] = [];
+	for (let col = band.left; col <= band.right; col++) {
+		if (!header.labels.has(col) && !populated.has(col)) continue;
+		const label = escapeCell(header.labels.get(col) ?? columnName(col));
+		columns.push({ col, label, labelWeight: tokenWeight(label) });
+	}
+	if (columns.length === 0) return [];
+	const slices = sliceTableColumns(columns, rows);
+	return slices.map((slice) => renderTableSlice(slice, rows));
+}
 
-function splitRow(items: readonly Item[], prefix: (left: number, right: number) => string): string[] {
+function sliceTableColumns(columns: readonly TableColumn[], rows: readonly TableRow[]): TableColumn[][] {
+	const rowBaseWeights = new Float64Array(rows.length);
+	for (let r = 0; r < rows.length; r++) {
+		rowBaseWeights[r] = TABLE_OPEN_TOKENS + tokenWeight(String((rows[r] as TableRow).row + 1)) + TABLE_CLOSE_TOKENS;
+	}
+	const fullHeaderWeight =
+		TABLE_OPEN_TOKENS +
+		ROW_HEADER_TOKENS +
+		columns.reduce((sum, column) => sum + TABLE_SEP_TOKENS + column.labelWeight, 0) +
+		TABLE_CLOSE_TOKENS;
+	const fullSepWeight = SEP_OPEN_TOKENS + (1 + columns.length) * SEP_CELL_TOKENS;
+	const headerFits = Math.ceil(fullHeaderWeight) + Math.ceil(fullSepWeight) <= MAX_HEADER_TOKENS;
+	if (headerFits && columns.length <= 2) return [[...columns]];
+
+	const keyCol = columns[0] as TableColumn;
+	const keyCellWeights = new Float64Array(rows.length);
+	let maxKeyRowWeight = 0;
+	for (let r = 0; r < rows.length; r++) {
+		const weight = escapedTokenWeight((rows[r] as TableRow).cells.get(keyCol.col) ?? "");
+		keyCellWeights[r] = weight;
+		maxKeyRowWeight = Math.max(maxKeyRowWeight, (rowBaseWeights[r] as number) + TABLE_SEP_TOKENS + weight);
+	}
+	const keyHeaderWeight =
+		TABLE_OPEN_TOKENS + ROW_HEADER_TOKENS + TABLE_SEP_TOKENS + keyCol.labelWeight + TABLE_CLOSE_TOKENS;
+	const keySepWeight = SEP_OPEN_TOKENS + 2 * SEP_CELL_TOKENS;
+	const repeatKey =
+		columns.length > 1 &&
+		Math.ceil(keyHeaderWeight) + Math.ceil(keySepWeight) + MIN_VALUE_TOKENS <= MAX_HEADER_TOKENS &&
+		Math.ceil(maxKeyRowWeight) + TABLE_SEP_TOKENS + MIN_VALUE_TOKENS <= MAX_LINE_TOKENS;
+
+	const fixedRowWeights = new Float64Array(rows.length);
+	for (let r = 0; r < rows.length; r++) {
+		fixedRowWeights[r] = repeatKey
+			? (rowBaseWeights[r] as number) + TABLE_SEP_TOKENS + (keyCellWeights[r] as number)
+			: (rowBaseWeights[r] as number);
+	}
+
+	const columnPackWeights = (column: TableColumn): Float64Array => {
+		const weights = new Float64Array(rows.length);
+		for (let r = 0; r < rows.length; r++) {
+			const raw = (rows[r] as TableRow).cells.get(column.col) ?? "";
+			const weight = raw === "" ? 0 : escapedTokenWeight(raw);
+			const alone = (fixedRowWeights[r] as number) + TABLE_SEP_TOKENS + weight;
+			weights[r] = Math.ceil(alone) > MAX_LINE_TOKENS ? MIN_VALUE_TOKENS : weight;
+		}
+		return weights;
+	};
+
+	const startColumns = repeatKey ? columns.slice(1) : columns;
+	const baseHeaderWeight = repeatKey ? keyHeaderWeight : TABLE_OPEN_TOKENS + ROW_HEADER_TOKENS + TABLE_CLOSE_TOKENS;
+	const baseColCount = repeatKey ? 2 : 1;
+
+	if (headerFits) {
+		const totals = new Float64Array(fixedRowWeights);
+		let allFit = true;
+		for (const column of startColumns) {
+			const weights = columnPackWeights(column);
+			for (let r = 0; r < rows.length; r++) {
+				totals[r] = (totals[r] as number) + TABLE_SEP_TOKENS + (weights[r] as number);
+				if (Math.ceil(totals[r] as number) > MAX_LINE_TOKENS) {
+					allFit = false;
+					break;
+				}
+			}
+			if (!allFit) break;
+		}
+		if (allFit) return [[...columns]];
+	}
+
+	const slices: TableColumn[][] = [];
+	let currentSlice: TableColumn[] = repeatKey ? [keyCol] : [];
+	let currentHeaderWeight = baseHeaderWeight;
+	let currentColCount = baseColCount;
+	let currentRowWeights = new Float64Array(fixedRowWeights);
+	const minSliceSize = repeatKey ? 1 : 0;
+
+	for (const column of startColumns) {
+		const weights = columnPackWeights(column);
+		const nextHeaderWeight = currentHeaderWeight + TABLE_SEP_TOKENS + column.labelWeight;
+		const nextSepWeight = SEP_OPEN_TOKENS + (currentColCount + 1) * SEP_CELL_TOKENS;
+		const headerOk = Math.ceil(nextHeaderWeight) + Math.ceil(nextSepWeight) <= MAX_HEADER_TOKENS;
+		let rowsOk = headerOk;
+		if (rowsOk) {
+			for (let r = 0; r < rows.length; r++) {
+				if (
+					Math.ceil((currentRowWeights[r] as number) + TABLE_SEP_TOKENS + (weights[r] as number)) > MAX_LINE_TOKENS
+				) {
+					rowsOk = false;
+					break;
+				}
+			}
+		}
+		if (currentSlice.length > minSliceSize && !rowsOk) {
+			slices.push(currentSlice);
+			currentSlice = repeatKey ? [keyCol] : [];
+			currentHeaderWeight = baseHeaderWeight;
+			currentColCount = baseColCount;
+			currentRowWeights = new Float64Array(fixedRowWeights);
+		}
+		currentSlice.push(column);
+		currentHeaderWeight += TABLE_SEP_TOKENS + column.labelWeight;
+		currentColCount += 1;
+		for (let r = 0; r < rows.length; r++) {
+			currentRowWeights[r] = (currentRowWeights[r] as number) + TABLE_SEP_TOKENS + (weights[r] as number);
+		}
+	}
+	if (currentSlice.length > minSliceSize) slices.push(currentSlice);
+	return slices;
+}
+
+function renderTableSlice(slice: readonly TableColumn[], rows: readonly TableRow[]): string {
+	const headerLine = formatTableRow(["Row", ...slice.map((column) => column.label)]);
+	const separatorLine = formatSeparator(1 + slice.length);
+	const bodyLines = rows.flatMap((row) => renderTableRow(slice, row));
+	return [headerLine, separatorLine, ...bodyLines].join("\n");
+}
+
+function renderTableRow(slice: readonly TableColumn[], row: TableRow): string[] {
+	const rowNum = String(row.row + 1);
+	const rawValues = slice.map((column) => row.cells.get(column.col) ?? "");
+	const escapedValues = rawValues.map(escapeCell);
+	const whole = formatTableRow([rowNum, ...escapedValues]);
+	if (estimateLineTokens(whole) <= MAX_LINE_TOKENS) return [whole];
+
+	const count = slice.length;
+	const emptyRowWeight = TABLE_OPEN_TOKENS + tokenWeight(rowNum) + count * TABLE_SEP_TOKENS + TABLE_CLOSE_TOKENS;
+	const keyEscaped = escapedValues[0] ?? "";
+	const keyWeight = tokenWeight(keyEscaped);
+	const repeatFirst =
+		count > 1 && keyEscaped !== "" && Math.ceil(emptyRowWeight + keyWeight + MIN_VALUE_TOKENS) <= MAX_LINE_TOKENS;
+
+	const lines: string[] = [];
+	let current = new Array<string>(count).fill("");
+	let currentWeight = emptyRowWeight;
+	let hasNonKeyContent = false;
+	const keyPresent = keyEscaped !== "";
+
+	const resetRow = () => {
+		current = new Array<string>(count).fill("");
+		currentWeight = emptyRowWeight;
+		hasNonKeyContent = false;
+		if (repeatFirst) {
+			current[0] = keyEscaped;
+			currentWeight += keyWeight;
+		}
+	};
+
+	const flush = () => {
+		if (!hasNonKeyContent) return;
+		lines.push(formatTableRow([rowNum, ...current]));
+		resetRow();
+	};
+
+	resetRow();
+	for (let index = 0; index < count; index++) {
+		const raw = rawValues[index] ?? "";
+		const escaped = escapedValues[index] ?? "";
+		if (escaped === "") continue;
+		if (index === 0 && repeatFirst) continue;
+		const weight = tokenWeight(escaped);
+		if (Math.ceil(currentWeight + weight) <= MAX_LINE_TOKENS) {
+			current[index] = escaped;
+			currentWeight += weight;
+			hasNonKeyContent = true;
+			continue;
+		}
+		const freshWeight = emptyRowWeight + (repeatFirst ? keyWeight : 0);
+		if (hasNonKeyContent && Math.ceil(freshWeight + weight) <= MAX_LINE_TOKENS) {
+			flush();
+			current[index] = escaped;
+			currentWeight += weight;
+			hasNonKeyContent = true;
+			continue;
+		}
+		if (hasNonKeyContent) flush();
+		const budget = Math.max(2, MAX_LINE_TOKENS - currentWeight);
+		const parts = splitTableCell(raw, budget);
+		for (let partIndex = 0; partIndex < parts.length; partIndex++) {
+			const part = parts[partIndex] as string;
+			current[index] = part;
+			currentWeight += tokenWeight(part);
+			hasNonKeyContent = true;
+			if (partIndex < parts.length - 1) flush();
+		}
+	}
+	if (hasNonKeyContent) flush();
+	else if (lines.length === 0 && keyPresent) lines.push(formatTableRow([rowNum, ...current]));
+	return lines;
+}
+
+function renderHeaderlessBlock(sheet: string, view: SheetView, band: Band, dataRows: readonly number[]): string[] {
+	const firstDataRow = dataRows[0];
+	if (firstDataRow === undefined) return [];
+	const lines = dataRows.flatMap((row) => renderHeaderlessRow(sheet, view, band, row, firstDataRow));
+	return lines.length > 0 ? [lines.join("\n")] : [];
+}
+
+function renderHeaderlessRow(sheet: string, view: SheetView, band: Band, row: number, firstDataRow: number): string[] {
+	const items: Item[] = [];
+	for (let col = band.left; col <= band.right; col++) {
+		const value = readCellValue(view, row, col, firstDataRow);
+		if (value === undefined) continue;
+		items.push({ col, value });
+	}
+	if (items.length === 0) return [];
+	const prefix = (left: number, right: number) => `[${sheet}!${cellRange(left, right, row)}] `;
+	const whole = prefix(band.left, band.right) + items.map((item) => item.value).join(" | ");
+	if (estimateLineTokens(whole) <= MAX_LINE_TOKENS) return [whole];
+	return splitHeaderlessRow(items, prefix);
+}
+
+function splitHeaderlessRow(items: readonly Item[], prefix: (left: number, right: number) => string): string[] {
 	const [key, ...rest] = items as [Item, ...Item[]];
-	const keyHead = `${itemText(key)} | `;
+	const keyHead = `${key.value} | `;
 	const keyHeadTokens = tokenWeight(keyHead);
-	const budget = (item: Item, head: string) =>
-		MAX_LINE_TOKENS - tokenWeight(prefix(item.col, item.col) + head + itemLabel(item));
+	const budget = (item: Item, head: string) => MAX_LINE_TOKENS - tokenWeight(prefix(item.col, item.col) + head);
 	const repeatKey =
 		rest.length > 0 &&
 		rest.every((item) => {
@@ -355,7 +596,9 @@ function splitRow(items: readonly Item[], prefix: (left: number, right: number) 
 	let pieceBodyTokens = 0;
 	const render = (parts: Item[]) => {
 		const head = lines.length > 0 && repeatKey ? keyHead : "";
-		return prefix((parts[0] as Item).col, (parts.at(-1) as Item).col) + head + parts.map(itemText).join(" | ");
+		return (
+			prefix((parts[0] as Item).col, (parts.at(-1) as Item).col) + head + parts.map((part) => part.value).join(" | ")
+		);
 	};
 	const flush = () => {
 		if (piece.length === 0) return;
@@ -365,10 +608,9 @@ function splitRow(items: readonly Item[], prefix: (left: number, right: number) 
 	};
 	for (const item of items) {
 		const available = budget(item, repeatKey && item !== key ? keyHead : "");
-		const labelTokens = tokenWeight(itemLabel(item));
 		for (const value of splitValue(item.value, available)) {
 			const part = { ...item, value };
-			const partTokens = labelTokens + tokenWeight(value);
+			const partTokens = tokenWeight(value);
 			if (piece.length > 0) {
 				const headTokens = lines.length > 0 && repeatKey ? keyHeadTokens : 0;
 				const prefixTokens = tokenWeight(prefix((piece[0] as Item).col, part.col));
@@ -406,22 +648,54 @@ function splitValue(value: string, budget: number): string[] {
 	return parts;
 }
 
+function splitTableCell(raw: string, budget: number): string[] {
+	const escaped = escapeCell(raw);
+	if (tokenWeight(escaped) <= budget) return [escaped];
+	const parts: string[] = [];
+	let current = "";
+	let tokens = 0;
+	for (const char of raw) {
+		const piece = char === "|" ? "\\|" : char;
+		const cost = tokenWeight(piece);
+		if (current !== "" && tokens + cost > budget) {
+			parts.push(current);
+			current = "";
+			tokens = 0;
+		}
+		current += piece;
+		tokens += cost;
+	}
+	if (current !== "") parts.push(current);
+	return parts;
+}
+
+function escapeCell(text: string): string {
+	return text.replaceAll("|", "\\|");
+}
+
+function escapedTokenWeight(text: string): number {
+	let tokens = 0;
+	for (const char of text) tokens += char === "|" ? 1 : characterTokens(char);
+	return tokens;
+}
+
+function formatTableRow(cells: readonly string[]): string {
+	return `| ${cells.join(" | ")} |`;
+}
+
+function formatSeparator(columnCount: number): string {
+	return `|${"---|".repeat(columnCount)}`;
+}
+
 function fillsDown(merge: SheetMerge | undefined): boolean {
 	return merge !== undefined && merge.left === merge.right;
 }
 
-function itemLabel(item: Item): string {
-	return item.label === undefined ? "" : `${item.label}: `;
-}
-
-function itemText(item: Item): string {
-	return itemLabel(item) + item.value;
-}
-
-function captionText(captions: readonly string[]): string {
-	if (captions.length === 0) return "";
+function captionHeading(captions: readonly string[]): string | undefined {
+	if (captions.length === 0) return undefined;
 	const joined = captions.join(" · ");
-	return ` · ${joined.length > MAX_CAPTION_CHARS ? `${joined.slice(0, MAX_CAPTION_CHARS - 1)}…` : joined}`;
+	const text = joined.length > MAX_CAPTION_CHARS ? `${joined.slice(0, MAX_CAPTION_CHARS - 1)}…` : joined;
+	return `### ${text}`;
 }
 
 function clean(text: string): string {

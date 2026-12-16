@@ -3,7 +3,7 @@ import * as XLSX from "xlsx";
 import { createDefaultParserRegistry } from "../../src/parser/defaults.ts";
 import { ParseError } from "../../src/parser/errors.ts";
 import { SpreadsheetParser } from "../../src/parser/spreadsheet.ts";
-import { estimateLineTokens, MAX_LINE_TOKENS } from "../../src/parser/spreadsheet-render.ts";
+import { estimateLineTokens, MAX_HEADER_TOKENS, MAX_LINE_TOKENS } from "../../src/parser/spreadsheet-render.ts";
 import {
 	createBudgetWorkbook,
 	createDetailWorkbook,
@@ -57,82 +57,116 @@ describe("SpreadsheetParser routing", () => {
 	});
 });
 
-describe("SpreadsheetParser keeps every value next to its labels", () => {
-	it("binds values to the real header row below a merged title and an empty row", async () => {
-		const { markdown } = await parse(createDetailWorkbook());
+function splitTableCells(line: string): string[] {
+	const inner = line.replace(/^\| /, "").replace(/ \|$/, "");
+	return inner.split(/(?<!\\) \| /);
+}
 
+describe("SpreadsheetParser renders compact single-header tables", () => {
+	it("binds values to a single header row below a merged title and an empty row", async () => {
+		const { markdown } = await parse(createDetailWorkbook());
+		const allLines = lines(markdown);
+
+		expect(allLines.filter((line) => line === "### 2026년 세부 예산 편성 내역 (단위: 원)")).toHaveLength(1);
+		expect(
+			allLines.filter((line) => line === "| Row | 구분 | 비목 | 세목 | 산출근거 | 편성액 | 비고 |"),
+		).toHaveLength(1);
+		expect(allLines.filter((line) => line === "|---|---|---|---|---|---|---|")).toHaveLength(1);
 		expect(lineContaining(markdown, "외부전문가활용비")).toBe(
-			"[세부예산!A354:F354 · 2026년 세부 예산 편성 내역 (단위: 원)] 구분: 직접비 | 비목: 외부전문가활용비 | 세목: 자문료 | 산출근거: 자문 3회 × 105,000 | 편성액: 315000",
+			"| 354 | 직접비 | 외부전문가활용비 | 자문료 | 자문 3회 × 105,000 | 315000 |  |",
 		);
-		expect(lines(markdown).filter((line) => line.includes("| 편성액: "))).toHaveLength(400);
-		expect(markdown).not.toContain("편성액: 편성액");
+		expect(allLines.filter((line) => /^\| \d+ \|/.test(line))).toHaveLength(400);
+		expect(markdown.match(/편성액/g)).toHaveLength(1);
 	});
 
 	it("renders cached formula results with their number formats and repeats merged row keys", async () => {
 		const { markdown } = await parse(createBudgetWorkbook());
-		const caption = "2026년 연구개발비 편성표 (단위: 천원)";
 
-		expect(lineContaining(markdown, "비목: 인건비")).toBe(
-			`[예산총괄!A4:F4 · ${caption}] 구분: 직접비 (comment: 내부 인력 3명 기준) | 비목: 인건비 | 산출근거: 책임 1명 × 12월 / 참여 2명 × 12월 | 편성액: 742,000 | 비율(%): 32.1% | 비고: 내부`,
+		expect(lineContaining(markdown, "2026년 연구개발비 편성표 (단위: 천원)")).toBe(
+			"### 2026년 연구개발비 편성표 (단위: 천원)",
 		);
-		expect(lineContaining(markdown, "비목: 연구장비비")).toBe(
-			`[예산총괄!A5:F5 · ${caption}] 구분: 직접비 | 비목: 연구장비비 | 산출근거: GPU 서버 1식 | 편성액: 1,200,000`,
+		expect(lineContaining(markdown, "| 비율(%) |")).toBe(
+			"| Row | 구분 | 비목 | 산출근거 | 편성액 | 비율(%) | 비고 |",
 		);
-		expect(lineContaining(markdown, "구분: 합계")).toBe(
-			`[예산총괄!A8:F8 · ${caption}] 구분: 합계 | 편성액: 2,310,000`,
+		expect(lineContaining(markdown, "| 인건비 |")).toBe(
+			"| 4 | 직접비 (comment: 내부 인력 3명 기준) | 인건비 | 책임 1명 × 12월 / 참여 2명 × 12월 | 742,000 | 32.1% | 내부 |",
 		);
+		expect(lineContaining(markdown, "| 연구장비비 |")).toBe(
+			"| 5 | 직접비 | 연구장비비 | GPU 서버 1식 | 1,200,000 |  |  |",
+		);
+		expect(lineContaining(markdown, "| 합계 |")).toBe("| 8 | 합계 |  |  | 2,310,000 |  |  |");
 	});
 
 	it("names columns under a two-level merged header", async () => {
 		const { markdown } = await parse(createBudgetWorkbook());
-		const row = lineContaining(markdown, "비목: 연구수당");
+		const header = lineContaining(markdown, "상반기 > 1월");
+		const row = lineContaining(markdown, "| 연구수당 |");
 
-		expect(row.startsWith("[월별집행계획!A3:M3] 비목: 연구수당 | 상반기 > 1월: 61833 | ")).toBe(true);
-		expect(row.endsWith(" | 하반기 > 12월: 61837")).toBe(true);
+		expect(header.startsWith("| Row | 비목 | 상반기 > 1월 | ")).toBe(true);
+		expect(header.endsWith(" | 하반기 > 12월 |")).toBe(true);
+		expect(splitTableCells(header)).toHaveLength(14);
+		expect(splitTableCells(row)).toHaveLength(14);
+		expect(row.startsWith("| 3 | 연구수당 | 61833 | ")).toBe(true);
+		expect(row.endsWith(" | 61837 |")).toBe(true);
 	});
 
 	it("splits tables stacked on one sheet and labels each with its own title and header", async () => {
 		const { markdown } = await parse(createStackedWorkbook());
 
-		expect(lineContaining(markdown, "부산")).toBe(
-			"[출장!A3:C3 · 국내출장] 일자: 2026-03-02 | 출장지: 부산 | 금액: 120000",
-		);
-		expect(lineContaining(markdown, "일본")).toBe(
-			"[출장!A9:D9 · 해외출장] 일자: 2026-05-20 | 국가: 일본 | 항공료: 450000 | 체재비: 630000",
-		);
+		expect(lineContaining(markdown, "국내출장")).toBe("### 국내출장");
+		expect(lineContaining(markdown, "| 출장지 |")).toBe("| Row | 일자 | 출장지 | 금액 |");
+		expect(lineContaining(markdown, "부산")).toBe("| 3 | 2026-03-02 | 부산 | 120000 |");
+		expect(lineContaining(markdown, "해외출장")).toBe("### 해외출장");
+		expect(lineContaining(markdown, "| 체재비 |")).toBe("| Row | 일자 | 국가 | 항공료 | 체재비 |");
+		expect(lineContaining(markdown, "일본")).toBe("| 9 | 2026-05-20 | 일본 | 450000 | 630000 |");
 	});
 
 	it("keeps form-style label/value rows as written instead of inventing column labels", async () => {
 		const { markdown } = await parse(createFormWorkbook());
 
-		expect(lineContaining(markdown, "연구책임자")).toBe(
-			"[신청서!A3:D3 · 연구개발과제 신청서] 주관기관 | 마커 | 연구책임자 | 홍길동",
-		);
+		expect(lineContaining(markdown, "연구개발과제 신청서")).toBe("### 연구개발과제 신청서");
+		expect(lineContaining(markdown, "연구책임자")).toBe("[신청서!A3:D3] 주관기관 | 마커 | 연구책임자 | 홍길동");
 		expect(lineContaining(markdown, "총 연구비")).toBe(
-			"[신청서!A4:D4 · 연구개발과제 신청서] 총 연구기간 | 2026.01.01~2026.12.31 | 총 연구비 | 2,310,000",
+			"[신청서!A4:D4] 총 연구기간 | 2026.01.01~2026.12.31 | 총 연구비 | 2,310,000",
 		);
 		expect(markdown).not.toContain("과제명: 주관기관");
-		expect(lineContaining(markdown, "김철수")).toBe(
-			"[신청서!A8:D8 · 참여연구원] 성명: 김철수 | 소속: 마커 | 역할: 공동연구원 | 참여율: 50%",
-		);
+		expect(lineContaining(markdown, "참여연구원")).toBe("### 참여연구원");
+		expect(lineContaining(markdown, "| 참여율 |")).toBe("| Row | 성명 | 소속 | 역할 | 참여율 |");
+		expect(lineContaining(markdown, "김철수")).toBe("| 8 | 김철수 | 마커 | 공동연구원 | 50% |");
 	});
 
-	it("splits a row longer than a retrieval chunk and repeats the row key on every piece", async () => {
+	it("slices an ultra-wide table into column-group sub-tables with repeated row key and bounded lines", async () => {
 		const { markdown } = await parse(createWideWorkbook());
-		const pieces = lines(markdown).filter((line) => line.includes("구분: 인건비"));
+		const allLines = lines(markdown);
+		const headers = allLines.filter((line) => line.startsWith("| Row | 구분 | "));
+		const laborRows = allLines.filter((line) => line.startsWith("| 2 | 인건비 | "));
 
-		expect(pieces.length).toBeGreaterThan(1);
-		for (const line of lines(markdown))
+		expect(headers.length).toBeGreaterThan(1);
+		expect(laborRows).toHaveLength(headers.length);
+		for (const line of allLines)
 			expect(estimateLineTokens(line), line.slice(0, 40)).toBeLessThanOrEqual(MAX_LINE_TOKENS);
-		expect(lineContaining(markdown, "세부사업237 집행액: 4321987")).toContain("구분: 인건비 | ");
-		expect(pieces.join(" ").match(/세부사업\d{3} 집행액: /g)).toHaveLength(250);
+		for (const header of headers) {
+			const headerIndex = allLines.indexOf(header);
+			const separator = allLines[headerIndex + 1] as string;
+			expect(estimateLineTokens(header) + estimateLineTokens(separator)).toBeLessThanOrEqual(MAX_HEADER_TOKENS);
+		}
+		expect(markdown.match(/세부사업\d{3} 집행액/g)).toHaveLength(250);
+		for (let index = 1; index <= 250; index++) {
+			expect(markdown.match(new RegExp(`세부사업${String(index).padStart(3, "0")} 집행액`, "g"))).toHaveLength(1);
+		}
+		const targetHeader = lineContaining(markdown, "세부사업237 집행액");
+		const targetHeaderIndex = allLines.indexOf(targetHeader);
+		const targetRow = allLines[targetHeaderIndex + 2] as string;
+		const colIndex = splitTableCells(targetHeader).indexOf("세부사업237 집행액");
+		expect(splitTableCells(targetRow)[1]).toBe("인건비");
+		expect(splitTableCells(targetRow)[colIndex]).toBe("4321987");
 	});
 
 	it.each([
 		["ASCII", "X".repeat(1600)],
 		["mixed Unicode", "한😀".repeat(200)],
 		["nearly full", "Y".repeat(1510)],
-	])("keeps a long %s first cell intact across bounded lines", async (_, key) => {
+	])("keeps a long %s first cell intact across bounded table rows", async (_, key) => {
 		const sheet = XLSX.utils.aoa_to_sheet([
 			["Item", "Qty"],
 			[key, 100],
@@ -142,21 +176,179 @@ describe("SpreadsheetParser keeps every value next to its labels", () => {
 		const workbook = XLSX.utils.book_new();
 		XLSX.utils.book_append_sheet(workbook, sheet, "Parts");
 		const { markdown } = await parse(workbook);
-		const pieces = lines(markdown).filter((line) => /^\[Parts![AB]2\b/.test(line));
+		const allLines = lines(markdown);
+		const row2Lines = allLines.filter((line) => line.startsWith("| 2 | "));
 
-		expect(pieces.length).toBeGreaterThan(1);
-		for (const line of pieces) expect(estimateLineTokens(line)).toBeLessThanOrEqual(MAX_LINE_TOKENS);
-		const values = pieces.map((line) => line.replace(/^\[Parts!A2(?::B2)?\] Item: /, "")).join("");
-		expect(values.replace(/(?: \| |\[Parts!B2\] )Qty: 100$/, "")).toBe(key);
-		expect(lineContaining(markdown, "Qty: 100")).toMatch(/^\[Parts!(?:A2:)?B2\] /);
+		expect(allLines.filter((line) => line === "| Row | Item | Qty |")).toHaveLength(1);
+		expect(row2Lines.length).toBeGreaterThanOrEqual(1);
+		for (const line of allLines) expect(estimateLineTokens(line)).toBeLessThanOrEqual(MAX_LINE_TOKENS);
+		for (const line of row2Lines) expect(splitTableCells(line)).toHaveLength(3);
+		const reassembledKey = row2Lines.map((line) => splitTableCells(line)[1]).join("");
+		const qtyValues = row2Lines.map((line) => splitTableCells(line)[2]).filter((value) => value !== "");
+		expect(reassembledKey).toBe(key);
+		expect(qtyValues).toEqual(["100"]);
+		expect(lineContaining(markdown, "Nut")).toBe("| 3 | Nut | 200 |");
+		expect(lineContaining(markdown, "Pin")).toBe("| 4 | Pin | 300 |");
+	});
+
+	it("splits an oversized non-key cell while repeating the row key on continuation rows", async () => {
+		const longNote = "한글메모".repeat(300);
+		const sheet = XLSX.utils.aoa_to_sheet([
+			["항목", "설명", "금액"],
+			["서버비", longNote, 500000],
+			["회선비", "월정액", 120000],
+			["유지비", "연간계약", 300000],
+		]);
+		const workbook = XLSX.utils.book_new();
+		XLSX.utils.book_append_sheet(workbook, sheet, "내역");
+		const { markdown } = await parse(workbook);
+		const allLines = lines(markdown);
+		const row2Lines = allLines.filter((line) => line.startsWith("| 2 | "));
+
+		expect(row2Lines.length).toBeGreaterThan(1);
+		for (const line of allLines) expect(estimateLineTokens(line)).toBeLessThanOrEqual(MAX_LINE_TOKENS);
+		for (const line of row2Lines) {
+			const cells = splitTableCells(line);
+			expect(cells).toHaveLength(4);
+			expect(cells[1]).toBe("서버비");
+		}
+		expect(row2Lines.map((line) => splitTableCells(line)[2]).join("")).toBe(longNote);
+		expect(row2Lines.map((line) => splitTableCells(line)[3]).filter((value) => value !== "")).toEqual(["500000"]);
+	});
+
+	it("escapes literal pipes in headers, values, and comments without breaking column counts", async () => {
+		const sheet = XLSX.utils.aoa_to_sheet([
+			["구분|분류", "설명", "금액"],
+			["직접|간접", "A | B | C", 1000],
+			["일반", "정상", 2000],
+			["기타", "단순", 3000],
+		]);
+		sheet.A2.c = [{ a: "작성자", t: "조건1 | 조건2" }];
+		const workbook = XLSX.utils.book_new();
+		XLSX.utils.book_append_sheet(workbook, sheet, "파이프");
+		const { markdown } = await parse(workbook);
+		const header = lineContaining(markdown, "구분\\|분류");
+		const row2 = lineContaining(markdown, "A \\| B \\| C");
+
+		expect(header).toBe("| Row | 구분\\|분류 | 설명 | 금액 |");
+		expect(row2).toBe("| 2 | 직접\\|간접 (comment: 조건1 \\| 조건2) | A \\| B \\| C | 1000 |");
+		expect(splitTableCells(header)).toHaveLength(4);
+		expect(splitTableCells(row2)).toHaveLength(4);
+	});
+
+	it("renders a 30-column by 5,000-row Korean workbook compactly without repeating column headers per row", async () => {
+		const headers = [
+			"관리번호",
+			"부서명",
+			"사업구분",
+			"과제명",
+			"담당자",
+			"계약처",
+			"품목분류",
+			"품목명",
+			"규격사양",
+			"단위",
+			"수량",
+			"단가",
+			"공급가액",
+			"부가세액",
+			"합계금액",
+			"예산과목",
+			"집행구분",
+			"결의일자",
+			"지급일자",
+			"계좌번호",
+			"승인상태",
+			"검수자",
+			"검수일자",
+			"전표번호",
+			"프로젝트코드",
+			"원가센터",
+			"세목코드",
+			"집행률",
+			"잔액금액",
+			"비고사항",
+		];
+		const rows: unknown[][] = [["2026년 전사 집행 실적 대장 (단위: 원)"], [], headers];
+		for (let i = 0; i < 5000; i++) {
+			rows.push([
+				`M-${String(i + 1).padStart(5, "0")}`,
+				i % 2 === 0 ? "연구개발팀" : "경영지원팀",
+				"직접비",
+				`AI 검색 고도화 과제 ${i % 20}`,
+				`홍길동${i % 50}`,
+				`협력사${i % 30}`,
+				"전산장비",
+				`서버부품-${i % 100}`,
+				"표준규격",
+				"식",
+				(i % 10) + 1,
+				120000 + (i % 50) * 1000,
+				1200000 + i * 100,
+				120000 + i * 10,
+				1320000 + i * 110,
+				"연구장비비",
+				"법인카드",
+				"2026-03-15",
+				"2026-03-20",
+				"110-123-456789",
+				"승인완료",
+				`이검수${i % 10}`,
+				"2026-03-18",
+				`SLIP-${i + 1}`,
+				`PRJ-${(i % 15) + 1}`,
+				`CC-${(i % 8) + 1}`,
+				`ACC-${(i % 12) + 1}`,
+				"85.5%",
+				5000000 - i * 100,
+				i % 5 === 0 ? "긴급집행" : "",
+			]);
+		}
+		const sheet = XLSX.utils.aoa_to_sheet(rows);
+		sheet["!merges"] = [XLSX.utils.decode_range("A1:AD1")];
+		const workbook = XLSX.utils.book_new();
+		XLSX.utils.book_append_sheet(workbook, sheet, "집행실적");
+		const { markdown } = await parse(workbook);
+		const allLines = lines(markdown);
+
+		expect(allLines.filter((line) => line === "### 2026년 전사 집행 실적 대장 (단위: 원)")).toHaveLength(1);
+		for (const label of headers.slice(1)) {
+			expect(markdown.match(new RegExp(`\\| ${label} \\|`, "g")), label).toHaveLength(1);
+		}
+		for (const line of allLines) expect(estimateLineTokens(line)).toBeLessThanOrEqual(MAX_LINE_TOKENS);
+		expect(Buffer.byteLength(markdown, "utf8")).toBeLessThan(2_000_000);
+		expect(markdown).toContain("M-05000");
+	});
+
+	it("continues a table header across a blank row gap without repeating the caption heading", async () => {
+		const sheet = XLSX.utils.aoa_to_sheet([
+			["2026년 매출 내역"],
+			["품목", "수량", "금액"],
+			["노트북", 2, 3000000],
+			["모니터", 4, 1600000],
+			["키보드", 10, 800000],
+			[],
+			["마우스", 10, 400000],
+			["허브", 5, 250000],
+		]);
+		const workbook = XLSX.utils.book_new();
+		XLSX.utils.book_append_sheet(workbook, sheet, "매출");
+		const { markdown } = await parse(workbook);
+		const allLines = lines(markdown);
+
+		expect(allLines.filter((line) => line === "### 2026년 매출 내역")).toHaveLength(1);
+		expect(allLines.filter((line) => line === "| Row | 품목 | 수량 | 금액 |")).toHaveLength(2);
+		expect(lineContaining(markdown, "마우스")).toBe("| 7 | 마우스 | 10 | 400000 |");
+		expect(lineContaining(markdown, "허브")).toBe("| 8 | 허브 | 5 | 250000 |");
 	});
 });
 
 describe("SpreadsheetParser workbook structure and values", () => {
 	it("renders each sheet under its own heading, marks hidden sheets, and keeps small key/value sheets as rows", async () => {
 		const { markdown } = await parse(createBudgetWorkbook());
+		const allLines = lines(markdown);
 
-		expect(lines(markdown).filter((line) => line.startsWith("## "))).toEqual([
+		expect(allLines.filter((line) => line.startsWith("## "))).toEqual([
 			"## 개요",
 			"## 예산총괄",
 			"## 월별집행계획",
@@ -164,26 +356,30 @@ describe("SpreadsheetParser workbook structure and values", () => {
 			"## Lookup (hidden)",
 		]);
 		expect(lineContaining(markdown, "수행기관")).toBe("[개요!A3:C3] 수행기관 | 마커 | 주관");
-		expect(lineContaining(markdown, "직원30")).toContain("| 항목18: 987654 | ");
+		const staffHeader = lineContaining(markdown, "| 항목18 |");
+		const staffRow = lineContaining(markdown, "| 직원30 |");
+		const colIndex = splitTableCells(staffHeader).indexOf("항목18");
+		expect(splitTableCells(staffRow)[colIndex]).toBe("987654");
 	});
 
 	it("shows a note merged across rows and columns once instead of repeating it on every row", async () => {
 		const { markdown } = await parse(createSideNoteWorkbook());
 
+		expect(lineContaining(markdown, "| 일련번호 |")).toBe(
+			"| Row | 일련번호 | 거래일시 | 거래 내용 | 입금액 | 출금액 | 작성방법 |",
+		);
 		expect(lineContaining(markdown, "01-01")).toBe(
-			"[거래내역!A2:H2] 일련번호: 01-01 | 거래일시: 2026-03-03 | 거래 내용: 회비 입금 | 입금액: 20000 | 작성방법: <일련번호 작성방법> 사업번호-거래순서",
+			"| 2 | 01-01 | 2026-03-03 | 회비 입금 | 20000 |  | <일련번호 작성방법> 사업번호-거래순서 |",
 		);
-		expect(lineContaining(markdown, "01-02")).toBe(
-			"[거래내역!A3:H3] 일련번호: 01-02 | 거래일시: 2026-03-04 | 거래 내용: 회비 입금 | 입금액: 20000",
-		);
+		expect(lineContaining(markdown, "01-02")).toBe("| 3 | 01-02 | 2026-03-04 | 회비 입금 | 20000 |  |  |");
 		expect(markdown.match(/작성방법/g)).toHaveLength(2);
 	});
 
 	it("keeps scaled, locale and general number formats honest", async () => {
 		const { markdown } = await parse(createNumberFormatWorkbook());
 		const values = lines(markdown)
-			.filter((line) => line.startsWith("[서식!"))
-			.map((line) => line.replace(/^\[[^\]]+\] 값: /, "").replace(/ \| 서식: .*$/, ""));
+			.filter((line) => /^\| \d+ \|/.test(line))
+			.map((line) => splitTableCells(line)[1]);
 
 		expect(values).toEqual([
 			"742,000원",
@@ -201,26 +397,30 @@ describe("SpreadsheetParser workbook structure and values", () => {
 	it("shows the formula when a formula cell has no saved result", async () => {
 		const { markdown } = await parse(createUncachedFormulaWorkbook());
 
-		expect(lineContaining(markdown, "소계")).toBe("[무캐시!A4:B4] 비목: 소계 | 편성액: =SUM(B2:B3)");
+		expect(lineContaining(markdown, "| 비목 |")).toBe("| Row | 비목 | 편성액 |");
+		expect(lineContaining(markdown, "소계")).toBe("| 4 | 소계 | =SUM(B2:B3) |");
 	});
 
 	it.each(["xlsm", "xlsb", "xls", "ods"] as const)(
-		"reads %s workbooks with the same row rendering",
+		"reads %s workbooks with the same table rendering",
 		async (bookType) => {
 			const { markdown } = await parse(createBudgetWorkbook(), bookType);
 
-			const row = lineContaining(markdown, "비목: 인건비");
-			expect(row).toContain("[예산총괄!A4:F4 · 2026년 연구개발비 편성표 (단위: 천원)] 구분: 직접비");
-			// SheetJS's ODS writer saves the 0.0% style with two decimals, so that fixture file itself says 32.12%.
-			expect(row).toMatch(/\| 편성액: 742,000 \| 비율\(%\): 32\.12?% \| 비고: 내부$/);
-			expect(lineContaining(markdown, "비목: 연구장비비")).toContain("구분: 직접비 | 비목: 연구장비비");
+			expect(lineContaining(markdown, "2026년 연구개발비 편성표 (단위: 천원)")).toBe(
+				"### 2026년 연구개발비 편성표 (단위: 천원)",
+			);
+			const row = lineContaining(markdown, "| 인건비 |");
+			expect(row).toMatch(/^\| 4 \| 직접비.* \| 인건비 \| .* \| 742,000 \| 32\.12?% \| 내부 \|$/);
+			expect(lineContaining(markdown, "| 연구장비비 |")).toBe(
+				"| 5 | 직접비 | 연구장비비 | GPU 서버 1식 | 1,200,000 |  |  |",
+			);
 		},
 	);
 
 	it("indexes the first rows of an oversized sheet and says how many it kept", async () => {
 		const parsed = await parse(createLongWorkbook(120), "xlsx", new SpreadsheetParser({ maxRowsPerSheet: 50 }));
 
-		expect(parsed.markdown).toContain("주문번호: ORD-000048 | 금액: 1048");
+		expect(parsed.markdown).toContain("| 50 | ORD-000048 | 1048 |");
 		expect(parsed.markdown).not.toContain("ORD-000049");
 		expect(parsed.diagnostics).toEqual([
 			{ code: "parser-warning", severity: "warning", message: 'sheet "주문": indexed the first 50 of 121 rows' },
@@ -230,7 +430,6 @@ describe("SpreadsheetParser workbook structure and values", () => {
 	it.each(["/docs/크레딧 내역.xlsx", "/docs/거래내역.xls"])(
 		"reads %s when it is really an HTML table saved by a web export, keeping its text as written",
 		async (virtualPath) => {
-			// Bank and ERP "download as Excel" buttons often save an HTML table under a workbook extension.
 			const html = [
 				"",
 				"<style>td{mso-number-format:\\@}</style>",
@@ -241,9 +440,8 @@ describe("SpreadsheetParser workbook structure and values", () => {
 			].join("\r\n");
 			const { markdown } = await new SpreadsheetParser().parse({ virtualPath, bytes: Buffer.from(html, "utf8") });
 
-			expect(lineContaining(markdown, "크레딧 충전")).toBe(
-				"[Sheet1!A2:C2] 거래일자: 2023-06-01 | 내역: 크레딧 충전 | 금액: 50,000",
-			);
+			expect(lineContaining(markdown, "| 거래일자 |")).toBe("| Row | 거래일자 | 내역 | 금액 |");
+			expect(lineContaining(markdown, "크레딧 충전")).toBe("| 2 | 2023-06-01 | 크레딧 충전 | 50,000 |");
 		},
 	);
 
