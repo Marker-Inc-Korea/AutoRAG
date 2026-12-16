@@ -344,9 +344,33 @@ function parseFingerprint(options: ParsedMirrorSyncOptions): string {
 		.digest("hex");
 }
 
+function outputKordocOptions(kordoc: DefaultParserRegistryOptions["kordoc"]): Record<string, unknown> | undefined {
+	if (kordoc === undefined) return undefined;
+	const { parse: _parse, ocr, ...rest } = kordoc;
+	const normalized: Record<string, unknown> = { ...rest };
+	if (ocr !== undefined) {
+		normalized.ocr = typeof ocr === "function" ? "custom" : ocr;
+	}
+	return Object.keys(normalized).length === 0 ? undefined : normalized;
+}
+
 function outputParserOptions(options: DefaultParserRegistryOptions = {}): unknown {
-	const { fileTimeoutMs: _timeout, maxHeapMb: _heap, images: _images, media: _media, ocr, ...parser } = options;
-	return { ...parser, ...(ocr === undefined ? {} : { ocr: { enabled: ocr.enabled } }) };
+	const {
+		fileTimeoutMs: _timeout,
+		maxHeapMb: _heap,
+		images: _images,
+		media: _media,
+		audio: _audio,
+		kordoc,
+		ocr,
+		...parser
+	} = options;
+	const normalizedKordoc = outputKordocOptions(kordoc);
+	return {
+		...parser,
+		...(normalizedKordoc === undefined ? {} : { kordoc: normalizedKordoc }),
+		...(ocr === undefined ? {} : { ocr: { enabled: ocr.enabled } }),
+	};
 }
 
 function retryFingerprint(options: ParsedMirrorSyncOptions, fingerprint: string): string {
@@ -567,10 +591,11 @@ async function syncWithRegistry(
 		diagnostic: Omit<ParsedMirrorDiagnostic, "source">,
 		reason?: ParsedMirrorSkipReason,
 	): Promise<void> => {
-		if (previous.entries[entry.virtualPath]) deleted += 1;
+		const preserveExistingMirror = diagnostic.code === "source-read-failed";
+		if (!preserveExistingMirror && previous.entries[entry.virtualPath]) deleted += 1;
 		skipped += 1;
 		diagnostics.push({ ...diagnostic, source: entry.virtualPath });
-		removeVisualMirror(options.root, entry.virtualPath);
+		if (!preserveExistingMirror) removeVisualMirror(options.root, entry.virtualPath);
 		if (reason === "parser-skipped")
 			await session.skip(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, reason);
 		else {
@@ -580,7 +605,7 @@ async function syncWithRegistry(
 					: diagnostic.code;
 			await session.fail(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, stageError, {
 				defer: reason === "parser-failed" || reason === "source-unreadable",
-				discard_output: true,
+				discard_output: !preserveExistingMirror,
 			});
 		}
 	};
