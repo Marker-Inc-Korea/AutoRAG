@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { BigIntStats, Dir } from "node:fs";
+import { type BigIntStats, type Dir, existsSync } from "node:fs";
 import { opendir, readFile, stat } from "node:fs/promises";
 import { cpus, totalmem } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
@@ -45,6 +45,7 @@ import {
 	loadMirrorIndexAsync,
 	mirrorIndexFromStage,
 	mirrorStageKey,
+	type ParsedMirrorEntry,
 	type ParsedMirrorIndex,
 	type ParsedMirrorSkipReason,
 } from "./index-store.ts";
@@ -419,11 +420,31 @@ function contentIdentity(info: BigIntStats): string {
 
 type SourceOmission = { reason: ParsedMirrorSkipReason; diagnostic?: Omit<ParsedMirrorDiagnostic, "source"> };
 
+function shouldPreserveAudioTranscription(
+	entry: CurrentEntry,
+	parserName: string | undefined,
+	previousEntry: ParsedMirrorEntry | undefined,
+	force: boolean | undefined,
+	isOmitted: boolean,
+): previousEntry is ParsedMirrorEntry {
+	if (force === true || isOmitted || previousEntry === undefined) return false;
+	if (parserName !== undefined && parserName !== "media-metadata") return false;
+	return (
+		previousEntry.parserName === "audio-transcription" &&
+		previousEntry.sourcePath === entry.sourcePath &&
+		previousEntry.sourceMtimeNs === entry.mtimeNs &&
+		previousEntry.sourceSizeBytes === entry.sizeBytes &&
+		previousEntry.sourceVersion === entry.sourceVersion &&
+		existsSync(previousEntry.outputPath)
+	);
+}
+
 function sourcePlan(
 	current: readonly CurrentEntry[],
 	registry: ParserRegistry,
 	options: ParsedMirrorSyncOptions,
 	recordedDuplicateSources?: ReadonlySet<string>,
+	previousEntries?: Readonly<Record<string, ParsedMirrorEntry>>,
 ): {
 	versions: Map<string, string>;
 	omitted: Map<string, SourceOmission>;
@@ -462,13 +483,21 @@ function sourcePlan(
 						}
 					: {}),
 			});
+		const previousEntry = previousEntries?.[entry.virtualPath];
+		const preserveAudio = shouldPreserveAudioTranscription(
+			entry,
+			parser?.name,
+			previousEntry,
+			options.force,
+			omitted.has(entry.virtualPath),
+		);
 		versions.set(
 			entry.virtualPath,
 			JSON.stringify({
 				virtualPath: entry.virtualPath,
 				sourcePath: entry.sourcePath,
-				parserName: parser?.name ?? "unsupported",
-				parserVersion: parser?.version,
+				parserName: preserveAudio ? previousEntry.parserName : (parser?.name ?? "unsupported"),
+				parserVersion: preserveAudio ? previousEntry.parserVersion : parser?.version,
 				sourceMtimeNs: entry.mtimeNs,
 				sourceSizeBytes: entry.sizeBytes,
 				sourceVersion: entry.sourceVersion,
@@ -556,7 +585,7 @@ async function syncWithRegistry(
 			? { ...options, excludeSourcePaths: effectiveExcludeSourcePaths }
 			: options;
 	const seenTextHashes = new Map<string, string>();
-	const { versions, omitted } = sourcePlan(current, registry, effectiveOptions);
+	const { versions, omitted } = sourcePlan(current, registry, effectiveOptions, undefined, previous.entries);
 	const currentPaths = new Set(current.map((entry) => entry.virtualPath));
 	const pathsByKey = new Map([...currentPaths, ...(previous.known ?? [])].map((path) => [mirrorStageKey(path), path]));
 	const staleCandidates = new Set(
@@ -1276,7 +1305,13 @@ export async function detectMirrorStaleness(options: ParsedMirrorSyncOptions): P
 		const recordedDuplicates = effectiveOptions.reuseRecordedDuplicateExclusions
 			? recordedDuplicateSources(previous, current)
 			: undefined;
-		const { versions, omitted } = sourcePlan(current, registry, effectiveOptions, recordedDuplicates);
+		const { versions, omitted } = sourcePlan(
+			current,
+			registry,
+			effectiveOptions,
+			recordedDuplicates,
+			previous.entries,
+		);
 		const fingerprint = parseFingerprint(effectiveOptions);
 		const plan = await session.plan({
 			stage: "parse",
