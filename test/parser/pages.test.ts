@@ -647,7 +647,7 @@ it("aligns a continued row only under the nearest adjacent table header", () => 
 	expect(spans(first)).toEqual([{ page: 1, lineStart: 1, lineEnd: 6 }]);
 });
 
-async function itemsHwpx(height: number, split = "CELL", relativeTo = "ABSOLUTE") {
+async function itemsHwpx(height: number, split = "CELL", relativeTo = "ABSOLUTE", withMargins = false) {
 	const rows = [["ID", "Item"], ...Array.from({ length: 8 }, (_, i) => [String(i), `item${i}`])];
 	const table = rows
 		.map(
@@ -672,21 +672,61 @@ async function itemsHwpx(height: number, split = "CELL", relativeTo = "ABSOLUTE"
 	zip.file(
 		"Contents/section0.xml",
 		`<hp:sec xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">
-		<hp:p paraPrIDRef="1"><hp:run><hp:secPr><hp:pagePr width="59528" height="84188"/></hp:secPr><hp:t>Items</hp:t></hp:run>
+		<hp:p paraPrIDRef="1"><hp:run><hp:secPr><hp:pagePr width="59528" height="84188">
+			${withMargins ? '<hp:margin top="8504" bottom="4252" left="5670" right="4252" header="2835" footer="2835"/>' : ""}
+		</hp:pagePr></hp:secPr><hp:t>Items</hp:t></hp:run>
 		<hp:linesegarray><hp:lineseg vertpos="0" horzpos="0"/></hp:linesegarray></hp:p>
 		<hp:p><hp:run><hp:tbl rowCnt="9" colCnt="2" pageBreak="${split}">
-		<hp:sz heightRelTo="${relativeTo}" height="${height * rows.length}"/>${table}</hp:tbl></hp:run>
+		<hp:sz width="44000" widthRelTo="ABSOLUTE" heightRelTo="${relativeTo}" height="${height * rows.length}"/>${table}</hp:tbl></hp:run>
 		<hp:linesegarray><hp:lineseg vertpos="1600" horzpos="0"/></hp:linesegarray></hp:p></hp:sec>`,
 	);
 	return zip.generateAsync({ type: "nodebuffer" });
 }
 
 describe("Hancom table page uncertainty", () => {
+	it("keeps the second page reconstructed by kordoc for eight tall rows", async () => {
+		const bytes = await itemsHwpx(12000, "CELL", "ABSOLUTE", true);
+		const parsed = await new KordocParser().parse({ bytes, virtualPath: "items.hwpx" });
+		expect(locateChunk(parsed.markdown, "| 7 | item7 |", parsed.pages)).toMatchObject({
+			lineStart: 12,
+			lineEnd: 12,
+			section: "Items",
+			pageStart: 2,
+			pageEnd: 2,
+		});
+		expect(parsed.pages?.pageCount).toBe(2);
+		expect(parsed.diagnostics?.some((d) => d.reason === "PAGE_BOUNDARY_APPROXIMATE")).not.toBe(true);
+	});
+
+	it.each([
+		[25, 1],
+		[26, undefined],
+	] as const)("applies the existing guard to %i rows including the header", async (rows, expected) => {
+		const data = Array.from({ length: rows - 1 }, (_, i) => `| ${i} | item${i} |`);
+		const markdown = ["# Items", "", "| ID | Item |", "| --- | --- |", ...data].join("\n");
+		const parser = new KordocParser({
+			parse: async () => ({
+				success: true,
+				fileType: "hwpx",
+				markdown,
+				pages: [{ pageNumber: 1, markdown }],
+				metadata: { pageCount: 1, pageMode: "layout" },
+			}),
+		});
+		const parsed = await parser.parse({ bytes: new Uint8Array(), virtualPath: "items.hwpx" });
+		const loc = locateChunk(markdown, data[rows - 2], parsed.pages);
+		expect(loc).toMatchObject({ lineStart: rows + 3, lineEnd: rows + 3, section: "Items" });
+		expect(loc?.pageStart).toBe(expected);
+		expect(loc?.pageEnd).toBe(expected);
+	});
+
 	it.each([
 		[12000, undefined],
 		[2000, 1],
 	] as const)("locates item7 with cell height %i", async (height, page) => {
 		const parsed = await new KordocParser().parse({ bytes: await itemsHwpx(height), virtualPath: "items.hwpx" });
+		if (page === undefined)
+			expect((parsed.diagnostics ?? []).map((d) => d.reason)).toContain("PAGE_BOUNDARY_APPROXIMATE");
 		const loc = locateChunk(parsed.markdown, "| 7 | item7 |", parsed.pages);
 		expect(loc).toMatchObject({ lineStart: 12, lineEnd: 12, section: "Items" });
 		expect(loc?.pageStart).toBe(page);
