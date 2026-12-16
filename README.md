@@ -4,7 +4,7 @@
 
 # AutoRAG Agent
 
-**Your personal librarian agent: an open-source (Apache-2.0) local-first agentic RAG harness that finds, reads, verifies, and cites anything on your computer.**
+**Your personal librarian agent: an open-source (Apache-2.0), local-first, no-Docker agentic RAG harness, CLI, and MCP server that searches local files, PDFs, Office docs, email, chats, and coding-agent sessions in place with cited answers.**
 
 <p align="left">
   <a href="https://www.npmjs.com/package/@autorag/librarian"><img src="https://img.shields.io/npm/v/@autorag/librarian.svg?style=flat-square&color=38bdf8" alt="npm version" /></a>
@@ -27,16 +27,16 @@
 
 ## Dazzi: the AutoRAG desktop app
 
-**Dazzi is the official desktop app powered by AutoRAG Agent.** Download it for Mac and Windows at [**dazziapp.com**](https://dazziapp.com) — a real Finder with the open-source AutoRAG engine in this repository behind it.
+**Dazzi is the official desktop app powered by AutoRAG Agent.** Download it for macOS (Apple silicon) and Windows (64-bit) at [**dazziapp.com**](https://dazziapp.com) — a Finder and File Explorer alternative with built-in local semantic file search powered by the open-source engine in this repository ([specs & privacy](https://dazziapp.com/facts/)).
 
-*Using the open-source engine directly? Jump to [CLI, MCP & TypeScript SDK](#use-the-open-source-engine-cli-mcp-sdk) or [Install it with your agent](#install-it-with-your-agent).*
+*Using the open-source engine directly? Jump to [CLI, MCP & TypeScript SDK](#use-the-open-source-engine-cli--mcp--sdk) or [Install it with your agent](#install-it-with-your-agent).*
 
 <p align="center">
   <a href="https://dazziapp.com"><img src="assets/app/hero.webp" alt="Dazzi: a folder on the left, an AI Agent conversation with cited answers on the right" width="100%" /></a>
 </p>
 
 - **Fast file search.** Hybrid keyword + meaning search with a reranker finds files by what is inside them, and every answer links the passage it came from.
-- **Messengers, mail, and more.** Slack, KakaoTalk, Discord, Telegram, WhatsApp, every inbox you sign in to, GitHub, Obsidian, and your past coding-agent sessions (Claude Code, Codex, and 18 more) are searched alongside your files.
+- **Messengers, mail, and more.** Slack, Microsoft Teams, Discord, Telegram, WhatsApp, iMessage, every inbox you sign in to, GitHub, Obsidian, Notion, your past coding-agent sessions (Claude Code, Codex, and 18 more), and KakaoTalk are searched alongside your files.
 - **Preview anything.** Press Space for Quick Look: Markdown, code, PDF, video, audio, Office, and HWP/HWPX, without opening another app.
 - **File-based automations.** Watch a folder, pick a trigger, and let the agent triage or organize new files for you.
 - **Duplicate detection.** `final`, `final-v3`, and `(1)` copies collapse into one row tagged Latest, Similar, or Identical.
@@ -135,9 +135,36 @@ Japanese, and Simplified Chinese. [**Download Dazzi →**](https://dazziapp.com/
 
 Cloud drives (Google Drive, iCloud Drive, OneDrive, Dropbox, and others) are searched through their synced folders. Plus local documents, GitHub Gists, coding-agent sessions (via [wombat](docs/datasources/wombat.md): `cargo install wombat-sessions`, then add a `wombat` datasource), and photos. Data stays in each tool's own store. [Full list and setup](docs/datasources/overview.md).
 
+<details>
+<summary>Supported file formats &amp; built-in local datasources</summary>
+
+#### File formats (local folders &amp; synced cloud drives)
+
+| Category | Extensions | Parser / Engine |
+|---|---|---|
+| **Documents** | `.pdf`, `.docx`, `.hwp`, `.hwpx` | [`kordoc`](https://github.com/chrisryugj/kordoc) (preserves nested tables, no Java required) |
+| **Spreadsheets &amp; Tabular** | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`, `.csv`, `.tsv` | Built-in SheetJS and CSV/TSV parsers |
+| **Presentations &amp; Mail Files** | `.pptx`, `.eml` | Built-in PPTX and EML parsers |
+| **Notes, Plain Text &amp; Code** | `.md`, `.markdown`, `.txt`, `.text`, source code | Plain-text mirror + read-only `grep` / `read` inspection |
+| **Scanned PDFs &amp; Images** | `.png`, `.jpg`, `.jpeg`, `.webp` | Opt-in local OCR (PP-OCRv5 or Tesseract) or direct multimodal embedding |
+| **Audio &amp; Video** *(optional)* | `.mp3`, `.m4a`, `.wav`, `.flac`, `.ogg`, `.opus`, `.aac`, `.mp4`, `.m4v`, `.mov`, `.mkv`, `.webm` | Multimodal time-window embedding (`google/embeddinggemma-2` + `ffmpeg`) |
+
+#### Built-in federated datasources
+
+| Group | Sources |
+|---|---|
+| **Messengers** | Slack, Microsoft Teams, Discord, Telegram, WhatsApp, iMessage *(macOS)*, Lark / Feishu, KakaoTalk *(macOS)* |
+| **Email** | Local mail clients &amp; IMAP via [`mailcrawl`](docs/datasources/mailcrawl.md) |
+| **Notes &amp; Knowledge** | Obsidian, Notion, Apple Notes *(macOS)*, RSS |
+| **Code &amp; Agent Sessions** | GitHub (repos, issues, PRs), GitHub Gists, [`wombat`](docs/datasources/wombat.md) (Claude Code, Codex &amp; 18 more coding agents) |
+| **Browser &amp; Media** | Browser history (Nogon), ClawGallery, synced cloud folders (Google Drive, iCloud Drive, OneDrive, Dropbox) |
+
+</details>
+
 ### Private by design
 
 - **Embedded on your machine.** Semantic indexing runs locally via [im-not-llm](https://github.com/NomaDamas/im-not-llm) (`EmbeddingGemma 2`, 768 dimensions), which MinSync provisions and runs; AutoRAG owns no embedding model. File contents are never sent to a remote embedder unless you explicitly configure a remote `minSync.embedder`.
+- **Read-only by default.** Search runs inside OS kernel sandboxes (`sandbox-exec` on macOS, `bwrap` on Linux, Win32 Low Integrity on Windows) with write tools disabled unless you explicitly opt in.
 - **Keys stay encrypted.** Sign-in tokens and API keys live in the system's encrypted store, never in a config file.
 - **Bring your own model.** Use the [hosted Dazzi Models plan](docs/guide/models.md), or connect your own provider key and pay the provider directly.
 
