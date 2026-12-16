@@ -25,6 +25,7 @@ const NUMERIC_TIMESTAMP_PATTERN = /^[+-]?\d+(?:\.\d+)?$/u;
 const CHAT_KEYS = ["chatName", "channelName", "guildName"] as const;
 const SENDER_KEYS = ["senderNickname", "senderName", "userName", "authorName", "from"] as const;
 const TIME_KEYS = ["startedAt", "publishedAt", "timestamp", "date", "createdAt"] as const;
+const MODIFIED_KEYS = ["sourceMtimeMs", "modifiedAt", "updatedAt"] as const;
 
 export interface ResultContextFormatOptions {
 	readonly locale?: string;
@@ -192,6 +193,10 @@ function describeSourceMetadata(
 
 	const time = firstTime(metadata, TIME_KEYS, options);
 	if (time !== undefined) parts.push(`at: ${quoted(time)}`);
+	else {
+		const modified = firstTime(metadata, MODIFIED_KEYS, options);
+		if (modified !== undefined) parts.push(`modified: ${quoted(modified)}`);
+	}
 
 	const subject = firstText(metadata, ["subject"] as const);
 	if (subject !== undefined) parts.push(`subject: ${quoted(subject)}`);
