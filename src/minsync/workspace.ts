@@ -133,7 +133,7 @@ export function syncMinSyncWorkspace(
 				try {
 					if (!filesHaveIdenticalBytes(entry.parsedOutputPath, entry.minSyncPath)) {
 						ensureManagedDirectory(filesRoot, dirname(entry.minSyncPath));
-						copyFileAtomically(entry.parsedOutputPath, entry.minSyncPath);
+						linkOrCopyFileAtomically(entry.parsedOutputPath, entry.minSyncPath);
 					}
 				} catch (error) {
 					if (!isPerDocumentStagingError(error)) throw error;
@@ -156,7 +156,7 @@ export function syncMinSyncWorkspace(
 				if (!visualUnchanged) {
 					if (!filesHaveIdenticalBytes(visualOutputPath, visualMinSyncPath)) {
 						ensureManagedDirectory(filesRoot, dirname(visualMinSyncPath));
-						copyFileAtomically(visualOutputPath, visualMinSyncPath);
+						linkOrCopyFileAtomically(visualOutputPath, visualMinSyncPath);
 					}
 				}
 				stagedEntries.push({
@@ -326,6 +326,7 @@ function filesHaveIdenticalBytes(sourcePath: string, targetPath: string): boolea
 	if (targetStat?.isFile() !== true) return false;
 	const sourceStat = lstatSync(sourcePath, { throwIfNoEntry: false });
 	if (sourceStat?.isFile() !== true || sourceStat.size !== targetStat.size) return false;
+	if (sourceStat.dev === targetStat.dev && sourceStat.ino === targetStat.ino && sourceStat.ino !== 0) return true;
 	return readFileSync(sourcePath).equals(readFileSync(targetPath));
 }
 
