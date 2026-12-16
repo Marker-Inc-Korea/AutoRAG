@@ -72,6 +72,13 @@ export const DEFAULT_MAX_WALK_DEPTH = 64;
 
 export const DEFAULT_MIRROR_BATCH_SIZE = 25;
 
+export function resolveMirrorBatchSize(loopBatchIndex: number, explicitBatchSize?: number): number {
+	if (explicitBatchSize !== undefined) return Math.max(1, Math.floor(explicitBatchSize));
+	if (loopBatchIndex < 2) return DEFAULT_MIRROR_BATCH_SIZE;
+	if (loopBatchIndex === 2) return 100;
+	return 250;
+}
+
 const GIB = 1024 ** 3;
 
 export function resolveDefaultParseConcurrency(
@@ -659,7 +666,7 @@ async function syncWithRegistry(
 			}
 		};
 		const deferDeletions = options.onBatch !== undefined;
-		const batchSize = Math.max(1, Math.floor(options.batchSize ?? DEFAULT_MIRROR_BATCH_SIZE));
+		const explicitBatchSize = options.batchSize;
 		const parseConcurrency = Math.max(
 			1,
 			Math.floor(
@@ -755,7 +762,9 @@ async function syncWithRegistry(
 			};
 		};
 
+		let loopBatchIndex = 0;
 		for (;;) {
+			const batchSize = resolveMirrorBatchSize(loopBatchIndex, explicitBatchSize);
 			const batchLimit = Math.min(batchStart + batchSize, current.length);
 			let batchEnd = batchLimit;
 			const changedBefore = written + deleted;
@@ -1167,6 +1176,7 @@ async function syncWithRegistry(
 			}
 			if (finalBatch || batchStopped) break;
 			batchStart = batchEnd;
+			loopBatchIndex += 1;
 		}
 		await session.finish();
 		if (options.singleParseExactDedup === true) {
