@@ -4292,22 +4292,20 @@ export class AutoRAGAgent {
 		);
 	}
 
-	/**
-	 * Fast-phase prompt for the parallel grep-first flow: the reranked MinSync + datasource baseline is still being
-	 * prepared, so the model may explore parsed mirrors with `grep`/`read`/`find`/`ls`. The harness delivers the
-	 * reranked baseline inside a tool result as soon as it is ready (or once the exploration cap is reached); when
-	 * it does, the model must stop calling tools and write its immediate answer.
-	 */
 	buildParallelFastAnswerPrompt(query: string, options: RetrievalOptions): string {
 		const limit = typeof options.topK === "number" ? ` Cite at most ${options.topK} sources.` : "";
 		const scope = options.scope ? ` Restrict scope to ${options.scope}.` : "";
+		const hasLightfind = this.tools.some((tool) => tool.name === LIGHTFIND_SEARCH_TOOL_NAME);
+		const fastLookupHint = hasLightfind
+			? `Start right away with fast local lookups such as \`grep\` over the parsed document mirrors or \`${LIGHTFIND_SEARCH_TOOL_NAME}\` for file names (then \`read\` as needed; keep it to a few calls).`
+			: `Start right away with a precise \`grep\` over the parsed document mirrors (then \`read\`, \`find\`, or \`ls\` only if needed; keep it to a few calls).`;
 		return (
 			`Query: ${query}${limit}${scope}\n\n` +
 			`Goal: provide the best complete, immediate first answer you can.\n` +
 			`Constraints for this fast pass:\n` +
-			`- A reranked MinSync + datasource baseline is being prepared in parallel. Start right away with a precise \`grep\` over the parsed document mirrors (then \`read\`, \`find\`, or \`ls\` only if needed; keep it to a few calls).\n` +
+			`- A reranked MinSync + datasource baseline is being prepared in parallel. ${fastLookupHint}\n` +
 			`- The moment a tool result carries "[Baseline retrieval evidence arrived]", STOP calling tools and write your answer from everything gathered so far (your own findings plus that baseline). Never keep exploring after the baseline arrives.\n` +
-			`- If your own grep/read already settles the question with cited evidence, answer right away without waiting; a verification pass follows when needed.${this.fastPhaseWebHint()} ${CALCULATOR_FAST_PHASE_RULE}${this.askUserException()}\n` +
+			`- If your own lookup already settles the question with cited evidence, answer right away without waiting; a verification pass follows when needed.${this.fastPhaseWebHint()} ${CALCULATOR_FAST_PHASE_RULE}${this.askUserException()}\n` +
 			`- ${ANSWER_UNCONFIRMED_FAST_RULE}\n` +
 			`- Never mention internal search mechanics (grep, baseline arrival, stopped tools, or verification passes) in your answer.\n` +
 			`- End with your reply as plain text.`
