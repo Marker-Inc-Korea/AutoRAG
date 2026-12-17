@@ -96,6 +96,8 @@ describe("lightfind helpers", () => {
 			"index",
 			"--db",
 			"/db.lfdb",
+			"--concurrency",
+			"2",
 			"--include",
 			"/a",
 			"--include",
@@ -108,6 +110,23 @@ describe("lightfind helpers", () => {
 			"refresh",
 			"--db",
 			"/db.lfdb",
+			"--concurrency",
+			"2",
+			"--exclude-path",
+			"/a/secret",
+			"--json",
+		]);
+
+		expect(buildLightFindRefreshArgs("/db.lfdb", ["/a/secret"], { includeFolders: ["/a", "/b"] })).toEqual([
+			"refresh",
+			"--db",
+			"/db.lfdb",
+			"--concurrency",
+			"2",
+			"--include",
+			"/a",
+			"--include",
+			"/b",
 			"--exclude-path",
 			"/a/secret",
 			"--json",
@@ -374,5 +393,98 @@ describe("LightFindClient", () => {
 		const content = readFileSync(exFile, "utf8");
 		expect(content).toContain(join(root, ".autorag"));
 		expect(content).toContain(secret);
+	});
+
+	it("preserves a superset root index via incremental refresh instead of downgrading to full index", async () => {
+		const root = makeTempDir("autorag-lf-superset-");
+		const docs = join(root, "docs");
+		mkdirSync(docs, { recursive: true });
+		mkdirSync(join(root, ".autorag", "lightfind"), { recursive: true });
+		writeFileSync(join(root, ".autorag", "lightfind", "lightfind.lfdb"), "lfdb");
+
+		const calls: string[][] = [];
+		const client = new LightFindClient({
+			root,
+			folders: [docs],
+			binaryPath: "/fake/lightfind",
+			watch: false,
+			run: async (_cmd, args) => {
+				calls.push([...args]);
+				if (args[0] === "--version") return { code: 0, stdout: "lightfind 0.2.2\n", stderr: "" };
+				if (args[0] === "stats") {
+					return {
+						code: 0,
+						stdout: JSON.stringify({ live: false, files: 100, folders: 10, delta: 0, includes: [root] }),
+						stderr: "",
+					};
+				}
+				if (args[0] === "refresh") {
+					return { code: 0, stdout: JSON.stringify({ rewritten: false }), stderr: "" };
+				}
+				return { code: 1, stdout: "", stderr: "unexpected" };
+			},
+		});
+
+		const res = await client.index();
+		expect(res.ok).toBe(true);
+		const refreshCall = calls.find((c) => c[0] === "refresh");
+		expect(refreshCall).toBeDefined();
+		expect(refreshCall).not.toContain("--include");
+		expect(refreshCall).toContain("--concurrency");
+		expect(calls.some((c) => c[0] === "index")).toBe(false);
+	});
+
+	it("uses refresh --include when roots expand and falls back to index on older binaries", async () => {
+		const root = makeTempDir("autorag-lf-expand-");
+		const docsA = join(root, "a");
+		const docsB = join(root, "b");
+		mkdirSync(docsA, { recursive: true });
+		mkdirSync(docsB, { recursive: true });
+		mkdirSync(join(root, ".autorag", "lightfind"), { recursive: true });
+		writeFileSync(join(root, ".autorag", "lightfind", "lightfind.lfdb"), "lfdb");
+
+		let rejectIncludeOnRefresh = false;
+		const calls: string[][] = [];
+		const client = new LightFindClient({
+			root,
+			folders: [docsA, docsB],
+			binaryPath: "/fake/lightfind",
+			watch: false,
+			run: async (_cmd, args) => {
+				calls.push([...args]);
+				if (args[0] === "--version") return { code: 0, stdout: "lightfind 0.2.2\n", stderr: "" };
+				if (args[0] === "stats") {
+					return {
+						code: 0,
+						stdout: JSON.stringify({ live: false, files: 10, folders: 2, delta: 0, includes: [docsA] }),
+						stderr: "",
+					};
+				}
+				if (args[0] === "refresh") {
+					if (rejectIncludeOnRefresh && args.includes("--include")) {
+						return { code: 2, stdout: "", stderr: "error: unexpected argument '--include' found" };
+					}
+					return { code: 0, stdout: JSON.stringify({ rewritten: true }), stderr: "" };
+				}
+				if (args[0] === "index") {
+					return { code: 0, stdout: "indexed", stderr: "" };
+				}
+				return { code: 1, stdout: "", stderr: "unexpected" };
+			},
+		});
+
+		const first = await client.index();
+		expect(first.ok).toBe(true);
+		const refreshCall = calls.find((c) => c[0] === "refresh");
+		expect(refreshCall).toContain("--include");
+		expect(refreshCall).toContain(docsB);
+		expect(calls.some((c) => c[0] === "index")).toBe(false);
+
+		calls.length = 0;
+		rejectIncludeOnRefresh = true;
+		const second = await client.index();
+		expect(second.ok).toBe(true);
+		expect(calls.some((c) => c[0] === "refresh" && c.includes("--include"))).toBe(true);
+		expect(calls.some((c) => c[0] === "index" && c.includes("--concurrency"))).toBe(true);
 	});
 });

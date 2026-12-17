@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, constants as osConstants, setPriority } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
@@ -107,7 +107,8 @@ export interface LightFindClientOptions extends LightFindOptions {
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_STARTUP_TIMEOUT_MS = 10_000;
 const STOP_TIMEOUT_MS = 2_000;
-const DEFAULT_INDEX_TIMEOUT_MS = 10 * 60_000;
+const DEFAULT_INDEX_TIMEOUT_MS = 20 * 60_000;
+const DEFAULT_INDEX_CONCURRENCY = 2;
 const DEFAULT_POLL_INTERVAL_MS = 250;
 const DEFAULT_MAX_RESULTS = 100;
 const MAX_RESULTS_CAP = 1000;
@@ -184,9 +185,10 @@ export function buildLightFindIndexArgs(
 	dbPath: string,
 	folders: readonly string[],
 	excludeFolders: readonly string[],
-	options?: { readonly excludeFromFile?: string },
+	options?: { readonly excludeFromFile?: string; readonly concurrency?: number },
 ): string[] {
-	const args = ["index", "--db", dbPath];
+	const concurrency = options?.concurrency ?? DEFAULT_INDEX_CONCURRENCY;
+	const args = ["index", "--db", dbPath, "--concurrency", String(concurrency)];
 	for (const folder of folders) args.push("--include", folder);
 	if (options?.excludeFromFile !== undefined) {
 		args.push("--exclude-from", options.excludeFromFile);
@@ -206,9 +208,17 @@ export function buildLightFindIndexArgs(
 export function buildLightFindRefreshArgs(
 	dbPath: string,
 	excludeFolders: readonly string[],
-	options?: { readonly excludeFromFile?: string },
+	options?: {
+		readonly excludeFromFile?: string;
+		readonly includeFolders?: readonly string[];
+		readonly concurrency?: number;
+	},
 ): string[] {
-	const args = ["refresh", "--db", dbPath];
+	const concurrency = options?.concurrency ?? DEFAULT_INDEX_CONCURRENCY;
+	const args = ["refresh", "--db", dbPath, "--concurrency", String(concurrency)];
+	if (options?.includeFolders !== undefined) {
+		for (const folder of options.includeFolders) args.push("--include", folder);
+	}
 	if (options?.excludeFromFile !== undefined) {
 		args.push("--exclude-from", options.excludeFromFile, "--json");
 		return args;
@@ -273,6 +283,12 @@ function isUnsupportedRefreshSubcommand(result: LightFindRunResult): boolean {
 	return /unrecognized\s+subcommand\s+['"]?refresh['"]?/i.test(output);
 }
 
+function isUnsupportedRefreshIncludeOption(result: LightFindRunResult): boolean {
+	if (result.code === 0 || result.code === null) return false;
+	const output = `${result.stderr}\n${result.stdout}`;
+	return /--include/i.test(output) && /(unexpected|unknown|unrecognized|invalid)\s+(argument|option)/i.test(output);
+}
+
 function withDiskFormScope(request: LightFindSearchRequest): LightFindSearchRequest {
 	if (request.path === undefined) return request;
 	try {
@@ -284,23 +300,38 @@ function withDiskFormScope(request: LightFindSearchRequest): LightFindSearchRequ
 	}
 }
 
-function canonicalFolderKey(folder: string): string {
+function canonicalFolderKey(folder: string, platform: NodeJS.Platform): string {
+	let resolved: string;
 	try {
-		return realpathSync(folder);
+		resolved = realpathSync(folder);
 	} catch {
-		return resolve(folder);
+		resolved = resolve(folder);
 	}
+	const cleaned = platform === "win32" ? resolved.replaceAll("/", "\\") : resolved;
+	const trimmed =
+		cleaned === "/" || (platform === "win32" && /^[A-Za-z]:\\$/u.test(cleaned))
+			? cleaned
+			: cleaned.replace(/[\\/]+$/u, "");
+	return platform === "win32" ? trimmed.toLowerCase() : trimmed;
 }
 
-function sameFolderSet(a: readonly string[], b: readonly string[]): boolean {
-	if (a.length === 0 || b.length === 0) return false;
-	const setA = new Set(a.map(canonicalFolderKey));
-	const setB = new Set(b.map(canonicalFolderKey));
-	if (setA.size !== setB.size) return false;
-	for (const item of setA) {
-		if (!setB.has(item)) return false;
-	}
-	return true;
+function folderCovers(indexedRoot: string, wantedFolder: string, platform: NodeJS.Platform): boolean {
+	const parent = canonicalFolderKey(indexedRoot, platform);
+	const child = canonicalFolderKey(wantedFolder, platform);
+	if (child === parent) return true;
+	if (parent === "/") return child.startsWith("/");
+	if (platform === "win32" && /^[a-z]:\\$/u.test(parent)) return child.startsWith(parent);
+	const divider = platform === "win32" ? "\\" : "/";
+	return child.startsWith(`${parent}${divider}`);
+}
+
+function includesCoverAll(
+	indexedIncludes: readonly string[],
+	wantedFolders: readonly string[],
+	platform: NodeJS.Platform,
+): boolean {
+	if (indexedIncludes.length === 0 || wantedFolders.length === 0) return false;
+	return wantedFolders.every((wanted) => indexedIncludes.some((indexed) => folderCovers(indexed, wanted, platform)));
 }
 
 export function parseLightFindJsonLines(stdout: string): { entries: LightFindEntry[]; total: number | undefined } {
@@ -496,19 +527,24 @@ export class LightFindClient {
 		});
 	}
 
-	private async canIncrementalRefresh(binaryPath: string): Promise<boolean> {
-		if (!existsSync(this.dbPath)) return false;
+	private async inspectExistingDb(
+		binaryPath: string,
+	): Promise<{ readonly exists: true; readonly coversAll: boolean } | { readonly exists: false }> {
+		if (!existsSync(this.dbPath)) return { exists: false };
 		const stats = await this.run(
 			binaryPath,
 			["stats", "--db", this.dbPath],
 			this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 		);
-		if (stats.code !== 0) return false;
+		if (stats.code !== 0) return { exists: false };
 		try {
 			const parsed = parseLightFindStats(stats.stdout);
-			return sameFolderSet(parsed.includes, this.options.folders);
+			return {
+				exists: true,
+				coversAll: includesCoverAll(parsed.includes, this.options.folders, this.platform),
+			};
 		} catch {
-			return false;
+			return { exists: false };
 		}
 	}
 
@@ -553,15 +589,19 @@ export class LightFindClient {
 		const timeoutMs = this.options.indexTimeoutMs ?? DEFAULT_INDEX_TIMEOUT_MS;
 		let indexArgs: string[];
 		let indexed: LightFindRunResult;
-		if (await this.canIncrementalRefresh(binaryPath)) {
+		const existing = await this.inspectExistingDb(binaryPath);
+		if (existing.exists) {
+			const includeFolders = existing.coversAll ? undefined : this.options.folders;
 			const refreshed = await this.runWithExcludes(binaryPath, allExcludes, timeoutMs, (excludeFromFile) =>
-				buildLightFindRefreshArgs(
-					this.dbPath,
-					allExcludes,
-					excludeFromFile !== undefined ? { excludeFromFile } : undefined,
-				),
+				buildLightFindRefreshArgs(this.dbPath, allExcludes, {
+					...(excludeFromFile !== undefined ? { excludeFromFile } : {}),
+					...(includeFolders !== undefined ? { includeFolders } : {}),
+				}),
 			);
-			if (isUnsupportedRefreshSubcommand(refreshed.result)) {
+			if (
+				isUnsupportedRefreshSubcommand(refreshed.result) ||
+				(includeFolders !== undefined && isUnsupportedRefreshIncludeOption(refreshed.result))
+			) {
 				const full = await this.runWithExcludes(binaryPath, allExcludes, timeoutMs, (excludeFromFile) =>
 					buildLightFindIndexArgs(
 						this.dbPath,
@@ -744,6 +784,11 @@ function runProcess(command: string, args: readonly string[], timeoutMs: number)
 		});
 		return promise;
 	}
+	if (child.pid !== undefined && (args[0] === "index" || args[0] === "refresh")) {
+		try {
+			setPriority(child.pid, osConstants.priority.PRIORITY_LOW);
+		} catch {}
+	}
 	const stdout: Buffer[] = [];
 	const stderr: Buffer[] = [];
 	let bytes = 0;
@@ -786,6 +831,11 @@ function launchDetached(command: string, args: readonly string[]): number | unde
 		child = spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true });
 	} catch {
 		return undefined;
+	}
+	if (child.pid !== undefined) {
+		try {
+			setPriority(child.pid, osConstants.priority.PRIORITY_LOW);
+		} catch {}
 	}
 	child.on("error", () => {});
 	child.unref();
