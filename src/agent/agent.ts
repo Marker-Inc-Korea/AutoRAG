@@ -4147,6 +4147,7 @@ export class AutoRAGAgent {
 				client.searchIdf({
 					terms,
 					kind: "files",
+					matchPath: true,
 					...(scope.path !== undefined ? { path: scope.path } : {}),
 					maxResults: DEFAULT_LIGHTFIND_PREFETCH_TOP_K,
 				}),

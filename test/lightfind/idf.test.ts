@@ -37,7 +37,18 @@ describe("extractLightFindIdfTerms", () => {
 		expect(terms).not.toContain("누가");
 		expect(terms).not.toContain("해야");
 		expect(terms).not.toContain("해");
-		expect(terms.length).toBeLessThanOrEqual(8);
+		expect(terms.length).toBeLessThanOrEqual(32);
+	});
+
+	it("prioritizes short acronyms and proper nouns ahead of longer generic words", () => {
+		const terms = extractLightFindIdfTerms([
+			"A client asked whether, under the confidentiality agreement with FNHA and Kenway, consultants and advisors can receive explanations.",
+		]);
+		expect(terms[0]).toBe("fnha");
+		expect(terms.slice(0, 3)).toContain("kenway");
+		expect(terms).not.toContain("whether");
+		expect(terms).not.toContain("client");
+		expect(terms).not.toContain("asked");
 	});
 
 	it("preserves alphanumeric codes and filters English file-domain stopwords", () => {

@@ -3,7 +3,7 @@ import type { LightFindEntry } from "./client.ts";
 
 export const DEFAULT_LIGHTFIND_PREFETCH_TOP_K = 15;
 export const DEFAULT_LIGHTFIND_PREFETCH_MAX_CHARS = 3_200;
-export const DEFAULT_LIGHTFIND_IDF_MAX_TERMS = 8;
+export const DEFAULT_LIGHTFIND_IDF_MAX_TERMS = 32;
 export const DEFAULT_LIGHTFIND_IDF_MAX_DF_RATIO = 0.5;
 
 const MIN_CORPUS_FOR_DF_CAP = 20;
@@ -15,6 +15,9 @@ const WORD_TOKEN = /[\p{L}\p{N}]+/gu;
 const HAS_DIGIT = /\d/u;
 const HAS_HANGUL = /\p{Script=Hangul}/u;
 const HAS_CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const UPPERCASE_ACRONYM = /^[A-Z0-9]{2,}$/u;
+const HAS_UPPER_ASCII = /[A-Z]/u;
+const TITLE_CASE_WORD = /^[A-Z][\p{L}]+$/u;
 const KOREAN_POSTPOSITIONS =
 	/(?:에서는|으로는|에서도|부터는|까지는|에서의|으로서|으로써|이라는|이라고|에서|으로|부터|까지|이랑|하고|에게|한테|처럼|보다|마다|밖에|해야|하는|되는|했던|했는|인지|인가|은|는|을|를|의|에|과|와|도|만)$/u;
 const KOREAN_NUMERIC_UNIT = /^(\d{2,4})(?:년|월|일|분기|호|차|권|페이지|쪽)$/u;
@@ -55,6 +58,22 @@ const FILE_DOMAIN_STOPWORDS: ReadonlySet<string> = new Set([
 	"approval",
 	"about",
 	"from",
+	"whether",
+	"client",
+	"asked",
+	"explain",
+	"explanation",
+	"wondering",
+	"confirm",
+	"clarify",
+	"understand",
+	"draft",
+	"language",
+	"plain",
+	"information",
+	"company",
+	"allowed",
+	"permitted",
 	"파일",
 	"문서",
 	"폴더",
@@ -111,10 +130,9 @@ function isUsableToken(token: string): boolean {
 	return token.length >= 2;
 }
 
-function termPriority(token: string, isCode: boolean): number {
-	let score = token.length;
-	if (isCode) score += 20;
-	if (HAS_DIGIT.test(token) && /[\p{L}]/u.test(token)) score += 10;
+function termPriority(token: string, bonus: number): number {
+	let score = Math.min(token.length, 10) + bonus;
+	if (HAS_DIGIT.test(token) && /[\p{L}]/u.test(token)) score += 12;
 	if (HAS_HANGUL.test(token) || HAS_CJK.test(token)) score += 4;
 	return score;
 }
@@ -127,9 +145,9 @@ export function extractLightFindIdfTerms(
 	const candidates = new Map<string, { readonly order: number; readonly priority: number }>();
 	let order = 0;
 
-	const record = (token: string, isCode: boolean): void => {
+	const record = (token: string, bonus: number): void => {
 		if (!isUsableToken(token)) return;
-		const priority = termPriority(token, isCode);
+		const priority = termPriority(token, bonus);
 		const existing = candidates.get(token);
 		if (existing === undefined) {
 			candidates.set(token, { order, priority });
@@ -140,20 +158,28 @@ export function extractLightFindIdfTerms(
 	};
 
 	for (const rawQuery of queries) {
-		const norm = normalizeTerm(rawQuery);
-		if (norm.length === 0) continue;
+		const nfkc = rawQuery.normalize("NFKC").trim();
+		if (nfkc.length === 0) continue;
 
-		for (const match of norm.matchAll(IDENTIFIER_CODE)) {
+		for (const match of nfkc.matchAll(IDENTIFIER_CODE)) {
 			const code = match[0];
 			if (HAS_DIGIT.test(code) || code.includes("-")) {
-				record(code, true);
+				record(code.toLowerCase(), 25);
 			}
 		}
 
-		const rawWords = [...norm.matchAll(WORD_TOKEN)].map((m) => stripKoreanSuffix(m[0]));
-		const filtered = removeQueryStopwords(rawWords);
-		for (const word of filtered) {
-			record(word, false);
+		const rawWords = [...nfkc.matchAll(WORD_TOKEN)].map((m, idx) => ({
+			raw: m[0],
+			stemmed: stripKoreanSuffix(m[0].toLowerCase()),
+			idx,
+		}));
+		const kept = new Set(removeQueryStopwords(rawWords.map((w) => w.stemmed)));
+		for (const { raw, stemmed, idx } of rawWords) {
+			if (!kept.has(stemmed)) continue;
+			let bonus = 0;
+			if (UPPERCASE_ACRONYM.test(raw) && HAS_UPPER_ASCII.test(raw)) bonus += 30;
+			else if (idx > 0 && TITLE_CASE_WORD.test(raw)) bonus += 20;
+			record(stemmed, bonus);
 		}
 	}
 
