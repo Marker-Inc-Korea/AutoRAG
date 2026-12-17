@@ -62,8 +62,13 @@ const lightfindSearchSchema = Type.Object({
 	),
 });
 
+export interface LightFindSearchToolOptions {
+	readonly versionBadge?: (sourcePath: string) => string;
+}
+
 export function createLightFindSearchTool(
 	provider: LightFindSearchProvider,
+	toolOptions: LightFindSearchToolOptions = {},
 ): AgentTool<typeof lightfindSearchSchema, LightFindSearchDetails> {
 	return {
 		name: LIGHTFIND_SEARCH_TOOL_NAME,
@@ -103,9 +108,11 @@ export function createLightFindSearchTool(
 				};
 			}
 			const merged = mergeNameHits(outcomes, maxResults);
-			const lines = merged.map((hit, index) =>
-				renderNameHitLine(index, hit.entry, single ? undefined : hit.candidates),
-			);
+			const lines = merged.map((hit, index) => {
+				const base = renderNameHitLine(index, hit.entry, single ? undefined : hit.candidates);
+				const badge = hit.entry.type === "file" ? (toolOptions.versionBadge?.(hit.entry.path) ?? "") : "";
+				return badge.length > 0 ? `${base}${badge}` : base;
+			});
 			const walked = succeeded.some((result) => result.backend === "walk");
 			const backendLabel = walked ? "LightFind slow filesystem walk (lightfind unavailable)" : "LightFind";
 			const limited = succeeded.find(

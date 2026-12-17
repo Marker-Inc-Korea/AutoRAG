@@ -1058,6 +1058,7 @@ export interface ParsedMirrorToolsExtensionOptions {
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
 	readonly rgPath?: string;
 	readonly datasourceSkills?: readonly DatasourceSkill[];
+	readonly versionBadge?: (sourcePath: string) => string;
 }
 
 const textResult = (text: string): { content: [{ type: "text"; text: string }]; details: undefined } => ({
@@ -1365,7 +1366,8 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 								mapping.visualMirrorPath !== undefined
 									? ` · visual extraction mirror available: ${mapping.visualMirrorPath}`
 									: "";
-							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed mirror of ${mapping.sourcePath}${locLabel !== undefined ? ` (${locLabel})` : ""}${staleNote}${visualNote}]`;
+							const versionNote = options.versionBadge?.(mapping.sourcePath) ?? "";
+							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed mirror of ${mapping.sourcePath}${locLabel !== undefined ? ` (${locLabel})` : ""}${staleNote}${visualNote}${versionNote}]`;
 							const combinedText = `${header}\n${textBlock.text}`;
 							return {
 								...mirrorResult,
@@ -1388,7 +1390,8 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 									lineNumber: 1,
 									lineEnd: excerpt.split("\n").length,
 								});
-								const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Visual/OCR extraction of ${mapping.sourcePath}]`;
+								const versionNote = options.versionBadge?.(mapping.sourcePath) ?? "";
+								const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Visual/OCR extraction of ${mapping.sourcePath}${versionNote}]`;
 								return {
 									...imageResult,
 									content: [...imageResult.content, { type: "text" as const, text: `${header}\n${excerpt}` }],
@@ -1398,7 +1401,17 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 						return imageResult;
 					}
 				}
-				return baseRead.execute(toolCallId, params, signal, onUpdate, ctx);
+				const rawResult = await baseRead.execute(toolCallId, params, signal, onUpdate, ctx);
+				const versionNote = options.versionBadge?.(abs) ?? "";
+				if (versionNote.length === 0) return rawResult;
+				const firstTextIndex = rawResult.content.findIndex((item) => item.type === "text");
+				if (firstTextIndex < 0) return rawResult;
+				const updatedContent = rawResult.content.map((item, idx) =>
+					idx === firstTextIndex && item.type === "text"
+						? { ...item, text: `[Version notice for ${abs}:${versionNote}]\n${item.text}` }
+						: item,
+				);
+				return { ...rawResult, content: updatedContent };
 			},
 		};
 

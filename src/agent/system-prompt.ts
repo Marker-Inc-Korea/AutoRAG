@@ -64,6 +64,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 			"convert_files",
 			"list_file_conversions",
 			"scan_duplicate_documents",
+			"inspect_document_versions",
 		]);
 		const utilGroup = pick(["web_search", "web_fetch", "calculator", "jev", "ask_user", "revise_answer"]);
 		const opsGroup = pick(["manage_automations", "manage_ltr", "manage_indexing"]);
@@ -143,6 +144,9 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 		toolAvailable(config, "grep") || toolAvailable(config, "read")
 			? `- **Parsed-mirror \`grep\` and \`read\`**: \`grep\` on configured search folders (or with \`path\` omitted) automatically searches AutoRAG's local parsed markdown mirrors with ripgrep — covering PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML, and text files in milliseconds without downloading cloud placeholders, and returns original file paths with \`[eN]\` citation ids, parsed line numbers (\`L#\`), and page/section locations. For exact identifiers, error codes, invoice/ticket numbers, or literal phrases inside configured datasources, pass the datasource virtual path to \`grep\` (\`path="/wombat"\`, \`path="/mailcrawl"\`, \`path="/telegram"\`, \`path="/slack"\`, \`path="/discord"\`, \`path="/kakao"\`, \`path="/obsidian"\`, \`path="/notion"\`, or \`path="/datasources"\` for all) to run exact-match grep directly over their parsed mirrors/archives without waiting on semantic/MinSync models. Actively use \`grep\` (not \`bash\` \`grep\`/\`rg\`) for exact strings and folder-scoped content scans, and use \`read\` (with \`offset=L#\`) on local original paths to inspect parsed markdown context seamlessly. A search hit such as "Video file: a.mp4, 1:15–1:45" only says that range matched; to see what is in it, call \`read\` on the video with \`start\` (seconds or m:ss), \`duration\` and \`frames\` (e.g. \`start="1:15", duration=30, frames=8\`). \`read\` returns still frames as images, so judge only what the frames show, and the sound is not included: say so instead of guessing speech or music. A thing that is not in the frames may still happen between them: before saying it is absent from a video, take more frames of a narrower range. Audio files cannot be listened to: a hit such as "Audio file: a.mp3, 0:25–0:55" shows where the recording matched, and \`read\` on it returns only a note, so give that range as the evidence, say you cannot hear or play it, and do not guess what is said.\n`
 			: "";
+	const versionLine = toolAvailable(config, "inspect_document_versions")
+		? `- **Document versions & duplicates**: when a search hit or \`read\` output is annotated with \`[older version ... — newer latest candidate: <path>]\` or \`[exact duplicate — canonical copy: <path>]\`, inspect the latest candidate before answering current-state questions (unless the user explicitly asked about the older draft), and call \`inspect_document_versions\` when asked what changed between versions or whether a newer revision exists.\n`
+		: "";
 	const discoveryLine = discoveryList
 		? `- **Local discovery**: prefer ${discoveryList} over exploratory \`bash\` / \`find\` / \`ls\` to locate local files and folders by name, and prefer the \`grep\` tool over \`bash\` \`grep\`/\`rg\` for exact content matching across documents.\n`
 		: `- **Local reading**: prefer \`read\` and \`grep\` (which use parsed mirrors for indexed documents) and reserve \`bash\` for targeted inspection or user-requested file organization.\n`;
@@ -151,6 +155,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 		`## Working Principles\n\n` +
 			guardLine +
 			`- **Truthfulness & recency**: never fabricate claims or sources. When sources conflict, treat the freshest (most recent) information as authoritative.\n` +
+			versionLine +
 			discoveryLine +
 			finderTagsLine +
 			parsedMirrorLine +
