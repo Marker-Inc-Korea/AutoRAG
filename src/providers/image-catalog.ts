@@ -1,4 +1,4 @@
-import { API_PATH, PROVIDER_ID as DAZZI_PROVIDER_ID, resolveBaseUrl } from "../cloud/config.ts";
+import { API_PATH, DAZZI_IMAGE_MODEL_IDS, PROVIDER_ID as DAZZI_PROVIDER_ID, resolveBaseUrl } from "../cloud/config.ts";
 import { OPENROUTER_DEFAULT_BASE_URL, OPENROUTER_PROVIDER_ID } from "./openrouter-catalog.ts";
 
 export type ImageGenerationProtocol =
@@ -18,21 +18,97 @@ export interface ImageModelEntry {
 }
 
 const GPT_IMAGE_MODELS = [
-	{ id: "gpt-image-2.6-sunburst", name: "GPT-Image-2.6 Sunburst" },
 	{ id: "gpt-image-2.6-flare", name: "GPT-Image-2.6 Flare" },
-	{ id: "gpt-image-2.5-sunburst", name: "GPT-Image-2.5 Sunburst" },
+	{ id: "gpt-image-2.6-sunburst", name: "GPT-Image-2.6 Sunburst" },
 	{ id: "gpt-image-2.5-flare", name: "GPT-Image-2.5 Flare" },
+	{ id: "gpt-image-2.5-sunburst", name: "GPT-Image-2.5 Sunburst" },
 ] as const;
 
-const STATIC_IMAGE_MODELS: Readonly<Record<string, readonly ImageModelEntry[]>> = {
-	[DAZZI_PROVIDER_ID]: GPT_IMAGE_MODELS.map((m) => ({
-		provider: DAZZI_PROVIDER_ID,
-		id: m.id,
-		name: m.name,
-		protocol: "openai-images",
+const DAZZI_IMAGE_MODEL_METADATA: Readonly<
+	Record<
+		(typeof DAZZI_IMAGE_MODEL_IDS)[number],
+		{
+			readonly name: string;
+			readonly supportsReferences: boolean;
+			readonly maxReferences: number;
+			readonly supportsStreaming: boolean;
+		}
+	>
+> = {
+	"google/gemini-nano-banana-3": {
+		name: "Google: Nano Banana 3",
+		supportsReferences: true,
+		maxReferences: 14,
+		supportsStreaming: false,
+	},
+	"google/gemini-3.1-flash-lite-image": {
+		name: "Google: Gemini 3.1 Flash Lite Image",
+		supportsReferences: true,
+		maxReferences: 14,
+		supportsStreaming: false,
+	},
+	"black-forest-labs/flux-3-image-klein": {
+		name: "Black Forest Labs: FLUX 3 Image Klein",
+		supportsReferences: true,
+		maxReferences: 10,
+		supportsStreaming: false,
+	},
+	"black-forest-labs/flux-3-1-image": {
+		name: "Black Forest Labs: FLUX 3.1 Image",
+		supportsReferences: true,
+		maxReferences: 10,
+		supportsStreaming: false,
+	},
+	"bytedance-seed/seedream-5-0-flash": {
+		name: "ByteDance Seed: Seedream 5.0 Flash",
+		supportsReferences: true,
+		maxReferences: 10,
+		supportsStreaming: false,
+	},
+	"bytedance-seed/seedream-5-5": {
+		name: "ByteDance Seed: Seedream 5.5",
+		supportsReferences: true,
+		maxReferences: 10,
+		supportsStreaming: false,
+	},
+	"qwen/qwen-image-2.1-turbo": {
+		name: "Qwen: Qwen Image 2.1 Turbo",
+		supportsReferences: true,
+		maxReferences: 10,
+		supportsStreaming: false,
+	},
+	"gpt-image-2.6-flare": {
+		name: "GPT-Image-2.6 Flare",
 		supportsReferences: true,
 		maxReferences: 16,
 		supportsStreaming: true,
+	},
+	"gpt-image-2.6-sunburst": {
+		name: "GPT-Image-2.6 Sunburst",
+		supportsReferences: true,
+		maxReferences: 16,
+		supportsStreaming: true,
+	},
+	"gpt-image-2.5-flare": {
+		name: "GPT-Image-2.5 Flare",
+		supportsReferences: true,
+		maxReferences: 16,
+		supportsStreaming: true,
+	},
+	"gpt-image-2.5-sunburst": {
+		name: "GPT-Image-2.5 Sunburst",
+		supportsReferences: true,
+		maxReferences: 16,
+		supportsStreaming: true,
+	},
+};
+
+const STATIC_IMAGE_MODELS: Readonly<Record<string, readonly ImageModelEntry[]>> = {
+	[DAZZI_PROVIDER_ID]: DAZZI_IMAGE_MODEL_IDS.map((id) => ({
+		provider: DAZZI_PROVIDER_ID,
+		id,
+		protocol: "openai-images" as const,
+		...DAZZI_IMAGE_MODEL_METADATA[id],
 	})),
 	openai: GPT_IMAGE_MODELS.map((m) => ({
 		provider: "openai",
@@ -57,29 +133,29 @@ const STATIC_IMAGE_MODELS: Readonly<Record<string, readonly ImageModelEntry[]>> 
 	[OPENROUTER_PROVIDER_ID]: [
 		{
 			provider: OPENROUTER_PROVIDER_ID,
-			id: "openai/gpt-image-2.6-sunburst",
-			name: "OpenAI: GPT Image 2.6 Sunburst",
-			protocol: "openrouter-images",
-			supportsReferences: true,
-			maxReferences: 16,
-			supportsStreaming: true,
-		},
-		{
-			provider: OPENROUTER_PROVIDER_ID,
-			id: "openai/gpt-image-2.6-flare",
-			name: "OpenAI: GPT Image 2.6 Flare",
-			protocol: "openrouter-images",
-			supportsReferences: true,
-			maxReferences: 16,
-			supportsStreaming: true,
-		},
-		{
-			provider: OPENROUTER_PROVIDER_ID,
-			id: "google/gemini-nano-banana-2.1",
-			name: "Google: Nano Banana 2.1",
+			id: "google/gemini-nano-banana-3",
+			name: "Google: Nano Banana 3",
 			protocol: "openrouter-images",
 			supportsReferences: true,
 			maxReferences: 14,
+			supportsStreaming: false,
+		},
+		{
+			provider: OPENROUTER_PROVIDER_ID,
+			id: "google/gemini-3.1-flash-lite-image",
+			name: "Google: Gemini 3.1 Flash Lite Image",
+			protocol: "openrouter-images",
+			supportsReferences: true,
+			maxReferences: 14,
+			supportsStreaming: false,
+		},
+		{
+			provider: OPENROUTER_PROVIDER_ID,
+			id: "black-forest-labs/flux-3-image-klein",
+			name: "Black Forest Labs: FLUX 3 Image Klein",
+			protocol: "openrouter-images",
+			supportsReferences: true,
+			maxReferences: 10,
 			supportsStreaming: false,
 		},
 		{
@@ -93,12 +169,48 @@ const STATIC_IMAGE_MODELS: Readonly<Record<string, readonly ImageModelEntry[]>> 
 		},
 		{
 			provider: OPENROUTER_PROVIDER_ID,
+			id: "bytedance-seed/seedream-5-0-flash",
+			name: "ByteDance Seed: Seedream 5.0 Flash",
+			protocol: "openrouter-images",
+			supportsReferences: true,
+			maxReferences: 10,
+			supportsStreaming: false,
+		},
+		{
+			provider: OPENROUTER_PROVIDER_ID,
 			id: "bytedance-seed/seedream-5-5",
 			name: "ByteDance Seed: Seedream 5.5",
 			protocol: "openrouter-images",
 			supportsReferences: true,
 			maxReferences: 10,
 			supportsStreaming: false,
+		},
+		{
+			provider: OPENROUTER_PROVIDER_ID,
+			id: "qwen/qwen-image-2.1-turbo",
+			name: "Qwen: Qwen Image 2.1 Turbo",
+			protocol: "openrouter-images",
+			supportsReferences: true,
+			maxReferences: 10,
+			supportsStreaming: false,
+		},
+		{
+			provider: OPENROUTER_PROVIDER_ID,
+			id: "openai/gpt-image-2.6-flare",
+			name: "OpenAI: GPT Image 2.6 Flare",
+			protocol: "openrouter-images",
+			supportsReferences: true,
+			maxReferences: 16,
+			supportsStreaming: true,
+		},
+		{
+			provider: OPENROUTER_PROVIDER_ID,
+			id: "openai/gpt-image-2.6-sunburst",
+			name: "OpenAI: GPT Image 2.6 Sunburst",
+			protocol: "openrouter-images",
+			supportsReferences: true,
+			maxReferences: 16,
+			supportsStreaming: true,
 		},
 	],
 	google: [
@@ -203,20 +315,26 @@ export async function fetchDazziImageModels(
 		throw new Error(`Dazzi image models fetch failed (${response.status})`);
 	}
 	const payload = (await response.json()) as {
-		data?: Array<{ id?: string; name?: string }>;
+		data?: Array<{ id?: string; name?: string; supports_streaming?: boolean }>;
 	};
 	const models: ImageModelEntry[] = [];
 	for (const item of payload.data ?? []) {
 		const id = typeof item.id === "string" ? item.id.trim() : "";
 		if (!id) continue;
+		const metadata = Object.hasOwn(DAZZI_IMAGE_MODEL_METADATA, id)
+			? DAZZI_IMAGE_MODEL_METADATA[id as (typeof DAZZI_IMAGE_MODEL_IDS)[number]]
+			: undefined;
 		models.push({
 			provider: DAZZI_PROVIDER_ID,
 			id,
-			name: typeof item.name === "string" && item.name.trim() !== "" ? item.name.trim() : id,
+			name: typeof item.name === "string" && item.name.trim() !== "" ? item.name.trim() : (metadata?.name ?? id),
 			protocol: "openai-images",
-			supportsReferences: true,
-			maxReferences: 16,
-			supportsStreaming: true,
+			supportsReferences: metadata?.supportsReferences ?? true,
+			maxReferences: metadata?.maxReferences ?? 16,
+			supportsStreaming:
+				typeof item.supports_streaming === "boolean"
+					? item.supports_streaming
+					: (metadata?.supportsStreaming ?? true),
 		});
 	}
 	return models.length > 0 ? models : staticImageModelsForProvider(DAZZI_PROVIDER_ID);

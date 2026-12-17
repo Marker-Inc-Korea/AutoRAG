@@ -28,9 +28,16 @@ export const DEFAULT_DAZZI_QUERY_DECOMPOSITION_MODEL_ID = "openai/gpt-6-luna";
 
 export const DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID = "qwen/qwen3-asr-1.7b";
 
-export const DEFAULT_DAZZI_IMAGE_MODEL_ID = "gpt-image-2.6-flare";
+export const DEFAULT_DAZZI_IMAGE_MODEL_ID = "google/gemini-nano-banana-3";
 
 export const DAZZI_IMAGE_MODEL_IDS = [
+	"google/gemini-nano-banana-3",
+	"google/gemini-3.1-flash-lite-image",
+	"black-forest-labs/flux-3-image-klein",
+	"black-forest-labs/flux-3-1-image",
+	"bytedance-seed/seedream-5-0-flash",
+	"bytedance-seed/seedream-5-5",
+	"qwen/qwen-image-2.1-turbo",
 	"gpt-image-2.6-flare",
 	"gpt-image-2.6-sunburst",
 	"gpt-image-2.5-flare",

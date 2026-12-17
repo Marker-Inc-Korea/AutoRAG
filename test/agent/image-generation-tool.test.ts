@@ -4,15 +4,18 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	createGenerateImageTool,
+	DEFAULT_OPENAI_IMAGE_MODEL_ID,
+	DEFAULT_OPENROUTER_IMAGE_MODEL_ID,
 	GENERATE_IMAGE_TOOL_NAME,
 	generateImage,
 	type ImageGenerationProgressEvent,
 	resolveImageGenerationBackend,
 } from "../../src/agent/image-generation-tool.ts";
 import { normalizeImageGenerationConfig } from "../../src/cli/config.ts";
-import { DEFAULT_DAZZI_IMAGE_MODEL_ID } from "../../src/cloud/config.ts";
+import { DAZZI_IMAGE_MODEL_IDS, DEFAULT_DAZZI_IMAGE_MODEL_ID } from "../../src/cloud/config.ts";
 import {
 	discoverImageModels,
+	fetchDazziImageModels,
 	fetchOpenRouterImageModels,
 	staticImageModelsForProvider,
 } from "../../src/providers/image-catalog.ts";
@@ -75,6 +78,25 @@ describe("normalizeImageGenerationConfig", () => {
 });
 
 describe("resolveImageGenerationBackend", () => {
+	it("exposes google/gemini-nano-banana-3 as Dazzi and OpenRouter default and gpt-image-2.6-flare as OpenAI default", () => {
+		expect(DEFAULT_DAZZI_IMAGE_MODEL_ID).toBe("google/gemini-nano-banana-3");
+		expect(DEFAULT_OPENROUTER_IMAGE_MODEL_ID).toBe("google/gemini-nano-banana-3");
+		expect(DEFAULT_OPENAI_IMAGE_MODEL_ID).toBe("gpt-image-2.6-flare");
+		expect(DAZZI_IMAGE_MODEL_IDS).toEqual([
+			"google/gemini-nano-banana-3",
+			"google/gemini-3.1-flash-lite-image",
+			"black-forest-labs/flux-3-image-klein",
+			"black-forest-labs/flux-3-1-image",
+			"bytedance-seed/seedream-5-0-flash",
+			"bytedance-seed/seedream-5-5",
+			"qwen/qwen-image-2.1-turbo",
+			"gpt-image-2.6-flare",
+			"gpt-image-2.6-sunburst",
+			"gpt-image-2.5-flare",
+			"gpt-image-2.5-sunburst",
+		]);
+	});
+
 	it("prefers Dazzi with DEFAULT_DAZZI_IMAGE_MODEL_ID when signed in", () => {
 		const backend = resolveImageGenerationBackend({
 			env: { AUTORAG_BASE_URL: "https://api.example.test" },
@@ -84,13 +106,13 @@ describe("resolveImageGenerationBackend", () => {
 		expect(backend).toEqual({
 			provider: "dazzi",
 			protocol: "openai-images",
-			model: DEFAULT_DAZZI_IMAGE_MODEL_ID,
+			model: "google/gemini-nano-banana-3",
 			baseUrl: "https://api.example.test/v1",
 			apiKey: "dz_token_123",
 		});
 	});
 
-	it("falls back to OpenRouter and OpenAI env keys when Dazzi is signed out", () => {
+	it("falls back to OpenRouter and OpenAI env keys with provider-appropriate defaults when Dazzi is signed out", () => {
 		const orBackend = resolveImageGenerationBackend({
 			env: { OPENROUTER_API_KEY: "sk-or-test" },
 			readDazziToken: () => undefined,
@@ -99,7 +121,7 @@ describe("resolveImageGenerationBackend", () => {
 		expect(orBackend).toEqual({
 			provider: "openrouter",
 			protocol: "openrouter-images",
-			model: "openai/gpt-image-2.6-flare",
+			model: "google/gemini-nano-banana-3",
 			baseUrl: "https://openrouter.ai/api/v1",
 			apiKey: "sk-or-test",
 		});
@@ -112,7 +134,21 @@ describe("resolveImageGenerationBackend", () => {
 		expect(oaBackend).toEqual({
 			provider: "openai",
 			protocol: "openai-images",
-			model: DEFAULT_DAZZI_IMAGE_MODEL_ID,
+			model: DEFAULT_OPENAI_IMAGE_MODEL_ID,
+			baseUrl: "https://api.openai.com/v1",
+			apiKey: "sk-test-openai",
+		});
+
+		const explicitOpenAi = resolveImageGenerationBackend({
+			config: { provider: "openai" },
+			env: { OPENAI_API_KEY: "sk-test-openai" },
+			readDazziToken: () => "dz_token_123",
+			readProviderToken: () => undefined,
+		});
+		expect(explicitOpenAi).toEqual({
+			provider: "openai",
+			protocol: "openai-images",
+			model: "gpt-image-2.6-flare",
 			baseUrl: "https://api.openai.com/v1",
 			apiKey: "sk-test-openai",
 		});
@@ -302,6 +338,51 @@ describe("generateImage & createGenerateImageTool", () => {
 		expect(readFileSync(outPath).equals(Buffer.from(ONE_PIXEL_PNG_B64, "base64"))).toBe(true);
 	});
 
+	it("supports OpenRouter /api/v1/images JSON response for google/gemini-nano-banana-3", async () => {
+		const dir = makeTempDir();
+		const outPath = join(dir, "or-nano-banana-3.png");
+		const events: ImageGenerationProgressEvent[] = [];
+
+		const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
+			expect(String(url)).toBe("https://openrouter.ai/api/v1/images");
+			const body = JSON.parse(String(init?.body)) as {
+				model: string;
+				prompt: string;
+				output_format: string;
+				stream: boolean;
+			};
+			expect(body.model).toBe("google/gemini-nano-banana-3");
+			expect(body.prompt).toBe("A futuristic botanical greenhouse");
+			expect(body.output_format).toBe("png");
+			expect(body.stream).toBe(true);
+			return new Response(
+				JSON.stringify({
+					data: [{ b64_json: ONE_PIXEL_PNG_B64 }],
+				}),
+				{ status: 200, headers: { "content-type": "application/json" } },
+			);
+		});
+
+		const result = await generateImage({
+			prompt: "A futuristic botanical greenhouse",
+			outputPath: outPath,
+			backend: {
+				provider: "openrouter",
+				protocol: "openrouter-images",
+				model: DEFAULT_OPENROUTER_IMAGE_MODEL_ID,
+				baseUrl: "https://openrouter.ai/api/v1",
+				apiKey: "sk-or-test",
+			},
+			fetchImpl: fetchMock as unknown as typeof fetch,
+			onProgress: (ev) => events.push(ev),
+		});
+
+		expect(result.outputPath).toBe(outPath);
+		expect(result.model).toBe("google/gemini-nano-banana-3");
+		expect(events.map((e) => e.stage)).toEqual(["starting", "completed"]);
+		expect(readFileSync(outPath).equals(Buffer.from(ONE_PIXEL_PNG_B64, "base64"))).toBe(true);
+	});
+
 	it("supports OpenAI Codex subscription via /codex/responses image_generation SSE streaming", async () => {
 		const dir = makeTempDir();
 		const refPath = join(dir, "ref.png");
@@ -434,5 +515,31 @@ describe("ImageModelCatalog discovery", () => {
 		);
 		expect(discovered.some((m) => m.provider === "google" && m.protocol === "google-gemini-image")).toBe(true);
 		expect(staticImageModelsForProvider("openai-codex")[0]?.protocol).toBe("openai-codex-responses");
+	});
+
+	it("registers the full ordered Dazzi image model lineup in static catalog and fallback", async () => {
+		const staticDazzi = staticImageModelsForProvider("dazzi");
+		expect(staticDazzi.map((m) => m.id)).toEqual([...DAZZI_IMAGE_MODEL_IDS]);
+		expect(staticDazzi[0]).toMatchObject({
+			provider: "dazzi",
+			id: "google/gemini-nano-banana-3",
+			protocol: "openai-images",
+			supportsReferences: true,
+			supportsStreaming: false,
+		});
+
+		const fallbackDazzi = await fetchDazziImageModels();
+		expect(fallbackDazzi.map((m) => m.id)).toEqual([...DAZZI_IMAGE_MODEL_IDS]);
+
+		const staticOpenRouter = staticImageModelsForProvider("openrouter");
+		expect(staticOpenRouter[0]?.id).toBe("google/gemini-nano-banana-3");
+
+		const staticOpenAi = staticImageModelsForProvider("openai");
+		expect(staticOpenAi.map((m) => m.id)).toEqual([
+			"gpt-image-2.6-flare",
+			"gpt-image-2.6-sunburst",
+			"gpt-image-2.5-flare",
+			"gpt-image-2.5-sunburst",
+		]);
 	});
 });
