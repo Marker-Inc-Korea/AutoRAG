@@ -173,6 +173,7 @@ import { type EvidenceJudgment, type EvidenceJudgmentUnit, judgeEvidence } from 
 import { EvidenceLedger, isRegularFile } from "./evidence-ledger.ts";
 import { EvidenceOriginIndex } from "./evidence-origins.ts";
 import { createEvidencePersistence } from "./evidence-persistence.ts";
+import { probeExtraLocalHints } from "./extra-local-hint.ts";
 import {
 	createFastPhaseParallelExtension,
 	DEFAULT_FAST_GREP_TOOL_CAP,
@@ -289,6 +290,7 @@ import {
 } from "./watch-refresh.ts";
 import { createWebFetchTool, WEB_FETCH_TOOL_NAME, type WebFetchToolOptions } from "./web-fetch-tool.ts";
 import { createWebSearchTool, WEB_SEARCH_TOOL_NAME, type WebSearchToolOptions } from "./web-search-tool.ts";
+import { createWorkspaceTreeTool, WORKSPACE_TREE_TOOL_NAME } from "./workspace-tree-tool.ts";
 
 const MINSYNC_SYSTEMIC_FAILURE_THRESHOLD = 3;
 const MINSYNC_BATCH_FAILURE_LIMIT = 100;
@@ -1313,12 +1315,14 @@ export class AutoRAGAgent {
 		// (`parserOptions.images: false`).
 		const visualParseConfigured =
 			options.visualParse !== undefined && options.visualParse !== false && options.visualParse.enabled !== false;
-		// Standalone audio and video follow the same embedder, and also need ffmpeg to cut their windows.
+		const audioParseConfigured =
+			options.audioParse !== undefined && options.audioParse !== false && options.audioParse.enabled !== false;
 		this.parserOptions = resolveParserOptions(
 			withAutoIncludedMedia({
 				parserOptions: options.parserOptions,
 				embedder: options.minSync?.embedder,
 				visualParseConfigured,
+				audioParseConfigured,
 			}),
 			this.languages,
 			this.workspaceProjectRoot,
@@ -1562,6 +1566,10 @@ export class AutoRAGAgent {
 					};
 
 		const lightfindSearchTool = this.lightfindClient !== undefined ? createLightFindSearchTool(this) : undefined;
+		const workspaceTreeTool =
+			this.searchPaths.length > 0
+				? createWorkspaceTreeTool({ searchPaths: this.searchPaths, excludePaths: this.excludePaths })
+				: undefined;
 		const finderTagsProvider =
 			process.platform === "darwin" ? (options.finderTagsProvider ?? createFinderTagsClient()) : undefined;
 		const finderTagsTools =
@@ -1609,6 +1617,7 @@ export class AutoRAGAgent {
 			SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME,
 			SEARCH_ALL_DOCUMENTS_TOOL_NAME,
 			LIGHTFIND_SEARCH_TOOL_NAME,
+			WORKSPACE_TREE_TOOL_NAME,
 			SCAN_DUPLICATE_DOCUMENTS_TOOL_NAME,
 			CONVERT_FILES_TOOL_NAME,
 			LIST_FILE_CONVERSIONS_TOOL_NAME,
@@ -1656,6 +1665,7 @@ export class AutoRAGAgent {
 			...(sendMessageTool !== undefined ? [sendMessageTool] : []),
 			manageLtrTool,
 			...(lightfindSearchTool !== undefined ? [lightfindSearchTool] : []),
+			...(workspaceTreeTool !== undefined ? [workspaceTreeTool] : []),
 			...finderTagsTools,
 		];
 		const seenToolNames = new Set<string>();
@@ -2969,16 +2979,39 @@ export class AutoRAGAgent {
 					return;
 				}
 				if (plan.route === "extra") {
-					// Any other request that needs no search first: no retrieval, no
-					// fast answer, no verification. One tool-capable turn with every
-					// tool the session has answers or does the work, and its plain
-					// final message is the answer or the report.
 					isolatedRun = true;
 					setThinking(this.finalThinkingLevel);
+					const bm25Source = this.minSyncBm25Method?.isReady()
+						? this.minSyncBm25Method
+						: typeof this.minSyncMethod.resolvedTier === "function" &&
+								this.minSyncMethod.resolvedTier() === "bm25-only" &&
+								this.minSyncMethod.isReady()
+							? this.minSyncMethod
+							: undefined;
+					const localHint =
+						this.searchPaths.length > 0
+							? await probeExtraLocalHints({
+									query: trimmedQuery,
+									...(this.lightfindClient !== undefined
+										? { searchLightfind: (request) => this.searchLightfind(request) }
+										: {}),
+									...(bm25Source !== undefined
+										? {
+												peekBm25: (q, topK, sig) =>
+													bm25Source.retrieve(q, { topK, ...(sig !== undefined ? { signal: sig } : {}) }),
+											}
+										: {}),
+									signal: planAbort.signal,
+								})
+							: undefined;
 					const extraReport = await this.runActionTurn(
 						activeSession,
 						planAbort.signal,
-						{ id: "extra", label: "Carrying out the request", prompt: this.buildExtraPrompt(trimmedQuery) },
+						{
+							id: "extra",
+							label: "Carrying out the request",
+							prompt: this.buildExtraPrompt(trimmedQuery, localHint),
+						},
 						transcript,
 					);
 					if (extraReport !== undefined) captured = await this.deriveAnswer(extraReport);
@@ -4341,17 +4374,18 @@ export class AutoRAGAgent {
 	 * Prompt for a request Jev routed to `extra`: complete the request in one turn
 	 * with full tool access (knowledge answer, targeted lookup, or execution task).
 	 */
-	buildExtraPrompt(query: string): string {
+	buildExtraPrompt(query: string, localHint?: string): string {
 		const askUser = this.askUserOffered
 			? `ask via ${ASK_USER_TOOL_NAME} rather than guessing`
 			: "state the missing detail rather than guessing";
+		const hintBlock = localHint !== undefined && localHint.length > 0 ? `\n\n${localHint}` : "";
 		return (
 			`Goal: handle this request completely in this single turn (no prefetched retrieval and no follow-up turn): ${query}\n\n` +
 			`- Answer directly from stable general knowledge when that reliably settles it.\n` +
 			`- Look up the user's records or current public facts with your tools whenever the answer depends on them.\n` +
 			`- For action/coding/command tasks, execute the work with your tools and end with a concise outcome report.\n` +
 			`- If a required choice belongs only to the user, ${askUser}.\n` +
-			`- End with your final answer or report as plain text.`
+			`- End with your final answer or report as plain text.${hintBlock}`
 		);
 	}
 
