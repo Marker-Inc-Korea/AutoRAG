@@ -3481,13 +3481,13 @@ describe("MinSync version floor", () => {
 		await expect(resolveMinSyncBinary({ root, install: false })).resolves.toBe(current);
 	});
 
-	it("treats 0.7.8 as outdated: it predates the audio and video time windows", async () => {
-		const windowless = versionedBinary(join(root, "windowless-bin"), "0.7.8");
-		const windowing = versionedBinary(join(root, "windowing-bin"), "0.7.9");
-		process.env.PATH = [dirname(windowless), dirname(windowing)].join(delimiter);
+	it("treats 0.7.10 as outdated: it predates incremental LSM sparse and 1-header-per-chunk tables", async () => {
+		const outdated = versionedBinary(join(root, "outdated-bin"), "0.7.10");
+		const current = versionedBinary(join(root, "current-bin"), "0.8.0");
+		process.env.PATH = [dirname(outdated), dirname(current)].join(delimiter);
 
-		await expect(resolveMinSyncBinary({ root, install: false })).resolves.toBe(windowing);
-		expect(MINSYNC_VERSION).toBe("0.7.9");
+		await expect(resolveMinSyncBinary({ root, install: false })).resolves.toBe(current);
+		expect(MINSYNC_VERSION).toBe("0.8.0");
 	});
 
 	it("refuses an outdated binary instead of running it, naming its version", async () => {
