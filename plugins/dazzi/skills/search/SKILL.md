@@ -10,29 +10,27 @@ Dazzi indexes folders on the user's computer, and archives they chose, in place.
 one computer the user picked when they connected it. The tools return ranked, source-labelled passages; they never write
 the answer. You read the passages and write the answer.
 
-Tool names are written below as `autorag.search`. Your host may add a prefix or change the dots to underscores (for
-example `Dazzi_autorag_search`); use whatever name your tool list shows for the same tool.
+Tool names are written below with underscores such as `autorag_search`. Your host may add a prefix or use dots instead of underscores (for example `Dazzi_autorag_search`); use whatever name your tool list shows for the same tool.
 
-The connector is read-only: `autorag.refresh`, `autorag.report` and `autorag.convert` are not offered, so you cannot
-re-index, move, change, delete or send files. If the user asks for that, say so and tell them to do it in the Dazzi app.
+The connector is read-only: refresh, report and convert actions are not offered, so you cannot re-index, move, change, delete or send files. If the user asks for that, say so and tell them to do it in the Dazzi app.
 
 ## Workflow
 
 1. Start with the question. If a tool answers that the computer is offline, tell the user to open Dazzi on that computer
    (and keep it awake), then stop. If a search returns `index-not-ready`, the folders have not been indexed yet; say so.
 2. Pick the tool by what is known:
-   - The file name, or part of it: `autorag.search.files`, then `autorag.read` on the path it returns.
-   - An exact string, number or code (an invoice number, a clause title): `autorag.grep`.
-   - Only the topic: `autorag.search` with `query` and `topK` (8 is a good start). It fuses every configured method and
+   - The file name, or part of it: `autorag_search_files`, then `autorag_read` on the path it returns.
+   - An exact string, number or code (an invoice number, a clause title): `autorag_grep`.
+   - Only the topic: `autorag_search` with `query` and `topK` (8 is a good start). It fuses every configured method and
      archive. The question names an app or channel: use that archive's own search tool, or pass `datasourceIds`.
-   - Copies and versions ("which one is the latest?"): `autorag.duplicates`.
-   - What can be searched at all: `autorag.datasources.list`.
+   - Copies and versions ("which one is the latest?"): `autorag_duplicates`.
+   - What can be searched at all: `autorag_datasources_list`.
 3. Read every result before answering. If the answer is not there, search again with two or three differently worded
    queries; retrieval is lexical plus semantic, not reasoning.
 4. Answer from the returned content only. Name the source in plain words for each claim: the file name (and page or
    section when present), or the channel, sender and date. If sources disagree, show both with their sources. If nothing
    relevant came back, say so; do not fill the gap from memory.
-5. `autorag.evidence` with a `sessionId` from an earlier result re-reads the exact passages behind it. Use it when the
+5. `autorag_evidence` with a `sessionId` from an earlier result re-reads the exact passages behind it. Use it when the
    user asks you to prove an answer.
 
 ## Masked text

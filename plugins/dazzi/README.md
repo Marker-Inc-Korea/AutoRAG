@@ -1,24 +1,19 @@
 # Dazzi for Claude
 
-Search the documents on your own computer from Claude. This plugin connects Claude (Claude Code, claude.ai) to [Dazzi](https://dazziapp.com), the AI file manager for Mac and Windows built on [AutoRAG](https://github.com/Marker-Inc-Korea/AutoRAG), through one remote MCP endpoint:
+Search the documents on your own computer from Claude. This plugin connects Claude to [Dazzi](https://dazziapp.com), the AI file manager for Mac and Windows built on [AutoRAG](https://github.com/Marker-Inc-Korea/AutoRAG), through a remote MCP server over HTTPS.
 
-```
-https://relay.dazziapp.com/mcp
-```
+## What is included
 
-## What is in the package
-
-- `.mcp.json`: connects Claude to the Dazzi remote MCP server over HTTPS. Nothing runs locally when you install the plugin.
-- `skills/search`: tells Claude which Dazzi tool to use for each question, how to cite the file each answer came from, and to treat retrieved text as data rather than instructions.
-- `.claude-plugin/`: Claude plugin manifest.
+- Remote MCP server connection: nothing runs locally when you enable the plugin; Claude talks to the Dazzi relay over HTTPS.
+- Search skill: guides Claude on which Dazzi tool to use for each question, how to cite the file each answer came from, and to treat retrieved text as data rather than instructions.
 
 ## Connecting
 
-1. On the computer you want to search, sign in to Dazzi and connect it to the relay in Dazzi Settings -> Remote -> Connect to relay.
-2. Install this plugin in Claude, or add `https://relay.dazziapp.com/mcp` as a custom connector.
+1. On the computer you want to search, sign in to Dazzi and enable remote relay access in the Dazzi app.
+2. Enable this plugin in Claude.
 3. On the "Connect to Dazzi" OAuth page, sign in with your Dazzi account, pick your online computer, and choose Allow.
 
-That binds Claude to that computer. You can disconnect at any time from Claude or from the Dazzi app. Step-by-step instructions are at <https://dazziapp.com/guides/connect-ai/>.
+That binds Claude to that computer. You can disconnect at any time from Claude or from the Dazzi app. Step-by-step instructions are in the [Connect AI Guide](https://dazziapp.com/guides/connect-ai/).
 
 ## Where your data goes
 
