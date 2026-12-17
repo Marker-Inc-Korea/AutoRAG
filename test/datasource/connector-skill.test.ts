@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DatasourceChunkStore } from "../../src/datasource/chunk-store.ts";
 import type { ConnectorFetchResult, DatasourceConnector } from "../../src/datasource/connector.ts";
 import { boundDiagnosticText, sanitizeIdSegment } from "../../src/datasource/connector.ts";
+import { SemanticConnectorSkill } from "../../src/datasource/connector-semantic.ts";
 import { ConnectorDatasourceSkill, type ConnectorSkillDefinition } from "../../src/datasource/connector-skill.ts";
+import { RetrievalEngine } from "../../src/retrieval/engine.ts";
 
 const DEFINITION: ConnectorSkillDefinition = {
 	skillName: "slack",
@@ -179,6 +181,44 @@ describe("ConnectorDatasourceSkill", () => {
 		expect(scoped).toEqual([]);
 		const allowed = await method?.retrieve("budget", { topK: 10, scope: "/slack/ws-1/**" });
 		expect(allowed?.length).toBe(2);
+	});
+
+	it.each(["lexical", "semantic"])("applies chunk scope before the %s candidate limit", async (channel) => {
+		const connector = new StubConnector();
+		connector.result = {
+			ok: true,
+			documents: [
+				...Array.from({ length: 7 }, (_, i) => ({ docId: `other-${i}`, content: "budget" })),
+				{ docId: "keep-a", content: "budget notes" },
+				{ docId: "keep-b", content: "budget notes from Monday" },
+				{ docId: "keep-c", content: "budget notes from Monday afternoon" },
+			],
+		};
+		const skill = new SemanticConnectorSkill(DEFINITION, {
+			connector,
+			skillName: "team",
+			instanceId: "ws-1",
+			semantic: {
+				embedder: {
+					identity: async () => ({ provider: "stub", model: "scope", dimension: 2 }),
+					embed: async (texts) => texts.map((text) => [1, text.trim().split(/\s+/).length - 1]),
+				},
+			},
+		});
+		expect(await skill.index()).toMatchObject({ ok: true, chunkCount: 10 });
+		const engine = new RetrievalEngine();
+		engine.registerMany(skill.retrievalMethods());
+		const search = async (topK: number, scope?: string) => {
+			const { byMethod } = await engine.retrieveByMethod("budget", { topK, scope });
+			return byMethod.get(`team-${channel}`) ?? [];
+		};
+		const all = await search(10);
+		const prefix = "/team/ws-1/chunks/";
+		expect(all.slice(7).map((hit) => hit.source)).toEqual([`${prefix}keep-a`, `${prefix}keep-b`, `${prefix}keep-c`]);
+		expect(await search(2, `${prefix}keep-*`)).toEqual(all.slice(7, 9));
+		expect(await search(1, `${prefix}keep-c`)).toEqual(all.slice(9));
+		expect(await search(2, "/team/ws-1")).toEqual(all.slice(0, 2));
+		expect(await search(2, "/team/ws-2")).toEqual([]);
 	});
 
 	it("honors a time window by publishedAt before cutting to topK, so newer off-window chunks cannot crowd it out", async () => {
