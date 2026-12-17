@@ -288,4 +288,78 @@ describe("AutoRAGAgent prefetchInitialRetrievalContext", () => {
 		expect(context).toContain(escrowFile);
 		expect(context).toContain("escrow");
 	});
+
+	it("injects lightfind self-IDF file-name candidates into extra-routed turns", async () => {
+		mkdirSync(join(root, ".autorag", "lightfind"), { recursive: true });
+		writeFileSync(join(root, ".autorag", "lightfind", "lightfind.lfdb"), "lfdb");
+		const filingFile = join(docs, "AMD_2025_Q2_Earnings_Call.mp3");
+		writeFileSync(filingFile, "audio");
+
+		const agent = new AutoRAGAgent({
+			model: emitModel(),
+			searchPaths: [docs],
+			workspacePath: root,
+			memoryPath: join(root, "memory.json"),
+			minSync: { autoInstall: false },
+			lightfind: {
+				binaryPath: "/usr/local/bin/lightfind",
+				watch: false,
+				run: async (_cmd, args) => {
+					if (args[0] === "--version") return { code: 0, stdout: "lightfind 0.2.2\n", stderr: "" };
+					if (args[0] === "idf") {
+						return {
+							code: 0,
+							stdout:
+								`${JSON.stringify({ path: filingFile, name: "AMD_2025_Q2_Earnings_Call.mp3", type: "file", size: 5, mtime: 100, score: 8.2, matched: ["amd", "earnings"] })}\n` +
+								`${JSON.stringify({ done: true, total: 1, corpus_files: 30, term_df: { amd: 1, earnings: 1 } })}\n`,
+							stderr: "",
+						};
+					}
+					return { code: 2, stdout: "", stderr: "unexpected" };
+				},
+			},
+		});
+
+		const plainPrompt = agent.buildExtraPrompt("What is 2 + 2?");
+		expect(plainPrompt).toContain("no prefetched retrieval and no follow-up turn");
+		expect(plainPrompt).not.toContain("Matching file names (lightfind):");
+
+		const capturedPrompts: string[] = [];
+		const internals = agent as unknown as {
+			minSyncMethod: unknown;
+			planQuery: () => Promise<unknown>;
+			runActionTurn: (
+				session: unknown,
+				signal: AbortSignal,
+				turn: { readonly id: string; readonly label: string; readonly prompt: string },
+				transcript: unknown,
+			) => Promise<string | undefined>;
+			jev: unknown;
+		};
+		internals.minSyncMethod = {
+			isReady: () => true,
+			isBinaryMissing: () => false,
+			retrieve: async () => [],
+		};
+		internals.jev = {
+			check: async () => ({ ok: true, backend: "test", model: "test" }),
+		};
+		internals.planQuery = async () => ({
+			route: "extra",
+			queries: ["What was AMD's Q2 2025 earnings impact?"],
+			datasources: [],
+			web: false,
+		});
+		internals.runActionTurn = async (_session, _signal, turn) => {
+			capturedPrompts.push(turn.prompt);
+			return "Answered from AMD earnings call.";
+		};
+
+		await agent.searchDocuments("What was AMD's Q2 2025 earnings impact?");
+
+		expect(capturedPrompts).toHaveLength(1);
+		expect(capturedPrompts[0]).toContain("Matching file names (lightfind):");
+		expect(capturedPrompts[0]).toContain(filingFile);
+		expect(capturedPrompts[0]).not.toContain("no prefetched retrieval");
+	});
 });

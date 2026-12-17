@@ -2973,16 +2973,19 @@ export class AutoRAGAgent {
 					return;
 				}
 				if (plan.route === "extra") {
-					// Any other request that needs no search first: no retrieval, no
-					// fast answer, no verification. One tool-capable turn with every
-					// tool the session has answers or does the work, and its plain
-					// final message is the answer or the report.
 					isolatedRun = true;
 					setThinking(this.finalThinkingLevel);
+					const lightfindHits = await this.prefetchLightFindFileNames([trimmedQuery], options, planAbort.signal);
+					if (this.interactive.userAborted) return;
+					const lightfindSection = formatLightFindPrefetchSection(lightfindHits);
 					const extraReport = await this.runActionTurn(
 						activeSession,
 						planAbort.signal,
-						{ id: "extra", label: "Carrying out the request", prompt: this.buildExtraPrompt(trimmedQuery) },
+						{
+							id: "extra",
+							label: "Carrying out the request",
+							prompt: this.buildExtraPrompt(trimmedQuery, lightfindSection),
+						},
 						transcript,
 					);
 					if (extraReport !== undefined) captured = await this.deriveAnswer(extraReport);
@@ -4410,17 +4413,23 @@ export class AutoRAGAgent {
 	 * Prompt for a request Jev routed to `extra`: complete the request in one turn
 	 * with full tool access (knowledge answer, targeted lookup, or execution task).
 	 */
-	buildExtraPrompt(query: string): string {
+	buildExtraPrompt(query: string, lightfindSection = ""): string {
 		const askUser = this.askUserOffered
 			? `ask via ${ASK_USER_TOOL_NAME} rather than guessing`
 			: "state the missing detail rather than guessing";
+		const header =
+			lightfindSection.length > 0
+				? `Goal: handle this request completely in this single turn (no follow-up turn): ${query}\n\n`
+				: `Goal: handle this request completely in this single turn (no prefetched retrieval and no follow-up turn): ${query}\n\n`;
+		const suffix = lightfindSection.length > 0 ? `\n\n${lightfindSection}` : "";
 		return (
-			`Goal: handle this request completely in this single turn (no prefetched retrieval and no follow-up turn): ${query}\n\n` +
+			header +
 			`- Answer directly from stable general knowledge when that reliably settles it.\n` +
 			`- Look up the user's records or current public facts with your tools whenever the answer depends on them.\n` +
 			`- For action/coding/command tasks, execute the work with your tools and end with a concise outcome report.\n` +
 			`- If a required choice belongs only to the user, ${askUser}.\n` +
-			`- End with your final answer or report as plain text.`
+			`- End with your final answer or report as plain text.` +
+			suffix
 		);
 	}
 
