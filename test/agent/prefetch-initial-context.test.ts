@@ -210,4 +210,82 @@ describe("AutoRAGAgent prefetchInitialRetrievalContext", () => {
 
 		expect(context).toContain(longContent);
 	});
+
+	it("appends lightfind self-IDF file-name hits separately without mixing them into the reranker pool", async () => {
+		mkdirSync(join(root, ".autorag", "lightfind"), { recursive: true });
+		writeFileSync(join(root, ".autorag", "lightfind", "lightfind.lfdb"), "lfdb");
+		const escrowFile = join(docs, "q4-vendor-escrow-addendum.pdf");
+		writeFileSync(escrowFile, "escrow");
+		const rerankedSources: string[] = [];
+
+		const agent = new AutoRAGAgent({
+			model: emitModel(),
+			searchPaths: [docs],
+			workspacePath: root,
+			memoryPath: join(root, "memory.json"),
+			minSync: { autoInstall: false },
+			lightfind: {
+				binaryPath: "/usr/local/bin/lightfind",
+				watch: false,
+				run: async (_cmd, args) => {
+					if (args[0] === "--version") return { code: 0, stdout: "lightfind 0.2.2\n", stderr: "" };
+					if (args[0] === "idf") {
+						return {
+							code: 0,
+							stdout:
+								`${JSON.stringify({ path: escrowFile, name: "q4-vendor-escrow-addendum.pdf", type: "file", size: 6, mtime: 100, score: 6.5, matched: ["escrow", "vendor"] })}\n` +
+								`${JSON.stringify({ done: true, total: 1, corpus_files: 40, term_df: { escrow: 1, vendor: 1 } })}\n`,
+							stderr: "",
+						};
+					}
+					return { code: 2, stdout: "", stderr: "unexpected" };
+				},
+			},
+		});
+		const internals = agent as unknown as {
+			minSyncMethod: unknown;
+			reranker: unknown;
+			prefetchInitialRetrievalContext: (
+				query: string,
+				searchQueries: readonly string[],
+				options: Record<string, unknown>,
+			) => Promise<string>;
+		};
+		internals.reranker = {
+			describe: () => ({ name: "fake", provider: "fake", model: "fake-rerank", available: true }),
+			rerank: async (_query: string, candidates: readonly { readonly source: string }[]) => {
+				rerankedSources.push(...candidates.map((c) => c.source));
+				return candidates;
+			},
+		};
+		const policyFile = join(docs, "refund-policy.txt");
+		const notesFile = join(docs, "meeting-notes.txt");
+		writeFileSync(notesFile, "Weekly sync notes.");
+		internals.minSyncMethod = {
+			isReady: () => true,
+			isBinaryMissing: () => false,
+			retrieve: async () => [
+				{
+					id: "1",
+					source: policyFile,
+					content: "Refund exceptions require director approval.",
+					score: 0.9,
+					metadata: {},
+				},
+				{ id: "2", source: notesFile, content: "Weekly sync notes.", score: 0.5, metadata: {} },
+			],
+		};
+
+		const context = await internals.prefetchInitialRetrievalContext(
+			"Who approves the vendor escrow addendum?",
+			["Who approves the vendor escrow addendum?"],
+			{},
+		);
+
+		expect(rerankedSources).toEqual([policyFile, notesFile]);
+		expect(rerankedSources).not.toContain(escrowFile);
+		expect(context).toContain("Matching file names (lightfind):");
+		expect(context).toContain(escrowFile);
+		expect(context).toContain("escrow");
+	});
 });

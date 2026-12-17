@@ -36,9 +36,13 @@ import { planSourceRoots, virtualRootMatches } from "../filesystem/source-paths.
 import { createFinderTagsClient, type FinderTagsProvider } from "../finder-tags/index.ts";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
 import {
+	DEFAULT_LIGHTFIND_PREFETCH_TOP_K,
+	extractLightFindIdfTerms,
+	formatLightFindPrefetchSection,
 	LightFindClient,
 	type LightFindClientOptions,
 	type LightFindFailureReason,
+	type LightFindIdfHit,
 	type LightFindSearchRequest,
 	type LightFindSearchResult,
 } from "../lightfind/index.ts";
@@ -3899,35 +3903,39 @@ export class AutoRAGAgent {
 		// `minsync query` fail fast and this source contributes nothing.
 		const formatSearchQueries = (list: readonly string[]): string =>
 			`Search queries (decomposed from the original question):\n${list.map((entry, index) => `[${index + 1}] ${entry}`).join("\n")}`;
-		const perQuery = await Promise.all(
-			queries.map((searchQuery) =>
-				Promise.all([
-					this.prefetchMinSyncCandidates(searchQuery, retrieveOptions),
-					Promise.all(
-						datasources.map((datasourceId) =>
-							this.searchProgress
-								.track(
-									`datasource:${datasourceId}`,
-									`Datasource ${datasourceId}`,
-									this.searchSingleDatasourceDocuments(datasourceId, searchQuery, {
-										topK: this.limits.prefetch.datasourceTopK,
-										scope: options.scope,
-										signal,
-									}),
-									{ count: (outcome) => outcome.results.length },
-								)
-								.then((outcome) => outcome.results)
-								.catch((): RetrievalResult[] => []),
+		const [perQuery, lightfindHits] = await Promise.all([
+			Promise.all(
+				queries.map((searchQuery) =>
+					Promise.all([
+						this.prefetchMinSyncCandidates(searchQuery, retrieveOptions),
+						Promise.all(
+							datasources.map((datasourceId) =>
+								this.searchProgress
+									.track(
+										`datasource:${datasourceId}`,
+										`Datasource ${datasourceId}`,
+										this.searchSingleDatasourceDocuments(datasourceId, searchQuery, {
+											topK: this.limits.prefetch.datasourceTopK,
+											scope: options.scope,
+											signal,
+										}),
+										{ count: (outcome) => outcome.results.length },
+									)
+									.then((outcome) => outcome.results)
+									.catch((): RetrievalResult[] => []),
+							),
 						),
-					),
-					web
-						? this.searchProgress.track("web", "Web search", this.prefetchWebSearch(searchQuery, signal), {
-								count: (outcome) => outcome.results.length,
-							})
-						: Promise.resolve<PrefetchedWebSearch>({ results: [] }),
-				]),
+						web
+							? this.searchProgress.track("web", "Web search", this.prefetchWebSearch(searchQuery, signal), {
+									count: (outcome) => outcome.results.length,
+								})
+							: Promise.resolve<PrefetchedWebSearch>({ results: [] }),
+					]),
+				),
 			),
-		);
+			this.prefetchLightFindFileNames([query, ...queries], options, signal),
+		]);
+		const lightfindSection = formatLightFindPrefetchSection(lightfindHits);
 		const webFailures: string[] = [];
 		for (const [index, [vector, perDatasource, webSearch]] of perQuery.entries()) {
 			const searchQuery = queries[index];
@@ -4021,7 +4029,12 @@ export class AutoRAGAgent {
 				reranked,
 				reranked.map((result) => this.evidenceLedger.registerResult("baseline", result)),
 			);
-			return queries.length > 1 ? `${formatSearchQueries(queries)}\n\n${baseline}` : baseline;
+			const parts = [
+				...(queries.length > 1 ? [formatSearchQueries(queries)] : []),
+				baseline,
+				...(lightfindSection.length > 0 ? [lightfindSection] : []),
+			];
+			return parts.join("\n\n");
 		}
 
 		// Evidence ids are issued once per candidate and never restart, so a
@@ -4085,9 +4098,64 @@ export class AutoRAGAgent {
 					.join("\n")}`,
 			);
 		}
+		if (lightfindSection.length > 0) {
+			sections.push(lightfindSection);
+		}
 		return sections.length === 0
 			? "No initial retrieval candidates were available; use the configured tools and report degradation honestly."
 			: sections.join("\n\n");
+	}
+
+	private resolveLightFindPrefetchScope(scope: string | undefined): {
+		readonly skip: boolean;
+		readonly path?: string;
+	} {
+		if (scope === undefined || scope.trim().length === 0) return { skip: false };
+		const normalized = scope.trim();
+		const knownDatasources = this.listDatasources().map((d) => d.datasourceId);
+		for (const id of knownDatasources) {
+			if (normalized === `/${id}` || normalized.startsWith(`/${id}/`)) {
+				return { skip: true };
+			}
+		}
+		if (isAbsolute(normalized) && existsSync(normalized)) {
+			return { skip: false, path: normalized };
+		}
+		for (const root of planSourceRoots(this.searchPaths)) {
+			if (virtualRootMatches(normalized, root)) {
+				return { skip: false, path: root.rootPath };
+			}
+		}
+		return { skip: true };
+	}
+
+	private async prefetchLightFindFileNames(
+		queries: readonly string[],
+		options: RetrievalOptions,
+		signal: AbortSignal,
+	): Promise<readonly LightFindIdfHit[]> {
+		if (this.lightfindClient === undefined || signal.aborted) return [];
+		const scope = this.resolveLightFindPrefetchScope(options.scope);
+		if (scope.skip) return [];
+		const terms = extractLightFindIdfTerms(queries);
+		if (terms.length === 0) return [];
+		const client = this.lightfindClient;
+		try {
+			const result = await this.searchProgress.track(
+				"lightfind",
+				"LightFind file-name search",
+				client.searchIdf({
+					terms,
+					kind: "files",
+					...(scope.path !== undefined ? { path: scope.path } : {}),
+					maxResults: DEFAULT_LIGHTFIND_PREFETCH_TOP_K,
+				}),
+				{ count: (outcome) => (outcome.ok ? outcome.results.length : 0) },
+			);
+			return result.ok ? result.results : [];
+		} catch {
+			return [];
+		}
 	}
 
 	/**
