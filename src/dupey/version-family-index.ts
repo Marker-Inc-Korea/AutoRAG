@@ -166,23 +166,33 @@ export async function refreshWorkspaceVersionFamilies(
 export function formatVersionBadge(lookup: VersionFamilyLookup): string {
 	if (lookup.isLatest) {
 		const exactSiblings = lookup.others.filter((item) => item.relation === "exact");
-		const olderSiblings = lookup.others.filter((item) => item.relation !== "exact");
+		const containsSiblings = lookup.others.filter((item) => item.relation === "contains");
+		const olderSiblings = lookup.others.filter((item) => item.relation === "near");
 		const formatList = (items: readonly VersionFamilyMemberSummary[]): string => {
 			const names = items.slice(0, MAX_OLDER_BASENAMES).map((item) => basename(item.path));
 			const overflow = items.length > MAX_OLDER_BASENAMES ? ` +${items.length - MAX_OLDER_BASENAMES} more` : "";
 			return `${names.join(", ")}${overflow}`;
 		};
-		if (olderSiblings.length === 0) {
+		if (olderSiblings.length === 0 && containsSiblings.length === 0) {
 			return ` [canonical copy of ${lookup.familySize} identical files; exact duplicate: ${formatList(exactSiblings)}]`;
 		}
-		const exactPart = exactSiblings.length > 0 ? `; exact duplicate: ${formatList(exactSiblings)}` : "";
-		return ` [latest of ${lookup.familySize} versions; older: ${formatList(olderSiblings)}${exactPart}]`;
+		if (olderSiblings.length === 0 && exactSiblings.length === 0) {
+			return ` [related overlapping family (${lookup.familySize} files); sibling: ${formatList(containsSiblings)}]`;
+		}
+		const parts: string[] = [];
+		if (olderSiblings.length > 0) parts.push(`older: ${formatList(olderSiblings)}`);
+		if (containsSiblings.length > 0) parts.push(`overlapping: ${formatList(containsSiblings)}`);
+		if (exactSiblings.length > 0) parts.push(`exact duplicate: ${formatList(exactSiblings)}`);
+		return ` [latest of ${lookup.familySize} versions; ${parts.join("; ")}]`;
 	}
 	if (lookup.editedAfterHead) {
 		return ` [version family (${lookup.familySize} versions) — cached latest: ${lookup.head}; current file modified more recently]`;
 	}
 	if (lookup.relation === "exact") {
 		return ` [exact duplicate (identical content) — canonical copy: ${lookup.head} (${lookup.familySize} copies)]`;
+	}
+	if (lookup.relation === "contains") {
+		return ` [related overlapping file (contains) — sibling: ${lookup.head} (${lookup.familySize} files)]`;
 	}
 	return ` [older version (${lookup.relation}) — newer latest candidate: ${lookup.head} (${lookup.familySize} versions)]`;
 }

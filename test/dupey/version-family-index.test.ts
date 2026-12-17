@@ -81,6 +81,23 @@ describe("WorkspaceVersionFamilyCache", () => {
 		expect(cache.formatBadge(solo)).toBe("");
 	});
 
+	it("labels contains families as overlapping siblings instead of older versions", () => {
+		const sheet = join(docs, "Tutorial1.pdf");
+		const sol = join(docs, "Tutorial1_sol.pdf");
+		writeFileSync(sheet, "Problem 1");
+		writeFileSync(sol, "Problem 1\nSolution: 42");
+		saveWorkspaceVersionFamilies(root, {
+			version: 2,
+			scannedAt: "2026-12-17T00:00:00.000Z",
+			locations: [docs],
+			families: [{ head: sheet, members: [{ path: sol, relation: "contains" }] }],
+		});
+		const cache = new WorkspaceVersionFamilyCache(root);
+		expect(cache.formatBadge(sheet)).toContain("related overlapping family (2 files); sibling: Tutorial1_sol.pdf");
+		expect(cache.formatBadge(sol)).toContain("related overlapping file (contains) — sibling:");
+		expect(cache.formatBadge(sol)).not.toContain("older version");
+	});
+
 	it("flags when an older cached file was edited more recently than the cached head", () => {
 		const cache = new WorkspaceVersionFamilyCache(root);
 		const v1 = join(docs, "Proposal_v1_draft.md");
