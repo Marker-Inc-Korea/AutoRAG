@@ -527,13 +527,20 @@ export class LightFindClient {
 		});
 	}
 
-	private async inspectExistingDb(
-		binaryPath: string,
-	): Promise<{ readonly exists: true; readonly coversAll: boolean } | { readonly exists: false }> {
+	private async inspectExistingDb(binaryPath: string): Promise<
+		| {
+				readonly exists: true;
+				readonly coversAll: boolean;
+				readonly live: boolean;
+				readonly files: number;
+				readonly folders: number;
+		  }
+		| { readonly exists: false }
+	> {
 		if (!existsSync(this.dbPath)) return { exists: false };
 		const stats = await this.run(
 			binaryPath,
-			["stats", "--db", this.dbPath],
+			["stats", "--db", this.dbPath, "--socket", this.socketPath()],
 			this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 		);
 		if (stats.code !== 0) return { exists: false };
@@ -542,6 +549,9 @@ export class LightFindClient {
 			return {
 				exists: true,
 				coversAll: includesCoverAll(parsed.includes, this.options.folders, this.platform),
+				live: parsed.live,
+				files: parsed.files,
+				folders: parsed.folders,
 			};
 		} catch {
 			return { exists: false };
@@ -590,6 +600,22 @@ export class LightFindClient {
 		let indexArgs: string[];
 		let indexed: LightFindRunResult;
 		const existing = await this.inspectExistingDb(binaryPath);
+		const desiredWatchExcludes = this.formatWatchExcludes(allExcludes);
+		const currentWatchExcludes = this.readWatchExcludesFile();
+		if (
+			existing.exists &&
+			existing.coversAll &&
+			existing.live &&
+			this.options.watch !== false &&
+			currentWatchExcludes === desiredWatchExcludes
+		) {
+			return {
+				ok: true,
+				indexedFolders: [...this.options.folders],
+				indexedItems: existing.files + existing.folders,
+				watchLive: true,
+			};
+		}
 		if (existing.exists) {
 			const includeFolders = existing.coversAll ? undefined : this.options.folders;
 			const refreshed = await this.runWithExcludes(binaryPath, allExcludes, timeoutMs, (excludeFromFile) =>
@@ -648,15 +674,29 @@ export class LightFindClient {
 		};
 	}
 
-	private writeWatchExcludesFile(allExcludes: readonly string[]): string | undefined {
+	private formatWatchExcludes(allExcludes: readonly string[]): string | undefined {
 		const lineSafeExcludes = allExcludes.filter(
 			(path) => path.length > 0 && !path.includes("\n") && !path.includes("\r"),
 		);
-		if (lineSafeExcludes.length === 0) {
+		return lineSafeExcludes.length === 0 ? undefined : `${lineSafeExcludes.join("\n")}\n`;
+	}
+
+	private readWatchExcludesFile(): string | undefined {
+		if (!existsSync(this.watchExcludesPath)) return undefined;
+		try {
+			return readFileSync(this.watchExcludesPath, "utf8");
+		} catch {
+			return undefined;
+		}
+	}
+
+	private writeWatchExcludesFile(allExcludes: readonly string[]): string | undefined {
+		const content = this.formatWatchExcludes(allExcludes);
+		if (content === undefined) {
 			rmSync(this.watchExcludesPath, { force: true });
 			return undefined;
 		}
-		writeFileSync(this.watchExcludesPath, `${lineSafeExcludes.join("\n")}\n`, "utf8");
+		writeFileSync(this.watchExcludesPath, content, "utf8");
 		return this.watchExcludesPath;
 	}
 
