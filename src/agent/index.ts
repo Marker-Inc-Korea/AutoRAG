@@ -54,6 +54,8 @@ export {
 } from "./dupey-tool.ts";
 export {
 	createGenerateImageTool,
+	DEFAULT_OPENAI_IMAGE_MODEL_ID,
+	DEFAULT_OPENROUTER_IMAGE_MODEL_ID,
 	GENERATE_IMAGE_TOOL_NAME,
 	type GenerateImageDetails,
 	type GenerateImageOptions,
