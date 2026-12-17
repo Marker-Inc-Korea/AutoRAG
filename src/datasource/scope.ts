@@ -39,10 +39,15 @@ export function datasourceChunkFilter(
 	instanceId: string,
 	scope: string | undefined,
 ): (chunkId: string) => boolean {
+	const chunksRoot = buildDatasourceChunkSource(skillName, instanceId, "");
+	if (datasourceSourceHasFragment(chunksRoot)) return () => false;
+	if (scope === undefined) return (chunkId) => !datasourceSourceHasFragment(chunkId);
 	const matches = compileVirtualPathScope(scope);
+	const coversRoot = !scope.includes("*") && matches(chunksRoot);
 	return (chunkId) => {
-		const source = datasourceSourcePath(skillName, instanceId, chunkId);
-		return !datasourceSourceHasFragment(source) && matches(source);
+		if (datasourceSourceHasFragment(chunkId)) return false;
+		if (/\s/u.test(chunkId)) return matches(buildDatasourceChunkSource(skillName, instanceId, chunkId));
+		return coversRoot || matches(`${chunksRoot}/${chunkId}`);
 	};
 }
 
