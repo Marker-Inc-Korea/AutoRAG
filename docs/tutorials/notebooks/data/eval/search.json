@@ -1,0 +1,14 @@
+[
+  {"question": "VPN-1043 오류가 떠요", "expected": "vpn-error-1043.md", "kind": "exact-code"},
+  {"question": "VPN-1430 해결 방법", "expected": "vpn-error-1430.md", "kind": "exact-code"},
+  {"question": "What does VPN-1034 mean?", "expected": "vpn-error-1034.md", "kind": "exact-code"},
+  {"question": "인증서를 어디서 발급받아?", "expected": "certificate.md", "kind": "inflection"},
+  {"question": "백업은 몇 시에 돼?", "expected": "backup.md", "kind": "inflection"},
+  {"question": "비번을 까먹었어", "expected": "password-reset.md", "kind": "synonym"},
+  {"question": "랩탑은 언제 바꿔 줘?", "expected": "laptop-replacement.md", "kind": "synonym"},
+  {"question": "프린터는 어떻게 추가해?", "expected": "printer.md", "kind": "cross-lingual"},
+  {"question": "손님용 와이파이 비밀번호는 어디서 봐?", "expected": "guest-wifi.md", "kind": "cross-lingual"},
+  {"question": "How do I reset my authenticator app?", "expected": "two-factor.md", "kind": "cross-lingual"},
+  {"question": "메일함이 꽉 찼어", "expected": "mailbox-quota.md", "kind": "cross-lingual"},
+  {"question": "핸드폰을 잃어버렸어", "expected": "phone-setup.md", "kind": "cross-lingual"}
+]
