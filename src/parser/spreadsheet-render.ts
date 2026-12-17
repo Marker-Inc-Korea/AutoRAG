@@ -37,14 +37,20 @@ const NUMBER_TEXT =
 const DATE_TEXT = /^\d{4}[-./]\d{1,2}(?:[-./]\d{1,2})?\.?$/;
 const YEAR_TEXT = /^(?:19|20)\d{2}$/;
 
-function characterTokens(char: string): number {
-	const code = char.codePointAt(0) ?? 0;
-	return code < 0x80 ? 0.5 : code < 0x800 ? 1 : 2;
-}
-
 function tokenWeight(text: string): number {
 	let tokens = 0;
-	for (const char of text) tokens += characterTokens(char);
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		if (code < 0x80) tokens += 0.5;
+		else if (code < 0x800) tokens += 1;
+		else {
+			tokens += 2;
+			if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+				const next = text.charCodeAt(i + 1);
+				if (next >= 0xdc00 && next <= 0xdfff) i++;
+			}
+		}
+	}
 	return tokens;
 }
 
@@ -107,21 +113,21 @@ interface TableColumn {
 	readonly labelWeight: number;
 }
 
-interface TableRow {
-	readonly row: number;
-	readonly cells: ReadonlyMap<number, string>;
-}
-
 class SheetView {
 	readonly rowCount: number;
 	readonly colCount: number;
+	readonly hasMerges: boolean;
 	readonly #grid: SheetGrid;
 	readonly #merges = new Map<number, SheetMerge>();
 
 	constructor(grid: SheetGrid) {
 		this.#grid = grid;
 		this.rowCount = grid.rows.length;
-		const widest = grid.rows.reduce((max, row) => Math.max(max, row?.length ?? 0), 0);
+		let widest = 0;
+		for (let r = 0; r < grid.rows.length; r++) {
+			const len = grid.rows[r]?.length ?? 0;
+			if (len > widest) widest = len;
+		}
 		const merges = (grid.merges ?? []).filter((merge) => merge.top < this.rowCount && merge.left < widest);
 		this.colCount = merges.reduce((max, merge) => Math.max(max, Math.min(merge.right, MAX_COLUMNS - 1) + 1), widest);
 		for (const merge of merges) {
@@ -131,10 +137,62 @@ class SheetView {
 				for (let col = merge.left; col <= right; col++) this.#merges.set(row * COLUMN_STRIDE + col, merge);
 			}
 		}
+		this.hasMerges = this.#merges.size > 0;
+	}
+
+	rowLength(row: number): number {
+		return this.hasMerges ? this.colCount : (this.#grid.rows[row]?.length ?? 0);
+	}
+
+	hasValue(row: number, col: number): boolean {
+		if (!this.hasMerges) {
+			const cell = this.#grid.rows[row]?.[col];
+			return cell !== undefined && clean(cell.text) !== "";
+		}
+		const merge = this.#merges.get(row * COLUMN_STRIDE + col);
+		const anchorRow = merge?.top ?? row;
+		const anchorCol = merge?.left ?? col;
+		const cell = this.#grid.rows[anchorRow]?.[anchorCol];
+		return cell !== undefined && clean(cell.text) !== "";
+	}
+
+	cellKindAt(row: number, col: number): CellKind | undefined {
+		if (!this.hasMerges) {
+			const cell = this.#grid.rows[row]?.[col];
+			return cell !== undefined && clean(cell.text) !== "" ? cell.kind : undefined;
+		}
+		const merge = this.#merges.get(row * COLUMN_STRIDE + col);
+		const anchorCol = merge?.left ?? col;
+		if (anchorCol !== col) return undefined;
+		const anchorRow = merge?.top ?? row;
+		const cell = this.#grid.rows[anchorRow]?.[anchorCol];
+		return cell !== undefined && clean(cell.text) !== "" ? cell.kind : undefined;
+	}
+
+	cellValue(row: number, col: number, firstDataRow: number): string | undefined {
+		if (!this.hasMerges) {
+			const cell = this.#grid.rows[row]?.[col];
+			if (cell === undefined) return undefined;
+			const text = clean(cell.text);
+			if (text === "") return undefined;
+			const comment = cell.comment !== undefined ? clean(cell.comment) : "";
+			return comment === "" ? text : `${text} (comment: ${comment})`;
+		}
+		const merge = this.#merges.get(row * COLUMN_STRIDE + col);
+		const anchorCol = merge?.left ?? col;
+		if (anchorCol !== col) return undefined;
+		const anchorRow = merge?.top ?? row;
+		if (anchorRow !== row && (anchorRow < firstDataRow || !fillsDown(merge))) return undefined;
+		const cell = this.#grid.rows[anchorRow]?.[anchorCol];
+		if (cell === undefined) return undefined;
+		const text = clean(cell.text);
+		if (text === "") return undefined;
+		const comment = anchorRow === row && cell.comment !== undefined ? clean(cell.comment) : "";
+		return comment === "" ? text : `${text} (comment: ${comment})`;
 	}
 
 	resolve(row: number, col: number): Resolved | undefined {
-		const merge = this.#merges.get(row * COLUMN_STRIDE + col);
+		const merge = this.hasMerges ? this.#merges.get(row * COLUMN_STRIDE + col) : undefined;
 		const anchorRow = merge?.top ?? row;
 		const anchorCol = merge?.left ?? col;
 		const cell = this.#grid.rows[anchorRow]?.[anchorCol];
@@ -143,7 +201,7 @@ class SheetView {
 	}
 }
 
-function renderSheet(grid: SheetGrid): string {
+export function renderSheet(grid: SheetGrid): string {
 	const view = new SheetView(grid);
 	const heading = `## ${grid.name}${grid.hidden === true ? " (hidden)" : ""}`;
 	const blocks: string[] = [];
@@ -218,10 +276,11 @@ function findBands(view: SheetView): Band[] {
 	for (let row = 0; row < view.rowCount; row++) {
 		let left = Number.POSITIVE_INFINITY;
 		let right = Number.NEGATIVE_INFINITY;
-		for (let col = 0; col < view.colCount; col++) {
-			if (view.resolve(row, col) === undefined) continue;
-			left = Math.min(left, col);
-			right = Math.max(right, col);
+		const limit = view.rowLength(row);
+		for (let col = 0; col < limit; col++) {
+			if (!view.hasValue(row, col)) continue;
+			if (col < left) left = col;
+			if (col > right) right = col;
 		}
 		if (right < left) {
 			if (current !== undefined) bands.push(current);
@@ -231,8 +290,8 @@ function findBands(view: SheetView): Band[] {
 		if (current === undefined) current = { top: row, bottom: row, left, right };
 		else {
 			current.bottom = row;
-			current.left = Math.min(current.left, left);
-			current.right = Math.max(current.right, right);
+			if (left < current.left) current.left = left;
+			if (right > current.right) current.right = right;
 		}
 	}
 	if (current !== undefined) bands.push(current);
@@ -314,11 +373,11 @@ function typedColumns(view: SheetView, band: Band, rows: readonly number[], shar
 	for (let col = band.left; col <= band.right; col++) {
 		let filled = 0;
 		let typed = 0;
-		for (const row of rows) {
-			const resolved = view.resolve(row, col);
-			if (resolved === undefined || resolved.col !== col) continue;
+		for (let i = 0; i < rows.length; i++) {
+			const kind = view.cellKindAt(rows[i] as number, col);
+			if (kind === undefined) continue;
 			filled++;
-			if (resolved.cell.kind !== "text") typed++;
+			if (kind !== "text") typed++;
 		}
 		if (filled >= minimum && typed / filled >= share) columns.push(col);
 	}
@@ -334,45 +393,47 @@ function continuesTable(view: SheetView, band: Band, body: readonly number[], pr
 }
 
 function readCellValue(view: SheetView, row: number, col: number, firstDataRow: number): string | undefined {
-	const resolved = view.resolve(row, col);
-	if (resolved === undefined || resolved.col !== col) return undefined;
-	if (resolved.row !== row && (resolved.row < firstDataRow || !fillsDown(resolved.merge))) return undefined;
-	const comment = resolved.row === row && resolved.cell.comment !== undefined ? clean(resolved.cell.comment) : "";
-	const text = clean(resolved.cell.text);
-	return comment === "" ? text : `${text} (comment: ${comment})`;
+	return view.cellValue(row, col, firstDataRow);
 }
 
 function renderTableBlocks(view: SheetView, band: Band, dataRows: readonly number[], header: Header): string[] {
 	const firstDataRow = dataRows[0];
 	if (firstDataRow === undefined) return [];
-	const rows: TableRow[] = [];
-	const populated = new Set<number>();
-	for (const row of dataRows) {
-		const cells = new Map<number, string>();
-		for (let col = band.left; col <= band.right; col++) {
-			const value = readCellValue(view, row, col, firstDataRow);
-			if (value === undefined) continue;
-			cells.set(col, value);
-			populated.add(col);
+	const rows: number[] = [];
+	const populated = new Uint8Array(band.right - band.left + 1);
+	for (let i = 0; i < dataRows.length; i++) {
+		const row = dataRows[i] as number;
+		const limit = Math.min(band.right, view.rowLength(row) - 1);
+		let hasAny = false;
+		for (let col = band.left; col <= limit; col++) {
+			if (view.cellValue(row, col, firstDataRow) === undefined) continue;
+			populated[col - band.left] = 1;
+			hasAny = true;
 		}
-		if (cells.size > 0) rows.push({ row, cells });
+		if (hasAny) rows.push(row);
 	}
 	if (rows.length === 0) return [];
 	const columns: TableColumn[] = [];
 	for (let col = band.left; col <= band.right; col++) {
-		if (!header.labels.has(col) && !populated.has(col)) continue;
+		if (!header.labels.has(col) && populated[col - band.left] === 0) continue;
 		const label = escapeCell(header.labels.get(col) ?? columnName(col));
 		columns.push({ col, label, labelWeight: tokenWeight(label) });
 	}
 	if (columns.length === 0) return [];
-	const slices = sliceTableColumns(columns, rows);
-	return slices.map((slice) => renderTableSlice(slice, rows));
+	const slices = sliceTableColumns(columns, rows, view, firstDataRow);
+	return slices.map((slice) => renderTableSlice(slice, rows, view, firstDataRow));
 }
 
-function sliceTableColumns(columns: readonly TableColumn[], rows: readonly TableRow[]): TableColumn[][] {
-	const rowBaseWeights = new Float64Array(rows.length);
-	for (let r = 0; r < rows.length; r++) {
-		rowBaseWeights[r] = TABLE_OPEN_TOKENS + tokenWeight(String((rows[r] as TableRow).row + 1)) + TABLE_CLOSE_TOKENS;
+function sliceTableColumns(
+	columns: readonly TableColumn[],
+	rows: readonly number[],
+	view: SheetView,
+	firstDataRow: number,
+): TableColumn[][] {
+	const rowCount = rows.length;
+	const rowBaseWeights = new Float64Array(rowCount);
+	for (let r = 0; r < rowCount; r++) {
+		rowBaseWeights[r] = TABLE_OPEN_TOKENS + tokenWeight(String((rows[r] as number) + 1)) + TABLE_CLOSE_TOKENS;
 	}
 	const fullHeaderWeight =
 		TABLE_OPEN_TOKENS +
@@ -384,12 +445,14 @@ function sliceTableColumns(columns: readonly TableColumn[], rows: readonly Table
 	if (headerFits && columns.length <= 2) return [[...columns]];
 
 	const keyCol = columns[0] as TableColumn;
-	const keyCellWeights = new Float64Array(rows.length);
+	const keyCellWeights = new Float64Array(rowCount);
 	let maxKeyRowWeight = 0;
-	for (let r = 0; r < rows.length; r++) {
-		const weight = escapedTokenWeight((rows[r] as TableRow).cells.get(keyCol.col) ?? "");
+	for (let r = 0; r < rowCount; r++) {
+		const raw = view.cellValue(rows[r] as number, keyCol.col, firstDataRow);
+		const weight = raw === undefined ? 0 : escapedTokenWeight(raw);
 		keyCellWeights[r] = weight;
-		maxKeyRowWeight = Math.max(maxKeyRowWeight, (rowBaseWeights[r] as number) + TABLE_SEP_TOKENS + weight);
+		const combined = (rowBaseWeights[r] as number) + TABLE_SEP_TOKENS + weight;
+		if (combined > maxKeyRowWeight) maxKeyRowWeight = combined;
 	}
 	const keyHeaderWeight =
 		TABLE_OPEN_TOKENS + ROW_HEADER_TOKENS + TABLE_SEP_TOKENS + keyCol.labelWeight + TABLE_CLOSE_TOKENS;
@@ -399,62 +462,50 @@ function sliceTableColumns(columns: readonly TableColumn[], rows: readonly Table
 		Math.ceil(keyHeaderWeight) + Math.ceil(keySepWeight) + MIN_VALUE_TOKENS <= MAX_HEADER_TOKENS &&
 		Math.ceil(maxKeyRowWeight) + TABLE_SEP_TOKENS + MIN_VALUE_TOKENS <= MAX_LINE_TOKENS;
 
-	const fixedRowWeights = new Float64Array(rows.length);
-	for (let r = 0; r < rows.length; r++) {
+	const fixedRowWeights = new Float64Array(rowCount);
+	for (let r = 0; r < rowCount; r++) {
 		fixedRowWeights[r] = repeatKey
 			? (rowBaseWeights[r] as number) + TABLE_SEP_TOKENS + (keyCellWeights[r] as number)
 			: (rowBaseWeights[r] as number);
 	}
 
-	const columnPackWeights = (column: TableColumn): Float64Array => {
-		const weights = new Float64Array(rows.length);
-		for (let r = 0; r < rows.length; r++) {
-			const raw = (rows[r] as TableRow).cells.get(column.col) ?? "";
-			const weight = raw === "" ? 0 : escapedTokenWeight(raw);
+	const scratchWeights = new Float64Array(rowCount);
+	const fillColumnPackWeights = (column: TableColumn): void => {
+		const col = column.col;
+		for (let r = 0; r < rowCount; r++) {
+			const raw = view.cellValue(rows[r] as number, col, firstDataRow);
+			if (raw === undefined) {
+				scratchWeights[r] = 0;
+				continue;
+			}
+			const weight = escapedTokenWeight(raw);
 			const alone = (fixedRowWeights[r] as number) + TABLE_SEP_TOKENS + weight;
-			weights[r] = Math.ceil(alone) > MAX_LINE_TOKENS ? MIN_VALUE_TOKENS : weight;
+			scratchWeights[r] = Math.ceil(alone) > MAX_LINE_TOKENS ? MIN_VALUE_TOKENS : weight;
 		}
-		return weights;
 	};
 
 	const startColumns = repeatKey ? columns.slice(1) : columns;
 	const baseHeaderWeight = repeatKey ? keyHeaderWeight : TABLE_OPEN_TOKENS + ROW_HEADER_TOKENS + TABLE_CLOSE_TOKENS;
 	const baseColCount = repeatKey ? 2 : 1;
 
-	if (headerFits) {
-		const totals = new Float64Array(fixedRowWeights);
-		let allFit = true;
-		for (const column of startColumns) {
-			const weights = columnPackWeights(column);
-			for (let r = 0; r < rows.length; r++) {
-				totals[r] = (totals[r] as number) + TABLE_SEP_TOKENS + (weights[r] as number);
-				if (Math.ceil(totals[r] as number) > MAX_LINE_TOKENS) {
-					allFit = false;
-					break;
-				}
-			}
-			if (!allFit) break;
-		}
-		if (allFit) return [[...columns]];
-	}
-
 	const slices: TableColumn[][] = [];
 	let currentSlice: TableColumn[] = repeatKey ? [keyCol] : [];
 	let currentHeaderWeight = baseHeaderWeight;
 	let currentColCount = baseColCount;
-	let currentRowWeights = new Float64Array(fixedRowWeights);
+	const currentRowWeights = new Float64Array(fixedRowWeights);
 	const minSliceSize = repeatKey ? 1 : 0;
 
 	for (const column of startColumns) {
-		const weights = columnPackWeights(column);
+		fillColumnPackWeights(column);
 		const nextHeaderWeight = currentHeaderWeight + TABLE_SEP_TOKENS + column.labelWeight;
 		const nextSepWeight = SEP_OPEN_TOKENS + (currentColCount + 1) * SEP_CELL_TOKENS;
 		const headerOk = Math.ceil(nextHeaderWeight) + Math.ceil(nextSepWeight) <= MAX_HEADER_TOKENS;
 		let rowsOk = headerOk;
 		if (rowsOk) {
-			for (let r = 0; r < rows.length; r++) {
+			for (let r = 0; r < rowCount; r++) {
 				if (
-					Math.ceil((currentRowWeights[r] as number) + TABLE_SEP_TOKENS + (weights[r] as number)) > MAX_LINE_TOKENS
+					Math.ceil((currentRowWeights[r] as number) + TABLE_SEP_TOKENS + (scratchWeights[r] as number)) >
+					MAX_LINE_TOKENS
 				) {
 					rowsOk = false;
 					break;
@@ -466,34 +517,51 @@ function sliceTableColumns(columns: readonly TableColumn[], rows: readonly Table
 			currentSlice = repeatKey ? [keyCol] : [];
 			currentHeaderWeight = baseHeaderWeight;
 			currentColCount = baseColCount;
-			currentRowWeights = new Float64Array(fixedRowWeights);
+			currentRowWeights.set(fixedRowWeights);
 		}
 		currentSlice.push(column);
 		currentHeaderWeight += TABLE_SEP_TOKENS + column.labelWeight;
 		currentColCount += 1;
-		for (let r = 0; r < rows.length; r++) {
-			currentRowWeights[r] = (currentRowWeights[r] as number) + TABLE_SEP_TOKENS + (weights[r] as number);
+		for (let r = 0; r < rowCount; r++) {
+			currentRowWeights[r] = (currentRowWeights[r] as number) + TABLE_SEP_TOKENS + (scratchWeights[r] as number);
 		}
 	}
 	if (currentSlice.length > minSliceSize) slices.push(currentSlice);
 	return slices;
 }
 
-function renderTableSlice(slice: readonly TableColumn[], rows: readonly TableRow[]): string {
+function renderTableSlice(
+	slice: readonly TableColumn[],
+	rows: readonly number[],
+	view: SheetView,
+	firstDataRow: number,
+): string {
 	const headerLine = formatTableRow(["Row", ...slice.map((column) => column.label)]);
 	const separatorLine = formatSeparator(1 + slice.length);
-	const bodyLines = rows.flatMap((row) => renderTableRow(slice, row));
-	return [headerLine, separatorLine, ...bodyLines].join("\n");
+	const outputLines: string[] = [headerLine, separatorLine];
+	for (let r = 0; r < rows.length; r++) {
+		const rendered = renderTableRow(slice, rows[r] as number, view, firstDataRow);
+		for (let i = 0; i < rendered.length; i++) outputLines.push(rendered[i] as string);
+	}
+	return outputLines.join("\n");
 }
 
-function renderTableRow(slice: readonly TableColumn[], row: TableRow): string[] {
-	const rowNum = String(row.row + 1);
-	const rawValues = slice.map((column) => row.cells.get(column.col) ?? "");
-	const escapedValues = rawValues.map(escapeCell);
-	const whole = formatTableRow([rowNum, ...escapedValues]);
-	if (estimateLineTokens(whole) <= MAX_LINE_TOKENS) return [whole];
-
+function renderTableRow(slice: readonly TableColumn[], row: number, view: SheetView, firstDataRow: number): string[] {
+	const rowNum = String(row + 1);
 	const count = slice.length;
+	const rawValues = new Array<string>(count);
+	const escapedValues = new Array<string>(count);
+	let wholeWeight = TABLE_OPEN_TOKENS + tokenWeight(rowNum) + TABLE_CLOSE_TOKENS;
+	for (let i = 0; i < count; i++) {
+		const raw = view.cellValue(row, (slice[i] as TableColumn).col, firstDataRow) ?? "";
+		const escaped = escapeCell(raw);
+		rawValues[i] = raw;
+		escapedValues[i] = escaped;
+		wholeWeight += TABLE_SEP_TOKENS + tokenWeight(escaped);
+	}
+	if (Math.ceil(wholeWeight) <= MAX_LINE_TOKENS) {
+		return [`| ${rowNum} | ${escapedValues.join(" | ")} |`];
+	}
 	const emptyRowWeight = TABLE_OPEN_TOKENS + tokenWeight(rowNum) + count * TABLE_SEP_TOKENS + TABLE_CLOSE_TOKENS;
 	const keyEscaped = escapedValues[0] ?? "";
 	const keyWeight = tokenWeight(keyEscaped);
@@ -635,7 +703,7 @@ function splitValue(value: string, budget: number): string[] {
 	let current = "";
 	let tokens = 0;
 	for (const char of value) {
-		const cost = characterTokens(char);
+		const cost = tokenWeight(char);
 		if (current !== "" && tokens + cost > budget) {
 			parts.push(current);
 			current = "";
@@ -670,12 +738,24 @@ function splitTableCell(raw: string, budget: number): string[] {
 }
 
 function escapeCell(text: string): string {
-	return text.replaceAll("|", "\\|");
+	return text.includes("|") ? text.replaceAll("|", "\\|") : text;
 }
 
 function escapedTokenWeight(text: string): number {
 	let tokens = 0;
-	for (const char of text) tokens += char === "|" ? 1 : characterTokens(char);
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		if (code === 0x7c) tokens += 1;
+		else if (code < 0x80) tokens += 0.5;
+		else if (code < 0x800) tokens += 1;
+		else {
+			tokens += 2;
+			if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+				const next = text.charCodeAt(i + 1);
+				if (next >= 0xdc00 && next <= 0xdfff) i++;
+			}
+		}
+	}
 	return tokens;
 }
 
@@ -698,7 +778,35 @@ function captionHeading(captions: readonly string[]): string | undefined {
 	return `### ${text}`;
 }
 
+function isTrimOrControlCode(code: number): boolean {
+	return (
+		code <= 0x20 ||
+		(code >= 0x7f && code <= 0xa0) ||
+		code === 0x1680 ||
+		(code >= 0x2000 && code <= 0x200a) ||
+		code === 0x2028 ||
+		code === 0x2029 ||
+		code === 0x202f ||
+		code === 0x205f ||
+		code === 0x3000 ||
+		code === 0xfeff
+	);
+}
+
 function clean(text: string): string {
+	const len = text.length;
+	if (len === 0) return "";
+	let dirty = isTrimOrControlCode(text.charCodeAt(0)) || isTrimOrControlCode(text.charCodeAt(len - 1));
+	if (!dirty) {
+		for (let i = 1; i < len - 1; i++) {
+			const code = text.charCodeAt(i);
+			if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+				dirty = true;
+				break;
+			}
+		}
+	}
+	if (!dirty) return text;
 	return text
 		.trim()
 		.replace(/\s*(?:\r\n|\r|\n)\s*/g, " / ")
