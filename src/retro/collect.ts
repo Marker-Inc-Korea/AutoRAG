@@ -21,6 +21,19 @@ export const DEFAULT_RETRO_PROBES: readonly string[] = [
 	"사진 photo",
 ];
 
+export const DEFAULT_RETRO_WORK_PROBES: readonly string[] = [
+	"회의 미팅 스크럼 meeting standup",
+	"고객 고객사 요청 client customer request",
+	"작업 개발 구현 task implementation",
+	"버그 오류 장애 bug error incident",
+	"리뷰 피드백 review feedback",
+	"배포 릴리스 deploy release",
+	"문서 보고서 자료 document report",
+	"결정 합의 decision agreed",
+	"일정 마감 deadline schedule",
+	"할 일 후속 조치 TODO follow-up",
+];
+
 export const DEFAULT_RETRO_PROBE_TOP_K = 20;
 
 export const DEFAULT_RETRO_PERIOD_EVIDENCE_LIMIT = 30;

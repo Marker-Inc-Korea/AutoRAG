@@ -338,7 +338,7 @@ Builds a dated retrospective timeline of `[since, until)` from what is already i
 | `--last <day\|week\|month>` | string | — | Yesterday, the last completed Monday-start week, or the last calendar month before now; replaces `--since`/`--until` |
 | `--by <month\|week\|day>` | string | `month`, or the `--last`/`--today` unit | Period size; at most 60 periods |
 | `--lang <auto\|ko\|en>` | string | `auto` | Report language; `auto` picks Korean when at least 30% of the evidence letters are Hangul |
-| `--query <text>` | string, repeatable | built-in probes | Topic probes searched in every period; replaces the defaults |
+| `--query <text>` | string, repeatable | built-in probes | Topic probes searched in every period; replaces the defaults. Day periods (`--today`, `--last day`, `--by day`) default to work topics such as meetings, client requests, bugs, reviews, deadlines, and follow-ups; longer periods default to everyday-life topics |
 | `--top-k <n>` | integer | `20` | Results per probe and period |
 | `--scope <scope>` | string | — | Narrow retrieval to a scope |
 | `--output <file>` | string | stdout | Write the Markdown to a file |

@@ -7,7 +7,12 @@ import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { type CliConfig, normalizePublishConfig } from "../../src/cli/config.ts";
 import { parseArgs } from "../../src/cli/index.ts";
 import type { RetrievalOptions } from "../../src/retrieval/types.ts";
-import type { GitHubPublishRequest, GitHubTarget } from "../../src/retro/index.ts";
+import {
+	DEFAULT_RETRO_PROBES,
+	DEFAULT_RETRO_WORK_PROBES,
+	type GitHubPublishRequest,
+	type GitHubTarget,
+} from "../../src/retro/index.ts";
 
 let root: string;
 
@@ -124,6 +129,24 @@ describe("runRetro", () => {
 	it("exits 2 when the index has not been refreshed", async () => {
 		const { ctx } = context({ since: "2026-01-01", until: "2026-03-01" });
 		expect(await runRetro(ctx, deps({ isIndexReady: () => false }))).toBe(2);
+	});
+
+	it("defaults to work probes for day periods and everyday probes for longer periods", async () => {
+		const now = () => local(2026, 1, 10) + 18 * 3_600_000;
+		const daily: string[] = [];
+		expect(
+			await runRetro(context({ last: "day", "evidence-only": true }).ctx, { ...deps({ queries: daily }), now }),
+		).toBe(0);
+		expect(daily).toEqual([...DEFAULT_RETRO_WORK_PROBES]);
+
+		const monthly: string[] = [];
+		expect(
+			await runRetro(context({ since: "2026-01-01", until: "2026-02-01", "evidence-only": true }).ctx, {
+				...deps({ queries: monthly }),
+				now,
+			}),
+		).toBe(0);
+		expect(monthly).toEqual([...DEFAULT_RETRO_PROBES]);
 	});
 
 	it("uses the given probes and never calls the model with --evidence-only", async () => {

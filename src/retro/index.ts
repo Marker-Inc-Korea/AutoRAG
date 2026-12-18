@@ -4,6 +4,7 @@ export {
 	DEFAULT_RETRO_PERIOD_EVIDENCE_LIMIT,
 	DEFAULT_RETRO_PROBE_TOP_K,
 	DEFAULT_RETRO_PROBES,
+	DEFAULT_RETRO_WORK_PROBES,
 	type RetroCollection,
 	type RetroEvidence,
 	type RetroPeriodEvidence,
