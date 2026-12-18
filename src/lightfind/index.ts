@@ -1,4 +1,5 @@
 export {
+	buildLightFindIdfArgs,
 	buildLightFindIndexArgs,
 	buildLightFindRefreshArgs,
 	buildLightFindSearchArgs,
@@ -9,6 +10,9 @@ export {
 	type LightFindEntry,
 	type LightFindFailure,
 	type LightFindFailureReason,
+	type LightFindIdfBackend,
+	type LightFindIdfRequest,
+	type LightFindIdfResult,
 	type LightFindIndexResult,
 	type LightFindLauncher,
 	type LightFindOptions,
@@ -19,7 +23,19 @@ export {
 	type LightFindSort,
 	lightfindBinaryCandidates,
 	lightfindSocketPath,
+	parseLightFindIdfJsonLines,
 	parseLightFindJsonLines,
 	parseLightFindStats,
 } from "./client.ts";
+export {
+	DEFAULT_LIGHTFIND_IDF_MAX_DF_RATIO,
+	DEFAULT_LIGHTFIND_IDF_MAX_TERMS,
+	DEFAULT_LIGHTFIND_PREFETCH_MAX_CHARS,
+	DEFAULT_LIGHTFIND_PREFETCH_TOP_K,
+	extractLightFindIdfTerms,
+	formatLightFindPrefetchSection,
+	fusePerTermLightFindHits,
+	type LightFindIdfHit,
+	type PerTermLightFindResult,
+} from "./idf.ts";
 export { type LightFindWalkOptions, type LightFindWalkResult, walkFileSearch } from "./walk.ts";

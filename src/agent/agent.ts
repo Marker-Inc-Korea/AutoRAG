@@ -36,9 +36,13 @@ import { planSourceRoots, virtualRootMatches } from "../filesystem/source-paths.
 import { createFinderTagsClient, type FinderTagsProvider } from "../finder-tags/index.ts";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
 import {
+	DEFAULT_LIGHTFIND_PREFETCH_TOP_K,
+	extractLightFindIdfTerms,
+	formatLightFindPrefetchSection,
 	LightFindClient,
 	type LightFindClientOptions,
 	type LightFindFailureReason,
+	type LightFindIdfHit,
 	type LightFindSearchRequest,
 	type LightFindSearchResult,
 } from "../lightfind/index.ts";
@@ -3026,16 +3030,19 @@ export class AutoRAGAgent {
 					return;
 				}
 				if (plan.route === "extra") {
-					// Any other request that needs no search first: no retrieval, no
-					// fast answer, no verification. One tool-capable turn with every
-					// tool the session has answers or does the work, and its plain
-					// final message is the answer or the report.
 					isolatedRun = true;
 					setThinking(this.finalThinkingLevel);
+					const lightfindHits = await this.prefetchLightFindFileNames([trimmedQuery], options, planAbort.signal);
+					if (this.interactive.userAborted) return;
+					const lightfindSection = formatLightFindPrefetchSection(lightfindHits);
 					const extraReport = await this.runActionTurn(
 						activeSession,
 						planAbort.signal,
-						{ id: "extra", label: "Carrying out the request", prompt: this.buildExtraPrompt(trimmedQuery) },
+						{
+							id: "extra",
+							label: "Carrying out the request",
+							prompt: this.buildExtraPrompt(trimmedQuery, lightfindSection),
+						},
 						transcript,
 					);
 					if (extraReport !== undefined) captured = await this.deriveAnswer(extraReport);
@@ -3956,35 +3963,39 @@ export class AutoRAGAgent {
 		// `minsync query` fail fast and this source contributes nothing.
 		const formatSearchQueries = (list: readonly string[]): string =>
 			`Search queries (decomposed from the original question):\n${list.map((entry, index) => `[${index + 1}] ${entry}`).join("\n")}`;
-		const perQuery = await Promise.all(
-			queries.map((searchQuery) =>
-				Promise.all([
-					this.prefetchMinSyncCandidates(searchQuery, retrieveOptions),
-					Promise.all(
-						datasources.map((datasourceId) =>
-							this.searchProgress
-								.track(
-									`datasource:${datasourceId}`,
-									`Datasource ${datasourceId}`,
-									this.searchSingleDatasourceDocuments(datasourceId, searchQuery, {
-										topK: this.limits.prefetch.datasourceTopK,
-										scope: options.scope,
-										signal,
-									}),
-									{ count: (outcome) => outcome.results.length },
-								)
-								.then((outcome) => outcome.results)
-								.catch((): RetrievalResult[] => []),
+		const [perQuery, lightfindHits] = await Promise.all([
+			Promise.all(
+				queries.map((searchQuery) =>
+					Promise.all([
+						this.prefetchMinSyncCandidates(searchQuery, retrieveOptions),
+						Promise.all(
+							datasources.map((datasourceId) =>
+								this.searchProgress
+									.track(
+										`datasource:${datasourceId}`,
+										`Datasource ${datasourceId}`,
+										this.searchSingleDatasourceDocuments(datasourceId, searchQuery, {
+											topK: this.limits.prefetch.datasourceTopK,
+											scope: options.scope,
+											signal,
+										}),
+										{ count: (outcome) => outcome.results.length },
+									)
+									.then((outcome) => outcome.results)
+									.catch((): RetrievalResult[] => []),
+							),
 						),
-					),
-					web
-						? this.searchProgress.track("web", "Web search", this.prefetchWebSearch(searchQuery, signal), {
-								count: (outcome) => outcome.results.length,
-							})
-						: Promise.resolve<PrefetchedWebSearch>({ results: [] }),
-				]),
+						web
+							? this.searchProgress.track("web", "Web search", this.prefetchWebSearch(searchQuery, signal), {
+									count: (outcome) => outcome.results.length,
+								})
+							: Promise.resolve<PrefetchedWebSearch>({ results: [] }),
+					]),
+				),
 			),
-		);
+			this.prefetchLightFindFileNames([query, ...queries], options, signal),
+		]);
+		const lightfindSection = formatLightFindPrefetchSection(lightfindHits);
 		const webFailures: string[] = [];
 		for (const [index, [vector, perDatasource, webSearch]] of perQuery.entries()) {
 			const searchQuery = queries[index];
@@ -4078,7 +4089,12 @@ export class AutoRAGAgent {
 				reranked,
 				reranked.map((result) => this.evidenceLedger.registerResult("baseline", result)),
 			);
-			return queries.length > 1 ? `${formatSearchQueries(queries)}\n\n${baseline}` : baseline;
+			const parts = [
+				...(queries.length > 1 ? [formatSearchQueries(queries)] : []),
+				baseline,
+				...(lightfindSection.length > 0 ? [lightfindSection] : []),
+			];
+			return parts.join("\n\n");
 		}
 
 		// Evidence ids are issued once per candidate and never restart, so a
@@ -4142,9 +4158,65 @@ export class AutoRAGAgent {
 					.join("\n")}`,
 			);
 		}
+		if (lightfindSection.length > 0) {
+			sections.push(lightfindSection);
+		}
 		return sections.length === 0
 			? "No initial retrieval candidates were available; use the configured tools and report degradation honestly."
 			: sections.join("\n\n");
+	}
+
+	private resolveLightFindPrefetchScope(scope: string | undefined): {
+		readonly skip: boolean;
+		readonly path?: string;
+	} {
+		if (scope === undefined || scope.trim().length === 0) return { skip: false };
+		const normalized = scope.trim();
+		const knownDatasources = this.listDatasources().map((d) => d.datasourceId);
+		for (const id of knownDatasources) {
+			if (normalized === `/${id}` || normalized.startsWith(`/${id}/`)) {
+				return { skip: true };
+			}
+		}
+		if (isAbsolute(normalized) && existsSync(normalized)) {
+			return { skip: false, path: normalized };
+		}
+		for (const root of planSourceRoots(this.searchPaths)) {
+			if (virtualRootMatches(normalized, root)) {
+				return { skip: false, path: root.rootPath };
+			}
+		}
+		return { skip: true };
+	}
+
+	private async prefetchLightFindFileNames(
+		queries: readonly string[],
+		options: RetrievalOptions,
+		signal: AbortSignal,
+	): Promise<readonly LightFindIdfHit[]> {
+		if (this.lightfindClient === undefined || signal.aborted) return [];
+		const scope = this.resolveLightFindPrefetchScope(options.scope);
+		if (scope.skip) return [];
+		const terms = extractLightFindIdfTerms(queries);
+		if (terms.length === 0) return [];
+		const client = this.lightfindClient;
+		try {
+			const result = await this.searchProgress.track(
+				"lightfind",
+				"LightFind file-name search",
+				client.searchIdf({
+					terms,
+					kind: "files",
+					matchPath: true,
+					...(scope.path !== undefined ? { path: scope.path } : {}),
+					maxResults: DEFAULT_LIGHTFIND_PREFETCH_TOP_K,
+				}),
+				{ count: (outcome) => (outcome.ok ? outcome.results.length : 0) },
+			);
+			return result.ok ? result.results : [];
+		} catch {
+			return [];
+		}
 	}
 
 	/**
@@ -4396,17 +4468,23 @@ export class AutoRAGAgent {
 	 * Prompt for a request Jev routed to `extra`: complete the request in one turn
 	 * with full tool access (knowledge answer, targeted lookup, or execution task).
 	 */
-	buildExtraPrompt(query: string): string {
+	buildExtraPrompt(query: string, lightfindSection = ""): string {
 		const askUser = this.askUserOffered
 			? `ask via ${ASK_USER_TOOL_NAME} rather than guessing`
 			: "state the missing detail rather than guessing";
+		const header =
+			lightfindSection.length > 0
+				? `Goal: handle this request completely in this single turn (no follow-up turn): ${query}\n\n`
+				: `Goal: handle this request completely in this single turn (no prefetched retrieval and no follow-up turn): ${query}\n\n`;
+		const suffix = lightfindSection.length > 0 ? `\n\n${lightfindSection}` : "";
 		return (
-			`Goal: handle this request completely in this single turn (no prefetched retrieval and no follow-up turn): ${query}\n\n` +
+			header +
 			`- Answer directly from stable general knowledge when that reliably settles it.\n` +
 			`- Look up the user's records or current public facts with your tools whenever the answer depends on them.\n` +
 			`- For action/coding/command tasks, execute the work with your tools and end with a concise outcome report.\n` +
 			`- If a required choice belongs only to the user, ${askUser}.\n` +
-			`- End with your final answer or report as plain text.`
+			`- End with your final answer or report as plain text.` +
+			suffix
 		);
 	}
 

@@ -6,6 +6,13 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
 import { SharedExclusiveQueue } from "../filesystem/shared-exclusive-queue.ts";
+import {
+	DEFAULT_LIGHTFIND_IDF_MAX_DF_RATIO,
+	DEFAULT_LIGHTFIND_PREFETCH_TOP_K,
+	fusePerTermLightFindHits,
+	type LightFindIdfHit,
+	type PerTermLightFindResult,
+} from "./idf.ts";
 import { walkFileSearch } from "./walk.ts";
 
 export interface LightFindEntry {
@@ -56,6 +63,28 @@ export type LightFindSearchResult =
 			readonly total?: number;
 			readonly truncated?: boolean;
 			readonly note?: string;
+	  }
+	| LightFindFailure;
+
+export interface LightFindIdfRequest {
+	readonly terms: readonly string[];
+	readonly kind?: "files" | "folders";
+	readonly matchPath?: boolean;
+	readonly path?: string;
+	readonly maxResults?: number;
+	readonly maxDfRatio?: number;
+}
+
+export type LightFindIdfBackend = "lightfind-idf" | "lightfind-fallback";
+
+export type LightFindIdfResult =
+	| {
+			readonly ok: true;
+			readonly backend: LightFindIdfBackend;
+			readonly results: readonly LightFindIdfHit[];
+			readonly total?: number;
+			readonly corpusFiles?: number;
+			readonly termDf?: Readonly<Record<string, number>>;
 	  }
 	| LightFindFailure;
 
@@ -181,6 +210,19 @@ export function buildLightFindSearchArgs(
 	return args;
 }
 
+export function buildLightFindIdfArgs(dbPath: string, socketPath: string, request: LightFindIdfRequest): string[] {
+	const args = ["idf", "--db", dbPath, "--socket", socketPath, "--json"];
+	if (request.matchPath) args.push("-p");
+	if (request.kind === "files") args.push("-f");
+	if (request.kind === "folders") args.push("-F");
+	if (request.path !== undefined) args.push("--scope", request.path);
+	if (request.maxDfRatio !== undefined) args.push("--max-df-ratio", String(request.maxDfRatio));
+	const limit = Math.min(request.maxResults ?? DEFAULT_LIGHTFIND_PREFETCH_TOP_K, MAX_RESULTS_CAP);
+	args.push("-n", String(limit));
+	args.push("--", ...request.terms);
+	return args;
+}
+
 export function buildLightFindIndexArgs(
 	dbPath: string,
 	folders: readonly string[],
@@ -289,7 +331,7 @@ function isUnsupportedRefreshIncludeOption(result: LightFindRunResult): boolean 
 	return /--include/i.test(output) && /(unexpected|unknown|unrecognized|invalid)\s+(argument|option)/i.test(output);
 }
 
-function withDiskFormScope(request: LightFindSearchRequest): LightFindSearchRequest {
+function withDiskFormScope<T extends { readonly path?: string }>(request: T): T {
 	if (request.path === undefined) return request;
 	try {
 		const onDisk = realpathSync.native(request.path);
@@ -373,6 +415,66 @@ export function parseLightFindJsonLines(stdout: string): { entries: LightFindEnt
 	return { entries, total };
 }
 
+export function parseLightFindIdfJsonLines(stdout: string): {
+	entries: LightFindIdfHit[];
+	total: number | undefined;
+	corpusFiles: number | undefined;
+	termDf: Record<string, number> | undefined;
+} {
+	const entries: LightFindIdfHit[] = [];
+	let total: number | undefined;
+	let corpusFiles: number | undefined;
+	let termDf: Record<string, number> | undefined;
+	for (const line of stdout.split("\n")) {
+		const text = line.trim();
+		if (text.length === 0) continue;
+		let record: {
+			done?: unknown;
+			total?: unknown;
+			corpus_files?: unknown;
+			term_df?: unknown;
+			path?: unknown;
+			name?: unknown;
+			type?: unknown;
+			size?: unknown;
+			mtime?: unknown;
+			score?: unknown;
+			matched?: unknown;
+		};
+		try {
+			record = JSON.parse(text);
+		} catch {
+			throw new Error(`lightfind idf did not return JSON lines: ${text.slice(0, 2000)}`);
+		}
+		if (record.done === true) {
+			if (typeof record.total === "number") total = record.total;
+			if (typeof record.corpus_files === "number") corpusFiles = record.corpus_files;
+			if (typeof record.term_df === "object" && record.term_df !== null && !Array.isArray(record.term_df)) {
+				const map: Record<string, number> = {};
+				for (const [key, value] of Object.entries(record.term_df)) {
+					if (typeof value === "number") map[key] = value;
+				}
+				termDf = map;
+			}
+			continue;
+		}
+		const path = String(record.path ?? "");
+		const name = typeof record.name === "string" && record.name.length > 0 ? record.name : basename(path);
+		entries.push({
+			path,
+			name,
+			type: record.type === "folder" ? "folder" : "file",
+			size: typeof record.size === "number" ? record.size : undefined,
+			dateModified: typeof record.mtime === "number" ? new Date(record.mtime * 1000).toISOString() : undefined,
+			score: typeof record.score === "number" ? record.score : 0,
+			matched: Array.isArray(record.matched)
+				? record.matched.filter((item): item is string => typeof item === "string")
+				: [],
+		});
+	}
+	return { entries, total, corpusFiles, termDf };
+}
+
 export function parseLightFindStats(stdout: string): {
 	files: number;
 	folders: number;
@@ -416,6 +518,7 @@ export class LightFindClient {
 	private readonly pidPath: string;
 	private readonly watchExcludesPath: string;
 	private binary: Promise<{ readonly ok: true; readonly path: string } | LightFindFailure> | undefined;
+	private idfSubcommandSupported: boolean | undefined;
 	private readonly queue = new SharedExclusiveQueue();
 
 	constructor(options: LightFindClientOptions) {
@@ -505,6 +608,118 @@ export class LightFindClient {
 							note: `LightFind checked ${parsed.entries.length} of ${parsed.total} native matches before exclusions (candidate limit ${MAX_RESULTS_CAP}); results may be incomplete. Narrow the query.`,
 						}
 					: {}),
+			};
+		});
+	}
+
+	searchIdf(input: LightFindIdfRequest): Promise<LightFindIdfResult> {
+		const terms = input.terms.map((t) => t.trim()).filter((t) => t.length > 0);
+		if (terms.length === 0) {
+			return Promise.resolve({ ok: true, backend: "lightfind-idf", results: [], total: 0 });
+		}
+		const scoped = withDiskFormScope(input);
+		return this.queue.shared(async () => {
+			const unsupported = this.unsupportedFailure();
+			if (unsupported !== undefined) return unsupported;
+			const binary = await this.resolveBinary();
+			if (!binary.ok) return binary;
+			if (!existsSync(this.dbPath)) {
+				return {
+					ok: false,
+					reason: "search-failed",
+					message: "the lightfind database has not been built yet",
+				};
+			}
+			const maxResults = Math.min(scoped.maxResults ?? DEFAULT_LIGHTFIND_PREFETCH_TOP_K, MAX_RESULTS_CAP);
+			const hasExclusions = (this.options.excludeFolders?.length ?? 0) > 0;
+			const oversample = hasExclusions ? Math.min(Math.max(maxResults * 3, 50), MAX_RESULTS_CAP) : maxResults;
+			const timeoutMs = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+			if (this.idfSubcommandSupported !== false) {
+				const args = buildLightFindIdfArgs(this.dbPath, this.socketPath(), {
+					...scoped,
+					terms,
+					maxResults: oversample,
+					maxDfRatio: scoped.maxDfRatio ?? DEFAULT_LIGHTFIND_IDF_MAX_DF_RATIO,
+				});
+				const result = await this.run(binary.path, args, timeoutMs);
+				if (result.code === 0) {
+					this.idfSubcommandSupported = true;
+					try {
+						const parsed = parseLightFindIdfJsonLines(result.stdout);
+						let entries = parsed.entries;
+						if (hasExclusions) {
+							const isExcluded = this.isExcludedPath;
+							entries = entries.filter((entry) => !isExcluded(entry.path));
+						}
+						if (scoped.path !== undefined) {
+							const prefix = scoped.path.endsWith(sep) ? scoped.path : `${scoped.path}${sep}`;
+							entries = entries.filter((entry) => entry.path === scoped.path || entry.path.startsWith(prefix));
+						}
+						if (entries.length > maxResults) entries = entries.slice(0, maxResults);
+						return {
+							ok: true,
+							backend: "lightfind-idf",
+							results: entries,
+							total: parsed.total,
+							corpusFiles: parsed.corpusFiles,
+							termDf: parsed.termDf,
+						};
+					} catch (error) {
+						return { ok: false, reason: "search-failed", message: (error as Error).message };
+					}
+				}
+				const stderr = result.stderr || result.stdout;
+				if (!/unrecognized subcommand|unknown subcommand|unexpected argument/iu.test(stderr)) {
+					return this.failure("search-failed", binary.path, args, result);
+				}
+				this.idfSubcommandSupported = false;
+			}
+
+			const perTermLimit = Math.min(Math.max(maxResults * 2, 25), 100);
+			const perTerm: PerTermLightFindResult[] = await Promise.all(
+				terms.map(async (term): Promise<PerTermLightFindResult> => {
+					const args = buildLightFindSearchArgs(this.dbPath, this.socketPath(), {
+						query: term,
+						kind: scoped.kind,
+						matchPath: scoped.matchPath,
+						path: scoped.path,
+						maxResults: hasExclusions ? Math.min(perTermLimit * 2, MAX_RESULTS_CAP) : perTermLimit,
+					});
+					const res = await this.run(binary.path, args, timeoutMs);
+					if (res.code !== 0) return { term, entries: [], total: 0 };
+					try {
+						const parsed = parseLightFindJsonLines(res.stdout);
+						let entries = parsed.entries;
+						if (hasExclusions) {
+							const isExcluded = this.isExcludedPath;
+							entries = entries.filter((entry) => !isExcluded(entry.path));
+						}
+						if (scoped.path !== undefined) {
+							const prefix = scoped.path.endsWith(sep) ? scoped.path : `${scoped.path}${sep}`;
+							entries = entries.filter((entry) => entry.path === scoped.path || entry.path.startsWith(prefix));
+						}
+						return { term, entries: entries.slice(0, perTermLimit), total: parsed.total };
+					} catch {
+						return { term, entries: [], total: 0 };
+					}
+				}),
+			);
+
+			const fused = fusePerTermLightFindHits(perTerm, {
+				limit: maxResults,
+				maxDfRatio: scoped.maxDfRatio ?? DEFAULT_LIGHTFIND_IDF_MAX_DF_RATIO,
+			});
+			const termDf: Record<string, number> = {};
+			for (const item of perTerm) {
+				termDf[item.term] = item.total ?? item.entries.length;
+			}
+			return {
+				ok: true,
+				backend: "lightfind-fallback",
+				results: fused,
+				total: fused.length,
+				termDf,
 			};
 		});
 	}
