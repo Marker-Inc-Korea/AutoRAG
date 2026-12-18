@@ -5,8 +5,9 @@ const dir = import.meta.dirname;
 const executablePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 const jobs = [
-	{ html: "benchmark-dark.html", out: "../autorag-hippocamp-benchmark-dark.png", width: 1520, height: 740, omitBackground: true },
-	{ html: "benchmark-light.html", out: "../autorag-hippocamp-benchmark-light.png", width: 1520, height: 740, omitBackground: true },
+	{ html: "datasources.html", out: "../autorag-agent-datasources.png", width: 1280, height: 460 },
+	{ html: "benchmark-accuracy.html", out: "../autorag-benchmark-accuracy.png", width: 1280, height: 670 },
+	{ html: "benchmark-speed-cost.html", out: "../autorag-benchmark-speed-cost.png", width: 1280, height: 620 },
 ];
 
 const browser = await chromium.launch({ executablePath });
@@ -17,10 +18,7 @@ try {
 			deviceScaleFactor: 2,
 		});
 		await page.goto(`file://${resolve(dir, job.html)}`, { waitUntil: "networkidle" });
-		await page.screenshot({
-			path: resolve(dir, job.out),
-			omitBackground: Boolean(job.omitBackground),
-		});
+		await page.screenshot({ path: resolve(dir, job.out) });
 		await page.close();
 		console.log(`rendered ${job.out}`);
 	}

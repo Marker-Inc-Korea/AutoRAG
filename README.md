@@ -4,8 +4,7 @@
 
 <p align="center">
   <strong>Search PDFs, PPTs, Word, audio, Gmail, Slack, Discord, coding sessions, etc. — locally, no Docker.</strong><br/>
-  No data migration · <code>$0</code> local embeddings · <strong>3.6× faster, 2.3× cheaper, and more accurate than Claude Code.</strong><br/>
-  Run standalone or plug straight into <strong>Claude Code, OpenCode, Codex, Cursor &amp; Hermes</strong>.
+  Works standalone or connects to almost any AI agent — <strong>Claude Code, Claude Duet, OpenCode, Codex, Cursor, Gemini CLI, Hermes</strong>, and any MCP client.
 </p>
 
 <p align="center">
@@ -18,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="#what-your-agent-can-suddenly-find">What It Sees</a> &nbsp;·&nbsp;
+  <a href="#overview">Overview</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
   <a href="#hippocamp-benchmark">Benchmark (82.6%)</a> &nbsp;·&nbsp;
   <a href="#why-autorag">Why AutoRAG</a> &nbsp;·&nbsp;
@@ -29,43 +28,32 @@
 
 ---
 
-## What Your Agent Can Suddenly Find
+## Overview
 
 Coding agents already see your codebase. Web search sees the public internet. **AutoRAG gives your AI agent eyes for everything else you own** — without uploading a single byte or spinning up Docker.
 
-- **Documents & latest versions:** *"What changed in the refund clause between `proposal_v2.docx` and the final PDF?"* → collapses duplicate drafts via [`dupey`](https://github.com/NomaDamas/dupey) and cites the actual latest revision.
-- **Files + email + chat together:** *"Find the Q3 pricing slide and the Slack or email thread where we approved the discount."* → cross-searches local PPTs, Gmail, and Slack in one query.
-- **Audio & video:** *"Jump to where they talked about enterprise security in `customer-call.mp3`."* → local multimodal time-window search (`EmbeddingGemma 2`).
-- **Past coding sessions + Discord:** *"What did my Claude Code session last Tuesday change in auth, and did anyone flag it on Discord?"* → indexes agent history ([`wombat`](docs/datasources/wombat.md)) alongside Discord.
+- **Documents & latest versions:** *"What changed in the refund clause between `proposal_v2.docx` and the final PDF?"* → automatically identifies the latest revision and cites the exact page.
+- **Files + email + chat together:** *"Find the Q3 pricing slide and the Slack or email thread where we approved the discount."* → cross-searches local slides, Gmail, and Slack in one query.
+- **Audio & video:** *"Jump to where they talked about enterprise security in `customer-call.mp3`."* → local multimodal search down to the timestamp.
+- **Past coding sessions + Discord:** *"What did my Claude Code session last Tuesday change in auth, and did anyone flag it on Discord?"* → searches past agent sessions alongside team chat.
 
 ### What It Sees
 
-| Source | Formats & Platforms | How It Runs |
-|---|---|---|
-| **Documents & Office** | `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.hwp`/`.hwpx`, `.eml`, `.md`, code, images | Pre-parsed mirrors (`kordoc` + SheetJS + opt-in local OCR), zero file moves |
-| **Audio & Video** | `.mp3`, `.m4a`, `.wav`, `.flac`, `.ogg`, `.mp4`, `.mov`, `.mkv`, `.webm` | Multimodal time-window embeddings (`EmbeddingGemma 2` + `ffmpeg`, `$0` local) |
-| **Mail & Cloud Drives** | Gmail / IMAP ([`mailcrawl`](docs/datasources/mailcrawl.md)), Google Drive, iCloud Drive, Dropbox | Local federated index beside each synced folder |
-| **Chats & Agent Sessions** | Slack, Discord, Teams, Telegram, WhatsApp, KakaoTalk *(macOS)*, iMessage *(macOS)*, Notion, Obsidian, coding sessions ([`wombat`](docs/datasources/wombat.md)) | Read-only local federation ([full setup](docs/datasources/overview.md)) |
-
-<details>
-<summary>Full datasource map, supported extensions &amp; macOS Finder tags</summary>
-
 <p align="center">
-  <img src="assets/autorag-agent-datasources.png" alt="Supported sources: KakaoTalk, Slack, Discord, Telegram, WhatsApp, Mail, Notion, GitHub, Obsidian, browser history, RSS, Google Drive, iCloud Drive, Dropbox" width="100%" />
+  <img src="assets/autorag-agent-datasources.png" alt="Searches everywhere your work lives, in place: PDF & Office, Audio & Video, Gmail & Mail, Google Drive, iCloud Drive, Dropbox, Slack, Discord, Telegram, WhatsApp, KakaoTalk, Teams & iMessage, Coding Sessions, Notion, Obsidian, GitHub, Browser, RSS & Notes" width="100%" />
 </p>
 
-| Category | Extensions / Sources | Engine |
-|---|---|---|
-| **Documents** | `.pdf`, `.docx`, `.hwp`, `.hwpx` | [`kordoc`](https://github.com/chrisryugj/kordoc) (preserves nested tables, no Java required) |
-| **Spreadsheets & Presentations** | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`, `.csv`, `.tsv`, `.pptx`, `.eml` | Built-in SheetJS, CSV/TSV, PPTX & EML parsers |
-| **Text, Code & Images** | `.md`, `.txt`, source code, `.png`, `.jpg`, `.webp` | Plain-text mirror + opt-in local OCR (PP-OCRv5 / Tesseract) or multimodal embedding |
-| **Audio & Video** *(optional)* | `.mp3`, `.m4a`, `.wav`, `.flac`, `.ogg`, `.mp4`, `.mov`, `.mkv`, `.webm` | Multimodal time-window embedding (`google/embeddinggemma-2` + `ffmpeg`) |
-| **Messengers & Mail** | Slack, Teams, Discord, Telegram, WhatsApp, iMessage *(macOS)*, Lark/Feishu, KakaoTalk *(macOS)*, local/IMAP mail | Federated local DBs + [`mailcrawl`](docs/datasources/mailcrawl.md) |
-| **Knowledge & Sessions** | Obsidian, Notion, Apple Notes *(macOS)*, RSS, GitHub/Gists, coding-agent sessions ([`wombat`](docs/datasources/wombat.md)), synced cloud drives | Zero-copy federation ([full setup](docs/datasources/overview.md)) |
+| Category | Supported Formats &amp; Sources |
+|---|---|
+| **Documents** | `.pdf`, `.docx`, `.hwp`, `.hwpx` |
+| **Spreadsheets &amp; Presentations** | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`, `.csv`, `.tsv`, `.pptx`, `.eml` |
+| **Text, Code &amp; Images** | `.md`, `.txt`, source code, `.png`, `.jpg`, `.webp` |
+| **Audio &amp; Video** | `.mp3`, `.m4a`, `.wav`, `.flac`, `.ogg`, `.mp4`, `.mov`, `.mkv`, `.webm` |
+| **Mail &amp; Cloud Drives** | Gmail / IMAP mail, Google Drive, iCloud Drive, Dropbox |
+| **Messengers** | Slack, Discord, Teams, Telegram, WhatsApp, KakaoTalk *(macOS)*, iMessage *(macOS)*, Lark / Feishu |
+| **Knowledge &amp; Coding Sessions** | Notion, Obsidian, Apple Notes *(macOS)*, GitHub / Gists, Browser history, RSS, coding-agent sessions |
 
-**macOS Finder tags:** AutoRAG includes read-only `finder_tags_list` / `finder_tags_search` tools and opt-in `finder_tags_assign` (blocked in `readonly` mode and bridge sessions; requires explicit opt-in in `full` mode).
-
-</details>
+See [datasource setup](docs/datasources/overview.md) for per-source configuration and macOS Finder tag tools.
 
 ---
 
@@ -73,9 +61,9 @@ Coding agents already see your codebase. Web search sees the public internet. **
 
 Works on **macOS, Linux, and Windows** (`>= 8 GB RAM`, Node `>= 24` or Bun `>= 1.2`). **No Docker. No cloud upload.** Runs fully local with Ollama / llama.cpp or with your own API key.
 
-### 1. Plug into Claude Code, OpenCode, Codex, Cursor, or Hermes (1 prompt)
+### 1. Plug into almost any AI agent (1 prompt)
 
-Paste this into your coding agent — it reads [`skills/autorag-lite-setup/SKILL.md`](skills/autorag-lite-setup/SKILL.md), indexes the folders you approve, and registers the **AutoRAG Lite MCP server** (model-free hybrid search + parsed-mirror grep/read):
+Works with **Claude Code, Claude Duet, OpenCode, Codex, Cursor, Gemini CLI, Hermes**, and any MCP-compatible client. Paste this prompt into your agent — it reads [`skills/autorag-lite-setup/SKILL.md`](skills/autorag-lite-setup/SKILL.md), indexes the folders you approve, and registers the **AutoRAG Lite MCP server**:
 
 ```text
 Install and register the AutoRAG Lite MCP server for this agent by following
@@ -85,7 +73,7 @@ Never move, rename, edit, or delete my documents.
 ```
 
 <details>
-<summary>Want the full autonomous librarian agent or health check instead?</summary>
+<summary>Want the full autonomous librarian agent instead?</summary>
 
 **Full librarian setup** ([`autorag-setup`](skills/autorag-setup/SKILL.md)):
 
@@ -93,15 +81,8 @@ Never move, rename, edit, or delete my documents.
 Install and configure AutoRAG Agent on this computer by following
 https://raw.githubusercontent.com/Marker-Inc-Korea/AutoRAG/main/skills/autorag-setup/SKILL.md
 Ask me which folders to index and how to sign in to a model before you change anything.
-When it is set up, run a health check and a test search, and show me the result.
+When it is set up, run a test search and show me the result.
 Never move, rename, edit, or delete my documents while setting up.
-```
-
-**Diagnostics** ([`autorag-doctor`](skills/autorag-doctor/SKILL.md)):
-
-```text
-Check AutoRAG by following https://raw.githubusercontent.com/Marker-Inc-Korea/AutoRAG/main/skills/autorag-doctor/SKILL.md
-and finish with the per-datasource status table.
 ```
 
 </details>
@@ -130,11 +111,11 @@ autorag-mcp
 Evaluated on the full **HippoCamp 581-query benchmark** (**42.4 GB** of real-world local files across legal, financial, and creator personas: `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.mp3`, `.mp4`). Every system ran on the **exact same LLM (`qwen4-35b`)** and was graded by the official judge (`claude-sonnet-5.5`, pass `>= 3/5`).
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/autorag-hippocamp-benchmark-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/autorag-hippocamp-benchmark-light.png" />
-    <img src="assets/autorag-hippocamp-benchmark-light.png" alt="HippoCamp 581-query benchmark: AutoRAG 82.6% accuracy, 18.8s median latency (3.6x faster than Claude Code), $1.36 total cost (2.2x cheaper)" width="100%" />
-  </picture>
+  <img src="assets/autorag-benchmark-accuracy.png" alt="HippoCamp 581-query accuracy: AutoRAG 82.6% overall and 76.0% multimodal vs Claude Code 80.6% / 69.2%, Claude Code 10m cap 71.1% / 50.2%, PageIndex 52.7%, RAG-Anything 46.0% / 39.8%" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/autorag-benchmark-speed-cost.png" alt="HippoCamp 581-query speed and cost: AutoRAG 18.8s P50 (Stage 3: 15.3s), 71s P90 with 0 timeouts, $1.36 total ($2.83 per 1k wins) vs Claude Code 67.2s P50, 7.4m P90, 80 timeouts at 10m cap, $3.04 total ($6.50 per 1k wins)" width="100%" />
 </p>
 
 | System | Accuracy (581q) | Multimodal (221q) | Median (P50) | Tail (P90) | Total Cost (581q) | Cost / 1k Wins |
@@ -159,9 +140,7 @@ Evaluated on the full **HippoCamp 581-query benchmark** (**42.4 GB** of real-wor
 
 ## Why AutoRAG?
 
-You already know the tools below. None of them let an AI agent search across your Word, PPT, PDF, Excel, HWP, audio, email, chat, and coding-session folders without blowing up latency, token cost, or setup overhead.
-
-| What people try today | What breaks on real files, emails & chats |
+| What people try today | What breaks on real files, emails &amp; chats |
 |---|---|
 | **`ripgrep`** (`rg`) | Blazing fast on code and plain text — blind to `.docx`, `.pptx`, `.pdf`, `.xlsx`, `.hwp`, audio, video, email, chats, and semantic meaning. |
 | **`Claude Code` / `OpenCode`** | Built for codebases — brute-forcing large binary/Office/audio folders takes minutes, burns tokens, and hits timeouts (**80 timeouts at 10m cap** on HippoCamp). |
@@ -185,15 +164,15 @@ Most RAG stacks ship a naive `split → embed → top-k` loop inside 6 Docker co
 
 ## Desktop App (Dazzi)
 
-Want AutoRAG built into a native desktop file manager? [**Dazzi**](https://dazziapp.com) is the official macOS (Apple silicon) and Windows (64-bit) app powered by the exact Apache-2.0 engine in this repository ([specs & privacy](https://dazziapp.com/facts/)).
+[**Dazzi**](https://dazziapp.com) is the official macOS and Windows desktop file manager built on the Apache-2.0 engine in this repository.
 
 <p align="center">
   <a href="https://dazziapp.com"><img src="assets/app/hero.webp" alt="Dazzi desktop app: folders on the left, AutoRAG cited conversation on the right" width="100%" /></a>
 </p>
 
-- **Ask with inline citations** — drag files, folders, or links into a question; click any citation to jump straight to the passage.
-- **Quick Look for everything** — press Space to preview PDF, Office, HWP/HWPX (via [rhwp](https://github.com/edwardkim/rhwp), no Hancom Office required), audio, video, Markdown, and code.
-- **Duplicate version stacking & folder automations** — groups near-duplicate files (`Latest` / `Similar` / `Exact`) with diff summaries, tabs, split panes, and remote phone access. [**Download Dazzi →**](https://dazziapp.com/download/)
+- **Ask with inline citations** — drag files or folders into a question and jump straight to the exact passage.
+- **Instant Quick Look** — press Space to preview PDF, Office, HWP, audio, video, Markdown, and code natively.
+- **Smart duplicate stacking** — automatically groups versions, highlights the latest file, and summarizes diffs. [**Download Dazzi →**](https://dazziapp.com/download/)
 
 ---
 
@@ -201,12 +180,12 @@ Want AutoRAG built into a native desktop file manager? [**Dazzi**](https://dazzi
 
 | Surface | Use it for | Start here |
 |---|---|---|
-| **MCP Server** | Give Claude Code, OpenCode, Codex, Cursor & Hermes eyes on your files, emails & chats | [`autorag-mcp`](docs/agents/mcp-server.md) · [Glama directory](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG) |
-| **CLI & Lite** | Scripts, indexing, retrieval, duplicate scans, LTR export | [CLI Reference](docs/reference/cli.md) |
+| **MCP Server** | Give Claude Code, Claude Duet, OpenCode, Codex, Cursor, Gemini CLI &amp; Hermes eyes on your files, emails &amp; chats | [`autorag-mcp`](docs/agents/mcp-server.md) · [Glama directory](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG) |
+| **CLI &amp; Lite** | Scripts, indexing, retrieval, duplicate scans, LTR export | [CLI Reference](docs/reference/cli.md) |
 | **Terminal UI** | Interactive, steerable search sessions in your terminal | [`autorag tui`](docs/guide/installation.md) |
 | **TypeScript SDK** | Embed the librarian or custom `RetrievalMethod`s in your app | [TypeScript API](docs/reference/typescript-api.md) |
 | **Messengers** | Ask your computer from Telegram, Discord, or WhatsApp | [Messenger Bridges](docs/agents/messengers.md) |
-| **Desktop App** | Native AI file manager for macOS & Windows | [**dazziapp.com**](https://dazziapp.com) |
+| **Desktop App** | Native AI file manager for macOS &amp; Windows | [**dazziapp.com**](https://dazziapp.com) |
 
 [![Marker-Inc-Korea/AutoRAG MCP server](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG/badges/score.svg)](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG)
 
