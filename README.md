@@ -37,7 +37,7 @@
 
 ## Overview
 
-Coding agents already see your codebase. Web search sees the public internet. **AutoRAG gives your AI agent eyes for everything else you own** — without uploading a single byte or spinning up Docker.
+Coding agents are great at searching code, and web search covers the public internet — but they struggle to search inside your PDFs, Office docs, audio, emails, and chats. **AutoRAG lets your AI agent find what's inside all of them** — locally, without uploading a single byte or spinning up Docker.
 
 - **Documents & latest versions:** *"What changed in the refund clause between `proposal_v2.docx` and the final PDF?"* → automatically identifies the latest revision and cites the exact page.
 - **Files + email + chat together:** *"Find the Q3 pricing slide and the Slack or email thread where we approved the discount."* → cross-searches local slides, Gmail, and Slack in one query.
@@ -138,7 +138,7 @@ Evaluated on the **HippoCamp benchmark** (**42.4 GB** of real local files across
 
 | What people try today | What breaks on real files, emails &amp; chats |
 |---|---|
-| **`ripgrep`** (`rg`) | Blazing fast on code and plain text — blind to `.docx`, `.pptx`, `.pdf`, `.xlsx`, `.hwp`, audio, video, email, chats, and semantic meaning. |
+| **`ripgrep`** (`rg`) | Blazing fast on code and plain text — cannot search inside `.docx`, `.pptx`, `.pdf`, `.xlsx`, `.hwp`, audio, video, email, chats, or by semantic meaning. |
 | **`Claude Code` / `OpenCode`** | Built for codebases — brute-forcing large binary/Office/audio folders is slow and expensive (**3.6× slower** and **2.2× costlier** on HippoCamp). |
 | **`MarkItDown` + `Whisper`** | Great one-off converters — no incremental sync, no hybrid search index, no reranking, no duplicate/latest-version awareness, no federated mail/chat search. |
 | **`RAGFlow` / `AnythingLLM`** | Heavy Docker / centralized upload stacks — you have to copy files into a separate workspace instead of searching where they live or plugging into your coding agent. |
