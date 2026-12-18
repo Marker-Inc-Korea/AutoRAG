@@ -167,5 +167,6 @@ describe("Agent dupey version awareness", () => {
 		});
 		expect(prompt).toContain("inspect_document_versions");
 		expect(prompt).toContain("newer latest candidate");
+		expect(prompt).toContain("heuristic hints");
 	});
 });
