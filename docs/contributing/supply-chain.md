@@ -25,7 +25,7 @@ Production dependencies must stay on the permissive SPDX allowlist in `.github/d
 
 Run the local gate with `make supply-chain` (which is `bun scripts/supply-chain/evaluate.ts gate --sbom sbom.local.cdx.json`). Regenerate the attribution file with `bun scripts/supply-chain/evaluate.ts notice`, and write a local CycloneDX SBOM with `bun scripts/supply-chain/evaluate.ts sbom --sbom sbom.local.cdx.json`.
 
-The `NOTICE` file is generated from the production dependencies only (`package.json` `dependencies`, resolved from installed `node_modules`) plus the bundled Windows binaries; the gate compares it byte for byte against the generated text.
+The `NOTICE` file is generated from the production dependencies only (`package.json` `dependencies`, resolved from installed `node_modules`) plus the ported Gitleaks rule patterns and the Nogon notice (a program AutoRAG talks to but does not ship); the gate compares it byte for byte against the generated text.
 
 ## GitHub Release assets
 

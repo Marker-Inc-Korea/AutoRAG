@@ -802,6 +802,24 @@ describe("MinSyncVectorMethod", () => {
 			],
 		};
 
+		it("recovers an interior table row and rejects ambiguous rows through the cached index", async () => {
+			const header = "| Item | Limit |\n| --- | --- |";
+			const shared = "| Shared | 10 |";
+			const unique = "| Bolt | 20 |";
+			const markdown = ["# Report", header, shared, unique, "", "# Other", header, "| Nut | 30 |", shared].join(
+				"\n",
+			);
+			const [row, ambiguous] = await retrieveWith(
+				LAYOUT,
+				[`${header}\n${unique}`, `${header}\n${shared}`],
+				markdown,
+			);
+			expect(row).toMatchObject({ lineNumber: 5, lineEnd: 5, section: "Report", pageStart: 2, pageEnd: 2 });
+			expect(ambiguous).not.toHaveProperty("lineNumber");
+			expect(ambiguous).not.toHaveProperty("section");
+			expect(ambiguous).not.toHaveProperty("pageStart");
+		});
+
 		it("stamps the page range next to the line range, both pages for a chunk across a break", async () => {
 			const [one, across, last] = await retrieveWith(LAYOUT, [
 				"bravo page two",
@@ -3463,13 +3481,13 @@ describe("MinSync version floor", () => {
 		await expect(resolveMinSyncBinary({ root, install: false })).resolves.toBe(current);
 	});
 
-	it("treats 0.7.8 as outdated: it predates the audio and video time windows", async () => {
-		const windowless = versionedBinary(join(root, "windowless-bin"), "0.7.8");
-		const windowing = versionedBinary(join(root, "windowing-bin"), "0.7.9");
-		process.env.PATH = [dirname(windowless), dirname(windowing)].join(delimiter);
+	it("treats 0.7.10 as outdated: it predates incremental LSM sparse and 1-header-per-chunk tables", async () => {
+		const outdated = versionedBinary(join(root, "outdated-bin"), "0.7.10");
+		const current = versionedBinary(join(root, "current-bin"), "0.8.0");
+		process.env.PATH = [dirname(outdated), dirname(current)].join(delimiter);
 
-		await expect(resolveMinSyncBinary({ root, install: false })).resolves.toBe(windowing);
-		expect(MINSYNC_VERSION).toBe("0.7.9");
+		await expect(resolveMinSyncBinary({ root, install: false })).resolves.toBe(current);
+		expect(MINSYNC_VERSION).toBe("0.8.0");
 	});
 
 	it("refuses an outdated binary instead of running it, naming its version", async () => {
