@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 960px;
+    height: 192px;
+    background: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .lockup {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+  }
+  .mark {
+    width: 112px;
+    height: 112px;
+    object-fit: contain;
+    filter: drop-shadow(0 8px 24px rgba(244, 230, 104, 0.22));
+  }
+  .text-col {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .word {
+    display: flex;
+    align-items: baseline;
+    font-size: 92px;
+    font-weight: 800;
+    letter-spacing: -0.045em;
+    line-height: 1;
+    color: #F8F8FA;
+  }
+  .word .rag {
+    color: #F4E668;
+  }
+  .sub {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: #9A9AA6;
+    padding-left: 4px;
+  }
+</style>
+</head>
+<body>
+  <div class="lockup">
+    <img class="mark" src="dazzi-logo.png" alt="AutoRAG" />
+    <div class="text-col">
+      <div class="word">Auto<span class="rag">RAG</span></div>
+      <div class="sub">Local RAG Engine &amp; Agent</div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,22 +1,30 @@
+import { resolve } from "node:path";
 import { chromium } from "playwright";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
+const dir = import.meta.dirname;
+const executablePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
-const targets = [
-	{ html: "banner.html", out: "../autorag-agent-banner.png", width: 1568, height: 392 },
-	{ html: "benchmark.html", out: "../autorag-hippocamp-benchmark.png", width: 1440, height: 620 },
+const jobs = [
+	{ html: "wordmark-dark.html", out: "../autorag-wordmark-dark.png", width: 960, height: 192, omitBackground: true },
+	{ html: "wordmark-light.html", out: "../autorag-wordmark-light.png", width: 960, height: 192, omitBackground: true },
+	{ html: "benchmark-dark.html", out: "../autorag-hippocamp-benchmark-dark.png", width: 1520, height: 740, omitBackground: true },
+	{ html: "benchmark-light.html", out: "../autorag-hippocamp-benchmark-light.png", width: 1520, height: 740, omitBackground: true },
 ];
 
+const browser = await chromium.launch({ executablePath });
 try {
-	for (const target of targets) {
-		const page = await browser.newPage({ viewport: { width: target.width, height: target.height }, deviceScaleFactor: 1 });
-		await page.goto(pathToFileURL(resolve(here, target.html)).href, { waitUntil: "load" });
-		await page.evaluate(() => document.fonts.ready);
-		await page.screenshot({ path: resolve(here, target.out) });
+	for (const job of jobs) {
+		const page = await browser.newPage({
+			viewport: { width: job.width, height: job.height },
+			deviceScaleFactor: 2,
+		});
+		await page.goto(`file://${resolve(dir, job.html)}`, { waitUntil: "networkidle" });
+		await page.screenshot({
+			path: resolve(dir, job.out),
+			omitBackground: Boolean(job.omitBackground),
+		});
 		await page.close();
+		console.log(`rendered ${job.out}`);
 	}
 } finally {
 	await browser.close();
