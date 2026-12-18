@@ -43,9 +43,10 @@ export interface HtMemBundleManifest {
 
 export interface HtMemStructuralStats {
 	readonly n_docs: number;
-	readonly dim: number;
-	readonly n_branches?: number;
-	readonly n_leaves?: number;
+	readonly n_branches_actual?: number;
+	readonly n_leaves_total?: number;
+	readonly fill_ratio_pct?: number;
+	readonly total_ram_mb?: number;
 	readonly [key: string]: unknown;
 }
 

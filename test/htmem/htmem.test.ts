@@ -46,7 +46,7 @@ function createMockHtMemBinary(path: string): void {
 		"#!/bin/sh",
 		'cmd="$1"',
 		'if [ "$cmd" = "inspect" ]; then',
-		'  echo \'{"manifest":{"schema_version":1,"backbone":"BAAI/bge-small-en-v1.5","head_type":"polytree"},"stats":{"n_docs":711,"dim":384,"n_branches":8,"n_leaves":34}}\'',
+		'  echo \'{"manifest":{"schema_version":1,"backbone":"BAAI/bge-small-en-v1.5","head_type":"polytree","dim":384},"stats":{"n_docs":711,"n_branches_actual":8,"n_leaves_total":34}}\'',
 		"  exit 0",
 		"fi",
 		'if [ "$cmd" = "search-bundle" ]; then',

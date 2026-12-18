@@ -196,9 +196,8 @@ function formatStatus(status: HtMemStatus, inspected?: Awaited<ReturnType<typeof
 		`pureDocMix: ${status.settings.pureDocMix ? "on" : "off"}`,
 	];
 	if (inspected !== undefined) {
-		lines.push(
-			`bundle stats: ${inspected.stats.n_docs} docs, dim=${inspected.stats.dim}, schema=${inspected.manifest.schema_version}`,
-		);
+		const dimText = inspected.manifest.dim !== undefined ? `, dim=${inspected.manifest.dim}` : "";
+		lines.push(`bundle stats: ${inspected.stats.n_docs} docs${dimText}, schema=${inspected.manifest.schema_version}`);
 	}
 	return lines.join("\n");
 }
