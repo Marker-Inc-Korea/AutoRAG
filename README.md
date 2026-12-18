@@ -6,11 +6,11 @@
   </picture>
 </p>
 
-<h3 align="center">Your AI agent misses your files. AutoRAG doesn't.</h3>
+<h3 align="center">Give your AI agent eyes for your files, emails &amp; chats.</h3>
 
 <p align="center">
-  <strong>Obsessively engineered local RAG over your Word, PPT, PDF, Excel, HWP, audio, video, emails, and chats.</strong><br/>
-  No Docker · No data migration · <code>$0</code> local embeddings · <strong>3.6× faster, 2.3× cheaper, and more accurate than Claude Code.</strong><br/>
+  <strong>AutoRAG Agent searches PDFs, PPTs, Word, audio, Gmail, Slack, Discord &amp; Drive — locally, no-docker.</strong><br/>
+  No data migration · <code>$0</code> local embeddings · <strong>3.6× faster, 2.3× cheaper, and more accurate than Claude Code.</strong><br/>
   Run standalone or plug straight into <strong>Claude Code, OpenCode, Codex, Cursor &amp; Hermes</strong>.
 </p>
 
@@ -99,7 +99,7 @@ autorag-mcp
 
 ## Why AutoRAG?
 
-You already know the tools below. None of them solve *"where did we put that clause / slide / quote across my messy Word, PPT, PDF, Excel, HWP, audio, email, and chat folders?"* without blowing up latency, token cost, or setup overhead.
+You already know the tools below. None of them solve *"where did we put that clause / slide / quote across my Word, PPT, PDF, Excel, HWP, audio, email, and chat folders?"* without blowing up latency, token cost, or setup overhead.
 
 | What people try today | What breaks on real local files |
 |---|---|
@@ -145,7 +145,7 @@ Evaluated on the full **HippoCamp 581-query benchmark** (**42.4 GB** of real-wor
 
 ## Under the Hood
 
-Most RAG frameworks ship a naive `split → embed → top-k` loop inside 6 Docker containers. Most coding agents brute-force files with `ls` and `grep`. AutoRAG combines **battle-tested local retrieval engineering** with an agent loop built specifically for messy personal and enterprise corpora:
+Most RAG frameworks ship a naive `split → embed → top-k` loop inside 6 Docker containers. Most coding agents brute-force files with `ls` and `grep`. AutoRAG combines **battle-tested local retrieval engineering** with an agent loop built specifically for real-world personal and enterprise corpora:
 
 1. **Zero migration, zero Docker.** Indexes stay beside each source — local folders, synced cloud drives, email ([`mailcrawl`](docs/datasources/mailcrawl.md)), Slack, Teams, Discord, Telegram, WhatsApp, iMessage, KakaoTalk, Notion, Obsidian, GitHub, and past coding-agent sessions ([`wombat`](docs/datasources/wombat.md)). No central ETL pipeline, no Postgres/Redis containers.
 2. **Pre-parsed mirrors + `grep` + `$0` hybrid retrieval.** Documents (`.pdf`, `.docx`, `.pptx`, `.xlsx`, `.hwp`/`.hwpx` via [`kordoc`](https://github.com/chrisryugj/kordoc)) and media (audio/video time windows) are incrementally indexed by [MinSync](https://github.com/Marker-Inc-Korea/minsync) + [im-not-llm](https://github.com/NomaDamas/im-not-llm). The agent combines **SPLADE sparse retrieval**, **local `EmbeddingGemma 2` vectors**, **reranking**, **instant filename prefetch** ([`lightfind`](https://github.com/NomaDamas/lightfind)), and **transparent `grep` over parsed mirrors**.
