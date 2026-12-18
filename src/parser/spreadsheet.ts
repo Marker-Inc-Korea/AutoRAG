@@ -1,7 +1,7 @@
 import { extname } from "node:path";
 import * as XLSX from "xlsx";
 import { ParseError } from "./errors.ts";
-import { type CellKind, classifyText, renderWorkbook, type SheetCell, type SheetGrid } from "./spreadsheet-render.ts";
+import { type CellKind, classifyText, renderSheet, type SheetCell, type SheetGrid } from "./spreadsheet-render.ts";
 import { normalizeMarkdown } from "./text.ts";
 import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
@@ -18,7 +18,7 @@ export interface SpreadsheetParserOptions {
 export class SpreadsheetParser extends Parser {
 	readonly name = "spreadsheet";
 	readonly extensions = SPREADSHEET_EXTENSIONS;
-	readonly version = `2+sheetjs-${XLSX.version}`;
+	readonly version = `4+sheetjs-${XLSX.version}`;
 	readonly #maxRowsPerSheet: number;
 
 	constructor(options: SpreadsheetParserOptions = {}) {
@@ -37,6 +37,7 @@ export class SpreadsheetParser extends Parser {
 				cellFormula: true,
 				cellNF: true,
 				cellDates: false,
+				cellHTML: false,
 				sheetRows: this.#maxRowsPerSheet,
 				raw: true,
 			});
@@ -45,7 +46,9 @@ export class SpreadsheetParser extends Parser {
 		}
 		const date1904 = workbook.Workbook?.WBProps?.date1904 === true;
 		const diagnostics: ParseDiagnostic[] = [];
-		const grids = workbook.SheetNames.map((name, index) => {
+		const renderedSheets: string[] = [];
+		for (let index = 0; index < workbook.SheetNames.length; index++) {
+			const name = workbook.SheetNames[index] as string;
 			const sheet = workbook.Sheets[name];
 			const fullRef = sheet?.["!fullref"];
 			if (fullRef !== undefined) {
@@ -59,10 +62,12 @@ export class SpreadsheetParser extends Parser {
 					});
 				}
 			}
-			return toGrid(name, sheet, workbook.Workbook?.Sheets?.[index]?.Hidden, date1904);
-		});
+			const grid = toGrid(name, sheet, workbook.Workbook?.Sheets?.[index]?.Hidden, date1904);
+			delete workbook.Sheets[name];
+			renderedSheets.push(renderSheet(grid));
+		}
 		return {
-			markdown: normalizeMarkdown(renderWorkbook(grids)),
+			markdown: normalizeMarkdown(renderedSheets.join("\n\n")),
 			metadata: { parser: this.name, format },
 			...(diagnostics.length > 0 ? { diagnostics } : {}),
 		};

@@ -290,7 +290,7 @@ export interface OcrVisualPageExtractorOptions {
 function createKordocBuiltinOcrProvider(): OcrProvider {
 	return async (pageImage) => {
 		const buf = Buffer.from(pageImage.buffer, pageImage.byteOffset, pageImage.byteLength);
-		const result = await kordocParse(buf, { ocr: true });
+		const result = await kordocParse(buf, { plain: true, images: false, ocr: true });
 		if (!result.success) {
 			throw new Error(result.error || "kordoc built-in PP-OCRv5 failed");
 		}

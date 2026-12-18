@@ -169,7 +169,7 @@ export class EvidenceLedger {
 		const content = input.content.slice(0, MAX_CONTENT_CHARS);
 		const digest = createHash("sha256").update(input.content.replace(/\s+/gu, " ").trim()).digest("hex");
 		const key = `${input.source}\0${digest}`;
-		const existing = this.byKey.get(key);
+		const existing = this.byKey.get(key.normalize("NFC"));
 		if (existing !== undefined) {
 			if (!existing.retrieverMix.includes(input.method)) {
 				existing.retrieverMix.push(input.method);
@@ -185,7 +185,7 @@ export class EvidenceLedger {
 			retrieverMix: [input.method],
 		};
 		this.entries.push(entry);
-		this.byKey.set(key, entry);
+		this.byKey.set(key.normalize("NFC"), entry);
 		this.byId.set(entry.id, entry);
 		this.unsaved.add(entry);
 		return entry.id;
@@ -231,7 +231,8 @@ export class EvidenceLedger {
 		const ref = trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1).trim() : trimmed;
 		const byId = this.byId.get(ref);
 		if (byId !== undefined) return [toEvidenceRef(byId)];
-		const bySource = this.entries.filter((entry) => entry.source === ref);
+		const sourceKey = ref.normalize("NFC");
+		const bySource = this.entries.filter((entry) => entry.source.normalize("NFC") === sourceKey);
 		if (bySource.length > 0) return bySource.map(toEvidenceRef);
 		if (options.allowLocalFiles && isAbsolute(ref) && isRegularFile(ref)) {
 			return [{ method: "bash", source: ref, content: readFileExcerpt(ref) }];
@@ -259,7 +260,7 @@ export class EvidenceLedger {
 		for (const entry of entries) latest.set(entry.id, { ...entry, retrieverMix: [...entry.retrieverMix] });
 		for (const entry of latest.values()) {
 			this.entries.push(entry);
-			this.byKey.set(entry.key, entry);
+			this.byKey.set(entry.key.normalize("NFC"), entry);
 			this.byId.set(entry.id, entry);
 		}
 		this.lastOrdinal = Math.max(this.lastOrdinal, ordinalFloor, highestOrdinal(this.entries));

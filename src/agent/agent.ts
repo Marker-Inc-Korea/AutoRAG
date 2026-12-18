@@ -33,6 +33,7 @@ import {
 import { type CloudFileProbe, type CloudRoot, cloudScope, defaultCloudProbe } from "../filesystem/cloud-placeholder.ts";
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
 import { planSourceRoots, virtualRootMatches } from "../filesystem/source-paths.ts";
+import { createFinderTagsClient, type FinderTagsProvider } from "../finder-tags/index.ts";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
 import {
 	LightFindClient,
@@ -178,6 +179,14 @@ import {
 	type FastPhaseParallelPrefetchOptions,
 	type FastPhaseParallelState,
 } from "./fast-phase-parallel.ts";
+import {
+	createFinderTagsAssignTool,
+	createFinderTagsListTool,
+	createFinderTagsSearchTool,
+	FINDER_TAGS_ASSIGN_TOOL_NAME,
+	FINDER_TAGS_LIST_TOOL_NAME,
+	FINDER_TAGS_SEARCH_TOOL_NAME,
+} from "./finder-tags-tool.ts";
 import {
 	createGenerateImageTool,
 	GENERATE_IMAGE_TOOL_NAME,
@@ -945,6 +954,7 @@ export interface AutoRAGAgentOptions {
 	permissionMode?: PermissionMode;
 	/** Share one controller (mode) with a host that switches modes itself. Wins over `permissionMode`. */
 	permissionController?: PermissionController;
+	finderTagsProvider?: FinderTagsProvider;
 	/**
 	 * Specialists the host runs in its own process (a PDF editor, a spreadsheet builder, …). They are offered to
 	 * the model through one `subagent` tool (pi's subagent contract: single / parallel `tasks` / `chain`) and a
@@ -1552,6 +1562,18 @@ export class AutoRAGAgent {
 					};
 
 		const lightfindSearchTool = this.lightfindClient !== undefined ? createLightFindSearchTool(this) : undefined;
+		const finderTagsProvider =
+			process.platform === "darwin" ? (options.finderTagsProvider ?? createFinderTagsClient()) : undefined;
+		const finderTagsTools =
+			finderTagsProvider !== undefined
+				? [
+						createFinderTagsListTool(finderTagsProvider),
+						createFinderTagsSearchTool(finderTagsProvider),
+						createFinderTagsAssignTool(finderTagsProvider, {
+							isRemoteSession: () => this.discordRemote || this.telegram || this.piExtensionPaths !== undefined,
+						}),
+					]
+				: [];
 
 		const webSearchOption = options.webSearch;
 		const webToolsEnabled = webSearchOption !== false;
@@ -1600,6 +1622,9 @@ export class AutoRAGAgent {
 			WEB_FETCH_TOOL_NAME,
 			GENERATE_IMAGE_TOOL_NAME,
 			SUBAGENT_TOOL_NAME,
+			FINDER_TAGS_LIST_TOOL_NAME,
+			FINDER_TAGS_SEARCH_TOOL_NAME,
+			FINDER_TAGS_ASSIGN_TOOL_NAME,
 		]);
 		const droppedCallerToolNames: string[] = [];
 		const callerTools = (options.tools ?? []).filter((tool) => {
@@ -1631,6 +1656,7 @@ export class AutoRAGAgent {
 			...(sendMessageTool !== undefined ? [sendMessageTool] : []),
 			manageLtrTool,
 			...(lightfindSearchTool !== undefined ? [lightfindSearchTool] : []),
+			...finderTagsTools,
 		];
 		const seenToolNames = new Set<string>();
 		const tools = orderedTools.filter((tool) => {

@@ -82,6 +82,46 @@ Over stdio the server offers `autorag.refresh`, `autorag.report`, and
 `autorag.convert` unless you add `--env AUTORAG_MCP_READ_ONLY=1` to the command
 above. HTTP is read-only by default.
 
+### Cline (`cline_mcp_settings.json`)
+
+```json
+{
+  "mcpServers": {
+    "autorag": {
+      "command": "npx",
+      "args": ["-y", "@autorag/librarian"],
+      "env": {
+        "AUTORAG_CONFIG": "/absolute/path/to/.autorag/config.json",
+        "AUTORAG_MCP_READ_ONLY": "1"
+      }
+    }
+  }
+}
+```
+
+### OpenCode (`opencode.json`)
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "autorag": {
+      "type": "local",
+      "command": ["npx", "-y", "@autorag/librarian"],
+      "enabled": true,
+      "environment": {
+        "AUTORAG_CONFIG": "/absolute/path/to/.autorag/config.json",
+        "AUTORAG_MCP_READ_ONLY": "1"
+      }
+    }
+  }
+}
+```
+
+### goose
+
+Add `autorag` as a `stdio` extension with command `npx -y @autorag/librarian` and environment variables `AUTORAG_CONFIG` and `AUTORAG_MCP_READ_ONLY=1`, or install via the Official MCP Registry ID `io.github.Marker-Inc-Korea/autorag`.
+
 For another host, use its stdio MCP configuration with the same command, empty
 arguments, and the `AUTORAG_CONFIG` environment variable. The host starts the
 subprocess; do not run it as a background HTTP service for a stdio host. Reload
