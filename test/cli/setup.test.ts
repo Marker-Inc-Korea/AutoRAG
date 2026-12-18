@@ -322,7 +322,10 @@ describe("setup orchestration", () => {
 			const darwin = await names("darwin");
 			expect(darwin).toContain("kakao");
 			expect(darwin).toContain("imessage");
-			expect(await names("linux")).toEqual(darwin.filter((name) => name !== "kakao" && name !== "imessage"));
+			expect(darwin).toContain("apple-notes");
+			expect(await names("linux")).toEqual(
+				darwin.filter((name) => name !== "kakao" && name !== "imessage" && name !== "apple-notes"),
+			);
 		});
 
 		it("reports configured kakao or imessage connections as unsupported instead of probing them", async () => {

@@ -487,6 +487,30 @@ describe("a placeholder whose download times out", () => {
 		// The stuck file stayed a placeholder, so there is nothing to release.
 		expect(cloud.evicted).toEqual([]);
 	});
+
+	it("keeps the previously parsed markdown mirror searchable when an iCloud dataless file later hits EDEADLK", async () => {
+		const cloud = new FakeCloud();
+		const icloudDoc = write("icloud-note.txt", "quarterly cloud memo\n");
+		cloud.markDataless(icloudDoc, "icloud");
+
+		const initial = await sync(cloud);
+		expect(initial.written).toBe(1);
+		const priorEntry = loadMirrorIndex(root).entries["/docs/icloud-note.txt"];
+		expect(priorEntry).toBeDefined();
+		expect(readFileSync(priorEntry!.outputPath, "utf8")).toContain("quarterly cloud memo");
+
+		cloud.markDataless(icloudDoc, "icloud");
+		fsMock.readFileHook = (path) => {
+			if (path === icloudDoc) throw errno("EDEADLK");
+		};
+
+		const failed = await sync(cloud, { force: true });
+		expect(failed.deleted).toBe(0);
+		expect(failed.diagnostics.filter((diagnostic) => diagnostic.code === "source-read-failed")).toHaveLength(1);
+		const preserved = loadMirrorIndex(root).entries["/docs/icloud-note.txt"];
+		expect(preserved).toBeDefined();
+		expect(readFileSync(preserved!.outputPath, "utf8")).toContain("quarterly cloud memo");
+	});
 });
 
 describe("cloud fingerprints", () => {

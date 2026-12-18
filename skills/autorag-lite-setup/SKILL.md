@@ -134,7 +134,7 @@ setup. Configure datasources directly in trusted config, wizard-style:
 
 Datasource skills belong in trusted config.
 
-Config keys may be builtin template names (`kakao`, `imessage`, `whatsapp`, `telegram`, `teams`,
+Config keys may be builtin template names (`kakao`, `imessage`, `apple-notes`, `whatsapp`, `telegram`, `teams`,
 `slack`, `discord`, `clawgallery`, `notion`, `github`,
 `mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, `wombat`) or connection
 aliases with `"type": "<template>"`. Unknown names are skipped with an
