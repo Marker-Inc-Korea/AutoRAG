@@ -4,6 +4,7 @@ export interface HtMemConfig {
 	enabled?: boolean;
 	bundlePath?: string;
 	binaryPath?: string;
+	pythonPath?: string;
 	device?: HtMemDevice;
 	topK?: number;
 	beams?: string;
@@ -14,6 +15,7 @@ export interface HtMemSettings {
 	readonly enabled: boolean;
 	readonly bundlePath?: string;
 	readonly binaryPath?: string;
+	readonly pythonPath?: string;
 	readonly device: HtMemDevice;
 	readonly topK: number;
 	readonly beams?: string;
@@ -24,6 +26,7 @@ export interface HtMemPatch {
 	readonly enabled?: boolean;
 	readonly bundlePath?: string;
 	readonly binaryPath?: string;
+	readonly pythonPath?: string;
 	readonly device?: HtMemDevice;
 	readonly topK?: number;
 	readonly beams?: string;
@@ -84,9 +87,35 @@ export interface HtMemBundleValidation {
 	readonly reason?: string;
 }
 
+export interface HtMemLanceDbInfo {
+	readonly ok: boolean;
+	readonly minSyncDir: string;
+	readonly storeDir: string;
+	readonly documentsTableDir: string;
+	readonly identityPath?: string;
+	readonly configPath?: string;
+	readonly modelId?: string;
+	readonly dimension?: number;
+	readonly queryPrefix?: string;
+	readonly reason?: string;
+}
+
+export interface HtMemDocMetadataEntry {
+	readonly source: string;
+	readonly raw_path?: string;
+	readonly excerpt?: string;
+}
+
+export interface HtMemPositiveEvidence {
+	readonly chunk_id?: string;
+	readonly source: string;
+	readonly excerpt?: string;
+}
+
 export interface HtMemStatus {
 	readonly enabled: boolean;
 	readonly vectorDb: HtMemVectorDbPrereq;
+	readonly lancedb: HtMemLanceDbInfo;
 	readonly binary: {
 		readonly available: boolean;
 		readonly path?: string;
@@ -104,8 +133,46 @@ export interface HtMemTrainingExample {
 	readonly query: string;
 	readonly positiveSources: readonly string[];
 	readonly positiveChunkIds: readonly string[];
+	readonly positives?: readonly string[];
+	readonly positive_evidence?: readonly HtMemPositiveEvidence[];
 	readonly maxLabel: number;
 	readonly startedAt: number;
+}
+
+export interface HtMemTrainOptions {
+	readonly workspacePath: string;
+	readonly memoryPath?: string;
+	readonly bundlePath?: string;
+	readonly trainingJsonlPath?: string;
+	readonly pythonPath?: string;
+	readonly backbone?: string;
+	readonly device?: HtMemDevice;
+	readonly beams?: string;
+	readonly epochs?: number;
+	readonly minQueries?: number;
+	readonly minLabel?: number;
+	readonly pureDocMix?: boolean;
+	readonly coldOnly?: boolean;
+	readonly timeoutMs?: number;
+	readonly signal?: AbortSignal;
+	readonly env?: NodeJS.ProcessEnv;
+}
+
+export interface HtMemTrainResult {
+	readonly ok: boolean;
+	readonly bundlePath: string;
+	readonly backbone: string;
+	readonly architecture?: string;
+	readonly nDocs: number;
+	readonly dim: number;
+	readonly hasSparse: boolean;
+	readonly nQueriesMatched: number;
+	readonly selectedMode: string;
+	readonly valNdcgCold?: number;
+	readonly valNdcgTrained?: number;
+	readonly elapsedSeconds: number;
+	readonly lancedbStoreDir: string;
+	readonly trainingJsonlPath?: string;
 }
 
 export interface HtMemExportManifest {

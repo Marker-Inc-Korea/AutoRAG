@@ -3,20 +3,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runHtMem } from "../../src/cli/commands/htmem.ts";
-import { ConfigError, normalizeHtMemConfig, readRawConfigObject, writeConfigObject } from "../../src/cli/config.ts";
+import {
+	buildAgentOptions,
+	ConfigError,
+	normalizeHtMemConfig,
+	readRawConfigObject,
+	resolveConfig,
+	writeConfigObject,
+} from "../../src/cli/config.ts";
 import {
 	checkHtMemVectorDbPrereq,
+	createHtMemBackedVectorMethod,
 	exportHtMemTrainingData,
 	findHtMemBinary,
 	getHtMemStatus,
 	HTMEM_BINARY_ENV,
+	HTMEM_DOC_METADATA_FILE,
 	HtMemExecutionError,
 	HtMemRetrievalMethod,
 	inspectHtMemBundle,
+	inspectMinSyncLanceDb,
 	searchHtMemBundle,
 	validateHtMemBundle,
 } from "../../src/htmem/index.ts";
 import { RankingLogStore, rankingLogPath } from "../../src/memory/ranking-log.ts";
+import type { RetrievalMethod, RetrievalOptions, RetrievalResult } from "../../src/retrieval/types.ts";
 import { recordedRun } from "../ltr/helpers.ts";
 
 let root: string;
@@ -270,5 +281,131 @@ describe("htmem training data export and CLI command", () => {
 		const disableRes = await runCli(["disable"]);
 		expect(disableRes.code).toBe(0);
 		expect(readRawConfigObject(configPath).htmem).toMatchObject({ enabled: false });
+	});
+
+	it("inspects MinSync LanceDB metadata and resolves doc_metadata.json in HtMemRetrievalMethod", async () => {
+		const missing = inspectMinSyncLanceDb(workspacePath);
+		expect(missing.ok).toBe(false);
+
+		const minSyncDir = join(workspacePath, ".autorag", "minsync", ".minsync");
+		mkdirSync(join(minSyncDir, "store", "documents.lance"), { recursive: true });
+		writeFileSync(
+			join(minSyncDir, "autorag-embedding-identity.json"),
+			JSON.stringify({
+				model: "Qwen/Qwen3-Embedding-0.6B",
+				dimension: 1024,
+				queryPrefix: "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+			}),
+			"utf8",
+		);
+
+		const found = inspectMinSyncLanceDb(workspacePath);
+		expect(found.ok).toBe(true);
+		expect(found.modelId).toBe("Qwen/Qwen3-Embedding-0.6B");
+		expect(found.dimension).toBe(1024);
+
+		const bundleDir = join(root, "meta.htmem");
+		createMockBundle(bundleDir);
+		writeFileSync(
+			join(bundleDir, HTMEM_DOC_METADATA_FILE),
+			JSON.stringify({
+				"financebench/AMD_2022_10K.pdf": {
+					source: "/docs/AMD_2022_10K.pdf",
+					raw_path: "files/docs/AMD_2022_10K.pdf.md",
+					excerpt: "AMD FY2022 revenue reached $23.6B.",
+				},
+			}),
+			"utf8",
+		);
+		const mockBin = join(root, "ht-mem");
+		createMockHtMemBinary(mockBin);
+
+		const method = new HtMemRetrievalMethod({
+			workspacePath,
+			bundlePath: bundleDir,
+			binaryPath: mockBin,
+			device: "cpu",
+		});
+		const results = await method.retrieve("AMD revenue", { topK: 3 });
+		expect(results[0]?.source).toBe("/docs/AMD_2022_10K.pdf");
+		expect(results[0]?.content).toBe("AMD FY2022 revenue reached $23.6B.");
+		expect(results[0]?.metadata?.chunkId).toBe("financebench/AMD_2022_10K.pdf");
+	});
+
+	it("exports memory.json judgedEvidence alongside ranking.db and falls back cleanly in backed vector method", async () => {
+		writeFileSync(
+			memoryPath,
+			JSON.stringify({
+				judgedEvidence: [
+					{
+						question: "NIPA grant budget?",
+						source: "/docs/nipa_budget.md",
+						excerpt: "Total NIPA grant budget is 300M KRW.",
+						createdAt: 1000,
+					},
+				],
+			}),
+			"utf8",
+		);
+		const outDir = join(root, "mem-export");
+		const exported = exportHtMemTrainingData({
+			memoryPath,
+			workspacePath,
+			outputDir: outDir,
+			validFraction: 0,
+		});
+		expect(exported.manifest.trainCount).toBe(1);
+		const row = JSON.parse(readFileSync(exported.trainPath, "utf8").trim());
+		expect(row.query).toBe("NIPA grant budget?");
+		expect(row.positive_evidence[0].source).toBe("/docs/nipa_budget.md");
+
+		const fallbackCalls: string[] = [];
+		const fallback: RetrievalMethod = {
+			describe: () => ({
+				name: "minsync",
+				type: "vector",
+				description: "fallback",
+				status: "active",
+				capabilities: [],
+			}),
+			retrieve: async (q: string, opts: RetrievalOptions): Promise<RetrievalResult[]> => {
+				fallbackCalls.push(`${q}:${opts.scope ?? ""}`);
+				return [{ id: "fb1", source: "/fb.md", content: "fb", score: 0.5, metadata: {} }];
+			},
+		};
+		const htmemOk: RetrievalMethod = {
+			describe: () => ({ name: "htmem", type: "vector", description: "htmem", status: "active", capabilities: [] }),
+			retrieve: async (): Promise<RetrievalResult[]> => [
+				{ id: "hm1", source: "/hm.md", content: "hm", score: 0.9, metadata: {} },
+			],
+		};
+		const backed = createHtMemBackedVectorMethod(fallback, htmemOk);
+		const unscoped = await backed.retrieve("budget", { topK: 5 });
+		expect(unscoped[0]?.id).toBe("hm1");
+		expect(fallbackCalls).toHaveLength(0);
+
+		const scoped = await backed.retrieve("budget", { topK: 5, scope: "/docs/**" });
+		expect(scoped[0]?.id).toBe("fb1");
+		expect(fallbackCalls).toEqual(["budget:/docs/**"]);
+
+		const htmemFail: RetrievalMethod = {
+			describe: () => ({ name: "htmem", type: "vector", description: "htmem", status: "active", capabilities: [] }),
+			retrieve: async () => {
+				throw new Error("boom");
+			},
+		};
+		const backedFail = createHtMemBackedVectorMethod(fallback, htmemFail);
+		const recovered = await backedFail.retrieve("budget", { topK: 5 });
+		expect(recovered[0]?.id).toBe("fb1");
+
+		writeConfigObject(configPath, {
+			searchPaths: [root],
+			workspacePath,
+			memoryPath,
+			htmem: { enabled: true, pythonPath: "/usr/bin/python3" },
+		});
+		const cfg = resolveConfig({ flags: { config: configPath }, cwd: root, readOnly: true });
+		const agentOpts = buildAgentOptions(cfg);
+		expect(agentOpts.htmem).toEqual({ enabled: true, pythonPath: "/usr/bin/python3" });
 	});
 });

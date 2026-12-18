@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ltrLabel } from "../memory/ltr-export.ts";
 import { RankingLogStore, rankingLogPath } from "../memory/ranking-log.ts";
 import { MINSYNC_SUBDIR } from "../minsync/paths.ts";
-import type { HtMemExportManifest, HtMemExportResult, HtMemTrainingExample } from "./types.ts";
+import type { HtMemExportManifest, HtMemExportResult, HtMemPositiveEvidence, HtMemTrainingExample } from "./types.ts";
 
 export const HTMEM_EXPORT_SCHEMA_VERSION = 1;
 
@@ -20,6 +20,99 @@ function normalizeQueryKey(query: string): string {
 	return query.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
+interface MemoryJudgedRow {
+	readonly question?: string;
+	readonly source?: string;
+	readonly excerpt?: string;
+	readonly createdAt?: number;
+}
+
+interface MemoryCuratedRow {
+	readonly query?: string;
+	readonly evidenceIds?: readonly string[];
+	readonly createdAt?: number;
+}
+
+interface MemoryEvidenceChunkRow {
+	readonly stableEvidenceId?: string;
+	readonly source?: string;
+	readonly excerpt?: string;
+}
+
+interface MemorySnapshot {
+	readonly judgedEvidence?: readonly MemoryJudgedRow[];
+	readonly curatedResults?: readonly MemoryCuratedRow[];
+	readonly evidenceChunks?: readonly MemoryEvidenceChunkRow[];
+}
+
+function collectMemoryExamples(memoryPath: string): Map<
+	string,
+	{
+		query: string;
+		sources: Set<string>;
+		evidence: HtMemPositiveEvidence[];
+		startedAt: number;
+	}
+> {
+	const byQuery = new Map<
+		string,
+		{
+			query: string;
+			sources: Set<string>;
+			evidence: HtMemPositiveEvidence[];
+			startedAt: number;
+		}
+	>();
+	if (!existsSync(memoryPath)) return byQuery;
+
+	let snap: MemorySnapshot;
+	try {
+		snap = JSON.parse(readFileSync(memoryPath, "utf8")) as MemorySnapshot;
+	} catch {
+		return byQuery;
+	}
+
+	const addRow = (question: string, source: string, excerpt: string, createdAt: number) => {
+		const q = question.trim();
+		const src = source.trim();
+		if (q.length === 0 || src.length === 0) return;
+		const key = normalizeQueryKey(q);
+		let entry = byQuery.get(key);
+		if (entry === undefined) {
+			entry = { query: q, sources: new Set<string>(), evidence: [], startedAt: createdAt };
+			byQuery.set(key, entry);
+		}
+		entry.sources.add(src);
+		entry.evidence.push({
+			source: src,
+			...(excerpt.trim().length > 0 ? { excerpt: excerpt.trim() } : {}),
+		});
+		if (createdAt > 0 && (entry.startedAt === 0 || createdAt < entry.startedAt)) {
+			entry.startedAt = createdAt;
+		}
+	};
+
+	for (const row of snap.judgedEvidence ?? []) {
+		addRow(row.question ?? "", row.source ?? "", row.excerpt ?? "", Number(row.createdAt ?? 0));
+	}
+
+	const chunkMap = new Map<string, MemoryEvidenceChunkRow>();
+	for (const chunk of snap.evidenceChunks ?? []) {
+		if (typeof chunk.stableEvidenceId === "string" && chunk.stableEvidenceId.length > 0) {
+			chunkMap.set(chunk.stableEvidenceId, chunk);
+		}
+	}
+	for (const curated of snap.curatedResults ?? []) {
+		for (const eid of curated.evidenceIds ?? []) {
+			const chunk = chunkMap.get(eid);
+			if (chunk === undefined) continue;
+			addRow(curated.query ?? "", chunk.source ?? "", chunk.excerpt ?? "", Number(curated.createdAt ?? 0));
+		}
+	}
+
+	return byQuery;
+}
+
 export function exportHtMemTrainingData(options: ExportHtMemTrainingDataOptions): HtMemExportResult {
 	const validFraction = options.validFraction ?? 0.2;
 	if (!Number.isFinite(validFraction) || validFraction < 0 || validFraction >= 1) {
@@ -31,48 +124,86 @@ export function exportHtMemTrainingData(options: ExportHtMemTrainingDataOptions)
 	}
 
 	const dbPath = rankingLogPath(options.memoryPath);
-	if (!existsSync(dbPath)) {
+	const hasRankingDb = existsSync(dbPath);
+	const memoryByQuery = collectMemoryExamples(options.memoryPath);
+	if (!hasRankingDb && memoryByQuery.size === 0) {
 		throw new Error(`Ranking log not found at ${dbPath}; run searches first before exporting HT-MEM training data.`);
 	}
 
-	const store = new RankingLogStore(dbPath);
-	const listing = store.list();
-	store.close();
-
+	let totalRuns = 0;
 	const examples: HtMemTrainingExample[] = [];
+	const seenFromRanking = new Set<string>();
 	let skippedNoPositives = 0;
 
-	for (const run of listing.runs) {
-		const query = run.question.trim();
-		if (query.length === 0) {
-			skippedNoPositives += 1;
-			continue;
-		}
-		const positiveSources = new Set<string>();
-		const positiveChunkIds = new Set<string>();
-		let maxLabel = 0;
+	if (hasRankingDb) {
+		const store = new RankingLogStore(dbPath);
+		const listing = store.list();
+		store.close();
+		totalRuns = listing.runs.length;
 
-		for (const candidate of run.candidates) {
-			const label = ltrLabel(candidate.labels);
-			if (label < minLabel) continue;
-			if (label > maxLabel) maxLabel = label;
-			positiveSources.add(candidate.source);
-			positiveChunkIds.add(candidate.chunkId);
-		}
+		for (const run of listing.runs) {
+			const query = run.question.trim();
+			if (query.length === 0) {
+				skippedNoPositives += 1;
+				continue;
+			}
+			const positiveSources = new Set<string>();
+			const positiveChunkIds = new Set<string>();
+			const positiveEvidence: HtMemPositiveEvidence[] = [];
+			let maxLabel = 0;
 
-		if (positiveSources.size === 0) {
-			skippedNoPositives += 1;
-			continue;
-		}
+			for (const candidate of run.candidates) {
+				const label = ltrLabel(candidate.labels);
+				if (label < minLabel) continue;
+				if (label > maxLabel) maxLabel = label;
+				positiveSources.add(candidate.source);
+				positiveChunkIds.add(candidate.chunkId);
+				positiveEvidence.push({ chunk_id: candidate.chunkId, source: candidate.source });
+			}
 
+			const qKey = normalizeQueryKey(query);
+			const memEntry = memoryByQuery.get(qKey);
+			if (memEntry !== undefined) {
+				for (const src of memEntry.sources) positiveSources.add(src);
+				for (const ev of memEntry.evidence) positiveEvidence.push(ev);
+				if (maxLabel < 3) maxLabel = 3;
+			}
+
+			if (positiveSources.size === 0) {
+				skippedNoPositives += 1;
+				continue;
+			}
+
+			seenFromRanking.add(qKey);
+			const chunkIdsSorted = [...positiveChunkIds].sort();
+			examples.push({
+				qid: `run_${run.runId}`,
+				runId: run.runId,
+				query,
+				positiveSources: [...positiveSources].sort(),
+				positiveChunkIds: chunkIdsSorted,
+				positives: chunkIdsSorted,
+				positive_evidence: positiveEvidence,
+				maxLabel,
+				startedAt: run.startedAt,
+			});
+		}
+	}
+
+	let memIndex = 0;
+	for (const [qKey, memEntry] of memoryByQuery.entries()) {
+		if (seenFromRanking.has(qKey)) continue;
+		memIndex += 1;
 		examples.push({
-			qid: `run_${run.runId}`,
-			runId: run.runId,
-			query,
-			positiveSources: [...positiveSources].sort(),
-			positiveChunkIds: [...positiveChunkIds].sort(),
-			maxLabel,
-			startedAt: run.startedAt,
+			qid: `mem_${String(memIndex).padStart(4, "0")}`,
+			runId: `mem_${String(memIndex).padStart(4, "0")}`,
+			query: memEntry.query,
+			positiveSources: [...memEntry.sources].sort(),
+			positiveChunkIds: [],
+			positives: [],
+			positive_evidence: memEntry.evidence,
+			maxLabel: 3,
+			startedAt: memEntry.startedAt,
 		});
 	}
 
@@ -115,7 +246,7 @@ export function exportHtMemTrainingData(options: ExportHtMemTrainingDataOptions)
 		minLabel,
 		validFraction,
 		pureDocMix: options.pureDocMix ?? true,
-		totalRuns: listing.runs.length,
+		totalRuns,
 		eligibleRuns: examples.length,
 		skippedNoPositives,
 		skippedLeakage,

@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { countLoggedRuns, rankingLogPath } from "../memory/ranking-log.ts";
 import { MINSYNC_SUBDIR } from "../minsync/paths.ts";
 import { findHtMemBinary, HTMEM_INSTALL_HINT } from "./binary.ts";
+import { inspectMinSyncLanceDb } from "./lancedb.ts";
 import type {
 	HtMemBundleManifest,
 	HtMemBundleValidation,
@@ -22,6 +23,7 @@ export function resolveHtMemSettings(config?: HtMemConfig): HtMemSettings {
 		enabled: config?.enabled === true,
 		...(config?.bundlePath !== undefined ? { bundlePath: config.bundlePath } : {}),
 		...(config?.binaryPath !== undefined ? { binaryPath: config.binaryPath } : {}),
+		...(config?.pythonPath !== undefined ? { pythonPath: config.pythonPath } : {}),
 		device: config?.device ?? "auto",
 		topK: config?.topK ?? DEFAULT_HTMEM_TOP_K,
 		...(config?.beams !== undefined ? { beams: config.beams } : {}),
@@ -34,6 +36,7 @@ export function applyHtMemPatch(current: HtMemConfig | undefined, patch: HtMemPa
 	if (patch.enabled !== undefined) base.enabled = patch.enabled;
 	if (patch.bundlePath !== undefined) base.bundlePath = patch.bundlePath;
 	if (patch.binaryPath !== undefined) base.binaryPath = patch.binaryPath;
+	if (patch.pythonPath !== undefined) base.pythonPath = patch.pythonPath;
 	if (patch.device !== undefined) base.device = patch.device;
 	if (patch.topK !== undefined) base.topK = patch.topK;
 	if (patch.beams !== undefined) base.beams = patch.beams;
@@ -137,6 +140,7 @@ export function getHtMemStatus(options: GetHtMemStatusOptions): HtMemStatus {
 		workspacePath: options.workspacePath,
 		embedderId: options.embedderId,
 	});
+	const lancedb = inspectMinSyncLanceDb(options.workspacePath);
 	const binaryPath = findHtMemBinary({
 		workspacePath: options.workspacePath,
 		binaryPath: settings.binaryPath,
@@ -150,6 +154,7 @@ export function getHtMemStatus(options: GetHtMemStatusOptions): HtMemStatus {
 	return {
 		enabled: settings.enabled,
 		vectorDb,
+		lancedb,
 		binary: {
 			available: binaryPath !== undefined,
 			...(binaryPath !== undefined ? { path: binaryPath } : {}),

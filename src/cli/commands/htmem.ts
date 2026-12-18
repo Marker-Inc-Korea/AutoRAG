@@ -13,6 +13,7 @@ import {
 	resolveHtMemBundlePath,
 	resolveHtMemSettings,
 	searchHtMemBundle,
+	trainHtMemBundle,
 	validateHtMemBundle,
 } from "../../htmem/index.ts";
 import { normalizeHtMemConfig, readRawConfigObject, resolveConfig, writeConfigObject } from "../config.ts";
@@ -20,7 +21,7 @@ import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
 const USAGE =
-	"Usage: autorag htmem <status|enable|disable|use <bundle-dir>|export-train --output <dir> [--valid-fraction <0..1>] [--min-label <1..3>]|search <query> [--top-k <n>] [--device <auto|cpu|metal|cuda>] [--beams <b1,b2>]>";
+	"Usage: autorag htmem <status|enable|disable|use <bundle-dir>|train [--bundle <dir>] [--python <path>] [--device <auto|cpu|metal|cuda>] [--epochs <n>] [--cold-only] [--enable]|export-train --output <dir> [--valid-fraction <0..1>] [--min-label <1..3>]|search <query> [--top-k <n>] [--device <auto|cpu|metal|cuda>] [--beams <b1,b2>]>";
 
 const VALID_DEVICES = new Set<HtMemDevice>(["auto", "cpu", "metal", "cuda"]);
 
@@ -83,6 +84,64 @@ export async function runHtMem(ctx: CommandContext): Promise<number> {
 					...(binaryOverride !== undefined ? { binaryPath: resolve(ctx.cwd, binaryOverride) } : {}),
 				};
 				return patchConfig(ctx, config.configPath, patch);
+			}
+			case "train": {
+				const prereq = checkHtMemVectorDbPrereq({ workspacePath: config.workspacePath, embedderId });
+				if (!prereq.ok) {
+					throw new Error(prereq.reason ?? "HT-MEM requires an initialized MinSync vector index");
+				}
+				const settings = resolveHtMemSettings(config.htmem);
+				const bundleOverride = flagString(ctx.flags.bundle);
+				const bundlePath = bundleOverride === undefined ? settings.bundlePath : resolve(ctx.cwd, bundleOverride);
+				const pythonFlag = flagString(ctx.flags.python);
+				const pythonPath = pythonFlag ?? settings.pythonPath;
+				const deviceFlag = flagString(ctx.flags.device);
+				if (deviceFlag !== undefined && !VALID_DEVICES.has(deviceFlag as HtMemDevice)) {
+					return usageError(ctx, "--device must be one of auto, cpu, metal, cuda");
+				}
+				const device = (deviceFlag as HtMemDevice | undefined) ?? "cpu";
+				const epochsFlag = flagString(ctx.flags.epochs);
+				const epochs = epochsFlag === undefined ? 10 : Number(epochsFlag);
+				if (!Number.isInteger(epochs) || epochs < 1) return usageError(ctx, "--epochs must be a positive integer");
+				const minQueriesFlag = flagString(ctx.flags["min-queries"]);
+				const minQueries = minQueriesFlag === undefined ? 12 : Number(minQueriesFlag);
+				if (!Number.isInteger(minQueries) || minQueries < 1) {
+					return usageError(ctx, "--min-queries must be a positive integer");
+				}
+				const result = await trainHtMemBundle({
+					workspacePath: config.workspacePath,
+					memoryPath: config.memoryPath,
+					bundlePath,
+					pythonPath,
+					backbone: flagString(ctx.flags.backbone),
+					device,
+					beams: flagString(ctx.flags.beams) ?? settings.beams,
+					epochs,
+					minQueries,
+					pureDocMix: settings.pureDocMix,
+					coldOnly: ctx.flags["cold-only"] === true,
+				});
+				if (ctx.flags.enable === true && config.configPath !== undefined) {
+					const raw = readRawConfigObject(config.configPath);
+					const current =
+						raw.htmem === undefined ? undefined : (normalizeHtMemConfig(raw.htmem, "htmem") as HtMemConfig);
+					const next = applyHtMemPatch(current, {
+						enabled: true,
+						bundlePath: result.bundlePath,
+						...(pythonPath !== undefined ? { pythonPath } : {}),
+					});
+					writeConfigObject(config.configPath, { ...raw, htmem: next });
+				}
+				emit(
+					result,
+					[
+						`Built HT-MEM bundle at ${result.bundlePath}`,
+						`backbone: ${result.backbone} (${result.architecture ?? "unknown"}, dim=${result.dim})`,
+						`lancedb: ${result.nDocs} chunks from ${result.lancedbStoreDir} (sparse=${result.hasSparse ? "yes" : "no"})`,
+						`mode: ${result.selectedMode} (matched queries=${result.nQueriesMatched}, elapsed=${result.elapsedSeconds.toFixed(1)}s)`,
+					].join("\n"),
+				);
+				return 0;
 			}
 			case "export-train": {
 				const prereq = checkHtMemVectorDbPrereq({ workspacePath: config.workspacePath, embedderId });
@@ -190,6 +249,7 @@ function formatStatus(status: HtMemStatus, inspected?: Awaited<ReturnType<typeof
 	const lines = [
 		`htmem: ${status.enabled ? "enabled" : "disabled"} (${status.readyToServe ? "ready" : "not ready"})`,
 		`vector db: ${status.vectorDb.ok ? `ok (${status.vectorDb.minSyncDir})` : `missing: ${status.vectorDb.reason ?? "unavailable"}`}`,
+		`lancedb: ${status.lancedb.ok ? `ok (${status.lancedb.storeDir}${status.lancedb.modelId ? `, model=${status.lancedb.modelId}` : ""})` : `missing: ${status.lancedb.reason ?? "unavailable"}`}`,
 		`binary: ${status.binary.available ? status.binary.path : `missing (${status.binary.installHint})`}`,
 		`bundle: ${status.bundle.ok ? status.bundle.bundlePath : `invalid: ${status.bundle.reason ?? "missing"}`}`,
 		`logged search runs: ${status.loggedRuns}`,

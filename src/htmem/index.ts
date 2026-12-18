@@ -22,6 +22,7 @@ export {
 	exportHtMemTrainingData,
 	HTMEM_EXPORT_SCHEMA_VERSION,
 } from "./export.ts";
+export { HTMEM_DOC_METADATA_FILE, inspectMinSyncLanceDb, loadHtMemDocMetadata } from "./lancedb.ts";
 export {
 	applyHtMemPatch,
 	type CheckVectorDbPrereqOptions,
@@ -34,21 +35,31 @@ export {
 	resolveHtMemSettings,
 	validateHtMemBundle,
 } from "./manager.ts";
-export { HtMemRetrievalMethod, type HtMemRetrievalMethodOptions } from "./method.ts";
+export {
+	createHtMemBackedVectorMethod,
+	HtMemRetrievalMethod,
+	type HtMemRetrievalMethodOptions,
+} from "./method.ts";
+export { resolveHtMemPython, trainHtMemBundle } from "./train.ts";
 export type {
 	HtMemBundleManifest,
 	HtMemBundleValidation,
 	HtMemConfig,
 	HtMemDevice,
+	HtMemDocMetadataEntry,
 	HtMemExportManifest,
 	HtMemExportResult,
 	HtMemInspectResult,
+	HtMemLanceDbInfo,
 	HtMemPatch,
+	HtMemPositiveEvidence,
 	HtMemScoredDocument,
 	HtMemSearchResponse,
 	HtMemSettings,
 	HtMemStatus,
 	HtMemStructuralStats,
 	HtMemTrainingExample,
+	HtMemTrainOptions,
+	HtMemTrainResult,
 	HtMemVectorDbPrereq,
 } from "./types.ts";

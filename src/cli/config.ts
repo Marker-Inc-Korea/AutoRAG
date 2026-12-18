@@ -1715,6 +1715,7 @@ const HTMEM_ALLOWLIST: Readonly<Record<string, true>> = {
 	enabled: true,
 	bundlePath: true,
 	binaryPath: true,
+	pythonPath: true,
 	device: true,
 	topK: true,
 	beams: true,
@@ -1741,6 +1742,12 @@ export function normalizeHtMemConfig(raw: unknown, path: string): HtMemConfig {
 			throw new ConfigError(`${path}.binaryPath must be a non-empty string`);
 		}
 		out.binaryPath = record.binaryPath.trim();
+	}
+	if (record.pythonPath !== undefined) {
+		if (typeof record.pythonPath !== "string" || record.pythonPath.trim() === "") {
+			throw new ConfigError(`${path}.pythonPath must be a non-empty string`);
+		}
+		out.pythonPath = record.pythonPath.trim();
 	}
 	if (record.device !== undefined) {
 		if (typeof record.device !== "string" || !HTMEM_DEVICES.has(record.device as HtMemDevice)) {
@@ -2273,6 +2280,7 @@ export function buildAgentOptions(
 				: {}),
 		};
 	}
+	if (config.htmem !== undefined) opts.htmem = config.htmem;
 	const wombatMirrors = wombatMirrorExclusions(config.datasources);
 	if (config.excludePaths !== undefined || wombatMirrors.length > 0) {
 		opts.excludePaths = [...new Set([...(config.excludePaths ?? []), ...wombatMirrors])];
