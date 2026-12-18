@@ -32,13 +32,13 @@ const manageIndexingSchema = Type.Object({
 	exclude: Type.Optional(
 		Type.Array(Type.String(), {
 			description:
-				"update: single or batch file paths, folder paths, or glob patterns (*, ?, [) to exclude from indexing (added to excludePaths).",
+				"update: single or batch file paths, folder paths, or glob patterns (*, ?, [) to exclude from indexing (added to excludePaths). Globs match full absolute paths, so global rules must use **/ (e.g. '**/*.log', '**/build/**') rather than bare '*.log'; folder-scoped globs use full paths (e.g. '/path/to/docs/*.tmp').",
 		}),
 	),
 	include: Type.Optional(
 		Type.Array(Type.String(), {
 			description:
-				"update: single or batch previously excluded file paths, folder paths, or glob patterns to re-include in indexing (removed from excludePaths).",
+				"update: single or batch previously excluded file paths, folder paths, or glob patterns to re-include in indexing (removed from excludePaths). excludePaths does not support !negation: if a file is excluded by a parent folder or glob rule, remove that parent/glob rule first.",
 		}),
 	),
 });
@@ -122,6 +122,14 @@ function canonicalizeExclusionPath(raw: string, baseDir: string): string {
 	}
 }
 
+function stripTrailingSeparators(path: string): string {
+	let end = path.length;
+	while (end > 1 && (path[end - 1] === "/" || path[end - 1] === "\\")) {
+		end -= 1;
+	}
+	return end === path.length ? path : path.slice(0, end);
+}
+
 function comparablePath(entry: string, platform: NodeJS.Platform): string {
 	const normalized = entry.normalize("NFC");
 	if (isGlobExclusion(normalized)) {
@@ -130,7 +138,7 @@ function comparablePath(entry: string, platform: NodeJS.Platform): string {
 	const paths = platform === "win32" ? win32 : posix;
 	const unified = platform === "win32" ? normalized.replaceAll("/", "\\") : normalized;
 	const resolved = paths.resolve(unified);
-	const trimmed = resolved.length > 1 ? resolved.replace(/[\\/]+$/u, "") : resolved;
+	const trimmed = stripTrailingSeparators(resolved);
 	return platform === "win32" ? trimmed.toLowerCase() : trimmed;
 }
 
@@ -344,6 +352,11 @@ export function applyIndexingScopePatch(
 			warnings.push(`'${normalized}' is already excluded.`);
 			continue;
 		}
+		if (isGlobExclusion(normalized) && !normalized.includes("/") && !normalized.includes("\\")) {
+			warnings.push(
+				`Note: '${normalized}' has no path separator and will not match absolute paths; use '**/${normalized}' to match anywhere.`,
+			);
+		}
 		if (!isGlobExclusion(normalized) && findMatchingRoot(normalized, searchPaths, platform) === undefined) {
 			warnings.push(`Note: '${normalized}' is outside configured searchPaths, but was added to excludePaths.`);
 		}
@@ -419,7 +432,7 @@ export function createManageIndexingTool(
 		name: MANAGE_INDEXING_TOOL_NAME,
 		label: "Manage Indexing Scope",
 		description:
-			"Inspect or manage what AutoRAG indexes: view configured search root folders (`searchPaths`) and excluded files/folders/globs (`excludePaths`), check whether specific paths are indexed/excluded/outside_scope, add or remove search roots, and exclude or re-include individual or batch files, folders, and glob patterns. Never modify indexing scope without being asked.",
+			"Inspect or manage what AutoRAG indexes: view configured search root folders (`searchPaths`) and excluded files/folders/globs (`excludePaths`), check whether specific paths are indexed/excluded/outside_scope, add or remove search roots, and exclude or re-include individual or batch files, folders, and glob patterns. Globs match full absolute paths (use `**/*.ext` or `**/dir/**` for global rules, not bare `*.ext`), `excludePaths` has no `!negation` overrides (to include a child under an excluded parent folder, remove the parent exclusion first), and changes apply to the index on the next `autorag refresh`. Never modify indexing scope without being asked.",
 		parameters: manageIndexingSchema,
 		async execute(_toolCallId, params): Promise<AgentToolResult<ManageIndexingDetails>> {
 			const baseDir = host.resolveBaseDir?.() ?? process.cwd();

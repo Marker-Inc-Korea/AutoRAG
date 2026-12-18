@@ -125,6 +125,13 @@ describe("manage_indexing tool", () => {
 		expect(batch.details.scope.excludePaths).toEqual([draftFile, subDir, "**/*.log"]);
 		expect(batch.details.warnings?.length).toBeGreaterThanOrEqual(1);
 		expect(updates).toHaveLength(2);
+
+		const bareGlob = await callTool(tool, {
+			action: "update",
+			exclude: ["*.tmp"],
+		});
+		expect(bareGlob.details.changed).toBe(true);
+		expect(bareGlob.details.warnings?.some((w) => w.includes("**/*.tmp"))).toBe(true);
 	});
 
 	it("re-includes excluded files, folders, and globs and warns on parent-covered or non-excluded paths", async () => {
