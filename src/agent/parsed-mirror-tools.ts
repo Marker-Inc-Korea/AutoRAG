@@ -78,7 +78,7 @@ const GREP_MAX_LINE_LENGTH = 500;
 
 export interface ParsedMirrorMapperOptions {
 	readonly workspaceRoot: string;
-	readonly searchPaths: readonly string[];
+	readonly searchPaths: readonly string[] | (() => readonly string[]);
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
 }
 
@@ -215,15 +215,31 @@ export function rewriteVisualMirrorGlob(glob: string): string {
 export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): ParsedMirrorMapper {
 	const workspaceRoot = resolve(options.workspaceRoot);
 	const filesRoot = join(minSyncWorkspaceRoot(workspaceRoot), "files");
-	const sourceRoots = planSourceRoots(options.searchPaths);
-	const bindings: RootBinding[] = sourceRoots.map((root) => ({
-		root,
-		resolvedRoot: resolve(root.rootPath),
-		realRoot: safeRealpath(root.rootPath),
-		prefixSegment: root.prefix.replace(/^\/+/, ""),
-	}));
-	const bySpecificity = [...bindings].sort((a, b) => b.resolvedRoot.length - a.resolvedRoot.length);
-	const byPrefix = new Map(bindings.map((binding) => [binding.prefixSegment, binding]));
+	const readSearchPaths =
+		typeof options.searchPaths === "function" ? options.searchPaths : () => options.searchPaths as readonly string[];
+	interface BindingSnapshot {
+		readonly key: string;
+		readonly sourceRoots: readonly SourceRoot[];
+		readonly bySpecificity: readonly RootBinding[];
+		readonly byPrefix: ReadonlyMap<string, RootBinding>;
+	}
+	let cachedSnapshot: BindingSnapshot | undefined;
+	const currentSnapshot = (): BindingSnapshot => {
+		const paths = readSearchPaths();
+		const key = paths.join("\0");
+		if (cachedSnapshot !== undefined && cachedSnapshot.key === key) return cachedSnapshot;
+		const sourceRoots = planSourceRoots(paths);
+		const bindings: RootBinding[] = sourceRoots.map((root) => ({
+			root,
+			resolvedRoot: resolve(root.rootPath),
+			realRoot: safeRealpath(root.rootPath),
+			prefixSegment: root.prefix.replace(/^\/+/, ""),
+		}));
+		const bySpecificity = [...bindings].sort((a, b) => b.resolvedRoot.length - a.resolvedRoot.length);
+		const byPrefix = new Map(bindings.map((binding) => [binding.prefixSegment, binding]));
+		cachedSnapshot = { key, sourceRoots, bySpecificity, byPrefix };
+		return cachedSnapshot;
+	};
 
 	interface CachedMirrorDoc {
 		readonly mtimeMs: number;
@@ -235,6 +251,7 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 	let cachedCloudRoots: Promise<readonly string[]> | undefined;
 
 	const findOwner = (candidate: string): { readonly binding: RootBinding; readonly resolved: string } | undefined => {
+		const { bySpecificity } = currentSnapshot();
 		const abs = resolve(candidate);
 		for (const binding of bySpecificity) {
 			if (isInsideDir(abs, binding.resolvedRoot)) return { binding, resolved: abs };
@@ -328,7 +345,7 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		if (slash === -1) return undefined;
 		const prefixSegment = withoutSuffix.slice(0, slash);
 		const rest = withoutSuffix.slice(slash + 1);
-		const binding = byPrefix.get(prefixSegment);
+		const binding = currentSnapshot().byPrefix.get(prefixSegment);
 		if (binding === undefined || rest.length === 0) return undefined;
 		const sourcePath = resolve(binding.resolvedRoot, ...rest.split("/"));
 		const virtualPath = `/${prefixSegment}/${rest}`;
@@ -400,7 +417,9 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 
 	return {
 		filesRoot,
-		sourceRoots,
+		get sourceRoots() {
+			return currentSnapshot().sourceRoots;
+		},
 		toMirrorFile,
 		toMirrorTarget,
 		toSourcePath,
@@ -1034,7 +1053,7 @@ const readSchema = Type.Object({
 
 export interface ParsedMirrorToolsExtensionOptions {
 	readonly workspaceRoot: string;
-	readonly searchPaths: readonly string[];
+	readonly searchPaths: readonly string[] | (() => readonly string[]);
 	readonly ledger?: EvidenceLedger;
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
 	readonly rgPath?: string;

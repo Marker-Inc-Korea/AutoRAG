@@ -73,6 +73,20 @@ export {
 	resolveImageGenerationBackend,
 } from "./image-generation-tool.ts";
 export {
+	applyIndexingScopePatch,
+	createManageIndexingTool,
+	type IndexingPathCheck,
+	type IndexingPathOptions,
+	type IndexingPathState,
+	type IndexingScope,
+	type IndexingScopePatch,
+	type IndexingScopeUpdateResult,
+	type IndexingToolHost,
+	inspectIndexingPaths,
+	MANAGE_INDEXING_TOOL_NAME,
+	type ManageIndexingDetails,
+} from "./indexing-tool.ts";
+export {
 	createJevExtension,
 	JEV_TOOL_NAME,
 	type JevToolOptions,

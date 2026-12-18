@@ -12,6 +12,7 @@ import {
 	type ImageGenerationQuality,
 } from "../agent/image-generation-tool.ts";
 import { type IndexSchedule, validateIndexSchedule } from "../agent/index-schedule.ts";
+import type { IndexingScope } from "../agent/indexing-tool.ts";
 import type { JevToolOptions } from "../agent/jev-extension.ts";
 import {
 	type LoadLocalAutoRAGModelOptions,
@@ -2217,6 +2218,26 @@ export function buildAgentOptions(
 	const wombatMirrors = wombatMirrorExclusions(config.datasources);
 	if (config.excludePaths !== undefined || wombatMirrors.length > 0) {
 		opts.excludePaths = [...new Set([...(config.excludePaths ?? []), ...wombatMirrors])];
+	}
+	const userExclusionsSet = new Set(config.excludePaths ?? []);
+	const reservedExclusions = wombatMirrors.filter((entry) => !userExclusionsSet.has(entry));
+	const indexingConfigPath =
+		config.configPath !== undefined && existsSync(config.configPath) ? config.configPath : undefined;
+	if (indexingConfigPath !== undefined || reservedExclusions.length > 0) {
+		opts.indexing = {
+			...(indexingConfigPath !== undefined
+				? {
+						persist: (scope: IndexingScope): void => {
+							const raw = readRawConfigObject(indexingConfigPath);
+							const next: Record<string, unknown> = { ...raw, searchPaths: [...scope.searchPaths] };
+							if (scope.excludePaths.length > 0) next.excludePaths = [...scope.excludePaths];
+							else delete next.excludePaths;
+							writeConfigObject(indexingConfigPath, next);
+						},
+					}
+				: {}),
+			...(reservedExclusions.length > 0 ? { reservedExclusions } : {}),
+		};
 	}
 	if (config.limits !== undefined) opts.limits = config.limits;
 	if (config.refresh !== undefined) opts.refresh = config.refresh;

@@ -201,6 +201,7 @@ import {
 	type ScheduleDecision,
 	validateIndexSchedule,
 } from "./index-schedule.ts";
+import { createManageIndexingTool, type IndexingScope, MANAGE_INDEXING_TOOL_NAME } from "./indexing-tool.ts";
 import { intentOfMessage } from "./intent-tracing.ts";
 import { createJevExtension, JEV_TOOL_NAME, type JevJudge, type JevToolOptions } from "./jev-extension.ts";
 import { createLightFindSearchTool, LIGHTFIND_SEARCH_TOOL_NAME } from "./lightfind-search-tool.ts";
@@ -887,6 +888,10 @@ export interface AutoRAGAgentOptions {
 	excludeExactDuplicates?: boolean;
 	exactDuplicateMode?: "dupey" | "single-parse";
 	excludePaths?: readonly string[];
+	indexing?: {
+		readonly persist?: (scope: IndexingScope) => void;
+		readonly reservedExclusions?: readonly string[];
+	};
 	/**
 	 * Hard caps on retrieval, baseline prefetch, and model-facing candidate
 	 * lists. Omitted fields keep their shipped defaults — see
@@ -1127,8 +1132,8 @@ export class AutoRAGAgent {
 		watchFailed: false,
 	};
 
-	private readonly searchPaths: string[];
-	private readonly configuredSearchPaths: readonly string[];
+	private searchPaths: string[];
+	private configuredSearchPaths: readonly string[];
 	readonly languages: readonly LanguageTag[];
 	private retrievalScopeBindings: readonly RetrievalScopeBinding[];
 	private readonly datasourceVirtualScopePrefixes: readonly string[];
@@ -1144,7 +1149,8 @@ export class AutoRAGAgent {
 	private readonly minSyncBm25Method: MinSyncVectorMethod | undefined;
 	private readonly minSyncEmbedderConfig: MinSyncEmbedderConfig | undefined;
 	private readonly minSyncBinaryPath: string | undefined;
-	private readonly lightfindClient: LightFindClient | undefined;
+	private readonly lightfindOptions: Omit<LightFindClientOptions, "root" | "folders"> | false | undefined;
+	private lightfindClient: LightFindClient | undefined;
 	private readonly datasourceSkills: readonly DatasourceSkill[];
 	/** Filters each connection offered the last time they were read, for the tool descriptions. */
 	private readonly searchFilterCache = new Map<string, readonly SearchFilterSpec[]>();
@@ -1203,7 +1209,10 @@ export class AutoRAGAgent {
 	private routingDiagnostics: SearchDocumentDiagnostic[] = [];
 	private readonly excludeExactDuplicates: boolean;
 	private readonly exactDuplicateMode: "dupey" | "single-parse";
-	private readonly excludePaths: readonly string[];
+	private userExcludePaths: readonly string[];
+	private readonly reservedExcludePaths: readonly string[];
+	private excludePaths: readonly string[];
+	private readonly indexingPersist: ((scope: IndexingScope) => void) | undefined;
 	private readonly baseSystemPromptConfig: SystemPromptConfig;
 	private readonly droppedCallerToolNames: readonly string[];
 	private readonly piAgentDir: string | undefined;
@@ -1333,7 +1342,14 @@ export class AutoRAGAgent {
 		this.exactDuplicateMode =
 			options.exactDuplicateMode ??
 			(options.dupey !== false && options.dupey?.run !== undefined ? "dupey" : "single-parse");
-		this.excludePaths = (options.excludePaths ?? []).map(pinExcludedPath);
+		const reserved = (options.indexing?.reservedExclusions ?? []).map(pinExcludedPath);
+		const reservedSet = new Set(reserved);
+		const pinnedExclusions = (options.excludePaths ?? []).map(pinExcludedPath);
+		this.reservedExcludePaths = [...reservedSet];
+		this.userExcludePaths = pinnedExclusions.filter((entry) => !reservedSet.has(entry));
+		this.excludePaths = [...new Set([...this.userExcludePaths, ...this.reservedExcludePaths])];
+		this.indexingPersist = options.indexing?.persist;
+		this.lightfindOptions = options.lightfind;
 		this.limits = resolveRetrievalLimits(options.limits, rerankOptions !== false);
 		this.refreshLimits = validateRefreshLimits(options.refresh);
 		this.reranker = createReranker(
@@ -1483,6 +1499,45 @@ export class AutoRAGAgent {
 			},
 			train: () => trainLtrModel({ memoryPath: memPath }),
 		});
+		const manageIndexingTool = createManageIndexingTool({
+			scope: () => ({
+				searchPaths: [...this.searchPaths],
+				excludePaths: [...this.userExcludePaths],
+			}),
+			update: (next) => {
+				if (this.indexingPersist === undefined)
+					throw new Error("this session has no config file to save settings to");
+				const pinnedRoots = next.searchPaths.map(pinSearchRoot);
+				const pinnedUserExclusions = next.excludePaths.map(pinExcludedPath);
+				const persisted: IndexingScope = {
+					searchPaths: pinnedRoots,
+					excludePaths: pinnedUserExclusions,
+				};
+				this.indexingPersist(persisted);
+				this.configuredSearchPaths = pinnedRoots.map((searchPath) => resolve(searchPath));
+				this.searchPaths = pinnedRoots;
+				this.userExcludePaths = pinnedUserExclusions;
+				this.excludePaths = [...new Set([...this.userExcludePaths, ...this.reservedExcludePaths])];
+				this.retrievalScopeBindings = buildRetrievalScopeBindings(
+					this.workspaceProjectRoot,
+					this.searchPaths,
+					this.configuredSearchPaths,
+					this.minSyncBinaryPath,
+				);
+				this.cloudRootsPromise = undefined;
+				if (this.lightfindOptions !== false) {
+					const updatedLightfind = new LightFindClient({
+						...(this.lightfindOptions ?? {}),
+						root: this.workspaceProjectRoot,
+						folders: this.searchPaths,
+						excludeFolders: this.excludePaths,
+					});
+					this.lightfindClient = updatedLightfind.isSupported() ? updatedLightfind : undefined;
+				}
+				return persisted;
+			},
+			resolveBaseDir: () => this.workspaceProjectRoot,
+		});
 		const calculatorTool = createCalculatorTool();
 		const outboundChannels =
 			options.messaging === undefined
@@ -1537,7 +1592,7 @@ export class AutoRAGAgent {
 		});
 		this.parsedMirrorTools = createParsedMirrorToolsExtension({
 			workspaceRoot: this.workspaceProjectRoot,
-			searchPaths: this.searchPaths,
+			searchPaths: () => this.searchPaths,
 			ledger: this.evidenceLedger,
 			cloudRoots: () => this.cloudRoots(),
 			datasourceSkills: this.datasourceSkills,
@@ -1617,6 +1672,7 @@ export class AutoRAGAgent {
 			MANAGE_AUTOMATIONS_TOOL_NAME,
 			SEND_MESSAGE_TOOL_NAME,
 			MANAGE_LTR_TOOL_NAME,
+			MANAGE_INDEXING_TOOL_NAME,
 			JEV_TOOL_NAME,
 			WEB_SEARCH_TOOL_NAME,
 			WEB_FETCH_TOOL_NAME,
@@ -1655,6 +1711,7 @@ export class AutoRAGAgent {
 			manageAutomationsTool,
 			...(sendMessageTool !== undefined ? [sendMessageTool] : []),
 			manageLtrTool,
+			manageIndexingTool,
 			...(lightfindSearchTool !== undefined ? [lightfindSearchTool] : []),
 			...finderTagsTools,
 		];
