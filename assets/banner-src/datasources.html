@@ -2,22 +2,23 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: 1280px;
-    height: 460px;
+    height: 452px;
     overflow: hidden;
     background: #0B0C0C;
-    font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", Arial, sans-serif;
+    font-family: "Pretendard", "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
     color: #FFFFFF;
   }
   .canvas {
     position: relative;
     width: 1280px;
-    height: 460px;
-    padding: 40px 44px 44px;
+    height: 452px;
+    padding: 38px 44px 42px;
     overflow: hidden;
     background: #0B0C0C;
   }
@@ -28,7 +29,7 @@
     left: -120px;
     top: -120px;
     border-radius: 50%;
-    background: radial-gradient(circle, rgba(243, 235, 113, 0.14) 0%, rgba(243, 235, 113, 0) 70%);
+    background: radial-gradient(circle, rgba(243, 235, 113, 0.13) 0%, rgba(243, 235, 113, 0) 70%);
     pointer-events: none;
   }
   .glow-right {
@@ -38,31 +39,32 @@
     right: -120px;
     bottom: -140px;
     border-radius: 50%;
-    background: radial-gradient(circle, rgba(243, 235, 113, 0.11) 0%, rgba(243, 235, 113, 0) 72%);
+    background: radial-gradient(circle, rgba(243, 235, 113, 0.10) 0%, rgba(243, 235, 113, 0) 72%);
     pointer-events: none;
   }
   .bg-svg {
     position: absolute;
     inset: 0;
     width: 1280px;
-    height: 460px;
+    height: 452px;
     pointer-events: none;
   }
   .header {
     position: relative;
     z-index: 2;
     text-align: center;
-    margin-bottom: 30px;
+    margin-bottom: 28px;
   }
   .header h2 {
-    font-size: 34px;
-    font-weight: 700;
-    letter-spacing: -0.03em;
-    color: #FFFFFF;
-    line-height: 1.2;
+    font-size: 32px;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    color: #C9CBCD;
+    line-height: 1.25;
   }
   .header h2 em {
     font-style: normal;
+    font-weight: 600;
     color: #F3EB71;
   }
   .grid {
@@ -73,27 +75,26 @@
     gap: 14px;
   }
   .tile {
-    height: 92px;
+    height: 90px;
     display: flex;
     align-items: center;
     gap: 12px;
     padding: 0 16px;
-    border-radius: 16px;
-    background: rgba(255, 255, 255, 0.045);
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    backdrop-filter: blur(8px);
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
   }
   .tile svg {
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
     flex: none;
   }
   .tile span {
-    font-size: 16.5px;
-    font-weight: 600;
-    letter-spacing: -0.015em;
-    color: #F1F2F4;
-    line-height: 1.15;
+    font-size: 16px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    color: #E5E7EB;
+    line-height: 1.2;
   }
 </style>
 </head>
@@ -101,7 +102,7 @@
 <div class="canvas">
   <div class="glow-left"></div>
   <div class="glow-right"></div>
-  <svg class="bg-svg" viewBox="0 0 1280 460" fill="none">
+  <svg class="bg-svg" viewBox="0 0 1280 452" fill="none">
     <defs>
       <radialGradient id="dsYellow" cx="50%" cy="50%" r="50%">
         <stop offset="0%" stop-color="#F3EB71" stop-opacity="0.06" />
@@ -109,18 +110,18 @@
         <stop offset="100%" stop-color="#F3EB71" stop-opacity="0.34" />
       </radialGradient>
     </defs>
-    <g opacity="0.34" transform="translate(86 385) rotate(-30)">
+    <g opacity="0.32" transform="translate(86 380) rotate(-30)">
       <ellipse cx="0" cy="0" rx="110" ry="26" fill="url(#dsYellow)" stroke="rgba(243,235,113,0.45)" stroke-width="1" />
       <ellipse cx="0" cy="0" rx="110" ry="62" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="3 5" />
       <circle cx="0" cy="26" r="3" fill="#F3EB71" />
     </g>
-    <g opacity="0.28" transform="translate(1165 62)">
+    <g opacity="0.26" transform="translate(1165 62)">
       <polygon points="0,-46 38,0 0,46 -38,0" fill="url(#dsYellow)" stroke="rgba(243,235,113,0.35)" stroke-width="1" />
       <polygon points="-24,-34 6,0 -24,34 -54,0" stroke="rgba(255,255,255,0.22)" stroke-width="1" />
       <line x1="-88" y1="0" x2="54" y2="0" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="4 4" />
       <circle cx="-24" cy="0" r="2.8" fill="#FFFFFF" />
     </g>
-    <path d="M 1030 430 Q 1160 360 1255 410" stroke="rgba(255,255,255,0.22)" stroke-width="1.2" stroke-dasharray="5 6" />
+    <path d="M 1030 424 Q 1160 356 1255 404" stroke="rgba(255,255,255,0.20)" stroke-width="1.2" stroke-dasharray="5 6" />
   </svg>
   <div class="header">
     <h2>Searches <em>everywhere</em> your work lives, in place</h2>

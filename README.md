@@ -19,7 +19,7 @@
 <p align="center">
   <a href="#overview">Overview</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
-  <a href="#hippocamp-benchmark">Benchmark (82.6%)</a> &nbsp;·&nbsp;
+  <a href="#hippocamp-benchmark">Benchmark</a> &nbsp;·&nbsp;
   <a href="#why-autorag">Why AutoRAG</a> &nbsp;·&nbsp;
   <a href="#under-the-hood">Under the Hood</a> &nbsp;·&nbsp;
   <a href="#desktop-app-dazzi">Desktop App (Dazzi)</a> &nbsp;·&nbsp;
@@ -108,33 +108,22 @@ autorag-mcp
 
 ## HippoCamp Benchmark
 
-Evaluated on the full **HippoCamp 581-query benchmark** (**42.4 GB** of real-world local files across legal, financial, and creator personas: `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.mp3`, `.mp4`). Every system ran on the **exact same LLM (`qwen4-35b`)** and was graded by the official judge (`claude-sonnet-5.5`, pass `>= 3/5`).
+Evaluated on the **HippoCamp benchmark** (**42.4 GB** of real local files across `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.mp3`, `.mp4`). Every system ran on the same LLM (`qwen4-35b`) with `$0` local indexing for AutoRAG.
 
 <p align="center">
-  <img src="assets/autorag-benchmark-accuracy.png" alt="HippoCamp 581-query accuracy: AutoRAG 82.6% overall and 76.0% multimodal vs Claude Code 80.6% / 69.2%, Claude Code 10m cap 71.1% / 50.2%, PageIndex 52.7%, RAG-Anything 46.0% / 39.8%" width="100%" />
+  <img src="assets/autorag-benchmark-speed-cost.png" alt="HippoCamp speed and cost: AutoRAG 18.8s median latency (3.6x faster) and $1.36 total cost (2.2x cheaper) vs Claude Code 67.2s and $3.04" width="100%" />
 </p>
 
 <p align="center">
-  <img src="assets/autorag-benchmark-speed-cost.png" alt="HippoCamp 581-query speed and cost: AutoRAG 18.8s P50 (Stage 3: 15.3s), 71s P90 with 0 timeouts, $1.36 total ($2.83 per 1k wins) vs Claude Code 67.2s P50, 7.4m P90, 80 timeouts at 10m cap, $3.04 total ($6.50 per 1k wins)" width="100%" />
+  <img src="assets/autorag-benchmark-accuracy.png" alt="HippoCamp overall accuracy: AutoRAG 82.6%, Claude Code 80.6%, PageIndex 52.7%, RAG-Anything 46.0%" width="100%" />
 </p>
 
-| System | Accuracy (581q) | Multimodal (221q) | Median (P50) | Tail (P90) | Total Cost (581q) | Cost / 1k Wins |
-|---|---:|---:|---:|---:|---:|---:|
-| **AutoRAG Agent** *(FullMM)* | **82.6%** (`480/581`) | **76.0%** (`168/221`) | **18.8s** *(Stage 3: 15.3s)* | **71s** (`0` timeouts) | **\$1.36** (`$0` index) | **\$2.83** |
-| **Claude Code** *(uncapped, up to 30m)* | 80.6% (`468/581`) | 69.2% (`153/221`) | 67.2s (`3.6×` slower) | 7.4m (`6.2×` slower) | \$3.04 (`2.2×` more) | \$6.50 (`2.3×` more) |
-| **Claude Code** *(10-min cap)* | 71.1% (`413/581`) | 50.2% (`111/221`) | 69.6s | **80 timeouts** | — | — |
-| **PageIndex** | 52.7% (`306/581`) | — | 18.5s\* | 51.7s | \$5.91 (incl. \$3.58 idx) | \$19.31 |
-| **RAG-Anything** | 46.0% (`267/581`) | 39.8% (`88/221`) | 15.7s | 25.9s | \$0.60 | \$2.24 |
-
-<details>
-<summary>Per-extension pass rates &amp; benchmark notes</summary>
-
-- **Per-format AutoRAG pass rate:** `.xlsx` **88.9%** · `.pdf` **85.5%** · `.pptx` **80.0%** · `.mp3` **75.3%** · `.mp4` **72.3%** · `.docx` **71.8%**.
-- **Stage 3 speed update** (`main` + LightFind filename prefetch): median latency drops further to **15.3s** (**4.4× faster** than Claude Code), P90 to **65.8s**, with File F1 **69.6%** vs Claude Code **67.2%**.
-- \*PageIndex median latency is skewed lower by fast refusals (`15.3s`) on 254 non-PDF/multimodal queries.
-- All local indexing, parsing, SPLADE, and `EmbeddingGemma 2` embeddings ran locally at **`$0` API cost**.
-
-</details>
+| System | Median Latency | Tail Latency (P90) | Total Cost | Accuracy |
+|---|---:|---:|---:|---:|
+| **AutoRAG** | **18.8s** (`3.6×` faster) | **71s** (`6.2×` faster) | **\$1.36** (`2.2×` cheaper) | **82.6%** |
+| **Claude Code** | 67.2s | 7.4m | \$3.04 | 80.6% |
+| **PageIndex** | 18.5s | 51.7s | \$5.91 | 52.7% |
+| **RAG-Anything** | 15.7s | 25.9s | \$0.60 | 46.0% |
 
 ---
 
@@ -143,10 +132,10 @@ Evaluated on the full **HippoCamp 581-query benchmark** (**42.4 GB** of real-wor
 | What people try today | What breaks on real files, emails &amp; chats |
 |---|---|
 | **`ripgrep`** (`rg`) | Blazing fast on code and plain text — blind to `.docx`, `.pptx`, `.pdf`, `.xlsx`, `.hwp`, audio, video, email, chats, and semantic meaning. |
-| **`Claude Code` / `OpenCode`** | Built for codebases — brute-forcing large binary/Office/audio folders takes minutes, burns tokens, and hits timeouts (**80 timeouts at 10m cap** on HippoCamp). |
+| **`Claude Code` / `OpenCode`** | Built for codebases — brute-forcing large binary/Office/audio folders is slow and expensive (**3.6× slower** and **2.2× costlier** on HippoCamp). |
 | **`MarkItDown` + `Whisper`** | Great one-off converters — no incremental sync, no hybrid search index, no reranking, no duplicate/latest-version awareness, no federated mail/chat search. |
 | **`RAGFlow` / `AnythingLLM`** | Heavy Docker / centralized upload stacks — you have to copy files into a separate workspace instead of searching where they live or plugging into your coding agent. |
-| **AutoRAG** | **One install, in place, zero Docker.** Pre-parses Office/PDF/audio/video/mail/chats into local mirrors, runs `$0` hybrid RAG + mirror `grep`, and returns cited answers — **3.6× faster and 2.3× cheaper than Claude Code**. |
+| **AutoRAG** | **One install, in place, zero Docker.** Pre-parses Office/PDF/audio/video/mail/chats into local mirrors, runs `$0` hybrid RAG + mirror `grep`, and returns cited answers — **3.6× faster and 2.2× cheaper than Claude Code**. |
 
 ---
 
