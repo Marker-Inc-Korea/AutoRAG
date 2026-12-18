@@ -230,6 +230,11 @@ export function describeReadOnlyBlock(
 		if (action === "status") return undefined;
 		return `manage_ltr (${action || "mutate"})`;
 	}
+	if (toolName === "manage_indexing") {
+		const action = typeof input.action === "string" ? input.action : "";
+		if (action === "status") return undefined;
+		return `manage_indexing (${action || "mutate"})`;
+	}
 	return undefined;
 }
 
