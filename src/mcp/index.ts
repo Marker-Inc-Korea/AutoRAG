@@ -56,6 +56,8 @@ const USAGE = `autorag-mcp - AutoRAG MCP server
 Options:
   --agent            also expose autorag.ask (model-backed librarian agent with mode=auto|local|organize|extra|config;
                      also AUTORAG_MCP_AGENT=1)
+  --code             also expose autorag.code (run one sandboxed JavaScript script that batches search, grep and
+                     read calls; also AUTORAG_MCP_CODE=1)
 
 HTTP options:
   --host HOST        interface to bind (default 127.0.0.1)
@@ -76,7 +78,7 @@ Relay (E2EE tunnel to a Dazzi relay, any mode; also AUTORAG_RELAY_URL, _ACCOUNT_
 Auth: every request needs "Authorization: Bearer <owner token>". The token is AUTORAG_MCP_TOKEN (at least 32
 characters) or, when unset, a random one kept at $AUTORAG_HOME/${TOKEN_FILE} (owner-only).
 --check exits 1 if any step fails. It reads the owner token from AUTORAG_MCP_TOKEN (or the token file) and never prints it.
-Env: AUTORAG_MCP_TOOLS, AUTORAG_MCP_READ_ONLY (stdio), AUTORAG_MCP_AGENT, AUTORAG_CONFIG, AUTORAG_HOME.`;
+Env: AUTORAG_MCP_TOOLS, AUTORAG_MCP_READ_ONLY (stdio), AUTORAG_MCP_AGENT, AUTORAG_MCP_CODE, AUTORAG_CONFIG, AUTORAG_HOME.`;
 
 export function createMcpAskHandler(
 	options: { readonly env?: NodeJS.ProcessEnv; readonly readOnly?: boolean } = {},
@@ -154,6 +156,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 			"public-url": { type: "string" },
 			"allow-write": { type: "boolean" },
 			agent: { type: "boolean" },
+			code: { type: "boolean" },
 			check: { type: "string" },
 			json: { type: "boolean" },
 			relay: { type: "string" },
@@ -197,6 +200,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 		values.http === true ? values["allow-write"] !== true : parseBoolean(process.env.AUTORAG_MCP_READ_ONLY);
 	const enableAgent = values.agent === true || parseBoolean(process.env.AUTORAG_MCP_AGENT);
 	const ask = enableAgent ? createMcpAskHandler({ env: process.env, readOnly }) : undefined;
+	const code = values.code === true || parseBoolean(process.env.AUTORAG_MCP_CODE);
 	const lite = createReloadingLite({
 		create: () => createAutoRAGLite({ env: process.env, readOnly }),
 		signature: () => configSignature(process.env),
@@ -214,7 +218,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 		);
 	};
 	if (values.http !== true) {
-		const server = createAutoRAGMcpServer(lite, { readOnly, tools, ask });
+		const server = createAutoRAGMcpServer(lite, { readOnly, tools, ask, code });
 		await server.connect(new StdioServerTransport());
 		await connectRelay();
 		return;
@@ -237,6 +241,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 		readOnly,
 		tools,
 		ask,
+		code,
 		onError: (error) => process.stderr.write(`autorag-mcp: ${error.message}\n`),
 	});
 	if (http.publicMcpUrl !== undefined) process.stderr.write(`autorag-mcp: public endpoint ${http.publicMcpUrl}\n`);
