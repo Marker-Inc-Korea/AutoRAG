@@ -21,8 +21,11 @@ import {
 	DupeyCliError,
 	type DupeyCliOptions,
 	type DupeyScanResult,
+	type RefreshVersionFamiliesResult,
+	refreshWorkspaceVersionFamilies,
 	scanWithDupey,
 	selectExactDuplicateExclusions,
+	WorkspaceVersionFamilyCache,
 } from "../dupey/index.ts";
 import {
 	createEmbedderFromConfig,
@@ -285,6 +288,7 @@ import {
 import { buildSystemPrompt, type SystemPromptConfig } from "./system-prompt.ts";
 import { ToolBurstGuard, type ToolBurstGuardOptions } from "./tool-burst-guard.ts";
 import { createUserRequestPersistence, UserRequestLog } from "./user-requests.ts";
+import { createInspectDocumentVersionsTool, INSPECT_DOCUMENT_VERSIONS_TOOL_NAME } from "./version-history-tool.ts";
 import { resolveVisualParseSyncOptions, type VisualParseAgentOptions } from "./visual-parse-runtime.ts";
 import {
 	createWatchRefresh,
@@ -594,7 +598,7 @@ export interface AutoRefreshOptions {
  *   `visual` only runs when explicitly included in `methods` or when `visualParse.enabled` is configured and
  *   `skipVisual` is not set (onboarding passes `methods: ["parsed", "minsync"]` without `"visual"`, or `skipVisual: true`).
  */
-export type RefreshMethod = "parsed" | "visual" | "audio" | "minsync" | "datasources" | "lightfind";
+export type RefreshMethod = "parsed" | "visual" | "audio" | "minsync" | "datasources" | "lightfind" | "dupey";
 
 /**
  * Progress of a refresh phase that can count its work. `parsed` counts source files
@@ -661,6 +665,7 @@ export interface AutoRAGRefreshResult extends Omit<ParsedMirrorSyncResult, "diag
 	readonly minsync?: AutoRAGMinSyncRefreshResult;
 	readonly datasources?: readonly DatasourceIndexResult[];
 	readonly lightfind?: AutoRAGLightFindRefreshResult;
+	readonly dupey?: RefreshVersionFamiliesResult;
 	readonly tier?: MinSyncIndexingTier;
 	readonly staged?: boolean;
 	readonly pendingUpgradeTier?: MinSyncIndexingTier;
@@ -1166,6 +1171,7 @@ export class AutoRAGAgent {
 	private readonly audioParseOptions: AudioParseAgentOptions | false | undefined;
 	private readonly jevOptions: JevToolOptions | undefined;
 	private readonly dupeyOptions: DupeyCliOptions | false;
+	private readonly versionFamilyCache: WorkspaceVersionFamilyCache | undefined;
 	private readonly fileeOptions: FileeCliOptions | false;
 	/** Platform cloud probe; `undefined` where AutoRAG has no cloud handling. */
 	private readonly cloudProbe: CloudFileProbe | undefined;
@@ -1340,6 +1346,8 @@ export class AutoRAGAgent {
 		this.audioParseOptions = options.audioParse;
 		this.jevOptions = options.jev;
 		this.dupeyOptions = options.dupey ?? {};
+		this.versionFamilyCache =
+			this.dupeyOptions === false ? undefined : new WorkspaceVersionFamilyCache(this.workspaceProjectRoot);
 		this.fileeOptions = options.filee ?? {};
 		this.cloudProbe = options.cloudProbe ?? defaultCloudProbe();
 		this.excludeExactDuplicates = options.excludeExactDuplicates ?? true;
@@ -1476,18 +1484,27 @@ export class AutoRAGAgent {
 		);
 		this.searchToolNames = new Set([...SEARCH_TOOLS, ...singleDatasourceTools.map((tool) => tool.name)]);
 
+		const versionBadge = (sourcePath: string): string => this.versionBadgeFor(sourcePath);
 		const searchMinSyncTool = createSearchMinSyncDocumentsTool(
 			() => this.remoteFilteredRetrievalMethod(this.minSyncMethod),
 			(scope) => this.resolveRetrievalScope(scope),
 			this.evidenceLedger,
-			{ recordCut: this.limits.recordCut },
+			{ recordCut: this.limits.recordCut, versionBadge },
 		);
 		const searchAllTool = createSearchAllDocumentsTool(this, this.evidenceLedger, {
 			recordCut: this.limits.recordCut,
+			versionBadge,
 		});
 		const loadDatasourceSkillTool = createLoadDatasourceSkillTool(this);
 		const scanDuplicateDocumentsTool =
 			this.dupeyOptions === false ? undefined : createScanDuplicateDocumentsTool(this);
+		const inspectDocumentVersionsTool =
+			this.dupeyOptions === false || this.versionFamilyCache === undefined
+				? undefined
+				: createInspectDocumentVersionsTool({
+						workspaceRoot: this.workspaceProjectRoot,
+						versionFamilyCache: this.versionFamilyCache,
+					});
 		const convertFilesTool = this.fileeOptions === false ? undefined : createConvertFilesTool(this);
 		const listFileConversionsTool = this.fileeOptions === false ? undefined : createListFileConversionsTool(this);
 		const manageAutomationsTool = createManageAutomationsTool();
@@ -1600,6 +1617,7 @@ export class AutoRAGAgent {
 			ledger: this.evidenceLedger,
 			cloudRoots: () => this.cloudRoots(),
 			datasourceSkills: this.datasourceSkills,
+			versionBadge,
 		});
 		this.parallelFastPhaseMode =
 			options.parallelFastPhase === false ? "never" : options.parallelFastPhase === undefined ? "auto" : "always";
@@ -1620,7 +1638,8 @@ export class AutoRAGAgent {
 							: {}),
 					};
 
-		const lightfindSearchTool = this.lightfindClient !== undefined ? createLightFindSearchTool(this) : undefined;
+		const lightfindSearchTool =
+			this.lightfindClient !== undefined ? createLightFindSearchTool(this, { versionBadge }) : undefined;
 		const finderTagsProvider =
 			process.platform === "darwin" ? (options.finderTagsProvider ?? createFinderTagsClient()) : undefined;
 		const finderTagsTools =
@@ -1669,6 +1688,7 @@ export class AutoRAGAgent {
 			SEARCH_ALL_DOCUMENTS_TOOL_NAME,
 			LIGHTFIND_SEARCH_TOOL_NAME,
 			SCAN_DUPLICATE_DOCUMENTS_TOOL_NAME,
+			INSPECT_DOCUMENT_VERSIONS_TOOL_NAME,
 			CONVERT_FILES_TOOL_NAME,
 			LIST_FILE_CONVERSIONS_TOOL_NAME,
 			CALCULATOR_TOOL_NAME,
@@ -1708,6 +1728,7 @@ export class AutoRAGAgent {
 			...(webFetchTool !== undefined ? [webFetchTool] : []),
 			...(generateImageTool !== undefined ? [generateImageTool] : []),
 			...(scanDuplicateDocumentsTool !== undefined ? [scanDuplicateDocumentsTool] : []),
+			...(inspectDocumentVersionsTool !== undefined ? [inspectDocumentVersionsTool] : []),
 			...(convertFilesTool !== undefined ? [convertFilesTool] : []),
 			...(listFileConversionsTool !== undefined ? [listFileConversionsTool] : []),
 			calculatorTool,
@@ -4088,6 +4109,7 @@ export class AutoRAGAgent {
 			const baseline = formatRerankedBaseline(
 				reranked,
 				reranked.map((result) => this.evidenceLedger.registerResult("baseline", result)),
+				(source) => this.versionBadgeFor(source),
 			);
 			const parts = [
 				...(queries.length > 1 ? [formatSearchQueries(queries)] : []),
@@ -4136,7 +4158,7 @@ export class AutoRAGAgent {
 				`MinSync semantic initial candidates:\n${shownMinSync
 					.map(
 						(result) =>
-							`[${idFor(result)}] ${result.source}${resultContextSuffix(result.metadata)}\n${result.content.replace(/\s+/gu, " ")}`,
+							`[${idFor(result)}] ${result.source}${resultContextSuffix(result.metadata)}${this.versionBadgeFor(result.source)}\n${result.content.replace(/\s+/gu, " ")}`,
 					)
 					.join("\n")}`,
 			);
@@ -4226,6 +4248,10 @@ export class AutoRAGAgent {
 	 * baseline is the order itself, so it stays the dense list alone. A failing channel is reported and the other
 	 * channel's candidates still count; MinSync being absent still fails the run.
 	 */
+	private versionBadgeFor(sourcePath: string): string {
+		return this.versionFamilyCache?.formatBadge(sourcePath) ?? "";
+	}
+
 	private async prefetchMinSyncCandidates(searchQuery: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
 		const sparse = this.reranker === undefined ? undefined : this.minSyncSparseMethod;
 		// Only run the secondary BM25 channel when a reranker is present AND the workspace index is ready
@@ -4842,6 +4868,15 @@ export class AutoRAGAgent {
 					? { ok: true, indexedItems: indexed.indexedItems }
 					: { ok: false, reason: indexed.reason, message: indexed.message };
 			}
+			let dupey: RefreshVersionFamiliesResult | undefined;
+			if (this.dupeyOptions !== false && (allMethods || wants("dupey"))) {
+				signal?.throwIfAborted();
+				dupey = await refreshWorkspaceVersionFamilies(this.workspaceProjectRoot, {
+					...(this.dupeyOptions || {}),
+					locations: this.searchPaths,
+					...(this.minSyncBinaryPath === undefined ? {} : { minSyncBinaryPath: this.minSyncBinaryPath }),
+				});
+			}
 			progress = updateRefreshProgress(progress, { phase: "finalizing" });
 			writeRefreshProgress(this.workspaceProjectRoot, progress);
 			this.retrievalScopeBindings = buildRetrievalScopeBindings(
@@ -4941,6 +4976,7 @@ export class AutoRAGAgent {
 				minsync: publicMinsync,
 				datasources,
 				...(lightfind !== undefined ? { lightfind } : {}),
+				...(dupey !== undefined ? { dupey } : {}),
 				...(needsMinSync ? { tier: targetTier } : {}),
 				...(shouldStage ? { staged: true } : {}),
 				...(pendingUpgradeTier !== undefined ? { pendingUpgradeTier } : {}),
@@ -5655,10 +5691,14 @@ function interleave<T>(lists: readonly (readonly T[])[]): T[] {
  * the evidence id the fast answer cites it by, so a source never has to be
  * retyped and never collides with a result citation number.
  */
-function formatRerankedBaseline(results: readonly RetrievalResult[], evidenceIds: readonly string[]): string {
+function formatRerankedBaseline(
+	results: readonly RetrievalResult[],
+	evidenceIds: readonly string[],
+	versionBadge: (sourcePath: string) => string = () => "",
+): string {
 	const lines = results.map(
 		(result, index) =>
-			`[${evidenceIds[index]}] ${result.source}${resultContextSuffix(result.metadata)}\n${result.content.replace(/\s+/gu, " ")}`,
+			`[${evidenceIds[index]}] ${result.source}${resultContextSuffix(result.metadata)}${versionBadge(result.source)}\n${result.content.replace(/\s+/gu, " ")}`,
 	);
 	return `Reranked initial candidates (ordered by relevance to the query; cite evidence by its [eN] id):\n${lines.join("\n")}`;
 }

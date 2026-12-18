@@ -147,3 +147,9 @@ export {
 } from "./search-single-datasource-tool.ts";
 export { SLLM_BACKEND, SLLM_DECISION_TOOL_NAME, SllmDecisionBackend, type SllmDecisionModel } from "./sllm-decision.ts";
 export { buildSystemPrompt, type SystemPromptConfig } from "./system-prompt.ts";
+export {
+	createInspectDocumentVersionsTool,
+	INSPECT_DOCUMENT_VERSIONS_TOOL_NAME,
+	type InspectDocumentVersionsDetails,
+	type InspectDocumentVersionsProvider,
+} from "./version-history-tool.ts";
