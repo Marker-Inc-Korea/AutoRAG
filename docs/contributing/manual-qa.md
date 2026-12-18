@@ -158,6 +158,7 @@ Each harness uses its CLI's native launch surface; AutoRAG supplies only explici
 | `bun scripts/manual-qa/run-qa-lazykatok-live.ts` | A real KakaoTalk archive through the `lazykatok` CLI (source-native `/kakao/<instance>/chunks/<chunk>` identity, keyword/BM25 retrieval) |
 | `bun scripts/manual-qa/run-qa-mailcrawl.ts` | The deterministic mailcrawl process boundary, missing-binary diagnostics, and the agent datasource loop |
 | `bun scripts/manual-qa/run-qa-mailcrawl-live.ts` | A real mailcrawl fixture and `--source files` (`.eml`/`.mbox`) sync plus BM25/semantic/hybrid retrieval |
+| `bun scripts/manual-qa/run-qa-apple-notes-live.ts "query"` | The operator's real Notes database through a read-only snapshot (macOS with Full Disk Access; not runnable in `make qa-shell`): incremental index, no-op re-index that leaves the live database files unchanged, lexical and semantic search. Prints counts, diagnostics, and opaque sources, never note text |
 | `bun scripts/manual-qa/run-qa-github-gist-live.ts` | A real GitHub REST API with the `gh` token: incremental gist index, no-op re-index, lexical and semantic search |
 | `bun scripts/manual-qa/run-qa-lark-live.ts` | A real `lark-cli` on a logged-in tenant; prints `/lark/...` identities and refuses to pass with no hits |
 | `bun scripts/manual-qa/run-qa-clawgallery-live.ts /path/to/images "query"` | The real ClawGallery CLI plus a local image folder (incremental bootstrap + hybrid search) |

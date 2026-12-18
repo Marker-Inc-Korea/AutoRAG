@@ -45,21 +45,26 @@ export async function walkFileSearch(
 	const maxVisited = options.maxVisited ?? DEFAULT_MAX_VISITED;
 	const maxMatches = options.maxMatches ?? DEFAULT_MAX_MATCHES;
 	const deadline = Date.now() + (options.deadlineMs ?? DEFAULT_DEADLINE_MS);
+	const query = request.query.normalize("NFC");
 	const matches: (path: string) => boolean = request.regex
 		? (() => {
-				const pattern = new RegExp(request.query, request.matchCase ? "" : "i");
-				return (path) => pattern.test(request.matchPath ? path : basename(path));
+				const pattern = new RegExp(query, request.matchCase ? "" : "i");
+				return (path) => pattern.test((request.matchPath ? path : basename(path)).normalize("NFC"));
 			})()
 		: (() => {
-				const needle = request.matchCase ? request.query : request.query.toLowerCase();
+				const needle = request.matchCase ? query : query.toLowerCase();
 				return (path) => {
-					const haystack = request.matchPath ? path : basename(path);
+					const haystack = (request.matchPath ? path : basename(path)).normalize("NFC");
 					return (request.matchCase ? haystack : haystack.toLowerCase()).includes(needle);
 				};
 			})();
-	const pathPrefix =
-		request.path === undefined ? undefined : request.path.endsWith(sep) ? request.path : `${request.path}${sep}`;
-	const underPath = (path: string) => pathPrefix === undefined || path === request.path || path.startsWith(pathPrefix);
+	const scope = request.path?.normalize("NFC");
+	const pathPrefix = scope === undefined ? undefined : scope.endsWith(sep) ? scope : `${scope}${sep}`;
+	const underPath = (path: string) => {
+		if (pathPrefix === undefined) return true;
+		const normalized = path.normalize("NFC");
+		return normalized === scope || normalized.startsWith(pathPrefix);
+	};
 
 	const collected: LightFindEntry[] = [];
 	let visited = 0;

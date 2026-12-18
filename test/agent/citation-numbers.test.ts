@@ -108,4 +108,13 @@ describe("CitationNumbers", () => {
 		numbers.flush();
 		expect(saved).toEqual([[{ source: "/a.txt", number: 1 }], [{ source: "/b.txt", number: 2 }]]);
 	});
+
+	it("hands the same number to one source written in different Unicode normalization forms", () => {
+		const numbers = new CitationNumbers();
+		const nfd = "/docs/한글_이력서.pdf".normalize("NFD");
+
+		expect(numbers.numberFor(nfd)).toBe(1);
+		expect(numbers.numberFor(nfd.normalize("NFC"))).toBe(1);
+		expect(numbers.numberFor("/docs/other.pdf")).toBe(2);
+	});
 });

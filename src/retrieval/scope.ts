@@ -56,7 +56,10 @@ export function resolveRetrievalScope(
 	for (const binding of bindings) {
 		for (const physicalRoot of binding.physicalRoots) {
 			for (const physicalScope of physicalScopeCandidates(trimmed, platform)) {
-				const relativePath = pathApi.relative(pathApi.normalize(physicalRoot), pathApi.normalize(physicalScope));
+				const relativePath = pathApi.relative(
+					pathApi.normalize(physicalRoot).normalize("NFC"),
+					pathApi.normalize(physicalScope).normalize("NFC"),
+				);
 				if (!isContainedRelativePath(relativePath, pathApi)) continue;
 				const mappedScope =
 					relativePath.length === 0
@@ -110,7 +113,9 @@ export function buildRetrievalScopeBindings(
 export function matchesVirtualPathScope(virtualPath: string, scope: string | undefined): boolean {
 	const normalizedScope = normalizeVirtualPathScope(scope);
 	if (normalizedScope === undefined) return true;
-	return virtualPathScopeToRegExp(normalizedScope).test(normalizeVirtualPath(virtualPath));
+	return virtualPathScopeToRegExp(normalizedScope.normalize("NFC")).test(
+		normalizeVirtualPath(virtualPath).normalize("NFC"),
+	);
 }
 
 export function virtualPathScopeToRegExp(scope: string): RegExp {
@@ -133,8 +138,9 @@ function hasGlob(scope: string): boolean {
 }
 
 function virtualPathBelongsToRoot(scope: string, virtualPrefix: string): boolean {
-	const normalizedRoot = normalizeVirtualPath(virtualPrefix);
-	return scope === normalizedRoot || scope.startsWith(`${normalizedRoot}/`);
+	const normalizedRoot = normalizeVirtualPath(virtualPrefix).normalize("NFC");
+	const normalizedScope = scope.normalize("NFC");
+	return normalizedScope === normalizedRoot || normalizedScope.startsWith(`${normalizedRoot}/`);
 }
 
 function isContainedRelativePath(relativePath: string, pathApi: typeof posix | typeof win32): boolean {
@@ -202,7 +208,7 @@ function persistedScopeRoots(
 
 function samePhysicalPath(left: string, right: string): boolean {
 	const pathApi = process.platform === "win32" ? win32 : posix;
-	return pathApi.relative(pathApi.normalize(left), pathApi.normalize(right)) === "";
+	return pathApi.relative(pathApi.normalize(left).normalize("NFC"), pathApi.normalize(right).normalize("NFC")) === "";
 }
 
 function looksLikeFileScope(scope: string): boolean {
