@@ -1,0 +1,218 @@
+<p align="center">
+  <a href="README.md">English</a> &nbsp;|&nbsp;
+  <a href="README.zh-CN.md">简体中文</a> &nbsp;|&nbsp;
+  <strong>日本語</strong> &nbsp;|&nbsp;
+  <a href="README.ko.md">한국어</a>
+</p>
+
+<p align="center">
+  <img src="assets/autorag-agent-social-preview.png" alt="AutoRAG — Give your AI agent eyes for your files, emails & chats" width="100%" />
+</p>
+
+<p align="center">
+  <strong>PDF・PowerPoint・Excel・Word・音声/動画・Slack・Teams・メール・コーディング履歴まで — Docker 不要で完全ローカル検索。</strong><br/>
+  単体利用はもちろん、<strong>Claude Code、Claude Duet、OpenCode、Codex、Cursor、Gemini CLI、Hermes</strong> などほぼすべての AI エージェント・MCP クライアントに接続できます。
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/@autorag/librarian"><img src="https://img.shields.io/npm/v/@autorag/librarian.svg?style=flat-square&color=111216&labelColor=F3EB71" alt="npm version" /></a>
+  <a href="https://github.com/Marker-Inc-Korea/AutoRAG/stargazers"><img src="https://img.shields.io/github/stars/Marker-Inc-Korea/AutoRAG?style=flat-square&logo=github&color=111216&labelColor=F3EB71" alt="GitHub stars" /></a>
+  <a href="https://github.com/Marker-Inc-Korea/AutoRAG/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Marker-Inc-Korea/AutoRAG/ci.yml?branch=main&label=CI&style=flat-square&color=111216" alt="CI Status" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-111216.svg?style=flat-square" alt="License: Apache-2.0" /></a>
+  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-111216.svg?style=flat-square" alt="Platforms: macOS | Linux | Windows" />
+  <a href="https://autorag-docs.nomadamas.org"><img src="https://img.shields.io/badge/docs-autorag--docs.nomadamas.org-111216.svg?style=flat-square" alt="Documentation" /></a>
+</p>
+
+<p align="center">
+  <a href="#overview">概要</a> &nbsp;·&nbsp;
+  <a href="#quick-start">クイックスタート</a> &nbsp;·&nbsp;
+  <a href="#hippocamp-benchmark">ベンチマーク</a> &nbsp;·&nbsp;
+  <a href="#why-autorag">AutoRAG を選ぶ理由</a> &nbsp;·&nbsp;
+  <a href="#under-the-hood">仕組み</a> &nbsp;·&nbsp;
+  <a href="#desktop-app-dazzi">デスクトップアプリ (Dazzi)</a> &nbsp;·&nbsp;
+  <a href="legacy/README.md">Legacy v1</a>
+</p>
+
+---
+
+<a id="overview"></a>
+## 概要
+
+コーディングエージェントはすでにコードベースを読め、Web 検索はインターネットを見られます。**AutoRAG はそれ以外の、あなたの PC に眠る資料・メール・チャットすべてに AI エージェントの「目」を与えます。** クラウドへのアップロードも Docker の構築も一切不要です。
+
+- **Office 資料＆最終版の自動判定：** *「`提案書_v2.docx` と最終版 PDF の間で返金条項がどう変わった？」* → 重複した過去版を束ねて本当の最新版を特定し、該当ページを引用します。
+- **資料＋Slack / Teams＋メールを横断検索：** *「第3四半期の料金スライドと、割引率を合意した Slack やメールのスレッドを探して。」* → ローカルの PowerPoint、Slack、メールを 1 回の質問で横断します。
+- **録音・動画の該当箇所を特定：** *「`顧客ヒアリング.mp3` でセキュリティ要件を話していた部分にジャンプして。」* → ローカルのマルチモーダル検索でタイムスタンプまで特定します。
+- **過去のコーディング履歴＋チャット：** *「先週火曜日の Claude Code セッションで認証まわりを何を変えたか、Discord や Slack で誰か触れていたかも確認して。」* → エージェントの作業履歴とチームチャットをまとめて検索します。
+
+### 対応ファイル＆データソース
+
+<p align="center">
+  <img src="assets/autorag-agent-datasources.png" alt="Searches everywhere your work lives, in place: PDF & Office, Audio & Video, Gmail & Mail, Google Drive, iCloud Drive, Dropbox, Slack, Discord, Telegram, WhatsApp, KakaoTalk, Teams & iMessage, Coding Sessions, Notion, Obsidian, GitHub, Browser, RSS & Notes" width="100%" />
+</p>
+
+| カテゴリ | 対応フォーマット＆ソース |
+|---|---|
+| **ドキュメント &amp; Office** | `.pdf`、`.docx`、`.xlsx`、`.xlsm`、`.xlsb`、`.xls`、`.ods`、`.csv`、`.tsv`、`.pptx`、`.eml`、`.hwp` / `.hwpx` |
+| **ビジネスチャット** | **Slack**、**Microsoft Teams**、Discord、Telegram、WhatsApp、iMessage *(macOS)*、KakaoTalk *(macOS)*、Lark / Feishu |
+| **メール &amp; クラウドストレージ** | Gmail / IMAP メール、Google Drive、iCloud Drive、Dropbox |
+| **音声 &amp; 動画** | `.mp3`、`.m4a`、`.wav`、`.flac`、`.ogg`、`.mp4`、`.mov`、`.mkv`、`.webm` |
+| **テキスト・コード・画像** | `.md`、`.txt`、ソースコード、`.png`、`.jpg`、`.webp` |
+| **ナレッジ &amp; コーディング履歴** | Notion、Obsidian、Apple メモ *(macOS)*、GitHub / Gists、ブラウザ履歴、RSS、コーディングエージェントのセッション履歴 |
+
+ソースごとの設定手順や macOS Finder タグ連携については [データソース設定ガイド](docs/datasources/overview.md) をご覧ください。
+
+---
+
+<a id="quick-start"></a>
+## クイックスタート
+
+**macOS・Linux・Windows**（`RAM 8 GB 以上`、Node `24 以上` または Bun `1.2 以上`）で動作します。**Docker 不要・クラウドアップロードなし。** Ollama / llama.cpp による完全オフライン実行にも、手持ちの API キー（BYOK）にも対応しています。
+
+### 1. ほぼすべての AI エージェントにプロンプト 1 つで接続
+
+**Claude Code、Claude Duet、OpenCode、Codex、Cursor、Gemini CLI、Hermes** をはじめ、MCP 対応クライアント全般で動作します。以下のプロンプトをエージェントに貼り付けると、[`skills/autorag-lite-setup/SKILL.md`](skills/autorag-lite-setup/SKILL.md) に沿って承認したフォルダをインデックス化し、**AutoRAG Lite MCP サーバー**を自動登録します：
+
+```text
+Install and register the AutoRAG Lite MCP server for this agent by following
+https://raw.githubusercontent.com/Marker-Inc-Korea/AutoRAG/main/skills/autorag-lite-setup/SKILL.md
+Ask me which folders to index, build the index, then verify with a real search.
+Never move, rename, edit, or delete my documents.
+```
+
+<details>
+<summary>自律検索エージェント本体をセットアップしたい場合</summary>
+
+**フルエージェント設定** ([`autorag-setup`](skills/autorag-setup/SKILL.md))：
+
+```text
+Install and configure AutoRAG Agent on this computer by following
+https://raw.githubusercontent.com/Marker-Inc-Korea/AutoRAG/main/skills/autorag-setup/SKILL.md
+Ask me which folders to index and how to sign in to a model before you change anything.
+When it is set up, run a test search and show me the result.
+Never move, rename, edit, or delete my documents while setting up.
+```
+
+</details>
+
+### 2. ターミナルから単体で使う
+
+```bash
+bun install -g @autorag/librarian   # または: npm install -g @autorag/librarian
+
+# 既存フォルダを移動せずそのままインデックス化（Docker 不要・$0 ローカル埋め込み）
+autorag lite init --search-paths "$HOME/Documents" --workspace "$HOME/.autorag/workspace"
+autorag refresh --json
+
+# ハイブリッド検索（SPLADE + ローカルベクトル + リランカー）
+autorag lite retrieve "返金承認ルール" --top-k 5 --json
+
+# インタラクティブ TUI または MCP サーバーを起動
+autorag tui
+autorag-mcp
+```
+
+---
+
+<a id="hippocamp-benchmark"></a>
+## HippoCamp ベンチマーク
+
+**42.4 GB** の実ファイル（`.pdf`、`.docx`、`.pptx`、`.xlsx`、`.mp3`、`.mp4`）を対象とした **HippoCamp ベンチマーク** の評価結果です。全システムで同一の LLM（`qwen4-35b`）を使用し、AutoRAG のローカルインデックス作成コストは `$0` です。
+
+<p align="center">
+  <img src="assets/autorag-benchmark-speed-cost.png" alt="HippoCamp 速度とコスト：AutoRAG 中央値 18.8秒（3.6倍高速）、総コスト $1.36（2.2倍低コスト）vs Claude Code 67.2秒・$3.04" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/autorag-benchmark-accuracy.png" alt="HippoCamp 総合精度：AutoRAG 82.6%、Claude Code 80.6%、PageIndex 52.7%、RAG-Anything 46.0%" width="100%" />
+</p>
+
+| システム | 中央値レイテンシ (P50) | P90 レイテンシ | 総コスト | 精度 |
+|---|---:|---:|---:|---:|
+| **AutoRAG** | **18.8s** (`3.6×` 高速) | **71s** (`6.2×` 高速) | **\$1.36** (`2.2×` 低コスト) | **82.6%** |
+| **Claude Code** | 67.2s | 7.4m | \$3.04 | 80.6% |
+| **PageIndex** | 18.5s | 51.7s | \$5.91 | 52.7% |
+| **RAG-Anything** | 15.7s | 25.9s | \$0.60 | 46.0% |
+
+---
+
+<a id="why-autorag"></a>
+## AutoRAG を選ぶ理由
+
+| よく試される手段 | 実際のファイル・メール・チャットでの課題 |
+|---|---|
+| **`ripgrep`** (`rg`) | コードやプレーンテキストには超高速ですが、`.docx`・`.pptx`・`.pdf`・`.xlsx`・音声/動画・メール・チャット・意味検索には対応できません。 |
+| **`Claude Code` / `OpenCode`** | コードベース向けのため、大容量の Office 資料や音声フォルダを総当たりすると遅延とトークン消費が膨らみます（HippoCamp で **3.6× 低速・2.2× 高コスト**）。 |
+| **`MarkItDown` + `Whisper`** | 単発の変換には便利ですが、増分同期・ハイブリッド検索インデックス・リランキング・最新版判定・メール/チャット横断検索はありません。 |
+| **`RAGFlow` / `AnythingLLM`** | 重い Docker 構成や専用ワークスペースへのアップロードが必要で、元のフォルダのまま検索したりコーディングエージェントに直結しにくい構造です。 |
+| **AutoRAG** | **ワンコマンド導入・フォルダそのまま・Docker 不要。** Office・PDF・音声/動画・メール・チャットをローカルミラーへ事前パースし、`$0` ハイブリッド RAG＋ミラー `grep` で **Claude Code より 3.6× 高速・2.2× 低コスト** に根拠付きで回答します。 |
+
+---
+
+<a id="under-the-hood"></a>
+## 仕組み
+
+多くの RAG スタックは 6 つの Docker コンテナ上で単純な `分割 → 埋め込み → top-k` を回すだけで、多くのコーディングエージェントは `ls` と `grep` でディレクトリを総当たりします。AutoRAG は**実戦向けのローカル検索エンジニアリング**と専用エージェントループを融合しています：
+
+1. **データ移行なし・Docker なし。** ローカルフォルダ、同期クラウドドライブ、メール（[`mailcrawl`](docs/datasources/mailcrawl.md)）、Slack、Teams、Discord、Telegram、WhatsApp、iMessage、KakaoTalk、Notion、Obsidian、GitHub、コーディングエージェント履歴（[`wombat`](docs/datasources/wombat.md)）のすぐ隣にインデックスを保持します。
+2. **事前パースミラー＋`grep`＋`$0` ハイブリッド検索。** 文書（`.pdf`、`.docx`、`.pptx`、`.xlsx`、`.hwp`/`.hwpx`）とメディア（音声・動画の時間窓）を [MinSync](https://github.com/Marker-Inc-Korea/minsync)＋[im-not-llm](https://github.com/NomaDamas/im-not-llm) で増分インデックス化。**SPLADE スパース検索**、**ローカル `EmbeddingGemma 2` ベクトル**、**リランキング**、**高速ファイル名プリフェッチ**（[`lightfind`](https://github.com/NomaDamas/lightfind)）、**パース済みミラーへの透過 `grep`** を組み合わせます。
+3. **使うほど賢くなる検索（`ranking.db`）。** 候補プール・チャネル順位・露出位置を記録し、手元のコーパスに合わせてハイブリッド検索を最適化。LightGBM / XGBoost の Learning-to-Rank モデルとしてエクスポートできます（[ドキュメント](docs/retrieval/learning-to-rank.md)）。
+4. **最新版＆重複の自動判定（[`dupey`](https://github.com/NomaDamas/dupey)）。** `企画書_最終`・`企画書_v3`・`企画書 (1)` などを束ね、古いコピーではなく本当の最新版を引用します。
+5. **OS カーネル読み取り専用サンドボックス＋2段階検証回答。** 初回回答を高速ストリーミングした後に `EvidenceLedger` で根拠を検証。デフォルトで書き込みを禁止した OS サンドボックス（macOS `sandbox-exec`、Linux `bwrap`、Windows Low Integrity）内で動作します。
+
+---
+
+<a id="desktop-app-dazzi"></a>
+## デスクトップアプリ (Dazzi)
+
+[**Dazzi**](https://dazziapp.com) は、このリポジトリの Apache-2.0 エンジンをベースにした公式 macOS・Windows 向けデスクトップファイルマネージャーです。
+
+<p align="center">
+  <a href="https://dazziapp.com"><img src="assets/app/hero-ja.webp" alt="Dazzi デスクトップアプリ日本語 UI：左にフォルダ一覧、右に AutoRAG の引用付き回答" width="100%" /></a>
+</p>
+
+- **インライン引用付きで質問** — ファイルやフォルダをドラッグして質問し、引用番号から該当箇所へ即座にジャンプできます。
+- **あらゆる形式をクイックルック** — スペースキー 1 回で PDF・Office・HWP・音声・動画・Markdown・コードをネイティブ表示します。
+- **重複バージョンの自動整理** — 類似ファイルを自動で束ね、最新版をハイライトして差分要約を表示します。[**Dazzi をダウンロード →**](https://dazziapp.com/download/)
+
+---
+
+## 1 つのエンジン、すべてのサーフェス
+
+| サーフェス | 用途 | 入口 |
+|---|---|---|
+| **MCP サーバー** | Claude Code、Claude Duet、OpenCode、Codex、Cursor、Gemini CLI、Hermes にファイル・メール・チャット検索を接続 | [`autorag-mcp`](docs/agents/mcp-server.md) · [Glama ディレクトリ](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG) |
+| **CLI &amp; Lite** | スクリプト連携、インデックス管理、検索、重複スキャン、LTR エクスポート | [CLI リファレンス](docs/reference/cli.md) |
+| **ターミナル UI** | ターミナル上で対話的に絞り込める検索セッション | [`autorag tui`](docs/guide/installation.md) |
+| **TypeScript SDK** | アプリへの組み込みやカスタム `RetrievalMethod` の実装 | [TypeScript API](docs/reference/typescript-api.md) |
+| **メッセンジャー連携** | Telegram・Discord・WhatsApp から自分の PC を検索 | [メッセンジャーブリッジ](docs/agents/messengers.md) |
+| **デスクトップアプリ** | macOS・Windows 向けネイティブ AI ファイルマネージャー | [**dazziapp.com**](https://dazziapp.com) |
+
+[![Marker-Inc-Korea/AutoRAG MCP server](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG/badges/score.svg)](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG)
+
+---
+
+### Starred by builders from
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/stargazers/stargazer-affiliations.png" />
+    <img src="assets/stargazers/stargazer-affiliations.gif" width="840" alt="Selected companies and universities from self-reported AutoRAG stargazer affiliations on GitHub. Stars are personal." />
+  </picture>
+</p>
+
+> [!NOTE]
+> **オリジナルの Python 版 AutoRAG（RAG AutoML / パイプライン最適化ツール）をお探しですか？**
+> [`legacy/`](legacy/) で引き続きメンテナンスされています（`pip install AutoRAG`、バグ修正、PyPI リリース）。[`legacy/README.md`](legacy/README.md) をご覧ください。
+
+## ドキュメント &amp; コミュニティ
+
+- **アーキテクチャ &amp; RAG：** [仕組み](docs/contributing/architecture.md) · [インデックス](docs/indexing/overview.md) · [検索手法](docs/retrieval/overview.md) · [Jev 判断](docs/retrieval/jev.md) · [検索メモリ](docs/retrieval/memory.md) · [Learning to Rank](docs/retrieval/learning-to-rank.md) · [権限モデル](docs/agents/permissions.md)
+- **リファレンス：** [インストール](docs/guide/installation.md) · [CLI](docs/reference/cli.md) · [設定](docs/reference/configuration.md) · [MCP &amp; Lite](docs/agents/mcp-server.md) · [データソース](docs/datasources/overview.md) · [モデル](docs/guide/models.md) · [トラブルシューティング](docs/guide/troubleshooting.md)
+- **コントリビュート &amp; セキュリティ：** [CONTRIBUTING.md](CONTRIBUTING.md) · [MAINTAINERS](MAINTAINERS) · [AI_POLICY.md](AI_POLICY.md) · [SECURITY.md](SECURITY.md) · [SBOM &amp; サプライチェーン](docs/contributing/supply-chain.md) · [Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions)
+
+Built on [Pi](https://github.com/earendil-works/pi-mono), [MinSync](https://github.com/Marker-Inc-Korea/minsync), [im-not-llm](https://github.com/NomaDamas/im-not-llm), [lightfind](https://github.com/NomaDamas/lightfind), [dupey](https://github.com/NomaDamas/dupey), [kordoc](https://github.com/chrisryugj/kordoc), and more ([notices](docs/contributing/supply-chain.md#licenses-and-notices)).
+
+## ライセンス
+
+AutoRAG Agent は [Apache-2.0](LICENSE)、`legacy/` も [Apache-2.0](legacy/LICENSE) ライセンスです。サードパーティ表記：[`NOTICE`](NOTICE)。
