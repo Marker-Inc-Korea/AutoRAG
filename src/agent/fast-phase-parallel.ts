@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
-export const FAST_GREP_ALLOWED_TOOLS = new Set(["grep", "read", "find", "ls"]);
+const FAST_PHASE_PASSTHROUGH_TOOLS = new Set(["calculator", "web_search", "web_fetch", "ask_user"]);
 
 export const DEFAULT_FAST_GREP_TOOL_CAP = 5;
 
@@ -56,23 +56,7 @@ export function createFastPhaseParallelExtension(getState: () => FastPhaseParall
 		pi.on("tool_call", async (event) => {
 			const state = getState();
 			if (state === undefined) return;
-			const toolName = event.toolName;
-			if (
-				toolName === "calculator" ||
-				toolName === "web_search" ||
-				toolName === "web_fetch" ||
-				toolName === "ask_user"
-			) {
-				return;
-			}
-			if (!FAST_GREP_ALLOWED_TOOLS.has(toolName)) {
-				return {
-					block: true,
-					reason:
-						`Tool "${toolName}" is disabled during the fast pass. Use only grep/read/find/ls or answer directly; ` +
-						`the reranked MinSync + datasource baseline is running in parallel and a verification pass will run if needed.`,
-				};
-			}
+			if (FAST_PHASE_PASSTHROUGH_TOOLS.has(event.toolName)) return;
 			if (state.baselineInjected) {
 				return {
 					block: true,
@@ -105,7 +89,7 @@ export function createFastPhaseParallelExtension(getState: () => FastPhaseParall
 		pi.on("tool_result", async (event) => {
 			const state = getState();
 			if (state === undefined) return;
-			if (!FAST_GREP_ALLOWED_TOOLS.has(event.toolName)) return;
+			if (FAST_PHASE_PASSTHROUGH_TOOLS.has(event.toolName)) return;
 			state.explorationCalls += 1;
 			if (state.baselineInjected) return;
 
