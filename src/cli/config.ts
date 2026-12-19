@@ -46,6 +46,7 @@ import { wombatMirrorDir } from "../datasource/skills/wombat/index.ts";
 import { createEmbedderFromConfig } from "../embedding/index.ts";
 import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts";
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
+import type { HtMemConfig, HtMemDevice } from "../htmem/types.ts";
 import { LanguageError, type LanguageTag, normalizeLanguages } from "../language.ts";
 import type { LtrSettings } from "../ltr/manager.ts";
 import { type MessagingConfig, MessagingConfigError, normalizeMessagingConfig } from "../messaging/index.ts";
@@ -400,6 +401,7 @@ export interface CliConfig {
 	 * its holdout gate). `autoTrain` lets the agent retrain on its own once the log has grown.
 	 */
 	ltr?: LtrConfig;
+	htmem?: HtMemConfig;
 	/** Filee command line behind the `convert_files` tool. `enabled: false` removes the conversion tools. */
 	filee?: {
 		enabled?: boolean;
@@ -1401,6 +1403,7 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 		config.rankingLog = file.rankingLog;
 	}
 	if (file.ltr !== undefined) config.ltr = normalizeLtrConfig(file.ltr, "ltr");
+	if (file.htmem !== undefined) config.htmem = normalizeHtMemConfig(file.htmem, "htmem");
 	if (file.datasources !== undefined) {
 		if (typeof file.datasources !== "object" || file.datasources === null || Array.isArray(file.datasources)) {
 			throw new ConfigError("Config field 'datasources' must be an object mapping skill names to their config");
@@ -1705,6 +1708,69 @@ export function normalizeLtrConfig(raw: unknown, path: string): LtrConfig {
 			autoTrain.minNewRuns = auto.minNewRuns;
 		}
 		out.autoTrain = autoTrain;
+	}
+	return out;
+}
+
+const HTMEM_ALLOWLIST: Readonly<Record<string, true>> = {
+	enabled: true,
+	bundlePath: true,
+	binaryPath: true,
+	pythonPath: true,
+	device: true,
+	topK: true,
+	beams: true,
+	pureDocMix: true,
+};
+const HTMEM_DEVICES = new Set<HtMemDevice>(["auto", "cpu", "metal", "cuda"]);
+const HTMEM_BEAMS_PATTERN = /^\d+(,\d+)*$/u;
+
+export function normalizeHtMemConfig(raw: unknown, path: string): HtMemConfig {
+	const record = plainRecord(raw, path, HTMEM_ALLOWLIST);
+	const out: HtMemConfig = {};
+	if (record.enabled !== undefined) {
+		if (typeof record.enabled !== "boolean") throw new ConfigError(`${path}.enabled must be a boolean`);
+		out.enabled = record.enabled;
+	}
+	if (record.bundlePath !== undefined) {
+		if (typeof record.bundlePath !== "string" || record.bundlePath.trim() === "") {
+			throw new ConfigError(`${path}.bundlePath must be a non-empty string`);
+		}
+		out.bundlePath = record.bundlePath.trim();
+	}
+	if (record.binaryPath !== undefined) {
+		if (typeof record.binaryPath !== "string" || record.binaryPath.trim() === "") {
+			throw new ConfigError(`${path}.binaryPath must be a non-empty string`);
+		}
+		out.binaryPath = record.binaryPath.trim();
+	}
+	if (record.pythonPath !== undefined) {
+		if (typeof record.pythonPath !== "string" || record.pythonPath.trim() === "") {
+			throw new ConfigError(`${path}.pythonPath must be a non-empty string`);
+		}
+		out.pythonPath = record.pythonPath.trim();
+	}
+	if (record.device !== undefined) {
+		if (typeof record.device !== "string" || !HTMEM_DEVICES.has(record.device as HtMemDevice)) {
+			throw new ConfigError(`${path}.device must be one of: auto, cpu, metal, cuda`);
+		}
+		out.device = record.device as HtMemDevice;
+	}
+	if (record.topK !== undefined) {
+		if (typeof record.topK !== "number" || !Number.isInteger(record.topK) || record.topK < 1 || record.topK > 1000) {
+			throw new ConfigError(`${path}.topK must be an integer between 1 and 1000`);
+		}
+		out.topK = record.topK;
+	}
+	if (record.beams !== undefined) {
+		if (typeof record.beams !== "string" || !HTMEM_BEAMS_PATTERN.test(record.beams.trim())) {
+			throw new ConfigError(`${path}.beams must be comma-separated positive integers (e.g. "8,28")`);
+		}
+		out.beams = record.beams.trim();
+	}
+	if (record.pureDocMix !== undefined) {
+		if (typeof record.pureDocMix !== "boolean") throw new ConfigError(`${path}.pureDocMix must be a boolean`);
+		out.pureDocMix = record.pureDocMix;
 	}
 	return out;
 }
@@ -2215,6 +2281,7 @@ export function buildAgentOptions(
 				: {}),
 		};
 	}
+	if (config.htmem !== undefined) opts.htmem = config.htmem;
 	const wombatMirrors = wombatMirrorExclusions(config.datasources);
 	if (config.excludePaths !== undefined || wombatMirrors.length > 0) {
 		opts.excludePaths = [...new Set([...(config.excludePaths ?? []), ...wombatMirrors])];

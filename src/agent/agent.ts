@@ -37,6 +37,12 @@ import { type CloudFileProbe, type CloudRoot, cloudScope, defaultCloudProbe } fr
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
 import { planSourceRoots, virtualRootMatches } from "../filesystem/source-paths.ts";
 import { createFinderTagsClient, type FinderTagsProvider } from "../finder-tags/index.ts";
+import {
+	createHtMemBackedVectorMethod,
+	getHtMemStatus,
+	type HtMemConfig,
+	HtMemRetrievalMethod,
+} from "../htmem/index.ts";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
 import {
 	DEFAULT_LIGHTFIND_PREFETCH_TOP_K,
@@ -768,6 +774,7 @@ export interface AutoRAGAgentOptions {
 	workspacePath?: string;
 	tools?: AgentTool[];
 	minSync?: Omit<MinSyncVectorMethodOptions, "root">;
+	htmem?: HtMemConfig;
 	lightfind?: Omit<LightFindClientOptions, "root" | "folders"> | false;
 	/**
 	 * Internet web tools (`web_search` + `web_fetch`), ported from oh-my-pi's
@@ -1156,6 +1163,7 @@ export class AutoRAGAgent {
 	private readonly minSyncSparseMethod: MinSyncVectorMethod | undefined;
 	/** BM25 channel of the fast-answer baseline; absent when BM25 is disabled or already the primary channel. */
 	private readonly minSyncBm25Method: MinSyncVectorMethod | undefined;
+	private readonly htMemMethod: HtMemRetrievalMethod | undefined;
 	private readonly minSyncEmbedderConfig: MinSyncEmbedderConfig | undefined;
 	private readonly minSyncBinaryPath: string | undefined;
 	private readonly lightfindOptions: Omit<LightFindClientOptions, "root" | "folders"> | false | undefined;
@@ -1416,6 +1424,26 @@ export class AutoRAGAgent {
 				bm25: () => this.minSyncBm25Method,
 			}),
 		);
+		const memPath = memoryPath ?? join(resolveAutoRAGHome(), "memory.json");
+		if (options.htmem?.enabled === true) {
+			const htMemStatus = getHtMemStatus({
+				workspacePath: this.workspaceProjectRoot,
+				memoryPath: memPath,
+				embedderId: resolvedMinSyncPlan.embedder?.id,
+				config: options.htmem,
+			});
+			if (htMemStatus.readyToServe) {
+				this.htMemMethod = new HtMemRetrievalMethod({
+					workspacePath: this.workspaceProjectRoot,
+					embedderId: resolvedMinSyncPlan.embedder?.id,
+					bundlePath: htMemStatus.settings.bundlePath,
+					binaryPath: htMemStatus.settings.binaryPath,
+					device: htMemStatus.settings.device,
+					beams: htMemStatus.settings.beams,
+				});
+				this.methodRegistry.register(this.htMemMethod);
+			}
+		}
 		const registeredDatasourceIds = new Set<string>();
 		for (const skill of this.datasourceSkills) {
 			const datasourceId = skill.describe().datasourceId;
@@ -1435,7 +1463,6 @@ export class AutoRAGAgent {
 			if (lightfindClient.isSupported()) this.lightfindClient = lightfindClient;
 		}
 
-		const memPath = memoryPath ?? join(resolveAutoRAGHome(), "memory.json");
 		this.memory = new RetrievalMemory({ storagePath: memPath });
 		this.memory.load();
 		this.memoryVectorPath = memoryVectorStorePath(memPath);
@@ -1486,7 +1513,12 @@ export class AutoRAGAgent {
 
 		const versionBadge = (sourcePath: string): string => this.versionBadgeFor(sourcePath);
 		const searchMinSyncTool = createSearchMinSyncDocumentsTool(
-			() => this.remoteFilteredRetrievalMethod(this.minSyncMethod),
+			() => {
+				const baseMethod = this.remoteFilteredRetrievalMethod(this.minSyncMethod);
+				return this.htMemMethod === undefined
+					? baseMethod
+					: createHtMemBackedVectorMethod(baseMethod, this.htMemMethod);
+			},
 			(scope) => this.resolveRetrievalScope(scope),
 			this.evidenceLedger,
 			{ recordCut: this.limits.recordCut, versionBadge },

@@ -113,6 +113,7 @@ export {
 export * from "./datasource/index.ts";
 export * from "./dupey/index.ts";
 export * from "./finder-tags/index.ts";
+export * from "./htmem/index.ts";
 export * from "./lightfind/index.ts";
 export {
 	type AutoRAGMcpAskHandler,
