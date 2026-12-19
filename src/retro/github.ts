@@ -215,3 +215,87 @@ export async function publishGitHubFile(
 		isPrivate,
 	};
 }
+
+export interface GitHubAuth {
+	readonly apiBase: string;
+	readonly token: string;
+}
+
+export const GITHUB_PRIVATE_REPO_LIST_LIMIT = 100;
+
+export async function githubLogin(auth: GitHubAuth, fetchImpl: GitHubFetch = fetch): Promise<string> {
+	const user = await call(fetchImpl, `${auth.apiBase}/user`, { method: "GET", headers: headers(auth.token) }, "user");
+	if (typeof user?.login !== "string") throw new GitHubPublishError(`GitHub ${auth.apiBase}/user returned no login.`);
+	return user.login;
+}
+
+export async function listPrivateRepos(auth: GitHubAuth, fetchImpl: GitHubFetch = fetch): Promise<string[]> {
+	const url = `${auth.apiBase}/user/repos?visibility=private&affiliation=owner&sort=pushed&per_page=${GITHUB_PRIVATE_REPO_LIST_LIMIT}`;
+	const response = await fetchImpl(url, { method: "GET", headers: headers(auth.token) });
+	const text = await response.text();
+	if (!response.ok) {
+		throw new GitHubPublishError(`GitHub GET ${url} returned HTTP ${response.status}: ${bounded(text)}`);
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		throw new GitHubPublishError(`GitHub ${url} returned non-JSON: ${bounded(text)}`);
+	}
+	if (!Array.isArray(parsed)) return [];
+	return parsed.flatMap((repo) =>
+		typeof repo === "object" && repo !== null && repo.private === true && typeof repo.full_name === "string"
+			? [repo.full_name as string]
+			: [],
+	);
+}
+
+export async function createPrivateRepo(
+	auth: GitHubAuth,
+	repo: GitHubRepoRef,
+	login: string,
+	fetchImpl: GitHubFetch = fetch,
+): Promise<string> {
+	const repoName = `${repo.owner}/${repo.name}`;
+	const url = repo.owner === login ? `${auth.apiBase}/user/repos` : `${auth.apiBase}/orgs/${repo.owner}/repos`;
+	const created = await call(
+		fetchImpl,
+		url,
+		{
+			method: "POST",
+			headers: { ...headers(auth.token), "content-type": "application/json" },
+			body: JSON.stringify({
+				name: repo.name,
+				private: true,
+				auto_init: true,
+				description: "Work logs and retrospectives from autorag retro",
+			}),
+		},
+		repoName,
+	);
+	if (created?.private !== true) {
+		throw new GitHubPublishError(
+			`GitHub created ${repoName} but did not report it as private; check its visibility.`,
+		);
+	}
+	return typeof created.full_name === "string" ? created.full_name : repoName;
+}
+
+export type GitHubRepoVisibility = "private" | "public" | "missing";
+
+export async function githubRepoVisibility(
+	auth: GitHubAuth,
+	repo: GitHubRepoRef,
+	fetchImpl: GitHubFetch = fetch,
+): Promise<GitHubRepoVisibility> {
+	const repoName = `${repo.owner}/${repo.name}`;
+	const found = await call(
+		fetchImpl,
+		`${auth.apiBase}/repos/${repoName}`,
+		{ method: "GET", headers: headers(auth.token) },
+		repoName,
+		true,
+	);
+	if (found === undefined) return "missing";
+	return found.private === true ? "private" : "public";
+}

@@ -257,7 +257,8 @@ export function parseArgs(argv: readonly string[]): ParsedArgs | { error: string
 	};
 }
 
-function promptYesNo(question: string): Promise<boolean> {
+function promptYesNo(question: string, detail?: string): Promise<boolean> {
+	if (detail !== undefined) process.stderr.write(`${detail}\n`);
 	const rl = createInterface({ input: process.stdin, output: process.stdout });
 	return new Promise((resolve) => {
 		rl.question(`${question} [y/N] `, (answer) => {
@@ -265,6 +266,24 @@ function promptYesNo(question: string): Promise<boolean> {
 			resolve(/^y(es)?$/i.test(answer.trim()));
 		});
 	});
+}
+
+function promptText(question: string, placeholder?: string): Promise<string | undefined> {
+	const rl = createInterface({ input: process.stdin, output: process.stdout });
+	return new Promise((resolve) => {
+		rl.question(placeholder === undefined ? `${question}: ` : `${question} [${placeholder}]: `, (answer) => {
+			rl.close();
+			const trimmed = answer.trim();
+			resolve(trimmed === "" ? placeholder : trimmed);
+		});
+	});
+}
+
+async function promptSelect(question: string, options: readonly string[]): Promise<string | undefined> {
+	process.stdout.write(`${question}\n${options.map((option, index) => `  ${index + 1}) ${option}`).join("\n")}\n`);
+	const answer = await promptText("Number");
+	const index = answer === undefined ? Number.NaN : Number(answer) - 1;
+	return Number.isInteger(index) ? options[index] : undefined;
 }
 
 async function dispatch(command: CommandName, ctx: CommandContext): Promise<number> {
@@ -387,6 +406,8 @@ export async function main(argv: readonly string[]): Promise<number> {
 		stdout: (line: string) => process.stdout.write(`${line}\n`),
 		stderr: (line: string) => process.stderr.write(`${line}\n`),
 		promptYesNo,
+		promptSelect,
+		promptText,
 	};
 
 	try {

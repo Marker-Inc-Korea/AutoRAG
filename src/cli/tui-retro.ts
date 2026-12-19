@@ -187,11 +187,17 @@ export function createRetroCommand(options: RetroCommandOptions): ExtensionFacto
 						if (PROGRESS_LINE.test(line)) ctx.ui.setStatus(RETRO_STATUS_KEY, line);
 						else errors.push(line);
 					},
+					promptYesNo: (question, detail) => ctx.ui.confirm(question, detail ?? ""),
+					promptSelect: (question, options) => ctx.ui.select(question, [...options]),
+					promptText: (question, placeholder) => ctx.ui.input(question, placeholder),
 				};
 				const createCompleter = sessionCompleter(ctx);
 				ctx.ui.setStatus(RETRO_STATUS_KEY, "retro: starting");
 				try {
-					const code = await run(command, createCompleter === undefined ? {} : { createCompleter });
+					const code = await run(command, {
+						isInteractive: () => true,
+						...(createCompleter === undefined ? {} : { createCompleter }),
+					});
 					if (code !== 0) {
 						ctx.ui.notify(errors.join("\n") || `retro exited with code ${code}`, "error");
 						return;

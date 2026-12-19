@@ -3,9 +3,13 @@ import { ConfigError, DEFAULT_GITHUB_RETRO_FOLDER, normalizePublishConfig } from
 import {
 	buildRetroReport,
 	collectRetroEvidence,
+	createPrivateRepo,
 	GitHubPublishError,
 	type GitHubPublishRequest,
 	githubContentsPath,
+	githubLogin,
+	githubRepoVisibility,
+	listPrivateRepos,
 	parseGitHubRepo,
 	publishGitHubFile,
 	retroRepoFile,
@@ -194,5 +198,53 @@ describe("github naming", () => {
 		});
 		expect(retroRepoFile(week, "journal").path).toBe("journal/2026-11-30_weekly-retro.md");
 		expect(retroRepoFile(week, "journal").content.startsWith("# ")).toBe(true);
+	});
+});
+
+describe("GitHub account helpers", () => {
+	const auth = { apiBase: "https://api.example", token: "tok" };
+	const listUrl = "https://api.example/user/repos?visibility=private&affiliation=owner&sort=pushed&per_page=100";
+
+	it("reads the login and lists only private repositories", async () => {
+		const { fetchImpl } = fakeGitHub([
+			{ method: "GET", url: "https://api.example/user", status: 200, body: { login: "me" } },
+			{
+				method: "GET",
+				url: listUrl,
+				status: 200,
+				body: [
+					{ full_name: "me/work-log", private: true },
+					{ full_name: "me/blog", private: false },
+				],
+			},
+		]);
+		expect(await githubLogin(auth, fetchImpl)).toBe("me");
+		expect(await listPrivateRepos(auth, fetchImpl)).toEqual(["me/work-log"]);
+	});
+
+	it("creates private repositories under the user or an organization", async () => {
+		const created = { full_name: "me/retro", private: true };
+		const { calls, fetchImpl } = fakeGitHub([
+			{ method: "POST", url: "https://api.example/user/repos", status: 201, body: created },
+			{
+				method: "POST",
+				url: "https://api.example/orgs/acme/repos",
+				status: 201,
+				body: { full_name: "acme/retro", private: true },
+			},
+		]);
+		expect(await createPrivateRepo(auth, { owner: "me", name: "retro" }, "me", fetchImpl)).toBe("me/retro");
+		expect(await createPrivateRepo(auth, { owner: "acme", name: "retro" }, "me", fetchImpl)).toBe("acme/retro");
+		expect(JSON.parse(calls[0]?.body ?? "{}")).toMatchObject({ name: "retro", private: true, auto_init: true });
+	});
+
+	it("reports whether a repository is private, public, or missing", async () => {
+		const { fetchImpl } = fakeGitHub([
+			{ method: "GET", url: "https://api.example/repos/me/a", status: 200, body: { private: true } },
+			{ method: "GET", url: "https://api.example/repos/me/b", status: 200, body: { private: false } },
+		]);
+		expect(await githubRepoVisibility(auth, { owner: "me", name: "a" }, fetchImpl)).toBe("private");
+		expect(await githubRepoVisibility(auth, { owner: "me", name: "b" }, fetchImpl)).toBe("public");
+		expect(await githubRepoVisibility(auth, { owner: "me", name: "c" }, fetchImpl)).toBe("missing");
 	});
 });

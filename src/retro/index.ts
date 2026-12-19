@@ -26,6 +26,8 @@ export {
 	RETRO_GIT_KEYWORDS,
 } from "./git-topics.ts";
 export {
+	createPrivateRepo,
+	type GitHubAuth,
 	type GitHubFetch,
 	type GitHubFolderState,
 	type GitHubPreflight,
@@ -35,6 +37,9 @@ export {
 	type GitHubRepoRef,
 	type GitHubTarget,
 	githubContentsPath,
+	githubLogin,
+	githubRepoVisibility,
+	listPrivateRepos,
 	parseGitHubRepo,
 	preflightGitHub,
 	publishGitHubFile,

@@ -12,18 +12,25 @@ import { parseTimeWindow, TimeWindowError } from "../../retrieval/time-window.ts
 import {
 	buildRetroReport,
 	collectRetroEvidence,
+	createPrivateRepo,
 	DEFAULT_RETRO_PROBE_TOP_K,
 	defaultRetroProbes,
 	extractGitKeywords,
 	findGitRepos,
 	findPublishRisks,
+	type GitHubAuth,
+	type GitHubFetch,
 	type GitHubPreflight,
 	type GitHubPublishRequest,
 	type GitHubPublishResult,
+	type GitHubRepoRef,
 	type GitHubTarget,
 	gitActivity,
+	githubLogin,
+	githubRepoVisibility,
 	keywordProbes,
 	lastCompletedRange,
+	listPrivateRepos,
 	parseGitHubRepo,
 	parseRetroGranularity,
 	parseRetroLanguage,
@@ -52,9 +59,13 @@ import {
 import {
 	type CliConfig,
 	ConfigError,
+	DEFAULT_GITHUB_API_BASE,
+	DEFAULT_GITHUB_RETRO_FOLDER,
 	DEFAULT_GITHUB_TOKEN_ENV,
 	type ResolvedAgentModelDetailed,
+	readRawConfigObject,
 	resolveAgentModelDetailed,
+	writeConfigObject,
 } from "../config.ts";
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
@@ -79,6 +90,7 @@ export interface RetroDeps {
 	readonly preflightGitHub?: (target: GitHubTarget) => Promise<GitHubPreflight>;
 	readonly isInteractive?: () => boolean;
 	readonly ghAuthToken?: (hostname: string) => string | undefined;
+	readonly githubFetch?: GitHubFetch;
 	readonly gitKeywords?: (config: CliConfig, since: number, until: number) => Promise<string[]>;
 }
 
@@ -281,7 +293,8 @@ function planOutput(ctx: CommandContext, range: RetroRange): RetroOutputPlan {
 function githubOptInMessage(): string {
 	return [
 		"--publish github writes the retrospective (without the source list) to a GitHub repository, so it needs an explicit opt-in.",
-		'Add "publish": { "github": { "repo": "owner/name" } } to config.json. The token comes from',
+		"Run it in a terminal to pick one of your private repositories or create one, or",
+		'add "publish": { "github": { "repo": "owner/name" } } to config.json. The token comes from',
 		`  ${DEFAULT_GITHUB_TOKEN_ENV}, or from \`gh auth token\` when ${DEFAULT_GITHUB_TOKEN_ENV} is not set.`,
 	].join("\n");
 }
@@ -322,12 +335,84 @@ function githubToken(
 	);
 }
 
-function planPublish(
+export const NEW_REPO_CHOICE = "+ Create a new private repository";
+
+function interactivePrompts(ctx: CommandContext, deps: RetroDeps) {
+	const confirm = promptFor(ctx, deps);
+	if (confirm === undefined || ctx.promptSelect === undefined || ctx.promptText === undefined) return undefined;
+	return { select: ctx.promptSelect, input: ctx.promptText };
+}
+
+function saveRetroRepo(ctx: CommandContext, config: CliConfig, repo: string): void {
+	const hint = `add "publish": { "github": { "repo": "${repo}" } } to your config to skip this question next time`;
+	const path = config.configPath;
+	if (path === undefined) {
+		ctx.stderr(`retro: ${hint}`);
+		return;
+	}
+	try {
+		const raw = readRawConfigObject(path);
+		const publish =
+			typeof raw.publish === "object" && raw.publish !== null ? (raw.publish as Record<string, unknown>) : {};
+		const github =
+			typeof publish.github === "object" && publish.github !== null
+				? (publish.github as Record<string, unknown>)
+				: {};
+		writeConfigObject(path, { ...raw, publish: { ...publish, github: { ...github, repo } } });
+		ctx.stderr(`retro: saved publish.github.repo = ${repo} in ${path}`);
+	} catch (error) {
+		ctx.stderr(
+			`retro: could not save the repository (${error instanceof Error ? error.message : String(error)}); ${hint}`,
+		);
+	}
+}
+
+async function chooseRepo(
+	ctx: CommandContext,
+	config: CliConfig,
+	auth: GitHubAuth,
+	allowPublic: boolean,
+	deps: RetroDeps,
+): Promise<GitHubRepoRef> {
+	const prompts = interactivePrompts(ctx, deps);
+	if (prompts === undefined) throw new RetroUsageError(githubOptInMessage());
+	const fetchImpl = deps.githubFetch ?? fetch;
+	const login = await githubLogin(auth, fetchImpl);
+	const repos = await listPrivateRepos(auth, fetchImpl);
+	let chosen: string | undefined;
+	if (repos.length > 0) {
+		const pick = await prompts.select("Which private GitHub repository should keep your retrospectives?", [
+			...repos,
+			NEW_REPO_CHOICE,
+		]);
+		if (pick === undefined) throw new RetroUsageError("Not publishing: no repository was chosen.");
+		if (pick !== NEW_REPO_CHOICE) chosen = pick;
+	}
+	if (chosen === undefined) {
+		const name = (await prompts.input("Name for a new private repository (name or owner/name)", "retro"))?.trim();
+		if (name === undefined || name === "") throw new RetroUsageError("Not publishing: no repository name was given.");
+		const ref = parseGitHubRepo(name.includes("/") ? name : `${login}/${name}`);
+		if (ref === undefined) throw new RetroUsageError(`"${name}" is not a valid GitHub repository name.`);
+		const visibility = await githubRepoVisibility(auth, ref, fetchImpl);
+		if (visibility === "public" && !allowPublic) {
+			throw new RetroUsageError(`${ref.owner}/${ref.name} already exists and is public; choose another name.`);
+		}
+		chosen =
+			visibility === "missing" ? await createPrivateRepo(auth, ref, login, fetchImpl) : `${ref.owner}/${ref.name}`;
+		if (visibility === "missing") ctx.stderr(`retro: created private repository ${chosen}`);
+	}
+	const ref = parseGitHubRepo(chosen);
+	if (ref === undefined) throw new RetroUsageError(`"${chosen}" is not a valid GitHub repository name.`);
+	saveRetroRepo(ctx, config, chosen);
+	return ref;
+}
+
+async function planPublish(
 	ctx: CommandContext,
 	config: CliConfig,
 	env: NodeJS.ProcessEnv,
 	deps: RetroDeps,
-): RetroPublishPlan | undefined {
+): Promise<RetroPublishPlan | undefined> {
 	const target = ctx.flags.publish;
 	const makePublic = ctx.flags.public === true;
 	if (target === undefined) {
@@ -336,8 +421,9 @@ function planPublish(
 	}
 	if (target === "github") {
 		const github = config.publish?.github;
-		const repo = github === undefined ? undefined : parseGitHubRepo(github.repo);
-		if (github === undefined || repo === undefined) throw new RetroUsageError(githubOptInMessage());
+		if (github === undefined && interactivePrompts(ctx, deps) === undefined) {
+			throw new RetroUsageError(githubOptInMessage());
+		}
 		const confirmed = ctx.flags.yes === true;
 		if (!confirmed && promptFor(ctx, deps) === undefined) {
 			throw new RetroUsageError(
@@ -345,16 +431,25 @@ function planPublish(
 					"Pass --yes for unattended runs (automation, --json); the check for local paths and personal data still blocks the commit.",
 			);
 		}
-		const token = githubToken(env, github, deps);
+		const apiBase = github?.apiBase ?? DEFAULT_GITHUB_API_BASE;
+		const allowPublicRepo = makePublic || github?.allowPublicRepo === true;
+		const token = githubToken(
+			env,
+			{ tokenEnv: github?.tokenEnv ?? DEFAULT_GITHUB_TOKEN_ENV, apiBase, repo: github?.repo ?? "the repository" },
+			deps,
+		);
+		const repo =
+			(github === undefined ? undefined : parseGitHubRepo(github.repo)) ??
+			(await chooseRepo(ctx, config, { apiBase, token }, allowPublicRepo, deps));
 		return {
 			target,
 			confirmed,
-			apiBase: github.apiBase,
+			apiBase,
 			token,
 			repo,
-			...(github.branch === undefined ? {} : { branch: github.branch }),
-			folder: github.folder,
-			allowPublicRepo: makePublic || github.allowPublicRepo,
+			...(github?.branch === undefined ? {} : { branch: github.branch }),
+			folder: github?.folder ?? DEFAULT_GITHUB_RETRO_FOLDER,
+			allowPublicRepo,
 			overwrite: ctx.flags.force === true,
 		};
 	}
@@ -363,7 +458,10 @@ function planPublish(
 	);
 }
 
-function promptFor(ctx: CommandContext, deps: RetroDeps): ((question: string) => Promise<boolean>) | undefined {
+function promptFor(
+	ctx: CommandContext,
+	deps: RetroDeps,
+): ((question: string, detail?: string) => Promise<boolean>) | undefined {
 	const prompt = ctx.promptYesNo;
 	const interactive = (deps.isInteractive ?? (() => process.stdin.isTTY === true))();
 	return prompt === undefined || ctx.json || !interactive ? undefined : prompt;
@@ -410,17 +508,18 @@ async function confirmPublish(
 	}
 	const prompt = promptFor(ctx, deps);
 	if (prompt === undefined) throw new RetroUsageError("--publish github needs a terminal to confirm, or --yes.");
-	ctx.stderr(`retro: this is what will be committed to ${destination}`);
-	ctx.stderr("-----");
-	ctx.stderr(file.content.trimEnd());
-	ctx.stderr("-----");
-	if (findings.length > 0) {
-		ctx.stderr("retro: these lines may contain local paths or personal data:");
-		for (const line of findingLines(findings)) ctx.stderr(line);
-	}
+	const detail = [
+		`This is what will be committed to ${destination}:`,
+		"-----",
+		file.content.trimEnd(),
+		"-----",
+		...(findings.length > 0
+			? ["These lines may contain local paths or personal data:", ...findingLines(findings)]
+			: []),
+	].join("\n");
 	const question =
 		findings.length > 0 ? `Publish it to ${preflight.repo} anyway?` : `Publish it to ${preflight.repo}?`;
-	if (await prompt(question)) return true;
+	if (await prompt(question, detail)) return true;
 	ctx.stderr(
 		`retro: not published to ${preflight.repo}. To edit it first, save it to a file, change it, and run: autorag retro --publish github --publish-file FILE`,
 	);
@@ -461,7 +560,7 @@ async function runPublishFile(ctx: CommandContext, deps: RetroDeps, file: string
 		const path = resolve(ctx.cwd, file);
 		if (!existsSync(path)) throw new RetroUsageError(`--publish-file ${path} does not exist.`);
 		const source = (deps.openSource ?? defaultOpenSource)(ctx);
-		plan = planPublish(ctx, source.config, deps.env ?? process.env, deps);
+		plan = await planPublish(ctx, source.config, deps.env ?? process.env, deps);
 		if (plan === undefined) throw new RetroUsageError("--publish-file needs --publish github.");
 		repoFile = reviewedRepoFile(path, plan.folder);
 	} catch (error) {
@@ -537,7 +636,7 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 	try {
 		languageOption = parseRetroLanguage(ctx.flags.lang);
 		topics = parseRetroTopics(ctx.flags.topics);
-		publish = planPublish(ctx, source.config, deps.env ?? process.env, deps);
+		publish = await planPublish(ctx, source.config, deps.env ?? process.env, deps);
 		periods = splitRetroPeriods(range.since, range.until, granularity);
 	} catch (error) {
 		return fail(error);

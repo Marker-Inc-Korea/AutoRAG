@@ -432,6 +432,92 @@ describe("runRetro", () => {
 		expect(preflights).toHaveLength(0);
 	});
 
+	it("picks or creates a private repository when none is configured, and saves it to the config", async () => {
+		const configPath = join(root, "config.json");
+		const api = "https://api.github.com";
+		const listUrl = `${api}/user/repos?visibility=private&affiliation=owner&sort=pushed&per_page=100`;
+		const run = async (privateRepos: string[], answers: { select?: string; input?: string }, yes = false) => {
+			writeFileSync(configPath, JSON.stringify({ searchPaths: ["/docs"] }), "utf8");
+			const requests: GitHubPublishRequest[] = [];
+			const githubCalls: string[] = [];
+			const base = deps();
+			const githubFetch = async (url: string, init: RequestInit) => {
+				githubCalls.push(`${init.method ?? "GET"} ${url}`);
+				if (url === `${api}/user`) return new Response(JSON.stringify({ login: "me" }), { status: 200 });
+				if (url === listUrl) {
+					return new Response(JSON.stringify(privateRepos.map((full_name) => ({ full_name, private: true }))), {
+						status: 200,
+					});
+				}
+				if (url === `${api}/user/repos` && init.method === "POST") {
+					return new Response(JSON.stringify({ full_name: "me/retro", private: true }), { status: 201 });
+				}
+				return new Response("not found", { status: 404 });
+			};
+			const { ctx } = context({
+				since: "2026-01-01",
+				until: "2026-02-01",
+				"evidence-only": true,
+				publish: "github",
+				...(yes ? { yes: true } : {}),
+			});
+			if (!yes) {
+				ctx.promptYesNo = async () => true;
+				ctx.promptSelect = async () => answers.select;
+				ctx.promptText = async () => answers.input;
+			}
+			const code = await runRetro(ctx, {
+				...base,
+				env: { GITHUB_TOKEN: "t" },
+				isInteractive: () => !yes,
+				githubFetch,
+				openSource: (opened) => ({
+					...(base.openSource as NonNullable<RetroDeps["openSource"]>)(opened),
+					config: { workspacePath: root, configPath } as CliConfig,
+				}),
+				preflightGitHub: async (target: GitHubTarget) => ({
+					repo: `${target.repo.owner}/${target.repo.name}`,
+					branch: "main",
+					isPrivate: true,
+					folderState: "exists" as const,
+				}),
+				publishGitHub: async (request: GitHubPublishRequest) => {
+					requests.push(request);
+					return {
+						repo: `${request.repo.owner}/${request.repo.name}`,
+						branch: "main",
+						path: request.path,
+						url: "https://github.com/me",
+						created: true,
+						folderCreated: false,
+						isPrivate: true,
+					};
+				},
+			});
+			return { code, requests, githubCalls, saved: JSON.parse(readFileSync(configPath, "utf8")) };
+		};
+
+		const picked = await run(["me/work-log"], { select: "me/work-log" });
+		expect(picked.code).toBe(0);
+		expect(picked.requests[0]?.repo).toEqual({ owner: "me", name: "work-log" });
+		expect(picked.saved).toEqual({ searchPaths: ["/docs"], publish: { github: { repo: "me/work-log" } } });
+		expect(picked.githubCalls.some((call) => call.startsWith("POST"))).toBe(false);
+
+		const created = await run([], { input: "retro" });
+		expect(created.code).toBe(0);
+		expect(created.githubCalls).toContain(`POST ${api}/user/repos`);
+		expect(created.requests[0]?.repo).toEqual({ owner: "me", name: "retro" });
+		expect(created.saved.publish).toEqual({ github: { repo: "me/retro" } });
+
+		const cancelled = await run(["me/work-log"], {});
+		expect(cancelled.code).toBe(2);
+		expect(cancelled.requests).toHaveLength(0);
+
+		const unattended = await run([], {}, true);
+		expect(unattended.code).toBe(2);
+		expect(unattended.githubCalls).toHaveLength(0);
+	});
+
 	it("publishes a reviewed file as written, and the risk check blocks unattended commits", async () => {
 		const requests: GitHubPublishRequest[] = [];
 		const base = deps();

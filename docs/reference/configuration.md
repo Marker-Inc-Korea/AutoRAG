@@ -127,7 +127,7 @@ Opt-in: reranking runs only when `model` is named. A block without a model is tr
 
 ### publish
 
-Opt-in: `autorag retro --publish github` refuses to run unless `publish.github` is present, because it sends the retrospective text off the machine. Files are committed only to private repositories unless `--public` is passed or `github.allowPublicRepo` is `true`, and the committed text leaves out the source list and coverage notes.
+Opt-in: `autorag retro --publish github` sends the retrospective text off the machine, so it runs only with `publish.github` configured or in an interactive session that picks the repository. Without `publish.github.repo`, an interactive run (terminal or TUI `/retro`) lists your private repositories to pick from, or asks for a name and creates a new private repository (under your account, or an organization with `owner/name`; an existing public repository with that name is refused), then saves `publish.github.repo` in the config file so later runs do not ask. A non-interactive run without it stops. Files are committed only to private repositories unless `--public` is passed or `github.allowPublicRepo` is `true`, and the committed text leaves out the source list and coverage notes.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
