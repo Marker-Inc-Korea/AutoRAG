@@ -26,6 +26,8 @@ const RETRO_FLAGS = new Set([
 	"evidence-only",
 	"publish",
 	"public",
+	"yes",
+	"publish-file",
 	"today",
 ]);
 

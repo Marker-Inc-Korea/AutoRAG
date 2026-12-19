@@ -132,6 +132,8 @@ Opt-in: `autorag retro --publish github` refuses to run unless `publish.github` 
 
 `--publish github` first checks that the folder exists on the branch. If it does not, an interactive run asks before creating it; a non-interactive run (`--json`, automation, no terminal) stops without writing, so set `github.folder` to a folder you already use or create it on GitHub first. It refuses a public repository unless `--public` is passed or `github.allowPublicRepo` is `true`, and an existing file unless `--force` is passed.
 
+Before committing, an interactive run prints the exact text that will be committed and the lines that look like local paths (`/Users/…`, `C:\Users\…`, `~/…`, or the `files/…` mirror prefix) or personal data (resident registration, phone, card, and account numbers, email addresses, and the other patterns the relay PII masking uses), then asks for confirmation. The check reads the text, not where a record came from, so work notes stored in a private folder pass unless their text matches. Names and sensitive meaning have no fixed pattern, so the review is the final judgment. A non-interactive run needs `--yes` and stops without committing when the check finds anything. To edit before committing, save the text to a file, change it, and publish it with `--publish-file`.
+
 ### ltr
 
 Opt-in: with no `ltr` block, or `enabled` not `true`, search order is exactly what the merger and reranker produce. See [learning-to-rank.md](../retrieval/learning-to-rank.md).

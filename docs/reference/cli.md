@@ -345,8 +345,10 @@ Builds a dated retrospective timeline of `[since, until)` from what is already i
 | `--output-dir <dir>` | string | — | Write `retro-<since>_<until>.md` into the folder. If that file exists, nothing is searched and the run exits `0` as skipped |
 | `--force` | boolean | off | Overwrite an existing `--output` or `--output-dir` file |
 | `--evidence-only` | boolean | off | List dated evidence per period without calling the model |
-| `--publish github` | string | — | Also commit the retrospective to `<folder>/<since>_<short title>.md` in a GitHub repository (needs `publish.github.repo` and `GITHUB_TOKEN` or a `gh` login, asks before creating a missing folder). See [configuration](configuration.md#publish). The commit leaves out the source list and coverage notes; the local file keeps them |
+| `--publish github` | string | — | Also commit the retrospective to `<folder>/<since>_<short title>.md` in a GitHub repository (needs `publish.github.repo` and `GITHUB_TOKEN` or a `gh` login, asks before creating a missing folder). See [configuration](configuration.md#publish). The commit leaves out the source list and coverage notes; the local file keeps them. Before committing it prints the exact text, lists lines that look like local paths or personal data, and asks for confirmation |
 | `--public` | boolean | off | Allow a public GitHub repository; private only by default |
+| `--yes` | boolean | off | Commit without the review prompt, for automation and `--json`. The check for local paths and personal data still stops the commit |
+| `--publish-file <file>` | string | — | With `--publish github`: commit this Markdown file as written to `<folder>/<file name>` instead of building a new retrospective, after you have reviewed or edited it. Range flags are not needed |
 
 With `--json` the report is printed as JSON (`language`, `periods[].headline`, `periods[].story`, `periods[].highlights`, `periods[].learned`, `periods[].evidence`, `diagnostics`, `unsearched`). Exit codes: `0` success, `2` usage error or index not refreshed, `1` retrieval or model error.
 
@@ -571,7 +573,7 @@ A rule with `schedule` instead of `paths` runs on a clock rather than on file ch
     {
       "id": "daily-worklog",
       "schedule": { "every": "day", "at": "18:30" },
-      "run": ["autorag", "retro", "--today", "--output-dir", "~/Worklog", "--publish", "github"],
+      "run": ["autorag", "retro", "--today", "--output-dir", "~/Worklog", "--publish", "github", "--yes"],
       "timeoutMs": 1800000
     },
     {

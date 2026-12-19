@@ -60,6 +60,7 @@ export {
 	splitRetroPeriods,
 	todayRange,
 } from "./periods.ts";
+export { findPublishRisks, LOCAL_PATH_LABEL, type RetroPublishFinding } from "./publish-check.ts";
 export {
 	type BuildRetroReportInput,
 	buildRetroReport,

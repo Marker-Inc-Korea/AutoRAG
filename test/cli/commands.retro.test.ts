@@ -260,11 +260,15 @@ describe("runRetro", () => {
 		expect(requests[0]?.allowPublicRepo).toBe(false);
 		expect(requests[0]?.content).not.toContain("/docs/kickoff.md");
 		expect(requests[0]?.preflight).toMatchObject({ branch: "main", folderState: "missing" });
-		expect(questions).toHaveLength(1);
+		expect(questions).toHaveLength(2);
 
 		const headless = context(flags);
 		headless.ctx.promptYesNo = async () => true;
-		expect(await runRetro(headless.ctx, optedIn(false))).toBe(0);
+		expect(await runRetro(headless.ctx, optedIn(false))).toBe(2);
+		expect(requests).toHaveLength(1);
+
+		const unattended = context({ ...flags, yes: true });
+		expect(await runRetro(unattended.ctx, optedIn(false))).toBe(0);
 		expect(preflights[1]?.confirmCreateFolder).toBeUndefined();
 
 		const allowed = optedIn(false);
@@ -281,7 +285,7 @@ describe("runRetro", () => {
 				};
 			},
 		};
-		expect(await runRetro(context(flags).ctx, allowPublicDeps)).toBe(0);
+		expect(await runRetro(context({ ...flags, yes: true }).ctx, allowPublicDeps)).toBe(0);
 		expect(preflights.at(-1)?.allowPublicRepo).toBe(true);
 
 		const completerCalls: string[] = [];
@@ -294,12 +298,17 @@ describe("runRetro", () => {
 			},
 		};
 		const { "evidence-only": _evidenceOnly, ...summarizing } = flags;
-		expect(await runRetro(context(summarizing).ctx, { ...rejected, openSource: optedIn(true).openSource })).toBe(1);
+		expect(
+			await runRetro(context({ ...summarizing, yes: true }).ctx, {
+				...rejected,
+				openSource: optedIn(true).openSource,
+			}),
+		).toBe(1);
 		expect(completerCalls).toHaveLength(0);
 	});
 
 	it("falls back to the gh login token only when GITHUB_TOKEN is unset", async () => {
-		const flags = { since: "2026-01-01", until: "2026-02-01", "evidence-only": true, publish: "github" };
+		const flags = { since: "2026-01-01", until: "2026-02-01", "evidence-only": true, publish: "github", yes: true };
 		const targets: GitHubTarget[] = [];
 		const hosts: string[] = [];
 		const make = (env: NodeJS.ProcessEnv, ghToken: string | undefined) => {
@@ -354,15 +363,58 @@ describe("runRetro", () => {
 	it("reports a missing model credential before checking GitHub", async () => {
 		const preflights: GitHubTarget[] = [];
 		const base = deps();
-		const result = await runRetro(context({ since: "2026-01-01", until: "2026-02-01", publish: "github" }).ctx, {
+		const result = await runRetro(
+			context({ since: "2026-01-01", until: "2026-02-01", publish: "github", yes: true }).ctx,
+			{
+				...base,
+				env: { GITHUB_TOKEN: "t" },
+				createCompleter: async () => {
+					throw new Error("no credential");
+				},
+				preflightGitHub: async (target: GitHubTarget) => {
+					preflights.push(target);
+					return { repo: "me/notes", branch: "main", isPrivate: true, folderState: "exists" as const };
+				},
+				openSource: (ctx: CommandContext) => {
+					const opened = (base.openSource as NonNullable<RetroDeps["openSource"]>)(ctx);
+					return {
+						...opened,
+						config: {
+							...opened.config,
+							publish: normalizePublishConfig({ github: { repo: "me/notes" } }, "publish"),
+						},
+					};
+				},
+			},
+		);
+		expect(result).toBe(1);
+		expect(preflights).toHaveLength(0);
+	});
+
+	it("publishes a reviewed file as written, and the risk check blocks unattended commits", async () => {
+		const requests: GitHubPublishRequest[] = [];
+		const base = deps();
+		const publishing = {
 			...base,
 			env: { GITHUB_TOKEN: "t" },
-			createCompleter: async () => {
-				throw new Error("no credential");
-			},
-			preflightGitHub: async (target: GitHubTarget) => {
-				preflights.push(target);
-				return { repo: "me/notes", branch: "main", isPrivate: true, folderState: "exists" as const };
+			isInteractive: () => true,
+			preflightGitHub: async () => ({
+				repo: "me/notes",
+				branch: "main",
+				isPrivate: true,
+				folderState: "exists" as const,
+			}),
+			publishGitHub: async (request: GitHubPublishRequest) => {
+				requests.push(request);
+				return {
+					repo: "me/notes",
+					branch: "main",
+					path: request.path,
+					url: "https://github.com/me/notes",
+					created: true,
+					folderCreated: false,
+					isPrivate: true,
+				};
 			},
 			openSource: (ctx: CommandContext) => {
 				const opened = (base.openSource as NonNullable<RetroDeps["openSource"]>)(ctx);
@@ -374,9 +426,36 @@ describe("runRetro", () => {
 					},
 				};
 			},
-		});
-		expect(result).toBe(1);
-		expect(preflights).toHaveLength(0);
+		};
+		const clean = join(root, "reviewed.md");
+		writeFileSync(clean, "# 11월 회고\n\n발표 자료를 마무리했다.\n", "utf8");
+		const risky = join(root, "risky.md");
+		writeFileSync(risky, "# 11월 회고\n\n- files/Downloads/resume.pdf.md\n- 010-1234-5678\n", "utf8");
+
+		expect(await runRetro(context({ publish: "github", "publish-file": risky, yes: true }).ctx, publishing)).toBe(1);
+		expect(requests).toHaveLength(0);
+
+		const declined = context({ publish: "github", "publish-file": risky });
+		const questions: string[] = [];
+		declined.ctx.promptYesNo = async (question) => {
+			questions.push(question);
+			return false;
+		};
+		expect(await runRetro(declined.ctx, publishing)).toBe(0);
+		expect(questions).toHaveLength(1);
+		expect(requests).toHaveLength(0);
+
+		const approved = context({ publish: "github", "publish-file": clean });
+		approved.ctx.promptYesNo = async () => true;
+		expect(await runRetro(approved.ctx, publishing)).toBe(0);
+		expect(requests[0]?.path).toBe("회고/reviewed.md");
+		expect(requests[0]?.content).toBe(readFileSync(clean, "utf8"));
+		expect(requests[0]?.message).toBe("retro: 11월 회고");
+
+		expect(await runRetro(context({ "publish-file": clean }).ctx, publishing)).toBe(2);
+		expect(
+			await runRetro(context({ publish: "github", "publish-file": join(root, "missing.md") }).ctx, publishing),
+		).toBe(2);
 	});
 
 	it("accepts only github as a publish target and --public only with --publish", async () => {

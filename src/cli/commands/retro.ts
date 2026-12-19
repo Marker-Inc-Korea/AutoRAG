@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Api, AssistantMessage, Model, ProviderHeaders } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -14,6 +14,7 @@ import {
 	DEFAULT_RETRO_PROBE_TOP_K,
 	DEFAULT_RETRO_PROBES,
 	DEFAULT_RETRO_WORK_PROBES,
+	findPublishRisks,
 	type GitHubPreflight,
 	type GitHubPublishRequest,
 	type GitHubPublishResult,
@@ -30,7 +31,8 @@ import {
 	type RetroLanguageOption,
 	RetroPeriodError,
 	type RetroPeriodSummary,
-	type RetroReport,
+	type RetroPublishFinding,
+	type RetroRepoFile,
 	type RetroRetriever,
 	renderRetroMarkdown,
 	resolveRetroLanguage,
@@ -51,7 +53,7 @@ import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
 export const RETRO_USAGE =
-	"Usage: autorag retro (--since ISO --until ISO | --today | --last day|week|month) [--by month|week|day] [--lang auto|ko|en] [--output FILE | --output-dir DIR] [--publish github [--public]]";
+	"Usage: autorag retro (--since ISO --until ISO | --today | --last day|week|month) [--by month|week|day] [--lang auto|ko|en] [--output FILE | --output-dir DIR] [--publish github [--public] [--yes] [--publish-file FILE]]";
 
 const RETRO_SUMMARY_MAX_TOKENS = 2048;
 
@@ -74,7 +76,10 @@ export interface RetroDeps {
 
 export const RETRO_PUBLISH_TARGETS = ["github"] as const;
 
-type RetroPublishPlan = { readonly target: "github" } & Omit<GitHubPublishRequest, "path" | "content" | "message">;
+type RetroPublishPlan = { readonly target: "github"; readonly confirmed: boolean } & Omit<
+	GitHubPublishRequest,
+	"path" | "content" | "message"
+>;
 
 type RetroPublished = { readonly target: "github" } & GitHubPublishResult;
 
@@ -88,6 +93,13 @@ type RetroOutputPlan =
 	| { readonly kind: "stdout" }
 	| { readonly kind: "file"; readonly path: string }
 	| { readonly kind: "skip"; readonly path: string };
+
+class RetroPublishDeclinedError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "RetroPublishDeclinedError";
+	}
+}
 
 class RetroUsageError extends Error {
 	constructor(message: string) {
@@ -299,9 +311,17 @@ function planPublish(
 		const github = config.publish?.github;
 		const repo = github === undefined ? undefined : parseGitHubRepo(github.repo);
 		if (github === undefined || repo === undefined) throw new RetroUsageError(githubOptInMessage());
+		const confirmed = ctx.flags.yes === true;
+		if (!confirmed && promptFor(ctx, deps) === undefined) {
+			throw new RetroUsageError(
+				"--publish github shows what it will commit and asks before committing, so it needs a terminal. " +
+					"Pass --yes for unattended runs (automation, --json); the check for local paths and personal data still blocks the commit.",
+			);
+		}
 		const token = githubToken(env, github, deps);
 		return {
 			target,
+			confirmed,
 			apiBase: github.apiBase,
 			token,
 			repo,
@@ -316,39 +336,119 @@ function planPublish(
 	);
 }
 
+function promptFor(ctx: CommandContext, deps: RetroDeps): ((question: string) => Promise<boolean>) | undefined {
+	const prompt = ctx.promptYesNo;
+	const interactive = (deps.isInteractive ?? (() => process.stdin.isTTY === true))();
+	return prompt === undefined || ctx.json || !interactive ? undefined : prompt;
+}
+
 function folderConfirmer(
 	ctx: CommandContext,
 	deps: RetroDeps,
 ): ((folder: string, repo: string, branch: string) => Promise<boolean>) | undefined {
-	const prompt = ctx.promptYesNo;
-	const interactive = (deps.isInteractive ?? (() => process.stdin.isTTY === true))();
-	if (prompt === undefined || ctx.json || !interactive) return undefined;
+	const prompt = promptFor(ctx, deps);
+	if (prompt === undefined) return undefined;
 	return (folder, repo, branch) =>
 		prompt(`${repo} (${branch}) has no folder "${folder}". Create it and put the retrospective there?`);
 }
 
 function githubTarget(plan: RetroPublishPlan, ctx: CommandContext, deps: RetroDeps): GitHubTarget {
-	const { target: _target, ...request } = plan;
+	const { target: _target, confirmed: _confirmed, ...request } = plan;
 	const confirmCreateFolder = folderConfirmer(ctx, deps);
 	return { ...request, ...(confirmCreateFolder === undefined ? {} : { confirmCreateFolder }) };
 }
 
+function findingLines(findings: readonly RetroPublishFinding[]): string[] {
+	return findings.map((finding) => `  line ${finding.line}: ${finding.label}`);
+}
+
+async function confirmPublish(
+	plan: RetroPublishPlan,
+	file: RetroRepoFile,
+	findings: readonly RetroPublishFinding[],
+	preflight: GitHubPreflight,
+	ctx: CommandContext,
+	deps: RetroDeps,
+): Promise<boolean> {
+	const destination = `${preflight.repo} (${preflight.isPrivate ? "private" : "public"}) ${file.path}`;
+	if (plan.confirmed) {
+		if (findings.length === 0) return true;
+		throw new RetroPublishDeclinedError(
+			[
+				`Not publishing to ${destination}: the text may contain local paths or personal data.`,
+				...findingLines(findings),
+				"Run it in a terminal to review and decide, or remove these lines and publish the file with --publish-file.",
+			].join("\n"),
+		);
+	}
+	const prompt = promptFor(ctx, deps);
+	if (prompt === undefined) throw new RetroUsageError("--publish github needs a terminal to confirm, or --yes.");
+	ctx.stderr(`retro: this is what will be committed to ${destination}`);
+	ctx.stderr("-----");
+	ctx.stderr(file.content.trimEnd());
+	ctx.stderr("-----");
+	if (findings.length > 0) {
+		ctx.stderr("retro: these lines may contain local paths or personal data:");
+		for (const line of findingLines(findings)) ctx.stderr(line);
+	}
+	const question =
+		findings.length > 0 ? `Publish it to ${preflight.repo} anyway?` : `Publish it to ${preflight.repo}?`;
+	if (await prompt(question)) return true;
+	ctx.stderr(
+		`retro: not published to ${preflight.repo}. To edit it first, save it to a file, change it, and run: autorag retro --publish github --publish-file FILE`,
+	);
+	return false;
+}
+
 async function runPublish(
 	plan: RetroPublishPlan,
-	report: RetroReport,
+	file: RetroRepoFile,
 	ctx: CommandContext,
 	deps: RetroDeps,
 	preflight: GitHubPreflight | undefined,
-): Promise<RetroPublished> {
+): Promise<RetroPublished | undefined> {
 	const request = githubTarget(plan, ctx, deps);
+	const checked = preflight ?? (await (deps.preflightGitHub ?? preflightGitHub)(request));
+	if (!(await confirmPublish(plan, file, findPublishRisks(file.content), checked, ctx, deps))) return undefined;
 	return {
 		target: plan.target,
-		...(await (deps.publishGitHub ?? publishGitHubFile)({
-			...request,
-			...retroRepoFile(report, request.folder),
-			...(preflight === undefined ? {} : { preflight }),
-		})),
+		...(await (deps.publishGitHub ?? publishGitHubFile)({ ...request, ...file, preflight: checked })),
 	};
+}
+
+function reviewedRepoFile(path: string, folder: string): RetroRepoFile {
+	const content = readFileSync(path, "utf8");
+	const heading = /^#\s+(.+)$/mu.exec(content)?.[1]?.trim();
+	const name = basename(path);
+	return { path: `${folder}/${name}`, content, message: `retro: ${heading ?? name}` };
+}
+
+async function runPublishFile(ctx: CommandContext, deps: RetroDeps, file: string): Promise<number> {
+	const fail = (error: unknown): number => {
+		ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
+		return isUsageError(error) ? 2 : 1;
+	};
+	let plan: RetroPublishPlan | undefined;
+	let repoFile: RetroRepoFile;
+	try {
+		const path = resolve(ctx.cwd, file);
+		if (!existsSync(path)) throw new RetroUsageError(`--publish-file ${path} does not exist.`);
+		const source = (deps.openSource ?? defaultOpenSource)(ctx);
+		plan = planPublish(ctx, source.config, deps.env ?? process.env, deps);
+		if (plan === undefined) throw new RetroUsageError("--publish-file needs --publish github.");
+		repoFile = reviewedRepoFile(path, plan.folder);
+	} catch (error) {
+		return fail(error);
+	}
+	try {
+		const published = await runPublish(plan, repoFile, ctx, deps, undefined);
+		if (ctx.json)
+			ctx.stdout(JSON.stringify({ ok: true, ...(published === undefined ? {} : { published }) }, null, 2));
+		else if (published !== undefined) ctx.stdout(publishedLine(published));
+		return 0;
+	} catch (error) {
+		return fail(error);
+	}
 }
 
 function publishedLine(published: RetroPublished): string {
@@ -366,6 +466,8 @@ function isUsageError(error: unknown): boolean {
 }
 
 export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promise<number> {
+	const publishFile = stringFlag(ctx.flags["publish-file"]);
+	if (publishFile !== undefined) return runPublishFile(ctx, deps, publishFile);
 	const fail = (error: unknown): number => {
 		ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
 		return isUsageError(error) ? 2 : 1;
@@ -476,7 +578,7 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 		let published: RetroPublished | undefined;
 		if (publish !== undefined) {
 			progress(`retro: publishing to ${publish.target}`);
-			published = await runPublish(publish, report, ctx, deps, preflight);
+			published = await runPublish(publish, retroRepoFile(report, publish.folder), ctx, deps, preflight);
 		}
 		if (ctx.json) {
 			ctx.stdout(

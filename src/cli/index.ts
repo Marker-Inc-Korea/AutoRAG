@@ -98,6 +98,7 @@ const VALUE_FLAGS = new Set([
 	"output-dir",
 	"lang",
 	"publish",
+	"publish-file",
 	"tier",
 ]);
 

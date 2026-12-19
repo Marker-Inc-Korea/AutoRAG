@@ -256,6 +256,8 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"                        (default folder 회고); needs publish.github.repo and GITHUB_TOKEN or",
 		"                        a gh login. The commit leaves out the source list and coverage notes",
 		"  --public              Allow a public GitHub repository (default private only)",
+		"  --yes                 Publish without the review prompt (automation); the privacy check still blocks",
+		"  --publish-file <file> Publish this reviewed Markdown file as written instead of a new retrospective",
 	]),
 	connect: usage([
 		"autorag connect - connect a service so the agent can act on it",
