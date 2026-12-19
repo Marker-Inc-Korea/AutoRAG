@@ -245,7 +245,7 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"  --last <day|week|month>  Yesterday, the last completed Monday-start week, or calendar month",
 		"  --by <month|week|day> Period size (default month, or the --last/--today unit)",
 		"  --lang <auto|ko|en>   Report language (default auto: follows the evidence)",
-		"  --query <text>        Topic probe; repeat to replace the default probes (work topics for --by day)",
+		"  --query <text>        Topic probe; repeat to replace the default work-topic probes",
 		"  --top-k <n>           Results per probe and period (default 20)",
 		"  --scope <scope>       Narrow retrieval to a scope",
 		"  --output <file>       Write the Markdown to a file instead of stdout",

@@ -7,12 +7,7 @@ import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { type CliConfig, normalizePublishConfig } from "../../src/cli/config.ts";
 import { parseArgs } from "../../src/cli/index.ts";
 import type { RetrievalOptions } from "../../src/retrieval/types.ts";
-import {
-	DEFAULT_RETRO_PROBES,
-	DEFAULT_RETRO_WORK_PROBES,
-	type GitHubPublishRequest,
-	type GitHubTarget,
-} from "../../src/retro/index.ts";
+import { DEFAULT_RETRO_PROBES, type GitHubPublishRequest, type GitHubTarget } from "../../src/retro/index.ts";
 
 let root: string;
 
@@ -131,13 +126,13 @@ describe("runRetro", () => {
 		expect(await runRetro(ctx, deps({ isIndexReady: () => false }))).toBe(2);
 	});
 
-	it("defaults to work probes for day periods and everyday probes for longer periods", async () => {
+	it("defaults to the work probes for day and month periods", async () => {
 		const now = () => local(2026, 1, 10) + 18 * 3_600_000;
 		const daily: string[] = [];
 		expect(
 			await runRetro(context({ last: "day", "evidence-only": true }).ctx, { ...deps({ queries: daily }), now }),
 		).toBe(0);
-		expect(daily).toEqual([...DEFAULT_RETRO_WORK_PROBES]);
+		expect(daily).toEqual([...DEFAULT_RETRO_PROBES]);
 
 		const monthly: string[] = [];
 		expect(

@@ -13,7 +13,6 @@ import {
 	collectRetroEvidence,
 	DEFAULT_RETRO_PROBE_TOP_K,
 	DEFAULT_RETRO_PROBES,
-	DEFAULT_RETRO_WORK_PROBES,
 	findPublishRisks,
 	type GitHubPreflight,
 	type GitHubPublishRequest,
@@ -225,11 +224,10 @@ function parseProbeTopK(value: string | boolean | undefined): number {
 	return parsed;
 }
 
-function parseProbes(ctx: CommandContext, granularity: RetroGranularity): readonly string[] {
+function parseProbes(ctx: CommandContext): readonly string[] {
 	const raw = ctx.repeatedFlags?.query ?? (typeof ctx.flags.query === "string" ? [ctx.flags.query] : []);
 	const probes = raw.map((probe) => probe.trim()).filter((probe) => probe.length > 0);
-	if (probes.length > 0) return probes;
-	return granularity === "day" ? DEFAULT_RETRO_WORK_PROBES : DEFAULT_RETRO_PROBES;
+	return probes.length > 0 ? probes : DEFAULT_RETRO_PROBES;
 }
 
 function planOutput(ctx: CommandContext, range: RetroRange): RetroOutputPlan {
@@ -520,7 +518,7 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 	}
 
 	const evidenceOnly = ctx.flags["evidence-only"] === true;
-	const probes = parseProbes(ctx, granularity);
+	const probes = parseProbes(ctx);
 	const progress = (line: string) => {
 		if (!ctx.json) ctx.stderr(line);
 	};

@@ -9,19 +9,6 @@ import type {
 import type { RetroPeriod } from "./periods.ts";
 
 export const DEFAULT_RETRO_PROBES: readonly string[] = [
-	"회의 미팅 meeting",
-	"프로젝트 작업 project work",
-	"여행 trip travel",
-	"약속 일정 plan schedule",
-	"공부 배운 것 study learned",
-	"구매 주문 order purchase",
-	"생일 축하 celebration",
-	"문제 이슈 problem issue",
-	"결정 decision",
-	"사진 photo",
-];
-
-export const DEFAULT_RETRO_WORK_PROBES: readonly string[] = [
 	"회의 미팅 스크럼 meeting standup",
 	"고객 고객사 요청 client customer request",
 	"작업 개발 구현 task implementation",
