@@ -17,7 +17,7 @@ const ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 const manageWombatSchema = Type.Object({
 	action: Type.Union([Type.Literal("status"), Type.Literal("update")], {
 		description:
-			"status: inspect configured wombat (AI coding-agent sessions) datasource settings, which coding agents are currently tracked, custom source roots, and which of the 20 supported coding agents are detected locally on this machine. update: configure or add/remove tracked coding agents, custom session source paths, or subagent/ephemeral inclusion for wombat.",
+			"status: inspect configured wombat (AI coding-agent sessions) datasource settings, which coding agents are currently tracked, custom source roots, and which supported coding agents are detected locally on this machine. update: configure or add/remove tracked coding agents, custom session source paths, or subagent/ephemeral inclusion for wombat.",
 	}),
 	alias: Type.Optional(
 		Type.String({
@@ -33,13 +33,13 @@ const manageWombatSchema = Type.Object({
 	add_agents: Type.Optional(
 		Type.Array(Type.String(), {
 			description:
-				"update: coding agent ids or names to add to the tracked list (e.g. `claude-code`, `codex`, `opencode`, `pi`, `omp`, `gemini`, `aider`, `copilot`, `kiro`, `droid`, `goose`, `vibe`, `hermes`, `aside`, `codebuddy`, `iflow`, `continue`, `crush`, `qwen`, `kilo`).",
+				"update: coding agent ids or names to add to the tracked list (e.g. `claude-code`, `codex`, `antigravity`, `opencode`, `pi`, `omp`, `gemini`, `aider`, `copilot`, `kiro`, `droid`, `goose`, `vibe`, `hermes`, `aside`, `codebuddy`, `iflow`, `continue`, `crush`, `qwen`, `kilo`).",
 		}),
 	),
 	remove_agents: Type.Optional(
 		Type.Array(Type.String(), {
 			description:
-				"update: coding agent ids or names to remove from the tracked list. If currently tracking all 20 agents, removing one switches to the remaining 19 agents.",
+				"update: coding agent ids or names to remove from the tracked list. If currently tracking all supported agents, removing one switches to the remaining agents.",
 		}),
 	),
 	set_agents: Type.Optional(
@@ -51,7 +51,7 @@ const manageWombatSchema = Type.Object({
 	track_all_agents: Type.Optional(
 		Type.Boolean({
 			description:
-				"update: set `true` to remove any `agents` restriction so wombat tracks all 20 supported coding agents installed on this computer.",
+				"update: set `true` to remove any `agents` restriction so wombat tracks all supported coding agents installed on this computer.",
 		}),
 	),
 	add_sources: Type.Optional(
@@ -564,7 +564,7 @@ export function createManageWombatTool(
 		name: MANAGE_WOMBAT_TOOL_NAME,
 		label: "Manage Wombat Coding Agents",
 		description:
-			"Inspect or configure wombat (AI coding-agent session tracking): check which coding agents are tracked and detected on this computer, add or remove tracked coding agent types (claude-code, codex, opencode, pi, omp, gemini, aider, copilot, kiro, droid, goose, vibe, hermes, aside, codebuddy, iflow, continue, crush, qwen, kilo), reset to track all agents, configure custom session source paths per agent, or toggle subagent/ephemeral session inclusion. Never modify wombat settings without being asked.",
+			"Inspect or configure wombat (AI coding-agent session tracking): check which coding agents are tracked and detected on this computer, add or remove tracked coding agent types (claude-code, codex, antigravity, opencode, pi, omp, gemini, aider, copilot, kiro, droid, goose, vibe, hermes, aside, codebuddy, iflow, continue, crush, qwen, kilo), reset to track all agents, configure custom session source paths per agent, or toggle subagent/ephemeral session inclusion. Never modify wombat settings without being asked.",
 		parameters: manageWombatSchema,
 		async execute(_toolCallId, params): Promise<AgentToolResult<ManageWombatDetails>> {
 			const connections = host.list();

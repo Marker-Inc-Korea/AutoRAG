@@ -45,6 +45,9 @@ describe("wombat agent catalog and local detection", () => {
 		expect(normalizeWombatAgentId("github-copilot")).toBe("copilot");
 		expect(normalizeWombatAgentId("factory-droid")).toBe("droid");
 		expect(normalizeWombatAgentId("kilocode")).toBe("kilo");
+		expect(normalizeWombatAgentId("agy")).toBe("antigravity");
+		expect(normalizeWombatAgentId("google-antigravity")).toBe("antigravity");
+		expect(normalizeWombatAgentId("antigravity-cli")).toBe("antigravity");
 		expect(normalizeWombatAgentId("unknown-agent")).toBeUndefined();
 	});
 
@@ -54,6 +57,8 @@ describe("wombat agent catalog and local detection", () => {
 		mkdirSync(join(home, ".claude", "projects"), { recursive: true });
 		mkdirSync(join(customCodex, "sessions"), { recursive: true });
 		mkdirSync(join(home, ".pi", "agent", "sessions"), { recursive: true });
+		mkdirSync(join(home, ".gemini", "antigravity"), { recursive: true });
+		mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
 
 		const detected = detectLocalWombatAgents({ HOME: home, CODEX_HOME: customCodex });
 		const byId = new Map(detected.map((entry) => [entry.id, entry]));
@@ -63,7 +68,12 @@ describe("wombat agent catalog and local detection", () => {
 		expect(byId.get("codex")?.detected).toBe(true);
 		expect(byId.get("codex")?.detectedPaths).toEqual([join(customCodex, "sessions")]);
 		expect(byId.get("pi")?.detected).toBe(true);
-		expect(byId.get("gemini")?.detected).toBe(false);
+		expect(byId.get("antigravity")?.detected).toBe(true);
+		expect(byId.get("antigravity")?.detectedPaths).toEqual([
+			join(home, ".gemini", "antigravity"),
+			join(home, ".gemini", "antigravity-cli"),
+		]);
+		expect(byId.get("gemini")?.detected).toBe(true);
 		expect(byId.get("aider")?.requiresCustomPath).toBe(true);
 	});
 });

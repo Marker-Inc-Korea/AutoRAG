@@ -39,6 +39,11 @@ export const WOMBAT_AGENT_SPECS: readonly WombatAgentSpec[] = [
 	{ id: "qwen", label: "Qwen Code", aliases: ["qwen", "qwen-code", "qwen_code"] },
 	{ id: "kilo", label: "Kilo Code", aliases: ["kilo", "kilocode", "kilo-code"] },
 	{ id: "gemini", label: "Gemini CLI", aliases: ["gemini", "gemini-cli", "gemini_cli"] },
+	{
+		id: "antigravity",
+		label: "Antigravity",
+		aliases: ["antigravity", "agy", "google-antigravity", "antigravity-cli", "antigravity_cli"],
+	},
 ];
 
 export const WOMBAT_AGENTS: readonly string[] = WOMBAT_AGENT_SPECS.map((spec) => spec.id);
@@ -133,6 +138,11 @@ export function defaultWombatAgentCandidatePaths(
 		case "gemini": {
 			const base = nonEmptyEnv(env, "GEMINI_CLI_HOME") ?? home;
 			return [join(base, ".gemini")];
+		}
+		case "antigravity": {
+			const explicit = nonEmptyEnv(env, "ANTIGRAVITY_HOME");
+			if (explicit !== undefined) return [explicit];
+			return [join(home, ".gemini", "antigravity"), join(home, ".gemini", "antigravity-cli")];
 		}
 		default:
 			return [];
