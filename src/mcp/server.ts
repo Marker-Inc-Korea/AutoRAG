@@ -16,6 +16,7 @@ import {
 import type { SearchDocumentsResponse } from "../agent/search-documents.ts";
 import { evidenceFor } from "../cli/commands/evidence.ts";
 import { validateReport } from "../cli/commands/report.ts";
+import { refreshOk } from "../cli/output.ts";
 import type { ConvertAndRelateResult } from "../convert/index.ts";
 import type { AutoRAGLite } from "../core.ts";
 import { datasourceSearchToolName } from "../datasource/tool-naming.ts";
@@ -1022,6 +1023,20 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						...(stage1Only === true ? { stage1Only: true } : {}),
 					};
 					const result = await lite.refresh(force === true, Object.keys(opts).length === 0 ? undefined : opts);
+					if (!refreshOk(result)) {
+						const failedSource = result.datasources?.find((source) => !source.ok);
+						const message =
+							result.diagnostics?.find((entry) => entry.severity === "error")?.message ??
+							(result.minsync?.ok === false ? result.minsync.reason : undefined) ??
+							failedSource?.message ??
+							failedSource?.error ??
+							failedSource?.diagnostics?.[0]?.message ??
+							(result.lightfind?.ok === false && result.lightfind.reason !== "binary-missing"
+								? result.lightfind.message
+								: undefined) ??
+							"An index failed to refresh. See the component results for details.";
+						return toolError("refresh-failed", message, { ...result, retryable: true });
+					}
 					return jsonResult({ ok: true, ...result });
 				} catch (error) {
 					return toolError("refresh-failed", error instanceof Error ? error.message : String(error), {

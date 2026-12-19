@@ -50,7 +50,7 @@ function fixture(ready = true) {
 		unsearched: [] as object[],
 	};
 	const search = vi.fn(async () => retrieved);
-	const refresh = vi.fn(async () => {
+	const refresh = vi.fn(async (): Promise<object> => {
 		markReady(root);
 		state.stale = false;
 		return { parsed: { ok: true } };
@@ -290,6 +290,31 @@ describe("MCP Client contract boundaries", () => {
 			expect(payload(recovered)).toMatchObject({ ok: true, results: [] });
 		},
 	);
+
+	it.each([
+		{ minsync: { ok: false, synced: 0, reason: "check-failed: preflight unhealthy" } },
+		{ datasources: [{ skill: "rss", instanceId: "news", ok: false, diagnostics: [] }] },
+		{ lightfind: { ok: false, reason: "index-failed", message: "exit 2" } },
+		{ diagnostics: [{ code: "mirror-write-failed", severity: "error", message: "ENOSPC" }] },
+	])("reports a failed refresh result and keeps its details: %j", async (failure) => {
+		const f = fixture();
+		const result = { scanned: 3, written: 2, deleted: 0, skipped: 1, diagnostics: [], ...failure };
+		f.refresh.mockResolvedValueOnce(result);
+		const client = await connect(f.lite);
+		const failed = await client.callTool({ name: "autorag.refresh", arguments: {} });
+		expect(payload(failed)).toMatchObject({ ...result, ok: false, errorCode: "refresh-failed" });
+		expect(failed.isError).toBe(true);
+	});
+
+	it("allows an optional missing lightfind binary when the rest of the refresh succeeds", async () => {
+		const f = fixture();
+		const lightfind = { ok: false, reason: "binary-missing" };
+		f.refresh.mockResolvedValueOnce({ minsync: { ok: true, synced: 1 }, lightfind, diagnostics: [] });
+		const client = await connect(f.lite);
+		const refreshed = await client.callTool({ name: "autorag.refresh", arguments: {} });
+		expect(refreshed.isError).not.toBe(true);
+		expect(payload(refreshed)).toMatchObject({ ok: true, lightfind });
+	});
 
 	it("reports refresh failures without destroying the session", async () => {
 		const f = fixture();
