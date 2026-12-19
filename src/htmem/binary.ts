@@ -5,7 +5,7 @@ import { pathEnvValue } from "../process/path-env.ts";
 export const HTMEM_BINARY_ENV = "HT_MEM_BIN";
 
 export const HTMEM_INSTALL_HINT =
-	"Install the standalone `ht-mem` binary from the `ht-mem-cli` crate (e.g. `cargo install --git https://github.com/vkehfdl1/ht-mem ht-mem-cli --features accelerate,metal` or set HT_MEM_BIN / htmem.binaryPath).";
+	"Install the standalone `ht-mem` binary from crates.io (`cargo install ht-mem-cli --features accelerate,metal` or set HT_MEM_BIN / htmem.binaryPath).";
 
 export class HtMemBinaryMissingError extends Error {
 	readonly code = "htmem-binary-missing";

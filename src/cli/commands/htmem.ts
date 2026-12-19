@@ -101,12 +101,31 @@ export async function runHtMem(ctx: CommandContext): Promise<number> {
 				}
 				const device = (deviceFlag as HtMemDevice | undefined) ?? "cpu";
 				const epochsFlag = flagString(ctx.flags.epochs);
-				const epochs = epochsFlag === undefined ? 10 : Number(epochsFlag);
+				const epochs = epochsFlag === undefined ? 8 : Number(epochsFlag);
 				if (!Number.isInteger(epochs) || epochs < 1) return usageError(ctx, "--epochs must be a positive integer");
 				const minQueriesFlag = flagString(ctx.flags["min-queries"]);
 				const minQueries = minQueriesFlag === undefined ? 12 : Number(minQueriesFlag);
 				if (!Number.isInteger(minQueries) || minQueries < 1) {
 					return usageError(ctx, "--min-queries must be a positive integer");
+				}
+				const trainerFlag = flagString(ctx.flags.trainer);
+				if (trainerFlag !== undefined && trainerFlag !== "query_lora" && trainerFlag !== "polytree") {
+					return usageError(ctx, "--trainer must be one of query_lora, polytree");
+				}
+				const negativeStrategyFlag = flagString(ctx.flags["negative-strategy"]);
+				const validStrategies = new Set([
+					"mix_4qhard_4kmeans",
+					"mix_4nv_4kmeans",
+					"nv_margin",
+					"query_hard",
+					"doc_kmeans",
+					"random",
+				]);
+				if (negativeStrategyFlag !== undefined && !validStrategies.has(negativeStrategyFlag)) {
+					return usageError(
+						ctx,
+						"--negative-strategy must be one of mix_4qhard_4kmeans, mix_4nv_4kmeans, nv_margin, query_hard, doc_kmeans, random",
+					);
 				}
 				const result = await trainHtMemBundle({
 					workspacePath: config.workspacePath,
@@ -119,6 +138,15 @@ export async function runHtMem(ctx: CommandContext): Promise<number> {
 					epochs,
 					minQueries,
 					pureDocMix: settings.pureDocMix,
+					trainer: trainerFlag as "query_lora" | "polytree" | undefined,
+					negativeStrategy: negativeStrategyFlag as
+						| "mix_4qhard_4kmeans"
+						| "mix_4nv_4kmeans"
+						| "nv_margin"
+						| "query_hard"
+						| "doc_kmeans"
+						| "random"
+						| undefined,
 					coldOnly: ctx.flags["cold-only"] === true,
 				});
 				if (ctx.flags.enable === true && config.configPath !== undefined) {

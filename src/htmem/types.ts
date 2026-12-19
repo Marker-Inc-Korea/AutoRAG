@@ -152,6 +152,16 @@ export interface HtMemTrainOptions {
 	readonly minQueries?: number;
 	readonly minLabel?: number;
 	readonly pureDocMix?: boolean;
+	readonly trainer?: "query_lora" | "polytree";
+	readonly negativeStrategy?:
+		| "mix_4qhard_4kmeans"
+		| "mix_4nv_4kmeans"
+		| "nv_margin"
+		| "query_hard"
+		| "doc_kmeans"
+		| "random";
+	readonly loraTopLayers?: number;
+	readonly valGateMinGain?: number;
 	readonly coldOnly?: boolean;
 	readonly timeoutMs?: number;
 	readonly signal?: AbortSignal;
@@ -168,6 +178,8 @@ export interface HtMemTrainResult {
 	readonly hasSparse: boolean;
 	readonly nQueriesMatched: number;
 	readonly selectedMode: string;
+	readonly trainer?: string;
+	readonly negativeStrategy?: string;
 	readonly valNdcgCold?: number;
 	readonly valNdcgTrained?: number;
 	readonly elapsedSeconds: number;

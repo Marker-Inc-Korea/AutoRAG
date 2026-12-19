@@ -111,9 +111,17 @@ export async function trainHtMemBundle(options: HtMemTrainOptions): Promise<HtMe
 		"--device",
 		options.device ?? "cpu",
 		"--epochs",
-		String(options.epochs ?? 10),
+		String(options.epochs ?? 8),
 		"--min-queries",
 		String(options.minQueries ?? 12),
+		"--trainer",
+		options.trainer ?? "query_lora",
+		"--negative-strategy",
+		options.negativeStrategy ?? "mix_4qhard_4kmeans",
+		"--lora-top-layers",
+		String(options.loraTopLayers ?? 9),
+		"--val-gate-min-gain",
+		String(options.valGateMinGain ?? 0.002),
 	];
 	if (trainingJsonlPath !== undefined) {
 		args.push("--training-jsonl", trainingJsonlPath);
@@ -145,6 +153,8 @@ export async function trainHtMemBundle(options: HtMemTrainOptions): Promise<HtMe
 		hasSparse: Boolean(payload.has_sparse),
 		nQueriesMatched: Number(payload.n_queries_matched ?? 0),
 		selectedMode: String(payload.selected_mode ?? "cold"),
+		...(typeof payload.trainer === "string" ? { trainer: payload.trainer } : {}),
+		...(typeof payload.negative_strategy === "string" ? { negativeStrategy: payload.negative_strategy } : {}),
 		...(typeof payload.val_ndcg_cold === "number" ? { valNdcgCold: payload.val_ndcg_cold } : {}),
 		...(typeof payload.val_ndcg_trained === "number" ? { valNdcgTrained: payload.val_ndcg_trained } : {}),
 		elapsedSeconds: Number(payload.elapsed_s ?? 0),
