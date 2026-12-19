@@ -121,7 +121,13 @@ import { resultContextSuffix } from "../retrieval/chunk-location.ts";
 import { RetrievalEngine } from "../retrieval/engine.ts";
 import { type RecordCut, type RecordCutOptions, recordCutFromOptions } from "../retrieval/record-cut.ts";
 import { RetrievalMethodRegistry } from "../retrieval/registry.ts";
-import { createReranker, DEFAULT_RERANK_TOP_N, type Reranker, rerankCandidates } from "../retrieval/rerank.ts";
+import {
+	createReranker,
+	DECISION_RERANK_PROVIDER,
+	DEFAULT_RERANK_TOP_N,
+	type Reranker,
+	rerankCandidates,
+} from "../retrieval/rerank.ts";
 import {
 	buildRetrievalScopeBindings,
 	normalizeVirtualPath,
@@ -1303,15 +1309,14 @@ export class AutoRAGAgent {
 		this.datasourceVirtualScopePrefixes = this.datasourceSkills.map((skill) =>
 			normalizeVirtualPath(`/${skill.describe().name}`),
 		);
-		// Reranking is opt-in: it runs only when a rerank model is named. A block without one is a leftover of the
-		// old default, so it is treated as off and reported once instead of silently changing behavior.
 		const rerankBlock = options.rerank === false ? undefined : options.rerank;
+		const rerankUsesDecisionModel = rerankBlock?.provider === DECISION_RERANK_PROVIDER;
 		const rerankNamesModel = rerankBlock?.model !== undefined && rerankBlock.model.trim() !== "";
 		const rerankOptions: RerankAgentOptions | false =
-			rerankBlock !== undefined && rerankNamesModel ? rerankBlock : false;
+			rerankBlock !== undefined && (rerankUsesDecisionModel || rerankNamesModel) ? rerankBlock : false;
 		this.startupDiagnostics = [
 			...(options.startupDiagnostics ?? []),
-			...(rerankBlock !== undefined && !rerankNamesModel
+			...(rerankBlock !== undefined && !rerankUsesDecisionModel && !rerankNamesModel
 				? [
 						{
 							code: "rerank-disabled" as const,
@@ -1372,8 +1377,18 @@ export class AutoRAGAgent {
 		this.lightfindOptions = options.lightfind;
 		this.limits = resolveRetrievalLimits(options.limits, rerankOptions !== false);
 		this.refreshLimits = validateRefreshLimits(options.refresh);
+		const configuredDecisionModel =
+			options.jev?.model ?? (typeof options.jev?.backend === "string" ? options.jev.backend : undefined);
 		this.reranker = createReranker(
-			rerankOptions === false ? false : { ...rerankOptions, agentDir: options.piAgentDir },
+			rerankOptions === false
+				? false
+				: rerankOptions.provider === DECISION_RERANK_PROVIDER
+					? {
+							...rerankOptions,
+							judge: (state, questions) => this.jevJudge(state, questions),
+							...(configuredDecisionModel !== undefined ? { decisionModel: configuredDecisionModel } : {}),
+						}
+					: { ...rerankOptions, agentDir: options.piAgentDir },
 		);
 		this.rerankTopN = rerankOptions === false ? undefined : (rerankOptions.topN ?? DEFAULT_RERANK_TOP_N);
 
