@@ -15,7 +15,7 @@ import {
 	type ConnectorSkillDefinition,
 	type ConnectorSkillOptions,
 } from "./connector-skill.ts";
-import { datasourceSourcePath, matchesDatasourceScope } from "./scope.ts";
+import { datasourceChunkFilter, datasourceSourcePath } from "./scope.ts";
 import type { DatasourceIndexOptions, DatasourceIndexResult } from "./types.ts";
 
 export interface ConnectorSemanticSyncOk {
@@ -208,6 +208,7 @@ export class ConnectorSemanticMethod implements RetrievalMethod {
 		const trimmed = query.trim();
 		if (trimmed.length === 0) return [];
 		const topK = options.topK ?? DEFAULT_TOP_K;
+		if (topK <= 0) return [];
 		let queryVector: readonly number[] | undefined;
 		try {
 			queryVector = (await this.options.embedder.embed([trimmed], { role: "query" }))[0];
@@ -215,16 +216,18 @@ export class ConnectorSemanticMethod implements RetrievalMethod {
 			return [];
 		}
 		if (queryVector === undefined) return [];
-		const byChunkId = new Map(this.options.store.chunks().map((chunk) => [chunk.chunkId, chunk]));
-		const hits = this.options.index.searchByVector(queryVector, Math.max(topK * 3, topK), byChunkId);
-		if (hits.length === 0) return [];
 		const { skillName, instanceId } = this.options;
+		const acceptChunk = datasourceChunkFilter(skillName, instanceId, options.scope);
+		const byChunkId = new Map<string, StoredChunk>();
+		for (const chunk of this.options.store.chunks()) {
+			if (acceptChunk(chunk.chunkId)) byChunkId.set(chunk.chunkId, chunk);
+		}
+		const hits = this.options.index.searchByVector(queryVector, topK, byChunkId);
 		const mapped: RetrievalResult[] = [];
 		for (const { chunkId, score } of hits) {
 			const chunk = byChunkId.get(chunkId);
 			if (chunk === undefined) continue;
 			const source = datasourceSourcePath(skillName, instanceId, chunk.chunkId);
-			if (!matchesDatasourceScope(source, options.scope)) continue;
 			mapped.push({
 				id: `${skillName}:${instanceId}:${chunk.chunkId}`,
 				content: chunk.content,
@@ -241,7 +244,6 @@ export class ConnectorSemanticMethod implements RetrievalMethod {
 					...(chunk.publishedAt !== undefined ? { publishedAt: chunk.publishedAt } : {}),
 				},
 			});
-			if (mapped.length >= topK) break;
 		}
 		return mapped;
 	}

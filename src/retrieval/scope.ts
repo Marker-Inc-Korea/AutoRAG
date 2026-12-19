@@ -111,11 +111,14 @@ export function buildRetrievalScopeBindings(
 }
 
 export function matchesVirtualPathScope(virtualPath: string, scope: string | undefined): boolean {
+	return compileVirtualPathScope(scope)(virtualPath);
+}
+
+export function compileVirtualPathScope(scope: string | undefined): (virtualPath: string) => boolean {
 	const normalizedScope = normalizeVirtualPathScope(scope);
-	if (normalizedScope === undefined) return true;
-	return virtualPathScopeToRegExp(normalizedScope.normalize("NFC")).test(
-		normalizeVirtualPath(virtualPath).normalize("NFC"),
-	);
+	if (normalizedScope === undefined) return () => true;
+	const pattern = virtualPathScopeToRegExp(normalizedScope.normalize("NFC"));
+	return (virtualPath) => pattern.test(normalizeVirtualPath(virtualPath).normalize("NFC"));
 }
 
 export function virtualPathScopeToRegExp(scope: string): RegExp {

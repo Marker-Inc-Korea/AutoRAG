@@ -124,7 +124,12 @@ export class DatasourceChunkStore {
 		return [...seen.values()];
 	}
 
-	search(query: string, topK: number, window?: TimeWindow): readonly ScoredChunk[] {
+	search(
+		query: string,
+		topK: number,
+		window?: TimeWindow,
+		acceptChunk?: (chunkId: string) => boolean,
+	): readonly ScoredChunk[] {
 		this.ensureLoaded();
 		if (tokenize(query).length === 0 || this.chunkList.length === 0 || topK <= 0) return [];
 
@@ -138,6 +143,7 @@ export class DatasourceChunkStore {
 			if (score <= 0) continue;
 			if (window !== undefined && chunk.publishedAt !== undefined && !inTimeWindow(chunk.publishedAt, window))
 				continue;
+			if (acceptChunk !== undefined && !acceptChunk(chunk.chunkId)) continue;
 			scored.push({ chunk, score });
 		}
 		const placed = (item: ScoredChunk): number =>

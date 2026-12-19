@@ -1,4 +1,4 @@
-import { matchesVirtualPathScope, normalizeVirtualPath } from "../retrieval/scope.ts";
+import { compileVirtualPathScope, matchesVirtualPathScope, normalizeVirtualPath } from "../retrieval/scope.ts";
 import type { RetrievalMethod, RetrievalResult } from "../retrieval/types.ts";
 
 export type ResultsByMethod = Map<string, RetrievalResult[]>;
@@ -32,6 +32,23 @@ export function isDatasourceSource(source: string): boolean {
 export function matchesDatasourceScope(source: string, scope: string | undefined): boolean {
 	if (datasourceSourceHasFragment(source)) return false;
 	return matchesVirtualPathScope(source, scope);
+}
+
+export function datasourceChunkFilter(
+	skillName: string,
+	instanceId: string,
+	scope: string | undefined,
+): (chunkId: string) => boolean {
+	const chunksRoot = buildDatasourceChunkSource(skillName, instanceId, "");
+	if (datasourceSourceHasFragment(chunksRoot)) return () => false;
+	if (scope === undefined) return (chunkId) => !datasourceSourceHasFragment(chunkId);
+	const matches = compileVirtualPathScope(scope);
+	const coversRoot = !scope.includes("*") && matches(chunksRoot);
+	return (chunkId) => {
+		if (datasourceSourceHasFragment(chunkId)) return false;
+		if (/\s/u.test(chunkId)) return matches(buildDatasourceChunkSource(skillName, instanceId, chunkId));
+		return coversRoot || matches(`${chunksRoot}/${chunkId}`);
+	};
 }
 
 export function filterDatasourceScope(
