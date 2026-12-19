@@ -35,6 +35,10 @@ const BOOLEAN_FLAGS = new Set([
 	"logout",
 	"no-browser",
 	"sync-hister",
+	"evidence-only",
+	"public",
+	"no-git-topics",
+	"today",
 	"no-progressive",
 	"background-upgrade",
 	"mirrors",
@@ -90,6 +94,14 @@ const VALUE_FLAGS = new Set([
 	"connection",
 	"email",
 	"client-json",
+	"by",
+	"last",
+	"output-dir",
+	"lang",
+	"publish",
+	"publish-file",
+	"topics",
+	"extra-query",
 	"tier",
 ]);
 
@@ -106,6 +118,7 @@ const COMMANDS = [
 	"watch",
 	"health",
 	"duplicates",
+	"retro",
 	"tui",
 	"lite",
 	"models",
@@ -152,6 +165,9 @@ Commands:
                        (--top-k N  --scope SCOPE  --since ISO  --until ISO  --json  --debug)
   lite report <query>   Persist a structured report (--input FILE)
   duplicates [DIR]     Scan exact/near duplicate document families; never deletes files
+  retro                Build a dated retrospective timeline from the indexed corpus
+                       (--since ISO --until ISO | --last week|month  --by month|week
+                        --output FILE | --output-dir DIR  --evidence-only)
   attachments [status|download]
                        Show or fill the Discord attachments folder (--connection NAME)
   connect gmail        Log in to Gmail with Google in your browser; the agent can then send mail (--email ADDRESS)
@@ -228,6 +244,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs | { error: string
 			repeatedFlags[key] ??= [];
 			repeatedFlags[key].push(value);
 		}
+		if (key === "query" || key === "extra-query") {
+			repeatedFlags[key] ??= [];
+			repeatedFlags[key].push(value);
+		}
 		flags[key] = value;
 	}
 	return {
@@ -237,7 +257,8 @@ export function parseArgs(argv: readonly string[]): ParsedArgs | { error: string
 	};
 }
 
-function promptYesNo(question: string): Promise<boolean> {
+function promptYesNo(question: string, detail?: string): Promise<boolean> {
+	if (detail !== undefined) process.stderr.write(`${detail}\n`);
 	const rl = createInterface({ input: process.stdin, output: process.stdout });
 	return new Promise((resolve) => {
 		rl.question(`${question} [y/N] `, (answer) => {
@@ -245,6 +266,24 @@ function promptYesNo(question: string): Promise<boolean> {
 			resolve(/^y(es)?$/i.test(answer.trim()));
 		});
 	});
+}
+
+function promptText(question: string, placeholder?: string): Promise<string | undefined> {
+	const rl = createInterface({ input: process.stdin, output: process.stdout });
+	return new Promise((resolve) => {
+		rl.question(placeholder === undefined ? `${question}: ` : `${question} [${placeholder}]: `, (answer) => {
+			rl.close();
+			const trimmed = answer.trim();
+			resolve(trimmed === "" ? placeholder : trimmed);
+		});
+	});
+}
+
+async function promptSelect(question: string, options: readonly string[]): Promise<string | undefined> {
+	process.stdout.write(`${question}\n${options.map((option, index) => `  ${index + 1}) ${option}`).join("\n")}\n`);
+	const answer = await promptText("Number");
+	const index = answer === undefined ? Number.NaN : Number(answer) - 1;
+	return Number.isInteger(index) ? options[index] : undefined;
 }
 
 async function dispatch(command: CommandName, ctx: CommandContext): Promise<number> {
@@ -296,6 +335,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		case "duplicates": {
 			const { runDuplicates } = await import("./commands/duplicates.ts");
 			return runDuplicates(ctx);
+		}
+		case "retro": {
+			const { runRetro } = await import("./commands/retro.ts");
+			return runRetro(ctx);
 		}
 		case "tui": {
 			const { runTui } = await import("./commands/tui.ts");
@@ -363,6 +406,8 @@ export async function main(argv: readonly string[]): Promise<number> {
 		stdout: (line: string) => process.stdout.write(`${line}\n`),
 		stderr: (line: string) => process.stderr.write(`${line}\n`),
 		promptYesNo,
+		promptSelect,
+		promptText,
 	};
 
 	try {

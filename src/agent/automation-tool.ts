@@ -13,6 +13,7 @@ import {
 } from "../automation/config.ts";
 import { runRule } from "../automation/dispatch.ts";
 import type { AutomationRunRecord } from "../automation/run.ts";
+import { describeSchedule } from "../automation/schedule.ts";
 import {
 	type AutomationServiceOptions,
 	getAutomationStatus,
@@ -39,7 +40,7 @@ const manageAutomationsSchema = Type.Object({
 		],
 		{
 			description:
-				"list: show service state and every rule with its last run. save: create or replace rule `id`. delete: remove rule `id`. run: execute rule `id` now (optionally with test `events`). install_service / uninstall_service: start or remove the background daemon that runs rules on file changes.",
+				"list: show service state and every rule with its last run. save: create or replace rule `id`. delete: remove rule `id`. run: execute rule `id` now (optionally with test `events`). install_service / uninstall_service: start or remove the background daemon that runs rules on file changes and schedules.",
 		},
 	),
 	id: Type.Optional(
@@ -51,9 +52,26 @@ const manageAutomationsSchema = Type.Object({
 				enabled: Type.Optional(
 					Type.Boolean({ description: "Whether the background daemon runs this rule. Default true." }),
 				),
-				paths: Type.Array(Type.String(), {
-					description: "Folders to watch recursively; absolute or ~/ paths.",
-				}),
+				paths: Type.Optional(
+					Type.Array(Type.String(), {
+						description:
+							"Folders to watch recursively; absolute or ~/ paths. Required unless `schedule` is given.",
+					}),
+				),
+				schedule: Type.Optional(
+					Type.Object(
+						{
+							every: Type.Union([Type.Literal("day"), Type.Literal("week"), Type.Literal("month")], {
+								description: "Run once a day, every Monday, or on the 1st of each month.",
+							}),
+							at: Type.Optional(Type.String({ description: "Local 24-hour time HH:MM. Default 09:00." })),
+						},
+						{
+							description:
+								"Run the rule on a clock instead of on file changes. Give `schedule` or `paths`, never both; a scheduled rule needs `run`. A run missed while the computer was off or asleep happens once when the daemon next runs.",
+						},
+					),
+				),
 				events: Type.Optional(
 					Type.Array(eventType, { description: "File changes that trigger the rule. Default: all three." }),
 				),
@@ -151,9 +169,9 @@ function requireId(action: string, id: string | undefined): string {
 function describeRule(rule: Automation): string {
 	const parts = [
 		...(rule.enabled ? [] : ["disabled"]),
-		`paths=${rule.paths.join(", ")}`,
-		`events=${rule.events.join(",")}`,
-		`include=${rule.include.join(",")}`,
+		...(rule.schedule === undefined
+			? [`paths=${rule.paths.join(", ")}`, `events=${rule.events.join(",")}`, `include=${rule.include.join(",")}`]
+			: [`schedule=${describeSchedule(rule.schedule)}`]),
 		...(rule.exclude.length > 0 ? [`exclude=${rule.exclude.join(",")}`] : []),
 		...(rule.agent === undefined
 			? [`run=${JSON.stringify(rule.run)}`]

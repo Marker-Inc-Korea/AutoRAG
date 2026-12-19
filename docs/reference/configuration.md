@@ -35,6 +35,8 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `queryDecomposition` | object \| `false` | `{model:<default>}` | Question decomposition; `false` lets the session model decompose |
 | `permissionMode` | `"readonly"` \| `"full"` | `"readonly"` | Disk permission mode (`readonly`: OS-sandboxed read-only; `full`: read/write) |
 | `rerank` | object \| `false` | absent (off) | Post-merge reranking; opt-in |
+| `publish` | object | absent (off) | Opt-in targets for `autorag retro --publish` (see below) |
+| `retro` | object | `{}` | `autorag retro` search additions (see below) |
 | `rankingLog` | `boolean` | `true` | `false` stops writing the learning-to-rank log beside the memory file |
 | `ltr` | object | absent (off) | Opt-in learning-to-rank serving and retraining (see below) |
 | `parserOptions` | object | `{}` | Parser and OCR tuning |
@@ -115,6 +117,30 @@ Opt-in: reranking runs only when `model` is named. A block without a model is tr
 | `baseUrl` | `string` | provider default | Override the provider base URL |
 | `topN` | integer > 0 | `25` | Return only the top N merged results |
 | `timeoutMs` | integer > 0 | provider default | Per-request timeout |
+
+### retro
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `extraQueries` | `string[]` | `[]` | Probes added to the topic set on every run, for domain terms the defaults miss |
+| `gitTopics` | `boolean` | `true` | Add keywords from your own recent Git commits in repositories under `searchPaths` to `work` runs; `false` turns it off, like `--no-git-topics` |
+
+### publish
+
+Opt-in: `autorag retro --publish github` sends the retrospective text off the machine, so it runs only with `publish.github` configured or in an interactive session that picks the repository. Without `publish.github.repo`, an interactive run (terminal or TUI `/retro`) lists your private repositories to pick from, or asks for a name and creates a new private repository (under your account, or an organization with `owner/name`; an existing public repository with that name is refused), then saves `publish.github.repo` in the config file so later runs do not ask. A non-interactive run without it stops. Files are committed only to private repositories unless `--public` is passed or `github.allowPublicRepo` is `true`, and the committed text leaves out the source list and coverage notes.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `github.repo` | `"owner/name"` | — (required) | Repository that receives the retrospective files |
+| `github.folder` | `string` | `회고` | Folder inside the repository; each run writes `<folder>/<since>_<short title>.md`, e.g. `회고/2026-11-01_11월-회고.md` |
+| `github.branch` | `string` | repository default branch | Branch to commit to |
+| `github.tokenEnv` | `string` | `GITHUB_TOKEN` | Env var holding a token with contents write access (**name only**). When it is unset or empty, the token from `gh auth token --hostname <host>` is used |
+| `github.apiBase` | `https` URL | `https://api.github.com` | API base, for GitHub Enterprise |
+| `github.allowPublicRepo` | `boolean` | `false` | Allow a public repository without passing `--public` on every run |
+
+`--publish github` first checks that the folder exists on the branch. If it does not, an interactive run asks before creating it; a non-interactive run (`--json`, automation, no terminal) stops without writing, so set `github.folder` to a folder you already use or create it on GitHub first. It refuses a public repository unless `--public` is passed or `github.allowPublicRepo` is `true`, and an existing file unless `--force` is passed.
+
+Before committing, an interactive run prints the exact text that will be committed and the lines that look like local paths (`/Users/…`, `C:\Users\…`, `~/…`, or the `files/…` mirror prefix) or personal data (resident registration, phone, card, and account numbers, email addresses, and the other patterns the relay PII masking uses), then asks for confirmation. The check reads the text, not where a record came from, so work notes stored in a private folder pass unless their text matches. Names and sensitive meaning have no fixed pattern, so the review is the final judgment. A non-interactive run needs `--yes` and stops without committing when the check finds anything. To edit before committing, save the text to a file, change it, and publish it with `--publish-file`.
 
 ### ltr
 

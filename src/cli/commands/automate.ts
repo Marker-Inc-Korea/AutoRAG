@@ -10,6 +10,7 @@ import {
 } from "../../automation/config.ts";
 import { AutomationDaemonAlreadyRunningError, startAutomationDaemon } from "../../automation/daemon.ts";
 import { runRule } from "../../automation/dispatch.ts";
+import { describeSchedule, nextScheduleOccurrence } from "../../automation/schedule.ts";
 import { getAutomationStatus, installAutomationService, uninstallAutomationService } from "../../automation/service.ts";
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
@@ -114,7 +115,11 @@ export async function runAutomate(ctx: CommandContext): Promise<number> {
 					const last = item.lastRun
 						? `last=${item.lastRun.startedAt} exit=${item.lastRun.exitCode}`
 						: "last=never";
-					ctx.stdout(`  - ${item.id}: paths=${item.paths.length} events=${item.events.join(",")} (${last})`);
+					const trigger =
+						item.schedule === undefined
+							? `paths=${item.paths.length} events=${item.events.join(",")}`
+							: `schedule=${describeSchedule(item.schedule)} next=${new Date(nextScheduleOccurrence(item.schedule, Date.now())).toISOString()}`;
+					ctx.stdout(`  - ${item.id}: ${trigger} (${last})`);
 				}
 			}
 			return report.configError === undefined ? 0 : 1;

@@ -7,5 +7,7 @@ export interface CommandContext {
 	cwd: string;
 	stdout: (line: string) => void;
 	stderr: (line: string) => void;
-	promptYesNo?: (question: string) => Promise<boolean>;
+	promptYesNo?: (question: string, detail?: string) => Promise<boolean>;
+	promptSelect?: (question: string, options: readonly string[]) => Promise<string | undefined>;
+	promptText?: (question: string, placeholder?: string) => Promise<string | undefined>;
 }
