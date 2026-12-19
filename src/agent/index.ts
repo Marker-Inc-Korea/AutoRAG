@@ -153,3 +153,15 @@ export {
 	type InspectDocumentVersionsDetails,
 	type InspectDocumentVersionsProvider,
 } from "./version-history-tool.ts";
+export {
+	applyWombatConfigPatch,
+	applyWombatConnectionToDatasources,
+	createManageWombatTool,
+	MANAGE_WOMBAT_TOOL_NAME,
+	type ManageWombatDetails,
+	readWombatConnectionsFromDatasources,
+	type WombatConfigPatch,
+	type WombatConfigUpdateResult,
+	type WombatConnectionSnapshot,
+	type WombatToolHost,
+} from "./wombat-tool.ts";

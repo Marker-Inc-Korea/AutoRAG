@@ -235,6 +235,11 @@ export function describeReadOnlyBlock(
 		if (action === "status") return undefined;
 		return `manage_indexing (${action || "mutate"})`;
 	}
+	if (toolName === "manage_wombat") {
+		const action = typeof input.action === "string" ? input.action : "";
+		if (action === "status") return undefined;
+		return `manage_wombat (${action || "mutate"})`;
+	}
 	return undefined;
 }
 
