@@ -37,6 +37,7 @@ const BOOLEAN_FLAGS = new Set([
 	"sync-hister",
 	"evidence-only",
 	"public",
+	"no-git-topics",
 	"today",
 	"no-progressive",
 	"background-upgrade",
@@ -99,6 +100,8 @@ const VALUE_FLAGS = new Set([
 	"lang",
 	"publish",
 	"publish-file",
+	"topics",
+	"extra-query",
 	"tier",
 ]);
 
@@ -241,7 +244,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs | { error: string
 			repeatedFlags[key] ??= [];
 			repeatedFlags[key].push(value);
 		}
-		if (key === "query") {
+		if (key === "query" || key === "extra-query") {
 			repeatedFlags[key] ??= [];
 			repeatedFlags[key].push(value);
 		}

@@ -338,7 +338,10 @@ Builds a dated retrospective timeline of `[since, until)` from what is already i
 | `--last <day\|week\|month>` | string | — | Yesterday, the last completed Monday-start week, or the last calendar month before now; replaces `--since`/`--until` |
 | `--by <month\|week\|day>` | string | `month`, or the `--last`/`--today` unit | Period size; at most 60 periods |
 | `--lang <auto\|ko\|en>` | string | `auto` | Report language; `auto` picks Korean when at least 30% of the evidence letters are Hangul |
-| `--query <text>` | string, repeatable | built-in probes | Topic probes searched in every period; replaces the default work topics (meetings and stand-ups, client requests, tasks, bugs and incidents, reviews, releases, documents, decisions, deadlines, and follow-ups) |
+| `--topics <work\|life>` | string | `work` | Topic set. `work` searches meetings and stand-ups, client requests, tasks, bugs and incidents, reviews, releases, documents, decisions, deadlines, and follow-ups, and tells the model to leave out personal matters unrelated to work. `life` is an explicit opt-in for a personal retrospective (trips, plans, purchases, celebrations, photos) |
+| `--query <text>` | string, repeatable | topic set | Topic probes searched in every period; replace the topic set, extra queries, and Git keywords |
+| `--extra-query <text>` | string, repeatable | — | Probes added to the topic set, for domain terms the defaults miss; `retro.extraQueries` in the config adds them on every run |
+| `--no-git-topics` | boolean | off | Skip the Git keywords. By default, `work` runs read `git log` (subjects and changed file names of your own commits, by each repository's `user.email`) in Git repositories up to three folders below `searchPaths`, outside `excludePaths`, and add the most frequent words of the range as probes |
 | `--top-k <n>` | integer | `20` | Results per probe and period |
 | `--scope <scope>` | string | — | Narrow retrieval to a scope |
 | `--output <file>` | string | stdout | Write the Markdown to a file |

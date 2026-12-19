@@ -21,6 +21,43 @@ export const DEFAULT_RETRO_PROBES: readonly string[] = [
 	"할 일 후속 조치 TODO follow-up",
 ];
 
+export const DEFAULT_RETRO_LIFE_PROBES: readonly string[] = [
+	"회의 미팅 meeting",
+	"프로젝트 작업 project work",
+	"여행 trip travel",
+	"약속 일정 plan schedule",
+	"공부 배운 것 study learned",
+	"구매 주문 order purchase",
+	"생일 축하 celebration",
+	"문제 이슈 problem issue",
+	"결정 decision",
+	"사진 photo",
+];
+
+export const RETRO_TOPICS = ["work", "life"] as const;
+
+export type RetroTopics = (typeof RETRO_TOPICS)[number];
+
+export class RetroTopicsError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "RetroTopicsError";
+	}
+}
+
+export function parseRetroTopics(value: string | boolean | undefined): RetroTopics {
+	if (value === undefined) return "work";
+	const topics = RETRO_TOPICS.find((candidate) => candidate === value);
+	if (topics === undefined) {
+		throw new RetroTopicsError(`Invalid --topics value: "${String(value)}". Use one of: ${RETRO_TOPICS.join(", ")}.`);
+	}
+	return topics;
+}
+
+export function defaultRetroProbes(topics: RetroTopics): readonly string[] {
+	return topics === "life" ? DEFAULT_RETRO_LIFE_PROBES : DEFAULT_RETRO_PROBES;
+}
+
 export const DEFAULT_RETRO_PROBE_TOP_K = 20;
 
 export const DEFAULT_RETRO_PERIOD_EVIDENCE_LIMIT = 30;

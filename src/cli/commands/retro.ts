@@ -5,6 +5,7 @@ import type { Api, AssistantMessage, Model, ProviderHeaders } from "@earendil-wo
 import { completeSimple } from "@earendil-works/pi-ai/compat";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createAutoRAGLite } from "../../core.ts";
+import { createPathExclusionMatcher } from "../../filesystem/path-exclusions.ts";
 import { isParsedRefreshComplete } from "../../mirror/paths.ts";
 import { redactSecrets, secretRedactionEnabled } from "../../privacy/index.ts";
 import { parseTimeWindow, TimeWindowError } from "../../retrieval/time-window.ts";
@@ -12,16 +13,21 @@ import {
 	buildRetroReport,
 	collectRetroEvidence,
 	DEFAULT_RETRO_PROBE_TOP_K,
-	DEFAULT_RETRO_PROBES,
+	defaultRetroProbes,
+	extractGitKeywords,
+	findGitRepos,
 	findPublishRisks,
 	type GitHubPreflight,
 	type GitHubPublishRequest,
 	type GitHubPublishResult,
 	type GitHubTarget,
+	gitActivity,
+	keywordProbes,
 	lastCompletedRange,
 	parseGitHubRepo,
 	parseRetroGranularity,
 	parseRetroLanguage,
+	parseRetroTopics,
 	preflightGitHub,
 	publishGitHubFile,
 	type RetroCompleter,
@@ -33,6 +39,8 @@ import {
 	type RetroPublishFinding,
 	type RetroRepoFile,
 	type RetroRetriever,
+	type RetroTopics,
+	RetroTopicsError,
 	renderRetroMarkdown,
 	resolveRetroLanguage,
 	retroFileName,
@@ -71,6 +79,7 @@ export interface RetroDeps {
 	readonly preflightGitHub?: (target: GitHubTarget) => Promise<GitHubPreflight>;
 	readonly isInteractive?: () => boolean;
 	readonly ghAuthToken?: (hostname: string) => string | undefined;
+	readonly gitKeywords?: (config: CliConfig, since: number, until: number) => Promise<string[]>;
 }
 
 export const RETRO_PUBLISH_TARGETS = ["github"] as const;
@@ -224,10 +233,30 @@ function parseProbeTopK(value: string | boolean | undefined): number {
 	return parsed;
 }
 
-function parseProbes(ctx: CommandContext): readonly string[] {
-	const raw = ctx.repeatedFlags?.query ?? (typeof ctx.flags.query === "string" ? [ctx.flags.query] : []);
-	const probes = raw.map((probe) => probe.trim()).filter((probe) => probe.length > 0);
-	return probes.length > 0 ? probes : DEFAULT_RETRO_PROBES;
+function repeated(ctx: CommandContext, key: string): string[] {
+	const raw = ctx.repeatedFlags?.[key] ?? (typeof ctx.flags[key] === "string" ? [ctx.flags[key] as string] : []);
+	return raw.map((value) => value.trim()).filter((value) => value.length > 0);
+}
+
+async function defaultGitKeywords(config: CliConfig, since: number, until: number): Promise<string[]> {
+	const isExcluded = createPathExclusionMatcher(config.excludePaths ?? []);
+	const repos = findGitRepos(config.searchPaths ?? [], isExcluded);
+	return extractGitKeywords(await gitActivity(repos, since, until));
+}
+
+async function resolveProbes(
+	ctx: CommandContext,
+	config: CliConfig,
+	topics: RetroTopics,
+	range: RetroRange,
+	deps: RetroDeps,
+): Promise<readonly string[]> {
+	const explicit = repeated(ctx, "query");
+	if (explicit.length > 0) return explicit;
+	const extra = [...(config.retro?.extraQueries ?? []), ...repeated(ctx, "extra-query")];
+	const useGit = topics === "work" && config.retro?.gitTopics !== false && ctx.flags["no-git-topics"] !== true;
+	const keywords = useGit ? await (deps.gitKeywords ?? defaultGitKeywords)(config, range.since, range.until) : [];
+	return [...new Set([...defaultRetroProbes(topics), ...extra, ...keywordProbes(keywords)])];
 }
 
 function planOutput(ctx: CommandContext, range: RetroRange): RetroOutputPlan {
@@ -458,6 +487,7 @@ function isUsageError(error: unknown): boolean {
 		error instanceof RetroUsageError ||
 		error instanceof RetroPeriodError ||
 		error instanceof RetroLanguageError ||
+		error instanceof RetroTopicsError ||
 		error instanceof TimeWindowError ||
 		error instanceof ConfigError
 	);
@@ -502,9 +532,11 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 
 	let periods: ReturnType<typeof splitRetroPeriods>;
 	let languageOption: RetroLanguageOption;
+	let topics: RetroTopics;
 	let publish: RetroPublishPlan | undefined;
 	try {
 		languageOption = parseRetroLanguage(ctx.flags.lang);
+		topics = parseRetroTopics(ctx.flags.topics);
 		publish = planPublish(ctx, source.config, deps.env ?? process.env, deps);
 		periods = splitRetroPeriods(range.since, range.until, granularity);
 	} catch (error) {
@@ -518,7 +550,6 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 	}
 
 	const evidenceOnly = ctx.flags["evidence-only"] === true;
-	const probes = parseProbes(ctx);
 	const progress = (line: string) => {
 		if (!ctx.json) ctx.stderr(line);
 	};
@@ -532,6 +563,7 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 			progress(`retro: checking github ${publish.repo.owner}/${publish.repo.name}`);
 			preflight = await (deps.preflightGitHub ?? preflightGitHub)(githubTarget(publish, ctx, deps));
 		}
+		const probes = await resolveProbes(ctx, source.config, topics, range, deps);
 		const scope = stringFlag(ctx.flags.scope);
 		const collection = await collectRetroEvidence({
 			retrieve: source.retrieve,
@@ -553,7 +585,7 @@ export async function runRetro(ctx: CommandContext, deps: RetroDeps = {}): Promi
 				progress(`retro: summarizing ${entry.period.label} (${index + 1}/${collection.periods.length})`);
 				summaries.set(
 					entry.period.label,
-					await summarizeRetroPeriod(completer, entry.period, entry.evidence, language),
+					await summarizeRetroPeriod(completer, entry.period, entry.evidence, language, topics),
 				);
 			}
 		}

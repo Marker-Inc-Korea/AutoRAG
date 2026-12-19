@@ -27,6 +27,9 @@ const RETRO_FLAGS = new Set([
 	"publish",
 	"public",
 	"yes",
+	"topics",
+	"extra-query",
+	"no-git-topics",
 	"publish-file",
 	"today",
 ]);

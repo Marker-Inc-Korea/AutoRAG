@@ -1,14 +1,30 @@
 export {
 	type CollectRetroEvidenceInput,
 	collectRetroEvidence,
+	DEFAULT_RETRO_LIFE_PROBES,
 	DEFAULT_RETRO_PERIOD_EVIDENCE_LIMIT,
 	DEFAULT_RETRO_PROBE_TOP_K,
 	DEFAULT_RETRO_PROBES,
+	defaultRetroProbes,
+	parseRetroTopics,
+	RETRO_TOPICS,
 	type RetroCollection,
 	type RetroEvidence,
 	type RetroPeriodEvidence,
 	type RetroRetriever,
+	type RetroTopics,
+	RetroTopicsError,
 } from "./collect.ts";
+export {
+	defaultGitRunner,
+	extractGitKeywords,
+	findGitRepos,
+	type GitActivity,
+	type GitRunner,
+	gitActivity,
+	keywordProbes,
+	RETRO_GIT_KEYWORDS,
+} from "./git-topics.ts";
 export {
 	type GitHubFetch,
 	type GitHubFolderState,

@@ -7,7 +7,12 @@ import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { type CliConfig, normalizePublishConfig } from "../../src/cli/config.ts";
 import { parseArgs } from "../../src/cli/index.ts";
 import type { RetrievalOptions } from "../../src/retrieval/types.ts";
-import { DEFAULT_RETRO_PROBES, type GitHubPublishRequest, type GitHubTarget } from "../../src/retro/index.ts";
+import {
+	DEFAULT_RETRO_LIFE_PROBES,
+	DEFAULT_RETRO_PROBES,
+	type GitHubPublishRequest,
+	type GitHubTarget,
+} from "../../src/retro/index.ts";
 
 let root: string;
 
@@ -69,6 +74,7 @@ function deps(overrides: Partial<RetroDeps> & { queries?: string[]; completerCal
 			},
 		}),
 		isIndexReady: () => true,
+		gitKeywords: async () => [],
 		createCompleter: async () => async (prompt: string) => {
 			overrides.completerCalls?.push(prompt);
 			return '{"highlights":[{"text":"Kickoff","evidence":["e1"]}]}';
@@ -130,7 +136,11 @@ describe("runRetro", () => {
 		const now = () => local(2026, 1, 10) + 18 * 3_600_000;
 		const daily: string[] = [];
 		expect(
-			await runRetro(context({ last: "day", "evidence-only": true }).ctx, { ...deps({ queries: daily }), now }),
+			await runRetro(context({ last: "day", "evidence-only": true }).ctx, {
+				...deps({ queries: daily }),
+				now,
+				gitKeywords: async () => [],
+			}),
 		).toBe(0);
 		expect(daily).toEqual([...DEFAULT_RETRO_PROBES]);
 
@@ -142,6 +152,42 @@ describe("runRetro", () => {
 			}),
 		).toBe(0);
 		expect(monthly).toEqual([...DEFAULT_RETRO_PROBES]);
+	});
+
+	it("adds extra queries and Git keywords to the work probes, and --topics life opts into life probes", async () => {
+		const run = async (flags: CommandContext["flags"], repeatedFlags?: CommandContext["repeatedFlags"]) => {
+			const queries: string[] = [];
+			const gitCalls: number[] = [];
+			const code = await runRetro(
+				context({ since: "2026-01-01", until: "2026-02-01", "evidence-only": true, ...flags }, repeatedFlags).ctx,
+				{
+					...deps({ queries }),
+					gitKeywords: async () => {
+						gitCalls.push(1);
+						return ["asr", "audio", "transcript", "changelog"];
+					},
+				},
+			);
+			return { code, queries, gitCalls: gitCalls.length };
+		};
+
+		const work = await run({}, { "extra-query": ["견적서"] });
+		expect(work.code).toBe(0);
+		expect(work.queries).toEqual([...DEFAULT_RETRO_PROBES, "견적서", "asr audio transcript", "changelog"]);
+
+		const life = await run({ topics: "life" });
+		expect(life.queries).toEqual([...DEFAULT_RETRO_LIFE_PROBES]);
+		expect(life.gitCalls).toBe(0);
+
+		const noGit = await run({ "no-git-topics": true });
+		expect(noGit.queries).toEqual([...DEFAULT_RETRO_PROBES]);
+		expect(noGit.gitCalls).toBe(0);
+
+		const explicit = await run({}, { query: ["kickoff"], "extra-query": ["견적서"] });
+		expect(explicit.queries).toEqual(["kickoff"]);
+		expect(explicit.gitCalls).toBe(0);
+
+		expect((await run({ topics: "hobby" })).code).toBe(2);
 	});
 
 	it("uses the given probes and never calls the model with --evidence-only", async () => {

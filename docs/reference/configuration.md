@@ -36,6 +36,7 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `permissionMode` | `"readonly"` \| `"full"` | `"readonly"` | Disk permission mode (`readonly`: OS-sandboxed read-only; `full`: read/write) |
 | `rerank` | object \| `false` | absent (off) | Post-merge reranking; opt-in |
 | `publish` | object | absent (off) | Opt-in targets for `autorag retro --publish` (see below) |
+| `retro` | object | `{}` | `autorag retro` search additions (see below) |
 | `rankingLog` | `boolean` | `true` | `false` stops writing the learning-to-rank log beside the memory file |
 | `ltr` | object | absent (off) | Opt-in learning-to-rank serving and retraining (see below) |
 | `parserOptions` | object | `{}` | Parser and OCR tuning |
@@ -116,6 +117,13 @@ Opt-in: reranking runs only when `model` is named. A block without a model is tr
 | `baseUrl` | `string` | provider default | Override the provider base URL |
 | `topN` | integer > 0 | `25` | Return only the top N merged results |
 | `timeoutMs` | integer > 0 | provider default | Per-request timeout |
+
+### retro
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `extraQueries` | `string[]` | `[]` | Probes added to the topic set on every run, for domain terms the defaults miss |
+| `gitTopics` | `boolean` | `true` | Add keywords from your own recent Git commits in repositories under `searchPaths` to `work` runs; `false` turns it off, like `--no-git-topics` |
 
 ### publish
 

@@ -1,4 +1,4 @@
-import type { RetroEvidence } from "./collect.ts";
+import type { RetroEvidence, RetroTopics } from "./collect.ts";
 import type { RetroLanguage } from "./labels.ts";
 import { isSingleDay, localDateLabel, type RetroPeriod } from "./periods.ts";
 
@@ -54,6 +54,7 @@ export function buildRetroPrompt(
 	period: RetroPeriod,
 	evidence: readonly RetroEvidence[],
 	language?: RetroLanguage,
+	topics: RetroTopics = "work",
 ): string {
 	const daily = isSingleDay(period.since, period.until);
 	const lines = evidence.map((item) => {
@@ -64,14 +65,20 @@ export function buildRetroPrompt(
 		language === undefined
 			? "Write in the language most of the evidence is written in."
 			: `Write in ${LANGUAGE_NAMES[language]}.`;
-	const intro = daily
-		? `You are writing someone's work log for ${localDateLabel(period.since)}, so they can skim it the next morning ` +
-			`before a stand-up or meeting. Whatever their job, summarize what they worked on in their own voice ` +
-			`("I" or no subject), plainly and concretely, using only what the evidence below shows.\n\n`
-		: `You are writing someone's work retrospective for the period ${period.label} ` +
-			`(${localDateLabel(period.since)} to before ${localDateLabel(period.until)}), so they can review what they ` +
-			`worked on and plan what comes next. Whatever their job, write in their own voice ("I" or no subject), ` +
-			`plainly and concretely, using only what the evidence below shows.\n\n`;
+	const intro =
+		topics === "life"
+			? `You are helping someone look back on their own life for the period ${period.label} ` +
+				`(${localDateLabel(period.since)} to before ${localDateLabel(period.until)}). ` +
+				`Write a warm, personal retrospective in their own voice ("I" or no subject), like a short journal entry, ` +
+				`using only what the evidence below shows.\n\n`
+			: daily
+				? `You are writing someone's work log for ${localDateLabel(period.since)}, so they can skim it the next morning ` +
+					`before a stand-up or meeting. Whatever their job, summarize what they worked on in their own voice ` +
+					`("I" or no subject), plainly and concretely, using only what the evidence below shows.\n\n`
+				: `You are writing someone's work retrospective for the period ${period.label} ` +
+					`(${localDateLabel(period.since)} to before ${localDateLabel(period.until)}), so they can review what they ` +
+					`worked on and plan what comes next. Whatever their job, write in their own voice ("I" or no subject), ` +
+					`plainly and concretely, using only what the evidence below shows.\n\n`;
 	const unit = daily ? "day" : "period";
 	return (
 		intro +
@@ -84,7 +91,9 @@ export function buildRetroPrompt(
 		`Rules:\n` +
 		`- Every item, including the headline and each story sentence, cites the evidence it rests on by id, e.g. "e3".\n` +
 		`- No speculation, no advice, no feelings or facts the evidence does not show.\n` +
-		`- Leave out personal matters unrelated to work (family, health, money, private relationships), even when the evidence mentions them.\n` +
+		(topics === "work"
+			? `- Leave out personal matters unrelated to work (family, health, money, private relationships), even when the evidence mentions them.\n`
+			: "") +
 		`- ${voice}\n` +
 		`- If nothing notable happened, return empty lists and omit the headline.\n` +
 		`- Reply with JSON only, no prose: {"headline": {"text": "...", "evidence": ["e1"]}, "story": [{"text": "...", "evidence": ["e1"]}], ` +
@@ -180,8 +189,9 @@ export async function summarizeRetroPeriod(
 	period: RetroPeriod,
 	evidence: readonly RetroEvidence[],
 	language?: RetroLanguage,
+	topics: RetroTopics = "work",
 ): Promise<RetroPeriodSummary> {
 	if (evidence.length === 0) return EMPTY_RETRO_SUMMARY;
-	const reply = await complete(buildRetroPrompt(period, evidence, language));
+	const reply = await complete(buildRetroPrompt(period, evidence, language, topics));
 	return parseRetroSummary(reply, new Set(evidence.map((item) => item.ref)));
 }

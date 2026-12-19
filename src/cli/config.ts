@@ -375,6 +375,7 @@ export interface CliConfig {
 	/** Post-merge reranking. Absent ⇒ reranking disabled. `false` disables it. */
 	rerank?: RerankConfig | false;
 	publish?: PublishConfig;
+	retro?: RetroConfig;
 	/** Opt-in visual-rich page gating (Bivia/Jev vision decision model) + VLM/OCR supplementary mirror extraction. */
 	visualParse?: VisualParseCliConfig | false;
 	audioParse?: AudioParseAgentOptions | false;
@@ -1409,6 +1410,7 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 	}
 	if (file.rerank !== undefined) config.rerank = normalizeRerankConfig(file.rerank, "rerank");
 	if (file.publish !== undefined) config.publish = normalizePublishConfig(file.publish, "publish");
+	if (file.retro !== undefined) config.retro = normalizeRetroConfig(file.retro, "retro");
 	if (file.visualParse !== undefined) config.visualParse = normalizeVisualParseConfig(file.visualParse, "visualParse");
 	if (file.audioParse !== undefined) config.audioParse = normalizeAudioParseConfig(file.audioParse, "audioParse");
 	if (file.imageGeneration !== undefined) {
@@ -1783,6 +1785,31 @@ function envName(value: unknown, fallback: string, path: string): string {
 		throw new ConfigError(`${path} must match ${API_KEY_ENV_PATTERN}`);
 	}
 	return value;
+}
+
+export interface RetroConfig {
+	extraQueries: string[];
+	gitTopics: boolean;
+}
+
+const RETRO_ALLOWLIST = new Set<string>(["extraQueries", "gitTopics"]);
+
+export function normalizeRetroConfig(raw: unknown, path: string): RetroConfig {
+	const record = plainObject(raw, path);
+	for (const key of Object.keys(record)) {
+		if (!RETRO_ALLOWLIST.has(key)) throw new ConfigError(`${path}.${key} is not a recognized field`);
+	}
+	const extra = record.extraQueries ?? [];
+	if (!Array.isArray(extra) || extra.some((query) => typeof query !== "string")) {
+		throw new ConfigError(`${path}.extraQueries must be an array of strings`);
+	}
+	if (record.gitTopics !== undefined && typeof record.gitTopics !== "boolean") {
+		throw new ConfigError(`${path}.gitTopics must be a boolean`);
+	}
+	return {
+		extraQueries: extra.map((query: string) => query.trim()).filter((query: string) => query.length > 0),
+		gitTopics: record.gitTopics !== false,
+	};
 }
 
 export function normalizePublishConfig(raw: unknown, path: string): PublishConfig {
