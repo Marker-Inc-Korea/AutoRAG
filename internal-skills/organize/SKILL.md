@@ -1,7 +1,7 @@
 ---
 name: organize
 description: Rules for acting on files and folders on disk — sort, move, copy, bulk-rename, rename by content, convert formats, create folder structures, or move to the trash. Inspect first, never permanently delete, and confirm the result with a listing.
-license: Apache-2.0
+license: LicenseRef-MITNC-1.0
 ---
 
 # Organizing files and folders

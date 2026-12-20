@@ -56,7 +56,7 @@ export default defineConfig({
 		editLink: { pattern: `${REPO}/edit/main/docs/:path`, text: "Edit this page on GitHub" },
 		outline: { level: [2, 3], label: "On this page" },
 		footer: {
-			message: "Released under the Apache-2.0 license.",
+			message: "Released under the MITNC-1.0 license.",
 			copyright: "Copyright © Marker Inc.",
 		},
 	},

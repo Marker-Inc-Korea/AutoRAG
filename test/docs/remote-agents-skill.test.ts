@@ -82,7 +82,7 @@ describe("remote-agents portable manifest", () => {
 		expect(manifest.name).toMatch(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/);
 		expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
 		expect(String(manifest.description).length).toBeGreaterThan(40);
-		expect(manifest.license).toBe("Apache-2.0");
+		expect(manifest.license).toBe("LicenseRef-MITNC-1.0");
 	});
 
 	it("declares no MCP server: a portable manifest cannot carry a per-user URL, so the user registers theirs", () => {

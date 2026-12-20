@@ -7,7 +7,7 @@ description: "The dependency, license, SBOM, and CVE gates that protect AutoRAG 
 
 This page documents the gates that keep AutoRAG's dependencies compatible with its distribution, how a release is assembled and attested, what licenses ship with the project, and how the OpenSSF baseline maps onto the repository. Read it before changing a dependency, the license allowlist, or a release workflow.
 
-AutoRAG 2.0 and `legacy/` are both Apache-2.0. This gate does not change the project license; it enforces third-party compatibility with it. Who may change the project license is an ownership decision in [`GOVERNANCE.md`](https://github.com/Marker-Inc-Korea/AutoRAG/blob/main/GOVERNANCE.md), reserved to Marker Inc.
+AutoRAG 2.0 is released under the [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/Marker-Inc-Korea/AutoRAG/blob/main/LICENSE) (`LicenseRef-MITNC-1.0`), while `legacy/` remains Apache-2.0. This gate does not change the project license; it enforces third-party dependency compatibility with it. Who may change the project license is an ownership decision in [`GOVERNANCE.md`](https://github.com/Marker-Inc-Korea/AutoRAG/blob/main/GOVERNANCE.md), reserved to Marker Inc.
 
 ## Dependency and license gates
 
@@ -52,7 +52,7 @@ The supply-chain job produces CycloneDX and SPDX SBOMs with Syft and attaches th
 
 Full texts live in [`NOTICE`](https://github.com/Marker-Inc-Korea/AutoRAG/blob/main/NOTICE) and [`licenses/`](https://github.com/Marker-Inc-Korea/AutoRAG/tree/main/licenses).
 
-- **AutoRAG 2.0** is released under the Apache License 2.0; **legacy Python AutoRAG** (`legacy/`) is also Apache-2.0.
+- **AutoRAG 2.0** is released under the MIT + NO CLAUDE License (MITNC-1.0, `LicenseRef-MITNC-1.0`); **legacy Python AutoRAG** (`legacy/`) remains Apache-2.0.
 - Production third-party notices and licenses are documented in `NOTICE`.
 - **[lightfind](https://github.com/NomaDamas/lightfind)** (MIT) is not bundled in the npm package: users install `lightfind` separately and AutoRAG spawns it as an external process for cross-platform file-name search (falling back to a bounded walk when absent).
 - **Nogon** (AGPL-3.0-or-later) is **not** distributed with AutoRAG: no Nogon code is copied, linked, bundled, or modified. Users run an unmodified Nogon release; AutoRAG talks to that separate process only over its public HTTP API (`licenses/nogon-AGPL-3.0-notice.txt`). Running Nogon as a service for other people makes AGPL section 13 apply to its operator.
@@ -79,7 +79,7 @@ Mapping of baseline-shaped controls to where they live:
 
 | Baseline-shaped control | Where it lives | Status |
 |---|---|---|
-| Public license | `LICENSE` and `legacy/LICENSE` (both Apache-2.0) | Present |
+| Public license | `LICENSE` (`LicenseRef-MITNC-1.0`) and `legacy/LICENSE` (`Apache-2.0`) | Present |
 | Security policy and vuln inbox | `SECURITY.md` (private GitHub reporting + SLA) | Present |
 | Code of conduct | `CODE_OF_CONDUCT.md` | Present |
 | Contribution and DCO | `CONTRIBUTING.md`, `.github/workflows/dco.yml` | Present |

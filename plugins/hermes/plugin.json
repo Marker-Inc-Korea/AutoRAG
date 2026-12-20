@@ -9,7 +9,7 @@
   },
   "homepage": "https://github.com/Marker-Inc-Korea/AutoRAG/tree/main/plugins/hermes",
   "repository": "https://github.com/Marker-Inc-Korea/AutoRAG/tree/main/plugins/hermes",
-  "license": "Apache-2.0",
+  "license": "LicenseRef-MITNC-1.0",
   "keywords": [
     "rag",
     "search",

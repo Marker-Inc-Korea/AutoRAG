@@ -1,7 +1,7 @@
 ---
 name: search
 description: Answer questions from the user's own files and chat or mail archives through the AutoRAG tools. Use when the user asks to find, summarize, compare or verify something in their documents (PDF, DOCX, PPTX, XLSX, HWP/HWPX, Markdown, email) or in connected Slack, Discord, Telegram, WhatsApp, KakaoTalk or email archives. Not for web search.
-license: Apache-2.0
+license: LicenseRef-MITNC-1.0
 ---
 
 # AutoRAG search

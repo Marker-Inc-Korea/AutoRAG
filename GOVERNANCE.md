@@ -77,8 +77,9 @@ These decisions are made by Marker Inc., represented by the project lead.
 
 - Contributions are made via pull requests against `main` and are reviewed
   by the maintainers.
-- All contributions are licensed under the project's
-  [Apache License 2.0](LICENSE).
+- All contributions to AutoRAG 2.0 are licensed under the project's
+  [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`LicenseRef-MITNC-1.0`);
+  contributions to `legacy/` remain under [Apache License 2.0](legacy/LICENSE).
 - All participants are expected to follow the
   [Code of Conduct](CODE_OF_CONDUCT.md).
 

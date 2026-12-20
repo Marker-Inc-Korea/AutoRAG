@@ -51,5 +51,5 @@ codex plugin marketplace add Marker-Inc-Korea/AutoRAG
 codex plugin add dazzi@autorag
 ```
 
-The code in this package is Apache-2.0. The Dazzi name and logo are trademarks of NomaDamas and are not licensed by it.
+The code in this package is MITNC-1.0 (`LicenseRef-MITNC-1.0`). The Dazzi name and logo are trademarks of NomaDamas and are not licensed by it.
 Support: support@dazziapp.com. Privacy: [Privacy Policy](https://dazziapp.com/privacy).

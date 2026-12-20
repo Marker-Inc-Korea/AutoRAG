@@ -43,10 +43,11 @@ describe("NOTICE and CycloneDX tokens", () => {
 			projectName: "AutoRAG",
 			year: "2025",
 			holder: "NomaDamas / Marker Inc.",
-			rootLicense: "Apache-2.0",
+			rootLicense: "LicenseRef-MITNC-1.0",
 			legacyLicense: "Apache-2.0",
 			components,
 		});
+		expect(notice).toContain("LicenseRef-MITNC-1.0");
 		expect(notice).toContain("MIT");
 		expect(notice).toContain("Apache-2.0");
 		expect(notice).toContain("jszip@3.10.1");
@@ -58,7 +59,7 @@ describe("NOTICE and CycloneDX tokens", () => {
 			projectName: "AutoRAG",
 			year: "2025",
 			holder: "NomaDamas / Marker Inc.",
-			rootLicense: "Apache-2.0",
+			rootLicense: "LicenseRef-MITNC-1.0",
 			legacyLicense: "Apache-2.0",
 			components,
 		});

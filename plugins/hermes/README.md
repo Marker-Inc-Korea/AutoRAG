@@ -248,4 +248,4 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
 ```
 
 Source of truth for the tools and schemas:
-[`src/mcp/server.ts`](../../src/mcp/server.ts). License: Apache-2.0.
+[`src/mcp/server.ts`](../../src/mcp/server.ts). License: MITNC-1.0 (`LicenseRef-MITNC-1.0`).

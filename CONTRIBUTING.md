@@ -220,8 +220,10 @@ make e2e-live      E2E_ROOT="$AUTORAG_LIVE_E2E_ROOT"   # warm run, reusing state
 
 ## Licensing and the DCO
 
-AutoRAG is released under the [Apache License 2.0](LICENSE), and contributions are accepted
-inbound under the same terms (inbound = outbound).
+AutoRAG 2.0 is released under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)
+(`LicenseRef-MITNC-1.0`), and contributions to AutoRAG 2.0 are accepted inbound under the
+same terms (inbound = outbound). Legacy Python AutoRAG (`legacy/`) remains under the
+[Apache License 2.0](legacy/LICENSE).
 
 **Every commit needs a sign-off**, which is how we enforce the inbound license:
 
@@ -251,18 +253,20 @@ the job prints the offending commits verbatim, and the usual fix is
 
 We chose the **Developer Certificate of Origin** over a Contributor License Agreement:
 
-1. **No relicensing or dual-licensing plan exists.** AutoRAG ships under Apache-2.0 only, and
-   there is no commercial edition whose rights a CLA would need to protect. The CLA's
-   core benefit — a standing right to relicense contributions — is not in use.
+1. **Inbound = outbound without a CLA.** AutoRAG 2.0 ships under `MITNC-1.0`
+   (`LicenseRef-MITNC-1.0`) and `legacy/` ships under `Apache-2.0`. There is no
+   separate commercial edition whose rights a CLA would need to protect, so the
+   CLA's core benefit — a standing unilateral right to relicense community
+   contributions — is not in use.
 2. **A CLA is a legal instrument we would have to maintain.** It needs drafted terms,
    a signature flow, and a record of who signed. The DCO is one trailer on commits
    contributors already write, verifiable by CI in seconds.
 3. **The reserved relicensing right in [GOVERNANCE.md](GOVERNANCE.md) is a decision
-   right, not a plan.** Under DCO, each contribution is already licensed to everyone
-   under Apache-2.0, so relicensing a version that contains those contributions to another
-   license would require the contributors' consent. We accept that constraint
-   deliberately: lower friction for contributors now, no unilateral relicensing of
-   community code later.
+   right, not a unilateral override of past DCO grants.** Under DCO, prior releases
+   and contributions submitted under Apache-2.0 remain licensed under Apache-2.0
+   unless the respective contributors consent to relicensing. We accept that
+   constraint deliberately: lower friction for contributors now, transparent
+   contributor consent for any relicensing of community code.
 4. **It is reversible upward, not downward.** If a dual-license or commercial edition
    ever enters the roadmap, the switch to a CLA is itself a documented decision (a pull
    request changing this section and `GOVERNANCE.md`), and it can only apply
