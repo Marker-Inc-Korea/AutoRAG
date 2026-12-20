@@ -232,7 +232,7 @@ describe("DecisionReranker", () => {
 
 		configureSecretRedaction({ redact: true });
 		try {
-			const secret = "ghp_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8";
+			const secret = `ghp_${"aB3dE6gH9k".repeat(3)}abcdef`;
 			const reranker = new DecisionReranker({ judge });
 			await reranker.rerank(`token ${secret}`, [result("a", `body ${secret}`)]);
 			expect(seenState?.question).not.toContain(secret);
