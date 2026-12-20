@@ -7,7 +7,6 @@ import {
 	ANSWER_LEAD_RULE,
 	ANSWER_UNCERTAINTY_RULE,
 } from "./answer-guidelines.ts";
-import { CALCULATOR_PROMPT_RULE } from "./calculator-tool.ts";
 import type { DatasourceAgentSkill } from "./datasource-skill.ts";
 import { buildDatasourceSkillsPrompt } from "./datasource-skill.ts";
 
@@ -66,7 +65,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 			"scan_duplicate_documents",
 			"inspect_document_versions",
 		]);
-		const utilGroup = pick(["web_search", "web_fetch", "calculator", "jev", "ask_user", "revise_answer"]);
+		const utilGroup = pick(["web_search", "web_fetch", "jev", "ask_user", "revise_answer"]);
 		const opsGroup = pick(["manage_automations", "manage_ltr", "manage_indexing", "manage_wombat"]);
 		const messagingGroup = pick(["send_message"]);
 		const known = new Set([
@@ -113,7 +112,9 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 		);
 	}
 	const guardLine = config.retrievedContentGuard ? `- ${FENCING_GUARD_LINE}\n` : "";
-	const calcLine = toolAvailable(config, "calculator") ? `- **Calculations**: ${CALCULATOR_PROMPT_RULE}\n` : "";
+	const codeModeLine = toolAvailable(config, "bash")
+		? `- **Code-mode computation & data verification**: for any non-trivial arithmetic, percentages, growth rates, regressions, unit/date/time math, sorting/filtering, or structured table/file parsing (CSV, XLSX, JSON, HTML/Markdown tables), write and run a short \`python3\` (or \`node\`) script via \`bash\` instead of doing mental math. Read structured files directly from disk in your script when needed, print intermediate values to verify extracted inputs, and report the computed result verbatim.\n`
+		: "";
 	const askUserLine = toolAvailable(config, "ask_user")
 		? `- **Asking the user**: search and explore first; use \`ask_user\` (never plain-text questions) only when something cannot be verified or requires a user decision — never guess.\n`
 		: "";
@@ -163,7 +164,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 			finderTagsLine +
 			parsedMirrorLine +
 			`- **Virtual datasource paths**: slash-prefixed ids like \`/kakao/...\`, \`/mailcrawl/...\`, \`/slack/...\`, \`/discord/...\`, \`/github/...\` are virtual datasource identifiers, not OS paths — never pass them to \`bash\` or \`read\`; query them with exact-match \`grep\` (\`path="/<id>"\` or \`path="/datasources"\`), their \`search_datasource_<id>\` tool, or \`search_all_documents\`.\n` +
-			calcLine +
+			codeModeLine +
 			webLine +
 			convertLine +
 			automationLine +

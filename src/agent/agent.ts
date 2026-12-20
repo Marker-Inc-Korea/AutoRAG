@@ -155,7 +155,6 @@ import { AnswerRevisionSession, type Revision, type RevisionCitations, splitClai
 import { ASK_USER_TOOL_NAME, resolveAskUserExtensionPath } from "./ask-user.ts";
 import { type AudioParseAgentOptions, resolveAudioParserOptions } from "./audio-parse-runtime.ts";
 import { createManageAutomationsTool, MANAGE_AUTOMATIONS_TOOL_NAME } from "./automation-tool.ts";
-import { CALCULATOR_FAST_PHASE_RULE, CALCULATOR_TOOL_NAME, createCalculatorTool } from "./calculator-tool.ts";
 import { createCitationLinks } from "./citation-links.ts";
 import { CitationNumbers } from "./citation-numbers.ts";
 import { CITATION_RELEVANCE_FLOOR, judgeCitationRelevance } from "./citation-relevance.ts";
@@ -1629,7 +1628,6 @@ export class AutoRAGAgent {
 			},
 			resolveBaseDir: () => this.workspaceProjectRoot,
 		});
-		const calculatorTool = createCalculatorTool();
 		const outboundChannels =
 			options.messaging === undefined
 				? undefined
@@ -1761,7 +1759,6 @@ export class AutoRAGAgent {
 			INSPECT_DOCUMENT_VERSIONS_TOOL_NAME,
 			CONVERT_FILES_TOOL_NAME,
 			LIST_FILE_CONVERSIONS_TOOL_NAME,
-			CALCULATOR_TOOL_NAME,
 			REVISE_ANSWER_TOOL_NAME,
 			MANAGE_AUTOMATIONS_TOOL_NAME,
 			SEND_MESSAGE_TOOL_NAME,
@@ -1802,7 +1799,6 @@ export class AutoRAGAgent {
 			...(inspectDocumentVersionsTool !== undefined ? [inspectDocumentVersionsTool] : []),
 			...(convertFilesTool !== undefined ? [convertFilesTool] : []),
 			...(listFileConversionsTool !== undefined ? [listFileConversionsTool] : []),
-			calculatorTool,
 			reviseAnswerTool,
 			manageAutomationsTool,
 			...(sendMessageTool !== undefined ? [sendMessageTool] : []),
@@ -3032,280 +3028,315 @@ export class AutoRAGAgent {
 				const sessionAgent = activeSession.piSession;
 				const transcript = (): readonly AgentMessage[] =>
 					sessionAgent?.messages ?? activeSession.agent.state.messages;
+				let lastTurnStopReason: string | undefined;
+				const unsubscribeStopReason = activeSession.agent.subscribe((event) => {
+					if (event.type === "message_end" && event.message.role === "assistant") {
+						lastTurnStopReason = event.message.stopReason;
+					}
+				});
+				const promptWithStopTracking = async (promptText: string): Promise<void> => {
+					lastTurnStopReason = undefined;
+					await activeSession.prompt(promptText);
+				};
 				const setThinking = (level: AutoRAGThinkingLevel): void => {
 					const clamped = clampThinkingLevel(resolved.model, level);
 					if (sessionAgent !== undefined) sessionAgent.setThinkingLevel(clamped);
 					else activeSession.agent.state.thinkingLevel = clamped;
 				};
-				if (conversational) {
+				try {
+					if (conversational) {
+						setThinking(this.finalThinkingLevel);
+						await this.searchProgress.step("answer", "Answering", () => promptWithStopTracking(trimmedQuery));
+						while (
+							!this.interactive.userAborted &&
+							!planAbort.signal.aborted &&
+							this.interactive.queuedSteers.length > 0
+						) {
+							await promptWithStopTracking(buildSteerContinuationPrompt(this.interactive.steers));
+						}
+						steering.acceptingSteers = false;
+						if (this.interactive.userAborted) return;
+						let turnText = lastTurnStopReason === "length" ? undefined : finalAnswerText(transcript());
+						if (turnText === undefined) {
+							turnText = await this.recoverFromLengthTruncation(
+								activeSession,
+								transcript,
+								() => this.interactive.userAborted,
+								planAbort.signal,
+								setThinking,
+								false,
+								lastTurnStopReason,
+							);
+						}
+						if (turnText !== undefined) captured = await this.deriveAnswer(turnText);
+						return;
+					}
+					const plan = await this.planQuery(
+						trimmedQuery,
+						resolved,
+						planAbort.signal,
+						routeOverride,
+						probeOutcome,
+						decisionSession,
+					);
+					if (plan.route === "config" && plan.selfConfigSkill !== undefined && this.selfConfig !== undefined) {
+						// Self-configuration: no retrieval and no fast answer. The model
+						// gets the full setup skill and edits the config itself, then
+						// reports what it changed as its final message. No route changes
+						// the active tools, so the loaded skill and the turn prompt scope
+						// the work.
+						isolatedRun = true;
+						// pi's bash tool refuses to run from a missing cwd, and a freshly
+						// initialised config has not created its workspace yet.
+						mkdirSync(this.workspaceProjectRoot, { recursive: true });
+						setThinking(this.finalThinkingLevel);
+						const configBefore = snapshotConfigFile(this.selfConfig.configPath);
+						await activeSession.prompt(
+							buildSelfConfigPrompt({
+								query: trimmedQuery,
+								configPath: this.selfConfig.configPath,
+								agentDir: this.piAgentDir ?? getAgentDir(),
+								skill: plan.selfConfigSkill,
+								automations: true,
+							}),
+						);
+						const report = finalAnswerText(transcript());
+						if (report !== undefined) captured = await this.deriveAnswer(report);
+						const rolledBack = await rollbackIfBroken(this.selfConfig, configBefore);
+						if (rolledBack !== undefined) {
+							this.routingDiagnostics.push({
+								code: "self-config-rolled-back",
+								severity: "warning",
+								message: `The edited config did not validate, so the previous config was restored. ${rolledBack}`,
+								source: "self-config",
+							});
+							if (captured !== undefined) {
+								captured = {
+									...captured,
+									answer: `${captured.answer}\n\nWarning: the edited config did not validate, so the previous config was restored (nothing was changed). Problem: ${rolledBack}`,
+								};
+							}
+						}
+						return;
+					}
+					if (plan.route === "organize" && plan.organizeSkill !== undefined) {
+						// Acting on files: no retrieval, no fast answer, no verification.
+						// The loaded organize skill carries the rules and the turn prompt
+						// names the tools the task uses; both replace the tool swap this
+						// branch used to make.
+						isolatedRun = true;
+						setThinking(this.finalThinkingLevel);
+						const organizeReport = await this.runActionTurn(
+							activeSession,
+							planAbort.signal,
+							{
+								id: "organize",
+								label: "Organizing files and folders",
+								prompt: this.buildOrganizePrompt(trimmedQuery, plan.organizeSkill),
+							},
+							transcript,
+						);
+						if (organizeReport !== undefined) captured = await this.deriveAnswer(organizeReport);
+						return;
+					}
+					if (plan.route === "extra") {
+						isolatedRun = true;
+						setThinking(this.finalThinkingLevel);
+						const lightfindHits = await this.prefetchLightFindFileNames(
+							[trimmedQuery],
+							options,
+							planAbort.signal,
+						);
+						if (this.interactive.userAborted) return;
+						const lightfindSection = formatLightFindPrefetchSection(lightfindHits);
+						const extraReport = await this.runActionTurn(
+							activeSession,
+							planAbort.signal,
+							{
+								id: "extra",
+								label: "Carrying out the request",
+								prompt: this.buildExtraPrompt(trimmedQuery, lightfindSection),
+							},
+							transcript,
+						);
+						if (extraReport !== undefined) captured = await this.deriveAnswer(extraReport);
+						// An `extra` turn that looked facts up with a search, datasource, or
+						// web tool and cited them did retrieve evidence, so it feeds
+						// retrieval memory exactly like a local run; a pure-knowledge answer
+						// or an action report that cites nothing stays isolated.
+						isolatedRun = captured === undefined || captured.mapping.length === 0;
+						return;
+					}
+					const steered = (): boolean => this.interactive.steers.length > 0;
+					// Esc aborted the phase that just ran: the user stopped the search.
+					const stopped = (): boolean => this.interactive.userAborted;
+					if (stopped()) return;
+					const queriesPromise = plan.decomposition ?? Promise.resolve(plan.queries);
+					const rankingRun = this.rankingRun;
+					void queriesPromise.then((searchQueries) => {
+						rankingRun?.plan({ searchQueries, datasources: plan.datasources, web: plan.web });
+					});
+					// Only `local` reaches here: `config`, `organize`, and `extra` ended
+					// the run in their own single turn above.
+					let fastText: string | undefined;
+					let uninjectedBaseline: string | undefined;
+					setThinking(this.fastThinkingLevel);
+					const useParallelFastPhase =
+						this.parallelFastPhaseMode === "always" ||
+						(this.parallelFastPhaseMode === "auto" &&
+							existsSync(join(minSyncWorkspaceRoot(this.workspaceProjectRoot), "files")));
+					if (useParallelFastPhase) {
+						// Start reranked MinSync + datasource + web prefetch concurrently with
+						// parsed-mirror grep/read exploration. Once the reranked baseline arrives
+						// (or once `fastPhaseToolCap` exploration calls finish), the extension
+						// injects the reranked baseline into the active tool boundary and halts
+						// further fast-phase tool calls so the model emits its immediate fast answer.
+						const baselinePromise = this.prefetchInitialRetrievalContext(
+							trimmedQuery,
+							queriesPromise,
+							options,
+							plan.datasources,
+							plan.web,
+						);
+						const fastState: FastPhaseParallelState = {
+							baselinePromise,
+							baselineReady: undefined,
+							baselineSettled: false,
+							baselineInjected: false,
+							explorationCalls: 0,
+							toolCap: this.fastPhaseToolCap,
+							abortSignal: planAbort.signal,
+						};
+						void baselinePromise.then(
+							(text) => {
+								fastState.baselineReady = text;
+								fastState.baselineSettled = true;
+							},
+							() => {
+								fastState.baselineReady = "";
+								fastState.baselineSettled = true;
+							},
+						);
+						this.activeFastPhaseState = fastState;
+						try {
+							await this.searchProgress.step("fast", "Drafting a first answer", () =>
+								activeSession.prompt(this.buildParallelFastAnswerPrompt(trimmedQuery, options)),
+							);
+						} finally {
+							this.activeFastPhaseState = undefined;
+						}
+						if (stopped()) return;
+						fastText = finalAnswerText(transcript());
+						if (!fastState.baselineInjected) {
+							// Grep finished before the reranked baseline was injected into the fast pass.
+							// Keep the settled baseline so the verification phase receives it without re-fetching.
+							const settledBaseline = fastState.baselineReady ?? (await baselinePromise.catch(() => ""));
+							if (stopped()) return;
+							if (settledBaseline.trim() !== "") uninjectedBaseline = settledBaseline;
+						}
+					} else {
+						const baseline = await this.prefetchInitialRetrievalContext(
+							trimmedQuery,
+							queriesPromise,
+							options,
+							plan.datasources,
+							plan.web,
+						);
+						if (stopped()) return;
+						await this.searchProgress.step("fast", "Drafting a first answer", () =>
+							activeSession.prompt(this.buildFastAnswerPrompt(trimmedQuery, options, baseline)),
+						);
+						if (stopped()) return;
+						fastText = finalAnswerText(transcript());
+					}
+					const followUpAnswer = fastText;
+					const followUpCheck =
+						followUpAnswer === undefined || steered()
+							? undefined
+							: this.searchProgress.step(
+									"followup",
+									"Checking whether the first answer needs verification",
+									() => needsFollowUp(this.jevJudge, trimmedQuery, followUpAnswer),
+									(decision) => (decision.followUp ? "verifying" : "final"),
+								);
+					const preliminary = fastText === undefined ? undefined : await this.deriveAnswer(fastText);
+					if (preliminary !== undefined) {
+						emitPreliminary(preliminary);
+						const speculativeEvidence = steered()
+							? undefined
+							: this.judgeEvidenceForMemory(sessionId, trimmedQuery, preliminary);
+						// A fast answer that needs no correction, clarification, or
+						// further research ends the run here. A steer means the search
+						// is going wrong, so it always verifies. Publishing waits for
+						// this check: an answer that turns out to be final reaches the
+						// caller once, as the complete response.
+						const followUp =
+							followUpCheck === undefined ? true : steered() || this.recordFollowUpDecision(await followUpCheck);
+						// The follow-up check is not tied to the session abort, so it
+						// can resolve after the run's timeout fired; stop here rather
+						// than publishing or prompting on behalf of a dead run.
+						if (planAbort.signal.aborted || stopped()) {
+							if (speculativeEvidence !== undefined) void speculativeEvidence.catch(() => undefined);
+							return;
+						}
+						if (!followUp && !steered()) {
+							captured = preliminary;
+							pendingEvidence = speculativeEvidence;
+							return;
+						}
+						if (speculativeEvidence !== undefined) void speculativeEvidence.catch(() => undefined);
+						publishPreliminary(preliminary);
+					}
 					setThinking(this.finalThinkingLevel);
-					await this.searchProgress.step("answer", "Answering", () => activeSession.prompt(trimmedQuery));
-					// A steer typed after the turn's last model request is still owed an answer.
-					while (
-						!this.interactive.userAborted &&
-						!planAbort.signal.aborted &&
-						this.interactive.queuedSteers.length > 0
-					) {
-						await activeSession.prompt(buildSteerContinuationPrompt(this.interactive.steers));
+					// Only a preliminary consumer actually received may turn the final answer into a delta.
+					const fastAnswerDelivered = preliminary !== undefined && this.preliminaryCallback !== undefined;
+					// A caller that holds the first answer is shown the verification phase's corrections of it, claim by claim.
+					if (fastAnswerDelivered && fastText !== undefined) {
+						this.revisionSession = new AnswerRevisionSession(fastText, this.revisionCitations());
+					}
+					// The model gets its own first answer verbatim, with the [eN] ids it
+					// wrote: the caller's copy was renumbered to [n], and the prompt tells
+					// the model its [eN] ids are still valid.
+					await this.searchProgress.step("verify", "Verifying the answer against the sources", () =>
+						promptWithStopTracking(
+							this.buildRefinementPrompt(
+								trimmedQuery,
+								options,
+								fastText,
+								fastAnswerDelivered,
+								this.interactive.steers,
+								uninjectedBaseline,
+							),
+						),
+					);
+					while (!stopped() && !planAbort.signal.aborted && this.interactive.queuedSteers.length > 0) {
+						await promptWithStopTracking(
+							buildSteerContinuationPrompt(this.interactive.steers, fastAnswerDelivered),
+						);
 					}
 					steering.acceptingSteers = false;
-					if (this.interactive.userAborted) return;
-					const turnText = finalAnswerText(transcript());
-					if (turnText !== undefined) captured = await this.deriveAnswer(turnText);
-					return;
-				}
-				const plan = await this.planQuery(
-					trimmedQuery,
-					resolved,
-					planAbort.signal,
-					routeOverride,
-					probeOutcome,
-					decisionSession,
-				);
-				if (plan.route === "config" && plan.selfConfigSkill !== undefined && this.selfConfig !== undefined) {
-					// Self-configuration: no retrieval and no fast answer. The model
-					// gets the full setup skill and edits the config itself, then
-					// reports what it changed as its final message. No route changes
-					// the active tools, so the loaded skill and the turn prompt scope
-					// the work.
-					isolatedRun = true;
-					// pi's bash tool refuses to run from a missing cwd, and a freshly
-					// initialised config has not created its workspace yet.
-					mkdirSync(this.workspaceProjectRoot, { recursive: true });
-					setThinking(this.finalThinkingLevel);
-					const configBefore = snapshotConfigFile(this.selfConfig.configPath);
-					await activeSession.prompt(
-						buildSelfConfigPrompt({
-							query: trimmedQuery,
-							configPath: this.selfConfig.configPath,
-							agentDir: this.piAgentDir ?? getAgentDir(),
-							skill: plan.selfConfigSkill,
-							automations: true,
-						}),
-					);
-					const report = finalAnswerText(transcript());
-					if (report !== undefined) captured = await this.deriveAnswer(report);
-					const rolledBack = await rollbackIfBroken(this.selfConfig, configBefore);
-					if (rolledBack !== undefined) {
-						this.routingDiagnostics.push({
-							code: "self-config-rolled-back",
-							severity: "warning",
-							message: `The edited config did not validate, so the previous config was restored. ${rolledBack}`,
-							source: "self-config",
-						});
-						if (captured !== undefined) {
-							captured = {
-								...captured,
-								answer: `${captured.answer}\n\nWarning: the edited config did not validate, so the previous config was restored (nothing was changed). Problem: ${rolledBack}`,
-							};
-						}
-					}
-					return;
-				}
-				if (plan.route === "organize" && plan.organizeSkill !== undefined) {
-					// Acting on files: no retrieval, no fast answer, no verification.
-					// The loaded organize skill carries the rules and the turn prompt
-					// names the tools the task uses; both replace the tool swap this
-					// branch used to make.
-					isolatedRun = true;
-					setThinking(this.finalThinkingLevel);
-					const organizeReport = await this.runActionTurn(
-						activeSession,
-						planAbort.signal,
-						{
-							id: "organize",
-							label: "Organizing files and folders",
-							prompt: this.buildOrganizePrompt(trimmedQuery, plan.organizeSkill),
-						},
-						transcript,
-					);
-					if (organizeReport !== undefined) captured = await this.deriveAnswer(organizeReport);
-					return;
-				}
-				if (plan.route === "extra") {
-					isolatedRun = true;
-					setThinking(this.finalThinkingLevel);
-					const lightfindHits = await this.prefetchLightFindFileNames([trimmedQuery], options, planAbort.signal);
-					if (this.interactive.userAborted) return;
-					const lightfindSection = formatLightFindPrefetchSection(lightfindHits);
-					const extraReport = await this.runActionTurn(
-						activeSession,
-						planAbort.signal,
-						{
-							id: "extra",
-							label: "Carrying out the request",
-							prompt: this.buildExtraPrompt(trimmedQuery, lightfindSection),
-						},
-						transcript,
-					);
-					if (extraReport !== undefined) captured = await this.deriveAnswer(extraReport);
-					// An `extra` turn that looked facts up with a search, datasource, or
-					// web tool and cited them did retrieve evidence, so it feeds
-					// retrieval memory exactly like a local run; a pure-knowledge answer
-					// or an action report that cites nothing stays isolated.
-					isolatedRun = captured === undefined || captured.mapping.length === 0;
-					return;
-				}
-				const steered = (): boolean => this.interactive.steers.length > 0;
-				// Esc aborted the phase that just ran: the user stopped the search.
-				const stopped = (): boolean => this.interactive.userAborted;
-				if (stopped()) return;
-				const queriesPromise = plan.decomposition ?? Promise.resolve(plan.queries);
-				const rankingRun = this.rankingRun;
-				void queriesPromise.then((searchQueries) => {
-					rankingRun?.plan({ searchQueries, datasources: plan.datasources, web: plan.web });
-				});
-				// Only `local` reaches here: `config`, `organize`, and `extra` ended
-				// the run in their own single turn above.
-				let fastText: string | undefined;
-				let uninjectedBaseline: string | undefined;
-				setThinking(this.fastThinkingLevel);
-				const useParallelFastPhase =
-					this.parallelFastPhaseMode === "always" ||
-					(this.parallelFastPhaseMode === "auto" &&
-						existsSync(join(minSyncWorkspaceRoot(this.workspaceProjectRoot), "files")));
-				if (useParallelFastPhase) {
-					// Start reranked MinSync + datasource + web prefetch concurrently with
-					// parsed-mirror grep/read exploration. Once the reranked baseline arrives
-					// (or once `fastPhaseToolCap` exploration calls finish), the extension
-					// injects the reranked baseline into the active tool boundary and halts
-					// further fast-phase tool calls so the model emits its immediate fast answer.
-					const baselinePromise = this.prefetchInitialRetrievalContext(
-						trimmedQuery,
-						queriesPromise,
-						options,
-						plan.datasources,
-						plan.web,
-					);
-					const fastState: FastPhaseParallelState = {
-						baselinePromise,
-						baselineReady: undefined,
-						baselineSettled: false,
-						baselineInjected: false,
-						explorationCalls: 0,
-						toolCap: this.fastPhaseToolCap,
-						abortSignal: planAbort.signal,
-					};
-					void baselinePromise.then(
-						(text) => {
-							fastState.baselineReady = text;
-							fastState.baselineSettled = true;
-						},
-						() => {
-							fastState.baselineReady = "";
-							fastState.baselineSettled = true;
-						},
-					);
-					this.activeFastPhaseState = fastState;
-					try {
-						await this.searchProgress.step("fast", "Drafting a first answer", () =>
-							activeSession.prompt(this.buildParallelFastAnswerPrompt(trimmedQuery, options)),
-						);
-					} finally {
-						this.activeFastPhaseState = undefined;
-					}
 					if (stopped()) return;
-					fastText = finalAnswerText(transcript());
-					if (!fastState.baselineInjected) {
-						// Grep finished before the reranked baseline was injected into the fast pass.
-						// Keep the settled baseline so the verification phase receives it without re-fetching.
-						const settledBaseline = fastState.baselineReady ?? (await baselinePromise.catch(() => ""));
-						if (stopped()) return;
-						if (settledBaseline.trim() !== "") uninjectedBaseline = settledBaseline;
-					}
-				} else {
-					const baseline = await this.prefetchInitialRetrievalContext(
-						trimmedQuery,
-						queriesPromise,
-						options,
-						plan.datasources,
-						plan.web,
-					);
-					if (stopped()) return;
-					await this.searchProgress.step("fast", "Drafting a first answer", () =>
-						activeSession.prompt(this.buildFastAnswerPrompt(trimmedQuery, options, baseline)),
-					);
-					if (stopped()) return;
-					fastText = finalAnswerText(transcript());
-				}
-				const followUpAnswer = fastText;
-				const followUpCheck =
-					followUpAnswer === undefined || steered()
-						? undefined
-						: this.searchProgress.step(
-								"followup",
-								"Checking whether the first answer needs verification",
-								() => needsFollowUp(this.jevJudge, trimmedQuery, followUpAnswer),
-								(decision) => (decision.followUp ? "verifying" : "final"),
-							);
-				const preliminary = fastText === undefined ? undefined : await this.deriveAnswer(fastText);
-				if (preliminary !== undefined) {
-					emitPreliminary(preliminary);
-					const speculativeEvidence = steered()
-						? undefined
-						: this.judgeEvidenceForMemory(sessionId, trimmedQuery, preliminary);
-					// A fast answer that needs no correction, clarification, or
-					// further research ends the run here. A steer means the search
-					// is going wrong, so it always verifies. Publishing waits for
-					// this check: an answer that turns out to be final reaches the
-					// caller once, as the complete response.
-					const followUp =
-						followUpCheck === undefined ? true : steered() || this.recordFollowUpDecision(await followUpCheck);
-					// The follow-up check is not tied to the session abort, so it
-					// can resolve after the run's timeout fired; stop here rather
-					// than publishing or prompting on behalf of a dead run.
-					if (planAbort.signal.aborted || stopped()) {
-						if (speculativeEvidence !== undefined) void speculativeEvidence.catch(() => undefined);
-						return;
-					}
-					if (!followUp && !steered()) {
-						captured = preliminary;
-						pendingEvidence = speculativeEvidence;
-						return;
-					}
-					if (speculativeEvidence !== undefined) void speculativeEvidence.catch(() => undefined);
-					publishPreliminary(preliminary);
-				}
-				setThinking(this.finalThinkingLevel);
-				// Only a preliminary consumer actually received may turn the final answer into a delta.
-				const fastAnswerDelivered = preliminary !== undefined && this.preliminaryCallback !== undefined;
-				// A caller that holds the first answer is shown the verification phase's corrections of it, claim by claim.
-				if (fastAnswerDelivered && fastText !== undefined) {
-					this.revisionSession = new AnswerRevisionSession(fastText, this.revisionCitations());
-				}
-				// The model gets its own first answer verbatim, with the [eN] ids it
-				// wrote: the caller's copy was renumbered to [n], and the prompt tells
-				// the model its [eN] ids are still valid.
-				await this.searchProgress.step("verify", "Verifying the answer against the sources", () =>
-					activeSession.prompt(
-						this.buildRefinementPrompt(
-							trimmedQuery,
-							options,
-							fastText,
+					let finalText = lastTurnStopReason === "length" ? undefined : finalAnswerText(transcript());
+					if (finalText === undefined) {
+						finalText = await this.recoverFromLengthTruncation(
+							activeSession,
+							transcript,
+							stopped,
+							planAbort.signal,
+							setThinking,
 							fastAnswerDelivered,
-							this.interactive.steers,
-							uninjectedBaseline,
-						),
-					),
-				);
-				// A steer typed after verification's last model request is still owed an
-				// answer within this search: pi holds it queued, so verify once more.
-				while (!stopped() && !planAbort.signal.aborted && this.interactive.queuedSteers.length > 0) {
-					await activeSession.prompt(buildSteerContinuationPrompt(this.interactive.steers, fastAnswerDelivered));
-				}
-				// Synchronous with the check above: a later steer is refused, not left unanswered.
-				steering.acceptingSteers = false;
-				if (stopped()) return;
-				const finalText = finalAnswerText(transcript());
-				const revisions = this.revisionSession;
-				if (revisions === undefined || !revisions.changed()) {
-					// Nothing was corrected through the tool: the model's reply is the answer, as it always was.
-					if (finalText !== undefined) captured = await this.deriveAnswer(finalText);
-				} else {
-					// The answer is the first answer with every correction applied. The model's closing reply is a note on
-					// what changed, unless it cites evidence: then it also wrote something new, and dropping it would lose it.
-					const revised = composeRevisedAnswer(revisions.revisedText(), finalText);
-					if (revised !== "") captured = await this.deriveAnswer(revised);
+							lastTurnStopReason,
+						);
+					}
+					const revisions = this.revisionSession;
+					if (revisions === undefined || !revisions.changed()) {
+						if (finalText !== undefined) captured = await this.deriveAnswer(finalText);
+					} else {
+						const revised = composeRevisedAnswer(revisions.revisedText(), finalText);
+						if (revised !== "") captured = await this.deriveAnswer(revised);
+					}
+				} finally {
+					unsubscribeStopReason();
 				}
 			})().finally(() => {
 				// Every early return decides synchronously after its last steer check.
@@ -4513,7 +4544,7 @@ export class AutoRAGAgent {
 			`Baseline retrieval evidence:\n${baseline}\n\n` +
 			`Goal: provide the best complete, immediate first answer you can from this baseline (or from stable general knowledge if no records are needed).\n` +
 			`Constraints for this fast pass:\n` +
-			`- Do not call local retrieval, datasource, or file-reading tools (a verification pass will search deeper if needed).${this.fastPhaseWebHint()} ${CALCULATOR_FAST_PHASE_RULE}${this.askUserException()}\n` +
+			`- Do not call local retrieval, datasource, or file-reading tools (a verification pass will search deeper if needed).${this.fastPhaseWebHint()}${this.askUserException()}\n` +
 			`- ${ANSWER_UNCONFIRMED_FAST_RULE}\n` +
 			`- End with your reply as plain text.`
 		);
@@ -4532,7 +4563,7 @@ export class AutoRAGAgent {
 			`Constraints for this fast pass:\n` +
 			`- A reranked MinSync + datasource baseline is being prepared in parallel. ${fastLookupHint}\n` +
 			`- The moment a tool result carries "[Baseline retrieval evidence arrived]", STOP calling tools and write your answer from everything gathered so far (your own findings plus that baseline). Never keep exploring after the baseline arrives.\n` +
-			`- If your own lookup already settles the question with cited evidence, answer right away without waiting; a verification pass follows when needed.${this.fastPhaseWebHint()} ${CALCULATOR_FAST_PHASE_RULE}${this.askUserException()}\n` +
+			`- If your own lookup already settles the question with cited evidence, answer right away without waiting; a verification pass follows when needed.${this.fastPhaseWebHint()}${this.askUserException()}\n` +
 			`- ${ANSWER_UNCONFIRMED_FAST_RULE}\n` +
 			`- Never mention internal search mechanics (grep, baseline arrival, stopped tools, or verification passes) in your answer.\n` +
 			`- End with your reply as plain text.`
@@ -4603,13 +4634,65 @@ export class AutoRAGAgent {
 		// pi's bash tool refuses to run from a missing cwd, and the request may
 		// name paths under a workspace that has not been created yet.
 		mkdirSync(this.workspaceProjectRoot, { recursive: true });
-		await this.searchProgress.step(step.id, step.label, () => session.prompt(step.prompt));
-		// A steer typed after the turn's last model request is still owed an answer.
-		while (!this.interactive.userAborted && !signal.aborted && this.interactive.queuedSteers.length > 0) {
-			await session.prompt(buildSteerContinuationPrompt(this.interactive.steers));
+		let lastTurnStopReason: string | undefined;
+		const unsubscribe = session.agent.subscribe((event) => {
+			if (event.type === "message_end" && event.message.role === "assistant") {
+				lastTurnStopReason = event.message.stopReason;
+			}
+		});
+		try {
+			await this.searchProgress.step(step.id, step.label, () => {
+				lastTurnStopReason = undefined;
+				return session.prompt(step.prompt);
+			});
+			while (!this.interactive.userAborted && !signal.aborted && this.interactive.queuedSteers.length > 0) {
+				lastTurnStopReason = undefined;
+				await session.prompt(buildSteerContinuationPrompt(this.interactive.steers));
+			}
+		} finally {
+			unsubscribe();
 		}
 		this.interactive.acceptingSteers = false;
 		if (this.interactive.userAborted) return undefined;
+		const actionText = lastTurnStopReason === "length" ? undefined : finalAnswerText(transcript());
+		if (actionText !== undefined) return actionText;
+		return this.recoverFromLengthTruncation(
+			session,
+			transcript,
+			() => this.interactive.userAborted,
+			signal,
+			(level) => session.piSession?.setThinkingLevel(level),
+			false,
+			lastTurnStopReason,
+		);
+	}
+
+	private async recoverFromLengthTruncation(
+		session: AutoRAGSearchSession,
+		transcript: () => readonly AgentMessage[],
+		stopped: () => boolean,
+		signal: AbortSignal,
+		setThinking: (level: AutoRAGThinkingLevel) => void,
+		fastAnswerDelivered: boolean,
+		observedStopReason?: string,
+	): Promise<string | undefined> {
+		if (stopped() || signal.aborted) return undefined;
+		const stopReason = observedStopReason ?? lastAssistantStopReason(transcript());
+		if (stopReason !== "length") return undefined;
+		const previousTools = session.piSession?.getActiveToolNames();
+		try {
+			session.piSession?.setActiveToolsByName([]);
+			setThinking("off");
+			const prompt = fastAnswerDelivered
+				? "Your previous turn hit the output token limit before finishing. Write your concise final answer now as plain text with inline [eN] citations using the verified evidence already gathered; do not call tools or re-derive from scratch."
+				: "Your previous turn hit the output token limit before finishing. Write your complete, concise final answer now as plain text with inline [eN] citations using the evidence and calculations already gathered; do not call tools or re-derive from scratch.";
+			await this.searchProgress.step("recover", "Finalizing answer after output limit", () =>
+				session.prompt(prompt),
+			);
+		} finally {
+			if (previousTools !== undefined) session.piSession?.setActiveToolsByName(previousTools);
+		}
+		if (stopped() || signal.aborted) return undefined;
 		return finalAnswerText(transcript());
 	}
 
@@ -4646,7 +4729,7 @@ export class AutoRAGAgent {
 			`${firstAnswer}\n\n` +
 			formatSteerContext(steers) +
 			baselineBlock +
-			`Goal: rigorously verify the answer against primary sources, fill any evidence gaps with your tools, resolve conflicts in favor of the freshest facts, and verify any numbers or dates with \`${CALCULATOR_TOOL_NAME}\`.\n\n` +
+			`Goal: rigorously verify the answer against primary sources, fill any evidence gaps with your tools, resolve conflicts in favor of the freshest facts, and compute or verify any numbers, tables, or dates programmatically with a short \`python3\` (or \`node\`) script via \`bash\` rather than mental math.\n\n` +
 			`${modeInstructions}`
 		);
 	}
@@ -5984,6 +6067,15 @@ function finalAnswerText(messages: readonly AgentMessage[]): string | undefined 
 			.join("")
 			.trim();
 		return text === "" ? undefined : text;
+	}
+	return undefined;
+}
+
+function lastAssistantStopReason(messages: readonly AgentMessage[]): string | undefined {
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index];
+		if (message.role !== "assistant") continue;
+		return message.stopReason;
 	}
 	return undefined;
 }

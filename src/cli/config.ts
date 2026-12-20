@@ -2443,7 +2443,7 @@ function buildModelFromConfiguredEndpoint(reference: AgentModelConfig & { baseUr
 		input: reference.input ?? ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: reference.contextWindow ?? 128_000,
-		maxTokens: reference.maxTokens ?? 16_384,
+		maxTokens: reference.maxTokens ?? reference.contextWindow ?? 128_000,
 		// The hosted plan's limits hold even before its catalog is loaded.
 		...(reference.provider === DAZZI_PROVIDER_ID ? { inputLimits: DAZZI_INPUT_LIMITS } : {}),
 	};

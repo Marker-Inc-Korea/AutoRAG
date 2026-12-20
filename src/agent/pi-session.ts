@@ -26,7 +26,7 @@ import { PROVIDER_ID as DAZZI_PROVIDER_ID } from "../cloud/config.ts";
 import { registerDazziProvider } from "../cloud/provider.ts";
 import { redactMessages, redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
 import { registerOpenRouterDynamicCatalog, registerUpstageProvider } from "../providers/index.ts";
-import { createContextTokenGuardedTransform, withBoundedOutput } from "./context-token-guard.ts";
+import { createContextTokenGuardedTransform } from "./context-token-guard.ts";
 import { runtimeContextAddendum } from "./environment-prompt.ts";
 import { registerIntentTracing } from "./intent-tracing.ts";
 import { createAutoRAGMcpClient, mcpPromptAddendum } from "./mcp-client.ts";
@@ -356,7 +356,7 @@ export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): 
 		settingsManager,
 		resourceLoader,
 		sessionManager,
-		model: withBoundedOutput(options.model),
+		model: options.model,
 		customTools: customToolDefinitions,
 		tools: [...PI_BUILTIN_TOOL_NAMES, ...customToolNames, ...extensionToolNames, ...(mcp?.toolNames ?? [])],
 		thinkingLevel: "off",
@@ -441,7 +441,7 @@ export async function createAutoRAGPiInteractiveRuntime(
 			services,
 			sessionManager: runtimeSessionManager,
 			sessionStartEvent,
-			model: withBoundedOutput(options.model),
+			model: options.model,
 			customTools: options.customTools.map(toToolDefinition),
 			tools: [
 				...PI_BUILTIN_TOOL_NAMES,

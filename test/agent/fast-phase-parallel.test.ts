@@ -305,8 +305,8 @@ describe("parallel grep-first + reranked-MinSync fast phase", () => {
 		expect(res1).toBeUndefined();
 		expect(state.explorationCalls).toBe(1);
 
-		expect(await onToolCall({ toolName: "calculator" })).toBeUndefined();
-		expect(await onToolResult({ toolName: "calculator", content: [{ type: "text", text: "42" }] })).toBeUndefined();
+		expect(await onToolCall({ toolName: "web_search" })).toBeUndefined();
+		expect(await onToolResult({ toolName: "web_search", content: [{ type: "text", text: "hit" }] })).toBeUndefined();
 		expect(state.explorationCalls).toBe(1);
 
 		const pendingRes2 = onToolResult({
@@ -325,7 +325,6 @@ describe("parallel grep-first + reranked-MinSync fast phase", () => {
 			reason?: string;
 		};
 		expect(blockedAfter?.block).toBe(true);
-		expect(await onToolCall({ toolName: "calculator" })).toBeUndefined();
 		expect(await onToolCall({ toolName: "web_search" })).toBeUndefined();
 	});
 
