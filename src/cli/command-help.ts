@@ -17,6 +17,12 @@ function usage(lines: readonly string[]): string {
 }
 
 const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
+	form: usage([
+		"autorag form register <template.md> <submission.md>",
+		"autorag refresh --method parsed",
+		"autorag form check <submission.md> [--json]",
+		"Exit codes: 0 complete, 3 incomplete or ambiguous, 1 unavailable.",
+	]),
 	init: usage([
 		"autorag init - write the local AutoRAG config",
 		"",
