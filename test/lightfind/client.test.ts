@@ -671,4 +671,60 @@ describe("LightFindClient", () => {
 		expect(launched).toHaveLength(1);
 		expect(launched[0]).toContain("--exclude-from");
 	});
+
+	it("does not enforce a default global timeout on index or refresh unless indexTimeoutMs is explicitly set", async () => {
+		const root = makeTempDir("autorag-lf-no-timeout-");
+		const docs = join(root, "docs");
+		mkdirSync(docs, { recursive: true });
+		const timeouts = new Map<string, number | undefined>();
+
+		const run: LightFindRunner = async (_cmd, args, timeoutMs) => {
+			timeouts.set(args[0] ?? "", timeoutMs);
+			if (args[0] === "--version") return { code: 0, stdout: "lightfind 0.2.2\n", stderr: "" };
+			if (args[0] === "index") {
+				const db = args[args.indexOf("--db") + 1]!;
+				mkdirSync(join(root, ".autorag", "lightfind"), { recursive: true });
+				writeFileSync(db, "lfdb");
+				return { code: 0, stdout: "indexed", stderr: "" };
+			}
+			if (args[0] === "refresh") {
+				return { code: 0, stdout: JSON.stringify({ rewritten: true }), stderr: "" };
+			}
+			if (args[0] === "stats") {
+				return {
+					code: 0,
+					stdout: JSON.stringify({ live: false, files: 10, folders: 2, delta: 0, includes: [docs] }),
+					stderr: "",
+				};
+			}
+			return { code: 1, stdout: "", stderr: "unexpected" };
+		};
+
+		const unbounded = new LightFindClient({
+			root,
+			folders: [docs],
+			binaryPath: "/fake/lightfind",
+			watch: false,
+			run,
+		});
+		expect((await unbounded.index()).ok).toBe(true);
+		expect(timeouts.get("index")).toBeUndefined();
+		expect(timeouts.get("stats")).toBeTypeOf("number");
+
+		timeouts.clear();
+		expect((await unbounded.index()).ok).toBe(true);
+		expect(timeouts.get("refresh")).toBeUndefined();
+
+		timeouts.clear();
+		const explicit = new LightFindClient({
+			root,
+			folders: [docs],
+			binaryPath: "/fake/lightfind",
+			watch: false,
+			indexTimeoutMs: 45_000,
+			run,
+		});
+		expect((await explicit.index()).ok).toBe(true);
+		expect(timeouts.get("refresh")).toBe(45_000);
+	});
 });

@@ -106,7 +106,7 @@ export interface LightFindRunResult {
 export type LightFindRunner = (
 	command: string,
 	args: readonly string[],
-	timeoutMs: number,
+	timeoutMs: number | undefined,
 ) => Promise<LightFindRunResult>;
 export type LightFindLauncher = (command: string, args: readonly string[]) => number | undefined;
 
@@ -136,7 +136,6 @@ export interface LightFindClientOptions extends LightFindOptions {
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_STARTUP_TIMEOUT_MS = 10_000;
 const STOP_TIMEOUT_MS = 2_000;
-const DEFAULT_INDEX_TIMEOUT_MS = 20 * 60_000;
 const DEFAULT_INDEX_CONCURRENCY = 2;
 const DEFAULT_POLL_INTERVAL_MS = 250;
 const DEFAULT_MAX_RESULTS = 100;
@@ -794,7 +793,7 @@ export class LightFindClient {
 	private async runWithExcludes(
 		binaryPath: string,
 		allExcludes: readonly string[],
-		timeoutMs: number,
+		timeoutMs: number | undefined,
 		buildArgs: (excludeFromFile?: string) => string[],
 	): Promise<{ readonly args: string[]; readonly result: LightFindRunResult }> {
 		if (excludeArgsExceedBudget(this.dbPath, this.options.folders, allExcludes)) {
@@ -829,7 +828,7 @@ export class LightFindClient {
 				...(this.options.excludeFolders ?? []),
 			]),
 		];
-		const timeoutMs = this.options.indexTimeoutMs ?? DEFAULT_INDEX_TIMEOUT_MS;
+		const timeoutMs = this.options.indexTimeoutMs;
 		let indexArgs: string[];
 		let indexed: LightFindRunResult;
 		const existing = await this.inspectExistingDb(binaryPath);
@@ -1047,7 +1046,11 @@ export class LightFindClient {
 	}
 }
 
-function runProcess(command: string, args: readonly string[], timeoutMs: number): Promise<LightFindRunResult> {
+function runProcess(
+	command: string,
+	args: readonly string[],
+	timeoutMs: number | undefined,
+): Promise<LightFindRunResult> {
 	let resolvePromise!: (result: LightFindRunResult) => void;
 	const promise = new Promise<LightFindRunResult>((resolve) => {
 		resolvePromise = resolve;
@@ -1083,13 +1086,14 @@ function runProcess(command: string, args: readonly string[], timeoutMs: number)
 	};
 	child.stdout?.on("data", collect(stdout));
 	child.stderr?.on("data", collect(stderr));
-	const timer = setTimeout(() => child.kill(), timeoutMs);
+	const hasTimeout = timeoutMs !== undefined && timeoutMs > 0;
+	const timer = hasTimeout ? setTimeout(() => child.kill(), timeoutMs) : undefined;
 	child.on("error", (error) => {
-		clearTimeout(timer);
+		if (timer !== undefined) clearTimeout(timer);
 		resolvePromise({ code: null, stdout: "", stderr: `${command}: ${error.message}` });
 	});
 	child.on("close", (code, signal) => {
-		clearTimeout(timer);
+		if (timer !== undefined) clearTimeout(timer);
 		const err = Buffer.concat(stderr).toString("utf8");
 		resolvePromise({
 			code,
@@ -1097,7 +1101,9 @@ function runProcess(command: string, args: readonly string[], timeoutMs: number)
 			stderr: overflow
 				? `${err}\noutput exceeded ${MAX_OUTPUT_BYTES} bytes`
 				: signal !== null
-					? `${err}\nkilled by ${signal} after ${timeoutMs}ms`
+					? hasTimeout
+						? `${err}\nkilled by ${signal} after ${timeoutMs}ms`
+						: `${err}\nkilled by ${signal}`
 					: err,
 		});
 	});
