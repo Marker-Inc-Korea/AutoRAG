@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, constants as osConstants, setPriority } from "node:os";
+import { cpus, homedir, constants as osConstants, setPriority, totalmem } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
@@ -136,12 +136,42 @@ export interface LightFindClientOptions extends LightFindOptions {
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_STARTUP_TIMEOUT_MS = 10_000;
 const STOP_TIMEOUT_MS = 2_000;
-const DEFAULT_INDEX_CONCURRENCY = 2;
 const DEFAULT_POLL_INTERVAL_MS = 250;
 const DEFAULT_MAX_RESULTS = 100;
 const MAX_RESULTS_CAP = 1000;
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const MAX_INDEX_ARGV_BYTES = 256 * 1024;
+const MIB = 1024 * 1024;
+
+export function adaptiveLightFindConcurrency(
+	logicalCores: number = cpus().length,
+	totalMemoryBytes: number = totalmem(),
+): number {
+	const cores = Math.max(1, Math.floor(logicalCores));
+	const memMb = Math.floor(totalMemoryBytes / MIB);
+	if (cores <= 4 || memMb <= 10_240) {
+		return Math.max(1, Math.min(cores, 2));
+	}
+	if (cores <= 8 || memMb <= 20_480) {
+		return Math.max(2, Math.min(4, Math.floor(cores / 2)));
+	}
+	if (cores <= 14 || memMb <= 40_960) {
+		return Math.max(4, Math.min(6, Math.floor(cores / 2)));
+	}
+	return Math.max(6, Math.min(12, Math.floor(cores / 2)));
+}
+
+export function adaptiveLightFindPriority(
+	logicalCores: number = cpus().length,
+	totalMemoryBytes: number = totalmem(),
+): number {
+	const cores = Math.max(1, Math.floor(logicalCores));
+	const memMb = Math.floor(totalMemoryBytes / MIB);
+	if (cores <= 8 || memMb <= 20_480) {
+		return osConstants.priority.PRIORITY_LOW;
+	}
+	return osConstants.priority.PRIORITY_BELOW_NORMAL;
+}
 
 const SORT_KEYS: Record<LightFindSort, readonly [key: string, descending: boolean]> = {
 	"name-ascending": ["name", false],
@@ -228,7 +258,7 @@ export function buildLightFindIndexArgs(
 	excludeFolders: readonly string[],
 	options?: { readonly excludeFromFile?: string; readonly concurrency?: number },
 ): string[] {
-	const concurrency = options?.concurrency ?? DEFAULT_INDEX_CONCURRENCY;
+	const concurrency = options?.concurrency ?? adaptiveLightFindConcurrency();
 	const args = ["index", "--db", dbPath, "--concurrency", String(concurrency)];
 	for (const folder of folders) args.push("--include", folder);
 	if (options?.excludeFromFile !== undefined) {
@@ -255,7 +285,7 @@ export function buildLightFindRefreshArgs(
 		readonly concurrency?: number;
 	},
 ): string[] {
-	const concurrency = options?.concurrency ?? DEFAULT_INDEX_CONCURRENCY;
+	const concurrency = options?.concurrency ?? adaptiveLightFindConcurrency();
 	const args = ["refresh", "--db", dbPath, "--concurrency", String(concurrency)];
 	if (options?.includeFolders !== undefined) {
 		for (const folder of options.includeFolders) args.push("--include", folder);
@@ -1068,7 +1098,7 @@ function runProcess(
 	}
 	if (child.pid !== undefined && (args[0] === "index" || args[0] === "refresh")) {
 		try {
-			setPriority(child.pid, osConstants.priority.PRIORITY_LOW);
+			setPriority(child.pid, adaptiveLightFindPriority());
 		} catch {}
 	}
 	const stdout: Buffer[] = [];
@@ -1119,7 +1149,7 @@ function launchDetached(command: string, args: readonly string[]): number | unde
 	}
 	if (child.pid !== undefined) {
 		try {
-			setPriority(child.pid, osConstants.priority.PRIORITY_LOW);
+			setPriority(child.pid, adaptiveLightFindPriority());
 		} catch {}
 	}
 	child.on("error", () => {});

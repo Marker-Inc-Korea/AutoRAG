@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { resolveConfig } from "../../src/cli/config.ts";
 import {
+	adaptiveLightFindConcurrency,
+	adaptiveLightFindPriority,
 	buildLightFindIndexArgs,
 	buildLightFindRefreshArgs,
 	buildLightFindSearchArgs,
@@ -92,12 +94,13 @@ describe("lightfind helpers", () => {
 			"report",
 		]);
 
+		const expectedConcurrency = String(adaptiveLightFindConcurrency());
 		expect(buildLightFindIndexArgs("/db.lfdb", ["/a", "/b"], ["/a/secret"])).toEqual([
 			"index",
 			"--db",
 			"/db.lfdb",
 			"--concurrency",
-			"2",
+			expectedConcurrency,
 			"--include",
 			"/a",
 			"--include",
@@ -111,7 +114,7 @@ describe("lightfind helpers", () => {
 			"--db",
 			"/db.lfdb",
 			"--concurrency",
-			"2",
+			expectedConcurrency,
 			"--exclude-path",
 			"/a/secret",
 			"--json",
@@ -122,7 +125,7 @@ describe("lightfind helpers", () => {
 			"--db",
 			"/db.lfdb",
 			"--concurrency",
-			"2",
+			expectedConcurrency,
 			"--include",
 			"/a",
 			"--include",
@@ -171,6 +174,16 @@ describe("lightfind helpers", () => {
 			JSON.stringify({ db: "/db.lfdb", live: true, files: 10, folders: 3, delta: 1, includes: ["/docs"] }),
 		);
 		expect(stats).toEqual({ files: 10, folders: 3, live: true, delta: 1, includes: ["/docs"] });
+	});
+
+	it("scales lightfind concurrency and process priority across hardware tiers", () => {
+		const GiB = 1024 ** 3;
+		expect(adaptiveLightFindConcurrency(4, 8 * GiB)).toBe(2);
+		expect(adaptiveLightFindConcurrency(8, 16 * GiB)).toBe(4);
+		expect(adaptiveLightFindConcurrency(12, 32 * GiB)).toBe(6);
+		expect(adaptiveLightFindConcurrency(16, 64 * GiB)).toBe(8);
+		expect(adaptiveLightFindConcurrency(32, 128 * GiB)).toBe(12);
+		expect(adaptiveLightFindPriority(4, 8 * GiB)).toBeGreaterThan(adaptiveLightFindPriority(16, 64 * GiB));
 	});
 });
 
