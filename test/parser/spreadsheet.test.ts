@@ -394,6 +394,30 @@ describe("SpreadsheetParser workbook structure and values", () => {
 		]);
 	});
 
+	it("preserves exact short decimals alongside integer-rounded display formats without bloating long floats", async () => {
+		const sheet = XLSX.utils.aoa_to_sheet([
+			["항목", "평균연수입", "비율", "정밀도"],
+			["분양", 738.53, 0.5635514018691589, 12.3456789],
+			["주문", 744, 0.321, 915.25],
+			["임대", 477.125, 0.15, 492],
+		]);
+		sheet.B2.z = "#,##0";
+		sheet.C2.z = "0.0%";
+		sheet.D2.z = "0.0";
+		sheet.B3.z = "#,##0";
+		sheet.C3.z = "0.0%";
+		sheet.D3.z = "#,##0";
+		sheet.B4.z = "#,##0";
+		sheet.C4.z = "0.0%";
+		sheet.D4.z = "#,##0";
+		const workbook = XLSX.utils.book_new();
+		XLSX.utils.book_append_sheet(workbook, sheet, "소득");
+		const { markdown } = await parse(workbook);
+		expect(lineContaining(markdown, "분양")).toBe("| 2 | 분양 | 739 (738.53) | 56.4% | 12.3 |");
+		expect(lineContaining(markdown, "주문")).toBe("| 3 | 주문 | 744 | 32.1% | 915 (915.25) |");
+		expect(lineContaining(markdown, "임대")).toBe("| 4 | 임대 | 477 (477.125) | 15.0% | 492 |");
+	});
+
 	it("shows the formula when a formula cell has no saved result", async () => {
 		const { markdown } = await parse(createUncachedFormulaWorkbook());
 

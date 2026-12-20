@@ -18,7 +18,7 @@ export interface SpreadsheetParserOptions {
 export class SpreadsheetParser extends Parser {
 	readonly name = "spreadsheet";
 	readonly extensions = SPREADSHEET_EXTENSIONS;
-	readonly version = `4+sheetjs-${XLSX.version}`;
+	readonly version = `5+sheetjs-${XLSX.version}`;
 	readonly #maxRowsPerSheet: number;
 
 	constructor(options: SpreadsheetParserOptions = {}) {
@@ -155,7 +155,8 @@ function formatNumber(value: number, format: XLSX.NumberFormat | undefined, date
 		return { text: plain, kind };
 	}
 	if (shown === "") return { text: plain, kind };
-	return { text: kind === "number" && hidesMagnitude(code) ? `${shown} (${plain})` : shown, kind };
+	const revealRaw = kind === "number" && (hidesMagnitude(code) || hidesCleanDecimals(shown, value, plain, code));
+	return { text: revealRaw ? `${shown} (${plain})` : shown, kind };
 }
 
 function formatGeneral(value: number): string {
@@ -163,10 +164,30 @@ function formatGeneral(value: number): string {
 	return String(Number(value.toPrecision(15)));
 }
 
-function hidesMagnitude(code: string): boolean {
-	const bare = code
+function stripFormatLiterals(code: string): string {
+	return code
 		.replace(/"[^"]*"/g, "")
 		.replace(/\\./g, "")
 		.replace(/\[[^\]]*\]/g, "");
-	return /[0#?],+(?![0#?,])/.test(bare);
+}
+
+function hidesMagnitude(code: string): boolean {
+	return /[0#?],+(?![0#?,])/.test(stripFormatLiterals(code));
+}
+
+function hidesCleanDecimals(shown: string, value: number, plain: string, code: string): boolean {
+	if (!Number.isFinite(value) || Number.isInteger(value)) return false;
+	if (stripFormatLiterals(code).includes("%")) return false;
+	const dot = plain.indexOf(".");
+	if (dot < 0 || plain.includes("e") || plain.includes("E")) return false;
+	const fracLen = plain.length - dot - 1;
+	if (fracLen < 1 || fracLen > 4) return false;
+	const trimmed = shown.trim();
+	const negative = trimmed.startsWith("(") && trimmed.endsWith(")");
+	const numericText = trimmed.replace(/[^0-9eE.+-]/g, "");
+	if (numericText === "") return false;
+	const parsed = Number(numericText);
+	if (!Number.isFinite(parsed)) return false;
+	const displayedValue = negative ? -Math.abs(parsed) : parsed;
+	return Math.abs(displayedValue - value) > 1e-9;
 }
