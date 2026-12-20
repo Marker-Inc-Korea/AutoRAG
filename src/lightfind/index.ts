@@ -1,4 +1,6 @@
 export {
+	adaptiveLightFindConcurrency,
+	adaptiveLightFindPriority,
 	buildLightFindIdfArgs,
 	buildLightFindIndexArgs,
 	buildLightFindRefreshArgs,
