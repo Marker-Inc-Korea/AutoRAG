@@ -41,8 +41,8 @@ export async function rollbackIfBroken(
 export function buildSelfConfigPrompt(input: SelfConfigPromptInput): string {
 	const automationRule =
 		input.automations === true
-			? `- Scope: edit only \`${input.configPath}\`, handle file-triggered automations/daemon requests exclusively through \`manage_automations\` (never hand-edit rules files or OS service entries), and handle indexing scope / search roots / file & folder exclusions exclusively through \`manage_indexing\`.\n`
-			: `- Scope: edit only \`${input.configPath}\`, handle indexing scope / search roots / file & folder exclusions through \`manage_indexing\`, and touch nothing else.\n`;
+			? `- Scope: edit only \`${input.configPath}\`, handle file-triggered automations/daemon requests exclusively through \`manage_automations\` (never hand-edit rules files or OS service entries), handle indexing scope / search roots / file & folder exclusions exclusively through \`manage_indexing\`, and handle wombat tracked coding agents / session sources through \`manage_wombat\`.\n`
+			: `- Scope: edit only \`${input.configPath}\`, handle indexing scope / search roots / file & folder exclusions through \`manage_indexing\`, handle wombat tracked coding agents / session sources through \`manage_wombat\`, and touch nothing else.\n`;
 	return (
 		`Goal: inspect or update AutoRAG's own configuration to fulfill the user's request. This is a configuration task, not a document search — use file/shell tools (\`bash\`, \`read\`, \`edit\`, \`write\`) and do not call retrieval, datasource, or web tools.\n\n` +
 		`Active config: \`${input.configPath}\`\n` +

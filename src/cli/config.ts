@@ -28,6 +28,11 @@ import {
 import type { DecompositionModel } from "../agent/query-decomposition.ts";
 import type { SearchDocumentDiagnostic } from "../agent/search-documents.ts";
 import { SLLM_BACKEND, type SllmDecisionModel } from "../agent/sllm-decision.ts";
+import {
+	applyWombatConnectionToDatasources,
+	readWombatConnectionsFromDatasources,
+	type WombatConnectionSnapshot,
+} from "../agent/wombat-tool.ts";
 import { refreshDazziCatalog } from "../cloud/catalog-refresh.ts";
 import {
 	DAZZI_INPUT_LIMITS,
@@ -2317,6 +2322,44 @@ export function buildAgentOptions(
 					}
 				: {}),
 			...(reservedExclusions.length > 0 ? { reservedExclusions } : {}),
+		};
+	}
+	const initialWombatConnections = readWombatConnectionsFromDatasources(
+		config.datasources as Readonly<Record<string, unknown>> | undefined,
+	);
+	if (indexingConfigPath !== undefined || initialWombatConnections.length > 0) {
+		opts.wombatConfig = {
+			connections: initialWombatConnections,
+			...(indexingConfigPath !== undefined
+				? {
+						read: (): readonly WombatConnectionSnapshot[] => {
+							const raw = readRawConfigObject(indexingConfigPath);
+							const datasources =
+								typeof raw.datasources === "object" &&
+								raw.datasources !== null &&
+								!Array.isArray(raw.datasources)
+									? (raw.datasources as Readonly<Record<string, unknown>>)
+									: undefined;
+							return readWombatConnectionsFromDatasources(datasources);
+						},
+						persist: (nextConnection: WombatConnectionSnapshot): WombatConnectionSnapshot => {
+							const raw = readRawConfigObject(indexingConfigPath);
+							const existing =
+								typeof raw.datasources === "object" &&
+								raw.datasources !== null &&
+								!Array.isArray(raw.datasources)
+									? (raw.datasources as Readonly<Record<string, unknown>>)
+									: undefined;
+							const datasources = applyWombatConnectionToDatasources(existing, nextConnection);
+							writeConfigObject(indexingConfigPath, { ...raw, datasources });
+							return (
+								readWombatConnectionsFromDatasources(datasources).find(
+									(entry) => entry.alias === nextConnection.alias,
+								) ?? nextConnection
+							);
+						},
+					}
+				: {}),
 		};
 	}
 	if (config.limits !== undefined) opts.limits = config.limits;

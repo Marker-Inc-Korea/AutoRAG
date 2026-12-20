@@ -310,6 +310,7 @@ import {
 } from "./watch-refresh.ts";
 import { createWebFetchTool, WEB_FETCH_TOOL_NAME, type WebFetchToolOptions } from "./web-fetch-tool.ts";
 import { createWebSearchTool, WEB_SEARCH_TOOL_NAME, type WebSearchToolOptions } from "./web-search-tool.ts";
+import { createManageWombatTool, MANAGE_WOMBAT_TOOL_NAME, type WombatConnectionSnapshot } from "./wombat-tool.ts";
 
 const MINSYNC_SYSTEMIC_FAILURE_THRESHOLD = 3;
 const MINSYNC_BATCH_FAILURE_LIMIT = 100;
@@ -914,6 +915,11 @@ export interface AutoRAGAgentOptions {
 		readonly persist?: (scope: IndexingScope) => void;
 		readonly reservedExclusions?: readonly string[];
 	};
+	wombatConfig?: {
+		readonly connections?: readonly WombatConnectionSnapshot[];
+		readonly read?: () => readonly WombatConnectionSnapshot[];
+		readonly persist?: (next: WombatConnectionSnapshot) => WombatConnectionSnapshot;
+	};
 	/**
 	 * Hard caps on retrieval, baseline prefetch, and model-facing candidate
 	 * lists. Omitted fields keep their shipped defaults — see
@@ -1237,6 +1243,9 @@ export class AutoRAGAgent {
 	private readonly reservedExcludePaths: readonly string[];
 	private excludePaths: readonly string[];
 	private readonly indexingPersist: ((scope: IndexingScope) => void) | undefined;
+	private wombatConnections: readonly WombatConnectionSnapshot[];
+	private readonly wombatConfigRead: (() => readonly WombatConnectionSnapshot[]) | undefined;
+	private readonly wombatConfigPersist: ((next: WombatConnectionSnapshot) => WombatConnectionSnapshot) | undefined;
 	private readonly baseSystemPromptConfig: SystemPromptConfig;
 	private readonly droppedCallerToolNames: readonly string[];
 	private readonly piAgentDir: string | undefined;
@@ -1374,6 +1383,9 @@ export class AutoRAGAgent {
 		this.userExcludePaths = pinnedExclusions.filter((entry) => !reservedSet.has(entry));
 		this.excludePaths = [...new Set([...this.userExcludePaths, ...this.reservedExcludePaths])];
 		this.indexingPersist = options.indexing?.persist;
+		this.wombatConnections = [...(options.wombatConfig?.connections ?? [])];
+		this.wombatConfigRead = options.wombatConfig?.read;
+		this.wombatConfigPersist = options.wombatConfig?.persist;
 		this.lightfindOptions = options.lightfind;
 		this.limits = resolveRetrievalLimits(options.limits, rerankOptions !== false);
 		this.refreshLimits = validateRefreshLimits(options.refresh);
@@ -1606,6 +1618,17 @@ export class AutoRAGAgent {
 			},
 			resolveBaseDir: () => this.workspaceProjectRoot,
 		});
+		const manageWombatTool = createManageWombatTool({
+			list: () => (this.wombatConfigRead !== undefined ? this.wombatConfigRead() : this.wombatConnections),
+			upsert: (next) => {
+				if (this.wombatConfigPersist === undefined)
+					throw new Error("this session has no config file to save settings to");
+				const saved = this.wombatConfigPersist(next);
+				this.wombatConnections = [...this.wombatConnections.filter((entry) => entry.alias !== saved.alias), saved];
+				return saved;
+			},
+			resolveBaseDir: () => this.workspaceProjectRoot,
+		});
 		const calculatorTool = createCalculatorTool();
 		const outboundChannels =
 			options.messaging === undefined
@@ -1744,6 +1767,7 @@ export class AutoRAGAgent {
 			SEND_MESSAGE_TOOL_NAME,
 			MANAGE_LTR_TOOL_NAME,
 			MANAGE_INDEXING_TOOL_NAME,
+			MANAGE_WOMBAT_TOOL_NAME,
 			JEV_TOOL_NAME,
 			WEB_SEARCH_TOOL_NAME,
 			WEB_FETCH_TOOL_NAME,
@@ -1784,6 +1808,7 @@ export class AutoRAGAgent {
 			...(sendMessageTool !== undefined ? [sendMessageTool] : []),
 			manageLtrTool,
 			manageIndexingTool,
+			manageWombatTool,
 			...(lightfindSearchTool !== undefined ? [lightfindSearchTool] : []),
 			...finderTagsTools,
 		];

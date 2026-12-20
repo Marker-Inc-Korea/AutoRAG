@@ -64,6 +64,7 @@ const SAFE_WOMBAT_ENV_KEYS: Readonly<Record<string, true>> = {
 	GOOSE_PATH_ROOT: true,
 	FACTORY_HOME: true,
 	KIRO_HOME: true,
+	ANTIGRAVITY_HOME: true,
 	HF_HOME: true,
 	HF_ENDPOINT: true,
 	INL_CACHE_DIR: true,
