@@ -521,4 +521,154 @@ describe("LightFindClient", () => {
 		expect(res).toEqual({ ok: true, indexedFolders: [docs], indexedItems: 550, watchLive: true });
 		expect(calls.some((c) => c[0] === "refresh" || c[0] === "index")).toBe(false);
 	});
+
+	it("updates watch-excludes without running refresh when an external watch daemon is already live on covering roots", async () => {
+		const root = makeTempDir("autorag-lf-live-excludes-ext-");
+		const docs = join(root, "docs");
+		const secret = join(docs, "secret.pdf");
+		mkdirSync(docs, { recursive: true });
+		const stateDir = join(root, ".autorag", "lightfind");
+		mkdirSync(stateDir, { recursive: true });
+		writeFileSync(join(stateDir, "lightfind.lfdb"), "lfdb");
+		writeFileSync(join(stateDir, "watch-excludes.txt"), `${stateDir}\n`);
+
+		const calls: string[][] = [];
+		const launched: string[][] = [];
+		const killed: number[] = [];
+		const client = new LightFindClient({
+			root,
+			folders: [docs],
+			excludeFolders: [secret],
+			binaryPath: "/fake/lightfind",
+			watch: true,
+			run: async (_cmd, args) => {
+				calls.push([...args]);
+				if (args[0] === "--version") return { code: 0, stdout: "lightfind 0.2.2\n", stderr: "" };
+				if (args[0] === "stats") {
+					return {
+						code: 0,
+						stdout: JSON.stringify({ live: true, files: 500, folders: 50, delta: 3, includes: [root] }),
+						stderr: "",
+					};
+				}
+				return { code: 1, stdout: "", stderr: "unexpected" };
+			},
+			launch: (_cmd, args) => {
+				launched.push([...args]);
+				return 42424;
+			},
+			killProcess: (pid) => {
+				killed.push(pid);
+			},
+		});
+
+		const res = await client.index();
+		expect(res).toEqual({ ok: true, indexedFolders: [docs], indexedItems: 550, watchLive: true });
+		expect(calls.some((c) => c[0] === "refresh" || c[0] === "index")).toBe(false);
+		expect(launched).toHaveLength(0);
+		expect(killed).toHaveLength(0);
+		const updatedExcludes = readFileSync(join(stateDir, "watch-excludes.txt"), "utf8");
+		expect(updatedExcludes).toContain(secret);
+		expect(updatedExcludes).toContain(join(root, ".autorag"));
+	});
+
+	it("restarts its tracked watch daemon with updated watch-excludes instead of running refresh when excludes change", async () => {
+		const root = makeTempDir("autorag-lf-live-excludes-owned-");
+		const docs = join(root, "docs");
+		const secret = join(docs, "secret.pdf");
+		mkdirSync(docs, { recursive: true });
+		const stateDir = join(root, ".autorag", "lightfind");
+		mkdirSync(stateDir, { recursive: true });
+		writeFileSync(join(stateDir, "lightfind.lfdb"), "lfdb");
+		writeFileSync(join(stateDir, "watch-excludes.txt"), `${join(root, ".autorag")}\n${join(docs, ".autorag")}\n`);
+		writeFileSync(join(stateDir, "watch.pid"), "11111");
+
+		let live = true;
+		const calls: string[][] = [];
+		const launched: string[][] = [];
+		const killed: number[] = [];
+		const client = new LightFindClient({
+			root,
+			folders: [docs],
+			excludeFolders: [secret],
+			binaryPath: "/fake/lightfind",
+			watch: true,
+			pollIntervalMs: 5,
+			run: async (_cmd, args) => {
+				calls.push([...args]);
+				if (args[0] === "--version") return { code: 0, stdout: "lightfind 0.2.2\n", stderr: "" };
+				if (args[0] === "stats") {
+					return {
+						code: 0,
+						stdout: JSON.stringify({ live, files: 500, folders: 50, delta: 3, includes: [root] }),
+						stderr: "",
+					};
+				}
+				return { code: 1, stdout: "", stderr: "unexpected" };
+			},
+			isProcessAlive: (pid) => pid === 11111 && live,
+			killProcess: (pid) => {
+				killed.push(pid);
+				live = false;
+			},
+			launch: (_cmd, args) => {
+				launched.push([...args]);
+				live = true;
+				return 22222;
+			},
+		});
+
+		const res = await client.index();
+		expect(res).toEqual({ ok: true, indexedFolders: [docs], indexedItems: 550, watchLive: true });
+		expect(calls.some((c) => c[0] === "refresh" || c[0] === "index")).toBe(false);
+		expect(killed).toEqual([11111]);
+		expect(launched).toHaveLength(1);
+		expect(launched[0]).toContain("--exclude-from");
+		expect(readFileSync(join(stateDir, "watch-excludes.txt"), "utf8")).toContain(secret);
+		expect(readFileSync(join(stateDir, "watch.pid"), "utf8")).toBe("22222");
+	});
+
+	it("starts watch without running a blocking refresh when a populated superset db already covers all roots", async () => {
+		const root = makeTempDir("autorag-lf-cold-superset-");
+		const docs = join(root, "docs");
+		mkdirSync(docs, { recursive: true });
+		const stateDir = join(root, ".autorag", "lightfind");
+		mkdirSync(stateDir, { recursive: true });
+		writeFileSync(join(stateDir, "lightfind.lfdb"), "lfdb");
+
+		let live = false;
+		const calls: string[][] = [];
+		const launched: string[][] = [];
+		const client = new LightFindClient({
+			root,
+			folders: [docs],
+			binaryPath: "/fake/lightfind",
+			watch: true,
+			pollIntervalMs: 5,
+			run: async (_cmd, args) => {
+				calls.push([...args]);
+				if (args[0] === "--version") return { code: 0, stdout: "lightfind 0.2.2\n", stderr: "" };
+				if (args[0] === "stats") {
+					return {
+						code: 0,
+						stdout: JSON.stringify({ live, files: 1000, folders: 100, delta: 0, includes: [root] }),
+						stderr: "",
+					};
+				}
+				return { code: 1, stdout: "", stderr: "unexpected" };
+			},
+			isProcessAlive: () => false,
+			launch: (_cmd, args) => {
+				launched.push([...args]);
+				live = true;
+				return 33333;
+			},
+		});
+
+		const res = await client.index();
+		expect(res).toEqual({ ok: true, indexedFolders: [docs], indexedItems: 1100, watchLive: true });
+		expect(calls.some((c) => c[0] === "refresh" || c[0] === "index")).toBe(false);
+		expect(launched).toHaveLength(1);
+		expect(launched[0]).toContain("--exclude-from");
+	});
 });

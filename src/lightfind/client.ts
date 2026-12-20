@@ -376,6 +376,21 @@ function includesCoverAll(
 	return wantedFolders.every((wanted) => indexedIncludes.some((indexed) => folderCovers(indexed, wanted, platform)));
 }
 
+function sameFolderSet(
+	indexedIncludes: readonly string[],
+	wantedFolders: readonly string[],
+	platform: NodeJS.Platform,
+): boolean {
+	if (indexedIncludes.length === 0 || wantedFolders.length === 0) return false;
+	const indexedSet = new Set(indexedIncludes.map((folder) => canonicalFolderKey(folder, platform)));
+	const wantedSet = new Set(wantedFolders.map((folder) => canonicalFolderKey(folder, platform)));
+	if (indexedSet.size !== wantedSet.size) return false;
+	for (const item of indexedSet) {
+		if (!wantedSet.has(item)) return false;
+	}
+	return true;
+}
+
 export function parseLightFindJsonLines(stdout: string): { entries: LightFindEntry[]; total: number | undefined } {
 	const entries: LightFindEntry[] = [];
 	let total: number | undefined;
@@ -746,6 +761,7 @@ export class LightFindClient {
 		| {
 				readonly exists: true;
 				readonly coversAll: boolean;
+				readonly isSuperset: boolean;
 				readonly live: boolean;
 				readonly files: number;
 				readonly folders: number;
@@ -761,9 +777,11 @@ export class LightFindClient {
 		if (stats.code !== 0) return { exists: false };
 		try {
 			const parsed = parseLightFindStats(stats.stdout);
+			const coversAll = includesCoverAll(parsed.includes, this.options.folders, this.platform);
 			return {
 				exists: true,
-				coversAll: includesCoverAll(parsed.includes, this.options.folders, this.platform),
+				coversAll,
+				isSuperset: coversAll && !sameFolderSet(parsed.includes, this.options.folders, this.platform),
 				live: parsed.live,
 				files: parsed.files,
 				folders: parsed.folders,
@@ -817,19 +835,25 @@ export class LightFindClient {
 		const existing = await this.inspectExistingDb(binaryPath);
 		const desiredWatchExcludes = this.formatWatchExcludes(allExcludes);
 		const currentWatchExcludes = this.readWatchExcludesFile();
-		if (
-			existing.exists &&
-			existing.coversAll &&
-			existing.live &&
-			this.options.watch !== false &&
-			currentWatchExcludes === desiredWatchExcludes
-		) {
-			return {
-				ok: true,
-				indexedFolders: [...this.options.folders],
-				indexedItems: existing.files + existing.folders,
-				watchLive: true,
-			};
+		if (existing.exists && existing.coversAll && this.options.watch !== false) {
+			if (existing.live && currentWatchExcludes === desiredWatchExcludes) {
+				return {
+					ok: true,
+					indexedFolders: [...this.options.folders],
+					indexedItems: existing.files + existing.folders,
+					watchLive: true,
+				};
+			}
+			if (existing.live || (existing.isSuperset && existing.files + existing.folders > 0)) {
+				const watchExcludeFile = this.writeWatchExcludesFile(allExcludes);
+				const watchLive = await this.ensureWatch(binaryPath, watchExcludeFile);
+				return {
+					ok: true,
+					indexedFolders: [...this.options.folders],
+					indexedItems: existing.files + existing.folders,
+					watchLive,
+				};
+			}
 		}
 		if (existing.exists) {
 			const includeFolders = existing.coversAll ? undefined : this.options.folders;
