@@ -2,7 +2,24 @@ import { API_PATH, PROVIDER_ID as DAZZI_PROVIDER_ID, resolveBaseUrl } from "../c
 import { DAZZI_LOGIN_REQUIRED_MESSAGE, readDazziLoginToken } from "../cloud/credential.ts";
 import { keepDirectHitsAfterRerank } from "../minsync/media-hit.ts";
 import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import {
+	DECISION_RERANK_PROVIDER,
+	DecisionReranker,
+	type DecisionRerankerOptions,
+	type DecisionRerankJudge,
+} from "./decision-rerank.ts";
 import type { RetrievalDiagnostic, RetrievalResult } from "./types.ts";
+
+export {
+	DECISION_RERANK_MAX_BATCH_SIZE,
+	DECISION_RERANK_MAX_PASSAGE_CHARS,
+	DECISION_RERANK_MIN_PASSAGE_CHARS,
+	DECISION_RERANK_PROVIDER,
+	DECISION_RERANK_TOKEN_BUDGET,
+	DecisionReranker,
+	type DecisionRerankerOptions,
+	type DecisionRerankJudge,
+} from "./decision-rerank.ts";
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
@@ -18,14 +35,20 @@ export const DEFAULT_RERANK_TOP_N = 25;
  * fails the whole request; 131,000 stays under that with a small margin.
  */
 export const RERANK_MAX_DOCUMENT_CHARS = 131_000;
-export const SUPPORTED_RERANK_PROVIDERS: readonly string[] = [DEFAULT_RERANK_PROVIDER, DAZZI_PROVIDER_ID];
+export const SUPPORTED_RERANK_PROVIDERS: readonly string[] = [
+	DEFAULT_RERANK_PROVIDER,
+	DAZZI_PROVIDER_ID,
+	DECISION_RERANK_PROVIDER,
+];
 
 export function defaultRerankModel(provider: string): string {
 	return provider === DAZZI_PROVIDER_ID ? DEFAULT_DAZZI_RERANK_MODEL : DEFAULT_RERANK_MODEL;
 }
 
 export function defaultRerankApiKeyEnv(provider: string): string | undefined {
-	return provider === DAZZI_PROVIDER_ID ? undefined : DEFAULT_RERANK_API_KEY_ENV;
+	return provider === DAZZI_PROVIDER_ID || provider === DECISION_RERANK_PROVIDER
+		? undefined
+		: DEFAULT_RERANK_API_KEY_ENV;
 }
 
 export interface RerankerDescriptor {
@@ -83,6 +106,8 @@ export interface OpenRouterRerankerOptions {
 
 export interface CreateRerankerOptions extends OpenRouterRerankerOptions {
 	readonly provider?: string;
+	readonly judge?: DecisionRerankJudge;
+	readonly decisionModel?: string;
 }
 
 export function createReranker(config: CreateRerankerOptions | false | undefined): Reranker | undefined {
@@ -92,6 +117,18 @@ export function createReranker(config: CreateRerankerOptions | false | undefined
 		throw new Error(
 			`Unsupported rerank provider "${provider}"; supported providers: ${SUPPORTED_RERANK_PROVIDERS.join(", ")}`,
 		);
+	}
+	if (provider === DECISION_RERANK_PROVIDER) {
+		const decisionOptions: DecisionRerankerOptions = {
+			...(config.judge !== undefined ? { judge: config.judge } : {}),
+			...(config.decisionModel !== undefined
+				? { model: config.decisionModel }
+				: config.model !== undefined
+					? { model: config.model }
+					: {}),
+			...(config.timeoutMs !== undefined ? { timeoutMs: config.timeoutMs } : {}),
+		};
+		return new DecisionReranker(decisionOptions);
 	}
 	return new OpenRouterReranker({ ...config, provider });
 }

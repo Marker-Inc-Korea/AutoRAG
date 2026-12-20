@@ -72,6 +72,7 @@ import {
 } from "../providers/index.ts";
 import { MAX_FUSION_DEPTH, MAX_PER_RECORD, type RecordCutOptions } from "../retrieval/record-cut.ts";
 import {
+	DECISION_RERANK_PROVIDER,
 	DEFAULT_RERANK_PROVIDER,
 	DEFAULT_RERANK_TOP_N,
 	defaultRerankApiKeyEnv,
@@ -1815,6 +1816,11 @@ export function normalizeRerankConfig(raw: unknown, path: string): RerankConfig 
 		out.enabled = record.enabled;
 	}
 	if (record.model !== undefined) {
+		if (provider === DECISION_RERANK_PROVIDER) {
+			throw new ConfigError(
+				`${path}.model is not supported for provider "${provider}": it uses the configured decision model (jev)`,
+			);
+		}
 		if (typeof record.model !== "string" || record.model.trim() === "") {
 			throw new ConfigError(`${path}.model must be a non-empty string`);
 		}
@@ -1823,7 +1829,9 @@ export function normalizeRerankConfig(raw: unknown, path: string): RerankConfig 
 	if (record.apiKeyEnv !== undefined) {
 		if (defaultApiKeyEnv === undefined) {
 			throw new ConfigError(
-				`${path}.apiKeyEnv is not supported for provider "${provider}": it uses the credential stored by /login`,
+				provider === DECISION_RERANK_PROVIDER
+					? `${path}.apiKeyEnv is not supported for provider "${provider}": it uses the configured decision model (jev)`
+					: `${path}.apiKeyEnv is not supported for provider "${provider}": it uses the credential stored by /login`,
 			);
 		}
 		if (typeof record.apiKeyEnv !== "string" || !API_KEY_ENV_PATTERN.test(record.apiKeyEnv)) {
@@ -1832,6 +1840,11 @@ export function normalizeRerankConfig(raw: unknown, path: string): RerankConfig 
 		out.apiKeyEnv = record.apiKeyEnv;
 	}
 	if (record.baseUrl !== undefined) {
+		if (provider === DECISION_RERANK_PROVIDER) {
+			throw new ConfigError(
+				`${path}.baseUrl is not supported for provider "${provider}": it uses the configured decision model (jev)`,
+			);
+		}
 		if (typeof record.baseUrl !== "string" || record.baseUrl.trim() === "") {
 			throw new ConfigError(`${path}.baseUrl must be a non-empty string`);
 		}
