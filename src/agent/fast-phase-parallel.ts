@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
-const FAST_PHASE_PASSTHROUGH_TOOLS = new Set(["calculator", "web_search", "web_fetch", "ask_user"]);
+const FAST_PHASE_PASSTHROUGH_TOOLS = new Set(["web_search", "web_fetch", "ask_user"]);
 
 export const DEFAULT_FAST_GREP_TOOL_CAP = 5;
 
