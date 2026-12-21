@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <strong>Search PDFs, PPTs, Word, audio, Gmail, Slack, Discord, coding sessions, etc. — locally, no Docker.</strong><br/>
-  Works standalone or connects to almost any AI agent — <strong>Claude Code, Claude Duet, OpenCode, Codex, Cursor, Gemini CLI, Hermes</strong>, and any MCP client.
+  <strong>Local RAG that overfits to your files, emails &amp; chats via on-device small-model fine-tuning (LTR + Query-LoRA) — no Docker, no cloud upload.</strong><br/>
+  Search PDFs, Office/HWP, audio, Gmail, Slack, Discord &amp; coding sessions standalone or plugged into <strong>Claude Code, Claude Duet, OpenCode, Codex, Cursor, Gemini CLI, Hermes</strong>, and any MCP client.
 </p>
 
 <p align="center">
@@ -25,6 +25,7 @@
 
 <p align="center">
   <a href="#overview">Overview</a> &nbsp;·&nbsp;
+  <a href="#corpus-overfitting">Self-Adapting RAG (LTR &amp; Query-LoRA)</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
   <a href="#hippocamp-benchmark">Benchmark</a> &nbsp;·&nbsp;
   <a href="#why-autorag">Why AutoRAG</a> &nbsp;·&nbsp;
@@ -37,7 +38,9 @@
 
 ## Overview
 
-Coding agents are great at searching code, and web search covers the public internet — but they struggle to search inside your PDFs, Office docs, audio, emails, and chats. **AutoRAG lets your AI agent find what's inside all of them** — locally, without uploading a single byte or spinning up Docker.
+Most local search and "second-brain" tools treat every user's laptop the same: one frozen generic embedding model, one hand-tuned ranking formula, and a separate vault you have to migrate your files into. Meanwhile, coding agents brute-force binary folders with `ls` and `grep`, burning time and tokens.
+
+**AutoRAG takes the opposite bet: intentionally overfit retrieval to *your* documents and *your* queries — locally, on your own machine.** It indexes PDFs, Office/HWP docs, audio, video, emails, chats, and coding sessions in place with zero Docker, then uses your own search &amp; citation feedback to fine-tune lightweight local models (**in-process WASM XGBoost Learning-to-Rank** and **zero-reembed Query-LoRA**) so retrieval keeps getting sharper on your terminology, folder structure, and habits.
 
 - **Documents & latest versions:** *"What changed in the refund clause between `proposal_v2.docx` and the final PDF?"* → automatically identifies the latest revision and cites the exact page.
 - **Files + email + chat together:** *"Find the Q3 pricing slide and the Slack or email thread where we approved the discount."* → cross-searches local slides, Gmail, and Slack in one query.
@@ -61,6 +64,32 @@ Coding agents are great at searching code, and web search covers the public inte
 | **Knowledge &amp; Coding Sessions** | Notion, Obsidian, Apple Notes *(macOS)*, GitHub / Gists, Browser history, RSS, coding-agent sessions |
 
 See [datasource setup](docs/datasources/overview.md) for per-source configuration and macOS Finder tag tools.
+
+---
+
+<a id="corpus-overfitting"></a>
+## Built to Overfit Your Corpus (Small-Model Fine-Tuning)
+
+In general ML, overfitting is a bug. For personal and team document search, **overfitting to your own corpus is the goal**: you don't want an average retriever across the open web — you want one specialized to your project codenames, contract templates, internal acronyms, and recurring questions.
+
+AutoRAG turns everyday searches into a private, on-device adaptation loop:
+
+| Layer | What gets fine-tuned | How it stays fast &amp; safe on a laptop |
+|---|---|---|
+| **1. Local signal log (`ranking.db` + `memory.json`)** | Captures candidate pools, dense/SPLADE/BM25/reranker ranks, exposure positions, and Jev-verified citation support (`0–3` graded labels) on every search | Stored locally in SQLite — zero cloud upload; on by default |
+| **2. Learning-to-Rank GBDT (`autorag ltr`)** | Fits a 5-seed `XGBoost rank:ndcg` (LambdaMART) ranker over your multi-channel retrieval features (plus `LightGBM LambdaRank` export) | Runs **in-process via WebAssembly** (no Python needed), verified on the newest 20% holdout with a **95% bootstrap CI gate**, with opt-in background **auto-retraining** (`ltr.autoTrain`) |
+| **3. Zero-Reembed Query-LoRA (`autorag htmem`)** | Fine-tunes a lightweight **Query-LoRA** adapter (top-9 layers, dual-space hard negative mining) on the **query encoder only** using your verified query-to-evidence pairs | Keeps existing MinSync LanceDB document vectors **frozen** — **zero re-embedding** of your files; automatic validation gate (`val_gate_min_gain = 0.002` nDCG@10) rolls back if it doesn't beat frozen embeddings |
+
+```bash
+# Train an in-process WASM XGBoost LTR ranker from your search log & enable automatic retraining
+autorag ltr train
+autorag ltr enable && autorag ltr auto-train on
+
+# Opt-in: fine-tune a zero-reembed Query-LoRA adapter over frozen MinSync document vectors
+autorag htmem train && autorag htmem enable
+```
+
+Deep dives: [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA Adaptation (`ht-mem`)](docs/retrieval/query-lora.md) · [Retrieval Memory](docs/retrieval/memory.md)
 
 ---
 
@@ -141,8 +170,8 @@ Evaluated on the **HippoCamp benchmark** (**42.4 GB** of real local files across
 | **`ripgrep`** (`rg`) | Blazing fast on code and plain text — cannot search inside `.docx`, `.pptx`, `.pdf`, `.xlsx`, `.hwp`, audio, video, email, chats, or by semantic meaning. |
 | **`Claude Code` / `OpenCode`** | Built for codebases — brute-forcing large binary/Office/audio folders is slow and expensive (**3.6× slower** and **2.2× costlier** on HippoCamp). |
 | **`MarkItDown` + `Whisper`** | Great one-off converters — no incremental sync, no hybrid search index, no reranking, no duplicate/latest-version awareness, no federated mail/chat search. |
-| **`RAGFlow` / `AnythingLLM`** | Heavy Docker / centralized upload stacks — you have to copy files into a separate workspace instead of searching where they live or plugging into your coding agent. |
-| **AutoRAG** | **One install, in place, zero Docker.** Pre-parses Office/PDF/audio/video/mail/chats into local mirrors, runs `$0` hybrid RAG + mirror `grep`, and returns cited answers — **3.6× faster and 2.2× cheaper than Claude Code**. |
+| **`RAGFlow` / `AnythingLLM` / Second-brain apps** | Heavy Docker stacks or separate vaults you have to migrate into — and they rely on static, generic embeddings/rankers that never adapt to your own corpus or query patterns. |
+| **AutoRAG** | **One install, in place, zero Docker — and self-adapting.** Pre-parses Office/PDF/HWP/audio/video/mail/chats into local mirrors, runs `$0` hybrid RAG + mirror `grep`, and **fine-tunes small local models (WASM XGBoost LTR + zero-reembed Query-LoRA)** to overfit search to your documents — **3.6× faster and 2.2× cheaper than Claude Code**. |
 
 ---
 
@@ -152,7 +181,7 @@ Most RAG stacks ship a naive `split → embed → top-k` loop inside 6 Docker co
 
 1. **Zero migration, zero Docker.** Indexes stay beside each source — local folders, synced cloud drives, email ([`mailcrawl`](docs/datasources/mailcrawl.md)), Slack, Teams, Discord, Telegram, WhatsApp, iMessage, KakaoTalk, Notion, Obsidian, GitHub, and coding-agent sessions ([`wombat`](docs/datasources/wombat.md)). No central ETL pipeline, no Postgres/Redis containers.
 2. **Pre-parsed mirrors + `grep` + `$0` hybrid retrieval.** Documents (`.pdf`, `.docx`, `.pptx`, `.xlsx`, `.hwp`/`.hwpx` via [`kordoc`](https://github.com/chrisryugj/kordoc)) and media (audio/video time windows) are incrementally indexed by [MinSync](https://github.com/Marker-Inc-Korea/minsync) + [im-not-llm](https://github.com/NomaDamas/im-not-llm). The agent combines **SPLADE sparse retrieval**, **local `EmbeddingGemma 2` vectors**, **reranking**, **instant filename prefetch** ([`lightfind`](https://github.com/NomaDamas/lightfind)), and **transparent `grep` over parsed mirrors**.
-3. **Self-improving retrieval (`ranking.db`).** Logs candidate pools, channel ranks, and exposure positions so hybrid retrieval adapts to your corpus and exports LightGBM / XGBoost Learning-to-Rank models ([docs](docs/retrieval/learning-to-rank.md)).
+3. **Corpus-overfitted small-model fine-tuning (`LTR` + `Query-LoRA`).** Every search logs candidate pools, channel ranks, exposure positions, and verified citation support into local SQLite (`ranking.db`). AutoRAG trains an in-process WASM `XGBoost rank:ndcg` ranker with a 95% bootstrap CI holdout gate and optional background auto-retraining ([LTR docs](docs/retrieval/learning-to-rank.md)), and supports opt-in **zero-reembed Query-LoRA** adaptation (`autorag htmem`) over frozen MinSync vectors with automatic validation rollback ([Query-LoRA docs](docs/retrieval/query-lora.md)).
 4. **Latest-version & duplicate awareness ([`dupey`](https://github.com/NomaDamas/dupey)).** Collapses `proposal-final`, `proposal-v3`, and `proposal (1)` so your agent surfaces the actual latest revision instead of citing a stale copy.
 5. **Fast two-phase verified answers in an OS kernel read-only sandbox.** Streams an initial answer quickly, verifies claims in place against `EvidenceLedger`, and runs inside OS sandboxes (`sandbox-exec` on macOS, `bwrap` on Linux, Win32 Low Integrity on Windows) with writes disabled by default. Connect Ollama / llama.cpp for 100% offline execution, or BYOK with any provider.
 
@@ -177,7 +206,7 @@ Most RAG stacks ship a naive `split → embed → top-k` loop inside 6 Docker co
 | Surface | Use it for | Start here |
 |---|---|---|
 | **MCP Server** | Give Claude Code, Claude Duet, OpenCode, Codex, Cursor, Gemini CLI &amp; Hermes eyes on your files, emails &amp; chats | [`autorag-mcp`](docs/agents/mcp-server.md) · [Glama directory](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG) |
-| **CLI &amp; Lite** | Scripts, indexing, retrieval, duplicate scans, LTR export | [CLI Reference](docs/reference/cli.md) |
+| **CLI &amp; Lite** | Scripts, indexing, retrieval, duplicate scans, LTR &amp; Query-LoRA fine-tuning | [CLI Reference](docs/reference/cli.md) |
 | **Terminal UI** | Interactive, steerable search sessions in your terminal | [`autorag tui`](docs/guide/installation.md) |
 | **TypeScript SDK** | Embed the librarian or custom `RetrievalMethod`s in your app | [TypeScript API](docs/reference/typescript-api.md) |
 | **Messengers** | Ask your computer from Telegram, Discord, or WhatsApp | [Messenger Bridges](docs/agents/messengers.md) |
@@ -202,7 +231,7 @@ Most RAG stacks ship a naive `split → embed → top-k` loop inside 6 Docker co
 
 ## Docs & Community
 
-- **Architecture & RAG:** [how it works](docs/contributing/architecture.md) · [indexing](docs/indexing/overview.md) · [retrieval methods](docs/retrieval/overview.md) · [Jev decisions](docs/retrieval/jev.md) · [retrieval memory](docs/retrieval/memory.md) · [learning to rank](docs/retrieval/learning-to-rank.md) · [permissions](docs/agents/permissions.md)
+- **Architecture & RAG:** [how it works](docs/contributing/architecture.md) · [indexing](docs/indexing/overview.md) · [retrieval methods](docs/retrieval/overview.md) · [Jev decisions](docs/retrieval/jev.md) · [retrieval memory](docs/retrieval/memory.md) · [learning to rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA adaptation](docs/retrieval/query-lora.md) · [permissions](docs/agents/permissions.md)
 - **Reference:** [installation](docs/guide/installation.md) · [CLI](docs/reference/cli.md) · [configuration](docs/reference/configuration.md) · [MCP & Lite](docs/agents/mcp-server.md) · [datasources](docs/datasources/overview.md) · [models](docs/guide/models.md) · [troubleshooting](docs/guide/troubleshooting.md)
 - **Contributing & Security:** [CONTRIBUTING.md](CONTRIBUTING.md) · [MAINTAINERS](MAINTAINERS) · [AI_POLICY.md](AI_POLICY.md) · [SECURITY.md](SECURITY.md) · [SBOM & supply chain](docs/contributing/supply-chain.md) · [Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions)
 

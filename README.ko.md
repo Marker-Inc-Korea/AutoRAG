@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <strong>한글(HWP/HWPX), PDF, PPT, Word, 음성·영상, 카카오톡, 슬랙, 이메일, 코딩 기록까지 — Docker 없이 내 컴퓨터에서 바로 찾아요.</strong><br/>
-  혼자 쓸 수도 있고, <strong>Claude Code, Claude Duet, OpenCode, Codex, Cursor, Gemini CLI, Hermes</strong> 등 거의 모든 AI 에이전트와 MCP 클라이언트에 바로 붙일 수 있어요.
+  <strong>내 문서와 질문 패턴에 맞춰 로컬 소형 모델(LTR · Query-LoRA)을 파인튜닝해 검색을 '과적합'시키는 로컬 RAG 엔진 — Docker 없음, 클라우드 업로드 없음.</strong><br/>
+  한글(HWP/HWPX), PDF, PPT, Word, 음성·영상, 카카오톡, 슬랙, 이메일, 코딩 기록까지 단독으로 쓰거나 <strong>Claude Code, Claude Duet, OpenCode, Codex, Cursor, Gemini CLI, Hermes</strong> 등 거의 모든 AI 에이전트에 바로 붙일 수 있어요.
 </p>
 
 <p align="center">
@@ -25,6 +25,7 @@
 
 <p align="center">
   <a href="#overview">소개</a> &nbsp;·&nbsp;
+  <a href="#corpus-overfitting">자동 과적합 (LTR · Query-LoRA)</a> &nbsp;·&nbsp;
   <a href="#quick-start">빠른 시작</a> &nbsp;·&nbsp;
   <a href="#hippocamp-benchmark">벤치마크</a> &nbsp;·&nbsp;
   <a href="#why-autorag">왜 AutoRAG인가요</a> &nbsp;·&nbsp;
@@ -38,7 +39,9 @@
 <a id="overview"></a>
 ## 소개
 
-코딩 에이전트는 코드는 잘 찾지만, 내 컴퓨터에 쌓인 한글 파일·PPT·PDF·카카오톡·이메일 안의 내용은 잘 못 찾아요. 웹 검색도 공개된 인터넷만 찾을 뿐이죠. **AutoRAG는 파일을 클라우드에 올리거나 Docker를 띄울 필요 없이, 지금 폴더 그대로 파일·메일·채팅 안의 내용을 AI가 정확히 찾아내게 해줘요.**
+보통의 로컬 검색 도구나 '세컨드 브레인' 앱은 누구의 컴퓨터에서나 똑같이 돌아가요. 고정된 범용 임베딩 모델과 수동으로 맞춘 랭킹 수식에 의존하고, 파일을 별도 앱이나 클라우드 볼트로 옮겨야 하죠. 반대로 코딩 에이전트는 한글·PPT·PDF·카카오톡·음성 파일 폴더를 `ls`와 `grep`으로 무작정 뒤지다 시간과 토큰 비용을 크게 써버려요.
+
+**AutoRAG는 정반대로 접근해요. 단순한 세컨드 브레인 대체가 아니라, 내 문서와 내 질문 방식에 검색 파이프라인 자체를 의도적으로 '과적합(overfit)'시키는 로컬 RAG 엔진이에요.** Docker나 클라우드 업로드 없이 파일·메일·채팅을 있는 자리 그대로 인덱싱하고, 검색·인용 피드백을 바탕으로 내 컴퓨터에서 **소형 모델 파인튜닝(WASM XGBoost LTR + 재임베딩 없는 Query-LoRA)**을 돌려 쓸수록 내 문서에 딱 맞게 검색 정확도를 끌어올려요.
 
 - **한글(HWP/HWPX) & 최신본 찾기:** *"계약서 초안(`임대차계약서_v2.hwp`)이랑 최종본 PDF 사이에 환불·해지 조항이 어떻게 바뀌었어?"* → 비슷한 사본들 중에서 진짜 최신본을 골라 해당 페이지를 바로 짚어줘요.
 - **카카오톡 + 슬랙 + 파일 한 번에 찾기:** *"작년 4분기 단가표 PPT랑 카카오톡·슬랙에서 할인율 합의했던 대화 찾아줘."* → 내 컴퓨터 발표자료, 카카오톡 대화방, 슬랙, 이메일을 한 번에 뒤져요.
@@ -62,6 +65,32 @@
 | **메모 &amp; 코딩 기록** | Notion, Obsidian, Apple 메모 *(macOS)*, GitHub / Gists, 브라우저 방문 기록, RSS, AI 코딩 기록 |
 
 앱별 연동 방법이나 macOS Finder 태그 기능은 [연동 가이드](docs/datasources/overview.md)에서 자세히 볼 수 있어요.
+
+---
+
+<a id="corpus-overfitting"></a>
+## 내 문서에 맞춰 자동 '과적합'되는 검색 (소형 모델 파인튜닝)
+
+일반적인 머신러닝에서는 과적합을 피해야 하지만, 내 파일과 업무 문서를 찾는 검색에서는 **내 코퍼스에 과적합되는 게 곧 최선**이에요. 인터넷 전체에서 평균적으로 잘 맞는 검색기가 아니라, 우리 팀의 프로젝트 코드명·약어·계약서 양식·자주 묻는 질문 방식에 딱 맞춰진 검색기가 필요하니까요.
+
+AutoRAG는 평소 검색 기록을 로컬에서 학습 루프로 바꿔 소형 검색 모델을 파인튜닝해요:
+
+| 단계 | 무엇을 파인튜닝하나요 | 내 노트북에서 빠르고 안전하게 도는 이유 |
+|---|---|---|
+| **1. 로컬 시그널 로그 (`ranking.db` + `memory.json`)** | 매 검색마다 후보 풀, dense·SPLADE·BM25·리랭커 순위, 노출 위치, Jev가 검증한 인용 근거(`0–3` 등급 라벨)를 기록 | 로컬 SQLite에만 저장(클라우드 전송 없음), 기본 활성화 |
+| **2. Learning-to-Rank GBDT (`autorag ltr`)** | 다중 검색 채널 피처로 5-seed `XGBoost rank:ndcg` (LambdaMART) 랭커 학습 (`LightGBM LambdaRank` 내보내기 지원) | Python 설치 없이 **WebAssembly로 인프로세스 학습**, 최신 20% 홀드아웃 **95% 부트스트랩 신뢰구간(CI) 게이트** 통과 시에만 반영, 설정 시 백그라운드 **자동 재학습(`ltr.autoTrain`)** |
+| **3. 재임베딩 없는 Query-LoRA (`autorag htmem`)** | 검증된 질문-근거 쌍으로 **쿼리 인코더에만** 가벼운 **Query-LoRA** 어댑터(상위 9개 레이어, 듀얼 스페이스 하드 네거티브 마이닝)를 파인튜닝 | 기존 MinSync LanceDB 문서 벡터를 **고정(frozen)**해 **전체 문서 재임베딩 불필요**, 검증 nDCG@10 개선(`val_gate_min_gain = 0.002`)이 없으면 자동으로 기존 임베딩으로 롤백 |
+
+```bash
+# 검색 로그로 인프로세스 WASM XGBoost LTR 랭커 학습 및 자동 재학습 켜기
+autorag ltr train
+autorag ltr enable && autorag ltr auto-train on
+
+# 옵트인: 기존 문서 벡터를 재임베딩하지 않고 Query-LoRA 어댑터 파인튜닝
+autorag htmem train && autorag htmem enable
+```
+
+자세히 보기: [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 적응 (`ht-mem`)](docs/retrieval/query-lora.md) · [검색 메모리](docs/retrieval/memory.md)
 
 ---
 
@@ -145,8 +174,8 @@ autorag-mcp
 | **`ripgrep`** (`rg`) | 코드나 텍스트 파일에선 엄청 빠르지만, `.hwp`, `.docx`, `.pptx`, `.pdf`, `.xlsx`, 음성·영상, 카카오톡·이메일, 의미 검색은 못 해요. |
 | **`Claude Code` / `OpenCode`** | 코드 작업용이라 용량 큰 문서·PPT·음성 폴더를 일일이 뒤지면 너무 느리고 토큰 비용이 확 올라가요 (HippoCamp 기준 **3.6배 느리고 2.2배 비쌈**). |
 | **`MarkItDown` + `Whisper`** | 파일 하나씩 텍스트로 바꿔주는 도구라, 바뀐 파일 자동 반영·하이브리드 검색·최신본 판별·메신저/메일 통합 검색까지는 안 돼요. |
-| **`RAGFlow` / `AnythingLLM`** | Docker 컨테이너를 잔뜩 띄우고 파일을 따로 올려야 해서, 내 폴더 그대로 검색하거나 코딩 에이전트에 바로 붙이기 번거로워요. |
-| **AutoRAG** | **설치 한 번으로 끝. 파일 옮길 필요도, Docker도 없어요.** HWP·오피스·PDF·음성·메일·카카오톡/슬랙을 로컬에 미리 텍스트로 정리해 두고, `$0` 하이브리드 검색과 `grep`을 같이 써서 **Claude Code보다 3.6배 빠르고 2.2배 싸게** 출처까지 찾아와요. |
+| **`RAGFlow` / `AnythingLLM` / 세컨드 브레인 앱** | Docker를 잔뜩 띄우거나 파일을 별도 공간으로 옮겨야 하고, 범용 임베딩·고정 랭킹만 써서 내 문서와 질문 습관에 맞춰 학습되지 않아요. |
+| **AutoRAG** | **설치 한 번, 폴더 그대로, Docker 없음 — 그리고 내 문서에 맞게 스스로 학습.** HWP·오피스·PDF·음성·메일·카카오톡/슬랙을 로컬에 미리 정리하고 `$0` 하이브리드 검색 + `grep`을 돌리며, **소형 모델 파인튜닝(WASM XGBoost LTR + 재임베딩 없는 Query-LoRA)**으로 내 코퍼스에 검색을 과적합시켜 **Claude Code보다 3.6배 빠르고 2.2배 싸게** 출처까지 찾아와요. |
 
 ---
 
@@ -157,7 +186,7 @@ autorag-mcp
 
 1. **파일 이동 없음, Docker 없음.** 내 폴더, 동기화된 클라우드 드라이브, 이메일([`mailcrawl`](docs/datasources/mailcrawl.md)), 카카오톡, 슬랙, Teams, 디스코드, 텔레그램, WhatsApp, iMessage, Notion, Obsidian, GitHub, 코딩 기록([`wombat`](docs/datasources/wombat.md))을 그대로 두고 옆에 인덱스만 가볍게 만들어요.
 2. **미리 읽어둔 텍스트 미러 + `grep` + `$0` 하이브리드 검색.** 문서(`.hwp`/`.hwpx`, `.pdf`, `.docx`, `.pptx`, `.xlsx` — [`kordoc`](https://github.com/chrisryugj/kordoc))와 음성·영상 구간을 [MinSync](https://github.com/Marker-Inc-Korea/minsync)와 [im-not-llm](https://github.com/NomaDamas/im-not-llm)으로 바뀐 부분만 빠르게 인덱싱해요. 여기에 **SPLADE 키워드 검색**, **로컬 `EmbeddingGemma 2` 벡터**, **리랭커**, **초고속 파일명 검색**([`lightfind`](https://github.com/NomaDamas/lightfind)), 그리고 **텍스트 미러 `grep`**을 함께 돌려요.
-3. **쓸수록 똑똑해지는 검색 (`ranking.db`).** 어떤 검색 결과가 잘 맞았는지 기록해 두고, 내 파일 패턴에 맞게 검색 순위를 점점 더 잘 맞춰요. 원하면 LightGBM / XGBoost 모델로 뽑아낼 수도 있어요 ([문서](docs/retrieval/learning-to-rank.md)).
+3. **내 문서에 과적합되는 소형 모델 파인튜닝 (`LTR` + `Query-LoRA`).** 매 검색의 후보 풀, 채널 순위, 노출 위치, 검증된 인용 근거를 로컬 SQLite(`ranking.db`)에 기록해요. 이를 바탕으로 Python 없이 WebAssembly에서 `XGBoost rank:ndcg` 랭커를 학습해 95% 부트스트랩 CI 홀드아웃 게이트로 검증·자동 재학습([LTR 문서](docs/retrieval/learning-to-rank.md))하고, 원하면 기존 MinSync 벡터를 재임베딩하지 않는 **Query-LoRA**(`autorag htmem`)로 쿼리 인코더를 파인튜닝할 수 있어요([Query-LoRA 문서](docs/retrieval/query-lora.md)).
 4. **`최종_진짜최종` 자동 정리 ([`dupey`](https://github.com/NomaDamas/dupey)).** `제안서_최종`, `제안서_v3`, `제안서 (1)`처럼 흩어진 사본들을 알아서 묶어주고, 예전 파일 말고 진짜 최신본을 찾아 인용해요.
 5. **읽기 전용 OS 샌드박스 + 출처 재검증.** 먼저 빠르게 답을 보여준 뒤 `EvidenceLedger`로 근거를 다시 확인해요. 기본적으로 파일 수정이 막힌 OS 샌드박스(macOS `sandbox-exec`, Linux `bwrap`, Windows Low Integrity) 안에서만 돌아가서 안심하고 맡길 수 있어요.
 
@@ -183,7 +212,7 @@ autorag-mcp
 | 사용 방식 | 이런 때 써요 | 바로가기 |
 |---|---|---|
 | **MCP 서버** | Claude Code, Claude Duet, OpenCode, Codex, Cursor, Gemini CLI, Hermes에 내 파일·이메일·채팅 검색 붙이기 | [`autorag-mcp`](docs/agents/mcp-server.md) · [Glama 디렉토리](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG) |
-| **CLI &amp; Lite** | 스크립트 자동화, 인덱싱, 하이브리드 검색, 중복 스캔, LTR 내보내기 | [CLI 레퍼런스](docs/reference/cli.md) |
+| **CLI &amp; Lite** | 스크립트 자동화, 인덱싱, 하이브리드 검색, 중복 스캔, LTR · Query-LoRA 파인튜닝 | [CLI 레퍼런스](docs/reference/cli.md) |
 | **터미널 UI** | 터미널에서 바로 대화하면서 파일 찾기 | [`autorag tui`](docs/guide/installation.md) |
 | **TypeScript SDK** | 내 앱에 검색 에이전트나 커스텀 `RetrievalMethod` 직접 넣기 | [TypeScript API](docs/reference/typescript-api.md) |
 | **메신저 브리지** | 텔레그램, 디스코드, WhatsApp에서 내 컴퓨터 파일에 바로 물어보기 | [메신저 브리지](docs/agents/messengers.md) |
@@ -208,7 +237,7 @@ autorag-mcp
 
 ## 문서 &amp; 커뮤니티
 
-- **아키텍처 &amp; RAG:** [동작 구조](docs/contributing/architecture.md) · [인덱싱](docs/indexing/overview.md) · [검색 기법](docs/retrieval/overview.md) · [Jev 의사결정](docs/retrieval/jev.md) · [검색 메모리](docs/retrieval/memory.md) · [Learning to Rank](docs/retrieval/learning-to-rank.md) · [권한 모델](docs/agents/permissions.md)
+- **아키텍처 &amp; RAG:** [동작 구조](docs/contributing/architecture.md) · [인덱싱](docs/indexing/overview.md) · [검색 기법](docs/retrieval/overview.md) · [Jev 의사결정](docs/retrieval/jev.md) · [검색 메모리](docs/retrieval/memory.md) · [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 적응](docs/retrieval/query-lora.md) · [권한 모델](docs/agents/permissions.md)
 - **레퍼런스:** [설치](docs/guide/installation.md) · [CLI](docs/reference/cli.md) · [설정](docs/reference/configuration.md) · [MCP &amp; Lite](docs/agents/mcp-server.md) · [연동 가이드](docs/datasources/overview.md) · [모델](docs/guide/models.md) · [문제 해결](docs/guide/troubleshooting.md)
 - **기여 &amp; 보안:** [CONTRIBUTING.md](CONTRIBUTING.md) · [MAINTAINERS](MAINTAINERS) · [AI_POLICY.md](AI_POLICY.md) · [SECURITY.md](SECURITY.md) · [SBOM &amp; 공급망](docs/contributing/supply-chain.md) · [Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions)
 

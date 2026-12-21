@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <strong>PDF・PowerPoint・Excel・Word・音声/動画・Slack・Teams・メール・コーディング履歴まで — Docker 不要で完全ローカル検索。</strong><br/>
-  単体利用はもちろん、<strong>Claude Code、Claude Duet、OpenCode、Codex、Cursor、Gemini CLI、Hermes</strong> などほぼすべての AI エージェント・MCP クライアントに接続できます。
+  <strong>手元の文書とクエリに検索を意図的に「過学習（Overfit）」させるローカル RAG — オンデバイス小型モデルファインチューニング（LTR + Query-LoRA）対応・Docker 不要。</strong><br/>
+  PDF・Office・音声/動画・Slack・Teams・メール・コーディング履歴を単体または <strong>Claude Code、Claude Duet、OpenCode、Codex、Cursor、Gemini CLI、Hermes</strong> などあらゆる MCP エージェントから検索できます。
 </p>
 
 <p align="center">
@@ -25,6 +25,7 @@
 
 <p align="center">
   <a href="#overview">概要</a> &nbsp;·&nbsp;
+  <a href="#corpus-overfitting">自己適応 RAG (LTR・Query-LoRA)</a> &nbsp;·&nbsp;
   <a href="#quick-start">クイックスタート</a> &nbsp;·&nbsp;
   <a href="#hippocamp-benchmark">ベンチマーク</a> &nbsp;·&nbsp;
   <a href="#why-autorag">AutoRAG を選ぶ理由</a> &nbsp;·&nbsp;
@@ -38,7 +39,9 @@
 <a id="overview"></a>
 ## 概要
 
-コーディングエージェントはコード検索が得意で、Web 検索は公開インターネットを探せます。ただ、PC に溜まった PDF・Office 資料・音声・メール・チャットの**中身を探す**のは苦手です。**AutoRAG はクラウドへのアップロードも Docker も不要で、そのままのフォルダから AI エージェントが中身を的確に見つけ出せるようにします。**
+一般的なローカル検索ツールや「セカンドブレイン」アプリは、誰の PC でも同じ固定の汎用埋め込みと手動調整のランキング式を使い、専用ボルトへの移行を求めます。一方、コーディングエージェントは PDF・Office 資料・音声フォルダを `ls` や `grep` で総当たりして時間とトークンを浪費しがちです。
+
+**AutoRAG は逆の発想をとります。単なるセカンドブレイン代替ではなく、手元の文書とクエリに検索パイプライン自体を意図的に「過学習（overfit）」させるローカル RAG エンジンです。** Docker もクラウドアップロードも不要でファイル・メール・チャットを元の場所のままインデックス化し、検索・引用フィードバックからオンデバイスで**小型モデルをファインチューニング（インプロセス WASM XGBoost LTR ＋ 再埋め込み不要の Query-LoRA）**することで、使うほどあなた固有の用語やファイル構成に検索精度を最適化します。
 
 - **Office 資料＆最終版の自動判定：** *「`提案書_v2.docx` と最終版 PDF の間で返金条項がどう変わった？」* → 重複した過去版を束ねて本当の最新版を特定し、該当ページを引用します。
 - **資料＋Slack / Teams＋メールを横断検索：** *「第3四半期の料金スライドと、割引率を合意した Slack やメールのスレッドを探して。」* → ローカルの PowerPoint、Slack、メールを 1 回の質問で横断します。
@@ -61,6 +64,32 @@
 | **ナレッジ &amp; コーディング履歴** | Notion、Obsidian、Apple メモ *(macOS)*、GitHub / Gists、ブラウザ履歴、RSS、コーディングエージェントのセッション履歴 |
 
 ソースごとの設定手順や macOS Finder タグ連携については [データソース設定ガイド](docs/datasources/overview.md) をご覧ください。
+
+---
+
+<a id="corpus-overfitting"></a>
+## 手元のコーパスに「過学習」する検索（小型モデルファインチューニング）
+
+一般的な機械学習では過学習は避けるべきものですが、個人・チームの文書検索では**自分のコーパスに過学習させることこそが理想**です。インターネット全体で平均的な検索器ではなく、自社のプロジェクト名・略語・契約書テンプレート・普段の問いかけ方に特化した検索器が必要だからです。
+
+AutoRAG は日々の検索をローカル完結の適応ループへと変えます：
+
+| レイヤー | ファインチューニング対象 | ノート PC で高速・安全に動く仕組み |
+|---|---|---|
+| **1. ローカルシグナルログ (`ranking.db` + `memory.json`)** | 毎回の検索で候補プール、dense / SPLADE / BM25 / リランカー順位、露出位置、Jev が検証した引用根拠（`0–3` 段階ラベル）を記録 | ローカル SQLite のみに保存（クラウド送信なし）・デフォルト有効 |
+| **2. Learning-to-Rank GBDT (`autorag ltr`)** | マルチチャネル特徴量から 5-seed `XGBoost rank:ndcg`（LambdaMART）ランカーを学習（`LightGBM LambdaRank` エクスポート対応） | Python 不要の **WebAssembly インプロセス学習**、最新 20% ホールドアウトの **95% ブートストラップ CI ゲート**で検証、オプトインでバックグラウンド**自動再学習（`ltr.autoTrain`）** |
+| **3. 再埋め込み不要の Query-LoRA (`autorag htmem`)** | 検証済みのクエリ–根拠ペアで**クエリエンコーダーのみ**に軽量 **Query-LoRA** アダプター（上位 9 層・デュアルスペースハードネガティブ学習）を適用 | 既存の MinSync LanceDB 文書ベクトルを**固定（frozen）**するため**全文書の再埋め込み不要**。検証 nDCG@10 改善（`val_gate_min_gain = 0.002`）がなければ自動でロールバック |
+
+```bash
+# 検索ログからインプロセス WASM XGBoost LTR ランカーを学習し自動再学習を有効化
+autorag ltr train
+autorag ltr enable && autorag ltr auto-train on
+
+# オプトイン：既存文書ベクトルを再埋め込みせずに Query-LoRA をファインチューニング
+autorag htmem train && autorag htmem enable
+```
+
+詳細：[Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 適応 (`ht-mem`)](docs/retrieval/query-lora.md) · [検索メモリ](docs/retrieval/memory.md)
 
 ---
 
@@ -144,8 +173,8 @@ autorag-mcp
 | **`ripgrep`** (`rg`) | コードやプレーンテキストには超高速ですが、`.docx`・`.pptx`・`.pdf`・`.xlsx`・音声/動画・メール・チャット・意味検索には対応できません。 |
 | **`Claude Code` / `OpenCode`** | コードベース向けのため、大容量の Office 資料や音声フォルダを総当たりすると遅延とトークン消費が膨らみます（HippoCamp で **3.6× 低速・2.2× 高コスト**）。 |
 | **`MarkItDown` + `Whisper`** | 単発の変換には便利ですが、増分同期・ハイブリッド検索インデックス・リランキング・最新版判定・メール/チャット横断検索はありません。 |
-| **`RAGFlow` / `AnythingLLM`** | 重い Docker 構成や専用ワークスペースへのアップロードが必要で、元のフォルダのまま検索したりコーディングエージェントに直結しにくい構造です。 |
-| **AutoRAG** | **ワンコマンド導入・フォルダそのまま・Docker 不要。** Office・PDF・音声/動画・メール・チャットをローカルミラーへ事前パースし、`$0` ハイブリッド RAG＋ミラー `grep` で **Claude Code より 3.6× 高速・2.2× 低コスト** に根拠付きで回答します。 |
+| **`RAGFlow` / `AnythingLLM` / セカンドブレイン系アプリ** | 重い Docker 構成や専用ボルトへの移行が必要で、固定の汎用埋め込み・ランキングに依存するため自分の文書や検索習慣には適応しません。 |
+| **AutoRAG** | **ワンコマンド導入・フォルダそのまま・Docker 不要・自己適応。** Office・PDF・音声/動画・メール・チャットをローカルミラーへ事前パースして `$0` ハイブリッド RAG＋ミラー `grep` を実行し、**小型モデルファインチューニング（WASM XGBoost LTR ＋ 再埋め込み不要の Query-LoRA）**で手元の文書に過学習させ、**Claude Code より 3.6× 高速・2.2× 低コスト**に根拠付きで回答します。 |
 
 ---
 
@@ -156,7 +185,7 @@ autorag-mcp
 
 1. **データ移行なし・Docker なし。** ローカルフォルダ、同期クラウドドライブ、メール（[`mailcrawl`](docs/datasources/mailcrawl.md)）、Slack、Teams、Discord、Telegram、WhatsApp、iMessage、KakaoTalk、Notion、Obsidian、GitHub、コーディングエージェント履歴（[`wombat`](docs/datasources/wombat.md)）のすぐ隣にインデックスを保持します。
 2. **事前パースミラー＋`grep`＋`$0` ハイブリッド検索。** 文書（`.pdf`、`.docx`、`.pptx`、`.xlsx`、`.hwp`/`.hwpx`）とメディア（音声・動画の時間窓）を [MinSync](https://github.com/Marker-Inc-Korea/minsync)＋[im-not-llm](https://github.com/NomaDamas/im-not-llm) で増分インデックス化。**SPLADE スパース検索**、**ローカル `EmbeddingGemma 2` ベクトル**、**リランキング**、**高速ファイル名プリフェッチ**（[`lightfind`](https://github.com/NomaDamas/lightfind)）、**パース済みミラーへの透過 `grep`** を組み合わせます。
-3. **使うほど賢くなる検索（`ranking.db`）。** 候補プール・チャネル順位・露出位置を記録し、手元のコーパスに合わせてハイブリッド検索を最適化。LightGBM / XGBoost の Learning-to-Rank モデルとしてエクスポートできます（[ドキュメント](docs/retrieval/learning-to-rank.md)）。
+3. **手元のコーパスに過学習する小型モデルファインチューニング（`LTR` + `Query-LoRA`）。** 毎回の候補プール・チャネル順位・露出位置・検証済み引用根拠をローカル SQLite（`ranking.db`）に記録。Python 不要の WASM `XGBoost rank:ndcg` ランカー学習（95% ブートストラップ CI ホールドアウトゲート＆自動再学習対応、[LTR ドキュメント](docs/retrieval/learning-to-rank.md)）と、既存 MinSync ベクトルを再埋め込みしないオプトインの **Query-LoRA**（`autorag htmem`、[Query-LoRA ドキュメント](docs/retrieval/query-lora.md)）を備えています。
 4. **最新版＆重複の自動判定（[`dupey`](https://github.com/NomaDamas/dupey)）。** `企画書_最終`・`企画書_v3`・`企画書 (1)` などを束ね、古いコピーではなく本当の最新版を引用します。
 5. **OS カーネル読み取り専用サンドボックス＋2段階検証回答。** 初回回答を高速ストリーミングした後に `EvidenceLedger` で根拠を検証。デフォルトで書き込みを禁止した OS サンドボックス（macOS `sandbox-exec`、Linux `bwrap`、Windows Low Integrity）内で動作します。
 
@@ -182,7 +211,7 @@ autorag-mcp
 | サーフェス | 用途 | 入口 |
 |---|---|---|
 | **MCP サーバー** | Claude Code、Claude Duet、OpenCode、Codex、Cursor、Gemini CLI、Hermes にファイル・メール・チャット検索を接続 | [`autorag-mcp`](docs/agents/mcp-server.md) · [Glama ディレクトリ](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG) |
-| **CLI &amp; Lite** | スクリプト連携、インデックス管理、検索、重複スキャン、LTR エクスポート | [CLI リファレンス](docs/reference/cli.md) |
+| **CLI &amp; Lite** | スクリプト連携、インデックス管理、検索、重複スキャン、LTR・Query-LoRA ファインチューニング | [CLI リファレンス](docs/reference/cli.md) |
 | **ターミナル UI** | ターミナル上で対話的に絞り込める検索セッション | [`autorag tui`](docs/guide/installation.md) |
 | **TypeScript SDK** | アプリへの組み込みやカスタム `RetrievalMethod` の実装 | [TypeScript API](docs/reference/typescript-api.md) |
 | **メッセンジャー連携** | Telegram・Discord・WhatsApp から自分の PC を検索 | [メッセンジャーブリッジ](docs/agents/messengers.md) |
@@ -207,7 +236,7 @@ autorag-mcp
 
 ## ドキュメント &amp; コミュニティ
 
-- **アーキテクチャ &amp; RAG：** [仕組み](docs/contributing/architecture.md) · [インデックス](docs/indexing/overview.md) · [検索手法](docs/retrieval/overview.md) · [Jev 判断](docs/retrieval/jev.md) · [検索メモリ](docs/retrieval/memory.md) · [Learning to Rank](docs/retrieval/learning-to-rank.md) · [権限モデル](docs/agents/permissions.md)
+- **アーキテクチャ &amp; RAG：** [仕組み](docs/contributing/architecture.md) · [インデックス](docs/indexing/overview.md) · [検索手法](docs/retrieval/overview.md) · [Jev 判断](docs/retrieval/jev.md) · [検索メモリ](docs/retrieval/memory.md) · [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 適応](docs/retrieval/query-lora.md) · [権限モデル](docs/agents/permissions.md)
 - **リファレンス：** [インストール](docs/guide/installation.md) · [CLI](docs/reference/cli.md) · [設定](docs/reference/configuration.md) · [MCP &amp; Lite](docs/agents/mcp-server.md) · [データソース](docs/datasources/overview.md) · [モデル](docs/guide/models.md) · [トラブルシューティング](docs/guide/troubleshooting.md)
 - **コントリビュート &amp; セキュリティ：** [CONTRIBUTING.md](CONTRIBUTING.md) · [MAINTAINERS](MAINTAINERS) · [AI_POLICY.md](AI_POLICY.md) · [SECURITY.md](SECURITY.md) · [SBOM &amp; サプライチェーン](docs/contributing/supply-chain.md) · [Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions)
 

@@ -35,7 +35,7 @@ A descriptor carries:
 
 Datasources that can serve a hybrid chain register one `FallbackRetrievalMethod` per connection (the hybrid when it works, a component only when it does not), so the pipeline sees a single method per datasource rather than double-counting a hybrid and its own component.
 
-File-name search (`lightfind_search`) and web search (`web_search`, `web_fetch`) are agent tools, not registry methods. See [../indexing/overview.md](../indexing/overview.md) for indexing and [../datasources/overview.md](../datasources/overview.md) for datasource methods.
+File-name search (`lightfind_search`) and web search (`web_search`, `web_fetch`) are agent tools, not registry methods. On top of these base channels, AutoRAG can adapt retrieval to your corpus via on-device small-model fine-tuning: [Learning to rank](learning-to-rank.md) (`autorag ltr`) reorders candidates with an in-process WASM XGBoost ranker, and [Query-LoRA adaptation](query-lora.md) (`autorag htmem`) optionally specializes the query encoder over frozen MinSync vectors without re-embedding. See [../indexing/overview.md](../indexing/overview.md) for indexing and [../datasources/overview.md](../datasources/overview.md) for datasource methods.
 
 ## Merging and deduplication
 
