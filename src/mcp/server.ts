@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { RefreshMethod } from "../agent/agent.ts";
@@ -16,6 +14,7 @@ import {
 import type { SearchDocumentsResponse } from "../agent/search-documents.ts";
 import { evidenceFor } from "../cli/commands/evidence.ts";
 import { validateReport } from "../cli/commands/report.ts";
+import { readPackageVersion } from "../cli/version.ts";
 import type { ConvertAndRelateResult } from "../convert/index.ts";
 import type { AutoRAGLite } from "../core.ts";
 import { datasourceSearchToolName } from "../datasource/tool-naming.ts";
@@ -386,19 +385,8 @@ function isToolEnabled(name: string, options: AutoRAGMcpServerOptions): boolean 
 	return options.tools === undefined || options.tools.includes(name);
 }
 
-function readPackageVersion(): string {
-	try {
-		const manifest = JSON.parse(readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8"));
-		if (
-			typeof manifest === "object" &&
-			manifest !== null &&
-			"version" in manifest &&
-			typeof manifest.version === "string"
-		) {
-			return manifest.version;
-		}
-	} catch {}
-	return "0.0.0-dev";
+function readMcpPackageVersion(): string {
+	return readPackageVersion("0.0.0-dev");
 }
 
 function escapeLightFindRegexLiteral(value: string): string {
@@ -498,7 +486,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 		hasRead: isToolEnabled("autorag.read", options),
 	});
 	const server = new McpServer(
-		{ name: "autorag-lite", version: readPackageVersion() },
+		{ name: "autorag-lite", version: readMcpPackageVersion() },
 		instructions === undefined ? undefined : { instructions },
 	);
 	const readOnly = options.readOnly === true;
