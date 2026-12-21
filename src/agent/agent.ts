@@ -1013,6 +1013,11 @@ export interface AutoRAGAgentOptions {
 	routeModeController?: RouteModeController;
 	ultracareful?: boolean;
 	ultraCarefulController?: UltraCarefulController;
+	ultraCarefulVerifier?: {
+		readonly model?: Model<Api>;
+		readonly apiKey?: string;
+		readonly thinkingLevel?: AutoRAGThinkingLevel;
+	};
 	crossValidatorRunner?: CrossValidatorRunner;
 	/**
 	 * Parallel grep-first fast phase: run parsed-mirror `grep`/`read` concurrently with the
@@ -1709,9 +1714,22 @@ export class AutoRAGAgent {
 			createFreshContextCrossValidator({
 				cwd: this.workspaceProjectRoot,
 				...(this.piAgentDir === undefined ? {} : { agentDir: this.piAgentDir }),
-				resolveModel: () => this.resolveSessionModel(),
+				resolveModel: async () => {
+					const primary = await this.resolveSessionModel();
+					const overrideModel = options.ultraCarefulVerifier?.model;
+					if (overrideModel === undefined) return primary;
+					return {
+						model: overrideModel,
+						...(options.ultraCarefulVerifier?.apiKey !== undefined
+							? { apiKey: options.ultraCarefulVerifier.apiKey }
+							: primary.apiKey !== undefined
+								? { apiKey: primary.apiKey }
+								: {}),
+						...(primary.providerApiKeys !== undefined ? { providerApiKeys: primary.providerApiKeys } : {}),
+					};
+				},
 				getReadOnlyTools: () => this.tools,
-				getThinkingLevel: () => this.finalThinkingLevel,
+				getThinkingLevel: () => options.ultraCarefulVerifier?.thinkingLevel ?? this.finalThinkingLevel,
 				allowUnsandboxedReadOnlyBash: () => !this.permissions.isReadOnly,
 				extensionFactories: [this.parsedMirrorTools, this.jevExtension],
 				extensionToolNames: [JEV_TOOL_NAME],

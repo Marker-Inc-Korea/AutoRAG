@@ -45,10 +45,14 @@ const LEADING_TRIGGER_PATTERNS: readonly RegExp[] = [
 const INLINE_TRIGGER_PATTERN = /(?:^|[\s(])ultracareful(?=$|[\s),.!?:;])/iu;
 
 export type CrossValidationVerdict = "PASS" | "REVISE" | "ERROR";
+export type CrossValidationScope = "full" | "delta";
+export type CrossValidatorThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface CrossValidationInput {
 	readonly request: string;
-	readonly proposal: string;
+	readonly proposal?: string;
+	readonly proposalFile?: string;
+	readonly scope?: CrossValidationScope;
 	readonly files?: readonly string[];
 	readonly evidence?: string;
 }
@@ -187,17 +191,31 @@ function extractLastAssistantText(messages: readonly AgentMessage[]): string {
 	return "";
 }
 
-export function buildCrossValidatorSystemPrompt(): string {
-	return [
+export function buildCrossValidatorSystemPrompt(scope: CrossValidationScope = "full"): string {
+	const base = [
 		"You are an independent, fresh-context, read-only cross-validator.",
 		"You have no prior conversation history and must verify every proposed action, mutation, output, or answer from primary sources and actual workspace state.",
-		"You cannot modify files or external state. Use your read-only tools to inspect target files, existing records, and external sources when needed.",
+		"You cannot modify files or external state. Use your read-only tools selectively to verify only the files, records, and facts relevant to the proposal, and keep your final reply concise.",
+	];
+	if (scope === "delta") {
+		return [
+			...base,
+			"",
+			"This is a targeted DELTA re-validation after a prior REVISE verdict.",
+			"Verify ONLY the specific revised items, prior findings, and any directly affected calculations or records—do not re-audit unrelated unchanged items from scratch.",
+			"",
+			"Start your reply with a single line: `VERDICT: PASS` or `VERDICT: REVISE`.",
+			"Follow with brief, evidence-cited confirmation of each revised item or remaining required fix.",
+		].join("\n");
+	}
+	return [
+		...base,
 		"",
 		"Audit the proposal against these four checks:",
-		"1. Scope and minimalism: flag any unrequested edits, overwrites of existing records or fields, or speculative changes outside the user request.",
+		"1. Scope, minimalism, and over-emission: flag any unrequested edits or overwrites of existing records/fields AND audit every proposed new record, notice, or outbound message for necessity—if an item merely declines, acknowledges, or comments on something that requires no system action or is not required by rules/precedents, flag it as an unnecessary creation to remove.",
 		"2. Completeness and state-vs-prose parity: verify every requested requirement is concretely satisfied in the proposed or actual target state (files, databases, structured outputs), not merely claimed in text.",
-		"3. Precedent and convention consistency: inspect existing examples or records in the same target location or schema and confirm formatting, structure, naming, units, and sign/direction conventions match.",
-		"4. Freshness and evidence grounding: independently check critical numbers, identifiers, dates, and constraints against primary sources. When a claim relies on time-sensitive external rules, rates, policies, versions, or schedules and local sources predate the current date, verify against current external sources if available rather than assuming local silence means no change. Never recommend reversing conclusions already supported by primary evidence based on vague speculation.",
+		"3. Precedent and convention consistency: inspect existing examples or records in the same target location or schema and confirm formatting, structure, naming, units, rounding, and sign/direction conventions match.",
+		"4. Freshness, parameter audit, and evidence grounding: list every external numeric parameter, rate, cap, threshold, or eligibility time-window/cutoff drawn from local files or tables, check its effective year/date against the task date, and whenever any constant comes from a prior period or older file—or governs a borderline time-window/eligibility cutoff—independently verify its current value and rule via web search/fetch if available rather than trusting stale local values. Never recommend reversing conclusions already supported by primary evidence based on vague speculation.",
 		"",
 		"Start your reply with a single line: `VERDICT: PASS` or `VERDICT: REVISE`.",
 		"Follow with concise, evidence-cited findings (exact paths, records, values) and concrete required fixes for every issue when returning REVISE.",
@@ -205,13 +223,24 @@ export function buildCrossValidatorSystemPrompt(): string {
 }
 
 export function buildCrossValidationTaskPrompt(input: CrossValidationInput): string {
+	const scope = input.scope ?? "full";
 	const sections = [
+		`## Validation Scope: ${scope.toUpperCase()}`,
+		"",
 		"## Original User Request",
 		input.request.trim(),
-		"",
-		"## Proposed Action, Changes, or Output",
-		input.proposal.trim(),
 	];
+	if (input.proposal !== undefined && input.proposal.trim() !== "") {
+		sections.push("", "## Proposed Action, Changes, or Output", input.proposal.trim());
+	}
+	if (input.proposalFile !== undefined && input.proposalFile.trim() !== "") {
+		sections.push(
+			"",
+			"## Proposal File to Read First",
+			`- ${input.proposalFile.trim()}`,
+			"Read this file first to inspect the full proposed plan/diff.",
+		);
+	}
 	if (input.files !== undefined && input.files.length > 0) {
 		sections.push("", "## Relevant Files to Inspect", ...input.files.map((file) => `- ${file}`));
 	}
@@ -220,7 +249,9 @@ export function buildCrossValidationTaskPrompt(input: CrossValidationInput): str
 	}
 	sections.push(
 		"",
-		"Independently verify this proposal against primary files, existing precedents, and current facts, then return `VERDICT: PASS` or `VERDICT: REVISE` with concrete findings.",
+		scope === "delta"
+			? "Verify only the revised items and prior findings against primary files and rules, then return `VERDICT: PASS` or `VERDICT: REVISE`."
+			: "Independently verify this proposal against primary files, existing precedents, over-emission risk, and current external parameters/cutoffs, then return `VERDICT: PASS` or `VERDICT: REVISE` with concise findings.",
 	);
 	return sections.join("\n");
 }
@@ -230,12 +261,25 @@ export function buildUltraCarefulPromptAddendum(): string {
 		"Ultracareful mode is active.",
 		`Before committing or finalizing any impactful mutation or deliverable (writing or editing files, updating databases or structured records, running mutating commands, sending messages, or delivering a high-stakes final output), you MUST cross-validate your work in a fresh context using the \`${CROSS_VALIDATE_TOOL_NAME}\` tool.`,
 		"Follow this workflow strictly:",
-		"1. Inspect 1-2 existing precedents or records in the same target location or schema before drafting new or modified structured entries.",
-		`2. Pass the original user request, your exact proposed changes or draft output, relevant file paths, and supporting primary evidence to \`${CROSS_VALIDATE_TOOL_NAME}\`.`,
-		`3. If \`${CROSS_VALIDATE_TOOL_NAME}\` returns \`VERDICT: REVISE\`, resolve every valid finding and call \`${CROSS_VALIDATE_TOOL_NAME}\` again until it returns \`VERDICT: PASS\`.`,
-		"4. Verify time-sensitive external facts against current sources whenever local documents predate today; do not assume local silence means no change.",
+		"1. Inspect 1-2 existing precedents or records in the same target location or schema before drafting new or modified structured entries, and check whether each new record/notice is genuinely required (avoid unnecessary/speculative creations).",
+		"2. List every external numeric rate, cap, threshold, or eligibility cutoff taken from local files; whenever a local source predates the task date or a time-window/cutoff is near a boundary, verify its current value and rule via web search/fetch before proposing changes.",
+		`3. Call \`${CROSS_VALIDATE_TOOL_NAME}\` with the original user request, your exact proposed changes or draft output (for large plans, write the plan to a temporary file and pass \`proposalFile\` instead of dumping huge JSON inline), relevant file paths, and supporting primary evidence.`,
+		`4. If \`${CROSS_VALIDATE_TOOL_NAME}\` returns \`VERDICT: REVISE\`, fix every valid finding and re-validate only the revised items with \`scope: "delta"\` until it returns \`VERDICT: PASS\`.`,
 		"5. Anchor decisions to primary evidence; never discard evidence-backed conclusions due to vague speculation, and verify final target state matches what you report.",
 	].join("\n");
+}
+
+export function resolveVerifierThinkingLevel(
+	parentLevel: CrossValidatorThinkingLevel | undefined,
+	scope: CrossValidationScope = "full",
+): CrossValidatorThinkingLevel {
+	const base = parentLevel ?? "high";
+	if (scope === "delta") {
+		if (base === "off" || base === "minimal" || base === "low") return base;
+		return "medium";
+	}
+	if (base === "xhigh" || base === "max") return "high";
+	return base;
 }
 
 function aggregateVerifierUsage(messages: readonly AgentMessage[]): CrossValidationUsage | undefined {
@@ -299,7 +343,7 @@ export interface FreshContextCrossValidatorOptions {
 		readonly providerApiKeys?: Readonly<Record<string, string>>;
 	}>;
 	readonly getReadOnlyTools: () => readonly AgentTool[];
-	readonly getThinkingLevel?: () => "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+	readonly getThinkingLevel?: () => CrossValidatorThinkingLevel;
 	readonly allowUnsandboxedReadOnlyBash?: () => boolean;
 	readonly extensionFactories?: readonly ExtensionFactory[];
 	readonly extensionToolNames?: readonly string[];
@@ -310,6 +354,7 @@ export function createFreshContextCrossValidator(options: FreshContextCrossValid
 		if (context.signal?.aborted) {
 			return { verdict: "ERROR", output: "Cancelled." };
 		}
+		const scope = input.scope ?? "full";
 		const resolved = await options.resolveModel();
 		const readOnlyTools = filterReadOnlyVerifierTools(options.getReadOnlyTools());
 		const verifierPermissionMode = resolveVerifierPermissionMode(options.allowUnsandboxedReadOnlyBash?.() === true);
@@ -323,7 +368,7 @@ export function createFreshContextCrossValidator(options: FreshContextCrossValid
 			model: resolved.model,
 			...(resolved.apiKey === undefined ? {} : { apiKey: resolved.apiKey }),
 			...(resolved.providerApiKeys === undefined ? {} : { providerApiKeys: resolved.providerApiKeys }),
-			getSystemPrompt: buildCrossValidatorSystemPrompt,
+			getSystemPrompt: () => buildCrossValidatorSystemPrompt(scope),
 			builtinTools: CROSS_VALIDATOR_READONLY_BUILTINS,
 			includeMcp: false,
 			customTools: readOnlyTools,
@@ -335,9 +380,13 @@ export function createFreshContextCrossValidator(options: FreshContextCrossValid
 		};
 		context.signal?.addEventListener("abort", onAbort, { once: true });
 		try {
-			const thinkingLevel = options.getThinkingLevel?.() ?? "high";
+			const thinkingLevel = resolveVerifierThinkingLevel(options.getThinkingLevel?.(), scope);
 			verifierSession.session.setThinkingLevel(clampThinkingLevel(resolved.model, thinkingLevel));
-			context.onUpdate?.("Running independent fresh-context cross-validation…");
+			context.onUpdate?.(
+				scope === "delta"
+					? "Running targeted fresh-context delta cross-validation…"
+					: "Running independent fresh-context cross-validation…",
+			);
 			await verifierSession.session.prompt(buildCrossValidationTaskPrompt(input), { source: "extension" });
 			const usage = aggregateVerifierUsage(verifierSession.session.messages);
 			if (context.signal?.aborted) {
@@ -369,10 +418,26 @@ const crossValidateParameters = Type.Object({
 		minLength: 1,
 		description: "The original user request or objective being satisfied.",
 	}),
-	proposal: Type.String({
-		minLength: 1,
-		description: "The exact proposed plan, file/database edits, diff, message, or draft output to cross-validate.",
-	}),
+	proposal: Type.Optional(
+		Type.String({
+			minLength: 1,
+			description:
+				"The exact proposed plan, file/database edits, diff, message, or draft output to cross-validate. For large plans, prefer writing to a file and passing `proposalFile` instead.",
+		}),
+	),
+	proposalFile: Type.Optional(
+		Type.String({
+			minLength: 1,
+			description:
+				"Path to a workspace or temporary file containing the full proposed plan/diff for the verifier to read.",
+		}),
+	),
+	scope: Type.Optional(
+		Type.Union([Type.Literal("full"), Type.Literal("delta")], {
+			description:
+				"Validation scope: `full` (default) audits the entire proposal; `delta` re-validates only revised items after a prior REVISE verdict.",
+		}),
+	),
 	files: Type.Optional(
 		Type.Array(Type.String({ minLength: 1 }), {
 			description: "Absolute or workspace paths of source, precedent, or target files for the verifier to inspect.",
@@ -403,11 +468,23 @@ export function createCrossValidateTool(
 				onVerdict?.("ERROR");
 				return { content: [{ type: "text", text: "Cancelled." }], details };
 			}
+			const hasProposal = typeof params.proposal === "string" && params.proposal.trim() !== "";
+			const hasProposalFile = typeof params.proposalFile === "string" && params.proposalFile.trim() !== "";
+			if (!hasProposal && !hasProposalFile) {
+				const output = "VERDICT: ERROR\nProvide either `proposal` or `proposalFile` to cross_validate.";
+				onVerdict?.("ERROR");
+				return {
+					content: [{ type: "text", text: output }],
+					details: { verdict: "ERROR", output },
+				};
+			}
 			try {
 				const result = await runner(
 					{
 						request: params.request,
-						proposal: params.proposal,
+						...(hasProposal ? { proposal: params.proposal } : {}),
+						...(hasProposalFile ? { proposalFile: params.proposalFile } : {}),
+						...(params.scope === undefined ? {} : { scope: params.scope }),
 						...(params.files === undefined ? {} : { files: params.files }),
 						...(params.evidence === undefined ? {} : { evidence: params.evidence }),
 					},

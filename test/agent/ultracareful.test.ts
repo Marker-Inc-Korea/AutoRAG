@@ -31,6 +31,7 @@ import {
 	MAX_CROSS_VALIDATION_OUTPUT_CHARS,
 	parseUltraCarefulSetting,
 	parseUltraCarefulTrigger,
+	resolveVerifierThinkingLevel,
 	ULTRACAREFUL_COMMAND_NAME,
 	ULTRACAREFUL_MAX_PREMUTATION_BLOCKS_PER_TURN,
 	ULTRACAREFUL_STATUS_KEY,
@@ -260,22 +261,38 @@ describe("ultracareful parsing and controller", () => {
 			dummyTool(CROSS_VALIDATE_TOOL_NAME),
 		]);
 		expect(filtered.map((tool) => tool.name)).toEqual(["search_all_documents", "calculator", "web_search"]);
+
+		expect(resolveVerifierThinkingLevel("xhigh", "full")).toBe("high");
+		expect(resolveVerifierThinkingLevel("max", "full")).toBe("high");
+		expect(resolveVerifierThinkingLevel("medium", "full")).toBe("medium");
+		expect(resolveVerifierThinkingLevel("xhigh", "delta")).toBe("medium");
+		expect(resolveVerifierThinkingLevel("high", "delta")).toBe("medium");
+		expect(resolveVerifierThinkingLevel("low", "delta")).toBe("low");
 	});
 });
 
 describe("cross_validate tool and subagent wrapper", () => {
-	it("passes structured fields to runner, handles abort/errors, and clips oversized output", async () => {
+	it("passes structured fields including proposalFile and scope to runner, validates inputs, handles abort/errors, and clips oversized output", async () => {
 		const seen: CrossValidationInput[] = [];
 		const tool = createCrossValidateTool(async (input) => {
 			seen.push(input);
 			return { verdict: "PASS", output: "VERDICT: PASS\nMatches source." };
 		});
 
+		const missingBoth = await tool.execute("call-0", { request: "update config" });
+		expect(missingBoth.details.verdict).toBe("ERROR");
+		expect(seen).toHaveLength(0);
+
 		const res = await tool.execute("call-1", {
 			request: "update config",
 			proposal: "set port=8080",
 			files: ["/tmp/config.json"],
 			evidence: "checked template",
+		});
+		const fileRes = await tool.execute("call-1b", {
+			request: "update config",
+			proposalFile: "/tmp/plan.md",
+			scope: "delta",
 		});
 		expect(seen).toEqual([
 			{
@@ -284,8 +301,14 @@ describe("cross_validate tool and subagent wrapper", () => {
 				files: ["/tmp/config.json"],
 				evidence: "checked template",
 			},
+			{
+				request: "update config",
+				proposalFile: "/tmp/plan.md",
+				scope: "delta",
+			},
 		]);
 		expect(res.details.verdict).toBe("PASS");
+		expect(fileRes.details.verdict).toBe("PASS");
 
 		const abort = new AbortController();
 		abort.abort();

@@ -5,7 +5,7 @@ import { contextOverflowCeiling, recordRequestEstimate } from "../cloud/context-
 import { estimateTextTokens, tokensBeyondCharGuess } from "./token-count.ts";
 
 const CONTEXT_HEADROOM = 1.2;
-export const MAX_OUTPUT_TOKENS = 32_000;
+export const MAX_OUTPUT_TOKENS = 65_536;
 const GUARD_MARKER = "[AutoRAG context guard: omitted context to stay within the model context budget.]";
 const RETRIEVAL_TOOL_PREFIX = "search_datasource_";
 const RETRIEVAL_TOOL_NAMES: Record<string, true> = {
