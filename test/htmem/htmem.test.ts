@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runHtMem } from "../../src/cli/commands/htmem.ts";
 import {
 	buildAgentOptions,
@@ -11,6 +11,7 @@ import {
 	resolveConfig,
 	writeConfigObject,
 } from "../../src/cli/config.ts";
+import { main, parseArgs } from "../../src/cli/index.ts";
 import {
 	checkHtMemVectorDbPrereq,
 	createHtMemBackedVectorMethod,
@@ -407,5 +408,231 @@ describe("htmem training data export and CLI command", () => {
 		const cfg = resolveConfig({ flags: { config: configPath }, cwd: root, readOnly: true });
 		const agentOpts = buildAgentOptions(cfg);
 		expect(agentOpts.htmem).toEqual({ enabled: true, pythonPath: "/usr/bin/python3" });
+	});
+});
+
+function createMockPythonTrainer(dir: string, capturedArgsPath: string): string {
+	const jsPath = join(dir, "mock-python.mjs");
+	writeFileSync(
+		jsPath,
+		`import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const argv = process.argv.slice(2);
+writeFileSync(${JSON.stringify(capturedArgsPath)}, argv.join("\\n") + "\\n", "utf8");
+const outIdx = argv.indexOf("--out-bundle");
+const outDir = argv[outIdx + 1];
+mkdirSync(outDir, { recursive: true });
+writeFileSync(join(outDir, "manifest.json"), JSON.stringify({ schema_version: 1, backbone: "BAAI/bge-small-en-v1.5", head_type: "query_lora", n_docs: 4, dim: 384 }));
+writeFileSync(join(outDir, "index.htmm"), "HTMM");
+writeFileSync(join(outDir, "doc_ids.json"), JSON.stringify(["doc1"]));
+console.log(JSON.stringify({ backbone: "BAAI/bge-small-en-v1.5", architecture: "query_lora", n_docs: 4, dim: 384, has_sparse: false, n_queries_matched: 0, selected_mode: "cold", trainer: "query_lora", negative_strategy: "query_hard", elapsed_s: 0.1 }));
+`,
+		"utf8",
+	);
+	if (process.platform === "win32") {
+		const cmdPath = join(dir, "mock-python.cmd");
+		writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "${jsPath}" %*\r\n`, "utf8");
+		return cmdPath;
+	}
+	const shPath = join(dir, "mock-python.sh");
+	writeFileSync(shPath, `#!/bin/sh\nexec "${process.execPath}" "${jsPath}" "$@"\n`, "utf8");
+	chmodSync(shPath, 0o755);
+	return shPath;
+}
+
+describe("htmem CLI argument parsing and end-to-end dispatch", () => {
+	it("parses all htmem train boolean and value flags without unknown-flag errors", () => {
+		const parsed = parseArgs([
+			"htmem",
+			"train",
+			"--bundle",
+			"/tmp/custom.htmem",
+			"--python",
+			"/usr/bin/python3",
+			"--device",
+			"metal",
+			"--epochs",
+			"6",
+			"--min-queries",
+			"10",
+			"--trainer",
+			"query_lora",
+			"--negative-strategy",
+			"mix_4qhard_4kmeans",
+			"--backbone",
+			"BAAI/bge-small-en-v1.5",
+			"--beams",
+			"4,12",
+			"--cold-only",
+			"--enable",
+			"--json",
+		]);
+		expect(parsed).toEqual({
+			positionals: ["htmem", "train"],
+			flags: {
+				bundle: "/tmp/custom.htmem",
+				python: "/usr/bin/python3",
+				device: "metal",
+				epochs: "6",
+				"min-queries": "10",
+				trainer: "query_lora",
+				"negative-strategy": "mix_4qhard_4kmeans",
+				backbone: "BAAI/bge-small-en-v1.5",
+				beams: "4,12",
+				"cold-only": true,
+				enable: true,
+				json: true,
+			},
+		});
+
+		const equalsParsed = parseArgs([
+			"htmem",
+			"train",
+			"--python=/opt/venv/bin/python",
+			"--epochs=4",
+			"--min-queries=8",
+			"--trainer=polytree",
+			"--negative-strategy=doc_kmeans",
+			"--backbone=google/embeddinggemma-2",
+		]);
+		expect(equalsParsed).toEqual({
+			positionals: ["htmem", "train"],
+			flags: {
+				python: "/opt/venv/bin/python",
+				epochs: "4",
+				"min-queries": "8",
+				trainer: "polytree",
+				"negative-strategy": "doc_kmeans",
+				backbone: "google/embeddinggemma-2",
+			},
+		});
+
+		for (const flag of ["--python", "--epochs", "--min-queries", "--trainer", "--negative-strategy", "--backbone"]) {
+			expect(parseArgs(["htmem", "train", flag])).toEqual({ error: `Flag ${flag} requires a value` });
+		}
+	});
+
+	it("dispatches autorag htmem train flags through main(), forwards trainer args, and persists config on --enable", async () => {
+		const minSyncDir = join(workspacePath, ".autorag", "minsync", ".minsync");
+		mkdirSync(join(minSyncDir, "store", "documents.lance"), { recursive: true });
+		writeFileSync(
+			join(minSyncDir, "autorag-embedding-identity.json"),
+			JSON.stringify({ model: "BAAI/bge-small-en-v1.5", dimension: 384 }),
+			"utf8",
+		);
+
+		const customBundle = join(root, "trained.htmem");
+		const capturedArgsPath = join(root, "trainer-args.txt");
+		const mockPython = createMockPythonTrainer(root, capturedArgsPath);
+
+		const runMain = async (argv: string[]) => {
+			let out = "";
+			let err = "";
+			const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+				out += String(chunk);
+				return true;
+			});
+			const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+				err += String(chunk);
+				return true;
+			});
+			try {
+				const code = await main(argv);
+				return { code, out, err };
+			} finally {
+				stdoutSpy.mockRestore();
+				stderrSpy.mockRestore();
+			}
+		};
+
+		const trainRes = await runMain([
+			"htmem",
+			"train",
+			"--config",
+			configPath,
+			"--bundle",
+			customBundle,
+			"--python",
+			mockPython,
+			"--device",
+			"cpu",
+			"--epochs",
+			"5",
+			"--min-queries",
+			"7",
+			"--trainer",
+			"query_lora",
+			"--negative-strategy",
+			"query_hard",
+			"--backbone",
+			"BAAI/bge-small-en-v1.5",
+			"--beams",
+			"6,14",
+			"--cold-only",
+			"--enable",
+			"--json",
+		]);
+		expect(trainRes.code).toBe(0);
+		expect(trainRes.err).toBe("");
+
+		const payload = JSON.parse(trainRes.out);
+		expect(payload.ok).toBe(true);
+		expect(payload.bundlePath).toBe(customBundle);
+		expect(payload.selectedMode).toBe("cold");
+
+		const forwarded = readFileSync(capturedArgsPath, "utf8").trim().split("\n");
+		expect(forwarded).toEqual(
+			expect.arrayContaining([
+				"-m",
+				"ht_mem.train_lancedb",
+				"--out-bundle",
+				customBundle,
+				"--device",
+				"cpu",
+				"--epochs",
+				"5",
+				"--min-queries",
+				"7",
+				"--trainer",
+				"query_lora",
+				"--negative-strategy",
+				"query_hard",
+				"--backbone",
+				"BAAI/bge-small-en-v1.5",
+				"--beams",
+				"6,14",
+				"--cold-only",
+			]),
+		);
+
+		expect(readRawConfigObject(configPath).htmem).toMatchObject({
+			enabled: true,
+			bundlePath: customBundle,
+			pythonPath: mockPython,
+		});
+
+		const badEpochs = await runMain(["htmem", "train", "--config", configPath, "--epochs", "0", "--json"]);
+		expect(badEpochs.code).toBe(2);
+		expect(badEpochs.err).not.toContain("Unknown flag");
+
+		const badMinQueries = await runMain(["htmem", "train", "--config", configPath, "--min-queries", "0", "--json"]);
+		expect(badMinQueries.code).toBe(2);
+		expect(badMinQueries.err).not.toContain("Unknown flag");
+
+		const badTrainer = await runMain(["htmem", "train", "--config", configPath, "--trainer", "bogus", "--json"]);
+		expect(badTrainer.code).toBe(2);
+		expect(badTrainer.err).not.toContain("Unknown flag");
+
+		const badStrategy = await runMain([
+			"htmem",
+			"train",
+			"--config",
+			configPath,
+			"--negative-strategy",
+			"bogus",
+			"--json",
+		]);
+		expect(badStrategy.code).toBe(2);
+		expect(badStrategy.err).not.toContain("Unknown flag");
 	});
 });

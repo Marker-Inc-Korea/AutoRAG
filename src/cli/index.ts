@@ -40,6 +40,8 @@ const BOOLEAN_FLAGS = new Set([
 	"mirrors",
 	"raw",
 	"images-only",
+	"cold-only",
+	"enable",
 ]);
 const VALUE_FLAGS = new Set([
 	"config",
@@ -96,6 +98,12 @@ const VALUE_FLAGS = new Set([
 	"device",
 	"beams",
 	"min-label",
+	"python",
+	"epochs",
+	"min-queries",
+	"trainer",
+	"negative-strategy",
+	"backbone",
 ]);
 
 const COMMANDS = [
@@ -147,7 +155,7 @@ Commands:
   memory export-ltr    Export the learning-to-rank log as LightGBM files (--output)
   ltr status|list|train  Learning-to-rank: train a ranking model from the search log
   ltr enable|disable|use Serve a trained model after the reranker (opt-in); auto-train on|off
-  htmem status|use|search Optional HT-MEM vector query adaptation over external ht-mem CLI (requires MinSync vector DB)
+  htmem status|train|use|search Optional HT-MEM vector query adaptation over external ht-mem CLI (requires MinSync vector DB)
   htmem export-train     Export ranking-log positives for offline HT-MEM training (--output)
   index reset          Remove parsed/minsync indexes (--method)
   index rebuild        Reset then re-run a refresh (--method minsync|all)
