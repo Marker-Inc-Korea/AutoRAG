@@ -55,6 +55,8 @@ import {
 	probeVideoDuration,
 } from "./video-frames.ts";
 
+const SPREADSHEET_MIRROR_EXTENSIONS = new Set([".xlsx", ".xlsm", ".xlsb", ".xls", ".ods"]);
+
 const PARSED_DOCUMENT_READ_EXTENSIONS = new Set([
 	".pdf",
 	".hwp",
@@ -1367,7 +1369,12 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 									? ` · visual extraction mirror available: ${mapping.visualMirrorPath}`
 									: "";
 							const versionNote = options.versionBadge?.(mapping.sourcePath) ?? "";
-							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed mirror of ${mapping.sourcePath}${locLabel !== undefined ? ` (${locLabel})` : ""}${staleNote}${visualNote}${versionNote}]`;
+							const spreadsheetNote = SPREADSHEET_MIRROR_EXTENSIONS.has(
+								extname(mapping.sourcePath).toLowerCase(),
+							)
+								? " · spreadsheet display view (formatted cells may round values; read raw workbook via python3 for exact calculations)"
+								: "";
+							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed mirror of ${mapping.sourcePath}${locLabel !== undefined ? ` (${locLabel})` : ""}${staleNote}${visualNote}${versionNote}${spreadsheetNote}]`;
 							const combinedText = `${header}\n${textBlock.text}`;
 							return {
 								...mirrorResult,

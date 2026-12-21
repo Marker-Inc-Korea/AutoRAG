@@ -113,7 +113,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 	}
 	const guardLine = config.retrievedContentGuard ? `- ${FENCING_GUARD_LINE}\n` : "";
 	const codeModeLine = toolAvailable(config, "bash")
-		? `- **Code-mode computation & data verification**: for any non-trivial arithmetic, percentages, growth rates, regressions, unit/date/time math, sorting/filtering, or structured table/file parsing (CSV, XLSX, JSON, HTML/Markdown tables), write and run a short \`python3\` (or \`node\`) script via \`bash\` instead of doing mental math. Read structured files directly from disk in your script when needed, print intermediate values to verify extracted inputs, and report the computed result verbatim.\n`
+		? `- **Code-mode computation & data verification**: for any non-trivial arithmetic, percentages, growth rates, regressions, unit/date/time math, sorting/filtering, or structured table/file parsing (CSV, XLSX, JSON, HTML/Markdown tables), write and run a short \`python3\` (or \`node\`) script via \`bash\` instead of doing mental math. Read structured files directly from disk in your script when needed, print intermediate values to verify extracted inputs, and report the computed result verbatim. For spreadsheets (\`.xlsx\`/\`.xls\`/\`.ods\`), never hardcode numbers copied from a parsed markdown mirror when calculating—load the raw workbook directly from disk in your script so Excel display rounding cannot distort results.\n`
 		: "";
 	const askUserLine = toolAvailable(config, "ask_user")
 		? `- **Asking the user**: search and explore first; use \`ask_user\` (never plain-text questions) only when something cannot be verified or requires a user decision — never guess.\n`
