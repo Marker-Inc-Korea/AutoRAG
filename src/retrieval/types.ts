@@ -40,6 +40,7 @@ export interface RetrievalOptions {
 	until?: number;
 	filters?: Readonly<Record<string, readonly string[]>>;
 	routeOverride?: "local" | "organize" | "extra" | "config";
+	ultracareful?: boolean;
 	rerank?: boolean;
 	forRerank?: boolean;
 	signal?: AbortSignal;

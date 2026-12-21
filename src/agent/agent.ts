@@ -299,6 +299,14 @@ import {
 } from "./subagents.ts";
 import { buildSystemPrompt, type SystemPromptConfig } from "./system-prompt.ts";
 import { ToolBurstGuard, type ToolBurstGuardOptions } from "./tool-burst-guard.ts";
+import {
+	CROSS_VALIDATE_TOOL_NAME,
+	type CrossValidatorRunner,
+	createFreshContextCrossValidator,
+	createUltraCarefulControls,
+	parseUltraCarefulTrigger,
+	UltraCarefulController,
+} from "./ultracareful.ts";
 import { createUserRequestPersistence, UserRequestLog } from "./user-requests.ts";
 import { createInspectDocumentVersionsTool, INSPECT_DOCUMENT_VERSIONS_TOOL_NAME } from "./version-history-tool.ts";
 import { resolveVisualParseSyncOptions, type VisualParseAgentOptions } from "./visual-parse-runtime.ts";
@@ -1003,6 +1011,9 @@ export interface AutoRAGAgentOptions {
 	routeMode?: RouteMode;
 	/** Share one route-mode controller with a host that switches modes itself. Wins over `routeMode`. */
 	routeModeController?: RouteModeController;
+	ultracareful?: boolean;
+	ultraCarefulController?: UltraCarefulController;
+	crossValidatorRunner?: CrossValidatorRunner;
 	/**
 	 * Parallel grep-first fast phase: run parsed-mirror `grep`/`read` concurrently with the
 	 * reranked MinSync + datasource prefetch, inject the reranked baseline as soon as it arrives
@@ -1228,6 +1239,9 @@ export class AutoRAGAgent {
 	/** Route mode (`auto` or explicit branch); shared by interactive TUI controls and queries. */
 	private readonly routeModes: RouteModeController;
 	private readonly routeModeControls: ExtensionFactory;
+	private readonly ultraCareful: UltraCarefulController;
+	private readonly ultraCarefulControls: ExtensionFactory;
+	private turnUltraCarefulOverride: boolean | undefined;
 	/** Self-configuration, enabled only on a local session. */
 	private readonly selfConfig: SelfConfigOptions | undefined;
 	/** Override for the packaged organize skill the `organize` branch loads; undefined keeps the packaged one. */
@@ -1689,6 +1703,24 @@ export class AutoRAGAgent {
 			datasourceSkills: this.datasourceSkills,
 			versionBadge,
 		});
+		this.ultraCareful = options.ultraCarefulController ?? new UltraCarefulController(options.ultracareful ?? false);
+		const crossValidatorRunner =
+			options.crossValidatorRunner ??
+			createFreshContextCrossValidator({
+				cwd: this.workspaceProjectRoot,
+				...(this.piAgentDir === undefined ? {} : { agentDir: this.piAgentDir }),
+				resolveModel: () => this.resolveSessionModel(),
+				getReadOnlyTools: () => this.tools,
+				getThinkingLevel: () => this.finalThinkingLevel,
+				extensionFactories: [this.parsedMirrorTools, this.jevExtension],
+				extensionToolNames: [JEV_TOOL_NAME],
+			});
+		this.ultraCarefulControls = createUltraCarefulControls({
+			controller: this.ultraCareful,
+			runner: crossValidatorRunner,
+			isActive: () => this.isUltraCarefulActive(),
+			mutatingSubagents: mutatingSubagentNames(this.subagents),
+		});
 		this.parallelFastPhaseMode =
 			options.parallelFastPhase === false ? "never" : options.parallelFastPhase === undefined ? "auto" : "always";
 		const configuredCap =
@@ -1773,6 +1805,7 @@ export class AutoRAGAgent {
 			WEB_FETCH_TOOL_NAME,
 			GENERATE_IMAGE_TOOL_NAME,
 			SUBAGENT_TOOL_NAME,
+			CROSS_VALIDATE_TOOL_NAME,
 			FINDER_TAGS_LIST_TOOL_NAME,
 			FINDER_TAGS_SEARCH_TOOL_NAME,
 			FINDER_TAGS_ASSIGN_TOOL_NAME,
@@ -2268,8 +2301,10 @@ export class AutoRAGAgent {
 				this.jevExtension,
 				this.cloudRelease,
 				this.subagentExtension,
+				this.ultraCarefulControls,
 			],
-			extensionToolNames: [JEV_TOOL_NAME, ...this.subagentToolNames()],
+			extensionToolNames: [JEV_TOOL_NAME, CROSS_VALIDATE_TOOL_NAME, ...this.subagentToolNames()],
+			...(this.isUltraCarefulActive() ? {} : { inactiveToolNames: [CROSS_VALIDATE_TOOL_NAME] }),
 		});
 		const agent = piSession.session.agent;
 		return {
@@ -2373,6 +2408,14 @@ export class AutoRAGAgent {
 		return this.routeModes;
 	}
 
+	get ultraCarefulControl(): UltraCarefulController {
+		return this.ultraCareful;
+	}
+
+	private isUltraCarefulActive(): boolean {
+		return this.turnUltraCarefulOverride ?? this.ultraCareful.enabled;
+	}
+
 	subscribe(listener: Parameters<Agent["subscribe"]>[0]): () => void {
 		this.listeners.add(listener);
 		return () => {
@@ -2443,15 +2486,18 @@ export class AutoRAGAgent {
 				}),
 				this.jevExtension,
 				this.subagentExtension,
+				this.ultraCarefulControls,
 				...(telegramBridge !== undefined ? [telegramBridge] : []),
 				...(this.discordRemote ? [this.discordRemoteExtension()] : []),
 			],
 			extensionToolNames: [
 				JEV_TOOL_NAME,
+				CROSS_VALIDATE_TOOL_NAME,
 				...this.subagentToolNames(),
 				...(this.discordRemote ? DISCORD_REMOTE_TOOL_NAMES : []),
 				...(askUser ? [ASK_USER_TOOL_NAME] : []),
 			],
+			...(this.isUltraCarefulActive() ? {} : { inactiveToolNames: [CROSS_VALIDATE_TOOL_NAME] }),
 			...(this.updateNotice === undefined ? {} : { updateNotice: this.updateNotice }),
 			...(this.welcomeVersion === undefined ? {} : { welcomeVersion: this.welcomeVersion }),
 			...(askUser
@@ -2874,7 +2920,8 @@ export class AutoRAGAgent {
 		if (this.minSyncMethod.isBinaryMissing()) throw minSyncBinaryMissingError();
 
 		const sessionId = randomUUID();
-		const trimmedQuery = query.trim();
+		const trigger = parseUltraCarefulTrigger(query);
+		const trimmedQuery = trigger.query;
 		if (trimmedQuery.length === 0) {
 			this.lastQuery = trimmedQuery;
 			this.lastSessionId = sessionId;
@@ -2882,6 +2929,7 @@ export class AutoRAGAgent {
 		}
 		options = this.normalizeRetrievalOptions(options);
 		this.activeRetrievalOptions = options;
+		this.turnUltraCarefulOverride = options.ultracareful ?? (trigger.triggered ? true : undefined);
 
 		const routeOverride = options.routeOverride ?? this.routeModes.routeOverride;
 		// A later turn of an interactive conversation is a plain agent turn: the
@@ -3016,6 +3064,15 @@ export class AutoRAGAgent {
 				resolved,
 				buildSystemPrompt(this.currentSystemPromptConfig({ modelId: resolved.model.id })),
 			);
+			if (this.boundPiRuntime !== undefined && session.piSession !== undefined) {
+				const activeTools = session.piSession.getActiveToolNames();
+				const hasCrossValidate = activeTools.includes(CROSS_VALIDATE_TOOL_NAME);
+				if (this.isUltraCarefulActive() && !hasCrossValidate) {
+					session.piSession.setActiveToolsByName([...activeTools, CROSS_VALIDATE_TOOL_NAME]);
+				} else if (!this.isUltraCarefulActive() && hasCrossValidate) {
+					session.piSession.setActiveToolsByName(activeTools.filter((name) => name !== CROSS_VALIDATE_TOOL_NAME));
+				}
+			}
 			this.activeSession = session;
 			unsubscribers = this.configureSearchSession(session);
 			for (const message of steering.preSessionSteers) session.agent.steer(message);
@@ -3230,7 +3287,7 @@ export class AutoRAGAgent {
 				}
 				const followUpAnswer = fastText;
 				const followUpCheck =
-					followUpAnswer === undefined || steered()
+					this.isUltraCarefulActive() || followUpAnswer === undefined || steered()
 						? undefined
 						: this.searchProgress.step(
 								"followup",
@@ -3422,6 +3479,15 @@ export class AutoRAGAgent {
 				});
 			}
 			this.searchProgress.end();
+			this.turnUltraCarefulOverride = undefined;
+			if (this.boundPiRuntime !== undefined && !this.ultraCareful.enabled) {
+				const activeTools = this.boundPiRuntime.session.getActiveToolNames();
+				if (activeTools.includes(CROSS_VALIDATE_TOOL_NAME)) {
+					this.boundPiRuntime.session.setActiveToolsByName(
+						activeTools.filter((name) => name !== CROSS_VALIDATE_TOOL_NAME),
+					);
+				}
+			}
 			this.activeSession = undefined;
 			this.activeRetrievalOptions = undefined;
 			this.preliminaryCallback = undefined;

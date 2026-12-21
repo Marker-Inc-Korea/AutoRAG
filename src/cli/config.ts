@@ -28,6 +28,7 @@ import {
 import type { DecompositionModel } from "../agent/query-decomposition.ts";
 import type { SearchDocumentDiagnostic } from "../agent/search-documents.ts";
 import { SLLM_BACKEND, type SllmDecisionModel } from "../agent/sllm-decision.ts";
+import { parseUltraCarefulSetting } from "../agent/ultracareful.ts";
 import {
 	applyWombatConnectionToDatasources,
 	readWombatConnectionsFromDatasources,
@@ -380,6 +381,7 @@ export interface CliConfig {
 	 * tools blocked) or `full` (unrestricted read/write). `--permission-mode` and `AUTORAG_PERMISSION_MODE` override the file.
 	 */
 	permissionMode?: PermissionMode;
+	ultracareful?: boolean;
 	/** Post-merge reranking. Absent ⇒ reranking disabled. `false` disables it. */
 	rerank?: RerankConfig | false;
 	/** Opt-in visual-rich page gating (Bivia/Jev vision decision model) + VLM/OCR supplementary mirror extraction. */
@@ -1384,6 +1386,8 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 		file.permissionMode,
 		input.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE,
 	);
+	const ultracareful = resolveUltraCareful(flags, env, file.ultracareful);
+	if (ultracareful !== undefined) config.ultracareful = ultracareful;
 	if (file.queryDecomposition !== undefined) {
 		config.queryDecomposition = normalizeQueryDecompositionConfig(file.queryDecomposition);
 	}
@@ -1462,6 +1466,28 @@ function resolvePermissionMode(
 	const mode = parsePermissionMode(fileValue);
 	if (mode === undefined) throw new ConfigError(`Config field 'permissionMode' must be one of: ${valid}`);
 	return mode;
+}
+
+function resolveUltraCareful(
+	flags: Record<string, string | boolean | undefined>,
+	env: NodeJS.ProcessEnv,
+	fileValue: unknown,
+): boolean | undefined {
+	if (flags.ultracareful !== undefined) {
+		const parsed = parseUltraCarefulSetting(flags.ultracareful);
+		if (parsed === undefined) throw new ConfigError("--ultracareful must be a boolean");
+		return parsed;
+	}
+	const fromEnv = envString(env, "AUTORAG_ULTRACAREFUL");
+	if (fromEnv !== undefined) {
+		const parsed = parseUltraCarefulSetting(fromEnv);
+		if (parsed === undefined)
+			throw new ConfigError("AUTORAG_ULTRACAREFUL must be a boolean (0/1, true/false, on/off)");
+		return parsed;
+	}
+	if (fileValue === undefined) return undefined;
+	if (typeof fileValue !== "boolean") throw new ConfigError("Config field 'ultracareful' must be a boolean");
+	return fileValue;
 }
 
 const JEV_CONFIG_FIELDS: Record<string, true> = {
@@ -2209,6 +2235,7 @@ export function buildAgentOptions(
 	if (config.messaging !== undefined) opts.messaging = config.messaging;
 	opts.jev = buildJevAgentOption(config.jev, agentDir, env, config.model?.provider);
 	opts.permissionMode = config.permissionMode;
+	if (config.ultracareful !== undefined) opts.ultracareful = config.ultracareful;
 	// The Jev `config` branch edits the very file this process resolved, so the
 	// option is always safe to pass.
 	if (config.configPath !== undefined) {

@@ -50,11 +50,14 @@ export interface AutoRAGPiSessionOptions {
 	readonly apiKey?: string;
 	readonly providerApiKeys?: Readonly<Record<string, string>>;
 	readonly getSystemPrompt: () => string;
+	readonly builtinTools?: readonly string[];
+	readonly includeMcp?: boolean;
 	readonly customTools: readonly AgentTool[];
 	readonly extensionFactories?: readonly ExtensionFactory[];
 	readonly extensionPaths?: readonly string[];
 	readonly extensionFlags?: Readonly<Record<string, string | boolean>>;
 	readonly extensionToolNames?: readonly string[];
+	readonly inactiveToolNames?: readonly string[];
 	readonly contextTransform?: (messages: AgentMessage[]) => Promise<AgentMessage[]>;
 }
 export type AutoRAGInputDisposition = { readonly kind: "handled" } | { readonly kind: "steer"; readonly text: string };
@@ -314,9 +317,10 @@ function createAutoRAGInteractiveExtension(
 
 export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): Promise<AutoRAGPiSession> {
 	const agentDir = options.agentDir ?? getAgentDir();
+	const builtinTools = options.builtinTools ?? PI_BUILTIN_TOOL_NAMES;
 	const settingsManager = SettingsManager.create(options.cwd, agentDir);
-	if (settingsManager.getDefaultTools() === undefined) {
-		settingsManager.applyOverrides({ defaultTools: [...PI_BUILTIN_TOOL_NAMES] });
+	if (options.builtinTools !== undefined || settingsManager.getDefaultTools() === undefined) {
+		settingsManager.applyOverrides({ defaultTools: [...builtinTools] });
 	}
 	const modelRuntime = await ModelRuntime.create({
 		authPath: join(agentDir, "auth.json"),
@@ -328,7 +332,7 @@ export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): 
 	await configureModelRuntime(modelRuntime, options.model, options.apiKey, options.providerApiKeys);
 	const customTools = [...options.customTools];
 	const extensionToolNames = [...(options.extensionToolNames ?? [])];
-	const mcp = createAutoRAGMcpClient(agentDir);
+	const mcp = options.includeMcp === false ? undefined : createAutoRAGMcpClient(agentDir);
 	const resourceLoader = new DefaultResourceLoader({
 		cwd: options.cwd,
 		agentDir,
@@ -358,10 +362,13 @@ export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): 
 		sessionManager,
 		model: withBoundedOutput(options.model),
 		customTools: customToolDefinitions,
-		tools: [...PI_BUILTIN_TOOL_NAMES, ...customToolNames, ...extensionToolNames, ...(mcp?.toolNames ?? [])],
+		tools: [...builtinTools, ...customToolNames, ...extensionToolNames, ...(mcp?.toolNames ?? [])],
 		thinkingLevel: "off",
 	});
-	const initialToolNames = [...new Set([...session.getActiveToolNames(), ...customToolNames, ...extensionToolNames])];
+	const inactive = new Set(options.inactiveToolNames ?? []);
+	const initialToolNames = [
+		...new Set([...session.getActiveToolNames(), ...customToolNames, ...extensionToolNames]),
+	].filter((name) => !inactive.has(name));
 	session.setActiveToolsByName(initialToolNames);
 	if (mcp !== undefined) await session.bindExtensions({});
 	return {
