@@ -157,6 +157,7 @@ export {
 	type CrossValidationDetails,
 	type CrossValidationInput,
 	type CrossValidationResult,
+	type CrossValidationUsage,
 	type CrossValidationVerdict,
 	type CrossValidatorRunContext,
 	type CrossValidatorRunner,

@@ -1712,6 +1712,7 @@ export class AutoRAGAgent {
 				resolveModel: () => this.resolveSessionModel(),
 				getReadOnlyTools: () => this.tools,
 				getThinkingLevel: () => this.finalThinkingLevel,
+				allowUnsandboxedReadOnlyBash: () => !this.permissions.isReadOnly,
 				extensionFactories: [this.parsedMirrorTools, this.jevExtension],
 				extensionToolNames: [JEV_TOOL_NAME],
 			});

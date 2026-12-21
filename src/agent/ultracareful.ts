@@ -5,6 +5,7 @@ import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "@earendil
 import { type Static, Type } from "typebox";
 import { createPermissionGate, describeReadOnlyBlock, PermissionController } from "./permission-gate.ts";
 import { createAutoRAGPiSession, toToolDefinition } from "./pi-session.ts";
+import { createReadOnlySandbox } from "./readonly-sandbox.ts";
 import type { SubagentDefinition } from "./subagents.ts";
 
 export const ULTRACAREFUL_STATUS_KEY = "autorag-ultracareful";
@@ -52,9 +53,18 @@ export interface CrossValidationInput {
 	readonly evidence?: string;
 }
 
+export interface CrossValidationUsage {
+	readonly input: number;
+	readonly output: number;
+	readonly cacheRead: number;
+	readonly cacheWrite: number;
+	readonly cost: number;
+}
+
 export interface CrossValidationResult {
 	readonly verdict: CrossValidationVerdict;
 	readonly output: string;
+	readonly usage?: CrossValidationUsage;
 }
 
 export interface CrossValidatorRunContext {
@@ -70,6 +80,7 @@ export type CrossValidatorRunner = (
 export interface CrossValidationDetails {
 	readonly verdict: CrossValidationVerdict;
 	readonly output: string;
+	readonly usage?: CrossValidationUsage;
 }
 
 export interface UltraCarefulTriggerParseResult {
@@ -227,6 +238,58 @@ export function buildUltraCarefulPromptAddendum(): string {
 	].join("\n");
 }
 
+function aggregateVerifierUsage(messages: readonly AgentMessage[]): CrossValidationUsage | undefined {
+	let input = 0;
+	let output = 0;
+	let cacheRead = 0;
+	let cacheWrite = 0;
+	let cost = 0;
+	let seen = false;
+	for (const message of messages) {
+		if (message.role !== "assistant") continue;
+		const usage = (message as { usage?: unknown }).usage;
+		if (typeof usage !== "object" || usage === null) continue;
+		const record = usage as {
+			input?: unknown;
+			output?: unknown;
+			cacheRead?: unknown;
+			cacheWrite?: unknown;
+			cost?: { total?: unknown };
+		};
+		if (typeof record.input === "number") {
+			input += record.input;
+			seen = true;
+		}
+		if (typeof record.output === "number") {
+			output += record.output;
+			seen = true;
+		}
+		if (typeof record.cacheRead === "number") {
+			cacheRead += record.cacheRead;
+			seen = true;
+		}
+		if (typeof record.cacheWrite === "number") {
+			cacheWrite += record.cacheWrite;
+			seen = true;
+		}
+		if (typeof record.cost?.total === "number") {
+			cost += record.cost.total;
+			seen = true;
+		}
+	}
+	return seen ? { input, output, cacheRead, cacheWrite, cost } : undefined;
+}
+
+function resolveVerifierPermissionMode(allowUnsandboxedReadOnlyBash: boolean): "readonly" | "full" {
+	if (!allowUnsandboxedReadOnlyBash) return "readonly";
+	const probe = createReadOnlySandbox();
+	try {
+		return probe.backend === "unavailable" ? "full" : "readonly";
+	} finally {
+		probe.dispose();
+	}
+}
+
 export interface FreshContextCrossValidatorOptions {
 	readonly cwd: string;
 	readonly agentDir?: string;
@@ -237,6 +300,7 @@ export interface FreshContextCrossValidatorOptions {
 	}>;
 	readonly getReadOnlyTools: () => readonly AgentTool[];
 	readonly getThinkingLevel?: () => "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+	readonly allowUnsandboxedReadOnlyBash?: () => boolean;
 	readonly extensionFactories?: readonly ExtensionFactory[];
 	readonly extensionToolNames?: readonly string[];
 }
@@ -248,8 +312,9 @@ export function createFreshContextCrossValidator(options: FreshContextCrossValid
 		}
 		const resolved = await options.resolveModel();
 		const readOnlyTools = filterReadOnlyVerifierTools(options.getReadOnlyTools());
+		const verifierPermissionMode = resolveVerifierPermissionMode(options.allowUnsandboxedReadOnlyBash?.() === true);
 		const readOnlyPermissionGate = createPermissionGate({
-			controller: new PermissionController("readonly"),
+			controller: new PermissionController(verifierPermissionMode),
 		});
 		const verifierSession = await createAutoRAGPiSession({
 			cwd: options.cwd,
@@ -274,15 +339,24 @@ export function createFreshContextCrossValidator(options: FreshContextCrossValid
 			verifierSession.session.setThinkingLevel(clampThinkingLevel(resolved.model, thinkingLevel));
 			context.onUpdate?.("Running independent fresh-context cross-validation…");
 			await verifierSession.session.prompt(buildCrossValidationTaskPrompt(input), { source: "extension" });
+			const usage = aggregateVerifierUsage(verifierSession.session.messages);
 			if (context.signal?.aborted) {
-				return { verdict: "ERROR", output: "Cancelled." };
+				return { verdict: "ERROR", output: "Cancelled.", ...(usage === undefined ? {} : { usage }) };
 			}
 			const rawOutput = extractLastAssistantText(verifierSession.session.messages);
 			if (rawOutput === "") {
-				return { verdict: "ERROR", output: "Cross-validator returned no response." };
+				return {
+					verdict: "ERROR",
+					output: "Cross-validator returned no response.",
+					...(usage === undefined ? {} : { usage }),
+				};
 			}
 			const clipped = clipOutput(rawOutput);
-			return { verdict: extractCrossValidationVerdict(clipped), output: clipped };
+			return {
+				verdict: extractCrossValidationVerdict(clipped),
+				output: clipped,
+				...(usage === undefined ? {} : { usage }),
+			};
 		} finally {
 			context.signal?.removeEventListener("abort", onAbort);
 			await verifierSession.dispose();
@@ -350,7 +424,11 @@ export function createCrossValidateTool(
 				onVerdict?.(result.verdict);
 				return {
 					content: [{ type: "text", text: output }],
-					details: { verdict: result.verdict, output },
+					details: {
+						verdict: result.verdict,
+						output,
+						...(result.usage === undefined ? {} : { usage: result.usage }),
+					},
 				};
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
