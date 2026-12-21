@@ -22,7 +22,8 @@ export type ImageGenerationFormat = (typeof IMAGE_GENERATION_FORMATS)[number];
 export const IMAGE_GENERATION_BACKGROUNDS = ["auto", "transparent", "opaque"] as const;
 export type ImageGenerationBackground = (typeof IMAGE_GENERATION_BACKGROUNDS)[number];
 
-export const DEFAULT_OPENROUTER_IMAGE_MODEL_ID = "openai/gpt-image-2.6-flare";
+export const DEFAULT_OPENROUTER_IMAGE_MODEL_ID = "google/gemini-nano-banana-3";
+export const DEFAULT_OPENAI_IMAGE_MODEL_ID = "gpt-image-2.6-flare";
 export const DEFAULT_CODEX_IMAGE_MODEL_ID = "gpt-image-codex";
 export const DEFAULT_GOOGLE_IMAGE_MODEL_ID = "gemini-2.5-flash-image";
 const CODEX_RESPONSES_MODEL = "gpt-5.4";
@@ -252,7 +253,7 @@ export function resolveImageGenerationBackend(input: ResolveImageBackendInput = 
 		return {
 			provider: "openai",
 			protocol: "openai-images",
-			model: configuredModel || DEFAULT_DAZZI_IMAGE_MODEL_ID,
+			model: configuredModel || DEFAULT_OPENAI_IMAGE_MODEL_ID,
 			baseUrl,
 			apiKey: openAiKey,
 		};
@@ -285,7 +286,7 @@ export function resolveImageGenerationBackend(input: ResolveImageBackendInput = 
 		return {
 			provider: configuredProvider,
 			protocol: protocolForImageProvider(configuredProvider),
-			model: configuredModel || DEFAULT_DAZZI_IMAGE_MODEL_ID,
+			model: configuredModel || DEFAULT_OPENAI_IMAGE_MODEL_ID,
 			baseUrl: baseUrl.replace(/\/+$/u, ""),
 			apiKey: customKey,
 		};
@@ -336,7 +337,7 @@ export function resolveImageGenerationBackend(input: ResolveImageBackendInput = 
 		return {
 			provider: "openai",
 			protocol: "openai-images",
-			model: configuredModel || DEFAULT_DAZZI_IMAGE_MODEL_ID,
+			model: configuredModel || DEFAULT_OPENAI_IMAGE_MODEL_ID,
 			baseUrl,
 			apiKey: openAiKey,
 		};
@@ -446,6 +447,8 @@ async function parseErrorResponse(response: Response): Promise<string> {
 }
 
 async function downloadUrlToBase64(url: string, fetchImpl: typeof fetch, signal?: AbortSignal): Promise<string> {
+	const parsed = parseDataUrl(url);
+	if (parsed) return parsed.data;
 	const res = await fetchImpl(url, { ...(signal ? { signal } : {}) });
 	if (!res.ok) throw new Error(`Failed to download generated image (${res.status})`);
 	return Buffer.from(await res.arrayBuffer()).toString("base64");

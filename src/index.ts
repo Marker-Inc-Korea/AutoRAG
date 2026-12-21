@@ -25,6 +25,8 @@ export {
 	createRouteModeControls,
 	cycleRouteMode,
 	DECISION_MODEL_UNAVAILABLE_CODE,
+	DEFAULT_OPENAI_IMAGE_MODEL_ID,
+	DEFAULT_OPENROUTER_IMAGE_MODEL_ID,
 	DEFAULT_ROUTE_MODE,
 	type DecisionModelFailureReason,
 	DecisionModelUnavailableError,
