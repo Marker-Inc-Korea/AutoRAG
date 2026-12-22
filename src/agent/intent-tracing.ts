@@ -4,7 +4,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 export const INTENT_FIELD = "i";
 
 const INTENT_DESCRIPTION =
-	"One short line, in the user's language, saying what this call checks and why. Specific to the question; never a generic status.";
+	"One short plain line in the user's language, written for a non-developer office worker, saying what you are checking or doing right now. Specific to the request; never a generic status, and never mention file paths, shell commands, tool names, or developer jargon.";
 
 const MAX_INTENT_LENGTH = 200;
 
