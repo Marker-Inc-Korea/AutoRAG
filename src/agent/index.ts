@@ -83,6 +83,15 @@ export {
 	JEV_TOOL_NAME,
 	type JevToolOptions,
 } from "./jev-extension.ts";
+export {
+	buildOfficePersonaPrompt,
+	DEFAULT_OFFICE_PERSONA_ID,
+	getOfficePersona,
+	listOfficePersonas,
+	OFFICE_PERSONA_IDS,
+	type OfficePersonaDefinition,
+	type OfficePersonaId,
+} from "./persona.ts";
 export type {
 	AutoRAGEmittedResult,
 	AutoRAGMappingEntry,

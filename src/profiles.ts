@@ -1,3 +1,12 @@
+export {
+	buildOfficePersonaPrompt,
+	DEFAULT_OFFICE_PERSONA_ID,
+	getOfficePersona,
+	listOfficePersonas,
+	OFFICE_PERSONA_IDS,
+	type OfficePersonaDefinition,
+	type OfficePersonaId,
+} from "./agent/persona.ts";
 export type { WebFetchToolOptions } from "./agent/web-fetch-tool.ts";
 export type { WebSearchToolOptions } from "./agent/web-search-tool.ts";
 export {
