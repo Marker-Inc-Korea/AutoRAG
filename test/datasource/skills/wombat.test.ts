@@ -518,6 +518,7 @@ describe("wombat detection", () => {
 	it("forwards the agent home variables wombat reads, so a relocated store is still found", async () => {
 		writeEnvFake("[]", [
 			"KIRO_HOME",
+			"ANTIGRAVITY_HOME",
 			"HERMES_HOME",
 			"GOOSE_PATH_ROOT",
 			"CONTINUE_GLOBAL_DIR",
@@ -525,6 +526,7 @@ describe("wombat detection", () => {
 		]);
 		const env = {
 			KIRO_HOME: "/k",
+			ANTIGRAVITY_HOME: "/a",
 			HERMES_HOME: "/h",
 			GOOSE_PATH_ROOT: "/g",
 			CONTINUE_GLOBAL_DIR: "/c",
@@ -533,6 +535,7 @@ describe("wombat detection", () => {
 		await new WombatClient({ binaryPath, env }).search("keyword", "q");
 		expect(envCalls()[0]?.env).toEqual({
 			KIRO_HOME: "/k",
+			ANTIGRAVITY_HOME: "/a",
 			HERMES_HOME: "/h",
 			GOOSE_PATH_ROOT: "/g",
 			CONTINUE_GLOBAL_DIR: "/c",
@@ -557,11 +560,12 @@ describe("wombat detection", () => {
 	});
 
 	it("rejects an agent wombat does not know instead of silently dropping every hit", () => {
-		expect(WOMBAT_AGENTS).toHaveLength(20);
+		expect(WOMBAT_AGENTS).toHaveLength(21);
 		expect(WOMBAT_AGENTS).toContain("claude-code");
+		expect(WOMBAT_AGENTS).toContain("antigravity");
 		expect(() => new WombatSkill({ agents: ["claude"] })).toThrow(/unknown wombat agent "claude"/);
 		expect(() => new WombatSkill({ sources: { nope: ["/x"] } })).toThrow(/unknown wombat agent "nope"/);
-		expect(() => new WombatSkill({ agents: ["claude-code", "kiro"] })).not.toThrow();
+		expect(() => new WombatSkill({ agents: ["claude-code", "kiro", "antigravity"] })).not.toThrow();
 	});
 
 	it("tells an empty store apart from an indexed one", async () => {

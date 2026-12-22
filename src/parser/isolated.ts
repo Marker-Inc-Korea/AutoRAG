@@ -10,6 +10,7 @@ import type { ParseInput, ParseOutput } from "./types.ts";
 export const DEFAULT_PARSE_FILE_TIMEOUT_MS = 120_000;
 
 export const ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set(["kordoc", "spreadsheet", "csv", "pptx", "eml"]);
+export const NON_KORDOC_ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set(["spreadsheet", "csv", "pptx", "eml"]);
 
 export interface WorkerParserOptions {
 	readonly languages?: DefaultParserRegistryOptions["languages"];
@@ -44,14 +45,20 @@ export type ParseWorkerResponse =
 			readonly stack?: string;
 	  };
 
-export function workerParserOptions(options: DefaultParserRegistryOptions): WorkerParserOptions | undefined {
+export function isolatedParserNames(options: DefaultParserRegistryOptions): ReadonlySet<string> {
 	const kordoc = options.kordoc;
-	if (kordoc?.parse !== undefined || typeof kordoc?.ocr === "function") return undefined;
+	if (kordoc?.parse !== undefined || typeof kordoc?.ocr === "function") return NON_KORDOC_ISOLATED_PARSER_NAMES;
+	return ISOLATED_PARSER_NAMES;
+}
+
+export function workerParserOptions(options: DefaultParserRegistryOptions): WorkerParserOptions {
+	const kordoc = options.kordoc;
+	const kordocOcr = typeof kordoc?.ocr === "function" ? undefined : kordoc?.ocr;
 	return {
 		...(options.languages === undefined ? {} : { languages: options.languages }),
 		...(options.ocr === undefined ? {} : { ocr: options.ocr }),
 		...(options.images === undefined ? {} : { images: options.images }),
-		...(kordoc?.ocr === undefined ? {} : { kordoc: { ocr: kordoc.ocr } }),
+		...(kordocOcr === undefined ? {} : { kordoc: { ocr: kordocOcr } }),
 	};
 }
 
@@ -204,7 +211,7 @@ export class IsolatedParseRunner {
 	}
 }
 
-function defaultWorkerUrl(): URL {
+export function findDefaultParseWorkerUrl(): URL | undefined {
 	const here = dirname(fileURLToPath(import.meta.url));
 	for (const candidate of [
 		join(here, "parse-worker.ts"),
@@ -213,5 +220,12 @@ function defaultWorkerUrl(): URL {
 	]) {
 		if (existsSync(candidate)) return pathToFileURL(candidate);
 	}
+	return undefined;
+}
+
+function defaultWorkerUrl(): URL {
+	const found = findDefaultParseWorkerUrl();
+	if (found !== undefined) return found;
+	const here = dirname(fileURLToPath(import.meta.url));
 	throw new Error(`The AutoRAG parse worker entry was not found near ${here}.`);
 }

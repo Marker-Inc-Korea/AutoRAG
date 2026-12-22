@@ -91,6 +91,11 @@ const VALUE_FLAGS = new Set([
 	"email",
 	"client-json",
 	"tier",
+	"bundle",
+	"binary",
+	"device",
+	"beams",
+	"min-label",
 ]);
 
 const COMMANDS = [
@@ -102,6 +107,7 @@ const COMMANDS = [
 	"evidence",
 	"memory",
 	"ltr",
+	"htmem",
 	"index",
 	"watch",
 	"health",
@@ -141,6 +147,8 @@ Commands:
   memory export-ltr    Export the learning-to-rank log as LightGBM files (--output)
   ltr status|list|train  Learning-to-rank: train a ranking model from the search log
   ltr enable|disable|use Serve a trained model after the reranker (opt-in); auto-train on|off
+  htmem status|use|search Optional HT-MEM vector query adaptation over external ht-mem CLI (requires MinSync vector DB)
+  htmem export-train     Export ranking-log positives for offline HT-MEM training (--output)
   index reset          Remove parsed/minsync indexes (--method)
   index rebuild        Reset then re-run a refresh (--method minsync|all)
   health               Check model/provider auth and completion access (no index check)
@@ -280,6 +288,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		case "ltr": {
 			const { runLtr } = await import("./commands/ltr.ts");
 			return runLtr(ctx);
+		}
+		case "htmem": {
+			const { runHtMem } = await import("./commands/htmem.ts");
+			return runHtMem(ctx);
 		}
 		case "index": {
 			const { runIndex } = await import("./commands/index.ts");

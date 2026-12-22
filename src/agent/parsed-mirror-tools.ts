@@ -55,6 +55,8 @@ import {
 	probeVideoDuration,
 } from "./video-frames.ts";
 
+const SPREADSHEET_MIRROR_EXTENSIONS = new Set([".xlsx", ".xlsm", ".xlsb", ".xls", ".ods"]);
+
 const PARSED_DOCUMENT_READ_EXTENSIONS = new Set([
 	".pdf",
 	".hwp",
@@ -78,7 +80,7 @@ const GREP_MAX_LINE_LENGTH = 500;
 
 export interface ParsedMirrorMapperOptions {
 	readonly workspaceRoot: string;
-	readonly searchPaths: readonly string[];
+	readonly searchPaths: readonly string[] | (() => readonly string[]);
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
 }
 
@@ -215,15 +217,31 @@ export function rewriteVisualMirrorGlob(glob: string): string {
 export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): ParsedMirrorMapper {
 	const workspaceRoot = resolve(options.workspaceRoot);
 	const filesRoot = join(minSyncWorkspaceRoot(workspaceRoot), "files");
-	const sourceRoots = planSourceRoots(options.searchPaths);
-	const bindings: RootBinding[] = sourceRoots.map((root) => ({
-		root,
-		resolvedRoot: resolve(root.rootPath),
-		realRoot: safeRealpath(root.rootPath),
-		prefixSegment: root.prefix.replace(/^\/+/, ""),
-	}));
-	const bySpecificity = [...bindings].sort((a, b) => b.resolvedRoot.length - a.resolvedRoot.length);
-	const byPrefix = new Map(bindings.map((binding) => [binding.prefixSegment, binding]));
+	const readSearchPaths =
+		typeof options.searchPaths === "function" ? options.searchPaths : () => options.searchPaths as readonly string[];
+	interface BindingSnapshot {
+		readonly key: string;
+		readonly sourceRoots: readonly SourceRoot[];
+		readonly bySpecificity: readonly RootBinding[];
+		readonly byPrefix: ReadonlyMap<string, RootBinding>;
+	}
+	let cachedSnapshot: BindingSnapshot | undefined;
+	const currentSnapshot = (): BindingSnapshot => {
+		const paths = readSearchPaths();
+		const key = paths.join("\0");
+		if (cachedSnapshot !== undefined && cachedSnapshot.key === key) return cachedSnapshot;
+		const sourceRoots = planSourceRoots(paths);
+		const bindings: RootBinding[] = sourceRoots.map((root) => ({
+			root,
+			resolvedRoot: resolve(root.rootPath),
+			realRoot: safeRealpath(root.rootPath),
+			prefixSegment: root.prefix.replace(/^\/+/, ""),
+		}));
+		const bySpecificity = [...bindings].sort((a, b) => b.resolvedRoot.length - a.resolvedRoot.length);
+		const byPrefix = new Map(bindings.map((binding) => [binding.prefixSegment, binding]));
+		cachedSnapshot = { key, sourceRoots, bySpecificity, byPrefix };
+		return cachedSnapshot;
+	};
 
 	interface CachedMirrorDoc {
 		readonly mtimeMs: number;
@@ -235,6 +253,7 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 	let cachedCloudRoots: Promise<readonly string[]> | undefined;
 
 	const findOwner = (candidate: string): { readonly binding: RootBinding; readonly resolved: string } | undefined => {
+		const { bySpecificity } = currentSnapshot();
 		const abs = resolve(candidate);
 		for (const binding of bySpecificity) {
 			if (isInsideDir(abs, binding.resolvedRoot)) return { binding, resolved: abs };
@@ -328,7 +347,7 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		if (slash === -1) return undefined;
 		const prefixSegment = withoutSuffix.slice(0, slash);
 		const rest = withoutSuffix.slice(slash + 1);
-		const binding = byPrefix.get(prefixSegment);
+		const binding = currentSnapshot().byPrefix.get(prefixSegment);
 		if (binding === undefined || rest.length === 0) return undefined;
 		const sourcePath = resolve(binding.resolvedRoot, ...rest.split("/"));
 		const virtualPath = `/${prefixSegment}/${rest}`;
@@ -400,7 +419,9 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 
 	return {
 		filesRoot,
-		sourceRoots,
+		get sourceRoots() {
+			return currentSnapshot().sourceRoots;
+		},
 		toMirrorFile,
 		toMirrorTarget,
 		toSourcePath,
@@ -1034,11 +1055,12 @@ const readSchema = Type.Object({
 
 export interface ParsedMirrorToolsExtensionOptions {
 	readonly workspaceRoot: string;
-	readonly searchPaths: readonly string[];
+	readonly searchPaths: readonly string[] | (() => readonly string[]);
 	readonly ledger?: EvidenceLedger;
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
 	readonly rgPath?: string;
 	readonly datasourceSkills?: readonly DatasourceSkill[];
+	readonly versionBadge?: (sourcePath: string) => string;
 }
 
 const textResult = (text: string): { content: [{ type: "text"; text: string }]; details: undefined } => ({
@@ -1346,7 +1368,13 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 								mapping.visualMirrorPath !== undefined
 									? ` · visual extraction mirror available: ${mapping.visualMirrorPath}`
 									: "";
-							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed mirror of ${mapping.sourcePath}${locLabel !== undefined ? ` (${locLabel})` : ""}${staleNote}${visualNote}]`;
+							const versionNote = options.versionBadge?.(mapping.sourcePath) ?? "";
+							const spreadsheetNote = SPREADSHEET_MIRROR_EXTENSIONS.has(
+								extname(mapping.sourcePath).toLowerCase(),
+							)
+								? " · spreadsheet display view (formatted cells may round values; read raw workbook via python3 for exact calculations)"
+								: "";
+							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed mirror of ${mapping.sourcePath}${locLabel !== undefined ? ` (${locLabel})` : ""}${staleNote}${visualNote}${versionNote}${spreadsheetNote}]`;
 							const combinedText = `${header}\n${textBlock.text}`;
 							return {
 								...mirrorResult,
@@ -1369,7 +1397,8 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 									lineNumber: 1,
 									lineEnd: excerpt.split("\n").length,
 								});
-								const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Visual/OCR extraction of ${mapping.sourcePath}]`;
+								const versionNote = options.versionBadge?.(mapping.sourcePath) ?? "";
+								const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Visual/OCR extraction of ${mapping.sourcePath}${versionNote}]`;
 								return {
 									...imageResult,
 									content: [...imageResult.content, { type: "text" as const, text: `${header}\n${excerpt}` }],
@@ -1379,7 +1408,17 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 						return imageResult;
 					}
 				}
-				return baseRead.execute(toolCallId, params, signal, onUpdate, ctx);
+				const rawResult = await baseRead.execute(toolCallId, params, signal, onUpdate, ctx);
+				const versionNote = options.versionBadge?.(abs) ?? "";
+				if (versionNote.length === 0) return rawResult;
+				const firstTextIndex = rawResult.content.findIndex((item) => item.type === "text");
+				if (firstTextIndex < 0) return rawResult;
+				const updatedContent = rawResult.content.map((item, idx) =>
+					idx === firstTextIndex && item.type === "text"
+						? { ...item, text: `[Version notice for ${abs}:${versionNote}]\n${item.text}` }
+						: item,
+				);
+				return { ...rawResult, content: updatedContent };
 			},
 		};
 
