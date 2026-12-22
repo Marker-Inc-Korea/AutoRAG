@@ -68,6 +68,7 @@ function seedThreadArchive(path = archive): void {
 				('P2', 'G1', null, 'text', 'random', null),
 				('P3', 'G2', null, 'text', 'conference', null),
 				('T_EXPLICIT', 'G1', 'P1', 'thread_public', 'explicit-thread', 'P1'),
+				('T_HINT_UNKNOWN', 'G1', 'P1', 'unknown', 'hint-unknown-thread', 'P1'),
 				('T_STARTER', 'G1', '', 'thread_public', 'starter-thread', ''),
 				('T_TYPE18', 'G1', '', 'thread_public', 'type18-thread', ''),
 				('T_DISALLOWED', 'G1', 'P2', 'thread_public', 'random-thread', 'P2'),
@@ -97,6 +98,14 @@ function seedThreadArchive(path = archive): void {
 			message_reference: { channel_id: "T_TYPE18", guild_id: "G1", type: 0 },
 		});
 		add("M_IN_EXPLICIT", "G1", "T_EXPLICIT", "explicit-thread", 0, "keycap handout at 16:40 in explicit thread");
+		add(
+			"M_IN_HINT_UNKNOWN",
+			"G1",
+			"T_HINT_UNKNOWN",
+			"hint-unknown-thread",
+			0,
+			"keycap handout at 16:40 in unknown-kind hint thread",
+		);
 		add("M_IN_STARTER", "G1", "T_STARTER", "starter-thread", 0, "keycap handout at 16:40 in starter thread");
 		add("M_IN_TYPE18", "G1", "T_TYPE18", "type18-thread", 0, "keycap handout at 16:40 in type18 thread");
 		add("M_IN_DISALLOWED", "G1", "T_DISALLOWED", "random-thread", 0, "keycap handout in disallowed parent");
@@ -121,14 +130,24 @@ describe("Discord thread inheritance under channel allowlists", () => {
 			opened.push(sidecar);
 
 			const lexical = sidecar.searchLexical("keycap", 10);
-			expect(lexical.map((hit) => hit.key).sort()).toEqual(["M_IN_EXPLICIT", "M_IN_STARTER", "M_IN_TYPE18"]);
+			expect(lexical.map((hit) => hit.key).sort()).toEqual([
+				"M_IN_EXPLICIT",
+				"M_IN_HINT_UNKNOWN",
+				"M_IN_STARTER",
+				"M_IN_TYPE18",
+			]);
 			for (const hit of lexical) {
 				expect(hit.metadata.parentChannelId).toBe("P1");
 				expect(hit.metadata.parentChannelName).toBe("conference");
 			}
 
 			const grepped = sidecar.grepExact("keycap", { literal: true, limit: 10 });
-			expect(grepped.map((hit) => hit.key).sort()).toEqual(["M_IN_EXPLICIT", "M_IN_STARTER", "M_IN_TYPE18"]);
+			expect(grepped.map((hit) => hit.key).sort()).toEqual([
+				"M_IN_EXPLICIT",
+				"M_IN_HINT_UNKNOWN",
+				"M_IN_STARTER",
+				"M_IN_TYPE18",
+			]);
 		},
 	);
 
@@ -222,6 +241,7 @@ describe("Discord thread inheritance under channel allowlists", () => {
 		const retrieved = await engine.retrieveSelected("keycap", { datasourceIds: ["nomadamas"] }, { topK: 10 });
 		const messageIds = retrieved.results.map((hit) => hit.metadata.messageId);
 		expect(messageIds).toContain("M_IN_EXPLICIT");
+		expect(messageIds).toContain("M_IN_HINT_UNKNOWN");
 		expect(messageIds).toContain("M_IN_STARTER");
 		expect(messageIds).toContain("M_IN_TYPE18");
 		expect(messageIds).toContain("M_SEMANTIC_ONLY");
@@ -232,6 +252,7 @@ describe("Discord thread inheritance under channel allowlists", () => {
 		const grepped = await aliased.grep?.("keycap", { literal: true, limit: 10 });
 		expect(grepped?.map((hit) => hit.metadata?.messageId).sort()).toEqual([
 			"M_IN_EXPLICIT",
+			"M_IN_HINT_UNKNOWN",
 			"M_IN_STARTER",
 			"M_IN_TYPE18",
 		]);

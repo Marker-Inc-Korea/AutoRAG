@@ -52,9 +52,10 @@ export function loadDiscordThreadParents(
 		const name = nonEmptyString(row.name);
 		if (name !== undefined) nameById.set(id, name);
 		const kind = nonEmptyString(row.kind) ?? "";
-		if (!kind.startsWith("thread")) continue;
+		const explicitThreadParent = nonEmptyString(row.thread_parent_id);
+		if (!kind.startsWith("thread") && explicitThreadParent === undefined) continue;
 		threadIds.push(id);
-		const explicit = nonEmptyString(row.thread_parent_id) ?? nonEmptyString(row.parent_id);
+		const explicit = explicitThreadParent ?? nonEmptyString(row.parent_id);
 		if (explicit !== undefined && explicit !== id) parentIdByThread.set(id, explicit);
 	}
 
