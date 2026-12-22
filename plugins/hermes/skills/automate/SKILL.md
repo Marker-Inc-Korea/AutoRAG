@@ -1,7 +1,7 @@
 ---
 name: automate
 description: Run a Hermes agent task whenever files appear, change, or disappear in a folder, using AutoRAG's file automations plus Hermes cron. Use when the user wants something done automatically for new files ("when a PDF lands in Downloads, summarize it and message me"), or wants to list or remove such an automation. Not for one-off questions about files (use the search skill) and not for first-time setup of the index (use the setup skill).
-license: Apache-2.0
+license: LicenseRef-MITNC-1.0
 compatibility: Needs Node.js >= 24, a running Hermes gateway (or `hermes cron tick`), and Python 3.9+ for the helper script (macOS, Linux, or Windows).
 ---
 

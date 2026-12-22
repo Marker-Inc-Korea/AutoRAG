@@ -18,7 +18,7 @@
   <a href="https://www.npmjs.com/package/@autorag/librarian"><img src="https://img.shields.io/npm/v/@autorag/librarian.svg?style=flat-square&color=111216&labelColor=F3EB71" alt="npm version" /></a>
   <a href="https://github.com/Marker-Inc-Korea/AutoRAG/stargazers"><img src="https://img.shields.io/github/stars/Marker-Inc-Korea/AutoRAG?style=flat-square&logo=github&color=111216&labelColor=F3EB71" alt="GitHub stars" /></a>
   <a href="https://github.com/Marker-Inc-Korea/AutoRAG/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Marker-Inc-Korea/AutoRAG/ci.yml?branch=main&label=CI&style=flat-square&color=111216" alt="CI Status" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-111216.svg?style=flat-square" alt="License: Apache-2.0" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-111216.svg?style=flat-square" alt="License: MITNC-1.0" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-111216.svg?style=flat-square" alt="Platforms: macOS | Linux | Windows" />
   <a href="https://autorag-docs.nomadamas.org"><img src="https://img.shields.io/badge/docs-autorag--docs.nomadamas.org-111216.svg?style=flat-square" alt="Documentation" /></a>
 </p>
@@ -160,7 +160,7 @@ Most RAG stacks ship a naive `split → embed → top-k` loop inside 6 Docker co
 
 ## Desktop App (Dazzi)
 
-[**Dazzi**](https://dazziapp.com) is the official macOS and Windows desktop file manager built on the Apache-2.0 engine in this repository.
+[**Dazzi**](https://dazziapp.com) is the official macOS and Windows desktop file manager built on the AutoRAG engine in this repository.
 
 <p align="center">
   <a href="https://dazziapp.com"><img src="assets/app/hero.webp" alt="Dazzi desktop app: folders on the left, AutoRAG cited conversation on the right" width="100%" /></a>
@@ -210,4 +210,4 @@ Built on [Pi](https://github.com/earendil-works/pi-mono), [MinSync](https://gith
 
 ## License
 
-AutoRAG Agent is [Apache-2.0](LICENSE); legacy `legacy/` is [Apache-2.0](legacy/LICENSE). Third-party notices: [`NOTICE`](NOTICE).
+AutoRAG Agent is [MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`); legacy `legacy/` is [Apache-2.0](legacy/LICENSE). Third-party notices: [`NOTICE`](NOTICE).

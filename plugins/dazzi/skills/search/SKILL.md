@@ -1,7 +1,7 @@
 ---
 name: search
 description: Answer questions from the documents on the user's own computer through the Dazzi tools (find a file, read it, search inside it, spot duplicate copies). Use when the user asks to find, summarize, compare or verify something in their own files (PDF, DOCX, PPTX, XLSX, HWP/HWPX, Markdown, saved email) or in chat and mail archives Dazzi has indexed. Not for web search.
-license: Apache-2.0
+license: LicenseRef-MITNC-1.0
 ---
 
 # Dazzi search

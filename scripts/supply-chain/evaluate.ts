@@ -17,9 +17,9 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const NOTICE_PATH = join(repoRoot, "NOTICE");
 const NOTICE_META = {
 	projectName: "AutoRAG",
-	year: "2025",
+	year: "2025-2026",
 	holder: "NomaDamas / Marker Inc.",
-	rootLicense: "Apache-2.0",
+	rootLicense: "LicenseRef-MITNC-1.0",
 	legacyLicense: "Apache-2.0",
 } as const;
 

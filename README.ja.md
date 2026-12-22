@@ -18,7 +18,7 @@
   <a href="https://www.npmjs.com/package/@autorag/librarian"><img src="https://img.shields.io/npm/v/@autorag/librarian.svg?style=flat-square&color=111216&labelColor=F3EB71" alt="npm version" /></a>
   <a href="https://github.com/Marker-Inc-Korea/AutoRAG/stargazers"><img src="https://img.shields.io/github/stars/Marker-Inc-Korea/AutoRAG?style=flat-square&logo=github&color=111216&labelColor=F3EB71" alt="GitHub stars" /></a>
   <a href="https://github.com/Marker-Inc-Korea/AutoRAG/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Marker-Inc-Korea/AutoRAG/ci.yml?branch=main&label=CI&style=flat-square&color=111216" alt="CI Status" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-111216.svg?style=flat-square" alt="License: Apache-2.0" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-111216.svg?style=flat-square" alt="License: MITNC-1.0" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-111216.svg?style=flat-square" alt="Platforms: macOS | Linux | Windows" />
   <a href="https://autorag-docs.nomadamas.org"><img src="https://img.shields.io/badge/docs-autorag--docs.nomadamas.org-111216.svg?style=flat-square" alt="Documentation" /></a>
 </p>
@@ -165,7 +165,7 @@ autorag-mcp
 <a id="desktop-app-dazzi"></a>
 ## デスクトップアプリ (Dazzi)
 
-[**Dazzi**](https://dazziapp.com) は、このリポジトリの Apache-2.0 エンジンをベースにした公式 macOS・Windows 向けデスクトップファイルマネージャーです。
+[**Dazzi**](https://dazziapp.com) は、このリポジトリの AutoRAG エンジンをベースにした公式 macOS・Windows 向けデスクトップファイルマネージャーです。
 
 <p align="center">
   <a href="https://dazziapp.com"><img src="assets/app/hero-ja.webp" alt="Dazzi デスクトップアプリ日本語 UI：左にフォルダ一覧、右に AutoRAG の引用付き回答" width="100%" /></a>
@@ -215,4 +215,4 @@ Built on [Pi](https://github.com/earendil-works/pi-mono), [MinSync](https://gith
 
 ## ライセンス
 
-AutoRAG Agent は [Apache-2.0](LICENSE)、`legacy/` も [Apache-2.0](legacy/LICENSE) ライセンスです。サードパーティ表記：[`NOTICE`](NOTICE)。
+AutoRAG Agent は [MITNC-1.0](LICENSE)（`LicenseRef-MITNC-1.0`）、`legacy/` は [Apache-2.0](legacy/LICENSE) ライセンスです。サードパーティ表記：[`NOTICE`](NOTICE)。

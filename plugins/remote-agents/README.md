@@ -41,4 +41,4 @@ codex plugin marketplace add Marker-Inc-Korea/AutoRAG
 codex plugin add autorag-remote@autorag
 ```
 
-Apache-2.0.
+MITNC-1.0 (`LicenseRef-MITNC-1.0`).

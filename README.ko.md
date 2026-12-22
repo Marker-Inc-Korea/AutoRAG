@@ -18,7 +18,7 @@
   <a href="https://www.npmjs.com/package/@autorag/librarian"><img src="https://img.shields.io/npm/v/@autorag/librarian.svg?style=flat-square&color=111216&labelColor=F3EB71" alt="npm version" /></a>
   <a href="https://github.com/Marker-Inc-Korea/AutoRAG/stargazers"><img src="https://img.shields.io/github/stars/Marker-Inc-Korea/AutoRAG?style=flat-square&logo=github&color=111216&labelColor=F3EB71" alt="GitHub stars" /></a>
   <a href="https://github.com/Marker-Inc-Korea/AutoRAG/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Marker-Inc-Korea/AutoRAG/ci.yml?branch=main&label=CI&style=flat-square&color=111216" alt="CI Status" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-111216.svg?style=flat-square" alt="License: Apache-2.0" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-111216.svg?style=flat-square" alt="License: MITNC-1.0" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-111216.svg?style=flat-square" alt="Platforms: macOS | Linux | Windows" />
   <a href="https://autorag-docs.nomadamas.org"><img src="https://img.shields.io/badge/docs-autorag--docs.nomadamas.org-111216.svg?style=flat-square" alt="Documentation" /></a>
 </p>
@@ -216,4 +216,4 @@ Built on [Pi](https://github.com/earendil-works/pi-mono), [MinSync](https://gith
 
 ## 라이선스
 
-AutoRAG Agent는 [Apache-2.0](LICENSE)이고, `legacy/` 역시 [Apache-2.0](legacy/LICENSE)이에요. 서드파티 고지는 [`NOTICE`](NOTICE)에서 볼 수 있어요.
+AutoRAG Agent는 [MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`)이고, `legacy/`는 [Apache-2.0](legacy/LICENSE)이에요. 서드파티 고지는 [`NOTICE`](NOTICE)에서 볼 수 있어요.

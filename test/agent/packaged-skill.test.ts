@@ -28,7 +28,7 @@ describe("loadPackagedSkill", () => {
 		expect(skill.content.startsWith("# AutoRAG setup")).toBe(true);
 		expect(skill.content).toContain("## Configure one search model");
 		expect(skill.content).not.toMatch(/^---/u);
-		expect(skill.content).not.toContain("license: Apache-2.0");
+		expect(skill.content).not.toContain("license: LicenseRef-MITNC-1.0");
 	});
 
 	it("returns the shipped organize skill: front matter stripped, rules intact", () => {
@@ -37,7 +37,7 @@ describe("loadPackagedSkill", () => {
 		expect(skill.content.startsWith("# Organizing")).toBe(true);
 		expect(skill.content).toMatch(/trash/iu);
 		expect(skill.content).not.toMatch(/^---/u);
-		expect(skill.content).not.toContain("license: Apache-2.0");
+		expect(skill.content).not.toContain("license: LicenseRef-MITNC-1.0");
 	});
 
 	it("gives every packaged skill a path-opaque location, never a filesystem path", () => {

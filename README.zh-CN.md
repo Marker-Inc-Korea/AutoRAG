@@ -18,7 +18,7 @@
   <a href="https://www.npmjs.com/package/@autorag/librarian"><img src="https://img.shields.io/npm/v/@autorag/librarian.svg?style=flat-square&color=111216&labelColor=F3EB71" alt="npm version" /></a>
   <a href="https://github.com/Marker-Inc-Korea/AutoRAG/stargazers"><img src="https://img.shields.io/github/stars/Marker-Inc-Korea/AutoRAG?style=flat-square&logo=github&color=111216&labelColor=F3EB71" alt="GitHub stars" /></a>
   <a href="https://github.com/Marker-Inc-Korea/AutoRAG/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Marker-Inc-Korea/AutoRAG/ci.yml?branch=main&label=CI&style=flat-square&color=111216" alt="CI Status" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-111216.svg?style=flat-square" alt="License: Apache-2.0" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-111216.svg?style=flat-square" alt="License: MITNC-1.0" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-111216.svg?style=flat-square" alt="Platforms: macOS | Linux | Windows" />
   <a href="https://autorag-docs.nomadamas.org"><img src="https://img.shields.io/badge/docs-autorag--docs.nomadamas.org-111216.svg?style=flat-square" alt="Documentation" /></a>
 </p>
@@ -166,7 +166,7 @@ autorag-mcp
 <a id="desktop-app-dazzi"></a>
 ## 桌面端应用 (Dazzi)
 
-[**Dazzi**](https://dazziapp.com) 是基于本仓库 Apache-2.0 引擎打造的官方 macOS 与 Windows 桌面文件管理器。
+[**Dazzi**](https://dazziapp.com) 是基于本仓库 AutoRAG 引擎打造的官方 macOS 与 Windows 桌面文件管理器。
 
 <p align="center">
   <a href="https://dazziapp.com"><img src="assets/app/hero-zh.webp" alt="Dazzi 桌面端中文界面：左侧为文件夹列表，右侧为 AutoRAG 带引用回答" width="100%" /></a>
@@ -216,4 +216,4 @@ Built on [Pi](https://github.com/earendil-works/pi-mono), [MinSync](https://gith
 
 ## 开源协议
 
-AutoRAG Agent 采用 [Apache-2.0](LICENSE) 协议；`legacy/` 同样采用 [Apache-2.0](legacy/LICENSE) 协议。第三方声明见 [`NOTICE`](NOTICE)。
+AutoRAG Agent 采用 [MITNC-1.0](LICENSE)（`LicenseRef-MITNC-1.0`）协议；`legacy/` 继续采用 [Apache-2.0](legacy/LICENSE) 协议。第三方声明见 [`NOTICE`](NOTICE)。

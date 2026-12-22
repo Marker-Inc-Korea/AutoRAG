@@ -172,5 +172,5 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
   | npx -y -p @autorag/librarian@2.18.0 autorag-mcp
 ```
 
-The plugin is Apache-2.0. For the document-scanning half, see
+The plugin is MITNC-1.0. For the document-scanning half, see
 [Datasources](../datasources/overview.md).

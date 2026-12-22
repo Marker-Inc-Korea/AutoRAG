@@ -9,7 +9,7 @@
   },
   "homepage": "https://dazziapp.com/guides/connect-ai/",
   "repository": "https://github.com/Marker-Inc-Korea/AutoRAG/tree/main/plugins/dazzi",
-  "license": "Apache-2.0",
+  "license": "LicenseRef-MITNC-1.0",
   "keywords": [
     "dazzi",
     "dazzi-finder",

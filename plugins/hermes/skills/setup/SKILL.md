@@ -1,7 +1,7 @@
 ---
 name: setup
 description: One-pass setup for the AutoRAG plugin - pick folders, write the config, auto-connect the Slack, Discord, Telegram, WhatsApp, KakaoTalk, and email archives already on this machine, build the first index, and prove a search works. Use when autorag.status or a search says index-not-ready, no folders are configured, a datasource is missing, search is keyword-only, or the autorag tools are absent.
-license: Apache-2.0
+license: LicenseRef-MITNC-1.0
 compatibility: Node.js >= 24 and npx on PATH. macOS, Linux, or Windows.
 ---
 
