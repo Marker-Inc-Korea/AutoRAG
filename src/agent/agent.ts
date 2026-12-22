@@ -230,6 +230,7 @@ import { createParsedMirrorToolsExtension } from "./parsed-mirror-tools.ts";
 import { withAutoIncludedMedia } from "./parser-auto-options.ts";
 import { createPermissionGate, PermissionController, type PermissionMode } from "./permission-gate.ts";
 import {
+	ALL_PI_BUILTIN_TOOL_NAMES,
 	type AutoRAGInputDisposition,
 	type AutoRAGInteractiveInput,
 	type AutoRAGInteractiveKey,
@@ -1748,7 +1749,7 @@ export class AutoRAGAgent {
 		// Reserved AutoRAG tool names the agent always owns. Caller tools with
 		// these names are dropped (reserved wins), never rejected.
 		const reservedNames = new Set<string>([
-			...PI_BUILTIN_TOOL_NAMES,
+			...ALL_PI_BUILTIN_TOOL_NAMES,
 			"check_memory",
 			...singleDatasourceTools.map((tool) => tool.name),
 			LOAD_DATASOURCE_SKILL_TOOL_NAME,
@@ -2504,7 +2505,7 @@ export class AutoRAGAgent {
 	 */
 	private steerableTools(): AgentTool[] {
 		return this.tools
-			.filter((tool) => !PI_BUILTIN_TOOL_NAMES.includes(tool.name as (typeof PI_BUILTIN_TOOL_NAMES)[number]))
+			.filter((tool) => !ALL_PI_BUILTIN_TOOL_NAMES.includes(tool.name as (typeof ALL_PI_BUILTIN_TOOL_NAMES)[number]))
 			.map((tool) =>
 				this.searchToolNames.has(tool.name) ||
 				tool.name === WEB_SEARCH_TOOL_NAME ||

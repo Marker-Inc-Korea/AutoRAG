@@ -31,9 +31,12 @@ import { runtimeContextAddendum } from "./environment-prompt.ts";
 import { registerIntentTracing } from "./intent-tracing.ts";
 import { createAutoRAGMcpClient, mcpPromptAddendum } from "./mcp-client.ts";
 import { fitRequestLimits } from "./request-limits.ts";
+import { ALL_PI_BUILTIN_TOOL_NAMES, resolveBuiltinToolNames } from "./shell-tools.ts";
 import { estimateTextTokens } from "./token-count.ts";
 import { createWelcomeHeader } from "./welcome-header.ts";
-export const PI_BUILTIN_TOOL_NAMES = ["read", "bash", "edit", "write", "grep", "find", "ls"] as const;
+
+export { ALL_PI_BUILTIN_TOOL_NAMES, resolveBuiltinToolNames };
+export const PI_BUILTIN_TOOL_NAMES: readonly string[] = resolveBuiltinToolNames();
 
 export function resolveInteractiveTuiMode(settingsManager: SettingsManager): TuiMode {
 	const saved = settingsManager.getProjectSettings().tuiMode ?? settingsManager.getGlobalSettings().tuiMode;
@@ -55,6 +58,7 @@ export interface AutoRAGPiSessionOptions {
 	readonly extensionPaths?: readonly string[];
 	readonly extensionFlags?: Readonly<Record<string, string | boolean>>;
 	readonly extensionToolNames?: readonly string[];
+	readonly builtinToolNames?: readonly string[];
 	readonly contextTransform?: (messages: AgentMessage[]) => Promise<AgentMessage[]>;
 }
 export type AutoRAGInputDisposition = { readonly kind: "handled" } | { readonly kind: "steer"; readonly text: string };
@@ -314,9 +318,10 @@ function createAutoRAGInteractiveExtension(
 
 export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): Promise<AutoRAGPiSession> {
 	const agentDir = options.agentDir ?? getAgentDir();
+	const builtinToolNames = options.builtinToolNames ?? PI_BUILTIN_TOOL_NAMES;
 	const settingsManager = SettingsManager.create(options.cwd, agentDir);
 	if (settingsManager.getDefaultTools() === undefined) {
-		settingsManager.applyOverrides({ defaultTools: [...PI_BUILTIN_TOOL_NAMES] });
+		settingsManager.applyOverrides({ defaultTools: [...builtinToolNames] });
 	}
 	const modelRuntime = await ModelRuntime.create({
 		authPath: join(agentDir, "auth.json"),
@@ -358,7 +363,7 @@ export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): 
 		sessionManager,
 		model: options.model,
 		customTools: customToolDefinitions,
-		tools: [...PI_BUILTIN_TOOL_NAMES, ...customToolNames, ...extensionToolNames, ...(mcp?.toolNames ?? [])],
+		tools: [...builtinToolNames, ...customToolNames, ...extensionToolNames, ...(mcp?.toolNames ?? [])],
 		thinkingLevel: "off",
 	});
 	const initialToolNames = [...new Set([...session.getActiveToolNames(), ...customToolNames, ...extensionToolNames])];
@@ -387,9 +392,10 @@ export async function createAutoRAGPiInteractiveRuntime(
 	options: AutoRAGPiInteractiveRuntimeOptions,
 ): Promise<AutoRAGPiInteractiveRuntime> {
 	const agentDir = options.agentDir ?? getAgentDir();
+	const builtinToolNames = options.builtinToolNames ?? PI_BUILTIN_TOOL_NAMES;
 	const settingsManager = SettingsManager.create(options.cwd, agentDir);
 	if (settingsManager.getDefaultTools() === undefined) {
-		settingsManager.applyOverrides({ defaultTools: [...PI_BUILTIN_TOOL_NAMES] });
+		settingsManager.applyOverrides({ defaultTools: [...builtinToolNames] });
 	}
 	const modelRuntime = await ModelRuntime.create({
 		authPath: join(agentDir, "auth.json"),
@@ -444,7 +450,7 @@ export async function createAutoRAGPiInteractiveRuntime(
 			model: options.model,
 			customTools: options.customTools.map(toToolDefinition),
 			tools: [
-				...PI_BUILTIN_TOOL_NAMES,
+				...builtinToolNames,
 				...options.customTools.map((tool) => tool.name),
 				...(options.extensionToolNames ?? []),
 				...(mcp?.toolNames ?? []),

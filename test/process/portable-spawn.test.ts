@@ -157,4 +157,28 @@ describe("portableSpawnCommand", () => {
 		expect(result.status).toBe(0);
 		expect(result.stdout).toBe("ok");
 	});
+
+	it("wraps .ps1 scripts in powershell.exe on win32", () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-portable-spawn-"));
+		tempDirs.push(root);
+		const script = join(root, "rename.ps1");
+		writeFileSync(script, "Write-Output 'ok'\n", "utf8");
+
+		expect(portableSpawnCommand(script, ["C:\\Users\\a\\img.png"], "win32")).toEqual({
+			command: "powershell.exe",
+			args: [
+				"-NoProfile",
+				"-NonInteractive",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				script,
+				"C:\\Users\\a\\img.png",
+			],
+		});
+		expect(portableSpawnCommand(script, ["arg"], "darwin")).toEqual({
+			command: script,
+			args: ["arg"],
+		});
+	});
 });
