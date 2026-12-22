@@ -2563,6 +2563,76 @@ process.stdin.once("data", () => console.log(JSON.stringify({ ok: false, op: "un
 			}),
 		).rejects.toThrow("sha256");
 	});
+
+	it("selects the aarch64-unknown-linux-gnu release asset on Linux arm64", async () => {
+		const installedBinary = join(root, ".autorag", "bin", "minsync");
+		const release = {
+			tagName: "v0.8.1",
+			assets: [
+				{
+					name: "minsync-v0.8.1-x86_64-unknown-linux-gnu.tar.gz",
+					downloadUrl: "https://example.test/minsync-x64.tgz",
+					sha256: "b".repeat(64),
+				},
+				{
+					name: "minsync-v0.8.1-aarch64-unknown-linux-gnu.tar.gz",
+					downloadUrl: "https://example.test/minsync-arm64.tgz",
+					sha256: "c".repeat(64),
+				},
+			],
+		};
+
+		const resolved = await ensureMinSyncBinary({
+			root,
+			platform: "linux",
+			arch: "arm64",
+			cargoInstaller: async () => undefined,
+			releaseProvider: async () => release,
+			assetInstaller: async (asset, destination) => {
+				expect(asset.name).toBe("minsync-v0.8.1-aarch64-unknown-linux-gnu.tar.gz");
+				writeFakeMinSync(JSON.stringify({ results: [] }));
+				copyFileSync(minsyncBinary, destination);
+				chmodSync(destination, 0o755);
+			},
+		});
+
+		expect(resolved).toMatchObject({ binaryPath: installedBinary, version: "v0.8.1" });
+	});
+
+	it("surfaces loader stderr and cleans up when a newly installed binary crashes on startup", async () => {
+		const installedBinary = join(root, ".autorag", "bin", "minsync");
+		const release = {
+			tagName: "v0.8.0",
+			assets: [
+				{
+					name: "minsync-v0.8.0-x86_64-unknown-linux-gnu.tar.gz",
+					downloadUrl: "https://example.test/minsync-x64.tgz",
+					sha256: "d".repeat(64),
+				},
+			],
+		};
+
+		await expect(
+			ensureMinSyncBinary({
+				root,
+				platform: "linux",
+				arch: "x64",
+				cargoInstaller: async () => undefined,
+				releaseProvider: async () => release,
+				assetInstaller: async (_asset, destination) => {
+					writeFileSync(
+						destination,
+						`#!/usr/bin/env node
+process.stderr.write("./minsync: /lib/x86_64-linux-gnu/libm.so.6: version 'GLIBC_2.43' not found\\n");
+process.exit(127);
+`,
+						{ mode: 0o755 },
+					);
+				},
+			}),
+		).rejects.toThrow("GLIBC_2.43");
+		expect(existsSync(installedBinary)).toBe(false);
+	});
 });
 
 describe("MinSyncVectorMethod embedder plumbing", () => {

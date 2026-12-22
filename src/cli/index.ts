@@ -2,11 +2,10 @@
 import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { releaseEmbedders } from "../embedding/index.ts";
+import { releaseEmbedders } from "../embedding/registry.ts";
 import { commandUsage } from "./command-help.ts";
-import { runAutomate } from "./commands/automate.ts";
 import type { CommandContext } from "./commands/types.ts";
-import { renderError } from "./output.ts";
+import { enforceSupportedRuntime } from "./runtime-check.ts";
 import { readPackageVersion } from "./version.ts";
 
 const DEPRECATED_FLAG_ALIASES: Readonly<Record<string, string>> = { "sync-hister": "sync-nogon" };
@@ -325,6 +324,7 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 			return runUpdateCheck(ctx);
 		}
 		case "automate": {
+			const { runAutomate } = await import("./commands/automate.ts");
 			return runAutomate(ctx);
 		}
 		case "connect": {
@@ -380,6 +380,7 @@ export async function main(argv: readonly string[]): Promise<number> {
 	try {
 		return await dispatch(command as CommandName, ctx);
 	} catch (error) {
+		const { renderError } = await import("./output.ts");
 		process.stderr.write(`${renderError(error, { json, debug })}\n`);
 		return 1;
 	} finally {
@@ -403,13 +404,20 @@ async function dispatchLite(ctx: CommandContext): Promise<number> {
 }
 
 if (isInvokedDirectly()) {
-	main(process.argv.slice(2)).then(
-		(code) => {
-			process.exitCode = code;
-		},
-		(error) => {
-			process.stderr.write(`${renderError(error, { json: false, debug: false })}\n`);
-			process.exitCode = 1;
-		},
-	);
+	enforceSupportedRuntime()
+		.then((handled) => (handled ? undefined : main(process.argv.slice(2))))
+		.then(
+			(code) => {
+				if (code !== undefined) process.exitCode = code;
+			},
+			async (error) => {
+				try {
+					const { renderError } = await import("./output.ts");
+					process.stderr.write(`${renderError(error, { json: false, debug: false })}\n`);
+				} catch {
+					process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+				}
+				process.exitCode = 1;
+			},
+		);
 }
