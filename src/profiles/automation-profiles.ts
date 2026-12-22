@@ -1,8 +1,11 @@
 import { buildOfficePersonaPrompt } from "../agent/persona.ts";
+import { resolveShellToolNames, type ShellToolName } from "../agent/shell-tools.ts";
 import type { AgentProfile } from "./agent-factory.ts";
 
 export interface AutomationProfileInput {
 	readonly task: string;
+	readonly platform?: NodeJS.Platform;
+	readonly shellTools?: readonly ShellToolName[];
 }
 
 export interface AutomationProfileDefinition {
@@ -58,17 +61,20 @@ registerAutomationProfile({
 	id: "file-organizer",
 	description: "Reads the changed files and may rename, move, copy, create, and edit files to carry out the task.",
 	writes: true,
-	build: ({ task }) => ({
-		id: "file-organizer",
-		persona: "automation-assistant",
-		systemPrompt: [
-			"You organize files that just changed in a folder for the person who owns them: rename, move, copy, create folders, write new files, and edit files when the task asks.",
-			...SHARED_RULES,
-			"Never delete permanently: no `rm`, `rmdir`, `unlink`, `shred`, `find -delete`. To delete, move the file to the OS trash (macOS `/usr/bin/trash`, Linux `gio trash`).",
-			"List every change in your final reply as old path -> new path so it can be undone from the run note alone, accompanied by plain everyday words.",
-			`The task: ${task}`,
-		].join("\n"),
-		tools: ["read", "grep", "find", "ls", "bash", "edit", "write"],
-		thinking: "low",
-	}),
+	build: ({ task, platform, shellTools }) => {
+		const shells = shellTools ?? resolveShellToolNames({ platform });
+		return {
+			id: "file-organizer",
+			persona: "automation-assistant",
+			systemPrompt: [
+				"You organize files that just changed in a folder for the person who owns them: rename, move, copy, create folders, write new files, and edit files when the task asks.",
+				...SHARED_RULES,
+				"Never delete permanently: no `rm`, `rmdir`, `unlink`, `shred`, `find -delete`, or PowerShell `Remove-Item`. To delete, move the file to the OS trash (macOS `/usr/bin/trash`, Linux `gio trash`, Windows Recycle Bin).",
+				"List every change in your final reply as old path -> new path so it can be undone from the run note alone, accompanied by plain everyday words.",
+				`The task: ${task}`,
+			].join("\n"),
+			tools: ["read", "grep", "find", "ls", ...shells, "edit", "write"],
+			thinking: "low",
+		};
+	},
 });

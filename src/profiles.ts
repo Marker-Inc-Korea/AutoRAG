@@ -7,6 +7,16 @@ export {
 	type OfficePersonaDefinition,
 	type OfficePersonaId,
 } from "./agent/persona.ts";
+export {
+	ALL_PI_BUILTIN_TOOL_NAMES,
+	type AvailableShells,
+	detectAvailableShells,
+	replaceBashWithPlatformShells,
+	resolveBuiltinToolNames,
+	resolveShellToolNames,
+	type ShellDetectionOptions,
+	type ShellToolName,
+} from "./agent/shell-tools.ts";
 export type { WebFetchToolOptions } from "./agent/web-fetch-tool.ts";
 export type { WebSearchToolOptions } from "./agent/web-search-tool.ts";
 export {
