@@ -1,7 +1,7 @@
 {
   "name": "@autorag/librarian",
   "version": "2.18.2",
-  "description": "Personal librarian agent for office work on the Pi framework, with pluggable retrieval methods",
+  "description": "Local RAG & librarian agent that overfits retrieval to your files, mail, and chats via on-device small-model fine-tuning (LTR + Query-LoRA)",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
