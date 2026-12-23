@@ -13,6 +13,11 @@ export interface RenderOptions {
 	hint?: SearchHealthHint;
 }
 
+export interface SearchRenderOptions extends RenderOptions {
+	readonly verificationNote?: string;
+	readonly revisions?: readonly Revision[];
+}
+
 function diagnosticProjection(d: {
 	readonly code: string;
 	readonly severity: string;
@@ -220,7 +225,7 @@ function measuredLocations(result: SearchDocumentsResponse["results"][number]): 
 	return locations;
 }
 
-function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean) {
+function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean, opts?: SearchRenderOptions) {
 	const results = resp.results.map((r) => {
 		const base: Record<string, unknown> = {
 			number: r.number,
@@ -248,6 +253,12 @@ function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean) {
 		answer: resp.answer,
 		results,
 	};
+	if (opts?.verificationNote !== undefined && opts.verificationNote.trim() !== "") {
+		envelope.verificationNote = opts.verificationNote;
+	}
+	if (opts?.revisions !== undefined && opts.revisions.length > 0) {
+		envelope.revisions = opts.revisions;
+	}
 	if (debug) {
 		envelope.sessionId = resp.sessionId;
 		envelope.query = resp.query;
@@ -259,8 +270,12 @@ function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean) {
 	return envelope;
 }
 
-function renderSearchHuman(resp: SearchDocumentsResponse, debug: boolean): string {
+function renderSearchHuman(resp: SearchDocumentsResponse, debug: boolean, opts?: SearchRenderOptions): string {
 	const lines: string[] = [];
+	if (opts?.verificationNote !== undefined && opts.verificationNote.trim() !== "") {
+		lines.push(`verified: ${opts.verificationNote}`);
+		lines.push("");
+	}
 	if (resp.answer) {
 		lines.push(resp.answer);
 	}
@@ -298,11 +313,11 @@ function renderSearchHuman(resp: SearchDocumentsResponse, debug: boolean): strin
 	return lines.join("\n");
 }
 
-export function renderSearch(resp: SearchDocumentsResponse, opts: RenderOptions): string {
+export function renderSearch(resp: SearchDocumentsResponse, opts: SearchRenderOptions): string {
 	if (opts.json) {
-		return JSON.stringify(searchEnvelope(resp, opts.debug ?? false), null, 2);
+		return JSON.stringify(searchEnvelope(resp, opts.debug ?? false, opts), null, 2);
 	}
-	return renderSearchHuman(resp, opts.debug ?? false);
+	return renderSearchHuman(resp, opts.debug ?? false, opts);
 }
 
 export function renderPreliminary(resp: SearchDocumentsResponse, opts: RenderOptions): string {
