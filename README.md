@@ -147,14 +147,11 @@ autorag-mcp
 <a id="finetuning-benchmark"></a>
 ## Fine-Tuning Benchmark (LTR &amp; Query-LoRA)
 
-Measured under strict zero-leakage train/test splits: **AutoRAG LTR** (`autorag ltr`, in-process WASM XGBoost) evaluated on **Salesforce HERB** (8 completely unseen enterprise products, `n=418` queries) and **Zero-Reembed Query-LoRA** (`autorag htmem`, frozen document vectors with `0s` corpus re-embedding) evaluated across **MultiHop-RAG**, **LegalBench-RAG**, and **HERB 3A / 3B**.
-
 <p align="center">
-  <img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG small-model fine-tuning benchmark: Learning-to-Rank lifts HERB synthesis answer accuracy by +32.1% (23.0 to 30.4) and retrieval nDCG@10 by +3.9% to +5.1%; Zero-Reembed Query-LoRA lifts dense nDCG@10 by +24.3%p on MultiHop-RAG (0.629 to 0.872), +18.3%p on LegalBench-RAG (0.433 to 0.616), 2.5x on HERB 3B (0.154 to 0.389), and 2.0x on HERB 3A (0.131 to 0.266) with 0s document re-embedding." width="100%" />
+  <a href="docs/retrieval/benchmarks.md"><img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG small-model fine-tuning benchmark: Learning-to-Rank lifts HERB synthesis accuracy +32.1% (23.0 to 30.4) and MultiHop-RAG temporal accuracy +13.2% (55.1% to 62.3%); Zero-Reembed Query-LoRA lifts dense nDCG@10 2.5x on HERB 3B (0.154 to 0.389) and +38.6% on MultiHop-RAG (0.629 to 0.872) with 0s document re-embedding." width="100%" /></a>
 </p>
 
-- **Learning-to-Rank (`autorag ltr`):** Trains in **5.9s** in-process via WebAssembly, boosts HERB multi-doc synthesis answer accuracy by **`+32.1%`** (`23.0 → 30.4`, `p = 0.027`), improves cited/supported `nDCG@10` by **`+5.1%`** (`p < 0.0001`), and cuts false abstentions by **`-16.1%`**.
-- **Zero-Reembed Query-LoRA (`autorag htmem`):** Adapts only the query encoder over frozen document vectors (**`0s` re-embedding**), lifting dense `nDCG@10` by **`+18.3%p` to `+24.3%p`** (`2.0×–2.5×` on HERB 3A/3B) — outperforming full-corpus re-embedded `Sym-LoRA` on 3/4 suites (4/4 in dual mode).
+Evaluated under strict zero-leakage train/test splits — **5.9s** in-process WASM LTR training and **0s** document re-embedding for Query-LoRA. [**Full benchmark tables, p-values &amp; raw results →**](docs/retrieval/benchmarks.md)
 
 ---
 
@@ -247,7 +244,7 @@ Most RAG stacks ship a naive `split → embed → top-k` loop inside 6 Docker co
 
 ## Docs & Community
 
-- **Architecture & RAG:** [how it works](docs/contributing/architecture.md) · [indexing](docs/indexing/overview.md) · [retrieval methods](docs/retrieval/overview.md) · [Jev decisions](docs/retrieval/jev.md) · [retrieval memory](docs/retrieval/memory.md) · [learning to rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA adaptation](docs/retrieval/query-lora.md) · [permissions](docs/agents/permissions.md)
+- **Architecture & RAG:** [how it works](docs/contributing/architecture.md) · [indexing](docs/indexing/overview.md) · [retrieval methods](docs/retrieval/overview.md) · [Jev decisions](docs/retrieval/jev.md) · [retrieval memory](docs/retrieval/memory.md) · [learning to rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA adaptation](docs/retrieval/query-lora.md) · [benchmarks](docs/retrieval/benchmarks.md) · [permissions](docs/agents/permissions.md)
 - **Reference:** [installation](docs/guide/installation.md) · [CLI](docs/reference/cli.md) · [configuration](docs/reference/configuration.md) · [MCP & Lite](docs/agents/mcp-server.md) · [datasources](docs/datasources/overview.md) · [models](docs/guide/models.md) · [troubleshooting](docs/guide/troubleshooting.md)
 - **Contributing & Security:** [CONTRIBUTING.md](CONTRIBUTING.md) · [MAINTAINERS](MAINTAINERS) · [AI_POLICY.md](AI_POLICY.md) · [SECURITY.md](SECURITY.md) · [SBOM & supply chain](docs/contributing/supply-chain.md) · [Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions) · [Discord](https://discord.gg/P4DYXfmSAs) · [r/autorag (Reddit)](https://www.reddit.com/r/autorag)
 

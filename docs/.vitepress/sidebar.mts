@@ -156,6 +156,7 @@ export const SECTIONS: readonly Section[] = [
 					{ text: "Retrieval memory", link: "/retrieval/memory" },
 					{ text: "Learning to rank", link: "/retrieval/learning-to-rank" },
 					{ text: "Query-LoRA adaptation", link: "/retrieval/query-lora" },
+					{ text: "Benchmarks", link: "/retrieval/benchmarks" },
 				],
 			},
 		],

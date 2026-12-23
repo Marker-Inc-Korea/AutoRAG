@@ -149,14 +149,11 @@ autorag-mcp
 <a id="finetuning-benchmark"></a>
 ## 소형 모델 파인튜닝 벤치마크 (LTR &amp; Query-LoRA)
 
-엄격한 제로 리키지(zero-leakage) 분할 기준 평가 결과예요. **AutoRAG LTR**(`autorag ltr`, 인프로세스 WASM XGBoost)은 **Salesforce HERB**(학습에 전혀 등장하지 않은 8개 제품군, `n=418` 쿼리)에서, **재임베딩 없는 Query-LoRA**(`autorag htmem`, 문서 벡터 동결·재임베딩 `0초`)는 **MultiHop-RAG**, **LegalBench-RAG**, **HERB 3A / 3B**에서 평가했어요.
-
 <p align="center">
-  <img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 소형 모델 파인튜닝 벤치마크: LTR로 HERB 종합 답변 정확도 +32.1%(23.0→30.4), 검색 nDCG@10 +3.9%~+5.1% 상승; 재임베딩 없는 Query-LoRA로 MultiHop-RAG +24.3%p(0.629→0.872), LegalBench-RAG +18.3%p(0.433→0.616), HERB 3B 2.5배(0.154→0.389), HERB 3A 2.0배(0.131→0.266) 향상" width="100%" />
+  <a href="docs/retrieval/benchmarks.md"><img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 소형 모델 파인튜닝 벤치마크: LTR로 HERB 종합 답변 정확도 +32.1%(23.0→30.4) 및 MultiHop-RAG Temporal +13.2%(55.1%→62.3%), 재임베딩 없는 Query-LoRA로 HERB 3B nDCG@10 2.5배(0.154→0.389) 및 MultiHop-RAG +38.6%(0.629→0.872) 향상" width="100%" /></a>
 </p>
 
-- **Learning-to-Rank (`autorag ltr`):** WebAssembly 인프로세스로 **5.9초** 만에 학습하며, 여러 문서를 종합하는 HERB Content 질문 답변 정확도를 **`+32.1%`** (`23.0 → 30.4`, `p = 0.027`), 인용 근거 `nDCG@10`을 **`+5.1%`** (`p < 0.0001`) 끌어올리고 답변 포기(false abstention)를 **`-16.1%`** 줄였어요.
-- **재임베딩 없는 Query-LoRA (`autorag htmem`):** 기존 문서 벡터를 그대로 둔 채(**재임베딩 `0초`**) 쿼리 인코더만 적응시켜 dense `nDCG@10`을 **`+18.3%p ~ +24.3%p`** (HERB 3A/3B 기준 **`2.0×–2.5×`**) 향상시켰으며, 전체 문서를 다시 임베딩하는 `Sym-LoRA`를 4개 중 3개(Dual 기준 4/4) 스위트에서 앞섰어요.
+엄격한 제로 리키지 분할 기준 — LTR **5.9초** WASM 인프로세스 학습, Query-LoRA 문서 재임베딩 **0초**. [**전체 벤치마크 수치 · p-value · 원본 근거 보기 →**](docs/retrieval/benchmarks.md)
 
 ---
 
@@ -253,7 +250,7 @@ autorag-mcp
 
 ## 문서 &amp; 커뮤니티
 
-- **아키텍처 &amp; RAG:** [동작 구조](docs/contributing/architecture.md) · [인덱싱](docs/indexing/overview.md) · [검색 기법](docs/retrieval/overview.md) · [Jev 의사결정](docs/retrieval/jev.md) · [검색 메모리](docs/retrieval/memory.md) · [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 적응](docs/retrieval/query-lora.md) · [권한 모델](docs/agents/permissions.md)
+- **아키텍처 &amp; RAG:** [동작 구조](docs/contributing/architecture.md) · [인덱싱](docs/indexing/overview.md) · [검색 기법](docs/retrieval/overview.md) · [Jev 의사결정](docs/retrieval/jev.md) · [검색 메모리](docs/retrieval/memory.md) · [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 적응](docs/retrieval/query-lora.md) · [벤치마크 근거](docs/retrieval/benchmarks.md) · [권한 모델](docs/agents/permissions.md)
 - **레퍼런스:** [설치](docs/guide/installation.md) · [CLI](docs/reference/cli.md) · [설정](docs/reference/configuration.md) · [MCP &amp; Lite](docs/agents/mcp-server.md) · [연동 가이드](docs/datasources/overview.md) · [모델](docs/guide/models.md) · [문제 해결](docs/guide/troubleshooting.md)
 - **기여 &amp; 보안:** [CONTRIBUTING.md](CONTRIBUTING.md) · [MAINTAINERS](MAINTAINERS) · [AI_POLICY.md](AI_POLICY.md) · [SECURITY.md](SECURITY.md) · [SBOM &amp; 공급망](docs/contributing/supply-chain.md) · [Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions) · [Discord](https://discord.gg/P4DYXfmSAs) · [r/autorag (Reddit)](https://www.reddit.com/r/autorag)
 

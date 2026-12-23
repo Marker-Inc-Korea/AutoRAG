@@ -149,14 +149,11 @@ autorag-mcp
 <a id="finetuning-benchmark"></a>
 ## 小模型微调基准测试 (LTR &amp; Query-LoRA)
 
-在严格零数据泄漏切分下评估：**AutoRAG LTR**（`autorag ltr`，进程内 WASM XGBoost）测试于 **Salesforce HERB**（8 个完全未见过的企业产品线，`n=418` 查询）；**免重编码 Query-LoRA**（`autorag htmem`，文档向量冻结、重编码耗时 `0s`）测试于 **MultiHop-RAG**、**LegalBench-RAG** 与 **HERB 3A / 3B**。
-
 <p align="center">
-  <img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 小模型微调基准测试：LTR 在 HERB 上将综合问答准确率提升 +32.1%（23.0→30.4）、检索 nDCG@10 提升 +3.9%~+5.1%；免重编码 Query-LoRA 将 MultiHop-RAG 提升 +24.3%p（0.629→0.872）、LegalBench-RAG 提升 +18.3%p（0.433→0.616）、HERB 3B 提升 2.5 倍、HERB 3A 提升 2.0 倍" width="100%" />
+  <a href="docs/retrieval/benchmarks.md"><img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 小模型微调基准测试：LTR 将 HERB 综合问答准确率提升 +32.1%（23.0→30.4）、MultiHop-RAG 时序问答提升 +13.2%（55.1%→62.3%）；免重编码 Query-LoRA 将 HERB 3B dense nDCG@10 提升 2.5 倍（0.154→0.389）、MultiHop-RAG 提升 +38.6%（0.629→0.872）" width="100%" /></a>
 </p>
 
-- **Learning-to-Rank（`autorag ltr`）：** 进程内 WebAssembly 仅需 **5.9 秒** 完成训练，将 HERB 多文档综合问答准确率提升 **`+32.1%`**（`23.0 → 30.4`，`p = 0.027`），已核验引文 `nDCG@10` 提升 **`+5.1%`**（`p < 0.0001`），误拒答率下降 **`-16.1%`**。
-- **免重编码 Query-LoRA（`autorag htmem`）：** 在冻结文档向量（**`0s` 重编码**）下仅微调查询编码器，即可将 dense `nDCG@10` 提升 **`+18.3%p ~ +24.3%p`**（HERB 3A/3B 提升 **`2.0×–2.5×`**），在 4 套基准中的 3 套（Dual 模式下 4/4）超越全库重编码的 `Sym-LoRA`。
+严格零数据泄漏切分下评估 — LTR 仅需 **5.9 秒** WASM 进程内训练，Query-LoRA 文档重编码耗时 **0 秒**。[**查看完整基准数据表、p 值与原始证据 →**](docs/retrieval/benchmarks.md)
 
 ---
 
@@ -253,7 +250,7 @@ autorag-mcp
 
 ## 文档与社区
 
-- **架构与 RAG：** [工作原理](docs/contributing/architecture.md) · [索引机制](docs/indexing/overview.md) · [检索方法](docs/retrieval/overview.md) · [Jev 决策](docs/retrieval/jev.md) · [检索记忆](docs/retrieval/memory.md) · [排序学习](docs/retrieval/learning-to-rank.md) · [Query-LoRA 适配](docs/retrieval/query-lora.md) · [权限模型](docs/agents/permissions.md)
+- **架构与 RAG：** [工作原理](docs/contributing/architecture.md) · [索引机制](docs/indexing/overview.md) · [检索方法](docs/retrieval/overview.md) · [Jev 决策](docs/retrieval/jev.md) · [检索记忆](docs/retrieval/memory.md) · [排序学习](docs/retrieval/learning-to-rank.md) · [Query-LoRA 适配](docs/retrieval/query-lora.md) · [基准证据](docs/retrieval/benchmarks.md) · [权限模型](docs/agents/permissions.md)
 - **参考文档：** [安装指南](docs/guide/installation.md) · [CLI](docs/reference/cli.md) · [配置](docs/reference/configuration.md) · [MCP &amp; Lite](docs/agents/mcp-server.md) · [数据源](docs/datasources/overview.md) · [模型](docs/guide/models.md) · [故障排查](docs/guide/troubleshooting.md)
 - **贡献与安全：** [CONTRIBUTING.md](CONTRIBUTING.md) · [MAINTAINERS](MAINTAINERS) · [AI_POLICY.md](AI_POLICY.md) · [SECURITY.md](SECURITY.md) · [SBOM 与供应链](docs/contributing/supply-chain.md) · [Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions) · [Discord](https://discord.gg/P4DYXfmSAs) · [r/autorag (Reddit)](https://www.reddit.com/r/autorag)
 

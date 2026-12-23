@@ -148,14 +148,11 @@ autorag-mcp
 <a id="finetuning-benchmark"></a>
 ## 小型モデルファインチューニング・ベンチマーク (LTR &amp; Query-LoRA)
 
-厳格なゼロリーケージ分割での評価結果です。**AutoRAG LTR**（`autorag ltr`、インプロセス WASM XGBoost）は **Salesforce HERB**（未知の 8 製品群、`n=418` クエリ）、**再埋め込み不要の Query-LoRA**（`autorag htmem`、文書ベクトル固定・再埋め込み `0秒`）は **MultiHop-RAG**・**LegalBench-RAG**・**HERB 3A / 3B** で検証しています。
-
 <p align="center">
-  <img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 小型モデルファインチューニング・ベンチマーク：LTR で HERB 総合回答精度 +32.1%（23.0→30.4）・検索 nDCG@10 +3.9%〜+5.1%、再埋め込み不要 Query-LoRA で MultiHop-RAG +24.3%p（0.629→0.872）・LegalBench-RAG +18.3%p（0.433→0.616）・HERB 3B 2.5倍・HERB 3A 2.0倍を達成" width="100%" />
+  <a href="docs/retrieval/benchmarks.md"><img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 小型モデルファインチューニング・ベンチマーク：LTR で HERB 総合回答精度 +32.1%（23.0→30.4）・MultiHop-RAG Temporal +13.2%（55.1%→62.3%）、再埋め込み不要 Query-LoRA で HERB 3B nDCG@10 2.5倍（0.154→0.389）・MultiHop-RAG +38.6%（0.629→0.872）" width="100%" /></a>
 </p>
 
-- **Learning-to-Rank（`autorag ltr`）：** WebAssembly で **5.9 秒** でインプロセス学習。複数文書を統合する HERB Content 質問の回答精度を **`+32.1%`**（`23.0 → 30.4`、`p = 0.027`）、引用根拠 `nDCG@10` を **`+5.1%`**（`p < 0.0001`）向上し、誤った回答放棄を **`-16.1%`** 削減しました。
-- **再埋め込み不要の Query-LoRA（`autorag htmem`）：** 既存の文書ベクトルを固定したまま（**再埋め込み `0秒`**）クエリ側のみを適応させ、dense `nDCG@10` を **`+18.3%p 〜 +24.3%p`**（HERB 3A/3B で **`2.0×–2.5×`**）向上。全文書再埋め込みの `Sym-LoRA` を 4 スイート中 3 つ（Dual で 4/4）上回りました。
+厳格なゼロリーケージ分割で評価 — LTR は **5.9 秒** WASM インプロセス学習、Query-LoRA は文書再埋め込み **0 秒**。[**全ベンチマーク表・p 値・生データを見る →**](docs/retrieval/benchmarks.md)
 
 ---
 
@@ -252,7 +249,7 @@ autorag-mcp
 
 ## ドキュメント &amp; コミュニティ
 
-- **アーキテクチャ &amp; RAG：** [仕組み](docs/contributing/architecture.md) · [インデックス](docs/indexing/overview.md) · [検索手法](docs/retrieval/overview.md) · [Jev 判断](docs/retrieval/jev.md) · [検索メモリ](docs/retrieval/memory.md) · [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 適応](docs/retrieval/query-lora.md) · [権限モデル](docs/agents/permissions.md)
+- **アーキテクチャ &amp; RAG：** [仕組み](docs/contributing/architecture.md) · [インデックス](docs/indexing/overview.md) · [検索手法](docs/retrieval/overview.md) · [Jev 判断](docs/retrieval/jev.md) · [検索メモリ](docs/retrieval/memory.md) · [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 適応](docs/retrieval/query-lora.md) · [ベンチマーク根拠](docs/retrieval/benchmarks.md) · [権限モデル](docs/agents/permissions.md)
 - **リファレンス：** [インストール](docs/guide/installation.md) · [CLI](docs/reference/cli.md) · [設定](docs/reference/configuration.md) · [MCP &amp; Lite](docs/agents/mcp-server.md) · [データソース](docs/datasources/overview.md) · [モデル](docs/guide/models.md) · [トラブルシューティング](docs/guide/troubleshooting.md)
 - **コントリビュート &amp; セキュリティ：** [CONTRIBUTING.md](CONTRIBUTING.md) · [MAINTAINERS](MAINTAINERS) · [AI_POLICY.md](AI_POLICY.md) · [SECURITY.md](SECURITY.md) · [SBOM &amp; サプライチェーン](docs/contributing/supply-chain.md) · [Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions) · [Discord](https://discord.gg/P4DYXfmSAs) · [r/autorag (Reddit)](https://www.reddit.com/r/autorag)
 
