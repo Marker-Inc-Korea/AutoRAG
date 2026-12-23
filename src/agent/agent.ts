@@ -191,6 +191,7 @@ import { type EvidenceJudgment, type EvidenceJudgmentUnit, judgeEvidence } from 
 import { EvidenceLedger, isRegularFile } from "./evidence-ledger.ts";
 import { EvidenceOriginIndex } from "./evidence-origins.ts";
 import { createEvidencePersistence } from "./evidence-persistence.ts";
+import { probeExtraLocalHints } from "./extra-local-hint.ts";
 import {
 	createFastPhaseParallelExtension,
 	DEFAULT_FAST_GREP_TOOL_CAP,
@@ -311,6 +312,7 @@ import {
 import { createWebFetchTool, WEB_FETCH_TOOL_NAME, type WebFetchToolOptions } from "./web-fetch-tool.ts";
 import { createWebSearchTool, WEB_SEARCH_TOOL_NAME, type WebSearchToolOptions } from "./web-search-tool.ts";
 import { createManageWombatTool, MANAGE_WOMBAT_TOOL_NAME, type WombatConnectionSnapshot } from "./wombat-tool.ts";
+import { createWorkspaceTreeTool, WORKSPACE_TREE_TOOL_NAME } from "./workspace-tree-tool.ts";
 
 const MINSYNC_SYSTEMIC_FAILURE_THRESHOLD = 3;
 const MINSYNC_BATCH_FAILURE_LIMIT = 100;
@@ -1354,12 +1356,14 @@ export class AutoRAGAgent {
 		// (`parserOptions.images: false`).
 		const visualParseConfigured =
 			options.visualParse !== undefined && options.visualParse !== false && options.visualParse.enabled !== false;
-		// Standalone audio and video follow the same embedder, and also need ffmpeg to cut their windows.
+		const audioParseConfigured =
+			options.audioParse !== undefined && options.audioParse !== false && options.audioParse.enabled !== false;
 		this.parserOptions = resolveParserOptions(
 			withAutoIncludedMedia({
 				parserOptions: options.parserOptions,
 				embedder: options.minSync?.embedder,
 				visualParseConfigured,
+				audioParseConfigured,
 			}),
 			this.languages,
 			this.workspaceProjectRoot,
@@ -1709,6 +1713,10 @@ export class AutoRAGAgent {
 
 		const lightfindSearchTool =
 			this.lightfindClient !== undefined ? createLightFindSearchTool(this, { versionBadge }) : undefined;
+		const workspaceTreeTool =
+			this.searchPaths.length > 0
+				? createWorkspaceTreeTool({ searchPaths: this.searchPaths, excludePaths: this.excludePaths })
+				: undefined;
 		const finderTagsProvider =
 			process.platform === "darwin" ? (options.finderTagsProvider ?? createFinderTagsClient()) : undefined;
 		const finderTagsTools =
@@ -1756,6 +1764,7 @@ export class AutoRAGAgent {
 			SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME,
 			SEARCH_ALL_DOCUMENTS_TOOL_NAME,
 			LIGHTFIND_SEARCH_TOOL_NAME,
+			WORKSPACE_TREE_TOOL_NAME,
 			SCAN_DUPLICATE_DOCUMENTS_TOOL_NAME,
 			INSPECT_DOCUMENT_VERSIONS_TOOL_NAME,
 			CONVERT_FILES_TOOL_NAME,
@@ -1807,6 +1816,7 @@ export class AutoRAGAgent {
 			manageIndexingTool,
 			manageWombatTool,
 			...(lightfindSearchTool !== undefined ? [lightfindSearchTool] : []),
+			...(workspaceTreeTool !== undefined ? [workspaceTreeTool] : []),
 			...finderTagsTools,
 		];
 		const seenToolNames = new Set<string>();
@@ -3143,20 +3153,34 @@ export class AutoRAGAgent {
 					if (plan.route === "extra") {
 						isolatedRun = true;
 						setThinking(this.finalThinkingLevel);
-						const lightfindHits = await this.prefetchLightFindFileNames(
-							[trimmedQuery],
-							options,
-							planAbort.signal,
-						);
+						const bm25Source = this.minSyncBm25Method?.isReady()
+							? this.minSyncBm25Method
+							: typeof this.minSyncMethod.resolvedTier === "function" &&
+									this.minSyncMethod.resolvedTier() === "bm25-only" &&
+									this.minSyncMethod.isReady()
+								? this.minSyncMethod
+								: undefined;
+						const [lightfindHits, bm25Hint] = await Promise.all([
+							this.prefetchLightFindFileNames([trimmedQuery], options, planAbort.signal),
+							this.searchPaths.length > 0 && bm25Source !== undefined
+								? probeExtraLocalHints({
+										query: trimmedQuery,
+										peekBm25: (q, topK, sig) =>
+											bm25Source.retrieve(q, { topK, ...(sig !== undefined ? { signal: sig } : {}) }),
+										signal: planAbort.signal,
+									})
+								: Promise.resolve(undefined),
+						]);
 						if (this.interactive.userAborted) return;
 						const lightfindSection = formatLightFindPrefetchSection(lightfindHits);
+						const extraLocalSection = [lightfindSection, bm25Hint ?? ""].filter((s) => s.length > 0).join("\n\n");
 						const extraReport = await this.runActionTurn(
 							activeSession,
 							planAbort.signal,
 							{
 								id: "extra",
 								label: "Carrying out the request",
-								prompt: this.buildExtraPrompt(trimmedQuery, lightfindSection),
+								prompt: this.buildExtraPrompt(trimmedQuery, extraLocalSection),
 							},
 							transcript,
 						);
