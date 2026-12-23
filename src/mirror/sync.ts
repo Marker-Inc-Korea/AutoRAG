@@ -17,8 +17,9 @@ import {
 	canonicalPathMapper,
 	isPathInside,
 } from "../filesystem/cloud-placeholder.ts";
-import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
+import { createDirectoryExclusionMatcher, createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
 import { planSourceRoots, type SourceRoot, sourceIdentifier } from "../filesystem/source-paths.ts";
+import { isSystemDirectoryToSkip } from "../filesystem/system-dirs.ts";
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import { MinSyncStageSession } from "../minsync/stage.ts";
 import { createDefaultParserRegistry, type DefaultParserRegistryOptions } from "../parser/defaults.ts";
@@ -514,7 +515,12 @@ async function syncWithRegistry(
 	isolated: IsolatedParseRunner | undefined,
 	isolatedNames: ReadonlySet<string>,
 ): Promise<ParsedMirrorSyncResult> {
-	const listing = await listCurrentFiles(options.searchPaths, supportedExtensionSet(registry), walkLimits(options));
+	const listing = await listCurrentFiles(
+		options.searchPaths,
+		supportedExtensionSet(registry),
+		walkLimits(options),
+		options.userExcludedSourcePaths,
+	);
 	const current = listing.entries;
 	const binaryPath = await resolveMinSyncBinary({ root: options.root, binaryPath: options.minSyncBinaryPath });
 	const previous = await loadMirrorIndexAsync(options.root, { minSyncBinaryPath: binaryPath });
@@ -589,11 +595,15 @@ async function syncWithRegistry(
 	const currentPaths = new Set(current.map((entry) => entry.virtualPath));
 	const pathsByKey = new Map([...currentPaths, ...(previous.known ?? [])].map((path) => [mirrorStageKey(path), path]));
 	const staleCandidates = new Set(
-		Object.keys(previous.entries).filter(
-			(path) =>
-				!currentPaths.has(path) &&
-				!preservedPrefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`)),
-		),
+		Object.keys(previous.entries).filter((path) => {
+			if (currentPaths.has(path)) return false;
+			if (preservedPrefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) return false;
+			const prevEntry = previous.entries[path];
+			if (prevEntry !== undefined && isPathExcluded(prevEntry.sourcePath, options.userExcludedSourcePaths)) {
+				return false;
+			}
+			return true;
+		}),
 	);
 	const indexedCount = Object.keys(previous.entries).length;
 	const maxDeleteRatio = options.maxDeleteRatio ?? DEFAULT_MAX_DELETE_RATIO;
@@ -1273,6 +1283,7 @@ export async function detectMirrorStaleness(options: ParsedMirrorSyncOptions): P
 			effectiveOptions.searchPaths,
 			supportedExtensionSet(registry),
 			walkLimits(effectiveOptions),
+			effectiveOptions.userExcludedSourcePaths,
 		)
 	).entries;
 	if (current.length === 0) return [];
@@ -1425,6 +1436,7 @@ function normalizeExtension(extension: string): string {
 }
 
 const matcherBySet = new WeakMap<ReadonlySet<string>, (path: string) => boolean>();
+const dirMatcherBySet = new WeakMap<ReadonlySet<string>, (path: string) => boolean>();
 
 export function isPathExcluded(sourcePath: string, excluded: ReadonlySet<string> | undefined): boolean {
 	if (excluded === undefined || excluded.size === 0) return false;
@@ -1434,6 +1446,16 @@ export function isPathExcluded(sourcePath: string, excluded: ReadonlySet<string>
 		matcherBySet.set(excluded, matcher);
 	}
 	return matcher(sourcePath);
+}
+
+function isDirectoryExcluded(dirPath: string, excluded: ReadonlySet<string> | undefined): boolean {
+	if (excluded === undefined || excluded.size === 0) return false;
+	let matcher = dirMatcherBySet.get(excluded);
+	if (matcher === undefined) {
+		matcher = createDirectoryExclusionMatcher([...excluded]);
+		dirMatcherBySet.set(excluded, matcher);
+	}
+	return matcher(dirPath);
 }
 
 type SearchRootUnavailableReason = "gone" | "not-a-directory" | "unreadable" | "empty";
@@ -1467,6 +1489,7 @@ interface WalkState {
 	readonly sourceRoot: SourceRoot;
 	readonly supportedExtensions: ReadonlySet<string>;
 	readonly limits: WalkLimits;
+	readonly userExcludedSourcePaths: ReadonlySet<string> | undefined;
 	readonly listing: CurrentFileListing;
 	readonly unreadableDirectories: Set<string>;
 	readonly truncationReasons: Set<string>;
@@ -1520,9 +1543,11 @@ async function listCurrentFiles(
 	searchPaths: readonly string[],
 	supportedExtensions: ReadonlySet<string>,
 	limits: WalkLimits,
+	userExcludedSourcePaths?: ReadonlySet<string>,
 ): Promise<CurrentFileListing> {
 	const listing: CurrentFileListing = { entries: [], diagnostics: [], unreliablePrefixes: [], unavailableRoots: [] };
 	for (const sourceRoot of planSourceRoots(searchPaths)) {
+		if (isDirectoryExcluded(sourceRoot.rootPath, userExcludedSourcePaths)) continue;
 		const reason = await probeSearchRoot(sourceRoot.rootPath);
 		if (reason !== undefined) {
 			listing.unavailableRoots.push({ prefix: sourceRoot.prefix, reason });
@@ -1532,6 +1557,7 @@ async function listCurrentFiles(
 			sourceRoot,
 			supportedExtensions,
 			limits,
+			userExcludedSourcePaths,
 			listing,
 			unreadableDirectories: new Set(),
 			truncationReasons: new Set(),
@@ -1597,6 +1623,8 @@ async function collectFiles(state: WalkState, directory: string, depth: number):
 			if (PRODUCT_ARTIFACT_FILE_NAMES.has(entry.name)) continue;
 			const sourcePath = resolve(directory, entry.name);
 			if (entry.isDirectory()) {
+				if (isSystemDirectoryToSkip(entry.name, sourcePath)) continue;
+				if (isDirectoryExcluded(sourcePath, state.userExcludedSourcePaths)) continue;
 				if (depth + 1 > state.limits.maxDepth) {
 					listing.unreliablePrefixes.push(sourceIdentifier(sourceRoot, sourcePath));
 					warnWalkTruncated(state, "max-depth");
