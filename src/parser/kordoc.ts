@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { parse as kordocParse } from "kordoc";
 import { ParseError } from "./errors.ts";
 import { alignPages, isGfmTableHeader, isGfmTableRow, type PageMode } from "./pages.ts";
 import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
@@ -76,7 +75,16 @@ function toKordocInput(bytes: Uint8Array): Buffer {
 	return Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
+type KordocModule = typeof import("kordoc");
+let kordocPromise: Promise<KordocModule> | undefined;
+
+function loadKordoc(): Promise<KordocModule> {
+	kordocPromise ??= import("kordoc");
+	return kordocPromise;
+}
+
 const defaultParse: KordocParseFn = async (bytes, options) => {
+	const { parse: kordocParse } = await loadKordoc();
 	const result = await kordocParse(toKordocInput(bytes), {
 		plain: true,
 		images: false,

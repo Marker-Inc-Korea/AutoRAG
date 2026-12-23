@@ -1,10 +1,46 @@
+import { createRequire } from "node:module";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { REST, Routes } from "discord.js";
-import installDiscordRemote from "pi-discord-remote";
-import { loadConfig } from "pi-discord-remote/dist/config.js";
-import { splitMessage } from "pi-discord-remote/dist/helpers.js";
+import type { REST as DiscordRest } from "discord.js";
 import type { Revision } from "./answer-revision.ts";
 import { REVISE_ANSWER_TOOL_NAME, type ReviseAnswerDetails } from "./revise-answer-tool.ts";
+
+interface DiscordRemoteDeps {
+	readonly REST: typeof import("discord.js").REST;
+	readonly Routes: typeof import("discord.js").Routes;
+	readonly installDiscordRemote: (pi: ExtensionAPI) => void;
+	readonly loadConfig: () => Promise<{ readonly token: string } | null>;
+	readonly splitMessage: (text: string) => readonly string[];
+}
+
+let cachedDiscordRemoteDeps: DiscordRemoteDeps | undefined;
+
+function loadDiscordRemoteDeps(): DiscordRemoteDeps {
+	if (cachedDiscordRemoteDeps === undefined) {
+		const req = createRequire(import.meta.url);
+		const discord = req("discord.js") as typeof import("discord.js");
+		const remoteMod = req("pi-discord-remote") as
+			| { readonly default?: (pi: ExtensionAPI) => void }
+			| ((pi: ExtensionAPI) => void);
+		const installDiscordRemote = typeof remoteMod === "function" ? remoteMod : remoteMod.default;
+		if (typeof installDiscordRemote !== "function") {
+			throw new Error("pi-discord-remote default export is unavailable");
+		}
+		const { loadConfig } = req("pi-discord-remote/dist/config.js") as {
+			readonly loadConfig: () => Promise<{ readonly token: string } | null>;
+		};
+		const { splitMessage } = req("pi-discord-remote/dist/helpers.js") as {
+			readonly splitMessage: (text: string) => readonly string[];
+		};
+		cachedDiscordRemoteDeps = {
+			REST: discord.REST,
+			Routes: discord.Routes,
+			installDiscordRemote,
+			loadConfig,
+			splitMessage,
+		};
+	}
+	return cachedDiscordRemoteDeps;
+}
 
 export const DISCORD_REMOTE_TOOL_NAMES = ["discord_ask_user_question", "discord_send_image"] as const;
 
@@ -24,12 +60,13 @@ type CommandHandler = (args: string, ctx: ExtensionCommandContext) => Promise<vo
 
 export function createDiscordRemoteExtension(hooks: DiscordRemoteHooks): ExtensionFactory {
 	return (pi) => {
+		const { REST, Routes, installDiscordRemote, loadConfig, splitMessage } = loadDiscordRemoteDeps();
 		let command: CommandHandler | undefined;
 		let heldAgentEnd: (() => unknown) | undefined;
 		let channelId: string | undefined;
 		let discordRun = false;
 		let phaseTexts: string[] = [];
-		let rest: REST | undefined;
+		let rest: DiscordRest | undefined;
 		const postEarlierPhase = async (text: string, notify: (message: string) => void): Promise<void> => {
 			try {
 				const config = await loadConfig();
