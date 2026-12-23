@@ -63,16 +63,6 @@ const slack: CrawlerDescriptor = {
 	],
 	channelIdExpression: "m.channel_id",
 	channelNameExpression: "c.name",
-	resolveChannelFilter: (db, channelIds, channelNames) => {
-		const threadParents = loadDiscordThreadParents(db, "crawler.");
-		return {
-			channelIds:
-				channelIds.length === 0 && channelNames.length === 0
-					? []
-					: [...expandDiscordAllowedChannelIds(threadParents, channelIds, channelNames)],
-			enrichMetadata: (metadata) => enrichDiscordThreadMetadata(metadata, threadParents),
-		};
-	},
 	hierarchy: (metadata) => [
 		"workspaces",
 		str(metadata.workspaceId) ?? "unknown",

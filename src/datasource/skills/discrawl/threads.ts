@@ -1,5 +1,5 @@
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { pathToFileURL } from "node:url";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { openReadOnlySqlite } from "../../grep.ts";
 
 export interface DiscordThreadParent {
 	readonly parentId: string;
@@ -109,15 +109,15 @@ export function loadDiscordThreadParents(
 }
 
 export function loadDiscordThreadParentsFromFile(dbPath: string): ReadonlyMap<string, DiscordThreadParent> {
-	let db: DatabaseSync | undefined;
+	const db = openReadOnlySqlite(dbPath);
+	if (db === undefined) return new Map();
 	try {
-		db = new DatabaseSync(`${pathToFileURL(dbPath).href}?mode=ro`);
 		return loadDiscordThreadParents(db);
 	} catch {
 		return new Map();
 	} finally {
 		try {
-			db?.close();
+			db.close();
 		} catch {}
 	}
 }
