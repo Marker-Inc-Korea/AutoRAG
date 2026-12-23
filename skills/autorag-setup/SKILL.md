@@ -499,8 +499,8 @@ For `wombat`, prefer the `manage_wombat` tool to inspect detected coding agents 
 Tokens are environment-variable names, not raw secrets. CLI-backed connectors
 keep authentication in their external tool configuration.
 
-Mailcrawl must be installed separately (`@nomadamas/mailcrawl@0.3.0` or newer)
-and configured through its own Himalaya account (or `source: "files"` with `paths` for `.eml`/`.mbox` archives on disk without Himalaya). AutoRAG runs its local `sync`
+Mailcrawl must be installed separately (`@nomadamas/mailcrawl@0.3.7` or newer; `0.3.0+` minimum)
+and configured through its own Himalaya account, a read-only local desktop client (`source`: `"apple-mail"`, `"thunderbird"` incl. Maildir/Betterbird, `"mailspring"`, `"em-client"`, `"spark"`, or `"auto"`), or `source: "files"` with `paths` for `.eml`/`.emlx`/`.mbox`/Maildir archives on disk without Himalaya. AutoRAG runs its local `sync`
 and `index` lifecycle, then uses the mailcrawl CLI for BM25, semantic, or
 hybrid search. Do not use 0.1.3 or earlier: a no-op sync followed by `index`
 fails with `text array must be non-empty`. 0.3.0 embeds through the same
