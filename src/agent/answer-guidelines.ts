@@ -19,7 +19,7 @@ export const ANSWER_UNCERTAINTY_RULE =
 	"**Uncertainty last**: if anything remains uncertain or incomplete, state it in one short final line without hedging the conclusion.";
 
 export const ANSWER_UNCONFIRMED_FAST_RULE =
-	"**Unconfirmed (fast pass)**: if the evidence does not confirm the answer yet, reply with one short line stating it is not confirmed yet and you are searching further (no bullets, citations, or unrelated hits). If partly confirmed, answer the confirmed part and note on the last line what is still being searched.";
+	"**Unconfirmed (fast pass)**: if the question asks about the user's own files, records, or specific documents and the evidence does not confirm the answer yet, reply with one short line stating it is not confirmed yet and you are searching further (no bullets, citations, or unrelated hits). If partly confirmed, answer the confirmed part and note on the last line what is still being searched. If it is a general-knowledge question and the retrieved snippets are empty or unrelated, ignore them and answer directly from general knowledge without citing them.";
 
 export const ANSWER_CITATION_RULE =
 	"**Citations**: cite supporting evidence at the end of the sentence using exact tool-printed ids (`[e3]`, `[e3][e7]`, or `[file:<absolute path>]` for local files opened with `bash`); never invent ids or type citation numbers/paths yourself. Evidence ids stay valid across the entire conversation. When stating a line, page, or section location, copy it strictly from the measured location note printed beside the result — never count or infer lines/pages yourself.";
