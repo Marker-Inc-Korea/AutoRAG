@@ -1,6 +1,6 @@
 {
   "name": "@autorag/librarian",
-  "version": "2.18.2",
+  "version": "2.18.3",
   "description": "Local RAG & librarian agent that overfits retrieval to your files, mail, and chats via on-device small-model fine-tuning (LTR + Query-LoRA)",
   "license": "Apache-2.0",
   "repository": {
