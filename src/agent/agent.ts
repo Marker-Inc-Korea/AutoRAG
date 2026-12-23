@@ -1605,10 +1605,12 @@ export class AutoRAGAgent {
 
 		const versionBadge = (sourcePath: string): string => this.versionBadgeFor(sourcePath);
 		const localIndexReadiness = () =>
-			inspectLocalIndexReadiness(
-				this.workspaceProjectRoot,
-				options.minSync?.workspacePath ?? minSyncWorkspaceRoot(this.workspaceProjectRoot),
-			);
+			this.minSyncMethod instanceof MinSyncVectorMethod
+				? inspectLocalIndexReadiness(
+						this.workspaceProjectRoot,
+						options.minSync?.workspacePath ?? minSyncWorkspaceRoot(this.workspaceProjectRoot),
+					)
+				: "ready";
 		const searchMinSyncTool = createSearchMinSyncDocumentsTool(
 			() => {
 				const baseMethod = this.remoteFilteredRetrievalMethod(this.minSyncMethod);
