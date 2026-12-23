@@ -34,6 +34,8 @@ const DEFAULT_BINARY = "wombat";
 const DEFAULT_SEARCH_TIMEOUT_MS = 60_000;
 const DEFAULT_INDEX_TIMEOUT_MS = DEFAULT_CONNECTOR_SYNC_TIMEOUT_MS;
 const DEFAULT_MAX_BUFFER_BYTES = 8 * 1_048_576;
+const DEFAULT_BUSY_RETRY_DELAYS_MS: readonly number[] = [200, 500, 1_000];
+const SQLITE_BUSY_PATTERN = /database is locked|Error code 5\b|SQLITE_BUSY/iu;
 const SAFE_ENV_KEYS: Readonly<Record<string, true>> = {
 	HOME: true,
 	USERPROFILE: true,
@@ -300,15 +302,46 @@ export class WombatClient implements WombatSyncClient {
 			...(this.options.includeSubagents === true ? ["--include-subagents"] : []),
 			...(this.options.includeEphemeral === true ? ["--include-ephemeral"] : []),
 		];
-		return spawnWombat(
-			this.options.binaryPath ?? DEFAULT_BINARY,
-			[...globals, ...args],
-			env,
-			maxBufferBytes === undefined ? this.options : { ...this.options, maxBufferBytes },
-			signal,
-			timeoutMs,
-		);
+		const binary = this.options.binaryPath ?? DEFAULT_BINARY;
+		const fullArgs = [...globals, ...args];
+		const runOptions = maxBufferBytes === undefined ? this.options : { ...this.options, maxBufferBytes };
+		const retryDelays = this.options.busyRetryDelaysMs ?? DEFAULT_BUSY_RETRY_DELAYS_MS;
+		const deadline = Date.now() + timeoutMs;
+		for (let attempt = 0; ; attempt += 1) {
+			const remainingMs = Math.max(1, deadline - Date.now());
+			const result = await spawnWombat(binary, fullArgs, env, runOptions, signal, remainingMs);
+			const delayMs = retryDelays[attempt];
+			if (delayMs === undefined || !isSqliteBusyFailure(result) || signal?.aborted === true) {
+				return result;
+			}
+			const leftMs = deadline - Date.now();
+			if (leftMs <= 0) return result;
+			const waited = await sleepAbortable(Math.min(delayMs, leftMs), signal);
+			if (!waited) {
+				return { ok: false, reason: "aborted", stdout: result.stdout, stderr: result.stderr, code: null };
+			}
+		}
 	}
+}
+
+function isSqliteBusyFailure(result: ProcessResult): boolean {
+	return !result.ok && result.reason === "nonzero-exit" && SQLITE_BUSY_PATTERN.test(result.stderr);
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal | undefined): Promise<boolean> {
+	if (signal?.aborted === true) return Promise.resolve(false);
+	if (ms <= 0) return Promise.resolve(true);
+	return new Promise((resolve) => {
+		const onAbort = (): void => {
+			clearTimeout(timer);
+			resolve(false);
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve(true);
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
 }
 
 function spawnWombat(
