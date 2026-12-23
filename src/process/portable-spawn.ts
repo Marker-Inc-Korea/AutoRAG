@@ -1,59 +1,143 @@
-import { closeSync, existsSync, openSync, readSync } from "node:fs";
-import { extname } from "node:path";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { extname, join } from "node:path";
+import { getEnvEntry } from "./controlled-env.ts";
 
 const NODE_SCRIPT_EXTENSIONS = new Set([".cjs", ".js", ".mjs"]);
 const POWERSHELL_SCRIPT_EXTENSION = ".ps1";
-const WINDOWS_EXECUTABLE_EXTENSIONS = new Set([".bat", ".cmd", ".com", ".exe"]);
+const WINDOWS_DIRECT_EXECUTABLE_EXTENSIONS = new Set([".com", ".exe"]);
+const WINDOWS_BATCH_EXTENSIONS = new Set([".bat", ".cmd"]);
+const DEFAULT_WINDOWS_PATHEXT = ".COM;.EXE;.BAT;.CMD";
 const SHEBANG_PEEK_BYTES = 128;
 
 export interface PortableSpawnCommand {
 	readonly command: string;
 	readonly args: readonly string[];
+	readonly windowsVerbatimArguments?: boolean;
 }
 
 export function portableSpawnCommand(
 	command: string,
 	args: readonly string[],
 	platform: NodeJS.Platform = process.platform,
+	env?: NodeJS.ProcessEnv,
 ): PortableSpawnCommand {
-	if (platform !== "win32" || !existsSync(command)) return { command, args };
+	if (platform !== "win32") return { command, args };
 
-	const extension = extname(command).toLowerCase();
-	if (WINDOWS_EXECUTABLE_EXTENSIONS.has(extension)) return { command, args };
+	const resolved = resolveWindowsCommand(command, env);
+	const extension = extname(resolved).toLowerCase();
+	if (WINDOWS_BATCH_EXTENSIONS.has(extension)) {
+		const commandLine = [escapeCmdCommand(resolved), ...args.map(escapeCmdArg)].join(" ");
+		return {
+			command: resolveComSpec(env, platform),
+			args: ["/d", "/s", "/c", `"${commandLine}"`],
+			windowsVerbatimArguments: true,
+		};
+	}
+
+	if (!isRegularFile(resolved)) return { command: resolved, args };
+	if (WINDOWS_DIRECT_EXECUTABLE_EXTENSIONS.has(extension)) return { command: resolved, args };
 
 	if (extension === POWERSHELL_SCRIPT_EXTENSION) {
 		return {
 			command: "powershell.exe",
-			args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", command, ...args],
+			args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", resolved, ...args],
 		};
 	}
 
 	if (NODE_SCRIPT_EXTENSIONS.has(extension)) {
 		if (process.versions.bun) {
-			return { command: process.execPath, args: ["run", command, "--", ...args] };
+			return { command: process.execPath, args: ["run", resolved, "--", ...args] };
 		}
-		return { command: process.execPath, args: [command, ...args] };
+		return { command: process.execPath, args: [resolved, ...args] };
 	}
 
-	const shebang = readShebangLine(command);
-	if (shebang === null) return { command, args };
+	const shebang = readShebangLine(resolved);
+	if (shebang === null) return { command: resolved, args };
 
 	if (shebang.includes("node")) {
 		if (extension.length === 0) {
 			return {
 				command: process.versions.bun ? "node.exe" : process.execPath,
-				args: [command, ...args],
+				args: [resolved, ...args],
 			};
 		}
 		if (process.versions.bun) {
-			return { command: process.execPath, args: ["run", command, "--", ...args] };
+			return { command: process.execPath, args: ["run", resolved, "--", ...args] };
 		}
-		return { command: process.execPath, args: [command, ...args] };
+		return { command: process.execPath, args: [resolved, ...args] };
 	}
 	if (extension.length === 0 && (shebang.includes("/bin/sh") || shebang.includes("/usr/bin/env sh"))) {
-		return { command: "bash", args: [command, ...args] };
+		return { command: "bash", args: [resolved, ...args] };
 	}
-	return { command, args };
+	return { command: resolved, args };
+}
+
+function resolveWindowsCommand(command: string, env: NodeJS.ProcessEnv | undefined): string {
+	if (isRegularFile(command)) return command;
+	if (command.includes("/") || command.includes("\\") || env === undefined) return command;
+	const pathValue = getEnvEntry(env, "PATH", "win32");
+	if (pathValue === undefined || pathValue.length === 0) return command;
+	const pathExtValue = getEnvEntry(env, "PATHEXT", "win32") || DEFAULT_WINDOWS_PATHEXT;
+	const extensions = pathExtValue
+		.split(";")
+		.map((entry) => entry.trim())
+		.filter((entry) => entry.length > 0);
+	const hasExtension = extname(command).length > 0;
+	for (const rawDir of pathValue.split(";")) {
+		const dir = stripOuterQuotes(rawDir.trim());
+		if (dir.length === 0) continue;
+		if (hasExtension) {
+			const candidate = join(dir, command);
+			if (isRegularFile(candidate)) return candidate;
+			continue;
+		}
+		for (const ext of extensions) {
+			const lower = ext.toLowerCase();
+			const lowerCandidate = join(dir, `${command}${lower}`);
+			if (isRegularFile(lowerCandidate)) return lowerCandidate;
+			if (lower !== ext) {
+				const candidate = join(dir, `${command}${ext}`);
+				if (isRegularFile(candidate)) return candidate;
+			}
+		}
+		const bare = join(dir, command);
+		if (isRegularFile(bare)) return bare;
+	}
+	return command;
+}
+
+function resolveComSpec(env: NodeJS.ProcessEnv | undefined, platform: NodeJS.Platform): string {
+	const fromEnv = env === undefined ? undefined : getEnvEntry(env, "ComSpec", "win32");
+	if (fromEnv !== undefined && fromEnv.length > 0) return fromEnv;
+	if (platform === process.platform) {
+		const fromProcess = getEnvEntry(process.env, "ComSpec", "win32");
+		if (fromProcess !== undefined && fromProcess.length > 0) return fromProcess;
+	}
+	return "cmd.exe";
+}
+
+function escapeCmdCommand(command: string): string {
+	return command.replace(/([()\][%!^"`<>&|;, *?])/gu, "^$1");
+}
+
+function escapeCmdArg(arg: string): string {
+	let value = arg.replace(/(\\*)"/gu, '$1$1\\"');
+	value = value.replace(/(\\*)$/u, "$1$1");
+	value = `"${value}"`;
+	value = value.replace(/([()\][%!^"`<>&|;, *?])/gu, "^$1");
+	return value;
+}
+
+function stripOuterQuotes(value: string): string {
+	return value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
+}
+
+function isRegularFile(path: string): boolean {
+	try {
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
 }
 
 function readShebangLine(path: string): string | null {

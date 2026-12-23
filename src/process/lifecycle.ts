@@ -32,7 +32,11 @@ function installHostCleanup(): void {
 			killLiveChildren();
 			if (process.listenerCount(signal) === 1) {
 				removeHostCleanup();
-				process.kill(process.pid, signal);
+				if (process.platform === "win32") {
+					process.exit(signal === "SIGINT" ? 130 : 143);
+				} else {
+					process.kill(process.pid, signal);
+				}
 			}
 		};
 		hostSignalHandlers.set(signal, handler);

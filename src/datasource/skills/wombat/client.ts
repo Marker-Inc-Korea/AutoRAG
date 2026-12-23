@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
+import { buildControlledEnv, getEnvEntry } from "../../../process/controlled-env.ts";
 import { portableSpawnCommand } from "../../../process/portable-spawn.ts";
 import { TREE_KILL_GRACE_MS, terminateProcessTree } from "../../../process/terminate-tree.ts";
 import { boundDiagnosticText } from "../../connector.ts";
-import { DEFAULT_CONNECTOR_SYNC_TIMEOUT_MS } from "../../connector-timeouts.ts";
 import type {
 	WombatAgentsResult,
 	WombatDoctorResult,
@@ -32,46 +32,34 @@ type BoundedOutput = {
 
 const DEFAULT_BINARY = "wombat";
 const DEFAULT_SEARCH_TIMEOUT_MS = 60_000;
-const DEFAULT_INDEX_TIMEOUT_MS = DEFAULT_CONNECTOR_SYNC_TIMEOUT_MS;
 const DEFAULT_MAX_BUFFER_BYTES = 8 * 1_048_576;
 const DEFAULT_BUSY_RETRY_DELAYS_MS: readonly number[] = [200, 500, 1_000];
 const SQLITE_BUSY_PATTERN = /database is locked|Error code 5\b|SQLITE_BUSY/iu;
-const SAFE_ENV_KEYS: Readonly<Record<string, true>> = {
-	HOME: true,
-	USERPROFILE: true,
-	LANG: true,
-	LC_ALL: true,
-	PATH: true,
-	TMPDIR: true,
-	TMP: true,
-	TEMP: true,
-	NO_COLOR: true,
-};
-const SAFE_WOMBAT_ENV_KEYS: Readonly<Record<string, true>> = {
-	WOMBAT_DATA_DIR: true,
-	WOMBAT_CONFIG: true,
-	WOMBAT_MINSYNC_BIN: true,
-	WOMBAT_EMBEDDER: true,
-	WOMBAT_CHUNKER: true,
-	CODEX_HOME: true,
-	CLAUDE_CONFIG_DIR: true,
-	XDG_DATA_HOME: true,
-	HERMES_HOME: true,
-	GEMINI_CLI_HOME: true,
-	QWEN_HOME: true,
-	COPILOT_HOME: true,
-	CONTINUE_GLOBAL_DIR: true,
-	CODEBUDDY_CONFIG_DIR: true,
-	VIBE_HOME: true,
-	GOOSE_PATH_ROOT: true,
-	FACTORY_HOME: true,
-	KIRO_HOME: true,
-	ANTIGRAVITY_HOME: true,
-	HF_HOME: true,
-	HF_ENDPOINT: true,
-	INL_CACHE_DIR: true,
-	MINSYNC_SERVER: true,
-};
+const SAFE_WOMBAT_ENV_KEYS: readonly string[] = [
+	"WOMBAT_DATA_DIR",
+	"WOMBAT_CONFIG",
+	"WOMBAT_MINSYNC_BIN",
+	"WOMBAT_EMBEDDER",
+	"WOMBAT_CHUNKER",
+	"CODEX_HOME",
+	"CLAUDE_CONFIG_DIR",
+	"XDG_DATA_HOME",
+	"HERMES_HOME",
+	"GEMINI_CLI_HOME",
+	"QWEN_HOME",
+	"COPILOT_HOME",
+	"CONTINUE_GLOBAL_DIR",
+	"CODEBUDDY_CONFIG_DIR",
+	"VIBE_HOME",
+	"GOOSE_PATH_ROOT",
+	"FACTORY_HOME",
+	"KIRO_HOME",
+	"ANTIGRAVITY_HOME",
+	"HF_HOME",
+	"HF_ENDPOINT",
+	"INL_CACHE_DIR",
+	"MINSYNC_SERVER",
+];
 const REMOTE_EMBEDDER_PREFIXES = ["openai:", "tei:"];
 
 const AGENT_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
@@ -125,12 +113,7 @@ export class WombatClient implements WombatSyncClient {
 	async sync(signal?: AbortSignal): Promise<WombatSyncResult> {
 		const args = ["sync", "--index", "--json"];
 		for (const agent of this.options.agents ?? []) args.push("--agent", agent);
-		const result = await this.run(
-			args,
-			signal,
-			this.options.indexTimeoutMs ?? this.options.timeoutMs ?? DEFAULT_INDEX_TIMEOUT_MS,
-			true,
-		);
+		const result = await this.run(args, signal, this.options.indexTimeoutMs ?? this.options.timeoutMs, true);
 		if (!result.ok) return failure(result);
 		const parsed = parseObject(result.stdout);
 		if (parsed === undefined || number(parsed, "total_sessions") === undefined) {
@@ -257,20 +240,15 @@ export class WombatClient implements WombatSyncClient {
 	private async run(
 		args: readonly string[],
 		signal: AbortSignal | undefined,
-		timeoutMs: number,
+		timeoutMs: number | undefined,
 		install = false,
 		maxBufferBytes?: number,
 	): Promise<ProcessResult> {
-		const env: NodeJS.ProcessEnv = {};
-		for (const [key, value] of Object.entries(process.env)) {
-			if (value !== undefined && (Object.hasOwn(SAFE_ENV_KEYS, key) || Object.hasOwn(SAFE_WOMBAT_ENV_KEYS, key)))
-				env[key] = value;
-		}
-		for (const [key, value] of Object.entries(this.options.env ?? {})) {
-			if (value === undefined) delete env[key];
-			else if (Object.hasOwn(SAFE_ENV_KEYS, key) || Object.hasOwn(SAFE_WOMBAT_ENV_KEYS, key)) env[key] = value;
-		}
-		for (const embedder of [env.WOMBAT_EMBEDDER, this.options.embedder]) {
+		const env = buildControlledEnv({
+			configuredEnv: this.options.env,
+			extraAllowedKeys: SAFE_WOMBAT_ENV_KEYS,
+		});
+		for (const embedder of [getEnvEntry(env, "WOMBAT_EMBEDDER"), this.options.embedder]) {
 			if (embedder !== undefined && REMOTE_EMBEDDER_PREFIXES.some((prefix) => embedder.startsWith(prefix))) {
 				return { ok: false, reason: "remote-embedding-rejected", stdout: "", stderr: "", code: null };
 			}
@@ -306,17 +284,17 @@ export class WombatClient implements WombatSyncClient {
 		const fullArgs = [...globals, ...args];
 		const runOptions = maxBufferBytes === undefined ? this.options : { ...this.options, maxBufferBytes };
 		const retryDelays = this.options.busyRetryDelaysMs ?? DEFAULT_BUSY_RETRY_DELAYS_MS;
-		const deadline = Date.now() + timeoutMs;
+		const deadline = timeoutMs !== undefined && timeoutMs > 0 ? Date.now() + timeoutMs : undefined;
 		for (let attempt = 0; ; attempt += 1) {
-			const remainingMs = Math.max(1, deadline - Date.now());
+			const remainingMs = deadline === undefined ? undefined : Math.max(1, deadline - Date.now());
 			const result = await spawnWombat(binary, fullArgs, env, runOptions, signal, remainingMs);
 			const delayMs = retryDelays[attempt];
 			if (delayMs === undefined || !isSqliteBusyFailure(result) || signal?.aborted === true) {
 				return result;
 			}
-			const leftMs = deadline - Date.now();
-			if (leftMs <= 0) return result;
-			const waited = await sleepAbortable(Math.min(delayMs, leftMs), signal);
+			const waitMs = deadline === undefined ? delayMs : Math.min(delayMs, deadline - Date.now());
+			if (waitMs <= 0) return result;
+			const waited = await sleepAbortable(waitMs, signal);
 			if (!waited) {
 				return { ok: false, reason: "aborted", stdout: result.stdout, stderr: result.stderr, code: null };
 			}
@@ -350,13 +328,15 @@ function spawnWombat(
 	env: NodeJS.ProcessEnv,
 	options: WombatOptions,
 	signal: AbortSignal | undefined,
-	timeoutMs: number,
+	timeoutMs: number | undefined,
 ): Promise<ProcessResult> {
 	return new Promise((resolveResult) => {
-		const portable = portableSpawnCommand(binary, args);
+		const portable = portableSpawnCommand(binary, args, process.platform, env);
 		const child = spawn(portable.command, portable.args, {
 			env,
+			...(portable.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
 			detached: process.platform !== "win32",
+			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		let stdout: BoundedOutput = { text: "", bytes: 0, exceeded: false },
@@ -368,7 +348,7 @@ function spawnWombat(
 		const finish = (code: number | null): void => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timer);
+			if (timer !== undefined) clearTimeout(timer);
 			clearTimeout(pipeGuard);
 			signal?.removeEventListener("abort", abort);
 			resolveResult({
@@ -379,10 +359,13 @@ function spawnWombat(
 				code,
 			});
 		};
-		const timer = setTimeout(() => {
-			reason = "timeout";
-			terminateProcessTree(child, "SIGKILL");
-		}, timeoutMs);
+		const timer =
+			timeoutMs !== undefined && timeoutMs > 0
+				? setTimeout(() => {
+						reason = "timeout";
+						terminateProcessTree(child, "SIGKILL");
+					}, timeoutMs)
+				: undefined;
 		const abort = () => {
 			reason ??= "aborted";
 			terminateProcessTree(child, "SIGKILL");
@@ -408,7 +391,7 @@ function spawnWombat(
 		child.on("error", (error: NodeJS.ErrnoException) => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timer);
+			if (timer !== undefined) clearTimeout(timer);
 			clearTimeout(pipeGuard);
 			signal?.removeEventListener("abort", abort);
 			resolveResult({
