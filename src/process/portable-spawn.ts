@@ -121,11 +121,27 @@ function escapeCmdCommand(command: string): string {
 }
 
 function escapeCmdArg(arg: string): string {
-	let value = arg.replace(/(\\*)"/gu, '$1$1\\"');
-	value = value.replace(/(\\*)$/u, "$1$1");
-	value = `"${value}"`;
-	value = value.replace(/([()\][%!^"`<>&|;, *?])/gu, "^$1");
-	return value;
+	let out = '"';
+	let backslashes = 0;
+	for (const ch of arg) {
+		if (ch === "\\") {
+			backslashes += 1;
+			continue;
+		}
+		if (ch === '"') {
+			out += `${"\\".repeat(backslashes * 2 + 1)}"`;
+			backslashes = 0;
+			continue;
+		}
+		if (backslashes > 0) {
+			out += "\\".repeat(backslashes);
+			backslashes = 0;
+		}
+		out += ch;
+	}
+	if (backslashes > 0) out += "\\".repeat(backslashes * 2);
+	out += '"';
+	return out.replace(/([()\][%!^"`<>&|;, *?])/gu, "^$1");
 }
 
 function stripOuterQuotes(value: string): string {
