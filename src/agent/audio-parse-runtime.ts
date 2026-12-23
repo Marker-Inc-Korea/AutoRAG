@@ -7,9 +7,11 @@ import {
 	audioTranscriptionProviderSpec,
 	createHttpAudioTranscriber,
 	createLocalInlAudioTranscriber,
+	DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC,
 	DEFAULT_LOCAL_AUDIO_CONCURRENCY,
 	DEFAULT_LOCAL_AUDIO_MAX_CHUNK_SEC,
 	DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
+	GOOGLE_STT_MODEL_ID,
 	LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
 } from "../parser/audio-transcribe.ts";
 
@@ -135,12 +137,23 @@ export function resolveAudioParserOptions(params: {
 		sendZdr,
 	});
 
+	const vad: AudioVadOptions | undefined =
+		model === GOOGLE_STT_MODEL_ID
+			? {
+					...cfg.vad,
+					maxChunkSec: Math.min(
+						cfg.vad?.maxChunkSec ?? DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC,
+						DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC,
+					),
+				}
+			: cfg.vad;
+
 	return {
 		transcriber,
 		model,
 		...(cfg.language !== undefined ? { language: cfg.language } : {}),
 		...(cfg.includeVideo !== undefined ? { includeVideo: cfg.includeVideo } : {}),
-		...(cfg.vad !== undefined ? { vad: cfg.vad } : {}),
+		...(vad !== undefined ? { vad } : {}),
 		...(cfg.concurrency !== undefined ? { concurrency: cfg.concurrency } : {}),
 		...(cfg.maxDurationSec !== undefined ? { maxDurationSec: cfg.maxDurationSec } : {}),
 		env,

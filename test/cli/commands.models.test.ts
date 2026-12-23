@@ -221,7 +221,9 @@ describe("models commands", () => {
 			const parsed = JSON.parse(stdout[0]) as { type: string; models: { provider: string; id: string }[] };
 			expect(parsed.type).toBe("decision");
 			const ids = parsed.models.map((model) => `${model.provider}/${model.id}`);
-			expect(ids).toEqual(expect.arrayContaining(["openai/gpt-6-luna", "bivia/dec-1", "dazzi/jev-1.13"]));
+			expect(ids).toEqual(
+				expect.arrayContaining(["openai/gpt-6-luna", "bivia/dec-1", "dazzi/~typesafe/jev-latest"]),
+			);
 			// pi's catalog re-versions these on every bump, so match the model family, not a version.
 			for (const family of [
 				/^openrouter\/.*typesafe\/jev/u,
@@ -289,7 +291,7 @@ describe("models commands", () => {
 			const offline = context(["list"], { decision: true, provider: "dazzi", json: true });
 			expect(await runModels(offline.ctx)).toBe(0);
 			expect(JSON.parse(offline.stdout[0] ?? "{}").models.map((model: { id: string }) => model.id)).toEqual([
-				"jev-1.13",
+				"~typesafe/jev-latest",
 			]);
 		} finally {
 			vi.unstubAllEnvs();

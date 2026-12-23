@@ -299,7 +299,7 @@ describe("visual page 3-way decision gate (vlm / ocr / plain)", () => {
 		expect(DEFAULT_VISUAL_GATE_THRESHOLD).toBe(0.6);
 		expect(VISION_DECISION_PROVIDER_DEFAULT_MODELS[BIVIA_PROVIDER_ID]).toBe(BIVIA_DEFAULT_MODEL);
 		expect(VISION_DECISION_PROVIDER_DEFAULT_MODELS.openrouter).toBe("typesafe/jev-1.13");
-		expect(VISION_DECISION_PROVIDER_DEFAULT_MODELS.dazzi).toBe("jev-1.13");
+		expect(VISION_DECISION_PROVIDER_DEFAULT_MODELS.dazzi).toBe("~typesafe/jev-latest");
 		expect(isVisionDecisionModel(fakeClassifierModel("bivia", "dec-1", ["text", "image"]))).toBe(true);
 		expect(isVisionDecisionModel(fakeClassifierModel("opencode", "jev-1.13", ["text"]))).toBe(false);
 
