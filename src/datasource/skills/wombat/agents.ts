@@ -44,6 +44,11 @@ export const WOMBAT_AGENT_SPECS: readonly WombatAgentSpec[] = [
 		label: "Antigravity",
 		aliases: ["antigravity", "agy", "google-antigravity", "antigravity-cli", "antigravity_cli"],
 	},
+	{
+		id: "dazzi",
+		label: "Dazzi",
+		aliases: ["dazzi", "dazzi-app", "dazzi_app", "autorag"],
+	},
 ];
 
 export const WOMBAT_AGENTS: readonly string[] = WOMBAT_AGENT_SPECS.map((spec) => spec.id);
@@ -87,6 +92,7 @@ function nonEmptyEnv(env: NodeJS.ProcessEnv, key: string): string | undefined {
 export function defaultWombatAgentCandidatePaths(
 	agentId: string,
 	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
 ): readonly string[] {
 	const home = resolveUserHome(env);
 	const xdgData = nonEmptyEnv(env, "XDG_DATA_HOME");
@@ -144,6 +150,23 @@ export function defaultWombatAgentCandidatePaths(
 			if (explicit !== undefined) return [explicit];
 			return [join(home, ".gemini", "antigravity"), join(home, ".gemini", "antigravity-cli")];
 		}
+		case "dazzi": {
+			const explicitSessions = nonEmptyEnv(env, "DAZZI_SESSIONS_DIR");
+			if (explicitSessions !== undefined) return [explicitSessions];
+			const explicitHome = nonEmptyEnv(env, "DAZZI_HOME");
+			if (explicitHome !== undefined) return [explicitHome];
+			const base =
+				platform === "darwin"
+					? join(home, "Library", "Application Support")
+					: platform === "win32"
+						? (nonEmptyEnv(env, "APPDATA") ?? join(home, "AppData", "Roaming"))
+						: (nonEmptyEnv(env, "XDG_CONFIG_HOME") ?? join(home, ".config"));
+			return [
+				join(base, "@autorag", "app", "chat-sessions"),
+				join(base, "Dazzi", "chat-sessions"),
+				join(base, "Dazzi Preview", "chat-sessions"),
+			];
+		}
 		default:
 			return [];
 	}
@@ -152,9 +175,10 @@ export function defaultWombatAgentCandidatePaths(
 export function detectLocalWombatAgents(
 	env: NodeJS.ProcessEnv = process.env,
 	pathExists: (path: string) => boolean = existsSync,
+	platform: NodeJS.Platform = process.platform,
 ): readonly WombatDetectedAgent[] {
 	return WOMBAT_AGENT_SPECS.map((spec) => {
-		const detectedPaths = defaultWombatAgentCandidatePaths(spec.id, env).filter((candidate) => {
+		const detectedPaths = defaultWombatAgentCandidatePaths(spec.id, env, platform).filter((candidate) => {
 			try {
 				return pathExists(candidate);
 			} catch {
