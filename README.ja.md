@@ -27,9 +27,9 @@
 
 <p align="center">
   <a href="#overview">概要</a> &nbsp;·&nbsp;
-  <a href="#corpus-overfitting">自己適応 RAG (LTR・Query-LoRA)</a> &nbsp;·&nbsp;
-  <a href="#quick-start">クイックスタート</a> &nbsp;·&nbsp;
+  <a href="#corpus-overfitting">自己適応 RAG</a> &nbsp;·&nbsp;
   <a href="#finetuning-benchmark">ベンチマーク</a> &nbsp;·&nbsp;
+  <a href="#quick-start">クイックスタート</a> &nbsp;·&nbsp;
   <a href="#why-autorag">AutoRAG を選ぶ理由</a> &nbsp;·&nbsp;
   <a href="#under-the-hood">仕組み</a> &nbsp;·&nbsp;
   <a href="#desktop-app-dazzi">デスクトップアプリ (Dazzi)</a> &nbsp;·&nbsp;
@@ -43,12 +43,7 @@
 
 一般的なローカル検索ツールや「セカンドブレイン」アプリは、誰の PC でも同じ固定の汎用埋め込みと手動調整のランキング式を使うだけで、日々の使い方から学習することはありません。一方、コーディングエージェントは PDF・Office 資料・音声フォルダを `ls` や `grep` で総当たりして時間とトークンを浪費しがちです。
 
-**AutoRAG は、手元の文書とクエリに検索を意図的に「過学習（overfit）」させる自己進化型（self-evolving）RAG です。** PDF・Office 資料・音声/動画・メール・チャット・コーディング履歴を検索するたびに自分の利用傾向から学習し、手元のマシン上で軽量モデルをファインチューニングするため、使うほど固有の用語やファイル構成に検索精度が研ぎ澄まされていきます。
-
-- **Office 資料＆最終版の自動判定：** *「`提案書_v2.docx` と最終版 PDF の間で返金条項がどう変わった？」* → 重複した過去版を束ねて本当の最新版を特定し、該当ページを引用します。
-- **資料＋Slack / Teams＋メールを横断検索：** *「第3四半期の料金スライドと、割引率を合意した Slack やメールのスレッドを探して。」* → ローカルの PowerPoint、Slack、メールを 1 回の質問で横断します。
-- **録音・動画の該当箇所を特定：** *「`顧客ヒアリング.mp3` でセキュリティ要件を話していた部分にジャンプして。」* → ローカルのマルチモーダル検索でタイムスタンプまで特定します。
-- **過去のコーディング履歴＋チャット：** *「先週火曜日の Claude Code セッションで認証まわりを何を変えたか、Discord や Slack で誰か触れていたかも確認して。」* → エージェントの作業履歴とチームチャットをまとめて検索します。
+**AutoRAG は、手元の文書とクエリに検索を意図的に「過学習（overfit）」させる自己進化型（self-evolving）RAG です。** PDF・Office 資料・音声/動画・メール・チャット・コーディング履歴を検索するたびに自分の利用傾向から学習し、手元のマシン上で軽量モデルをファインチューニングするため、使うほど普段の言い回しやファイル構成に検索精度が研ぎ澄まされていきます。
 
 ### 対応ファイル＆データソース
 
@@ -70,17 +65,13 @@
 ---
 
 <a id="corpus-overfitting"></a>
-## 手元のコーパスに「過学習」する検索（小型モデルファインチューニング）
+## 手元のコーパスに「過学習」する検索
 
 一般的な機械学習では過学習は避けるべきものですが、個人・チームの文書検索では**自分のコーパスに過学習させることこそが理想**です。インターネット全体で平均的な検索器ではなく、自社のプロジェクト名・略語・契約書テンプレート・普段の問いかけ方に特化した検索器が必要だからです。
 
-AutoRAG は日々の検索をローカル完結の適応ループへと変えます：
-
-| レイヤー | ファインチューニング対象 | ノート PC で高速・安全に動く仕組み |
-|---|---|---|
-| **1. ローカルシグナルログ (`ranking.db` + `memory.json`)** | 毎回の検索で候補プール、dense / SPLADE / BM25 / リランカー順位、露出位置、Jev が検証した引用根拠（`0–3` 段階ラベル）を記録 | ローカル SQLite のみに保存（クラウド送信なし）・デフォルト有効 |
-| **2. Learning-to-Rank GBDT (`autorag ltr`)** | マルチチャネル特徴量から 5-seed `XGBoost rank:ndcg`（LambdaMART）ランカーを学習（`LightGBM LambdaRank` エクスポート対応） | Python 不要の **WebAssembly インプロセス学習**、最新 20% ホールドアウトの **95% ブートストラップ CI ゲート**で検証、オプトインでバックグラウンド**自動再学習（`ltr.autoTrain`）** |
-| **3. 再埋め込み不要の Query-LoRA (`autorag htmem`)** | 検証済みのクエリ–根拠ペアで**クエリエンコーダーのみ**に軽量 **Query-LoRA** アダプター（上位 9 層・デュアルスペースハードネガティブ学習）を適用 | 既存の MinSync LanceDB 文書ベクトルを**固定（frozen）**するため**全文書の再埋め込み不要**。検証 nDCG@10 改善（`val_gate_min_gain = 0.002`）がなければ自動でロールバック |
+<p align="center">
+  <img src="assets/autorag-self-adapting-architecture.png" alt="AutoRAG が手元のデータに過学習する仕組み：日々の検索がローカル SQLite シグナルログに蓄積され、オンデバイス WASM XGBoost LTR と再埋め込み不要の Query-LoRA を学習して毎回の検索精度を高めるループ" width="100%" />
+</p>
 
 ```bash
 # 検索ログからインプロセス WASM XGBoost LTR ランカーを学習し自動再学習を有効化
@@ -91,7 +82,40 @@ autorag ltr enable && autorag ltr auto-train on
 autorag htmem train --enable
 ```
 
-詳細：[Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 適応 (`ht-mem`)](docs/retrieval/query-lora.md) · [検索メモリ](docs/retrieval/memory.md)
+詳細：[Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 適応](docs/retrieval/query-lora.md) · [検索メモリ](docs/retrieval/memory.md)
+
+---
+
+<a id="finetuning-benchmark"></a>
+## Fine-Tuning Benchmark
+
+<p align="center">
+  <a href="docs/retrieval/benchmarks.md"><img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 小型モデルファインチューニング・ベンチマーク：LTR で HERB 総合回答精度 +32.1%（23.0→30.4）・MultiHop-RAG Temporal +13.2%（55.1%→62.3%）、再埋め込み不要 Query-LoRA で HERB 3B nDCG@10 2.5倍（0.154→0.389）・MultiHop-RAG +38.6%（0.629→0.872）" width="100%" /></a>
+</p>
+
+厳格なゼロリーケージ分割で評価 — LTR は **5.9 秒** WASM インプロセス学習、Query-LoRA は文書再埋め込み **0 秒**。[**全ベンチマーク表・p 値・生データを見る →**](docs/retrieval/benchmarks.md)
+
+---
+
+<a id="hippocamp-benchmark"></a>
+## ベンチマーク結果
+
+**42.4 GB** の実ファイル（`.pdf`、`.docx`、`.pptx`、`.xlsx`、`.mp3`、`.mp4`）を対象とした **HippoCamp ベンチマーク** の評価結果です。全システムで同一の LLM（`qwen4-35b`）を使用し、AutoRAG のローカルインデックス作成コストは `$0` です。
+
+<p align="center">
+  <img src="assets/autorag-benchmark-speed-cost.png" alt="HippoCamp 速度とコスト：AutoRAG 中央値 18.8秒（3.6倍高速）、総コスト $1.36（2.2倍低コスト）vs Claude Code 67.2秒・$3.04" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/autorag-benchmark-accuracy.png" alt="HippoCamp 総合精度：AutoRAG 82.6%、Claude Code 80.6%、PageIndex 52.7%、RAG-Anything 46.0%" width="100%" />
+</p>
+
+| システム | 中央値レイテンシ (P50) | P90 レイテンシ | 総コスト | 精度 |
+|---|---:|---:|---:|---:|
+| **AutoRAG** | **18.8s** (`3.6×` 高速) | **71s** (`6.2×` 高速) | **\$1.36** (`2.2×` 低コスト) | **82.6%** |
+| **Claude Code** | 67.2s | 7.4m | \$3.04 | 80.6% |
+| **PageIndex** | 18.5s | 51.7s | \$5.91 | 52.7% |
+| **RAG-Anything** | 15.7s | 25.9s | \$0.60 | 46.0% |
 
 ---
 
@@ -142,39 +166,6 @@ autorag lite retrieve "返金承認ルール" --top-k 5 --json
 autorag tui
 autorag-mcp
 ```
-
----
-
-<a id="finetuning-benchmark"></a>
-## 小型モデルファインチューニング・ベンチマーク (LTR &amp; Query-LoRA)
-
-<p align="center">
-  <a href="docs/retrieval/benchmarks.md"><img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 小型モデルファインチューニング・ベンチマーク：LTR で HERB 総合回答精度 +32.1%（23.0→30.4）・MultiHop-RAG Temporal +13.2%（55.1%→62.3%）、再埋め込み不要 Query-LoRA で HERB 3B nDCG@10 2.5倍（0.154→0.389）・MultiHop-RAG +38.6%（0.629→0.872）" width="100%" /></a>
-</p>
-
-厳格なゼロリーケージ分割で評価 — LTR は **5.9 秒** WASM インプロセス学習、Query-LoRA は文書再埋め込み **0 秒**。[**全ベンチマーク表・p 値・生データを見る →**](docs/retrieval/benchmarks.md)
-
----
-
-<a id="hippocamp-benchmark"></a>
-## HippoCamp ベンチマーク
-
-**42.4 GB** の実ファイル（`.pdf`、`.docx`、`.pptx`、`.xlsx`、`.mp3`、`.mp4`）を対象とした **HippoCamp ベンチマーク** の評価結果です。全システムで同一の LLM（`qwen4-35b`）を使用し、AutoRAG のローカルインデックス作成コストは `$0` です。
-
-<p align="center">
-  <img src="assets/autorag-benchmark-speed-cost.png" alt="HippoCamp 速度とコスト：AutoRAG 中央値 18.8秒（3.6倍高速）、総コスト $1.36（2.2倍低コスト）vs Claude Code 67.2秒・$3.04" width="100%" />
-</p>
-
-<p align="center">
-  <img src="assets/autorag-benchmark-accuracy.png" alt="HippoCamp 総合精度：AutoRAG 82.6%、Claude Code 80.6%、PageIndex 52.7%、RAG-Anything 46.0%" width="100%" />
-</p>
-
-| システム | 中央値レイテンシ (P50) | P90 レイテンシ | 総コスト | 精度 |
-|---|---:|---:|---:|---:|
-| **AutoRAG** | **18.8s** (`3.6×` 高速) | **71s** (`6.2×` 高速) | **\$1.36** (`2.2×` 低コスト) | **82.6%** |
-| **Claude Code** | 67.2s | 7.4m | \$3.04 | 80.6% |
-| **PageIndex** | 18.5s | 51.7s | \$5.91 | 52.7% |
-| **RAG-Anything** | 15.7s | 25.9s | \$0.60 | 46.0% |
 
 ---
 

@@ -27,9 +27,9 @@
 
 <p align="center">
   <a href="#overview">Overview</a> &nbsp;·&nbsp;
-  <a href="#corpus-overfitting">Self-Adapting RAG (LTR &amp; Query-LoRA)</a> &nbsp;·&nbsp;
-  <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
+  <a href="#corpus-overfitting">Self-Adapting RAG</a> &nbsp;·&nbsp;
   <a href="#finetuning-benchmark">Benchmarks</a> &nbsp;·&nbsp;
+  <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
   <a href="#why-autorag">Why AutoRAG</a> &nbsp;·&nbsp;
   <a href="#under-the-hood">Under the Hood</a> &nbsp;·&nbsp;
   <a href="#desktop-app-dazzi">Desktop App (Dazzi)</a> &nbsp;·&nbsp;
@@ -42,12 +42,7 @@
 
 Most local search and "second-brain" tools treat every user's laptop the same: one frozen generic embedding model and one hand-tuned ranking formula that never learns from how you work. Meanwhile, coding agents brute-force binary folders with `ls` and `grep`, burning time and tokens.
 
-**AutoRAG is self-evolving RAG built to intentionally overfit retrieval to *your* documents and *your* queries.** As you search across PDFs, Office/HWP docs, audio, video, emails, chats, and coding sessions, it learns from your own usage and fine-tunes lightweight models directly on your machine — so retrieval keeps getting sharper on your terminology, files, and habits over time.
-
-- **Documents & latest versions:** *"What changed in the refund clause between `proposal_v2.docx` and the final PDF?"* → automatically identifies the latest revision and cites the exact page.
-- **Files + email + chat together:** *"Find the Q3 pricing slide and the Slack or email thread where we approved the discount."* → cross-searches local slides, Gmail, and Slack in one query.
-- **Audio & video:** *"Jump to where they talked about enterprise security in `customer-call.mp3`."* → local multimodal search down to the timestamp.
-- **Past coding sessions + Discord:** *"What did my Claude Code session last Tuesday change in auth, and did anyone flag it on Discord?"* → searches past agent sessions alongside team chat.
+**AutoRAG is self-evolving RAG built to intentionally overfit retrieval to *your* documents and *your* queries.** As you search across PDFs, Office/HWP docs, audio, video, emails, chats, and coding sessions, it learns from your own usage and fine-tunes lightweight models directly on your machine — so retrieval keeps getting sharper on your terms, files, and habits over time.
 
 ### What It Sees
 
@@ -70,17 +65,13 @@ See [datasource setup](docs/datasources/overview.md) for per-source configuratio
 ---
 
 <a id="corpus-overfitting"></a>
-## Built to Overfit Your Corpus (Small-Model Fine-Tuning)
+## Built to Overfit Your Corpus
 
 In general ML, overfitting is a bug. For personal and team document search, **overfitting to your own corpus is the goal**: you don't want an average retriever across the open web — you want one specialized to your project codenames, contract templates, internal acronyms, and recurring questions.
 
-AutoRAG turns everyday searches into a private, on-device adaptation loop:
-
-| Layer | What gets fine-tuned | How it stays fast &amp; safe on a laptop |
-|---|---|---|
-| **1. Local signal log (`ranking.db` + `memory.json`)** | Captures candidate pools, dense/SPLADE/BM25/reranker ranks, exposure positions, and Jev-verified citation support (`0–3` graded labels) on every search | Stored locally in SQLite — zero cloud upload; on by default |
-| **2. Learning-to-Rank GBDT (`autorag ltr`)** | Fits a 5-seed `XGBoost rank:ndcg` (LambdaMART) ranker over your multi-channel retrieval features (plus `LightGBM LambdaRank` export) | Runs **in-process via WebAssembly** (no Python needed), verified on the newest 20% holdout with a **95% bootstrap CI gate**, with opt-in background **auto-retraining** (`ltr.autoTrain`) |
-| **3. Zero-Reembed Query-LoRA (`autorag htmem`)** | Fine-tunes a lightweight **Query-LoRA** adapter (top-9 layers, dual-space hard negative mining) on the **query encoder only** using your verified query-to-evidence pairs | Keeps existing MinSync LanceDB document vectors **frozen** — **zero re-embedding** of your files; automatic validation gate (`val_gate_min_gain = 0.002` nDCG@10) rolls back if it doesn't beat frozen embeddings |
+<p align="center">
+  <img src="assets/autorag-self-adapting-architecture.png" alt="How AutoRAG overfits to your data: everyday searches feed a private local SQLite signal log, which trains in-process WASM XGBoost Learning-to-Rank and zero-reembed Query-LoRA adapters on-device, looping sharper retrieval back into every search." width="100%" />
+</p>
 
 ```bash
 # Train an in-process WASM XGBoost LTR ranker from your search log & enable automatic retraining
@@ -91,10 +82,44 @@ autorag ltr enable && autorag ltr auto-train on
 autorag htmem train --enable
 ```
 
-Deep dives: [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA Adaptation (`ht-mem`)](docs/retrieval/query-lora.md) · [Retrieval Memory](docs/retrieval/memory.md)
+Deep dives: [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA Adaptation](docs/retrieval/query-lora.md) · [Retrieval Memory](docs/retrieval/memory.md)
 
 ---
 
+<a id="finetuning-benchmark"></a>
+## Fine-Tuning Benchmark
+
+<p align="center">
+  <a href="docs/retrieval/benchmarks.md"><img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG small-model fine-tuning benchmark: Learning-to-Rank lifts HERB synthesis accuracy +32.1% (23.0 to 30.4) and MultiHop-RAG temporal accuracy +13.2% (55.1% to 62.3%); Zero-Reembed Query-LoRA lifts dense nDCG@10 2.5x on HERB 3B (0.154 to 0.389) and +38.6% on MultiHop-RAG (0.629 to 0.872) with 0s document re-embedding." width="100%" /></a>
+</p>
+
+Evaluated under strict zero-leakage train/test splits — **5.9s** in-process WASM LTR training and **0s** document re-embedding for Query-LoRA. [**Full benchmark tables, p-values &amp; raw results →**](docs/retrieval/benchmarks.md)
+
+---
+
+<a id="hippocamp-benchmark"></a>
+## Benchmark Results
+
+Evaluated on the **HippoCamp benchmark** (**42.4 GB** of real local files across `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.mp3`, `.mp4`). Every system ran on the same LLM (`qwen4-35b`) with `$0` local indexing for AutoRAG.
+
+<p align="center">
+  <img src="assets/autorag-benchmark-speed-cost.png" alt="HippoCamp speed and cost: AutoRAG 18.8s median latency (3.6x faster) and $1.36 total cost (2.2x cheaper) vs Claude Code 67.2s and $3.04" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/autorag-benchmark-accuracy.png" alt="HippoCamp overall accuracy: AutoRAG 82.6%, Claude Code 80.6%, PageIndex 52.7%, RAG-Anything 46.0%" width="100%" />
+</p>
+
+| System | Median Latency | Tail Latency (P90) | Total Cost | Accuracy |
+|---|---:|---:|---:|---:|
+| **AutoRAG** | **18.8s** (`3.6×` faster) | **71s** (`6.2×` faster) | **\$1.36** (`2.2×` cheaper) | **82.6%** |
+| **Claude Code** | 67.2s | 7.4m | \$3.04 | 80.6% |
+| **PageIndex** | 18.5s | 51.7s | \$5.91 | 52.7% |
+| **RAG-Anything** | 15.7s | 25.9s | \$0.60 | 46.0% |
+
+---
+
+<a id="quick-start"></a>
 ## Quick Start
 
 Works on **macOS, Linux, and Windows** (`>= 8 GB RAM`, Node `>= 24` or Bun `>= 1.2`). **No Docker. No cloud upload.** Runs fully local with Ollama / llama.cpp or with your own API key.
@@ -141,38 +166,6 @@ autorag lite retrieve "refund approval policy" --top-k 5 --json
 autorag tui
 autorag-mcp
 ```
-
----
-
-<a id="finetuning-benchmark"></a>
-## Fine-Tuning Benchmark (LTR &amp; Query-LoRA)
-
-<p align="center">
-  <a href="docs/retrieval/benchmarks.md"><img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG small-model fine-tuning benchmark: Learning-to-Rank lifts HERB synthesis accuracy +32.1% (23.0 to 30.4) and MultiHop-RAG temporal accuracy +13.2% (55.1% to 62.3%); Zero-Reembed Query-LoRA lifts dense nDCG@10 2.5x on HERB 3B (0.154 to 0.389) and +38.6% on MultiHop-RAG (0.629 to 0.872) with 0s document re-embedding." width="100%" /></a>
-</p>
-
-Evaluated under strict zero-leakage train/test splits — **5.9s** in-process WASM LTR training and **0s** document re-embedding for Query-LoRA. [**Full benchmark tables, p-values &amp; raw results →**](docs/retrieval/benchmarks.md)
-
----
-
-## HippoCamp Benchmark
-
-Evaluated on the **HippoCamp benchmark** (**42.4 GB** of real local files across `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.mp3`, `.mp4`). Every system ran on the same LLM (`qwen4-35b`) with `$0` local indexing for AutoRAG.
-
-<p align="center">
-  <img src="assets/autorag-benchmark-speed-cost.png" alt="HippoCamp speed and cost: AutoRAG 18.8s median latency (3.6x faster) and $1.36 total cost (2.2x cheaper) vs Claude Code 67.2s and $3.04" width="100%" />
-</p>
-
-<p align="center">
-  <img src="assets/autorag-benchmark-accuracy.png" alt="HippoCamp overall accuracy: AutoRAG 82.6%, Claude Code 80.6%, PageIndex 52.7%, RAG-Anything 46.0%" width="100%" />
-</p>
-
-| System | Median Latency | Tail Latency (P90) | Total Cost | Accuracy |
-|---|---:|---:|---:|---:|
-| **AutoRAG** | **18.8s** (`3.6×` faster) | **71s** (`6.2×` faster) | **\$1.36** (`2.2×` cheaper) | **82.6%** |
-| **Claude Code** | 67.2s | 7.4m | \$3.04 | 80.6% |
-| **PageIndex** | 18.5s | 51.7s | \$5.91 | 52.7% |
-| **RAG-Anything** | 15.7s | 25.9s | \$0.60 | 46.0% |
 
 ---
 

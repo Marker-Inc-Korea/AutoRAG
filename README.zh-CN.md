@@ -27,9 +27,9 @@
 
 <p align="center">
   <a href="#overview">概览</a> &nbsp;·&nbsp;
-  <a href="#corpus-overfitting">自适应过拟合 (LTR · Query-LoRA)</a> &nbsp;·&nbsp;
-  <a href="#quick-start">快速开始</a> &nbsp;·&nbsp;
+  <a href="#corpus-overfitting">自适应过拟合</a> &nbsp;·&nbsp;
   <a href="#finetuning-benchmark">基准测试</a> &nbsp;·&nbsp;
+  <a href="#quick-start">快速开始</a> &nbsp;·&nbsp;
   <a href="#why-autorag">为什么选 AutoRAG</a> &nbsp;·&nbsp;
   <a href="#under-the-hood">核心原理</a> &nbsp;·&nbsp;
   <a href="#desktop-app-dazzi">桌面端应用 (Dazzi)</a> &nbsp;·&nbsp;
@@ -43,12 +43,7 @@
 
 大多数本地搜索和「第二大脑」工具对每个人的电脑一视同仁：固定不变的通用向量模型加上手工写死的排序公式，从不根据你的使用方式学习进化。而编程 Agent 面对本地 PDF、Office 文档与音视频目录时，只能靠 `ls` 和 `grep` 暴力翻找，既慢又费 Token。
 
-**AutoRAG 是会自我进化（self-evolving）的本地 RAG，专为「过拟合（overfit）」你自己的文档和提问习惯而生。** 随着你不断检索 PDF、Office 文档、音视频、邮件、聊天与编程会话，它会从你的真实使用反馈中学习，并在本机微调轻量级小模型，让检索越来越贴合你的术语、目录结构与提问方式。
-
-- **飞书/Lark + 本地方案联合检索：** *"找出 Q3 报价 PPT，以及当时在飞书群或邮件里确认折扣比例的记录。"* → 一次查询同时穿透本地幻灯片、飞书消息与邮件。
-- **文档与终版自动识别：** *"对比 `方案_v2.docx` 和最终版 PDF，退款条款改了哪些地方？"* → 自动识别重复草稿中的真正终版，并给出精准页码引用。
-- **会议录音与视频：** *"定位到 `客户安全评审.mp3` 里讨论私有化部署安全要求的那一段。"* → 本地多模态检索直达具体时间点。
-- **历史编程会话 + 团队聊天：** *"上周二 Claude Code 会话改了哪些鉴权逻辑？飞书或 Discord 里有没有人提过相关问题？"* → 将历史编程 Agent 会话与团队讨论一起检索。
+**AutoRAG 是会自我进化（self-evolving）的本地 RAG，专为「过拟合（overfit）」你自己的文档和提问习惯而生。** 随着你不断检索 PDF、Office 文档、音视频、邮件、聊天与编程会话，它会从你的真实使用反馈中学习，并在本机微调轻量级小模型，让检索越来越贴合你的常用词、文件和提问方式。
 
 ### 支持的文件与数据源
 
@@ -71,17 +66,13 @@
 ---
 
 <a id="corpus-overfitting"></a>
-## 专为你的语料「过拟合」而生（本地小模型微调）
+## 专为你的语料「过拟合」而生
 
 在通用机器学习里，过拟合是缺陷；但在个人与团队文档检索中，**对你的私有语料「过拟合」反而是目标** — 你不需要一个在全网上表现平庸的通用检索器，而需要一个深度熟悉你们项目代号、合同模板、内部缩写和提问习惯的专属检索器。
 
-AutoRAG 将每一次日常检索沉淀为完全在本地运行的自适应闭环：
-
-| 层级 | 微调对象 | 如何在笔记本上轻量且安全地运行 |
-|---|---|---|
-| **1. 本地信号日志 (`ranking.db` + `memory.json`)** | 每次检索记录候选池、dense / SPLADE / BM25 / 重排各路排名、曝光位置，以及 Jev 核验的引文支持度（`0–3` 分级标签） | 仅保存在本地 SQLite，零云端上传；默认开启 |
-| **2. Learning-to-Rank GBDT (`autorag ltr`)** | 基于多路召回特征训练 5 种子 `XGBoost rank:ndcg`（LambdaMART）排序模型（同时支持导出 `LightGBM LambdaRank`） | 通过 **WebAssembly 在进程内训练**（无需 Python），经最新 20% 留出集 **95% Bootstrap 置信区间门禁**验证，支持可选后台**自动重训（`ltr.autoTrain`）** |
-| **3. 免重编码 Query-LoRA (`autorag htmem`)** | 利用已核验的查询-证据对，仅在**查询编码器端**微调轻量级 **Query-LoRA** 适配器（顶层 9 层、双空间难负样本挖掘） | 保持现有 MinSync LanceDB 文档向量**冻结** — **无需重新向量化全部文件**；验证集 nDCG@10 未达阈值（`val_gate_min_gain = 0.002`）时自动回滚 |
+<p align="center">
+  <img src="assets/autorag-self-adapting-architecture.png" alt="AutoRAG 面向私有语料过拟合架构：日常检索写入本地 SQLite 信号日志，在本机微调 WASM XGBoost LTR 与免重编码 Query-LoRA，并将更精准的检索反馈回每一次查询" width="100%" />
+</p>
 
 ```bash
 # 基于本地检索日志训练进程内 WASM XGBoost LTR 排序模型，并开启自动重训
@@ -92,7 +83,40 @@ autorag ltr enable && autorag ltr auto-train on
 autorag htmem train --enable
 ```
 
-深入阅读：[排序学习 (LTR)](docs/retrieval/learning-to-rank.md) · [Query-LoRA 适配 (`ht-mem`)](docs/retrieval/query-lora.md) · [检索记忆](docs/retrieval/memory.md)
+深入阅读：[排序学习](docs/retrieval/learning-to-rank.md) · [Query-LoRA 适配](docs/retrieval/query-lora.md) · [检索记忆](docs/retrieval/memory.md)
+
+---
+
+<a id="finetuning-benchmark"></a>
+## Fine-Tuning Benchmark
+
+<p align="center">
+  <a href="docs/retrieval/benchmarks.md"><img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 小模型微调基准测试：LTR 将 HERB 综合问答准确率提升 +32.1%（23.0→30.4）、MultiHop-RAG 时序问答提升 +13.2%（55.1%→62.3%）；免重编码 Query-LoRA 将 HERB 3B dense nDCG@10 提升 2.5 倍（0.154→0.389）、MultiHop-RAG 提升 +38.6%（0.629→0.872）" width="100%" /></a>
+</p>
+
+严格零数据泄漏切分下评估 — LTR 仅需 **5.9 秒** WASM 进程内训练，Query-LoRA 文档重编码耗时 **0 秒**。[**查看完整基准数据表、p 值与原始证据 →**](docs/retrieval/benchmarks.md)
+
+---
+
+<a id="hippocamp-benchmark"></a>
+## 基准测试结果
+
+在包含 **42.4 GB** 真实本地文件（`.pdf`、`.docx`、`.pptx`、`.xlsx`、`.mp3`、`.mp4`）的 **HippoCamp 基准测试** 上评估。所有系统使用相同 LLM（`qwen4-35b`），AutoRAG 本地索引成本为 `$0`。
+
+<p align="center">
+  <img src="assets/autorag-benchmark-speed-cost.png" alt="HippoCamp 速度与成本：AutoRAG 中位耗时 18.8s（快 3.6 倍）、总成本 $1.36（省 2.2 倍）对比 Claude Code 67.2s 与 $3.04" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/autorag-benchmark-accuracy.png" alt="HippoCamp 综合准确率：AutoRAG 82.6%、Claude Code 80.6%、PageIndex 52.7%、RAG-Anything 46.0%" width="100%" />
+</p>
+
+| 系统 | 中位延迟 (P50) | P90 延迟 | 总成本 | 准确率 |
+|---|---:|---:|---:|---:|
+| **AutoRAG** | **18.8s** (`3.6×` 更快) | **71s** (`6.2×` 更快) | **\$1.36** (`2.2×` 更省) | **82.6%** |
+| **Claude Code** | 67.2s | 7.4m | \$3.04 | 80.6% |
+| **PageIndex** | 18.5s | 51.7s | \$5.91 | 52.7% |
+| **RAG-Anything** | 15.7s | 25.9s | \$0.60 | 46.0% |
 
 ---
 
@@ -115,7 +139,7 @@ Never move, rename, edit, or delete my documents.
 <details>
 <summary>想安装完整的自主检索 Agent？</summary>
 
-**完整 Agent 配置** ([`autorag-setup`](skills/autorag-setup/SKILL.md))：
+**完整 Agent 配置** ([`autorag-setup`](skills/autorag-setup/SKILL.md)):
 
 ```text
 Install and configure AutoRAG Agent on this computer by following
@@ -143,39 +167,6 @@ autorag lite retrieve "退款审批流程" --top-k 5 --json
 autorag tui
 autorag-mcp
 ```
-
----
-
-<a id="finetuning-benchmark"></a>
-## 小模型微调基准测试 (LTR &amp; Query-LoRA)
-
-<p align="center">
-  <a href="docs/retrieval/benchmarks.md"><img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 小模型微调基准测试：LTR 将 HERB 综合问答准确率提升 +32.1%（23.0→30.4）、MultiHop-RAG 时序问答提升 +13.2%（55.1%→62.3%）；免重编码 Query-LoRA 将 HERB 3B dense nDCG@10 提升 2.5 倍（0.154→0.389）、MultiHop-RAG 提升 +38.6%（0.629→0.872）" width="100%" /></a>
-</p>
-
-严格零数据泄漏切分下评估 — LTR 仅需 **5.9 秒** WASM 进程内训练，Query-LoRA 文档重编码耗时 **0 秒**。[**查看完整基准数据表、p 值与原始证据 →**](docs/retrieval/benchmarks.md)
-
----
-
-<a id="hippocamp-benchmark"></a>
-## HippoCamp 基准测试
-
-在包含 **42.4 GB** 真实本地文件（`.pdf`、`.docx`、`.pptx`、`.xlsx`、`.mp3`、`.mp4`）的 **HippoCamp 基准测试** 上评估。所有系统使用相同 LLM（`qwen4-35b`），AutoRAG 本地索引成本为 `$0`。
-
-<p align="center">
-  <img src="assets/autorag-benchmark-speed-cost.png" alt="HippoCamp 速度与成本：AutoRAG 中位耗时 18.8s（快 3.6 倍）、总成本 $1.36（省 2.2 倍）对比 Claude Code 67.2s 与 $3.04" width="100%" />
-</p>
-
-<p align="center">
-  <img src="assets/autorag-benchmark-accuracy.png" alt="HippoCamp 综合准确率：AutoRAG 82.6%、Claude Code 80.6%、PageIndex 52.7%、RAG-Anything 46.0%" width="100%" />
-</p>
-
-| 系统 | 中位延迟 (P50) | P90 延迟 | 总成本 | 准确率 |
-|---|---:|---:|---:|---:|
-| **AutoRAG** | **18.8s** (`3.6×` 更快) | **71s** (`6.2×` 更快) | **\$1.36** (`2.2×` 更省) | **82.6%** |
-| **Claude Code** | 67.2s | 7.4m | \$3.04 | 80.6% |
-| **PageIndex** | 18.5s | 51.7s | \$5.91 | 52.7% |
-| **RAG-Anything** | 15.7s | 25.9s | \$0.60 | 46.0% |
 
 ---
 

@@ -27,9 +27,9 @@
 
 <p align="center">
   <a href="#overview">소개</a> &nbsp;·&nbsp;
-  <a href="#corpus-overfitting">자동 과적합 (LTR · Query-LoRA)</a> &nbsp;·&nbsp;
-  <a href="#quick-start">빠른 시작</a> &nbsp;·&nbsp;
+  <a href="#corpus-overfitting">자동 과적합</a> &nbsp;·&nbsp;
   <a href="#finetuning-benchmark">벤치마크</a> &nbsp;·&nbsp;
+  <a href="#quick-start">빠른 시작</a> &nbsp;·&nbsp;
   <a href="#why-autorag">왜 AutoRAG인가요</a> &nbsp;·&nbsp;
   <a href="#under-the-hood">어떻게 작동하나요</a> &nbsp;·&nbsp;
   <a href="#desktop-app-dazzi">데스크톱 앱 (Dazzi)</a> &nbsp;·&nbsp;
@@ -43,12 +43,7 @@
 
 보통의 로컬 검색 도구나 '세컨드 브레인' 앱은 누구의 컴퓨터에서나 똑같이 돌아가요. 고정된 범용 임베딩 모델과 수동으로 맞춘 랭킹 수식에 머물러, 내가 어떻게 일하는지 전혀 학습하지 못하죠. 반대로 코딩 에이전트는 한글·PPT·PDF·카카오톡·음성 파일 폴더를 `ls`와 `grep`으로 무작정 뒤지다 시간과 토큰 비용을 크게 써버려요.
 
-**AutoRAG는 내 문서와 내 질문 방식에 검색 파이프라인 자체를 의도적으로 '과적합(overfit)'시키는 셀프 이볼빙(self-evolving) RAG예요.** PDF·한글·오피스·음성·메일·채팅·코딩 기록을 검색할수록 실제 사용 기록에서 스스로 배우고, 내 컴퓨터에서 가벼운 소형 모델을 파인튜닝해 우리만의 용어·파일 구조·질문 습관에 맞춰 검색 정확도를 계속 끌어올려요.
-
-- **한글(HWP/HWPX) & 최신본 찾기:** *"계약서 초안(`임대차계약서_v2.hwp`)이랑 최종본 PDF 사이에 환불·해지 조항이 어떻게 바뀌었어?"* → 비슷한 사본들 중에서 진짜 최신본을 골라 해당 페이지를 바로 짚어줘요.
-- **카카오톡 + 슬랙 + 파일 한 번에 찾기:** *"작년 4분기 단가표 PPT랑 카카오톡·슬랙에서 할인율 합의했던 대화 찾아줘."* → 내 컴퓨터 발표자료, 카카오톡 대화방, 슬랙, 이메일을 한 번에 뒤져요.
-- **회의 녹음 & 영상 찾기:** *"`고객사_보안미팅.mp3`에서 엔터프라이즈 보안 요건 얘기 나온 부분 찾아줘."* → 음성·영상도 로컬에서 검색해 정확한 구간을 찾아줘요.
-- **지난 코딩 기록 + 디스코드:** *"지난주 화요일 Claude Code에서 인증 로직 뭐 바꿨는지, 디스코드에서 누가 얘기한 것도 같이 찾아줘."* → 예전에 AI랑 작업한 코딩 기록과 팀 채팅을 함께 찾아요.
+**AutoRAG는 내 문서와 내 질문 방식에 검색 파이프라인 자체를 의도적으로 '과적합(overfit)'시키는 셀프 이볼빙(self-evolving) RAG예요.** PDF·한글·오피스·음성·메일·채팅·코딩 기록을 검색할수록 실제 사용 기록에서 스스로 배우고, 내 컴퓨터에서 가벼운 소형 모델을 파인튜닝해 내가 쓰는 표현·파일·질문 습관에 맞춰 검색 정확도를 계속 끌어올려요.
 
 ### 이런 파일과 앱을 다 찾을 수 있어요
 
@@ -71,17 +66,13 @@
 ---
 
 <a id="corpus-overfitting"></a>
-## 내 문서에 맞춰 자동 '과적합'되는 검색 (소형 모델 파인튜닝)
+## 내 문서에 맞춰 자동 '과적합'되는 검색
 
 일반적인 머신러닝에서는 과적합을 피해야 하지만, 내 파일과 업무 문서를 찾는 검색에서는 **내 코퍼스에 과적합되는 게 곧 최선**이에요. 인터넷 전체에서 평균적으로 잘 맞는 검색기가 아니라, 우리 팀의 프로젝트 코드명·약어·계약서 양식·자주 묻는 질문 방식에 딱 맞춰진 검색기가 필요하니까요.
 
-AutoRAG는 평소 검색 기록을 로컬에서 학습 루프로 바꿔 소형 검색 모델을 파인튜닝해요:
-
-| 단계 | 무엇을 파인튜닝하나요 | 내 노트북에서 빠르고 안전하게 도는 이유 |
-|---|---|---|
-| **1. 로컬 시그널 로그 (`ranking.db` + `memory.json`)** | 매 검색마다 후보 풀, dense·SPLADE·BM25·리랭커 순위, 노출 위치, Jev가 검증한 인용 근거(`0–3` 등급 라벨)를 기록 | 로컬 SQLite에만 저장(클라우드 전송 없음), 기본 활성화 |
-| **2. Learning-to-Rank GBDT (`autorag ltr`)** | 다중 검색 채널 피처로 5-seed `XGBoost rank:ndcg` (LambdaMART) 랭커 학습 (`LightGBM LambdaRank` 내보내기 지원) | Python 설치 없이 **WebAssembly로 인프로세스 학습**, 최신 20% 홀드아웃 **95% 부트스트랩 신뢰구간(CI) 게이트** 통과 시에만 반영, 설정 시 백그라운드 **자동 재학습(`ltr.autoTrain`)** |
-| **3. 재임베딩 없는 Query-LoRA (`autorag htmem`)** | 검증된 질문-근거 쌍으로 **쿼리 인코더에만** 가벼운 **Query-LoRA** 어댑터(상위 9개 레이어, 듀얼 스페이스 하드 네거티브 마이닝)를 파인튜닝 | 기존 MinSync LanceDB 문서 벡터를 **고정(frozen)**해 **전체 문서 재임베딩 불필요**, 검증 nDCG@10 개선(`val_gate_min_gain = 0.002`)이 없으면 자동으로 기존 임베딩으로 롤백 |
+<p align="center">
+  <img src="assets/autorag-self-adapting-architecture.png" alt="AutoRAG가 내 데이터에 과적합되는 구조: 일상 검색이 로컬 SQLite 시그널 로그로 쌓이고, 온디바이스 WASM XGBoost LTR과 재임베딩 없는 Query-LoRA를 파인튜닝해 매 검색마다 더 정교한 검색 결과를 돌려주는 루프" width="100%" />
+</p>
 
 ```bash
 # 검색 로그로 인프로세스 WASM XGBoost LTR 랭커 학습 및 자동 재학습 켜기
@@ -92,7 +83,40 @@ autorag ltr enable && autorag ltr auto-train on
 autorag htmem train --enable
 ```
 
-자세히 보기: [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 적응 (`ht-mem`)](docs/retrieval/query-lora.md) · [검색 메모리](docs/retrieval/memory.md)
+자세히 보기: [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 적응](docs/retrieval/query-lora.md) · [검색 메모리](docs/retrieval/memory.md)
+
+---
+
+<a id="finetuning-benchmark"></a>
+## Fine-Tuning Benchmark
+
+<p align="center">
+  <a href="docs/retrieval/benchmarks.md"><img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 소형 모델 파인튜닝 벤치마크: LTR로 HERB 종합 답변 정확도 +32.1%(23.0→30.4) 및 MultiHop-RAG Temporal +13.2%(55.1%→62.3%), 재임베딩 없는 Query-LoRA로 HERB 3B nDCG@10 2.5배(0.154→0.389) 및 MultiHop-RAG +38.6%(0.629→0.872) 향상" width="100%" /></a>
+</p>
+
+엄격한 제로 리키지 분할 기준 — LTR **5.9초** WASM 인프로세스 학습, Query-LoRA 문서 재임베딩 **0초**. [**전체 벤치마크 수치 · p-value · 원본 근거 보기 →**](docs/retrieval/benchmarks.md)
+
+---
+
+<a id="hippocamp-benchmark"></a>
+## 벤치마크 결과
+
+실제 로컬 파일 **42.4GB**(`.pdf`, `.docx`, `.pptx`, `.xlsx`, `.mp3`, `.mp4`)로 평가한 **HippoCamp 벤치마크** 결과예요. 모든 도구가 같은 LLM(`qwen4-35b`)을 썼고, AutoRAG의 로컬 인덱싱 비용은 `$0`이에요.
+
+<p align="center">
+  <img src="assets/autorag-benchmark-speed-cost.png" alt="HippoCamp 속도와 비용: AutoRAG 중앙값 18.8초(3.6배 빠름), 총 비용 $1.36(2.2배 저렴) vs Claude Code 67.2초, $3.04" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/autorag-benchmark-accuracy.png" alt="HippoCamp 전체 정확도: AutoRAG 82.6%, Claude Code 80.6%, PageIndex 52.7%, RAG-Anything 46.0%" width="100%" />
+</p>
+
+| 시스템 | 응답 속도 (P50) | P90 속도 | 총 비용 | 정확도 |
+|---|---:|---:|---:|---:|
+| **AutoRAG** | **18.8s** (`3.6×` 빠름) | **71s** (`6.2×` 빠름) | **\$1.36** (`2.2×` 저렴) | **82.6%** |
+| **Claude Code** | 67.2s | 7.4m | \$3.04 | 80.6% |
+| **PageIndex** | 18.5s | 51.7s | \$5.91 | 52.7% |
+| **RAG-Anything** | 15.7s | 25.9s | \$0.60 | 46.0% |
 
 ---
 
@@ -143,39 +167,6 @@ autorag lite retrieve "환불 승인 기준" --top-k 5 --json
 autorag tui
 autorag-mcp
 ```
-
----
-
-<a id="finetuning-benchmark"></a>
-## 소형 모델 파인튜닝 벤치마크 (LTR &amp; Query-LoRA)
-
-<p align="center">
-  <a href="docs/retrieval/benchmarks.md"><img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 소형 모델 파인튜닝 벤치마크: LTR로 HERB 종합 답변 정확도 +32.1%(23.0→30.4) 및 MultiHop-RAG Temporal +13.2%(55.1%→62.3%), 재임베딩 없는 Query-LoRA로 HERB 3B nDCG@10 2.5배(0.154→0.389) 및 MultiHop-RAG +38.6%(0.629→0.872) 향상" width="100%" /></a>
-</p>
-
-엄격한 제로 리키지 분할 기준 — LTR **5.9초** WASM 인프로세스 학습, Query-LoRA 문서 재임베딩 **0초**. [**전체 벤치마크 수치 · p-value · 원본 근거 보기 →**](docs/retrieval/benchmarks.md)
-
----
-
-<a id="hippocamp-benchmark"></a>
-## HippoCamp 벤치마크
-
-실제 로컬 파일 **42.4GB**(`.pdf`, `.docx`, `.pptx`, `.xlsx`, `.mp3`, `.mp4`)로 평가한 **HippoCamp 벤치마크** 결과예요. 모든 도구가 같은 LLM(`qwen4-35b`)을 썼고, AutoRAG의 로컬 인덱싱 비용은 `$0`이에요.
-
-<p align="center">
-  <img src="assets/autorag-benchmark-speed-cost.png" alt="HippoCamp 속도와 비용: AutoRAG 중앙값 18.8초(3.6배 빠름), 총 비용 $1.36(2.2배 저렴) vs Claude Code 67.2초, $3.04" width="100%" />
-</p>
-
-<p align="center">
-  <img src="assets/autorag-benchmark-accuracy.png" alt="HippoCamp 전체 정확도: AutoRAG 82.6%, Claude Code 80.6%, PageIndex 52.7%, RAG-Anything 46.0%" width="100%" />
-</p>
-
-| 시스템 | 응답 속도 (P50) | P90 속도 | 총 비용 | 정확도 |
-|---|---:|---:|---:|---:|
-| **AutoRAG** | **18.8s** (`3.6×` 빠름) | **71s** (`6.2×` 빠름) | **\$1.36** (`2.2×` 저렴) | **82.6%** |
-| **Claude Code** | 67.2s | 7.4m | \$3.04 | 80.6% |
-| **PageIndex** | 18.5s | 51.7s | \$5.91 | 52.7% |
-| **RAG-Anything** | 15.7s | 25.9s | \$0.60 | 46.0% |
 
 ---
 
