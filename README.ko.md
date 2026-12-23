@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>내 문서와 질문 패턴에 맞춰 로컬 소형 모델(LTR · Query-LoRA)을 파인튜닝해 검색을 '과적합'시키는 로컬 RAG 엔진 — Docker 없음, 클라우드 업로드 없음.</strong><br/>
+  <strong>내 문서·이메일·채팅에 맞춰 로컬 소형 모델을 파인튜닝해 검색을 '과적합'시키는 셀프 이볼빙 로컬 RAG.</strong><br/>
   한글(HWP/HWPX), PDF, PPT, Word, 음성·영상, 카카오톡, 슬랙, 이메일, 코딩 기록까지 단독으로 쓰거나 <strong>Claude Code, Claude Duet, OpenCode, Codex, Cursor, Gemini CLI, Hermes</strong> 등 거의 모든 AI 에이전트에 바로 붙일 수 있어요.
 </p>
 
@@ -29,7 +29,7 @@
   <a href="#overview">소개</a> &nbsp;·&nbsp;
   <a href="#corpus-overfitting">자동 과적합 (LTR · Query-LoRA)</a> &nbsp;·&nbsp;
   <a href="#quick-start">빠른 시작</a> &nbsp;·&nbsp;
-  <a href="#hippocamp-benchmark">벤치마크</a> &nbsp;·&nbsp;
+  <a href="#finetuning-benchmark">벤치마크</a> &nbsp;·&nbsp;
   <a href="#why-autorag">왜 AutoRAG인가요</a> &nbsp;·&nbsp;
   <a href="#under-the-hood">어떻게 작동하나요</a> &nbsp;·&nbsp;
   <a href="#desktop-app-dazzi">데스크톱 앱 (Dazzi)</a> &nbsp;·&nbsp;
@@ -41,9 +41,9 @@
 <a id="overview"></a>
 ## 소개
 
-보통의 로컬 검색 도구나 '세컨드 브레인' 앱은 누구의 컴퓨터에서나 똑같이 돌아가요. 고정된 범용 임베딩 모델과 수동으로 맞춘 랭킹 수식에 의존하고, 파일을 별도 앱이나 클라우드 볼트로 옮겨야 하죠. 반대로 코딩 에이전트는 한글·PPT·PDF·카카오톡·음성 파일 폴더를 `ls`와 `grep`으로 무작정 뒤지다 시간과 토큰 비용을 크게 써버려요.
+보통의 로컬 검색 도구나 '세컨드 브레인' 앱은 누구의 컴퓨터에서나 똑같이 돌아가요. 고정된 범용 임베딩 모델과 수동으로 맞춘 랭킹 수식에 머물러, 내가 어떻게 일하는지 전혀 학습하지 못하죠. 반대로 코딩 에이전트는 한글·PPT·PDF·카카오톡·음성 파일 폴더를 `ls`와 `grep`으로 무작정 뒤지다 시간과 토큰 비용을 크게 써버려요.
 
-**AutoRAG는 정반대로 접근해요. 단순한 세컨드 브레인 대체가 아니라, 내 문서와 내 질문 방식에 검색 파이프라인 자체를 의도적으로 '과적합(overfit)'시키는 로컬 RAG 엔진이에요.** Docker나 클라우드 업로드 없이 파일·메일·채팅을 있는 자리 그대로 인덱싱하고, 검색·인용 피드백을 바탕으로 내 컴퓨터에서 **소형 모델 파인튜닝(WASM XGBoost LTR + 재임베딩 없는 Query-LoRA)**을 돌려 쓸수록 내 문서에 딱 맞게 검색 정확도를 끌어올려요.
+**AutoRAG는 내 문서와 내 질문 방식에 검색 파이프라인 자체를 의도적으로 '과적합(overfit)'시키는 셀프 이볼빙(self-evolving) RAG예요.** PDF·한글·오피스·음성·메일·채팅·코딩 기록을 검색할수록 실제 사용 기록에서 스스로 배우고, 내 컴퓨터에서 가벼운 소형 모델을 파인튜닝해 우리만의 용어·파일 구조·질문 습관에 맞춰 검색 정확도를 계속 끌어올려요.
 
 - **한글(HWP/HWPX) & 최신본 찾기:** *"계약서 초안(`임대차계약서_v2.hwp`)이랑 최종본 PDF 사이에 환불·해지 조항이 어떻게 바뀌었어?"* → 비슷한 사본들 중에서 진짜 최신본을 골라 해당 페이지를 바로 짚어줘요.
 - **카카오톡 + 슬랙 + 파일 한 번에 찾기:** *"작년 4분기 단가표 PPT랑 카카오톡·슬랙에서 할인율 합의했던 대화 찾아줘."* → 내 컴퓨터 발표자료, 카카오톡 대화방, 슬랙, 이메일을 한 번에 뒤져요.
@@ -143,6 +143,20 @@ autorag lite retrieve "환불 승인 기준" --top-k 5 --json
 autorag tui
 autorag-mcp
 ```
+
+---
+
+<a id="finetuning-benchmark"></a>
+## 소형 모델 파인튜닝 벤치마크 (LTR &amp; Query-LoRA)
+
+엄격한 제로 리키지(zero-leakage) 분할 기준 평가 결과예요. **AutoRAG LTR**(`autorag ltr`, 인프로세스 WASM XGBoost)은 **Salesforce HERB**(학습에 전혀 등장하지 않은 8개 제품군, `n=418` 쿼리)에서, **재임베딩 없는 Query-LoRA**(`autorag htmem`, 문서 벡터 동결·재임베딩 `0초`)는 **MultiHop-RAG**, **LegalBench-RAG**, **HERB 3A / 3B**에서 평가했어요.
+
+<p align="center">
+  <img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 소형 모델 파인튜닝 벤치마크: LTR로 HERB 종합 답변 정확도 +32.1%(23.0→30.4), 검색 nDCG@10 +3.9%~+5.1% 상승; 재임베딩 없는 Query-LoRA로 MultiHop-RAG +24.3%p(0.629→0.872), LegalBench-RAG +18.3%p(0.433→0.616), HERB 3B 2.5배(0.154→0.389), HERB 3A 2.0배(0.131→0.266) 향상" width="100%" />
+</p>
+
+- **Learning-to-Rank (`autorag ltr`):** WebAssembly 인프로세스로 **5.9초** 만에 학습하며, 여러 문서를 종합하는 HERB Content 질문 답변 정확도를 **`+32.1%`** (`23.0 → 30.4`, `p = 0.027`), 인용 근거 `nDCG@10`을 **`+5.1%`** (`p < 0.0001`) 끌어올리고 답변 포기(false abstention)를 **`-16.1%`** 줄였어요.
+- **재임베딩 없는 Query-LoRA (`autorag htmem`):** 기존 문서 벡터를 그대로 둔 채(**재임베딩 `0초`**) 쿼리 인코더만 적응시켜 dense `nDCG@10`을 **`+18.3%p ~ +24.3%p`** (HERB 3A/3B 기준 **`2.0×–2.5×`**) 향상시켰으며, 전체 문서를 다시 임베딩하는 `Sym-LoRA`를 4개 중 3개(Dual 기준 4/4) 스위트에서 앞섰어요.
 
 ---
 

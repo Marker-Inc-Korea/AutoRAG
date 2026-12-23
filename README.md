@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>Local RAG that overfits to your files, emails &amp; chats via on-device small-model fine-tuning (LTR + Query-LoRA) — no Docker, no cloud upload.</strong><br/>
+  <strong>Local RAG that overfits to your files, emails &amp; chats via on-device small-model fine-tuning.</strong><br/>
   Search PDFs, Office/HWP, audio, Gmail, Slack, Discord &amp; coding sessions standalone or plugged into <strong>Claude Code, Claude Duet, OpenCode, Codex, Cursor, Gemini CLI, Hermes</strong>, and any MCP client.
 </p>
 
@@ -29,7 +29,7 @@
   <a href="#overview">Overview</a> &nbsp;·&nbsp;
   <a href="#corpus-overfitting">Self-Adapting RAG (LTR &amp; Query-LoRA)</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
-  <a href="#hippocamp-benchmark">Benchmark</a> &nbsp;·&nbsp;
+  <a href="#finetuning-benchmark">Benchmarks</a> &nbsp;·&nbsp;
   <a href="#why-autorag">Why AutoRAG</a> &nbsp;·&nbsp;
   <a href="#under-the-hood">Under the Hood</a> &nbsp;·&nbsp;
   <a href="#desktop-app-dazzi">Desktop App (Dazzi)</a> &nbsp;·&nbsp;
@@ -40,9 +40,9 @@
 
 ## Overview
 
-Most local search and "second-brain" tools treat every user's laptop the same: one frozen generic embedding model, one hand-tuned ranking formula, and a separate vault you have to migrate your files into. Meanwhile, coding agents brute-force binary folders with `ls` and `grep`, burning time and tokens.
+Most local search and "second-brain" tools treat every user's laptop the same: one frozen generic embedding model and one hand-tuned ranking formula that never learns from how you work. Meanwhile, coding agents brute-force binary folders with `ls` and `grep`, burning time and tokens.
 
-**AutoRAG takes the opposite bet: intentionally overfit retrieval to *your* documents and *your* queries — locally, on your own machine.** It indexes PDFs, Office/HWP docs, audio, video, emails, chats, and coding sessions in place with zero Docker, then uses your own search &amp; citation feedback to fine-tune lightweight local models (**in-process WASM XGBoost Learning-to-Rank** and **zero-reembed Query-LoRA**) so retrieval keeps getting sharper on your terminology, folder structure, and habits.
+**AutoRAG is self-evolving RAG built to intentionally overfit retrieval to *your* documents and *your* queries.** As you search across PDFs, Office/HWP docs, audio, video, emails, chats, and coding sessions, it learns from your own usage and fine-tunes lightweight models directly on your machine — so retrieval keeps getting sharper on your terminology, files, and habits over time.
 
 - **Documents & latest versions:** *"What changed in the refund clause between `proposal_v2.docx` and the final PDF?"* → automatically identifies the latest revision and cites the exact page.
 - **Files + email + chat together:** *"Find the Q3 pricing slide and the Slack or email thread where we approved the discount."* → cross-searches local slides, Gmail, and Slack in one query.
@@ -141,6 +141,20 @@ autorag lite retrieve "refund approval policy" --top-k 5 --json
 autorag tui
 autorag-mcp
 ```
+
+---
+
+<a id="finetuning-benchmark"></a>
+## Fine-Tuning Benchmark (LTR &amp; Query-LoRA)
+
+Measured under strict zero-leakage train/test splits: **AutoRAG LTR** (`autorag ltr`, in-process WASM XGBoost) evaluated on **Salesforce HERB** (8 completely unseen enterprise products, `n=418` queries) and **Zero-Reembed Query-LoRA** (`autorag htmem`, frozen document vectors with `0s` corpus re-embedding) evaluated across **MultiHop-RAG**, **LegalBench-RAG**, and **HERB 3A / 3B**.
+
+<p align="center">
+  <img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG small-model fine-tuning benchmark: Learning-to-Rank lifts HERB synthesis answer accuracy by +32.1% (23.0 to 30.4) and retrieval nDCG@10 by +3.9% to +5.1%; Zero-Reembed Query-LoRA lifts dense nDCG@10 by +24.3%p on MultiHop-RAG (0.629 to 0.872), +18.3%p on LegalBench-RAG (0.433 to 0.616), 2.5x on HERB 3B (0.154 to 0.389), and 2.0x on HERB 3A (0.131 to 0.266) with 0s document re-embedding." width="100%" />
+</p>
+
+- **Learning-to-Rank (`autorag ltr`):** Trains in **5.9s** in-process via WebAssembly, boosts HERB multi-doc synthesis answer accuracy by **`+32.1%`** (`23.0 → 30.4`, `p = 0.027`), improves cited/supported `nDCG@10` by **`+5.1%`** (`p < 0.0001`), and cuts false abstentions by **`-16.1%`**.
+- **Zero-Reembed Query-LoRA (`autorag htmem`):** Adapts only the query encoder over frozen document vectors (**`0s` re-embedding**), lifting dense `nDCG@10` by **`+18.3%p` to `+24.3%p`** (`2.0×–2.5×` on HERB 3A/3B) — outperforming full-corpus re-embedded `Sym-LoRA` on 3/4 suites (4/4 in dual mode).
 
 ---
 

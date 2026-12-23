@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>通过本地小模型微调（LTR + Query-LoRA）让检索自动「过拟合」到你自己的文档与提问 — 无需 Docker，数据不出本地。</strong><br/>
+  <strong>通过本地小模型微调，让检索持续自我进化并「过拟合」到你自己的文档、邮件与聊天记录。</strong><br/>
   原地检索飞书/Lark、PDF、PPT、Word、音视频、邮件、Slack、Discord 与编程会话；可独立运行，也可直接接入 <strong>Claude Code、Claude Duet、OpenCode、Codex、Cursor、Gemini CLI、Hermes</strong> 等任意 MCP 客户端。
 </p>
 
@@ -29,7 +29,7 @@
   <a href="#overview">概览</a> &nbsp;·&nbsp;
   <a href="#corpus-overfitting">自适应过拟合 (LTR · Query-LoRA)</a> &nbsp;·&nbsp;
   <a href="#quick-start">快速开始</a> &nbsp;·&nbsp;
-  <a href="#hippocamp-benchmark">基准测试</a> &nbsp;·&nbsp;
+  <a href="#finetuning-benchmark">基准测试</a> &nbsp;·&nbsp;
   <a href="#why-autorag">为什么选 AutoRAG</a> &nbsp;·&nbsp;
   <a href="#under-the-hood">核心原理</a> &nbsp;·&nbsp;
   <a href="#desktop-app-dazzi">桌面端应用 (Dazzi)</a> &nbsp;·&nbsp;
@@ -41,9 +41,9 @@
 <a id="overview"></a>
 ## 概览
 
-大多数本地搜索和「第二大脑」工具对每个人的电脑一视同仁：固定不变的通用向量模型、手工写死的排序公式，还要求你把文件迁进独立知识库。而编程 Agent 面对本地 PDF、Office 文档与音视频目录时，只能靠 `ls` 和 `grep` 暴力翻找，既慢又费 Token。
+大多数本地搜索和「第二大脑」工具对每个人的电脑一视同仁：固定不变的通用向量模型加上手工写死的排序公式，从不根据你的使用方式学习进化。而编程 Agent 面对本地 PDF、Office 文档与音视频目录时，只能靠 `ls` 和 `grep` 暴力翻找，既慢又费 Token。
 
-**AutoRAG 选择了截然不同的路线：不只是「第二大脑」替代品，而是让检索系统在本地主动「过拟合（overfit）」到你自己的文档和提问习惯。** 无需 Docker，也不上传云端，原地索引文件、邮件、聊天和编程会话，再利用日常检索与引文核验信号在本地微调轻量级小模型（**进程内 WASM XGBoost Learning-to-Rank** 与 **免重编码 Query-LoRA**），越用越贴合你的术语、目录结构和查询方式。
+**AutoRAG 是会自我进化（self-evolving）的本地 RAG，专为「过拟合（overfit）」你自己的文档和提问习惯而生。** 随着你不断检索 PDF、Office 文档、音视频、邮件、聊天与编程会话，它会从你的真实使用反馈中学习，并在本机微调轻量级小模型，让检索越来越贴合你的术语、目录结构与提问方式。
 
 - **飞书/Lark + 本地方案联合检索：** *"找出 Q3 报价 PPT，以及当时在飞书群或邮件里确认折扣比例的记录。"* → 一次查询同时穿透本地幻灯片、飞书消息与邮件。
 - **文档与终版自动识别：** *"对比 `方案_v2.docx` 和最终版 PDF，退款条款改了哪些地方？"* → 自动识别重复草稿中的真正终版，并给出精准页码引用。
@@ -143,6 +143,20 @@ autorag lite retrieve "退款审批流程" --top-k 5 --json
 autorag tui
 autorag-mcp
 ```
+
+---
+
+<a id="finetuning-benchmark"></a>
+## 小模型微调基准测试 (LTR &amp; Query-LoRA)
+
+在严格零数据泄漏切分下评估：**AutoRAG LTR**（`autorag ltr`，进程内 WASM XGBoost）测试于 **Salesforce HERB**（8 个完全未见过的企业产品线，`n=418` 查询）；**免重编码 Query-LoRA**（`autorag htmem`，文档向量冻结、重编码耗时 `0s`）测试于 **MultiHop-RAG**、**LegalBench-RAG** 与 **HERB 3A / 3B**。
+
+<p align="center">
+  <img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 小模型微调基准测试：LTR 在 HERB 上将综合问答准确率提升 +32.1%（23.0→30.4）、检索 nDCG@10 提升 +3.9%~+5.1%；免重编码 Query-LoRA 将 MultiHop-RAG 提升 +24.3%p（0.629→0.872）、LegalBench-RAG 提升 +18.3%p（0.433→0.616）、HERB 3B 提升 2.5 倍、HERB 3A 提升 2.0 倍" width="100%" />
+</p>
+
+- **Learning-to-Rank（`autorag ltr`）：** 进程内 WebAssembly 仅需 **5.9 秒** 完成训练，将 HERB 多文档综合问答准确率提升 **`+32.1%`**（`23.0 → 30.4`，`p = 0.027`），已核验引文 `nDCG@10` 提升 **`+5.1%`**（`p < 0.0001`），误拒答率下降 **`-16.1%`**。
+- **免重编码 Query-LoRA（`autorag htmem`）：** 在冻结文档向量（**`0s` 重编码**）下仅微调查询编码器，即可将 dense `nDCG@10` 提升 **`+18.3%p ~ +24.3%p`**（HERB 3A/3B 提升 **`2.0×–2.5×`**），在 4 套基准中的 3 套（Dual 模式下 4/4）超越全库重编码的 `Sym-LoRA`。
 
 ---
 

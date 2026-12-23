@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>手元の文書とクエリに検索を意図的に「過学習（Overfit）」させるローカル RAG — オンデバイス小型モデルファインチューニング（LTR + Query-LoRA）対応・Docker 不要。</strong><br/>
+  <strong>手元の文書・メール・チャットに合わせてオンデバイス小型モデルをファインチューニングし、検索を「過学習（Overfit）」させる自己進化型ローカル RAG。</strong><br/>
   PDF・Office・音声/動画・Slack・Teams・メール・コーディング履歴を単体または <strong>Claude Code、Claude Duet、OpenCode、Codex、Cursor、Gemini CLI、Hermes</strong> などあらゆる MCP エージェントから検索できます。
 </p>
 
@@ -29,7 +29,7 @@
   <a href="#overview">概要</a> &nbsp;·&nbsp;
   <a href="#corpus-overfitting">自己適応 RAG (LTR・Query-LoRA)</a> &nbsp;·&nbsp;
   <a href="#quick-start">クイックスタート</a> &nbsp;·&nbsp;
-  <a href="#hippocamp-benchmark">ベンチマーク</a> &nbsp;·&nbsp;
+  <a href="#finetuning-benchmark">ベンチマーク</a> &nbsp;·&nbsp;
   <a href="#why-autorag">AutoRAG を選ぶ理由</a> &nbsp;·&nbsp;
   <a href="#under-the-hood">仕組み</a> &nbsp;·&nbsp;
   <a href="#desktop-app-dazzi">デスクトップアプリ (Dazzi)</a> &nbsp;·&nbsp;
@@ -41,9 +41,9 @@
 <a id="overview"></a>
 ## 概要
 
-一般的なローカル検索ツールや「セカンドブレイン」アプリは、誰の PC でも同じ固定の汎用埋め込みと手動調整のランキング式を使い、専用ボルトへの移行を求めます。一方、コーディングエージェントは PDF・Office 資料・音声フォルダを `ls` や `grep` で総当たりして時間とトークンを浪費しがちです。
+一般的なローカル検索ツールや「セカンドブレイン」アプリは、誰の PC でも同じ固定の汎用埋め込みと手動調整のランキング式を使うだけで、日々の使い方から学習することはありません。一方、コーディングエージェントは PDF・Office 資料・音声フォルダを `ls` や `grep` で総当たりして時間とトークンを浪費しがちです。
 
-**AutoRAG は逆の発想をとります。単なるセカンドブレイン代替ではなく、手元の文書とクエリに検索パイプライン自体を意図的に「過学習（overfit）」させるローカル RAG エンジンです。** Docker もクラウドアップロードも不要でファイル・メール・チャットを元の場所のままインデックス化し、検索・引用フィードバックからオンデバイスで**小型モデルをファインチューニング（インプロセス WASM XGBoost LTR ＋ 再埋め込み不要の Query-LoRA）**することで、使うほどあなた固有の用語やファイル構成に検索精度を最適化します。
+**AutoRAG は、手元の文書とクエリに検索を意図的に「過学習（overfit）」させる自己進化型（self-evolving）RAG です。** PDF・Office 資料・音声/動画・メール・チャット・コーディング履歴を検索するたびに自分の利用傾向から学習し、手元のマシン上で軽量モデルをファインチューニングするため、使うほど固有の用語やファイル構成に検索精度が研ぎ澄まされていきます。
 
 - **Office 資料＆最終版の自動判定：** *「`提案書_v2.docx` と最終版 PDF の間で返金条項がどう変わった？」* → 重複した過去版を束ねて本当の最新版を特定し、該当ページを引用します。
 - **資料＋Slack / Teams＋メールを横断検索：** *「第3四半期の料金スライドと、割引率を合意した Slack やメールのスレッドを探して。」* → ローカルの PowerPoint、Slack、メールを 1 回の質問で横断します。
@@ -142,6 +142,20 @@ autorag lite retrieve "返金承認ルール" --top-k 5 --json
 autorag tui
 autorag-mcp
 ```
+
+---
+
+<a id="finetuning-benchmark"></a>
+## 小型モデルファインチューニング・ベンチマーク (LTR &amp; Query-LoRA)
+
+厳格なゼロリーケージ分割での評価結果です。**AutoRAG LTR**（`autorag ltr`、インプロセス WASM XGBoost）は **Salesforce HERB**（未知の 8 製品群、`n=418` クエリ）、**再埋め込み不要の Query-LoRA**（`autorag htmem`、文書ベクトル固定・再埋め込み `0秒`）は **MultiHop-RAG**・**LegalBench-RAG**・**HERB 3A / 3B** で検証しています。
+
+<p align="center">
+  <img src="assets/autorag-benchmark-adaptation.png" alt="AutoRAG 小型モデルファインチューニング・ベンチマーク：LTR で HERB 総合回答精度 +32.1%（23.0→30.4）・検索 nDCG@10 +3.9%〜+5.1%、再埋め込み不要 Query-LoRA で MultiHop-RAG +24.3%p（0.629→0.872）・LegalBench-RAG +18.3%p（0.433→0.616）・HERB 3B 2.5倍・HERB 3A 2.0倍を達成" width="100%" />
+</p>
+
+- **Learning-to-Rank（`autorag ltr`）：** WebAssembly で **5.9 秒** でインプロセス学習。複数文書を統合する HERB Content 質問の回答精度を **`+32.1%`**（`23.0 → 30.4`、`p = 0.027`）、引用根拠 `nDCG@10` を **`+5.1%`**（`p < 0.0001`）向上し、誤った回答放棄を **`-16.1%`** 削減しました。
+- **再埋め込み不要の Query-LoRA（`autorag htmem`）：** 既存の文書ベクトルを固定したまま（**再埋め込み `0秒`**）クエリ側のみを適応させ、dense `nDCG@10` を **`+18.3%p 〜 +24.3%p`**（HERB 3A/3B で **`2.0×–2.5×`**）向上。全文書再埋め込みの `Sym-LoRA` を 4 スイート中 3 つ（Dual で 4/4）上回りました。
 
 ---
 
