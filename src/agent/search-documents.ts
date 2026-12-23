@@ -223,6 +223,7 @@ export type SearchDocumentsStreamEvent =
 	| {
 			readonly type: "complete";
 			readonly response: SearchDocumentsResponse;
+			readonly confirmedPreliminary?: boolean;
 	  };
 
 function confidenceFrom(score: number): number {
