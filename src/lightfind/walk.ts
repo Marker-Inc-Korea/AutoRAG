@@ -2,6 +2,7 @@ import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
+import { isSystemDirectoryToSkip } from "../filesystem/system-dirs.ts";
 import type { LightFindEntry, LightFindSearchRequest, LightFindSort } from "./client.ts";
 
 export interface LightFindWalkOptions {
@@ -92,7 +93,7 @@ export async function walkFileSearch(
 			const path = join(dir, dirent.name);
 			if (isExcluded(path)) continue;
 			if (dirent.isDirectory()) {
-				if (dirent.name === ".autorag") continue;
+				if (dirent.name === ".autorag" || isSystemDirectoryToSkip(dirent.name, path)) continue;
 				pending.push(path);
 			}
 			if (!underPath(path)) continue;

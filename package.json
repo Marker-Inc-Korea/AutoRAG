@@ -1,7 +1,7 @@
 {
   "name": "@autorag/librarian",
-  "version": "2.18.0",
-  "description": "Personal librarian agent for office work on the Pi framework, with pluggable retrieval methods",
+  "version": "2.18.3",
+  "description": "Local RAG & librarian agent that overfits retrieval to your files, mail, and chats via on-device small-model fine-tuning (LTR + Query-LoRA)",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -42,7 +42,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "bun build src/index.ts src/core.ts src/profiles.ts src/cli/index.ts src/mcp/index.ts src/parser/parse-worker.ts --outdir dist --target node --packages external && tsc -p tsconfig.build.json && node scripts/fixup-dts.mjs",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && bun build src/index.ts src/core.ts src/profiles.ts src/cli/index.ts src/mcp/index.ts src/parser/parse-worker.ts --outdir dist --target node --packages external --splitting && tsc -p tsconfig.build.json && node scripts/fixup-dts.mjs",
     "prepublishOnly": "bun run typecheck && bun run build",
     "prepare": "bun run build",
     "test": "node scripts/run-test-files.mjs",

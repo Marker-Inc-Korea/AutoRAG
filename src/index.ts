@@ -14,9 +14,14 @@ export {
 } from "./agent/agent.ts";
 export {
 	type AutoRAGResultsDetails,
+	applyIndexingScopePatch,
+	applyWombatConfigPatch,
+	applyWombatConnectionToDatasources,
 	availableRouteModes,
 	BASE_ROUTE_MODES,
 	createGenerateImageTool,
+	createManageIndexingTool,
+	createManageWombatTool,
 	createRouteModeControls,
 	cycleRouteMode,
 	DECISION_MODEL_UNAVAILABLE_CODE,
@@ -39,6 +44,18 @@ export {
 	type ImageGenerationProgressEvent,
 	type ImageGenerationQuality,
 	type ImageGenerationResult,
+	type IndexingPathCheck,
+	type IndexingPathOptions,
+	type IndexingPathState,
+	type IndexingScope,
+	type IndexingScopePatch,
+	type IndexingScopeUpdateResult,
+	type IndexingToolHost,
+	inspectIndexingPaths,
+	MANAGE_INDEXING_TOOL_NAME,
+	MANAGE_WOMBAT_TOOL_NAME,
+	type ManageIndexingDetails,
+	type ManageWombatDetails,
 	parseRouteMode,
 	type ResolveImageBackendInput,
 	type Revision,
@@ -49,6 +66,7 @@ export {
 	type RouteMode,
 	RouteModeController,
 	type RouteModeControlsOptions,
+	readWombatConnectionsFromDatasources,
 	reportSchema,
 	resolveImageGenerationBackend,
 	routeModeStatusLabel,
@@ -59,6 +77,10 @@ export {
 	type SearchDocumentsResponse,
 	type SearchDocumentsStreamEvent,
 	type SearchDocumentWarning,
+	type WombatConfigPatch,
+	type WombatConfigUpdateResult,
+	type WombatConnectionSnapshot,
+	type WombatToolHost,
 } from "./agent/index.ts";
 export {
 	buildSubagentsPrompt,
@@ -101,6 +123,7 @@ export {
 export * from "./datasource/index.ts";
 export * from "./dupey/index.ts";
 export * from "./finder-tags/index.ts";
+export * from "./htmem/index.ts";
 export * from "./lightfind/index.ts";
 export {
 	type AutoRAGMcpAskHandler,

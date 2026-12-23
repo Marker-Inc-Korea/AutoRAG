@@ -87,7 +87,8 @@ export function createSearchAllDocumentsTool(
 				SEARCH_ALL_DOCUMENTS_TOOL_NAME,
 				query,
 				results,
-				(result) => `${result.source} score=${result.score.toFixed(4)}${resultContextSuffix(result.metadata)}`,
+				(result) =>
+					`${result.source} score=${result.score.toFixed(4)}${resultContextSuffix(result.metadata)}${options.versionBadge?.(result.source) ?? ""}`,
 				options.recordCut,
 			);
 			return {

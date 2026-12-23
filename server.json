@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Marker-Inc-Korea/autorag",
   "title": "AutoRAG / Dazzi",
-  "description": "Search local files, mail & chats with exact citations via local stdio or Dazzi OAuth relay.",
-  "version": "2.17.5",
+  "description": "Local RAG that overfits to your files, mail & chats via LTR + Query-LoRA, with exact citations.",
+  "version": "2.18.3",
   "repository": {
     "url": "https://github.com/Marker-Inc-Korea/AutoRAG",
     "source": "github"
@@ -13,7 +13,7 @@
     {
       "registryType": "npm",
       "identifier": "@autorag/librarian",
-      "version": "2.17.5",
+      "version": "2.18.3",
       "transport": {
         "type": "stdio"
       },

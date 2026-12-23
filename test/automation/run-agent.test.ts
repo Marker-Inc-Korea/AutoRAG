@@ -125,6 +125,28 @@ describe("buildAutomationProfile", () => {
 	it("gives the read-only profile no way to change a file", () => {
 		expect(buildAutomationProfile(rule()).tools).toEqual(["read", "grep", "find", "ls"]);
 	});
+
+	it("gives file-organizer powershell instead of bash on Windows when bash is absent", () => {
+		const profile = buildAutomationProfile(
+			rule({ agent: { profile: "file-organizer", task: "Prefix images with date." } }),
+			{ platform: "win32", shellTools: ["powershell"] },
+		);
+		expect(profile.tools).toEqual(["read", "grep", "find", "ls", "powershell", "edit", "write"]);
+		expect(profile.tools).not.toContain("bash");
+	});
+
+	it("gives file-organizer both powershell and bash on Windows when both shells are available", () => {
+		const profile = buildAutomationProfile(
+			rule({ agent: { profile: "file-organizer", task: "Prefix images with date." } }),
+			{ platform: "win32", shellTools: ["powershell", "bash"] },
+		);
+		expect(profile.tools).toEqual(["read", "grep", "find", "ls", "powershell", "bash", "edit", "write"]);
+	});
+
+	it("keeps file-triage read-only without any shell tool on Windows", () => {
+		const profile = buildAutomationProfile(rule(), { platform: "win32", shellTools: ["powershell"] });
+		expect(profile.tools).toEqual(["read", "grep", "find", "ls"]);
+	});
 });
 
 describe("eventsPrompt", () => {
@@ -210,6 +232,32 @@ describe("runRule for an agent rule", () => {
 		});
 		expect(record.exitCode).toBe(0);
 		expect(existsSync(join(home, "memory.json"))).toBe(false);
+	});
+
+	it("declares powershell (and not bash) to the model for file-organizer on Windows without bash", async () => {
+		const target = join(watched, "KakaoTalk_261215_174130.png");
+		writeFileSync(target, "png");
+		const { seen, registration } = model([() => fauxAssistantMessage("renamed")]);
+		const record = await runRule(
+			rule({
+				include: ["**/*.png"],
+				agent: { profile: "file-organizer", task: "Prefix image filenames with the date." },
+			}),
+			[{ type: "create", path: target }],
+			{
+				home,
+				agentDir,
+				env: { HOME: root },
+				platform: "win32",
+				shellTools: ["powershell"],
+				resolveModel: async () => ({ model: registration.getModel() }),
+			},
+		);
+
+		expect(record.exitCode).toBe(0);
+		expect(seen).toHaveLength(1);
+		expect(seen[0]?.toolNames).toEqual(["edit", "find", "grep", "ls", "powershell", "read", "write"]);
+		expect(seen[0]?.toolNames).not.toContain("bash");
 	});
 });
 
