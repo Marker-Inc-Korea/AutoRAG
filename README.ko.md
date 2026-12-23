@@ -21,6 +21,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-111216.svg?style=flat-square" alt="License: Apache-2.0" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-111216.svg?style=flat-square" alt="Platforms: macOS | Linux | Windows" />
   <a href="https://autorag-docs.nomadamas.org"><img src="https://img.shields.io/badge/docs-autorag--docs.nomadamas.org-111216.svg?style=flat-square" alt="Documentation" /></a>
+  <a href="https://discord.gg/P4DYXfmSAs"><img src="https://img.shields.io/badge/Discord-AutoRAG-111216.svg?style=flat-square&logo=discord&logoColor=white" alt="AutoRAG Discord" /></a>
+  <a href="https://www.reddit.com/r/autorag"><img src="https://img.shields.io/badge/Reddit-r%2Fautorag-111216.svg?style=flat-square&logo=reddit&logoColor=white" alt="r/autorag Subreddit" /></a>
 </p>
 
 <p align="center">
@@ -87,7 +89,7 @@ autorag ltr train
 autorag ltr enable && autorag ltr auto-train on
 
 # 옵트인: 기존 문서 벡터를 재임베딩하지 않고 Query-LoRA 어댑터 파인튜닝
-autorag htmem train && autorag htmem enable
+autorag htmem train --enable
 ```
 
 자세히 보기: [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 적응 (`ht-mem`)](docs/retrieval/query-lora.md) · [검색 메모리](docs/retrieval/memory.md)
@@ -239,7 +241,7 @@ autorag-mcp
 
 - **아키텍처 &amp; RAG:** [동작 구조](docs/contributing/architecture.md) · [인덱싱](docs/indexing/overview.md) · [검색 기법](docs/retrieval/overview.md) · [Jev 의사결정](docs/retrieval/jev.md) · [검색 메모리](docs/retrieval/memory.md) · [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 적응](docs/retrieval/query-lora.md) · [권한 모델](docs/agents/permissions.md)
 - **레퍼런스:** [설치](docs/guide/installation.md) · [CLI](docs/reference/cli.md) · [설정](docs/reference/configuration.md) · [MCP &amp; Lite](docs/agents/mcp-server.md) · [연동 가이드](docs/datasources/overview.md) · [모델](docs/guide/models.md) · [문제 해결](docs/guide/troubleshooting.md)
-- **기여 &amp; 보안:** [CONTRIBUTING.md](CONTRIBUTING.md) · [MAINTAINERS](MAINTAINERS) · [AI_POLICY.md](AI_POLICY.md) · [SECURITY.md](SECURITY.md) · [SBOM &amp; 공급망](docs/contributing/supply-chain.md) · [Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions)
+- **기여 &amp; 보안:** [CONTRIBUTING.md](CONTRIBUTING.md) · [MAINTAINERS](MAINTAINERS) · [AI_POLICY.md](AI_POLICY.md) · [SECURITY.md](SECURITY.md) · [SBOM &amp; 공급망](docs/contributing/supply-chain.md) · [Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions) · [Discord](https://discord.gg/P4DYXfmSAs) · [r/autorag (Reddit)](https://www.reddit.com/r/autorag)
 
 Built on [Pi](https://github.com/earendil-works/pi-mono), [MinSync](https://github.com/Marker-Inc-Korea/minsync), [im-not-llm](https://github.com/NomaDamas/im-not-llm), [lightfind](https://github.com/NomaDamas/lightfind), [dupey](https://github.com/NomaDamas/dupey), [kordoc](https://github.com/chrisryugj/kordoc), and more ([notices](docs/contributing/supply-chain.md#licenses-and-notices)).
 

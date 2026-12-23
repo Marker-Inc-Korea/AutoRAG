@@ -21,6 +21,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-111216.svg?style=flat-square" alt="License: Apache-2.0" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-111216.svg?style=flat-square" alt="Platforms: macOS | Linux | Windows" />
   <a href="https://autorag-docs.nomadamas.org"><img src="https://img.shields.io/badge/docs-autorag--docs.nomadamas.org-111216.svg?style=flat-square" alt="Documentation" /></a>
+  <a href="https://discord.gg/P4DYXfmSAs"><img src="https://img.shields.io/badge/Discord-AutoRAG-111216.svg?style=flat-square&logo=discord&logoColor=white" alt="AutoRAG Discord" /></a>
+  <a href="https://www.reddit.com/r/autorag"><img src="https://img.shields.io/badge/Reddit-r%2Fautorag-111216.svg?style=flat-square&logo=reddit&logoColor=white" alt="r/autorag Subreddit" /></a>
 </p>
 
 <p align="center">
@@ -86,7 +88,7 @@ autorag ltr train
 autorag ltr enable && autorag ltr auto-train on
 
 # オプトイン：既存文書ベクトルを再埋め込みせずに Query-LoRA をファインチューニング
-autorag htmem train && autorag htmem enable
+autorag htmem train --enable
 ```
 
 詳細：[Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 適応 (`ht-mem`)](docs/retrieval/query-lora.md) · [検索メモリ](docs/retrieval/memory.md)
@@ -238,7 +240,7 @@ autorag-mcp
 
 - **アーキテクチャ &amp; RAG：** [仕組み](docs/contributing/architecture.md) · [インデックス](docs/indexing/overview.md) · [検索手法](docs/retrieval/overview.md) · [Jev 判断](docs/retrieval/jev.md) · [検索メモリ](docs/retrieval/memory.md) · [Learning to Rank](docs/retrieval/learning-to-rank.md) · [Query-LoRA 適応](docs/retrieval/query-lora.md) · [権限モデル](docs/agents/permissions.md)
 - **リファレンス：** [インストール](docs/guide/installation.md) · [CLI](docs/reference/cli.md) · [設定](docs/reference/configuration.md) · [MCP &amp; Lite](docs/agents/mcp-server.md) · [データソース](docs/datasources/overview.md) · [モデル](docs/guide/models.md) · [トラブルシューティング](docs/guide/troubleshooting.md)
-- **コントリビュート &amp; セキュリティ：** [CONTRIBUTING.md](CONTRIBUTING.md) · [MAINTAINERS](MAINTAINERS) · [AI_POLICY.md](AI_POLICY.md) · [SECURITY.md](SECURITY.md) · [SBOM &amp; サプライチェーン](docs/contributing/supply-chain.md) · [Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions)
+- **コントリビュート &amp; セキュリティ：** [CONTRIBUTING.md](CONTRIBUTING.md) · [MAINTAINERS](MAINTAINERS) · [AI_POLICY.md](AI_POLICY.md) · [SECURITY.md](SECURITY.md) · [SBOM &amp; サプライチェーン](docs/contributing/supply-chain.md) · [Discussions](https://github.com/Marker-Inc-Korea/AutoRAG/discussions) · [Discord](https://discord.gg/P4DYXfmSAs) · [r/autorag (Reddit)](https://www.reddit.com/r/autorag)
 
 Built on [Pi](https://github.com/earendil-works/pi-mono), [MinSync](https://github.com/Marker-Inc-Korea/minsync), [im-not-llm](https://github.com/NomaDamas/im-not-llm), [lightfind](https://github.com/NomaDamas/lightfind), [dupey](https://github.com/NomaDamas/dupey), [kordoc](https://github.com/chrisryugj/kordoc), and more ([notices](docs/contributing/supply-chain.md#licenses-and-notices)).
 

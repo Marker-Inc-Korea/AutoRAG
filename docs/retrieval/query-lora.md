@@ -34,9 +34,8 @@ cargo install ht-mem-cli --features accelerate,metal
 # Inspect prerequisites, logged runs, binary, and bundle readiness
 autorag htmem status
 
-# Train a zero-reembed Query-LoRA bundle from your ranking log, then enable it
-autorag htmem train
-autorag htmem enable
+# Train a zero-reembed Query-LoRA bundle from your ranking log and enable it
+autorag htmem train --enable
 
 # Or export training JSONL separately for offline experiments
 autorag htmem export-train --output ./htmem-data --valid-fraction 0.2 --min-label 2
