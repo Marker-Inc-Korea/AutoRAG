@@ -10,6 +10,7 @@ import { DEFAULT_DAEMON_MODEL } from "./daemon.ts";
 import type { ManagedEmbedder } from "./embedder.ts";
 import { createManagedEmbedder } from "./managed.ts";
 import { resolveEmbeddingPrefixes } from "./prefixes.ts";
+import { registerEmbedder, releaseEmbedders } from "./registry.ts";
 import { remoteEmbedderFromMinSync } from "./settings.ts";
 
 export type { DaemonKind, DaemonLauncher, InlDaemon } from "./daemon.ts";
@@ -74,14 +75,8 @@ export function createEmbedderFromConfig(options: EmbedderFromConfigOptions): Ma
 		...(remote === undefined ? { autoStart: options.autoStart ?? true } : {}),
 		...(options.resolveMinSyncBinary === undefined ? {} : { resolveMinSyncBinary: options.resolveMinSyncBinary }),
 	});
-	created.add(embedder);
+	registerEmbedder(embedder);
 	return embedder;
 }
 
-const created = new Set<ManagedEmbedder>();
-
-export async function releaseEmbedders(): Promise<void> {
-	const embedders = [...created];
-	created.clear();
-	await Promise.allSettled(embedders.map((embedder) => embedder.close()));
-}
+export { releaseEmbedders };

@@ -8,6 +8,7 @@ import type {
 import { DatasourceCliError } from "../../errors.ts";
 import { matchesDatasourceScope } from "../../scope.ts";
 import { reciprocalRankFusion } from "../../sidecar/fusion.ts";
+import type { DiscordThreadParent } from "./threads.ts";
 import type { DiscrawlSearchMode } from "./types.ts";
 
 export interface DiscrawlRankedMethodOptions {
@@ -18,6 +19,7 @@ export interface DiscrawlRankedMethodOptions {
 	readonly workspaceId?: string;
 	readonly channelIds?: readonly string[];
 	readonly channelNames?: readonly string[];
+	readonly resolveThreadParents?: (signal?: AbortSignal) => Promise<ReadonlyMap<string, DiscordThreadParent>>;
 }
 
 const DEFAULT_TOP_K = 20;
@@ -58,10 +60,14 @@ export class DiscrawlRankedMethod implements RetrievalMethod {
 		const topK = options.topK ?? DEFAULT_TOP_K;
 		if (trimmed.length === 0 || topK <= 0) return [];
 		const { mode, lexical, nativeFts, semantic } = this.options;
+		const threadParents = await this.loadThreadParents(options.signal);
 		if (mode === "semantic") {
 			const hits = await semantic.retrieve(trimmed, options);
 			options.signal?.throwIfAborted();
-			return hits.filter((hit) => this.matchesScope(hit, options.scope)).slice(0, topK);
+			return hits
+				.map((hit) => this.enrichThreadHit(hit, threadParents))
+				.filter((hit) => this.matchesScope(hit, options.scope))
+				.slice(0, topK);
 		}
 
 		const methods = mode === "hybrid" ? [lexical, nativeFts, semantic] : [lexical, nativeFts];
@@ -72,7 +78,11 @@ export class DiscrawlRankedMethod implements RetrievalMethod {
 		options.signal?.throwIfAborted();
 		const failures: { method: string; error: unknown; reason: string }[] = [];
 		const lists = settled.map((result, index) => {
-			if (result.status === "fulfilled") return result.value.filter((hit) => this.matchesScope(hit, options.scope));
+			if (result.status === "fulfilled") {
+				return result.value
+					.map((hit) => this.enrichThreadHit(hit, threadParents))
+					.filter((hit) => this.matchesScope(hit, options.scope));
+			}
 			const error: unknown = result.reason;
 			if (
 				(error instanceof Error && error.name === "AbortError") ||
@@ -122,6 +132,41 @@ export class DiscrawlRankedMethod implements RetrievalMethod {
 			});
 	}
 
+	private async loadThreadParents(signal: AbortSignal | undefined): Promise<ReadonlyMap<string, DiscordThreadParent>> {
+		const resolver = this.options.resolveThreadParents;
+		if (resolver === undefined) return new Map();
+		try {
+			return await resolver(signal);
+		} catch (error) {
+			if (
+				(error instanceof Error && error.name === "AbortError") ||
+				(error instanceof DatasourceCliError && error.reason === "aborted")
+			) {
+				throw error;
+			}
+			return new Map();
+		}
+	}
+
+	private enrichThreadHit(
+		hit: RetrievalResult,
+		threadParents: ReadonlyMap<string, DiscordThreadParent>,
+	): RetrievalResult {
+		if (typeof hit.metadata.parentChannelId === "string" || threadParents.size === 0) return hit;
+		const channelId = typeof hit.metadata.channelId === "string" ? hit.metadata.channelId : undefined;
+		if (channelId === undefined) return hit;
+		const parent = threadParents.get(channelId);
+		if (parent === undefined) return hit;
+		return {
+			...hit,
+			metadata: {
+				...hit.metadata,
+				parentChannelId: parent.parentId,
+				...(parent.parentName === undefined ? {} : { parentChannelName: parent.parentName }),
+			},
+		};
+	}
+
 	private matchesScope(hit: RetrievalResult, scope: string | undefined): boolean {
 		if (!matchesDatasourceScope(hit.source, scope)) return false;
 		const { workspaceId, channelIds = [], channelNames = [] } = this.options;
@@ -129,7 +174,9 @@ export class DiscrawlRankedMethod implements RetrievalMethod {
 		if (channelIds.length === 0 && channelNames.length === 0) return true;
 		return (
 			(typeof hit.metadata.channelId === "string" && channelIds.includes(hit.metadata.channelId)) ||
-			(typeof hit.metadata.channelName === "string" && channelNames.includes(hit.metadata.channelName))
+			(typeof hit.metadata.parentChannelId === "string" && channelIds.includes(hit.metadata.parentChannelId)) ||
+			(typeof hit.metadata.channelName === "string" && channelNames.includes(hit.metadata.channelName)) ||
+			(typeof hit.metadata.parentChannelName === "string" && channelNames.includes(hit.metadata.parentChannelName))
 		);
 	}
 }

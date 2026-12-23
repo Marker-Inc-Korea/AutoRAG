@@ -213,6 +213,7 @@ export class MinSyncStageSession {
 	private closing: Promise<void> | null = null;
 	private handshake: Promise<void> | null = null;
 	private escalation: NodeJS.Timeout | undefined;
+	private stdinFailureTimer: NodeJS.Timeout | undefined;
 
 	constructor(binaryPath: string, stateDir: string, cwd: string, signal?: AbortSignal) {
 		this.signal = signal;
@@ -240,9 +241,7 @@ export class MinSyncStageSession {
 			);
 		});
 		this.child.stdin?.on("error", (error) => {
-			this.failSession(
-				new MinSyncStageError("eof", `MinSync stage stdin failed: ${error.message}`, { stderr: this.stderrText() }),
-			);
+			this.deferStdinFailure(`MinSync stage stdin failed: ${error.message}`, this.pending?.op);
 		});
 		this.child.on("close", (code, exitSignal) => this.onExit(code, exitSignal));
 		if (signal?.aborted) {
@@ -398,44 +397,60 @@ export class MinSyncStageSession {
 		return new Promise<string>((resolve, reject) => {
 			const stdin = this.child.stdin;
 			if (stdin === null || stdin.destroyed || !stdin.writable) {
-				reject(
-					this.closedReason ?? new MinSyncStageError("eof", "MinSync stage stdin is closed.", { op: request.op }),
-				);
+				if (this.closedReason !== null) {
+					reject(this.closedReason);
+					return;
+				}
+				this.pending = { op: request.op, resolve, reject };
+				this.deferStdinFailure("MinSync stage stdin is closed.", request.op);
 				return;
 			}
 			this.pending = { op: request.op, resolve, reject };
 			try {
 				stdin.write(`${JSON.stringify(request)}\n`, (error) => {
 					if (error === null || error === undefined) return;
-					const stderr = this.stderrText();
-					this.failSession(
-						new MinSyncStageError(
-							"eof",
-							formatStageEofMessage(`Writing to MinSync stage failed: ${error.message}`, stderr),
-							{
-								op: request.op,
-								stderr,
-							},
-						),
-					);
+					this.deferStdinFailure(`Writing to MinSync stage failed: ${error.message}`, request.op);
 				});
 			} catch (error) {
-				const stderr = this.stderrText();
-				this.failSession(
-					new MinSyncStageError(
-						"eof",
-						formatStageEofMessage(
-							`Writing to MinSync stage failed: ${error instanceof Error ? error.message : String(error)}`,
-							stderr,
-						),
-						{ op: request.op, stderr },
-					),
+				this.deferStdinFailure(
+					`Writing to MinSync stage failed: ${error instanceof Error ? error.message : String(error)}`,
+					request.op,
 				);
 			}
 		});
 	}
 
+	private deferStdinFailure(baseMessage: string, op: string | undefined): void {
+		if (this.closedReason !== null) return;
+		if (this.exit !== null) {
+			const stderr = this.stderrText();
+			this.failSession(
+				new MinSyncStageError("eof", formatStageEofMessage(baseMessage, stderr), {
+					op,
+					stderr,
+					exitCode: this.exit.code,
+				}),
+			);
+			return;
+		}
+		if (this.stdinFailureTimer !== undefined) return;
+		this.stdinFailureTimer = setTimeout(() => {
+			this.stdinFailureTimer = undefined;
+			const stderr = this.stderrText();
+			this.failSession(
+				new MinSyncStageError("eof", formatStageEofMessage(baseMessage, stderr), {
+					op: op ?? this.pending?.op,
+					stderr,
+					exitCode: this.exit?.code,
+				}),
+			);
+		}, 1_000);
+		this.stdinFailureTimer.unref?.();
+	}
+
 	private onLine(line: string): void {
+		clearTimeout(this.stdinFailureTimer);
+		this.stdinFailureTimer = undefined;
 		const pending = this.pending;
 		if (pending === null) return;
 		this.pending = null;
@@ -445,6 +460,8 @@ export class MinSyncStageSession {
 	private onExit(code: number | null, signal: NodeJS.Signals | null): void {
 		clearTimeout(this.escalation);
 		this.escalation = undefined;
+		clearTimeout(this.stdinFailureTimer);
+		this.stdinFailureTimer = undefined;
 		this.signal?.removeEventListener("abort", this.abortHandler);
 		untrackLiveChild(this.child);
 		this.exit = { code, signal };
@@ -474,6 +491,8 @@ export class MinSyncStageSession {
 	}
 
 	private failSession(error: Error): void {
+		clearTimeout(this.stdinFailureTimer);
+		this.stdinFailureTimer = undefined;
 		if (this.closedReason === null) this.closedReason = error;
 		const pending = this.pending;
 		if (pending === null) return;

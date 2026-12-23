@@ -20,6 +20,7 @@ export interface WombatOptions {
 	readonly timeoutMs?: number;
 	readonly indexTimeoutMs?: number;
 	readonly maxBufferBytes?: number;
+	readonly busyRetryDelaysMs?: readonly number[];
 	readonly env?: Readonly<Record<string, string | undefined>>;
 }
 

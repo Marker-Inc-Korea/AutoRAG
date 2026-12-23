@@ -12,6 +12,9 @@ export const ANSWER_EMPHASIS_RULE =
 export const ANSWER_LANGUAGE_RULE =
 	"**Language**: match the user's question language (or an explicitly requested language), translating/paraphrasing foreign-language sources while keeping proper nouns, identifiers, code, and exact quotes in their original form.";
 
+export const ANSWER_PLAIN_LANGUAGE_RULE =
+	"**Plain office language**: write for a non-developer office colleague in clear, polite everyday words; keep all business facts, numbers, dates, and citations exact, and avoid developer jargon (such as daemon, sandbox, script, glob, regex, exit code, JSON, parsed mirror, or internal tool names) unless the user explicitly asks for technical details.";
+
 export const ANSWER_UNCERTAINTY_RULE =
 	"**Uncertainty last**: if anything remains uncertain or incomplete, state it in one short final line without hedging the conclusion.";
 

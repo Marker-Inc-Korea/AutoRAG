@@ -7,6 +7,7 @@ import {
 	automationServiceDescriptor,
 	getAutomationStatus,
 	installAutomationService,
+	parseWindowsWhoamiSid,
 	renderLaunchdPlist,
 	renderSystemdUnit,
 	renderWindowsTaskXml,
@@ -70,6 +71,29 @@ describe("service definition renderers", () => {
 		expect(xml).toContain("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>");
 		expect(xml).toContain("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>");
 		expect(xml).toContain("/opt/node &amp; co/bin/node");
+	});
+
+	it("scopes Windows LogonTrigger and Principal to windowsUserId for non-admin registration", () => {
+		const xml = renderWindowsTaskXml({
+			id: "AutoRAG-Automate",
+			nodePath: "C:\\Program Files\\nodejs\\node.exe",
+			cliEntry: "C:\\Users\\demo\\cli.js",
+			envFilePath: "C:\\Users\\demo\\.autorag\\automations\\service.env",
+			logPath: "C:\\Users\\demo\\.autorag\\automations\\daemon.log",
+			home: "C:\\Users\\demo\\.autorag",
+			pathEnv: "C:\\Windows\\System32",
+			windowsUserId: "S-1-5-21-12345-67890-1001",
+		});
+		expect(xml).toContain("<UserId>S-1-5-21-12345-67890-1001</UserId>");
+		expect(xml).toContain("<LogonType>InteractiveToken</LogonType>");
+		expect(xml).toContain("<RunLevel>LeastPrivilege</RunLevel>");
+	});
+
+	it("parses the user SID from whoami /user /fo csv /nh including non-ASCII usernames", () => {
+		expect(parseWindowsWhoamiSid('"DESKTOP-XYZ\\이지현","S-1-5-21-3255120666-2228135398-1015284855-1001"\r\n')).toBe(
+			"S-1-5-21-3255120666-2228135398-1015284855-1001",
+		);
+		expect(parseWindowsWhoamiSid("unexpected output")).toBeUndefined();
 	});
 
 	it("quotes paths with spaces in systemd ExecStart and Environment", () => {
@@ -147,5 +171,29 @@ describe("installAutomationService / uninstallAutomationService / getAutomationS
 		} finally {
 			await daemon?.stop();
 		}
+	});
+
+	it("resolves the current user SID on Windows and writes least-privilege Task XML", async () => {
+		const calls: Array<{ cmd: string; args: readonly string[] }> = [];
+		const exec = async (cmd: string, args: readonly string[]) => {
+			calls.push({ cmd, args });
+			if (cmd === "whoami") {
+				return { code: 0, stdout: '"DESKTOP\\이지현","S-1-5-21-111-222-1001"\r\n', stderr: "" };
+			}
+			return { code: 0, stdout: "", stderr: "" };
+		};
+		const installed = await installAutomationService({
+			platform: "win32",
+			home: autoragHome,
+			env: { USERPROFILE: userHome, PATH: "C:\\Windows\\System32" },
+			selfCommand: ["C:\\Program Files\\nodejs\\node.exe", "C:\\app\\cli.js"],
+			exec,
+			waitForRunningMs: 0,
+		});
+		const xml = readFileSync(installed.definitionPath, "utf16le");
+		expect(xml).toContain("<UserId>S-1-5-21-111-222-1001</UserId>");
+		expect(xml).toContain("<LogonType>InteractiveToken</LogonType>");
+		expect(xml).toContain("<RunLevel>LeastPrivilege</RunLevel>");
+		expect(calls.map((c) => `${c.cmd} ${c.args[0]}`)).toEqual(["whoami /user", "schtasks /Create", "schtasks /Run"]);
 	});
 });

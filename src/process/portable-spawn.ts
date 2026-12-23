@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { extname } from "node:path";
 
 const NODE_SCRIPT_EXTENSIONS = new Set([".cjs", ".js", ".mjs"]);
+const POWERSHELL_SCRIPT_EXTENSION = ".ps1";
 const WINDOWS_EXECUTABLE_EXTENSIONS = new Set([".bat", ".cmd", ".com", ".exe"]);
 const SHEBANG_PEEK_BYTES = 128;
 
@@ -19,6 +20,13 @@ export function portableSpawnCommand(
 
 	const extension = extname(command).toLowerCase();
 	if (WINDOWS_EXECUTABLE_EXTENSIONS.has(extension)) return { command, args };
+
+	if (extension === POWERSHELL_SCRIPT_EXTENSION) {
+		return {
+			command: "powershell.exe",
+			args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", command, ...args],
+		};
+	}
 
 	if (NODE_SCRIPT_EXTENSIONS.has(extension)) {
 		if (process.versions.bun) {

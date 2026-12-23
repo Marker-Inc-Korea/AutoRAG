@@ -15,6 +15,7 @@ import { resolveAutoRAGHome } from "../../../config/home.ts";
 import { acquireFileLock, type FileLockHandle } from "../../../filesystem/file-lock.ts";
 import { writeFileAtomic } from "../../../mirror/atomic-write.ts";
 import { sanitizeIdSegment } from "../../connector.ts";
+import { expandDiscordAllowedChannelIds, loadDiscordThreadParentsFromFile } from "./threads.ts";
 import type {
 	DiscrawlAttachmentFetchResult,
 	DiscrawlAttachmentListResult,
@@ -197,10 +198,18 @@ export class DiscordAttachmentStore implements DiscordAttachmentSyncer {
 		const listed = await this.client.listAttachments(configPath, this.guildId, signal);
 		if (!listed.ok) return discrawlFailure("discrawl attachments", listed.reason, listed.stderr);
 
+		const allowedChannelIds =
+			this.channelIds.size === 0 && this.channelNames.size === 0
+				? this.channelIds
+				: expandDiscordAllowedChannelIds(
+						loadDiscordThreadParentsFromFile(status.data.databasePath),
+						[...this.channelIds],
+						[...this.channelNames],
+					);
 		const previous = readStatusFile(this.statusPath);
 		const records = new Map<string, TrackedRecord>();
 		for (const row of listed.data) {
-			if (!this.channelAllowed(row)) continue;
+			if (!this.channelAllowed(row, allowedChannelIds)) continue;
 			records.set(row.attachmentId, await this.verify(row, previous.get(row.attachmentId)));
 		}
 
@@ -242,10 +251,11 @@ export class DiscordAttachmentStore implements DiscordAttachmentSyncer {
 		return configPath;
 	}
 
-	private channelAllowed(row: DiscrawlAttachmentRow): boolean {
+	private channelAllowed(row: DiscrawlAttachmentRow, allowedChannelIds: ReadonlySet<string>): boolean {
 		if (this.channelIds.size === 0 && this.channelNames.size === 0) return true;
 		return (
-			this.channelIds.has(row.channelId) || (row.channelName !== undefined && this.channelNames.has(row.channelName))
+			allowedChannelIds.has(row.channelId) ||
+			(row.channelName !== undefined && this.channelNames.has(row.channelName))
 		);
 	}
 
