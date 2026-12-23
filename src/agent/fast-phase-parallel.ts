@@ -47,7 +47,7 @@ export function buildInjectedBaselineBlock(baseline: string, reason: "arrived" |
 		`\n\n---\n${header}\n` +
 		`The reranked MinSync + datasource baseline for this query is now ready:\n\n` +
 		`${baseline}\n\n` +
-		`IMPORTANT: Stop calling further search/read/grep tools now. Write your immediate fast answer as plain text with inline [eN] citations from the confirmed evidence above (if unconfirmed, reply with one short line stating it is not confirmed yet and do not pad with unrelated hits or searched keywords). Never mention internal search mechanics (grep, baseline arrival, stopped tools, or verification passes) in your answer.`
+		`IMPORTANT: Stop calling further search/read/grep tools now. Write your immediate fast answer as plain text with inline [eN] citations from the confirmed evidence above (if the question targets the user's records and is unconfirmed, reply with one short line stating it is not confirmed yet and do not pad with unrelated hits or searched keywords; if it is a general-knowledge question with no relevant local hits, ignore unrelated hits and answer directly without citing them). Never mention internal search mechanics (grep, baseline arrival, stopped tools, or verification passes) in your answer.`
 	);
 }
 
