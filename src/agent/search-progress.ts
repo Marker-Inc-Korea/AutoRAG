@@ -12,6 +12,7 @@ export type SearchProgressStatus = "running" | "done" | "failed";
 export interface SearchProgressStep {
 	readonly id: string;
 	readonly label: string;
+	readonly model?: string;
 	readonly status: SearchProgressStatus;
 	readonly detail?: string;
 	readonly startedAt: number;
@@ -29,6 +30,7 @@ export interface SearchProgressSnapshot {
 interface MutableStep {
 	id: string;
 	label: string;
+	model?: string;
 	status: SearchProgressStatus;
 	detail?: string;
 	startedAt: number;
@@ -43,6 +45,12 @@ interface MutableStep {
 
 export interface TrackOptions<T> {
 	readonly count?: (value: T) => number;
+	readonly model?: string;
+}
+
+function normalizeStepModel(model: string | undefined): string | undefined {
+	const trimmed = model?.trim();
+	return trimmed === undefined || trimmed === "" ? undefined : trimmed;
 }
 
 export class SearchProgressTracker {
@@ -83,9 +91,9 @@ export class SearchProgressTracker {
 		this.emit();
 	}
 
-	beginStep(id: string, label: string): void {
+	beginStep(id: string, label: string, model?: string): void {
 		if (!this.active) return;
-		this.open(id, label);
+		this.open(id, label, false, normalizeStepModel(model));
 		this.emit();
 	}
 
@@ -113,9 +121,10 @@ export class SearchProgressTracker {
 		label: string,
 		work: () => Promise<T>,
 		detail?: (value: T) => string | undefined,
+		model?: string,
 	): Promise<T> {
 		const run = this.run;
-		this.beginStep(id, label);
+		this.beginStep(id, label, model);
 		try {
 			const value = await work();
 			if (this.run === run) this.endStep(id, "done", detail?.(value));
@@ -129,7 +138,7 @@ export class SearchProgressTracker {
 	track<T>(id: string, label: string, work: Promise<T>, options: TrackOptions<T> = {}): Promise<T> {
 		if (!this.active) return work;
 		const run = this.run;
-		const step = this.open(id, label, true);
+		const step = this.open(id, label, true, normalizeStepModel(options.model));
 		step.pending += 1;
 		this.emit();
 		const settle = (): void => {
@@ -181,9 +190,10 @@ export class SearchProgressTracker {
 			query: this.query,
 			startedAt: this.startedAt,
 			modelStreaming: this.modelStreaming,
-			steps: this.steps.map(({ id, label, status, detail, startedAt, endedAt }) => ({
+			steps: this.steps.map(({ id, label, model, status, detail, startedAt, endedAt }) => ({
 				id,
 				label,
+				...(model === undefined ? {} : { model }),
 				status,
 				startedAt,
 				...(detail === undefined ? {} : { detail }),
@@ -199,12 +209,16 @@ export class SearchProgressTracker {
 		};
 	}
 
-	private open(id: string, label: string, tracked = false): MutableStep {
+	private open(id: string, label: string, tracked = false, model?: string): MutableStep {
 		const existing = this.steps.find((entry) => entry.id === id);
-		if (existing !== undefined && tracked && existing.status === "running") return existing;
+		if (existing !== undefined && tracked && existing.status === "running") {
+			if (model !== undefined) existing.model = model;
+			return existing;
+		}
 		const fresh: MutableStep = {
 			id,
 			label,
+			...(model === undefined ? {} : { model }),
 			status: "running",
 			startedAt: this.now(),
 			pending: 0,
@@ -259,8 +273,9 @@ export function renderSearchProgress(
 				: step.status === "done"
 					? palette.success("✓")
 					: palette.error("✗");
+		const model = step.model === undefined ? "" : ` · ${step.model}`;
 		const detail = step.detail === undefined ? "" : ` — ${step.detail}`;
-		return `  ${icon} ${palette.muted(`${step.label}${detail} · ${duration}`)}`;
+		return `  ${icon} ${palette.muted(`${step.label}${model}${detail} · ${duration}`)}`;
 	};
 
 	const stepBudget = MAX_LINES - 1;

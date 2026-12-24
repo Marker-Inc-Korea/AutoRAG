@@ -148,7 +148,7 @@ describe.skipIf(!LIVE)("search progress widget, live model", () => {
 			// Jev is required, so routing and the verification check show next to the baseline retrieval and the
 			// first model phase. Verification itself runs only when Jev asks for it.
 			expect(seen).toMatch(/Routing the question/u);
-			expect(seen).toMatch(/MinSync semantic search — \d+ hits?/u);
+			expect(seen).toMatch(/MinSync semantic search · [^\n]+ — \d+ hits?/u);
 			expect(seen).toMatch(/Drafting a first answer/u);
 			expect(seen).toMatch(/Checking whether the first answer needs verification/u);
 			// The elapsed time ticked while the search ran, so a stuck run would be visibly stuck.

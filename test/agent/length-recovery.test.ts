@@ -6,6 +6,7 @@ import { type FauxProviderRegistration, type FauxResponseStep, fauxAssistantMess
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
+import type { SearchProgressTracker } from "../../src/agent/search-progress.ts";
 import { baselineJev } from "../helpers/baseline-jev.ts";
 
 let root: string;
@@ -93,5 +94,7 @@ describe("length truncation recovery and calculator removal", () => {
 		expect((response.diagnostics ?? []).map((d) => d.code)).not.toContain("no-final-answer");
 		expect(response.answer).toContain("12.5%");
 		expect(capturedThinking).toEqual([undefined]);
+		const { searchProgress } = agent as unknown as { searchProgress: SearchProgressTracker };
+		expect(searchProgress.snapshot().steps.find((step) => step.id === "recover")?.model).toBe("faux-model");
 	});
 });
