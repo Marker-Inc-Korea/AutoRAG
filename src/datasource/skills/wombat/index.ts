@@ -31,3 +31,4 @@ export type {
 	WombatSyncInfo,
 	WombatSyncResult,
 } from "./types.ts";
+export { isSupportedWombatVersion, parseWombatVersion, WOMBAT_MIN_VERSION } from "./version.ts";
