@@ -7,6 +7,7 @@ import { AutoRAGAgent } from "../../src/agent/agent.ts";
 import type { JudgedEvidenceRecord } from "../../src/memory/judged-evidence.ts";
 import { RetrievalMemory } from "../../src/memory/memory.ts";
 import { baselineJev } from "../helpers/baseline-jev.ts";
+import { fakeMinSyncLoggedModes, writeFakeMinSync } from "../helpers/fake-minsync.ts";
 
 const FIXTURE_DIR = "test/fixtures/sample-project";
 let tmpDir: string;
@@ -248,12 +249,15 @@ describe("AutoRAGAgent", () => {
 		// A prior sync creates the MinSync workspace; without it the query's spawn
 		// fails on the missing working directory, and CI has no repo-local one.
 		mkdirSync(join(tmpDir, ".autorag", "minsync"), { recursive: true });
+		const binaryPath = join(tmpDir, "fake-minsync.mjs");
+		const logPath = join(tmpDir, "minsync.log");
+		writeFakeMinSync(binaryPath, logPath);
 		const agent = new AutoRAGAgent({
 			model: fakeModel(),
 			searchPaths: [FIXTURE_DIR],
 			memoryPath: join(tmpDir, "memory.json"),
 			workspacePath: tmpDir,
-			minSync: { autoInstall: false },
+			minSync: { binaryPath, autoInstall: false },
 		});
 		const tool = internals(agent).tools.find((entry) => entry.name === "semantic_search_local_docs");
 		expect(tool).toBeDefined();
@@ -265,6 +269,7 @@ describe("AutoRAGAgent", () => {
 		}
 		const fifth = await execute("call-5", { query: "same source" });
 		expect(fifth.details).toMatchObject({ method: "semantic_search_local_docs", resultCount: 0 });
+		expect(fakeMinSyncLoggedModes(logPath)).toHaveLength(5);
 	});
 
 	it("creates with default config", () => {
