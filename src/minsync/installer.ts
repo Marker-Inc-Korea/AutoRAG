@@ -12,7 +12,7 @@ import { outdatedMinSyncVersion } from "./version.ts";
 
 const LATEST_RELEASE_URL = "https://api.github.com/repos/NomaDamas/MinSync/releases/latest";
 const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/;
-export const MINSYNC_VERSION = "0.7.9";
+export const MINSYNC_VERSION = "0.8.0";
 export const MINSYNC_CARGO_INSTALL_TIMEOUT_MS = 10 * 60 * 1_000;
 const CARGO_PROBE_TIMEOUT_MS = 5_000;
 
@@ -250,6 +250,7 @@ function openHttps(url: string, redirectCount = 0): Promise<NodeJS.ReadableStrea
 function targetTriple(platform: NodeJS.Platform, arch: NodeJS.Architecture): string {
 	if (platform === "darwin" && arch === "arm64") return "aarch64-apple-darwin";
 	if (platform === "linux" && arch === "x64") return "x86_64-unknown-linux-gnu";
+	if (platform === "linux" && arch === "arm64") return "aarch64-unknown-linux-gnu";
 	if (platform === "win32" && arch === "x64") return "x86_64-pc-windows-msvc";
 	throw new MinSyncReleaseError(`Unsupported MinSync platform: ${platform}/${arch}`);
 }

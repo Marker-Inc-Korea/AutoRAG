@@ -182,7 +182,7 @@ With a stored login, AutoRAG prefers the hosted plan wherever it picks a default
 | Question decomposition | `dazzi/openai/gpt-6-luna` | `openrouter/qwen/qwen3.7-flash` |
 | Rerank block written by `autorag init` | none (reranking is opt-in) | none (reranking is opt-in) |
 
-Explicit config always wins. The chat default needs a catalog snapshot; without one it is skipped. **Embeddings are not part of this**: they stay on MinSync's local `Qwen/Qwen3-Embedding-0.6B` engine at 1024 dimensions.
+Explicit config always wins. The chat default needs a catalog snapshot; without one it is skipped. **Embeddings are not part of this**: they stay on MinSync's local `google/embeddinggemma-2` engine at 768 dimensions.
 
 ### Jev and rerank on the hosted plan
 

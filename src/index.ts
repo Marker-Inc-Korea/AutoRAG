@@ -5,6 +5,7 @@ export {
 	type AutoRAGRefreshOptions,
 	type AutoRAGRefreshProgress,
 	type AutoRAGRefreshResult,
+	type AutoRAGRefreshStage1Info,
 	type AutoRAGRefreshStatus,
 	type AutoRAGWatchRefreshHandle,
 	type AutoRAGWatchRefreshOptions,
@@ -13,10 +14,17 @@ export {
 } from "./agent/agent.ts";
 export {
 	type AutoRAGResultsDetails,
+	applyIndexingScopePatch,
+	applyWombatConfigPatch,
+	applyWombatConnectionToDatasources,
 	availableRouteModes,
 	BASE_ROUTE_MODES,
 	createGenerateImageTool,
+	createManageIndexingTool,
+	createManageWombatTool,
+	createReadPastChatTool,
 	createRouteModeControls,
+	createSearchPastChatsTool,
 	cycleRouteMode,
 	DECISION_MODEL_UNAVAILABLE_CODE,
 	DEFAULT_ROUTE_MODE,
@@ -38,7 +46,21 @@ export {
 	type ImageGenerationProgressEvent,
 	type ImageGenerationQuality,
 	type ImageGenerationResult,
+	type IndexingPathCheck,
+	type IndexingPathOptions,
+	type IndexingPathState,
+	type IndexingScope,
+	type IndexingScopePatch,
+	type IndexingScopeUpdateResult,
+	type IndexingToolHost,
+	inspectIndexingPaths,
+	MANAGE_INDEXING_TOOL_NAME,
+	MANAGE_WOMBAT_TOOL_NAME,
+	type ManageIndexingDetails,
+	type ManageWombatDetails,
 	parseRouteMode,
+	READ_PAST_CHAT_TOOL_NAME,
+	type ReadPastChatDetails,
 	type ResolveImageBackendInput,
 	type Revision,
 	type RevisionOp,
@@ -48,16 +70,23 @@ export {
 	type RouteMode,
 	RouteModeController,
 	type RouteModeControlsOptions,
+	readWombatConnectionsFromDatasources,
 	reportSchema,
 	resolveImageGenerationBackend,
 	routeModeStatusLabel,
 	routeOverrideForMode,
+	SEARCH_PAST_CHATS_TOOL_NAME,
 	type SearchDocumentDiagnostic,
 	type SearchDocumentDiagnosticCode,
 	type SearchDocumentDiagnosticSeverity,
 	type SearchDocumentsResponse,
 	type SearchDocumentsStreamEvent,
 	type SearchDocumentWarning,
+	type SearchPastChatsDetails,
+	type WombatConfigPatch,
+	type WombatConfigUpdateResult,
+	type WombatConnectionSnapshot,
+	type WombatToolHost,
 } from "./agent/index.ts";
 export {
 	buildSubagentsPrompt,
@@ -99,6 +128,8 @@ export {
 } from "./core.ts";
 export * from "./datasource/index.ts";
 export * from "./dupey/index.ts";
+export * from "./finder-tags/index.ts";
+export * from "./htmem/index.ts";
 export * from "./lightfind/index.ts";
 export {
 	type AutoRAGMcpAskHandler,
@@ -124,5 +155,6 @@ export * from "./minsync/index.ts";
 export * from "./mirror/index.ts";
 export * from "./parser/index.ts";
 export * from "./privacy/index.ts";
+export { killLiveChildren } from "./process/lifecycle.ts";
 export * from "./providers/index.ts";
 export * from "./retrieval/index.ts";

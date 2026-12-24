@@ -38,6 +38,7 @@ export type SearchDocumentDiagnosticCode =
 	| "parser-warning"
 	| "duplicate-excluded"
 	| "duplicate-scan-failed"
+	| "needs-ocr"
 	| "unsupported-file"
 	| "stale-index"
 	| "deleted-mirror"
@@ -222,6 +223,7 @@ export type SearchDocumentsStreamEvent =
 	| {
 			readonly type: "complete";
 			readonly response: SearchDocumentsResponse;
+			readonly confirmedPreliminary?: boolean;
 	  };
 
 function confidenceFrom(score: number): number {

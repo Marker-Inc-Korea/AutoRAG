@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import type { BigIntStats, Dir } from "node:fs";
+import { type BigIntStats, type Dir, existsSync } from "node:fs";
 import { opendir, readFile, stat } from "node:fs/promises";
+import { cpus, totalmem } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -16,15 +17,17 @@ import {
 	canonicalPathMapper,
 	isPathInside,
 } from "../filesystem/cloud-placeholder.ts";
-import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
+import { createDirectoryExclusionMatcher, createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
 import { planSourceRoots, type SourceRoot, sourceIdentifier } from "../filesystem/source-paths.ts";
+import { isSystemDirectoryToSkip } from "../filesystem/system-dirs.ts";
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import { MinSyncStageSession } from "../minsync/stage.ts";
 import { createDefaultParserRegistry, type DefaultParserRegistryOptions } from "../parser/defaults.ts";
 import { ParseError, ParseIsolationError } from "../parser/errors.ts";
 import {
-	ISOLATED_PARSER_NAMES,
+	findDefaultParseWorkerUrl,
 	IsolatedParseRunner,
+	isolatedParserNames,
 	validateIsolationOptions,
 	workerParserOptions,
 } from "../parser/isolated.ts";
@@ -40,9 +43,10 @@ import { writeFileAtomic } from "./atomic-write.ts";
 import { CloudGate } from "./cloud.ts";
 import { type CloudFingerprint, loadCloudFingerprints, saveCloudFingerprints } from "./cloud-fingerprints.ts";
 import {
-	loadMirrorIndex,
+	loadMirrorIndexAsync,
 	mirrorIndexFromStage,
 	mirrorStageKey,
+	type ParsedMirrorEntry,
 	type ParsedMirrorIndex,
 	type ParsedMirrorSkipReason,
 } from "./index-store.ts";
@@ -69,6 +73,24 @@ export const DEFAULT_MAX_SCANNED_ENTRIES = 2_000_000;
 export const DEFAULT_MAX_WALK_DEPTH = 64;
 
 export const DEFAULT_MIRROR_BATCH_SIZE = 25;
+
+export function resolveMirrorBatchSize(loopBatchIndex: number, explicitBatchSize?: number): number {
+	if (explicitBatchSize !== undefined) return Math.max(1, Math.floor(explicitBatchSize));
+	if (loopBatchIndex < 2) return DEFAULT_MIRROR_BATCH_SIZE;
+	if (loopBatchIndex === 2) return 100;
+	return 250;
+}
+
+const GIB = 1024 ** 3;
+
+export function resolveDefaultParseConcurrency(
+	totalMemoryBytes: number = totalmem(),
+	cpuCount: number = cpus().length,
+): number {
+	if (totalMemoryBytes <= 8 * GIB || cpuCount <= 4) return 1;
+	if (totalMemoryBytes <= 16 * GIB || cpuCount < 8) return 2;
+	return Math.min(3, Math.max(2, Math.floor(cpuCount / 3)));
+}
 
 const PRODUCT_ARTIFACT_FILE_NAMES = new Set([".jikji_agent_map.md"]);
 
@@ -116,6 +138,7 @@ export interface ParsedMirrorSyncOptions {
 	readonly signal?: AbortSignal;
 	readonly onProgress?: (progress: ParsedMirrorProgress) => void;
 	readonly batchSize?: number;
+	readonly parseConcurrency?: number;
 	readonly onBatch?: (batch: ParsedMirrorBatch) => Promise<ParsedMirrorBatchOutcome | undefined>;
 	readonly maxDeleteRatio?: number;
 	readonly maxScannedEntries?: number;
@@ -158,6 +181,7 @@ export type ParsedMirrorDiagnosticCode =
 	| "mirror-write-failed"
 	| "duplicate-excluded"
 	| "duplicate-scan-failed"
+	| "needs-ocr"
 	| "deleted-mirror"
 	| "stale-index"
 	| "pdf-extract-thin"
@@ -212,6 +236,12 @@ interface CurrentEntry {
 
 const PARSER_FAILURE_MESSAGE = "The registered parser failed on this file; it was skipped during indexing.";
 const PARSER_CRASH_MESSAGE = "The registered parser crashed unexpectedly on this file; it was skipped during indexing.";
+
+function needsOcrSkippedMessage(ocrEnabled: boolean): string {
+	return ocrEnabled
+		? "No text could be read from this document, so it was skipped instead of indexed empty."
+		: "No text could be read from this document, so it was skipped instead of indexed empty. Scanned pages are read only when parserOptions.ocr.enabled is true.";
+}
 
 export const DEFAULT_TRANSIENT_RETRIES = 3;
 const DEFAULT_TRANSIENT_BACKOFF_MS = 50;
@@ -281,18 +311,20 @@ export async function syncParsedMirrors(options: ParsedMirrorSyncOptions): Promi
 	const effectiveOptions: ParsedMirrorSyncOptions =
 		resolvedParserOptions === options.parserOptions ? options : { ...options, parserOptions: resolvedParserOptions };
 	const registry = effectiveOptions.registry ?? createDefaultParserRegistry(effectiveOptions.parserOptions);
-	const workerOptions =
-		effectiveOptions.registry === undefined ? workerParserOptions(effectiveOptions.parserOptions ?? {}) : undefined;
+	const resolvedOptions = effectiveOptions.parserOptions ?? {};
+	const workerUrl = effectiveOptions.registry === undefined ? findDefaultParseWorkerUrl() : undefined;
+	const isolatedNames = isolatedParserNames(resolvedOptions);
 	const isolated =
-		workerOptions === undefined
+		workerUrl === undefined
 			? undefined
 			: new IsolatedParseRunner({
-					parserOptions: workerOptions,
+					parserOptions: workerParserOptions(resolvedOptions),
 					fileTimeoutMs: effectiveOptions.parserOptions?.fileTimeoutMs,
 					maxHeapMb: effectiveOptions.parserOptions?.maxHeapMb,
+					workerUrl,
 				});
 	try {
-		return await syncWithRegistry(effectiveOptions, registry, isolated);
+		return await syncWithRegistry(effectiveOptions, registry, isolated, isolatedNames);
 	} finally {
 		await isolated?.close();
 	}
@@ -325,9 +357,33 @@ function parseFingerprint(options: ParsedMirrorSyncOptions): string {
 		.digest("hex");
 }
 
+function outputKordocOptions(kordoc: DefaultParserRegistryOptions["kordoc"]): Record<string, unknown> | undefined {
+	if (kordoc === undefined) return undefined;
+	const { parse: _parse, ocr, ...rest } = kordoc;
+	const normalized: Record<string, unknown> = { ...rest };
+	if (ocr !== undefined) {
+		normalized.ocr = typeof ocr === "function" ? "custom" : ocr;
+	}
+	return Object.keys(normalized).length === 0 ? undefined : normalized;
+}
+
 function outputParserOptions(options: DefaultParserRegistryOptions = {}): unknown {
-	const { fileTimeoutMs: _timeout, maxHeapMb: _heap, images: _images, media: _media, ocr, ...parser } = options;
-	return { ...parser, ...(ocr === undefined ? {} : { ocr: { enabled: ocr.enabled } }) };
+	const {
+		fileTimeoutMs: _timeout,
+		maxHeapMb: _heap,
+		images: _images,
+		media: _media,
+		audio: _audio,
+		kordoc,
+		ocr,
+		...parser
+	} = options;
+	const normalizedKordoc = outputKordocOptions(kordoc);
+	return {
+		...parser,
+		...(normalizedKordoc === undefined ? {} : { kordoc: normalizedKordoc }),
+		...(ocr === undefined ? {} : { ocr: { enabled: ocr.enabled } }),
+	};
 }
 
 function retryFingerprint(options: ParsedMirrorSyncOptions, fingerprint: string): string {
@@ -366,11 +422,31 @@ function contentIdentity(info: BigIntStats): string {
 
 type SourceOmission = { reason: ParsedMirrorSkipReason; diagnostic?: Omit<ParsedMirrorDiagnostic, "source"> };
 
+function shouldPreserveAudioTranscription(
+	entry: CurrentEntry,
+	parserName: string | undefined,
+	previousEntry: ParsedMirrorEntry | undefined,
+	force: boolean | undefined,
+	isOmitted: boolean,
+): previousEntry is ParsedMirrorEntry {
+	if (force === true || isOmitted || previousEntry === undefined) return false;
+	if (parserName !== undefined && parserName !== "media-metadata") return false;
+	return (
+		previousEntry.parserName === "audio-transcription" &&
+		previousEntry.sourcePath === entry.sourcePath &&
+		previousEntry.sourceMtimeNs === entry.mtimeNs &&
+		previousEntry.sourceSizeBytes === entry.sizeBytes &&
+		previousEntry.sourceVersion === entry.sourceVersion &&
+		existsSync(previousEntry.outputPath)
+	);
+}
+
 function sourcePlan(
 	current: readonly CurrentEntry[],
 	registry: ParserRegistry,
 	options: ParsedMirrorSyncOptions,
 	recordedDuplicateSources?: ReadonlySet<string>,
+	previousEntries?: Readonly<Record<string, ParsedMirrorEntry>>,
 ): {
 	versions: Map<string, string>;
 	omitted: Map<string, SourceOmission>;
@@ -409,13 +485,21 @@ function sourcePlan(
 						}
 					: {}),
 			});
+		const previousEntry = previousEntries?.[entry.virtualPath];
+		const preserveAudio = shouldPreserveAudioTranscription(
+			entry,
+			parser?.name,
+			previousEntry,
+			options.force,
+			omitted.has(entry.virtualPath),
+		);
 		versions.set(
 			entry.virtualPath,
 			JSON.stringify({
 				virtualPath: entry.virtualPath,
 				sourcePath: entry.sourcePath,
-				parserName: parser?.name ?? "unsupported",
-				parserVersion: parser?.version,
+				parserName: preserveAudio ? previousEntry.parserName : (parser?.name ?? "unsupported"),
+				parserVersion: preserveAudio ? previousEntry.parserVersion : parser?.version,
 				sourceMtimeNs: entry.mtimeNs,
 				sourceSizeBytes: entry.sizeBytes,
 				sourceVersion: entry.sourceVersion,
@@ -430,11 +514,17 @@ async function syncWithRegistry(
 	options: ParsedMirrorSyncOptions,
 	registry: ParserRegistry,
 	isolated: IsolatedParseRunner | undefined,
+	isolatedNames: ReadonlySet<string>,
 ): Promise<ParsedMirrorSyncResult> {
-	const listing = await listCurrentFiles(options.searchPaths, supportedExtensionSet(registry), walkLimits(options));
+	const listing = await listCurrentFiles(
+		options.searchPaths,
+		supportedExtensionSet(registry),
+		walkLimits(options),
+		options.userExcludedSourcePaths,
+	);
 	const current = listing.entries;
 	const binaryPath = await resolveMinSyncBinary({ root: options.root, binaryPath: options.minSyncBinaryPath });
-	const previous = loadMirrorIndex(options.root, { minSyncBinaryPath: binaryPath });
+	const previous = await loadMirrorIndexAsync(options.root, { minSyncBinaryPath: binaryPath });
 	const diagnostics: ParsedMirrorDiagnostic[] = [...listing.diagnostics];
 	const preservedPrefixes = [...listing.unreliablePrefixes];
 	for (const unavailable of listing.unavailableRoots) {
@@ -502,15 +592,19 @@ async function syncWithRegistry(
 			? { ...options, excludeSourcePaths: effectiveExcludeSourcePaths }
 			: options;
 	const seenTextHashes = new Map<string, string>();
-	const { versions, omitted } = sourcePlan(current, registry, effectiveOptions);
+	const { versions, omitted } = sourcePlan(current, registry, effectiveOptions, undefined, previous.entries);
 	const currentPaths = new Set(current.map((entry) => entry.virtualPath));
 	const pathsByKey = new Map([...currentPaths, ...(previous.known ?? [])].map((path) => [mirrorStageKey(path), path]));
 	const staleCandidates = new Set(
-		Object.keys(previous.entries).filter(
-			(path) =>
-				!currentPaths.has(path) &&
-				!preservedPrefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`)),
-		),
+		Object.keys(previous.entries).filter((path) => {
+			if (currentPaths.has(path)) return false;
+			if (preservedPrefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) return false;
+			const prevEntry = previous.entries[path];
+			if (prevEntry !== undefined && isPathExcluded(prevEntry.sourcePath, options.userExcludedSourcePaths)) {
+				return false;
+			}
+			return true;
+		}),
 	);
 	const indexedCount = Object.keys(previous.entries).length;
 	const maxDeleteRatio = options.maxDeleteRatio ?? DEFAULT_MAX_DELETE_RATIO;
@@ -548,10 +642,11 @@ async function syncWithRegistry(
 		diagnostic: Omit<ParsedMirrorDiagnostic, "source">,
 		reason?: ParsedMirrorSkipReason,
 	): Promise<void> => {
-		if (previous.entries[entry.virtualPath]) deleted += 1;
+		const preserveExistingMirror = diagnostic.code === "source-read-failed";
+		if (!preserveExistingMirror && previous.entries[entry.virtualPath]) deleted += 1;
 		skipped += 1;
 		diagnostics.push({ ...diagnostic, source: entry.virtualPath });
-		removeVisualMirror(options.root, entry.virtualPath);
+		if (!preserveExistingMirror) removeVisualMirror(options.root, entry.virtualPath);
 		if (reason === "parser-skipped")
 			await session.skip(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, reason);
 		else {
@@ -561,7 +656,7 @@ async function syncWithRegistry(
 					: diagnostic.code;
 			await session.fail(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, stageError, {
 				defer: reason === "parser-failed" || reason === "source-unreadable",
-				discard_output: true,
+				discard_output: !preserveExistingMirror,
 			});
 		}
 	};
@@ -582,6 +677,13 @@ async function syncWithRegistry(
 				.filter((decision) => decision.action === "process" || decision.action === "retry")
 				.map((decision) => decision.key),
 		);
+		if (options.force === true || options.retrySkipped === true) {
+			for (const entry of current) {
+				if (!omitted.has(entry.virtualPath) && previous.skipped?.[entry.virtualPath]?.reason === "needs-ocr") {
+					pending.add(mirrorStageKey(entry.virtualPath));
+				}
+			}
+		}
 		const deferred = new Map(
 			plan.decisions.filter((decision) => decision.deferred === true).map((decision) => [decision.key, decision]),
 		);
@@ -604,7 +706,16 @@ async function syncWithRegistry(
 			}
 		};
 		const deferDeletions = options.onBatch !== undefined;
-		const batchSize = Math.max(1, Math.floor(options.batchSize ?? DEFAULT_MIRROR_BATCH_SIZE));
+		const explicitBatchSize = options.batchSize;
+		const parseConcurrency = Math.max(
+			1,
+			Math.floor(
+				options.parseConcurrency ??
+					((isolated === undefined || !isolatedNames.has("kordoc")) && options.registry === undefined
+						? resolveDefaultParseConcurrency()
+						: 1),
+			),
+		);
 		let batchIndex = 0;
 		let batchStopped = false;
 		const runBatch = async (virtualPaths: readonly string[], final: boolean): Promise<void> => {
@@ -634,260 +745,408 @@ async function syncWithRegistry(
 						Math.max(1, Math.floor(options.visualParse.fileConcurrency ?? DEFAULT_VISUAL_FILE_CONCURRENCY)),
 					)
 				: undefined;
+		type PrefetchedEntryOutcome =
+			| { readonly kind: "read-error"; readonly error: unknown }
+			| { readonly kind: "too-small-image"; readonly message: string }
+			| { readonly kind: "parse-error"; readonly error: unknown }
+			| { readonly kind: "stat-error"; readonly error: unknown }
+			| {
+					readonly kind: "ok";
+					readonly parsed: ParseOutput;
+					readonly info: BigIntStats;
+					readonly bytes: Uint8Array;
+			  };
+
+		const readAndParseEntry = async (entry: CurrentEntry): Promise<PrefetchedEntryOutcome> => {
+			const parser = registry.getForVirtualPath(entry.virtualPath)!;
+			let bytes: Awaited<ReturnType<typeof readFile>>;
+			try {
+				bytes =
+					parser.readsBytes === false
+						? Buffer.alloc(0)
+						: await withTransientRetry(() => readFile(entry.sourcePath), transientRetries, transientBackoffMs);
+			} catch (error) {
+				return { kind: "read-error", error };
+			}
+			const tooSmallImage =
+				parser.name === "kordoc" ? standaloneImageTooSmallMessage(entry.virtualPath, bytes) : undefined;
+			if (tooSmallImage !== undefined) {
+				return { kind: "too-small-image", message: tooSmallImage };
+			}
+			let parsed: ParseOutput;
+			try {
+				const input = {
+					virtualPath: entry.virtualPath,
+					sourcePath: entry.sourcePath,
+					bytes,
+					...(parser.readsBytes === false ? { sizeBytes: entry.sizeBytes } : {}),
+				};
+				parsed =
+					isolated !== undefined && isolatedNames.has(parser.name)
+						? await isolated.parse(parser.name, input, options.signal)
+						: await parser.parse(input);
+			} catch (error) {
+				return { kind: "parse-error", error };
+			}
+			let info: BigIntStats;
+			try {
+				info = await stat(entry.sourcePath, { bigint: true });
+			} catch (error) {
+				return { kind: "stat-error", error };
+			}
+			return {
+				kind: "ok",
+				parsed,
+				info,
+				bytes: options.visualParse !== undefined ? bytes : Buffer.alloc(0),
+			};
+		};
+
+		let loopBatchIndex = 0;
 		for (;;) {
+			const batchSize = resolveMirrorBatchSize(loopBatchIndex, explicitBatchSize);
 			const batchLimit = Math.min(batchStart + batchSize, current.length);
 			let batchEnd = batchLimit;
 			const changedBefore = written + deleted;
 			const batchVisualJobs: Promise<void>[] = [];
+			const prefetched = new Map<number, Promise<PrefetchedEntryOutcome>>();
+			let nextPrefetch = batchStart;
+			const fillPrefetchWindow = (currentPosition: number): void => {
+				if (parseConcurrency <= 1 || options.signal?.aborted) return;
+				if (nextPrefetch < currentPosition) nextPrefetch = currentPosition;
+				while (prefetched.size < parseConcurrency && nextPrefetch < batchLimit) {
+					const candidateIndex = nextPrefetch;
+					const candidate = current[candidateIndex];
+					if (gate.isPlaceholder(candidate.sourcePath)) break;
+					nextPrefetch += 1;
+					if (
+						omitted.has(candidate.virtualPath) ||
+						deferred.has(mirrorStageKey(candidate.virtualPath)) ||
+						!pending.has(mirrorStageKey(candidate.virtualPath))
+					) {
+						continue;
+					}
+					prefetched.set(candidateIndex, readAndParseEntry(candidate));
+				}
+			};
 			gate.startBatch();
-			for (let position = batchStart; position < batchLimit; position += 1) {
-				const entry = current[position];
-				options.onProgress?.({
-					processed: position,
-					total: current.length,
-					written,
-					deleted,
-					skipped,
-					currentVirtualPath: entry.virtualPath,
-				});
-				if (options.signal?.aborted) throw abortReason(options.signal);
-				const omission = omitted.get(entry.virtualPath);
-				if (omission !== undefined) {
-					if (pending.has(mirrorStageKey(entry.virtualPath))) {
-						if (previous.entries[entry.virtualPath]) deleted += 1;
-						removeVisualMirror(options.root, entry.virtualPath);
-						await session.skip(
-							mirrorStageKey(entry.virtualPath),
-							versions.get(entry.virtualPath)!,
-							omission.reason,
-						);
-					}
-					skipped += 1;
-					if (omission.diagnostic) diagnostics.push({ ...omission.diagnostic, source: entry.virtualPath });
-					continue;
-				}
-				const deferredFailure = deferred.get(mirrorStageKey(entry.virtualPath));
-				if (deferredFailure !== undefined) {
-					skipped += 1;
-					const code = deferredFailure.error === "source-unreadable" ? "source-unreadable" : "parser-failed";
-					diagnostics.push({
-						code,
-						severity: "warning",
-						source: entry.virtualPath,
-						message:
-							code === "parser-failed"
-								? PARSER_FAILURE_MESSAGE
-								: "The source could not be read; retry is deferred until the source or settings change, or an explicit retry is requested.",
+			try {
+				for (let position = batchStart; position < batchLimit; position += 1) {
+					const entry = current[position];
+					options.onProgress?.({
+						processed: position,
+						total: current.length,
+						written,
+						deleted,
+						skipped,
+						currentVirtualPath: entry.virtualPath,
 					});
-					continue;
-				}
-				const parser = registry.getForVirtualPath(entry.virtualPath)!;
-				const outputPath = parsedOutputPath(options.root, entry.virtualPath);
-				const basePending = pending.has(mirrorStageKey(entry.virtualPath));
-				const visualPending = !basePending && needsVisualEnrichment(entry);
-				const cloudDecision =
-					basePending || visualPending
-						? await gate.decide(entry.sourcePath, entry.sizeBytes, dirname(entry.sourcePath))
-						: ({ kind: "local" } as const);
-				if (cloudDecision.kind === "skip") {
-					skipped += 1;
-					diagnostics.push({
-						code: "cloud-placeholder-skipped",
-						severity: "info",
-						message: `The file is not downloaded and its provider has no verified release path, so it was not read; its last indexed copy was kept. Make it available offline to index it.`,
-						source: entry.virtualPath,
-						...(cloudDecision.provider === undefined ? {} : { reason: cloudDecision.provider }),
-					});
-					continue;
-				}
-				if (cloudDecision.kind === "next-batch") {
-					batchEnd = position;
-					break;
-				}
-				if (pending.has(mirrorStageKey(entry.virtualPath))) {
-					let bytes: Awaited<ReturnType<typeof readFile>>;
-					try {
-						bytes =
-							parser.readsBytes === false
-								? Buffer.alloc(0)
-								: await withTransientRetry(
-										() => readFile(entry.sourcePath),
-										transientRetries,
-										transientBackoffMs,
-									);
-					} catch (error) {
-						const failure = sourceReadFailure(error);
-						await skipFile(
-							entry,
-							failure,
-							failure.code === "source-unreadable" ? "source-unreadable" : undefined,
-						);
-						continue;
-					}
-					const tooSmallImage =
-						parser.name === "kordoc" ? standaloneImageTooSmallMessage(entry.virtualPath, bytes) : undefined;
-					if (tooSmallImage !== undefined) {
-						await skipFile(
-							entry,
-							{ code: "parser-skipped", severity: "warning", message: tooSmallImage },
-							"parser-skipped",
-						);
-						continue;
-					}
-					let parsed: ParseOutput;
-					try {
-						const input = {
-							virtualPath: entry.virtualPath,
-							sourcePath: entry.sourcePath,
-							bytes,
-							...(parser.readsBytes === false ? { sizeBytes: entry.sizeBytes } : {}),
-						};
-						parsed =
-							isolated !== undefined && ISOLATED_PARSER_NAMES.has(parser.name)
-								? await isolated.parse(parser.name, input, options.signal)
-								: await parser.parse(input);
-					} catch (error) {
-						if (options.signal?.aborted) throw abortReason(options.signal);
-						if (error instanceof ParseError)
-							await skipFile(
-								entry,
-								{
-									code: "parser-failed",
-									severity: "warning",
-									message:
-										error.cause instanceof ParseIsolationError
-											? `${PARSER_FAILURE_MESSAGE} ${error.cause.message}.`
-											: PARSER_FAILURE_MESSAGE,
-								},
-								"parser-failed",
+					if (options.signal?.aborted) throw abortReason(options.signal);
+					fillPrefetchWindow(position);
+					const omission = omitted.get(entry.virtualPath);
+					if (omission !== undefined) {
+						if (pending.has(mirrorStageKey(entry.virtualPath))) {
+							if (previous.entries[entry.virtualPath]) deleted += 1;
+							removeVisualMirror(options.root, entry.virtualPath);
+							await session.skip(
+								mirrorStageKey(entry.virtualPath),
+								versions.get(entry.virtualPath)!,
+								omission.reason,
 							);
-						else
-							await skipFile(entry, {
-								code: "parser-crashed",
-								severity: "warning",
-								message: PARSER_CRASH_MESSAGE,
-								...(error instanceof Error ? { reason: error.name } : {}),
-							});
+						}
+						skipped += 1;
+						if (omission.diagnostic) diagnostics.push({ ...omission.diagnostic, source: entry.virtualPath });
 						continue;
 					}
-					let info: BigIntStats;
-					try {
-						info = await stat(entry.sourcePath, { bigint: true });
-					} catch (error) {
-						await skipFile(entry, sourceReadFailure(error));
+					const deferredFailure = deferred.get(mirrorStageKey(entry.virtualPath));
+					if (deferredFailure !== undefined) {
+						skipped += 1;
+						const code = deferredFailure.error === "source-unreadable" ? "source-unreadable" : "parser-failed";
+						diagnostics.push({
+							code,
+							severity: "warning",
+							source: entry.virtualPath,
+							message:
+								code === "parser-failed"
+									? PARSER_FAILURE_MESSAGE
+									: "The source could not be read; retry is deferred until the source or settings change, or an explicit retry is requested.",
+						});
 						continue;
 					}
-					const unchanged =
-						cloudDecision.kind === "download"
-							? contentIdentity(info) === entry.contentIdentity
-							: statIdentity(info) === entry.statIdentity;
-					if (!unchanged) {
+					const outputPath = parsedOutputPath(options.root, entry.virtualPath);
+					const basePending = pending.has(mirrorStageKey(entry.virtualPath));
+					const visualPending = !basePending && needsVisualEnrichment(entry);
+					const cloudDecision =
+						basePending || visualPending
+							? await gate.decide(entry.sourcePath, entry.sizeBytes, dirname(entry.sourcePath))
+							: ({ kind: "local" } as const);
+					if (cloudDecision.kind === "skip") {
 						skipped += 1;
 						diagnostics.push({
-							code: "source-changed",
-							severity: "warning",
-							message:
-								"The source changed while parsing; its last good mirror was kept and it will be retried on the next refresh.",
+							code: "cloud-placeholder-skipped",
+							severity: "info",
+							message: `The file is not downloaded and its provider has no verified release path, so it was not read; its last indexed copy was kept. Make it available offline to index it.`,
 							source: entry.virtualPath,
+							...(cloudDecision.provider === undefined ? {} : { reason: cloudDecision.provider }),
 						});
-						await session.fail(
-							mirrorStageKey(entry.virtualPath),
-							versions.get(entry.virtualPath)!,
-							"source-changed",
-						);
 						continue;
 					}
-					const normalized = normalizeMarkdown(parsed.markdown);
-					const markdown = redact(normalized);
-					if (options.singleParseExactDedup === true) {
-						const textHash = canonicalTextSha256(markdown);
-						if (textHash !== null) {
-							const existingKeeper = seenTextHashes.get(textHash);
-							if (existingKeeper !== undefined && existingKeeper !== entry.sourcePath) {
-								if (previous.entries[entry.virtualPath]) deleted += 1;
-								removeVisualMirror(options.root, entry.virtualPath);
-								await session.skip(
-									mirrorStageKey(entry.virtualPath),
-									versions.get(entry.virtualPath)!,
-									"duplicate-excluded",
+					if (cloudDecision.kind === "next-batch") {
+						batchEnd = position;
+						break;
+					}
+					if (!basePending && previous.skipped?.[entry.virtualPath]?.reason === "needs-ocr") {
+						skipped += 1;
+						diagnostics.push({
+							code: "needs-ocr",
+							severity: "warning",
+							source: entry.virtualPath,
+							message: needsOcrSkippedMessage(options.parserOptions?.ocr?.enabled === true),
+						});
+					}
+					if (pending.has(mirrorStageKey(entry.virtualPath))) {
+						const prefetchedPromise = prefetched.get(position);
+						if (prefetchedPromise !== undefined) prefetched.delete(position);
+						const outcome =
+							prefetchedPromise !== undefined ? await prefetchedPromise : await readAndParseEntry(entry);
+						fillPrefetchWindow(position + 1);
+						if (outcome.kind === "read-error") {
+							const failure = sourceReadFailure(outcome.error);
+							await skipFile(
+								entry,
+								failure,
+								failure.code === "source-unreadable" ? "source-unreadable" : undefined,
+							);
+							continue;
+						}
+						if (outcome.kind === "too-small-image") {
+							await skipFile(
+								entry,
+								{ code: "parser-skipped", severity: "warning", message: outcome.message },
+								"parser-skipped",
+							);
+							continue;
+						}
+						if (outcome.kind === "parse-error") {
+							if (options.signal?.aborted) throw abortReason(options.signal);
+							const error = outcome.error;
+							if (error instanceof ParseError)
+								await skipFile(
+									entry,
+									{
+										code: "parser-failed",
+										severity: "warning",
+										message:
+											error.cause instanceof ParseIsolationError
+												? `${PARSER_FAILURE_MESSAGE} ${error.cause.message}.`
+												: PARSER_FAILURE_MESSAGE,
+									},
+									"parser-failed",
 								);
-								skipped += 1;
-								diagnostics.push({
-									code: "duplicate-excluded",
-									severity: "info",
-									message: "Skipped exact duplicate document matching an indexed copy.",
-									source: entry.virtualPath,
+							else
+								await skipFile(entry, {
+									code: "parser-crashed",
+									severity: "warning",
+									message: PARSER_CRASH_MESSAGE,
+									...(error instanceof Error ? { reason: error.name } : {}),
 								});
-								exactDuplicateRecords.push({
-									duplicatePath: entry.sourcePath,
-									keeperPath: existingKeeper,
+							continue;
+						}
+						if (outcome.kind === "stat-error") {
+							await skipFile(entry, sourceReadFailure(outcome.error));
+							continue;
+						}
+						const { parsed, info, bytes } = outcome;
+						const unchanged =
+							cloudDecision.kind === "download"
+								? contentIdentity(info) === entry.contentIdentity
+								: statIdentity(info) === entry.statIdentity;
+						if (!unchanged) {
+							skipped += 1;
+							diagnostics.push({
+								code: "source-changed",
+								severity: "warning",
+								message:
+									"The source changed while parsing; its last good mirror was kept and it will be retried on the next refresh.",
+								source: entry.virtualPath,
+							});
+							await session.fail(
+								mirrorStageKey(entry.virtualPath),
+								versions.get(entry.virtualPath)!,
+								"source-changed",
+							);
+							continue;
+						}
+						const normalized = normalizeMarkdown(parsed.markdown);
+						const markdown = redact(normalized);
+						const unreadable =
+							markdown.trim() === "" && parsed.diagnostics?.some((d) => d.reason === "NEEDS_OCR") === true;
+						if (unreadable) {
+							if (previous.entries[entry.virtualPath]) deleted += 1;
+							await session.skip(
+								mirrorStageKey(entry.virtualPath),
+								versions.get(entry.virtualPath)!,
+								"needs-ocr",
+							);
+							skipped += 1;
+							diagnostics.push({
+								code: "needs-ocr",
+								severity: "warning",
+								message: needsOcrSkippedMessage(options.parserOptions?.ocr?.enabled === true),
+								source: entry.virtualPath,
+							});
+							for (const diagnostic of parsed.diagnostics ?? [])
+								diagnostics.push({ ...diagnostic, source: entry.virtualPath });
+						} else {
+							if (options.singleParseExactDedup === true) {
+								const textHash = canonicalTextSha256(markdown);
+								if (textHash !== null) {
+									const existingKeeper = seenTextHashes.get(textHash);
+									if (existingKeeper !== undefined && existingKeeper !== entry.sourcePath) {
+										if (previous.entries[entry.virtualPath]) deleted += 1;
+										removeVisualMirror(options.root, entry.virtualPath);
+										await session.skip(
+											mirrorStageKey(entry.virtualPath),
+											versions.get(entry.virtualPath)!,
+											"duplicate-excluded",
+										);
+										skipped += 1;
+										diagnostics.push({
+											code: "duplicate-excluded",
+											severity: "info",
+											message: "Skipped exact duplicate document matching an indexed copy.",
+											source: entry.virtualPath,
+										});
+										exactDuplicateRecords.push({
+											duplicatePath: entry.sourcePath,
+											keeperPath: existingKeeper,
+										});
+										continue;
+									}
+									seenTextHashes.set(textHash, entry.sourcePath);
+								}
+							}
+							try {
+								await withTransientRetry(
+									() => writeFileAtomic(outputPath, markdown),
+									transientRetries,
+									transientBackoffMs,
+								);
+							} catch (error) {
+								const code = errorCode(error);
+								if (code !== undefined && Object.hasOwn(WORKSPACE_ERROR_CODES, code))
+									throw new MirrorWorkspaceError(options.root, error);
+								await skipFile(entry, {
+									code: "mirror-write-failed",
+									severity: "warning",
+									message: error instanceof Error ? error.message : String(error),
+									...(code !== undefined ? { reason: code } : {}),
 								});
 								continue;
 							}
-							seenTextHashes.set(textHash, entry.sourcePath);
-						}
-					}
-					try {
-						await withTransientRetry(
-							() => writeFileAtomic(outputPath, markdown),
-							transientRetries,
-							transientBackoffMs,
-						);
-					} catch (error) {
-						const code = errorCode(error);
-						if (code !== undefined && Object.hasOwn(WORKSPACE_ERROR_CODES, code))
-							throw new MirrorWorkspaceError(options.root, error);
-						await skipFile(entry, {
-							code: "mirror-write-failed",
-							severity: "warning",
-							message: error instanceof Error ? error.message : String(error),
-							...(code !== undefined ? { reason: code } : {}),
-						});
-						continue;
-					}
-					try {
-						writePagesSidecar(outputPath, markdown, parsed.pages);
-					} catch (error) {
-						diagnostics.push({
-							code: "mirror-write-failed",
-							severity: "warning",
-							message: `The page index could not be saved, so evidence from this document names no page: ${error instanceof Error ? error.message : String(error)}`,
-							source: entry.virtualPath,
-						});
-					}
-					await session.commit(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, {
-						path: basename(outputPath),
-						size: Buffer.byteLength(markdown),
-					});
-					for (const diagnostic of parsed.diagnostics ?? [])
-						diagnostics.push({ ...diagnostic, source: entry.virtualPath });
-					written += 1;
-					if (fingerprintCloud && cloudFilePaths.has(entry.sourcePath)) {
-						const existing = cloudFingerprintEntries[entry.sourcePath];
-						if (existing === undefined || existing.sourceVersion !== entry.sourceVersion) {
 							try {
-								const fingerprintResult = await fingerprintWithDupey(
-									entry.sourcePath,
-									options.cloudFingerprints?.dupey ?? {},
-								);
-								cloudFingerprintEntries[entry.sourcePath] = {
-									sourceVersion: entry.sourceVersion,
-									exact: fingerprintResult.exact,
-									modified: fingerprintResult.modified,
-									revision: fingerprintResult.revision,
-								};
-								cloudFingerprintsDirty = true;
+								writePagesSidecar(outputPath, markdown, parsed.pages, parsed.outline);
 							} catch (error) {
 								diagnostics.push({
-									code: "cloud-fingerprint-failed",
+									code: "mirror-write-failed",
 									severity: "warning",
-									message: `The cloud or network file was indexed but its duplicate fingerprint could not be read, so it will not take part in exact-duplicate exclusion: ${error instanceof Error ? error.message : String(error)}`,
+									message: `The page index could not be saved, so evidence from this document names no page: ${error instanceof Error ? error.message : String(error)}`,
+									source: entry.virtualPath,
+								});
+							}
+							await session.commit(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, {
+								path: basename(outputPath),
+								size: Buffer.byteLength(markdown),
+							});
+							for (const diagnostic of parsed.diagnostics ?? [])
+								diagnostics.push({ ...diagnostic, source: entry.virtualPath });
+							written += 1;
+							if (fingerprintCloud && cloudFilePaths.has(entry.sourcePath)) {
+								const existing = cloudFingerprintEntries[entry.sourcePath];
+								if (existing === undefined || existing.sourceVersion !== entry.sourceVersion) {
+									try {
+										const fingerprintResult = await fingerprintWithDupey(
+											entry.sourcePath,
+											options.cloudFingerprints?.dupey ?? {},
+										);
+										cloudFingerprintEntries[entry.sourcePath] = {
+											sourceVersion: entry.sourceVersion,
+											exact: fingerprintResult.exact,
+											modified: fingerprintResult.modified,
+											revision: fingerprintResult.revision,
+										};
+										cloudFingerprintsDirty = true;
+									} catch (error) {
+										diagnostics.push({
+											code: "cloud-fingerprint-failed",
+											severity: "warning",
+											message: `The cloud or network file was indexed but its duplicate fingerprint could not be read, so it will not take part in exact-duplicate exclusion: ${error instanceof Error ? error.message : String(error)}`,
+											source: entry.virtualPath,
+										});
+									}
+								}
+							}
+						}
+						if (options.visualParse !== undefined) {
+							const visualOptions = options.visualParse;
+							const releaseAfter = cloudDecision.kind === "download" && gate.evictAfterParse;
+							const runVisual = async (): Promise<void> => {
+								try {
+									const visualOutcome = await syncVisualMirrorForFile({
+										root: options.root,
+										virtualPath: entry.virtualPath,
+										sourcePath: entry.sourcePath,
+										sourceVersion: entry.sourceVersion,
+										baseMirrorPath: outputPath,
+										readBytes: async () => bytes,
+										options: visualOptions,
+										sharedLimiters: visualSharedLimiters,
+										force: options.force,
+										signal: options.signal,
+									});
+									for (const visualDiag of visualOutcome.diagnostics) {
+										diagnostics.push({
+											code: visualDiag.code,
+											severity: "warning",
+											message: visualDiag.message,
+											source: entry.virtualPath,
+										});
+									}
+								} catch (error) {
+									if (options.signal?.aborted) throw abortReason(options.signal);
+									diagnostics.push({
+										code: "visual-render-failed",
+										severity: "warning",
+										message: error instanceof Error ? error.message : String(error),
+										source: entry.virtualPath,
+									});
+								} finally {
+									if (releaseAfter) {
+										const released = await gate.release(entry.sourcePath);
+										if (!released.ok) {
+											diagnostics.push({
+												code: "cloud-evict-failed",
+												severity: "warning",
+												message: `The file was indexed but its local copy could not be released: ${released.message}`,
+												source: entry.virtualPath,
+											});
+										}
+									}
+								}
+							};
+							batchVisualJobs.push(visualFileLimiter ? visualFileLimiter.run(runVisual) : runVisual());
+						} else if (cloudDecision.kind === "download" && gate.evictAfterParse) {
+							const released = await gate.release(entry.sourcePath);
+							if (!released.ok) {
+								diagnostics.push({
+									code: "cloud-evict-failed",
+									severity: "warning",
+									message: `The file was indexed but its local copy could not be released: ${released.message}`,
 									source: entry.virtualPath,
 								});
 							}
 						}
-					}
-					if (options.visualParse !== undefined) {
+					} else if (visualPending && options.visualParse !== undefined) {
 						const visualOptions = options.visualParse;
 						const releaseAfter = cloudDecision.kind === "download" && gate.evictAfterParse;
 						const runVisual = async (): Promise<void> => {
@@ -898,7 +1157,12 @@ async function syncWithRegistry(
 									sourcePath: entry.sourcePath,
 									sourceVersion: entry.sourceVersion,
 									baseMirrorPath: outputPath,
-									readBytes: async () => bytes,
+									readBytes: () =>
+										withTransientRetry(
+											() => readFile(entry.sourcePath),
+											transientRetries,
+											transientBackoffMs,
+										),
 									options: visualOptions,
 									sharedLimiters: visualSharedLimiters,
 									force: options.force,
@@ -912,6 +1176,7 @@ async function syncWithRegistry(
 										source: entry.virtualPath,
 									});
 								}
+								if (visualOutcome.changed) written += 1;
 							} catch (error) {
 								if (options.signal?.aborted) throw abortReason(options.signal);
 								diagnostics.push({
@@ -927,7 +1192,7 @@ async function syncWithRegistry(
 										diagnostics.push({
 											code: "cloud-evict-failed",
 											severity: "warning",
-											message: `The file was indexed but its local copy could not be released: ${released.message}`,
+											message: `The file was visually indexed but its local copy could not be released: ${released.message}`,
 											source: entry.virtualPath,
 										});
 									}
@@ -935,68 +1200,10 @@ async function syncWithRegistry(
 							}
 						};
 						batchVisualJobs.push(visualFileLimiter ? visualFileLimiter.run(runVisual) : runVisual());
-					} else if (cloudDecision.kind === "download" && gate.evictAfterParse) {
-						const released = await gate.release(entry.sourcePath);
-						if (!released.ok) {
-							diagnostics.push({
-								code: "cloud-evict-failed",
-								severity: "warning",
-								message: `The file was indexed but its local copy could not be released: ${released.message}`,
-								source: entry.virtualPath,
-							});
-						}
 					}
-				} else if (visualPending && options.visualParse !== undefined) {
-					const visualOptions = options.visualParse;
-					const releaseAfter = cloudDecision.kind === "download" && gate.evictAfterParse;
-					const runVisual = async (): Promise<void> => {
-						try {
-							const visualOutcome = await syncVisualMirrorForFile({
-								root: options.root,
-								virtualPath: entry.virtualPath,
-								sourcePath: entry.sourcePath,
-								sourceVersion: entry.sourceVersion,
-								baseMirrorPath: outputPath,
-								readBytes: () =>
-									withTransientRetry(() => readFile(entry.sourcePath), transientRetries, transientBackoffMs),
-								options: visualOptions,
-								sharedLimiters: visualSharedLimiters,
-								force: options.force,
-								signal: options.signal,
-							});
-							for (const visualDiag of visualOutcome.diagnostics) {
-								diagnostics.push({
-									code: visualDiag.code,
-									severity: "warning",
-									message: visualDiag.message,
-									source: entry.virtualPath,
-								});
-							}
-							if (visualOutcome.changed) written += 1;
-						} catch (error) {
-							if (options.signal?.aborted) throw abortReason(options.signal);
-							diagnostics.push({
-								code: "visual-render-failed",
-								severity: "warning",
-								message: error instanceof Error ? error.message : String(error),
-								source: entry.virtualPath,
-							});
-						} finally {
-							if (releaseAfter) {
-								const released = await gate.release(entry.sourcePath);
-								if (!released.ok) {
-									diagnostics.push({
-										code: "cloud-evict-failed",
-										severity: "warning",
-										message: `The file was visually indexed but its local copy could not be released: ${released.message}`,
-										source: entry.virtualPath,
-									});
-								}
-							}
-						}
-					};
-					batchVisualJobs.push(visualFileLimiter ? visualFileLimiter.run(runVisual) : runVisual());
 				}
+			} finally {
+				if (prefetched.size > 0) await Promise.allSettled(prefetched.values());
 			}
 			if (batchVisualJobs.length > 0) await Promise.all(batchVisualJobs);
 			const finalBatch = batchEnd >= current.length;
@@ -1009,6 +1216,7 @@ async function syncWithRegistry(
 			}
 			if (finalBatch || batchStopped) break;
 			batchStart = batchEnd;
+			loopBatchIndex += 1;
 		}
 		await session.finish();
 		if (options.singleParseExactDedup === true) {
@@ -1076,6 +1284,7 @@ export async function detectMirrorStaleness(options: ParsedMirrorSyncOptions): P
 			effectiveOptions.searchPaths,
 			supportedExtensionSet(registry),
 			walkLimits(effectiveOptions),
+			effectiveOptions.userExcludedSourcePaths,
 		)
 	).entries;
 	if (current.length === 0) return [];
@@ -1108,7 +1317,13 @@ export async function detectMirrorStaleness(options: ParsedMirrorSyncOptions): P
 		const recordedDuplicates = effectiveOptions.reuseRecordedDuplicateExclusions
 			? recordedDuplicateSources(previous, current)
 			: undefined;
-		const { versions, omitted } = sourcePlan(current, registry, effectiveOptions, recordedDuplicates);
+		const { versions, omitted } = sourcePlan(
+			current,
+			registry,
+			effectiveOptions,
+			recordedDuplicates,
+			previous.entries,
+		);
 		const fingerprint = parseFingerprint(effectiveOptions);
 		const plan = await session.plan({
 			stage: "parse",
@@ -1222,6 +1437,7 @@ function normalizeExtension(extension: string): string {
 }
 
 const matcherBySet = new WeakMap<ReadonlySet<string>, (path: string) => boolean>();
+const dirMatcherBySet = new WeakMap<ReadonlySet<string>, (path: string) => boolean>();
 
 export function isPathExcluded(sourcePath: string, excluded: ReadonlySet<string> | undefined): boolean {
 	if (excluded === undefined || excluded.size === 0) return false;
@@ -1231,6 +1447,16 @@ export function isPathExcluded(sourcePath: string, excluded: ReadonlySet<string>
 		matcherBySet.set(excluded, matcher);
 	}
 	return matcher(sourcePath);
+}
+
+function isDirectoryExcluded(dirPath: string, excluded: ReadonlySet<string> | undefined): boolean {
+	if (excluded === undefined || excluded.size === 0) return false;
+	let matcher = dirMatcherBySet.get(excluded);
+	if (matcher === undefined) {
+		matcher = createDirectoryExclusionMatcher([...excluded]);
+		dirMatcherBySet.set(excluded, matcher);
+	}
+	return matcher(dirPath);
 }
 
 type SearchRootUnavailableReason = "gone" | "not-a-directory" | "unreadable" | "empty";
@@ -1264,6 +1490,7 @@ interface WalkState {
 	readonly sourceRoot: SourceRoot;
 	readonly supportedExtensions: ReadonlySet<string>;
 	readonly limits: WalkLimits;
+	readonly userExcludedSourcePaths: ReadonlySet<string> | undefined;
 	readonly listing: CurrentFileListing;
 	readonly unreadableDirectories: Set<string>;
 	readonly truncationReasons: Set<string>;
@@ -1317,9 +1544,11 @@ async function listCurrentFiles(
 	searchPaths: readonly string[],
 	supportedExtensions: ReadonlySet<string>,
 	limits: WalkLimits,
+	userExcludedSourcePaths?: ReadonlySet<string>,
 ): Promise<CurrentFileListing> {
 	const listing: CurrentFileListing = { entries: [], diagnostics: [], unreliablePrefixes: [], unavailableRoots: [] };
 	for (const sourceRoot of planSourceRoots(searchPaths)) {
+		if (isDirectoryExcluded(sourceRoot.rootPath, userExcludedSourcePaths)) continue;
 		const reason = await probeSearchRoot(sourceRoot.rootPath);
 		if (reason !== undefined) {
 			listing.unavailableRoots.push({ prefix: sourceRoot.prefix, reason });
@@ -1329,6 +1558,7 @@ async function listCurrentFiles(
 			sourceRoot,
 			supportedExtensions,
 			limits,
+			userExcludedSourcePaths,
 			listing,
 			unreadableDirectories: new Set(),
 			truncationReasons: new Set(),
@@ -1394,6 +1624,8 @@ async function collectFiles(state: WalkState, directory: string, depth: number):
 			if (PRODUCT_ARTIFACT_FILE_NAMES.has(entry.name)) continue;
 			const sourcePath = resolve(directory, entry.name);
 			if (entry.isDirectory()) {
+				if (isSystemDirectoryToSkip(entry.name, sourcePath)) continue;
+				if (isDirectoryExcluded(sourcePath, state.userExcludedSourcePaths)) continue;
 				if (depth + 1 > state.limits.maxDepth) {
 					listing.unreliablePrefixes.push(sourceIdentifier(sourceRoot, sourcePath));
 					warnWalkTruncated(state, "max-depth");

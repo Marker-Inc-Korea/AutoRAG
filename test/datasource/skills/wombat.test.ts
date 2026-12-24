@@ -227,6 +227,106 @@ describe("WombatClient", () => {
 		expect(await new WombatClient({ binaryPath }).search("hybrid", "   ")).toMatchObject({ ok: true, hits: [] });
 		expect(calls()).toHaveLength(0);
 	});
+
+	it("retries transient SQLite lock failures and succeeds when the lock clears", async () => {
+		const counterPath = join(root, "attempt.txt");
+		writeFileSync(
+			binaryPath,
+			`#!/usr/bin/env node
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+const n = existsSync(${JSON.stringify(counterPath)}) ? Number(readFileSync(${JSON.stringify(counterPath)}, "utf8")) + 1 : 1;
+writeFileSync(${JSON.stringify(counterPath)}, String(n));
+appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args: process.argv.slice(2), attempt: n }) + "\\n");
+if (n < 3) {
+  process.stderr.write("error: database is locked: Error code 5: The database file is locked\\n");
+  process.exit(1);
+}
+process.stdout.write(JSON.stringify({ ready: true, freshness: { indexed_sessions: 4, indexed_turns: 12 } }));
+process.exit(0);
+`,
+		);
+		chmodSync(binaryPath, 0o755);
+
+		const client = new WombatClient({ binaryPath, busyRetryDelaysMs: [10, 10, 10] });
+		expect(await client.doctor()).toMatchObject({
+			ok: true,
+			data: { ready: true, indexedSessions: 4, indexedTurns: 12 },
+		});
+		expect(calls()).toHaveLength(3);
+	});
+
+	it("stops retrying after exhausting busyRetryDelaysMs and preserves lock stderr", async () => {
+		writeFileSync(
+			binaryPath,
+			`#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args: process.argv.slice(2) }) + "\\n");
+process.stderr.write("error: database is locked: Error code 5: The database file is locked\\n");
+process.exit(1);
+`,
+		);
+		chmodSync(binaryPath, 0o755);
+
+		const client = new WombatClient({ binaryPath, busyRetryDelaysMs: [10, 10] });
+		expect(await client.sync()).toMatchObject({
+			ok: false,
+			reason: "nonzero-exit",
+			stderr: expect.stringContaining("database is locked"),
+		});
+		expect(calls()).toHaveLength(3);
+	});
+
+	it("does not retry non-lock nonzero exits", async () => {
+		writeFileSync(
+			binaryPath,
+			`#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args: process.argv.slice(2) }) + "\\n");
+process.stderr.write("error: invalid config syntax\\n");
+process.exit(1);
+`,
+		);
+		chmodSync(binaryPath, 0o755);
+
+		const client = new WombatClient({ binaryPath, busyRetryDelaysMs: [10, 10] });
+		expect(await client.doctor()).toMatchObject({
+			ok: false,
+			reason: "nonzero-exit",
+			stderr: expect.stringContaining("invalid config syntax"),
+		});
+		expect(calls()).toHaveLength(1);
+	});
+
+	it("aborts retry backoff immediately when AbortSignal fires", async () => {
+		writeFileSync(
+			binaryPath,
+			`#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args: process.argv.slice(2) }) + "\\n");
+process.stderr.write("error: database is locked: Error code 5: The database file is locked\\n");
+process.exit(1);
+`,
+		);
+		chmodSync(binaryPath, 0o755);
+
+		const controller = new AbortController();
+		const poller = setInterval(() => {
+			if (existsSync(logPath)) {
+				clearInterval(poller);
+				setTimeout(() => controller.abort(), 50);
+			}
+		}, 10);
+		const startedAt = Date.now();
+		try {
+			const client = new WombatClient({ binaryPath, busyRetryDelaysMs: [10_000] });
+			const result = await client.doctor(controller.signal);
+			expect(result).toMatchObject({ ok: false, reason: "aborted" });
+			expect(Date.now() - startedAt).toBeLessThan(5_000);
+			expect(calls()).toHaveLength(1);
+		} finally {
+			clearInterval(poller);
+		}
+	});
 });
 
 describe("WombatSkill", () => {
@@ -518,6 +618,11 @@ describe("wombat detection", () => {
 	it("forwards the agent home variables wombat reads, so a relocated store is still found", async () => {
 		writeEnvFake("[]", [
 			"KIRO_HOME",
+			"ANTIGRAVITY_HOME",
+			"DAZZI_SESSIONS_DIR",
+			"DAZZI_HOME",
+			"APPDATA",
+			"XDG_CONFIG_HOME",
 			"HERMES_HOME",
 			"GOOSE_PATH_ROOT",
 			"CONTINUE_GLOBAL_DIR",
@@ -525,6 +630,11 @@ describe("wombat detection", () => {
 		]);
 		const env = {
 			KIRO_HOME: "/k",
+			ANTIGRAVITY_HOME: "/a",
+			DAZZI_SESSIONS_DIR: "/d/sessions",
+			DAZZI_HOME: "/d/home",
+			APPDATA: "/win/roaming",
+			XDG_CONFIG_HOME: "/lin/cfg",
 			HERMES_HOME: "/h",
 			GOOSE_PATH_ROOT: "/g",
 			CONTINUE_GLOBAL_DIR: "/c",
@@ -533,6 +643,11 @@ describe("wombat detection", () => {
 		await new WombatClient({ binaryPath, env }).search("keyword", "q");
 		expect(envCalls()[0]?.env).toEqual({
 			KIRO_HOME: "/k",
+			ANTIGRAVITY_HOME: "/a",
+			DAZZI_SESSIONS_DIR: "/d/sessions",
+			DAZZI_HOME: "/d/home",
+			APPDATA: "/win/roaming",
+			XDG_CONFIG_HOME: "/lin/cfg",
 			HERMES_HOME: "/h",
 			GOOSE_PATH_ROOT: "/g",
 			CONTINUE_GLOBAL_DIR: "/c",
@@ -557,11 +672,13 @@ describe("wombat detection", () => {
 	});
 
 	it("rejects an agent wombat does not know instead of silently dropping every hit", () => {
-		expect(WOMBAT_AGENTS).toHaveLength(20);
+		expect(WOMBAT_AGENTS).toHaveLength(22);
 		expect(WOMBAT_AGENTS).toContain("claude-code");
+		expect(WOMBAT_AGENTS).toContain("antigravity");
+		expect(WOMBAT_AGENTS).toContain("dazzi");
 		expect(() => new WombatSkill({ agents: ["claude"] })).toThrow(/unknown wombat agent "claude"/);
 		expect(() => new WombatSkill({ sources: { nope: ["/x"] } })).toThrow(/unknown wombat agent "nope"/);
-		expect(() => new WombatSkill({ agents: ["claude-code", "kiro"] })).not.toThrow();
+		expect(() => new WombatSkill({ agents: ["claude-code", "kiro", "antigravity", "dazzi"] })).not.toThrow();
 	});
 
 	it("tells an empty store apart from an indexed one", async () => {
@@ -797,5 +914,23 @@ describe("wombat agent filter", () => {
 		expect(await new WombatSkill({ binaryPath }).searchFilters()).toEqual([]);
 		writeFake("boom", 3);
 		expect(await new WombatSkill({ binaryPath }).searchFilters()).toEqual([]);
+	});
+
+	it("retrieves and filters dazzi conversation sessions as a first-class wombat agent", async () => {
+		const dazziHit = {
+			...hit,
+			chunk_id: "doc-dazzi-1",
+			agent: "dazzi",
+			session_id: "01a2a275",
+			catalog_key: "dazzi:01a2a275",
+			title: "런칭비디오 레퍼런스",
+			snippet: "런칭비디오 217건 순위표 위치",
+		};
+		writeAgentFake(["dazzi", "codex"], [hit, dazziHit]);
+		const skill = new WombatSkill({ binaryPath, agents: ["dazzi", "codex"] });
+		const [method] = skill.retrievalMethods();
+		const onlyDazzi = await method?.retrieve("런칭비디오", { topK: 5, filters: { agents: ["dazzi"] } });
+		expect(onlyDazzi?.map((row) => row.metadata.agent)).toEqual(["dazzi"]);
+		expect(onlyDazzi?.[0]?.metadata.sessionKey).toBe("dazzi:01a2a275");
 	});
 });

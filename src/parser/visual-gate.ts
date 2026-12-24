@@ -32,7 +32,7 @@ export const VISION_DECISION_PROVIDER_DEFAULT_MODELS: Readonly<Record<string, st
 	typesafe: "jev-latest",
 	"cloudflare-workers-ai": "@cf/cloudflare/clef-omni",
 	[BIVIA_PROVIDER_ID]: BIVIA_DEFAULT_MODEL,
-	dazzi: "jev-1.13",
+	dazzi: "~typesafe/jev-latest",
 };
 
 export const VISION_DECISION_PROVIDER_ORDER: readonly string[] = [

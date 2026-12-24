@@ -636,8 +636,9 @@ const LANGUAGE_LABELS: Readonly<Record<string, string>> = {
 
 export function buildVersionDiffSystemPrompt(language?: string): string {
 	const lang = language !== undefined ? LANGUAGE_LABELS[language] : undefined;
-	const langRule = lang !== undefined ? ` Reply in ${lang}.` : " Match the document language.";
-	return `Summarize the document diff in 1-2 ultra-short sentences covering key additions and removals. Plain text only, no bullets or preamble.${langRule}`;
+	const langRule =
+		lang !== undefined ? ` Polite workplace ${lang}.` : " Polite workplace tone in the document language.";
+	return `Summarize key changes between two document versions in 1-2 short plain sentences for a non-developer. No bullets, greetings, or jargon.${langRule}`;
 }
 
 export function formatCompactDiffForLlm(

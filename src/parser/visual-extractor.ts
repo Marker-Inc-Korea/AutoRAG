@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { Api, AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
-import { parse as kordocParse } from "kordoc";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
 import { redact } from "../privacy/index.ts";
 import { isStandaloneImagePath } from "./image-metadata.ts";
@@ -289,8 +288,9 @@ export interface OcrVisualPageExtractorOptions {
 
 function createKordocBuiltinOcrProvider(): OcrProvider {
 	return async (pageImage) => {
+		const { parse: kordocParse } = await import("kordoc");
 		const buf = Buffer.from(pageImage.buffer, pageImage.byteOffset, pageImage.byteLength);
-		const result = await kordocParse(buf, { ocr: true });
+		const result = await kordocParse(buf, { plain: true, images: false, ocr: true });
 		if (!result.success) {
 			throw new Error(result.error || "kordoc built-in PP-OCRv5 failed");
 		}

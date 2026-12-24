@@ -82,6 +82,46 @@ Over stdio the server offers `autorag.refresh`, `autorag.report`, and
 `autorag.convert` unless you add `--env AUTORAG_MCP_READ_ONLY=1` to the command
 above. HTTP is read-only by default.
 
+### Cline (`cline_mcp_settings.json`)
+
+```json
+{
+  "mcpServers": {
+    "autorag": {
+      "command": "npx",
+      "args": ["-y", "@autorag/librarian"],
+      "env": {
+        "AUTORAG_CONFIG": "/absolute/path/to/.autorag/config.json",
+        "AUTORAG_MCP_READ_ONLY": "1"
+      }
+    }
+  }
+}
+```
+
+### OpenCode (`opencode.json`)
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "autorag": {
+      "type": "local",
+      "command": ["npx", "-y", "@autorag/librarian"],
+      "enabled": true,
+      "environment": {
+        "AUTORAG_CONFIG": "/absolute/path/to/.autorag/config.json",
+        "AUTORAG_MCP_READ_ONLY": "1"
+      }
+    }
+  }
+}
+```
+
+### goose
+
+Add `autorag` as a `stdio` extension with command `npx -y @autorag/librarian` and environment variables `AUTORAG_CONFIG` and `AUTORAG_MCP_READ_ONLY=1`, or install via the Official MCP Registry ID `io.github.Marker-Inc-Korea/autorag`.
+
 For another host, use its stdio MCP configuration with the same command, empty
 arguments, and the `AUTORAG_CONFIG` environment variable. The host starts the
 subprocess; do not run it as a background HTTP service for a stdio host. Reload
@@ -102,7 +142,7 @@ Discover the live set with `tools/list`; do not assume a fixed count.
 | `autorag.search` | Hybrid semantic + keyword search across configured methods and datasources. Returns a ranked, deduplicated `candidateFiles` list plus compact chunk snippets (`topK` defaults to 8; pass `includeFullContent: true` for full chunks). | `query`, `topK`, `scope`, `since`, `until`, `strict`, `datasourceIds`, `methods`, `local`, `includeFullContent` | read-only |
 | `autorag.grep` | Fast exact or regex ripgrep search directly over AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, visual OCR mirrors, text) returning original paths, `L#` line numbers, and page/section locations. | `pattern`, `path`, `glob`, `ignoreCase`, `literal`, `context`, `limit`, `maxMatchesPerFile` | read-only |
 | `autorag.read` | Read line slices from AutoRAG's pre-parsed markdown mirror (or plain UTF-8 text files inside configured roots) using `offset` matching `L#` from `autorag.grep`, with page/section locations and optional Stage-2 visual mirror support. | `path`, `offset`, `limit`, `visual` | read-only |
-| `autorag.search.files` | Search file and folder names under configured roots (Everything on Windows, fsearch on macOS/Linux); never reads contents. | `query`, `root`, `matchPath`, `matchCase`, `kind`, `maxResults`, `offset` | read-only |
+| `autorag.search.files` | Search file and folder names under configured roots using `lightfind` (macOS/Linux/Windows; falls back to a bounded filesystem walk when unavailable); never reads contents. | `query`, `root`, `matchPath`, `matchCase`, `kind`, `maxResults`, `offset` | read-only |
 | `autorag.duplicates` | Scan configured roots with Dupey for exact duplicates and near-duplicate document families; never moves or deletes. | none | read-only |
 | `autorag.datasources.list` | List the datasources connected under the server's configuration. | none | read-only |
 | `autorag.datasources.get` | Return one configured datasource descriptor without credentials or private metadata. | `datasourceId` | read-only |
@@ -196,7 +236,7 @@ or the deployment is read-only.
 | `autorag lite find <query>` | Whole search without a model; streams NDJSON one group per surface. | `--top-k`, `--groups`, `--json`, `--debug` |
 
 The `--method` value accepts `parsed`, `minsync`, `datasources`,
-`everything`, `fsearch`, and `all`; MCP `methods` accepts the same individual
+`lightfind`, and `all`; MCP `methods` accepts the same individual
 values but not `all`. For setup and index-building steps, see
 [Installation](../guide/installation.md) and
 [Scheduling and exclusions](../indexing/scheduling-and-exclusions.md).

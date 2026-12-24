@@ -22,6 +22,7 @@ import {
 	createDefaultParserRegistry,
 	type ParseInput,
 	type ParseOutput,
+	Parser,
 	ParserRegistry,
 	PlainTextParser,
 } from "../../src/parser/index.ts";
@@ -136,6 +137,20 @@ class EditingParser extends PlainTextParser {
 		if (input.sourcePath !== undefined)
 			writeFileSync(input.sourcePath, "edited while parsing, and longer than before\n");
 		return parsed;
+	}
+}
+
+class NeedsOcrPdfParser extends Parser {
+	readonly name = "needs-ocr-pdf";
+	readonly extensions = [".pdf"];
+
+	async parse(): Promise<ParseOutput> {
+		return {
+			markdown: "",
+			diagnostics: [
+				{ code: "parser-warning", severity: "warning", reason: "NEEDS_OCR", message: "NEEDS_OCR fixture" },
+			],
+		};
 	}
 }
 
@@ -330,6 +345,20 @@ describe("iCloud placeholders are indexed, then released", () => {
 	});
 });
 
+describe("a downloaded file that skips as needs-ocr", () => {
+	it("records the needs-ocr skip and still releases the local copy", async () => {
+		const cloud = new FakeCloud();
+		const scan = write("scan.pdf", "scanned bytes\n");
+		cloud.markDataless(scan, "icloud");
+
+		const result = await sync(cloud, { registry: new ParserRegistry([new NeedsOcrPdfParser()]) });
+
+		expect(result).toMatchObject({ written: 0, skipped: 1 });
+		expect(loadMirrorIndex(root).skipped?.["/docs/scan.pdf"]).toMatchObject({ reason: "needs-ocr" });
+		expect(cloud.evicted).toEqual([scan]);
+	});
+});
+
 describe("download budget", () => {
 	/** Runs a batched refresh and records each batch's paths and how many files were released before it ran. */
 	async function batchedSync(cloud: FakeCloud, extra: Partial<ParsedMirrorSyncOptions> = {}) {
@@ -457,6 +486,30 @@ describe("a placeholder whose download times out", () => {
 		expect(failed[0]?.reason).toBe("ETIMEDOUT");
 		// The stuck file stayed a placeholder, so there is nothing to release.
 		expect(cloud.evicted).toEqual([]);
+	});
+
+	it("keeps the previously parsed markdown mirror searchable when an iCloud dataless file later hits EDEADLK", async () => {
+		const cloud = new FakeCloud();
+		const icloudDoc = write("icloud-note.txt", "quarterly cloud memo\n");
+		cloud.markDataless(icloudDoc, "icloud");
+
+		const initial = await sync(cloud);
+		expect(initial.written).toBe(1);
+		const priorEntry = loadMirrorIndex(root).entries["/docs/icloud-note.txt"];
+		expect(priorEntry).toBeDefined();
+		expect(readFileSync(priorEntry!.outputPath, "utf8")).toContain("quarterly cloud memo");
+
+		cloud.markDataless(icloudDoc, "icloud");
+		fsMock.readFileHook = (path) => {
+			if (path === icloudDoc) throw errno("EDEADLK");
+		};
+
+		const failed = await sync(cloud, { force: true });
+		expect(failed.deleted).toBe(0);
+		expect(failed.diagnostics.filter((diagnostic) => diagnostic.code === "source-read-failed")).toHaveLength(1);
+		const preserved = loadMirrorIndex(root).entries["/docs/icloud-note.txt"];
+		expect(preserved).toBeDefined();
+		expect(readFileSync(preserved!.outputPath, "utf8")).toContain("quarterly cloud memo");
 	});
 });
 

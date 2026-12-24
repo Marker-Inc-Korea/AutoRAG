@@ -25,6 +25,25 @@ export function luhnValid(value: string): boolean {
 	return sum % 10 === 0;
 }
 
+export function isPaymentCardNumber(value: string): boolean {
+	const digits = digitsOf(value);
+	const len = digits.length;
+	if (len < 13 || len > 19 || !luhnValid(digits)) return false;
+	if (digits.startsWith("4")) return len === 13 || len === 16 || len === 19;
+	if (/^(?:5[1-5]|2(?:22[1-9]|2[3-9]\d|[3-6]\d\d|7[01]\d|720))/.test(digits)) return len === 16;
+	if (/^3[47]/.test(digits)) return len === 15;
+	if (/^(?:6011|65|64[4-9]|622(?:12[6-9]|1[3-9]\d|[2-8]\d\d|9[01]\d|92[0-5]))/.test(digits)) {
+		return len >= 16 && len <= 19;
+	}
+	if (/^35(?:2[89]|[3-8]\d)/.test(digits)) return len >= 16 && len <= 19;
+	if (/^3(?:0[0-5]|095|[689])/.test(digits)) return len >= 14 && len <= 19;
+	if (/^(?:62|81)/.test(digits)) return len >= 16 && len <= 19;
+	if (/^(?:5018|5020|5038|5893|6304|6759|676[1-3])/.test(digits)) return len >= 13 && len <= 19;
+	if (/^220[0-4]/.test(digits)) return len >= 16 && len <= 19;
+	if (digits.startsWith("9")) return len === 16;
+	return false;
+}
+
 function ibanValid(value: string): boolean {
 	const compact = value.replace(/\s/g, "").toUpperCase();
 	if (compact.length < 15 || compact.length > 34) return false;
@@ -94,7 +113,7 @@ export const PII_RULES: readonly PiiRule[] = [
 		pattern: /(?<=(?:マイナンバー|個人番号|My\s?Number)[^\d\n]{0,12})\d{4}[-\s]?\d{4}[-\s]?\d{4}(?!\d)/gi,
 	},
 	{ label: "KR_BRN", scope: "ko", pattern: /(?<!\d)\d{3}-\d{2}-\d{5}(?!\d)/g },
-	{ label: "CARD", scope: "universal", pattern: /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g, validate: luhnValid },
+	{ label: "CARD", scope: "universal", pattern: /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g, validate: isPaymentCardNumber },
 	{
 		label: "IP_ADDR",
 		scope: "universal",

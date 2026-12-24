@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { addAbortListener } from "node:events";
+import { cpus, constants as osConstants, setPriority, totalmem } from "node:os";
 import { abortReason } from "../process/abort-reason.ts";
 import { trackLiveChild, untrackLiveChild } from "../process/lifecycle.ts";
 import { portableSpawnCommand } from "../process/portable-spawn.ts";
@@ -13,6 +15,16 @@ export interface ProcessResult {
 }
 
 const TERMINATE_GRACE_MS = 5_000;
+const LOW_SPEC_RAM_BYTES = 8 * 1024 ** 3;
+
+function buildMinSyncEnv(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv | undefined {
+	const base = env ?? process.env;
+	if (base.LANCE_CPU_THREADS !== undefined) return env;
+	if (cpus().length <= 4 || totalmem() <= LOW_SPEC_RAM_BYTES) {
+		return { ...base, LANCE_CPU_THREADS: "2" };
+	}
+	return env;
+}
 
 export function spawnProcess(
 	command: string,
@@ -33,17 +45,25 @@ export function spawnProcess(
 		}
 		const portable = portableSpawnCommand(command, args);
 		const posix = process.platform !== "win32";
+		const env = buildMinSyncEnv(options.env);
 		const child = spawn(portable.command, [...portable.args], {
 			cwd,
-			...(options.env === undefined ? {} : { env: options.env }),
+			...(env === undefined ? {} : { env }),
 			detached: posix,
 			stdio: ["ignore", "pipe", "pipe"],
+			windowsHide: true,
 		});
+		if (child.pid !== undefined) {
+			try {
+				setPriority(child.pid, osConstants.priority.PRIORITY_BELOW_NORMAL);
+			} catch {}
+		}
 		trackLiveChild(child);
 		let stdout = "";
 		let stderr = "";
 		let stdoutLine = "";
 		let timedOut = false;
+		let childError: string | undefined;
 		let escalation: ReturnType<typeof setTimeout> | undefined;
 		child.stdout.setEncoding("utf8");
 		child.stderr.setEncoding("utf8");
@@ -72,14 +92,18 @@ export function spawnProcess(
 						terminate();
 					}, options.timeoutMs)
 				: undefined;
-		signal?.addEventListener("abort", terminate, { once: true });
+		const abortListener = signal === undefined ? undefined : addAbortListener(signal, terminate);
 		const settle = (): void => {
 			clearTimeout(timer);
 			clearTimeout(escalation);
-			signal?.removeEventListener("abort", terminate);
+			abortListener?.[Symbol.dispose]();
 			untrackLiveChild(child);
 		};
 		child.on("error", (error) => {
+			if (child.pid !== undefined) {
+				childError = error.message;
+				return;
+			}
 			settle();
 			if (signal?.aborted) reject(abortReason(signal));
 			else resolve({ ok: false, stdout, stderr: error.message, code: null });
@@ -90,7 +114,15 @@ export function spawnProcess(
 			if (signal?.aborted) {
 				reject(abortReason(signal));
 			} else if (timedOut) {
-				resolve({ ok: false, stdout, stderr: "process timed out", code: null, timedOut: true });
+				resolve({
+					ok: false,
+					stdout,
+					stderr: ["process timed out", stderr, childError].filter(Boolean).join("\n"),
+					code: null,
+					timedOut: true,
+				});
+			} else if (childError !== undefined) {
+				resolve({ ok: false, stdout, stderr: [stderr, childError].filter(Boolean).join("\n"), code });
 			} else {
 				resolve({ ok: code === 0, stdout, stderr, code });
 			}

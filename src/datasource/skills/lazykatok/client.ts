@@ -1,7 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { delimiter, join } from "node:path";
-import { pathEnvValue } from "../../../process/path-env.ts";
+import { buildControlledEnv, setEnvEntry } from "../../../process/controlled-env.ts";
 import { portableSpawnCommand } from "../../../process/portable-spawn.ts";
 import { TREE_KILL_GRACE_MS, terminateProcessTree } from "../../../process/terminate-tree.ts";
 import { lazykatokEmbeddingEnv } from "../../embedding-env.ts";
@@ -30,13 +28,11 @@ import type {
 } from "./types.ts";
 import {
 	DEFAULT_LAZYKATOK_BINARY,
-	DEFAULT_LAZYKATOK_INDEX_TIMEOUT_MS,
 	DEFAULT_LAZYKATOK_MAX_BUFFER_BYTES,
 	DEFAULT_LAZYKATOK_SOURCE,
 	DEFAULT_LAZYKATOK_TIMEOUT_MS,
 } from "./types.ts";
 
-const SAFE_INHERITED_ENV_KEYS = new Set(["HOME", "LANG", "LC_ALL", "PATH", "TMPDIR", "TMP", "TEMP", "INL_CACHE_DIR"]);
 const SAFE_CLI_ENV_PREFIXES = ["KATOK_", "LAZYKATOK_"] as const;
 
 type ProcessResult = {
@@ -57,7 +53,7 @@ type SpawnRequest = {
 	readonly options: LazykatokOptions;
 	readonly args: readonly string[];
 	readonly env: NodeJS.ProcessEnv;
-	readonly timeoutMs: number;
+	readonly timeoutMs?: number;
 	readonly signal?: AbortSignal;
 	readonly cwd?: string;
 };
@@ -70,7 +66,7 @@ export class LazykatokClient {
 	}
 
 	async doctor(signal?: AbortSignal): Promise<LazykatokDoctorResult> {
-		const result = await this.run(["doctor", "--json"], signal);
+		const result = await this.run(["doctor", "--json"], signal, this.interactiveTimeoutMs());
 		if (!result.ok) return toFailure(result);
 		const parsed = parseJsonObject(result.stdout);
 		if (parsed === undefined) return toFailure(result, "invalid-json");
@@ -103,7 +99,12 @@ export class LazykatokClient {
 	): Promise<LazykatokSearchResult> {
 		const args = ["search", mode, query, "--json"];
 		if (options?.topK !== undefined) args.push("--limit", String(options.topK));
-		const result = await this.run(args, options?.signal, undefined, mode === "semantic" || mode === "hybrid");
+		const result = await this.run(
+			args,
+			options?.signal,
+			this.interactiveTimeoutMs(),
+			mode === "semantic" || mode === "hybrid",
+		);
 		if (!result.ok) return toFailure(result);
 		const parsed = parseJsonValue(result.stdout);
 		if (parsed === undefined) return toFailure(result, "invalid-json");
@@ -123,7 +124,7 @@ export class LazykatokClient {
 		if (options?.sender) args.push("--sender", options.sender);
 		if (options?.since) args.push("--since", options.since);
 		if (options?.until) args.push("--until", options.until);
-		const result = await this.run(args, options?.signal);
+		const result = await this.run(args, options?.signal, this.interactiveTimeoutMs());
 		if (!result.ok) return toFailure(result);
 		const parsed = parseJsonValue(result.stdout);
 		if (parsed === undefined) return toFailure(result, "invalid-json");
@@ -132,7 +133,7 @@ export class LazykatokClient {
 	}
 
 	async chunkGet(chunkId: string, signal?: AbortSignal): Promise<LazykatokChunkResult> {
-		const result = await this.run(["chunk", "get", chunkId, "--json"], signal);
+		const result = await this.run(["chunk", "get", chunkId, "--json"], signal, this.interactiveTimeoutMs());
 		if (!result.ok) return toFailure(result);
 		const parsed = parseJsonObject(result.stdout);
 		if (parsed === undefined) return toFailure(result, "invalid-json");
@@ -141,7 +142,7 @@ export class LazykatokClient {
 	}
 
 	async context(chunkId: string, signal?: AbortSignal): Promise<LazykatokContextResult> {
-		const result = await this.run(["chunk", "context", chunkId, "--json"], signal);
+		const result = await this.run(["chunk", "context", chunkId, "--json"], signal, this.interactiveTimeoutMs());
 		if (!result.ok) return toFailure(result);
 		const parsed = parseJsonObject(result.stdout);
 		if (parsed === undefined) return toFailure(result, "invalid-json");
@@ -150,7 +151,7 @@ export class LazykatokClient {
 	}
 
 	async parent(chunkId: string, signal?: AbortSignal): Promise<LazykatokParentResult> {
-		const result = await this.run(["chunk", "parent", chunkId, "--json"], signal);
+		const result = await this.run(["chunk", "parent", chunkId, "--json"], signal, this.interactiveTimeoutMs());
 		if (!result.ok) return toFailure(result);
 		const parsed = parseJsonValue(result.stdout);
 		if (parsed === undefined) return toFailure(result, "invalid-json");
@@ -158,17 +159,24 @@ export class LazykatokClient {
 		return data === undefined ? toFailure(result, "invalid-shape") : ok(data, result);
 	}
 
-	private syncTimeoutMs(): number {
-		return this.options.indexTimeoutMs ?? this.options.timeoutMs ?? DEFAULT_LAZYKATOK_INDEX_TIMEOUT_MS;
+	private interactiveTimeoutMs(): number {
+		return this.options.timeoutMs ?? DEFAULT_LAZYKATOK_TIMEOUT_MS;
+	}
+
+	private syncTimeoutMs(): number | undefined {
+		return this.options.indexTimeoutMs ?? this.options.timeoutMs;
 	}
 
 	private async run(
 		args: readonly string[],
-		signal?: AbortSignal,
-		timeoutMs?: number,
+		signal: AbortSignal | undefined,
+		timeoutMs: number | undefined,
 		embeds = false,
 	): Promise<ProcessResult> {
-		const env = controlledEnv(this.options.env);
+		const env = buildControlledEnv({
+			configuredEnv: this.options.env,
+			allowedPrefixes: SAFE_CLI_ENV_PREFIXES,
+		});
 		if (embeds && this.options.embeddingEndpoint !== undefined) {
 			const unavailable = (stderr: string): ProcessResult => ({
 				ok: false,
@@ -191,9 +199,11 @@ export class LazykatokClient {
 					);
 				}
 				for (const key of Object.keys(env)) {
-					if (/^(KATOK|LAZYKATOK)_EMBED/u.test(key)) delete env[key];
+					if (/^(KATOK|LAZYKATOK)_EMBED/iu.test(key)) delete env[key];
 				}
-				Object.assign(env, shared);
+				for (const [key, value] of Object.entries(shared)) {
+					if (value !== undefined) setEnvEntry(env, key, value);
+				}
 			} catch (error) {
 				return unavailable(error instanceof Error ? error.message : String(error));
 			}
@@ -202,7 +212,7 @@ export class LazykatokClient {
 			options: this.options,
 			args: [...commonArgs(this.options), ...args],
 			env,
-			timeoutMs: timeoutMs ?? this.options.timeoutMs ?? DEFAULT_LAZYKATOK_TIMEOUT_MS,
+			timeoutMs,
 			signal,
 		});
 	}
@@ -211,10 +221,16 @@ export class LazykatokClient {
 function spawnLazykatok(request: SpawnRequest): Promise<ProcessResult> {
 	return new Promise((resolve) => {
 		const { options, args, env, signal } = request;
-		const portable = portableSpawnCommand(commandFor(options, env), args);
+		const portable = portableSpawnCommand(
+			options.binaryPath ?? DEFAULT_LAZYKATOK_BINARY,
+			args,
+			process.platform,
+			env,
+		);
 		const child = spawn(portable.command, [...portable.args], {
 			env,
 			...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+			...(portable.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
 			detached: process.platform !== "win32",
 			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
@@ -228,7 +244,7 @@ function spawnLazykatok(request: SpawnRequest): Promise<ProcessResult> {
 		const settleWith = (result: ProcessResult): void => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timeout);
+			if (timeout !== undefined) clearTimeout(timeout);
 			if (pipeGuard !== undefined) clearTimeout(pipeGuard);
 			signal?.removeEventListener("abort", abortHandler);
 			resolve(result);
@@ -246,10 +262,13 @@ function spawnLazykatok(request: SpawnRequest): Promise<ProcessResult> {
 				code,
 			});
 		};
-		const timeout = setTimeout(() => {
-			finalReason = "timeout";
-			terminateProcessTree(child, "SIGKILL");
-		}, request.timeoutMs);
+		const timeout =
+			request.timeoutMs !== undefined && request.timeoutMs > 0
+				? setTimeout(() => {
+						finalReason = "timeout";
+						terminateProcessTree(child, "SIGKILL");
+					}, request.timeoutMs)
+				: undefined;
 		const abortHandler = (): void => {
 			finalReason = "aborted";
 			terminateProcessTree(child, "SIGKILL");
@@ -287,22 +306,6 @@ function spawnLazykatok(request: SpawnRequest): Promise<ProcessResult> {
 	});
 }
 
-function commandFor(options: LazykatokOptions, env: NodeJS.ProcessEnv): string {
-	if (options.binaryPath !== undefined) return options.binaryPath;
-	return lookupInPath(DEFAULT_LAZYKATOK_BINARY, env) ?? DEFAULT_LAZYKATOK_BINARY;
-}
-
-function lookupInPath(executable: string, env: NodeJS.ProcessEnv): string | undefined {
-	const pathEnv = pathEnvValue(env);
-	if (typeof pathEnv !== "string" || pathEnv.length === 0) return undefined;
-	for (const dir of pathEnv.split(delimiter)) {
-		if (dir.length === 0) continue;
-		const candidate = join(dir, executable);
-		if (existsSync(candidate)) return candidate;
-	}
-	return undefined;
-}
-
 export function syncArgs(options: LazykatokOptions, platform: NodeJS.Platform = process.platform): readonly string[] {
 	const source = options.source ?? (platform === "darwin" ? DEFAULT_LAZYKATOK_SOURCE : undefined);
 	return ["sync", ...(source === undefined ? [] : ["--source", source]), "--json"];
@@ -313,25 +316,6 @@ function commonArgs(options: LazykatokOptions): readonly string[] {
 	if (options.workspacePath !== undefined) args.push("--data-dir", options.workspacePath);
 	if (options.configPath !== undefined) args.push("--config", options.configPath);
 	return args;
-}
-
-function controlledEnv(configuredEnv: Readonly<Record<string, string | undefined>> | undefined): NodeJS.ProcessEnv {
-	const env: NodeJS.ProcessEnv = {};
-	for (const [key, value] of Object.entries(process.env)) {
-		if (value !== undefined && isAllowedLazykatokEnvKey(key)) env[key] = value;
-	}
-	for (const [key, value] of Object.entries(configuredEnv ?? {})) {
-		if (value === undefined) {
-			delete env[key];
-		} else if (isAllowedLazykatokEnvKey(key)) {
-			env[key] = value;
-		}
-	}
-	return env;
-}
-
-function isAllowedLazykatokEnvKey(key: string): boolean {
-	return SAFE_INHERITED_ENV_KEYS.has(key) || SAFE_CLI_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
 }
 
 function searchOk(hits: readonly LazykatokSearchHit[], result: ProcessResult): LazykatokSearchResult {

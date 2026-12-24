@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,7 @@ import { runSetup } from "../../src/cli/setup.ts";
 import { stopInlDaemon } from "../../src/embedding/daemon.ts";
 import type { ManagedEmbedder } from "../../src/embedding/embedder.ts";
 import type { CloudFileProbe, CloudRoot } from "../../src/filesystem/cloud-placeholder.ts";
-import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
+import { writeFakeInlExecutable } from "../helpers/fake-inl-serve.ts";
 
 function fakeCloudProbe(roots: readonly CloudRoot[]): CloudFileProbe {
 	return {
@@ -322,7 +322,10 @@ describe("setup orchestration", () => {
 			const darwin = await names("darwin");
 			expect(darwin).toContain("kakao");
 			expect(darwin).toContain("imessage");
-			expect(await names("linux")).toEqual(darwin.filter((name) => name !== "kakao" && name !== "imessage"));
+			expect(darwin).toContain("apple-notes");
+			expect(await names("linux")).toEqual(
+				darwin.filter((name) => name !== "kakao" && name !== "imessage" && name !== "apple-notes"),
+			);
 		});
 
 		it("reports configured kakao or imessage connections as unsupported instead of probing them", async () => {
@@ -590,6 +593,31 @@ describe("discord native store probe", () => {
 		expect(candidates).toContain(join("/win-home", ".discrawl", "discrawl.db"));
 	});
 
+	it("includes LOCALAPPDATA discrawl archive on win32", async () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-setup-discrawl-win32-"));
+		roots.push(root);
+		const configPath = join(root, "config.json");
+		writeFileSync(configPath, JSON.stringify({ workspacePath: root, datasources: { discord: {} } }));
+		const localAppData = "C:\\Users\\Alice\\AppData\\Local";
+		const seen: string[] = [];
+		await runSetup({
+			configPath,
+			workspacePath: root,
+			deps: {
+				platform: "win32",
+				env: { PATH: "/bin", USERPROFILE: "C:\\Users\\Alice", localappdata: localAppData },
+				executable: (name) => (name === "discrawl" ? "/bin/discrawl.exe" : undefined),
+				pathExists: (path) => {
+					seen.push(path);
+					return false;
+				},
+				acquireLock: fakeLock,
+				embedder: fakeEmbedder({ alive: false, backend: "none", detail: "offline" }),
+			},
+		});
+		expect(seen).toContain(join(localAppData, "discrawl", "discrawl.db"));
+	});
+
 	it("ignores a relative XDG_DATA_HOME", async () => {
 		const candidates = await discordCandidates({ HOME: "/h", XDG_DATA_HOME: "relative-xdg" });
 		expect(candidates).not.toContain(join("relative-xdg", "discrawl", "discrawl.db"));
@@ -687,17 +715,9 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 		try {
 			if (process.platform === "win32") {
 				vi.stubEnv("LOCALAPPDATA", join(root, ".cache"));
-				// Windows launches a native inl.exe. Let Node handle its `serve` subcommand in the fixture directory.
-				const script = writeFakeInlServe(bin, { name: "daemon.cjs", dimension: 768 });
-				copyFileSync(process.execPath, join(bin, "inl.exe"));
-				writeFileSync(
-					join(root, "serve"),
-					`process.argv.splice(2, 0, "serve"); require(${JSON.stringify(script)});\n`,
-				);
 				process.chdir(root);
-			} else {
-				writeFakeInlServe(bin, { dimension: 768 });
 			}
+			writeFakeInlExecutable(bin, root, { dimension: 768 });
 			const report = await runSetup({
 				configPath,
 				workspacePath: root,
