@@ -109,6 +109,13 @@ Each crawler CLI also reads its own `SLACRAWL_*`, `MAILCRAWL_*`, `WOMBAT_*`, `CL
 When mailcrawl or lazykatok embeds for itself, AutoRAG points it at the same backend as the rest of AutoRAG by setting that CLI's documented `*_EMBED_*` / `KATOK_EMBED_*` variables in the child environment. The remote key travels as the value of the variable named by `minSync.embedder.apiKeyEnv`; you only need to set that one variable yourself.
 :::
 
+## MinSync hardware tier
+
+| Variable | Read where | Effect | Default |
+|---|---|---|---|
+| `AUTORAG_HARDWARE_OVERRIDE` | `src/minsync/hardware.ts` | JSON hardware profile used instead of probing the host when the `auto` embedder or sparse model picks a tier. An invalid value is ignored. See [Hardware tiers](../indexing/sparse-and-chunking.md#hardware-tiers-auto) | unset (host is probed) |
+| `MINSYNC_HARDWARE_OVERRIDE` | `src/minsync/hardware.ts` | Same as `AUTORAG_HARDWARE_OVERRIDE`; read only when that one is unset | unset |
+
 ## Standard variables the code reads
 
 AutoRAG also reads conventional variables for platform and home discovery — they are not AutoRAG-specific and need no setup:

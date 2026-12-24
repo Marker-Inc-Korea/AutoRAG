@@ -1,8 +1,10 @@
 import { AutoRAGAgent, type AutoRAGAgentOptions, type AutoRAGThinkingLevel } from "../../agent/agent.ts";
+import type { Revision } from "../../agent/answer-revision.ts";
 import { DecisionModelUnavailableError } from "../../agent/decision-model-check.ts";
 import type { DecompositionModel } from "../../agent/query-decomposition.ts";
 import type { QueryRoute } from "../../agent/query-routing.ts";
 import { parseRouteMode, ROUTE_MODES, routeOverrideForMode } from "../../agent/route-mode.ts";
+import type { SearchDocumentsResponse } from "../../agent/search-documents.ts";
 import type { SllmDecisionModel } from "../../agent/sllm-decision.ts";
 import { releaseEmbedders } from "../../embedding/index.ts";
 import { createTerminalSendApprover, type SendApprover } from "../../messaging/index.ts";
@@ -158,6 +160,46 @@ function buildSearchOptions(flags: CommandContext["flags"]): SearchOptions {
 	return options;
 }
 
+export interface ResolvedCliComplete {
+	readonly response: SearchDocumentsResponse;
+	readonly verificationNote?: string;
+}
+
+export function resolveCliCompleteEvent(
+	preliminary: SearchDocumentsResponse | undefined,
+	revisions: readonly Revision[],
+	complete: SearchDocumentsResponse,
+	confirmedPreliminary: boolean,
+): ResolvedCliComplete {
+	if (preliminary === undefined || !confirmedPreliminary) {
+		return { response: complete };
+	}
+	if (revisions.some((revision) => revision.op !== "confirm")) {
+		return { response: complete };
+	}
+	const note = complete.answer.trim();
+	const verificationNote = note !== "" && note !== preliminary.answer.trim() ? note : undefined;
+	const warnings = [...new Set([...preliminary.warnings, ...complete.warnings])];
+	const seenDiagnostics = new Set<string>();
+	const diagnostics = [...(preliminary.diagnostics ?? []), ...(complete.diagnostics ?? [])].filter((diagnostic) => {
+		const key = `${diagnostic.code}\u0000${diagnostic.source ?? ""}\u0000${diagnostic.message}`;
+		if (seenDiagnostics.has(key)) return false;
+		seenDiagnostics.add(key);
+		return true;
+	});
+	return {
+		response: {
+			...preliminary,
+			sessionId: complete.sessionId || preliminary.sessionId,
+			query: complete.query || preliminary.query,
+			searched: Math.max(preliminary.searched, complete.searched),
+			warnings,
+			...(diagnostics.length > 0 ? { diagnostics } : {}),
+		},
+		...(verificationNote === undefined ? {} : { verificationNote }),
+	};
+}
+
 export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Promise<number> {
 	const query = ctx.positionals.join(" ").trim();
 	if (query.length === 0) {
@@ -228,6 +270,8 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 
 	const release = deps.releaseEmbedders ?? releaseEmbedders;
 	try {
+		let preliminary: SearchDocumentsResponse | undefined;
+		const revisions: Revision[] = [];
 		for await (const event of agent.searchDocumentsStream(query, options)) {
 			switch (event.type) {
 				case "progress":
@@ -235,14 +279,32 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 					ctx.stdout(ctx.json ? JSON.stringify({ type: "progress", text: event.text }) : event.text);
 					break;
 				case "preliminary":
+					preliminary = event.response;
 					ctx.stdout(renderPreliminary(event.response, { json: ctx.json, debug: ctx.debug }));
 					break;
 				case "revision":
+					revisions.push(event.revision);
 					ctx.stdout(renderRevision(event.revision, { json: ctx.json, debug: ctx.debug }));
 					break;
-				case "complete":
-					ctx.stdout(renderSearch(event.response, { json: ctx.json, debug: ctx.debug }));
+				case "complete": {
+					const resolved = resolveCliCompleteEvent(
+						preliminary,
+						revisions,
+						event.response,
+						event.confirmedPreliminary === true,
+					);
+					ctx.stdout(
+						renderSearch(resolved.response, {
+							json: ctx.json,
+							debug: ctx.debug,
+							...(resolved.verificationNote === undefined
+								? {}
+								: { verificationNote: resolved.verificationNote }),
+							...(revisions.length > 0 ? { revisions } : {}),
+						}),
+					);
 					break;
+				}
 			}
 		}
 		return 0;

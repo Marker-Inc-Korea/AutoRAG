@@ -139,8 +139,7 @@ are not registered.
 | `search_all_documents` | `query`, `topK?`, `scope?`, `since?`, `until?` | Fan out across every configured retrieval method and merge/rank candidates. |
 | `semantic_search_local_docs` | `query`, `topK?`, `scope?` | MinSync semantic/vector retrieval over parsed mirrors. |
 | `search_datasource_<id>` | `query`, `topK?`, `scope?`, `since?`, `until?` | One generated tool per configured datasource connection; searches only that connection. |
-| `everything_search` | `query`, `alternatives?`, `regex?`, `matchCase?`, `matchPath?`, `wholeWord?`, `kind?`, `path?`, `sort?`, `offset?`, `maxResults?` | Windows-only file/folder name search over the configured roots. |
-| `fsearch_search` | `query`, `alternatives?`, `regex?`, `matchCase?`, `matchPath?`, `kind?`, `path?`, `sort?`, `offset?`, `maxResults?` | macOS/Linux file/folder name search; falls back to a bounded filesystem walk. |
+| `lightfind_search` | `query`, `alternatives?`, `regex?`, `matchCase?`, `matchPath?`, `kind?`, `path?`, `sort?`, `offset?`, `maxResults?` | Cross-platform (macOS/Linux/Windows) file/folder name search over configured roots using `lightfind`; falls back to a bounded filesystem walk. |
 | `load_datasource_skill` | `name` | Load instructions for a configured datasource skill. |
 | `check_memory` | `query` | Inspect evidence earlier searches found, similar past questions, and long-term insights. |
 | `scan_duplicate_documents` | none | Read-only dupey scan of configured local document roots. |

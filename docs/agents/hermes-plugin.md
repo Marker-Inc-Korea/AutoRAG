@@ -43,7 +43,7 @@ The plugin declares a stdio MCP server named `autorag` in
     "autorag": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "-p", "@autorag/librarian@2.13.12", "autorag-mcp"],
+      "args": ["-y", "-p", "@autorag/librarian@2.18.0", "autorag-mcp"],
       "cwd": "${PLUGIN_DATA}"
     }
   }
@@ -169,7 +169,7 @@ Health check without Hermes:
 
 ```bash
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}' \
-  | npx -y -p @autorag/librarian@2.13.12 autorag-mcp
+  | npx -y -p @autorag/librarian@2.18.0 autorag-mcp
 ```
 
 The plugin is Apache-2.0. For the document-scanning half, see

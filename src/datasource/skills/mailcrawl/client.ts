@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
+import { buildControlledEnv, setEnvEntry } from "../../../process/controlled-env.ts";
 import { portableSpawnCommand } from "../../../process/portable-spawn.ts";
 import { TREE_KILL_GRACE_MS, terminateProcessTree } from "../../../process/terminate-tree.ts";
-import { DEFAULT_CONNECTOR_SYNC_TIMEOUT_MS } from "../../connector-timeouts.ts";
 import { mailcrawlEmbeddingEnv } from "../../embedding-env.ts";
 import { ensurePrivateMailcrawlDataDir, validateMailcrawlInstanceId } from "./config.ts";
 import type {
@@ -31,10 +31,8 @@ type BoundedOutput = {
 };
 const DEFAULT_BINARY = "mailcrawl";
 const DEFAULT_SEARCH_TIMEOUT_MS = 60_000;
-const DEFAULT_INDEX_TIMEOUT_MS = DEFAULT_CONNECTOR_SYNC_TIMEOUT_MS;
 const DEFAULT_MAX_BUFFER_BYTES = 1_048_576;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
-const SAFE_ENV_KEYS = new Set(["HOME", "LANG", "LC_ALL", "PATH", "TMPDIR", "TMP", "TEMP", "NO_COLOR", "INL_CACHE_DIR"]);
 const SAFE_MAILCRAWL_ENV_KEYS = new Set([
 	"MAILCRAWL_DATA_DIR",
 	"MAILCRAWL_EMBEDDER",
@@ -209,14 +207,14 @@ export class MailcrawlClient implements MailcrawlSearchClient {
 		};
 	}
 
-	private indexTimeoutMs(): number {
-		return this.options.indexTimeoutMs ?? this.options.timeoutMs ?? DEFAULT_INDEX_TIMEOUT_MS;
+	private indexTimeoutMs(): number | undefined {
+		return this.options.indexTimeoutMs ?? this.options.timeoutMs;
 	}
 
 	private async run(
 		args: readonly string[],
 		signal: AbortSignal | undefined,
-		timeoutMs: number,
+		timeoutMs: number | undefined,
 		embeds = false,
 	): Promise<ProcessResult> {
 		const violation = findRemoteEmbeddingViolation({ ...process.env, ...(this.options.env ?? {}) });
@@ -225,15 +223,11 @@ export class MailcrawlClient implements MailcrawlSearchClient {
 		}
 		const dataDir = this.options.dataDir;
 		if (dataDir !== undefined) ensurePrivateMailcrawlDataDir(dataDir);
-		const env: NodeJS.ProcessEnv = {};
-		for (const [key, value] of Object.entries(process.env)) {
-			if (value !== undefined && (SAFE_ENV_KEYS.has(key) || SAFE_MAILCRAWL_ENV_KEYS.has(key))) env[key] = value;
-		}
-		for (const [key, value] of Object.entries(this.options.env ?? {})) {
-			if (value === undefined) delete env[key];
-			else if (SAFE_ENV_KEYS.has(key) || SAFE_MAILCRAWL_ENV_KEYS.has(key)) env[key] = value;
-		}
-		if (dataDir !== undefined) env.MAILCRAWL_DATA_DIR = dataDir;
+		const env = buildControlledEnv({
+			configuredEnv: this.options.env,
+			extraAllowedKeys: SAFE_MAILCRAWL_ENV_KEYS,
+		});
+		if (dataDir !== undefined) setEnvEntry(env, "MAILCRAWL_DATA_DIR", dataDir);
 		if (embeds && this.options.embeddingEndpoint !== undefined) {
 			try {
 				const endpoint = await this.options.embeddingEndpoint();
@@ -248,9 +242,12 @@ export class MailcrawlClient implements MailcrawlSearchClient {
 					};
 				}
 				for (const key of Object.keys(env)) {
-					if (key.startsWith("MAILCRAWL_EMBED") || key.startsWith("MAILCRAWL_NATIVE_")) delete env[key];
+					const upper = key.toUpperCase();
+					if (upper.startsWith("MAILCRAWL_EMBED") || upper.startsWith("MAILCRAWL_NATIVE_")) delete env[key];
 				}
-				Object.assign(env, mailcrawlEmbeddingEnv(endpoint));
+				for (const [key, value] of Object.entries(mailcrawlEmbeddingEnv(endpoint))) {
+					if (value !== undefined) setEnvEntry(env, key, value);
+				}
 			} catch (error) {
 				return {
 					ok: false,
@@ -297,13 +294,15 @@ function spawnMailcrawl(
 	env: NodeJS.ProcessEnv,
 	options: MailcrawlOptions,
 	signal: AbortSignal | undefined,
-	timeoutMs: number,
+	timeoutMs: number | undefined,
 ): Promise<ProcessResult> {
 	return new Promise((resolveResult) => {
-		const portable = portableSpawnCommand(binary, args);
+		const portable = portableSpawnCommand(binary, args, process.platform, env);
 		const child = spawn(portable.command, portable.args, {
 			env,
+			...(portable.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
 			detached: process.platform !== "win32",
+			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		let stdout: BoundedOutput = { text: "", bytes: 0, exceeded: false },
@@ -315,7 +314,7 @@ function spawnMailcrawl(
 		const finish = (code: number | null): void => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timer);
+			if (timer !== undefined) clearTimeout(timer);
 			clearTimeout(pipeGuard);
 			signal?.removeEventListener("abort", abort);
 			resolveResult({
@@ -326,10 +325,13 @@ function spawnMailcrawl(
 				code,
 			});
 		};
-		const timer = setTimeout(() => {
-			reason = "timeout";
-			terminateProcessTree(child, "SIGKILL");
-		}, timeoutMs);
+		const timer =
+			timeoutMs !== undefined && timeoutMs > 0
+				? setTimeout(() => {
+						reason = "timeout";
+						terminateProcessTree(child, "SIGKILL");
+					}, timeoutMs)
+				: undefined;
 		const abort = () => {
 			reason ??= "aborted";
 			terminateProcessTree(child, "SIGKILL");
@@ -355,7 +357,7 @@ function spawnMailcrawl(
 		child.on("error", (error: NodeJS.ErrnoException) => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timer);
+			if (timer !== undefined) clearTimeout(timer);
 			clearTimeout(pipeGuard);
 			signal?.removeEventListener("abort", abort);
 			resolveResult({

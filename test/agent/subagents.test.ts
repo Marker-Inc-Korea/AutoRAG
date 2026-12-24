@@ -152,6 +152,19 @@ describe("subagent tool modes", () => {
 		expect(failed.content[0]!.text).toMatch(/reader \(failed\)[\s\S]*reader broke/);
 	});
 
+	it("passes {previous} output verbatim even when it contains dollar replacement patterns", async () => {
+		const output = "Price: $$5, regex $& and $` prefix $' suffix";
+		const reader = recorder("reader", { reply: () => output });
+		const pdf = recorder("pdf-editor");
+		await call([reader.definition, pdf.definition], {
+			chain: [
+				{ agent: "reader", task: "find the price" },
+				{ agent: "pdf-editor", task: "redact: {previous} (again: {previous})" },
+			],
+		});
+		expect(pdf.calls[0]!.task).toBe(`redact: ${output} (again: ${output})`);
+	});
+
 	it("names the available subagents on an unknown agent or a bad mode, and honours an aborted signal", async () => {
 		const pdf = recorder("pdf-editor");
 		expect((await call([pdf.definition], { agent: "excel", task: "x" })).content[0]!.text).toMatch(

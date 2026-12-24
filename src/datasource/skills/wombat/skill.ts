@@ -73,7 +73,7 @@ export class WombatSkill implements DatasourceSkill {
 			id: "wombat",
 			type: "coding-agent-sessions",
 			description:
-				"The user's past conversations with coding agents (Claude Code, Codex, OpenCode, pi, omp, Gemini, Kiro and more): what was asked, decided, or built in earlier sessions, in any project. Only the user and assistant text is indexed, not tool output or code diffs.",
+				"The user's past conversations with coding agents and Dazzi (Dazzi, Claude Code, Codex, OpenCode, pi, omp, Gemini, Kiro and more): what was asked, decided, or built in earlier sessions, in any project. Only the user and assistant text is indexed, not tool output or code diffs.",
 			capabilities: ["coding-agent", "external-cli", "polling", "incremental", "bm25", "semantic", "hybrid"],
 			tags: this.tags,
 			status: "active",
@@ -232,7 +232,7 @@ export class WombatSkill implements DatasourceSkill {
 		return {
 			name: "datasource-wombat",
 			description:
-				"Search past coding-agent conversations (Codex, Claude Code, OpenCode, pi, omp, Gemini, Kiro, and more): what was asked, decided, or built. Each hit names its session. Load this skill to open that session's full conversation or its original log with the tool calls that the search does not index.",
+				"Search past coding-agent and Dazzi conversations (Dazzi, Codex, Claude Code, OpenCode, pi, omp, Gemini, Kiro, and more): what was asked, decided, or built. Each hit names its session. Load this skill to open that session's full conversation or its original log with the tool calls that the search does not index.",
 			content: [
 				"# wombat coding-agent session datasource",
 				"",
