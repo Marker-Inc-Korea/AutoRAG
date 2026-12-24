@@ -24,6 +24,10 @@ export type {
 	WombatSearchMode,
 	WombatSearchOptions,
 	WombatSearchResult,
+	WombatSessionDetail,
+	WombatSessionTurn,
+	WombatShowOptions,
+	WombatShowResult,
 	WombatSyncInfo,
 	WombatSyncResult,
 } from "./types.ts";

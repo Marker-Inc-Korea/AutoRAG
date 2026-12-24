@@ -84,6 +84,14 @@ export {
 	type JevToolOptions,
 } from "./jev-extension.ts";
 export {
+	createReadPastChatTool,
+	createSearchPastChatsTool,
+	READ_PAST_CHAT_TOOL_NAME,
+	type ReadPastChatDetails,
+	SEARCH_PAST_CHATS_TOOL_NAME,
+	type SearchPastChatsDetails,
+} from "./past-chats-tool.ts";
+export {
 	buildOfficePersonaPrompt,
 	DEFAULT_OFFICE_PERSONA_ID,
 	getOfficePersona,

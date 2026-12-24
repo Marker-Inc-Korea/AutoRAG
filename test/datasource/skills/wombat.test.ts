@@ -619,6 +619,10 @@ describe("wombat detection", () => {
 		writeEnvFake("[]", [
 			"KIRO_HOME",
 			"ANTIGRAVITY_HOME",
+			"DAZZI_SESSIONS_DIR",
+			"DAZZI_HOME",
+			"APPDATA",
+			"XDG_CONFIG_HOME",
 			"HERMES_HOME",
 			"GOOSE_PATH_ROOT",
 			"CONTINUE_GLOBAL_DIR",
@@ -627,6 +631,10 @@ describe("wombat detection", () => {
 		const env = {
 			KIRO_HOME: "/k",
 			ANTIGRAVITY_HOME: "/a",
+			DAZZI_SESSIONS_DIR: "/d/sessions",
+			DAZZI_HOME: "/d/home",
+			APPDATA: "/win/roaming",
+			XDG_CONFIG_HOME: "/lin/cfg",
 			HERMES_HOME: "/h",
 			GOOSE_PATH_ROOT: "/g",
 			CONTINUE_GLOBAL_DIR: "/c",
@@ -636,6 +644,10 @@ describe("wombat detection", () => {
 		expect(envCalls()[0]?.env).toEqual({
 			KIRO_HOME: "/k",
 			ANTIGRAVITY_HOME: "/a",
+			DAZZI_SESSIONS_DIR: "/d/sessions",
+			DAZZI_HOME: "/d/home",
+			APPDATA: "/win/roaming",
+			XDG_CONFIG_HOME: "/lin/cfg",
 			HERMES_HOME: "/h",
 			GOOSE_PATH_ROOT: "/g",
 			CONTINUE_GLOBAL_DIR: "/c",
@@ -660,12 +672,13 @@ describe("wombat detection", () => {
 	});
 
 	it("rejects an agent wombat does not know instead of silently dropping every hit", () => {
-		expect(WOMBAT_AGENTS).toHaveLength(21);
+		expect(WOMBAT_AGENTS).toHaveLength(22);
 		expect(WOMBAT_AGENTS).toContain("claude-code");
 		expect(WOMBAT_AGENTS).toContain("antigravity");
+		expect(WOMBAT_AGENTS).toContain("dazzi");
 		expect(() => new WombatSkill({ agents: ["claude"] })).toThrow(/unknown wombat agent "claude"/);
 		expect(() => new WombatSkill({ sources: { nope: ["/x"] } })).toThrow(/unknown wombat agent "nope"/);
-		expect(() => new WombatSkill({ agents: ["claude-code", "kiro", "antigravity"] })).not.toThrow();
+		expect(() => new WombatSkill({ agents: ["claude-code", "kiro", "antigravity", "dazzi"] })).not.toThrow();
 	});
 
 	it("tells an empty store apart from an indexed one", async () => {
@@ -901,5 +914,23 @@ describe("wombat agent filter", () => {
 		expect(await new WombatSkill({ binaryPath }).searchFilters()).toEqual([]);
 		writeFake("boom", 3);
 		expect(await new WombatSkill({ binaryPath }).searchFilters()).toEqual([]);
+	});
+
+	it("retrieves and filters dazzi conversation sessions as a first-class wombat agent", async () => {
+		const dazziHit = {
+			...hit,
+			chunk_id: "doc-dazzi-1",
+			agent: "dazzi",
+			session_id: "01a2a275",
+			catalog_key: "dazzi:01a2a275",
+			title: "런칭비디오 레퍼런스",
+			snippet: "런칭비디오 217건 순위표 위치",
+		};
+		writeAgentFake(["dazzi", "codex"], [hit, dazziHit]);
+		const skill = new WombatSkill({ binaryPath, agents: ["dazzi", "codex"] });
+		const [method] = skill.retrievalMethods();
+		const onlyDazzi = await method?.retrieve("런칭비디오", { topK: 5, filters: { agents: ["dazzi"] } });
+		expect(onlyDazzi?.map((row) => row.metadata.agent)).toEqual(["dazzi"]);
+		expect(onlyDazzi?.[0]?.metadata.sessionKey).toBe("dazzi:01a2a275");
 	});
 });

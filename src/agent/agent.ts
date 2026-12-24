@@ -63,6 +63,13 @@ import { loadMemoryContext, type MemoryContext, type MemoryContextOptions } from
 import { EVIDENCE_SUPPORT_THRESHOLD, type JudgedEvidenceRecord } from "../memory/judged-evidence.ts";
 import { RetrievalMemory } from "../memory/memory.ts";
 import { RankingLogStore, RankingRunRecorder, rankingLogPath } from "../memory/ranking-log.ts";
+import {
+	createSessionMemoryService,
+	isSessionMemoryService,
+	type SessionMemoryAgentConfig,
+	type SessionMemoryService,
+	type SessionMemorySyncOutcome,
+} from "../memory/session-memory.ts";
 import { memoryVectorStorePath } from "../memory/similar-queries.ts";
 import {
 	buildChannels,
@@ -229,6 +236,12 @@ import { createManageLtrTool, MANAGE_LTR_TOOL_NAME } from "./ltr-tool.ts";
 import { loadPackagedSkill, ORGANIZE_SKILL_NAME, type PackagedAgentSkill, SETUP_SKILL_NAME } from "./packaged-skill.ts";
 import { createParsedMirrorToolsExtension } from "./parsed-mirror-tools.ts";
 import { withAutoIncludedMedia } from "./parser-auto-options.ts";
+import {
+	createReadPastChatTool,
+	createSearchPastChatsTool,
+	READ_PAST_CHAT_TOOL_NAME,
+	SEARCH_PAST_CHATS_TOOL_NAME,
+} from "./past-chats-tool.ts";
 import { createPermissionGate, PermissionController, type PermissionMode } from "./permission-gate.ts";
 import {
 	ALL_PI_BUILTIN_TOOL_NAMES,
@@ -931,6 +944,7 @@ export interface AutoRAGAgentOptions {
 	/** Parsed-mirror refresh limits and retry tuning. See {@link AutoRAGRefreshLimits}. */
 	refresh?: AutoRAGRefreshLimits;
 	datasourceSkills?: readonly DatasourceSkill[];
+	pastChatsMemory?: SessionMemoryService | SessionMemoryAgentConfig | false;
 	/**
 	 * Retry/backoff for datasource `index()` during refresh: 2 retries with
 	 * jittered exponential backoff by default, applied only to failures the
@@ -1062,6 +1076,7 @@ export class AutoRAGAgent {
 	private readonly listeners = new Set<Parameters<Agent["subscribe"]>[0]>();
 	private activeSession: AutoRAGSearchSession | undefined;
 	private readonly memory: RetrievalMemory;
+	private readonly pastChatsMemory: SessionMemoryService | undefined;
 	private readonly runLogger: AutoRAGRunLogger;
 	private lastQuery: string | undefined;
 	/** What the user has said in this conversation; Jev's permission gate judges file changes against it. */
@@ -1457,6 +1472,36 @@ export class AutoRAGAgent {
 			}),
 		);
 		const memPath = memoryPath ?? join(resolveAutoRAGHome(), "memory.json");
+		const pastChatsOption = options.pastChatsMemory;
+		if (pastChatsOption === false) {
+			this.pastChatsMemory = undefined;
+		} else if (isSessionMemoryService(pastChatsOption)) {
+			this.pastChatsMemory = pastChatsOption;
+		} else {
+			const resolvedSessionDir =
+				pastChatsOption?.sessionDir ?? this.piSessionDir ?? join(this.piAgentDir ?? getAgentDir(), "sessions");
+			const resolvedDataDir = pastChatsOption?.dataDir ?? join(dirname(memPath), "session-memory");
+			this.pastChatsMemory = createSessionMemoryService({
+				sessionDir: resolvedSessionDir,
+				dataDir: resolvedDataDir,
+				semanticSearch: pastChatsOption?.semanticSearch ?? (!bm25Only && !sparseOnly),
+				...(pastChatsOption?.agent === undefined ? {} : { agent: pastChatsOption.agent }),
+				...(pastChatsOption?.env === undefined ? {} : { env: pastChatsOption.env }),
+				...(pastChatsOption?.binaryPath === undefined ? {} : { binaryPath: pastChatsOption.binaryPath }),
+				minSyncBinary:
+					pastChatsOption?.minSyncBinary ??
+					((install) =>
+						resolveMinSyncBinary({
+							root: this.workspaceProjectRoot,
+							...(options.minSync?.binaryPath === undefined ? {} : { binaryPath: options.minSync.binaryPath }),
+							autoInstall: install && options.minSync?.autoInstall !== false,
+							...(options.minSync?.installer === undefined ? {} : { installer: options.minSync.installer }),
+						})),
+			});
+		}
+		if (this.pastChatsMemory !== undefined) {
+			for (const method of this.pastChatsMemory.createRetrievalMethods()) this.methodRegistry.register(method);
+		}
 		if (options.htmem?.enabled === true) {
 			const htMemStatus = getHtMemStatus({
 				workspacePath: this.workspaceProjectRoot,
@@ -1541,7 +1586,21 @@ export class AutoRAGAgent {
 			this.evidenceLedger,
 			{ recordCut: this.limits.recordCut },
 		);
-		this.searchToolNames = new Set([...SEARCH_TOOLS, ...singleDatasourceTools.map((tool) => tool.name)]);
+		this.searchToolNames = new Set([
+			...SEARCH_TOOLS,
+			...(this.pastChatsMemory === undefined ? [] : [SEARCH_PAST_CHATS_TOOL_NAME]),
+			...singleDatasourceTools.map((tool) => tool.name),
+		]);
+		const searchPastChatsTool =
+			this.pastChatsMemory === undefined
+				? undefined
+				: createSearchPastChatsTool(this.pastChatsMemory, this.evidenceLedger, {
+						recordCut: this.limits.recordCut,
+					});
+		const readPastChatTool =
+			this.pastChatsMemory === undefined
+				? undefined
+				: createReadPastChatTool(this.pastChatsMemory, this.evidenceLedger);
 
 		const versionBadge = (sourcePath: string): string => this.versionBadgeFor(sourcePath);
 		const searchMinSyncTool = createSearchMinSyncDocumentsTool(
@@ -1760,6 +1819,8 @@ export class AutoRAGAgent {
 		const reservedNames = new Set<string>([
 			...ALL_PI_BUILTIN_TOOL_NAMES,
 			"check_memory",
+			SEARCH_PAST_CHATS_TOOL_NAME,
+			READ_PAST_CHAT_TOOL_NAME,
 			...singleDatasourceTools.map((tool) => tool.name),
 			LOAD_DATASOURCE_SKILL_TOOL_NAME,
 			SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME,
@@ -1799,6 +1860,8 @@ export class AutoRAGAgent {
 		const orderedTools: AgentTool[] = [
 			...callerTools,
 			checkMemoryTool,
+			...(searchPastChatsTool !== undefined ? [searchPastChatsTool] : []),
+			...(readPastChatTool !== undefined ? [readPastChatTool] : []),
 			searchMinSyncTool,
 			searchAllTool,
 			...singleDatasourceTools,
@@ -1856,6 +1919,15 @@ export class AutoRAGAgent {
 		if (options.autoRefresh) {
 			this.startAutoRefresh(options.autoRefresh.intervalMs, { immediate: options.autoRefresh.immediate });
 		}
+	}
+
+	async syncPastChatsMemory(signal?: AbortSignal): Promise<SessionMemorySyncOutcome | undefined> {
+		if (this.pastChatsMemory === undefined) return undefined;
+		return this.pastChatsMemory.syncNow(signal);
+	}
+
+	schedulePastChatsSync(): void {
+		this.pastChatsMemory?.scheduleSync();
 	}
 
 	async convertFiles(request: FileeConvertRequest, signal?: AbortSignal): Promise<ConvertFilesDetails> {
@@ -2471,6 +2543,7 @@ export class AutoRAGAgent {
 		});
 		this.boundPiRuntime = runtime.runtime;
 		this.askUserOffered = askUser;
+		this.schedulePastChatsSync();
 		const dispose = runtime.dispose;
 		return {
 			...runtime,
@@ -3456,6 +3529,9 @@ export class AutoRAGAgent {
 				sessionId,
 				resultCount: response.results.length,
 			});
+			if (this.persistPiSessions && session?.piSession?.sessionFile !== undefined) {
+				this.schedulePastChatsSync();
+			}
 			return response;
 		} catch (error) {
 			if (searchStarted) {

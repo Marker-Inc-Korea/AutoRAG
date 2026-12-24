@@ -14,6 +14,10 @@ import type {
 	WombatSearchMode,
 	WombatSearchOptions,
 	WombatSearchResult,
+	WombatSessionDetail,
+	WombatSessionTurn,
+	WombatShowOptions,
+	WombatShowResult,
 	WombatSyncResult,
 } from "./types.ts";
 
@@ -55,6 +59,10 @@ const SAFE_WOMBAT_ENV_KEYS: readonly string[] = [
 	"FACTORY_HOME",
 	"KIRO_HOME",
 	"ANTIGRAVITY_HOME",
+	"DAZZI_SESSIONS_DIR",
+	"DAZZI_HOME",
+	"APPDATA",
+	"XDG_CONFIG_HOME",
 	"HF_HOME",
 	"HF_ENDPOINT",
 	"INL_CACHE_DIR",
@@ -235,6 +243,28 @@ export class WombatClient implements WombatSyncClient {
 			stderr: result.stderr,
 			code: result.code ?? 0,
 		};
+	}
+
+	async show(selector: string, options?: WombatShowOptions): Promise<WombatShowResult> {
+		const target = selector.trim();
+		if (target.length === 0) {
+			return failure({ ok: false, reason: "nonzero-exit", stdout: "", stderr: "empty session selector", code: 2 });
+		}
+		const args = [
+			"show",
+			...(options?.turn !== undefined && Number.isInteger(options.turn) && options.turn >= 1
+				? ["--turn", String(options.turn)]
+				: []),
+			"--json",
+			"--",
+			target,
+		];
+		const result = await this.run(args, options?.signal, this.options.timeoutMs ?? DEFAULT_SEARCH_TIMEOUT_MS);
+		if (!result.ok) return failure(result);
+		const parsed = parseObject(result.stdout);
+		const detail = normalizeSessionDetail(parsed);
+		if (detail === undefined) return failure({ ...result, ok: false, reason: "invalid-output" });
+		return ok(detail, result);
 	}
 
 	private async run(
@@ -456,6 +486,54 @@ function normalizeHit(value: unknown, mode: WombatSearchMode, index: number): Wo
 		endTurn: typeof row.end_turn === "number" ? row.end_turn : undefined,
 		startedAt: optional("started_at"),
 		endedAt: optional("ended_at"),
+	};
+}
+
+function normalizeSessionDetail(parsed: Record<string, unknown> | undefined): WombatSessionDetail | undefined {
+	if (parsed === undefined) return undefined;
+	const rawSession = parsed.session;
+	if (rawSession === null || typeof rawSession !== "object" || Array.isArray(rawSession)) return undefined;
+	const session = rawSession as Record<string, unknown>;
+	const rawTurns = parsed.turns;
+	if (!Array.isArray(rawTurns)) return undefined;
+	const agent = string(session, "agent") ?? "";
+	const sessionId = string(session, "session_id") ?? string(session, "sessionId") ?? "";
+	const catalogKey =
+		string(session, "catalog_key") ??
+		string(session, "catalogKey") ??
+		(agent && sessionId ? `${agent}:${sessionId}` : "");
+	if (catalogKey.length === 0 || sessionId.length === 0) return undefined;
+	const turns: WombatSessionTurn[] = [];
+	for (const row of rawTurns) {
+		if (row === null || typeof row !== "object" || Array.isArray(row)) continue;
+		const turn = row as Record<string, unknown>;
+		const turnIndex = number(turn, "turn_index") ?? number(turn, "turnIndex");
+		const role = string(turn, "role");
+		const text = string(turn, "text");
+		if (turnIndex === undefined || role === undefined || text === undefined) continue;
+		const timestamp = string(turn, "timestamp");
+		turns.push({
+			turnIndex,
+			role,
+			text,
+			...(timestamp !== undefined && timestamp.length > 0 ? { timestamp } : {}),
+		});
+	}
+	const cwd = string(session, "cwd");
+	const sourcePath = string(session, "source_path") ?? string(session, "sourcePath");
+	const startedAt = string(session, "started_at") ?? string(session, "startedAt");
+	const endedAt = string(session, "ended_at") ?? string(session, "endedAt");
+	return {
+		catalogKey,
+		agent,
+		sessionId,
+		title: string(session, "title") ?? "",
+		...(cwd !== undefined && cwd.length > 0 ? { cwd } : {}),
+		...(sourcePath !== undefined && sourcePath.length > 0 ? { sourcePath } : {}),
+		...(startedAt !== undefined && startedAt.length > 0 ? { startedAt } : {}),
+		...(endedAt !== undefined && endedAt.length > 0 ? { endedAt } : {}),
+		turnCount: number(session, "turn_count") ?? number(session, "turnCount") ?? turns.length,
+		turns,
 	};
 }
 

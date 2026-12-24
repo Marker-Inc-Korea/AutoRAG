@@ -10,6 +10,7 @@ import {
 	type WombatConnectionSnapshot,
 } from "../../src/agent/wombat-tool.ts";
 import {
+	defaultWombatAgentCandidatePaths,
 	detectLocalWombatAgents,
 	normalizeWombatAgentId,
 	WOMBAT_AGENT_SPECS,
@@ -48,6 +49,9 @@ describe("wombat agent catalog and local detection", () => {
 		expect(normalizeWombatAgentId("agy")).toBe("antigravity");
 		expect(normalizeWombatAgentId("google-antigravity")).toBe("antigravity");
 		expect(normalizeWombatAgentId("antigravity-cli")).toBe("antigravity");
+		expect(normalizeWombatAgentId("dazzi")).toBe("dazzi");
+		expect(normalizeWombatAgentId("dazzi-app")).toBe("dazzi");
+		expect(normalizeWombatAgentId("autorag")).toBe("dazzi");
 		expect(normalizeWombatAgentId("unknown-agent")).toBeUndefined();
 	});
 
@@ -75,6 +79,43 @@ describe("wombat agent catalog and local detection", () => {
 		]);
 		expect(byId.get("gemini")?.detected).toBe(true);
 		expect(byId.get("aider")?.requiresCustomPath).toBe(true);
+	});
+
+	it("resolves Dazzi session paths per platform and honors DAZZI_SESSIONS_DIR / DAZZI_HOME overrides", () => {
+		const home = join(root, "home");
+		const macSessions = join(home, "Library", "Application Support", "@autorag", "app", "chat-sessions");
+		mkdirSync(macSessions, { recursive: true });
+
+		expect(defaultWombatAgentCandidatePaths("dazzi", { HOME: home }, "darwin")).toEqual([
+			join(home, "Library", "Application Support", "@autorag", "app", "chat-sessions"),
+			join(home, "Library", "Application Support", "Dazzi", "chat-sessions"),
+			join(home, "Library", "Application Support", "Dazzi Preview", "chat-sessions"),
+		]);
+		expect(defaultWombatAgentCandidatePaths("dazzi", { HOME: home, APPDATA: "/win/roaming" }, "win32")).toEqual([
+			join("/win/roaming", "@autorag", "app", "chat-sessions"),
+			join("/win/roaming", "Dazzi", "chat-sessions"),
+			join("/win/roaming", "Dazzi Preview", "chat-sessions"),
+		]);
+		expect(defaultWombatAgentCandidatePaths("dazzi", { HOME: home, XDG_CONFIG_HOME: "/lin/cfg" }, "linux")).toEqual([
+			join("/lin/cfg", "@autorag", "app", "chat-sessions"),
+			join("/lin/cfg", "Dazzi", "chat-sessions"),
+			join("/lin/cfg", "Dazzi Preview", "chat-sessions"),
+		]);
+		expect(
+			defaultWombatAgentCandidatePaths(
+				"dazzi",
+				{ HOME: home, DAZZI_SESSIONS_DIR: "/custom/dazzi-sessions" },
+				"darwin",
+			),
+		).toEqual(["/custom/dazzi-sessions"]);
+		expect(
+			defaultWombatAgentCandidatePaths("dazzi", { HOME: home, DAZZI_HOME: "/custom/dazzi-home" }, "darwin"),
+		).toEqual(["/custom/dazzi-home"]);
+
+		const detected = detectLocalWombatAgents({ HOME: home }, undefined, "darwin");
+		const dazzi = detected.find((entry) => entry.id === "dazzi");
+		expect(dazzi?.detected).toBe(true);
+		expect(dazzi?.detectedPaths).toEqual([macSessions]);
 	});
 });
 
