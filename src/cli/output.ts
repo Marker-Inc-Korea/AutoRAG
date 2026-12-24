@@ -13,6 +13,11 @@ export interface RenderOptions {
 	hint?: SearchHealthHint;
 }
 
+export interface SearchRenderOptions extends RenderOptions {
+	readonly verificationNote?: string;
+	readonly revisions?: readonly Revision[];
+}
+
 function diagnosticProjection(d: {
 	readonly code: string;
 	readonly severity: string;
@@ -85,6 +90,9 @@ function refreshEnvelope(result: AutoRAGRefreshResult) {
 		}));
 	}
 	if (result.lightfind !== undefined) envelope.lightfind = result.lightfind;
+	if (result.tier !== undefined) envelope.tier = result.tier;
+	if (result.staged !== undefined) envelope.staged = result.staged;
+	if (result.pendingUpgradeTier !== undefined) envelope.pendingUpgradeTier = result.pendingUpgradeTier;
 	return envelope;
 }
 
@@ -98,6 +106,9 @@ function renderRefreshHuman(result: AutoRAGRefreshResult, debug: boolean): strin
 	);
 	if (result.minsync !== undefined) {
 		const parts = [`ok=${result.minsync.ok}`, `synced=${result.minsync.synced}`];
+		if (result.tier !== undefined) parts.push(`tier=${result.tier}`);
+		if (result.staged === true) parts.push("staged=true");
+		if (result.pendingUpgradeTier !== undefined) parts.push(`pendingUpgrade=${result.pendingUpgradeTier}`);
 		if (result.minsync.filesSkippedCount !== undefined) parts.push(`skipped=${result.minsync.filesSkippedCount}`);
 		if (result.minsync.reason !== undefined) {
 			parts.push(`reason=${result.minsync.reason}`);
@@ -121,9 +132,11 @@ function renderRefreshHuman(result: AutoRAGRefreshResult, debug: boolean): strin
 	const visibleDiagnostics =
 		debug || !ok
 			? (result.diagnostics ?? [])
-			: (result.diagnostics ?? []).filter((d) => d.code === "duplicate-scan-failed");
+			: (result.diagnostics ?? []).filter((d) => d.code === "duplicate-scan-failed" || d.code === "needs-ocr");
 	for (const d of visibleDiagnostics) {
-		lines.push(`  diagnostic: [${d.severity}] ${d.code}: ${d.message}`);
+		lines.push(
+			`  diagnostic: [${d.severity}] ${d.code}: ${d.message}${d.source === undefined ? "" : ` source=${d.source}`}`,
+		);
 	}
 	return lines.join("\n");
 }
@@ -169,7 +182,9 @@ function renderStatusHuman(status: AutoRAGRefreshStatus, debug: boolean): string
 	if (status.lastError) lines.push(`  lastError: ${status.lastError}`);
 	if (debug || status.diagnostics.length > 0) {
 		for (const d of status.diagnostics) {
-			lines.push(`  diagnostic: [${d.severity}] ${d.code}: ${d.message}`);
+			lines.push(
+				`  diagnostic: [${d.severity}] ${d.code}: ${d.message}${d.source === undefined ? "" : ` source=${d.source}`}`,
+			);
 		}
 	}
 	return lines.join("\n");
@@ -210,7 +225,7 @@ function measuredLocations(result: SearchDocumentsResponse["results"][number]): 
 	return locations;
 }
 
-function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean) {
+function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean, opts?: SearchRenderOptions) {
 	const results = resp.results.map((r) => {
 		const base: Record<string, unknown> = {
 			number: r.number,
@@ -238,6 +253,12 @@ function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean) {
 		answer: resp.answer,
 		results,
 	};
+	if (opts?.verificationNote !== undefined && opts.verificationNote.trim() !== "") {
+		envelope.verificationNote = opts.verificationNote;
+	}
+	if (opts?.revisions !== undefined && opts.revisions.length > 0) {
+		envelope.revisions = opts.revisions;
+	}
 	if (debug) {
 		envelope.sessionId = resp.sessionId;
 		envelope.query = resp.query;
@@ -249,8 +270,12 @@ function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean) {
 	return envelope;
 }
 
-function renderSearchHuman(resp: SearchDocumentsResponse, debug: boolean): string {
+function renderSearchHuman(resp: SearchDocumentsResponse, debug: boolean, opts?: SearchRenderOptions): string {
 	const lines: string[] = [];
+	if (opts?.verificationNote !== undefined && opts.verificationNote.trim() !== "") {
+		lines.push(`verified: ${opts.verificationNote}`);
+		lines.push("");
+	}
 	if (resp.answer) {
 		lines.push(resp.answer);
 	}
@@ -288,11 +313,11 @@ function renderSearchHuman(resp: SearchDocumentsResponse, debug: boolean): strin
 	return lines.join("\n");
 }
 
-export function renderSearch(resp: SearchDocumentsResponse, opts: RenderOptions): string {
+export function renderSearch(resp: SearchDocumentsResponse, opts: SearchRenderOptions): string {
 	if (opts.json) {
-		return JSON.stringify(searchEnvelope(resp, opts.debug ?? false), null, 2);
+		return JSON.stringify(searchEnvelope(resp, opts.debug ?? false, opts), null, 2);
 	}
-	return renderSearchHuman(resp, opts.debug ?? false);
+	return renderSearchHuman(resp, opts.debug ?? false, opts);
 }
 
 export function renderPreliminary(resp: SearchDocumentsResponse, opts: RenderOptions): string {

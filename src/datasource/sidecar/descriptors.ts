@@ -1,3 +1,15 @@
+import type { DatabaseSync } from "node:sqlite";
+import {
+	enrichDiscordThreadMetadata,
+	expandDiscordAllowedChannelIds,
+	loadDiscordThreadParents,
+} from "../skills/discrawl/threads.ts";
+
+export interface ResolvedChannelFilter {
+	readonly channelIds: readonly string[];
+	readonly enrichMetadata?: (metadata: Readonly<Record<string, string>>) => Readonly<Record<string, string>>;
+}
+
 export interface CrawlerDescriptor {
 	readonly id: string;
 	readonly archivePathInConfig?: boolean;
@@ -17,6 +29,11 @@ export interface CrawlerDescriptor {
 	readonly metadata: readonly { readonly sql: string; readonly key: string }[];
 	readonly channelIdExpression: string;
 	readonly channelNameExpression: string;
+	readonly resolveChannelFilter?: (
+		db: DatabaseSync,
+		channelIds: readonly string[],
+		channelNames: readonly string[],
+	) => ResolvedChannelFilter;
 	readonly hierarchy: (metadata: Readonly<Record<string, unknown>>) => readonly string[];
 }
 
@@ -91,6 +108,16 @@ export const discordDescriptor: CrawlerDescriptor = {
 	],
 	channelIdExpression: "m.channel_id",
 	channelNameExpression: "c.name",
+	resolveChannelFilter: (db, channelIds, channelNames) => {
+		const threadParents = loadDiscordThreadParents(db, "crawler.");
+		return {
+			channelIds:
+				channelIds.length === 0 && channelNames.length === 0
+					? []
+					: [...expandDiscordAllowedChannelIds(threadParents, channelIds, channelNames)],
+			enrichMetadata: (metadata) => enrichDiscordThreadMetadata(metadata, threadParents),
+		};
+	},
 	hierarchy: (metadata) => [
 		"guilds",
 		str(metadata.guildName) ?? str(metadata.guildId) ?? "unknown",

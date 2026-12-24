@@ -131,8 +131,10 @@ export function syncMinSyncWorkspace(
 			}
 			if (!unchanged) {
 				try {
-					ensureManagedDirectory(filesRoot, dirname(entry.minSyncPath));
-					copyFileAtomically(entry.parsedOutputPath, entry.minSyncPath);
+					if (!filesHaveIdenticalBytes(entry.parsedOutputPath, entry.minSyncPath)) {
+						ensureManagedDirectory(filesRoot, dirname(entry.minSyncPath));
+						linkOrCopyFileAtomically(entry.parsedOutputPath, entry.minSyncPath);
+					}
 				} catch (error) {
 					if (!isPerDocumentStagingError(error)) throw error;
 					stagingFailed.push(entry.virtualPath);
@@ -152,8 +154,10 @@ export function syncMinSyncWorkspace(
 					previousEntry.visualStamp === visualStamp &&
 					isRegularFile(visualMinSyncPath);
 				if (!visualUnchanged) {
-					ensureManagedDirectory(filesRoot, dirname(visualMinSyncPath));
-					copyFileAtomically(visualOutputPath, visualMinSyncPath);
+					if (!filesHaveIdenticalBytes(visualOutputPath, visualMinSyncPath)) {
+						ensureManagedDirectory(filesRoot, dirname(visualMinSyncPath));
+						linkOrCopyFileAtomically(visualOutputPath, visualMinSyncPath);
+					}
 				}
 				stagedEntries.push({
 					virtualPath: entry.virtualPath,
@@ -315,6 +319,15 @@ function isPerDocumentStagingError(error: unknown): boolean {
 
 function isRegularFile(path: string): boolean {
 	return lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
+}
+
+function filesHaveIdenticalBytes(sourcePath: string, targetPath: string): boolean {
+	const targetStat = lstatSync(targetPath, { throwIfNoEntry: false });
+	if (targetStat?.isFile() !== true) return false;
+	const sourceStat = lstatSync(sourcePath, { throwIfNoEntry: false });
+	if (sourceStat?.isFile() !== true || sourceStat.size !== targetStat.size) return false;
+	if (sourceStat.dev === targetStat.dev && sourceStat.ino === targetStat.ino && sourceStat.ino !== 0) return true;
+	return readFileSync(sourcePath).equals(readFileSync(targetPath));
 }
 
 function removeUnexpectedStagedFiles(directory: string, desiredPaths: ReadonlySet<string>): void {

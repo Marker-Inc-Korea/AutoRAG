@@ -30,19 +30,25 @@ Supported tags: `ko`, `en`, `ja`, `zh-hans`, `zh-hant`, `fr`, `de`, `es`, `ru`, 
 
 ## Spreadsheets, CSV, and TSV
 
-The spreadsheet reader writes one line per row. Each line names the sheet, the cell range, and the table title, and pairs every value with its column label:
+The spreadsheet reader emits each sheet under a `## <sheet>` heading (with `(hidden)` for hidden sheets) and emits table titles once above the block as `### <title>`. Detected tables render as compact GFM Markdown tables with a single header row per table and a `Row` column preserving the exact 1-based Excel/CSV row number so MinSync's Markdown table chunker can repeat the header once per chunk and inject sheet/table headings via `HeadingContext`:
 
-```text
-[예산총괄!A4:F4 · 2026년 연구개발비 편성표 (단위: 천원)] 구분: 직접비 | 비목: 인건비 | 편성액: 742,000 | 비율(%): 32.1%
+```markdown
+## 예산총괄
+
+### 2026년 연구개발비 편성표 (단위: 천원)
+
+| Row | 구분 | 비목 | 산출근거 | 편성액 | 비율(%) | 비고 |
+|---|---|---|---|---|---|---|
+| 4 | 직접비 | 인건비 | 책임 1명 × 12월 / 참여 2명 × 12월 | 742,000 | 32.1% | 내부 |
 ```
 
-Values are what the spreadsheet shows: cached formula results with their number formats (`742,000`, `32.1%`, dates). A format that scales the stored number keeps that number too (`742천원 (742000)`); a formula saved without a result shows its formula (`=SUM(B2:B3)`). Titles above a table become its caption, merged group headers become `상반기 > 1월`, several tables on one sheet are kept apart, and a row longer than a search chunk is split into lines that repeat its first value. A first row counts as the header only with clear evidence (a merged group header, or at least three rows below it with a mostly numeric, date, or formula column); otherwise rows are kept exactly as written, so a form's label/value cells are never relabelled. Sheets are read up to 100,000 rows each; a longer sheet is indexed partially with a `parser-warning` diagnostic.
+Values are what the spreadsheet shows: cached formula results with their number formats (`742,000`, `32.1%`, dates). A format that scales the stored number keeps that number too (`742천원 (742000)`); a formula saved without a result shows its formula (`=SUM(B2:B3)`). Titles above a table become its `###` caption heading, merged group headers become `상반기 > 1월`, literal `|` characters in table headers and cells are escaped as `\|`, and several tables on one sheet are kept apart. Wide tables whose header or rows exceed the chunker token budget are sliced horizontally into column-group sub-tables that repeat `Row` and the first key column (when space allows), each with its own single header row. Oversized single cells are split across continuation table rows without dropping text. A first row counts as the header only with clear evidence (a merged group header, or at least three rows below it with a mostly numeric, date, or formula column); otherwise rows stay headerless as `[<sheet>!<range>] <val1> | <val2> | ...` (with any title emitted once as `### <title>` above), so a form's label/value cells are never relabelled. Sheets are read up to 100,000 rows each; a longer sheet is indexed partially with a `parser-warning` diagnostic.
 
-`.csv` and `.tsv` produce the same lines, with the file name in place of the sheet name. Bytes decode as UTF-8 (with or without BOM) or CP949/EUC-KR, quoted fields keep separators, line breaks, and doubled quotes, and values stay exactly as written (`00123` and `=1+2` are not converted). `.tsv` is tab-separated; a `.csv` follows Excel's `sep=;` first line when present and otherwise picks the separator (`,` `;` tab `|`) that splits its first lines most consistently. CSV and TSV rows are capped at 100,000 per file.
+`.csv` and `.tsv` produce the same Markdown tables and headerless blocks, with the file name in place of the sheet name. Bytes decode as UTF-8 (with or without BOM) or CP949/EUC-KR, quoted fields keep separators, line breaks, and doubled quotes, and values stay exactly as written (`00123` and `=1+2` are not converted). `.tsv` is tab-separated; a `.csv` follows Excel's `sep=;` first line when present and otherwise picks the separator (`,` `;` tab `|`) that splits its first lines most consistently. CSV and TSV rows are capped at 100,000 per file.
 
 ## Images and scanned pages
 
-Image files and scanned PDF pages become searchable through one switch, `parserOptions.ocr.enabled` (default `false`). It is off by default so indexing downloads no recognition model and never OCRs a photo library. With it off, image files are not parsed and scanned pages stay unrecognized.
+Image files and scanned PDF pages become searchable through one switch, `parserOptions.ocr.enabled` (default `false`). It is off by default so indexing downloads no recognition model and never OCRs a photo library. With it off, image files are not parsed and scanned pages stay unrecognized. A document whose parsed body is empty and whose parser flagged it as needing OCR (a scanned PDF) is recorded as skipped with reason `needs-ocr` instead of committed as an empty mirror; `autorag refresh` and a later `autorag status` name the file with a `needs-ocr` warning until a refresh reads it. An empty mirror committed before this skip existed stays unflagged until it is read again; after upgrading, run `autorag refresh --force` once to turn those entries into `needs-ocr` skips.
 
 ```json
 { "languages": ["ko", "en"], "parserOptions": { "ocr": { "enabled": true } } }

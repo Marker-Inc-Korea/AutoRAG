@@ -29,8 +29,7 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `languages` | `string[]` | `["ko","en"]` | OCR and parser languages |
 | `model` | `AgentModelConfig` | none | Librarian chat model (see below) |
 | `minSync` | object \| `false` | `{enabled:true,autoInstall:true}` | MinSync indexing. `false` and `enabled:false` are rejected — MinSync is required |
-| `everything` | object \| `false` | enabled on Windows | Windows-only Everything file-name search; `false` disables |
-| `fsearch` | object \| `false` | enabled on macOS/Linux | `fsearch-cli` file-name search; `false` disables |
+| `lightfind` | object \| `false` | enabled on all platforms | Cross-platform `lightfind` file-name search; `false` disables (legacy `fsearch` / `everything` keys still map here) |
 | `webSearch` | object | enabled | `web_search` + `web_fetch` tools |
 | `jev` | object | `{backend:<default>}` | The required decision model |
 | `queryDecomposition` | object \| `false` | `{model:<default>}` | Question decomposition; `false` lets the session model decompose |
@@ -74,13 +73,13 @@ The same shape is used by `jev.sllm.model` and `queryDecomposition.model`.
 | `workspacePath` | `string` | workspace | Override where MinSync stores its workspace |
 | `maxChunkSize` | integer > 0 | MinSync default | Chunk size limit |
 | `installer` | object | — | Installer tuning forwarded to the MinSync binary fetcher |
-| `embedder` | object | native Qwen3-Embedding-0.6B | Vector embedder (below) |
+| `embedder` | object | `auto` | Vector embedder (below) |
 
 `minSync.embedder` fields (unknown keys are rejected):
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `id` | `string` | `native:Qwen/Qwen3-Embedding-0.6B` | Embedder id; `none` selects a sparse-only SPLADE index |
+| `id` | `string` | `auto` | Embedder id; omitted or `auto` picks by hardware (`native:google/embeddinggemma-2` at 768 dimensions where a dense model fits, otherwise `none`); `none` selects a sparse-only SPLADE index |
 | `baseUrl` | `string` | — | Remote embedder endpoint |
 | `apiKeyEnv` | `string` | — | Env var holding the bearer key (**name only**) |
 | `dimension` | integer > 0 | — | Vector dimension |
@@ -105,15 +104,15 @@ The decision model is required; an absent section or `{}` uses the default backe
 
 ### rerank
 
-Opt-in: reranking runs only when `model` is named. A block without a model is treated as off and reported once as a `rerank-disabled` diagnostic.
+Opt-in: reranking runs when `model` is named (for `openrouter` or `dazzi`) or when `provider` is `"jev"` (batched pointwise `noul` scoring using the configured decision model). A `openrouter` / `dazzi` block without a model is treated as off and reported once as a `rerank-disabled` diagnostic.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | `boolean` | — (`false` disables) | Turn the block off without deleting it |
-| `provider` | `"openrouter"` \| `"dazzi"` | `openrouter` | Provider |
-| `model` | `string` | — (required to enable) | Wire model id |
-| `apiKeyEnv` | `string` | `OPENROUTER_API_KEY` for `openrouter` | Env var holding the key (**name only**). Rejected for `dazzi` |
-| `baseUrl` | `string` | provider default | Override the provider base URL |
+| `provider` | `"openrouter"` \| `"dazzi"` \| `"jev"` | `openrouter` | Provider (`jev` reuses the configured decision model) |
+| `model` | `string` | — (required for `openrouter` / `dazzi`; rejected for `jev`) | Wire model id |
+| `apiKeyEnv` | `string` | `OPENROUTER_API_KEY` for `openrouter` | Env var holding the key (**name only**). Rejected for `dazzi` and `jev` |
+| `baseUrl` | `string` | provider default | Override the provider base URL. Rejected for `jev` |
 | `topN` | integer > 0 | `25` | Return only the top N merged results |
 | `timeoutMs` | integer > 0 | provider default | Per-request timeout |
 
@@ -128,31 +127,20 @@ Opt-in: with no `ltr` block, or `enabled` not `true`, search order is exactly wh
 | `autoTrain.enabled` | `boolean` | `false` | Retrain in the background once enough new runs are logged |
 | `autoTrain.minNewRuns` | integer > 0 | `200` | New logged runs between automatic retrains |
 
-### everything
+### lightfind
 
-Windows only; ignored on other platforms.
-
-| Field | Type | Default | Meaning |
-|---|---|---|---|
-| `enabled` | `boolean` | `true` | Enable the bundled file-name search |
-| `timeoutMs` | integer | test seam | Search timeout |
-| `startupTimeoutMs` | integer | test seam | Startup timeout |
-| `indexTimeoutMs` | integer | test seam | Index timeout |
-
-### fsearch
-
-macOS/Linux only; ignored on other platforms.
+Cross-platform file-name search (macOS, Linux, and Windows) backed by [`lightfind`](https://github.com/NomaDamas/lightfind). Legacy `fsearch` and `everything` top-level keys are still accepted as aliases for compatibility.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `enabled` | `boolean` | `true` | Enable `fsearch-cli` file-name search |
-| `binaryPath` | `string` | on `PATH` | Path to the client |
+| `enabled` | `boolean` | `true` | Enable `lightfind` file-name search |
+| `binaryPath` | `string` | on `PATH` | Path to the `lightfind` executable |
 | `timeoutMs` | integer | test seam | Search timeout |
 | `startupTimeoutMs` | integer | test seam | Startup timeout |
 | `indexTimeoutMs` | integer | test seam | Index timeout |
-| `watch` | `boolean` | `true` | Keep a `fsearch-cli watch` daemon live |
+| `watch` | `boolean` | `true` | Keep a `lightfind` watch daemon live |
 
-Without `fsearch-cli`, name search falls back to a bounded filesystem walk.
+Without `lightfind`, name search falls back to a bounded filesystem walk.
 
 ### webSearch
 
@@ -291,15 +279,14 @@ Secrets never appear in the config: a connector references a credential by envir
     "autoInstall": true,
     "maxChunkSize": 1500,
     "embedder": {
-      "id": "native:Qwen/Qwen3-Embedding-0.6B",
-      "dimension": 1024,
-      "queryPrefix": "Instruct: retrieve\nQuery:",
+      "id": "native:google/embeddinggemma-2",
+      "dimension": 768,
+      "queryPrefix": "task: search result | query: ",
       "batchSize": 32
     }
   },
 
-  "everything": { "enabled": true },
-  "fsearch": { "enabled": true, "watch": true },
+  "lightfind": { "enabled": true, "watch": true },
   "webSearch": { "enabled": true, "provider": "auto", "timeoutSeconds": 60 },
 
   "jev": { "backend": "openrouter", "model": "<decision-model-id>", "fallback": true },
@@ -339,7 +326,7 @@ Malformed config fails fast with a `ConfigError`; the command exits `2`. Unknown
 - `MinSync is required and cannot be disabled; remove `minSync: false` / `minSync.enabled: false` from the config.`
 - `jev.enabled is no longer supported: ...` — the old `enabled` switch was removed; the decision model is required.
 - `--permission-mode must be one of: readonly, full`.
-- `rerank.provider must be one of: openrouter, dazzi`.
+- `rerank.provider must be one of: openrouter, dazzi, jev`.
 
 ::: warning **Secrets**
 Never put API keys, tokens, or personal paths in the config. The only credential-shaped field is an environment-variable **name** (`apiKeyEnv`, `connector.tokenEnv`, `connector.*Env`); the value stays in the environment. See [Environment variables](environment-variables.md).

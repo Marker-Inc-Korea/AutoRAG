@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { RefreshMethod } from "../agent/agent.ts";
@@ -16,6 +14,7 @@ import {
 import type { SearchDocumentsResponse } from "../agent/search-documents.ts";
 import { evidenceFor } from "../cli/commands/evidence.ts";
 import { validateReport } from "../cli/commands/report.ts";
+import { readPackageVersion } from "../cli/version.ts";
 import type { ConvertAndRelateResult } from "../convert/index.ts";
 import type { AutoRAGLite } from "../core.ts";
 import { datasourceSearchToolName } from "../datasource/tool-naming.ts";
@@ -223,6 +222,9 @@ const refreshInput = z
 			.array(z.enum(["parsed", "minsync", "datasources", "lightfind"]))
 			.min(1)
 			.optional(),
+		progressive: z.boolean().optional(),
+		stage1Only: z.boolean().optional(),
+		tier: z.enum(["bm25-only", "sparse+bm25", "full"]).optional(),
 	})
 	.strict();
 
@@ -383,19 +385,8 @@ function isToolEnabled(name: string, options: AutoRAGMcpServerOptions): boolean 
 	return options.tools === undefined || options.tools.includes(name);
 }
 
-function readPackageVersion(): string {
-	try {
-		const manifest = JSON.parse(readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8"));
-		if (
-			typeof manifest === "object" &&
-			manifest !== null &&
-			"version" in manifest &&
-			typeof manifest.version === "string"
-		) {
-			return manifest.version;
-		}
-	} catch {}
-	return "0.0.0-dev";
+function readMcpPackageVersion(): string {
+	return readPackageVersion("0.0.0-dev");
 }
 
 function escapeLightFindRegexLiteral(value: string): string {
@@ -495,7 +486,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 		hasRead: isToolEnabled("autorag.read", options),
 	});
 	const server = new McpServer(
-		{ name: "autorag-lite", version: readPackageVersion() },
+		{ name: "autorag-lite", version: readMcpPackageVersion() },
 		instructions === undefined ? undefined : { instructions },
 	);
 	const readOnly = options.readOnly === true;
@@ -532,7 +523,29 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			async ({ query, topK, scope, since, until, strict, datasourceIds, methods, local, includeFullContent }) => {
 				const window = windowOrError({ since, until }, { query });
 				if (!window.ok) return window.error;
-				const status = await lite.getRefreshStatus();
+				const statusPromise = lite.getRefreshStatus();
+				const readyAtStart = isParsedRefreshComplete(lite.config.workspacePath);
+				const runSearch = async () => {
+					try {
+						const effectiveTopK = topK ?? DEFAULT_MCP_SEARCH_TOP_K;
+						const resolvedScope = resolveSearchScope(
+							scope,
+							lite.config.workspacePath,
+							lite.config.searchPaths,
+							lite.config.excludePaths ?? [],
+						);
+						const retrieved = await lite.searchSelected(
+							query,
+							{ datasourceIds, methods, local },
+							{ topK: effectiveTopK, scope: resolvedScope, ...window.window },
+						);
+						return { ok: true as const, retrieved };
+					} catch (error) {
+						return { ok: false as const, error };
+					}
+				};
+				const outcome = readyAtStart && strict !== true ? runSearch() : undefined;
+				const status = await statusPromise;
 				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
 					return toolError(
 						"index-not-ready",
@@ -553,19 +566,10 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						},
 					);
 				}
+				const settled = await (outcome ?? runSearch());
 				try {
-					const effectiveTopK = topK ?? DEFAULT_MCP_SEARCH_TOP_K;
-					const resolvedScope = resolveSearchScope(
-						scope,
-						lite.config.workspacePath,
-						lite.config.searchPaths,
-						lite.config.excludePaths ?? [],
-					);
-					const retrieved = await lite.searchSelected(
-						query,
-						{ datasourceIds, methods, local },
-						{ topK: effectiveTopK, scope: resolvedScope, ...window.window },
-					);
+					if (!settled.ok) throw settled.error;
+					const retrieved = settled.retrieved;
 					const candidateFiles = buildCandidateFiles(retrieved.results);
 					const fullContent = includeFullContent === true;
 					return jsonResult({
@@ -615,7 +619,19 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile }, ctx) => {
-				const status = await lite.getRefreshStatus();
+				const statusPromise = lite.getRefreshStatus();
+				const readyAtStart = isParsedRefreshComplete(lite.config.workspacePath);
+				const runGrep = () =>
+					executeMcpGrep(
+						lite,
+						{ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile },
+						ctx.mcpReq.signal,
+					).then(
+						(response) => ({ ok: true as const, response }),
+						(error: unknown) => ({ ok: false as const, error }),
+					);
+				const outcome = readyAtStart ? runGrep() : undefined;
+				const status = await statusPromise;
 				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
 					return toolError(
 						"index-not-ready",
@@ -623,18 +639,18 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						{ action: "autorag.refresh", pattern },
 					);
 				}
+				const settled = await (outcome ?? runGrep());
 				try {
-					const response = await executeMcpGrep(
-						lite,
-						{ pattern, path, glob, ignoreCase, literal, context, limit, maxMatchesPerFile },
-						status.stale,
-						capDiagnostics(status.diagnostics),
-						ctx.mcpReq.signal,
-					);
+					if (!settled.ok) throw settled.error;
+					const response = settled.response;
 					if (!response.ok) {
 						return toolError(response.errorCode, response.message, response.extra ?? {});
 					}
-					return jsonResult(response);
+					return jsonResult({
+						...response,
+						stale: status.stale,
+						diagnostics: capDiagnostics(status.diagnostics),
+					});
 				} catch (error) {
 					return toolError("grep-failed", error instanceof Error ? error.message : String(error), {
 						retryable: true,
@@ -698,7 +714,21 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			async ({ query, topK, scope, since, until }) => {
 				const window = windowOrError({ since, until }, { query, datasourceId: entry.datasourceId });
 				if (!window.ok) return window.error;
-				const status = await lite.getRefreshStatus();
+				const statusPromise = lite.getRefreshStatus();
+				const readyAtStart = isParsedRefreshComplete(lite.config.workspacePath);
+				const runSearch = () =>
+					lite
+						.searchSelected(
+							query,
+							{ datasourceIds: [entry.datasourceId], local: false },
+							{ topK, scope, rerank: false, ...window.window },
+						)
+						.then(
+							(retrieved) => ({ ok: true as const, retrieved }),
+							(error: unknown) => ({ ok: false as const, error }),
+						);
+				const outcome = readyAtStart ? runSearch() : undefined;
+				const status = await statusPromise;
 				if (!isParsedRefreshComplete(lite.config.workspacePath)) {
 					return toolError(
 						"index-not-ready",
@@ -710,12 +740,10 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						},
 					);
 				}
+				const settled = await (outcome ?? runSearch());
 				try {
-					const retrieved = await lite.searchSelected(
-						query,
-						{ datasourceIds: [entry.datasourceId], local: false },
-						{ topK, scope, rerank: false, ...window.window },
-					);
+					if (!settled.ok) throw settled.error;
+					const retrieved = settled.retrieved;
 					return jsonResult({
 						ok: true,
 						query,
@@ -973,12 +1001,15 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: false, idempotentHint: true, destructiveHint: false, openWorldHint: false },
 			},
-			async ({ force, methods }) => {
+			async ({ force, methods, progressive, stage1Only, tier }) => {
 				try {
-					const result = await lite.refresh(
-						force === true,
-						methods === undefined ? undefined : { methods: methods as RefreshMethod[] },
-					);
+					const opts = {
+						...(methods === undefined ? {} : { methods: methods as RefreshMethod[] }),
+						...(tier === undefined ? {} : { tierOverride: tier }),
+						...(progressive !== undefined ? { progressive } : tier === undefined ? { progressive: true } : {}),
+						...(stage1Only === true ? { stage1Only: true } : {}),
+					};
+					const result = await lite.refresh(force === true, Object.keys(opts).length === 0 ? undefined : opts);
 					return jsonResult({ ok: true, ...result });
 				} catch (error) {
 					return toolError("refresh-failed", error instanceof Error ? error.message : String(error), {

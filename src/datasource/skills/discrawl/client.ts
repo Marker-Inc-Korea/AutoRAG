@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { buildControlledEnv, setEnvEntry } from "../../../process/controlled-env.ts";
 import { portableSpawnCommand } from "../../../process/portable-spawn.ts";
 import { TREE_KILL_GRACE_MS, terminateProcessTree } from "../../../process/terminate-tree.ts";
-import { DEFAULT_CONNECTOR_SYNC_TIMEOUT_MS } from "../../connector-timeouts.ts";
+import { discrawlConfigPath } from "./paths.ts";
 import type {
 	DiscrawlAttachmentFetchResult,
 	DiscrawlAttachmentFetchStats,
@@ -39,7 +40,6 @@ const USER_TOKEN_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 const ATTACHMENT_LIST_MAX_BUFFER_BYTES = 256 * 1024 * 1024;
-const SAFE_INHERITED_ENV_KEYS = new Set(["HOME", "LANG", "LC_ALL", "PATH", "TMPDIR", "TMP", "TEMP", "INL_CACHE_DIR"]);
 const SAFE_DISCRAWL_ENV_PREFIX = "DISCRAWL_";
 
 type ProcessResult = {
@@ -61,6 +61,7 @@ type SpawnRequest = {
 	readonly options: DiscrawlOptions;
 	readonly args: readonly string[];
 	readonly env: NodeJS.ProcessEnv;
+	readonly timeoutMs?: number;
 	readonly signal?: AbortSignal;
 	readonly cwd?: string;
 };
@@ -75,7 +76,7 @@ export class DiscrawlClient {
 		if (this.options.configPath !== undefined) return { configured: false, rebuildRequired: false };
 		const workspace = this.options.workspacePath ?? this.options.root;
 		if (workspace === undefined) return { configured: false, rebuildRequired: false };
-		const path = `${workspace}/.autorag/datasources/discrawl/config.toml`;
+		const path = discrawlConfigPath(workspace);
 		let existing = "";
 		try {
 			existing = readFileSync(path, "utf8");
@@ -122,7 +123,7 @@ export class DiscrawlClient {
 	}
 
 	async metadata(signal?: AbortSignal): Promise<DiscrawlMetadataResult> {
-		const result = await this.runJson(["metadata"], signal);
+		const result = await this.runJson(["metadata"], signal, this.interactiveTimeoutMs());
 		if (!result.ok) return toFailure(result);
 		const parsed = parseJsonObject(result.stdout);
 		if (parsed === undefined) return toFailure(result, "invalid-json");
@@ -131,14 +132,14 @@ export class DiscrawlClient {
 	}
 
 	async doctor(signal?: AbortSignal): Promise<DiscrawlDoctorResult> {
-		const result = await this.run(["doctor"], signal);
+		const result = await this.run(["doctor"], signal, this.interactiveTimeoutMs());
 		if (!result.ok) return toFailure(result);
 		const data = normalizeDoctor(parseKeyValueLines(result.stdout));
 		return data === undefined ? toFailure(result, "invalid-shape") : ok(data, result);
 	}
 
 	async status(signal?: AbortSignal): Promise<DiscrawlStatusResult> {
-		const result = await this.runJson(["status"], signal);
+		const result = await this.runJson(["status"], signal, this.interactiveTimeoutMs());
 		if (!result.ok) return toFailure(result);
 		const parsed = parseJsonObject(result.stdout);
 		if (parsed === undefined) return toFailure(result, "invalid-json");
@@ -147,7 +148,9 @@ export class DiscrawlClient {
 	}
 
 	async sync(signal?: AbortSignal): Promise<DiscrawlSyncResult> {
-		const result = await this.runJson(["wiretap"], signal);
+		const fullCache = this.options.fullCache ?? process.platform === "win32";
+		const args = fullCache ? ["wiretap", "--full-cache"] : ["wiretap"];
+		const result = await this.runJson(args, signal, this.options.timeoutMs);
 		if (!result.ok) return toFailure(result);
 		const parsed = parseJsonObject(result.stdout);
 		if (parsed === undefined) return toFailure(result, "invalid-json");
@@ -159,7 +162,7 @@ export class DiscrawlClient {
 		const args = ["embed"];
 		if (rebuild) args.push("--rebuild");
 		if (limit !== undefined) args.push("--limit", String(limit));
-		const result = await this.run(args, signal);
+		const result = await this.run(args, signal, this.options.timeoutMs);
 		if (!result.ok) return toFailure(result);
 		const data = normalizeEmbed(parseKeyValueLines(result.stdout));
 		return data === undefined ? toFailure(result, "invalid-shape") : ok(data, result);
@@ -174,7 +177,7 @@ export class DiscrawlClient {
 		if (options?.topK !== undefined) args.push("--limit", String(options.topK));
 		if (this.options.guildId !== undefined) args.push("--guild", this.options.guildId);
 		args.push(query);
-		const result = await this.runJson(args, options?.signal);
+		const result = await this.runJson(args, options?.signal, this.interactiveTimeoutMs());
 		if (!result.ok) return toFailure(result);
 		const hits = normalizeHits(result.stdout);
 		return hits === undefined ? toFailure(result, "invalid-shape") : searchOk(hits, result);
@@ -187,6 +190,7 @@ export class DiscrawlClient {
 	): Promise<DiscrawlAttachmentListResult> {
 		const args = ["attachments", "--all", ...(guildId === undefined ? [] : ["--guild", guildId])];
 		const result = await this.runWithConfig(configPath, args, signal, {
+			timeoutMs: this.interactiveTimeoutMs(),
 			maxBufferBytes: Math.max(this.options.maxBufferBytes ?? 0, ATTACHMENT_LIST_MAX_BUFFER_BYTES),
 		});
 		if (!result.ok) return toFailure(result);
@@ -203,7 +207,7 @@ export class DiscrawlClient {
 			configPath,
 			["attachments", "fetch", "--missing", "--message", messageId],
 			signal,
-			{ timeoutMs: this.options.attachmentTimeoutMs ?? DEFAULT_CONNECTOR_SYNC_TIMEOUT_MS },
+			{ timeoutMs: this.options.attachmentTimeoutMs ?? this.options.timeoutMs },
 		);
 		if (!result.ok) return toFailure(result);
 		const parsed = parseJsonObject(result.stdout);
@@ -212,11 +216,15 @@ export class DiscrawlClient {
 		return stats === undefined ? toFailure(result, "invalid-shape") : ok(stats, result);
 	}
 
-	private runJson(args: readonly string[], signal?: AbortSignal): Promise<ProcessResult> {
-		return this.run(["--json", ...args], signal);
+	private interactiveTimeoutMs(): number {
+		return this.options.timeoutMs ?? DEFAULT_DISCRAWL_TIMEOUT_MS;
 	}
 
-	private async run(args: readonly string[], signal?: AbortSignal): Promise<ProcessResult> {
+	private runJson(args: readonly string[], signal?: AbortSignal, timeoutMs?: number): Promise<ProcessResult> {
+		return this.run(["--json", ...args], signal, timeoutMs);
+	}
+
+	private async run(args: readonly string[], signal?: AbortSignal, timeoutMs?: number): Promise<ProcessResult> {
 		const violatingKey = findUserTokenKey({ ...process.env, ...(this.options.env ?? {}) });
 		if (violatingKey !== undefined) {
 			return { ok: false, reason: "user-token-rejected", stdout: "", stderr: "", code: null, violatingKey };
@@ -227,6 +235,7 @@ export class DiscrawlClient {
 			options: this.options,
 			args: [...commonArgs(this.options, configured.configured), ...args],
 			env,
+			timeoutMs,
 			signal,
 		});
 	}
@@ -245,6 +254,7 @@ export class DiscrawlClient {
 			options: { ...this.options, ...overrides },
 			args: ["--config", configPath, "--json", ...args],
 			env: controlledEnv(this.options.env),
+			timeoutMs: overrides.timeoutMs,
 			signal,
 		});
 	}
@@ -258,7 +268,7 @@ function commonArgs(options: DiscrawlOptions, useManagedConfig: boolean): readon
 	if (options.configPath !== undefined) return ["--config", options.configPath];
 	const workspace = options.workspacePath ?? options.root;
 	if (useManagedConfig && workspace !== undefined) {
-		return ["--config", `${workspace}/.autorag/datasources/discrawl/config.toml`];
+		return ["--config", discrawlConfigPath(workspace)];
 	}
 	return [];
 }
@@ -266,10 +276,11 @@ function commonArgs(options: DiscrawlOptions, useManagedConfig: boolean): readon
 function spawnDiscrawl(request: SpawnRequest): Promise<ProcessResult> {
 	return new Promise((resolveResult) => {
 		const { options, args, env, signal } = request;
-		const portable = portableSpawnCommand(options.binaryPath ?? DEFAULT_DISCRAWL_BINARY, args);
+		const portable = portableSpawnCommand(options.binaryPath ?? DEFAULT_DISCRAWL_BINARY, args, process.platform, env);
 		const child = spawn(portable.command, [...portable.args], {
 			env,
 			...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+			...(portable.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
 			detached: process.platform !== "win32",
 			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
@@ -283,7 +294,7 @@ function spawnDiscrawl(request: SpawnRequest): Promise<ProcessResult> {
 		const settleWith = (result: ProcessResult): void => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timeout);
+			if (timeout !== undefined) clearTimeout(timeout);
 			if (pipeGuard !== undefined) clearTimeout(pipeGuard);
 			signal?.removeEventListener("abort", abortHandler);
 			resolveResult(result);
@@ -301,10 +312,13 @@ function spawnDiscrawl(request: SpawnRequest): Promise<ProcessResult> {
 				code,
 			});
 		};
-		const timeout = setTimeout(() => {
-			finalReason = "timeout";
-			terminateProcessTree(child, "SIGKILL");
-		}, options.timeoutMs ?? DEFAULT_DISCRAWL_TIMEOUT_MS);
+		const timeout =
+			request.timeoutMs !== undefined && request.timeoutMs > 0
+				? setTimeout(() => {
+						finalReason = "timeout";
+						terminateProcessTree(child, "SIGKILL");
+					}, request.timeoutMs)
+				: undefined;
 		const abortHandler = (): void => {
 			finalReason = "aborted";
 			terminateProcessTree(child, "SIGKILL");
@@ -380,25 +394,17 @@ function controlledEnv(
 	configuredEnv: Readonly<Record<string, string | undefined>> | undefined,
 	embedding?: DiscrawlEmbeddingRuntime,
 ): NodeJS.ProcessEnv {
-	const env: NodeJS.ProcessEnv = {};
-	for (const [key, value] of Object.entries(process.env)) {
-		if (value !== undefined && (isAllowedDiscrawlEnvKey(key) || key === embedding?.apiKeyEnv)) env[key] = value;
-	}
+	let baseEnv: NodeJS.ProcessEnv = process.env;
 	if (embedding?.apiKeyEnv !== undefined && embedding.apiKeyValue !== undefined) {
-		env[embedding.apiKeyEnv] = embedding.apiKeyValue;
+		baseEnv = { ...process.env };
+		setEnvEntry(baseEnv, embedding.apiKeyEnv, embedding.apiKeyValue);
 	}
-	for (const [key, value] of Object.entries(configuredEnv ?? {})) {
-		if (value === undefined) {
-			delete env[key];
-		} else if (isAllowedDiscrawlEnvKey(key)) {
-			env[key] = value;
-		}
-	}
-	return env;
-}
-
-function isAllowedDiscrawlEnvKey(key: string): boolean {
-	return SAFE_INHERITED_ENV_KEYS.has(key) || key.startsWith(SAFE_DISCRAWL_ENV_PREFIX);
+	return buildControlledEnv({
+		baseEnv,
+		configuredEnv,
+		allowedPrefixes: [SAFE_DISCRAWL_ENV_PREFIX],
+		extraAllowedKeys: embedding?.apiKeyEnv === undefined ? undefined : [embedding.apiKeyEnv],
+	});
 }
 
 function findUserTokenKey(env: NodeJS.ProcessEnv): string | undefined {

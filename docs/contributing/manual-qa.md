@@ -88,7 +88,7 @@ The summary separates the core MinSync result (`commandsSummary.core`) from `dat
 
 When validating local-file retrieval changes, run a real semantic query through the shared embedder. The local MinSync backend is the default; a remote embedding service is used only when the operator explicitly configures `minSync.embedder`.
 
-The default path uses MinSync's Qwen3-Embedding-0.6B engine (1024 dimensions; queries carry Qwen3's `Instruct: …\nQuery:` header, passages are raw). Vectors come from a loopback `inl serve` daemon. When none answers and `minSync.autoInstall` is not `false`, `autorag setup` starts one (`inl serve`, falling back to `minsync serve`) and the shared embedder starts one on demand; `autorag status` only probes. `autorag setup` and `autorag status` report the resolved `embedding.backend` (`daemon` or `remote`) with its provider, model, and dimension, or why none is alive.
+The default path uses MinSync's `google/embeddinggemma-2` engine (768 dimensions; queries carry the `task: search result | query: ` prompt and passages the `title: none | text: ` prompt). Vectors come from a loopback `inl serve` daemon. When none answers and `minSync.autoInstall` is not `false`, `autorag setup` starts one (`inl serve`, falling back to `minsync serve`) and the shared embedder starts one on demand; `autorag status` only probes. `autorag setup` and `autorag status` report the resolved `embedding.backend` (`daemon` or `remote`) with its provider, model, and dimension, or why none is alive.
 
 Run the isolated experiment. Both AutoRAG variables point inside the temp workspace, so `init --force` cannot reach the shared `~/.autorag`:
 
@@ -158,6 +158,7 @@ Each harness uses its CLI's native launch surface; AutoRAG supplies only explici
 | `bun scripts/manual-qa/run-qa-lazykatok-live.ts` | A real KakaoTalk archive through the `lazykatok` CLI (source-native `/kakao/<instance>/chunks/<chunk>` identity, keyword/BM25 retrieval) |
 | `bun scripts/manual-qa/run-qa-mailcrawl.ts` | The deterministic mailcrawl process boundary, missing-binary diagnostics, and the agent datasource loop |
 | `bun scripts/manual-qa/run-qa-mailcrawl-live.ts` | A real mailcrawl fixture and `--source files` (`.eml`/`.mbox`) sync plus BM25/semantic/hybrid retrieval |
+| `bun scripts/manual-qa/run-qa-apple-notes-live.ts "query"` | The operator's real Notes database through a read-only snapshot (macOS with Full Disk Access; not runnable in `make qa-shell`): incremental index, no-op re-index that leaves the live database files unchanged, lexical and semantic search. Prints counts, diagnostics, and opaque sources, never note text |
 | `bun scripts/manual-qa/run-qa-github-gist-live.ts` | A real GitHub REST API with the `gh` token: incremental gist index, no-op re-index, lexical and semantic search |
 | `bun scripts/manual-qa/run-qa-lark-live.ts` | A real `lark-cli` on a logged-in tenant; prints `/lark/...` identities and refuses to pass with no hits |
 | `bun scripts/manual-qa/run-qa-clawgallery-live.ts /path/to/images "query"` | The real ClawGallery CLI plus a local image folder (incremental bootstrap + hybrid search) |

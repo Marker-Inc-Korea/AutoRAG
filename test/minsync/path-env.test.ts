@@ -16,7 +16,7 @@ describe.skipIf(process.platform === "win32")("finding minsync on a PATH spelled
 		const dir = mkdtempSync(join(tmpdir(), "autorag-path-case-"));
 		dirs.push(dir);
 		const binary = join(dir, "minsync");
-		writeFileSync(binary, "#!/bin/sh\necho minsync 0.7.9\n");
+		writeFileSync(binary, "#!/bin/sh\necho minsync 0.8.0\n");
 		chmodSync(binary, 0o755);
 		expect(lookupMinSyncInPath({ Path: dir })).toBe(binary);
 	});

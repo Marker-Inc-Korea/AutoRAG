@@ -19,6 +19,7 @@ import {
 } from "../../src/agent/fast-phase-parallel.ts";
 import type { RetrievalResult } from "../../src/retrieval/types.ts";
 import { baselineJev } from "../helpers/baseline-jev.ts";
+import { writeFakeLightFindExecutable } from "../helpers/fake-lightfind.ts";
 
 let root: string;
 let docs: string;
@@ -270,5 +271,125 @@ describe("parallel grep-first + reranked-MinSync fast phase", () => {
 		const res = (await pending) as { block?: boolean; reason?: string };
 		expect(res.block).toBe(true);
 		expect(state.stopReason).toBe("tool-cap");
+	});
+
+	it("allows lightfind_search and other tools before baseline arrival while tracking toolCap and passthrough tools", async () => {
+		let resolveSlowBaseline!: (text: string) => void;
+		const baselinePromise = new Promise<string>((resolve) => {
+			resolveSlowBaseline = resolve;
+		});
+		const state: FastPhaseParallelState = {
+			baselinePromise,
+			baselineReady: undefined,
+			baselineSettled: false,
+			baselineInjected: false,
+			explorationCalls: 0,
+			toolCap: 2,
+		};
+		const handlers = new Map<string, (event: unknown) => Promise<unknown>>();
+		createFastPhaseParallelExtension(() => state)({
+			on: (name: string, fn: (event: unknown) => Promise<unknown>) => handlers.set(name, fn),
+		} as never);
+
+		const onToolCall = handlers.get("tool_call")!;
+		const onToolResult = handlers.get("tool_result")!;
+
+		expect(await onToolCall({ toolName: "lightfind_search" })).toBeUndefined();
+		expect(await onToolCall({ toolName: "search_all_documents" })).toBeUndefined();
+		expect(await onToolCall({ toolName: "bash" })).toBeUndefined();
+
+		const res1 = await onToolResult({
+			toolName: "lightfind_search",
+			content: [{ type: "text", text: "LightFind found 1 item(s)" }],
+		});
+		expect(res1).toBeUndefined();
+		expect(state.explorationCalls).toBe(1);
+
+		expect(await onToolCall({ toolName: "web_search" })).toBeUndefined();
+		expect(await onToolResult({ toolName: "web_search", content: [{ type: "text", text: "hit" }] })).toBeUndefined();
+		expect(state.explorationCalls).toBe(1);
+
+		const pendingRes2 = onToolResult({
+			toolName: "search_all_documents",
+			content: [{ type: "text", text: "doc hit" }],
+		});
+		resolveSlowBaseline("[e1] slow-baseline-hit");
+		const res2 = (await pendingRes2) as { content: { type: string; text: string }[] };
+		expect(state.explorationCalls).toBe(2);
+		expect(state.baselineInjected).toBe(true);
+		expect(state.stopReason).toBe("tool-cap");
+		expect(res2.content.at(-1)?.text).toContain("[e1] slow-baseline-hit");
+
+		const blockedAfter = (await onToolCall({ toolName: "lightfind_search" })) as {
+			block?: boolean;
+			reason?: string;
+		};
+		expect(blockedAfter?.block).toBe(true);
+		expect(await onToolCall({ toolName: "web_search" })).toBeUndefined();
+	});
+
+	it("executes lightfind_search during the parallel fast pass and injects the arrived baseline into its tool result", async () => {
+		const binDir = join(root, "bin");
+		mkdirSync(binDir, { recursive: true });
+		mkdirSync(join(root, "ws", ".autorag", "lightfind"), { recursive: true });
+		writeFileSync(join(root, "ws", ".autorag", "lightfind", "lightfind.lfdb"), "lfdb");
+		const targetFile = join(docs, "refund-policy.txt");
+		const binaryPath = writeFakeLightFindExecutable(binDir, targetFile);
+		const capturedToolResults: { readonly text: string; readonly isError: boolean }[] = [];
+		let resolveBaseline!: (rows: RetrievalResult[]) => void;
+		const baselineRows = new Promise<RetrievalResult[]>((resolve) => {
+			resolveBaseline = resolve;
+		});
+
+		const model = fauxModel(
+			fauxAssistantMessage([fauxToolCall("lightfind_search", { query: "refund" })], { stopReason: "toolUse" }),
+			(context) => {
+				for (const msg of context.messages) {
+					if (msg.role === "toolResult") {
+						capturedToolResults.push({
+							text: msg.content.map((c) => (c.type === "text" ? c.text : "")).join(""),
+							isError: msg.isError === true,
+						});
+					}
+				}
+				return fauxAssistantMessage("Director approval is required [e1].", {
+					stopReason: "stop",
+				}) as AssistantMessage;
+			},
+			fauxAssistantMessage("Verified: director approval is required [e1].", { stopReason: "stop" }),
+		);
+
+		const agent = new AutoRAGAgent(
+			agentOptions(model, {
+				lightfind: { binaryPath, watch: false },
+				parallelFastPhase: { toolCap: 1 },
+			}),
+		);
+		const originalSearchLightfind = agent.searchLightfind.bind(agent);
+		agent.searchLightfind = async (request) => {
+			const result = await originalSearchLightfind(request);
+			resolveBaseline([
+				{
+					id: "1",
+					source: targetFile,
+					content: "Refund exceptions require director approval before payout.",
+					score: 0.99,
+					metadata: {},
+				},
+			]);
+			return result;
+		};
+		const internals = agent as unknown as { minSyncMethod: unknown };
+		internals.minSyncMethod = {
+			isReady: () => true,
+			isBinaryMissing: () => false,
+			retrieve: async (): Promise<RetrievalResult[]> => baselineRows,
+		};
+
+		const res = await agent.searchDocuments("where is the refund policy and what approval does it require?");
+		expect(res.answer).toContain("director approval");
+		expect(capturedToolResults.some((r) => !r.isError && r.text.includes("refund-policy.txt"))).toBe(true);
+		expect(capturedToolResults.some((r) => r.text.includes("[Baseline retrieval evidence arrived"))).toBe(true);
+		expect(capturedToolResults.every((r) => !r.isError)).toBe(true);
 	});
 });

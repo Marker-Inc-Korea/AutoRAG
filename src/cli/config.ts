@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { type Api, InMemoryCredentialStore, type Model } from "@earendil-works/pi-ai";
-import { findEnvKeys, getEnvApiKey } from "@earendil-works/pi-ai/compat";
+import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AutoRAGAgentOptions, AutoRAGRefreshLimits, AutoRAGRetrievalLimits } from "../agent/agent.ts";
 import type { AudioParseAgentOptions } from "../agent/audio-parse-runtime.ts";
@@ -12,6 +12,7 @@ import {
 	type ImageGenerationQuality,
 } from "../agent/image-generation-tool.ts";
 import { type IndexSchedule, validateIndexSchedule } from "../agent/index-schedule.ts";
+import type { IndexingScope } from "../agent/indexing-tool.ts";
 import type { JevToolOptions } from "../agent/jev-extension.ts";
 import {
 	type LoadLocalAutoRAGModelOptions,
@@ -27,6 +28,11 @@ import {
 import type { DecompositionModel } from "../agent/query-decomposition.ts";
 import type { SearchDocumentDiagnostic } from "../agent/search-documents.ts";
 import { SLLM_BACKEND, type SllmDecisionModel } from "../agent/sllm-decision.ts";
+import {
+	applyWombatConnectionToDatasources,
+	readWombatConnectionsFromDatasources,
+	type WombatConnectionSnapshot,
+} from "../agent/wombat-tool.ts";
 import { refreshDazziCatalog } from "../cloud/catalog-refresh.ts";
 import {
 	DAZZI_INPUT_LIMITS,
@@ -45,6 +51,7 @@ import { wombatMirrorDir } from "../datasource/skills/wombat/index.ts";
 import { createEmbedderFromConfig } from "../embedding/index.ts";
 import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts";
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
+import type { HtMemConfig, HtMemDevice } from "../htmem/types.ts";
 import { LanguageError, type LanguageTag, normalizeLanguages } from "../language.ts";
 import type { LtrSettings } from "../ltr/manager.ts";
 import { type MessagingConfig, MessagingConfigError, normalizeMessagingConfig } from "../messaging/index.ts";
@@ -70,12 +77,23 @@ import {
 } from "../providers/index.ts";
 import { MAX_FUSION_DEPTH, MAX_PER_RECORD, type RecordCutOptions } from "../retrieval/record-cut.ts";
 import {
+	DECISION_RERANK_PROVIDER,
 	DEFAULT_RERANK_PROVIDER,
 	DEFAULT_RERANK_TOP_N,
 	defaultRerankApiKeyEnv,
 	SUPPORTED_RERANK_PROVIDERS,
 } from "../retrieval/rerank.ts";
 import { isSearchProviderId } from "../web/search/types.ts";
+import {
+	getProviderEnvKeys,
+	hasProviderCredentialAsync,
+	hasStoredCredentialForProvider,
+	isEnvironmentOnlyAuth,
+	resolveProviderEnvCredential,
+	selectAvailableProviderChatModel,
+	selectDefaultDecisionBackend,
+	selectProviderCatalogModel,
+} from "./provider-defaults.ts";
 
 export const DEFAULT_CONFIG_FILENAME = "config.json";
 export const LEGACY_CONFIG_FILENAME = "autorag.config.json";
@@ -389,6 +407,7 @@ export interface CliConfig {
 	 * its holdout gate). `autoTrain` lets the agent retrain on its own once the log has grown.
 	 */
 	ltr?: LtrConfig;
+	htmem?: HtMemConfig;
 	/** Filee command line behind the `convert_files` tool. `enabled: false` removes the conversion tools. */
 	filee?: {
 		enabled?: boolean;
@@ -1390,6 +1409,7 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 		config.rankingLog = file.rankingLog;
 	}
 	if (file.ltr !== undefined) config.ltr = normalizeLtrConfig(file.ltr, "ltr");
+	if (file.htmem !== undefined) config.htmem = normalizeHtMemConfig(file.htmem, "htmem");
 	if (file.datasources !== undefined) {
 		if (typeof file.datasources !== "object" || file.datasources === null || Array.isArray(file.datasources)) {
 			throw new ConfigError("Config field 'datasources' must be an object mapping skill names to their config");
@@ -1526,12 +1546,12 @@ export function normalizeJevConfig(raw: unknown): JevCliConfig {
 	return out;
 }
 
-/**
- * Jev backend used when the config names none (absent section or `{}`): the
- * hosted Dazzi Models plan when the user is signed in, else OpenRouter.
- */
-export function defaultJevBackend(agentDir: string = getAgentDir()): string {
-	return isDazziSignedIn(agentDir) ? "dazzi" : "openrouter";
+export function defaultJevBackend(
+	agentDir: string = getAgentDir(),
+	env: NodeJS.ProcessEnv = process.env,
+	preferredProvider?: string,
+): string {
+	return selectDefaultDecisionBackend(agentDir, env, preferredProvider);
 }
 
 /** The OpenRouter fallback decomposition model, used when not signed in to Dazzi Models. */
@@ -1566,15 +1586,14 @@ export function normalizeQueryDecompositionConfig(raw: unknown): QueryDecomposit
 	return model === undefined ? {} : { model };
 }
 
-/**
- * Map the `jev` config section onto the agent option. An absent section or
- * `{}` uses {@link defaultJevBackend} (Dazzi Models when signed in, else
- * OpenRouter).
- */
-function buildJevAgentOption(raw: JevCliConfig | undefined, agentDir: string | undefined): JevToolOptions {
-	// The sLLM needs its credential resolved; resolveSllmDecisionModel adds it.
+function buildJevAgentOption(
+	raw: JevCliConfig | undefined,
+	agentDir: string | undefined,
+	env: NodeJS.ProcessEnv | undefined,
+	preferredProvider: string | undefined,
+): JevToolOptions {
 	const { sllm: _sllm, fallback: _fallback, ...fields } = normalizeJevConfig(raw ?? {});
-	return { backend: defaultJevBackend(agentDir), ...fields };
+	return { backend: defaultJevBackend(agentDir, env, preferredProvider), ...fields };
 }
 
 /** Validate the `messaging` section; a bad one is a config error that names the field and never echoes a value. */
@@ -1699,6 +1718,69 @@ export function normalizeLtrConfig(raw: unknown, path: string): LtrConfig {
 	return out;
 }
 
+const HTMEM_ALLOWLIST: Readonly<Record<string, true>> = {
+	enabled: true,
+	bundlePath: true,
+	binaryPath: true,
+	pythonPath: true,
+	device: true,
+	topK: true,
+	beams: true,
+	pureDocMix: true,
+};
+const HTMEM_DEVICES = new Set<HtMemDevice>(["auto", "cpu", "metal", "cuda"]);
+const HTMEM_BEAMS_PATTERN = /^\d+(,\d+)*$/u;
+
+export function normalizeHtMemConfig(raw: unknown, path: string): HtMemConfig {
+	const record = plainRecord(raw, path, HTMEM_ALLOWLIST);
+	const out: HtMemConfig = {};
+	if (record.enabled !== undefined) {
+		if (typeof record.enabled !== "boolean") throw new ConfigError(`${path}.enabled must be a boolean`);
+		out.enabled = record.enabled;
+	}
+	if (record.bundlePath !== undefined) {
+		if (typeof record.bundlePath !== "string" || record.bundlePath.trim() === "") {
+			throw new ConfigError(`${path}.bundlePath must be a non-empty string`);
+		}
+		out.bundlePath = record.bundlePath.trim();
+	}
+	if (record.binaryPath !== undefined) {
+		if (typeof record.binaryPath !== "string" || record.binaryPath.trim() === "") {
+			throw new ConfigError(`${path}.binaryPath must be a non-empty string`);
+		}
+		out.binaryPath = record.binaryPath.trim();
+	}
+	if (record.pythonPath !== undefined) {
+		if (typeof record.pythonPath !== "string" || record.pythonPath.trim() === "") {
+			throw new ConfigError(`${path}.pythonPath must be a non-empty string`);
+		}
+		out.pythonPath = record.pythonPath.trim();
+	}
+	if (record.device !== undefined) {
+		if (typeof record.device !== "string" || !HTMEM_DEVICES.has(record.device as HtMemDevice)) {
+			throw new ConfigError(`${path}.device must be one of: auto, cpu, metal, cuda`);
+		}
+		out.device = record.device as HtMemDevice;
+	}
+	if (record.topK !== undefined) {
+		if (typeof record.topK !== "number" || !Number.isInteger(record.topK) || record.topK < 1 || record.topK > 1000) {
+			throw new ConfigError(`${path}.topK must be an integer between 1 and 1000`);
+		}
+		out.topK = record.topK;
+	}
+	if (record.beams !== undefined) {
+		if (typeof record.beams !== "string" || !HTMEM_BEAMS_PATTERN.test(record.beams.trim())) {
+			throw new ConfigError(`${path}.beams must be comma-separated positive integers (e.g. "8,28")`);
+		}
+		out.beams = record.beams.trim();
+	}
+	if (record.pureDocMix !== undefined) {
+		if (typeof record.pureDocMix !== "boolean") throw new ConfigError(`${path}.pureDocMix must be a boolean`);
+		out.pureDocMix = record.pureDocMix;
+	}
+	return out;
+}
+
 const RERANK_ALLOWLIST = new Set<string>(["enabled", "provider", "model", "apiKeyEnv", "baseUrl", "topN", "timeoutMs"]);
 
 /**
@@ -1739,6 +1821,11 @@ export function normalizeRerankConfig(raw: unknown, path: string): RerankConfig 
 		out.enabled = record.enabled;
 	}
 	if (record.model !== undefined) {
+		if (provider === DECISION_RERANK_PROVIDER) {
+			throw new ConfigError(
+				`${path}.model is not supported for provider "${provider}": it uses the configured decision model (jev)`,
+			);
+		}
 		if (typeof record.model !== "string" || record.model.trim() === "") {
 			throw new ConfigError(`${path}.model must be a non-empty string`);
 		}
@@ -1747,7 +1834,9 @@ export function normalizeRerankConfig(raw: unknown, path: string): RerankConfig 
 	if (record.apiKeyEnv !== undefined) {
 		if (defaultApiKeyEnv === undefined) {
 			throw new ConfigError(
-				`${path}.apiKeyEnv is not supported for provider "${provider}": it uses the credential stored by /login`,
+				provider === DECISION_RERANK_PROVIDER
+					? `${path}.apiKeyEnv is not supported for provider "${provider}": it uses the configured decision model (jev)`
+					: `${path}.apiKeyEnv is not supported for provider "${provider}": it uses the credential stored by /login`,
 			);
 		}
 		if (typeof record.apiKeyEnv !== "string" || !API_KEY_ENV_PATTERN.test(record.apiKeyEnv)) {
@@ -1756,6 +1845,11 @@ export function normalizeRerankConfig(raw: unknown, path: string): RerankConfig 
 		out.apiKeyEnv = record.apiKeyEnv;
 	}
 	if (record.baseUrl !== undefined) {
+		if (provider === DECISION_RERANK_PROVIDER) {
+			throw new ConfigError(
+				`${path}.baseUrl is not supported for provider "${provider}": it uses the configured decision model (jev)`,
+			);
+		}
 		if (typeof record.baseUrl !== "string" || record.baseUrl.trim() === "") {
 			throw new ConfigError(`${path}.baseUrl must be a non-empty string`);
 		}
@@ -2091,7 +2185,11 @@ export function normalizeVisualParseConfig(raw: unknown, path = "visualParse"): 
 	return out;
 }
 
-export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<AutoRAGAgentOptions, "model"> {
+export function buildAgentOptions(
+	config: CliConfig,
+	agentDir?: string,
+	env?: NodeJS.ProcessEnv,
+): Omit<AutoRAGAgentOptions, "model"> {
 	const opts: Record<string, unknown> = {
 		searchPaths: config.searchPaths,
 		languages: config.languages,
@@ -2109,7 +2207,7 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 	}
 	opts.webSearch = buildWebSearchAgentOption(config.webSearch);
 	if (config.messaging !== undefined) opts.messaging = config.messaging;
-	opts.jev = buildJevAgentOption(config.jev, agentDir);
+	opts.jev = buildJevAgentOption(config.jev, agentDir, env, config.model?.provider);
 	opts.permissionMode = config.permissionMode;
 	// The Jev `config` branch edits the very file this process resolved, so the
 	// option is always safe to pass.
@@ -2201,9 +2299,68 @@ export function buildAgentOptions(config: CliConfig, agentDir?: string): Omit<Au
 				: {}),
 		};
 	}
+	if (config.htmem !== undefined) opts.htmem = config.htmem;
 	const wombatMirrors = wombatMirrorExclusions(config.datasources);
 	if (config.excludePaths !== undefined || wombatMirrors.length > 0) {
 		opts.excludePaths = [...new Set([...(config.excludePaths ?? []), ...wombatMirrors])];
+	}
+	const userExclusionsSet = new Set(config.excludePaths ?? []);
+	const reservedExclusions = wombatMirrors.filter((entry) => !userExclusionsSet.has(entry));
+	const indexingConfigPath =
+		config.configPath !== undefined && existsSync(config.configPath) ? config.configPath : undefined;
+	if (indexingConfigPath !== undefined || reservedExclusions.length > 0) {
+		opts.indexing = {
+			...(indexingConfigPath !== undefined
+				? {
+						persist: (scope: IndexingScope): void => {
+							const raw = readRawConfigObject(indexingConfigPath);
+							const next: Record<string, unknown> = { ...raw, searchPaths: [...scope.searchPaths] };
+							if (scope.excludePaths.length > 0) next.excludePaths = [...scope.excludePaths];
+							else delete next.excludePaths;
+							writeConfigObject(indexingConfigPath, next);
+						},
+					}
+				: {}),
+			...(reservedExclusions.length > 0 ? { reservedExclusions } : {}),
+		};
+	}
+	const initialWombatConnections = readWombatConnectionsFromDatasources(
+		config.datasources as Readonly<Record<string, unknown>> | undefined,
+	);
+	if (indexingConfigPath !== undefined || initialWombatConnections.length > 0) {
+		opts.wombatConfig = {
+			connections: initialWombatConnections,
+			...(indexingConfigPath !== undefined
+				? {
+						read: (): readonly WombatConnectionSnapshot[] => {
+							const raw = readRawConfigObject(indexingConfigPath);
+							const datasources =
+								typeof raw.datasources === "object" &&
+								raw.datasources !== null &&
+								!Array.isArray(raw.datasources)
+									? (raw.datasources as Readonly<Record<string, unknown>>)
+									: undefined;
+							return readWombatConnectionsFromDatasources(datasources);
+						},
+						persist: (nextConnection: WombatConnectionSnapshot): WombatConnectionSnapshot => {
+							const raw = readRawConfigObject(indexingConfigPath);
+							const existing =
+								typeof raw.datasources === "object" &&
+								raw.datasources !== null &&
+								!Array.isArray(raw.datasources)
+									? (raw.datasources as Readonly<Record<string, unknown>>)
+									: undefined;
+							const datasources = applyWombatConnectionToDatasources(existing, nextConnection);
+							writeConfigObject(indexingConfigPath, { ...raw, datasources });
+							return (
+								readWombatConnectionsFromDatasources(datasources).find(
+									(entry) => entry.alias === nextConnection.alias,
+								) ?? nextConnection
+							);
+						},
+					}
+				: {}),
+		};
 	}
 	if (config.limits !== undefined) opts.limits = config.limits;
 	if (config.refresh !== undefined) opts.refresh = config.refresh;
@@ -2286,7 +2443,7 @@ function buildModelFromConfiguredEndpoint(reference: AgentModelConfig & { baseUr
 		input: reference.input ?? ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: reference.contextWindow ?? 128_000,
-		maxTokens: reference.maxTokens ?? 16_384,
+		maxTokens: reference.maxTokens ?? reference.contextWindow ?? 128_000,
 		// The hosted plan's limits hold even before its catalog is loaded.
 		...(reference.provider === DAZZI_PROVIDER_ID ? { inputLimits: DAZZI_INPUT_LIMITS } : {}),
 	};
@@ -2543,7 +2700,7 @@ async function resolvePiDefaultModel(
 	runtime: ModelRuntime,
 	options: ResolveAgentModelOptions,
 ): Promise<Model<Api> | undefined> {
-	if (process.env.AUTORAG_AUTH_MODE === "environment") return undefined;
+	if (isEnvironmentOnlyAuth(options.env)) return undefined;
 	let provider: string | undefined;
 	let id: string | undefined;
 	try {
@@ -2572,7 +2729,7 @@ async function resolvePiDefaultModel(
  * then apply).
  */
 function resolveDazziDefaultModel(runtime: ModelRuntime, options: ResolveAgentModelOptions): Model<Api> | undefined {
-	if (!isDazziSignedIn(resolveAgentDir(options))) return undefined;
+	if (isEnvironmentOnlyAuth(options.env) || !isDazziSignedIn(resolveAgentDir(options))) return undefined;
 	const catalog = runtime.getModels(DAZZI_PROVIDER_ID) as readonly Model<Api>[];
 	return catalog.find((model) => model.id === DEFAULT_DAZZI_CHAT_MODEL_ID) ?? catalog[0];
 }
@@ -2604,48 +2761,41 @@ function resolveConfiguredEndpointAuth(
 	};
 }
 
-/**
- * Resolve credentials for a catalog/custom model through the pi runtime: the
- * stored `auth.json` credential (including refreshed OAuth) wins, then the
- * provider's environment variables, then an explicit none.
- */
 async function resolveCatalogAuth(
 	runtime: ModelRuntime,
 	model: Model<Api>,
 	env: NodeJS.ProcessEnv,
+	strictEnv = false,
+	agentDir: string = getAgentDir(),
 ): Promise<ResolvedModelAuth> {
-	try {
-		const result = await runtime.getAuth(model);
-		if (result !== undefined) {
-			const apiKey = result.auth.apiKey;
-			if (typeof apiKey === "string" && apiKey.length > 0) {
-				return { apiKey, providerApiKeys: { [model.provider]: apiKey }, present: true, source: "pi_auth" };
+	const envOnly = isEnvironmentOnlyAuth(env);
+	if (!envOnly && (!strictEnv || hasStoredCredentialForProvider(model.provider, agentDir, env))) {
+		try {
+			const result = await runtime.getAuth(model);
+			if (result !== undefined) {
+				const apiKey = result.auth.apiKey;
+				if (typeof apiKey === "string" && apiKey.length > 0) {
+					return { apiKey, providerApiKeys: { [model.provider]: apiKey }, present: true, source: "pi_auth" };
+				}
+				return { present: true, source: "pi_auth" };
 			}
-			// Headers-only auth (for example OAuth): pi resolves it inside the session.
-			return { present: true, source: "pi_auth" };
-		}
-	} catch {
-		// Fall through to environment-based reporting; a broken stored credential
-		// must not make model resolution itself fail.
+		} catch {}
 	}
-	const envKeys = findEnvKeys(model.provider);
-	if (envKeys !== undefined && envKeys.length > 0) {
-		for (const key of envKeys) {
-			const fromOptionEnv = env[key];
-			const fromProcessEnv = process.env[key];
-			if (typeof fromOptionEnv === "string" && fromOptionEnv.length > 0) {
-				return { present: true, source: "catalog", envName: key };
-			}
-			if (typeof fromProcessEnv === "string" && fromProcessEnv.length > 0) {
-				return { present: true, source: "catalog", envName: key };
-			}
-		}
-		return { present: false, source: "none", envName: envKeys[0] };
+	const envCred = resolveProviderEnvCredential(model.provider, env, !strictEnv);
+	if (envCred !== undefined) {
+		return {
+			apiKey: envCred.apiKey,
+			providerApiKeys: { [model.provider]: envCred.apiKey },
+			present: true,
+			source: "catalog",
+			envName: envCred.envName,
+		};
 	}
-	if (getEnvApiKey(model.provider) !== undefined) {
+	if (!strictEnv && getEnvApiKey(model.provider) !== undefined) {
 		return { present: true, source: "catalog" };
 	}
-	return { present: false, source: "none", envName: providerApiKeyEnvName(model.provider) };
+	const fallbackEnvName = getProviderEnvKeys(model.provider)[0] ?? providerApiKeyEnvName(model.provider);
+	return { present: false, source: "none", envName: fallbackEnvName };
 }
 
 async function resolveAgentModelCore(
@@ -2653,12 +2803,13 @@ async function resolveAgentModelCore(
 	options: ResolveAgentModelOptions = {},
 ): Promise<AgentModelCore> {
 	const env = options.env ?? process.env;
-	const runtime = options.runtime ?? (await getModelRuntime(resolveAgentDir(options)));
+	const strictEnv = options.env !== undefined;
+	const agentDir = resolveAgentDir(options);
+	const runtime = options.runtime ?? (await getModelRuntime(agentDir));
 	const modelRef = config.model;
-	await refreshDazziCatalogIfMissing(runtime, modelRef, resolveAgentDir(options));
+	await refreshDazziCatalogIfMissing(runtime, modelRef, agentDir);
 	await refreshOpenRouterCatalogIfMissing(runtime, modelRef);
 
-	// 1. Explicit OpenAI-compatible endpoint in config wins over pi credentials.
 	if (modelRef !== undefined && isConfiguredEndpoint(modelRef)) {
 		const catalogModel = resolveRuntimeCatalogModel(runtime, modelRef);
 		const model = catalogModel ?? buildModelFromConfiguredEndpoint(modelRef);
@@ -2670,11 +2821,10 @@ async function resolveAgentModelCore(
 			catalog: catalogModel !== undefined,
 			local: undefined,
 			env,
-			auth: resolveConfiguredEndpointAuth(modelRef, model, env, resolveAgentDir(options)),
+			auth: resolveConfiguredEndpointAuth(modelRef, model, env, agentDir),
 		};
 	}
 
-	// 2. Config model id resolves against the pi runtime catalog.
 	const registered = resolveBuiltInModel(runtime, modelRef);
 	if (registered !== undefined) {
 		return {
@@ -2685,12 +2835,10 @@ async function resolveAgentModelCore(
 			catalog: true,
 			local: undefined,
 			env,
-			auth: await resolveCatalogAuth(runtime, registered, env),
+			auth: await resolveCatalogAuth(runtime, registered, env, strictEnv, agentDir),
 		};
 	}
 
-	// 3. No model configured: prefer a pi-selected usable model, then the hosted
-	// Dazzi Models default when signed in, then the local default runtime.
 	if (modelRef === undefined) {
 		const piDefault = await resolvePiDefaultModel(runtime, options);
 		if (piDefault !== undefined) {
@@ -2702,7 +2850,7 @@ async function resolveAgentModelCore(
 				catalog: true,
 				local: undefined,
 				env,
-				auth: await resolveCatalogAuth(runtime, piDefault, env),
+				auth: await resolveCatalogAuth(runtime, piDefault, env, strictEnv, agentDir),
 			};
 		}
 		const dazziDefault = resolveDazziDefaultModel(runtime, options);
@@ -2715,16 +2863,26 @@ async function resolveAgentModelCore(
 				catalog: true,
 				local: undefined,
 				env,
-				auth: await resolveCatalogAuth(runtime, dazziDefault, env),
+				auth: await resolveCatalogAuth(runtime, dazziDefault, env, strictEnv, agentDir),
+			};
+		}
+		const providerDefault = await selectAvailableProviderChatModel(runtime, env, agentDir, strictEnv);
+		if (providerDefault !== undefined) {
+			return {
+				model: providerDefault,
+				modelRef,
+				fromLocal: false,
+				configuredEndpoint: false,
+				catalog: true,
+				local: undefined,
+				env,
+				auth: await resolveCatalogAuth(runtime, providerDefault, env, strictEnv, agentDir),
 			};
 		}
 		let local: LocalAutoRAGModel;
 		try {
 			local = loadLocalAutoRAGModel(localFallbackOptions(options, undefined));
 		} catch (error) {
-			// The local Codex runtime is only a last-resort fallback; when it is
-			// absent or incomplete, tell a first-run user how to pick a model
-			// instead of surfacing a bare ENOENT for ~/.codex/config.toml.
 			throw new ConfigError(noModelConfiguredMessage(error));
 		}
 		return {
@@ -2739,7 +2897,6 @@ async function resolveAgentModelCore(
 		};
 	}
 
-	// 4. Config names a provider outside the catalog: a local runtime may supply it.
 	const local = loadLocalAutoRAGModel(localFallbackOptions(options, modelRef.id));
 	const fromLocal = modelRef.provider === local.provider;
 	const model = fromLocal ? (local.model as Model<Api>) : resolveRegisteredModel(runtime, modelRef);
@@ -2751,7 +2908,7 @@ async function resolveAgentModelCore(
 		catalog: !fromLocal,
 		local: fromLocal ? local : undefined,
 		env,
-		auth: fromLocal ? localRuntimeAuth(local) : await resolveCatalogAuth(runtime, model, env),
+		auth: fromLocal ? localRuntimeAuth(local) : await resolveCatalogAuth(runtime, model, env, strictEnv, agentDir),
 	};
 }
 
@@ -2779,10 +2936,15 @@ export async function resolveTuiAgentModel(
 ): Promise<ResolvedAgentModel | undefined> {
 	if (config.model !== undefined) return resolveAgentModel(config, options);
 	const env = options.env ?? process.env;
-	const runtime = options.runtime ?? (await getModelRuntime(resolveAgentDir(options)));
-	const model = (await resolvePiDefaultModel(runtime, options)) ?? resolveDazziDefaultModel(runtime, options);
+	const strictEnv = options.env !== undefined;
+	const agentDir = resolveAgentDir(options);
+	const runtime = options.runtime ?? (await getModelRuntime(agentDir));
+	const model =
+		(await resolvePiDefaultModel(runtime, options)) ??
+		resolveDazziDefaultModel(runtime, options) ??
+		(await selectAvailableProviderChatModel(runtime, env, agentDir, strictEnv));
 	if (model === undefined) return undefined;
-	const auth = await resolveCatalogAuth(runtime, model, env);
+	const auth = await resolveCatalogAuth(runtime, model, env, strictEnv, agentDir);
 	return {
 		model,
 		...(auth.apiKey !== undefined ? { apiKey: auth.apiKey } : {}),
@@ -2812,40 +2974,88 @@ export async function validateAgentConfigFile(
 	}
 }
 
-/**
- * Resolve the question-decomposition model and its credential through the same
- * chain as the agent model. An absent section or `{}` uses
- * {@link defaultQueryDecompositionModel}; `queryDecomposition: false`
- * returns undefined so the agent's own model decomposes.
- */
+async function resolveSessionAuxiliaryModel(
+	config: CliConfig,
+	options: ResolveAgentModelOptions,
+	fallbackToSessionModel: boolean,
+): Promise<DecompositionModel | undefined> {
+	const env = options.env ?? process.env;
+	const strictEnv = options.env !== undefined;
+	const agentDir = resolveAgentDir(options);
+	const runtime = options.runtime ?? (await getModelRuntime(agentDir));
+	if (hasStoredCredentialForProvider(DAZZI_PROVIDER_ID, agentDir, env)) {
+		const resolved = await resolveAgentModel(
+			{ ...config, model: { provider: DAZZI_PROVIDER_ID, id: DEFAULT_DAZZI_QUERY_DECOMPOSITION_MODEL_ID } },
+			{ ...options, runtime },
+		);
+		const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
+		return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	}
+	if (await hasProviderCredentialAsync(OPENROUTER_PROVIDER_ID, runtime, env, agentDir, strictEnv)) {
+		const resolved = await resolveAgentModel(
+			{ ...config, model: { ...OPENROUTER_QUERY_DECOMPOSITION_MODEL } },
+			{ ...options, runtime },
+		);
+		const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
+		return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	}
+	let core: AgentModelCore | undefined;
+	try {
+		core = await resolveAgentModelCore(config, { ...options, runtime });
+	} catch {
+		core = undefined;
+	}
+	if (core !== undefined && (core.auth.present || core.configuredEndpoint)) {
+		if (!core.configuredEndpoint && !core.fromLocal) {
+			const fast = selectProviderCatalogModel(runtime, core.model.provider, "fast");
+			if (fast !== undefined) {
+				const fastAuth = await resolveCatalogAuth(runtime, fast, env, strictEnv, agentDir);
+				const apiKey =
+					fastAuth.apiKey ??
+					fastAuth.providerApiKeys?.[fast.provider] ??
+					core.auth.apiKey ??
+					core.auth.providerApiKeys?.[fast.provider];
+				return { model: fast, ...(apiKey !== undefined ? { apiKey } : {}) };
+			}
+		}
+		if (!fallbackToSessionModel) return undefined;
+		const apiKey = core.auth.apiKey ?? core.auth.providerApiKeys?.[core.model.provider];
+		return { model: core.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	}
+	const resolved = await resolveAgentModel(
+		{ ...config, model: { ...OPENROUTER_QUERY_DECOMPOSITION_MODEL } },
+		{ ...options, runtime },
+	);
+	const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
+	return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+}
+
 export async function resolveQueryDecompositionModel(
 	config: CliConfig,
 	options: ResolveAgentModelOptions = {},
 ): Promise<DecompositionModel | undefined> {
 	if (config.queryDecomposition === false) return undefined;
-	const reference = config.queryDecomposition?.model ?? defaultQueryDecompositionModel(resolveAgentDir(options));
-	const resolved = await resolveAgentModel({ ...config, model: reference }, options);
-	const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
-	return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	if (config.queryDecomposition?.model !== undefined) {
+		const resolved = await resolveAgentModel({ ...config, model: config.queryDecomposition.model }, options);
+		const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
+		return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	}
+	return resolveSessionAuxiliaryModel(config, options, false);
 }
 
-/**
- * Resolve the sLLM and its credential through the same chain as the agent model. `jev.sllm.model` names it;
- * absent, it is the question-decomposition model (its configured one, else {@link defaultQueryDecompositionModel}).
- * It decides in Jev's place when `jev.backend` is `sllm`, and otherwise is Jev's fallback; `jev.fallback: false`
- * returns undefined for the fallback, so a session without Jev fails.
- */
 export async function resolveSllmDecisionModel(
 	config: CliConfig,
 	options: ResolveAgentModelOptions = {},
 ): Promise<SllmDecisionModel | undefined> {
 	if (config.jev?.backend !== SLLM_BACKEND && config.jev?.fallback === false) return undefined;
-	const decomposition = config.queryDecomposition === false ? undefined : config.queryDecomposition?.model;
-	const reference =
-		config.jev?.sllm?.model ?? decomposition ?? defaultQueryDecompositionModel(resolveAgentDir(options));
-	const resolved = await resolveAgentModel({ ...config, model: reference }, options);
-	const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
-	return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	const explicit =
+		config.jev?.sllm?.model ?? (config.queryDecomposition === false ? undefined : config.queryDecomposition?.model);
+	if (explicit !== undefined) {
+		const resolved = await resolveAgentModel({ ...config, model: explicit }, options);
+		const apiKey = resolved.apiKey ?? resolved.providerApiKeys?.[resolved.model.provider];
+		return { model: resolved.model, ...(apiKey !== undefined ? { apiKey } : {}) };
+	}
+	return resolveSessionAuxiliaryModel(config, options, true);
 }
 
 function providerApiKeyEnvName(provider: string): string {
@@ -2976,10 +3186,8 @@ export function writeDefaultConfig(
 	}
 	// Reranking is opt-in and sends text to a remote model, so a new config carries no `rerank` block.
 	if (partial.rerank !== undefined) full.rerank = partial.rerank;
-	// Jev routing and question decomposition are on by default; new configs
-	// spell the defaults out so they are visible and editable.
-	full.jev = partial.jev ?? { backend: defaultJevBackend() };
-	full.queryDecomposition = partial.queryDecomposition ?? { model: defaultQueryDecompositionModel() };
+	if (partial.jev !== undefined) full.jev = partial.jev;
+	if (partial.queryDecomposition !== undefined) full.queryDecomposition = partial.queryDecomposition;
 	mkdirSync(dirname(path), { recursive: true });
 	const contents = `${JSON.stringify(full, null, 2)}\n`;
 	const lock = acquireConfigWriteLock(path);

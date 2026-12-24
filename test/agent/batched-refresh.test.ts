@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent, type AutoRAGRefreshProgress, MinSyncVectorMethod } from "../../src/index.ts";
 import type { MinSyncDiagnosticCode } from "../../src/minsync/types.ts";
 import { loadMirrorIndex } from "../../src/mirror/index.ts";
-import { DEFAULT_MIRROR_BATCH_SIZE } from "../../src/mirror/sync.ts";
+import { DEFAULT_MIRROR_BATCH_SIZE, resolveMirrorBatchSize } from "../../src/mirror/sync.ts";
 import { PlainTextParser } from "../../src/parser/index.ts";
 import { fakeMinSyncStageSimulatorPath } from "../helpers/fake-minsync.ts";
 
@@ -626,5 +626,16 @@ describe("batched refresh", () => {
 
 		const forced = await agent.refresh(true, { methods: ["minsync"] });
 		expect(forced.deleted).toBe(120);
+	});
+
+	it("ramps implicit mirror batch sizes while honoring explicit batchSize overrides", () => {
+		expect(resolveMirrorBatchSize(0)).toBe(DEFAULT_MIRROR_BATCH_SIZE);
+		expect(resolveMirrorBatchSize(1)).toBe(DEFAULT_MIRROR_BATCH_SIZE);
+		expect(resolveMirrorBatchSize(2)).toBe(100);
+		expect(resolveMirrorBatchSize(3)).toBe(250);
+		expect(resolveMirrorBatchSize(10)).toBe(250);
+		expect(resolveMirrorBatchSize(0, 12)).toBe(12);
+		expect(resolveMirrorBatchSize(5, 12)).toBe(12);
+		expect(resolveMirrorBatchSize(5, 0)).toBe(1);
 	});
 });

@@ -5,10 +5,12 @@ import type { Model } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DecisionModelUnavailableError } from "../../src/agent/decision-model-check.ts";
 import type { SearchDocumentsResponse } from "../../src/agent/search-documents.ts";
+import { runLiteRetrieve } from "../../src/cli/commands/lite-retrieve.ts";
 import { classifySearchHealthHint, runSearch } from "../../src/cli/commands/search.ts";
 import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { ConfigError } from "../../src/cli/config.ts";
 import { main } from "../../src/cli/index.ts";
+import * as core from "../../src/core.ts";
 import { writeFakeMinSyncExecutable } from "../helpers/fake-minsync.ts";
 
 let root: string;
@@ -450,6 +452,157 @@ describe("runSearch", () => {
 		expect(stdout[0]).toBe(["Corrected c1 — Lyon is not the capital", "− Lyon [1]", "+ Paris [2]"].join("\n"));
 	});
 
+	it("preserves the preliminary answer and results in the final JSON envelope when verification confirms without changes", async () => {
+		const preliminaryResponse: SearchDocumentsResponse = {
+			sessionId: "session",
+			query: "query",
+			answer: "P95 latency threshold is 2000 ms for 10 minutes [1].",
+			results: [
+				{
+					number: 1,
+					title: "runbook.txt",
+					source: "/corpus/confluence/dsid_9c8c__runbook.txt",
+					summary: "threshold",
+					evidence: [{ excerpt: "P95 > 2000 ms for 10 min" }],
+					confidence: 0.95,
+				},
+			],
+			searched: 4,
+			warnings: [],
+			diagnostics: [],
+		};
+		const confirmComplete: SearchDocumentsResponse = {
+			sessionId: "session",
+			query: "query",
+			answer: "Verification complete: the first answer holds up.",
+			results: [],
+			searched: 12,
+			warnings: [],
+			diagnostics: [],
+		};
+		const { ctx, stdout } = context(["query"]);
+		await runSearch(ctx, {
+			agentFactory: () => ({
+				async *searchDocumentsStream() {
+					yield { type: "preliminary" as const, response: preliminaryResponse };
+					yield {
+						type: "complete" as const,
+						response: confirmComplete,
+						confirmedPreliminary: true,
+					};
+				},
+			}),
+		});
+		expect(stdout).toHaveLength(2);
+		const finalEnvelope = JSON.parse(stdout[1]);
+		expect(finalEnvelope.answer).toBe(preliminaryResponse.answer);
+		expect(finalEnvelope.results).toHaveLength(1);
+		expect(finalEnvelope.results[0].source).toBe("/corpus/confluence/dsid_9c8c__runbook.txt");
+		expect(finalEnvelope.verificationNote).toBe("Verification complete: the first answer holds up.");
+	});
+
+	it("renders the verified preliminary answer, sources, and verification note in human output on zero-revision confirm", async () => {
+		const preliminaryResponse: SearchDocumentsResponse = {
+			sessionId: "session",
+			query: "query",
+			answer: "MRPI weights are 50/30/20 [1].",
+			results: [
+				{
+					number: 1,
+					title: "mrpi.txt",
+					source: "/corpus/linear/dsid_8412__mrpi.txt",
+					summary: "weights",
+					evidence: [{ excerpt: "50/30/20" }],
+					confidence: 1,
+				},
+			],
+			searched: 2,
+			warnings: [],
+			diagnostics: [],
+		};
+		const { ctx, stdout } = context(["query"]);
+		ctx.json = false;
+		await runSearch(ctx, {
+			agentFactory: () => ({
+				async *searchDocumentsStream() {
+					yield { type: "preliminary" as const, response: preliminaryResponse };
+					yield {
+						type: "revision" as const,
+						revision: {
+							op: "confirm" as const,
+							claimId: "c1",
+							original: "MRPI weights are 50/30/20 [1].",
+							reason: "matches primary doc",
+						},
+					};
+					yield {
+						type: "complete" as const,
+						response: {
+							...preliminaryResponse,
+							answer: "The first answer holds.",
+							results: [],
+						},
+						confirmedPreliminary: true,
+					};
+				},
+			}),
+		});
+		expect(stdout).toHaveLength(3);
+		expect(stdout[1]).toBe("Checked c1 — matches primary doc");
+		expect(stdout[2]).toContain("verified: The first answer holds.");
+		expect(stdout[2]).toContain("MRPI weights are 50/30/20 [1].");
+		expect(stdout[2]).toContain("/corpus/linear/dsid_8412__mrpi.txt");
+	});
+
+	it("includes applied revisions in the final JSON envelope while keeping the revised complete answer", async () => {
+		const revisedResponse: SearchDocumentsResponse = {
+			...response,
+			answer: "Paris [1]",
+			results: [
+				{
+					number: 1,
+					title: "atlas.txt",
+					source: "/corpus/atlas.txt",
+					summary: "capital",
+					evidence: [{ excerpt: "Paris" }],
+					confidence: 1,
+				},
+			],
+		};
+		const { ctx, stdout } = context(["query"]);
+		await runSearch(ctx, {
+			agentFactory: () => ({
+				async *searchDocumentsStream() {
+					yield { type: "preliminary" as const, response: { ...response, answer: "Lyon [1]" } };
+					yield {
+						type: "revision" as const,
+						revision: {
+							op: "replace" as const,
+							claimId: "c1",
+							original: "Lyon [1]",
+							replacement: "Paris [1]",
+							reason: "Lyon is not the capital",
+						},
+					};
+					yield { type: "complete" as const, response: revisedResponse };
+				},
+			}),
+		});
+		const finalEnvelope = JSON.parse(stdout[2]);
+		expect(finalEnvelope.answer).toBe("Paris [1]");
+		expect(finalEnvelope.results[0].source).toBe("/corpus/atlas.txt");
+		expect(finalEnvelope.revisions).toEqual([
+			{
+				op: "replace",
+				claimId: "c1",
+				original: "Lyon [1]",
+				replacement: "Paris [1]",
+				reason: "Lyon is not the capital",
+			},
+		]);
+		expect(finalEnvelope.verificationNote).toBeUndefined();
+	});
+
 	it("forwards thinking-level flags to the agent", async () => {
 		let received: unknown;
 		const { ctx } = context(["query"], { "fast-thinking": "low", "final-thinking": "max" });
@@ -519,6 +672,117 @@ describe("autorag lite retrieve", () => {
 		expect(output).toContain('"diagnostics"');
 		expect(output).toContain("index-not-ready");
 		expect(output).not.toContain("Unknowncommand");
+	});
+
+	function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+		let resolve!: (value: T) => void;
+		const promise = new Promise<T>((resolver) => {
+			resolve = resolver;
+		});
+		return { promise, resolve };
+	}
+
+	function fakeRetrieveLite(options: {
+		readonly statusGate?: Promise<void>;
+		readonly statusDiagnostics?: readonly Record<string, unknown>[];
+		readonly stale?: boolean;
+	}) {
+		mkdirSync(join(root, ".autorag"), { recursive: true });
+		writeFileSync(
+			join(root, ".autorag", "refresh-complete.json"),
+			JSON.stringify({ version: 1, completed: true, parsed: true }),
+		);
+		const retrieveCalls: { query: string; options: unknown }[] = [];
+		const lite = {
+			config: { workspacePath: root },
+			getRefreshStatus: async () => {
+				if (options.statusGate !== undefined) await options.statusGate;
+				return {
+					state: "success",
+					inFlight: false,
+					stale: options.stale ?? false,
+					diagnostics: options.statusDiagnostics ?? [],
+					components: {},
+				};
+			},
+			retrieve: async (query: string, retrieveOptions: unknown) => {
+				retrieveCalls.push({ query, options: retrieveOptions });
+				return { results: [], diagnostics: [], unsearched: [] };
+			},
+		} as unknown as core.AutoRAGLite;
+		vi.spyOn(core, "createAutoRAGLite").mockReturnValue(lite);
+		return { retrieveCalls };
+	}
+
+	const staleStatusDiagnostic = {
+		code: "stale-index",
+		severity: "warning",
+		message: "Source /docs is parser-changed since the last refresh; indexes may be stale.",
+		source: "/docs",
+		reason: "parser-changed",
+	};
+
+	it("starts a non-strict retrieve before the staleness check finishes and keeps the stale envelope", async () => {
+		const statusGate = deferred<void>();
+		const { retrieveCalls } = fakeRetrieveLite({
+			statusGate: statusGate.promise,
+			stale: true,
+			statusDiagnostics: [staleStatusDiagnostic],
+		});
+		const { ctx, stdout } = context(["helper function"]);
+		const pending = runLiteRetrieve(ctx);
+		try {
+			await vi.waitFor(() => expect(retrieveCalls).toHaveLength(1));
+		} finally {
+			statusGate.resolve();
+		}
+		expect(await pending).toBe(0);
+		const envelope = JSON.parse(stdout.at(-1) ?? "");
+		expect(envelope).toMatchObject({ ok: true, query: "helper function", stale: true });
+		expect(envelope.diagnostics).toContainEqual(
+			expect.objectContaining({ code: "stale-index", source: "/docs", reason: "parser-changed" }),
+		);
+	});
+
+	it("keeps strict retrieve serial and refuses a stale index without retrieving", async () => {
+		const statusGate = deferred<void>();
+		const { retrieveCalls } = fakeRetrieveLite({
+			statusGate: statusGate.promise,
+			stale: true,
+			statusDiagnostics: [staleStatusDiagnostic],
+		});
+		const { ctx, stdout } = context(["helper function"], { strict: true });
+		const pending = runLiteRetrieve(ctx);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(retrieveCalls).toHaveLength(0);
+		statusGate.resolve();
+		expect(await pending).toBe(2);
+		expect(retrieveCalls).toHaveLength(0);
+		const envelope = JSON.parse(stdout.at(-1) ?? "");
+		expect(envelope).toMatchObject({ ok: false, query: "helper function" });
+		expect(envelope.diagnostics).toContainEqual(
+			expect.objectContaining({ code: "index-not-ready", source: "/docs", reason: "parser-changed" }),
+		);
+	});
+
+	it("fails a non-strict retrieve on unsupported_protocol even when retrieval succeeds", async () => {
+		const { retrieveCalls } = fakeRetrieveLite({
+			stale: true,
+			statusDiagnostics: [
+				{
+					code: "minsync-sync-failed",
+					severity: "error",
+					source: "minsync",
+					reason: "unsupported_protocol",
+					message: "protocol-failure-token",
+				},
+			],
+		});
+		const { ctx, stdout, stderr } = context(["helper function"]);
+		expect(await runLiteRetrieve(ctx)).toBe(1);
+		expect(retrieveCalls).toHaveLength(1);
+		expect(stdout).toEqual([]);
+		expect(stderr.join("\n")).toContain("protocol-failure-token");
 	});
 
 	it("accepts an empty corpus after a successful refresh", async () => {

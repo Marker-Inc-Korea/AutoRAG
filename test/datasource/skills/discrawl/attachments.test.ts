@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	cachedMediaPath,
 	type DiscordAttachmentRecord,
 	DiscordAttachmentStore,
 	discordAttachmentsRoot,
@@ -272,6 +273,21 @@ describe("DiscordAttachmentStore", () => {
 			downloadable: true,
 		});
 		expect(existsSync(join(root, "download-status.json"))).toBe(true);
+	});
+
+	it("accepts Windows backslash media_path values and rejects traversal or absolute paths", () => {
+		const cacheDir = join(root, ".discrawl");
+		expect(cachedMediaPath(cacheDir, "attachments\\ab\\deadbeef-report.pdf")).toBe(
+			join(cacheDir, "media", "attachments", "ab", "deadbeef-report.pdf"),
+		);
+		expect(cachedMediaPath(cacheDir, "attachments/ab/deadbeef-report.pdf")).toBe(
+			join(cacheDir, "media", "attachments", "ab", "deadbeef-report.pdf"),
+		);
+		expect(cachedMediaPath(cacheDir, "\\attachments\\ab\\file.pdf")).toBeUndefined();
+		expect(cachedMediaPath(cacheDir, "/attachments/ab/file.pdf")).toBeUndefined();
+		expect(cachedMediaPath(cacheDir, "C:\\attachments\\file.pdf")).toBeUndefined();
+		expect(cachedMediaPath(cacheDir, "attachments\\..\\secret.txt")).toBeUndefined();
+		expect(cachedMediaPath(cacheDir, "attachments\\.\\file.pdf")).toBeUndefined();
 	});
 });
 

@@ -490,7 +490,7 @@ setInterval(() => undefined, 1000);
 });
 
 describe("MailcrawlClient default non-interactive budget", () => {
-	it("gives sync and index one hour, and search the short interactive default", async () => {
+	it("sets no default wall-clock timeout on sync or index while keeping the 60s interactive search default", async () => {
 		writeFake(JSON.stringify({ added: 0, updated: 0, unchanged: 1, chunksAdded: 1, archiveRevision: "r1" }));
 		const spy = vi.spyOn(globalThis, "setTimeout");
 		try {
@@ -499,14 +499,21 @@ describe("MailcrawlClient default non-interactive budget", () => {
 			const syncDelays = spy.mock.calls
 				.map((call) => call[1])
 				.filter((ms) => typeof ms === "number" && ms >= 60_000);
-			expect(syncDelays).toContain(3_600_000);
+			expect(syncDelays).toEqual([]);
 			spy.mockClear();
+			writeFake(JSON.stringify({ embedded: 1, reused: 0, generation: "g1" }));
+			await client.index();
+			const indexDelays = spy.mock.calls
+				.map((call) => call[1])
+				.filter((ms) => typeof ms === "number" && ms >= 60_000);
+			expect(indexDelays).toEqual([]);
+			spy.mockClear();
+			writeFake(JSON.stringify([]));
 			await client.search("bm25", "refund");
 			const searchDelays = spy.mock.calls
 				.map((call) => call[1])
 				.filter((ms) => typeof ms === "number" && ms >= 60_000);
 			expect(searchDelays).toContain(60_000);
-			expect(searchDelays).not.toContain(3_600_000);
 		} finally {
 			spy.mockRestore();
 		}

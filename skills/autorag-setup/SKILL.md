@@ -185,17 +185,47 @@ to true). Set `"autoInstall": false` only
 when managing the binary yourself. Refresh is incremental: MinSync syncs only
 changed parsed mirrors.
 
-Exact duplicate exclusion is enabled by default. AutoRAG invokes the external
-`dupey` CLI before parsed-mirror indexing, keeps the newest filesystem copy for
-each exact canonical-text hash, and excludes older copies from the mirror.
-Install dupey during setup when it is missing (`command -v dupey || cargo
-install dupey --locked`) and tell the user the feature is available; when installation
-is impossible, refresh continues without this optimization and the user is
-told duplicate exclusion is off. Set `"excludeExactDuplicates": false` to
-index every copy.
+Exact duplicate exclusion is enabled by default using a single-parse flow.
+During `autorag refresh`, AutoRAG deduplicates byte-identical files (size +
+SHA-256) before parsing and canonical-text-identical mirrors during parsing,
+persisting skipped copies to `<workspace>/.autorag/parsed/exact-duplicates.json`
+without re-parsing source files. `autorag duplicates` scans those pre-parsed
+mirrors via `dupey scan-mirrors` (zero document re-parsing); pass `--raw` for a
+raw directory scan or `--images-only` for image duplicates. Install dupey during
+setup when it is missing (`command -v dupey || cargo install dupey --locked`)
+and tell the user the feature is available. Set `"excludeExactDuplicates": false`
+to index every copy.
+
+### Hardware-based indexing tiers and progressive 2-stage refresh
+
+When `minSync.embedder` and `minSync.sparse` are omitted (or `"auto"`), AutoRAG
+probes host hardware and selects an automatic indexing tier:
+
+| Tier | Hardware rule | Indexes built |
+|---|---|---|
+| `bm25-only` | RAM < 16 GiB, or Windows/Linux **without a discrete GPU** | Multilingual BM25 only (zero ML models downloaded or run) |
+| `sparse+bm25` | RAM ≥ 16 GiB with hardware accelerator (Apple Silicon 16–23 GiB, or CUDA GPU < 8 GB VRAM) | `KURE-Sparse-nano` SPLADE + BM25 |
+| `full` | High-spec (Apple Silicon ≥ 24 GiB unified RAM, or CUDA ≥ 8 GB VRAM + ≥ 16 GiB RAM) | Dense (`EmbeddingGemma-2`) + SPLADE + BM25 |
+
+On a fresh workspace with `sparse+bm25` or `full` hardware, `autorag refresh`
+(and `autorag index rebuild`) runs **progressive 2-stage indexing** by default:
+
+1. **Stage 1 (`bm25-only`)**: parses every target document once and commits a
+   fast BM25 index so queries work immediately.
+2. **Stage 2 (ML upgrade)**: upgrades MinSync in place to the target hardware
+   tier (`sparse+bm25` or `full`), downloading SPLADE/Dense models and encoding
+   chunks without re-parsing any documents.
+
+Useful flags for initial indexing:
+
+```bash
+autorag refresh --background-upgrade   # return right after Stage 1 (bm25-only); run Stage 2 ML upgrade in background
+autorag refresh --no-progressive       # build directly at the target hardware tier
+autorag refresh --tier bm25-only       # override tier for one run (bm25-only | sparse+bm25 | full)
+```
 
 AutoRAG owns no embedding model. im-not-llm provisions the embedder
-(`Qwen/Qwen3-Embedding-0.6B`, 1024 dimensions) in its own cache
+(`google/embeddinggemma-2`, 768 dimensions) in its own cache
 (`~/.cache/im-not-llm/models`); there is no local model download and no bundled
 runtime. One shared embedder serves everything that embeds inside
 AutoRAG: MinSync indexing/query, memory similar-question search, the
@@ -444,7 +474,7 @@ setup. Configure datasources directly in trusted config, wizard-style:
    skipped.
 
 Datasource skills belong in trusted config. Builtin
-template names are `kakao`, `imessage`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
+template names are `kakao`, `imessage`, `apple-notes`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
 `clawgallery`, `notion`, `github`, `github-gist`,
 `mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, `wombat`, and `bookmarks`. Config keys may be connection
 aliases with `"type": "<template>"`. Unknown names are skipped with an
@@ -457,13 +487,15 @@ aliases with `"type": "<template>"`. Unknown names are skipped with an
     "github": { "connector": { "repos": ["owner/repo"], "tokenEnv": "GITHUB_TOKEN" } },
     "github-gist": { "connector": { "tokenEnv": "GITHUB_TOKEN" } },
     "mailcrawl": { "instanceId": "personal", "connector": { "account": "personal", "mailbox": "INBOX", "binaryPath": "mailcrawl" } },
-    "wombat": { "connector": { "binaryPath": "wombat", "agents": ["codex", "claude-code"] } },
+    "wombat": { "connector": { "binaryPath": "wombat", "agents": ["codex", "claude-code"], "includeSubagents": false } },
     "obsidian": { "connector": { "vaultPath": "/path/to/vault" } },
     "rss": { "connector": { "feeds": [{ "url": "https://example.com/feed.xml" }] } },
     "bookmarks": { "connector": { "browsers": ["chrome", "arc", "brave", "edge"] } }
   }
 }
 ```
+
+For `wombat`, prefer the `manage_wombat` tool to inspect detected coding agents and update tracked `agents`, custom `sources`, `includeSubagents`, or `includeEphemeral`. Supported agent ids: `codex`, `claude-code`, `opencode`, `pi`, `omp`, `hermes`, `aside`, `kiro`, `droid`, `goose`, `vibe`, `aider`, `codebuddy`, `iflow`, `continue`, `copilot`, `crush`, `qwen`, `kilo`, `gemini`. Leave `agents` unset to track every installed agent.
 
 Tokens are environment-variable names, not raw secrets. CLI-backed connectors
 keep authentication in their external tool configuration.
@@ -509,7 +541,7 @@ it up is an agent task with these steps. Run each command; do not just describe 
 whatever its `config.yml` `semantic_search` block says. Pointing it at a different
 model does not fail: vectors simply stop lining up and results get worse. So Nogon
 must use the same model as AutoRAG, which is the `inl serve` daemon (model
-`Qwen/Qwen3-Embedding-0.6B`, 1024 dimensions, with Qwen3's query instruction).
+`google/embeddinggemma-2`, 768 dimensions, with its query and passage prompts).
 
 ```bash
 autorag setup --format json            # reports nogon.embedding.differs: the keys that disagree
@@ -557,7 +589,7 @@ autorag search "summarize the collection" --top-k 3 --json --debug
   not prove live provider access.
 - `refresh` syncs parsed mirrors, MinSync, configured datasources, and
   native file-name indexes. `--method <csv>` may
-  deliberately narrow it (`parsed,minsync,datasources,everything,fsearch,all`).
+  deliberately narrow it (`parsed,minsync,datasources,lightfind,all`).
 - Use `refresh --force` for a full resync only when incremental refresh is not
   enough. Keep destructive reset/rebuild operations scoped to workspace
   `.autorag` indexes, never source documents.

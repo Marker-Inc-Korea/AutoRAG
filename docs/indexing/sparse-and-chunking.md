@@ -1,11 +1,11 @@
 ---
 title: "Sparse index and chunking"
-description: "SPLADE sparse retrieval, sparse-only workspaces, upgrading a BM25 index, measured quality, and the MinSync chunk size."
+description: "SPLADE sparse retrieval, sparse-only workspaces, hardware tiers for the auto embedder, upgrading a BM25 index, measured quality, and the MinSync chunk size."
 ---
 
 # Sparse index and chunking
 
-This page covers MinSync's SPLADE sparse retrieval, how to run a sparse-only workspace, how a BM25-era index is upgraded, measured quality, and how to set the chunk size.
+This page covers MinSync's SPLADE sparse retrieval, how to run a sparse-only workspace, how the `auto` embedder picks a tier from the hardware, how a BM25-era index is upgraded, measured quality, and how to set the chunk size.
 
 ## SPLADE sparse retrieval
 
@@ -20,6 +20,27 @@ The known limit, from MinSync's release notes: exact strings such as error codes
 Set `"minSync": { "embedder": { "id": "none" } }` to build a SPLADE-only index: MinSync encodes sparse vectors and no dense ones, so no dense model is downloaded or run (indexing a small corpus peaked at about 1.5 GB). Every MinSync search is then a sparse search: the `hybrid` and `minsync` methods query `--mode sparse` and describe themselves as `sparse`, an Obsidian vault offers only `obsidian-sparse`, the shared embedder reports no backend (memory, chat sidecars, and gist keep their keyword paths), and neither `autorag status` nor `autorag setup` warns about a missing embedder.
 
 A dense index cannot become sparse-only in place, or back: the vector column's dimension differs. When the configured embedder switches between `none` and a dense one, the next refresh runs `minsync init --force` with the new embedder and rebuilds the index with a full sync.
+
+## Hardware tiers (`auto`)
+
+When `minSync.embedder.id` is omitted or `auto` (and no `baseUrl` is set), AutoRAG picks the embedder from the host's hardware. `minSync.sparse.id` works the same way when it is omitted or `auto`. Each process that opens the workspace (search, refresh, the Obsidian vault index, the shared embedder) resolves the tier itself, in `src/minsync/hardware.ts`:
+
+| Tier | When | Embedder | Sparse | BM25 |
+| --- | --- | --- | --- | --- |
+| `full` | Apple Silicon with at least 24 GiB RAM, or a CUDA GPU with at least 8,000 MiB VRAM plus at least 16 GiB host RAM | `native:google/embeddinggemma-2` | `native:nlpai-lab/KURE-Sparse-nano` | on |
+| `sparse+bm25` | Apple Silicon or a CUDA GPU that misses the `full` bar, with at least 16 GiB RAM | `none` | `native:nlpai-lab/KURE-Sparse-nano` | on |
+| `bm25-only` | Everything else, including any host without Apple Silicon or a CUDA GPU, however much RAM it has | `none` | `none` | on |
+
+- The RAM thresholds allow 0.5 GiB for firmware reservations, so a machine sold as 24 GiB that reports slightly less still counts as 24 GiB.
+- CUDA GPUs are found with `nvidia-smi --query-gpu=name,memory.total` on Linux and Windows. macOS never probes for CUDA, and an Intel Mac falls to `bm25-only`.
+- The embedder and sparse settings resolve separately. An explicit `embedder.id` keeps its dense model on any host, but an omitted `sparse.id` still follows the tier, so on a `bm25-only` host it becomes `none`. Set both to pin a combination.
+- If the tier changes on the same workspace (more RAM, a new GPU, or a hardware override) and that switches the embedder between `none` and the dense model, the next refresh rebuilds the index, as described under [Sparse-only index](#sparse-only-index).
+
+To test a tier on other hardware, set `AUTORAG_HARDWARE_OVERRIDE` (or `MINSYNC_HARDWARE_OVERRIDE`) to a JSON hardware profile. `platform` (or `os`: `macos`, `windows`, `linux`), `arch` (`arm64`/`aarch64`, `x64`/`x86_64`) and a positive `totalRamBytes` (or `total_ram_bytes`, `memoryBytes`) are required. `cores` and `cudaGpus` (`[{ "name": "...", "vramMib": 8192 }]`) are optional. A value that is not valid JSON or lacks a required field is ignored, and the real hardware is probed instead:
+
+```bash
+AUTORAG_HARDWARE_OVERRIDE='{"os":"macos","arch":"aarch64","total_ram_bytes":17179869184}' autorag refresh
+```
 
 ## Upgrading a BM25 workspace
 

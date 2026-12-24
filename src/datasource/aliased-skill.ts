@@ -157,13 +157,13 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 
 	private matchesMetadataChannel(metadata: Readonly<Record<string, unknown>>): boolean {
 		if (this.channelIds.size === 0 && this.channelNames.size === 0) return true;
-		const id = [metadata.channelId, metadata.chatId, metadata.roomId].find(
-			(value): value is string => typeof value === "string",
+		const ids = [metadata.channelId, metadata.parentChannelId, metadata.chatId, metadata.roomId].filter(
+			(value): value is string => typeof value === "string" && value.length > 0,
 		);
-		const name = [metadata.channelName, metadata.chatName, metadata.roomName].find(
-			(value): value is string => typeof value === "string",
+		const names = [metadata.channelName, metadata.parentChannelName, metadata.chatName, metadata.roomName].filter(
+			(value): value is string => typeof value === "string" && value.length > 0,
 		);
-		return (id !== undefined && this.channelIds.has(id)) || (name !== undefined && this.channelNames.has(name));
+		return ids.some((id) => this.channelIds.has(id)) || names.some((name) => this.channelNames.has(name));
 	}
 
 	private rewriteResult(result: RetrievalResult): RetrievalResult {
