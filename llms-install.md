@@ -14,12 +14,14 @@ Before writing any config, ask the user:
 1. Which absolute folder path(s) should be indexed (for example `$HOME/Documents`)?
 2. Whether the MCP server should run in read-only mode (`AUTORAG_MCP_READ_ONLY=1`, recommended default for coding agents — hides `autorag.refresh`, `autorag.report`, and `autorag.convert`).
 
-## Step 2: Install and initialize a Lite index (no LLM API key required)
+## Step 2: Install and initialize a Lite workspace (no LLM API key required)
 
 ```bash
 npm install -g @autorag/librarian
 autorag lite init --search-paths "/absolute/path/to/docs" --workspace "$HOME/.autorag/workspace"
-autorag refresh --json
+# Optional: kick off background progressive indexing right away (or call autorag.refresh over MCP later).
+# Even before indexing finishes, autorag.search.files, autorag.grep, and on-demand autorag.read work immediately.
+autorag refresh --background-upgrade --json
 ```
 
 Verify the MCP binary runs:
