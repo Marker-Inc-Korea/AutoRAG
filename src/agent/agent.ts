@@ -1163,6 +1163,7 @@ export class AutoRAGAgent {
 	private imageGenerationCallback: ((event: ImageGenerationProgressEvent) => void) | undefined;
 	/** The claims of the preliminary answer a caller received, while the verification phase may still correct them. */
 	private revisionSession: AnswerRevisionSession | undefined;
+	private lastConfirmedPreliminary = false;
 	/** Per-phase thinking levels of the two-phase search. */
 	private readonly fastThinkingLevel: AutoRAGThinkingLevel;
 	private readonly finalThinkingLevel: AutoRAGThinkingLevel;
@@ -3014,6 +3015,7 @@ export class AutoRAGAgent {
 		if (this.boundPiRuntime === undefined) this.memoryMessages = [];
 		this.routingDiagnostics = [];
 		this.revisionSession = undefined;
+		this.lastConfirmedPreliminary = false;
 		this.lastQuery = trimmedQuery;
 		// A run that owns no TUI session is its own conversation. In the TUI the log is the session's and is fed
 		// as the user types, so a follow-up or a steer is never missing and a phase prompt is never in it.
@@ -3428,7 +3430,16 @@ export class AutoRAGAgent {
 					}
 					const revisions = this.revisionSession;
 					if (revisions === undefined || !revisions.changed()) {
-						if (finalText !== undefined) captured = await this.deriveAnswer(finalText);
+						if (finalText !== undefined) {
+							captured = await this.deriveAnswer(finalText);
+						} else if (revisions !== undefined && preliminary !== undefined) {
+							captured = preliminary;
+						}
+						if (revisions !== undefined && preliminary !== undefined) {
+							const phase2GroundedUncitedFast =
+								preliminary.results.length === 0 && (captured?.results.length ?? 0) > 0;
+							this.lastConfirmedPreliminary = !phase2GroundedUncitedFast;
+						}
 					} else {
 						const revised = composeRevisedAnswer(revisions.revisedText(), finalText);
 						if (revised !== "") captured = await this.deriveAnswer(revised);
@@ -3631,7 +3642,13 @@ export class AutoRAGAgent {
 		};
 		const run = this.searchDocuments(query, options)
 			.then((response) => {
-				queue.push({ type: "complete", response });
+				const confirmedPreliminary = this.lastConfirmedPreliminary;
+				this.lastConfirmedPreliminary = false;
+				queue.push({
+					type: "complete",
+					response,
+					...(confirmedPreliminary ? { confirmedPreliminary: true } : {}),
+				});
 			})
 			.catch((error) => {
 				settled = true;

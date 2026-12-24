@@ -41,9 +41,37 @@ describe("resolveAttachmentRoots", () => {
 		expect(resolve("telegram", { databasePath: join(home, "x", "t.db") })[0]?.path).toBe(join(home, "x", "media"));
 	});
 
-	it("whatsapp: copied-media folder next to the archive", () => {
-		const roots = resolve("whatsapp");
-		expect(roots.map((root) => root.path)).toContain(join(home, ".wacrawl", "media"));
+	it("whatsapp: copied-media folder next to the archive and omits macOS desktop-media default on win32", () => {
+		const darwinRoots = resolveAttachmentRoots({
+			template: "whatsapp",
+			registrationName: "whatsapp",
+			config: {},
+			home,
+			env: { AUTORAG_HOME: join(home, ".autorag") },
+			platform: "darwin",
+		});
+		expect(darwinRoots.map((root) => root.id)).toEqual(["media", "desktop-media"]);
+		expect(darwinRoots.map((root) => root.path)).toContain(join(home, ".wacrawl", "media"));
+
+		const winRoots = resolveAttachmentRoots({
+			template: "whatsapp",
+			registrationName: "whatsapp",
+			config: {},
+			home,
+			env: { AUTORAG_HOME: join(home, ".autorag") },
+			platform: "win32",
+		});
+		expect(winRoots.map((root) => root.id)).toEqual(["media"]);
+
+		const winConfigured = resolveAttachmentRoots({
+			template: "whatsapp",
+			registrationName: "whatsapp",
+			config: { connector: { sourcePath: join(home, "wa-desktop") } },
+			home,
+			env: { AUTORAG_HOME: join(home, ".autorag") },
+			platform: "win32",
+		});
+		expect(winConfigured.map((root) => root.id)).toEqual(["media", "desktop-media"]);
 	});
 
 	it("slack: media folder under cache_dir from slacrawl's own config, default ~/.slacrawl/cache", () => {

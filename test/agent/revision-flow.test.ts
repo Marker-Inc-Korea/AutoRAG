@@ -12,6 +12,8 @@ import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AutoRAGAgent, type AutoRAGAgentOptions } from "../../src/agent/agent.ts";
 import type { SearchDocumentsStreamEvent } from "../../src/agent/search-documents.ts";
+import { runSearch } from "../../src/cli/commands/search.ts";
+import type { CommandContext } from "../../src/cli/commands/types.ts";
 import type { RetrievalResult } from "../../src/retrieval/types.ts";
 import { baselineJev } from "../helpers/baseline-jev.ts";
 
@@ -311,5 +313,146 @@ describe("revise_answer in the two-phase search", () => {
 
 		expect(results.join("\n")).toMatch(/no first answer/i);
 		expect(response.answer).toContain("The complete answer, written out.");
+	});
+
+	it("flags complete with confirmedPreliminary when verification applies no edits to a grounded first answer", async () => {
+		const model = fauxModel(
+			fastCitingBaseline,
+			fauxAssistantMessage("Verified; nothing to correct.", { stopReason: "stop" }),
+		);
+		const agent = withBaseline(new AutoRAGAgent(options(model)));
+
+		const events = await collect(agent, "who approves refund exceptions?");
+
+		const complete = events.find((event) => event.type === "complete");
+		if (complete?.type !== "complete") throw new Error("no complete event");
+		expect(complete.confirmedPreliminary).toBe(true);
+		expect(complete.response.answer).toBe("Verified; nothing to correct.");
+	});
+
+	it("flags complete with confirmedPreliminary when verification only confirms claims", async () => {
+		const model = fauxModel(
+			fastCitingBaseline,
+			revise({ op: "confirm", claimId: "c1", reason: "matches the policy" }),
+			fauxAssistantMessage("The first answer holds.", { stopReason: "stop" }),
+		);
+		const agent = withBaseline(new AutoRAGAgent(options(model)));
+
+		const events = await collect(agent, "who approves refund exceptions?");
+
+		const complete = events.find((event) => event.type === "complete");
+		if (complete?.type !== "complete") throw new Error("no complete event");
+		expect(complete.confirmedPreliminary).toBe(true);
+	});
+
+	it("does not flag confirmedPreliminary when revise_answer changed the answer", async () => {
+		const model = fauxModel(
+			fastCitingBaseline,
+			revise({ op: "retract", claimId: "c3", reason: "unsupported" }),
+			fauxAssistantMessage("Removed the payout claim.", { stopReason: "stop" }),
+		);
+		const agent = withBaseline(new AutoRAGAgent(options(model)));
+
+		const events = await collect(agent, "who approves refund exceptions?");
+
+		const complete = events.find((event) => event.type === "complete");
+		if (complete?.type !== "complete") throw new Error("no complete event");
+		expect(complete.confirmedPreliminary).toBeUndefined();
+	});
+
+	it("does not flag confirmedPreliminary when an uncited first answer is replaced by a cited final answer without revise_answer", async () => {
+		const model = fauxModel(
+			fauxAssistantMessage("Not found in quick pass.", { stopReason: "stop" }),
+			fauxAssistantMessage(`Refund exceptions need director approval [file:${policy}].`, { stopReason: "stop" }),
+		);
+		const agent = withBaseline(new AutoRAGAgent(options(model)));
+
+		const events = await collect(agent, "who approves refund exceptions?");
+
+		const complete = events.find((event) => event.type === "complete");
+		if (complete?.type !== "complete") throw new Error("no complete event");
+		expect(complete.confirmedPreliminary).toBeUndefined();
+		expect(complete.response.results.map((result) => result.source)).toContain(policy);
+	});
+
+	it("preserves the grounded preliminary answer and citations through CLI runSearch when verification makes no edits", async () => {
+		const model = fauxModel(
+			fastCitingBaseline,
+			fauxAssistantMessage("Verification complete: the first answer holds up.", { stopReason: "stop" }),
+		);
+		const agent = withBaseline(new AutoRAGAgent(options(model)));
+		const stdout: string[] = [];
+		const stderr: string[] = [];
+		const ctx: CommandContext = {
+			positionals: ["who approves refund exceptions?"],
+			flags: {},
+			json: true,
+			debug: false,
+			cwd: root,
+			stdout: (line) => stdout.push(line),
+			stderr: (line) => stderr.push(line),
+		};
+
+		const exitCode = await runSearch(ctx, {
+			agentFactory: () => agent,
+			releaseEmbedders: async () => {},
+		});
+
+		expect(exitCode).toBe(0);
+		expect(stderr).toEqual([]);
+		const parsed = stdout.map((entry) => JSON.parse(entry) as Record<string, unknown>);
+		const finalEnvelope = parsed.at(-1);
+		expect(finalEnvelope?.answer).toContain("Refund exceptions need team-lead approval [1]");
+		expect(finalEnvelope?.answer).toContain("The cap is 50만 원 [1]");
+		expect(finalEnvelope?.verificationNote).toBe("Verification complete: the first answer holds up.");
+		expect(Array.isArray(finalEnvelope?.results)).toBe(true);
+		const finalResults = (finalEnvelope?.results ?? []) as Array<{ source?: string }>;
+		expect(finalResults[0]?.source).toBe("/docs/policy.md");
+	});
+
+	it("emits revisions and the revised final answer through CLI runSearch when revise_answer edits a claim", async () => {
+		const model = fauxModel(
+			fastCitingBaseline,
+			revise({
+				op: "replace",
+				claimId: "c1",
+				text: `- Refund exceptions need director approval [file:${policy}]`,
+				reason: "The policy file says director",
+			}),
+			fauxAssistantMessage("Corrected the approver.", { stopReason: "stop" }),
+		);
+		const agent = withBaseline(new AutoRAGAgent(options(model)));
+		const stdout: string[] = [];
+		const ctx: CommandContext = {
+			positionals: ["who approves refund exceptions?"],
+			flags: {},
+			json: true,
+			debug: false,
+			cwd: root,
+			stdout: (line) => stdout.push(line),
+			stderr: () => {},
+		};
+
+		const exitCode = await runSearch(ctx, {
+			agentFactory: () => agent,
+			releaseEmbedders: async () => {},
+		});
+
+		expect(exitCode).toBe(0);
+		const parsed = stdout.map((entry) => JSON.parse(entry) as Record<string, unknown>);
+		expect(parsed.some((entry) => entry.type === "revision")).toBe(true);
+		const finalEnvelope = parsed.at(-1);
+		expect(finalEnvelope?.answer).toContain("director approval");
+		expect(finalEnvelope?.answer).not.toContain("team-lead");
+		expect(finalEnvelope?.verificationNote).toBeUndefined();
+		expect(finalEnvelope?.revisions).toEqual([
+			expect.objectContaining({
+				op: "replace",
+				claimId: "c1",
+				reason: "The policy file says director",
+			}),
+		]);
+		const finalResults = (finalEnvelope?.results ?? []) as Array<{ source?: string }>;
+		expect(finalResults.map((r) => r.source)).toContain(policy);
 	});
 });

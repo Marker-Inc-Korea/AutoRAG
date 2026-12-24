@@ -593,6 +593,31 @@ describe("discord native store probe", () => {
 		expect(candidates).toContain(join("/win-home", ".discrawl", "discrawl.db"));
 	});
 
+	it("includes LOCALAPPDATA discrawl archive on win32", async () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-setup-discrawl-win32-"));
+		roots.push(root);
+		const configPath = join(root, "config.json");
+		writeFileSync(configPath, JSON.stringify({ workspacePath: root, datasources: { discord: {} } }));
+		const localAppData = "C:\\Users\\Alice\\AppData\\Local";
+		const seen: string[] = [];
+		await runSetup({
+			configPath,
+			workspacePath: root,
+			deps: {
+				platform: "win32",
+				env: { PATH: "/bin", USERPROFILE: "C:\\Users\\Alice", localappdata: localAppData },
+				executable: (name) => (name === "discrawl" ? "/bin/discrawl.exe" : undefined),
+				pathExists: (path) => {
+					seen.push(path);
+					return false;
+				},
+				acquireLock: fakeLock,
+				embedder: fakeEmbedder({ alive: false, backend: "none", detail: "offline" }),
+			},
+		});
+		expect(seen).toContain(join(localAppData, "discrawl", "discrawl.db"));
+	});
+
 	it("ignores a relative XDG_DATA_HOME", async () => {
 		const candidates = await discordCandidates({ HOME: "/h", XDG_DATA_HOME: "relative-xdg" });
 		expect(candidates).not.toContain(join("relative-xdg", "discrawl", "discrawl.db"));

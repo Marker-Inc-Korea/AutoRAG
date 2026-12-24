@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { buildControlledEnv, setEnvEntry } from "../../../process/controlled-env.ts";
 import { portableSpawnCommand } from "../../../process/portable-spawn.ts";
 import { TREE_KILL_GRACE_MS, terminateProcessTree } from "../../../process/terminate-tree.ts";
 import type {
@@ -16,7 +17,6 @@ import type {
 const DEFAULT_BINARY = "clawgallery";
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
-const SAFE_ENV = new Set(["HOME", "LANG", "LC_ALL", "PATH", "TMPDIR", "TMP", "TEMP", "NO_COLOR", "INL_CACHE_DIR"]);
 
 export class ClawGalleryClient {
 	private readonly options: ClawGalleryOptions;
@@ -37,7 +37,7 @@ export class ClawGalleryClient {
 		}
 		const args = ["bootstrap"];
 		if (this.options.path !== undefined) args.push("--path", this.options.path);
-		const result = await this.run(args, signal);
+		const result = await this.run(args, signal, this.options.timeoutMs);
 		if (!result.ok) return failure(result);
 		const parsed = parseObject(result.stdout);
 		const indexed =
@@ -58,7 +58,7 @@ export class ClawGalleryClient {
 	async syncVisual(signal?: AbortSignal): Promise<ClawGalleryVdrResult> {
 		const args = ["vdr", "sync"];
 		if (this.options.vdrBackend !== undefined) args.push("--backend", this.options.vdrBackend);
-		const result = await this.run(args, signal);
+		const result = await this.run(args, signal, this.options.timeoutMs);
 		if (!result.ok) return failure(result);
 		const parsed = parseObject(result.stdout);
 		const processed =
@@ -84,7 +84,7 @@ export class ClawGalleryClient {
 		const args = ["search", "--json", "--mode", mode];
 		if (options?.topK !== undefined) args.push("--limit", String(options.topK));
 		args.push(query);
-		const result = await this.run(args, options?.signal);
+		const result = await this.run(args, options?.signal, this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 		if (!result.ok) return failure(result);
 		const parsed = parseJsonLines(result.stdout);
 		const rows = Array.isArray(parsed)
@@ -116,15 +116,17 @@ export class ClawGalleryClient {
 		return { ...ok({ hits }, result), hits };
 	}
 
-	private run(args: readonly string[], signal?: AbortSignal): Promise<ProcessResult> {
-		const env: NodeJS.ProcessEnv = {};
-		for (const key of SAFE_ENV) if (process.env[key] !== undefined) env[key] = process.env[key];
-		for (const [key, value] of Object.entries(this.options.env ?? {})) {
-			if (value === undefined) delete env[key];
-			else if (key === "CLAWGALLERY_PYTHON" || key.startsWith("CLAWGALLERY_")) env[key] = value;
-		}
-		if (this.options.configDir !== undefined) env.CLAWGALLERY_CONFIG_DIR = this.options.configDir;
-		return spawnCli(this.options.binaryPath ?? DEFAULT_BINARY, args, env, this.options, signal);
+	private run(
+		args: readonly string[],
+		signal: AbortSignal | undefined,
+		timeoutMs: number | undefined,
+	): Promise<ProcessResult> {
+		const env = buildControlledEnv({
+			configuredEnv: this.options.env,
+			allowedPrefixes: ["CLAWGALLERY_"],
+		});
+		if (this.options.configDir !== undefined) setEnvEntry(env, "CLAWGALLERY_CONFIG_DIR", this.options.configDir);
+		return spawnCli(this.options.binaryPath ?? DEFAULT_BINARY, args, env, this.options, signal, timeoutMs);
 	}
 }
 
@@ -141,12 +143,14 @@ function spawnCli(
 	args: readonly string[],
 	env: NodeJS.ProcessEnv,
 	options: ClawGalleryOptions,
-	signal?: AbortSignal,
+	signal: AbortSignal | undefined,
+	timeoutMs: number | undefined,
 ): Promise<ProcessResult> {
 	return new Promise((resolve) => {
-		const portable = portableSpawnCommand(binary, args);
+		const portable = portableSpawnCommand(binary, args, process.platform, env);
 		const child = spawn(portable.command, [...portable.args], {
 			env,
+			...(portable.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
 			detached: process.platform !== "win32",
 			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
@@ -160,7 +164,7 @@ function spawnCli(
 		const finish = (code: number | null): void => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timeout);
+			if (timeout !== undefined) clearTimeout(timeout);
 			clearTimeout(pipeGuard);
 			signal?.removeEventListener("abort", abort);
 			resolve({
@@ -171,10 +175,13 @@ function spawnCli(
 				reason: reason ?? (code === 0 ? undefined : "nonzero-exit"),
 			});
 		};
-		const timeout = setTimeout(() => {
-			reason = "timeout";
-			terminateProcessTree(child, "SIGKILL");
-		}, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+		const timeout =
+			timeoutMs !== undefined && timeoutMs > 0
+				? setTimeout(() => {
+						reason = "timeout";
+						terminateProcessTree(child, "SIGKILL");
+					}, timeoutMs)
+				: undefined;
 		const abort = (): void => {
 			reason ??= "aborted";
 			terminateProcessTree(child, "SIGKILL");
@@ -200,7 +207,7 @@ function spawnCli(
 		child.on("error", (error: NodeJS.ErrnoException) => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timeout);
+			if (timeout !== undefined) clearTimeout(timeout);
 			clearTimeout(pipeGuard);
 			signal?.removeEventListener("abort", abort);
 			resolve({

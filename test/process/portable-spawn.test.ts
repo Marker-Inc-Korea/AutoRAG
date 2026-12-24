@@ -98,21 +98,52 @@ describe("portableSpawnCommand", () => {
 		});
 	});
 
-	it.each([".exe", ".EXE", ".com", ".bat", ".cmd"])(
-		"skips shebang inspection for Windows native %s executables",
-		(ext) => {
-			const root = mkdtempSync(join(tmpdir(), "autorag-portable-spawn-"));
-			tempDirs.push(root);
-			const binary = join(root, `tool${ext}`);
-			// Even if the bytes start with a shebang, native Windows executable extensions must never be rewritten.
-			writeFileSync(binary, "#!/usr/bin/env node\n", "utf8");
+	it.each([".exe", ".EXE", ".com"])("skips shebang inspection for Windows native %s executables", (ext) => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-portable-spawn-"));
+		tempDirs.push(root);
+		const binary = join(root, `tool${ext}`);
+		writeFileSync(binary, "#!/usr/bin/env node\n", "utf8");
 
-			expect(portableSpawnCommand(binary, ["arg"], "win32")).toEqual({
-				command: binary,
-				args: ["arg"],
-			});
-		},
-	);
+		expect(portableSpawnCommand(binary, ["arg"], "win32")).toEqual({
+			command: binary,
+			args: ["arg"],
+		});
+	});
+
+	it.each([".bat", ".cmd", ".CMD"])("wraps Windows %s batch scripts with ComSpec /d /s /c", (ext) => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-portable-spawn-"));
+		tempDirs.push(root);
+		const script = join(root, `tool${ext}`);
+		writeFileSync(script, "@echo off\r\necho ok\r\n", "utf8");
+
+		const wrapped = portableSpawnCommand(script, ["hello world", "a&b"], "win32", {
+			comspec: "C:\\Windows\\System32\\cmd.exe",
+		});
+		expect(wrapped.command).toBe("C:\\Windows\\System32\\cmd.exe");
+		expect(wrapped.args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
+		expect(wrapped.args[3]).toContain('^"hello^ world^"');
+		expect(wrapped.args[3]).toContain('^"a^&b^"');
+		expect(wrapped.windowsVerbatimArguments).toBe(true);
+	});
+
+	it("resolves bare command names against env PATH and PATHEXT on win32", () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-portable-spawn-"));
+		tempDirs.push(root);
+		const cmdShim = join(root, "mytool.cmd");
+		const exeBin = join(root, "nativebin.exe");
+		writeFileSync(cmdShim, "@echo off\r\n", "utf8");
+		writeFileSync(exeBin, "MZ", "utf8");
+
+		const env = { Path: root, PATHEXT: ".COM;.EXE;.BAT;.CMD", ComSpec: "C:\\Windows\\System32\\cmd.exe" };
+		const fromCmd = portableSpawnCommand("mytool", ["--json"], "win32", env);
+		expect(fromCmd.command).toBe("C:\\Windows\\System32\\cmd.exe");
+		expect(fromCmd.args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
+		expect(fromCmd.args[3]).toContain("mytool.cmd");
+		expect(fromCmd.windowsVerbatimArguments).toBe(true);
+
+		const fromExe = portableSpawnCommand("nativebin", ["--version"], "win32", env);
+		expect(fromExe).toEqual({ command: exeBin, args: ["--version"] });
+	});
 
 	it("leaves extensionless binary executables unchanged on Windows", () => {
 		const root = mkdtempSync(join(tmpdir(), "autorag-portable-spawn-"));

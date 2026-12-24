@@ -196,7 +196,8 @@ function mapSearchHit(hit: WombatSearchHit, mode: WombatSearchMode | "grep"): Re
 
 function matchesPastChatScope(scope: string | undefined): boolean {
 	if (scope === undefined || scope.trim().length === 0) return true;
-	const normalized = scope.trim().replace(/\\/gu, "/").replace(/\/+$/u, "");
+	let normalized = scope.trim().replaceAll("\\", "/");
+	while (normalized.endsWith("/")) normalized = normalized.slice(0, -1);
 	return normalized === PAST_CHATS_SOURCE_PREFIX || normalized.startsWith(`${PAST_CHATS_SOURCE_PREFIX}/`);
 }
 
