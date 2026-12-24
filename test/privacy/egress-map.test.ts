@@ -28,6 +28,7 @@ const EGRESS_MAP: Readonly<Record<string, EgressClass>> = {
 	"datasource/connector-skill.ts": "inbound",
 	"datasource/connector.ts": "inbound",
 	"datasource/http.ts": "inbound",
+	"datasource/skills/apple-notes/connector.ts": "inbound",
 	"datasource/skills/github-gist/connector.ts": "inbound",
 	"datasource/skills/github/connector.ts": "inbound",
 	"datasource/skills/nogon/client.ts": "local-service",
