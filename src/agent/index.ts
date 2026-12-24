@@ -1,6 +1,5 @@
 export type { AutoRAGAgentOptions, AutoRefreshOptions } from "./agent.ts";
 export { AutoRAGAgent } from "./agent.ts";
-export type { Revision, RevisionOp } from "./answer-revision.ts";
 export {
 	CONVERT_FILES_TOOL_NAME,
 	type ConvertFilesDetails,
@@ -44,6 +43,21 @@ export {
 	type ScanDuplicateDocumentsDetails,
 	type ScanDuplicateDocumentsProvider,
 } from "./dupey-tool.ts";
+export {
+	cleanExcerptSnippet,
+	type EvidenceBoardActionKind,
+	type EvidenceBoardActiveAction,
+	type EvidenceBoardCandidate,
+	type EvidenceBoardSnapshot,
+	type EvidenceBoardStage,
+	EvidenceBoardTracker,
+	type EvidenceBoardTrackerOptions,
+	type EvidenceCandidateActivity,
+	type EvidenceVersionRelation,
+	type LightFindBoardHit,
+	normalizeEvidenceCandidateId,
+	type ReadingFocusUpdate,
+} from "./evidence-board.ts";
 export {
 	createGenerateImageTool,
 	GENERATE_IMAGE_TOOL_NAME,

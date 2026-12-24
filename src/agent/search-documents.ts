@@ -1,7 +1,7 @@
 import { normalizeSessionEvidenceRef, type RetrievalMemory, type SessionEvidenceRef } from "../memory/memory.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
-import type { Revision } from "./answer-revision.ts";
 import { assertResultsMappingOneToOne, formatCitationList, stripUnresolvedCitations } from "./citations.ts";
+import type { EvidenceBoardCandidate, EvidenceBoardSnapshot, ReadingFocusUpdate } from "./evidence-board.ts";
 import type { ImageGenerationProgressEvent } from "./image-generation-tool.ts";
 import type { AutoRAGMappingEntry, AutoRAGResultsDetails } from "./results.ts";
 
@@ -175,6 +175,7 @@ export interface SearchDocumentsResponse {
 	 * fallback path (missing final emit); absent or empty otherwise.
 	 */
 	readonly retrievalTrace?: readonly SearchDocumentRetrievalTraceEntry[];
+	readonly boardSummary?: readonly EvidenceBoardCandidate[];
 }
 
 /** Cap and shape retrieval results for the run trace (additive tool details). */
@@ -202,28 +203,18 @@ export type SearchDocumentsStreamEvent =
 			readonly event: ImageGenerationProgressEvent;
 	  }
 	| {
-			/**
-			 * Immediate first answer from the minimal-thinking fast phase. Always
-			 * yielded before `complete` when the two-phase flow produced one; the
-			 * `complete` event's response remains the verified final answer.
-			 */
-			readonly type: "preliminary";
-			readonly response: SearchDocumentsResponse;
+			readonly type: "evidence-board";
+			readonly sessionId: string;
+			readonly board: EvidenceBoardSnapshot;
 	  }
 	| {
-			/**
-			 * The verification phase corrected the preliminary answer the caller already holds. Yielded once per
-			 * correction, after `preliminary` and before `complete`. `revision.original` is the claim as the
-			 * caller read it in the preliminary answer; citations use the `[n]` numbers of `response.results`.
-			 * The `complete` event's answer is the preliminary answer with every revision applied.
-			 */
-			readonly type: "revision";
-			readonly revision: Revision;
+			readonly type: "reading-focus";
+			readonly sessionId: string;
+			readonly focus: ReadingFocusUpdate;
 	  }
 	| {
 			readonly type: "complete";
 			readonly response: SearchDocumentsResponse;
-			readonly confirmedPreliminary?: boolean;
 	  };
 
 function confidenceFrom(score: number): number {
@@ -283,29 +274,6 @@ function toSearchResults(
 		...(result.confidence !== undefined ? { confidence: confidenceFrom(result.confidence) } : {}),
 		source: sourceByNumber.get(result.number),
 	}));
-}
-
-/**
- * Build the preliminary (fast-phase) search response. Unlike
- * {@link recordStructuredResultsSession} this NEVER touches memory — the final
- * response owns that.
- */
-export function createPreliminarySearchDocumentsResponse(
-	sessionId: string,
-	query: string,
-	details: AutoRAGResultsDetails,
-	diagnostics: readonly SearchDocumentDiagnostic[] = [],
-): SearchDocumentsResponse {
-	const sourceByNumber = new Map(details.mapping.map((entry) => [entry.number, entry.source]));
-	return {
-		sessionId,
-		query,
-		results: toSearchResults(details, sourceByNumber),
-		answer: details.answer,
-		searched: details.results.length,
-		warnings: [],
-		diagnostics: [...diagnostics],
-	};
 }
 
 export function createEmptySearchDocumentsResponse(

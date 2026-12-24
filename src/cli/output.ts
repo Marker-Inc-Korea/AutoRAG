@@ -1,6 +1,6 @@
 import type { AutoRAGRefreshResult, AutoRAGRefreshStatus } from "../agent/agent.ts";
-import type { Revision } from "../agent/answer-revision.ts";
 import { DecisionModelUnavailableError } from "../agent/decision-model-check.ts";
+import type { EvidenceBoardSnapshot } from "../agent/evidence-board.ts";
 import type { SearchDocumentsResponse } from "../agent/search-documents.ts";
 import type { MemorySchema } from "../memory/memory.ts";
 import { describeLocation } from "../retrieval/chunk-location.ts";
@@ -13,10 +13,7 @@ export interface RenderOptions {
 	hint?: SearchHealthHint;
 }
 
-export interface SearchRenderOptions extends RenderOptions {
-	readonly verificationNote?: string;
-	readonly revisions?: readonly Revision[];
-}
+export interface SearchRenderOptions extends RenderOptions {}
 
 function diagnosticProjection(d: {
 	readonly code: string;
@@ -225,7 +222,7 @@ function measuredLocations(result: SearchDocumentsResponse["results"][number]): 
 	return locations;
 }
 
-function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean, opts?: SearchRenderOptions) {
+function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean) {
 	const results = resp.results.map((r) => {
 		const base: Record<string, unknown> = {
 			number: r.number,
@@ -253,12 +250,6 @@ function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean, opts?: Se
 		answer: resp.answer,
 		results,
 	};
-	if (opts?.verificationNote !== undefined && opts.verificationNote.trim() !== "") {
-		envelope.verificationNote = opts.verificationNote;
-	}
-	if (opts?.revisions !== undefined && opts.revisions.length > 0) {
-		envelope.revisions = opts.revisions;
-	}
 	if (debug) {
 		envelope.sessionId = resp.sessionId;
 		envelope.query = resp.query;
@@ -270,12 +261,8 @@ function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean, opts?: Se
 	return envelope;
 }
 
-function renderSearchHuman(resp: SearchDocumentsResponse, debug: boolean, opts?: SearchRenderOptions): string {
+function renderSearchHuman(resp: SearchDocumentsResponse, debug: boolean): string {
 	const lines: string[] = [];
-	if (opts?.verificationNote !== undefined && opts.verificationNote.trim() !== "") {
-		lines.push(`verified: ${opts.verificationNote}`);
-		lines.push("");
-	}
 	if (resp.answer) {
 		lines.push(resp.answer);
 	}
@@ -315,27 +302,21 @@ function renderSearchHuman(resp: SearchDocumentsResponse, debug: boolean, opts?:
 
 export function renderSearch(resp: SearchDocumentsResponse, opts: SearchRenderOptions): string {
 	if (opts.json) {
-		return JSON.stringify(searchEnvelope(resp, opts.debug ?? false, opts), null, 2);
+		return JSON.stringify(searchEnvelope(resp, opts.debug ?? false), null, 2);
 	}
-	return renderSearchHuman(resp, opts.debug ?? false, opts);
+	return renderSearchHuman(resp, opts.debug ?? false);
 }
 
-export function renderPreliminary(resp: SearchDocumentsResponse, opts: RenderOptions): string {
+export function renderEvidenceBoard(board: EvidenceBoardSnapshot, opts: RenderOptions): string | undefined {
 	if (opts.json) {
-		return JSON.stringify({ type: "preliminary", response: searchEnvelope(resp, opts.debug ?? false) }, null, 2);
+		return JSON.stringify({ type: "evidence-board", board });
 	}
-	return `fast answer (still verifying):\n${renderSearchHuman(resp, opts.debug ?? false)}`;
-}
-
-export function renderRevision(revision: Revision, opts: RenderOptions): string {
-	if (opts.json) return JSON.stringify({ type: "revision", revision }, null, 2);
-	const subject = revision.claimId === undefined ? "" : ` ${revision.claimId}`;
-	if (revision.op === "confirm") return `Checked${subject} — ${revision.reason}`;
-	const headline = { replace: "Corrected", retract: "Retracted", add: "Added" }[revision.op];
-	const lines = [`${headline}${subject} — ${revision.reason}`];
-	if (revision.original !== undefined) lines.push(...revision.original.split("\n").map((line) => `− ${line}`));
-	if (revision.replacement !== undefined) lines.push(...revision.replacement.split("\n").map((line) => `+ ${line}`));
-	return lines.join("\n");
+	if (board.stage !== "reranking" || board.candidates.length === 0) return undefined;
+	const top = board.candidates
+		.slice(0, 4)
+		.map((candidate) => `#${candidate.rank} ${candidate.title}`)
+		.join(" · ");
+	return `candidates (${board.totalScanned}): ${top}`;
 }
 
 function renderMemoryHuman(schema: MemorySchema, debug: boolean): string {

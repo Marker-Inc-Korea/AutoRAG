@@ -11,11 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
 import { EvidenceLedger } from "../../src/agent/evidence-ledger.ts";
 import { createParsedMirrorToolsExtension } from "../../src/agent/parsed-mirror-tools.ts";
-import {
-	DECOMPOSE_QUESTION_ID,
-	FOLLOW_UP_QUESTION_ID,
-	QUERY_ROUTE_QUESTION_ID,
-} from "../../src/agent/query-routing.ts";
+import { DECOMPOSE_QUESTION_ID, QUERY_ROUTE_QUESTION_ID } from "../../src/agent/query-routing.ts";
 import { buildSystemPrompt } from "../../src/agent/system-prompt.ts";
 import {
 	extractVideoFrames,
@@ -378,7 +374,6 @@ describe.skipIf(!haveFfmpeg)("AutoRAGAgent session reading a video range", () =>
 					confidence: 0.8,
 				},
 				[DECOMPOSE_QUESTION_ID]: { answer: 0.1 },
-				[FOLLOW_UP_QUESTION_ID]: { answer: 0.1 },
 			}),
 		);
 		const agent = new AutoRAGAgent({

@@ -72,7 +72,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 			"scan_duplicate_documents",
 			"inspect_document_versions",
 		]);
-		const utilGroup = pick(["web_search", "web_fetch", "jev", "ask_user", "revise_answer"]);
+		const utilGroup = pick(["web_search", "web_fetch", "jev", "ask_user"]);
 		const opsGroup = pick(["manage_automations", "manage_ltr", "manage_indexing", "manage_wombat"]);
 		const messagingGroup = pick(["send_message"]);
 		const known = new Set([
