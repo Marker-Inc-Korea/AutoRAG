@@ -22,7 +22,12 @@ export {
 	exportHtMemTrainingData,
 	HTMEM_EXPORT_SCHEMA_VERSION,
 } from "./export.ts";
-export { HTMEM_DOC_METADATA_FILE, inspectMinSyncLanceDb, loadHtMemDocMetadata } from "./lancedb.ts";
+export {
+	HTMEM_DOC_METADATA_FILE,
+	inspectMinSyncLanceDb,
+	loadHtMemDocMetadata,
+	normalizeHtMemBackboneId,
+} from "./lancedb.ts";
 export {
 	applyHtMemPatch,
 	type CheckVectorDbPrereqOptions,
