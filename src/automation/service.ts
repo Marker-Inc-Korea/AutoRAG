@@ -18,6 +18,7 @@ export interface AutomationServiceSpec {
 	readonly home: string;
 	readonly pathEnv: string;
 	readonly configPath?: string;
+	readonly windowsUserId?: string;
 }
 
 export interface AutomationServiceDescriptor {
@@ -212,16 +213,46 @@ export function renderSystemdUnit(spec: AutomationServiceSpec): string {
 	].join("\n");
 }
 
+export function parseWindowsWhoamiSid(stdout: string): string | undefined {
+	const match = /"(S-1-[0-9-]+)"/u.exec(stdout);
+	return match?.[1];
+}
+
+async function resolveWindowsUserId(exec: ServiceCommandExec): Promise<string | undefined> {
+	const sidRes = await exec("whoami", ["/user", "/fo", "csv", "/nh"]);
+	if (sidRes.code === 0) {
+		const sid = parseWindowsWhoamiSid(sidRes.stdout);
+		if (sid !== undefined) return sid;
+	}
+	const nameRes = await exec("whoami", []);
+	const name = nameRes.code === 0 ? nameRes.stdout.trim() : "";
+	return name.length > 0 ? name : undefined;
+}
+
 export function renderWindowsTaskXml(spec: AutomationServiceSpec): string {
 	const args = `${winArgQuote(`--env-file=${spec.envFilePath}`)} ${winArgQuote(spec.cliEntry)} automate daemon`;
+	const userId = spec.windowsUserId?.trim();
+	const hasUserId = userId !== undefined && userId.length > 0;
 	return [
 		'<?xml version="1.0" encoding="UTF-16"?>',
 		'<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
 		"\t<Triggers>",
 		"\t\t<LogonTrigger>",
 		"\t\t\t<Enabled>true</Enabled>",
+		...(hasUserId ? [`\t\t\t<UserId>${xmlEscape(userId)}</UserId>`] : []),
 		"\t\t</LogonTrigger>",
 		"\t</Triggers>",
+		...(hasUserId
+			? [
+					"\t<Principals>",
+					'\t\t<Principal id="Author">',
+					`\t\t\t<UserId>${xmlEscape(userId)}</UserId>`,
+					"\t\t\t<LogonType>InteractiveToken</LogonType>",
+					"\t\t\t<RunLevel>LeastPrivilege</RunLevel>",
+					"\t\t</Principal>",
+					"\t</Principals>",
+				]
+			: []),
 		"\t<Settings>",
 		"\t\t<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
 		"\t\t<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
@@ -292,6 +323,7 @@ export async function installAutomationService(
 	];
 	writeFileSync(desc.envFilePath, `${envLines.join("\n")}\n`, "utf8");
 
+	const windowsUserId = desc.platform === "win32" ? await resolveWindowsUserId(exec) : undefined;
 	const spec: AutomationServiceSpec = {
 		id: desc.id,
 		nodePath,
@@ -301,6 +333,7 @@ export async function installAutomationService(
 		home,
 		pathEnv,
 		...(configPath ? { configPath: resolve(configPath) } : {}),
+		...(windowsUserId !== undefined ? { windowsUserId } : {}),
 	};
 
 	if (desc.platform === "darwin") {

@@ -346,6 +346,25 @@ describe("MinSyncStageSession transport", () => {
 		});
 	});
 
+	it("surfaces child stderr instead of bare EPIPE when the binary exits before reading stdin", async () => {
+		const binary = join(root, "glibc-mismatch.mjs");
+		writeFileSync(
+			binary,
+			`#!/usr/bin/env node
+process.stderr.write("./minsync: /lib/x86_64-linux-gnu/libm.so.6: version 'GLIBC_2.43' not found (required by ./minsync)\\n");
+process.exit(127);
+`,
+			{ mode: 0o755 },
+		);
+
+		await withSession(binary, async (session) => {
+			const failure = await rejection(session.verifyProtocol());
+			expect(failure).toMatchObject({ code: "eof" });
+			expect(failure.message).toContain("GLIBC_2.43");
+			expect(failure.stderr).toContain("GLIBC_2.43");
+		});
+	});
+
 	it("refuses a build that does not answer the capability handshake", async () => {
 		const binary = join(root, "old.mjs");
 		writeStub(binary, {

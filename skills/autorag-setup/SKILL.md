@@ -474,7 +474,7 @@ setup. Configure datasources directly in trusted config, wizard-style:
    skipped.
 
 Datasource skills belong in trusted config. Builtin
-template names are `kakao`, `imessage`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
+template names are `kakao`, `imessage`, `apple-notes`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
 `clawgallery`, `notion`, `github`, `github-gist`,
 `mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, and `wombat`. Config keys may be connection
 aliases with `"type": "<template>"`. Unknown names are skipped with an
@@ -487,12 +487,14 @@ aliases with `"type": "<template>"`. Unknown names are skipped with an
     "github": { "connector": { "repos": ["owner/repo"], "tokenEnv": "GITHUB_TOKEN" } },
     "github-gist": { "connector": { "tokenEnv": "GITHUB_TOKEN" } },
     "mailcrawl": { "instanceId": "personal", "connector": { "account": "personal", "mailbox": "INBOX", "binaryPath": "mailcrawl" } },
-    "wombat": { "connector": { "binaryPath": "wombat", "agents": ["codex", "claude-code"] } },
+    "wombat": { "connector": { "binaryPath": "wombat", "agents": ["codex", "claude-code"], "includeSubagents": false } },
     "obsidian": { "connector": { "vaultPath": "/path/to/vault" } },
     "rss": { "connector": { "feeds": [{ "url": "https://example.com/feed.xml" }] } }
   }
 }
 ```
+
+For `wombat`, prefer the `manage_wombat` tool to inspect detected coding agents and update tracked `agents`, custom `sources`, `includeSubagents`, or `includeEphemeral`. Supported agent ids: `codex`, `claude-code`, `opencode`, `pi`, `omp`, `hermes`, `aside`, `kiro`, `droid`, `goose`, `vibe`, `aider`, `codebuddy`, `iflow`, `continue`, `copilot`, `crush`, `qwen`, `kilo`, `gemini`. Leave `agents` unset to track every installed agent.
 
 Tokens are environment-variable names, not raw secrets. CLI-backed connectors
 keep authentication in their external tool configuration.

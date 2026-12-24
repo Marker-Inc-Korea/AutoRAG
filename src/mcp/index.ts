@@ -4,23 +4,11 @@ import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { AutoRAGAgent, type AutoRAGAgentOptions } from "../agent/agent.ts";
-import {
-	buildAgentOptions,
-	resolveAgentModel,
-	resolveConfig,
-	resolveQueryDecompositionModel,
-	resolveSllmDecisionModel,
-} from "../cli/config.ts";
+import type { AutoRAGAgentOptions } from "../agent/agent.ts";
+import { enforceSupportedRuntime } from "../cli/runtime-check.ts";
 import { resolveAutoRAGHome } from "../config/home.ts";
-import { createAutoRAGLite } from "../core.ts";
-import { setSecretRedactionSurface } from "../privacy/index.ts";
-import { requestLinkCode, resolveRelayConfig, startRelay } from "../relay/runtime.ts";
-import { startMcpHttpServer } from "./http.ts";
-import { type PreflightResult, runPreflight } from "./preflight.ts";
-import { configSignature, createReloadingLite } from "./reloading-lite.ts";
-import { type AutoRAGMcpAskHandler, createAutoRAGMcpServer } from "./server.ts";
+import type { PreflightResult } from "./preflight.ts";
+import type { AutoRAGMcpAskHandler } from "./server.ts";
 
 function parseBoolean(value: string | undefined, fallback = false): boolean {
 	if (value === undefined) return fallback;
@@ -85,6 +73,16 @@ export function createMcpAskHandler(
 ): AutoRAGMcpAskHandler {
 	return async (request) => {
 		const env = options.env ?? process.env;
+		const [
+			{ AutoRAGAgent },
+			{
+				buildAgentOptions,
+				resolveAgentModel,
+				resolveConfig,
+				resolveQueryDecompositionModel,
+				resolveSllmDecisionModel,
+			},
+		] = await Promise.all([import("../agent/agent.ts"), import("../cli/config.ts")]);
 		const config = resolveConfig({ flags: {}, env });
 		const resolvedModel = await resolveAgentModel(config, { env });
 		const decompositionModel = await resolveQueryDecompositionModel(config, { env });
@@ -174,12 +172,17 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 	}
 	if (values.check !== undefined) {
 		if (values.http === true) throw new Error("--check inspects a running server; do not combine it with --http.");
+		const { runPreflight } = await import("./preflight.ts");
 		const result = await runPreflight(values.check, { token: existingOwnerToken(process.env) });
 		process.stdout.write(values.json === true ? `${JSON.stringify(result, null, 2)}\n` : renderPreflight(result));
 		if (!result.ok) process.exitCode = 1;
 		return;
 	}
 	if (values.json === true) throw new Error("--json only applies with --check.");
+	const [{ setSecretRedactionSurface }, { requestLinkCode, resolveRelayConfig, startRelay }] = await Promise.all([
+		import("../privacy/index.ts"),
+		import("../relay/runtime.ts"),
+	]);
 	setSecretRedactionSurface("mcp");
 	const relayConfig = resolveRelayConfig(values, process.env);
 	if (values["relay-link-code"] === true) {
@@ -201,6 +204,10 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 	const enableAgent = values.agent === true || parseBoolean(process.env.AUTORAG_MCP_AGENT);
 	const ask = enableAgent ? createMcpAskHandler({ env: process.env, readOnly }) : undefined;
 	const code = values.code === true || parseBoolean(process.env.AUTORAG_MCP_CODE);
+	const [{ createAutoRAGLite }, { configSignature, createReloadingLite }] = await Promise.all([
+		import("../core.ts"),
+		import("./reloading-lite.ts"),
+	]);
 	const lite = createReloadingLite({
 		create: () => createAutoRAGLite({ env: process.env, readOnly }),
 		signature: () => configSignature(process.env),
@@ -218,6 +225,10 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 		);
 	};
 	if (values.http !== true) {
+		const [{ StdioServerTransport }, { createAutoRAGMcpServer }] = await Promise.all([
+			import("@modelcontextprotocol/server/stdio"),
+			import("./server.ts"),
+		]);
 		const server = createAutoRAGMcpServer(lite, { readOnly, tools, ask, code });
 		await server.connect(new StdioServerTransport());
 		await connectRelay();
@@ -232,6 +243,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 			? "autorag-mcp: owner token from AUTORAG_MCP_TOKEN\n"
 			: `autorag-mcp: owner token stored at ${owner.file}\n`,
 	);
+	const { startMcpHttpServer } = await import("./http.ts");
 	const http = await startMcpHttpServer({
 		lite,
 		host: values.host,
@@ -254,8 +266,10 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 }
 
 if (isInvokedDirectly()) {
-	main().catch((error: unknown) => {
-		process.stderr.write(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
-		process.exitCode = 1;
-	});
+	enforceSupportedRuntime()
+		.then((handled) => (handled ? undefined : main()))
+		.catch((error: unknown) => {
+			process.stderr.write(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
+			process.exitCode = 1;
+		});
 }

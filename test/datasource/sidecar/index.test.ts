@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CRAWLER_DESCRIPTORS } from "../../../src/datasource/sidecar/descriptors.ts";
-import { CrawlerSidecar } from "../../../src/datasource/sidecar/index.ts";
+import { CrawlerSidecar, toReadOnlySqliteAttachUri } from "../../../src/datasource/sidecar/index.ts";
 import type { Embedder } from "../../../src/embedding/embedder.ts";
 
 let root: string;
@@ -783,5 +783,45 @@ describe("CrawlerSidecar kakao descriptor", () => {
 		const hybrid = await sidecar.searchHybrid("deploy ship", 5);
 		expect(hybrid[0]?.key).toBe("chunk_1");
 		sidecar.close();
+	});
+});
+
+describe("CrawlerSidecar Windows URI and Slack descriptor", () => {
+	it("formats Windows UNC, extended-length, and drive paths into SQLite read-only URIs", () => {
+		expect(toReadOnlySqliteAttachUri("\\\\fileserver\\share\\team\\discrawl.db")).toBe(
+			"file:////fileserver/share/team/discrawl.db?mode=ro",
+		);
+		expect(toReadOnlySqliteAttachUri("\\\\?\\UNC\\fileserver\\share\\my dir\\db#1.sqlite")).toBe(
+			"file:////fileserver/share/my%20dir/db%231.sqlite?mode=ro",
+		);
+		expect(toReadOnlySqliteAttachUri("\\\\?\\C:\\Users\\Alice\\AppData\\Local\\discrawl\\discrawl.db")).toBe(
+			"file:///C:/Users/Alice/AppData/Local/discrawl/discrawl.db?mode=ro",
+		);
+		expect(toReadOnlySqliteAttachUri("C:\\Users\\Alice Smith\\db#1.sqlite")).toBe(
+			"file:///C:/Users/Alice%20Smith/db%231.sqlite?mode=ro",
+		);
+		expect(toReadOnlySqliteAttachUri("/tmp/my dir/discrawl.db")).toBe("file:///tmp/my%20dir/discrawl.db?mode=ro");
+	});
+
+	it("does not attach Discord thread expansion to the Slack descriptor", () => {
+		expect(CRAWLER_DESCRIPTORS.slack.resolveChannelFilter).toBeUndefined();
+		expect(CRAWLER_DESCRIPTORS.discord.resolveChannelFilter).toBeTypeOf("function");
+
+		seedSlack([
+			{ channel: "C1", ts: "1.000001", text: "release in eng" },
+			{ channel: "C2", ts: "2.000001", text: "release in random" },
+		]);
+		const sidecar = new CrawlerSidecar({
+			descriptor: CRAWLER_DESCRIPTORS.slack,
+			crawlerDbPath: crawlerDb,
+			sidecarDbPath: sidecarDb,
+			workspaceId: "T1",
+			channelIds: ["C1"],
+		});
+		try {
+			expect(sidecar.searchLexical("release", 5).map((hit) => hit.key)).toEqual(["C1|1.000001"]);
+		} finally {
+			sidecar.close();
+		}
 	});
 });

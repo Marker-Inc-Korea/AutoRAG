@@ -66,4 +66,19 @@ describe("createPathExclusionMatcher", () => {
 	it("excludes nothing when given no entries", () => {
 		expect(createPathExclusionMatcher([], "linux")("/anything")).toBe(false);
 	});
+
+	it("excludes a path whose Unicode normalization form differs from the configured exclusion", () => {
+		const isExcluded = createPathExclusionMatcher(["/srv/자료/비공개".normalize("NFC")], "darwin");
+
+		expect(isExcluded("/srv/자료/비공개/계약서.pdf".normalize("NFD"))).toBe(true);
+		expect(isExcluded("/srv/자료/비공개".normalize("NFD"))).toBe(true);
+		expect(isExcluded("/srv/자료/공개/계약서.pdf".normalize("NFD"))).toBe(false);
+	});
+
+	it("matches a glob exclusion across Unicode normalization forms", () => {
+		const isExcluded = createPathExclusionMatcher(["**/비공개/**".normalize("NFD")], "darwin");
+
+		expect(isExcluded("/srv/자료/비공개/계약서.pdf".normalize("NFC"))).toBe(true);
+		expect(isExcluded("/srv/자료/공개/계약서.pdf".normalize("NFC"))).toBe(false);
+	});
 });

@@ -378,6 +378,31 @@ describe("AutoRAG pi coding-agent host", () => {
 		}
 	});
 
+	it("activates powershell instead of bash when builtinToolNames targets Windows without bash", async () => {
+		const registration = registerFauxProvider({
+			api: `faux-win-${Date.now()}`,
+			models: [{ id: "pi-host-win-test" }],
+		});
+		registration.setResponses([fauxAssistantMessage("ok")]);
+		try {
+			const hosted = await createAutoRAGPiSession({
+				cwd: root,
+				agentDir: join(root, "agent"),
+				sessionDir: join(root, "sessions"),
+				model: registration.getModel(),
+				getSystemPrompt: () => "AutoRAG system prompt",
+				customTools: [customTool()],
+				builtinToolNames: ["read", "powershell", "edit", "write", "grep", "find", "ls"],
+			});
+			const active = hosted.session.getActiveToolNames();
+			expect(active).toContain("powershell");
+			expect(active).not.toContain("bash");
+			hosted.session.dispose();
+		} finally {
+			registration.unregister();
+		}
+	});
+
 	it("creates a persistent interactive pi runtime", async () => {
 		const registration = registerFauxProvider({
 			api: `faux-runtime-${Date.now()}`,

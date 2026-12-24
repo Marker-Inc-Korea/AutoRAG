@@ -322,7 +322,10 @@ describe("setup orchestration", () => {
 			const darwin = await names("darwin");
 			expect(darwin).toContain("kakao");
 			expect(darwin).toContain("imessage");
-			expect(await names("linux")).toEqual(darwin.filter((name) => name !== "kakao" && name !== "imessage"));
+			expect(darwin).toContain("apple-notes");
+			expect(await names("linux")).toEqual(
+				darwin.filter((name) => name !== "kakao" && name !== "imessage" && name !== "apple-notes"),
+			);
 		});
 
 		it("reports configured kakao or imessage connections as unsupported instead of probing them", async () => {
@@ -588,6 +591,31 @@ describe("discord native store probe", () => {
 		const candidates = await discordCandidates({ USERPROFILE: "/win-home" });
 		expect(candidates).toContain(join("/win-home", "Library", "Application Support", "discrawl", "discrawl.db"));
 		expect(candidates).toContain(join("/win-home", ".discrawl", "discrawl.db"));
+	});
+
+	it("includes LOCALAPPDATA discrawl archive on win32", async () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-setup-discrawl-win32-"));
+		roots.push(root);
+		const configPath = join(root, "config.json");
+		writeFileSync(configPath, JSON.stringify({ workspacePath: root, datasources: { discord: {} } }));
+		const localAppData = "C:\\Users\\Alice\\AppData\\Local";
+		const seen: string[] = [];
+		await runSetup({
+			configPath,
+			workspacePath: root,
+			deps: {
+				platform: "win32",
+				env: { PATH: "/bin", USERPROFILE: "C:\\Users\\Alice", localappdata: localAppData },
+				executable: (name) => (name === "discrawl" ? "/bin/discrawl.exe" : undefined),
+				pathExists: (path) => {
+					seen.push(path);
+					return false;
+				},
+				acquireLock: fakeLock,
+				embedder: fakeEmbedder({ alive: false, backend: "none", detail: "offline" }),
+			},
+		});
+		expect(seen).toContain(join(localAppData, "discrawl", "discrawl.db"));
 	});
 
 	it("ignores a relative XDG_DATA_HOME", async () => {

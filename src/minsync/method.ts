@@ -456,6 +456,12 @@ export class MinSyncHybridMethod extends MinSyncVectorMethod {
 		return this.ownedChannels;
 	}
 
+	async peekBm25(query: string, topK = 5, signal?: AbortSignal): Promise<RetrievalResult[]> {
+		const bm25Method = this.bm25Only ? this : this.resolveChannels().bm25;
+		if (bm25Method === undefined || !bm25Method.isReady()) return [];
+		return bm25Method.retrieve(query, { topK, ...(signal !== undefined ? { signal } : {}) });
+	}
+
 	override async retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]> {
 		if (options.forRerank !== true) {
 			return super.retrieve(query, options);

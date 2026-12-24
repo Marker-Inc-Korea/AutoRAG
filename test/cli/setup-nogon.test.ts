@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { runSetup, type SetupDeps } from "../../src/cli/setup.ts";
+import { defaultNogonConfigPath, systemNogonDeps } from "../../src/datasource/skills/nogon/setup.ts";
 import type { EmbedderEndpoint, ManagedEmbedder } from "../../src/embedding/embedder.ts";
 import { QWEN3_QUERY_PREFIX } from "../../src/embedding/prefixes.ts";
 
@@ -390,5 +391,15 @@ describe("setup: Nogon shares the global embedding model", () => {
 		const before = readFileSync(hisSterOf(f), "utf8");
 		await runSetup({ configPath: f.configPath, workspacePath: f.root, deps: deps(f) });
 		expect(readFileSync(hisSterOf(f), "utf8")).toBe(before);
+	});
+
+	it("wires brew restart only on darwin and resolves USERPROFILE in defaultNogonConfigPath", () => {
+		expect(systemNogonDeps({}, "/usr/local/bin/nogon", "darwin").restart).toBeTypeOf("function");
+		expect(systemNogonDeps({}, "C:\\bin\\nogon.exe", "win32").restart).toBeUndefined();
+		expect(systemNogonDeps({}, "/usr/bin/nogon", "linux").restart).toBeUndefined();
+
+		const home = "/win-home";
+		const expected = join(home, ".config", "nogon", "config.yml");
+		expect(defaultNogonConfigPath({ USERPROFILE: home }, (path) => path === expected, "win32")).toBe(expected);
 	});
 });

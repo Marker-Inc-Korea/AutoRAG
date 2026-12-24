@@ -155,8 +155,16 @@ export {
 } from "./skills/telecrawl/index.ts";
 export { WacrawlClient, type WacrawlOptions, WacrawlSkill, type WacrawlSkillOptions } from "./skills/wacrawl/index.ts";
 export {
+	defaultWombatAgentCandidatePaths,
+	detectLocalWombatAgents,
+	normalizeWombatAgentId,
+	validateWombatAgents,
+	WOMBAT_AGENT_SPECS,
+	WOMBAT_AGENTS,
 	WOMBAT_MODES,
+	type WombatAgentSpec,
 	WombatClient,
+	type WombatDetectedAgent,
 	type WombatFailure,
 	type WombatFailureReason,
 	WombatMethod,
@@ -167,6 +175,7 @@ export {
 	WombatSkill,
 	type WombatSkillOptions,
 	type WombatSyncResult,
+	wombatMirrorDir,
 } from "./skills/wombat/index.ts";
 export type {
 	DatasourceDiagnostic,

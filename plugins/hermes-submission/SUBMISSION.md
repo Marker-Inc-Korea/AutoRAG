@@ -65,7 +65,7 @@ Discord staying keyword-only because discrawl's own config has embeddings off.
 ## Before opening the catalog PR
 
 1. Finder readiness repair #2144 and credential-isolation release #2146 are merged on `main`.
-   The plugin pins `@autorag/librarian@2.13.12`.
+   The plugin pins `@autorag/librarian@2.18.0`.
 2. `catalog/autorag.yaml` pins `40ef977a1262fb1090b2be04556739994eb29225`, the merged release commit.
    The current upstream pinned-source validator cloned that exact commit and passed all gates;
    structural validation and the installed plugin's `doctor --ci` passed too.
@@ -82,7 +82,7 @@ Discord staying keyword-only because discrawl's own config has embeddings off.
 > Portable Agent Plugins v1 package (`plugin.json` + `mcp.json` + four skills + a Desktop search pane). Source:
 > `Marker-Inc-Korea/AutoRAG` `plugins/hermes` (submitted by maintainer/major contributor `vkehfdl1`, rule 5).
 >
-> - Surfaces used: stdio MCP server (`@autorag/librarian@2.13.12`, pinned), skills, and a Hermes Desktop pane with a small
+> - Surfaces used: stdio MCP server (`@autorag/librarian@2.18.0`, pinned), skills, and a Hermes Desktop pane with a small
 >   backend router (`dashboard/plugin_api.py`). No hooks, no middleware, no core overrides. Three skills bundle a
 >   standard-library Python helper that the agent runs only when the user asks (macOS, Linux, and Windows): `setup` (a read-only
 >   folder inventory: lists and stats files, never opens or writes them), `automate` (writes an AutoRAG automation rule and
