@@ -162,6 +162,7 @@ export interface HtMemTrainOptions {
 		| "random";
 	readonly loraTopLayers?: number;
 	readonly valGateMinGain?: number;
+	readonly saturationValThreshold?: number;
 	readonly coldOnly?: boolean;
 	readonly timeoutMs?: number;
 	readonly signal?: AbortSignal;

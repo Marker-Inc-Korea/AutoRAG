@@ -24,7 +24,9 @@ import {
 	HtMemRetrievalMethod,
 	inspectHtMemBundle,
 	inspectMinSyncLanceDb,
+	normalizeHtMemBackboneId,
 	searchHtMemBundle,
+	trainHtMemBundle,
 	validateHtMemBundle,
 } from "../../src/htmem/index.ts";
 import { RankingLogStore, rankingLogPath } from "../../src/memory/ranking-log.ts";
@@ -634,5 +636,42 @@ describe("htmem CLI argument parsing and end-to-end dispatch", () => {
 		]);
 		expect(badStrategy.code).toBe(2);
 		expect(badStrategy.err).not.toContain("Unknown flag");
+	});
+
+	it("normalizes native MinSync backbone prefixes and defaults train device to auto", async () => {
+		expect(normalizeHtMemBackboneId("native:google/embeddinggemma-2")).toBe("google/embeddinggemma-2");
+		expect(normalizeHtMemBackboneId("native-multimodal:google/embeddinggemma-2")).toBe("google/embeddinggemma-2");
+		expect(normalizeHtMemBackboneId("BAAI/bge-small-en-v1.5")).toBe("BAAI/bge-small-en-v1.5");
+
+		const minSyncDir = join(workspacePath, ".autorag", "minsync", ".minsync");
+		mkdirSync(join(minSyncDir, "store", "documents.lance"), { recursive: true });
+		writeFileSync(
+			join(minSyncDir, "autorag-embedding-identity.json"),
+			JSON.stringify({ model: "native:google/embeddinggemma-2", dimension: 768 }),
+			"utf8",
+		);
+		const info = inspectMinSyncLanceDb(workspacePath);
+		expect(info.ok).toBe(true);
+		expect(info.modelId).toBe("google/embeddinggemma-2");
+
+		const customBundle = join(root, "eg2-auto.htmem");
+		const capturedArgsPath = join(root, "eg2-args.txt");
+		const mockPython = createMockPythonTrainer(root, capturedArgsPath);
+		const res = await trainHtMemBundle({
+			workspacePath,
+			bundlePath: customBundle,
+			pythonPath: mockPython,
+			backbone: "native-multimodal:google/embeddinggemma-2",
+			saturationValThreshold: 0.95,
+			coldOnly: true,
+		});
+		expect(res.ok).toBe(true);
+		const forwarded = readFileSync(capturedArgsPath, "utf8").trim().split("\n");
+		const devIdx = forwarded.indexOf("--device");
+		expect(forwarded[devIdx + 1]).toBe("auto");
+		const bbIdx = forwarded.indexOf("--backbone");
+		expect(forwarded[bbIdx + 1]).toBe("google/embeddinggemma-2");
+		const satIdx = forwarded.indexOf("--saturation-val-threshold");
+		expect(forwarded[satIdx + 1]).toBe("0.95");
 	});
 });

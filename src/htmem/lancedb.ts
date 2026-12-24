@@ -12,6 +12,16 @@ interface CachedMetadata {
 
 const metadataCache = new Map<string, CachedMetadata>();
 
+export function normalizeHtMemBackboneId(modelId: string): string {
+	const trimmed = modelId.trim();
+	for (const prefix of ["native-multimodal:", "native:"]) {
+		if (trimmed.startsWith(prefix)) {
+			return trimmed.slice(prefix.length).trim();
+		}
+	}
+	return trimmed;
+}
+
 export function inspectMinSyncLanceDb(workspacePath: string): HtMemLanceDbInfo {
 	const minSyncRoot = join(workspacePath, MINSYNC_SUBDIR);
 	const minSyncDir = join(minSyncRoot, ".minsync");
@@ -38,7 +48,7 @@ export function inspectMinSyncLanceDb(workspacePath: string): HtMemLanceDbInfo {
 		try {
 			const parsed = JSON.parse(readFileSync(identityPath, "utf8")) as Record<string, unknown>;
 			if (typeof parsed.model === "string" && parsed.model.trim().length > 0) {
-				modelId = parsed.model.trim();
+				modelId = normalizeHtMemBackboneId(parsed.model);
 			}
 			if (typeof parsed.dimension === "number" && Number.isFinite(parsed.dimension)) {
 				dimension = parsed.dimension;
