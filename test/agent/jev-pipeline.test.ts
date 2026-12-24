@@ -273,13 +273,14 @@ async function startRerankServer() {
 }
 
 /** MinSync stand-in that records every query and the peak number of retrievals in flight at once. */
-function recordingMinSync() {
+function recordingMinSync(queryEmbedderModel?: string) {
 	const queries: string[] = [];
 	const stats = { inFlight: 0, maxInFlight: 0 };
 	return {
 		queries,
 		stats,
 		method: {
+			...(queryEmbedderModel === undefined ? {} : { queryEmbedderModel: () => queryEmbedderModel }),
 			isReady: () => true,
 			isBinaryMissing: () => false,
 			retrieve: async (query: string, _options: RetrievalOptions): Promise<RetrievalResult[]> => {
@@ -409,6 +410,8 @@ describe("Jev query pipeline before the fast answer", () => {
 		expect(complete.response.answer).toBe("Paris is the capital of France.");
 		expect(complete.response.results).toEqual([]);
 		expect(complete.response.diagnostics?.some((diagnostic) => diagnostic.code === "no-final-answer")).toBe(false);
+		const { searchProgress } = agent as unknown as { searchProgress: SearchProgressTracker };
+		expect(searchProgress.snapshot().steps.find((step) => step.id === "extra")?.model).toBe("faux-model");
 	});
 
 	it("decomposes a local question with the configured model and searches every sub-query in parallel", async () => {
@@ -1558,6 +1561,83 @@ describe("Jev query pipeline before the fast answer", () => {
 		expect(complete?.type === "complete" && complete.response.answer).toBe(
 			"Verified: Mina Park approved the Q3 budget.",
 		);
+	});
+
+	it("names the answer, reranker, and dense embedder models on their progress steps", async () => {
+		const rerankServer = await startRerankServer();
+		try {
+			const model = fauxModel(fastAnswer("Fast: approvers found."), finalAnswer("Verified approvers."));
+			const agent = agentWith({
+				model,
+				jev: { backend: jevRouting("local", 0.1, 0.8) },
+				rerank: rerankServer.rerank,
+				minSync: {
+					autoInstall: false,
+					embedder: { id: "native:Qwen/Qwen3-Embedding-0.6B" },
+					sparse: { id: "none" },
+				},
+			});
+			injectMinSync(agent, recordingMinSync("Qwen/Qwen3-Embedding-0.6B").method);
+
+			await agent.searchDocuments("who approved the Q3 budget?");
+
+			const { searchProgress } = agent as unknown as { searchProgress: SearchProgressTracker };
+			const steps = searchProgress.snapshot().steps;
+			expect(steps.find((step) => step.id === "fast")?.model).toBe("faux-model");
+			expect(steps.find((step) => step.id === "verify")?.model).toBe("faux-model");
+			expect(steps.find((step) => step.id === "rerank")?.model).toBe("test-rerank");
+			expect(steps.find((step) => step.id === "minsync")?.model).toBe("Qwen/Qwen3-Embedding-0.6B");
+			expect(steps.find((step) => step.id === "route")).not.toHaveProperty("model");
+		} finally {
+			rerankServer.close();
+		}
+	});
+
+	it("names the configured query decomposition model on the decompose progress step", async () => {
+		const registration = registerFauxProvider({
+			api: `faux-${randomUUID()}`,
+			models: [{ id: "decompose-model" }],
+		});
+		registration.setResponses([
+			fauxAssistantMessage('{"queries": ["Q3 budget approver", "Q4 budget approver"]}', { stopReason: "stop" }),
+		]);
+		registrations.push(registration);
+		const model = fauxModel(fastAnswer("Fast: approvers found."), finalAnswer("Verified approvers."));
+		const agent = agentWith({
+			model,
+			jev: { backend: jevRouting("local", 0.9) },
+			queryDecomposition: { model: registration.getModel() },
+		});
+		injectMinSync(agent, recordingMinSync().method);
+
+		await agent.searchDocuments("Who approved the Q3 and Q4 budgets?");
+
+		const { searchProgress } = agent as unknown as { searchProgress: SearchProgressTracker };
+		const step = searchProgress.snapshot().steps.find((entry) => entry.id === "decompose");
+		expect(step).toMatchObject({ model: "decompose-model", status: "done", detail: "2 queries" });
+	});
+
+	it("uses the session model id on the decompose step when no decomposition model is configured", async () => {
+		const registration = registerFauxProvider({
+			api: `faux-${randomUUID()}`,
+			models: [{ id: "session-model" }],
+		});
+		registration.setResponses([
+			fauxAssistantMessage('{"queries": ["release date"]}', { stopReason: "stop" }),
+			fastAnswer("Fast."),
+			finalAnswer("Verified."),
+		]);
+		registrations.push(registration);
+		const agent = agentWith({
+			model: registration.getModel(),
+			jev: { backend: jevRouting("local", 0.9) },
+		});
+		injectMinSync(agent, recordingMinSync().method);
+
+		await agent.searchDocuments("when is the release?");
+
+		const { searchProgress } = agent as unknown as { searchProgress: SearchProgressTracker };
+		expect(searchProgress.snapshot().steps.find((entry) => entry.id === "decompose")?.model).toBe("session-model");
 	});
 
 	describe("follow-up check and citation relevance run concurrently", () => {

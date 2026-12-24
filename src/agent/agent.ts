@@ -3132,7 +3132,13 @@ export class AutoRAGAgent {
 				try {
 					if (conversational) {
 						setThinking(this.finalThinkingLevel);
-						await this.searchProgress.step("answer", "Answering", () => promptWithStopTracking(trimmedQuery));
+						await this.searchProgress.step(
+							"answer",
+							"Answering",
+							() => promptWithStopTracking(trimmedQuery),
+							undefined,
+							resolved.model.id,
+						);
 						while (
 							!this.interactive.userAborted &&
 							!planAbort.signal.aborted &&
@@ -3152,6 +3158,7 @@ export class AutoRAGAgent {
 								setThinking,
 								false,
 								lastTurnStopReason,
+								resolved.model.id,
 							);
 						}
 						if (turnText !== undefined) captured = await this.deriveAnswer(turnText);
@@ -3219,6 +3226,7 @@ export class AutoRAGAgent {
 								id: "organize",
 								label: "Organizing files and folders",
 								prompt: this.buildOrganizePrompt(trimmedQuery, plan.organizeSkill),
+								model: resolved.model.id,
 							},
 							transcript,
 						);
@@ -3256,6 +3264,7 @@ export class AutoRAGAgent {
 								id: "extra",
 								label: "Carrying out the request",
 								prompt: this.buildExtraPrompt(trimmedQuery, extraLocalSection),
+								model: resolved.model.id,
 							},
 							transcript,
 						);
@@ -3319,8 +3328,12 @@ export class AutoRAGAgent {
 						);
 						this.activeFastPhaseState = fastState;
 						try {
-							await this.searchProgress.step("fast", "Drafting a first answer", () =>
-								activeSession.prompt(this.buildParallelFastAnswerPrompt(trimmedQuery, options)),
+							await this.searchProgress.step(
+								"fast",
+								"Drafting a first answer",
+								() => activeSession.prompt(this.buildParallelFastAnswerPrompt(trimmedQuery, options)),
+								undefined,
+								resolved.model.id,
 							);
 						} finally {
 							this.activeFastPhaseState = undefined;
@@ -3343,8 +3356,12 @@ export class AutoRAGAgent {
 							plan.web,
 						);
 						if (stopped()) return;
-						await this.searchProgress.step("fast", "Drafting a first answer", () =>
-							activeSession.prompt(this.buildFastAnswerPrompt(trimmedQuery, options, baseline)),
+						await this.searchProgress.step(
+							"fast",
+							"Drafting a first answer",
+							() => activeSession.prompt(this.buildFastAnswerPrompt(trimmedQuery, options, baseline)),
+							undefined,
+							resolved.model.id,
 						);
 						if (stopped()) return;
 						fastText = finalAnswerText(transcript());
@@ -3397,17 +3414,22 @@ export class AutoRAGAgent {
 					// The model gets its own first answer verbatim, with the [eN] ids it
 					// wrote: the caller's copy was renumbered to [n], and the prompt tells
 					// the model its [eN] ids are still valid.
-					await this.searchProgress.step("verify", "Verifying the answer against the sources", () =>
-						promptWithStopTracking(
-							this.buildRefinementPrompt(
-								trimmedQuery,
-								options,
-								fastText,
-								fastAnswerDelivered,
-								this.interactive.steers,
-								uninjectedBaseline,
+					await this.searchProgress.step(
+						"verify",
+						"Verifying the answer against the sources",
+						() =>
+							promptWithStopTracking(
+								this.buildRefinementPrompt(
+									trimmedQuery,
+									options,
+									fastText,
+									fastAnswerDelivered,
+									this.interactive.steers,
+									uninjectedBaseline,
+								),
 							),
-						),
+						undefined,
+						resolved.model.id,
 					);
 					while (!stopped() && !planAbort.signal.aborted && this.interactive.queuedSteers.length > 0) {
 						await promptWithStopTracking(
@@ -3426,6 +3448,7 @@ export class AutoRAGAgent {
 							setThinking,
 							fastAnswerDelivered,
 							lastTurnStopReason,
+							resolved.model.id,
 						);
 					}
 					const revisions = this.revisionSession;
@@ -4018,6 +4041,7 @@ export class AutoRAGAgent {
 					"Splitting the question into search queries",
 					() => decomposeQuery(createModelDecompositionCompleter(target, signal), query),
 					(list) => `${list.length} ${list.length === 1 ? "query" : "queries"}`,
+					target.model.id,
 				)
 				.then(
 					(list): { readonly queries: readonly string[] } => ({ queries: list }),
@@ -4310,6 +4334,7 @@ export class AutoRAGAgent {
 				"Ranking the candidates",
 				() => this.rerankPrefetchPool(query, minSyncResults, datasourceResults, webResults, signal),
 				(ranked) => (ranked === undefined ? undefined : `${ranked.length} kept`),
+				this.reranker?.describe().model,
 			);
 		} catch (error) {
 			rerankFailed = true;
@@ -4488,10 +4513,17 @@ export class AutoRAGAgent {
 		if (bm25 !== undefined) {
 			channels.push({ id: "minsync-bm25", channel: "bm25", label: "MinSync BM25 search", method: bm25 });
 		}
+		const denseEmbedderModel =
+			typeof this.minSyncMethod.queryEmbedderModel === "function"
+				? this.minSyncMethod.queryEmbedderModel()
+				: undefined;
 		return retrieveMinSyncChannelUnion(channels, searchQuery, {
 			retrievalOptions: options,
 			track: (entry, run) =>
-				this.searchProgress.track(entry.id, entry.label, run, { count: (found) => found.length }),
+				this.searchProgress.track(entry.id, entry.label, run, {
+					count: (found) => found.length,
+					...(entry.id === "minsync" && denseEmbedderModel !== undefined ? { model: denseEmbedderModel } : {}),
+				}),
 			onChannelFailure: ({ entry, error }) => {
 				const kind = entry.id === "minsync" ? "dense" : entry.id === "minsync-sparse" ? "SPLADE" : "BM25";
 				this.routingDiagnostics.push({
@@ -4746,7 +4778,12 @@ export class AutoRAGAgent {
 	private async runActionTurn(
 		session: AutoRAGSearchSession,
 		signal: AbortSignal,
-		step: { readonly id: string; readonly label: string; readonly prompt: string },
+		step: {
+			readonly id: string;
+			readonly label: string;
+			readonly prompt: string;
+			readonly model?: string;
+		},
 		transcript: () => readonly AgentMessage[],
 	): Promise<string | undefined> {
 		// pi's bash tool refuses to run from a missing cwd, and the request may
@@ -4759,10 +4796,16 @@ export class AutoRAGAgent {
 			}
 		});
 		try {
-			await this.searchProgress.step(step.id, step.label, () => {
-				lastTurnStopReason = undefined;
-				return session.prompt(step.prompt);
-			});
+			await this.searchProgress.step(
+				step.id,
+				step.label,
+				() => {
+					lastTurnStopReason = undefined;
+					return session.prompt(step.prompt);
+				},
+				undefined,
+				step.model,
+			);
 			while (!this.interactive.userAborted && !signal.aborted && this.interactive.queuedSteers.length > 0) {
 				lastTurnStopReason = undefined;
 				await session.prompt(buildSteerContinuationPrompt(this.interactive.steers));
@@ -4782,6 +4825,7 @@ export class AutoRAGAgent {
 			(level) => session.piSession?.setThinkingLevel(level),
 			false,
 			lastTurnStopReason,
+			step.model,
 		);
 	}
 
@@ -4793,6 +4837,7 @@ export class AutoRAGAgent {
 		setThinking: (level: AutoRAGThinkingLevel) => void,
 		fastAnswerDelivered: boolean,
 		observedStopReason?: string,
+		model?: string,
 	): Promise<string | undefined> {
 		if (stopped() || signal.aborted) return undefined;
 		const stopReason = observedStopReason ?? lastAssistantStopReason(transcript());
@@ -4804,8 +4849,12 @@ export class AutoRAGAgent {
 			const prompt = fastAnswerDelivered
 				? "Your previous turn hit the output token limit before finishing. Write your concise final answer now as plain text with inline [eN] citations using the verified evidence already gathered; do not call tools or re-derive from scratch."
 				: "Your previous turn hit the output token limit before finishing. Write your complete, concise final answer now as plain text with inline [eN] citations using the evidence and calculations already gathered; do not call tools or re-derive from scratch.";
-			await this.searchProgress.step("recover", "Finalizing answer after output limit", () =>
-				session.prompt(prompt),
+			await this.searchProgress.step(
+				"recover",
+				"Finalizing answer after output limit",
+				() => session.prompt(prompt),
+				undefined,
+				model,
 			);
 		} finally {
 			if (previousTools !== undefined) session.piSession?.setActiveToolsByName(previousTools);
