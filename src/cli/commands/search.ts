@@ -238,6 +238,7 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 	if (deps.agentFactory && deps.modelResolver === undefined) {
 		agent = deps.agentFactory({
 			...buildAgentOptions(config),
+			hostContext: { surface: "cli" },
 			...(thinking !== undefined ? { thinking } : {}),
 			...sendApproval(deps),
 		});
@@ -257,6 +258,7 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 		const baseOptions = buildAgentOptions(config);
 		const agentOptions: AutoRAGAgentOptions = {
 			...baseOptions,
+			hostContext: { surface: "cli" },
 			model: resolvedModel.model,
 			...(resolvedModel.apiKey !== undefined ? { apiKey: resolvedModel.apiKey } : {}),
 			...(resolvedModel.providerApiKeys !== undefined ? { providerApiKeys: resolvedModel.providerApiKeys } : {}),

@@ -281,6 +281,12 @@ import {
 import type { AutoRAGResultsDetails } from "./results.ts";
 import { createReviseAnswerTool, REVISE_ANSWER_PROMPT_RULE, REVISE_ANSWER_TOOL_NAME } from "./revise-answer-tool.ts";
 import { createRouteModeControls, DEFAULT_ROUTE_MODE, type RouteMode, RouteModeController } from "./route-mode.ts";
+import {
+	createInspectRuntimeStateTool,
+	INSPECT_RUNTIME_STATE_TOOL_NAME,
+	type RuntimeStateSnapshot,
+} from "./runtime-status-tool.ts";
+import { type HostContext, resolveHostAppName } from "./runtime-surface.ts";
 import { createSearchAllDocumentsTool, SEARCH_ALL_DOCUMENTS_TOOL_NAME } from "./search-all-tool.ts";
 import {
 	createEmptySearchDocumentsResponse,
@@ -910,6 +916,11 @@ export interface AutoRAGAgentOptions {
 	 * tools, and reports what it changed as its final message.
 	 */
 	selfConfig?: SelfConfigOptions;
+	hostContext?: HostContext;
+	hostStateProvider?: () =>
+		| Promise<Readonly<Record<string, unknown>> | undefined>
+		| Readonly<Record<string, unknown>>
+		| undefined;
 	/**
 	 * Override for the packaged `organize` skill file that the Jev `organize`
 	 * branch loads into its turn; defaults to the packaged skill. Present for a
@@ -1248,6 +1259,8 @@ export class AutoRAGAgent {
 	private readonly routeModeControls: ExtensionFactory;
 	/** Self-configuration, enabled only on a local session. */
 	private readonly selfConfig: SelfConfigOptions | undefined;
+	private readonly hostContext: HostContext | undefined;
+	private readonly hostStateProvider: AutoRAGAgentOptions["hostStateProvider"];
 	/** Override for the packaged organize skill the `organize` branch loads; undefined keeps the packaged one. */
 	private readonly organizeSkillPath: string | undefined;
 	private readonly queryDecompositionModel: DecompositionModel | undefined;
@@ -1714,6 +1727,8 @@ export class AutoRAGAgent {
 		this.jevJudge = this.decisionModels.judge;
 		this.jevExtension = createJevExtension(this.jevJudge);
 		this.selfConfig = options.selfConfig;
+		this.hostContext = options.hostContext;
+		this.hostStateProvider = options.hostStateProvider;
 		this.organizeSkillPath = options.organizeSkillPath;
 		this.permissions = options.permissionController ?? new PermissionController(options.permissionMode ?? "full");
 		this.subagents = normalizeSubagents(options.subagents);
@@ -1816,9 +1831,51 @@ export class AutoRAGAgent {
 
 		// Reserved AutoRAG tool names the agent always owns. Caller tools with
 		// these names are dropped (reserved wins), never rejected.
+		const inspectRuntimeStateTool = createInspectRuntimeStateTool(async (): Promise<RuntimeStateSnapshot> => {
+			const hostExtra =
+				this.hostStateProvider === undefined ? undefined : await Promise.resolve(this.hostStateProvider());
+			const model = this.boundPiRuntime?.session.model ?? this.configuredModel;
+			const modelLabel = model === undefined ? null : model.provider ? `${model.provider}/${model.id}` : model.id;
+			return {
+				surface: this.hostContext?.surface ?? "sdk",
+				appName: resolveHostAppName(this.hostContext),
+				configPath: this.selfConfig?.configPath ?? null,
+				workspacePath: this.workspaceProjectRoot,
+				model: modelLabel,
+				permissionMode: this.permissions.mode,
+				indexing: {
+					searchPaths: [...this.searchPaths],
+					excludePaths: [...this.userExcludePaths],
+					minSyncConfigured: this.minSyncMethod !== undefined,
+					lightfindEnabled: this.lightfindOptions !== false,
+					dupeyEnabled: this.dupeyOptions !== false,
+				},
+				datasources: {
+					configured: this.datasourceSkills.map((skill) => {
+						const desc = skill.describe();
+						return {
+							id: desc.datasourceId ?? desc.name,
+							type: desc.type ?? desc.name,
+							description: desc.description,
+						};
+					}),
+				},
+				features: {
+					webSearchEnabled: this.webSearchOptions !== undefined,
+					rerankEnabled: this.reranker !== undefined,
+					imageGenerationEnabled: options.imageGeneration !== false,
+					pastChatsMemoryEnabled: this.pastChatsMemory !== undefined,
+					messagingConfigured: options.messaging !== undefined,
+					selfConfigEnabled: this.selfConfig !== undefined,
+				},
+				...(hostExtra !== undefined ? { hostExtra } : {}),
+			};
+		});
+
 		const reservedNames = new Set<string>([
 			...ALL_PI_BUILTIN_TOOL_NAMES,
 			"check_memory",
+			INSPECT_RUNTIME_STATE_TOOL_NAME,
 			SEARCH_PAST_CHATS_TOOL_NAME,
 			READ_PAST_CHAT_TOOL_NAME,
 			...singleDatasourceTools.map((tool) => tool.name),
@@ -1860,6 +1917,7 @@ export class AutoRAGAgent {
 		const orderedTools: AgentTool[] = [
 			...callerTools,
 			checkMemoryTool,
+			inspectRuntimeStateTool,
 			...(searchPastChatsTool !== undefined ? [searchPastChatsTool] : []),
 			...(readPastChatTool !== undefined ? [readPastChatTool] : []),
 			searchMinSyncTool,
@@ -1904,6 +1962,7 @@ export class AutoRAGAgent {
 			modelId: options.model?.id,
 			datasourceSkills: this.datasourceAgentSkills,
 			retrievedContentGuard: false,
+			...(this.hostContext !== undefined ? { hostContext: this.hostContext } : {}),
 		};
 		const systemPrompt = buildSystemPrompt(this.currentSystemPromptConfig());
 
@@ -3184,6 +3243,7 @@ export class AutoRAGAgent {
 								agentDir: this.piAgentDir ?? getAgentDir(),
 								skill: plan.selfConfigSkill,
 								automations: true,
+								...(this.hostContext !== undefined ? { hostContext: this.hostContext } : {}),
 							}),
 						);
 						const report = finalAnswerText(transcript());
