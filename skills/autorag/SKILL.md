@@ -42,10 +42,13 @@ parsed mirrors, `autorag duplicates` scans them via `dupey scan-mirrors` without
 re-parsing source documents; pass `--raw` for a raw directory scan or
 `--images-only` for image duplicate detection. The command and the
 `scan_duplicate_documents` Agent tool are read-only and never delete or move
-source files. Exact means canonical text or byte SHA-256 hash matches;
-near/contains families require human review. Single-parse exact duplicate
-exclusion during refresh is enabled by default and can be disabled with
-`"excludeExactDuplicates": false` in `config.json`.
+source files. In an unindexed workspace, `scan_duplicate_documents` accepts an
+optional `directory` parameter for fast directory-scoped JIT scanning and avoids
+triggering an unrequested global raw scan across all roots. Exact means
+canonical text or byte SHA-256 hash matches; near/contains families require
+human review. Single-parse exact duplicate exclusion during refresh is enabled
+by default and can be disabled with `"excludeExactDuplicates": false` in
+`config.json`.
 
 ### Converting files
 
@@ -152,14 +155,32 @@ file reads remain available.
 
 `status` is model-free and path-opaque. `health` resolves the single model,
 checks credential presence, and normally probes one live completion. If the
-model, authentication, configuration, or indexes are unhealthy, use
-`autorag-setup` rather than guessing private provider details.
+model, authentication, or configuration is unhealthy, use `autorag-setup`
+rather than guessing private provider details.
 
-MinSync should normally be healthy. Answering a question never
-builds or installs it: `autorag refresh` auto-installs MinSync by default and
-builds its index incrementally. If it is missing or stale, run a full
-`autorag refresh` or return to setup rather than silently degrading to
-lexical-only search.
+### Zero-wait search before indexing completes
+
+You do not have to wait for a full `autorag refresh` before using `autorag tui`,
+`autorag search`, or `autorag-mcp`. While local indexing has not run yet or is
+still catching up in the background, the librarian automatically falls back
+without blocking:
+
+- `filename_search` (unified cross-platform file-name search) uses `lightfind`
+  when ready, and immediately falls back to macOS Spotlight (`mdfind`) / Windows
+  Search and a bounded filesystem walk before `lightfind` finishes building.
+- `grep` searches parsed mirrors and unmirrored plain-text source files across
+  configured roots without scanning already-mirrored files twice.
+- `read` parses unindexed binary documents (PDF, DOCX, HWP/HWPX, PPTX, XLSX,
+  EML) on demand and writes the result through to the parsed mirror cache so
+  subsequent reads are instant.
+- `search_all_documents` and `semantic_search_local_docs` surface an explicit
+  unindexed-local status instead of silently returning empty results, guiding
+  the agent to use `filename_search`, `grep`, and on-demand `read`.
+
+Running `autorag refresh` (or `autorag refresh --background-upgrade`) builds
+the full BM25 / SPLADE / dense MinSync index incrementally in the background so
+recall and speed keep improving over time. Answering a question never triggers
+a bulk MinSync build or binary install.
 
 ## Search
 

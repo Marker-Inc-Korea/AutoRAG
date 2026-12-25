@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -18,11 +27,7 @@ import {
 	runMirrorGrep,
 	shouldPreferMirrorForRead,
 } from "../../src/agent/parsed-mirror-tools.ts";
-import {
-	DECOMPOSE_QUESTION_ID,
-	FOLLOW_UP_QUESTION_ID,
-	QUERY_ROUTE_QUESTION_ID,
-} from "../../src/agent/query-routing.ts";
+import { DECOMPOSE_QUESTION_ID, QUERY_ROUTE_QUESTION_ID } from "../../src/agent/query-routing.ts";
 import { buildSystemPrompt } from "../../src/agent/system-prompt.ts";
 import { planSourceRoots, sourceIdentifier } from "../../src/filesystem/source-paths.ts";
 import { minSyncDocumentPath, minSyncWorkspaceRoot } from "../../src/minsync/paths.ts";
@@ -105,6 +110,22 @@ describe("ParsedMirrorMapper", () => {
 		const reverse = mapper.toSourcePath(mirrorPath);
 		expect(reverse?.sourcePath).toBe(resolve(pdf));
 		expect(reverse?.virtualPath).toBe("/docs/contracts/alpha.pdf");
+	});
+
+	it("maps a real path to the mirror of a search path configured through a symlink", () => {
+		const linked = join(root, "linked-docs");
+		symlinkSync(docs, linked, process.platform === "win32" ? "junction" : "dir");
+		const linkedFile = join(linked, "contracts", "gamma.md");
+		writeFileSync(join(docs, "contracts", "gamma.md"), "# Gamma\n");
+		const { mirrorPath } = stageMirror([linked], linkedFile, "# Gamma\n");
+
+		const mapper = createParsedMirrorMapper({ workspaceRoot: workspace, searchPaths: [linked] });
+		const realFile = realpathSync(linkedFile);
+		expect(realFile).not.toBe(linkedFile);
+		const viaReal = mapper.toMirrorFile(realFile);
+		expect(viaReal?.mirrorPath).toBe(mirrorPath);
+		expect(viaReal?.sourcePath).toBe(linkedFile);
+		expect(mapper.toMirrorFile(linkedFile)?.mirrorPath).toBe(mirrorPath);
 	});
 
 	it("maps a directory inside searchPaths to its corresponding mirror directory", () => {
@@ -609,7 +630,6 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 					confidence: 0.8,
 				},
 				[DECOMPOSE_QUESTION_ID]: { answer: 0.1 },
-				[FOLLOW_UP_QUESTION_ID]: { answer: 0.1 },
 			}),
 		);
 
@@ -644,7 +664,7 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 describe("buildSystemPrompt parsed-mirror guidance", () => {
 	it("instructs the agent to actively use parsed-mirror grep and read instead of bash grep", () => {
 		const prompt = buildSystemPrompt({
-			toolNames: ["read", "bash", "grep", "search_all_documents", "lightfind_search"],
+			toolNames: ["read", "bash", "grep", "search_all_documents", "filename_search"],
 		});
 		expect(prompt).toContain("Parsed-mirror `grep` and `read`");
 		expect(prompt).toContain("PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML");

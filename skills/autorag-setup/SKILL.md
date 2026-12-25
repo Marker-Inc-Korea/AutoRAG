@@ -174,10 +174,15 @@ replace the implicit `~/.autorag/config.json`. Legacy cwd
 ### Retrieval defaults
 
 MinSync is enabled by default. Leave it enabled unless the
-user explicitly asks otherwise. Indexing never happens while answering: a
-question only reads indexes that `autorag refresh` (or `autorag watch`) built,
-so run a refresh after setup and whenever documents change. A never-refreshed
-workspace still answers, but without MinSync evidence.
+user explicitly asks otherwise. Bulk indexing never blocks answering: right
+after `autorag init`, `autorag tui`, `autorag search`, and `autorag-mcp` already
+work on unindexed folders via `filename_search` (OS-native Spotlight / Windows
+Search and bounded walk fallback), dual-surface `grep` (parsed mirrors plus
+unmirrored plain text without duplicate scans), and on-demand binary `read`
+(with write-through mirror caching). Run `autorag refresh` (or
+`autorag refresh --background-upgrade`) to build the full MinSync index
+progressively so hybrid retrieval gets faster and higher-recall as indexing
+finishes.
 
 Refresh (never a query) auto-installs the MinSync binary: a verified
 GitHub release into `<workspace>/.autorag/bin` (`minSync.autoInstall` defaults
@@ -476,7 +481,7 @@ setup. Configure datasources directly in trusted config, wizard-style:
 Datasource skills belong in trusted config. Builtin
 template names are `kakao`, `imessage`, `apple-notes`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
 `clawgallery`, `notion`, `github`, `github-gist`,
-`mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, and `wombat`. Config keys may be connection
+`mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, `wombat`, and `bookmarks`. Config keys may be connection
 aliases with `"type": "<template>"`. Unknown names are skipped with an
 `unknown-datasource-skill` warning; they do not fail config resolution.
 `scope` narrows a query to a sub-path as ordinary filtering. Tags are descriptive metadata only, not search filters. MCP `datasourceIds` selects configured connections before retrieval; discover their IDs with `autorag.datasources.list`.
@@ -489,7 +494,8 @@ aliases with `"type": "<template>"`. Unknown names are skipped with an
     "mailcrawl": { "instanceId": "personal", "connector": { "account": "personal", "mailbox": "INBOX", "binaryPath": "mailcrawl" } },
     "wombat": { "connector": { "binaryPath": "wombat", "agents": ["codex", "claude-code"], "includeSubagents": false } },
     "obsidian": { "connector": { "vaultPath": "/path/to/vault" } },
-    "rss": { "connector": { "feeds": [{ "url": "https://example.com/feed.xml" }] } }
+    "rss": { "connector": { "feeds": [{ "url": "https://example.com/feed.xml" }] } },
+    "bookmarks": { "connector": { "browsers": ["chrome", "arc", "brave", "edge"] } }
   }
 }
 ```
@@ -569,13 +575,16 @@ autorag setup --sync-nogon            # writes them, restarts Nogon, re-embeds p
 
 ## Verify and build indexes
 
-Configuration alone is not a successful setup:
+You can start `autorag tui`, `autorag search`, or `autorag-mcp` immediately
+after `autorag init` (unindexed workspaces fall back cleanly to
+`filename_search`, dual-surface `grep`, and on-demand binary `read`). For full
+hybrid BM25 / SPLADE / dense retrieval, build and verify the indexes:
 
 ```bash
 autorag setup --format json
 autorag status --json
 autorag health --json
-autorag refresh --json
+autorag refresh --background-upgrade --json
 autorag search "summarize the collection" --top-k 3 --json --debug
 ```
 

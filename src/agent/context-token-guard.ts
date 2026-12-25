@@ -11,6 +11,7 @@ const RETRIEVAL_TOOL_NAMES: Record<string, true> = {
 	search_all_documents: true,
 	semantic_search_local_docs: true,
 	search_single_datasource_documents: true,
+	filename_search: true,
 	lightfind_search: true,
 };
 

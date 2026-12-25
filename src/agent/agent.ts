@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, watch as fsWatch, mkdirSync, realpathSync, statSync } from "node:fs";
+import { type Dirent, existsSync, watch as fsWatch, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Agent, AgentEvent, AgentMessage, AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Api, ImageContent, Model, TextContent } from "@earendil-works/pi-ai";
@@ -18,13 +18,18 @@ import { mapDatasourceDiagnostics } from "../datasource/diagnostics.ts";
 import { type DatasourceRetryOptions, indexWithRetry } from "../datasource/retry.ts";
 import type { DatasourceIndexResult, DatasourceSkill, SearchFilterSpec } from "../datasource/types.ts";
 import {
+	convertDupeyScanToStoredFamilies,
 	DupeyCliError,
 	type DupeyCliOptions,
+	type DupeyScanFamily,
 	type DupeyScanResult,
+	lookupVersionFamilyInPayload,
 	type RefreshVersionFamiliesResult,
+	readWorkspaceVersionFamilies,
 	refreshWorkspaceVersionFamilies,
 	scanWithDupey,
 	selectExactDuplicateExclusions,
+	type VersionFamilyLookup,
 	WorkspaceVersionFamilyCache,
 } from "../dupey/index.ts";
 import {
@@ -33,7 +38,13 @@ import {
 	type ManagedEmbedder,
 	remoteEmbedderFromMinSync,
 } from "../embedding/index.ts";
-import { type CloudFileProbe, type CloudRoot, cloudScope, defaultCloudProbe } from "../filesystem/cloud-placeholder.ts";
+import {
+	type CloudFileProbe,
+	type CloudRoot,
+	cloudScope,
+	defaultCloudProbe,
+	isPathInside,
+} from "../filesystem/cloud-placeholder.ts";
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
 import { planSourceRoots, virtualRootMatches } from "../filesystem/source-paths.ts";
 import { createFinderTagsClient, type FinderTagsProvider } from "../finder-tags/index.ts";
@@ -96,9 +107,9 @@ import {
 	type MinSyncSyncResult,
 	MinSyncVectorMethod,
 	type MinSyncVectorMethodOptions,
+	minSyncWorkspaceRoot,
 	resolveMinSyncRetrieverPlan,
 } from "../minsync/index.ts";
-import { minSyncWorkspaceRoot } from "../minsync/paths.ts";
 import { MinSyncStageError } from "../minsync/stage.ts";
 import type { FirstBuildSession } from "../minsync/workspace-lock.ts";
 import { cloudFingerprintExclusions, loadCloudFingerprints } from "../mirror/cloud-fingerprints.ts";
@@ -111,6 +122,7 @@ import {
 	refreshReadinessPath,
 	writeParsedRefreshReadiness,
 } from "../mirror/paths.ts";
+import { inspectLocalIndexReadiness } from "../mirror/readiness.ts";
 import {
 	detectMirrorStaleness,
 	isPathExcluded,
@@ -154,19 +166,12 @@ import type {
 import { executeWebSearch } from "../web/search/index.ts";
 import { type ModelNativeSearchAuth, modelNativeAuthFromAgentModel } from "../web/search/model-auth.ts";
 import { citedChunkKey, citedChunks, deriveResultsFromAnswer } from "./answer-citations.ts";
-import {
-	ANSWER_DELIVERABLE_DELTA_RULE,
-	ANSWER_IMAGE_DELTA_RULE,
-	ANSWER_UNCONFIRMED_FAST_RULE,
-} from "./answer-guidelines.ts";
-import { AnswerRevisionSession, type Revision, type RevisionCitations, splitClaims } from "./answer-revision.ts";
 import { ASK_USER_TOOL_NAME, resolveAskUserExtensionPath } from "./ask-user.ts";
 import { type AudioParseAgentOptions, resolveAudioParserOptions } from "./audio-parse-runtime.ts";
 import { createManageAutomationsTool, MANAGE_AUTOMATIONS_TOOL_NAME } from "./automation-tool.ts";
 import { createCitationLinks } from "./citation-links.ts";
 import { CitationNumbers } from "./citation-numbers.ts";
 import { CITATION_RELEVANCE_FLOOR, judgeCitationRelevance } from "./citation-relevance.ts";
-import { answerMarkers } from "./citations.ts";
 import { createCloudReleaseExtension } from "./cloud-release-extension.ts";
 import { ConversationQueries } from "./conversation-queries.ts";
 import {
@@ -193,19 +198,20 @@ import {
 	createScanDuplicateDocumentsTool,
 	SCAN_DUPLICATE_DOCUMENTS_TOOL_NAME,
 	type ScanDuplicateDocumentsDetails,
+	type ScanDuplicateDocumentsOptions,
 } from "./dupey-tool.ts";
 import { createEmbeddingControls } from "./embedding-controls.ts";
+import {
+	type EvidenceBoardCandidate,
+	type EvidenceBoardSnapshot,
+	EvidenceBoardTracker,
+	type ReadingFocusUpdate,
+} from "./evidence-board.ts";
 import { type EvidenceJudgment, type EvidenceJudgmentUnit, judgeEvidence } from "./evidence-judgment.ts";
-import { EvidenceLedger, isRegularFile } from "./evidence-ledger.ts";
+import { EvidenceLedger } from "./evidence-ledger.ts";
 import { EvidenceOriginIndex } from "./evidence-origins.ts";
 import { createEvidencePersistence } from "./evidence-persistence.ts";
 import { probeExtraLocalHints } from "./extra-local-hint.ts";
-import {
-	createFastPhaseParallelExtension,
-	DEFAULT_FAST_GREP_TOOL_CAP,
-	type FastPhaseParallelPrefetchOptions,
-	type FastPhaseParallelState,
-} from "./fast-phase-parallel.ts";
 import {
 	createFinderTagsAssignTool,
 	createFinderTagsListTool,
@@ -256,12 +262,15 @@ import {
 	PI_BUILTIN_TOOL_NAMES,
 } from "./pi-session.ts";
 import { PipelinedSync } from "./pipelined-sync.ts";
+import {
+	createProgressivePrefetchExtension,
+	formatLatePrefetchBlocks,
+	ProgressivePrefetchQueue,
+} from "./progressive-prefetch.ts";
 import { createModelDecompositionCompleter, type DecompositionModel, decomposeQuery } from "./query-decomposition.ts";
 import {
 	type DatasourceCandidate,
 	FALLBACK_QUERY_ROUTE,
-	type FollowUpDecision,
-	needsFollowUp,
 	type PastSearchHint,
 	type QueryRoute,
 	routeQuery,
@@ -280,12 +289,16 @@ import {
 	writeRefreshProgress,
 } from "./refresh-progress.ts";
 import type { AutoRAGMappingEntry, AutoRAGResultsDetails } from "./results.ts";
-import { createReviseAnswerTool, REVISE_ANSWER_PROMPT_RULE, REVISE_ANSWER_TOOL_NAME } from "./revise-answer-tool.ts";
 import { createRouteModeControls, DEFAULT_ROUTE_MODE, type RouteMode, RouteModeController } from "./route-mode.ts";
+import {
+	createInspectRuntimeStateTool,
+	INSPECT_RUNTIME_STATE_TOOL_NAME,
+	type RuntimeStateSnapshot,
+} from "./runtime-status-tool.ts";
+import { type HostContext, resolveHostAppName } from "./runtime-surface.ts";
 import { createSearchAllDocumentsTool, SEARCH_ALL_DOCUMENTS_TOOL_NAME } from "./search-all-tool.ts";
 import {
 	createEmptySearchDocumentsResponse,
-	createPreliminarySearchDocumentsResponse,
 	normalizeEntryEvidenceRefs,
 	recordStructuredResultsSession,
 	type SearchDocumentDiagnostic,
@@ -911,6 +924,11 @@ export interface AutoRAGAgentOptions {
 	 * tools, and reports what it changed as its final message.
 	 */
 	selfConfig?: SelfConfigOptions;
+	hostContext?: HostContext;
+	hostStateProvider?: () =>
+		| Promise<Readonly<Record<string, unknown>> | undefined>
+		| Readonly<Record<string, unknown>>
+		| undefined;
 	/**
 	 * Override for the packaged `organize` skill file that the Jev `organize`
 	 * branch loads into its turn; defaults to the packaged skill. Present for a
@@ -1018,19 +1036,9 @@ export interface AutoRAGAgentOptions {
 	 * In interactive TUI sessions, `Ctrl+P` and `/mode` switch this live.
 	 */
 	routeMode?: RouteMode;
-	/** Share one route-mode controller with a host that switches modes itself. Wins over `routeMode`. */
 	routeModeController?: RouteModeController;
-	/**
-	 * Parallel grep-first fast phase: run parsed-mirror `grep`/`read` concurrently with the
-	 * reranked MinSync + datasource prefetch, inject the reranked baseline as soon as it arrives
-	 * (or once `toolCap` exploration calls are reached), stop further fast-phase tool calls to
-	 * emit the fast answer, and hand off to the Jev follow-up gate + verification phase.
-	 * Default (omitted): automatically enabled whenever parsed mirrors exist in the workspace
-	 * (`<workspace>/.autorag/minsync/files`), falling back to sequential when mirrors have not
-	 * been staged yet. Pass `true` / `{ toolCap }` to force parallel, or `false` to force legacy
-	 * sequential prefetch.
-	 */
-	parallelFastPhase?: FastPhaseParallelPrefetchOptions | boolean;
+	parallelFastPhase?: { readonly toolCap?: number } | boolean;
+	remotePrefetchGraceMs?: number;
 }
 
 /** Post-merge reranking options. Mirrors the CLI `RerankConfig` (secrets via env). */
@@ -1158,16 +1166,12 @@ export class AutoRAGAgent {
 	private readonly citationNumbers = new CitationNumbers();
 	/** Everything the user typed in this conversation; Jev reads it to judge whether a citation relates to what was asked. */
 	private readonly conversationQueries = new ConversationQueries();
-	private preliminaryCallback: ((response: SearchDocumentsResponse) => void) | undefined;
-	/** Receives each correction the verification phase makes to the preliminary answer the caller already holds. */
-	private revisionCallback: ((revision: Revision) => void) | undefined;
+	private evidenceBoardCallback: ((board: EvidenceBoardSnapshot) => void) | undefined;
+	private readingFocusCallback: ((focus: ReadingFocusUpdate) => void) | undefined;
 	private imageGenerationCallback: ((event: ImageGenerationProgressEvent) => void) | undefined;
-	/** The claims of the preliminary answer a caller received, while the verification phase may still correct them. */
-	private revisionSession: AnswerRevisionSession | undefined;
-	private lastConfirmedPreliminary = false;
-	/** Per-phase thinking levels of the two-phase search. */
-	private readonly fastThinkingLevel: AutoRAGThinkingLevel;
+	private activeEvidenceBoard: EvidenceBoardTracker | undefined;
 	private readonly finalThinkingLevel: AutoRAGThinkingLevel;
+	private readonly remotePrefetchGraceMs: number;
 	private autoRefreshTimer: NodeJS.Timeout | undefined;
 	private refreshing = false;
 	private refreshState: RefreshState = {
@@ -1222,12 +1226,8 @@ export class AutoRAGAgent {
 	private readonly cloudRelease: ExtensionFactory;
 	/** pi extension routing `grep` and `read` through parsed markdown mirrors for configured search folders. */
 	private readonly parsedMirrorTools: ExtensionFactory;
-	/** pi extension coordinating parallel grep-first exploration with reranked MinSync baseline injection. */
-	private readonly fastPhaseParallelExtension: ExtensionFactory;
-	/** Explicit caller override: `true` forces parallel even without staged mirrors, `false` forces sequential, `undefined` auto-enables whenever parsed mirrors exist. */
-	private readonly parallelFastPhaseMode: "auto" | "always" | "never";
-	private readonly fastPhaseToolCap: number;
-	private activeFastPhaseState: FastPhaseParallelState | undefined;
+	private readonly progressivePrefetchExtension: ExtensionFactory;
+	private activeProgressivePrefetch: ProgressivePrefetchQueue | undefined;
 	/** Jev and its sLLM fallback: the session check picks which one {@link jevJudge} asks. */
 	private readonly decisionModels: DecisionModels;
 	/** Jev judge shared by the `jev` tool, the query router, the judgments, and the permission gate. */
@@ -1249,6 +1249,8 @@ export class AutoRAGAgent {
 	private readonly routeModeControls: ExtensionFactory;
 	/** Self-configuration, enabled only on a local session. */
 	private readonly selfConfig: SelfConfigOptions | undefined;
+	private readonly hostContext: HostContext | undefined;
+	private readonly hostStateProvider: AutoRAGAgentOptions["hostStateProvider"];
 	/** Override for the packaged organize skill the `organize` branch loads; undefined keeps the packaged one. */
 	private readonly organizeSkillPath: string | undefined;
 	private readonly queryDecompositionModel: DecompositionModel | undefined;
@@ -1320,8 +1322,13 @@ export class AutoRAGAgent {
 		this.configuredModel = options.model;
 		this.discordRemote = options.discordRemote ?? false;
 		this.toolBurstGuard = new ToolBurstGuard(options.toolCallBurstGuard);
-		this.fastThinkingLevel = options.thinking?.fast ?? "minimal";
 		this.finalThinkingLevel = options.thinking?.final ?? "high";
+		this.remotePrefetchGraceMs =
+			typeof options.remotePrefetchGraceMs === "number" &&
+			Number.isFinite(options.remotePrefetchGraceMs) &&
+			options.remotePrefetchGraceMs >= 0
+				? options.remotePrefetchGraceMs
+				: 2_500;
 		this.apiKey = options.apiKey;
 		this.providerApiKeys = options.providerApiKeys;
 		this.piAgentDir = options.piAgentDir;
@@ -1604,6 +1611,13 @@ export class AutoRAGAgent {
 				: createReadPastChatTool(this.pastChatsMemory, this.evidenceLedger);
 
 		const versionBadge = (sourcePath: string): string => this.versionBadgeFor(sourcePath);
+		const localIndexReadiness = () =>
+			this.minSyncMethod instanceof MinSyncVectorMethod
+				? inspectLocalIndexReadiness(
+						this.workspaceProjectRoot,
+						options.minSync?.workspacePath ?? minSyncWorkspaceRoot(this.workspaceProjectRoot),
+					)
+				: "ready";
 		const searchMinSyncTool = createSearchMinSyncDocumentsTool(
 			() => {
 				const baseMethod = this.remoteFilteredRetrievalMethod(this.minSyncMethod);
@@ -1613,21 +1627,27 @@ export class AutoRAGAgent {
 			},
 			(scope) => this.resolveRetrievalScope(scope),
 			this.evidenceLedger,
-			{ recordCut: this.limits.recordCut, versionBadge },
+			{ recordCut: this.limits.recordCut, versionBadge, localIndexReadiness },
 		);
 		const searchAllTool = createSearchAllDocumentsTool(this, this.evidenceLedger, {
 			recordCut: this.limits.recordCut,
 			versionBadge,
+			localIndexReadiness,
 		});
 		const loadDatasourceSkillTool = createLoadDatasourceSkillTool(this);
 		const scanDuplicateDocumentsTool =
-			this.dupeyOptions === false ? undefined : createScanDuplicateDocumentsTool(this);
+			this.dupeyOptions === false
+				? undefined
+				: createScanDuplicateDocumentsTool({
+						scanDuplicateDocuments: (scanOptions) => this.scanDuplicateDocumentsForTool(scanOptions),
+					});
 		const inspectDocumentVersionsTool =
 			this.dupeyOptions === false || this.versionFamilyCache === undefined
 				? undefined
 				: createInspectDocumentVersionsTool({
 						workspaceRoot: this.workspaceProjectRoot,
 						versionFamilyCache: this.versionFamilyCache,
+						scanParentFolderOnDemand: (absPath) => this.inspectParentFolderVersionsOnDemand(absPath),
 					});
 		const convertFilesTool = this.fileeOptions === false ? undefined : createConvertFilesTool(this);
 		const listFileConversionsTool = this.fileeOptions === false ? undefined : createListFileConversionsTool(this);
@@ -1706,21 +1726,19 @@ export class AutoRAGAgent {
 			outboundChannels !== undefined && outboundChannels.size > 0
 				? createSendMessageTool(outboundChannels)
 				: undefined;
-		const reviseAnswerTool = createReviseAnswerTool({
-			session: () => this.revisionSession,
-			announce: (revision) => this.revisionCallback?.(revision),
-			unsupported: (text) => this.unsupportedCitations(text),
-		});
 		this.decisionModels = createDecisionModels({ ...options.jev, agentDir: options.piAgentDir });
 		this.jevJudge = this.decisionModels.judge;
 		this.jevExtension = createJevExtension(this.jevJudge);
 		this.selfConfig = options.selfConfig;
+		this.hostContext = options.hostContext;
+		this.hostStateProvider = options.hostStateProvider;
 		this.organizeSkillPath = options.organizeSkillPath;
 		this.permissions = options.permissionController ?? new PermissionController(options.permissionMode ?? "full");
 		this.subagents = normalizeSubagents(options.subagents);
 		this.subagentExtension = createSubagentExtension(this.subagents);
 		this.permissionGate = createPermissionGate({
 			controller: this.permissions,
+			...(this.hostContext?.surface !== undefined ? { surface: this.hostContext.surface } : {}),
 			mutatingSubagents: mutatingSubagentNames(this.subagents),
 			...(options.approveSend === undefined ? {} : { approveSend: options.approveSend }),
 			...(outboundChannels === undefined
@@ -1750,18 +1768,15 @@ export class AutoRAGAgent {
 			searchPaths: () => this.searchPaths,
 			ledger: this.evidenceLedger,
 			cloudRoots: () => this.cloudRoots(),
+			isCloudPlaceholder:
+				this.cloudProbe === undefined
+					? undefined
+					: async (sourcePath) => (await this.cloudProbe!.datalessAmong([sourcePath])).has(sourcePath),
+			parserOptions: this.parserOptions,
 			datasourceSkills: this.datasourceSkills,
 			versionBadge,
 		});
-		this.parallelFastPhaseMode =
-			options.parallelFastPhase === false ? "never" : options.parallelFastPhase === undefined ? "auto" : "always";
-		const configuredCap =
-			typeof options.parallelFastPhase === "object" ? options.parallelFastPhase.toolCap : undefined;
-		this.fastPhaseToolCap =
-			typeof configuredCap === "number" && Number.isFinite(configuredCap) && configuredCap >= 1
-				? Math.floor(configuredCap)
-				: DEFAULT_FAST_GREP_TOOL_CAP;
-		this.fastPhaseParallelExtension = createFastPhaseParallelExtension(() => this.activeFastPhaseState);
+		this.progressivePrefetchExtension = createProgressivePrefetchExtension(() => this.activeProgressivePrefetch);
 		this.queryDecompositionModel =
 			options.queryDecomposition?.model === undefined
 				? undefined
@@ -1817,9 +1832,51 @@ export class AutoRAGAgent {
 
 		// Reserved AutoRAG tool names the agent always owns. Caller tools with
 		// these names are dropped (reserved wins), never rejected.
+		const inspectRuntimeStateTool = createInspectRuntimeStateTool(async (): Promise<RuntimeStateSnapshot> => {
+			const hostExtra =
+				this.hostStateProvider === undefined ? undefined : await Promise.resolve(this.hostStateProvider());
+			const model = this.boundPiRuntime?.session.model ?? this.configuredModel;
+			const modelLabel = model === undefined ? null : model.provider ? `${model.provider}/${model.id}` : model.id;
+			return {
+				surface: this.hostContext?.surface ?? "sdk",
+				appName: resolveHostAppName(this.hostContext),
+				configPath: this.selfConfig?.configPath ?? null,
+				workspacePath: this.workspaceProjectRoot,
+				model: modelLabel,
+				permissionMode: this.permissions.mode,
+				indexing: {
+					searchPaths: [...this.searchPaths],
+					excludePaths: [...this.userExcludePaths],
+					minSyncConfigured: this.minSyncMethod !== undefined,
+					lightfindEnabled: this.lightfindOptions !== false,
+					dupeyEnabled: this.dupeyOptions !== false,
+				},
+				datasources: {
+					configured: this.datasourceSkills.map((skill) => {
+						const desc = skill.describe();
+						return {
+							id: desc.datasourceId ?? desc.name,
+							type: desc.type ?? desc.name,
+							description: desc.description,
+						};
+					}),
+				},
+				features: {
+					webSearchEnabled: this.webSearchOptions !== undefined,
+					rerankEnabled: this.reranker !== undefined,
+					imageGenerationEnabled: options.imageGeneration !== false,
+					pastChatsMemoryEnabled: this.pastChatsMemory !== undefined,
+					messagingConfigured: options.messaging !== undefined,
+					selfConfigEnabled: this.selfConfig !== undefined,
+				},
+				...(hostExtra !== undefined ? { hostExtra } : {}),
+			};
+		});
+
 		const reservedNames = new Set<string>([
 			...ALL_PI_BUILTIN_TOOL_NAMES,
 			"check_memory",
+			INSPECT_RUNTIME_STATE_TOOL_NAME,
 			SEARCH_PAST_CHATS_TOOL_NAME,
 			READ_PAST_CHAT_TOOL_NAME,
 			...singleDatasourceTools.map((tool) => tool.name),
@@ -1832,7 +1889,6 @@ export class AutoRAGAgent {
 			INSPECT_DOCUMENT_VERSIONS_TOOL_NAME,
 			CONVERT_FILES_TOOL_NAME,
 			LIST_FILE_CONVERSIONS_TOOL_NAME,
-			REVISE_ANSWER_TOOL_NAME,
 			MANAGE_AUTOMATIONS_TOOL_NAME,
 			SEND_MESSAGE_TOOL_NAME,
 			MANAGE_LTR_TOOL_NAME,
@@ -1861,6 +1917,7 @@ export class AutoRAGAgent {
 		const orderedTools: AgentTool[] = [
 			...callerTools,
 			checkMemoryTool,
+			inspectRuntimeStateTool,
 			...(searchPastChatsTool !== undefined ? [searchPastChatsTool] : []),
 			...(readPastChatTool !== undefined ? [readPastChatTool] : []),
 			searchMinSyncTool,
@@ -1874,7 +1931,6 @@ export class AutoRAGAgent {
 			...(inspectDocumentVersionsTool !== undefined ? [inspectDocumentVersionsTool] : []),
 			...(convertFilesTool !== undefined ? [convertFilesTool] : []),
 			...(listFileConversionsTool !== undefined ? [listFileConversionsTool] : []),
-			reviseAnswerTool,
 			manageAutomationsTool,
 			...(sendMessageTool !== undefined ? [sendMessageTool] : []),
 			manageLtrTool,
@@ -1905,6 +1961,7 @@ export class AutoRAGAgent {
 			modelId: options.model?.id,
 			datasourceSkills: this.datasourceAgentSkills,
 			retrievedContentGuard: false,
+			...(this.hostContext !== undefined ? { hostContext: this.hostContext } : {}),
 		};
 		const systemPrompt = buildSystemPrompt(this.currentSystemPromptConfig());
 
@@ -1944,6 +2001,199 @@ export class AutoRAGAgent {
 		if (this.fileeOptions === false) throw new Error("File conversion is disabled.");
 		const filee = await resolveFileeOptions(this.fileeOptions, { env: process.env });
 		return listFileeFormats(from, { ...filee, ...(signal !== undefined ? { signal } : {}) });
+	}
+
+	private isInsideConfiguredSearchPaths(targetPath: string): boolean {
+		const resolvedTarget = resolve(targetPath);
+		let realTarget = resolvedTarget;
+		try {
+			realTarget = realpathSync(resolvedTarget);
+		} catch {}
+		for (const root of this.searchPaths) {
+			const resolvedRoot = resolve(root);
+			if (isPathInside(resolvedTarget, resolvedRoot)) return true;
+			try {
+				const realRoot = realpathSync(resolvedRoot);
+				if (isPathInside(realTarget, realRoot)) return true;
+			} catch {}
+		}
+		return false;
+	}
+
+	private countFilesUpTo(dir: string, limit: number): number {
+		let count = 0;
+		const stack = [dir];
+		const skipDirs = new Set([".autorag", ".git", "node_modules", ".Trash", ".Spotlight-V100"]);
+		while (stack.length > 0) {
+			const current = stack.pop()!;
+			let entries: Dirent[];
+			try {
+				entries = readdirSync(current, { withFileTypes: true });
+			} catch {
+				continue;
+			}
+			for (const entry of entries) {
+				if (entry.isDirectory()) {
+					if (!skipDirs.has(entry.name)) stack.push(join(current, entry.name));
+					continue;
+				}
+				if (entry.isFile()) {
+					count += 1;
+					if (count > limit) return count;
+				}
+			}
+		}
+		return count;
+	}
+
+	private async scanSingleDirectoryWithDupey(
+		targetDir: string,
+		maxFiles = 500,
+	): Promise<{ readonly ok: true; readonly scan: DupeyScanResult } | { readonly ok: false; readonly reason: string }> {
+		if (this.dupeyOptions === false) {
+			return { ok: false, reason: "dupey duplicate scanning is disabled in configuration." };
+		}
+		if (!this.isInsideConfiguredSearchPaths(targetDir)) {
+			return {
+				ok: false,
+				reason: `Target path ${targetDir} is outside configured search roots. Pass a subfolder inside configured search roots.`,
+			};
+		}
+		const cloudRoots = await this.cloudRoots();
+		const scope = cloudScope(targetDir, cloudRoots);
+		if (scope.insideCloudRoot) {
+			return {
+				ok: false,
+				reason: `Target folder ${targetDir} lives inside a cloud/network root and cannot be scanned on demand without downloading placeholders.`,
+			};
+		}
+		if (this.countFilesUpTo(targetDir, maxFiles) > maxFiles) {
+			return {
+				ok: false,
+				reason: `Target folder ${targetDir} contains more than ${maxFiles} files, which exceeds the scoped on-demand limit. Narrow \`path\` to a more specific subfolder, or rely on the background duplicate scan.`,
+			};
+		}
+		const excludeDirs = scope.nestedCloudRoots.map((root) => basename(root.path));
+		const scan = await scanWithDupey(targetDir, {
+			...(this.dupeyOptions || {}),
+			...(excludeDirs.length === 0 ? {} : { excludeDirs }),
+		});
+		return { ok: true, scan };
+	}
+
+	async scanDuplicateDocumentsForTool(
+		options: ScanDuplicateDocumentsOptions = {},
+	): Promise<ScanDuplicateDocumentsDetails> {
+		if (this.dupeyOptions === false) {
+			return { scans: [], familyCount: 0, exactDuplicateCount: 0 };
+		}
+		const rawPath = options.path?.trim();
+		if (rawPath === undefined || rawPath.length === 0) {
+			const cached = readWorkspaceVersionFamilies(this.workspaceProjectRoot);
+			if (cached !== null) {
+				const families: DupeyScanFamily[] = cached.families.map((family, idx) => {
+					const allFiles = [family.head, ...family.members.map((m) => m.path)];
+					const hasExact = family.members.every((m) => m.relation === "exact");
+					const hasContains = family.members.some((m) => m.relation === "contains");
+					const relation = hasExact ? "exact" : hasContains ? "contains" : "near";
+					return {
+						id: idx,
+						relation,
+						files: allFiles,
+						members: [
+							{ path: family.head, relation },
+							...family.members.map((m) => ({ path: m.path, relation: m.relation })),
+						],
+						edges: [],
+						pick: { ranked: [{ path: family.head, rank: 1, score: 1, reasons: [] }] },
+					};
+				});
+				const exactDuplicateCount = cached.families.reduce(
+					(sum, family) => sum + family.members.filter((m) => m.relation === "exact").length,
+					0,
+				);
+				return {
+					scans: [
+						{
+							dir: cached.locations[0] ?? this.workspaceProjectRoot,
+							files: [],
+							errors: [],
+							families,
+						},
+					],
+					familyCount: families.length,
+					exactDuplicateCount,
+					source: "cache",
+				};
+			}
+			return {
+				scans: [],
+				familyCount: 0,
+				exactDuplicateCount: 0,
+				source: "blocked",
+				globalScanBlocked: true,
+				note: "No cached workspace duplicate scan is available yet, and the agent cannot trigger a full global dupey scan interactively because it can take minutes on large folders. Pass a specific subfolder in `path` (e.g. a folder found with filename search) for a fast scoped on-demand scan.",
+			};
+		}
+
+		let targetDir = resolve(this.workspaceProjectRoot, rawPath);
+		try {
+			const info = statSync(targetDir);
+			if (info.isFile()) targetDir = dirname(targetDir);
+			else if (!info.isDirectory()) {
+				return {
+					scans: [],
+					familyCount: 0,
+					exactDuplicateCount: 0,
+					source: "blocked",
+					globalScanBlocked: true,
+					note: `Target path ${targetDir} is not a readable directory.`,
+				};
+			}
+		} catch {
+			return {
+				scans: [],
+				familyCount: 0,
+				exactDuplicateCount: 0,
+				source: "blocked",
+				globalScanBlocked: true,
+				note: `Target path ${targetDir} does not exist.`,
+			};
+		}
+
+		const outcome = await this.scanSingleDirectoryWithDupey(targetDir);
+		if (!outcome.ok) {
+			return {
+				scans: [],
+				familyCount: 0,
+				exactDuplicateCount: 0,
+				source: "blocked",
+				globalScanBlocked: true,
+				note: outcome.reason,
+			};
+		}
+		const scan = outcome.scan;
+		const hashes = new Map<string, number>();
+		for (const file of scan.files) {
+			if (typeof file.content_hash !== "string") continue;
+			hashes.set(file.content_hash, (hashes.get(file.content_hash) ?? 0) + 1);
+		}
+		const exactDuplicateCount = [...hashes.values()].reduce((sum, size) => sum + Math.max(0, size - 1), 0);
+		return {
+			scans: [scan],
+			familyCount: scan.families.length,
+			exactDuplicateCount,
+			source: "scoped-jit",
+		};
+	}
+
+	async inspectParentFolderVersionsOnDemand(absPath: string): Promise<VersionFamilyLookup | undefined> {
+		if (this.dupeyOptions === false) return undefined;
+		const parentDir = dirname(resolve(absPath));
+		const outcome = await this.scanSingleDirectoryWithDupey(parentDir);
+		if (!outcome.ok) return undefined;
+		const payload = convertDupeyScanToStoredFamilies(outcome.scan, [parentDir]);
+		return lookupVersionFamilyInPayload(payload, absPath);
 	}
 
 	async scanDuplicateDocuments(): Promise<ScanDuplicateDocumentsDetails> {
@@ -2368,7 +2618,7 @@ export class AutoRAGAgent {
 			extensionFactories: [
 				this.permissionGate,
 				this.parsedMirrorTools,
-				this.fastPhaseParallelExtension,
+				this.progressivePrefetchExtension,
 				this.jevExtension,
 				this.cloudRelease,
 				this.subagentExtension,
@@ -2398,6 +2648,26 @@ export class AutoRAGAgent {
 	}
 
 	private recordSearchToolEvent(event: AgentEvent): void {
+		if (event.type === "tool_execution_start") {
+			const intent =
+				typeof event.args === "object" &&
+				event.args !== null &&
+				typeof (event.args as { i?: unknown }).i === "string"
+					? (event.args as { i: string }).i
+					: undefined;
+			this.activeEvidenceBoard?.onToolStart(event.toolCallId, event.toolName, event.args, intent);
+		}
+		if (event.type === "tool_execution_end") {
+			const preview = Array.isArray(event.result?.content)
+				? event.result.content
+						.map((part: { type?: string; text?: string }) =>
+							part.type === "text" && typeof part.text === "string" ? part.text : "",
+						)
+						.join(" ")
+						.slice(0, 320)
+				: undefined;
+			this.activeEvidenceBoard?.onToolEnd(event.toolCallId, event.toolName, undefined, preview);
+		}
 		if (event.type === "tool_execution_end" && this.toolBurstGuard.record(event.toolName)) {
 			if (!this.interactive.harnessAbort) {
 				this.routingDiagnostics.push({
@@ -2447,6 +2717,20 @@ export class AutoRAGAgent {
 				details?.method ?? event.toolName,
 				details?.results ?? [],
 			);
+			const discovered: RetrievalResult[] = [];
+			for (const [index, entry] of (details?.results ?? []).entries()) {
+				if (entry.source === undefined || entry.source.trim().length === 0) continue;
+				discovered.push({
+					id: `${event.toolName}:${index}:${entry.source}`,
+					source: entry.source,
+					content: entry.excerpt,
+					score: entry.score ?? Math.max(0.2, 0.85 - index * 0.05),
+					metadata: { method: details?.method ?? event.toolName },
+				});
+			}
+			if (discovered.length > 0) {
+				this.activeEvidenceBoard?.addRetrievalResults(details?.method ?? event.toolName, discovered, true);
+			}
 		}
 	}
 
@@ -2529,7 +2813,7 @@ export class AutoRAGAgent {
 				this.permissionGate,
 				this.routeModeControls,
 				this.parsedMirrorTools,
-				this.fastPhaseParallelExtension,
+				this.progressivePrefetchExtension,
 				this.cloudRelease,
 				createUserRequestPersistence(this.userRequests),
 				createEvidencePersistence(this.evidenceLedger, this.citationNumbers, this.conversationQueries),
@@ -2746,52 +3030,6 @@ export class AutoRAGAgent {
 		}
 	}
 
-	/** How the revision tool reads citations: against this run's evidence, and as the numbers the caller is shown. */
-	private revisionCitations(): RevisionCitations {
-		const options = { allowLocalFiles: true };
-		return {
-			inspect: (text) => {
-				let resolved = 0;
-				const unresolved: string[] = [];
-				for (const marker of answerMarkers(text, isLocalFile)) {
-					if (marker.kind === "number") {
-						unresolved.push(`[${marker.number}]`);
-						continue;
-					}
-					const references = marker.kind === "evidence" ? marker.ids : [marker.path];
-					for (const reference of references) {
-						if (this.evidenceLedger.lookup(reference, options).length > 0) resolved += 1;
-						else unresolved.push(marker.kind === "evidence" ? `[${reference}]` : `[file:${reference}]`);
-					}
-				}
-				return { resolved, unresolved };
-			},
-			display: (text) =>
-				deriveResultsFromAnswer(text, this.evidenceLedger, { ...options, numbers: this.citationNumbers }).details
-					.answer,
-		};
-	}
-
-	/**
-	 * Sources among the text's citations that Jev finds unrelated to the sentences citing them. The same check
-	 * {@link deriveAnswer} applies to a final answer, run when the model proposes a correction so it can fix the
-	 * citation in the same turn instead of losing it silently afterwards.
-	 */
-	private async unsupportedCitations(text: string): Promise<readonly string[]> {
-		const chunks = citedChunks(text, this.evidenceLedger, { allowLocalFiles: true });
-		const relevance = await judgeCitationRelevance(this.jevJudge, {
-			userMessages: this.conversationQueries.all(),
-			chunks,
-		});
-		return [...new Set(chunks.filter((chunk) => relevance.rejected.has(chunk.key)).map((chunk) => chunk.source))];
-	}
-
-	/**
-	 * Routes one TUI input the way pi routes typed input for its own turns. With
-	 * no search running it starts one. During a search, Enter steers it (the
-	 * user is correcting a search that is going wrong) and Alt+Enter queues a
-	 * follow-up question that runs once this search answers.
-	 */
 	private routeInteractiveInput(input: AutoRAGInteractiveInput, pi: ExtensionAPI): AutoRAGInputDisposition {
 		const state = this.interactive;
 		const followUp = input.streamingBehavior === "followUp" || state.nextSubmitIsFollowUp;
@@ -3077,8 +3315,6 @@ export class AutoRAGAgent {
 		// A run that owns no transcript is its own conversation, so earlier runs' memory messages have nothing to sit in.
 		if (this.boundPiRuntime === undefined) this.memoryMessages = [];
 		this.routingDiagnostics = [];
-		this.revisionSession = undefined;
-		this.lastConfirmedPreliminary = false;
 		this.lastQuery = trimmedQuery;
 		// A run that owns no TUI session is its own conversation. In the TUI the log is the session's and is fed
 		// as the user types, so a follow-up or a steer is never missing and a phase prompt is never in it.
@@ -3098,18 +3334,10 @@ export class AutoRAGAgent {
 						startedAt: Date.now(),
 					});
 		let captured: AutoRAGResultsDetails | undefined;
-		let fastCaptured: AutoRAGResultsDetails | undefined;
-		let pendingEvidence: Promise<PendingEvidenceJudgment | undefined> | undefined;
-		/** True when this run took a Jev branch whose report is not retrieved evidence (`config`, `organize`, or an `extra` turn that cited nothing); it never feeds retrieval memory. */
 		let isolatedRun = false;
-		let published = false;
-		// An abort() cancels this controller. A slow follow-up check or a
-		// late tool call can outlive the run, so publishing is gated on it:
-		// an aborted run must never push a preliminary into the callback a later
-		// run already installed on the instance.
+		let boardSummary: readonly EvidenceBoardCandidate[] | undefined;
 		const planAbort = new AbortController();
 		this.activeRunAbort = planAbort;
-		// Steering is per search: a steer or stop aimed at an earlier query never reaches this one.
 		const steering = this.interactive;
 		steering.steers.length = 0;
 		steering.queuedSteers.length = 0;
@@ -3118,22 +3346,6 @@ export class AutoRAGAgent {
 		steering.userAborted = false;
 		steering.steerInterrupt = new AbortController();
 		steering.acceptingSteers = true;
-		const publishPreliminary = (details: AutoRAGResultsDetails): void => {
-			if (planAbort.signal.aborted || published) return;
-			published = true;
-			this.preliminaryCallback?.(
-				createPreliminarySearchDocumentsResponse(
-					sessionId,
-					trimmedQuery,
-					details,
-					this.collectComponentDiagnostics(),
-				),
-			);
-		};
-		const emitPreliminary = (details: AutoRAGResultsDetails): void => {
-			if (fastCaptured !== undefined) return;
-			fastCaptured = details;
-		};
 		let session: AutoRAGSearchSession | undefined;
 		let unsubscribers: readonly (() => void)[] = [];
 		let searchStarted = false;
@@ -3213,7 +3425,6 @@ export class AutoRAGAgent {
 								() => this.interactive.userAborted,
 								planAbort.signal,
 								setThinking,
-								false,
 								lastTurnStopReason,
 							);
 						}
@@ -3247,6 +3458,7 @@ export class AutoRAGAgent {
 								agentDir: this.piAgentDir ?? getAgentDir(),
 								skill: plan.selfConfigSkill,
 								automations: true,
+								...(this.hostContext !== undefined ? { hostContext: this.hostContext } : {}),
 							}),
 						);
 						const report = finalAnswerText(transcript());
@@ -3330,8 +3542,6 @@ export class AutoRAGAgent {
 						isolatedRun = captured === undefined || captured.mapping.length === 0;
 						return;
 					}
-					const steered = (): boolean => this.interactive.steers.length > 0;
-					// Esc aborted the phase that just ran: the user stopped the search.
 					const stopped = (): boolean => this.interactive.userAborted;
 					if (stopped()) return;
 					const queriesPromise = plan.decomposition ?? Promise.resolve(plan.queries);
@@ -3339,173 +3549,74 @@ export class AutoRAGAgent {
 					void queriesPromise.then((searchQueries) => {
 						rankingRun?.plan({ searchQueries, datasources: plan.datasources, web: plan.web });
 					});
-					// Only `local` reaches here: `config`, `organize`, and `extra` ended
-					// the run in their own single turn above.
-					let fastText: string | undefined;
-					let uninjectedBaseline: string | undefined;
-					setThinking(this.fastThinkingLevel);
-					const useParallelFastPhase =
-						this.parallelFastPhaseMode === "always" ||
-						(this.parallelFastPhaseMode === "auto" &&
-							existsSync(join(minSyncWorkspaceRoot(this.workspaceProjectRoot), "files")));
-					if (useParallelFastPhase) {
-						// Start reranked MinSync + datasource + web prefetch concurrently with
-						// parsed-mirror grep/read exploration. Once the reranked baseline arrives
-						// (or once `fastPhaseToolCap` exploration calls finish), the extension
-						// injects the reranked baseline into the active tool boundary and halts
-						// further fast-phase tool calls so the model emits its immediate fast answer.
-						const baselinePromise = this.prefetchInitialRetrievalContext(
-							trimmedQuery,
-							queriesPromise,
-							options,
-							plan.datasources,
-							plan.web,
-						);
-						const fastState: FastPhaseParallelState = {
-							baselinePromise,
-							baselineReady: undefined,
-							baselineSettled: false,
-							baselineInjected: false,
-							explorationCalls: 0,
-							toolCap: this.fastPhaseToolCap,
-							abortSignal: planAbort.signal,
-						};
-						void baselinePromise.then(
-							(text) => {
-								fastState.baselineReady = text;
-								fastState.baselineSettled = true;
-							},
-							() => {
-								fastState.baselineReady = "";
-								fastState.baselineSettled = true;
-							},
-						);
-						this.activeFastPhaseState = fastState;
-						try {
-							await this.searchProgress.step("fast", "Drafting a first answer", () =>
-								activeSession.prompt(this.buildParallelFastAnswerPrompt(trimmedQuery, options)),
-							);
-						} finally {
-							this.activeFastPhaseState = undefined;
-						}
-						if (stopped()) return;
-						fastText = finalAnswerText(transcript());
-						if (!fastState.baselineInjected) {
-							// Grep finished before the reranked baseline was injected into the fast pass.
-							// Keep the settled baseline so the verification phase receives it without re-fetching.
-							const settledBaseline = fastState.baselineReady ?? (await baselinePromise.catch(() => ""));
-							if (stopped()) return;
-							if (settledBaseline.trim() !== "") uninjectedBaseline = settledBaseline;
-						}
-					} else {
+					const boardTracker = new EvidenceBoardTracker({
+						versionLookup: (sourcePath) => this.versionFamilyCache?.lookup(sourcePath),
+						onBoard: (board) => {
+							if (!planAbort.signal.aborted) this.evidenceBoardCallback?.(board);
+						},
+						onFocus: (focus) => {
+							if (!planAbort.signal.aborted) this.readingFocusCallback?.(focus);
+						},
+					});
+					const progressiveQueue = new ProgressivePrefetchQueue();
+					this.activeEvidenceBoard = boardTracker;
+					this.activeProgressivePrefetch = progressiveQueue;
+					try {
+						setThinking(this.finalThinkingLevel);
 						const baseline = await this.prefetchInitialRetrievalContext(
 							trimmedQuery,
 							queriesPromise,
 							options,
 							plan.datasources,
 							plan.web,
-						);
-						if (stopped()) return;
-						await this.searchProgress.step("fast", "Drafting a first answer", () =>
-							activeSession.prompt(this.buildFastAnswerPrompt(trimmedQuery, options, baseline)),
-						);
-						if (stopped()) return;
-						fastText = finalAnswerText(transcript());
-					}
-					const followUpAnswer = fastText;
-					const followUpCheck =
-						followUpAnswer === undefined || steered()
-							? undefined
-							: this.searchProgress.step(
-									"followup",
-									"Checking whether the first answer needs verification",
-									() => needsFollowUp(this.jevJudge, trimmedQuery, followUpAnswer),
-									(decision) => (decision.followUp ? "verifying" : "final"),
-								);
-					const preliminary = fastText === undefined ? undefined : await this.deriveAnswer(fastText);
-					if (preliminary !== undefined) {
-						emitPreliminary(preliminary);
-						const speculativeEvidence = steered()
-							? undefined
-							: this.judgeEvidenceForMemory(sessionId, trimmedQuery, preliminary);
-						// A fast answer that needs no correction, clarification, or
-						// further research ends the run here. A steer means the search
-						// is going wrong, so it always verifies. Publishing waits for
-						// this check: an answer that turns out to be final reaches the
-						// caller once, as the complete response.
-						const followUp =
-							followUpCheck === undefined ? true : steered() || this.recordFollowUpDecision(await followUpCheck);
-						// The follow-up check is not tied to the session abort, so it
-						// can resolve after the run's timeout fired; stop here rather
-						// than publishing or prompting on behalf of a dead run.
-						if (planAbort.signal.aborted || stopped()) {
-							if (speculativeEvidence !== undefined) void speculativeEvidence.catch(() => undefined);
-							return;
-						}
-						if (!followUp && !steered()) {
-							captured = preliminary;
-							pendingEvidence = speculativeEvidence;
-							return;
-						}
-						if (speculativeEvidence !== undefined) void speculativeEvidence.catch(() => undefined);
-						publishPreliminary(preliminary);
-					}
-					setThinking(this.finalThinkingLevel);
-					// Only a preliminary consumer actually received may turn the final answer into a delta.
-					const fastAnswerDelivered = preliminary !== undefined && this.preliminaryCallback !== undefined;
-					// A caller that holds the first answer is shown the verification phase's corrections of it, claim by claim.
-					if (fastAnswerDelivered && fastText !== undefined) {
-						this.revisionSession = new AnswerRevisionSession(fastText, this.revisionCitations());
-					}
-					// The model gets its own first answer verbatim, with the [eN] ids it
-					// wrote: the caller's copy was renumbered to [n], and the prompt tells
-					// the model its [eN] ids are still valid.
-					await this.searchProgress.step("verify", "Verifying the answer against the sources", () =>
-						promptWithStopTracking(
-							this.buildRefinementPrompt(
-								trimmedQuery,
-								options,
-								fastText,
-								fastAnswerDelivered,
-								this.interactive.steers,
-								uninjectedBaseline,
-							),
-						),
-					);
-					while (!stopped() && !planAbort.signal.aborted && this.interactive.queuedSteers.length > 0) {
-						await promptWithStopTracking(
-							buildSteerContinuationPrompt(this.interactive.steers, fastAnswerDelivered),
-						);
-					}
-					steering.acceptingSteers = false;
-					if (stopped()) return;
-					let finalText = lastTurnStopReason === "length" ? undefined : finalAnswerText(transcript());
-					if (finalText === undefined) {
-						finalText = await this.recoverFromLengthTruncation(
-							activeSession,
-							transcript,
-							stopped,
 							planAbort.signal,
-							setThinking,
-							fastAnswerDelivered,
-							lastTurnStopReason,
+							boardTracker,
+							progressiveQueue,
 						);
-					}
-					const revisions = this.revisionSession;
-					if (revisions === undefined || !revisions.changed()) {
+						if (stopped() || planAbort.signal.aborted) return;
+						boardTracker.flushIfDirty();
+						await this.searchProgress.step("answer", "Searching and verifying sources", () =>
+							promptWithStopTracking(
+								this.buildSinglePassPrompt(trimmedQuery, options, baseline, this.interactive.steers),
+							),
+						);
+						while (!stopped() && !planAbort.signal.aborted && progressiveQueue.hasPending()) {
+							const lateBlocks = progressiveQueue.drain();
+							if (lateBlocks.length === 0) break;
+							await this.searchProgress.step("late-evidence", "Incorporating additional sources", () =>
+								promptWithStopTracking(
+									`${formatLatePrefetchBlocks(lateBlocks)}\n\nIncorporate any newly arrived primary evidence above if it changes, updates, or completes the answer to "${trimmedQuery}", citing with [eN] ids. End with the complete final answer as plain text.`,
+								),
+							);
+						}
+						while (!stopped() && !planAbort.signal.aborted && this.interactive.queuedSteers.length > 0) {
+							await promptWithStopTracking(buildSteerContinuationPrompt(this.interactive.steers));
+						}
+						steering.acceptingSteers = false;
+						if (stopped()) return;
+						let finalText = lastTurnStopReason === "length" ? undefined : finalAnswerText(transcript());
+						if (finalText === undefined) {
+							finalText = await this.recoverFromLengthTruncation(
+								activeSession,
+								transcript,
+								stopped,
+								planAbort.signal,
+								setThinking,
+								lastTurnStopReason,
+							);
+						}
 						if (finalText !== undefined) {
 							captured = await this.deriveAnswer(finalText);
-						} else if (revisions !== undefined && preliminary !== undefined) {
-							captured = preliminary;
+							boardSummary = boardTracker.settle(
+								captured.results.map((result, index) => ({
+									number: result.number,
+									source: captured?.mapping[index]?.source,
+								})),
+							).candidates;
 						}
-						if (revisions !== undefined && preliminary !== undefined) {
-							const phase2GroundedUncitedFast =
-								preliminary.results.length === 0 && (captured?.results.length ?? 0) > 0;
-							this.lastConfirmedPreliminary = !phase2GroundedUncitedFast;
-						}
-					} else {
-						const revised = composeRevisedAnswer(revisions.revisedText(), finalText);
-						if (revised !== "") captured = await this.deriveAnswer(revised);
+					} finally {
+						this.activeEvidenceBoard = undefined;
+						this.activeProgressivePrefetch = undefined;
 					}
 				} finally {
 					unsubscribeStopReason();
@@ -3571,21 +3682,20 @@ export class AutoRAGAgent {
 			// is not retrieved evidence.
 			let memoryDiagnostic: SearchDocumentDiagnostic | undefined;
 			if (!isolatedRun) {
-				if (pendingEvidence !== undefined) {
-					const pending = await pendingEvidence;
-					memoryDiagnostic = pending === undefined ? undefined : this.commitJudgedEvidence(pending);
-				} else {
-					memoryDiagnostic = await this.recordJudgedEvidence(sessionId, trimmedQuery, captured);
-				}
+				memoryDiagnostic = await this.recordJudgedEvidence(sessionId, trimmedQuery, captured);
 			}
 			const rankingDiagnostic = isolatedRun ? undefined : await this.persistRankingRun(captured);
 			const extraDiagnostics = [memoryDiagnostic, rankingDiagnostic].filter(
 				(diagnostic): diagnostic is SearchDocumentDiagnostic => diagnostic !== undefined,
 			);
-			const response: SearchDocumentsResponse =
+			const withDiagnostics: SearchDocumentsResponse =
 				extraDiagnostics.length === 0
 					? recorded
 					: { ...recorded, diagnostics: [...(recorded.diagnostics ?? []), ...extraDiagnostics] };
+			const response: SearchDocumentsResponse =
+				boardSummary !== undefined && boardSummary.length > 0
+					? { ...withDiagnostics, boardSummary }
+					: withDiagnostics;
 			this.runLogger.write({
 				event: "search_completed",
 				timestamp: new Date().toISOString(),
@@ -3630,10 +3740,11 @@ export class AutoRAGAgent {
 			this.searchProgress.end();
 			this.activeSession = undefined;
 			this.activeRetrievalOptions = undefined;
-			this.preliminaryCallback = undefined;
-			this.revisionCallback = undefined;
+			this.evidenceBoardCallback = undefined;
+			this.readingFocusCallback = undefined;
 			this.imageGenerationCallback = undefined;
-			this.revisionSession = undefined;
+			this.activeEvidenceBoard = undefined;
+			this.activeProgressivePrefetch = undefined;
 			this.activeRun = false;
 			this.memoryContextCache = undefined;
 		}
@@ -3688,13 +3799,13 @@ export class AutoRAGAgent {
 			query: query.trim(),
 			text: "Reviewing the query.",
 		});
-		this.preliminaryCallback = (response) => {
-			queue.push({ type: "preliminary", response });
+		this.evidenceBoardCallback = (board) => {
+			queue.push({ type: "evidence-board", sessionId: this.lastSessionId ?? "", board });
 			wake?.();
 			wake = undefined;
 		};
-		this.revisionCallback = (revision) => {
-			queue.push({ type: "revision", revision });
+		this.readingFocusCallback = (focus) => {
+			queue.push({ type: "reading-focus", sessionId: this.lastSessionId ?? "", focus });
 			wake?.();
 			wake = undefined;
 		};
@@ -3705,13 +3816,7 @@ export class AutoRAGAgent {
 		};
 		const run = this.searchDocuments(query, options)
 			.then((response) => {
-				const confirmedPreliminary = this.lastConfirmedPreliminary;
-				this.lastConfirmedPreliminary = false;
-				queue.push({
-					type: "complete",
-					response,
-					...(confirmedPreliminary ? { confirmedPreliminary: true } : {}),
-				});
+				queue.push({ type: "complete", response });
 			})
 			.catch((error) => {
 				settled = true;
@@ -3874,40 +3979,6 @@ export class AutoRAGAgent {
 		return diagnostics;
 	}
 
-	private recordFollowUpDecision(decision: FollowUpDecision): boolean {
-		if (decision.fallbackReason !== undefined) {
-			this.routingDiagnostics.push({
-				code: "follow-up-check-fallback",
-				severity: "warning",
-				message: `Jev follow-up check was unavailable; verifying the fast answer. ${decision.fallbackReason}`,
-				source: "jev",
-			});
-			return true;
-		}
-		const probability = decision.probability?.toFixed(2) ?? "?";
-		if (!decision.followUp) {
-			this.routingDiagnostics.push({
-				code: "follow-up-skipped",
-				severity: "info",
-				message: `Jev judged the fast answer final (P(follow-up)=${probability}); the verification phase was skipped.`,
-				source: "jev",
-			});
-		}
-		return decision.followUp;
-	}
-
-	/**
-	 * Jev query pipeline, run before the fast answer. Jev picks the branch
-	 * (local search, file organization, an extra task, AutoRAG configuration)
-	 * and whether the question needs decomposition; a "yes" splits it into at
-	 * most five search queries with the configured decomposition model
-	 * (default: the session model). On the local branch, Jev also judges, per
-	 * registered datasource, whether it must be searched (in parallel with
-	 * decomposition). On any routing failure this is a single local search for
-	 * the original question with no datasource search.
-	 * A non-local branch that misses the confidence floor is not a failure: it
-	 * becomes a full local plan, decomposition and datasource check included.
-	 */
 	private async planQuery(
 		query: string,
 		resolved: {
@@ -4258,54 +4329,205 @@ export class AutoRAGAgent {
 		options: RetrievalOptions,
 		datasources: readonly string[] = [],
 		web = false,
+		runAbortSignal?: AbortSignal,
+		boardTracker?: EvidenceBoardTracker,
+		progressiveQueue?: ProgressivePrefetchQueue,
 	): Promise<string> {
-		const queries = await searchQueries;
-		// A steer typed during the prefetch stops it: the fast phase then starts with
-		// whatever already returned plus the steer, instead of waiting on a slow source.
 		const signal = this.interactive.steerInterrupt.signal;
+		const initialLightfindPromise = this.prefetchLightFindFileNames([query], options, signal).then((hits) => {
+			boardTracker?.addLightFindHits(hits);
+			return hits;
+		});
+		const queries = await searchQueries;
 		const retrieveOptions = { topK: this.limits.prefetch.minSyncTopK, scope: options.scope, signal };
-		// Queries only read the prebuilt MinSync index; an unbuilt workspace makes
-		// `minsync query` fail fast and this source contributes nothing.
 		const formatSearchQueries = (list: readonly string[]): string =>
 			`Search queries (decomposed from the original question):\n${list.map((entry, index) => `[${index + 1}] ${entry}`).join("\n")}`;
-		const [perQuery, lightfindHits] = await Promise.all([
-			Promise.all(
-				queries.map((searchQuery) =>
-					Promise.all([
-						this.prefetchMinSyncCandidates(searchQuery, retrieveOptions),
-						Promise.all(
-							datasources.map((datasourceId) =>
-								this.searchProgress
-									.track(
-										`datasource:${datasourceId}`,
-										`Datasource ${datasourceId}`,
-										this.searchSingleDatasourceDocuments(datasourceId, searchQuery, {
-											topK: this.limits.prefetch.datasourceTopK,
-											scope: options.scope,
-											signal,
-										}),
-										{ count: (outcome) => outcome.results.length },
-									)
-									.then((outcome) => outcome.results)
-									.catch((): RetrievalResult[] => []),
-							),
-						),
-						web
-							? this.searchProgress.track("web", "Web search", this.prefetchWebSearch(searchQuery, signal), {
-									count: (outcome) => outcome.results.length,
-								})
-							: Promise.resolve<PrefetchedWebSearch>({ results: [] }),
-					]),
-				),
-			),
-			this.prefetchLightFindFileNames([query, ...queries], options, signal),
+
+		const extraQueries = queries.filter((entry) => entry.trim() !== query.trim());
+		const extraLightfindPromise =
+			extraQueries.length > 0
+				? this.prefetchLightFindFileNames(extraQueries, options, signal).then((hits) => {
+						boardTracker?.addLightFindHits(hits);
+						return hits;
+					})
+				: Promise.resolve<readonly LightFindIdfHit[]>([]);
+
+		const minSyncPromises = queries.map((searchQuery) =>
+			this.prefetchMinSyncCandidates(searchQuery, retrieveOptions).then((results) => {
+				boardTracker?.addRetrievalResults("minsync", results);
+				return results;
+			}),
+		);
+
+		type RemoteTask = {
+			readonly kind: "datasource" | "web";
+			readonly surface: string;
+			readonly searchQuery: string;
+			readonly fallback: string;
+			settled: boolean;
+			late: boolean;
+			results: RetrievalResult[];
+			webError?: string;
+			readonly promise: Promise<void>;
+		};
+
+		const remoteTasks: RemoteTask[] = [];
+		const recordLateArrival = (task: RemoteTask): void => {
+			if (runAbortSignal?.aborted || signal.aborted) return;
+			if (task.webError !== undefined) {
+				this.routingDiagnostics.push({
+					code: "web-search-failed",
+					severity: "warning",
+					message: `The web search failed for ${JSON.stringify(task.searchQuery)}: ${task.webError}. The run continued without that web evidence.`,
+					source: "web",
+				});
+			}
+			if (task.results.length === 0) return;
+			for (const result of task.results) {
+				const method = typeof result.metadata.method === "string" ? result.metadata.method : task.fallback;
+				this.evidenceOrigins.add({
+					query: task.searchQuery,
+					method,
+					source: result.source,
+					content: result.content,
+				});
+			}
+			this.rankingRun?.retrieved({ surface: task.surface, query: task.searchQuery, results: task.results });
+			boardTracker?.addRetrievalResults(task.surface, task.results, true);
+			if (progressiveQueue !== undefined) {
+				const lines = task.results
+					.slice(0, this.limits.prefetch.sectionLimit)
+					.map((result) => {
+						const id = this.evidenceLedger.registerResult("baseline", result);
+						return `[${id}] ${result.source}${resultContextSuffix(result.metadata)}${this.versionBadgeFor(result.source)}\n${result.content.replace(/\s+/gu, " ")}`;
+					})
+					.join("\n");
+				progressiveQueue.enqueue(task.surface, lines);
+			}
+		};
+
+		for (const searchQuery of queries) {
+			for (const datasourceId of datasources) {
+				const surface = `datasource:${datasourceId}`;
+				const task: RemoteTask = {
+					kind: "datasource",
+					surface,
+					searchQuery,
+					fallback: singleDatasourceToolName(datasourceId),
+					settled: false,
+					late: false,
+					results: [],
+					promise: Promise.resolve(),
+				};
+				const p = this.searchProgress
+					.track(
+						surface,
+						`Datasource ${datasourceId}`,
+						this.searchSingleDatasourceDocuments(datasourceId, searchQuery, {
+							topK: this.limits.prefetch.datasourceTopK,
+							scope: options.scope,
+							signal,
+						}),
+						{ count: (outcome) => outcome.results.length },
+					)
+					.then((outcome) => outcome.results)
+					.catch((): RetrievalResult[] => [])
+					.then((results) => {
+						task.results = results;
+						task.settled = true;
+						if (task.late) {
+							recordLateArrival(task);
+						} else {
+							boardTracker?.addRetrievalResults(surface, results);
+						}
+					});
+				(task as { promise: Promise<void> }).promise = p;
+				remoteTasks.push(task);
+			}
+			if (web) {
+				const task: RemoteTask = {
+					kind: "web",
+					surface: "web",
+					searchQuery,
+					fallback: WEB_SEARCH_TOOL_NAME,
+					settled: false,
+					late: false,
+					results: [],
+					promise: Promise.resolve(),
+				};
+				const p = this.searchProgress
+					.track("web", "Web search", this.prefetchWebSearch(searchQuery, signal), {
+						count: (outcome) => outcome.results.length,
+					})
+					.then((outcome) => {
+						task.results = [...outcome.results];
+						if (outcome.error !== undefined) task.webError = outcome.error;
+						task.settled = true;
+						if (task.late) {
+							recordLateArrival(task);
+						} else {
+							boardTracker?.addRetrievalResults("web", outcome.results);
+						}
+					});
+				(task as { promise: Promise<void> }).promise = p;
+				remoteTasks.push(task);
+			}
+		}
+
+		const [minSyncPerQuery, initialLightfindHits, extraLightfindHits] = await Promise.all([
+			Promise.all(minSyncPromises),
+			initialLightfindPromise,
+			extraLightfindPromise,
 		]);
+
+		if (remoteTasks.length > 0 && remoteTasks.some((task) => !task.settled)) {
+			const allRemote = Promise.all(remoteTasks.map((task) => task.promise));
+			if (this.remotePrefetchGraceMs > 0) {
+				let timer: ReturnType<typeof setTimeout> | undefined;
+				await Promise.race([
+					allRemote,
+					new Promise<void>((resolve) => {
+						timer = setTimeout(resolve, this.remotePrefetchGraceMs);
+					}),
+				]);
+				if (timer !== undefined) clearTimeout(timer);
+			}
+			for (const task of remoteTasks) {
+				if (!task.settled) task.late = true;
+			}
+		}
+
+		const seenLightfind = new Set<string>();
+		const lightfindHits: LightFindIdfHit[] = [];
+		for (const hit of [...initialLightfindHits, ...extraLightfindHits]) {
+			if (seenLightfind.has(hit.path)) continue;
+			seenLightfind.add(hit.path);
+			lightfindHits.push(hit);
+		}
 		const lightfindSection = formatLightFindPrefetchSection(lightfindHits);
 		const webFailures: string[] = [];
-		for (const [index, [vector, perDatasource, webSearch]] of perQuery.entries()) {
+		const perQueryDatasourceBuckets: RetrievalResult[][][] = queries.map(() => datasources.map(() => []));
+		const perQueryWebBuckets: RetrievalResult[][] = queries.map(() => []);
+
+		for (const task of remoteTasks) {
+			if (!task.settled || task.late) continue;
+			const queryIndex = queries.indexOf(task.searchQuery);
+			if (queryIndex < 0) continue;
+			if (task.kind === "web") {
+				if (task.webError !== undefined) webFailures.push(`${JSON.stringify(task.searchQuery)}: ${task.webError}`);
+				perQueryWebBuckets[queryIndex] = task.results;
+			} else {
+				const dsId = task.surface.slice("datasource:".length);
+				const dsIndex = datasources.indexOf(dsId);
+				if (dsIndex >= 0) perQueryDatasourceBuckets[queryIndex]![dsIndex] = task.results;
+			}
+		}
+
+		for (const [index, vector] of minSyncPerQuery.entries()) {
 			const searchQuery = queries[index];
 			if (searchQuery === undefined) continue;
-			if (webSearch.error !== undefined) webFailures.push(`${JSON.stringify(searchQuery)}: ${webSearch.error}`);
+			const perDatasource = perQueryDatasourceBuckets[index] ?? [];
+			const webHits = perQueryWebBuckets[index] ?? [];
 			const labelled = [
 				...vector.map((result) => ({ result, fallback: SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME })),
 				...perDatasource.flatMap((results, datasourceIndex) =>
@@ -4314,9 +4536,7 @@ export class AutoRAGAgent {
 						fallback: singleDatasourceToolName(datasources[datasourceIndex] ?? ""),
 					})),
 				),
-				// Web hits are remembered under the web tool's method, so cited
-				// evidence from a prefetched search is attributed to the web.
-				...webSearch.results.map((result) => ({
+				...webHits.map((result) => ({
 					result,
 					fallback: WEB_SEARCH_TOOL_NAME,
 				})),
@@ -4325,7 +4545,6 @@ export class AutoRAGAgent {
 				const method = typeof result.metadata.method === "string" ? result.metadata.method : fallback;
 				this.evidenceOrigins.add({ query: searchQuery, method, source: result.source, content: result.content });
 			}
-			// Each surface's own ranked list, before interleaving, dedup, rerank, or cut: the raw features a ranker learns from.
 			this.rankingRun?.retrieved({ surface: "minsync", query: searchQuery, results: vector });
 			for (const [datasourceIndex, results] of perDatasource.entries()) {
 				this.rankingRun?.retrieved({
@@ -4334,14 +4553,14 @@ export class AutoRAGAgent {
 					results,
 				});
 			}
-			this.rankingRun?.retrieved({ surface: "web", query: searchQuery, results: webSearch.results });
+			this.rankingRun?.retrieved({ surface: "web", query: searchQuery, results: webHits });
 		}
 		if (webFailures.length > 0) {
 			this.routingDiagnostics.push({
 				code: "web-search-failed",
 				severity: "warning",
 				message:
-					`The web search before the fast answer failed for ${webFailures.length} of ${queries.length} ` +
+					`The web search failed for ${webFailures.length} of ${queries.length} ` +
 					`${queries.length === 1 ? "query" : "queries"}: ${webFailures.join("; ")}. ` +
 					`The run continued without that web evidence.`,
 				source: "web",
@@ -4354,17 +4573,11 @@ export class AutoRAGAgent {
 			seenChunks.add(key);
 			return true;
 		};
-		const minSyncResults = interleave(perQuery.map(([vector]) => vector)).filter(unseen);
-		const datasourceResults = interleave(perQuery.map(([, perDatasource]) => interleave(perDatasource))).filter(
-			unseen,
-		);
-		const webResults = interleave(perQuery.map(([, , webSearch]) => webSearch.results)).filter(unseen);
-		// Rerank the whole merged pre-fast-answer pool (every query's
-		// MinSync chunks, selected-datasource chunks, and web hits) against the
-		// original question, so decomposed sub-query hits compete on relevance to
-		// what the user asked. A configured reranker that fails is reported like a
-		// model error and the baseline falls back to retrieval order cut to
-		// `rerank.topN`; with reranking disabled the sections stay uncut.
+		const minSyncResults = interleave(minSyncPerQuery).filter(unseen);
+		const datasourceResults = interleave(
+			perQueryDatasourceBuckets.map((perDatasource) => interleave(perDatasource)),
+		).filter(unseen);
+		const webResults = interleave(perQueryWebBuckets).filter(unseen);
 		let reranked: RetrievalResult[] | undefined;
 		let rerankFailed = false;
 		try {
@@ -4376,7 +4589,6 @@ export class AutoRAGAgent {
 			);
 		} catch (error) {
 			rerankFailed = true;
-			// A steer abort cuts the request short; that is not a reranker failure.
 			if (!signal.aborted) this.reportRerankFailure(error);
 		}
 		if (reranked !== undefined) {
@@ -4386,10 +4598,10 @@ export class AutoRAGAgent {
 				model: descriptor?.model ?? "unknown",
 				results: reranked,
 			});
-			// The log keeps the reranker's own rank and score (training's baseline); only the order shown changes.
 			const shown = this.applyLtr(reranked);
 			this.rankingRun?.exposed({ surface: "baseline", query, results: shown });
 			reranked = shown;
+			boardTracker?.applyReranked(reranked);
 			const baseline = formatRerankedBaseline(
 				reranked,
 				reranked.map((result) => this.evidenceLedger.registerResult("baseline", result)),
@@ -4693,61 +4905,23 @@ export class AutoRAGAgent {
 			.catch(() => undefined);
 	}
 
-	/**
-	 * Exception for the fast phase: `ask_user` is allowed only when nothing in hand can settle a choice
-	 * that belongs to the user. Empty when the session does not offer the tool.
-	 */
-	private askUserException(): string {
-		return this.askUserOffered
-			? ` ${ASK_USER_TOOL_NAME} is allowed only when a choice belongs solely to the user and cannot be verified; never guess.`
-			: "";
-	}
-
-	/**
-	 * Fast-phase exception for web tools when enabled, for public facts the baseline lacks.
-	 */
-	private fastPhaseWebHint(): string {
-		const names = new Set(this.tools.map((tool) => tool.name));
-		if (!names.has(WEB_SEARCH_TOOL_NAME)) return "";
-		const fetch = names.has(WEB_FETCH_TOOL_NAME) ? ` / ${WEB_FETCH_TOOL_NAME}` : "";
-		return ` ${WEB_SEARCH_TOOL_NAME}${fetch} is allowed if current public facts are needed and missing from the baseline.`;
-	}
-
-	/**
-	 * Fast-phase prompt for two-phase searches: give the best immediate answer from
-	 * the prefetched baseline with minimal latency, without local retrieval calls.
-	 */
-	buildFastAnswerPrompt(query: string, options: RetrievalOptions, baseline: string): string {
+	buildSinglePassPrompt(
+		query: string,
+		options: RetrievalOptions,
+		baseline: string,
+		steers: readonly string[] = [],
+	): string {
 		const limit = typeof options.topK === "number" ? ` Cite at most ${options.topK} sources.` : "";
 		const scope = options.scope ? ` Restrict scope to ${options.scope}.` : "";
 		return (
 			`Query: ${query}${limit}${scope}\n\n` +
-			`Baseline retrieval evidence:\n${baseline}\n\n` +
-			`Goal: provide the best complete, immediate first answer you can from this baseline (or from stable general knowledge if no records are needed).\n` +
-			`Constraints for this fast pass:\n` +
-			`- Do not call local retrieval, datasource, or file-reading tools (a verification pass will search deeper if needed).${this.fastPhaseWebHint()}${this.askUserException()}\n` +
-			`- ${ANSWER_UNCONFIRMED_FAST_RULE}\n` +
-			`- End with your reply as plain text.`
-		);
-	}
-
-	buildParallelFastAnswerPrompt(query: string, options: RetrievalOptions): string {
-		const limit = typeof options.topK === "number" ? ` Cite at most ${options.topK} sources.` : "";
-		const scope = options.scope ? ` Restrict scope to ${options.scope}.` : "";
-		const hasLightfind = this.tools.some((tool) => tool.name === LIGHTFIND_SEARCH_TOOL_NAME);
-		const fastLookupHint = hasLightfind
-			? `Start right away with fast local lookups such as \`grep\` over the parsed document mirrors or \`${LIGHTFIND_SEARCH_TOOL_NAME}\` for file names (then \`read\` as needed; keep it to a few calls).`
-			: `Start right away with a precise \`grep\` over the parsed document mirrors (then \`read\`, \`find\`, or \`ls\` only if needed; keep it to a few calls).`;
-		return (
-			`Query: ${query}${limit}${scope}\n\n` +
-			`Goal: provide the best complete, immediate first answer you can.\n` +
-			`Constraints for this fast pass:\n` +
-			`- A reranked MinSync + datasource baseline is being prepared in parallel. ${fastLookupHint}\n` +
-			`- The moment a tool result carries "[Baseline retrieval evidence arrived]", STOP calling tools and write your answer from everything gathered so far (your own findings plus that baseline). Never keep exploring after the baseline arrives.\n` +
-			`- If your own lookup already settles the question with cited evidence, answer right away without waiting; a verification pass follows when needed.${this.fastPhaseWebHint()}${this.askUserException()}\n` +
-			`- ${ANSWER_UNCONFIRMED_FAST_RULE}\n` +
-			`- Never mention internal search mechanics (grep, baseline arrival, stopped tools, or verification passes) in your answer.\n` +
-			`- End with your reply as plain text.`
+			formatSteerContext(steers) +
+			`Initial retrieval evidence (cite with the printed [eN] ids or [file:<abs path>] for files you open directly):\n${baseline}\n\n` +
+			`Goal: deliver one complete, thoroughly verified final answer following the system prompt's Answer Guidelines.\n` +
+			`- Start from the initial evidence above. When the baseline already settles a simple, single-source, conflict-free fact unambiguously, answer directly without redundant tool calls.\n` +
+			`- Whenever details, completeness, multi-document aggregation, version freshness, visual/audio inspection, or exact numbers/tables could matter, use your tools (\`read\`, \`grep\`, \`lightfind_search\`, \`inspect_document_versions\`, datasource/web search, or \`python3\`/\`node\` via \`bash\`) to verify primary sources before answering.\n` +
+			`- Before concluding that a requested document, photo, item, or fact does not exist, broaden your search across alternative keywords, file names, directories, and parsed/visual/audio mirrors at least once.\n` +
+			`- Never mention internal search mechanics in your answer. End with your final answer as plain text.`
 		);
 	}
 
@@ -4843,7 +5017,6 @@ export class AutoRAGAgent {
 			() => this.interactive.userAborted,
 			signal,
 			(level) => session.piSession?.setThinkingLevel(level),
-			false,
 			lastTurnStopReason,
 		);
 	}
@@ -4854,7 +5027,6 @@ export class AutoRAGAgent {
 		stopped: () => boolean,
 		signal: AbortSignal,
 		setThinking: (level: AutoRAGThinkingLevel) => void,
-		fastAnswerDelivered: boolean,
 		observedStopReason?: string,
 	): Promise<string | undefined> {
 		if (stopped() || signal.aborted) return undefined;
@@ -4864,9 +5036,8 @@ export class AutoRAGAgent {
 		try {
 			session.piSession?.setActiveToolsByName([]);
 			setThinking("off");
-			const prompt = fastAnswerDelivered
-				? "Your previous turn hit the output token limit before finishing. Write your concise final answer now as plain text with inline [eN] citations using the verified evidence already gathered; do not call tools or re-derive from scratch."
-				: "Your previous turn hit the output token limit before finishing. Write your complete, concise final answer now as plain text with inline [eN] citations using the evidence and calculations already gathered; do not call tools or re-derive from scratch.";
+			const prompt =
+				"Your previous turn hit the output token limit before finishing. Write your complete, concise final answer now as plain text with inline [eN] citations using the evidence and calculations already gathered; do not call tools or re-derive from scratch.";
 			await this.searchProgress.step("recover", "Finalizing answer after output limit", () =>
 				session.prompt(prompt),
 			);
@@ -4875,44 +5046,6 @@ export class AutoRAGAgent {
 		}
 		if (stopped() || signal.aborted) return undefined;
 		return finalAnswerText(transcript());
-	}
-
-	/**
-	 * Verification-phase prompt for two-phase searches. Focuses on verifying
-	 * factual accuracy, freshness, and completeness, applying claim-level edits
-	 * via `revise_answer` when the fast answer already reached the user.
-	 */
-	buildRefinementPrompt(
-		query: string,
-		options: RetrievalOptions,
-		fastAnswer: string | undefined,
-		fastAnswerDelivered: boolean,
-		steers: readonly string[] = [],
-		deferredBaseline?: string,
-	): string {
-		const limit = typeof options.topK === "number" ? ` Cite at most ${options.topK} sources.` : "";
-		const scope = options.scope ? ` Restrict scope to ${options.scope}.` : "";
-		const firstAnswer = formatFirstAnswerContext(fastAnswer, fastAnswerDelivered);
-		const baselineBlock =
-			deferredBaseline === undefined || deferredBaseline.trim() === ""
-				? ""
-				: `Reranked MinSync + datasource baseline (finished after the first answer, not yet seen by it; \`[eN]\` ids are valid):\n${deferredBaseline}\n\n`;
-		const modeInstructions = fastAnswerDelivered
-			? `Delivery mode (first answer already shown to the user):\n` +
-				`- ${REVISE_ANSWER_PROMPT_RULE}\n` +
-				`- Support every replacement or addition with a cited \`[eN]\` or \`[file:<abs path>]\` source and a short reason in the user's language; retract unsupported claims.\n` +
-				`- ${ANSWER_DELIVERABLE_DELTA_RULE}\n` +
-				`- ${ANSWER_IMAGE_DELTA_RULE}\n` +
-				`- End with ONE short line summarizing what changed (or confirming the first answer held up / remains unconfirmed) — do not restate unchanged claims or describe how you searched.`
-			: `Delivery mode (no first answer reached the user): write the complete final answer following the system prompt's Answer Guidelines.${fastAnswer !== undefined ? ` ${ANSWER_DELIVERABLE_DELTA_RULE}` : ""}`;
-		return (
-			`Original query: ${query}${limit}${scope}\n\n` +
-			`${firstAnswer}\n\n` +
-			formatSteerContext(steers) +
-			baselineBlock +
-			`Goal: rigorously verify the answer against primary sources, fill any evidence gaps with your tools, resolve conflicts in favor of the freshest facts, and compute or verify any numbers, tables, or dates programmatically with a short \`python3\` (or \`node\`) script via \`bash\` rather than mental math.\n\n` +
-			`${modeInstructions}`
-		);
 	}
 
 	async refresh(force = false, opts?: AutoRAGRefreshOptions): Promise<AutoRAGRefreshResult> {
@@ -6119,59 +6252,10 @@ function formatSteerContext(steers: readonly string[]): string {
 	);
 }
 
-/** One more verification turn for steers that arrived after the last phase's final model request. */
-function buildSteerContinuationPrompt(steers: readonly string[], correctWithTool = false): string {
-	const finish = correctWithTool
-		? `correct the first answer with ${REVISE_ANSWER_TOOL_NAME} where the correction needs it, then reply with one short line and no tool call.`
-		: `then reply with the complete final answer to the original question and no tool call.`;
-	return `${formatSteerContext(steers)}Apply the latest correction: search or verify further if it needs that, ${finish}`;
+function buildSteerContinuationPrompt(steers: readonly string[]): string {
+	return `${formatSteerContext(steers)}Apply the latest correction: search or verify further if it needs that, then reply with the complete final answer to the original question and no tool call.`;
 }
 
-function isLocalFile(path: string): boolean {
-	return isAbsolute(path) && isRegularFile(path);
-}
-
-/**
- * The first answer with the model's corrections applied, followed by the model's closing reply only when that reply
- * cites evidence: a plain closing note ("removed the payout claim") only describes corrections the tool already
- * carries. When every claim was retracted, the closing reply is all there is to say.
- */
-function composeRevisedAnswer(revised: string, closing: string | undefined): string {
-	if (closing === undefined) return revised;
-	if (revised === "") return closing;
-	const cites = answerMarkers(closing, isLocalFile).some((marker) => marker.kind !== "number");
-	return cites ? `${revised}\n\n${closing}` : revised;
-}
-
-/**
- * The first answer rendered for the verification prompt. When a consumer
- * already received it, the model must diff against it and return only the
- * delta; otherwise the draft is internal context only and the final answer
- * must stay complete. The text is the model's own, still carrying its `[eN]`
- * ids, which stay valid for the whole run.
- */
-function formatFirstAnswerContext(fastAnswer: string | undefined, delivered: boolean): string {
-	if (fastAnswer === undefined) {
-		return "(the fast phase produced no answer — write the complete answer)";
-	}
-	if (!delivered) {
-		return `An internal first-pass draft was produced but was NOT shown to the caller; write the complete answer:\n${fastAnswer}`;
-	}
-	const listed = splitClaims(fastAnswer)
-		.map((claim) => `${claim.id}: ${claim.text.replace(/\n/gu, "\n    ")}`)
-		.join("\n");
-	return `The user has ALREADY received this immediate first answer. It is split into claims you can name (the [eN] ids are the ones you wrote and are still valid for you):\n${listed}`;
-}
-
-/**
- * Degraded fallback answer for a run that ended without a final answer message:
- * states the search-range failure, carries the agent's own last note as the
- * reason, suggests next steps, and points at the attached retrieval trace.
- */
-/**
- * The window a search tool call asked for, as ISO instants, for the run trace. Undefined when the call carried none or
- * its bounds do not parse: the tool itself rejects those verbatim, so the trace never records a window that was not used.
- */
 function windowForTrace(args: unknown): { since?: string; until?: string } | undefined {
 	if (typeof args !== "object" || args === null) return undefined;
 	const { since, until } = args as { since?: unknown; until?: unknown };

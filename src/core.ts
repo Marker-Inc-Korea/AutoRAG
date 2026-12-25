@@ -45,7 +45,10 @@ export class AutoRAGLite {
 
 	constructor(config: CliConfig) {
 		this.config = config;
-		const agentOptions: Omit<AutoRAGAgentOptions, "model"> = buildAgentOptions(config);
+		const agentOptions: Omit<AutoRAGAgentOptions, "model"> = {
+			...buildAgentOptions(config),
+			hostContext: { surface: "sdk" },
+		};
 		this.agent = new AutoRAGAgent(agentOptions);
 		this.retrievalEngine = this.agent.getRetrievalEngine();
 		this.memory = new RetrievalMemory({ storagePath: config.memoryPath });
@@ -202,20 +205,27 @@ export type {
 } from "./cli/config.ts";
 export {
 	AUTORAG_HOME_ENV,
+	AUTORAG_HOME_POINTER_FILENAME,
+	autoRAGHomePointerPath,
 	buildAgentOptions,
 	ConfigError,
 	DEFAULT_CONFIG_FILENAME,
+	defaultAutoRAGHome,
 	LEGACY_CONFIG_FILENAME,
 	normalizeEmbedder,
 	normalizeIndexingConfig,
 	normalizeLegacyConfigPaths,
+	readAutoRAGHomePointer,
 	readRawConfigObject,
 	resolveAgentModel,
 	resolveAgentModelDetailed,
+	resolveAutoRAGHome,
 	resolveConfig,
 	resolveConfigPath,
 	resolveConfigReadOnly,
 	resolveModel,
+	rewriteRelocatedConfigPaths,
+	writeAutoRAGHomePointer,
 	writeConfigObject,
 	writeDefaultConfig,
 } from "./cli/config.ts";
