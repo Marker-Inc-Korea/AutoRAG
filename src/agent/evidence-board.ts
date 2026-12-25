@@ -148,6 +148,48 @@ const SEARCH_ONLY_TOOLS = new Set([
 	"scan_duplicate_documents",
 ]);
 const OPAQUE_DATASOURCE_SURFACES = new Set(["chunks", "messages", "images", "pages", "notes", "docs"]);
+const KNOWN_DATASOURCE_PREFIXES = new Set([
+	"wombat",
+	"mailcrawl",
+	"markr_mail",
+	"mail",
+	"gmail",
+	"slack",
+	"discord",
+	"nomadamas",
+	"kakao",
+	"telegram",
+	"whatsapp",
+	"imessage",
+	"teams",
+	"obsidian",
+	"notion",
+	"clawgallery",
+	"browser",
+	"nogon",
+	"bookmarks",
+	"lark",
+]);
+const OS_ROOT_SEGMENTS = new Set([
+	"users",
+	"home",
+	"volumes",
+	"tmp",
+	"var",
+	"private",
+	"opt",
+	"etc",
+	"mnt",
+	"media",
+	"applications",
+	"library",
+	"system",
+	"root",
+	"srv",
+	"usr",
+	"bin",
+	"sbin",
+]);
 const FILE_BACKED_DATASOURCES = new Set(["obsidian", "clawgallery"]);
 const NUMERIC_INTENT_PATTERN =
 	/\b(?:sum|total|amount|count|revenue|budget|ratio|table|sheet|calculate|margin|percent)\b|합계|총액|금액|수치|표|비율|계산|정산/iu;
@@ -439,12 +481,16 @@ function parseDatasourceVirtualPath(
 	if (!source.startsWith("/") || /^https?:\/\//iu.test(source)) return undefined;
 	const parts = source.split("/").filter((segment) => segment.length > 0);
 	if (parts.length === 0) return undefined;
+	const firstLower = parts[0]!.toLowerCase();
+	if (OS_ROOT_SEGMENTS.has(firstLower)) return undefined;
+	const metaDs = pickMetadataString(metadata, ["datasourceId"]);
+	if (metaDs === undefined && statSafe(source) !== undefined) return undefined;
 	if (parts[0] === "datasources" && parts.length === 1) {
 		return { datasourceId: "datasources", instanceId: "all", isBareScope: true };
 	}
 	const chunksIndex = parts.indexOf("chunks");
 	if (chunksIndex >= 2 && chunksIndex < parts.length - 1) {
-		const datasourceId = pickMetadataString(metadata, ["datasourceId"]) ?? parts[0]!;
+		const datasourceId = metaDs ?? parts[0]!;
 		const instanceId = pickMetadataString(metadata, ["instanceId"]) ?? parts[1]!;
 		const between = parts.slice(2, chunksIndex);
 		return {
@@ -456,8 +502,13 @@ function parseDatasourceVirtualPath(
 		};
 	}
 	const third = parts[2];
-	if (parts.length >= 4 && third !== undefined && OPAQUE_DATASOURCE_SURFACES.has(third)) {
-		const datasourceId = pickMetadataString(metadata, ["datasourceId"]) ?? parts[0]!;
+	if (
+		parts.length >= 4 &&
+		third !== undefined &&
+		OPAQUE_DATASOURCE_SURFACES.has(third) &&
+		(metaDs !== undefined || KNOWN_DATASOURCE_PREFIXES.has(firstLower))
+	) {
+		const datasourceId = metaDs ?? parts[0]!;
 		const instanceId = pickMetadataString(metadata, ["instanceId"]) ?? parts[1]!;
 		return {
 			datasourceId,
@@ -466,7 +517,6 @@ function parseDatasourceVirtualPath(
 			isBareScope: false,
 		};
 	}
-	const metaDs = pickMetadataString(metadata, ["datasourceId"]);
 	if (metaDs !== undefined && parts[0] === metaDs) {
 		return {
 			datasourceId: metaDs,

@@ -543,4 +543,39 @@ describe("EvidenceBoardTracker", () => {
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
+
+	it("never misclassifies local files under OS paths named docs, notes, images, or messages as datasources", () => {
+		const boards: EvidenceBoardSnapshot[] = [];
+		const tracker = new EvidenceBoardTracker({
+			throttleMs: 0,
+			onBoard: (board) => boards.push(board),
+			onFocus: vi.fn(),
+		});
+
+		tracker.addRetrievalResults("minsync", [
+			{
+				id: "f1",
+				source: "/Users/jeffrey/docs/plan.pdf",
+				content: "plan",
+				score: 0.9,
+				metadata: { method: "minsync" },
+			},
+			{
+				id: "f2",
+				source: "/Users/jeffrey/images/chart.png",
+				content: "chart",
+				score: 0.85,
+				metadata: { method: "minsync" },
+			},
+			{ id: "f3", source: "/tmp/work/docs/spec.hwp", content: "spec", score: 0.8, metadata: { method: "minsync" } },
+			{ id: "f4", source: "/home/dev/notes/todo.md", content: "todo", score: 0.75, metadata: { method: "minsync" } },
+		]);
+
+		const latest = boards.at(-1);
+		expect(latest?.candidates).toHaveLength(4);
+		for (const candidate of latest?.candidates ?? []) {
+			expect(candidate.sourceKind).toBe("file");
+		}
+		expect(latest?.candidates.map((c) => c.title)).toEqual(["plan.pdf", "chart.png", "spec.hwp", "todo.md"]);
+	});
 });
