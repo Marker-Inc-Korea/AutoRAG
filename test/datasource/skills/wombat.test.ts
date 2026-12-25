@@ -461,7 +461,7 @@ process.stdout.write(${JSON.stringify(JSON.stringify([hit]))});
 		// The label carries what `wombat show` / `wombat trace` take, plus enough to tell sessions apart.
 		expect(label).toContain("omp:01a16380-3970");
 		expect(label).toContain("turns 3-5");
-		expect(label).toContain("2026-10-22");
+		expect(label).toContain("2026-10-22 12:06 UTC");
 		expect(label).toContain("AUTO: Prototype file automation rules UI");
 		expect(label).toContain("/work/app");
 		// The label is a header, not a replacement: the snippet itself is untouched, and it is the only body.

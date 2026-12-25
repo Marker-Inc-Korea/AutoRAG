@@ -184,14 +184,16 @@ export class WombatSkill implements DatasourceSkill {
 				headerCache.set(match.absPath, header);
 			}
 			if (this.agents !== undefined && !this.agents.includes(header.agent)) continue;
-			const turn = locateTurnForLine(header.turnStartLines, match.lineNumber);
+			const turnInfo = locateTurnForLine(header.turnStartLines, match.lineNumber);
+			const turn = turnInfo?.turn;
+			const sentAt = formatMirrorTimestamp(turnInfo?.timestamp ?? header.startedAt);
 			const chunkId = `grep:${header.catalogKey}:L${match.lineNumber}`;
 			const source = datasourceSourcePath("wombat", this.instanceId, chunkId);
 			if (!matchesDatasourceScope(source, options?.scope)) continue;
 			const labelParts = [
 				header.catalogKey,
 				turn !== undefined ? `turn ${turn}` : undefined,
-				header.startedAt?.slice(0, 10),
+				sentAt,
 				header.cwd,
 			].filter((part): part is string => part !== undefined && part.length > 0);
 			const label = labelParts.join(" | ");
@@ -210,6 +212,9 @@ export class WombatSkill implements DatasourceSkill {
 					...(header.cwd !== undefined ? { cwd: header.cwd } : {}),
 					...(header.sourcePath !== undefined ? { sessionPath: header.sourcePath } : {}),
 					...(turn !== undefined ? { startTurn: turn, endTurn: turn } : {}),
+					...(turnInfo?.timestamp !== undefined || header.startedAt !== undefined
+						? { startedAt: turnInfo?.timestamp ?? header.startedAt }
+						: {}),
 				},
 			});
 		}
@@ -246,7 +251,7 @@ export class WombatSkill implements DatasourceSkill {
 				scopes,
 				"",
 				"The selectable retrieval modes are keyword (SPLADE), semantic, and hybrid. Scope arguments can only narrow trusted access. Source identifiers remain opaque and hierarchical.",
-				"Every result starts with a label line, `[<sessionKey> | turns A-B | date | title | project]`, followed by the snippet. `sessionKey` is `<agent>:<session id>`.",
+				"Every result starts with a label line, `[<sessionKey> | turns A-B | YYYY-MM-DD HH:MM UTC | title | project]`, followed by the snippet. `sessionKey` is `<agent>:<session id>`.",
 				"",
 				"## Native CLI",
 				"The external `wombat` CLI owns the mirror, the index and the session catalog. To read more than a snippet, call it through `bash` with the `sessionKey` from the result's label:",
@@ -295,6 +300,12 @@ function failureCode(reason: WombatFailureReason): DatasourceDiagnosticCode {
 	return "datasource-index-failed";
 }
 
+interface MirrorTurnLine {
+	readonly line: number;
+	readonly turn: number;
+	readonly timestamp?: string;
+}
+
 interface ParsedWombatMirrorHeader {
 	readonly agent: string;
 	readonly sessionId: string;
@@ -302,7 +313,20 @@ interface ParsedWombatMirrorHeader {
 	readonly sourcePath?: string;
 	readonly cwd?: string;
 	readonly startedAt?: string;
-	readonly turnStartLines: readonly { readonly line: number; readonly turn: number }[];
+	readonly turnStartLines: readonly MirrorTurnLine[];
+}
+
+function formatMirrorTimestamp(value: string | undefined): string | undefined {
+	if (value === undefined) return undefined;
+	const trimmed = value.replace(/\s+/gu, " ").trim();
+	if (trimmed.length === 0) return undefined;
+	const isoMatch = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/u.exec(trimmed);
+	if (isoMatch) {
+		const [, date, time, tz] = isoMatch;
+		const zone = tz === "Z" ? " UTC" : tz ? ` ${tz}` : "";
+		return `${date} ${time}${zone}`;
+	}
+	return trimmed;
 }
 
 function parseWombatMirrorHeader(absPath: string, relPath: string): ParsedWombatMirrorHeader {
@@ -312,7 +336,7 @@ function parseWombatMirrorHeader(absPath: string, relPath: string): ParsedWombat
 	let sourcePath: string | undefined;
 	let cwd: string | undefined;
 	let startedAt: string | undefined;
-	const turnStartLines: { line: number; turn: number }[] = [];
+	const turnStartLines: MirrorTurnLine[] = [];
 	try {
 		const lines = readFileSync(absPath, "utf8").split(/\r?\n/u);
 		for (let i = 0; i < lines.length; i += 1) {
@@ -327,9 +351,14 @@ function parseWombatMirrorHeader(absPath: string, relPath: string): ParsedWombat
 				else if (line.startsWith("- started_at: "))
 					startedAt = line.slice("- started_at: ".length).trim() || undefined;
 			}
-			const match = /^## Turn (\d+)\b/u.exec(line);
+			const match = /^## Turn (\d+)\s*\|\s*[^|[\]]+(?:\|\s*([^[\]]+?)\s*)?(?:\[|$)/u.exec(line);
 			if (match?.[1] !== undefined) {
-				turnStartLines.push({ line: i + 1, turn: Number(match[1]) });
+				const ts = match[2]?.trim();
+				turnStartLines.push({
+					line: i + 1,
+					turn: Number(match[1]),
+					...(ts && ts.length > 0 ? { timestamp: ts } : {}),
+				});
 			}
 		}
 	} catch {}
@@ -344,14 +373,11 @@ function parseWombatMirrorHeader(absPath: string, relPath: string): ParsedWombat
 	};
 }
 
-function locateTurnForLine(
-	turnStartLines: readonly { readonly line: number; readonly turn: number }[],
-	lineNumber: number,
-): number | undefined {
-	let best: number | undefined;
+function locateTurnForLine(turnStartLines: readonly MirrorTurnLine[], lineNumber: number): MirrorTurnLine | undefined {
+	let best: MirrorTurnLine | undefined;
 	for (const entry of turnStartLines) {
-		if (entry.line <= lineNumber) best = entry.turn;
+		if (entry.line <= lineNumber) best = entry;
 		else break;
 	}
-	return best ?? turnStartLines[0]?.turn;
+	return best ?? turnStartLines[0];
 }
