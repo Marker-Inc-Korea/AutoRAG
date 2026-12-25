@@ -13,6 +13,9 @@ export const ANSWER_LANGUAGE_RULE =
 export const ANSWER_PLAIN_LANGUAGE_RULE =
 	"**Plain office language**: write for a non-developer office colleague in clear, polite everyday words; keep all business facts, numbers, dates, and citations exact, and avoid developer jargon (such as daemon, sandbox, script, glob, regex, exit code, JSON, parsed mirror, or internal tool names) unless the user explicitly asks for technical details.";
 
+export const ANSWER_CODE_AND_COPY_BLOCK_RULE =
+	"**No unrequested code blocks or JSON**: never output JSON payloads, internal protocol fences, or code blocks unless the user explicitly asks for code, JSON, or technical markup. When providing ready-to-paste copy (such as a short email, chat reply, or message draft), wrap only the clean plain text inside a ` ```text ` block with no JSON wrappers, quotes, escaped newlines, or citation tags so the user can copy it directly.";
+
 export const ANSWER_UNCERTAINTY_RULE =
 	"**Uncertainty last**: if anything remains uncertain or incomplete, state it in one short final line without hedging the conclusion.";
 

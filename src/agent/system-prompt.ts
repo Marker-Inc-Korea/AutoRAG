@@ -1,5 +1,6 @@
 import {
 	ANSWER_CITATION_RULE,
+	ANSWER_CODE_AND_COPY_BLOCK_RULE,
 	ANSWER_DELIVERABLE_RULE,
 	ANSWER_EMPHASIS_RULE,
 	ANSWER_IMAGE_EMBED_RULE,
@@ -236,6 +237,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 			`- ${ANSWER_EMPHASIS_RULE}\n` +
 			`- ${ANSWER_LANGUAGE_RULE}\n` +
 			`- ${ANSWER_PLAIN_LANGUAGE_RULE}\n` +
+			`- ${ANSWER_CODE_AND_COPY_BLOCK_RULE}\n` +
 			`- ${ANSWER_CITATION_RULE}\n` +
 			`- ${ANSWER_IMAGE_EMBED_RULE}\n` +
 			`- ${ANSWER_DELIVERABLE_RULE}\n` +
