@@ -229,4 +229,26 @@ describe("EvidenceBoardTracker", () => {
 		expect(boards.at(-1)?.candidates[0]?.methods).toContain("lightfind");
 		expect(boards.at(-1)?.candidates[0]?.methods).toContain("minsync");
 	});
+
+	it("retains up to 200 candidates by default so live source folders expose the full retrieval context", () => {
+		const boards: EvidenceBoardSnapshot[] = [];
+		const tracker = new EvidenceBoardTracker({
+			throttleMs: 0,
+			onBoard: (board) => boards.push(board),
+			onFocus: vi.fn(),
+		});
+
+		const hits = Array.from({ length: 220 }, (_, index) => ({
+			path: `/docs/doc_${String(index + 1).padStart(3, "0")}.md`,
+			name: `doc_${String(index + 1).padStart(3, "0")}.md`,
+			score: 1 - index * 0.001,
+		}));
+		tracker.addLightFindHits(hits);
+
+		const latest = boards.at(-1);
+		expect(latest?.totalScanned).toBe(220);
+		expect(latest?.candidates).toHaveLength(200);
+		expect(latest?.candidates[0]?.rank).toBe(1);
+		expect(latest?.candidates[199]?.rank).toBe(200);
+	});
 });
