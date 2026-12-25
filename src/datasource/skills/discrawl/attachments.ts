@@ -5,7 +5,6 @@ import {
 	lstatSync,
 	mkdirSync,
 	readFileSync,
-	renameSync,
 	rmSync,
 	type Stats,
 	statSync,
@@ -13,7 +12,7 @@ import {
 import { extname, join, posix } from "node:path";
 import { resolveAutoRAGHome } from "../../../config/home.ts";
 import { acquireFileLock, type FileLockHandle } from "../../../filesystem/file-lock.ts";
-import { writeFileAtomic } from "../../../mirror/atomic-write.ts";
+import { renameWithRetry, writeFileAtomic } from "../../../mirror/atomic-write.ts";
 import { sanitizeIdSegment } from "../../connector.ts";
 import { expandDiscordAllowedChannelIds, loadDiscordThreadParentsFromFile } from "./threads.ts";
 import type {
@@ -380,7 +379,7 @@ export class DiscordAttachmentStore implements DiscordAttachmentSyncer {
 		mkdirSync(directory, { recursive: true });
 		const name = freeName(directory, safeFilename(target.filename, target.attachmentId));
 		const destination = join(directory, name);
-		if (mode === "move") renameSync(source, destination);
+		if (mode === "move") moveFile(source, destination);
 		else copyFileSync(source, destination);
 		const stats = statSync(destination);
 		const { error: _cleared, ...rest } = target;
@@ -482,8 +481,20 @@ function isContainedRelative(path: string): boolean {
 	return path.split("/").every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
 }
 
-function cachedMediaPath(cacheDir: string, mediaPath: string): string | undefined {
-	return isContainedRelative(mediaPath) ? join(cacheDir, "media", ...mediaPath.split("/")) : undefined;
+export function cachedMediaPath(cacheDir: string, mediaPath: string): string | undefined {
+	if (mediaPath.startsWith("\\")) return undefined;
+	const normalized = mediaPath.replaceAll("\\", "/");
+	return isContainedRelative(normalized) ? join(cacheDir, "media", ...normalized.split("/")) : undefined;
+}
+
+function moveFile(source: string, destination: string): void {
+	try {
+		renameWithRetry(source, destination);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+		copyFileSync(source, destination);
+		rmSync(source, { force: true });
+	}
 }
 
 function isFile(path: string): boolean {

@@ -740,4 +740,93 @@ describe("LightFindClient", () => {
 		expect((await explicit.index()).ok).toBe(true);
 		expect(timeouts.get("refresh")).toBe(45_000);
 	});
+
+	it("prefers macOS Spotlight over walk when lightfind db is missing and falls back to walk on empty Spotlight", async () => {
+		const root = makeTempDir("autorag-lf-spotlight-fallback-");
+		const docs = join(root, "docs");
+		mkdirSync(docs, { recursive: true });
+		const pdf = join(docs, "q4-budget-report.pdf");
+		const txt = join(docs, "q4-budget-notes.txt");
+		writeFileSync(pdf, "pdf");
+		writeFileSync(txt, "txt");
+
+		const spotlightHitClient = new LightFindClient({
+			root,
+			folders: [docs],
+			platform: "darwin",
+			binaryPath: "/fake/lightfind",
+			run: async (cmd, args) => {
+				if (cmd === "/fake/lightfind" && args[0] === "--version") {
+					return { code: 0, stdout: "lightfind 0.2.2\n", stderr: "" };
+				}
+				if (cmd === "mdfind") {
+					return { code: 0, stdout: `${pdf}\n`, stderr: "" };
+				}
+				return { code: 1, stdout: "", stderr: "unexpected" };
+			},
+		});
+
+		const spotlightRes = await spotlightHitClient.search({ query: "q4 report", extensions: ["pdf"] });
+		expect(spotlightRes.ok).toBe(true);
+		if (spotlightRes.ok) {
+			expect(spotlightRes.backend).toBe("spotlight");
+			expect(spotlightRes.results.map((entry) => entry.path)).toEqual([pdf]);
+		}
+
+		const emptySpotlightClient = new LightFindClient({
+			root,
+			folders: [docs],
+			platform: "darwin",
+			binaryPath: "/fake/lightfind",
+			run: async (cmd, args) => {
+				if (cmd === "/fake/lightfind" && args[0] === "--version") {
+					return { code: 0, stdout: "lightfind 0.2.2\n", stderr: "" };
+				}
+				if (cmd === "mdfind") {
+					return { code: 0, stdout: "", stderr: "" };
+				}
+				return { code: 1, stdout: "", stderr: "unexpected" };
+			},
+		});
+
+		const walkRes = await emptySpotlightClient.search({ query: "q4 budget", extensions: ["pdf"] });
+		expect(walkRes.ok).toBe(true);
+		if (walkRes.ok) {
+			expect(walkRes.backend).toBe("walk");
+			expect(walkRes.results.map((entry) => entry.path)).toEqual([pdf]);
+		}
+	});
+
+	it("translates structured extensions into lightfind ext: query syntax", () => {
+		const args = buildLightFindSearchArgs("/db.lfdb", "/tmp/a.sock", {
+			query: "budget",
+			extensions: ["pdf", ".DOCX"],
+		});
+		expect(args.at(-1)).toBe("budget ext:pdf;docx");
+
+		const extOnly = buildLightFindSearchArgs("/db.lfdb", "/tmp/a.sock", {
+			query: "",
+			extensions: ["hwp"],
+		});
+		expect(extOnly.at(-1)).toBe("ext:hwp");
+	});
+});
+
+describe("walkFileSearch portable filtering", () => {
+	it("matches multi-term AND queries and extensions filter consistently", async () => {
+		const root = makeTempDir("autorag-walk-portable-");
+		const pdf = join(root, "2026_refund_policy.pdf");
+		const txt = join(root, "2026_refund_policy.txt");
+		const other = join(root, "2026_budget.pdf");
+		writeFileSync(pdf, "a");
+		writeFileSync(txt, "b");
+		writeFileSync(other, "c");
+
+		const walked = await walkFileSearch([root], {
+			query: "refund policy",
+			extensions: ["pdf"],
+			kind: "files",
+		});
+		expect(walked.entries.map((entry) => entry.path)).toEqual([pdf]);
+	});
 });

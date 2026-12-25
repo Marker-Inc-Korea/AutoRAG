@@ -1,6 +1,5 @@
 export type { AutoRAGAgentOptions, AutoRefreshOptions } from "./agent.ts";
 export { AutoRAGAgent } from "./agent.ts";
-export type { Revision, RevisionOp } from "./answer-revision.ts";
 export {
 	CONVERT_FILES_TOOL_NAME,
 	type ConvertFilesDetails,
@@ -45,6 +44,21 @@ export {
 	type ScanDuplicateDocumentsProvider,
 } from "./dupey-tool.ts";
 export {
+	cleanExcerptSnippet,
+	type EvidenceBoardActionKind,
+	type EvidenceBoardActiveAction,
+	type EvidenceBoardCandidate,
+	type EvidenceBoardSnapshot,
+	type EvidenceBoardStage,
+	EvidenceBoardTracker,
+	type EvidenceBoardTrackerOptions,
+	type EvidenceCandidateActivity,
+	type EvidenceVersionRelation,
+	type LightFindBoardHit,
+	normalizeEvidenceCandidateId,
+	type ReadingFocusUpdate,
+} from "./evidence-board.ts";
+export {
 	createGenerateImageTool,
 	GENERATE_IMAGE_TOOL_NAME,
 	type GenerateImageDetails,
@@ -84,6 +98,14 @@ export {
 	type JevToolOptions,
 } from "./jev-extension.ts";
 export {
+	createReadPastChatTool,
+	createSearchPastChatsTool,
+	READ_PAST_CHAT_TOOL_NAME,
+	type ReadPastChatDetails,
+	SEARCH_PAST_CHATS_TOOL_NAME,
+	type SearchPastChatsDetails,
+} from "./past-chats-tool.ts";
+export {
 	buildOfficePersonaPrompt,
 	DEFAULT_OFFICE_PERSONA_ID,
 	getOfficePersona,
@@ -115,6 +137,21 @@ export {
 	routeModeStatusLabel,
 	routeOverrideForMode,
 } from "./route-mode.ts";
+export {
+	createInspectRuntimeStateTool,
+	INSPECT_RUNTIME_STATE_TOOL_NAME,
+	type InspectRuntimeStateDetails,
+	type RuntimeDatasourceInfo,
+	type RuntimeStateSection,
+	type RuntimeStateSnapshot,
+} from "./runtime-status-tool.ts";
+export {
+	buildHostIdentityLead,
+	buildRuntimeSurfaceSection,
+	type HostContext,
+	type RuntimeSurface,
+	resolveHostAppName,
+} from "./runtime-surface.ts";
 export {
 	createSearchAllDocumentsTool,
 	SEARCH_ALL_DOCUMENTS_TOOL_NAME,

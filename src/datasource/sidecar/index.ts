@@ -198,7 +198,7 @@ export class CrawlerSidecar {
 			if (this.attached.dev === file.dev && this.attached.ino === file.ino) return true;
 			this.detachCrawler();
 		}
-		const crawlerUri = `${pathToFileURL(this.options.crawlerDbPath).href}?mode=ro`.replaceAll("'", "''");
+		const crawlerUri = toReadOnlySqliteAttachUri(this.options.crawlerDbPath).replaceAll("'", "''");
 		this.db.exec(`attach database '${crawlerUri}' as crawler`);
 		const { descriptor } = this.options;
 		try {
@@ -620,6 +620,46 @@ export class CrawlerSidecar {
 			metadata: row.metadata,
 		};
 	}
+}
+
+function encodeSqliteUriPath(rest: string): string {
+	return rest
+		.split(/[\\/]+/u)
+		.filter((segment) => segment.length > 0)
+		.map((segment) => encodeURIComponent(segment))
+		.join("/");
+}
+
+export function toReadOnlySqliteAttachUri(dbPath: string): string {
+	const extendedUnc = /^\\\\\?\\UNC\\([^\\/]+)[\\/](.*)$/iu.exec(dbPath);
+	if (extendedUnc !== null) {
+		const host = encodeURIComponent(extendedUnc[1] ?? "");
+		const rest = encodeSqliteUriPath(extendedUnc[2] ?? "");
+		return `file:////${host}/${rest}?mode=ro`;
+	}
+	const extendedDrive = /^\\\\\?\\([A-Za-z]:)[\\/](.*)$/u.exec(dbPath);
+	if (extendedDrive !== null) {
+		const drive = extendedDrive[1] ?? "";
+		const rest = encodeSqliteUriPath(extendedDrive[2] ?? "");
+		return `file:///${drive}/${rest}?mode=ro`;
+	}
+	const unc = /^\\\\([^\\/?][^\\/]*)[\\/](.*)$/u.exec(dbPath);
+	if (unc !== null) {
+		const host = encodeURIComponent(unc[1] ?? "");
+		const rest = encodeSqliteUriPath(unc[2] ?? "");
+		return `file:////${host}/${rest}?mode=ro`;
+	}
+	const drive = /^([A-Za-z]:)[\\/](.*)$/u.exec(dbPath);
+	if (drive !== null) {
+		const letter = drive[1] ?? "";
+		const rest = encodeSqliteUriPath(drive[2] ?? "");
+		return `file:///${letter}/${rest}?mode=ro`;
+	}
+	const href = pathToFileURL(dbPath).href;
+	if (href.startsWith("file://") && !href.startsWith("file:///") && !href.startsWith("file://localhost/")) {
+		return `file:////${href.slice("file://".length)}?mode=ro`;
+	}
+	return `${href}?mode=ro`;
 }
 
 export function toMatchQuery(text: string): string | undefined {

@@ -103,6 +103,31 @@ export interface WombatIndexedAgent {
 	readonly sessions: number;
 }
 
+export interface WombatSessionTurn {
+	readonly turnIndex: number;
+	readonly role: string;
+	readonly text: string;
+	readonly timestamp?: string;
+}
+
+export interface WombatSessionDetail {
+	readonly catalogKey: string;
+	readonly agent: string;
+	readonly sessionId: string;
+	readonly title: string;
+	readonly cwd?: string;
+	readonly sourcePath?: string;
+	readonly startedAt?: string;
+	readonly endedAt?: string;
+	readonly turnCount: number;
+	readonly turns: readonly WombatSessionTurn[];
+}
+
+export interface WombatShowOptions {
+	readonly turn?: number;
+	readonly signal?: AbortSignal;
+}
+
 export interface WombatAgentsOk {
 	readonly ok: true;
 	readonly agents: readonly WombatIndexedAgent[];
@@ -112,3 +137,4 @@ export type WombatAgentsResult = WombatAgentsOk | WombatFailure;
 export type WombatDoctorResult = WombatOk<WombatDoctorInfo> | WombatFailure;
 export type WombatSyncResult = WombatOk<WombatSyncInfo> | WombatFailure;
 export type WombatSearchResult = WombatSearchOk | WombatFailure;
+export type WombatShowResult = WombatOk<WombatSessionDetail> | WombatFailure;

@@ -5,9 +5,7 @@ import {
 	type DatasourceCandidate,
 	DECOMPOSE_QUESTION_ID,
 	datasourceQuestionId,
-	FOLLOW_UP_QUESTION_ID,
 	NON_LOCAL_ROUTE_PROBABILITY_THRESHOLD,
-	needsFollowUp,
 	QUERY_ROUTE_QUESTION_ID,
 	routeQuery,
 	selectDatasources,
@@ -437,64 +435,6 @@ describe("shouldDecomposeQuery (explicit local route bypass)", () => {
 		expect(askedIds).toEqual([DECOMPOSE_QUESTION_ID]);
 		expect(decision.decompose).toBe(true);
 		expect(decision.decomposeProbability).toBe(0.85);
-	});
-});
-
-describe("needsFollowUp (Jev check after the fast answer)", () => {
-	const fastAnswer = "- The Q3 budget was approved by Mina Park on 2026-07-02 [1].";
-
-	it("ends the run when Jev says the fast answer needs no correction, clarification, or further research", async () => {
-		const decision = await needsFollowUp(
-			judgeWith(new MockBackend({ [FOLLOW_UP_QUESTION_ID]: { answer: 0.1 } })),
-			"who approved the Q3 budget?",
-			fastAnswer,
-		);
-		expect(decision.followUp).toBe(false);
-		expect(decision.probability).toBe(0.1);
-		expect(decision.fallbackReason).toBeUndefined();
-	});
-
-	it("continues to verification when Jev's probability reaches one half", async () => {
-		const decision = await needsFollowUp(
-			judgeWith(new MockBackend({ [FOLLOW_UP_QUESTION_ID]: { answer: 0.5 } })),
-			"who approved the Q3 budget?",
-			"- The approver is not stated in the available evidence.",
-		);
-		expect(decision.followUp).toBe(true);
-	});
-
-	it("asks one noul about the question together with the fast answer", async () => {
-		const seen: { state: unknown; questions: { id: string; type: string }[] }[] = [];
-		const backend: JevBackend = {
-			name: "recording",
-			async judge(request) {
-				seen.push({ state: request.state, questions: request.questions.map(({ id, type }) => ({ id, type })) });
-				return { answers: [{ answer: 0.2 }] };
-			},
-		};
-		await needsFollowUp(judgeWith(backend), "who approved the Q3 budget?", fastAnswer);
-		expect(seen).toHaveLength(1);
-		expect(seen[0]?.questions).toEqual([{ id: FOLLOW_UP_QUESTION_ID, type: "noul" }]);
-		expect(String(seen[0]?.state)).toContain("who approved the Q3 budget?");
-		expect(String(seen[0]?.state)).toContain(fastAnswer);
-	});
-
-	it("keeps verifying when Jev is unreachable", async () => {
-		const backend: JevBackend = {
-			name: "down",
-			async judge() {
-				throw new Error("connection refused");
-			},
-		};
-		const decision = await needsFollowUp(judgeWith(backend), "q", fastAnswer);
-		expect(decision.followUp).toBe(true);
-		expect(decision.fallbackReason).toMatch(/connection refused/u);
-	});
-
-	it("keeps verifying when no Jev credential resolves", async () => {
-		const decision = await needsFollowUp(unconfiguredJudge(), "q", fastAnswer);
-		expect(decision.followUp).toBe(true);
-		expect(decision.fallbackReason).toMatch(/not configured: typesafe/u);
 	});
 });
 

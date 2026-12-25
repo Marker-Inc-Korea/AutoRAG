@@ -33,7 +33,7 @@ const manageWombatSchema = Type.Object({
 	add_agents: Type.Optional(
 		Type.Array(Type.String(), {
 			description:
-				"update: coding agent ids or names to add to the tracked list (e.g. `claude-code`, `codex`, `antigravity`, `opencode`, `pi`, `omp`, `gemini`, `aider`, `copilot`, `kiro`, `droid`, `goose`, `vibe`, `hermes`, `aside`, `codebuddy`, `iflow`, `continue`, `crush`, `qwen`, `kilo`).",
+				"update: coding agent ids or names to add to the tracked list (e.g. `dazzi`, `claude-code`, `codex`, `antigravity`, `opencode`, `pi`, `omp`, `gemini`, `aider`, `copilot`, `kiro`, `droid`, `goose`, `vibe`, `hermes`, `aside`, `codebuddy`, `iflow`, `continue`, `crush`, `qwen`, `kilo`).",
 		}),
 	),
 	remove_agents: Type.Optional(
@@ -564,7 +564,7 @@ export function createManageWombatTool(
 		name: MANAGE_WOMBAT_TOOL_NAME,
 		label: "Manage Wombat Coding Agents",
 		description:
-			"Inspect or configure wombat (AI coding-agent session tracking): check which coding agents are tracked and detected on this computer, add or remove tracked coding agent types (claude-code, codex, antigravity, opencode, pi, omp, gemini, aider, copilot, kiro, droid, goose, vibe, hermes, aside, codebuddy, iflow, continue, crush, qwen, kilo), reset to track all agents, configure custom session source paths per agent, or toggle subagent/ephemeral session inclusion. Never modify wombat settings without being asked.",
+			"Inspect or configure wombat (AI coding-agent and Dazzi session tracking): check which agents are tracked and detected on this computer, add or remove tracked agent types (dazzi, claude-code, codex, antigravity, opencode, pi, omp, gemini, aider, copilot, kiro, droid, goose, vibe, hermes, aside, codebuddy, iflow, continue, crush, qwen, kilo), reset to track all agents, configure custom session source paths per agent, or toggle subagent/ephemeral session inclusion. Never modify wombat settings without being asked.",
 		parameters: manageWombatSchema,
 		async execute(_toolCallId, params): Promise<AgentToolResult<ManageWombatDetails>> {
 			const connections = host.list();

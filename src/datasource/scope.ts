@@ -73,9 +73,10 @@ export function filterDatasourceScope(
 			out.set(name, results);
 			continue;
 		}
+		const effectiveScope = method.normalizeScope !== undefined ? method.normalizeScope(scope) : scope;
 		out.set(
 			name,
-			results.filter((result) => matchesDatasourceScope(result.source, scope)),
+			results.filter((result) => matchesDatasourceScope(result.source, effectiveScope)),
 		);
 	}
 	return out;

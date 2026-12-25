@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
 import { MANAGE_WOMBAT_TOOL_NAME } from "../../src/agent/wombat-tool.ts";
 import { buildAgentOptions, resolveAgentModel, resolveConfig, writeConfigObject } from "../../src/cli/config.ts";
+import { grepDatasourceSkills } from "../../src/datasource/grep.ts";
 import { findWombatBinary } from "../../src/datasource/skills/wombat/index.ts";
+import type { DatasourceSkill } from "../../src/datasource/types.ts";
 import { realMinSync } from "../helpers/real-minsync.ts";
 
-const WOMBAT_BIN = findWombatBinary();
+const WOMBAT_BIN = process.env.WOMBAT_BIN || findWombatBinary();
 const LIVE_CLI = process.env.AUTORAG_WOMBAT_LIVE === "1" && Boolean(WOMBAT_BIN);
 const LIVE_LLM = LIVE_CLI && Boolean(process.env.OPENROUTER_API_KEY);
 const MODEL_ID = process.env.AUTORAG_WOMBAT_LIVE_MODEL ?? "qwen/qwen3.7-flash";
@@ -148,6 +150,141 @@ describe.skipIf(!LIVE_CLI)("manage_wombat live CLI + MinSync e2e", () => {
 
 		const piHit2 = await agent2.searchAllDocuments("zephyr telemetry pipeline", { scope: "/wombat/**", topK: 5 });
 		expect(piHit2.results.some((r) => r.metadata?.agent === "pi")).toBe(true);
+	}, 60_000);
+
+	it("indexes Dazzi sessions via real wombat and retrieves them through search_datasource_wombat and grep", async () => {
+		const docs = join(root, "docs");
+		const workspace = join(root, "workspace");
+		const wombatData = join(root, "wombat-data");
+		const dazziApp = join(root, "dazzi-app");
+		const sessionsDir = join(dazziApp, "chat-sessions");
+		const historyDir = join(dazziApp, "chat-history");
+		const configPath = join(root, "config.json");
+		mkdirSync(docs, { recursive: true });
+		mkdirSync(workspace, { recursive: true });
+		mkdirSync(sessionsDir, { recursive: true });
+		mkdirSync(historyDir, { recursive: true });
+		writeFileSync(join(docs, "readme.txt"), "local placeholder document\n");
+
+		const sid = "dazzi-live-01";
+		const filename = `2026-12-23T10-00-00-000Z_${sid}.jsonl`;
+		writeFileSync(join(sessionsDir, "index.json"), JSON.stringify({ version: 1, chats: { "chat-1": filename } }));
+		writeFileSync(
+			join(historyDir, "chats.json"),
+			JSON.stringify([{ id: "chat-1", title: "Dazzi Live E2E Session" }]),
+		);
+		const lines = [
+			JSON.stringify({
+				type: "session",
+				id: sid,
+				cwd: "/Users/alice/.autorag/workspace",
+				timestamp: "2026-12-23T10:00:00.000Z",
+			}),
+			JSON.stringify({
+				type: "custom",
+				customType: "autorag.user-request",
+				timestamp: "2026-12-23T10:00:01.000Z",
+				data: { text: "dazzi_amber_ledger 회계 담당자 누구야?", kind: "request" },
+			}),
+			JSON.stringify({
+				type: "message",
+				timestamp: "2026-12-23T10:00:01.100Z",
+				message: {
+					role: "user",
+					content: [
+						{
+							type: "text",
+							text: "Query: dazzi_amber_ledger 회계 담당자 누구야?\n\nDAZZI_LIVE_WRAPPER_NOISE",
+						},
+					],
+				},
+			}),
+			JSON.stringify({
+				type: "message",
+				timestamp: "2026-12-23T10:00:02.000Z",
+				message: {
+					role: "assistant",
+					stopReason: "toolUse",
+					content: [
+						{ type: "thinking", thinking: "DAZZI_LIVE_THINKING_NOISE" },
+						{ type: "text", text: "DAZZI_LIVE_PROGRESS_NOISE" },
+						{ type: "toolCall", id: "tc-1", name: "read", arguments: { path: "/a.md" } },
+					],
+				},
+			}),
+			JSON.stringify({
+				type: "message",
+				timestamp: "2026-12-23T10:00:04.000Z",
+				message: {
+					role: "assistant",
+					stopReason: "stop",
+					content: [{ type: "text", text: "dazzi_amber_ledger 회계 담당자는 박지민 매니저입니다." }],
+				},
+			}),
+		];
+		writeFileSync(join(sessionsDir, filename), `${lines.join("\n")}\n`);
+
+		writeConfigObject(configPath, {
+			searchPaths: [docs],
+			workspacePath: workspace,
+			memoryPath: join(root, "memory.json"),
+			rankingLog: false,
+			minSync: {
+				autoInstall: false,
+				binaryPath: realMinSync(),
+				embedder: { id: "none" },
+				sparse: { id: "none" },
+			},
+			datasources: {
+				wombat: {
+					enabled: true,
+					connector: {
+						binaryPath: WOMBAT_BIN,
+						dataDir: wombatData,
+						embedder: "none",
+						agents: ["dazzi"],
+						sources: { dazzi: [dazziApp] },
+					},
+				},
+			},
+		});
+
+		const config = resolveConfig({ flags: { config: configPath }, cwd: root, env: { ...process.env } });
+		const agent = new AutoRAGAgent({
+			...buildAgentOptions(config),
+			minSync: { autoInstall: false, binaryPath: realMinSync(), embedder: { id: "none" }, sparse: { id: "none" } },
+			lightfind: false,
+			webSearch: false,
+		});
+
+		const refresh = await agent.refresh(false, { methods: ["datasources"] });
+		expect(refresh.datasources?.[0]?.ok, JSON.stringify(refresh.datasources)).toBe(true);
+
+		const tools = (agent as unknown as { tools: readonly AgentTool[] }).tools;
+		const searchTool = tools.find((t) => t.name === "search_datasource_wombat");
+		expect(searchTool).toBeDefined();
+		const searchResult = await searchTool?.execute("s1", {
+			query: "dazzi_amber_ledger",
+			top_k: 5,
+			agents: ["dazzi"],
+		} as never);
+		const searchText =
+			searchResult?.content
+				.filter((part): part is { type: "text"; text: string } => part.type === "text")
+				.map((part) => part.text)
+				.join("\n") ?? "";
+		expect(searchText).toContain("dazzi:dazzi-live-01");
+		expect(searchText).toContain("Dazzi Live E2E Session");
+		expect(searchText).toContain("박지민");
+		expect(searchText).not.toContain("DAZZI_LIVE_WRAPPER_NOISE");
+		expect(searchText).not.toContain("DAZZI_LIVE_THINKING_NOISE");
+		expect(searchText).not.toContain("DAZZI_LIVE_PROGRESS_NOISE");
+
+		const datasourceSkills = (agent as unknown as { datasourceSkills: readonly DatasourceSkill[] }).datasourceSkills;
+		const grepResult = await grepDatasourceSkills(datasourceSkills, "박지민", { scope: "/wombat" });
+		expect(grepResult.hits.some((hit) => hit.metadata?.agent === "dazzi" && hit.content.includes("박지민"))).toBe(
+			true,
+		);
 	}, 60_000);
 });
 

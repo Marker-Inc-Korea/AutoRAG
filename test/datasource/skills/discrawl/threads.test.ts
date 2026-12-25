@@ -9,6 +9,7 @@ import { CrawlerSidecar } from "../../../../src/datasource/sidecar/index.ts";
 import { DiscordAttachmentStore } from "../../../../src/datasource/skills/discrawl/attachments.ts";
 import { DiscrawlClient } from "../../../../src/datasource/skills/discrawl/client.ts";
 import type { DiscrawlSkill } from "../../../../src/datasource/skills/discrawl/skill.ts";
+import { loadDiscordThreadParentsFromFile } from "../../../../src/datasource/skills/discrawl/threads.ts";
 import { buildDatasourceSkills } from "../../../../src/datasource/skills/factory.ts";
 import { RetrievalEngine } from "../../../../src/retrieval/engine.ts";
 import { unwrapAttachments } from "../../../helpers/attachments.ts";
@@ -327,5 +328,14 @@ if (rest[0] === "status") {
 		expect(result.records.map((record) => record.attachmentId)).toEqual(["att-thread-allowed"]);
 		const saved = JSON.parse(readFileSync(result.statusPath, "utf8")) as { attachments: { attachmentId: string }[] };
 		expect(saved.attachments.map((record) => record.attachmentId)).toEqual(["att-thread-allowed"]);
+	});
+
+	it("loads thread parents from an on-disk archive via read-only sqlite and returns empty for missing files", () => {
+		seedThreadArchive();
+		const parents = loadDiscordThreadParentsFromFile(archive);
+		expect(parents.get("T_EXPLICIT")).toEqual({ parentId: "P1", parentName: "conference" });
+		expect(parents.get("T_STARTER")).toEqual({ parentId: "P1", parentName: "conference" });
+		expect(parents.get("T_TYPE18")).toEqual({ parentId: "P1", parentName: "conference" });
+		expect(loadDiscordThreadParentsFromFile(join(root, "missing.db")).size).toBe(0);
 	});
 });

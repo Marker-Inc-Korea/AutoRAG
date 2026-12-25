@@ -99,7 +99,7 @@ export async function runHtMem(ctx: CommandContext): Promise<number> {
 				if (deviceFlag !== undefined && !VALID_DEVICES.has(deviceFlag as HtMemDevice)) {
 					return usageError(ctx, "--device must be one of auto, cpu, metal, cuda");
 				}
-				const device = (deviceFlag as HtMemDevice | undefined) ?? "cpu";
+				const device = (deviceFlag as HtMemDevice | undefined) ?? settings.device;
 				const epochsFlag = flagString(ctx.flags.epochs);
 				const epochs = epochsFlag === undefined ? 8 : Number(epochsFlag);
 				if (!Number.isInteger(epochs) || epochs < 1) return usageError(ctx, "--epochs must be a positive integer");

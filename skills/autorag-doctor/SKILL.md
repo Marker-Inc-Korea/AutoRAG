@@ -64,7 +64,7 @@ Each CLI owns its archive, so ask the CLI, not AutoRAG. A datasource is only
 | Datasource | Native check | Re-sync when empty or stale |
 |---|---|---|
 | MinSync (local docs) | `minsync status`, `minsync check`, `minsync verify` | `autorag refresh --method minsync` |
-| Everything (Windows file names) | `autorag status --json` → `components.everything` | `autorag refresh --method everything --json` |
+| Lightfind (cross-platform file names) | `autorag status --json` → `components.lightfind` | `autorag refresh --method lightfind --json` |
 | KakaoTalk | `lazykatok doctor` | `lazykatok sync && lazykatok index` |
 | Discord | `discrawl --json metadata` | `discrawl sync` |
 | Slack | `slacrawl --json doctor` | `slacrawl sync` |

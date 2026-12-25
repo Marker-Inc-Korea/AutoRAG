@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { exportHtMemTrainingData } from "./export.ts";
-import { inspectMinSyncLanceDb } from "./lancedb.ts";
+import { inspectMinSyncLanceDb, normalizeHtMemBackboneId } from "./lancedb.ts";
 import { resolveHtMemBundlePath, validateHtMemBundle } from "./manager.ts";
 import type { HtMemTrainOptions, HtMemTrainResult } from "./types.ts";
 
@@ -109,7 +109,7 @@ export async function trainHtMemBundle(options: HtMemTrainOptions): Promise<HtMe
 		"--out-bundle",
 		bundlePath,
 		"--device",
-		options.device ?? "cpu",
+		options.device ?? "auto",
 		"--epochs",
 		String(options.epochs ?? 8),
 		"--min-queries",
@@ -123,11 +123,14 @@ export async function trainHtMemBundle(options: HtMemTrainOptions): Promise<HtMe
 		"--val-gate-min-gain",
 		String(options.valGateMinGain ?? 0.002),
 	];
+	if (options.saturationValThreshold !== undefined) {
+		args.push("--saturation-val-threshold", String(options.saturationValThreshold));
+	}
 	if (trainingJsonlPath !== undefined) {
 		args.push("--training-jsonl", trainingJsonlPath);
 	}
 	if (options.backbone !== undefined) {
-		args.push("--backbone", options.backbone);
+		args.push("--backbone", normalizeHtMemBackboneId(options.backbone));
 	}
 	if (options.beams !== undefined) {
 		args.push("--beams", options.beams);
