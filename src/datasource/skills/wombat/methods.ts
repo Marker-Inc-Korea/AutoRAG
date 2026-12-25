@@ -104,6 +104,19 @@ function oneLine(value: string): string {
 	return value.replace(/\s+/gu, " ").trim();
 }
 
+function formatHitTimestamp(value: string | undefined): string | undefined {
+	if (value === undefined) return undefined;
+	const trimmed = oneLine(value);
+	if (trimmed.length === 0) return undefined;
+	const isoMatch = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/u.exec(trimmed);
+	if (isoMatch) {
+		const [, date, time, tz] = isoMatch;
+		const zone = tz === "Z" ? " UTC" : tz ? ` ${tz}` : "";
+		return `${date} ${time}${zone}`;
+	}
+	return trimmed;
+}
+
 function sessionLabel(hit: WombatSearchHit): string {
 	const turns =
 		hit.startTurn === undefined
@@ -114,7 +127,7 @@ function sessionLabel(hit: WombatSearchHit): string {
 	const parts = [
 		oneLine(hit.catalogKey),
 		turns,
-		hit.startedAt === undefined ? undefined : hit.startedAt.slice(0, 10),
+		formatHitTimestamp(hit.startedAt),
 		hit.title.length === 0 ? undefined : oneLine(hit.title),
 		hit.cwd === undefined ? undefined : oneLine(hit.cwd),
 	].filter((part): part is string => part !== undefined && part.length > 0);
