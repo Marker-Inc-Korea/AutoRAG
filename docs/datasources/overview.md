@@ -42,6 +42,7 @@ Every name below is a builtin template accepted under `datasources`. `kakao`, `i
 | `apple-notes` | Notes app database (no CLI) | macOS only | none (Full Disk Access) | [Apple Notes](./apple-notes.md) |
 | `rss` | Native HTTP poller | all | none | [RSS](./rss.md) |
 | `wombat` | `wombat` CLI + MinSync | all | `wombat` | [Coding-agent sessions (wombat)](./wombat.md) |
+| `bookmarks` | Native Chromium JSON reader | all | none (read-only local file) | [Browser bookmarks](./bookmarks.md) |
 
 CLI-backed skills own their archive, index, and credentials, so `autorag setup` never requires an environment token for them. AutoRAG-owned stores (`obsidian`, `github-gist`, `apple-notes`, chat sidecars) embed through the one shared embedder; see [Connecting a datasource](./connecting.md).
 
