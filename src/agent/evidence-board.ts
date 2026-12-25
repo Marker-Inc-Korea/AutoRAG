@@ -115,14 +115,34 @@ export function normalizeEvidenceCandidateId(source: string): string {
 	return source.trim().normalize("NFC");
 }
 
+function isMarkdownTableRuleLine(line: string): boolean {
+	const trimmed = line.trim();
+	if (trimmed.length === 0 || !trimmed.includes("-") || !trimmed.includes("|")) return false;
+	for (let i = 0; i < trimmed.length; i += 1) {
+		const ch = trimmed[i];
+		if (ch !== "|" && ch !== "-" && ch !== ":" && ch !== " " && ch !== "\t") return false;
+	}
+	return true;
+}
+
 export function cleanExcerptSnippet(raw: string, maxChars = MAX_EXCERPT_CHARS): string {
-	const withoutMirrorHeader = raw.replace(/^\s*files\/[^\n]+\.md\s*\n+/u, "");
-	const withoutTableRules = withoutMirrorHeader.replace(/^\s*\|?(?:\s*:?-+:?\s*\|)+\s*$/gmu, " ");
-	const collapsed = withoutTableRules
-		.replace(/\|/gu, " ")
-		.replace(/^#{1,6}\s+/gmu, "")
-		.replace(/\s+/gu, " ")
-		.trim();
+	const lines = raw.split(/\r?\n/u);
+	let start = 0;
+	if (lines.length > 0) {
+		const first = lines[0]?.trim() ?? "";
+		if (first.startsWith("files/") && first.endsWith(".md")) {
+			start = 1;
+			while (start < lines.length && lines[start]?.trim() === "") start += 1;
+		}
+	}
+	const kept: string[] = [];
+	for (let i = start; i < lines.length; i += 1) {
+		const line = lines[i] ?? "";
+		if (isMarkdownTableRuleLine(line)) continue;
+		const cleaned = line.replace(/^#{1,6}[ \t]+/u, "").replaceAll("|", " ");
+		if (cleaned.trim().length > 0) kept.push(cleaned);
+	}
+	const collapsed = kept.join(" ").replace(/\s+/gu, " ").trim();
 	if (collapsed.length <= maxChars) return collapsed;
 	return `${collapsed.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`;
 }
