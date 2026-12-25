@@ -13,6 +13,7 @@ import {
 	type LightFindIdfHit,
 	type PerTermLightFindResult,
 } from "./idf.ts";
+import { normalizeExtensions, osNativeFileSearch } from "./os-search.ts";
 import { walkFileSearch } from "./walk.ts";
 
 export interface LightFindEntry {
@@ -35,6 +36,7 @@ export type LightFindSort =
 
 export interface LightFindSearchRequest {
 	readonly query: string;
+	readonly extensions?: readonly string[];
 	readonly regex?: boolean;
 	readonly matchCase?: boolean;
 	readonly matchPath?: boolean;
@@ -53,7 +55,7 @@ export interface LightFindFailure {
 	readonly message: string;
 }
 
-export type LightFindBackend = "lightfind" | "walk";
+export type LightFindBackend = "lightfind" | "spotlight" | "windows-search" | "walk";
 
 export type LightFindSearchResult =
 	| {
@@ -235,7 +237,15 @@ export function buildLightFindSearchArgs(
 		request.path !== undefined
 			? MAX_RESULTS_CAP
 			: Math.min((request.offset ?? 0) + (request.maxResults ?? DEFAULT_MAX_RESULTS), MAX_RESULTS_CAP);
-	args.push("--limit", String(limit), "--", request.query);
+	const extensions = normalizeExtensions(request.extensions);
+	const trimmedQuery = request.query.trim();
+	const effectiveQuery =
+		extensions.length > 0 && !request.regex
+			? trimmedQuery.length > 0
+				? `${trimmedQuery} ext:${extensions.join(";")}`
+				: `ext:${extensions.join(";")}`
+			: request.query;
+	args.push("--limit", String(limit), "--", effectiveQuery);
 	return args;
 }
 
@@ -599,6 +609,22 @@ export class LightFindClient {
 					: undefined;
 			if (unavailable !== undefined || !binary.ok) {
 				try {
+					const osMatch = await osNativeFileSearch(this.options.folders, request, {
+						platform: this.platform,
+						excludeFolders: this.options.excludeFolders,
+						run: this.run,
+						timeoutMs: this.options.timeoutMs,
+					});
+					if (osMatch !== undefined) {
+						const osLabel = osMatch.backend === "spotlight" ? "macOS Spotlight" : "Windows Search";
+						return {
+							ok: true,
+							backend: osMatch.backend,
+							results: osMatch.entries,
+							truncated: osMatch.truncated || undefined,
+							note: `${unavailable}; answered with ${osLabel}${osMatch.truncated ? " (truncated)" : ""}.`,
+						};
+					}
 					const walked = await walkFileSearch(this.options.folders, request, {
 						excludeFolders: this.options.excludeFolders,
 						maxVisited: this.options.walkMaxVisited,

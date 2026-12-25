@@ -273,7 +273,7 @@ describe("parallel grep-first + reranked-MinSync fast phase", () => {
 		expect(state.stopReason).toBe("tool-cap");
 	});
 
-	it("allows lightfind_search and other tools before baseline arrival while tracking toolCap and passthrough tools", async () => {
+	it("allows filename_search and other tools before baseline arrival while tracking toolCap and passthrough tools", async () => {
 		let resolveSlowBaseline!: (text: string) => void;
 		const baselinePromise = new Promise<string>((resolve) => {
 			resolveSlowBaseline = resolve;
@@ -294,13 +294,13 @@ describe("parallel grep-first + reranked-MinSync fast phase", () => {
 		const onToolCall = handlers.get("tool_call")!;
 		const onToolResult = handlers.get("tool_result")!;
 
-		expect(await onToolCall({ toolName: "lightfind_search" })).toBeUndefined();
+		expect(await onToolCall({ toolName: "filename_search" })).toBeUndefined();
 		expect(await onToolCall({ toolName: "search_all_documents" })).toBeUndefined();
 		expect(await onToolCall({ toolName: "bash" })).toBeUndefined();
 
 		const res1 = await onToolResult({
-			toolName: "lightfind_search",
-			content: [{ type: "text", text: "LightFind found 1 item(s)" }],
+			toolName: "filename_search",
+			content: [{ type: "text", text: "Filename search (LightFind) found 1 item(s)" }],
 		});
 		expect(res1).toBeUndefined();
 		expect(state.explorationCalls).toBe(1);
@@ -320,7 +320,7 @@ describe("parallel grep-first + reranked-MinSync fast phase", () => {
 		expect(state.stopReason).toBe("tool-cap");
 		expect(res2.content.at(-1)?.text).toContain("[e1] slow-baseline-hit");
 
-		const blockedAfter = (await onToolCall({ toolName: "lightfind_search" })) as {
+		const blockedAfter = (await onToolCall({ toolName: "filename_search" })) as {
 			block?: boolean;
 			reason?: string;
 		};
@@ -328,7 +328,7 @@ describe("parallel grep-first + reranked-MinSync fast phase", () => {
 		expect(await onToolCall({ toolName: "web_search" })).toBeUndefined();
 	});
 
-	it("executes lightfind_search during the parallel fast pass and injects the arrived baseline into its tool result", async () => {
+	it("executes filename_search during the parallel fast pass and injects the arrived baseline into its tool result", async () => {
 		const binDir = join(root, "bin");
 		mkdirSync(binDir, { recursive: true });
 		mkdirSync(join(root, "ws", ".autorag", "lightfind"), { recursive: true });
@@ -342,7 +342,7 @@ describe("parallel grep-first + reranked-MinSync fast phase", () => {
 		});
 
 		const model = fauxModel(
-			fauxAssistantMessage([fauxToolCall("lightfind_search", { query: "refund" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("filename_search", { query: "refund" })], { stopReason: "toolUse" }),
 			(context) => {
 				for (const msg of context.messages) {
 					if (msg.role === "toolResult") {
