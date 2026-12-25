@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,6 +38,7 @@ import type { JudgedEvidenceRecord } from "../../src/memory/judged-evidence.ts";
 import { buildLtrDataset, LTR_FEATURE_NAMES } from "../../src/memory/ltr-export.ts";
 import { RetrievalMemory } from "../../src/memory/memory.ts";
 import { RankingLogStore, type RankingRunRecord, rankingLogPath } from "../../src/memory/ranking-log.ts";
+import { captureLocalSourceVersion } from "../../src/retrieval/source-provenance.ts";
 import type { RetrievalOptions, RetrievalResult } from "../../src/retrieval/types.ts";
 import { clearRegisteredSearchProviders, registerSearchProvider } from "../../src/web/search/provider.ts";
 import { SEARCH_PROVIDER_ORDER, type SearchSource } from "../../src/web/search/types.ts";
@@ -1988,6 +1989,45 @@ describe("Jev query pipeline before the fast answer", () => {
 			expect(seen).toContain("<memory_context>");
 			expect(seen).toContain("Similar Past Questions");
 			expect(seen).toContain("The release moved to Friday.");
+		});
+
+		it("omits a reused memory excerpt whose local source changed and reports it", async () => {
+			const file = join(docs, "release.txt");
+			writeFileSync(file, "The release moved to Friday.");
+			const sourceVersion = captureLocalSourceVersion(file);
+			const memoryPath = seededMemory([
+				{
+					method: "minsync",
+					source: file,
+					question: "when is the release",
+					searchQuery: "when is the release",
+					excerpt: "The release moved to Friday.",
+					sourceVersion,
+				},
+			]);
+			writeFileSync(file, "The release moved to Monday.");
+			const contexts: string[] = [];
+			const model = fauxModel((context) => {
+				contexts.push(context.messages.map((message) => JSON.stringify(message.content)).join("\n"));
+				return fastAnswer("Not enough current evidence.") as AssistantMessage;
+			});
+			const agent = agentWith({
+				model,
+				memoryPath,
+				jev: { backend: jevRouting("local", 0.1, 0.1) },
+			});
+			injectMinSync(agent, recordingMinSync().method);
+
+			const response = await agent.searchDocuments("when is the release date?");
+
+			const seen = contexts[0] ?? "";
+			expect(seen).toContain("Omitted Reused Evidence");
+			expect(seen).not.toContain("The release moved to Friday.");
+			const diagnostic = response.diagnostics?.find(
+				(candidate) => candidate.code === "reused-source-unverified" && candidate.source === "memory",
+			);
+			expect(diagnostic).toMatchObject({ severity: "warning", reason: "modified" });
+			expect(diagnostic?.message).toContain(file);
 		});
 
 		it("shows what the current conversation already found, even for an unrelated follow-up", async () => {

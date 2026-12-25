@@ -1150,6 +1150,37 @@ describe("AutoRAG pi coding-agent host", () => {
 			}
 		});
 
+		it("reports a reused citation whose local source changed and keeps the answer and citation", async () => {
+			const file = join(root, "fact.txt");
+			writeFileSync(file, "alpha fact");
+			const kakao = scriptedDatasource("kakao", [[{ source: file, content: "alpha fact" }]]);
+			const search = fauxAssistantMessage([fauxToolCall("search_datasource_kakao", { query: "q" })], {
+				stopReason: "toolUse",
+			});
+			const tui = await tuiAgent(
+				[search, citingStep((ids) => `Alpha [${ids[0]}].`), citingStep((ids) => `Still alpha [${ids[0]}].`)],
+				jevRoute("extra"),
+				{ datasourceSkills: [kakao] },
+			);
+			try {
+				const first = await tui.agent.searchDocuments("what is alpha?");
+				expect(first.results).toHaveLength(1);
+
+				writeFileSync(file, "alpha changed");
+				const second = await tui.agent.searchDocuments("what is alpha again?");
+
+				expect(second.results).toHaveLength(1);
+				expect(second.answer).toContain("[1]");
+				const diagnostic = second.diagnostics?.find(
+					(candidate) => candidate.code === "reused-source-unverified" && candidate.source === "agent",
+				);
+				expect(diagnostic).toMatchObject({ severity: "warning", reason: "modified" });
+				expect(diagnostic?.message).toContain(file);
+			} finally {
+				await tui.dispose();
+			}
+		});
+
 		it("keeps earlier ids resolvable and never reissues one when the conversation is resumed in a new process", async () => {
 			const first = await tuiAgent(
 				[

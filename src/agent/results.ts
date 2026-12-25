@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import type { SourceVersion } from "../retrieval/source-provenance.ts";
 import {
 	ANSWER_DELIVERABLE_RULE,
 	ANSWER_EMPHASIS_RULE,
@@ -7,6 +8,12 @@ import {
 	ANSWER_LEAD_RULE,
 	ANSWER_UNCERTAINTY_RULE,
 } from "./answer-guidelines.ts";
+
+const sourceVersionSchema = Type.Object({
+	kind: Type.Literal("local-file"),
+	version: Type.String(),
+	sha256: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+});
 
 const evidenceRefSchema = Type.Object({
 	method: Type.String({ description: "Retrieval method namespace for this evidence chunk" }),
@@ -43,6 +50,7 @@ const evidenceRefSchema = Type.Object({
 		Type.String({ description: "Article or heading the chunk sits in, if known", maxLength: 120 }),
 	),
 	confidence: Type.Optional(Type.Number({ description: "Evidence confidence, 0..1", minimum: 0, maximum: 1 })),
+	sourceVersion: Type.Optional(sourceVersionSchema),
 });
 
 const answerSchema = Type.String({
@@ -134,6 +142,7 @@ export interface AutoRAGEvidenceRef {
 	readonly documentArea?: string;
 	readonly evidenceType?: string;
 	readonly confidence?: number;
+	readonly sourceVersion?: SourceVersion;
 }
 
 export interface AutoRAGMappingEntry {

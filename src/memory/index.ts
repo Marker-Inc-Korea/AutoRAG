@@ -1,6 +1,6 @@
 export type { CheckMemoryDetails } from "./check-memory-tool.ts";
 export { createCheckMemoryTool } from "./check-memory-tool.ts";
-export type { MemoryContext, MemoryContextOptions } from "./context.ts";
+export type { MemoryContext, MemoryContextOptions, ReusedSourceIssue } from "./context.ts";
 export { loadMemoryContext } from "./context.ts";
 export type { JudgedEvidenceRecord } from "./judged-evidence.ts";
 export { EVIDENCE_SUPPORT_THRESHOLD } from "./judged-evidence.ts";

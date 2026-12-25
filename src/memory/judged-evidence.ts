@@ -1,3 +1,5 @@
+import type { SourceVersion } from "../retrieval/source-provenance.ts";
+
 export interface JudgedEvidenceRecord {
 	readonly id: string;
 	readonly sessionId: string;
@@ -12,6 +14,7 @@ export interface JudgedEvidenceRecord {
 	readonly excerpt: string;
 	readonly probability: number;
 	readonly createdAt: number;
+	readonly sourceVersion?: SourceVersion;
 }
 
 export const EVIDENCE_SUPPORT_THRESHOLD = 0.7;

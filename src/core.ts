@@ -144,7 +144,9 @@ export class AutoRAGLite {
 		query: string,
 		details: AutoRAGResultsDetails,
 	): SearchDocumentsResponse {
-		return persistStructuredResultsSession(sessionId, query, details, this.memory);
+		return persistStructuredResultsSession(sessionId, query, details, this.memory, [], {
+			captureSourceVersions: true,
+		});
 	}
 
 	recordReport(query: string, details: AutoRAGResultsDetails): SearchDocumentsResponse {

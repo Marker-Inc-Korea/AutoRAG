@@ -155,6 +155,7 @@ import {
 } from "../retrieval/scope.ts";
 import { type DatasourceCatalogEntry, derivedDatasourceIds } from "../retrieval/selection.ts";
 import { describeRetrievalError } from "../retrieval/skip.ts";
+import { type SourceCheckStatus, SourceVerifier, sourceCheckStatusLabel } from "../retrieval/source-provenance.ts";
 import { parseTimeWindow, type TimeWindow } from "../retrieval/time-window.ts";
 import type {
 	RetrievalDiagnostic,
@@ -287,7 +288,7 @@ import {
 	updateRefreshProgress,
 	writeRefreshProgress,
 } from "./refresh-progress.ts";
-import type { AutoRAGResultsDetails } from "./results.ts";
+import type { AutoRAGMappingEntry, AutoRAGResultsDetails } from "./results.ts";
 import { createRouteModeControls, DEFAULT_ROUTE_MODE, type RouteMode, RouteModeController } from "./route-mode.ts";
 import {
 	createInspectRuntimeStateTool,
@@ -2250,6 +2251,15 @@ export class AutoRAGAgent {
 					source: "memory",
 				});
 			}
+			for (const issue of loaded.sourceIssues) {
+				this.routingDiagnostics.push(
+					reusedSourceDiagnostic(
+						issue.status,
+						"memory",
+						`Memory omitted a reused excerpt from ${issue.source} because its local source is ${sourceCheckStatusLabel(issue.status)}. It is not shown as current evidence.`,
+					),
+				);
+			}
 			return loaded;
 		});
 		this.memoryContextCache = { query, context };
@@ -2339,10 +2349,18 @@ export class AutoRAGAgent {
 		};
 	}
 
+	private localSourceScope(): { readonly searchPaths: readonly string[]; readonly excludePaths: readonly string[] } {
+		return {
+			searchPaths: [...new Set([...this.configuredSearchPaths, ...this.searchPaths])],
+			excludePaths: this.excludePaths,
+		};
+	}
+
 	/** Options shared by the prompt injection and the `check_memory` tool; rebuilt on every call because datasource configuration follows live settings. */
 	private memoryContextOptions(): MemoryContextOptions {
 		const whereFound = this.evidenceAttribution(this.listDatasources());
 		const insightSources = new Set(this.listDatasources().map((entry) => entry.datasourceId));
+		const verifier = new SourceVerifier({ scope: this.localSourceScope() });
 		return {
 			conversationId: this.conversationId,
 			isVisible: (record) => whereFound(record) !== undefined,
@@ -2353,6 +2371,11 @@ export class AutoRAGAgent {
 						!method.startsWith("search_datasource_") ||
 						[...insightSources].some((id) => method.includes(id.replace(/[^a-zA-Z0-9]+/gu, "_"))),
 				),
+			verifySource: (record) => {
+				const origin = whereFound({ source: record.source, method: record.method });
+				if (origin !== "local files" && record.sourceVersion === undefined) return undefined;
+				return verifier.verify(record.source, record.sourceVersion);
+			},
 			...(this.memoryEmbedder !== undefined ? { embedder: this.memoryEmbedder } : {}),
 			vectorStorePath: this.memoryVectorPath,
 		};
@@ -2426,6 +2449,7 @@ export class AutoRAGAgent {
 						resultNumber: entry.number,
 						title: result.title,
 						excerpt,
+						...(ref.sourceVersion !== undefined ? { sourceVersion: ref.sourceVersion } : {}),
 					},
 				});
 			}
@@ -2956,6 +2980,7 @@ export class AutoRAGAgent {
 		this.citationNumbers.flush();
 		this.conversationQueries.flush();
 		this.routingDiagnostics.push(...derived.diagnostics);
+		this.reportUnverifiedReusedCitations(derived.details.mapping);
 		if (excludedChunks !== undefined) {
 			this.routingDiagnostics.push({
 				code: "citation-irrelevant",
@@ -2965,6 +2990,44 @@ export class AutoRAGAgent {
 			});
 		}
 		return derived.details;
+	}
+
+	/**
+	 * Re-check local files cited from evidence collected in an earlier turn. A
+	 * changed, deleted, unreadable or version-less source is reported without
+	 * altering the answer or its citations.
+	 */
+	private reportUnverifiedReusedCitations(mapping: readonly AutoRAGMappingEntry[]): void {
+		const reusedSources = this.evidenceLedger.reusedSourceKeys();
+		if (reusedSources.size === 0) return;
+		const refs = mapping
+			.flatMap((entry) => entry.evidenceRefs)
+			.filter((ref) => reusedSources.has(ref.source.normalize("NFC")));
+		if (refs.length === 0) return;
+		const whereFound = this.evidenceAttribution(this.listDatasources());
+		const verifier = new SourceVerifier({ scope: this.localSourceScope() });
+		const reported = new Set<string>();
+		for (const ref of refs) {
+			const origin = whereFound({ source: ref.source, method: ref.method });
+			if (origin !== "local files" && ref.sourceVersion === undefined) continue;
+			const verification = verifier.verify(ref.source, ref.sourceVersion);
+			if (verification === undefined || verification.status === "unchanged") continue;
+			const key = `${ref.source.normalize("NFC")}\0${verification.status}`;
+			if (reported.has(key)) continue;
+			reported.add(key);
+			const message = `Reused citation from ${ref.source} could not be verified: the local source is ${sourceCheckStatusLabel(verification.status)}. The original answer and citation were kept.`;
+			if (
+				this.routingDiagnostics.some(
+					(diagnostic) =>
+						diagnostic.code === "reused-source-unverified" &&
+						diagnostic.source === "agent" &&
+						diagnostic.message === message,
+				)
+			) {
+				continue;
+			}
+			this.routingDiagnostics.push(reusedSourceDiagnostic(verification.status, "agent", message));
+		}
 	}
 
 	private routeInteractiveInput(input: AutoRAGInteractiveInput, pi: ExtensionAPI): AutoRAGInputDisposition {
@@ -6488,4 +6551,18 @@ function pinSearchRoot(searchPath: string): string {
 
 function hasFileSystemErrorCode(error: unknown, code: string): boolean {
 	return error instanceof Error && "code" in error && error.code === code;
+}
+
+function reusedSourceDiagnostic(
+	status: SourceCheckStatus,
+	diagnosticSource: "agent" | "memory",
+	message: string,
+): SearchDocumentDiagnostic {
+	return {
+		code: "reused-source-unverified",
+		severity: "warning",
+		source: diagnosticSource,
+		reason: status,
+		message,
+	};
 }

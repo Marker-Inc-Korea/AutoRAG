@@ -48,6 +48,7 @@ Deriving the results produces diagnostics when the answer and the evidence disag
 | `page-reference-unverified` | The answer names page numbers that no cited evidence covers; trust `results[].evidence.pageStart`/`pageEnd`, which the parser measured |
 | `citation-irrelevant` | Jev removed cited chunks found unrelated to the sentence or the question (see [jev.md](jev.md#citation-relevance-check)) |
 | `citation-relevance-fallback` | The citation relevance check could not run; every citation was kept |
+| `reused-source-unverified` | Reused local evidence could not be verified: the file changed, was deleted, could not be read, or has no recorded version. A reused citation in the answer is kept and reported; an unverified memory excerpt is omitted |
 
 A final reconciliation (`stripUnresolvedCitations`) enforces the response invariant: every `[n]` in the returned answer resolves to a `results[].number`, and a citation with no matching result is removed and reported.
 
@@ -58,8 +59,28 @@ Alongside the numbered results, the harness produces a `mapping`: one entry per 
 A `reportSchema` ([src/agent/results.ts](https://github.com/Marker-Inc-Korea/AutoRAG/blob/main/src/agent/results.ts)) is the persisted/typed shape and the input contract for external curation, where an agent curated the evidence and no harness ledger exists. It requires a one-to-one `results`/`mapping`, result and evidence `confidence` in `[0, 1]`, and fills a default `evidenceRefs` entry from each mapping entry's `source`/`method`/`content` when none is given. The librarian itself never produces this shape from the model: it writes a plain answer and the harness derives the results.
 
 - **`autorag lite report <query> [--input FILE]`** persists a structured report submitted by an external curator (reads the file, or stdin when `--input` is omitted). MCP exposes it as `autorag.report`.
-- **`autorag evidence <sessionId> [--result N]`** shows the persisted source/chunk evidence attached to one search session (a `searchDocuments` run). It reads the curated results and evidence chunks from the retrieval memory file (`~/.autorag/memory.json` by default), filters to the session, and prints each result's chunks with `source`, `method`, `evidenceId`, `chunkIndex`, `lineNumber`/`lineEnd`, `pageStart`/`pageEnd`, `section`, `excerpt`, and `content`. `--result N` narrows to one result number; the command exits 2 when no evidence is found and 1 on error.
+- **`autorag evidence <sessionId> [--result N]`** shows the persisted source/chunk evidence attached to one search session (a `searchDocuments` run). It reads the curated results and evidence chunks from the retrieval memory file (`~/.autorag/memory.json` by default), filters to the session, and prints each result's chunks with `source`, `method`, `evidenceId`, `chunkIndex`, `lineNumber`/`lineEnd`, `pageStart`/`pageEnd`, `section`, `excerpt`, and `content`, plus `sourceVersion` and the live `verification` for local files (checked with the configured search scope). `--result N` narrows to one result number; the command exits 2 when no evidence is found and 1 on error.
 - MCP also exposes `autorag.evidence` for the same evidence, keyed by session.
+
+## Revalidating reused evidence
+
+Phase 1 covers local files only. When the harness collects a local file source (in the evidence ledger or when a report is ingested), it records `sourceVersion`: `{ kind: "local-file", version, sha256 }`, where `version` is `${size}:${mtimeMs}` and `sha256` is the SHA-256 of the whole file. Judged evidence and evidence chunks persisted in retrieval memory keep the same provenance.
+
+Before evidence is reused, the harness applies the current search scope first (`searchPaths` and `excludePaths`), then reads the file and compares its SHA-256 with the recorded one. Each verification pass caches by source, recorded version, and SHA-256, so repeated citations of one source are read once per pass.
+
+| Status | Meaning |
+|---|---|
+| `unchanged` | The local file is readable, in scope, and its SHA-256 matches the recorded value |
+| `modified` | The file changed, or the path is not a regular file (`reason: "not-a-regular-file"`); `currentVersion` and `currentSha256` carry the current values when the file was read |
+| `deleted` | The file no longer exists at the recorded path |
+| `access-denied` | Scope or permissions block the check; `reason` is `outside-search-scope`, `excluded`, or `permission-denied` |
+| `unverifiable` | The record stores no local file version (legacy record), or reading the file failed for a reason other than missing or permission denied |
+
+- **Same conversation:** evidence collected in an earlier turn or restored from the session is rechecked when the answer is derived. A non-`unchanged` local source raises a `reused-source-unverified` diagnostic (`source: "agent"`, `reason`: the status). The answer and its citations stay as generated.
+- **Retrieval memory:** a non-`unchanged` local record is left out of the memory context and listed under `Omitted Reused Evidence (not current evidence)`. A `reused-source-unverified` diagnostic (`source: "memory"`) records the omission.
+- **Inspecting:** `autorag evidence <session>` rechecks persisted local chunks with the configured search scope and shows `sourceVersion` and `verification` (`status`, optional `reason`, and the current values when the file changed; JSON also carries `checkedAt`). Text output prints `sourceVersion.version`, `sourceSha256`, and the verification status, reason, and current values when modified. A version-less local chunk outside the current scope gets no verification.
+
+Datasource and web sources are not rechecked in phase 1.
 
 ## How locations are measured
 
