@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import {
+	closeSync,
 	copyFileSync,
 	existsSync,
 	linkSync,
 	lstatSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	readFileSync,
+	readSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -322,13 +325,36 @@ function isRegularFile(path: string): boolean {
 	return lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
 }
 
+const COMPARE_CHUNK_BYTES = 64 * 1024;
+
 function filesHaveIdenticalBytes(sourcePath: string, targetPath: string): boolean {
 	const targetStat = lstatSync(targetPath, { throwIfNoEntry: false });
 	if (targetStat?.isFile() !== true) return false;
 	const sourceStat = lstatSync(sourcePath, { throwIfNoEntry: false });
 	if (sourceStat?.isFile() !== true || sourceStat.size !== targetStat.size) return false;
 	if (sourceStat.dev === targetStat.dev && sourceStat.ino === targetStat.ino && sourceStat.ino !== 0) return true;
-	return readFileSync(sourcePath).equals(readFileSync(targetPath));
+	if (sourceStat.size === 0) return true;
+	const chunkSize = Math.min(COMPARE_CHUNK_BYTES, sourceStat.size);
+	const sourceBuf = Buffer.allocUnsafe(chunkSize);
+	const targetBuf = Buffer.allocUnsafe(chunkSize);
+	const sourceFd = openSync(sourcePath, "r");
+	let targetFd: number | undefined;
+	try {
+		targetFd = openSync(targetPath, "r");
+		let offset = 0;
+		while (offset < sourceStat.size) {
+			const toRead = Math.min(chunkSize, sourceStat.size - offset);
+			const sourceRead = readSync(sourceFd, sourceBuf, 0, toRead, offset);
+			const targetRead = readSync(targetFd, targetBuf, 0, toRead, offset);
+			if (sourceRead !== targetRead || sourceRead === 0) return false;
+			if (!sourceBuf.subarray(0, sourceRead).equals(targetBuf.subarray(0, targetRead))) return false;
+			offset += sourceRead;
+		}
+		return true;
+	} finally {
+		closeSync(sourceFd);
+		if (targetFd !== undefined) closeSync(targetFd);
+	}
 }
 
 function removeUnexpectedStagedFiles(directory: string, desiredPaths: ReadonlySet<string>): void {

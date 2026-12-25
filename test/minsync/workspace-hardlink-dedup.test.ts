@@ -6,6 +6,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -178,6 +179,69 @@ describe("MinSync workspace lossless hardlink deduplication", () => {
 		expect(lstatSync(stagedB).ino).toBe(lstatSync(parsedB).ino);
 		expect(lstatSync(stagedB).nlink).toBe(2);
 		expect(readFileSync(stagedB, "utf8")).toBe("beta identical body\n");
+	});
+
+	it("re-hardlinks multi-chunk detached files and replaces when a late byte differs", async () => {
+		if (process.platform === "win32") return;
+		const bigSource = join(source, "large.txt");
+		const chunk = Buffer.alloc(160 * 1024, 0x61);
+		writeFileSync(bigSource, chunk);
+		const bigParsed = parsedOutputPath(root, "/docs/large.txt");
+		mkdirSync(join(bigParsed, ".."), { recursive: true });
+		writeFileSync(bigParsed, chunk);
+
+		await seedMinSyncStage(root, {
+			version: 1,
+			entries: {
+				"/docs/large.txt": {
+					virtualPath: "/docs/large.txt",
+					sourcePath: bigSource,
+					outputPath: bigParsed,
+					parserName: "plain-text",
+					sourceMtimeNs: 1,
+					sourceSizeBytes: chunk.length,
+					updatedAt: "2026-01-01T00:00:00.000Z",
+				},
+			},
+		});
+
+		syncMinSyncWorkspace(root, { workspacePath: minsyncWorkspace });
+		const stagedBig = minSyncDocumentPath(minsyncWorkspace, "/docs/large.txt");
+		rmSync(stagedBig);
+		writeFileSync(stagedBig, chunk);
+		expect(lstatSync(stagedBig).ino).not.toBe(lstatSync(bigParsed).ino);
+
+		syncMinSyncWorkspace(root, { workspacePath: minsyncWorkspace });
+		expect(lstatSync(stagedBig).ino).toBe(lstatSync(bigParsed).ino);
+		expect(lstatSync(stagedBig).nlink).toBe(2);
+
+		rmSync(stagedBig);
+		const mutated = Buffer.from(chunk);
+		mutated[mutated.length - 1] = 0x62;
+		writeFileSync(stagedBig, mutated);
+		expect(lstatSync(stagedBig).ino).not.toBe(lstatSync(bigParsed).ino);
+
+		const nextMtime = new Date(Date.now() + 5_000);
+		utimesSync(bigParsed, nextMtime, nextMtime);
+		await seedMinSyncStage(root, {
+			version: 1,
+			entries: {
+				"/docs/large.txt": {
+					virtualPath: "/docs/large.txt",
+					sourcePath: bigSource,
+					outputPath: bigParsed,
+					parserName: "plain-text",
+					sourceMtimeNs: 2,
+					sourceSizeBytes: chunk.length,
+					updatedAt: "2026-01-02T00:00:00.000Z",
+				},
+			},
+		});
+
+		syncMinSyncWorkspace(root, { workspacePath: minsyncWorkspace });
+		expect(lstatSync(stagedBig).ino).toBe(lstatSync(bigParsed).ino);
+		expect(lstatSync(stagedBig).nlink).toBe(2);
+		expect(readFileSync(stagedBig).equals(chunk)).toBe(true);
 	});
 
 	it("removes stale .autorag-minsync-install-* directories without touching binaries or other folders", () => {
