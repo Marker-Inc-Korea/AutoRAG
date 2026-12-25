@@ -9,7 +9,7 @@ import { DatasourceChunkStore } from "./chunk-store.ts";
 import type { ConnectorDocument, DatasourceConnector } from "./connector.ts";
 import { boundDiagnosticText, connectorFailureToDiagnosticCode } from "./connector.ts";
 import { compileGrepPattern, matchLinesInText } from "./grep.ts";
-import { datasourceSourcePath, matchesDatasourceScope } from "./scope.ts";
+import { datasourceChunkFilter, datasourceSourcePath, matchesDatasourceScope } from "./scope.ts";
 import { datasourceSearchToolName } from "./tool-naming.ts";
 import type {
 	DatasourceDiagnostic,
@@ -373,12 +373,16 @@ export class ConnectorLexicalMethod implements RetrievalMethod {
 		const trimmed = query.trim();
 		if (trimmed.length === 0) return [];
 		const topK = options.topK ?? DEFAULT_TOP_K;
-		const hits = this.options.store.search(trimmed, Math.max(topK * 3, topK), windowFromOptions(options));
 		const { skillName, instanceId } = this.options;
+		const hits = this.options.store.search(
+			trimmed,
+			topK,
+			windowFromOptions(options),
+			datasourceChunkFilter(skillName, instanceId, options.scope),
+		);
 		const mapped: RetrievalResult[] = [];
 		for (const { chunk, score } of hits) {
 			const source = datasourceSourcePath(skillName, instanceId, chunk.chunkId);
-			if (!matchesDatasourceScope(source, options.scope)) continue;
 			mapped.push({
 				id: `${skillName}:${instanceId}:${chunk.chunkId}`,
 				content: chunk.content,
@@ -395,7 +399,6 @@ export class ConnectorLexicalMethod implements RetrievalMethod {
 					...(chunk.publishedAt !== undefined ? { publishedAt: chunk.publishedAt } : {}),
 				},
 			});
-			if (mapped.length >= topK) break;
 		}
 		return mapped;
 	}
