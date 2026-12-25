@@ -1,4 +1,5 @@
 import { normalizeSessionEvidenceRef, type RetrievalMemory, type SessionEvidenceRef } from "../memory/memory.ts";
+import { captureLocalSourceVersion, type SourceCaptureCache } from "../retrieval/source-provenance.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
 import type { Revision } from "./answer-revision.ts";
 import { assertResultsMappingOneToOne, formatCitationList, stripUnresolvedCitations } from "./citations.ts";
@@ -88,6 +89,7 @@ export type SearchDocumentDiagnosticCode =
 	| "citation-relevance-fallback"
 	| "evidence-judged"
 	| "evidence-judgment-fallback"
+	| "reused-source-unverified"
 	| "memory-search-fallback"
 	| "ranking-log-failed"
 	| "ltr-unavailable"
@@ -324,7 +326,16 @@ export function createEmptySearchDocumentsResponse(
 	};
 }
 
-export function normalizeEntryEvidenceRefs(entry: AutoRAGMappingEntry): SessionEvidenceRef[] {
+export interface NormalizeEntryEvidenceRefsOptions {
+	/** Fresh evidence ingestion (report/memory collection) captures local source provenance. */
+	readonly captureSourceVersions?: boolean;
+	readonly sourceCaptureCache?: SourceCaptureCache;
+}
+
+export function normalizeEntryEvidenceRefs(
+	entry: AutoRAGMappingEntry,
+	options: NormalizeEntryEvidenceRefsOptions = {},
+): SessionEvidenceRef[] {
 	const rawRefs =
 		entry.evidenceRefs.length > 0
 			? entry.evidenceRefs
@@ -334,6 +345,11 @@ export function normalizeEntryEvidenceRefs(entry: AutoRAGMappingEntry): SessionE
 		if (ref.excerpt === undefined && ref.content === undefined) {
 			throw new Error("results: every evidenceRef must include excerpt or content");
 		}
+		const sourceVersion =
+			ref.sourceVersion ??
+			(options.captureSourceVersions === true
+				? captureLocalSourceVersion(ref.source, options.sourceCaptureCache)
+				: undefined);
 		return normalizeSessionEvidenceRef({
 			method: ref.method,
 			source: ref.source,
@@ -356,6 +372,7 @@ export function normalizeEntryEvidenceRefs(entry: AutoRAGMappingEntry): SessionE
 			...(ref.mediaKind !== undefined ? { mediaKind: ref.mediaKind } : {}),
 			...(ref.section !== undefined ? { section: ref.section } : {}),
 			...(ref.confidence !== undefined ? { confidence: ref.confidence } : {}),
+			...(sourceVersion !== undefined ? { sourceVersion } : {}),
 		});
 	});
 }
@@ -369,13 +386,19 @@ export function recordStructuredResultsSession(
 	options: {
 		/** Skip the retrieval-memory write. */
 		readonly isolateMemory?: boolean;
+		/** Capture local source provenance for fresh report/structured-result ingestion. */
+		readonly captureSourceVersions?: boolean;
 	} = {},
 ): SearchDocumentsResponse {
 	assertResultsMappingOneToOne("results", details.results, details.mapping);
 
+	const sourceCaptureCache: SourceCaptureCache = new Map();
 	const memoryResults = [];
 	for (const entry of details.mapping) {
-		const evidenceRefs = normalizeEntryEvidenceRefs(entry);
+		const evidenceRefs = normalizeEntryEvidenceRefs(entry, {
+			...(options.captureSourceVersions === true ? { captureSourceVersions: true } : {}),
+			sourceCaptureCache,
+		});
 		const emittedResult = details.results.find((result) => result.number === entry.number);
 		memoryResults.push({
 			number: entry.number,

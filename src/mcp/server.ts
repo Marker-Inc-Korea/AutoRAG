@@ -983,7 +983,9 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
 			async ({ sessionId, resultNumber }) => {
-				const evidence = evidenceFor(lite.getMemorySchema(), sessionId, resultNumber);
+				const evidence = evidenceFor(lite.getMemorySchema(), sessionId, resultNumber, {
+					scope: { searchPaths: lite.config.searchPaths, excludePaths: lite.config.excludePaths ?? [] },
+				});
 				return evidence.results.length === 0
 					? toolError("evidence-not-found", `No evidence found for session ${sessionId}.`, { sessionId })
 					: jsonResult({ ok: true, ...evidence });

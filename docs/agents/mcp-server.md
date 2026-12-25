@@ -202,7 +202,9 @@ and re-opens its evidence:
    citations must match `results[].number`) and returns a `sessionId` and the
    stored results.
 2. `autorag.evidence` with that `sessionId` and an optional `resultNumber`
-   returns the exact chunks behind numbered results.
+   returns the exact chunks behind numbered results and rechecks local file
+   sources against the configured search scope, adding a live `verification`
+   per chunk.
 
 An unmatched `[n]` citation is removed from the persisted answer and returned as a
 `citation-without-result` diagnostic. The CLI equivalents are `autorag lite report` and

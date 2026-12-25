@@ -1,5 +1,13 @@
 import type { EvidenceChunkRecord, MemorySchema } from "../../memory/memory.ts";
 import { RetrievalMemory } from "../../memory/memory.ts";
+import {
+	isLocalSourceInScope,
+	type SourceScope,
+	type SourceVerification,
+	SourceVerifier,
+	type SourceVersion,
+	sourceCheckStatusLabel,
+} from "../../retrieval/source-provenance.ts";
 import { resolveConfig } from "../config.ts";
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
@@ -18,6 +26,12 @@ interface EvidenceView {
 	readonly pageEnd?: number;
 	readonly section?: string;
 	readonly metadata?: Record<string, unknown>;
+	readonly sourceVersion?: SourceVersion;
+	readonly verification?: SourceVerification;
+}
+
+export interface EvidenceForOptions {
+	readonly scope?: SourceScope;
 }
 
 function parseResultNumber(value: string | boolean | undefined): number | undefined {
@@ -26,7 +40,13 @@ function parseResultNumber(value: string | boolean | undefined): number | undefi
 	return Number.isInteger(number) && number > 0 ? number : undefined;
 }
 
-export function evidenceFor(schema: MemorySchema, sessionId: string, resultNumber?: number) {
+export function evidenceFor(
+	schema: MemorySchema,
+	sessionId: string,
+	resultNumber?: number,
+	options: EvidenceForOptions = {},
+) {
+	const verifier = new SourceVerifier({ scope: options.scope });
 	const results = schema.curatedResults
 		.filter((result) => result.sessionId === sessionId)
 		.filter((result) => resultNumber === undefined || result.number === resultNumber)
@@ -35,21 +55,29 @@ export function evidenceFor(schema: MemorySchema, sessionId: string, resultNumbe
 			const chunks: EvidenceView[] = result.evidenceIds
 				.map((id) => schema.evidenceChunks.find((chunk) => chunk.stableEvidenceId === id))
 				.filter((chunk): chunk is EvidenceChunkRecord => chunk !== undefined)
-				.map((chunk) => ({
-					stableEvidenceId: chunk.stableEvidenceId,
-					method: chunk.method,
-					source: chunk.source,
-					...(chunk.excerpt !== undefined ? { excerpt: chunk.excerpt } : {}),
-					...(chunk.content !== undefined ? { content: chunk.content } : {}),
-					...(chunk.retrievalResultId !== undefined ? { retrievalResultId: chunk.retrievalResultId } : {}),
-					...(chunk.chunkIndex !== undefined ? { chunkIndex: chunk.chunkIndex } : {}),
-					...(chunk.lineNumber !== undefined ? { lineNumber: chunk.lineNumber } : {}),
-					...(chunk.lineEnd !== undefined ? { lineEnd: chunk.lineEnd } : {}),
-					...(chunk.pageStart !== undefined ? { pageStart: chunk.pageStart } : {}),
-					...(chunk.pageEnd !== undefined ? { pageEnd: chunk.pageEnd } : {}),
-					...(chunk.section !== undefined ? { section: chunk.section } : {}),
-					...(chunk.metadata !== undefined ? { metadata: chunk.metadata } : {}),
-				}));
+				.map((chunk) => {
+					const verification =
+						chunk.sourceVersion !== undefined || isLocalSourceInScope(chunk.source, options.scope)
+							? verifier.verify(chunk.source, chunk.sourceVersion)
+							: undefined;
+					return {
+						stableEvidenceId: chunk.stableEvidenceId,
+						method: chunk.method,
+						source: chunk.source,
+						...(chunk.excerpt !== undefined ? { excerpt: chunk.excerpt } : {}),
+						...(chunk.content !== undefined ? { content: chunk.content } : {}),
+						...(chunk.retrievalResultId !== undefined ? { retrievalResultId: chunk.retrievalResultId } : {}),
+						...(chunk.chunkIndex !== undefined ? { chunkIndex: chunk.chunkIndex } : {}),
+						...(chunk.lineNumber !== undefined ? { lineNumber: chunk.lineNumber } : {}),
+						...(chunk.lineEnd !== undefined ? { lineEnd: chunk.lineEnd } : {}),
+						...(chunk.pageStart !== undefined ? { pageStart: chunk.pageStart } : {}),
+						...(chunk.pageEnd !== undefined ? { pageEnd: chunk.pageEnd } : {}),
+						...(chunk.section !== undefined ? { section: chunk.section } : {}),
+						...(chunk.metadata !== undefined ? { metadata: chunk.metadata } : {}),
+						...(chunk.sourceVersion !== undefined ? { sourceVersion: chunk.sourceVersion } : {}),
+						...(verification !== undefined ? { verification } : {}),
+					};
+				});
 			return {
 				number: result.number,
 				title: result.title,
@@ -75,6 +103,23 @@ function renderEvidence(view: ReturnType<typeof evidenceFor>, json: boolean): st
 			if (chunk.pageStart !== undefined) lines.push(`  pageStart: ${chunk.pageStart}`);
 			if (chunk.pageEnd !== undefined) lines.push(`  pageEnd: ${chunk.pageEnd}`);
 			if (chunk.section !== undefined) lines.push(`  section: ${chunk.section}`);
+			if (chunk.sourceVersion !== undefined) {
+				lines.push(`  sourceVersion: ${chunk.sourceVersion.version}`);
+				lines.push(`  sourceSha256: ${chunk.sourceVersion.sha256}`);
+			}
+			if (chunk.verification !== undefined) {
+				lines.push(`  verification: ${sourceCheckStatusLabel(chunk.verification.status)}`);
+				if (chunk.verification.reason !== undefined)
+					lines.push(`  verificationReason: ${chunk.verification.reason}`);
+				if (chunk.verification.status === "modified") {
+					if (chunk.verification.currentVersion !== undefined) {
+						lines.push(`  currentVersion: ${chunk.verification.currentVersion}`);
+					}
+					if (chunk.verification.currentSha256 !== undefined) {
+						lines.push(`  currentSha256: ${chunk.verification.currentSha256}`);
+					}
+				}
+			}
 			if (chunk.excerpt !== undefined) lines.push(`  excerpt: ${chunk.excerpt}`);
 			if (chunk.content !== undefined) lines.push(`  content: ${chunk.content}`);
 		}
@@ -92,7 +137,9 @@ export async function runEvidence(ctx: CommandContext): Promise<number> {
 		const config = resolveConfig({ flags: ctx.flags, cwd: ctx.cwd });
 		const memory = new RetrievalMemory({ storagePath: config.memoryPath });
 		memory.load();
-		const view = evidenceFor(memory.getSchema(), sessionId, parseResultNumber(ctx.flags.result));
+		const view = evidenceFor(memory.getSchema(), sessionId, parseResultNumber(ctx.flags.result), {
+			scope: { searchPaths: config.searchPaths, excludePaths: config.excludePaths ?? [] },
+		});
 		if (view.results.length === 0) {
 			ctx.stderr(renderError(new Error(`No evidence found for session ${sessionId}.`), { json: ctx.json }));
 			return 2;

@@ -4,6 +4,11 @@ import { isAbsolute } from "node:path";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { EVIDENCE_CONTENT_CHARS } from "../retrieval/evidence-id.ts";
+import {
+	captureLocalSourceVersion,
+	type SourceCaptureCache,
+	type SourceVersion,
+} from "../retrieval/source-provenance.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
 import type { AutoRAGEvidenceRef } from "./results.ts";
 
@@ -31,6 +36,12 @@ export interface LedgerEvidenceInput {
 
 export const EVIDENCE_ENTRY_TYPE = "autorag.evidence";
 
+const sourceVersionSchema = Type.Object({
+	kind: Type.Literal("local-file"),
+	version: Type.String(),
+	sha256: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+});
+
 const ledgerEntrySchema = Type.Object({
 	id: Type.String({ pattern: "^e[1-9][0-9]*$" }),
 	key: Type.String(),
@@ -52,6 +63,7 @@ const ledgerEntrySchema = Type.Object({
 	documentType: Type.Optional(Type.String()),
 	documentArea: Type.Optional(Type.String()),
 	evidenceType: Type.Optional(Type.String()),
+	sourceVersion: Type.Optional(sourceVersionSchema),
 });
 
 export type LedgerEntry = Static<typeof ledgerEntrySchema>;
@@ -112,6 +124,7 @@ function toEvidenceRef(entry: LedgerEntry): AutoRAGEvidenceRef {
 		source: entry.source,
 		content: entry.content,
 		retrieverMix: [...entry.retrieverMix],
+		...(entry.sourceVersion !== undefined ? { sourceVersion: entry.sourceVersion } : {}),
 		...(entry.retrievalResultId !== undefined ? { retrievalResultId: entry.retrievalResultId } : {}),
 		...(entry.chunkIndex !== undefined ? { chunkIndex: entry.chunkIndex } : {}),
 		...(entry.lineNumber !== undefined ? { lineNumber: entry.lineNumber } : {}),
@@ -138,6 +151,11 @@ export class EvidenceLedger {
 	private readonly unsaved = new Set<LedgerEntry>();
 	private lastOrdinal = 0;
 	private resultsObserver: EvidenceResultsObserver | undefined;
+	private readonly reusedIds = new Set<string>();
+	private readonly sourceCaptureCache: SourceCaptureCache = new Map<
+		string,
+		{ version: string; sourceVersion: SourceVersion }
+	>();
 
 	observeResults(observer: EvidenceResultsObserver | undefined): void {
 		this.resultsObserver = observer;
@@ -161,8 +179,19 @@ export class EvidenceLedger {
 		return had;
 	}
 
+	/** Normalized sources of entries collected before this run and cited again. */
+	reusedSourceKeys(): ReadonlySet<string> {
+		const sources = new Set<string>();
+		for (const entry of this.entries) {
+			if (this.reusedIds.has(entry.id)) sources.add(entry.source.normalize("NFC"));
+		}
+		return sources;
+	}
+
 	beginRun(): void {
 		this.shown.clear();
+		// Entries kept from earlier turns are reused citations for this run.
+		for (const entry of this.entries) this.reusedIds.add(entry.id);
 	}
 
 	register(input: LedgerEvidenceInput): string {
@@ -171,18 +200,41 @@ export class EvidenceLedger {
 		const key = `${input.source}\0${digest}`;
 		const existing = this.byKey.get(key.normalize("NFC"));
 		if (existing !== undefined) {
+			let changed = false;
 			if (!existing.retrieverMix.includes(input.method)) {
 				existing.retrieverMix.push(input.method);
-				this.unsaved.add(existing);
+				changed = true;
 			}
+			if (this.reusedIds.has(existing.id)) {
+				const captured = captureLocalSourceVersion(input.source, this.sourceCaptureCache);
+				if (captured !== undefined) {
+					// Freshly collected again in this run: refresh the captured source version.
+					this.reusedIds.delete(existing.id);
+					if (
+						existing.sourceVersion?.version !== captured.version ||
+						existing.sourceVersion?.sha256 !== captured.sha256
+					) {
+						existing.sourceVersion = captured;
+						changed = true;
+					}
+				} else if (existing.sourceVersion === undefined) {
+					// Non-local or unversioned evidence collected again: not a reused citation anymore.
+					this.reusedIds.delete(existing.id);
+				}
+				// A versioned local source that cannot be captured now (deleted or unreadable) stays
+				// marked reused so the old excerpt is still revalidated and reported.
+			}
+			if (changed) this.unsaved.add(existing);
 			return existing.id;
 		}
+		const captured = captureLocalSourceVersion(input.source, this.sourceCaptureCache);
 		const entry: LedgerEntry = {
 			...input,
 			content,
 			id: `e${++this.lastOrdinal}`,
 			key,
 			retrieverMix: [input.method],
+			...(captured !== undefined ? { sourceVersion: captured } : {}),
 		};
 		this.entries.push(entry);
 		this.byKey.set(key.normalize("NFC"), entry);
@@ -235,7 +287,15 @@ export class EvidenceLedger {
 		const bySource = this.entries.filter((entry) => entry.source.normalize("NFC") === sourceKey);
 		if (bySource.length > 0) return bySource.map(toEvidenceRef);
 		if (options.allowLocalFiles && isAbsolute(ref) && isRegularFile(ref)) {
-			return [{ method: "bash", source: ref, content: readFileExcerpt(ref) }];
+			const captured = captureLocalSourceVersion(ref, this.sourceCaptureCache);
+			return [
+				{
+					method: "bash",
+					source: ref,
+					content: readFileExcerpt(ref),
+					...(captured !== undefined ? { sourceVersion: captured } : {}),
+				},
+			];
 		}
 		return [];
 	}
@@ -246,6 +306,8 @@ export class EvidenceLedger {
 		this.byId.clear();
 		this.unsaved.clear();
 		this.shown.clear();
+		this.reusedIds.clear();
+		this.sourceCaptureCache.clear();
 	}
 
 	takeUnsaved(): LedgerEntry[] {
@@ -262,6 +324,8 @@ export class EvidenceLedger {
 			this.entries.push(entry);
 			this.byKey.set(entry.key.normalize("NFC"), entry);
 			this.byId.set(entry.id, entry);
+			// Entries restored from the session were collected in earlier turns.
+			this.reusedIds.add(entry.id);
 		}
 		this.lastOrdinal = Math.max(this.lastOrdinal, ordinalFloor, highestOrdinal(this.entries));
 	}

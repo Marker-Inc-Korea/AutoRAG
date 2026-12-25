@@ -10,6 +10,7 @@ import {
 	normalizeEvidenceRef,
 	normalizeEvidenceText,
 } from "../retrieval/evidence-id.ts";
+import { isLocalFileSourceVersion, type SourceVersion } from "../retrieval/source-provenance.ts";
 import type { JudgedEvidenceRecord } from "./judged-evidence.ts";
 
 export interface EvidenceContext {
@@ -23,6 +24,7 @@ export interface EvidenceContext {
 	readonly pageEnd?: number;
 	readonly section?: string;
 	readonly confidence?: number;
+	readonly sourceVersion?: SourceVersion;
 }
 
 export interface EvidenceChunkRecord extends NormalizedEvidenceRef, EvidenceContext {
@@ -161,6 +163,12 @@ const curatedResultSchema = z.object({
 	createdAt: z.number(),
 });
 
+const sourceVersionSchema = z.object({
+	kind: z.literal("local-file"),
+	version: z.string(),
+	sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+});
+
 const evidenceChunkSchema = z
 	.object({
 		stableEvidenceId: z.string(),
@@ -169,6 +177,7 @@ const evidenceChunkSchema = z
 		excerptHash: z.string(),
 		firstSeenAt: z.number(),
 		lastSeenAt: z.number(),
+		sourceVersion: sourceVersionSchema.optional(),
 	})
 	.passthrough();
 
@@ -186,6 +195,7 @@ const judgedEvidenceSchema = z.object({
 	excerpt: z.string(),
 	probability: z.number(),
 	createdAt: z.number(),
+	sourceVersion: sourceVersionSchema.optional(),
 });
 
 const insightSchema = z
@@ -285,6 +295,9 @@ function normalizeEvidenceContext(context: EvidenceContext): EvidenceContext {
 		context.confidence !== undefined && Number.isFinite(context.confidence)
 			? Math.max(0, Math.min(1, context.confidence))
 			: undefined;
+	const sourceVersion = isLocalFileSourceVersion(context.sourceVersion)
+		? { kind: "local-file" as const, version: context.sourceVersion.version, sha256: context.sourceVersion.sha256 }
+		: undefined;
 	return {
 		...(retrieverMix.length > 0 ? { retrieverMix } : {}),
 		...(parserType !== undefined ? { parserType } : {}),
@@ -295,6 +308,7 @@ function normalizeEvidenceContext(context: EvidenceContext): EvidenceContext {
 		...(pages ? { pageStart, pageEnd } : {}),
 		...(section !== undefined ? { section } : {}),
 		...(confidence !== undefined ? { confidence } : {}),
+		...(sourceVersion !== undefined ? { sourceVersion } : {}),
 	};
 }
 
@@ -310,6 +324,7 @@ function normalizeEvidenceChunkRecord(record: EvidenceChunkRecord): EvidenceChun
 		pageEnd: _pageEnd,
 		section: _section,
 		confidence: _confidence,
+		sourceVersion: _sourceVersion,
 		evidenceLocation: _evidenceLocation,
 		...base
 	} = record as EvidenceChunkRecord & { readonly evidenceLocation?: unknown };
@@ -694,25 +709,20 @@ export class RetrievalMemory {
 
 	private upsertEvidence(ref: SessionEvidenceRef, timestamp: number): void {
 		const excerpt = ref.excerpt ?? ref.content ?? "";
-		const record: EvidenceChunkRecord = {
-			...ref,
-			excerptHash: hashText(normalizeEvidenceText(excerpt)),
-			firstSeenAt: timestamp,
-			lastSeenAt: timestamp,
-		};
 		const existingIndex = this.data.evidenceChunks.findIndex(
 			(entry) => entry.stableEvidenceId === ref.stableEvidenceId,
 		);
-		if (existingIndex >= 0) {
-			const existing = this.data.evidenceChunks[existingIndex];
-			this.data.evidenceChunks[existingIndex] = {
-				...record,
-				firstSeenAt: existing.firstSeenAt,
-				lastSeenAt: timestamp,
-			};
-		} else {
-			this.data.evidenceChunks.push(record);
-		}
+		const existing = existingIndex >= 0 ? this.data.evidenceChunks[existingIndex] : undefined;
+		const sourceVersion = ref.sourceVersion ?? existing?.sourceVersion;
+		const record: EvidenceChunkRecord = {
+			...ref,
+			...(sourceVersion !== undefined ? { sourceVersion } : {}),
+			excerptHash: hashText(normalizeEvidenceText(excerpt)),
+			firstSeenAt: existing?.firstSeenAt ?? timestamp,
+			lastSeenAt: timestamp,
+		};
+		if (existingIndex >= 0) this.data.evidenceChunks[existingIndex] = record;
+		else this.data.evidenceChunks.push(record);
 	}
 }
 
@@ -731,6 +741,7 @@ export function normalizeSessionEvidenceRef(
 		pageEnd: _pageEnd,
 		section: _section,
 		confidence: _confidence,
+		sourceVersion: _sourceVersion,
 		...base
 	} = input;
 	if (base.stableEvidenceId && isPathOpaqueIdentifier(base.stableEvidenceId)) {

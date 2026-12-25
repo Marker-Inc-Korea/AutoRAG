@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -284,6 +285,68 @@ describe("EvidenceLedger", () => {
 			section: "제5조(회원의 의무)",
 		});
 		expect(ledger.lookup(id, allowLocal)[0]).not.toHaveProperty("evidenceLocation");
+	});
+
+	it("records the local source version and SHA-256 and keeps it across persistence", () => {
+		const file = join(root, "doc.txt");
+		writeFileSync(file, "alpha");
+		const ledger = new EvidenceLedger();
+		const id = ledger.registerResult("tool", result(file, "alpha"));
+		const [entry] = ledger.takeUnsaved();
+
+		expect(entry?.sourceVersion).toMatchObject({
+			kind: "local-file",
+			sha256: createHash("sha256").update("alpha").digest("hex"),
+		});
+		const parsed = parseLedgerEntries({ entries: [entry] });
+		expect(parsed).toEqual([entry]);
+
+		const restored = new EvidenceLedger();
+		restored.restore(parsed);
+		const [ref] = restored.lookup(id, allowLocal);
+		expect(ref?.sourceVersion).toEqual(entry?.sourceVersion);
+		expect(restored.reusedSourceKeys().has(file.normalize("NFC"))).toBe(true);
+	});
+
+	it("captures the version of a local file cited directly by path", () => {
+		const file = join(root, "direct.txt");
+		writeFileSync(file, "direct");
+		const ledger = new EvidenceLedger();
+
+		const [ref] = ledger.lookup(file, allowLocal);
+
+		expect(ref?.sourceVersion).toMatchObject({
+			kind: "local-file",
+			sha256: createHash("sha256").update("direct").digest("hex"),
+		});
+	});
+
+	it("marks earlier entries as reused and clears the mark when a new run collects the chunk again", () => {
+		const ledger = new EvidenceLedger();
+		const sourceKey = "/a.txt".normalize("NFC");
+		ledger.registerResult("tool", result("/a.txt", "alpha"));
+
+		expect(ledger.reusedSourceKeys().has(sourceKey)).toBe(false);
+		ledger.beginRun();
+		expect(ledger.reusedSourceKeys().has(sourceKey)).toBe(true);
+		ledger.registerResult("tool", result("/a.txt", "alpha"));
+		expect(ledger.reusedSourceKeys().has(sourceKey)).toBe(false);
+	});
+
+	it("keeps a versioned local entry marked reused when re-collection finds its source gone", () => {
+		const file = join(root, "gone.txt");
+		writeFileSync(file, "gone soon");
+		const ledger = new EvidenceLedger();
+		const id = ledger.registerResult("tool", result(file, "gone soon"));
+		ledger.takeUnsaved();
+		ledger.beginRun();
+		rmSync(file);
+
+		const same = ledger.registerResult("tool", result(file, "gone soon"));
+
+		expect(same).toBe(id);
+		expect(ledger.reusedSourceKeys().has(file.normalize("NFC"))).toBe(true);
+		expect(ledger.lookup(id, allowLocal)[0]?.sourceVersion).toBeDefined();
 	});
 
 	it("gives one chunk one id when it is recorded under both Unicode normalization forms of its path", () => {

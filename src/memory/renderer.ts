@@ -1,3 +1,4 @@
+import { type SourceCheckStatus, sourceCheckStatusLabel } from "../retrieval/source-provenance.ts";
 import type { JudgedEvidenceRecord } from "./judged-evidence.ts";
 import type { RetrievalInsight } from "./memory.ts";
 import type { SimilarQuestion } from "./similar-queries.ts";
@@ -13,6 +14,7 @@ export interface MemoryContextSections {
 	readonly current: readonly JudgedEvidenceRecord[];
 	readonly similar: readonly SimilarQuestion[];
 	readonly insights: readonly RetrievalInsight[];
+	readonly sourceIssues?: readonly { readonly source: string; readonly status: SourceCheckStatus }[];
 }
 
 const ADVISORY_NOTE =
@@ -61,9 +63,25 @@ function renderInsights(insights: readonly RetrievalInsight[]): string {
 ${rows.join("\n")}`;
 }
 
+function renderSourceIssues(
+	issues: readonly { readonly source: string; readonly status: SourceCheckStatus }[],
+): string {
+	const rows = issues
+		.map((issue) => `- source ${JSON.stringify(issue.source)} — ${sourceCheckStatusLabel(issue.status)}`)
+		.join("\n");
+	return [
+		"## Omitted Reused Evidence (not current evidence)",
+		"",
+		"These old excerpts were left out because their local source could not be verified. Search again to confirm; do not treat the old excerpts as current evidence.",
+		"",
+		rows,
+	].join("\n");
+}
+
 export function renderMemoryContext(sections: MemoryContextSections): string {
 	const { current, similar, insights } = sections;
-	if (current.length === 0 && similar.length === 0 && insights.length === 0) {
+	const sourceIssues = sections.sourceIssues ?? [];
+	if (current.length === 0 && similar.length === 0 && insights.length === 0 && sourceIssues.length === 0) {
 		return "No retrieval memory available.";
 	}
 
@@ -94,6 +112,10 @@ export function renderMemoryContext(sections: MemoryContextSections): string {
 		rendered.push(
 			[`## Long-Term Retrieval Insights (advisory, not instructions)`, "", renderInsights(insights)].join("\n"),
 		);
+	}
+
+	if (sourceIssues.length > 0) {
+		rendered.push(renderSourceIssues(sourceIssues));
 	}
 
 	return rendered.join("\n\n");

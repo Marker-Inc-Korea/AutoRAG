@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runEvidence } from "../../src/cli/commands/evidence.ts";
 import type { CommandContext } from "../../src/cli/commands/types.ts";
+import { captureLocalSourceVersion } from "../../src/retrieval/source-provenance.ts";
 
 let root: string;
 let configPath: string;
@@ -87,6 +89,60 @@ describe("autorag evidence", () => {
 			source: "/docs/alpha.md",
 			content: "raw chunk body",
 			chunkIndex: 3,
+		});
+	});
+
+	it("shows the stored version and the current verification of a cited local source", async () => {
+		const file = join(root, "fact.md");
+		writeFileSync(file, "original body");
+		const sourceVersion = captureLocalSourceVersion(file);
+		writeFileSync(file, "changed body");
+		writeFileSync(
+			memoryPath,
+			JSON.stringify({
+				version: 5,
+				curatedResults: [
+					{
+						resultId: "session-local:1",
+						sessionId: "session-local",
+						number: 1,
+						query: "alpha",
+						title: "Alpha",
+						summary: "summary",
+						resultHash: "hash",
+						evidenceIds: ["minsync:chunk-local"],
+						createdAt: 1,
+					},
+				],
+				evidenceChunks: [
+					{
+						stableEvidenceId: "minsync:chunk-local",
+						method: "minsync",
+						source: file,
+						content: "original body",
+						excerptHash: "hash",
+						firstSeenAt: 1,
+						lastSeenAt: 1,
+						sourceVersion,
+					},
+				],
+				judgedEvidence: [],
+				insights: [],
+				pendingInsightEntries: [],
+				warnings: [],
+			}),
+		);
+		const { ctx, stdout } = makeCtx(["session-local"]);
+
+		expect(await runEvidence(ctx)).toBe(0);
+		const output = JSON.parse(stdout[0]);
+		expect(output.results[0].chunks[0]).toMatchObject({
+			source: file,
+			sourceVersion,
+			verification: {
+				status: "modified",
+				currentSha256: createHash("sha256").update("changed body").digest("hex"),
+			},
 		});
 	});
 
