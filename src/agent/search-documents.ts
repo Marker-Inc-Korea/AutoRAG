@@ -143,6 +143,7 @@ export interface SearchDocumentRetrievalTraceResult {
 	readonly source?: string;
 	readonly excerpt: string;
 	readonly score?: number;
+	readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -179,17 +180,72 @@ export interface SearchDocumentsResponse {
 	readonly boardSummary?: readonly EvidenceBoardCandidate[];
 }
 
-/** Cap and shape retrieval results for the run trace (additive tool details). */
+const TRACE_METADATA_KEYS = [
+	"method",
+	"datasourceId",
+	"instanceId",
+	"title",
+	"subject",
+	"from",
+	"channelId",
+	"channelName",
+	"guildId",
+	"guildName",
+	"chatId",
+	"chatName",
+	"threadId",
+	"messageId",
+	"sessionId",
+	"sessionKey",
+	"agent",
+	"docId",
+	"pageId",
+	"file",
+	"hierarchy",
+	"url",
+	"path",
+	"publishedAt",
+	"sourceMtimeMs",
+	"date",
+	"startedAt",
+	"timestamp",
+	"pageStart",
+	"pageEnd",
+	"lineNumber",
+	"startSec",
+	"section",
+] as const;
+
+function pickTraceMetadata(
+	metadata: Record<string, unknown> | undefined,
+): Readonly<Record<string, unknown>> | undefined {
+	if (metadata === undefined) return undefined;
+	const picked: Record<string, unknown> = {};
+	let hasAny = false;
+	for (const key of TRACE_METADATA_KEYS) {
+		const value = metadata[key];
+		if (typeof value === "string" || typeof value === "number") {
+			picked[key] = value;
+			hasAny = true;
+		}
+	}
+	return hasAny ? picked : undefined;
+}
+
 export function toRetrievalTraceResults(
 	results: readonly RetrievalResult[],
 	limit = 5,
 	excerptChars = 300,
 ): readonly SearchDocumentRetrievalTraceResult[] {
-	return results.slice(0, limit).map((result) => ({
-		source: result.source,
-		excerpt: result.content.replace(/\s+/gu, " ").slice(0, excerptChars),
-		score: result.score,
-	}));
+	return results.slice(0, limit).map((result) => {
+		const metadata = pickTraceMetadata(result.metadata);
+		return {
+			source: result.source,
+			excerpt: result.content.replace(/\s+/gu, " ").slice(0, excerptChars),
+			score: result.score,
+			...(metadata !== undefined ? { metadata } : {}),
+		};
+	});
 }
 
 export type SearchDocumentsStreamEvent =

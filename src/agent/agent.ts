@@ -201,6 +201,7 @@ import {
 } from "./dupey-tool.ts";
 import { createEmbeddingControls } from "./embedding-controls.ts";
 import {
+	createWorkspaceMirrorSourceResolver,
 	type EvidenceBoardCandidate,
 	type EvidenceBoardSnapshot,
 	EvidenceBoardTracker,
@@ -2701,7 +2702,10 @@ export class AutoRAGAgent {
 					source: entry.source,
 					content: entry.excerpt,
 					score: entry.score ?? Math.max(0.2, 0.85 - index * 0.05),
-					metadata: { method: details?.method ?? event.toolName },
+					metadata: {
+						...(entry.metadata ?? {}),
+						method: details?.method ?? event.toolName,
+					},
 				});
 			}
 			if (discovered.length > 0) {
@@ -3486,7 +3490,13 @@ export class AutoRAGAgent {
 					void queriesPromise.then((searchQueries) => {
 						rankingRun?.plan({ searchQueries, datasources: plan.datasources, web: plan.web });
 					});
+					const resolveMirrorSource = createWorkspaceMirrorSourceResolver({
+						workspaceRoot: this.workspaceProjectRoot,
+						searchPaths: () => this.searchPaths,
+					});
 					const boardTracker = new EvidenceBoardTracker({
+						workspaceRoot: this.workspaceProjectRoot,
+						resolveMirrorSource,
 						versionLookup: (sourcePath) => this.versionFamilyCache?.lookup(sourcePath),
 						onBoard: (board) => {
 							if (!planAbort.signal.aborted) this.evidenceBoardCallback?.(board);

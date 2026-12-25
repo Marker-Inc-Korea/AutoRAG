@@ -45,6 +45,7 @@ export {
 } from "./dupey-tool.ts";
 export {
 	cleanExcerptSnippet,
+	createWorkspaceMirrorSourceResolver,
 	type EvidenceBoardActionKind,
 	type EvidenceBoardActiveAction,
 	type EvidenceBoardCandidate,
@@ -53,10 +54,12 @@ export {
 	EvidenceBoardTracker,
 	type EvidenceBoardTrackerOptions,
 	type EvidenceCandidateActivity,
+	type EvidenceSourceKind,
 	type EvidenceVersionRelation,
 	type LightFindBoardHit,
 	normalizeEvidenceCandidateId,
 	type ReadingFocusUpdate,
+	type WorkspaceMirrorResolverOptions,
 } from "./evidence-board.ts";
 export {
 	createGenerateImageTool,
