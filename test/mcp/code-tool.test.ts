@@ -145,18 +145,16 @@ function conforms(value: unknown, schema: Schema): boolean {
 }
 
 describe("autorag.code tool contract", () => {
-	it("is offered only when the code option is set and the tool filter allows it", async () => {
+	it("is enabled by default, can be disabled with code: false, and respects the tool allowlist", async () => {
 		const { lite } = createFixture();
 		const names = async (options: AutoRAGMcpServerOptions) =>
 			(await (await connect(lite, options)).listTools()).tools.map((tool) => tool.name);
-		expect(await names({ readOnly: true })).not.toContain("autorag.code");
+		expect(await names({ readOnly: true })).toContain("autorag.code");
+		expect(await names({ readOnly: true, code: false })).not.toContain("autorag.code");
 		expect(await names({ readOnly: true, code: true })).toContain("autorag.code");
-		expect(await names({ readOnly: true, code: true, tools: ["autorag.search", "autorag.read"] })).not.toContain(
-			"autorag.code",
-		);
+		expect(await names({ readOnly: true, tools: ["autorag.search", "autorag.read"] })).not.toContain("autorag.code");
 		const filtered = await connect(lite, {
 			readOnly: true,
-			code: true,
 			tools: ["autorag.code", "autorag.read"],
 		});
 		const description = (await filtered.listTools()).tools.find((tool) => tool.name === "autorag.code")?.description;

@@ -498,17 +498,24 @@ function withContract(name: string): string {
 	return contract === undefined ? "" : `\n\n${contract} ${PATH_RULE}`;
 }
 
+const ASK_TOOL_INSTRUCTIONS =
+	"Optional agent mode (no server reload required): call `autorag.ask` directly whenever you want the full AutoRAG librarian agent to handle multi-step retrieval, verification, organization, or configuration (`mode='auto'|'local'|'organize'|'extra'|'config'`).";
+
 export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpServerOptions = {}): McpServer {
-	const codeEnabled = options.code === true && isToolEnabled(CODE_TOOL_NAME, options);
+	const codeEnabled = options.code !== false && isToolEnabled(CODE_TOOL_NAME, options);
+	const askEnabled = options.ask !== undefined && isToolEnabled("autorag.ask", options);
 	const baseInstructions = buildMcpInstructions({
 		hasSearch: isToolEnabled("autorag.search", options),
 		hasSearchFiles: isToolEnabled("autorag.search.files", options),
 		hasGrep: isToolEnabled("autorag.grep", options),
 		hasRead: isToolEnabled("autorag.read", options),
 	});
-	const instructions = codeEnabled
-		? [baseInstructions, CODE_TOOL_INSTRUCTIONS].filter((part) => part !== undefined).join("\n\n")
-		: baseInstructions;
+	const instructionParts = [
+		codeEnabled ? CODE_TOOL_INSTRUCTIONS : undefined,
+		askEnabled ? ASK_TOOL_INSTRUCTIONS : undefined,
+		baseInstructions,
+	].filter((part): part is string => part !== undefined);
+	const instructions = instructionParts.length > 0 ? instructionParts.join("\n\n") : undefined;
 	const server = new McpServer(
 		{ name: "autorag-lite", version: readMcpPackageVersion() },
 		instructions === undefined ? undefined : { instructions },
@@ -1061,7 +1068,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 			{
 				title: "Ask AutoRAG Librarian Agent",
 				description:
-					"Run the full AutoRAG librarian agent (retrieval, verification, organization, or configuration). " +
+					"Optional agent mode (callable directly without reloading the MCP server): run the full AutoRAG librarian agent (retrieval, verification, organization, or configuration). " +
 					"Defaults to mode='auto' (Jev routes automatically); pass mode='local'|'organize'|'extra'|'config' " +
 					"(or aliases find/search/summarize/automate) to skip Jev routing and run that branch directly.",
 				inputSchema: askInput,
