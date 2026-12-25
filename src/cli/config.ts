@@ -97,7 +97,16 @@ import {
 
 export const DEFAULT_CONFIG_FILENAME = "config.json";
 export const LEGACY_CONFIG_FILENAME = "autorag.config.json";
-export { AUTORAG_HOME_ENV, resolveAutoRAGHome } from "../config/home.ts";
+export {
+	AUTORAG_HOME_ENV,
+	AUTORAG_HOME_POINTER_FILENAME,
+	autoRAGHomePointerPath,
+	defaultAutoRAGHome,
+	readAutoRAGHomePointer,
+	resolveAutoRAGHome,
+	rewriteRelocatedConfigPaths,
+	writeAutoRAGHomePointer,
+} from "../config/home.ts";
 
 const CONFIG_LOCK_RETRY_MS = 10;
 const CONFIG_LOCK_TIMEOUT_MS = 10_000;
