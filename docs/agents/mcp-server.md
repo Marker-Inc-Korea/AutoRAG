@@ -140,9 +140,9 @@ Discover the live set with `tools/list`; do not assume a fixed count.
 | --- | --- | --- | --- |
 | `autorag.status` | Index freshness and health, without modifying the corpus. | none | read-only |
 | `autorag.search` | Hybrid semantic + keyword search across configured methods and datasources. Returns a ranked, deduplicated `candidateFiles` list plus compact chunk snippets (`topK` defaults to 8; pass `includeFullContent: true` for full chunks). | `query`, `topK`, `scope`, `since`, `until`, `strict`, `datasourceIds`, `methods`, `local`, `includeFullContent` | read-only |
-| `autorag.grep` | Fast exact or regex ripgrep search directly over AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, visual OCR mirrors, text) returning original paths, `L#` line numbers, and page/section locations. | `pattern`, `path`, `glob`, `ignoreCase`, `literal`, `context`, `limit`, `maxMatchesPerFile` | read-only |
-| `autorag.read` | Read line slices from AutoRAG's pre-parsed markdown mirror (or plain UTF-8 text files inside configured roots) using `offset` matching `L#` from `autorag.grep`, with page/section locations and optional Stage-2 visual mirror support. | `path`, `offset`, `limit`, `visual` | read-only |
-| `autorag.search.files` | Search file and folder names under configured roots using `lightfind` (macOS/Linux/Windows; falls back to a bounded filesystem walk when unavailable); never reads contents. | `query`, `root`, `matchPath`, `matchCase`, `kind`, `maxResults`, `offset` | read-only |
+| `autorag.grep` | Fast exact or regex ripgrep search over AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, visual OCR mirrors, text) plus unmirrored plain-text source files while parsing is incomplete (without duplicate scans), returning original paths, `L#` line numbers, and page/section locations. | `pattern`, `path`, `glob`, `ignoreCase`, `literal`, `context`, `limit`, `maxMatchesPerFile` | read-only |
+| `autorag.read` | Read line slices from AutoRAG's pre-parsed markdown mirror (or plain UTF-8 text files inside configured roots) using `offset` matching `L#` from `autorag.grep`, with page/section locations, optional Stage-2 visual mirror support, and on-demand binary document parsing (with write-through mirror cache) when a file is not mirrored yet. | `path`, `offset`, `limit`, `visual` | read-only |
+| `autorag.search.files` | Search file and folder names under configured roots using `lightfind` (macOS/Linux/Windows), with zero-wait fallback to macOS Spotlight (`mdfind`), Windows Search, and a bounded filesystem walk before `lightfind` is built; never reads contents. | `query`, `root`, `matchPath`, `matchCase`, `kind`, `maxResults`, `offset` | read-only |
 | `autorag.duplicates` | Scan configured roots with Dupey for exact duplicates and near-duplicate document families; never moves or deletes. | none | read-only |
 | `autorag.datasources.list` | List the datasources connected under the server's configuration. | none | read-only |
 | `autorag.datasources.get` | Return one configured datasource descriptor without credentials or private metadata. | `datasourceId` | read-only |
@@ -214,8 +214,9 @@ Handlers return `isError: true` with an `errorCode` for the model to act on:
 `index-not-ready`, `stale-index`, `invalid-selection`, `search-failed`,
 `datasource-not-found`, `duplicates-disabled`, `duplicates-failed`,
 `convert-failed`, `invalid-report`, `report-failed`, `evidence-not-found`, and
-`refresh-failed`. `index-not-ready` means refresh has not completed; run
-`autorag.refresh` first.
+`refresh-failed`. `index-not-ready` means hybrid local indexing has not completed
+yet; even before `autorag.refresh` finishes, `autorag.search.files`, `autorag.grep`,
+and on-demand `autorag.read` already work immediately on configured roots.
 
 ## Lite CLI fallback
 

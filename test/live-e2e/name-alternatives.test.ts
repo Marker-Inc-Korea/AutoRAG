@@ -26,7 +26,7 @@ const LIVE =
 	(process.env.OPENROUTER_API_KEY ?? "").length > 0 &&
 	HAS_LIGHTFIND;
 
-describe.skipIf(!LIVE)("live: lightfind_search takes several candidate names in one call", () => {
+describe.skipIf(!LIVE)("live: filename_search takes several candidate names in one call", () => {
 	let root: string;
 	let agent: AutoRAGAgent;
 	const calls: { query: string; alternatives?: string[] }[] = [];
@@ -57,8 +57,8 @@ describe.skipIf(!LIVE)("live: lightfind_search takes several candidate names in 
 		const internals = agent as unknown as {
 			innerAgent: { state: { tools: Array<{ name: string; execute: (...args: unknown[]) => Promise<unknown> }> } };
 		};
-		const tool = internals.innerAgent.state.tools.find((entry) => entry.name === "lightfind_search");
-		if (tool === undefined) throw new Error("lightfind_search was not registered");
+		const tool = internals.innerAgent.state.tools.find((entry) => entry.name === "filename_search");
+		if (tool === undefined) throw new Error("filename_search was not registered");
 		const original = tool.execute.bind(tool);
 		tool.execute = (toolCallId: unknown, params: unknown, ...rest: unknown[]) => {
 			calls.push(params as { query: string; alternatives?: string[] });
@@ -73,7 +73,7 @@ describe.skipIf(!LIVE)("live: lightfind_search takes several candidate names in 
 
 	it("tries several spellings in one call and finds the file", async () => {
 		const response = await agent.searchDocuments(
-			"Use lightfind_search to find the file about the refund policy. I do not remember its exact name: try several different names for it (for example refund, reimbursement, rules, policy), each name as its own candidate. Tell me its file name.",
+			"Use filename_search to find the file about the refund policy. I do not remember its exact name: try several different names for it (for example refund, reimbursement, rules, policy), each name as its own candidate. Tell me its file name.",
 		);
 
 		// One call named several candidates: the parallel path, not repeated single-name calls.

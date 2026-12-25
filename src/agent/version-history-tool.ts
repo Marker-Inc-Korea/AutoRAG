@@ -20,11 +20,13 @@ export interface InspectDocumentVersionsDetails {
 	readonly lookup?: VersionFamilyLookup;
 	readonly history?: VersionHistoryResult;
 	readonly pairDiff?: DocumentVersionDiff;
+	readonly scannedOnDemand?: boolean;
 }
 
 export interface InspectDocumentVersionsProvider {
 	readonly workspaceRoot: string;
 	readonly versionFamilyCache: WorkspaceVersionFamilyCache;
+	readonly scanParentFolderOnDemand?: (absPath: string) => Promise<VersionFamilyLookup | undefined>;
 }
 
 const inspectDocumentVersionsSchema = Type.Object({
@@ -88,7 +90,7 @@ export function createInspectDocumentVersionsTool(
 		name: INSPECT_DOCUMENT_VERSIONS_TOOL_NAME,
 		label: "Inspect Document Versions",
 		description:
-			"Inspect a file's cached dupey version family (latest candidate, older/duplicate copies, timestamps) and compute line-level diffs between consecutive versions or two specified files. Read-only.",
+			"Inspect a file's dupey version family (latest candidate, older/duplicate copies, timestamps) and compute line-level diffs between consecutive versions or two specified files. Uses the cached workspace index first and automatically runs a fast parent-folder-only JIT scan on cache miss. Read-only.",
 		parameters: inspectDocumentVersionsSchema,
 		async execute(_toolCallId, params): Promise<AgentToolResult<InspectDocumentVersionsDetails>> {
 			const absPath = resolve(provider.workspaceRoot, params.path);
@@ -105,21 +107,36 @@ export function createInspectDocumentVersionsTool(
 				};
 			}
 
-			const lookup = provider.versionFamilyCache.lookup(absPath);
+			let lookup = provider.versionFamilyCache.lookup(absPath);
+			let scannedOnDemand = false;
+			if (lookup === undefined && provider.scanParentFolderOnDemand !== undefined) {
+				try {
+					const onDemand = await provider.scanParentFolderOnDemand(absPath);
+					if (onDemand !== undefined) {
+						lookup = onDemand;
+						scannedOnDemand = true;
+					}
+				} catch {}
+			}
 			if (lookup === undefined) {
 				return {
 					content: [
 						{
 							type: "text",
-							text: `No cached version family found for ${absPath}. Pass \`compareTo\` to diff against another specific file, or run \`scan_duplicate_documents\` if the workspace cache has not been built yet.`,
+							text: `No version family found for ${absPath} in the workspace cache or its parent folder. Pass \`compareTo\` to diff directly against another specific file, or pass a specific subfolder to \`scan_duplicate_documents\` via \`path\`.`,
 						},
 					],
 					details: { path: absPath },
 				};
 			}
 
+			const sourceLabel = scannedOnDemand
+				? ", scanned parent folder on demand"
+				: lookup.scannedAt
+					? `, cached ${lookup.scannedAt}`
+					: "";
 			const lines: string[] = [
-				`Version family for ${absPath} (${lookup.familySize} live files${lookup.scannedAt ? `, cached ${lookup.scannedAt}` : ""}):`,
+				`Version family for ${absPath} (${lookup.familySize} live files${sourceLabel}):`,
 				lookup.isLatest
 					? `  status: THIS FILE IS THE LATEST CANDIDATE (${lookup.head})`
 					: lookup.editedAfterHead
@@ -133,7 +150,7 @@ export function createInspectDocumentVersionsTool(
 				}
 				return {
 					content: [{ type: "text", text: lines.join("\n") }],
-					details: { path: absPath, lookup },
+					details: { path: absPath, lookup, ...(scannedOnDemand ? { scannedOnDemand: true } : {}) },
 				};
 			}
 
@@ -154,7 +171,7 @@ export function createInspectDocumentVersionsTool(
 
 			return {
 				content: [{ type: "text", text: lines.join("\n") }],
-				details: { path: absPath, lookup, history },
+				details: { path: absPath, lookup, history, ...(scannedOnDemand ? { scannedOnDemand: true } : {}) },
 			};
 		},
 	};

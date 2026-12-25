@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, watch as fsWatch, mkdirSync, realpathSync, statSync } from "node:fs";
+import { type Dirent, existsSync, watch as fsWatch, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Agent, AgentEvent, AgentMessage, AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Api, ImageContent, Model, TextContent } from "@earendil-works/pi-ai";
@@ -18,13 +18,18 @@ import { mapDatasourceDiagnostics } from "../datasource/diagnostics.ts";
 import { type DatasourceRetryOptions, indexWithRetry } from "../datasource/retry.ts";
 import type { DatasourceIndexResult, DatasourceSkill, SearchFilterSpec } from "../datasource/types.ts";
 import {
+	convertDupeyScanToStoredFamilies,
 	DupeyCliError,
 	type DupeyCliOptions,
+	type DupeyScanFamily,
 	type DupeyScanResult,
+	lookupVersionFamilyInPayload,
 	type RefreshVersionFamiliesResult,
+	readWorkspaceVersionFamilies,
 	refreshWorkspaceVersionFamilies,
 	scanWithDupey,
 	selectExactDuplicateExclusions,
+	type VersionFamilyLookup,
 	WorkspaceVersionFamilyCache,
 } from "../dupey/index.ts";
 import {
@@ -33,7 +38,13 @@ import {
 	type ManagedEmbedder,
 	remoteEmbedderFromMinSync,
 } from "../embedding/index.ts";
-import { type CloudFileProbe, type CloudRoot, cloudScope, defaultCloudProbe } from "../filesystem/cloud-placeholder.ts";
+import {
+	type CloudFileProbe,
+	type CloudRoot,
+	cloudScope,
+	defaultCloudProbe,
+	isPathInside,
+} from "../filesystem/cloud-placeholder.ts";
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
 import { planSourceRoots, virtualRootMatches } from "../filesystem/source-paths.ts";
 import { createFinderTagsClient, type FinderTagsProvider } from "../finder-tags/index.ts";
@@ -111,6 +122,7 @@ import {
 	refreshReadinessPath,
 	writeParsedRefreshReadiness,
 } from "../mirror/paths.ts";
+import { inspectLocalIndexReadiness } from "../mirror/readiness.ts";
 import {
 	detectMirrorStaleness,
 	isPathExcluded,
@@ -192,6 +204,7 @@ import {
 	createScanDuplicateDocumentsTool,
 	SCAN_DUPLICATE_DOCUMENTS_TOOL_NAME,
 	type ScanDuplicateDocumentsDetails,
+	type ScanDuplicateDocumentsOptions,
 } from "./dupey-tool.ts";
 import { createEmbeddingControls } from "./embedding-controls.ts";
 import { type EvidenceJudgment, type EvidenceJudgmentUnit, judgeEvidence } from "./evidence-judgment.ts";
@@ -1616,6 +1629,13 @@ export class AutoRAGAgent {
 				: createReadPastChatTool(this.pastChatsMemory, this.evidenceLedger);
 
 		const versionBadge = (sourcePath: string): string => this.versionBadgeFor(sourcePath);
+		const localIndexReadiness = () =>
+			this.minSyncMethod instanceof MinSyncVectorMethod
+				? inspectLocalIndexReadiness(
+						this.workspaceProjectRoot,
+						options.minSync?.workspacePath ?? minSyncWorkspaceRoot(this.workspaceProjectRoot),
+					)
+				: "ready";
 		const searchMinSyncTool = createSearchMinSyncDocumentsTool(
 			() => {
 				const baseMethod = this.remoteFilteredRetrievalMethod(this.minSyncMethod);
@@ -1625,21 +1645,27 @@ export class AutoRAGAgent {
 			},
 			(scope) => this.resolveRetrievalScope(scope),
 			this.evidenceLedger,
-			{ recordCut: this.limits.recordCut, versionBadge },
+			{ recordCut: this.limits.recordCut, versionBadge, localIndexReadiness },
 		);
 		const searchAllTool = createSearchAllDocumentsTool(this, this.evidenceLedger, {
 			recordCut: this.limits.recordCut,
 			versionBadge,
+			localIndexReadiness,
 		});
 		const loadDatasourceSkillTool = createLoadDatasourceSkillTool(this);
 		const scanDuplicateDocumentsTool =
-			this.dupeyOptions === false ? undefined : createScanDuplicateDocumentsTool(this);
+			this.dupeyOptions === false
+				? undefined
+				: createScanDuplicateDocumentsTool({
+						scanDuplicateDocuments: (scanOptions) => this.scanDuplicateDocumentsForTool(scanOptions),
+					});
 		const inspectDocumentVersionsTool =
 			this.dupeyOptions === false || this.versionFamilyCache === undefined
 				? undefined
 				: createInspectDocumentVersionsTool({
 						workspaceRoot: this.workspaceProjectRoot,
 						versionFamilyCache: this.versionFamilyCache,
+						scanParentFolderOnDemand: (absPath) => this.inspectParentFolderVersionsOnDemand(absPath),
 					});
 		const convertFilesTool = this.fileeOptions === false ? undefined : createConvertFilesTool(this);
 		const listFileConversionsTool = this.fileeOptions === false ? undefined : createListFileConversionsTool(this);
@@ -1765,6 +1791,11 @@ export class AutoRAGAgent {
 			searchPaths: () => this.searchPaths,
 			ledger: this.evidenceLedger,
 			cloudRoots: () => this.cloudRoots(),
+			isCloudPlaceholder:
+				this.cloudProbe === undefined
+					? undefined
+					: async (sourcePath) => (await this.cloudProbe!.datalessAmong([sourcePath])).has(sourcePath),
+			parserOptions: this.parserOptions,
 			datasourceSkills: this.datasourceSkills,
 			versionBadge,
 		});
@@ -2003,6 +2034,199 @@ export class AutoRAGAgent {
 		if (this.fileeOptions === false) throw new Error("File conversion is disabled.");
 		const filee = await resolveFileeOptions(this.fileeOptions, { env: process.env });
 		return listFileeFormats(from, { ...filee, ...(signal !== undefined ? { signal } : {}) });
+	}
+
+	private isInsideConfiguredSearchPaths(targetPath: string): boolean {
+		const resolvedTarget = resolve(targetPath);
+		let realTarget = resolvedTarget;
+		try {
+			realTarget = realpathSync(resolvedTarget);
+		} catch {}
+		for (const root of this.searchPaths) {
+			const resolvedRoot = resolve(root);
+			if (isPathInside(resolvedTarget, resolvedRoot)) return true;
+			try {
+				const realRoot = realpathSync(resolvedRoot);
+				if (isPathInside(realTarget, realRoot)) return true;
+			} catch {}
+		}
+		return false;
+	}
+
+	private countFilesUpTo(dir: string, limit: number): number {
+		let count = 0;
+		const stack = [dir];
+		const skipDirs = new Set([".autorag", ".git", "node_modules", ".Trash", ".Spotlight-V100"]);
+		while (stack.length > 0) {
+			const current = stack.pop()!;
+			let entries: Dirent[];
+			try {
+				entries = readdirSync(current, { withFileTypes: true });
+			} catch {
+				continue;
+			}
+			for (const entry of entries) {
+				if (entry.isDirectory()) {
+					if (!skipDirs.has(entry.name)) stack.push(join(current, entry.name));
+					continue;
+				}
+				if (entry.isFile()) {
+					count += 1;
+					if (count > limit) return count;
+				}
+			}
+		}
+		return count;
+	}
+
+	private async scanSingleDirectoryWithDupey(
+		targetDir: string,
+		maxFiles = 500,
+	): Promise<{ readonly ok: true; readonly scan: DupeyScanResult } | { readonly ok: false; readonly reason: string }> {
+		if (this.dupeyOptions === false) {
+			return { ok: false, reason: "dupey duplicate scanning is disabled in configuration." };
+		}
+		if (!this.isInsideConfiguredSearchPaths(targetDir)) {
+			return {
+				ok: false,
+				reason: `Target path ${targetDir} is outside configured search roots. Pass a subfolder inside configured search roots.`,
+			};
+		}
+		const cloudRoots = await this.cloudRoots();
+		const scope = cloudScope(targetDir, cloudRoots);
+		if (scope.insideCloudRoot) {
+			return {
+				ok: false,
+				reason: `Target folder ${targetDir} lives inside a cloud/network root and cannot be scanned on demand without downloading placeholders.`,
+			};
+		}
+		if (this.countFilesUpTo(targetDir, maxFiles) > maxFiles) {
+			return {
+				ok: false,
+				reason: `Target folder ${targetDir} contains more than ${maxFiles} files, which exceeds the scoped on-demand limit. Narrow \`path\` to a more specific subfolder, or rely on the background duplicate scan.`,
+			};
+		}
+		const excludeDirs = scope.nestedCloudRoots.map((root) => basename(root.path));
+		const scan = await scanWithDupey(targetDir, {
+			...(this.dupeyOptions || {}),
+			...(excludeDirs.length === 0 ? {} : { excludeDirs }),
+		});
+		return { ok: true, scan };
+	}
+
+	async scanDuplicateDocumentsForTool(
+		options: ScanDuplicateDocumentsOptions = {},
+	): Promise<ScanDuplicateDocumentsDetails> {
+		if (this.dupeyOptions === false) {
+			return { scans: [], familyCount: 0, exactDuplicateCount: 0 };
+		}
+		const rawPath = options.path?.trim();
+		if (rawPath === undefined || rawPath.length === 0) {
+			const cached = readWorkspaceVersionFamilies(this.workspaceProjectRoot);
+			if (cached !== null) {
+				const families: DupeyScanFamily[] = cached.families.map((family, idx) => {
+					const allFiles = [family.head, ...family.members.map((m) => m.path)];
+					const hasExact = family.members.every((m) => m.relation === "exact");
+					const hasContains = family.members.some((m) => m.relation === "contains");
+					const relation = hasExact ? "exact" : hasContains ? "contains" : "near";
+					return {
+						id: idx,
+						relation,
+						files: allFiles,
+						members: [
+							{ path: family.head, relation },
+							...family.members.map((m) => ({ path: m.path, relation: m.relation })),
+						],
+						edges: [],
+						pick: { ranked: [{ path: family.head, rank: 1, score: 1, reasons: [] }] },
+					};
+				});
+				const exactDuplicateCount = cached.families.reduce(
+					(sum, family) => sum + family.members.filter((m) => m.relation === "exact").length,
+					0,
+				);
+				return {
+					scans: [
+						{
+							dir: cached.locations[0] ?? this.workspaceProjectRoot,
+							files: [],
+							errors: [],
+							families,
+						},
+					],
+					familyCount: families.length,
+					exactDuplicateCount,
+					source: "cache",
+				};
+			}
+			return {
+				scans: [],
+				familyCount: 0,
+				exactDuplicateCount: 0,
+				source: "blocked",
+				globalScanBlocked: true,
+				note: "No cached workspace duplicate scan is available yet, and the agent cannot trigger a full global dupey scan interactively because it can take minutes on large folders. Pass a specific subfolder in `path` (e.g. a folder found with filename search) for a fast scoped on-demand scan.",
+			};
+		}
+
+		let targetDir = resolve(this.workspaceProjectRoot, rawPath);
+		try {
+			const info = statSync(targetDir);
+			if (info.isFile()) targetDir = dirname(targetDir);
+			else if (!info.isDirectory()) {
+				return {
+					scans: [],
+					familyCount: 0,
+					exactDuplicateCount: 0,
+					source: "blocked",
+					globalScanBlocked: true,
+					note: `Target path ${targetDir} is not a readable directory.`,
+				};
+			}
+		} catch {
+			return {
+				scans: [],
+				familyCount: 0,
+				exactDuplicateCount: 0,
+				source: "blocked",
+				globalScanBlocked: true,
+				note: `Target path ${targetDir} does not exist.`,
+			};
+		}
+
+		const outcome = await this.scanSingleDirectoryWithDupey(targetDir);
+		if (!outcome.ok) {
+			return {
+				scans: [],
+				familyCount: 0,
+				exactDuplicateCount: 0,
+				source: "blocked",
+				globalScanBlocked: true,
+				note: outcome.reason,
+			};
+		}
+		const scan = outcome.scan;
+		const hashes = new Map<string, number>();
+		for (const file of scan.files) {
+			if (typeof file.content_hash !== "string") continue;
+			hashes.set(file.content_hash, (hashes.get(file.content_hash) ?? 0) + 1);
+		}
+		const exactDuplicateCount = [...hashes.values()].reduce((sum, size) => sum + Math.max(0, size - 1), 0);
+		return {
+			scans: [scan],
+			familyCount: scan.families.length,
+			exactDuplicateCount,
+			source: "scoped-jit",
+		};
+	}
+
+	async inspectParentFolderVersionsOnDemand(absPath: string): Promise<VersionFamilyLookup | undefined> {
+		if (this.dupeyOptions === false) return undefined;
+		const parentDir = dirname(resolve(absPath));
+		const outcome = await this.scanSingleDirectoryWithDupey(parentDir);
+		if (!outcome.ok) return undefined;
+		const payload = convertDupeyScanToStoredFamilies(outcome.scan, [parentDir]);
+		return lookupVersionFamilyInPayload(payload, absPath);
 	}
 
 	async scanDuplicateDocuments(): Promise<ScanDuplicateDocumentsDetails> {

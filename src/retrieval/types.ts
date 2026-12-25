@@ -55,6 +55,7 @@ export interface RetrievalMethod {
 export type RetrievalDiagnosticCode =
 	| "retrieval-method-failed"
 	| "retrieval-source-missing"
+	| "local-index-not-ready"
 	| "rerank-failed"
 	| "time-window-untimed"
 	| "time-window-ceiling";
