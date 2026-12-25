@@ -178,7 +178,6 @@ describe("AutoRAGAgent live single-agent searchDocuments e2e", () => {
 			},
 		];
 		const model = fauxModel(
-			fauxAssistantMessage("Initial pass.", { stopReason: "stop" }),
 			fauxAssistantMessage(
 				[
 					fauxToolCall("bash", { command: "grep -rn 'director approval' docs/q3.txt" }),

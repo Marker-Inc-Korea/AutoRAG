@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+	createFilenameSearchTool,
 	createLightFindSearchTool,
+	FILENAME_SEARCH_TOOL_NAME,
 	LIGHTFIND_SEARCH_TOOL_NAME,
 	type LightFindSearchProvider,
 } from "../../src/agent/lightfind-search-tool.ts";
 import type { LightFindSearchRequest, LightFindSearchResult } from "../../src/lightfind/index.ts";
 
-describe("createLightFindSearchTool", () => {
-	it("registers under lightfind_search and forwards search options", async () => {
+describe("createFilenameSearchTool", () => {
+	it("registers under filename_search, keeps LIGHTFIND_SEARCH_TOOL_NAME alias, and forwards extensions", async () => {
 		const calls: LightFindSearchRequest[] = [];
 		const provider: LightFindSearchProvider = {
 			async searchLightfind(request): Promise<LightFindSearchResult> {
@@ -28,19 +30,49 @@ describe("createLightFindSearchTool", () => {
 				};
 			},
 		};
-		const tool = createLightFindSearchTool(provider);
-		expect(tool.name).toBe(LIGHTFIND_SEARCH_TOOL_NAME);
+		expect(FILENAME_SEARCH_TOOL_NAME).toBe("filename_search");
+		expect(LIGHTFIND_SEARCH_TOOL_NAME).toBe(FILENAME_SEARCH_TOOL_NAME);
+		expect(createLightFindSearchTool).toBe(createFilenameSearchTool);
+
+		const tool = createFilenameSearchTool(provider);
+		expect(tool.name).toBe("filename_search");
 
 		const result = await tool.execute("call-1", {
 			query: "refund",
+			extensions: ["pdf", "docx"],
 			kind: "files",
 			maxResults: 10,
 		});
 		expect(calls).toHaveLength(1);
-		expect(calls[0]).toMatchObject({ query: "refund", kind: "files", maxResults: 10 });
-		expect(result.details.method).toBe("lightfind_search");
+		expect(calls[0]).toMatchObject({ query: "refund", extensions: ["pdf", "docx"], kind: "files", maxResults: 10 });
+		expect(result.details.method).toBe("filename_search");
 		expect(result.details.resultCount).toBe(1);
 		expect(result.details.sources).toEqual(["/docs/refund-policy.pdf"]);
+	});
+
+	it("supports spotlight fallback backend without error", async () => {
+		const provider: LightFindSearchProvider = {
+			async searchLightfind(): Promise<LightFindSearchResult> {
+				return {
+					ok: true,
+					backend: "spotlight",
+					results: [
+						{
+							path: "/docs/contract.pdf",
+							name: "contract.pdf",
+							type: "file",
+							size: 512,
+							dateModified: "2026-12-10T00:00:00.000Z",
+						},
+					],
+					note: "the lightfind database has not been built yet; answered with macOS Spotlight.",
+				};
+			},
+		};
+		const tool = createFilenameSearchTool(provider);
+		const result = await tool.execute("call-spotlight", { query: "contract" });
+		expect(result.details.resultCount).toBe(1);
+		expect(result.details.sources).toEqual(["/docs/contract.pdf"]);
 	});
 
 	it("merges alternative candidate names and reports walk fallback", async () => {
@@ -65,7 +97,7 @@ describe("createLightFindSearchTool", () => {
 				return { ok: true, backend: "walk", results: [] };
 			},
 		};
-		const tool = createLightFindSearchTool(provider);
+		const tool = createFilenameSearchTool(provider);
 		const result = await tool.execute("call-2", {
 			query: "refund",
 			alternatives: ["환불"],
@@ -80,7 +112,7 @@ describe("createLightFindSearchTool", () => {
 				return { ok: false, reason: "search-failed", message: "db corrupt" };
 			},
 		};
-		const tool = createLightFindSearchTool(provider);
+		const tool = createFilenameSearchTool(provider);
 		const result = await tool.execute("call-3", { query: "invoice" });
 		expect(result.details.resultCount).toBe(0);
 		expect(result.content[0]?.type).toBe("text");

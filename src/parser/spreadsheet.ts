@@ -1,6 +1,32 @@
-import { extname } from "node:path";
-import * as XLSX from "xlsx";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, extname, join } from "node:path";
+import type * as XLSXTypes from "xlsx";
 import { ParseError } from "./errors.ts";
+
+type XlsxModule = typeof import("xlsx");
+let xlsxPromise: Promise<XlsxModule> | undefined;
+
+function loadXlsx(): Promise<XlsxModule> {
+	xlsxPromise ??= import("xlsx");
+	return xlsxPromise;
+}
+
+function installedXlsxVersion(): string {
+	try {
+		const entry = createRequire(import.meta.url).resolve("xlsx");
+		for (const candidate of [join(dirname(entry), "package.json"), join(dirname(dirname(entry)), "package.json")]) {
+			try {
+				const manifest = JSON.parse(readFileSync(candidate, "utf8")) as { name?: unknown; version?: unknown };
+				if (manifest.name === "xlsx" && typeof manifest.version === "string") return manifest.version;
+			} catch {}
+		}
+	} catch {}
+	return "unknown";
+}
+
+const XLSX_VERSION = installedXlsxVersion();
+
 import { type CellKind, classifyText, renderSheet, type SheetCell, type SheetGrid } from "./spreadsheet-render.ts";
 import { normalizeMarkdown } from "./text.ts";
 import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
@@ -18,7 +44,7 @@ export interface SpreadsheetParserOptions {
 export class SpreadsheetParser extends Parser {
 	readonly name = "spreadsheet";
 	readonly extensions = SPREADSHEET_EXTENSIONS;
-	readonly version = `4+sheetjs-${XLSX.version}`;
+	readonly version = `5+sheetjs-${XLSX_VERSION}`;
 	readonly #maxRowsPerSheet: number;
 
 	constructor(options: SpreadsheetParserOptions = {}) {
@@ -28,7 +54,8 @@ export class SpreadsheetParser extends Parser {
 
 	async parse(input: ParseInput): Promise<ParseOutput> {
 		const format = extname(input.virtualPath).slice(1).toLowerCase();
-		let workbook: XLSX.WorkBook;
+		const XLSX = await loadXlsx();
+		let workbook: XLSXTypes.WorkBook;
 		try {
 			assertWorkbookSignature(format, input.bytes);
 			workbook = XLSX.read(input.bytes, {
@@ -62,7 +89,7 @@ export class SpreadsheetParser extends Parser {
 					});
 				}
 			}
-			const grid = toGrid(name, sheet, workbook.Workbook?.Sheets?.[index]?.Hidden, date1904);
+			const grid = toGrid(name, sheet, workbook.Workbook?.Sheets?.[index]?.Hidden, date1904, XLSX.SSF);
 			delete workbook.Sheets[name];
 			renderedSheets.push(renderSheet(grid));
 		}
@@ -91,15 +118,16 @@ function startsWith(bytes: Uint8Array, prefix: readonly number[]): boolean {
 
 function toGrid(
 	name: string,
-	sheet: XLSX.WorkSheet | undefined,
+	sheet: XLSXTypes.WorkSheet | undefined,
 	hidden: number | undefined,
 	date1904: boolean,
+	ssf: XlsxModule["SSF"],
 ): SheetGrid {
-	const data = (sheet?.["!data"] ?? []) as readonly (readonly (XLSX.CellObject | undefined)[] | undefined)[];
+	const data = (sheet?.["!data"] ?? []) as readonly (readonly (XLSXTypes.CellObject | undefined)[] | undefined)[];
 	return {
 		name,
 		hidden: hidden !== undefined && hidden !== 0,
-		rows: data.map((row) => row?.map((cell) => (cell === undefined ? undefined : toCell(cell, date1904)))),
+		rows: data.map((row) => row?.map((cell) => (cell === undefined ? undefined : toCell(cell, date1904, ssf)))),
 		merges: (sheet?.["!merges"] ?? []).map((merge) => ({
 			top: merge.s.r,
 			left: merge.s.c,
@@ -109,23 +137,23 @@ function toGrid(
 	};
 }
 
-function toCell(cell: XLSX.CellObject, date1904: boolean): SheetCell | undefined {
+function toCell(cell: XLSXTypes.CellObject, date1904: boolean, ssf: XlsxModule["SSF"]): SheetCell | undefined {
 	const comment = (cell.c ?? [])
 		.map((note) => note.t?.trim() ?? "")
 		.filter((text) => text !== "")
 		.join(" / ");
-	const shown = displayed(cell, date1904);
+	const shown = displayed(cell, date1904, ssf);
 	if (shown === undefined) return undefined;
 	return comment === "" ? shown : { ...shown, comment };
 }
 
-function displayed(cell: XLSX.CellObject, date1904: boolean): SheetCell | undefined {
+function displayed(cell: XLSXTypes.CellObject, date1904: boolean, ssf: XlsxModule["SSF"]): SheetCell | undefined {
 	if (cell.v === undefined || cell.v === null) {
 		return cell.f === undefined ? undefined : { text: `=${cell.f}`, kind: "formula" };
 	}
 	switch (cell.t) {
 		case "n":
-			return typeof cell.v === "number" ? formatNumber(cell.v, cell.z, date1904) : textCell(String(cell.v));
+			return typeof cell.v === "number" ? formatNumber(cell.v, cell.z, date1904, ssf) : textCell(String(cell.v));
 		case "b":
 			return { text: cell.v === true ? "TRUE" : "FALSE", kind: "boolean" };
 		case "e":
@@ -143,19 +171,25 @@ function textCell(text: string): SheetCell | undefined {
 	return text.trim() === "" ? undefined : { text, kind: classifyText(text) };
 }
 
-function formatNumber(value: number, format: XLSX.NumberFormat | undefined, date1904: boolean): SheetCell {
+function formatNumber(
+	value: number,
+	format: XLSXTypes.NumberFormat | undefined,
+	date1904: boolean,
+	ssf: XlsxModule["SSF"],
+): SheetCell {
 	const plain = formatGeneral(value);
-	const code = typeof format === "string" ? format : format === undefined ? "General" : XLSX.SSF.get_table()[format];
+	const code = typeof format === "string" ? format : format === undefined ? "General" : ssf.get_table()[format];
 	if (code === undefined || code === "General" || /\[DBNum\d\]/i.test(code)) return { text: plain, kind: "number" };
-	const kind: CellKind = XLSX.SSF.is_date(code) ? "date" : "number";
+	const kind: CellKind = ssf.is_date(code) ? "date" : "number";
 	let shown: string;
 	try {
-		shown = XLSX.SSF.format(code, value, { date1904 }).trim();
+		shown = ssf.format(code, value, { date1904 }).trim();
 	} catch {
 		return { text: plain, kind };
 	}
 	if (shown === "") return { text: plain, kind };
-	return { text: kind === "number" && hidesMagnitude(code) ? `${shown} (${plain})` : shown, kind };
+	const revealRaw = kind === "number" && (hidesMagnitude(code) || hidesCleanDecimals(shown, value, plain, code));
+	return { text: revealRaw ? `${shown} (${plain})` : shown, kind };
 }
 
 function formatGeneral(value: number): string {
@@ -163,10 +197,30 @@ function formatGeneral(value: number): string {
 	return String(Number(value.toPrecision(15)));
 }
 
-function hidesMagnitude(code: string): boolean {
-	const bare = code
+function stripFormatLiterals(code: string): string {
+	return code
 		.replace(/"[^"]*"/g, "")
 		.replace(/\\./g, "")
 		.replace(/\[[^\]]*\]/g, "");
-	return /[0#?],+(?![0#?,])/.test(bare);
+}
+
+function hidesMagnitude(code: string): boolean {
+	return /[0#?],+(?![0#?,])/.test(stripFormatLiterals(code));
+}
+
+function hidesCleanDecimals(shown: string, value: number, plain: string, code: string): boolean {
+	if (!Number.isFinite(value) || Number.isInteger(value)) return false;
+	if (stripFormatLiterals(code).includes("%")) return false;
+	const dot = plain.indexOf(".");
+	if (dot < 0 || plain.includes("e") || plain.includes("E")) return false;
+	const fracLen = plain.length - dot - 1;
+	if (fracLen < 1 || fracLen > 4) return false;
+	const trimmed = shown.trim();
+	const negative = trimmed.startsWith("(") && trimmed.endsWith(")");
+	const numericText = trimmed.replace(/[^0-9eE.+-]/g, "");
+	if (numericText === "") return false;
+	const parsed = Number(numericText);
+	if (!Number.isFinite(parsed)) return false;
+	const displayedValue = negative ? -Math.abs(parsed) : parsed;
+	return Math.abs(displayedValue - value) > 1e-9;
 }

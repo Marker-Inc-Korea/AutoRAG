@@ -26,7 +26,7 @@ export default defineConfig({
 	title: "AutoRAG",
 	titleTemplate: ":title | AutoRAG",
 	description:
-		"Developer documentation for AutoRAG Agent: a personal librarian that finds, reads, and cites your files, chats, and mail.",
+		"Developer documentation for AutoRAG Agent: local RAG that overfits to your files, emails, and chats via on-device small-model fine-tuning (LTR + Query-LoRA).",
 	lang: "en-US",
 	cleanUrls: true,
 	lastUpdated: true,

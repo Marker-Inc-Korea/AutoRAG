@@ -238,6 +238,8 @@ describe("AutoRAG Lite MCP stdio", () => {
 			"autorag.status",
 			"autorag.search",
 			"autorag.search.files",
+			"autorag.code",
+			"autorag.ask",
 			"autorag.datasources.list",
 			"autorag.datasources.get",
 			"autorag.duplicates",

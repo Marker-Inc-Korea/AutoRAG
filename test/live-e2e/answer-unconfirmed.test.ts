@@ -204,10 +204,9 @@ describe.skipIf(!LIVE)("unconfirmed answers, live model", () => {
 		for (let rep = 0; rep < REPS; rep += 1) {
 			for (const testCase of CASES) {
 				const agent = newAgent(`${testCase.id}-${rep}`);
-				let fast: string | undefined;
+				const fast: string | undefined = undefined;
 				let final = "";
 				for await (const event of agent.searchDocumentsStream(testCase.query)) {
-					if (event.type === "preliminary") fast = event.response.answer ?? "";
 					if (event.type === "complete") final = event.response.answer ?? "";
 				}
 				const record: Record_ = {

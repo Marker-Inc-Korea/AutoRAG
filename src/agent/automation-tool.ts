@@ -66,7 +66,7 @@ const manageAutomationsSchema = Type.Object({
 				run: Type.Optional(
 					Type.Array(Type.String(), {
 						description:
-							'Command argv, run without a shell. "autorag" runs this AutoRAG CLI and "node" runs this Node (it executes .ts files directly). Use ["sh","-c","…"] only when shell syntax is needed. Give `run` or `agent`, never both.',
+							'Command argv, run without a shell. "autorag" runs this AutoRAG CLI and "node" runs this Node (it executes .ts files directly). On macOS/Linux use ["sh","-c","…"] when shell syntax is needed; on Windows use ["powershell.exe","-NoProfile","-ExecutionPolicy","Bypass","-File","…"] (or "-Command"). Give `run` or `agent`, never both.',
 					}),
 				),
 				agent: Type.Optional(

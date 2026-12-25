@@ -94,12 +94,36 @@ describe("autorag-mcp --http", () => {
 		expect(await toolNames(running.url, TOKEN)).toContain("autorag.refresh");
 	});
 
-	it("--agent exposes autorag.ask over HTTP (and omits it without --agent)", async () => {
-		const withoutAgent = await launch(["--http", "--port", "0"], { AUTORAG_MCP_TOKEN: TOKEN });
-		expect(await toolNames(withoutAgent.url, TOKEN)).not.toContain("autorag.ask");
+	it("exposes autorag.code and autorag.ask by default over HTTP, and disables them with --no-code / --no-agent or env=0", async () => {
+		const defaults = await launch(["--http", "--port", "0"], { AUTORAG_MCP_TOKEN: TOKEN });
+		const defaultNames = await toolNames(defaults.url, TOKEN);
+		expect(defaultNames).toContain("autorag.code");
+		expect(defaultNames).toContain("autorag.ask");
 
-		const withAgent = await launch(["--http", "--port", "0", "--agent"], { AUTORAG_MCP_TOKEN: TOKEN });
-		expect(await toolNames(withAgent.url, TOKEN)).toContain("autorag.ask");
+		const disabledByFlags = await launch(["--http", "--port", "0", "--no-code", "--no-agent"], {
+			AUTORAG_MCP_TOKEN: TOKEN,
+		});
+		const flagNames = await toolNames(disabledByFlags.url, TOKEN);
+		expect(flagNames).not.toContain("autorag.code");
+		expect(flagNames).not.toContain("autorag.ask");
+
+		const disabledByEnv = await launch(["--http", "--port", "0"], {
+			AUTORAG_MCP_TOKEN: TOKEN,
+			AUTORAG_MCP_CODE: "0",
+			AUTORAG_MCP_AGENT: "0",
+		});
+		const envNames = await toolNames(disabledByEnv.url, TOKEN);
+		expect(envNames).not.toContain("autorag.code");
+		expect(envNames).not.toContain("autorag.ask");
+	});
+
+	it("rejects conflicting --code/--no-code or --agent/--no-agent flags", async () => {
+		await expect(
+			launch(["--http", "--port", "0", "--code", "--no-code"], { AUTORAG_MCP_TOKEN: TOKEN }),
+		).rejects.toThrow(/--code.*--no-code/);
+		await expect(
+			launch(["--http", "--port", "0", "--agent", "--no-agent"], { AUTORAG_MCP_TOKEN: TOKEN }),
+		).rejects.toThrow(/--agent.*--no-agent/);
 	});
 
 	it("honors AUTORAG_MCP_TOOLS", async () => {
