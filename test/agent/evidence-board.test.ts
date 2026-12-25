@@ -1,11 +1,16 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
 	cleanExcerptSnippet,
+	createWorkspaceMirrorSourceResolver,
 	type EvidenceBoardSnapshot,
 	EvidenceBoardTracker,
 	type ReadingFocusUpdate,
 } from "../../src/agent/evidence-board.ts";
 import type { VersionFamilyLookup } from "../../src/dupey/version-family-index.ts";
+import { MINSYNC_VISUAL_SUFFIX } from "../../src/minsync/paths.ts";
 
 function fakeVersionLookup(entries: Record<string, Partial<VersionFamilyLookup>>) {
 	return (sourcePath: string): VersionFamilyLookup | undefined => {
@@ -250,5 +255,292 @@ describe("EvidenceBoardTracker", () => {
 		expect(latest?.candidates).toHaveLength(200);
 		expect(latest?.candidates[0]?.rank).toBe(1);
 		expect(latest?.candidates[199]?.rank).toBe(200);
+	});
+
+	it("deduplicates multiple local chunks, symlinks, and parsed mirrors into one original file", () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-evidence-board-"));
+		try {
+			const workspaceRoot = join(root, "workspace");
+			const docsRoot = join(root, "docs");
+			const mirrorDir = join(workspaceRoot, ".autorag", "minsync", "files", "docs");
+			mkdirSync(docsRoot, { recursive: true });
+			mkdirSync(mirrorDir, { recursive: true });
+			const originalFile = join(docsRoot, "사업계획서.hwp");
+			const symlinkFile = join(docsRoot, "사업계획서-link.hwp");
+			const stagedMirror = join(mirrorDir, "사업계획서.hwp.md");
+			const visualMirror = join(mirrorDir, `사업계획서.hwp${MINSYNC_VISUAL_SUFFIX}`);
+			const unmappedInternal = join(workspaceRoot, ".autorag", "parsed", "files", "deadbeef.md");
+			writeFileSync(originalFile, "original binary");
+			symlinkSync(originalFile, symlinkFile);
+			writeFileSync(stagedMirror, "# parsed text");
+			writeFileSync(visualMirror, "# visual text");
+			mkdirSync(join(workspaceRoot, ".autorag", "parsed", "files"), { recursive: true });
+			writeFileSync(unmappedInternal, "# orphan mirror");
+
+			const canonicalOriginal = realpathSync(originalFile);
+			const boards: EvidenceBoardSnapshot[] = [];
+			const tracker = new EvidenceBoardTracker({
+				throttleMs: 0,
+				workspaceRoot,
+				resolveMirrorSource: createWorkspaceMirrorSourceResolver({
+					workspaceRoot,
+					searchPaths: [docsRoot],
+				}),
+				onBoard: (board) => boards.push(board),
+				onFocus: vi.fn(),
+			});
+
+			tracker.addRetrievalResults("minsync", [
+				{
+					id: "chunk-1",
+					source: stagedMirror,
+					content: "최종 목표 스타 1000개",
+					score: 0.92,
+					metadata: { method: "minsync-sparse", pageStart: 2 },
+				},
+				{
+					id: "chunk-2",
+					source: visualMirror,
+					content: "표 2. 정량 목표",
+					score: 0.88,
+					metadata: { method: "minsync-visual", pageStart: 3 },
+				},
+				{
+					id: "chunk-3",
+					source: symlinkFile,
+					content: "미달성 시 평가 기준",
+					score: 0.85,
+					metadata: { method: "minsync" },
+				},
+				{
+					id: "chunk-4",
+					source: unmappedInternal,
+					content: "orphan mirror chunk",
+					score: 0.7,
+					metadata: { method: "minsync" },
+				},
+				{
+					id: "chunk-5",
+					source: "files/docs/사업계획서.hwp.md",
+					content: "relative mirror hit",
+					score: 0.8,
+					metadata: { method: "minsync-bm25" },
+				},
+			]);
+
+			tracker.onToolStart("call-read-mirror", "read", { path: stagedMirror });
+			tracker.onToolStart("call-grep-dir", "grep", { pattern: "목표", path: docsRoot });
+			tracker.onToolStart("call-ls-dir", "ls", { path: docsRoot });
+			tracker.onToolEnd("call-read-mirror", "read", undefined, "verified original");
+
+			const latest = boards.at(-1);
+			expect(latest?.candidates).toHaveLength(1);
+			expect(latest?.candidates[0]).toMatchObject({
+				id: canonicalOriginal.normalize("NFC"),
+				sourceKind: "file",
+				title: "사업계획서.hwp",
+				activity: "verified",
+			});
+			expect(realpathSync(latest?.candidates[0]?.source ?? "")).toBe(canonicalOriginal);
+			expect(latest?.candidates[0]?.methods).toEqual(
+				expect.arrayContaining(["minsync-sparse", "minsync-visual", "minsync", "minsync-bm25", "read"]),
+			);
+
+			const settled = tracker.settle([{ number: 1, source: stagedMirror }]);
+			expect(settled.candidates).toHaveLength(1);
+			expect(settled.candidates[0]?.citationNumber).toBe(1);
+			expect(realpathSync(settled.candidates[0]?.source ?? "")).toBe(canonicalOriginal);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("deduplicates datasource chunks into readable parent items and resolves file-backed datasources to real files", () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-evidence-ds-"));
+		try {
+			const obsidianNote = join(root, "OpenSource-Goals.md");
+			writeFileSync(obsidianNote, "# Goals");
+			const canonicalNote = realpathSync(obsidianNote);
+
+			const boards: EvidenceBoardSnapshot[] = [];
+			const tracker = new EvidenceBoardTracker({
+				throttleMs: 0,
+				onBoard: (board) => boards.push(board),
+				onFocus: vi.fn(),
+			});
+
+			tracker.addRetrievalResults("datasource:wombat", [
+				{
+					id: "w1",
+					source: "/wombat/default/chunks/3d93810516e82d982c54647242b6881739afa87f6da9f9a998a5ae33e6b0ca41",
+					content: "chunk 1",
+					score: 0.91,
+					metadata: {
+						method: "wombat-hybrid",
+						datasourceId: "wombat",
+						instanceId: "default",
+						agent: "codex",
+						sessionKey: "dazzi:01a1c4f0",
+						title: "우리 오픈소스 개발과제 목표 확인",
+						publishedAt: 1794305452026,
+					},
+				},
+				{
+					id: "w2",
+					source: "/wombat/default/chunks/f1bb10695c0dcef4020d54a573ccb01f8b80cabe835140eab9ab7563feb7afef",
+					content: "chunk 2 same session",
+					score: 0.84,
+					metadata: {
+						method: "wombat-hybrid",
+						datasourceId: "wombat",
+						instanceId: "default",
+						agent: "codex",
+						sessionKey: "dazzi:01a1c4f0",
+						title: "우리 오픈소스 개발과제 목표 확인",
+						publishedAt: 1794305452026,
+					},
+				},
+			]);
+
+			tracker.addRetrievalResults("datasource:nomadamas", [
+				{
+					id: "d1",
+					source: "/nomadamas/nomadamas/chunks/1537352398912094278",
+					content: "msg 1",
+					score: 0.8,
+					metadata: {
+						method: "nomadamas-hybrid",
+						datasourceId: "discord",
+						instanceId: "nomadamas",
+						guildId: "g1",
+						guildName: "NomaDamas",
+						channelId: "c1",
+						channelName: "general",
+						publishedAt: 1795000000000,
+					},
+				},
+				{
+					id: "d2",
+					source: "/nomadamas/nomadamas/chunks/1537343640635056229",
+					content: "msg 2 same channel",
+					score: 0.78,
+					metadata: {
+						method: "nomadamas-hybrid",
+						datasourceId: "discord",
+						instanceId: "nomadamas",
+						guildId: "g1",
+						guildName: "NomaDamas",
+						channelId: "c1",
+						channelName: "general",
+					},
+				},
+			]);
+
+			tracker.addRetrievalResults("datasource:mailcrawl", [
+				{
+					id: "e1",
+					source: "/mailcrawl/default/chunks/mail-chunk-1",
+					content: "mail part 1",
+					score: 0.86,
+					metadata: {
+						method: "mailcrawl-hybrid",
+						datasourceId: "mailcrawl",
+						instanceId: "default",
+						threadId: "thread-99",
+						subject: "NIPA 협약 변경 안내",
+						from: "nipa@nipa.kr",
+					},
+				},
+				{
+					id: "e2",
+					source: "/mailcrawl/default/chunks/mail-chunk-2",
+					content: "mail part 2",
+					score: 0.79,
+					metadata: {
+						method: "mailcrawl-hybrid",
+						datasourceId: "mailcrawl",
+						instanceId: "default",
+						threadId: "thread-99",
+						subject: "NIPA 협약 변경 안내",
+						from: "nipa@nipa.kr",
+					},
+				},
+			]);
+
+			tracker.addRetrievalResults("datasource:obsidian", [
+				{
+					id: "o1",
+					source: "/obsidian/vault/notes/OpenSource-Goals.md",
+					content: "obsidian note hit",
+					score: 0.89,
+					metadata: {
+						method: "obsidian-semantic",
+						datasourceId: "obsidian",
+						instanceId: "vault",
+						path: obsidianNote,
+					},
+				},
+			]);
+
+			tracker.addRetrievalResults("datasource:browser", [
+				{
+					id: "b1",
+					source: "/browser/default/pages/github.com/abc123",
+					content: "github page",
+					score: 0.75,
+					metadata: {
+						method: "browser-hybrid",
+						datasourceId: "browser",
+						instanceId: "default",
+						url: "https://github.com/Marker-Inc-Korea/AutoRAG",
+						title: "Marker-Inc-Korea/AutoRAG",
+					},
+				},
+			]);
+
+			tracker.onToolStart("call-scope", "grep", { pattern: "스타", path: "/wombat" });
+
+			const settled = tracker.settle([
+				{
+					number: 1,
+					source: "/wombat/default/chunks/f1bb10695c0dcef4020d54a573ccb01f8b80cabe835140eab9ab7563feb7afef",
+				},
+				{ number: 2, source: "/obsidian/vault/notes/OpenSource-Goals.md" },
+			]);
+
+			expect(settled.candidates).toHaveLength(5);
+			const titles = settled.candidates.map((c) => c.title);
+			expect(titles).not.toContain("3d93810516e82d982c54647242b6881739afa87f6da9f9a998a5ae33e6b0ca41");
+			expect(titles).not.toContain("1537352398912094278");
+			expect(titles).not.toContain("mail-chunk-1");
+
+			expect(settled.candidates[0]).toMatchObject({
+				title: "우리 오픈소스 개발과제 목표 확인",
+				sourceKind: "datasource",
+				citationNumber: 1,
+				timestampMs: 1794305452026,
+			});
+			expect(settled.candidates[1]).toMatchObject({
+				id: canonicalNote.normalize("NFC"),
+				sourceKind: "file",
+				title: "OpenSource-Goals.md",
+				citationNumber: 2,
+			});
+			expect(realpathSync(settled.candidates[1]?.source ?? "")).toBe(canonicalNote);
+			expect(settled.candidates.find((c) => c.title === "NomaDamas / #general")).toMatchObject({
+				sourceKind: "datasource",
+			});
+			expect(settled.candidates.find((c) => c.title === "NIPA 협약 변경 안내")).toMatchObject({
+				sourceKind: "datasource",
+			});
+			expect(
+				settled.candidates.find((c) => c.source === "https://github.com/Marker-Inc-Korea/AutoRAG"),
+			).toMatchObject({
+				sourceKind: "web",
+				title: "Marker-Inc-Korea/AutoRAG",
+			});
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
