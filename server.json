@@ -3,7 +3,7 @@
   "name": "io.github.Marker-Inc-Korea/autorag",
   "title": "AutoRAG / Dazzi",
   "description": "Local RAG that overfits to your files, mail & chats via LTR + Query-LoRA, with exact citations.",
-  "version": "2.19.0",
+  "version": "2.19.1",
   "repository": {
     "url": "https://github.com/Marker-Inc-Korea/AutoRAG",
     "source": "github"
@@ -13,7 +13,7 @@
     {
       "registryType": "npm",
       "identifier": "@autorag/librarian",
-      "version": "2.19.0",
+      "version": "2.19.1",
       "transport": {
         "type": "stdio"
       },
