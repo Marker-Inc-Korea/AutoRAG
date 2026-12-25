@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { resolveUserHome } from "../../../config/home.ts";
 import type { EmbedderEndpoint, ManagedEmbedder } from "../../../embedding/embedder.ts";
+import { portableSpawnCommand } from "../../../process/portable-spawn.ts";
 import type { ResolvedEmbeddingEndpoint } from "../../embedding-env.ts";
 import { canonicalDatasourceTemplate } from "../../template-aliases.ts";
 import { NogonClient } from "./client.ts";
@@ -93,7 +94,7 @@ export function defaultNogonConfigPath(
 	env: NodeJS.ProcessEnv,
 	exists: (path: string) => boolean = existsSync,
 	platform: NodeJS.Platform = process.platform,
-	home: string = env.HOME ?? homedir(),
+	home: string = resolveUserHome(env),
 ): string | undefined {
 	const xdg = env.XDG_CONFIG_HOME;
 	const candidates: string[] = [];
@@ -119,24 +120,32 @@ export function defaultNogonConfigPath(
 function commandRun(
 	command: string,
 	args: readonly string[],
-	timeoutMs: number,
+	timeoutMs?: number,
 ): Promise<{ ok: boolean; reason?: string }> {
 	return new Promise((resolve) => {
 		let stderr = "";
-		const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"] });
-		const timer = setTimeout(() => {
-			child.kill("SIGTERM");
-			resolve({ ok: false, reason: `${command} ${args.join(" ")} timed out after ${timeoutMs}ms` });
-		}, timeoutMs);
+		const portable = portableSpawnCommand(command, args);
+		const child = spawn(portable.command, [...portable.args], {
+			...(portable.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+			windowsHide: true,
+			stdio: ["ignore", "ignore", "pipe"],
+		});
+		const timer =
+			timeoutMs !== undefined && timeoutMs > 0
+				? setTimeout(() => {
+						child.kill("SIGTERM");
+						resolve({ ok: false, reason: `${command} ${args.join(" ")} timed out after ${timeoutMs}ms` });
+					}, timeoutMs)
+				: undefined;
 		child.stderr?.on("data", (chunk: Buffer) => {
 			stderr = (stderr + chunk.toString()).slice(-600);
 		});
 		child.on("error", (error) => {
-			clearTimeout(timer);
+			if (timer !== undefined) clearTimeout(timer);
 			resolve({ ok: false, reason: error.message });
 		});
 		child.on("close", (code) => {
-			clearTimeout(timer);
+			if (timer !== undefined) clearTimeout(timer);
 			resolve(
 				code === 0
 					? { ok: true }
@@ -146,9 +155,13 @@ function commandRun(
 	});
 }
 
-export function systemNogonDeps(env: NodeJS.ProcessEnv, nogon: string | undefined): NogonServiceDeps {
+export function systemNogonDeps(
+	env: NodeJS.ProcessEnv,
+	nogon: string | undefined,
+	platform: NodeJS.Platform = process.platform,
+): NogonServiceDeps {
 	return {
-		configPath: () => defaultNogonConfigPath(env),
+		configPath: () => defaultNogonConfigPath(env, existsSync, platform),
 		health: async (baseUrl) => {
 			const client = new NogonClient({ baseUrl, env, timeoutMs: 3_000 });
 			const result = await client.config();
@@ -160,9 +173,11 @@ export function systemNogonDeps(env: NodeJS.ProcessEnv, nogon: string | undefine
 			: {
 					reload: (baseUrl: string) =>
 						commandRun(nogon, ["--server-url", baseUrl, "--client-timeout", "30", "reload"], 35_000),
-					restart: () => commandRun("brew", ["services", "restart", nogonServiceName(nogon)], 60_000),
+					...(platform === "darwin"
+						? { restart: () => commandRun("brew", ["services", "restart", nogonServiceName(nogon)], 60_000) }
+						: {}),
 					reindex: (baseUrl: string) =>
-						commandRun(nogon, ["--server-url", baseUrl, "--client-timeout", "0", "reindex"], 3_600_000),
+						commandRun(nogon, ["--server-url", baseUrl, "--client-timeout", "0", "reindex"]),
 				}),
 	};
 }

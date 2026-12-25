@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AliasedDatasourceSkill } from "../../src/datasource/aliased-skill.ts";
+import { filterDatasourceScope } from "../../src/datasource/scope.ts";
+import { normalizeBookmarkScope } from "../../src/datasource/skills/bookmarks/scope.ts";
 import type { DatasourceSkill } from "../../src/datasource/types.ts";
 
 function chatSkill(): DatasourceSkill {
@@ -124,5 +126,55 @@ describe("AliasedDatasourceSkill", () => {
 
 		expect(received).toEqual(["/chat/default/work/**"]);
 		expect(results?.map((result) => result.source)).toEqual(["/work/default/chat/notes/chat/a.md", "/work"]);
+	});
+
+	it("normalizes aliased scope filters without cross-datasource leakage", () => {
+		const base = chatSkill();
+		const original = base.retrievalMethods()[0]!;
+		const bookmarkBase: DatasourceSkill = {
+			...base,
+			describe: () => ({ ...base.describe(), name: "bookmarks", id: "bookmarks", datasourceId: "bookmarks" }),
+			retrievalMethods: () => [
+				{
+					...original,
+					describe: () => ({
+						...original.describe(),
+						datasourceId: "bookmarks",
+						capabilities: ["chat", "scoped"],
+					}),
+					normalizeScope: (scope: string | undefined) => normalizeBookmarkScope(scope, "bookmarks", "default"),
+				},
+			],
+		};
+		const aliased = new AliasedDatasourceSkill(bookmarkBase, { alias: "work-bookmarks" });
+		const [method] = aliased.retrievalMethods();
+		expect(method?.normalizeScope?.("/work-bookmarks/default/chrome/Profile 1")).toBe(
+			"/work-bookmarks/default/chrome/Profile-1-e7be810d",
+		);
+		expect(method?.normalizeScope?.("/bookmarks/default/chrome/Profile 1")).toBe(
+			"/bookmarks/default/chrome/Profile 1",
+		);
+		const byMethod = new Map([
+			[
+				method!.describe().name,
+				[
+					{
+						id: "1",
+						content: "ok",
+						source: "/work-bookmarks/default/chrome/Profile-1-e7be810d/chunks/c1",
+						score: 1,
+						metadata: {},
+					},
+				],
+			],
+		]);
+		expect(
+			filterDatasourceScope(byMethod, [method!], "/work-bookmarks/default/chrome/Profile 1").get(
+				method!.describe().name,
+			),
+		).toHaveLength(1);
+		expect(
+			filterDatasourceScope(byMethod, [method!], "/bookmarks/default/chrome/Profile 1").get(method!.describe().name),
+		).toEqual([]);
 	});
 });

@@ -10,6 +10,7 @@ import {
 	SettingsManager,
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import type { OfficePersonaId } from "../agent/persona.ts";
 import { openPlanRuntime } from "./session-model.ts";
 
 export type ProfileThinking = NonNullable<CreateAgentSessionOptions["thinkingLevel"]>;
@@ -22,6 +23,7 @@ export interface ProfileContext {
 
 export interface AgentProfile {
 	readonly id: string;
+	readonly persona?: OfficePersonaId;
 	readonly systemPrompt: string;
 	readonly tools: readonly string[];
 	readonly customTools?: readonly ToolDefinition[];

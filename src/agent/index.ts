@@ -1,14 +1,5 @@
 export type { AutoRAGAgentOptions, AutoRefreshOptions } from "./agent.ts";
 export { AutoRAGAgent } from "./agent.ts";
-export type { Revision, RevisionOp } from "./answer-revision.ts";
-export {
-	CALCULATOR_FAST_PHASE_RULE,
-	CALCULATOR_PROMPT_RULE,
-	CALCULATOR_TOOL_NAME,
-	type CalculatorDetails,
-	type CalculatorToolOptions,
-	createCalculatorTool,
-} from "./calculator-tool.ts";
 export {
 	CONVERT_FILES_TOOL_NAME,
 	type ConvertFilesDetails,
@@ -53,6 +44,21 @@ export {
 	type ScanDuplicateDocumentsProvider,
 } from "./dupey-tool.ts";
 export {
+	cleanExcerptSnippet,
+	type EvidenceBoardActionKind,
+	type EvidenceBoardActiveAction,
+	type EvidenceBoardCandidate,
+	type EvidenceBoardSnapshot,
+	type EvidenceBoardStage,
+	EvidenceBoardTracker,
+	type EvidenceBoardTrackerOptions,
+	type EvidenceCandidateActivity,
+	type EvidenceVersionRelation,
+	type LightFindBoardHit,
+	normalizeEvidenceCandidateId,
+	type ReadingFocusUpdate,
+} from "./evidence-board.ts";
+export {
 	createGenerateImageTool,
 	GENERATE_IMAGE_TOOL_NAME,
 	type GenerateImageDetails,
@@ -73,10 +79,41 @@ export {
 	resolveImageGenerationBackend,
 } from "./image-generation-tool.ts";
 export {
+	applyIndexingScopePatch,
+	createManageIndexingTool,
+	type IndexingPathCheck,
+	type IndexingPathOptions,
+	type IndexingPathState,
+	type IndexingScope,
+	type IndexingScopePatch,
+	type IndexingScopeUpdateResult,
+	type IndexingToolHost,
+	inspectIndexingPaths,
+	MANAGE_INDEXING_TOOL_NAME,
+	type ManageIndexingDetails,
+} from "./indexing-tool.ts";
+export {
 	createJevExtension,
 	JEV_TOOL_NAME,
 	type JevToolOptions,
 } from "./jev-extension.ts";
+export {
+	createReadPastChatTool,
+	createSearchPastChatsTool,
+	READ_PAST_CHAT_TOOL_NAME,
+	type ReadPastChatDetails,
+	SEARCH_PAST_CHATS_TOOL_NAME,
+	type SearchPastChatsDetails,
+} from "./past-chats-tool.ts";
+export {
+	buildOfficePersonaPrompt,
+	DEFAULT_OFFICE_PERSONA_ID,
+	getOfficePersona,
+	listOfficePersonas,
+	OFFICE_PERSONA_IDS,
+	type OfficePersonaDefinition,
+	type OfficePersonaId,
+} from "./persona.ts";
 export type {
 	AutoRAGEmittedResult,
 	AutoRAGMappingEntry,
@@ -100,6 +137,21 @@ export {
 	routeModeStatusLabel,
 	routeOverrideForMode,
 } from "./route-mode.ts";
+export {
+	createInspectRuntimeStateTool,
+	INSPECT_RUNTIME_STATE_TOOL_NAME,
+	type InspectRuntimeStateDetails,
+	type RuntimeDatasourceInfo,
+	type RuntimeStateSection,
+	type RuntimeStateSnapshot,
+} from "./runtime-status-tool.ts";
+export {
+	buildHostIdentityLead,
+	buildRuntimeSurfaceSection,
+	type HostContext,
+	type RuntimeSurface,
+	resolveHostAppName,
+} from "./runtime-surface.ts";
 export {
 	createSearchAllDocumentsTool,
 	SEARCH_ALL_DOCUMENTS_TOOL_NAME,
@@ -133,3 +185,21 @@ export {
 } from "./search-single-datasource-tool.ts";
 export { SLLM_BACKEND, SLLM_DECISION_TOOL_NAME, SllmDecisionBackend, type SllmDecisionModel } from "./sllm-decision.ts";
 export { buildSystemPrompt, type SystemPromptConfig } from "./system-prompt.ts";
+export {
+	createInspectDocumentVersionsTool,
+	INSPECT_DOCUMENT_VERSIONS_TOOL_NAME,
+	type InspectDocumentVersionsDetails,
+	type InspectDocumentVersionsProvider,
+} from "./version-history-tool.ts";
+export {
+	applyWombatConfigPatch,
+	applyWombatConnectionToDatasources,
+	createManageWombatTool,
+	MANAGE_WOMBAT_TOOL_NAME,
+	type ManageWombatDetails,
+	readWombatConnectionsFromDatasources,
+	type WombatConfigPatch,
+	type WombatConfigUpdateResult,
+	type WombatConnectionSnapshot,
+	type WombatToolHost,
+} from "./wombat-tool.ts";

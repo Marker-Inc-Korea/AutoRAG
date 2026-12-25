@@ -1,8 +1,10 @@
 import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { basename, join, sep } from "node:path";
+import { basename, extname, join, sep } from "node:path";
 import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
+import { isSystemDirectoryToSkip } from "../filesystem/system-dirs.ts";
 import type { LightFindEntry, LightFindSearchRequest, LightFindSort } from "./client.ts";
+import { parsePortableFileQuery } from "./os-search.ts";
 
 export interface LightFindWalkOptions {
 	readonly excludeFolders?: readonly string[];
@@ -36,6 +38,14 @@ function compare(a: string, b: string): number {
 	return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function wildcardToRegExp(term: string, matchCase: boolean): RegExp {
+	const escaped = term
+		.replace(/[.+^${}()|[\]\\]/gu, "\\$&")
+		.replaceAll("*", ".*")
+		.replaceAll("?", ".");
+	return new RegExp(escaped, matchCase ? "" : "i");
+}
+
 export async function walkFileSearch(
 	folders: readonly string[],
 	request: LightFindSearchRequest,
@@ -46,18 +56,34 @@ export async function walkFileSearch(
 	const maxMatches = options.maxMatches ?? DEFAULT_MAX_MATCHES;
 	const deadline = Date.now() + (options.deadlineMs ?? DEFAULT_DEADLINE_MS);
 	const query = request.query.normalize("NFC");
+	const portable = request.regex
+		? { terms: [], extensions: parsePortableFileQuery("", request.extensions).extensions }
+		: parsePortableFileQuery(query, request.extensions);
 	const matches: (path: string) => boolean = request.regex
 		? (() => {
 				const pattern = new RegExp(query, request.matchCase ? "" : "i");
 				return (path) => pattern.test((request.matchPath ? path : basename(path)).normalize("NFC"));
 			})()
 		: (() => {
-				const needle = request.matchCase ? query : query.toLowerCase();
+				const matchers = portable.terms.map((term): ((haystack: string) => boolean) => {
+					if (term.includes("*") || term.includes("?")) {
+						const re = wildcardToRegExp(term, request.matchCase === true);
+						return (haystack) => re.test(haystack);
+					}
+					const needle = request.matchCase ? term : term.toLowerCase();
+					return (haystack) => (request.matchCase ? haystack : haystack.toLowerCase()).includes(needle);
+				});
 				return (path) => {
 					const haystack = (request.matchPath ? path : basename(path)).normalize("NFC");
-					return (request.matchCase ? haystack : haystack.toLowerCase()).includes(needle);
+					return matchers.every((check) => check(haystack));
 				};
 			})();
+	const matchesExtension = (path: string, isDir: boolean): boolean => {
+		if (portable.extensions.length === 0) return true;
+		if (isDir) return false;
+		const ext = extname(path).replace(/^\.+/u, "").toLowerCase();
+		return portable.extensions.includes(ext);
+	};
 	const scope = request.path?.normalize("NFC");
 	const pathPrefix = scope === undefined ? undefined : scope.endsWith(sep) ? scope : `${scope}${sep}`;
 	const underPath = (path: string) => {
@@ -92,17 +118,19 @@ export async function walkFileSearch(
 			const path = join(dir, dirent.name);
 			if (isExcluded(path)) continue;
 			if (dirent.isDirectory()) {
-				if (dirent.name === ".autorag") continue;
+				if (dirent.name === ".autorag" || isSystemDirectoryToSkip(dirent.name, path)) continue;
 				pending.push(path);
 			}
 			if (!underPath(path)) continue;
 			if (request.kind === "folders" && !dirent.isDirectory()) continue;
 			if (request.kind === "files" && dirent.isDirectory()) continue;
 			if (!matches(path)) continue;
+			if (!matchesExtension(path, dirent.isDirectory())) continue;
 			try {
 				const info = await stat(path);
 				if (request.kind === "folders" && !info.isDirectory()) continue;
 				if (request.kind === "files" && info.isDirectory()) continue;
+				if (!matchesExtension(path, info.isDirectory())) continue;
 				collected.push({
 					path,
 					name: basename(path),
@@ -120,7 +148,7 @@ export async function walkFileSearch(
 	for (const folder of folders) {
 		if (isExcluded(folder)) continue;
 		if (!underPath(folder) || !matches(folder)) continue;
-		if (request.kind === "files") continue;
+		if (request.kind === "files" || portable.extensions.length > 0) continue;
 		try {
 			const info = await stat(folder);
 			if (!info.isDirectory()) continue;

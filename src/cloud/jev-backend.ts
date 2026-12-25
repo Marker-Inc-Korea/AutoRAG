@@ -14,7 +14,7 @@ import { DAZZI_LOGIN_REQUIRED_MESSAGE, readDazziLoginToken } from "./credential.
 
 export const JEV_PATH = `${API_PATH}/jev`;
 
-export const DAZZI_DEFAULT_JEV_MODEL = "jev-1.13";
+export const DAZZI_DEFAULT_JEV_MODEL = "~typesafe/jev-latest";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_RETRIES = 2;
