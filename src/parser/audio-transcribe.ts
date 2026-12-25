@@ -12,6 +12,8 @@ export const LOCAL_AUDIO_TRANSCRIPTION_PROVIDER = "local";
 export const DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL = "openai/whisper-small";
 export const LOCAL_WHISPER_BASE_MODEL = "openai/whisper-base";
 export const DEFAULT_LOCAL_AUDIO_MAX_CHUNK_SEC = 28;
+export const DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC = 55;
+export const GOOGLE_STT_MODEL_ID = "google/stt-v2-standard";
 export const DEFAULT_LOCAL_AUDIO_CONCURRENCY = 1;
 export const DEFAULT_LOCAL_AUDIO_IDLE_TIMEOUT_SEC = 300;
 export const DEFAULT_AUDIO_MAX_DURATION_SEC = 14_400;
@@ -60,8 +62,8 @@ export const AUDIO_TRANSCRIPTION_PROVIDERS: Readonly<Record<string, AudioTranscr
 		id: "dazzi",
 		defaultBaseUrl: "https://api.dazziapp.com/v1",
 		models: [
-			{ provider: "dazzi", id: "qwen/qwen3-asr-1.7b", label: "Qwen3 ASR 1.7B" },
 			{ provider: "dazzi", id: "google/stt-v2-standard", label: "Google STT V2 Standard" },
+			{ provider: "dazzi", id: "qwen/qwen3-asr-1.7b", label: "Qwen3 ASR 1.7B" },
 		],
 	},
 	openrouter: {
@@ -577,8 +579,18 @@ export async function transcribeMediaFile(
 	if (durationSec > maxDurationSec) {
 		throw new Error(`Media duration ${Math.round(durationSec)}s exceeds maxDurationSec (${maxDurationSec}s)`);
 	}
+	const vadOptions: AudioVadOptions | undefined =
+		modelId === GOOGLE_STT_MODEL_ID
+			? {
+					...options.vad,
+					maxChunkSec: Math.min(
+						options.vad?.maxChunkSec ?? DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC,
+						DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC,
+					),
+				}
+			: options.vad;
 	const speechSegments = await detectSpeechSegmentsWithFfmpeg(sourcePath, durationSec, {
-		vad: options.vad,
+		vad: vadOptions,
 		env: options.env,
 		signal: options.signal,
 	});

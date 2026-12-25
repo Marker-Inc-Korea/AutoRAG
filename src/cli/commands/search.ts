@@ -17,7 +17,7 @@ import {
 	resolveQueryDecompositionModel,
 	resolveSllmDecisionModel,
 } from "../config.ts";
-import { renderError, renderPreliminary, renderRevision, renderSearch } from "../output.ts";
+import { renderError, renderEvidenceBoard, renderSearch } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
 export const DECISION_MODEL_UNAVAILABLE_EXIT_CODE = 3;
@@ -196,6 +196,7 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 	if (deps.agentFactory && deps.modelResolver === undefined) {
 		agent = deps.agentFactory({
 			...buildAgentOptions(config),
+			hostContext: { surface: "cli" },
 			...(thinking !== undefined ? { thinking } : {}),
 			...sendApproval(deps),
 		});
@@ -215,6 +216,7 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 		const baseOptions = buildAgentOptions(config);
 		const agentOptions: AutoRAGAgentOptions = {
 			...baseOptions,
+			hostContext: { surface: "cli" },
 			model: resolvedModel.model,
 			...(resolvedModel.apiKey !== undefined ? { apiKey: resolvedModel.apiKey } : {}),
 			...(resolvedModel.providerApiKeys !== undefined ? { providerApiKeys: resolvedModel.providerApiKeys } : {}),
@@ -234,14 +236,23 @@ export async function runSearch(ctx: CommandContext, deps: SearchDeps = {}): Pro
 					if (event.text.trim() === "") break;
 					ctx.stdout(ctx.json ? JSON.stringify({ type: "progress", text: event.text }) : event.text);
 					break;
-				case "preliminary":
-					ctx.stdout(renderPreliminary(event.response, { json: ctx.json, debug: ctx.debug }));
+				case "evidence-board": {
+					const rendered = renderEvidenceBoard(event.board, { json: ctx.json, debug: ctx.debug });
+					if (rendered !== undefined) ctx.stdout(rendered);
 					break;
-				case "revision":
-					ctx.stdout(renderRevision(event.revision, { json: ctx.json, debug: ctx.debug }));
+				}
+				case "reading-focus":
+					if (ctx.json) {
+						ctx.stdout(JSON.stringify({ type: "reading-focus", focus: event.focus }));
+					}
 					break;
 				case "complete":
-					ctx.stdout(renderSearch(event.response, { json: ctx.json, debug: ctx.debug }));
+					ctx.stdout(
+						renderSearch(event.response, {
+							json: ctx.json,
+							debug: ctx.debug,
+						}),
+					);
 					break;
 			}
 		}

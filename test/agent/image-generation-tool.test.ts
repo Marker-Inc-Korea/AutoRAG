@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	createGenerateImageTool,
+	DEFAULT_OPENAI_IMAGE_MODEL_ID,
 	GENERATE_IMAGE_TOOL_NAME,
 	generateImage,
 	type ImageGenerationProgressEvent,
@@ -112,7 +113,7 @@ describe("resolveImageGenerationBackend", () => {
 		expect(oaBackend).toEqual({
 			provider: "openai",
 			protocol: "openai-images",
-			model: DEFAULT_DAZZI_IMAGE_MODEL_ID,
+			model: DEFAULT_OPENAI_IMAGE_MODEL_ID,
 			baseUrl: "https://api.openai.com/v1",
 			apiKey: "sk-test-openai",
 		});
@@ -434,5 +435,14 @@ describe("ImageModelCatalog discovery", () => {
 		);
 		expect(discovered.some((m) => m.provider === "google" && m.protocol === "google-gemini-image")).toBe(true);
 		expect(staticImageModelsForProvider("openai-codex")[0]?.protocol).toBe("openai-codex-responses");
+		expect(staticImageModelsForProvider("dazzi").map((m) => m.id)).toEqual([
+			"microsoft/mai-image-2.7-flash",
+			"microsoft/mai-image-2.7",
+			"krea/krea-2-medium-turbo",
+			"krea/krea-2-medium",
+			"krea/krea-2-large",
+			"krea/k3-edit",
+		]);
+		expect(staticImageModelsForProvider("openai").map((m) => m.id)).toContain("gpt-image-2.6-flare");
 	});
 });

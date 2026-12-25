@@ -239,6 +239,9 @@ describe("describeReadOnlyBlock", () => {
 		expect(describeReadOnlyBlock("manage_ltr", { action: "train" }, root, trusted, undefined)).toBe(
 			"manage_ltr (train)",
 		);
+		expect(describeReadOnlyBlock("manage_indexing", { action: "update" }, root, trusted, undefined)).toBe(
+			"manage_indexing (update)",
+		);
 	});
 
 	it("blocks Finder tag assignment even for trusted and scratch paths", () => {
@@ -267,6 +270,7 @@ describe("describeReadOnlyBlock", () => {
 		expect(describeReadOnlyBlock("search_all_documents", { query: "q" }, root, trusted, scratch)).toBeUndefined();
 		expect(describeReadOnlyBlock("manage_automations", { action: "list" }, root, trusted, scratch)).toBeUndefined();
 		expect(describeReadOnlyBlock("manage_ltr", { action: "status" }, root, trusted, scratch)).toBeUndefined();
+		expect(describeReadOnlyBlock("manage_indexing", { action: "status" }, root, trusted, scratch)).toBeUndefined();
 		expect(describeReadOnlyBlock("write", { path: configFile }, root, trusted, scratch)).toBeUndefined();
 		expect(describeReadOnlyBlock("edit", { path: configFile }, root, trusted, scratch)).toBeUndefined();
 		expect(

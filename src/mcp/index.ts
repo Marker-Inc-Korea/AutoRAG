@@ -4,27 +4,34 @@ import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { AutoRAGAgent, type AutoRAGAgentOptions } from "../agent/agent.ts";
-import {
-	buildAgentOptions,
-	resolveAgentModel,
-	resolveConfig,
-	resolveQueryDecompositionModel,
-	resolveSllmDecisionModel,
-} from "../cli/config.ts";
+import type { AutoRAGAgentOptions } from "../agent/agent.ts";
+import { enforceSupportedRuntime } from "../cli/runtime-check.ts";
 import { resolveAutoRAGHome } from "../config/home.ts";
-import { createAutoRAGLite } from "../core.ts";
-import { setSecretRedactionSurface } from "../privacy/index.ts";
-import { requestLinkCode, resolveRelayConfig, startRelay } from "../relay/runtime.ts";
-import { startMcpHttpServer } from "./http.ts";
-import { type PreflightResult, runPreflight } from "./preflight.ts";
-import { configSignature, createReloadingLite } from "./reloading-lite.ts";
-import { type AutoRAGMcpAskHandler, createAutoRAGMcpServer } from "./server.ts";
+import type { PreflightResult } from "./preflight.ts";
+import type { AutoRAGMcpAskHandler } from "./server.ts";
 
 function parseBoolean(value: string | undefined, fallback = false): boolean {
 	if (value === undefined) return fallback;
-	return value === "1" || value.toLowerCase() === "true";
+	const normalized = value.trim().toLowerCase();
+	if (normalized === "") return fallback;
+	if (normalized === "1" || normalized === "true") return true;
+	if (normalized === "0" || normalized === "false") return false;
+	return fallback;
+}
+
+function resolveToggle(
+	enableFlag: boolean | undefined,
+	disableFlag: boolean | undefined,
+	envValue: string | undefined,
+	fallback: boolean,
+	name: string,
+): boolean {
+	if (enableFlag === true && disableFlag === true) {
+		throw new Error(`Do not combine --${name} and --no-${name}.`);
+	}
+	if (disableFlag === true) return false;
+	if (enableFlag === true) return true;
+	return parseBoolean(envValue, fallback);
 }
 
 function parseTools(value: string | undefined): readonly string[] | undefined {
@@ -54,8 +61,9 @@ const USAGE = `autorag-mcp - AutoRAG MCP server
   autorag-mcp --check URL [--json]  replay a cloud agent's connect sequence against URL (e.g. your tunnel's /mcp)
 
 Options:
-  --agent            also expose autorag.ask (model-backed librarian agent with mode=auto|local|organize|extra|config;
-                     also AUTORAG_MCP_AGENT=1)
+  --no-code          disable autorag.code (enabled by default; also AUTORAG_MCP_CODE=0; --code forces on)
+  --no-agent         disable autorag.ask (enabled by default for reload-free agent calls; also AUTORAG_MCP_AGENT=0;
+                     --agent forces on)
 
 HTTP options:
   --host HOST        interface to bind (default 127.0.0.1)
@@ -76,13 +84,23 @@ Relay (E2EE tunnel to a Dazzi relay, any mode; also AUTORAG_RELAY_URL, _ACCOUNT_
 Auth: every request needs "Authorization: Bearer <owner token>". The token is AUTORAG_MCP_TOKEN (at least 32
 characters) or, when unset, a random one kept at $AUTORAG_HOME/${TOKEN_FILE} (owner-only).
 --check exits 1 if any step fails. It reads the owner token from AUTORAG_MCP_TOKEN (or the token file) and never prints it.
-Env: AUTORAG_MCP_TOOLS, AUTORAG_MCP_READ_ONLY (stdio), AUTORAG_MCP_AGENT, AUTORAG_CONFIG, AUTORAG_HOME.`;
+Env: AUTORAG_MCP_TOOLS, AUTORAG_MCP_READ_ONLY (stdio), AUTORAG_MCP_AGENT, AUTORAG_MCP_CODE, AUTORAG_CONFIG, AUTORAG_HOME.`;
 
 export function createMcpAskHandler(
 	options: { readonly env?: NodeJS.ProcessEnv; readonly readOnly?: boolean } = {},
 ): AutoRAGMcpAskHandler {
 	return async (request) => {
 		const env = options.env ?? process.env;
+		const [
+			{ AutoRAGAgent },
+			{
+				buildAgentOptions,
+				resolveAgentModel,
+				resolveConfig,
+				resolveQueryDecompositionModel,
+				resolveSllmDecisionModel,
+			},
+		] = await Promise.all([import("../agent/agent.ts"), import("../cli/config.ts")]);
 		const config = resolveConfig({ flags: {}, env });
 		const resolvedModel = await resolveAgentModel(config, { env });
 		const decompositionModel = await resolveQueryDecompositionModel(config, { env });
@@ -90,6 +108,7 @@ export function createMcpAskHandler(
 		const baseOptions = buildAgentOptions(config, undefined, env);
 		const agentOptions: AutoRAGAgentOptions = {
 			...baseOptions,
+			hostContext: { surface: "mcp", mcpReadOnly: options.readOnly === true },
 			model: resolvedModel.model,
 			...(resolvedModel.apiKey !== undefined ? { apiKey: resolvedModel.apiKey } : {}),
 			...(resolvedModel.providerApiKeys !== undefined ? { providerApiKeys: resolvedModel.providerApiKeys } : {}),
@@ -154,6 +173,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 			"public-url": { type: "string" },
 			"allow-write": { type: "boolean" },
 			agent: { type: "boolean" },
+			"no-agent": { type: "boolean" },
+			code: { type: "boolean" },
+			"no-code": { type: "boolean" },
 			check: { type: "string" },
 			json: { type: "boolean" },
 			relay: { type: "string" },
@@ -171,12 +193,17 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 	}
 	if (values.check !== undefined) {
 		if (values.http === true) throw new Error("--check inspects a running server; do not combine it with --http.");
+		const { runPreflight } = await import("./preflight.ts");
 		const result = await runPreflight(values.check, { token: existingOwnerToken(process.env) });
 		process.stdout.write(values.json === true ? `${JSON.stringify(result, null, 2)}\n` : renderPreflight(result));
 		if (!result.ok) process.exitCode = 1;
 		return;
 	}
 	if (values.json === true) throw new Error("--json only applies with --check.");
+	const [{ setSecretRedactionSurface }, { requestLinkCode, resolveRelayConfig, startRelay }] = await Promise.all([
+		import("../privacy/index.ts"),
+		import("../relay/runtime.ts"),
+	]);
 	setSecretRedactionSurface("mcp");
 	const relayConfig = resolveRelayConfig(values, process.env);
 	if (values["relay-link-code"] === true) {
@@ -195,8 +222,13 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 	}
 	const readOnly =
 		values.http === true ? values["allow-write"] !== true : parseBoolean(process.env.AUTORAG_MCP_READ_ONLY);
-	const enableAgent = values.agent === true || parseBoolean(process.env.AUTORAG_MCP_AGENT);
+	const enableAgent = resolveToggle(values.agent, values["no-agent"], process.env.AUTORAG_MCP_AGENT, true, "agent");
 	const ask = enableAgent ? createMcpAskHandler({ env: process.env, readOnly }) : undefined;
+	const code = resolveToggle(values.code, values["no-code"], process.env.AUTORAG_MCP_CODE, true, "code");
+	const [{ createAutoRAGLite }, { configSignature, createReloadingLite }] = await Promise.all([
+		import("../core.ts"),
+		import("./reloading-lite.ts"),
+	]);
 	const lite = createReloadingLite({
 		create: () => createAutoRAGLite({ env: process.env, readOnly }),
 		signature: () => configSignature(process.env),
@@ -214,7 +246,11 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 		);
 	};
 	if (values.http !== true) {
-		const server = createAutoRAGMcpServer(lite, { readOnly, tools, ask });
+		const [{ StdioServerTransport }, { createAutoRAGMcpServer }] = await Promise.all([
+			import("@modelcontextprotocol/server/stdio"),
+			import("./server.ts"),
+		]);
+		const server = createAutoRAGMcpServer(lite, { readOnly, tools, ask, code });
 		await server.connect(new StdioServerTransport());
 		await connectRelay();
 		return;
@@ -228,6 +264,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 			? "autorag-mcp: owner token from AUTORAG_MCP_TOKEN\n"
 			: `autorag-mcp: owner token stored at ${owner.file}\n`,
 	);
+	const { startMcpHttpServer } = await import("./http.ts");
 	const http = await startMcpHttpServer({
 		lite,
 		host: values.host,
@@ -237,6 +274,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 		readOnly,
 		tools,
 		ask,
+		code,
 		onError: (error) => process.stderr.write(`autorag-mcp: ${error.message}\n`),
 	});
 	if (http.publicMcpUrl !== undefined) process.stderr.write(`autorag-mcp: public endpoint ${http.publicMcpUrl}\n`);
@@ -249,8 +287,10 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 }
 
 if (isInvokedDirectly()) {
-	main().catch((error: unknown) => {
-		process.stderr.write(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
-		process.exitCode = 1;
-	});
+	enforceSupportedRuntime()
+		.then((handled) => (handled ? undefined : main()))
+		.catch((error: unknown) => {
+			process.stderr.write(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
+			process.exitCode = 1;
+		});
 }

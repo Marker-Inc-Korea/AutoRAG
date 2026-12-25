@@ -8,5 +8,5 @@ export function currentDateAddendum(now: Date = new Date()): string {
 	const offset = `UTC${sign}${pad(Math.floor(absolute / 60))}:${pad(absolute % 60)}`;
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-	return `\n\n<current_date>\nToday's date: ${date} (${weekday}), ${zone} (${offset}). The time of day is not part of these instructions; use the calculator \`now\` operation when a question depends on it.\nResolve every relative date the user gives ("today", "last month", "this year", "by Friday") and every judgment of recency or whether a date has passed against this date.\n</current_date>`;
+	return `\n\n<current_date>\nToday's date: ${date} (${weekday}), ${zone} (${offset}). The time of day is not part of these instructions; check the system clock (e.g., via \`bash\` \`date\`) when a question depends on it.\nResolve every relative date the user gives ("today", "last month", "this year", "by Friday") and every judgment of recency or whether a date has passed against this date.\n</current_date>`;
 }

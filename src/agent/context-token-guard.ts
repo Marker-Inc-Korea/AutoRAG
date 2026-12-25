@@ -5,13 +5,13 @@ import { contextOverflowCeiling, recordRequestEstimate } from "../cloud/context-
 import { estimateTextTokens, tokensBeyondCharGuess } from "./token-count.ts";
 
 const CONTEXT_HEADROOM = 1.2;
-export const MAX_OUTPUT_TOKENS = 32_000;
 const GUARD_MARKER = "[AutoRAG context guard: omitted context to stay within the model context budget.]";
 const RETRIEVAL_TOOL_PREFIX = "search_datasource_";
 const RETRIEVAL_TOOL_NAMES: Record<string, true> = {
 	search_all_documents: true,
 	semantic_search_local_docs: true,
 	search_single_datasource_documents: true,
+	filename_search: true,
 	lightfind_search: true,
 };
 
@@ -38,11 +38,6 @@ export function createContextTokenGuardedTransform(
 		const currentModel = typeof model === "function" ? model() : model;
 		return guardAgentContextMessages(currentModel, transformed, transformed === messages, fixedOverheadTokens());
 	};
-}
-
-export function withBoundedOutput<T extends Model<any> | undefined>(model: T): T {
-	if (model === undefined || (Number.isFinite(model.maxTokens) && model.maxTokens <= MAX_OUTPUT_TOKENS)) return model;
-	return { ...model, maxTokens: MAX_OUTPUT_TOKENS };
 }
 
 export function guardAgentContextMessages(
@@ -76,7 +71,6 @@ function guardWithinBudget(
 	const usableContext = Math.floor(model.contextWindow / CONTEXT_HEADROOM);
 	const outputReserve = Math.min(
 		Math.floor(usableContext / 4),
-		MAX_OUTPUT_TOKENS,
 		Number.isFinite(model.maxTokens) ? Math.max(0, model.maxTokens) : 0,
 	);
 	const overflowCeiling = contextOverflowCeiling(model);
