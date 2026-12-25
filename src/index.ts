@@ -100,6 +100,21 @@ export {
 	type WombatToolHost,
 } from "./agent/index.ts";
 export {
+	createInspectRuntimeStateTool,
+	INSPECT_RUNTIME_STATE_TOOL_NAME,
+	type InspectRuntimeStateDetails,
+	type RuntimeDatasourceInfo,
+	type RuntimeStateSection,
+	type RuntimeStateSnapshot,
+} from "./agent/runtime-status-tool.ts";
+export {
+	buildHostIdentityLead,
+	buildRuntimeSurfaceSection,
+	type HostContext,
+	type RuntimeSurface,
+	resolveHostAppName,
+} from "./agent/runtime-surface.ts";
+export {
 	buildSubagentsPrompt,
 	createSubagentExtension,
 	createSubagentTool,

@@ -20,6 +20,7 @@ export type SearchDocumentDiagnosticCode =
 	| "no-verified-results"
 	| "unknown-warning"
 	| "caller-tool-dropped"
+	| "local-index-not-ready"
 	| "minsync-staging-excluded"
 	| "minsync-staging-failed"
 	| "minsync-file-skipped"

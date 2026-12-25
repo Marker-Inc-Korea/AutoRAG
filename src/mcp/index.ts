@@ -88,6 +88,7 @@ export function createMcpAskHandler(
 		const baseOptions = buildAgentOptions(config, undefined, env);
 		const agentOptions: AutoRAGAgentOptions = {
 			...baseOptions,
+			hostContext: { surface: "mcp", mcpReadOnly: options.readOnly === true },
 			model: resolvedModel.model,
 			...(resolvedModel.apiKey !== undefined ? { apiKey: resolvedModel.apiKey } : {}),
 			...(resolvedModel.providerApiKeys !== undefined ? { providerApiKeys: resolvedModel.providerApiKeys } : {}),

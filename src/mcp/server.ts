@@ -24,6 +24,7 @@ import {
 	resolveConfiguredFileSearchRoot,
 	searchFileNames,
 } from "../filesystem/name-search.ts";
+import type { LightFindBackend } from "../lightfind/index.ts";
 import { createElicitationSendApprover, type SendApprover } from "../messaging/approvers.ts";
 import { isParsedRefreshComplete } from "../mirror/paths.ts";
 import { redactValue, secretRedactionEnabled } from "../privacy/index.ts";
@@ -437,7 +438,7 @@ async function searchConfiguredFileNames(
 		const filtered: { path: string; type: "file" | "folder" }[] = [];
 		let providerOffset = 0;
 		let providerHasMore = true;
-		let backend: "lightfind" | "walk" = "lightfind";
+		let backend: LightFindBackend = "lightfind";
 		let note: string | undefined;
 		while (providerHasMore && filtered.length < requestedEnd) {
 			const result = await lite.searchLightfind({

@@ -138,6 +138,21 @@ export {
 	routeOverrideForMode,
 } from "./route-mode.ts";
 export {
+	createInspectRuntimeStateTool,
+	INSPECT_RUNTIME_STATE_TOOL_NAME,
+	type InspectRuntimeStateDetails,
+	type RuntimeDatasourceInfo,
+	type RuntimeStateSection,
+	type RuntimeStateSnapshot,
+} from "./runtime-status-tool.ts";
+export {
+	buildHostIdentityLead,
+	buildRuntimeSurfaceSection,
+	type HostContext,
+	type RuntimeSurface,
+	resolveHostAppName,
+} from "./runtime-surface.ts";
+export {
 	createSearchAllDocumentsTool,
 	SEARCH_ALL_DOCUMENTS_TOOL_NAME,
 	type SearchAllDocumentsDetails,
