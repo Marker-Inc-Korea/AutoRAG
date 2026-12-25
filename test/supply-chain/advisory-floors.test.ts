@@ -222,15 +222,18 @@ describe("2026 transitive dependency CVE advisory floors", () => {
 	const bunLock = readFileSync(join(repoRoot, "bun.lock"), "utf8");
 	const floors: Readonly<Record<string, string>> = {
 		"cross-spawn": "7.1.1",
+		domutils: "4.1.2",
 		minimatch: "11.0.8",
 		sharp: "0.35.5",
 		ws: "8.23.0",
 		"body-parser": "2.4.0",
-		hono: "4.13.16",
+		hono: "4.13.26",
 		"@hono/node-server": "2.1.6",
 		"fast-uri": "3.1.9",
 		qs: "6.16.1",
 		"image-size": "2.0.3",
+		semver: "7.8.6",
+		vite: "8.3.7",
 	};
 
 	it("pins all resolved transitive versions in bun.lock at or above patched CVE floors", () => {
