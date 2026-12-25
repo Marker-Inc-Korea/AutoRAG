@@ -78,7 +78,8 @@ export function buildRuntimeSurfaceSection(context: HostContext): string {
 			lines.push(
 				`Running inside the ${resolveHostAppName(context)} desktop application (Finder-style GUI powered by AutoRAG).`,
 				"- Communicate in everyday workplace language and guide users using in-app Dazzi screens or direct tools.",
-				"- Never tell users to run `autorag` CLI commands, invoke interactive TUI slash commands, hand-edit `config.json`, or 'restart autorag' unless they explicitly ask for CLI/developer instructions.",
+				"- Do not output shell commands, CLI flags, or terminal slash commands in replies unless the user explicitly asks for commands or developer instructions.",
+				"- Permission mode switching in Dazzi uses the Read-only / Full toggle button at the bottom-left of the chat input box.",
 				"- Call `inspect_runtime_state` (or host status tools) before claiming which folders, datasources, models, or features are currently enabled or connected.",
 			);
 			break;

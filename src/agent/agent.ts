@@ -1735,6 +1735,7 @@ export class AutoRAGAgent {
 		this.subagentExtension = createSubagentExtension(this.subagents);
 		this.permissionGate = createPermissionGate({
 			controller: this.permissions,
+			...(this.hostContext?.surface !== undefined ? { surface: this.hostContext.surface } : {}),
 			mutatingSubagents: mutatingSubagentNames(this.subagents),
 			...(options.approveSend === undefined ? {} : { approveSend: options.approveSend }),
 			...(outboundChannels === undefined

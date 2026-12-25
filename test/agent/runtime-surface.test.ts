@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildReadOnlyPromptAddendum } from "../../src/agent/permission-gate.ts";
 import { INSPECT_RUNTIME_STATE_TOOL_NAME } from "../../src/agent/runtime-status-tool.ts";
 import { buildRuntimeSurfaceSection, type HostContext } from "../../src/agent/runtime-surface.ts";
 import { buildSelfConfigPrompt } from "../../src/agent/self-config.ts";
@@ -82,5 +83,20 @@ describe("runtime-surface", () => {
 		expect(dazziPrompt).toContain("DAZZI_SELF_CONFIG_TOKEN");
 		expect(dazziPrompt).not.toContain("autorag health --json --config");
 		expect(dazziPrompt).not.toContain("autorag models list --available --config");
+	});
+
+	it("emits surface-appropriate read-only permission switch tokens", () => {
+		const tui = buildReadOnlyPromptAddendum("tui");
+		expect(tui).toContain("/permissions full");
+		expect(tui).toContain("Shift+Tab");
+
+		const cli = buildReadOnlyPromptAddendum("cli");
+		expect(cli).toContain("--permission-mode full");
+		expect(cli).not.toContain("/permissions full");
+
+		const dazzi = buildReadOnlyPromptAddendum("dazzi");
+		expect(dazzi).not.toContain("/permissions full");
+		expect(dazzi).not.toContain("--permission-mode full");
+		expect(dazzi).not.toContain("Shift+Tab");
 	});
 });

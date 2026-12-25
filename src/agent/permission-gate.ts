@@ -16,6 +16,7 @@ import { describeSend, SEND_MESSAGE_TOOL_NAME, SEND_SHOWN_TEXT_CHARS } from "../
 import type { SendDestination } from "../messaging/types.ts";
 import { type BashGrepWrapper, createBashGrepWrapper } from "./bash-grep-wrapper.ts";
 import { createReadOnlySandbox, type ReadOnlySandbox, type ReadOnlySandboxOptions } from "./readonly-sandbox.ts";
+import type { RuntimeSurface } from "./runtime-surface.ts";
 import { SUBAGENT_TOOL_NAME, subagentNamesInCall } from "./subagents.ts";
 
 export type PermissionMode = "readonly" | "full";
@@ -79,6 +80,7 @@ export class PermissionController {
 
 export interface PermissionGateOptions {
 	readonly controller: PermissionController;
+	readonly surface?: RuntimeSurface;
 	readonly trustedPaths?: readonly string[];
 	readonly sandboxOptions?: ReadOnlySandboxOptions;
 	readonly createSandbox?: (options?: ReadOnlySandboxOptions) => ReadOnlySandbox;
@@ -88,13 +90,37 @@ export interface PermissionGateOptions {
 	readonly mutatingSubagents?: ReadonlySet<string>;
 }
 
-export const READONLY_PROMPT_ADDENDUM = [
-	"Permission mode: READ-ONLY.",
-	"This session has read-only access to the disk.",
-	"Direct file modifications (`write`, `edit`, `convert_files`, `finder_tags_assign`, saving/deleting automations, changing LTR settings) are disabled,",
-	"and `bash` runs inside an OS-level read-only filesystem sandbox where creating, editing, moving, renaming, or deleting any file outside the session temp directory (`$TMPDIR`) is blocked by the kernel.",
-	"Read, search, inspect, and answer freely. If the user asks you to create, modify, organize, convert, or delete files, explain that the session is in read-only mode and tell them they can switch to `full` mode with Shift+Tab, `/permissions full`, or `--permission-mode full`.",
-].join(" ");
+function readOnlySwitchGuidance(surface?: RuntimeSurface): string {
+	switch (surface) {
+		case "dazzi":
+			return "click the permission-mode toggle button (Read-only / Full) at the bottom-left of the chat input box";
+		case "tui":
+			return "press `Shift+Tab` or run `/permissions full`";
+		case "cli":
+			return "re-run with `--permission-mode full`";
+		case "mcp":
+			return "enable write access when launching the MCP server";
+		default:
+			return "switch to `full` mode with Shift+Tab, `/permissions full`, or `--permission-mode full`";
+	}
+}
+
+export function buildReadOnlyPromptAddendum(surface?: RuntimeSurface): string {
+	const switchHint = readOnlySwitchGuidance(surface);
+	const switchSentence =
+		surface === "dazzi" || surface === "tui" || surface === "cli" || surface === "mcp"
+			? `If the user asks you to create, modify, organize, convert, or delete files, explain that the session is in read-only mode and tell them they can ${switchHint}.`
+			: `If the user asks you to create, modify, organize, convert, or delete files, explain that the session is in read-only mode and tell them they can ${switchHint}.`;
+	return [
+		"Permission mode: READ-ONLY.",
+		"This session has read-only access to the disk.",
+		"Direct file modifications (`write`, `edit`, `convert_files`, `finder_tags_assign`, saving/deleting automations, changing LTR settings) are disabled,",
+		"and `bash` runs inside an OS-level read-only filesystem sandbox where creating, editing, moving, renaming, or deleting any file outside the session temp directory (`$TMPDIR`) is blocked by the kernel.",
+		`Read, search, inspect, and answer freely. ${switchSentence}`,
+	].join(" ");
+}
+
+export const READONLY_PROMPT_ADDENDUM = buildReadOnlyPromptAddendum();
 
 export const SEND_APPROVAL_PROMPT_ADDENDUM = `Every ${SEND_MESSAGE_TOOL_NAME} call is shown to the user for approval before it is sent, one message at a time; send only what the user asked you to, and if a send is denied do not send it again.`;
 
@@ -243,11 +269,10 @@ export function describeReadOnlyBlock(
 	return undefined;
 }
 
-function readOnlyBlockedReason(action: string): string {
+function readOnlyBlockedReason(action: string, surface?: RuntimeSurface): string {
 	return (
 		`Blocked: session is in read-only permission mode, so ${action} is not allowed. ` +
-		"Do not retry mutating operations in read-only mode. Tell the user they can switch to full mode " +
-		"(Shift+Tab or `/permissions full` in the TUI, or `--permission-mode full` on the CLI) if they want you to make changes."
+		`Do not retry mutating operations in read-only mode. Tell the user they can ${readOnlySwitchGuidance(surface)} if they want you to make changes.`
 	);
 }
 
@@ -439,7 +464,7 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 		pi.on("before_agent_start", (event) => {
 			const sends = pi.getActiveTools?.().includes(SEND_MESSAGE_TOOL_NAME) === true;
 			const parts = [
-				...(controller.isReadOnly ? [READONLY_PROMPT_ADDENDUM] : []),
+				...(controller.isReadOnly ? [buildReadOnlyPromptAddendum(options.surface)] : []),
 				...(sends ? [SEND_APPROVAL_PROMPT_ADDENDUM] : []),
 			];
 			if (parts.length === 0) return undefined;
@@ -519,7 +544,7 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 				mutatingSubagents,
 			);
 			if (blocked === undefined) return undefined;
-			return { block: true, reason: readOnlyBlockedReason(blocked) };
+			return { block: true, reason: readOnlyBlockedReason(blocked, options.surface) };
 		});
 	};
 }
