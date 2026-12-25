@@ -1217,7 +1217,8 @@ export class EvidenceBoardTracker {
 
 	private buildSnapshot(): EvidenceBoardSnapshot {
 		const sorted = this.sortedCandidates();
-		const top = sorted.slice(0, this.maxCandidates);
+		const visible = this.settled ? sorted.filter((candidate) => candidate.citationNumber !== undefined) : sorted;
+		const top = visible.slice(0, this.maxCandidates);
 		const candidates: EvidenceBoardCandidate[] = top.map((candidate, index) => {
 			const rank = index + 1;
 			const previousRank = this.lastPublishedRanks.get(candidate.id);
