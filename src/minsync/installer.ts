@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { chmod, mkdtemp } from "node:fs/promises";
 import { get } from "node:https";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -43,8 +43,25 @@ export interface EnsureMinSyncBinaryOptions {
 	readonly env?: NodeJS.ProcessEnv;
 }
 
+export const MINSYNC_INSTALL_TEMP_PREFIX = ".autorag-minsync-install-";
+
+export function cleanupStaleMinSyncInstallDirs(binDir: string): number {
+	let removed = 0;
+	try {
+		for (const entry of readdirSync(binDir, { withFileTypes: true })) {
+			if (!entry.isDirectory() || !entry.name.startsWith(MINSYNC_INSTALL_TEMP_PREFIX)) continue;
+			try {
+				rmSync(join(binDir, entry.name), { recursive: true, force: true });
+				removed += 1;
+			} catch {}
+		}
+	} catch {}
+	return removed;
+}
+
 export async function ensureMinSyncBinary(options: EnsureMinSyncBinaryOptions): Promise<InstalledMinSyncBinary> {
 	const binaryPath = join(options.root, ".autorag", "bin", executableName(options.platform ?? process.platform));
+	cleanupStaleMinSyncInstallDirs(dirname(binaryPath));
 	if (existsSync(binaryPath)) {
 		if (outdatedMinSyncVersion(binaryPath) === undefined) {
 			await verifyInstalledBinary(binaryPath, options.root);
@@ -161,7 +178,7 @@ export function selectReleaseAsset(
 }
 async function installReleaseAsset(asset: MinSyncReleaseAsset, destination: string): Promise<void> {
 	const expectedSha256 = requireSha256(asset);
-	const tempDir = await mkdtemp(join(dirname(destination), ".autorag-minsync-install-"));
+	const tempDir = await mkdtemp(join(dirname(destination), MINSYNC_INSTALL_TEMP_PREFIX));
 	try {
 		const archive = join(tempDir, asset.name);
 		await downloadFile(asset.downloadUrl, archive);
