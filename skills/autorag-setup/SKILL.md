@@ -174,10 +174,15 @@ replace the implicit `~/.autorag/config.json`. Legacy cwd
 ### Retrieval defaults
 
 MinSync is enabled by default. Leave it enabled unless the
-user explicitly asks otherwise. Indexing never happens while answering: a
-question only reads indexes that `autorag refresh` (or `autorag watch`) built,
-so run a refresh after setup and whenever documents change. A never-refreshed
-workspace still answers, but without MinSync evidence.
+user explicitly asks otherwise. Bulk indexing never blocks answering: right
+after `autorag init`, `autorag tui`, `autorag search`, and `autorag-mcp` already
+work on unindexed folders via `filename_search` (OS-native Spotlight / Windows
+Search and bounded walk fallback), dual-surface `grep` (parsed mirrors plus
+unmirrored plain text without duplicate scans), and on-demand binary `read`
+(with write-through mirror caching). Run `autorag refresh` (or
+`autorag refresh --background-upgrade`) to build the full MinSync index
+progressively so hybrid retrieval gets faster and higher-recall as indexing
+finishes.
 
 Refresh (never a query) auto-installs the MinSync binary: a verified
 GitHub release into `<workspace>/.autorag/bin` (`minSync.autoInstall` defaults
@@ -569,13 +574,16 @@ autorag setup --sync-nogon            # writes them, restarts Nogon, re-embeds p
 
 ## Verify and build indexes
 
-Configuration alone is not a successful setup:
+You can start `autorag tui`, `autorag search`, or `autorag-mcp` immediately
+after `autorag init` (unindexed workspaces fall back cleanly to
+`filename_search`, dual-surface `grep`, and on-demand binary `read`). For full
+hybrid BM25 / SPLADE / dense retrieval, build and verify the indexes:
 
 ```bash
 autorag setup --format json
 autorag status --json
 autorag health --json
-autorag refresh --json
+autorag refresh --background-upgrade --json
 autorag search "summarize the collection" --top-k 3 --json --debug
 ```
 

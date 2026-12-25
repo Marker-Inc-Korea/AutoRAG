@@ -156,16 +156,16 @@ Never move, rename, edit, or delete my documents while setting up.
 ```bash
 bun install -g @autorag/librarian   # 或：npm install -g @autorag/librarian
 
-# 原地索引现有文件夹（无需 Docker，$0 本地向量）
+# 原地配置现有文件夹（无需 Docker，$0 本地向量）
 autorag lite init --search-paths "$HOME/Documents" --workspace "$HOME/.autorag/workspace"
-autorag refresh --json
 
-# 混合检索（SPLADE + 本地向量 + 重排）并返回精准引文
-autorag lite retrieve "退款审批流程" --top-k 5 --json
-
-# 启动交互式 TUI 或 MCP 服务
+# 无需等待全量索引完成，即可直接启动 TUI / CLI / MCP
 autorag tui
 autorag-mcp
+
+# 后台渐进式建索引（阶段 1 BM25 -> 阶段 2 SPLADE + 本地向量）与混合检索
+autorag refresh --background-upgrade --json
+autorag lite retrieve "退款审批流程" --top-k 5 --json
 ```
 
 ---
