@@ -30,8 +30,8 @@ Verified against `node src/mcp/index.ts --help`.
 | Flag | Effect |
 | --- | --- |
 | `--http` | Serve streamable HTTP instead of stdio. |
-| `--agent` | Also expose `autorag.ask` (model-backed librarian agent with `mode`: `auto` default, or `local`/`organize`/`extra`/`config`). Also `AUTORAG_MCP_AGENT=1`. |
-| `--code` | Also expose `autorag.code`, which runs one sandboxed JavaScript script that batches search, grep, and read calls. Also `AUTORAG_MCP_CODE=1`. |
+| `--no-code` | Disable `autorag.code` (enabled by default). Also `AUTORAG_MCP_CODE=0`; `--code` or `AUTORAG_MCP_CODE=1` forces it on. |
+| `--no-agent` | Disable `autorag.ask` (enabled by default so clients can call agent mode without reloading the MCP server). Also `AUTORAG_MCP_AGENT=0`; `--agent` or `AUTORAG_MCP_AGENT=1` forces it on. |
 | `--host HOST` | Bind interface for HTTP (default `127.0.0.1`). Only with `--http`. |
 | `--port PORT` | HTTP port (default `8765`; `0` picks a free one). Only with `--http`. |
 | `--public-url URL` | HTTPS origin the agent reaches this server at; enables the OAuth endpoints and widens the Host/Origin allowlist. Also `AUTORAG_MCP_PUBLIC_URL`. Only with `--http`. |
@@ -52,8 +52,8 @@ available it also runs a real `tools/list`.
 | `AUTORAG_CONFIG` | Path to a specific `config.json`. |
 | `AUTORAG_HOME` | Directory holding `config.json` and `memory.json` (default `~/.autorag`). |
 | `AUTORAG_MCP_READ_ONLY` | stdio read-only mode: `1` or `true` omits `autorag.refresh`, `autorag.report`, and `autorag.convert`, and blocks mutating modes (`organize`, `config`) on `autorag.ask`. |
-| `AUTORAG_MCP_AGENT` | `1` or `true` exposes `autorag.ask` alongside the Lite tools (same effect as `--agent`). |
-| `AUTORAG_MCP_CODE` | `1` or `true` exposes `autorag.code` alongside the Lite tools (same effect as `--code`). |
+| `AUTORAG_MCP_AGENT` | Enabled by default (`1`/`true`); set `0` or `false` to omit `autorag.ask` (same effect as `--no-agent`). |
+| `AUTORAG_MCP_CODE` | Enabled by default (`1`/`true`); set `0` or `false` to omit `autorag.code` (same effect as `--no-code`). |
 | `AUTORAG_MCP_TOOLS` | Comma-separated exact tool allowlist; omitted tools cannot be called (applies to both transports). |
 | `AUTORAG_MCP_PUBLIC_URL` | HTTP public origin; same effect as `--public-url`. |
 | `AUTORAG_MCP_TOKEN` | HTTP owner token, at least 32 characters. |
@@ -153,8 +153,8 @@ Discover the live set with `tools/list`; do not assume a fixed count.
 | `autorag.report` | Persist an externally curated Lite search report with opaque source mappings. | `query`, `report` | mutating |
 | `autorag.evidence` | Return persisted opaque sources and evidence chunks for a curated report session. | `sessionId`, `resultNumber` | read-only |
 | `autorag.refresh` | Refresh configured indexes; never modifies source documents. | `force`, `methods` | mutating |
-| `autorag.ask` | Run the model-backed librarian agent (opt-in via `--agent` / `AUTORAG_MCP_AGENT=1` or `ask` option). `mode` defaults to `auto` (Jev routing); pass `local`, `organize`, `extra`, or `config` (or aliases `find`/`summarize`/`automate`) to skip Jev routing. | `query`, `mode`, `topK`, `scope`, `since`, `until` | depends on `mode` (`organize`/`config` blocked when read-only) |
-| `autorag.code` | Run one JavaScript script in a QuickJS sandbox that calls `autorag.search`, `autorag.grep`, `autorag.read`, `autorag.search.files`, and `autorag.datasources.list` as `tools.*` functions and returns only what the script returns (opt-in via `--code` / `AUTORAG_MCP_CODE=1` or `code` option). Each script is limited to 60 seconds, 60 nested calls, and 10,000 tokens of text output (a `// @options:` line can lower the time and output limits but not raise them); it writes no files, and `image()` output is dropped. Cancelling the request stops the script. A failed nested call returns `{ ok: false, errorCode, message, hint?, suggestedPath? }`. | `code` | read-only |
+| `autorag.ask` | Run the model-backed librarian agent on demand without reloading the MCP server (enabled by default; disable with `--no-agent` / `AUTORAG_MCP_AGENT=0`). `mode` defaults to `auto` (Jev routing); pass `local`, `organize`, `extra`, or `config` (or aliases `find`/`summarize`/`automate`) to skip Jev routing. | `query`, `mode`, `topK`, `scope`, `since`, `until` | depends on `mode` (`organize`/`config` blocked when read-only) |
+| `autorag.code` | Default code mode: run one JavaScript script in a QuickJS sandbox that calls `autorag.search`, `autorag.grep`, `autorag.read`, `autorag.search.files`, and `autorag.datasources.list` as `tools.*` functions and returns only what the script returns (enabled by default; disable with `--no-code` / `AUTORAG_MCP_CODE=0` or `code: false`). Each script is limited to 60 seconds, 60 nested calls, and 10,000 tokens of text output (a `// @options:` line can lower the time and output limits but not raise them); it writes no files, and `image()` output is dropped. Cancelling the request stops the script. A failed nested call returns `{ ok: false, errorCode, message, hint?, suggestedPath? }`. | `code` | read-only |
 
 `autorag.ask` can send a message through a channel you configured under `messaging` (see [Sending messages](messaging.md)),
 and only after **you** approve the draft: the server asks your MCP client to put it to you (MCP elicitation). A client that

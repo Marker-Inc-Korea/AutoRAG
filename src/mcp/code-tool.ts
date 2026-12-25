@@ -158,7 +158,7 @@ function renderInputSchema(schema: unknown): string {
 }
 
 export const CODE_TOOL_INSTRUCTIONS =
-	"Use autorag.code when a question needs several independent searches or reads, or merging and filtering their results; a single lookup can use the direct tools. The tools.* functions are available only inside autorag.code scripts.";
+	"Default mode: use `autorag.code` to run one sandboxed script that batches search, grep, read, and filename lookups and returns only filtered evidence; simple single lookups can also use the direct tools. The `tools.*` functions are available only inside `autorag.code` scripts.";
 
 interface CapturedTool {
 	readonly name: string;

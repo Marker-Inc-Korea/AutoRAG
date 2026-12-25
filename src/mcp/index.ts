@@ -12,7 +12,26 @@ import type { AutoRAGMcpAskHandler } from "./server.ts";
 
 function parseBoolean(value: string | undefined, fallback = false): boolean {
 	if (value === undefined) return fallback;
-	return value === "1" || value.toLowerCase() === "true";
+	const normalized = value.trim().toLowerCase();
+	if (normalized === "") return fallback;
+	if (normalized === "1" || normalized === "true") return true;
+	if (normalized === "0" || normalized === "false") return false;
+	return fallback;
+}
+
+function resolveToggle(
+	enableFlag: boolean | undefined,
+	disableFlag: boolean | undefined,
+	envValue: string | undefined,
+	fallback: boolean,
+	name: string,
+): boolean {
+	if (enableFlag === true && disableFlag === true) {
+		throw new Error(`Do not combine --${name} and --no-${name}.`);
+	}
+	if (disableFlag === true) return false;
+	if (enableFlag === true) return true;
+	return parseBoolean(envValue, fallback);
 }
 
 function parseTools(value: string | undefined): readonly string[] | undefined {
@@ -42,10 +61,9 @@ const USAGE = `autorag-mcp - AutoRAG MCP server
   autorag-mcp --check URL [--json]  replay a cloud agent's connect sequence against URL (e.g. your tunnel's /mcp)
 
 Options:
-  --agent            also expose autorag.ask (model-backed librarian agent with mode=auto|local|organize|extra|config;
-                     also AUTORAG_MCP_AGENT=1)
-  --code             also expose autorag.code (run one sandboxed JavaScript script that batches search, grep and
-                     read calls; also AUTORAG_MCP_CODE=1)
+  --no-code          disable autorag.code (enabled by default; also AUTORAG_MCP_CODE=0; --code forces on)
+  --no-agent         disable autorag.ask (enabled by default for reload-free agent calls; also AUTORAG_MCP_AGENT=0;
+                     --agent forces on)
 
 HTTP options:
   --host HOST        interface to bind (default 127.0.0.1)
@@ -155,7 +173,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 			"public-url": { type: "string" },
 			"allow-write": { type: "boolean" },
 			agent: { type: "boolean" },
+			"no-agent": { type: "boolean" },
 			code: { type: "boolean" },
+			"no-code": { type: "boolean" },
 			check: { type: "string" },
 			json: { type: "boolean" },
 			relay: { type: "string" },
@@ -202,9 +222,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 	}
 	const readOnly =
 		values.http === true ? values["allow-write"] !== true : parseBoolean(process.env.AUTORAG_MCP_READ_ONLY);
-	const enableAgent = values.agent === true || parseBoolean(process.env.AUTORAG_MCP_AGENT);
+	const enableAgent = resolveToggle(values.agent, values["no-agent"], process.env.AUTORAG_MCP_AGENT, true, "agent");
 	const ask = enableAgent ? createMcpAskHandler({ env: process.env, readOnly }) : undefined;
-	const code = values.code === true || parseBoolean(process.env.AUTORAG_MCP_CODE);
+	const code = resolveToggle(values.code, values["no-code"], process.env.AUTORAG_MCP_CODE, true, "code");
 	const [{ createAutoRAGLite }, { configSignature, createReloadingLite }] = await Promise.all([
 		import("../core.ts"),
 		import("./reloading-lite.ts"),
