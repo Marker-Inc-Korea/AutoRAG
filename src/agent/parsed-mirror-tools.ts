@@ -32,8 +32,10 @@ import {
 	minSyncVisualDocumentPath,
 	minSyncWorkspaceRoot,
 } from "../minsync/paths.ts";
+import { type JitParseOutcome, type JitParseTarget, parseDocumentOnDemand } from "../mirror/jit-parse.ts";
 import { readOutlineSidecar, readPagesSidecar } from "../mirror/pages-sidecar.ts";
 import { parsedOutputPath, parsedVisualOutputPath } from "../mirror/paths.ts";
+import type { DefaultParserRegistryOptions } from "../parser/defaults.ts";
 import { type ParsedPages, pageRange } from "../parser/pages.ts";
 import { buildSectionIndex, type SectionIndex, sectionAt } from "../parser/sections.ts";
 import type { OutlineEntry } from "../parser/types.ts";
@@ -127,10 +129,18 @@ export interface MirrorLineLocation {
 	readonly section?: string;
 }
 
+export interface MirrorDestination {
+	readonly sourcePath: string;
+	readonly virtualPath: string;
+	readonly mirrorPath: string;
+	readonly pagesMirrorPath: string;
+}
+
 export interface ParsedMirrorMapper {
 	readonly filesRoot: string;
 	readonly sourceRoots: readonly SourceRoot[];
 	toMirrorFile(sourceFile: string): MirrorFileMapping | undefined;
+	resolveMirrorDestination(sourceFile: string): MirrorDestination | undefined;
 	toMirrorTarget(requestedPath: string | undefined, cwd?: string): MirrorTarget | undefined;
 	toSourcePath(mirrorFilePath: string): MirrorSourceResolution | undefined;
 	locateLine(mirrorFilePath: string, lineNumber: number, lineEnd?: number): MirrorLineLocation | undefined;
@@ -279,21 +289,32 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		return undefined;
 	};
 
-	const toMirrorFile = (sourceFile: string): MirrorFileMapping | undefined => {
+	const resolveMirrorDestination = (sourceFile: string): MirrorDestination | undefined => {
 		const owner = findOwner(sourceFile);
 		if (owner === undefined) return undefined;
 		const virtualPath = sourceIdentifier(owner.binding.root, owner.resolved);
 		const wsRoot = minSyncWorkspaceRoot(workspaceRoot);
-		const mirrorPath = minSyncDocumentPath(wsRoot, virtualPath);
-		if (!isRegularFile(mirrorPath)) return undefined;
-		const candidateVisual = minSyncVisualDocumentPath(wsRoot, virtualPath);
 		return {
 			sourcePath: owner.resolved,
 			virtualPath,
-			mirrorPath,
+			mirrorPath: minSyncDocumentPath(wsRoot, virtualPath),
 			pagesMirrorPath: parsedOutputPath(workspaceRoot, virtualPath),
+		};
+	};
+
+	const toMirrorFile = (sourceFile: string): MirrorFileMapping | undefined => {
+		const destination = resolveMirrorDestination(sourceFile);
+		if (destination === undefined) return undefined;
+		if (!isRegularFile(destination.mirrorPath)) return undefined;
+		const wsRoot = minSyncWorkspaceRoot(workspaceRoot);
+		const candidateVisual = minSyncVisualDocumentPath(wsRoot, destination.virtualPath);
+		return {
+			sourcePath: destination.sourcePath,
+			virtualPath: destination.virtualPath,
+			mirrorPath: destination.mirrorPath,
+			pagesMirrorPath: destination.pagesMirrorPath,
 			...(isRegularFile(candidateVisual) ? { visualMirrorPath: candidateVisual } : {}),
-			stale: isMirrorStale(owner.resolved, mirrorPath),
+			stale: isMirrorStale(destination.sourcePath, destination.mirrorPath),
 		};
 	};
 
@@ -460,6 +481,7 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 			return currentSnapshot().sourceRoots;
 		},
 		toMirrorFile,
+		resolveMirrorDestination,
 		toMirrorTarget,
 		toSourcePath,
 		locateLine,
@@ -1114,9 +1136,13 @@ export interface ParsedMirrorToolsExtensionOptions {
 	readonly searchPaths: readonly string[] | (() => readonly string[]);
 	readonly ledger?: EvidenceLedger;
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
+	readonly isCloudPlaceholder?: (sourcePath: string) => Promise<boolean>;
 	readonly rgPath?: string;
 	readonly datasourceSkills?: readonly DatasourceSkill[];
 	readonly versionBadge?: (sourcePath: string) => string;
+	readonly parserOptions?: DefaultParserRegistryOptions;
+	readonly maxSourceBytes?: number;
+	readonly jitParse?: (target: JitParseTarget) => Promise<JitParseOutcome>;
 }
 
 const textResult = (text: string): { content: [{ type: "text"; text: string }]; details: undefined } => ({
@@ -1431,7 +1457,53 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 				}
 				const cwd = ctx?.cwd || options.workspaceRoot;
 				const abs = resolveUserPath(params.path, cwd);
-				const mapping = mapper.toMirrorFile(abs);
+				let mapping = mapper.toMirrorFile(abs);
+				let ephemeralJit:
+					| {
+							readonly markdown: string;
+							readonly pages?: ParsedPages;
+							readonly outline?: readonly OutlineEntry[];
+					  }
+					| undefined;
+				let parsedOnDemand = false;
+				if (mapping === undefined && shouldPreferMirrorForRead(abs) && isRegularFile(abs)) {
+					const destination = mapper.resolveMirrorDestination(abs);
+					const target: JitParseTarget =
+						destination !== undefined
+							? {
+									sourcePath: destination.sourcePath,
+									virtualPath: destination.virtualPath,
+									mirrorPath: destination.mirrorPath,
+									pagesMirrorPath: destination.pagesMirrorPath,
+								}
+							: { sourcePath: abs };
+					const runJit =
+						options.jitParse ??
+						((jitTarget: JitParseTarget) =>
+							parseDocumentOnDemand(jitTarget, {
+								workspaceRoot: options.workspaceRoot,
+								parserOptions: options.parserOptions,
+								maxSourceBytes: options.maxSourceBytes,
+								isCloudPlaceholder: options.isCloudPlaceholder,
+							}));
+					const jitResult = await runJit(target);
+					if (!jitResult.ok) {
+						return textResult(
+							`[Unable to parse document ${abs} on demand (${jitResult.reason}): ${jitResult.message}]`,
+						);
+					}
+					parsedOnDemand = true;
+					if (jitResult.persistedMirrorPath !== undefined) {
+						mapping = mapper.toMirrorFile(abs);
+					}
+					if (mapping === undefined) {
+						ephemeralJit = {
+							markdown: jitResult.markdown,
+							...(jitResult.pages !== undefined ? { pages: jitResult.pages } : {}),
+							...(jitResult.outline !== undefined ? { outline: jitResult.outline } : {}),
+						};
+					}
+				}
 				if (params.outline === true) {
 					if (mapping !== undefined) {
 						const outlineInfo = mapper.getOutline(mapping.mirrorPath);
@@ -1445,11 +1517,44 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 								lineNumber: 1,
 								lineEnd: outlineInfo.lineCount,
 							});
-							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Outline of ${mapping.sourcePath} (${outlineInfo.entries.length} entries, ${outlineInfo.lineCount} lines${fileMeta !== undefined ? `, ${fileMeta}` : ""}) — use read(path, offset=L#) to open a section]`;
+							const jitNote = parsedOnDemand ? " · parsed on demand" : "";
+							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Outline of ${mapping.sourcePath} (${outlineInfo.entries.length} entries, ${outlineInfo.lineCount} lines${fileMeta !== undefined ? `, ${fileMeta}` : ""})${jitNote} — use read(path, offset=L#) to open a section]`;
 							return textResult(`${header}\n${body}`);
 						}
 					}
-					if (isRegularFile(abs)) {
+					if (ephemeralJit !== undefined) {
+						const lines = ephemeralJit.markdown.split("\n");
+						const entries: readonly OutlineEntry[] =
+							ephemeralJit.outline && ephemeralJit.outline.length > 0
+								? ephemeralJit.outline
+								: (() => {
+										const sections = buildSectionIndex(lines);
+										return sections.headingLines.map((lineIndex, idx) => {
+											const hashMatch = /^(#{1,6})\s+/u.exec((lines[lineIndex] ?? "").trim());
+											return {
+												level: hashMatch?.[1]?.length ?? 1,
+												text: sections.labels[idx] as string,
+												lineStart: lineIndex + 1,
+											};
+										});
+									})();
+						if (entries.length > 0) {
+							const body = formatOutlineLines(entries);
+							const fileMeta = formatSourceFileMeta(abs);
+							const evidenceId = options.ledger?.register({
+								method: "read",
+								source: abs,
+								content: body,
+								lineNumber: 1,
+								lineEnd: lines.length,
+							});
+							return textResult(
+								`[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Outline of ${abs} (${entries.length} entries, ${lines.length} lines${fileMeta !== undefined ? `, ${fileMeta}` : ""}) · parsed on demand — use read(path, offset=L#) to open a section]\n${body}`,
+							);
+						}
+						return textResult(`No outline or headings found for ${abs}. Use read(path, offset=1) to inspect it.`);
+					}
+					if (isRegularFile(abs) && !shouldPreferMirrorForRead(abs)) {
 						try {
 							const rawLines = readFileSync(abs, "utf8").split("\n");
 							const sections = buildSectionIndex(rawLines);
@@ -1473,6 +1578,39 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 					return textResult(
 						`No outline or headings found for ${abs}. Use read(path, offset=1) or grep to inspect it.`,
 					);
+				}
+				if (ephemeralJit !== undefined) {
+					const allLines = ephemeralJit.markdown.split("\n");
+					const startLine = params.offset ? Math.max(1, Math.floor(params.offset)) : 1;
+					const requestedLimit = params.limit ? Math.max(1, Math.floor(params.limit)) : allLines.length;
+					const slice = allLines.slice(startLine - 1, startLine - 1 + requestedLimit);
+					const truncated = truncateHead(slice.join("\n"), { maxLines: requestedLimit });
+					const shownLines = truncated.content.length === 0 ? 0 : truncated.content.split("\n").length;
+					const endLine = startLine + Math.max(0, shownLines - 1);
+					const pageSpan =
+						ephemeralJit.pages !== undefined ? pageRange(ephemeralJit.pages, startLine, endLine) : undefined;
+					const evidenceId = options.ledger?.register({
+						method: "read",
+						source: abs,
+						content: truncated.content,
+						lineNumber: startLine,
+						lineEnd: endLine,
+						...(pageSpan !== undefined ? { pageStart: pageSpan.pageStart, pageEnd: pageSpan.pageEnd } : {}),
+					});
+					const locLabel = describeLocation({
+						lineStart: startLine,
+						lineEnd: endLine,
+						...(pageSpan !== undefined ? { pageStart: pageSpan.pageStart, pageEnd: pageSpan.pageEnd } : {}),
+					});
+					const fileMeta = formatSourceFileMeta(abs);
+					const metaParts = [locLabel, fileMeta].filter((part): part is string => part !== undefined);
+					const versionNote = options.versionBadge?.(abs) ?? "";
+					const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed on demand: ${abs}${metaParts.length > 0 ? ` (${metaParts.join("; ")})` : ""}${versionNote}]`;
+					const footer =
+						endLine < allLines.length
+							? `\n\n[Showing lines ${startLine}-${endLine} of ${allLines.length}. Use offset=${endLine + 1} to continue.]`
+							: "";
+					return textResult(`${header}\n${truncated.content}${footer}`);
 				}
 				if (isVideoPath(abs) && isRegularFile(abs)) return readVideoRange(abs, params, options.ledger, ctx, signal);
 				if (isAudioPath(abs) && isRegularFile(abs)) {
@@ -1538,7 +1676,8 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 							)
 								? " · spreadsheet display view (formatted cells may round values; read raw workbook via python3 for exact calculations)"
 								: "";
-							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed mirror of ${mapping.sourcePath}${metaParts.length > 0 ? ` (${metaParts.join("; ")})` : ""}${outlineNote}${staleNote}${visualNote}${versionNote}${spreadsheetNote}]`;
+							const jitNote = parsedOnDemand ? " · parsed on demand" : "";
+							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed mirror of ${mapping.sourcePath}${metaParts.length > 0 ? ` (${metaParts.join("; ")})` : ""}${jitNote}${outlineNote}${staleNote}${visualNote}${versionNote}${spreadsheetNote}]`;
 							const combinedText = `${header}\n${textBlock.text}`;
 							return {
 								...mirrorResult,

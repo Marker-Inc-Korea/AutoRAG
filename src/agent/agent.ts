@@ -1749,6 +1749,11 @@ export class AutoRAGAgent {
 			searchPaths: () => this.searchPaths,
 			ledger: this.evidenceLedger,
 			cloudRoots: () => this.cloudRoots(),
+			isCloudPlaceholder:
+				this.cloudProbe === undefined
+					? undefined
+					: async (sourcePath) => (await this.cloudProbe!.datalessAmong([sourcePath])).has(sourcePath),
+			parserOptions: this.parserOptions,
 			datasourceSkills: this.datasourceSkills,
 			versionBadge,
 		});
