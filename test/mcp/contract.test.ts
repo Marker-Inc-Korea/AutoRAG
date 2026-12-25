@@ -316,6 +316,25 @@ describe("MCP Client contract boundaries", () => {
 		expect(payload(malformed)).toMatchObject({ errorCode: "duplicates-failed", retryable: true });
 	});
 
+	it("falls back to a filesystem walk when LightFind is not enabled on this host", async () => {
+		const f = fixture();
+		writeFileSync(join(f.root, "report.a.txt"), "content");
+		f.lightfind.mockResolvedValueOnce({
+			ok: false,
+			reason: "unsupported-platform",
+			message: "LightFind is not enabled on this host.",
+		});
+		const client = await connect(f.lite, { platform: "darwin" });
+		const result = await client.callTool({ name: "autorag.search.files", arguments: { query: "report.a" } });
+		expect(result.isError).not.toBe(true);
+		expect(payload(result)).toMatchObject({
+			ok: true,
+			backend: "walk",
+			results: [{ path: join(f.root, "report.a.txt"), type: "file" }],
+			diagnostics: [{ code: "lightfind-unavailable" }],
+		});
+	});
+
 	it.each(["darwin", "linux"] as const)(
 		"rejects out-of-root file searches and exposes backend failures on %s",
 		async (platform) => {
