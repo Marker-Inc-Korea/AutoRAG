@@ -69,15 +69,18 @@ export async function runIndex(ctx: CommandContext): Promise<number> {
 		}
 	}
 
-	for (const target of targets) {
-		rmSync(target, { recursive: true, force: true });
-	}
-	if (sub === "reset" || targetSubdirs.includes(PARSED_MIRROR_SUBDIR) || targetSubdirs.includes(MINSYNC_SUBDIR)) {
-		rmSync(refreshReadinessPath(config.workspacePath), { force: true });
-		removeRefreshProgress(config.workspacePath);
-	}
+	const resetIndexes = () => {
+		for (const target of targets) {
+			rmSync(target, { recursive: true, force: true });
+		}
+		if (sub === "reset" || targetSubdirs.includes(PARSED_MIRROR_SUBDIR) || targetSubdirs.includes(MINSYNC_SUBDIR)) {
+			rmSync(refreshReadinessPath(config.workspacePath), { force: true });
+			removeRefreshProgress(config.workspacePath);
+		}
+	};
 
 	if (sub === "reset") {
+		resetIndexes();
 		ctx.stdout(renderIndex({ action: "reset", removed: [...targetNames] }, { json: ctx.json }));
 		return 0;
 	}
@@ -85,8 +88,9 @@ export async function runIndex(ctx: CommandContext): Promise<number> {
 	const stop = abortOnSignal();
 	let rebuilt: AutoRAGRefreshResult;
 	try {
-		const agent = new AutoRAGAgent(buildAgentOptions(config));
 		const { options, backgroundUpgrade } = buildProgressiveRefreshOptions(ctx, stop.signal, refreshMethods);
+		const agent = new AutoRAGAgent(buildAgentOptions(config));
+		resetIndexes();
 		rebuilt = await agent.refresh(true, options);
 		if (backgroundUpgrade && rebuilt.pendingUpgradeTier !== undefined) {
 			spawnBackgroundMinSyncUpgrade(ctx, config.workspacePath);
