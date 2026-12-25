@@ -28,7 +28,7 @@ afterEach(() => {
 function fauxModel(...responses: FauxResponseStep[]) {
 	const reg = registerFauxProvider({
 		api: `faux-${randomUUID()}`,
-		models: [{ id: "faux-model", reasoning: true }],
+		models: [{ id: "faux-model", reasoning: true, maxTokens: 64 }],
 	});
 	reg.setResponses(responses);
 	registrations.push(reg);
@@ -58,18 +58,7 @@ describe("length truncation recovery and calculator removal", () => {
 	it("recovers from a length-truncated verification turn with a tool-free final answer", async () => {
 		const capturedThinking: (string | undefined)[] = [];
 		const model = fauxModel(
-			fauxAssistantMessage("Not yet confirmed."),
-			() => ({
-				...fauxAssistantMessage("", { stopReason: "length" }),
-				usage: {
-					input: 500,
-					output: 16_384,
-					cacheRead: 0,
-					cacheWrite: 0,
-					totalTokens: 16_884,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				},
-			}),
+			() => fauxAssistantMessage([{ type: "thinking", thinking: "t".repeat(300) }], { stopReason: "length" }),
 			(_context, options) => {
 				capturedThinking.push(options?.reasoning);
 				return fauxAssistantMessage("Confirmed: 12.5%.", { stopReason: "stop" });

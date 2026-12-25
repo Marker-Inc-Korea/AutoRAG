@@ -18,11 +18,7 @@ import {
 	runMirrorGrep,
 	shouldPreferMirrorForRead,
 } from "../../src/agent/parsed-mirror-tools.ts";
-import {
-	DECOMPOSE_QUESTION_ID,
-	FOLLOW_UP_QUESTION_ID,
-	QUERY_ROUTE_QUESTION_ID,
-} from "../../src/agent/query-routing.ts";
+import { DECOMPOSE_QUESTION_ID, QUERY_ROUTE_QUESTION_ID } from "../../src/agent/query-routing.ts";
 import { buildSystemPrompt } from "../../src/agent/system-prompt.ts";
 import { planSourceRoots, sourceIdentifier } from "../../src/filesystem/source-paths.ts";
 import { minSyncDocumentPath, minSyncWorkspaceRoot } from "../../src/minsync/paths.ts";
@@ -609,7 +605,6 @@ describe("runMirrorGrep & parsed-mirror grep/read extension", () => {
 					confidence: 0.8,
 				},
 				[DECOMPOSE_QUESTION_ID]: { answer: 0.1 },
-				[FOLLOW_UP_QUESTION_ID]: { answer: 0.1 },
 			}),
 		);
 

@@ -75,7 +75,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 			"scan_duplicate_documents",
 			"inspect_document_versions",
 		]);
-		const utilGroup = pick(["web_search", "web_fetch", "jev", "ask_user", "revise_answer"]);
+		const utilGroup = pick(["web_search", "web_fetch", "jev", "ask_user"]);
 		const opsGroup = pick([
 			INSPECT_RUNTIME_STATE_TOOL_NAME,
 			"manage_automations",
