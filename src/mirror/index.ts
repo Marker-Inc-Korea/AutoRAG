@@ -37,6 +37,11 @@ export {
 	refreshReadinessPath,
 	writeParsedRefreshReadiness,
 } from "./paths.ts";
+export {
+	inspectLocalIndexReadiness,
+	isMinSyncUnindexedError,
+	type LocalIndexReadiness,
+} from "./readiness.ts";
 export type {
 	ParsedMirrorDiagnostic,
 	ParsedMirrorDiagnosticCode,
