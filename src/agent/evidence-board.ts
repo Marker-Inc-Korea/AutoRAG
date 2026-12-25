@@ -90,7 +90,7 @@ interface InternalCandidate {
 	promotedRank?: number;
 }
 
-const DEFAULT_MAX_CANDIDATES = 8;
+const DEFAULT_MAX_CANDIDATES = 200;
 const DEFAULT_THROTTLE_MS = 120;
 const MAX_EXCERPT_CHARS = 180;
 const NUMERIC_EXTENSIONS = new Set([".xlsx", ".xls", ".ods", ".csv", ".tsv"]);
