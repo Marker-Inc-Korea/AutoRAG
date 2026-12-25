@@ -204,6 +204,8 @@ describe("EvidenceBoardTracker", () => {
 		]);
 		expect(settled.stage).toBe("settled");
 		expect(settled.activeAction).toBeUndefined();
+		expect(settled.totalScanned).toBe(3);
+		expect(settled.candidates).toHaveLength(2);
 		expect(settled.candidates[0]).toMatchObject({
 			source: "/docs/newly-discovered.pdf",
 			citationNumber: 1,
@@ -500,6 +502,25 @@ describe("EvidenceBoardTracker", () => {
 
 			tracker.onToolStart("call-scope", "grep", { pattern: "스타", path: "/wombat" });
 
+			const preSettle = tracker.snapshot();
+			expect(preSettle.candidates).toHaveLength(5);
+			const preTitles = preSettle.candidates.map((c) => c.title);
+			expect(preTitles).not.toContain("3d93810516e82d982c54647242b6881739afa87f6da9f9a998a5ae33e6b0ca41");
+			expect(preTitles).not.toContain("1537352398912094278");
+			expect(preTitles).not.toContain("mail-chunk-1");
+			expect(preSettle.candidates.find((c) => c.title === "NomaDamas / #general")).toMatchObject({
+				sourceKind: "datasource",
+			});
+			expect(preSettle.candidates.find((c) => c.title === "NIPA 협약 변경 안내")).toMatchObject({
+				sourceKind: "datasource",
+			});
+			expect(
+				preSettle.candidates.find((c) => c.source === "https://github.com/Marker-Inc-Korea/AutoRAG"),
+			).toMatchObject({
+				sourceKind: "web",
+				title: "Marker-Inc-Korea/AutoRAG",
+			});
+
 			const settled = tracker.settle([
 				{
 					number: 1,
@@ -508,12 +529,8 @@ describe("EvidenceBoardTracker", () => {
 				{ number: 2, source: "/obsidian/vault/notes/OpenSource-Goals.md" },
 			]);
 
-			expect(settled.candidates).toHaveLength(5);
-			const titles = settled.candidates.map((c) => c.title);
-			expect(titles).not.toContain("3d93810516e82d982c54647242b6881739afa87f6da9f9a998a5ae33e6b0ca41");
-			expect(titles).not.toContain("1537352398912094278");
-			expect(titles).not.toContain("mail-chunk-1");
-
+			expect(settled.totalScanned).toBe(5);
+			expect(settled.candidates).toHaveLength(2);
 			expect(settled.candidates[0]).toMatchObject({
 				title: "우리 오픈소스 개발과제 목표 확인",
 				sourceKind: "datasource",
@@ -527,18 +544,6 @@ describe("EvidenceBoardTracker", () => {
 				citationNumber: 2,
 			});
 			expect(realpathSync(settled.candidates[1]?.source ?? "")).toBe(canonicalNote);
-			expect(settled.candidates.find((c) => c.title === "NomaDamas / #general")).toMatchObject({
-				sourceKind: "datasource",
-			});
-			expect(settled.candidates.find((c) => c.title === "NIPA 협약 변경 안내")).toMatchObject({
-				sourceKind: "datasource",
-			});
-			expect(
-				settled.candidates.find((c) => c.source === "https://github.com/Marker-Inc-Korea/AutoRAG"),
-			).toMatchObject({
-				sourceKind: "web",
-				title: "Marker-Inc-Korea/AutoRAG",
-			});
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
