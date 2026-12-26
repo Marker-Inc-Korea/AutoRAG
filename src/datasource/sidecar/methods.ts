@@ -20,6 +20,7 @@ export interface SidecarMethodOptions {
 	readonly skillType: string;
 	readonly instanceId: string;
 	readonly tags: readonly string[];
+	readonly contentType?: string;
 }
 
 const DEFAULT_TOP_K = 20;
@@ -85,7 +86,7 @@ export class SidecarRetrievalMethod implements RetrievalMethod {
 	}
 
 	private toResult(hit: SidecarHit, options: RetrievalOptions): RetrievalResult | undefined {
-		const { descriptor, datasourceId, instanceId, mode } = this.options;
+		const { descriptor, datasourceId, instanceId, mode, contentType } = this.options;
 		const chunkId = descriptor.chunkId(hit.key, hit.metadata);
 		const source = datasourceSourcePath(datasourceId, instanceId, chunkId);
 		if (!matchesDatasourceScope(source, options.scope)) return undefined;
@@ -101,6 +102,7 @@ export class SidecarRetrievalMethod implements RetrievalMethod {
 				datasourceId,
 				instanceId,
 				backend: "sidecar",
+				...(contentType !== undefined ? { contentType } : {}),
 				...(hit.title !== undefined ? { title: hit.title } : {}),
 				hierarchy: descriptor.hierarchy(hit.metadata).join("/"),
 				...(hit.publishedAt !== undefined ? { publishedAt: hit.publishedAt } : {}),

@@ -16,7 +16,14 @@ import {
 } from "../convert/index.ts";
 import { mapDatasourceDiagnostics } from "../datasource/diagnostics.ts";
 import { type DatasourceRetryOptions, indexWithRetry } from "../datasource/retry.ts";
-import type { DatasourceIndexResult, DatasourceSkill, SearchFilterSpec } from "../datasource/types.ts";
+import { matchesDatasourceScope } from "../datasource/scope.ts";
+import type {
+	DatasourceIndexResult,
+	DatasourcePreview,
+	DatasourcePreviewOptions,
+	DatasourceSkill,
+	SearchFilterSpec,
+} from "../datasource/types.ts";
 import {
 	convertDupeyScanToStoredFamilies,
 	DupeyCliError,
@@ -77,6 +84,7 @@ import { RankingLogStore, RankingRunRecorder, rankingLogPath } from "../memory/r
 import {
 	createSessionMemoryService,
 	isSessionMemoryService,
+	PAST_CHATS_SOURCE_PREFIX,
 	type SessionMemoryAgentConfig,
 	type SessionMemoryService,
 	type SessionMemorySyncOutcome,
@@ -3494,10 +3502,17 @@ export class AutoRAGAgent {
 						workspaceRoot: this.workspaceProjectRoot,
 						searchPaths: () => this.searchPaths,
 					});
+					const datasourceContentTypes = new Map<string, string>();
+					for (const entry of this.listDatasources()) {
+						if (entry.contentType !== undefined) {
+							datasourceContentTypes.set(entry.datasourceId, entry.contentType);
+						}
+					}
 					const boardTracker = new EvidenceBoardTracker({
 						workspaceRoot: this.workspaceProjectRoot,
 						resolveMirrorSource,
 						versionLookup: (sourcePath) => this.versionFamilyCache?.lookup(sourcePath),
+						datasourceContentTypes,
 						onBoard: (board) => {
 							if (!planAbort.signal.aborted) this.evidenceBoardCallback?.(board);
 						},
@@ -3856,10 +3871,16 @@ export class AutoRAGAgent {
 			if (descriptor.datasourceId === undefined) continue;
 			if (seen.has(descriptor.datasourceId)) continue;
 			seen.add(descriptor.datasourceId);
+			const contentType = skill
+				.describeSources()
+				.find(
+					(source) => typeof source.contentType === "string" && source.contentType.trim().length > 0,
+				)?.contentType;
 			entries.push({
 				datasourceId: descriptor.datasourceId,
 				name: descriptor.name,
 				type: descriptor.type,
+				...(contentType !== undefined ? { contentType } : {}),
 				description: descriptor.description,
 				tags: [...descriptor.tags],
 				capabilities: [...descriptor.capabilities],
@@ -3868,6 +3889,40 @@ export class AutoRAGAgent {
 			});
 		}
 		return entries;
+	}
+
+	async previewDatasource(source: string, options?: DatasourcePreviewOptions): Promise<DatasourcePreview | null> {
+		const normalized = source.trim().replaceAll("\\", "/");
+		if (normalized.length === 0) return null;
+		if (normalized === PAST_CHATS_SOURCE_PREFIX || normalized.startsWith(`${PAST_CHATS_SOURCE_PREFIX}/`)) {
+			return (await this.pastChatsMemory?.preview?.(normalized, options).catch(() => null)) ?? null;
+		}
+		const exactMatches: DatasourceSkill[] = [];
+		const prefixMatches: DatasourceSkill[] = [];
+		for (const skill of this.datasourceSkills) {
+			if (typeof skill.preview !== "function") continue;
+			const scopes = this.datasourceSourceScopes(skill);
+			if (scopes.some((scope) => matchesDatasourceScope(normalized, scope))) {
+				exactMatches.push(skill);
+				continue;
+			}
+			const descriptor = skill.describe();
+			const dsId = descriptor.datasourceId ?? descriptor.name;
+			if (
+				normalized.startsWith(`/${dsId}/`) ||
+				(normalized.startsWith("grep:") && descriptor.type === "coding-agent-sessions")
+			) {
+				prefixMatches.push(skill);
+			}
+		}
+		for (const skill of [...exactMatches, ...prefixMatches]) {
+			const result = await skill.preview!(normalized, options).catch(() => null);
+			if (result !== null) return result;
+		}
+		if (normalized.startsWith("grep:") && this.pastChatsMemory?.preview !== undefined) {
+			return this.pastChatsMemory.preview(normalized, options).catch(() => null);
+		}
+		return null;
 	}
 
 	/**

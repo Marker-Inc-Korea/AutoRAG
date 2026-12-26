@@ -232,6 +232,10 @@ export class CrawlerSidecar {
 		return this.options.embedder !== undefined;
 	}
 
+	get crawlerDbPath(): string {
+		return this.options.crawlerDbPath;
+	}
+
 	readCrawler<T>(reader: (db: DatabaseSync) => T): T | undefined {
 		if (!this.attachCrawler()) return undefined;
 		return reader(this.db);

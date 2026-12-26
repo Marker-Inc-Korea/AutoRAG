@@ -17,6 +17,21 @@ export interface ResolveSidecarInput {
 	readonly embedder?: Embedder;
 }
 
+export function resolveCrawlerArchivePath(
+	input: Pick<ResolveSidecarInput, "descriptor" | "connector" | "defaultCrawlerDb">,
+): string {
+	const { connector } = input;
+	const setting = connector?.sidecar;
+	const object =
+		typeof setting === "object" && setting !== null && !Array.isArray(setting)
+			? (setting as Record<string, unknown>)
+			: {};
+	const configured = [object.crawlerDbPath, connector?.databasePath].find(
+		(value): value is string => typeof value === "string" && value.length > 0,
+	);
+	return expandHome(configured ?? archivePathFromCrawlerConfig(input) ?? input.defaultCrawlerDb);
+}
+
 export function resolveSidecarOptions(input: ResolveSidecarInput): CrawlerSidecarOptions | undefined {
 	const { connector, workspaceRoot } = input;
 	const setting = connector?.sidecar;
@@ -26,10 +41,7 @@ export function resolveSidecarOptions(input: ResolveSidecarInput): CrawlerSideca
 			? (setting as Record<string, unknown>)
 			: {};
 	if (object.enabled === false) return undefined;
-	const configured = [object.crawlerDbPath, connector?.databasePath].find(
-		(value): value is string => typeof value === "string" && value.length > 0,
-	);
-	const crawlerDbPath = expandHome(configured ?? archivePathFromCrawlerConfig(input) ?? input.defaultCrawlerDb);
+	const crawlerDbPath = resolveCrawlerArchivePath(input);
 	const workspaceId =
 		typeof connector?.workspace === "string" && connector.workspace.length > 0 ? connector.workspace : undefined;
 	return {
@@ -48,7 +60,9 @@ export function resolveSidecarOptions(input: ResolveSidecarInput): CrawlerSideca
 	};
 }
 
-function archivePathFromCrawlerConfig(input: ResolveSidecarInput): string | undefined {
+function archivePathFromCrawlerConfig(
+	input: Pick<ResolveSidecarInput, "descriptor" | "connector">,
+): string | undefined {
 	const configPath = input.connector?.configPath;
 	if (input.descriptor.archivePathInConfig !== true || typeof configPath !== "string" || configPath.length === 0) {
 		return undefined;

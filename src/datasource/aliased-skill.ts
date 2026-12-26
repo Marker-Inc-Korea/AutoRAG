@@ -5,6 +5,8 @@ import type {
 	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
+	DatasourcePreview,
+	DatasourcePreviewOptions,
 	DatasourceSkill,
 	DatasourceSkillDescriptor,
 	DatasourceSkillManifest,
@@ -25,6 +27,7 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 	private readonly channelIds: ReadonlySet<string>;
 	private readonly channelNames: ReadonlySet<string>;
 	readonly grep?: (pattern: string, options?: DatasourceGrepOptions) => Promise<readonly DatasourceGrepHit[]>;
+	readonly preview?: (source: string, options?: DatasourcePreviewOptions) => Promise<DatasourcePreview | null>;
 
 	constructor(skill: DatasourceSkill, options: AliasDatasourceSkillOptions) {
 		this.skill = skill;
@@ -46,6 +49,24 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 						source: rewriteSource(hit.source, this.originalId, this.alias),
 						...(hit.metadata !== undefined ? { metadata: { ...hit.metadata, datasourceId: this.alias } } : {}),
 					}));
+			};
+		}
+		if (typeof skill.preview === "function") {
+			this.preview = async (source, previewOptions) => {
+				const innerSource = rewriteScope(source, this.alias, this.originalId) ?? source;
+				const preview = await this.skill.preview!(innerSource, previewOptions);
+				if (preview === null) return null;
+				if (
+					preview.kind === "chat" &&
+					this.alias !== this.originalId &&
+					preview.subtitle?.startsWith(`${this.originalId} · `)
+				) {
+					return {
+						...preview,
+						subtitle: `${this.alias}${preview.subtitle.slice(this.originalId.length)}`,
+					};
+				}
+				return preview;
 			};
 		}
 	}

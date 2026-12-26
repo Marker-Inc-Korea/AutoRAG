@@ -34,6 +34,7 @@ export interface EvidenceBoardCandidate {
 	readonly id: string;
 	readonly source: string;
 	readonly sourceKind?: EvidenceSourceKind;
+	readonly contentType?: string;
 	readonly title: string;
 	readonly locationLabel: string;
 	readonly rank: number;
@@ -86,6 +87,7 @@ export interface EvidenceBoardTrackerOptions {
 	readonly workspaceRoot?: string;
 	readonly resolveMirrorSource?: (path: string) => string | null | undefined;
 	readonly versionLookup?: (sourcePath: string) => VersionFamilyLookup | undefined;
+	readonly datasourceContentTypes?: ReadonlyMap<string, string>;
 	readonly onBoard: (board: EvidenceBoardSnapshot) => void;
 	readonly onFocus: (focus: ReadingFocusUpdate) => void;
 }
@@ -94,6 +96,7 @@ interface ResolvedEvidenceSource {
 	readonly id: string;
 	readonly source: string;
 	readonly sourceKind: EvidenceSourceKind;
+	readonly contentType?: string;
 	readonly title: string;
 	readonly locationLabel: string;
 	readonly timestampMs?: number;
@@ -103,6 +106,7 @@ interface InternalCandidate {
 	readonly id: string;
 	source: string;
 	sourceKind: EvidenceSourceKind;
+	contentType?: string;
 	title: string;
 	locationLabel: string;
 	score: number;
@@ -469,6 +473,7 @@ function locationLabelForSource(source: string): string {
 function parseDatasourceVirtualPath(
 	source: string,
 	metadata?: Record<string, unknown>,
+	knownDatasources?: ReadonlyMap<string, string>,
 ):
 	| {
 			readonly datasourceId: string;
@@ -502,11 +507,12 @@ function parseDatasourceVirtualPath(
 		};
 	}
 	const third = parts[2];
+	const isKnownConfigured = knownDatasources?.has(parts[0]!) === true || knownDatasources?.has(firstLower) === true;
 	if (
 		parts.length >= 4 &&
 		third !== undefined &&
 		OPAQUE_DATASOURCE_SURFACES.has(third) &&
-		(metaDs !== undefined || KNOWN_DATASOURCE_PREFIXES.has(firstLower))
+		(metaDs !== undefined || isKnownConfigured || KNOWN_DATASOURCE_PREFIXES.has(firstLower))
 	) {
 		const datasourceId = metaDs ?? parts[0]!;
 		const instanceId = pickMetadataString(metadata, ["instanceId"]) ?? parts[1]!;
@@ -594,6 +600,7 @@ export class EvidenceBoardTracker {
 	private readonly workspaceRoot: string | undefined;
 	private readonly resolveMirrorSource: ((path: string) => string | null | undefined) | undefined;
 	private readonly versionLookup: ((sourcePath: string) => VersionFamilyLookup | undefined) | undefined;
+	private readonly datasourceContentTypes: ReadonlyMap<string, string> | undefined;
 	private readonly onBoard: (board: EvidenceBoardSnapshot) => void;
 	private readonly onFocus: (focus: ReadingFocusUpdate) => void;
 	private readonly startedAt: number;
@@ -617,6 +624,7 @@ export class EvidenceBoardTracker {
 		this.workspaceRoot = options.workspaceRoot;
 		this.resolveMirrorSource = options.resolveMirrorSource;
 		this.versionLookup = options.versionLookup;
+		this.datasourceContentTypes = options.datasourceContentTypes;
 		this.onBoard = options.onBoard;
 		this.onFocus = options.onFocus;
 		this.startedAt = this.now();
@@ -895,6 +903,7 @@ export class EvidenceBoardTracker {
 						id: existing.id,
 						source: existing.source,
 						sourceKind: existing.sourceKind,
+						...(existing.contentType !== undefined ? { contentType: existing.contentType } : {}),
 						title: existing.title,
 						locationLabel: existing.locationLabel,
 						...(existing.timestampMs !== undefined ? { timestampMs: existing.timestampMs } : {}),
@@ -916,7 +925,7 @@ export class EvidenceBoardTracker {
 			return resolved;
 		}
 
-		const virtual = parseDatasourceVirtualPath(trimmed, metadata);
+		const virtual = parseDatasourceVirtualPath(trimmed, metadata, this.datasourceContentTypes);
 		if (virtual !== undefined) {
 			if (virtual.isBareScope) return null;
 			const resolved = this.resolveDatasourceCandidate(trimmed, virtual, metadata, explicitTitle);
@@ -964,6 +973,11 @@ export class EvidenceBoardTracker {
 		const ds = virtual.datasourceId;
 		const inst = virtual.instanceId;
 		const ts = extractTimestampMs(metadata);
+		const contentType =
+			pickMetadataString(metadata, ["contentType"]) ??
+			this.datasourceContentTypes?.get(ds) ??
+			this.datasourceContentTypes?.get(ds.toLowerCase());
+		const contentTypeProp = contentType !== undefined ? { contentType } : {};
 		const defaultLocation = `${ds} · ${inst}`;
 
 		const sessionKey = pickMetadataString(metadata, ["sessionKey", "sessionId"]);
@@ -974,6 +988,7 @@ export class EvidenceBoardTracker {
 				id: normalizeEvidenceCandidateId(`ds:${ds}:${inst}:session:${sessionKey}`),
 				source: rawSource,
 				sourceKind: "datasource",
+				...contentTypeProp,
 				title,
 				locationLabel: agent !== undefined ? `${ds} · ${agent}` : defaultLocation,
 				...(ts !== undefined ? { timestampMs: ts } : {}),
@@ -988,6 +1003,7 @@ export class EvidenceBoardTracker {
 				id: normalizeEvidenceCandidateId(`ds:${ds}:${inst}:mail:${mailKey}`),
 				source: rawSource,
 				sourceKind: "datasource",
+				...contentTypeProp,
 				title: trimTitle(subject ?? pickMetadataString(metadata, ["title"]) ?? from ?? defaultLocation),
 				locationLabel: from !== undefined ? `${ds} · ${from}` : defaultLocation,
 				...(ts !== undefined ? { timestampMs: ts } : {}),
@@ -1012,6 +1028,7 @@ export class EvidenceBoardTracker {
 				id: normalizeEvidenceCandidateId(`ds:${ds}:${inst}:channel:${parentKey}`),
 				source: rawSource,
 				sourceKind: "datasource",
+				...contentTypeProp,
 				title,
 				locationLabel: defaultLocation,
 				...(ts !== undefined ? { timestampMs: ts } : {}),
@@ -1025,6 +1042,7 @@ export class EvidenceBoardTracker {
 				id: normalizeEvidenceCandidateId(`ds:${ds}:${inst}:chat:${chatId ?? chatName ?? ""}`),
 				source: rawSource,
 				sourceKind: "datasource",
+				...contentTypeProp,
 				title: trimTitle(chatName ?? pickMetadataString(metadata, ["title"]) ?? defaultLocation),
 				locationLabel: defaultLocation,
 				...(ts !== undefined ? { timestampMs: ts } : {}),
@@ -1037,6 +1055,7 @@ export class EvidenceBoardTracker {
 				id: normalizeEvidenceCandidateId(`ds:${ds}:${inst}:doc:${docKey}`),
 				source: rawSource,
 				sourceKind: "datasource",
+				...contentTypeProp,
 				title: trimTitle(pickMetadataString(metadata, ["title"]) ?? basename(docKey) ?? defaultLocation),
 				locationLabel: defaultLocation,
 				...(ts !== undefined ? { timestampMs: ts } : {}),
@@ -1050,6 +1069,7 @@ export class EvidenceBoardTracker {
 				id: normalizeEvidenceCandidateId(`ds:${ds}:${inst}:hier:${hierarchy}`),
 				source: rawSource,
 				sourceKind: "datasource",
+				...contentTypeProp,
 				title: trimTitle(pickMetadataString(metadata, ["title"]) ?? leaf ?? defaultLocation),
 				locationLabel: defaultLocation,
 				...(ts !== undefined ? { timestampMs: ts } : {}),
@@ -1063,6 +1083,7 @@ export class EvidenceBoardTracker {
 			),
 			source: rawSource,
 			sourceKind: "datasource",
+			...contentTypeProp,
 			title: trimTitle(metaTitle ?? defaultLocation),
 			locationLabel: defaultLocation,
 			...(ts !== undefined ? { timestampMs: ts } : {}),
@@ -1153,6 +1174,9 @@ export class EvidenceBoardTracker {
 			if (resolved.timestampMs !== undefined && existing.timestampMs === undefined) {
 				existing.timestampMs = resolved.timestampMs;
 			}
+			if (resolved.contentType !== undefined && existing.contentType === undefined) {
+				existing.contentType = resolved.contentType;
+			}
 			return existing;
 		}
 		this.sequence += 1;
@@ -1160,6 +1184,7 @@ export class EvidenceBoardTracker {
 			id: resolved.id,
 			source: resolved.source,
 			sourceKind: resolved.sourceKind,
+			...(resolved.contentType !== undefined ? { contentType: resolved.contentType } : {}),
 			title: resolved.title,
 			locationLabel: resolved.locationLabel,
 			score: input.score,
@@ -1230,6 +1255,7 @@ export class EvidenceBoardTracker {
 				id: candidate.id,
 				source: candidate.source,
 				sourceKind: candidate.sourceKind,
+				...(candidate.contentType !== undefined ? { contentType: candidate.contentType } : {}),
 				title: candidate.title,
 				locationLabel: candidate.locationLabel,
 				rank,

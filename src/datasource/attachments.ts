@@ -9,6 +9,8 @@ import type {
 	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
+	DatasourcePreview,
+	DatasourcePreviewOptions,
 	DatasourceSkill,
 	DatasourceSkillDescriptor,
 	DatasourceSkillManifest,
@@ -167,12 +169,16 @@ export class AttachmentRootsSkill implements DatasourceSkill {
 	readonly inner: DatasourceSkill;
 	private readonly roots: readonly DatasourceAttachmentRoot[];
 	readonly grep?: (pattern: string, options?: DatasourceGrepOptions) => Promise<readonly DatasourceGrepHit[]>;
+	readonly preview?: (source: string, options?: DatasourcePreviewOptions) => Promise<DatasourcePreview | null>;
 
 	constructor(skill: DatasourceSkill, roots: readonly DatasourceAttachmentRoot[]) {
 		this.inner = skill;
 		this.roots = roots;
 		if (typeof skill.grep === "function") {
 			this.grep = (pattern, options) => this.inner.grep!(pattern, options);
+		}
+		if (typeof skill.preview === "function") {
+			this.preview = (source, options) => this.inner.preview!(source, options);
 		}
 	}
 

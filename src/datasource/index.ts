@@ -25,6 +25,15 @@ export {
 } from "./connector-skill.ts";
 export { mapDatasourceDiagnostic, mapDatasourceDiagnostics } from "./diagnostics.ts";
 export { type CronParseResult, isDue, parseCronExpr } from "./polling.ts";
+export {
+	extractPreviewChunkId,
+	formatPlatformLabel,
+	openReadOnlySqlite,
+	previewCrawlerArchive,
+	previewMailcrawlArchive,
+	previewWombatArchive,
+	withReadOnlySqlite,
+} from "./preview.ts";
 export { DatasourceSkillRegistry, type RegisteredDatasourceSkill } from "./registry.ts";
 export {
 	buildDatasourceChunkSource,
@@ -212,6 +221,11 @@ export type {
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
 	DatasourceInstance,
+	DatasourcePreview,
+	DatasourcePreviewAttachment,
+	DatasourcePreviewMessage,
+	DatasourcePreviewMessageRole,
+	DatasourcePreviewOptions,
 	DatasourceSkill,
 	DatasourceSkillDescriptor,
 	DatasourceSkillManifest,
