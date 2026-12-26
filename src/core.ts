@@ -15,6 +15,7 @@ import {
 } from "./agent/search-documents.ts";
 import { buildAgentOptions, type CliConfig, type ResolveConfigInput, resolveConfig } from "./cli/config.ts";
 import type { ConvertAndRelateResult, FileeConvertRequest } from "./convert/index.ts";
+import type { DatasourcePreview, DatasourcePreviewOptions } from "./datasource/types.ts";
 import type { LightFindSearchRequest, LightFindSearchResult } from "./lightfind/index.ts";
 import type { MemorySchema } from "./memory/memory.ts";
 import { RetrievalMemory } from "./memory/memory.ts";
@@ -96,6 +97,10 @@ export class AutoRAGLite {
 
 	listDatasources(): DatasourceCatalogEntry[] {
 		return this.agent.listDatasources();
+	}
+
+	previewDatasource(source: string, options?: DatasourcePreviewOptions): Promise<DatasourcePreview | null> {
+		return this.agent.previewDatasource(source, options);
 	}
 
 	searchSelected(
@@ -227,3 +232,10 @@ export {
 	writeConfigObject,
 	writeDefaultConfig,
 } from "./cli/config.ts";
+export type {
+	DatasourcePreview,
+	DatasourcePreviewAttachment,
+	DatasourcePreviewMessage,
+	DatasourcePreviewMessageRole,
+	DatasourcePreviewOptions,
+} from "./datasource/types.ts";

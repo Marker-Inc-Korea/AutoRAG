@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { isSparseOnlyEmbedder } from "../../../minsync/embedder-config.ts";
 import { resolveMinSyncRetrieverPlan } from "../../../minsync/hardware.ts";
 import type { RetrievalMethod } from "../../../retrieval/types.ts";
@@ -10,6 +11,7 @@ import type {
 	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
+	DatasourcePreview,
 	DatasourceSkill,
 	DatasourceSkillDescriptor,
 	DatasourceSkillManifest,
@@ -53,6 +55,7 @@ export class ObsidianSkill implements DatasourceSkill {
 	private readonly tags: readonly string[];
 	private readonly sparseOnly: boolean;
 	private readonly workspaceRoot: string | undefined;
+	private readonly vaultPath: string | undefined;
 	private lastIndexedAt: number | undefined;
 	private lastError: string | undefined;
 
@@ -69,10 +72,11 @@ export class ObsidianSkill implements DatasourceSkill {
 		});
 		this.sparseOnly = isSparseOnlyEmbedder(resolvedMinSync.embedder);
 		this.workspaceRoot = options.workspaceRoot;
+		this.vaultPath = options.vaultPath ?? options.connectorOptions?.vaultPath;
 		this.lastIndexedAt = options.lastIndexedAt;
 		this.vaultIndex = new ObsidianVaultIndex({
 			instanceId: this.instanceId,
-			vaultPath: options.vaultPath ?? options.connectorOptions?.vaultPath,
+			vaultPath: this.vaultPath,
 			workspaceRoot: options.workspaceRoot,
 			...(options.minSync === undefined ? {} : { minSync: options.minSync }),
 		});
@@ -189,6 +193,27 @@ export class ObsidianSkill implements DatasourceSkill {
 			});
 		}
 		return hits;
+	}
+
+	async preview(source: string): Promise<DatasourcePreview | null> {
+		if (this.vaultPath === undefined || this.vaultPath.trim().length === 0) return null;
+		const normalized = source.trim().replaceAll("\\", "/");
+		const prefix = `${obsidianInstanceSource(this.instanceId)}/`;
+		if (!normalized.startsWith(prefix)) return null;
+		const encodedRel = normalized.slice(prefix.length);
+		if (encodedRel.length === 0) return null;
+		const decodedSegments = encodedRel.split("/").map((segment) => {
+			try {
+				return decodeURIComponent(segment);
+			} catch {
+				return segment;
+			}
+		});
+		const vaultRoot = resolve(this.vaultPath);
+		const candidate = resolve(vaultRoot, ...decodedSegments);
+		const rel = relative(vaultRoot, candidate);
+		if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
+		return existsSync(candidate) ? { kind: "file", path: candidate } : null;
 	}
 
 	describeSources(): readonly SourceDescription[] {

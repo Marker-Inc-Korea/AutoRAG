@@ -4,6 +4,8 @@ import type {
 	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
+	DatasourcePreview,
+	DatasourcePreviewOptions,
 	DatasourceSkill,
 	DatasourceSkillDescriptor,
 	DatasourceSkillManifest,
@@ -16,12 +18,16 @@ export class DescribedDatasourceSkill implements DatasourceSkill {
 	private readonly skill: DatasourceSkill;
 	private readonly description: string;
 	readonly grep?: (pattern: string, options?: DatasourceGrepOptions) => Promise<readonly DatasourceGrepHit[]>;
+	readonly preview?: (source: string, options?: DatasourcePreviewOptions) => Promise<DatasourcePreview | null>;
 
 	constructor(skill: DatasourceSkill, description: string) {
 		this.skill = skill;
 		this.description = description;
 		if (typeof skill.grep === "function") {
 			this.grep = (pattern, options) => this.skill.grep!(pattern, options);
+		}
+		if (typeof skill.preview === "function") {
+			this.preview = (source, options) => this.skill.preview!(source, options);
 		}
 	}
 

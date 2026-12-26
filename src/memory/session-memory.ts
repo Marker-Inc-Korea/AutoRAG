@@ -1,5 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { previewWombatArchive } from "../datasource/preview.ts";
 import { WombatClient } from "../datasource/skills/wombat/client.ts";
 import type {
 	WombatSearchHit,
@@ -7,6 +8,7 @@ import type {
 	WombatSessionDetail,
 	WombatSessionTurn,
 } from "../datasource/skills/wombat/types.ts";
+import type { DatasourcePreview, DatasourcePreviewOptions } from "../datasource/types.ts";
 import { FallbackRetrievalMethod } from "../retrieval/fallback.ts";
 import type {
 	RetrievalMethod,
@@ -74,6 +76,7 @@ export interface SessionMemoryService {
 	search(query: string, options?: SessionMemorySearchOptions): Promise<RetrievalResult[]>;
 	grep(pattern: string, options?: SessionMemoryGrepOptions): Promise<RetrievalResult[]>;
 	readSession(selector: string, options?: SessionMemoryReadOptions): Promise<SessionMemoryReadResult>;
+	preview?(source: string, options?: DatasourcePreviewOptions): Promise<DatasourcePreview | null>;
 	createRetrievalMethods(options?: { readonly semanticSearch?: boolean }): readonly RetrievalMethod[];
 }
 
@@ -410,6 +413,13 @@ export function createSessionMemoryService(deps: SessionMemoryServiceDeps): Sess
 		return { ok: true, session: result.data, turns, truncated };
 	};
 
+	const preview = async (source: string, options?: DatasourcePreviewOptions): Promise<DatasourcePreview | null> =>
+		previewWombatArchive(join(deps.dataDir, "catalog.sqlite3"), source, {
+			...options,
+			platform: "past_chats",
+			platformLabel: "Past Chat",
+		});
+
 	const createRetrievalMethods = (options?: { readonly semanticSearch?: boolean }): readonly RetrievalMethod[] => {
 		const semantic = options?.semanticSearch ?? resolveSemantic();
 		const client = makeClient(semantic);
@@ -428,6 +438,7 @@ export function createSessionMemoryService(deps: SessionMemoryServiceDeps): Sess
 		search,
 		grep,
 		readSession,
+		preview,
 		createRetrievalMethods,
 	};
 }

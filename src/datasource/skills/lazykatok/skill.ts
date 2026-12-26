@@ -1,8 +1,13 @@
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { FallbackRetrievalMethod } from "../../../retrieval/fallback.ts";
 import { describeRetrievalError } from "../../../retrieval/skip.ts";
 import type { RetrievalMethod } from "../../../retrieval/types.ts";
 import { connectorSyncTimeoutHint } from "../../connector-timeouts.ts";
+import { previewCrawlerArchive } from "../../preview.ts";
 import { datasourceSourcePath, matchesDatasourceScope } from "../../scope.ts";
+import { CRAWLER_DESCRIPTORS } from "../../sidecar/descriptors.ts";
 import { CrawlerSidecar, type CrawlerSidecarOptions, type SidecarSyncResult } from "../../sidecar/index.ts";
 import { sidecarFirstMethod } from "../../sidecar/methods.ts";
 import { datasourceSearchToolName } from "../../tool-naming.ts";
@@ -13,6 +18,8 @@ import type {
 	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
+	DatasourcePreview,
+	DatasourcePreviewOptions,
 	DatasourceSkill,
 	DatasourceSkillDescriptor,
 	DatasourceSkillManifest,
@@ -44,6 +51,7 @@ export interface LazykatokSkillOptions {
 	readonly channelIds?: readonly string[];
 	readonly channelNames?: readonly string[];
 	readonly sidecar?: CrawlerSidecarOptions;
+	readonly archiveDbPath?: string;
 }
 
 const KAKAO_DATASOURCE_ID = "kakao";
@@ -59,6 +67,7 @@ export class LazykatokSkill implements DatasourceSkill {
 	private readonly pollingIntervalMs: number;
 	private readonly tags: readonly string[];
 	private readonly sidecar: CrawlerSidecar | undefined;
+	private readonly archiveDbPath: string | undefined;
 	private lastIndexedAt: number | undefined;
 
 	constructor(options: LazykatokSkillOptions) {
@@ -69,6 +78,7 @@ export class LazykatokSkill implements DatasourceSkill {
 		this.pollingIntervalMs = options.pollingIntervalMs ?? DEFAULT_POLLING_INTERVAL_MS;
 		this.tags = options.tags ?? DEFAULT_KAKAO_TAGS;
 		this.lastIndexedAt = options.lastIndexedAt;
+		this.archiveDbPath = options.archiveDbPath;
 		this.sidecar =
 			options.sidecar === undefined
 				? undefined
@@ -152,6 +162,22 @@ export class LazykatokSkill implements DatasourceSkill {
 
 	close(): void {
 		this.sidecar?.close();
+	}
+
+	async preview(source: string, options?: DatasourcePreviewOptions): Promise<DatasourcePreview | null> {
+		const candidates = [
+			this.sidecar?.crawlerDbPath,
+			this.archiveDbPath,
+			join(homedir(), "Library", "Application Support", "katok", "archive.sqlite3"),
+			join(homedir(), ".katok", "archive.sqlite3"),
+		].filter((candidate): candidate is string => typeof candidate === "string" && candidate.length > 0);
+		const dbPath = candidates.find((candidate) => existsSync(candidate));
+		if (dbPath === undefined) return null;
+		return previewCrawlerArchive(dbPath, CRAWLER_DESCRIPTORS.kakao, source, {
+			...options,
+			platform: KAKAO_DATASOURCE_ID,
+			fallbackSubtitle: `${KAKAO_DATASOURCE_ID} · ${this.instanceId}`,
+		});
 	}
 
 	async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
@@ -246,6 +272,7 @@ export class LazykatokSkill implements DatasourceSkill {
 					skillType: KAKAO_SKILL_TYPE,
 					instanceId: this.instanceId,
 					tags: this.tags,
+					contentType: "chat",
 				},
 				cliBm25,
 			),
