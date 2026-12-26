@@ -1,5 +1,15 @@
 import type { ConnectorDocument, ConnectorFetchResult, DatasourceConnector } from "../../connector.ts";
-import { asArray, asNumber, asRecord, asString, httpJson, parseEpochMs, resolveToken } from "../../http.ts";
+import {
+	asArray,
+	asNumber,
+	asRecord,
+	asString,
+	type HttpJsonResult,
+	type HttpRequestOptions,
+	httpJson,
+	parseEpochMs,
+	resolveToken,
+} from "../../http.ts";
 
 export interface GitHubConnectorOptions {
 	readonly baseUrl?: string;
@@ -10,6 +20,15 @@ export interface GitHubConnectorOptions {
 	readonly fetchImpl?: typeof fetch;
 	readonly maxPages?: number;
 	readonly maxDocuments?: number;
+}
+
+type HttpFailure = Extract<HttpJsonResult, { ok: false }>;
+
+interface CommentedRepo {
+	readonly label: string;
+	readonly url: string;
+	readonly documentIndexes: ReadonlyMap<number, number>;
+	readonly oldestCreatedAt: number;
 }
 
 const DEFAULT_BASE_URL = "https://api.github.com";
@@ -45,6 +64,7 @@ export class GitHubConnector implements DatasourceConnector {
 
 		const documents: ConnectorDocument[] = [];
 		const warnings: string[] = [];
+		const commentedRepos: CommentedRepo[] = [];
 		for (const repo of repos) {
 			if (documents.length >= maxDocuments) break;
 			const [owner, name] = repo.split("/", 2);
@@ -52,6 +72,8 @@ export class GitHubConnector implements DatasourceConnector {
 				warnings.push(`repository entry ${repos.indexOf(repo) + 1} is not owner/repo`);
 				continue;
 			}
+			const documentIndexes = new Map<number, number>();
+			let oldestCreatedAt = Number.POSITIVE_INFINITY;
 			for (let page = 1; page <= maxPages && documents.length < maxDocuments; page += 1) {
 				const url = `${baseUrl}/repos/${owner}/${name}/issues?state=all&per_page=100&page=${page}`;
 				const result = await httpJson(url, request);
@@ -76,6 +98,10 @@ export class GitHubConnector implements DatasourceConnector {
 					const labels = asArray(item.labels)
 						.map((label) => asString(asRecord(label)?.name))
 						.filter((label): label is string => label !== undefined);
+					if ((asNumber(item.comments) ?? 0) > 0) {
+						documentIndexes.set(number, documents.length);
+						oldestCreatedAt = Math.min(oldestCreatedAt, parseEpochMs(item.created_at) ?? 0);
+					}
 					documents.push({
 						docId: `${owner}-${name}-${number}`,
 						hierarchy: [owner, name, isPull ? "pulls" : "issues"],
@@ -92,8 +118,85 @@ export class GitHubConnector implements DatasourceConnector {
 				}
 				if (items.length < 100) break;
 			}
+			if (documentIndexes.size > 0) {
+				commentedRepos.push({
+					label: `${owner}-${name}`,
+					url: `${baseUrl}/repos/${owner}/${name}`,
+					documentIndexes,
+					oldestCreatedAt,
+				});
+			}
+		}
+
+		let rejected: HttpFailure | undefined;
+		for (const repo of commentedRepos) {
+			const threads = new Map<number, string[]>();
+			const failure = rejected ?? (await fetchCommentThreads(repo, threads, maxPages, request));
+			if (failure !== undefined) {
+				warnings.push(`repo ${repo.label} comments fetch failed: ${failure.message}`);
+				if (failure.reason === "auth" || failure.reason === "rate-limited" || failure.reason === "permission") {
+					rejected = failure;
+				}
+			}
+			for (const [number, index] of repo.documentIndexes) {
+				const thread = threads.get(number);
+				const document = documents[index];
+				if (thread === undefined || document === undefined) continue;
+				documents[index] = {
+					...document,
+					content: `${document.content}\n\n## Comments\n\n${thread.reverse().join("\n\n")}`,
+				};
+			}
 		}
 
 		return { ok: true, documents, ...(warnings.length > 0 ? { warnings } : {}) };
 	}
+}
+
+async function fetchCommentThreads(
+	repo: CommentedRepo,
+	threads: Map<number, string[]>,
+	maxPages: number,
+	request: HttpRequestOptions,
+): Promise<HttpFailure | undefined> {
+	const since = encodeURIComponent(new Date(repo.oldestCreatedAt).toISOString());
+	const seen = new Set<number>();
+	for (let page = 1; page <= maxPages; page += 1) {
+		const url = `${repo.url}/issues/comments?sort=created&direction=desc&per_page=100&page=${page}&since=${since}`;
+		const result = await httpJson(url, request);
+		if (!result.ok) return result;
+		const items = asArray(result.json);
+		for (const raw of items) {
+			const comment = asRecord(raw);
+			const id = asNumber(comment?.id);
+			const number = commentIssueNumber(comment);
+			const text = formatComment(comment);
+			if (id === undefined || number === undefined || text === undefined || seen.has(id)) continue;
+			seen.add(id);
+			const thread = threads.get(number);
+			if (thread === undefined) threads.set(number, [text]);
+			else thread.push(text);
+		}
+		if (items.length < 100) break;
+	}
+	return undefined;
+}
+
+function commentIssueNumber(comment: Record<string, unknown> | undefined): number | undefined {
+	const match = /\/issues\/(\d+)$/.exec(asString(comment?.issue_url) ?? "");
+	return match?.[1] === undefined ? undefined : Number(match[1]);
+}
+
+function formatComment(comment: Record<string, unknown> | undefined): string | undefined {
+	const body = asString(comment?.body)?.trim() ?? "";
+	if (body.length === 0) return undefined;
+	const author = asString(asRecord(comment?.user)?.login) ?? "unknown";
+	const createdOn = asString(comment?.created_at)?.slice(0, 10);
+	const link = asString(comment?.html_url);
+	const heading = [
+		`@${author} commented`,
+		...(createdOn !== undefined ? [`on ${createdOn}`] : []),
+		...(link !== undefined ? [`(${link})`] : []),
+	].join(" ");
+	return `${heading}:\n${body}`;
 }
