@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { loadMirrorIndex } from "../../src/mirror/index-store.ts";
 
 const CLI_ENTRY = resolve(import.meta.dirname, "../../dist/cli/index.js");
+const LIVE = process.env.AUTORAG_LIVE_E2E === "1" && existsSync(CLI_ENTRY);
 const temps: string[] = [];
 
 afterEach(() => {
@@ -46,7 +47,7 @@ function liveEnv(homeDir: string): NodeJS.ProcessEnv {
 	};
 }
 
-describe("live E2E: MinSync mirror hardlink deduplication", () => {
+describe.skipIf(!LIVE)("live E2E: MinSync mirror hardlink deduplication", () => {
 	it("re-hardlinks detached minsync/files copies on refresh with identical retrieval results", () => {
 		if (process.platform === "win32") return;
 		const root = mkdtempSync(join(tmpdir(), "autorag-e2e-hardlink-"));
