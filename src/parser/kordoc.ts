@@ -28,6 +28,7 @@ export type KordocOcrProvider = (
 ) => Promise<string>;
 
 export interface KordocWarning {
+	readonly page?: number;
 	readonly code?: string;
 	readonly message: string;
 }
@@ -97,6 +98,7 @@ const defaultParse: KordocParseFn = async (bytes, options) => {
 		images: false,
 		ocr: options.ocr ?? false,
 		hancomFallback: false,
+		reflowPages: false,
 	});
 	if (result.success) {
 		return {
@@ -114,7 +116,7 @@ const defaultParse: KordocParseFn = async (bytes, options) => {
 
 export class KordocParser extends Parser {
 	readonly name = "kordoc";
-	readonly version = `${KORDOC_VERSION}+pages3`;
+	readonly version = `${KORDOC_VERSION}+pages4`;
 	readonly extensions: readonly string[];
 
 	readonly #parse: KordocParseFn;
@@ -165,9 +167,6 @@ export class KordocParser extends Parser {
 
 const PAGE_MODES: ReadonlySet<string> = new Set<PageMode>(["layout", "section"]);
 const HANCOM_LAYOUT_FORMATS: ReadonlySet<string> = new Set(["hwp", "hwpx", "hml", "hwpml"]);
-// HWP/HWPX cells store cell-relative vertical offsets (0) unless a single cell splits across a page break,
-// so kordoc does not observe row-boundary page breaks inside overflowing tables. Two-line wrapped A4 tables
-// fit ~23 rows per page in Hancom Office 2020; >25 rows is a conservative upper bound to avoid false page stamps.
 const MAX_VERIFIED_HANCOM_TABLE_ROWS = 25;
 
 interface MarkdownTableSpan {
@@ -217,9 +216,21 @@ function findMarkdownTables(markdown: string): MarkdownTableSpan[] {
 	return tables;
 }
 
+function uncertainHancomPage(result: KordocParseSuccess): number | undefined {
+	if (result.fileType !== "hwp" && result.fileType !== "hwpx") return undefined;
+	let first: number | undefined;
+	for (const { code, page } of result.warnings ?? []) {
+		if (code === "PAGE_BOUNDARY_APPROXIMATE" && page !== undefined && Number.isSafeInteger(page) && page > 0) {
+			first = Math.min(first ?? page, page);
+		}
+	}
+	return first;
+}
+
 function sanitizeHancomLayoutPages(
 	pages: readonly KordocPageMarkdown[],
 	pageCount: number | undefined,
+	uncertainFrom: number | undefined,
 ): KordocPageMarkdown[] {
 	const sanitized: KordocPageMarkdown[] = [];
 	for (const [index, page] of pages.entries()) {
@@ -228,6 +239,15 @@ function sanitizeHancomLayoutPages(
 				? (pages[index + 1]?.pageNumber ?? page.pageNumber + 1)
 				: Math.max(pageCount ?? page.pageNumber, page.pageNumber) + 1;
 		const tables = findMarkdownTables(page.markdown);
+		if (uncertainFrom !== undefined && page.pageNumber >= uncertainFrom) {
+			if (page.pageNumber === uncertainFrom && tables.length > 0) {
+				sanitized.push({
+					pageNumber: page.pageNumber,
+					markdown: page.markdown.split("\n").slice(0, tables[0].startLine).join("\n"),
+				});
+			}
+			break;
+		}
 		if (tables.length === 0) {
 			sanitized.push(page);
 			continue;
@@ -265,7 +285,7 @@ function kordocPages(result: KordocParseSuccess): ParseOutput["pages"] {
 	if (result.pages === undefined || mode === undefined || !PAGE_MODES.has(mode)) return undefined;
 	const rawPages =
 		mode === "layout" && result.fileType !== undefined && HANCOM_LAYOUT_FORMATS.has(result.fileType)
-			? sanitizeHancomLayoutPages(result.pages, result.metadata?.pageCount)
+			? sanitizeHancomLayoutPages(result.pages, result.metadata?.pageCount, uncertainHancomPage(result))
 			: result.pages;
 	return alignPages(
 		result.markdown.normalize("NFC"),
