@@ -1,10 +1,9 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { parse as kordocParse } from "kordoc";
 import { ParseError } from "./errors.ts";
-import { alignPages, isGfmTableHeader, isGfmTableRow, type PageMode } from "./pages.ts";
-import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
+import { alignPages, isGfmTableHeader, isGfmTableRow, type PageMode, type ParsedPages } from "./pages.ts";
+import { type OutlineEntry, type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
 function installedKordocVersion(): string {
 	try {
@@ -39,11 +38,18 @@ export interface KordocPageMarkdown {
 	readonly markdown: string;
 }
 
+export interface KordocOutlineItem {
+	readonly level: number;
+	readonly text: string;
+	readonly pageNumber?: number;
+}
+
 export interface KordocParseSuccess {
 	readonly success: true;
 	readonly fileType?: string;
 	readonly markdown: string;
 	readonly pages?: readonly KordocPageMarkdown[];
+	readonly outline?: readonly KordocOutlineItem[];
 	readonly metadata?: { readonly pageCount?: number; readonly pageMode?: string };
 	readonly warnings?: readonly KordocWarning[];
 }
@@ -77,7 +83,16 @@ function toKordocInput(bytes: Uint8Array): Buffer {
 	return Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
+type KordocModule = typeof import("kordoc");
+let kordocPromise: Promise<KordocModule> | undefined;
+
+function loadKordoc(): Promise<KordocModule> {
+	kordocPromise ??= import("kordoc");
+	return kordocPromise;
+}
+
 const defaultParse: KordocParseFn = async (bytes, options) => {
+	const { parse: kordocParse } = await loadKordoc();
 	const result = await kordocParse(toKordocInput(bytes), {
 		plain: true,
 		images: false,
@@ -91,6 +106,7 @@ const defaultParse: KordocParseFn = async (bytes, options) => {
 			markdown: result.markdown,
 			warnings: result.warnings,
 			...(result.pages === undefined ? {} : { pages: result.pages }),
+			...(result.outline === undefined ? {} : { outline: result.outline }),
 			metadata: { pageCount: result.metadata?.pageCount, pageMode: result.metadata?.pageMode },
 		};
 	}
@@ -137,10 +153,12 @@ export class KordocParser extends Parser {
 		}));
 
 		const pages = kordocPages(result);
+		const outline = kordocOutline(result, pages);
 		return {
 			markdown: result.markdown,
 			metadata: { parser: this.name, format: result.fileType ?? "unknown" },
 			...(pages === undefined ? {} : { pages }),
+			...(outline === undefined ? {} : { outline }),
 			...(diagnostics.length > 0 ? { diagnostics } : {}),
 		};
 	}
@@ -274,4 +292,30 @@ function kordocPages(result: KordocParseSuccess): ParseOutput["pages"] {
 		mode as PageMode,
 		result.metadata?.pageCount,
 	);
+}
+
+function kordocOutline(
+	result: KordocParseSuccess,
+	pages: ParsedPages | undefined,
+): readonly OutlineEntry[] | undefined {
+	if (!Array.isArray(result.outline) || result.outline.length === 0) return undefined;
+	const lineByPage = new Map<number, number>();
+	for (const span of pages?.spans ?? []) lineByPage.set(span.page, span.lineStart);
+	const entries: OutlineEntry[] = [];
+	for (const item of result.outline) {
+		const text = item.text.normalize("NFC").trim();
+		if (text.length === 0 || !Number.isInteger(item.level) || item.level < 1) continue;
+		const pageNumber =
+			typeof item.pageNumber === "number" && Number.isInteger(item.pageNumber) && item.pageNumber > 0
+				? item.pageNumber
+				: undefined;
+		const lineStart = pageNumber !== undefined ? lineByPage.get(pageNumber) : undefined;
+		entries.push({
+			level: Math.min(6, item.level),
+			text,
+			...(pageNumber !== undefined ? { pageNumber } : {}),
+			...(lineStart !== undefined ? { lineStart } : {}),
+		});
+	}
+	return entries.length > 0 ? entries : undefined;
 }

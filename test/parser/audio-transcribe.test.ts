@@ -15,6 +15,7 @@ import {
 	createHttpAudioTranscriber,
 	createLocalInlAudioTranscriber,
 	DEFAULT_AUDIO_TRANSCRIPTION_MODEL,
+	DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC,
 	DEFAULT_LOCAL_AUDIO_CONCURRENCY,
 	DEFAULT_LOCAL_AUDIO_MAX_CHUNK_SEC,
 	DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
@@ -85,7 +86,7 @@ describe("audio VAD silence parsing", () => {
 });
 
 describe("HTTP audio transcriber", () => {
-	it("posts multipart FormData with qwen/qwen3-asr-1.7b default and ZDR when requested", async () => {
+	it("posts multipart FormData with google/stt-v2-standard default and ZDR when requested", async () => {
 		const fetchMock = vi.fn(
 			async () =>
 				new Response(JSON.stringify({ text: "hello from qwen", usage: { seconds: 2.5 } }), { status: 200 }),
@@ -125,11 +126,11 @@ describe("HTTP audio transcriber", () => {
 });
 
 describe("audioParse config normalization", () => {
-	it("defaults model to qwen/qwen3-asr-1.7b, VAD on, and includeVideo on", () => {
+	it("defaults model to google/stt-v2-standard, VAD on, and includeVideo on", () => {
 		expect(normalizeAudioParseConfig(false)).toBe(false);
 		expect(normalizeAudioParseConfig({})).toEqual({
 			enabled: true,
-			model: "qwen/qwen3-asr-1.7b",
+			model: "google/stt-v2-standard",
 			includeVideo: true,
 			vad: { enabled: true },
 		});
@@ -140,10 +141,31 @@ describe("audioParse config normalization", () => {
 		expect(() => normalizeAudioParseConfig("yes")).toThrow(/audioParse/);
 	});
 
+	it("caps VAD maxChunkSec to 55s for google/stt-v2-standard to stay under Google's 60s synchronous limit", () => {
+		const defaultGoogle = resolveAudioParserOptions({
+			audioParse: { provider: "dazzi", apiKeyEnv: "DAZZI_KEY" },
+			env: { DAZZI_KEY: "dz_test" },
+		});
+		expect(defaultGoogle?.model).toBe("google/stt-v2-standard");
+		expect(defaultGoogle?.vad?.maxChunkSec).toBe(DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC);
+
+		const oversizedGoogle = resolveAudioParserOptions({
+			audioParse: { provider: "dazzi", apiKeyEnv: "DAZZI_KEY", vad: { maxChunkSec: 180 } },
+			env: { DAZZI_KEY: "dz_test" },
+		});
+		expect(oversizedGoogle?.vad?.maxChunkSec).toBe(DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC);
+
+		const shortGoogle = resolveAudioParserOptions({
+			audioParse: { provider: "dazzi", apiKeyEnv: "DAZZI_KEY", vad: { maxChunkSec: 30 } },
+			env: { DAZZI_KEY: "dz_test" },
+		});
+		expect(shortGoogle?.vad?.maxChunkSec).toBe(30);
+	});
+
 	it("recognizes multi-provider audio models via curated specs and shared discovery rules", () => {
 		expect(audioTranscriptionModelsFor("dazzi").map((m) => m.id)).toEqual([
-			"qwen/qwen3-asr-1.7b",
 			"google/stt-v2-standard",
+			"qwen/qwen3-asr-1.7b",
 		]);
 		expect(audioTranscriptionModelsFor("openrouter").map((m) => m.id)).toContain("nvidia/nemotron-3.5-transcribe");
 		expect(audioTranscriptionModelsFor("openai").map((m) => m.id)).toContain("gpt-4o-mini-transcribe");

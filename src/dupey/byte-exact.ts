@@ -77,7 +77,10 @@ export async function findByteExactDuplicates(
 	candidates: readonly ByteExactCandidate[],
 ): Promise<ByteExactDedupResult> {
 	const bySize = new Map<number, ByteExactCandidate[]>();
+	const seenPaths = new Set<string>();
 	for (const candidate of candidates) {
+		if (seenPaths.has(candidate.sourcePath)) continue;
+		seenPaths.add(candidate.sourcePath);
 		const group = bySize.get(candidate.sizeBytes);
 		if (group === undefined) bySize.set(candidate.sizeBytes, [candidate]);
 		else group.push(candidate);

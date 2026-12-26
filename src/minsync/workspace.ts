@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import {
+	closeSync,
 	copyFileSync,
 	existsSync,
 	linkSync,
 	lstatSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	readFileSync,
+	readSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -129,12 +132,9 @@ export function syncMinSyncWorkspace(
 				stagingFailed.push(entry.virtualPath);
 				continue;
 			}
-			if (!unchanged) {
+			if (!unchanged || isDetachedSameDeviceCopy(entry.parsedOutputPath, entry.minSyncPath)) {
 				try {
-					if (!filesHaveIdenticalBytes(entry.parsedOutputPath, entry.minSyncPath)) {
-						ensureManagedDirectory(filesRoot, dirname(entry.minSyncPath));
-						linkOrCopyFileAtomically(entry.parsedOutputPath, entry.minSyncPath);
-					}
+					syncStagedFile(filesRoot, entry.parsedOutputPath, entry.minSyncPath, unchanged);
 				} catch (error) {
 					if (!isPerDocumentStagingError(error)) throw error;
 					stagingFailed.push(entry.virtualPath);
@@ -146,6 +146,7 @@ export function syncMinSyncWorkspace(
 		}
 
 		let visualStaged = false;
+		let syncedVisualStamp = visualStamp;
 		if (visualStamp !== undefined) {
 			const visualMinSyncPath = minSyncVisualDocumentPath(workspacePath, entry.virtualPath);
 			try {
@@ -153,12 +154,8 @@ export function syncMinSyncWorkspace(
 					previousEntry?.visualOutputPath === visualOutputPath &&
 					previousEntry.visualStamp === visualStamp &&
 					isRegularFile(visualMinSyncPath);
-				if (!visualUnchanged) {
-					if (!filesHaveIdenticalBytes(visualOutputPath, visualMinSyncPath)) {
-						ensureManagedDirectory(filesRoot, dirname(visualMinSyncPath));
-						linkOrCopyFileAtomically(visualOutputPath, visualMinSyncPath);
-					}
-				}
+				syncStagedFile(filesRoot, visualOutputPath, visualMinSyncPath, visualUnchanged);
+				syncedVisualStamp = fileStamp(visualOutputPath) ?? visualStamp;
 				stagedEntries.push({
 					virtualPath: entry.virtualPath,
 					sourcePath: entry.sourcePath,
@@ -183,11 +180,7 @@ export function syncMinSyncWorkspace(
 					previousEntry?.imageSourcePath === entry.sourcePath &&
 					previousEntry.imageStamp === imageStamp &&
 					isRegularFile(imageMinSyncPath);
-				if (!imageUnchanged) {
-					ensureManagedDirectory(filesRoot, dirname(imageMinSyncPath));
-					if (isMedia) linkOrCopyFileAtomically(entry.sourcePath, imageMinSyncPath);
-					else copyFileAtomically(entry.sourcePath, imageMinSyncPath);
-				}
+				syncStagedFile(filesRoot, entry.sourcePath, imageMinSyncPath, imageUnchanged, false);
 				stagedEntries.push({
 					virtualPath: entry.virtualPath,
 					sourcePath: entry.sourcePath,
@@ -207,7 +200,9 @@ export function syncMinSyncWorkspace(
 		currentState[entry.virtualPath] = {
 			outputPath: mirrorEntry.outputPath,
 			updatedAt: mirrorEntry.updatedAt,
-			...(visualStaged && visualStamp !== undefined ? { visualOutputPath, visualStamp } : {}),
+			...(visualStaged && syncedVisualStamp !== undefined
+				? { visualOutputPath, visualStamp: syncedVisualStamp }
+				: {}),
 			...(imageStaged && imageStamp !== undefined ? { imageSourcePath: entry.sourcePath, imageStamp } : {}),
 		};
 	}
@@ -277,17 +272,49 @@ function ensureManagedDirectory(filesRoot: string, directory: string): void {
 	}
 }
 
-function copyFileAtomically(source: string, destination: string): void {
-	const temporaryPath = join(dirname(destination), `.${randomUUID()}.tmp`);
-	try {
-		copyFileSync(source, temporaryPath);
-		renameWithRetry(temporaryPath, destination);
-	} catch (error) {
-		try {
-			rmSync(temporaryPath, { force: true });
-		} catch {}
-		throw error;
+function syncStagedFile(
+	filesRoot: string,
+	sourcePath: string,
+	targetPath: string,
+	unchanged: boolean,
+	coalesceIntoTarget = true,
+): void {
+	if (unchanged) {
+		if (isDetachedSameDeviceCopy(sourcePath, targetPath) && filesHaveIdenticalBytes(sourcePath, targetPath)) {
+			if (coalesceIntoTarget) {
+				linkOrCopyFileAtomically(targetPath, sourcePath);
+			} else {
+				linkOrCopyFileAtomically(sourcePath, targetPath);
+			}
+		}
+		return;
 	}
+	if (!filesHaveIdenticalBytes(sourcePath, targetPath)) {
+		ensureManagedDirectory(filesRoot, dirname(targetPath));
+		linkOrCopyFileAtomically(sourcePath, targetPath);
+		return;
+	}
+	if (isDetachedSameDeviceCopy(sourcePath, targetPath)) {
+		if (coalesceIntoTarget) {
+			linkOrCopyFileAtomically(targetPath, sourcePath);
+		} else {
+			ensureManagedDirectory(filesRoot, dirname(targetPath));
+			linkOrCopyFileAtomically(sourcePath, targetPath);
+		}
+	}
+}
+
+function isDetachedSameDeviceCopy(sourcePath: string, targetPath: string): boolean {
+	const targetStat = lstatSync(targetPath, { throwIfNoEntry: false });
+	if (targetStat?.isFile() !== true) return false;
+	const sourceStat = lstatSync(sourcePath, { throwIfNoEntry: false });
+	if (sourceStat?.isFile() !== true) return false;
+	return (
+		sourceStat.dev === targetStat.dev &&
+		sourceStat.ino !== 0 &&
+		targetStat.ino !== 0 &&
+		sourceStat.ino !== targetStat.ino
+	);
 }
 
 export function linkOrCopyFileAtomically(
@@ -321,13 +348,36 @@ function isRegularFile(path: string): boolean {
 	return lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
 }
 
+const COMPARE_CHUNK_BYTES = 64 * 1024;
+
 function filesHaveIdenticalBytes(sourcePath: string, targetPath: string): boolean {
 	const targetStat = lstatSync(targetPath, { throwIfNoEntry: false });
 	if (targetStat?.isFile() !== true) return false;
 	const sourceStat = lstatSync(sourcePath, { throwIfNoEntry: false });
 	if (sourceStat?.isFile() !== true || sourceStat.size !== targetStat.size) return false;
 	if (sourceStat.dev === targetStat.dev && sourceStat.ino === targetStat.ino && sourceStat.ino !== 0) return true;
-	return readFileSync(sourcePath).equals(readFileSync(targetPath));
+	if (sourceStat.size === 0) return true;
+	const chunkSize = Math.min(COMPARE_CHUNK_BYTES, sourceStat.size);
+	const sourceBuf = Buffer.allocUnsafe(chunkSize);
+	const targetBuf = Buffer.allocUnsafe(chunkSize);
+	const sourceFd = openSync(sourcePath, "r");
+	let targetFd: number | undefined;
+	try {
+		targetFd = openSync(targetPath, "r");
+		let offset = 0;
+		while (offset < sourceStat.size) {
+			const toRead = Math.min(chunkSize, sourceStat.size - offset);
+			const sourceRead = readSync(sourceFd, sourceBuf, 0, toRead, offset);
+			const targetRead = readSync(targetFd, targetBuf, 0, toRead, offset);
+			if (sourceRead !== targetRead || sourceRead === 0) return false;
+			if (!sourceBuf.subarray(0, sourceRead).equals(targetBuf.subarray(0, targetRead))) return false;
+			offset += sourceRead;
+		}
+		return true;
+	} finally {
+		closeSync(sourceFd);
+		if (targetFd !== undefined) closeSync(targetFd);
+	}
 }
 
 function removeUnexpectedStagedFiles(directory: string, desiredPaths: ReadonlySet<string>): void {

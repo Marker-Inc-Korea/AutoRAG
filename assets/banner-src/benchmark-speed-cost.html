@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px;
+    height: 410px;
+    overflow: hidden;
+    background: #0B0C0C;
+    font-family: "Pretendard", "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: #FFFFFF;
+  }
+  .canvas {
+    position: relative;
+    width: 1280px;
+    height: 410px;
+    padding: 44px 64px 40px;
+    overflow: hidden;
+    background: #0B0C0C;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .glow-tl {
+    position: absolute;
+    width: 580px;
+    height: 360px;
+    left: -130px;
+    top: -150px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(243, 235, 113, 0.13) 0%, rgba(243, 235, 113, 0) 70%);
+    pointer-events: none;
+  }
+  .bg-svg {
+    position: absolute;
+    inset: 0;
+    width: 1280px;
+    height: 410px;
+    pointer-events: none;
+  }
+  .headline {
+    position: relative;
+    z-index: 2;
+    font-size: 34px;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    color: #C9CBCD;
+  }
+  .headline em {
+    font-style: normal;
+    font-weight: 600;
+    color: #F3EB71;
+  }
+  .cols {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 80px;
+    margin-top: 28px;
+  }
+  .col-title {
+    font-size: 17px;
+    font-weight: 500;
+    color: #8F959C;
+    margin-bottom: 18px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .col-title span {
+    font-size: 14px;
+    color: #6B7178;
+  }
+  .bars {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  .item {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .item-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .name {
+    font-size: 20px;
+    font-weight: 500;
+    color: #A7ABB0;
+  }
+  .item.hero .name {
+    font-weight: 600;
+    color: #FFFFFF;
+  }
+  .num {
+    font-size: 32px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    color: #9FA4AA;
+    font-variant-numeric: tabular-nums;
+  }
+  .item.hero .num {
+    color: #F3EB71;
+  }
+  .track {
+    width: 100%;
+    height: 16px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    overflow: hidden;
+  }
+  .fill {
+    height: 100%;
+    border-radius: 999px;
+    background: #676D75;
+  }
+  .item.hero .fill {
+    background: linear-gradient(90deg, #E2D856 0%, #F3EB71 70%, #FFF9A6 100%);
+    box-shadow: 0 0 18px rgba(243, 235, 113, 0.30);
+  }
+  .foot {
+    position: relative;
+    z-index: 2;
+    margin-top: 26px;
+    padding-top: 18px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    justify-content: space-between;
+    font-size: 16px;
+    color: #8F959C;
+  }
+  .foot strong {
+    color: #E5E7EB;
+    font-weight: 600;
+  }
+  .foot em {
+    font-style: normal;
+    color: #F3EB71;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <div class="glow-tl"></div>
+  <svg class="bg-svg" viewBox="0 0 1280 410" fill="none">
+    <defs>
+      <radialGradient id="scYellow" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#F3EB71" stop-opacity="0.05" />
+        <stop offset="70%" stop-color="#F3EB71" stop-opacity="0.22" />
+        <stop offset="100%" stop-color="#F3EB71" stop-opacity="0.34" />
+      </radialGradient>
+    </defs>
+    <g opacity="0.26" transform="translate(1185 350) rotate(-25)">
+      <ellipse cx="0" cy="0" rx="140" ry="30" fill="url(#scYellow)" stroke="rgba(243,235,113,0.45)" stroke-width="1" />
+      <circle cx="0" cy="0" r="3" fill="#FFFFFF" />
+    </g>
+    <path d="M 960 365 Q 1080 315 1170 345" stroke="rgba(255,255,255,0.18)" stroke-width="1.1" stroke-dasharray="5 6" />
+  </svg>
+
+  <div class="headline"><em>3.6× faster</em> and <em>2.2× cheaper</em> than Claude Code</div>
+
+  <div class="cols">
+    <div>
+      <div class="col-title">Median Latency (P50) <span>lower is better</span></div>
+      <div class="bars">
+        <div class="item hero">
+          <div class="item-top"><span class="name">AutoRAG</span><span class="num">18.8s</span></div>
+          <div class="track"><div class="fill" style="width: 28%;"></div></div>
+        </div>
+        <div class="item">
+          <div class="item-top"><span class="name">Claude Code</span><span class="num">67.2s</span></div>
+          <div class="track"><div class="fill" style="width: 100%;"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="col-title">Total Cost <span>lower is better</span></div>
+      <div class="bars">
+        <div class="item hero">
+          <div class="item-top"><span class="name">AutoRAG</span><span class="num">$1.36</span></div>
+          <div class="track"><div class="fill" style="width: 44.7%;"></div></div>
+        </div>
+        <div class="item">
+          <div class="item-top"><span class="name">Claude Code</span><span class="num">$3.04</span></div>
+          <div class="track"><div class="fill" style="width: 100%;"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span>Tail Latency (P90): <em>71s</em> vs <strong>7.4m</strong> (6.2× faster)</span>
+    <span>Same LLM (<strong>qwen4-35b</strong>) · Local indexing <em>$0</em></span>
+  </div>
+</div>
+</body>
+</html>

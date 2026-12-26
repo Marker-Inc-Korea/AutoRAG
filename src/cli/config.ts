@@ -12,6 +12,7 @@ import {
 	type ImageGenerationQuality,
 } from "../agent/image-generation-tool.ts";
 import { type IndexSchedule, validateIndexSchedule } from "../agent/index-schedule.ts";
+import type { IndexingScope } from "../agent/indexing-tool.ts";
 import type { JevToolOptions } from "../agent/jev-extension.ts";
 import {
 	type LoadLocalAutoRAGModelOptions,
@@ -27,6 +28,11 @@ import {
 import type { DecompositionModel } from "../agent/query-decomposition.ts";
 import type { SearchDocumentDiagnostic } from "../agent/search-documents.ts";
 import { SLLM_BACKEND, type SllmDecisionModel } from "../agent/sllm-decision.ts";
+import {
+	applyWombatConnectionToDatasources,
+	readWombatConnectionsFromDatasources,
+	type WombatConnectionSnapshot,
+} from "../agent/wombat-tool.ts";
 import { refreshDazziCatalog } from "../cloud/catalog-refresh.ts";
 import {
 	DAZZI_INPUT_LIMITS,
@@ -45,6 +51,7 @@ import { wombatMirrorDir } from "../datasource/skills/wombat/index.ts";
 import { createEmbedderFromConfig } from "../embedding/index.ts";
 import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts";
 import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
+import type { HtMemConfig, HtMemDevice } from "../htmem/types.ts";
 import { LanguageError, type LanguageTag, normalizeLanguages } from "../language.ts";
 import type { LtrSettings } from "../ltr/manager.ts";
 import { type MessagingConfig, MessagingConfigError, normalizeMessagingConfig } from "../messaging/index.ts";
@@ -70,6 +77,7 @@ import {
 } from "../providers/index.ts";
 import { MAX_FUSION_DEPTH, MAX_PER_RECORD, type RecordCutOptions } from "../retrieval/record-cut.ts";
 import {
+	DECISION_RERANK_PROVIDER,
 	DEFAULT_RERANK_PROVIDER,
 	DEFAULT_RERANK_TOP_N,
 	defaultRerankApiKeyEnv,
@@ -89,7 +97,16 @@ import {
 
 export const DEFAULT_CONFIG_FILENAME = "config.json";
 export const LEGACY_CONFIG_FILENAME = "autorag.config.json";
-export { AUTORAG_HOME_ENV, resolveAutoRAGHome } from "../config/home.ts";
+export {
+	AUTORAG_HOME_ENV,
+	AUTORAG_HOME_POINTER_FILENAME,
+	autoRAGHomePointerPath,
+	defaultAutoRAGHome,
+	readAutoRAGHomePointer,
+	resolveAutoRAGHome,
+	rewriteRelocatedConfigPaths,
+	writeAutoRAGHomePointer,
+} from "../config/home.ts";
 
 const CONFIG_LOCK_RETRY_MS = 10;
 const CONFIG_LOCK_TIMEOUT_MS = 10_000;
@@ -399,6 +416,7 @@ export interface CliConfig {
 	 * its holdout gate). `autoTrain` lets the agent retrain on its own once the log has grown.
 	 */
 	ltr?: LtrConfig;
+	htmem?: HtMemConfig;
 	/** Filee command line behind the `convert_files` tool. `enabled: false` removes the conversion tools. */
 	filee?: {
 		enabled?: boolean;
@@ -1400,6 +1418,7 @@ export function resolveConfig(input: ResolveConfigInput): CliConfig {
 		config.rankingLog = file.rankingLog;
 	}
 	if (file.ltr !== undefined) config.ltr = normalizeLtrConfig(file.ltr, "ltr");
+	if (file.htmem !== undefined) config.htmem = normalizeHtMemConfig(file.htmem, "htmem");
 	if (file.datasources !== undefined) {
 		if (typeof file.datasources !== "object" || file.datasources === null || Array.isArray(file.datasources)) {
 			throw new ConfigError("Config field 'datasources' must be an object mapping skill names to their config");
@@ -1708,6 +1727,69 @@ export function normalizeLtrConfig(raw: unknown, path: string): LtrConfig {
 	return out;
 }
 
+const HTMEM_ALLOWLIST: Readonly<Record<string, true>> = {
+	enabled: true,
+	bundlePath: true,
+	binaryPath: true,
+	pythonPath: true,
+	device: true,
+	topK: true,
+	beams: true,
+	pureDocMix: true,
+};
+const HTMEM_DEVICES = new Set<HtMemDevice>(["auto", "cpu", "metal", "cuda"]);
+const HTMEM_BEAMS_PATTERN = /^\d+(,\d+)*$/u;
+
+export function normalizeHtMemConfig(raw: unknown, path: string): HtMemConfig {
+	const record = plainRecord(raw, path, HTMEM_ALLOWLIST);
+	const out: HtMemConfig = {};
+	if (record.enabled !== undefined) {
+		if (typeof record.enabled !== "boolean") throw new ConfigError(`${path}.enabled must be a boolean`);
+		out.enabled = record.enabled;
+	}
+	if (record.bundlePath !== undefined) {
+		if (typeof record.bundlePath !== "string" || record.bundlePath.trim() === "") {
+			throw new ConfigError(`${path}.bundlePath must be a non-empty string`);
+		}
+		out.bundlePath = record.bundlePath.trim();
+	}
+	if (record.binaryPath !== undefined) {
+		if (typeof record.binaryPath !== "string" || record.binaryPath.trim() === "") {
+			throw new ConfigError(`${path}.binaryPath must be a non-empty string`);
+		}
+		out.binaryPath = record.binaryPath.trim();
+	}
+	if (record.pythonPath !== undefined) {
+		if (typeof record.pythonPath !== "string" || record.pythonPath.trim() === "") {
+			throw new ConfigError(`${path}.pythonPath must be a non-empty string`);
+		}
+		out.pythonPath = record.pythonPath.trim();
+	}
+	if (record.device !== undefined) {
+		if (typeof record.device !== "string" || !HTMEM_DEVICES.has(record.device as HtMemDevice)) {
+			throw new ConfigError(`${path}.device must be one of: auto, cpu, metal, cuda`);
+		}
+		out.device = record.device as HtMemDevice;
+	}
+	if (record.topK !== undefined) {
+		if (typeof record.topK !== "number" || !Number.isInteger(record.topK) || record.topK < 1 || record.topK > 1000) {
+			throw new ConfigError(`${path}.topK must be an integer between 1 and 1000`);
+		}
+		out.topK = record.topK;
+	}
+	if (record.beams !== undefined) {
+		if (typeof record.beams !== "string" || !HTMEM_BEAMS_PATTERN.test(record.beams.trim())) {
+			throw new ConfigError(`${path}.beams must be comma-separated positive integers (e.g. "8,28")`);
+		}
+		out.beams = record.beams.trim();
+	}
+	if (record.pureDocMix !== undefined) {
+		if (typeof record.pureDocMix !== "boolean") throw new ConfigError(`${path}.pureDocMix must be a boolean`);
+		out.pureDocMix = record.pureDocMix;
+	}
+	return out;
+}
+
 const RERANK_ALLOWLIST = new Set<string>(["enabled", "provider", "model", "apiKeyEnv", "baseUrl", "topN", "timeoutMs"]);
 
 /**
@@ -1748,6 +1830,11 @@ export function normalizeRerankConfig(raw: unknown, path: string): RerankConfig 
 		out.enabled = record.enabled;
 	}
 	if (record.model !== undefined) {
+		if (provider === DECISION_RERANK_PROVIDER) {
+			throw new ConfigError(
+				`${path}.model is not supported for provider "${provider}": it uses the configured decision model (jev)`,
+			);
+		}
 		if (typeof record.model !== "string" || record.model.trim() === "") {
 			throw new ConfigError(`${path}.model must be a non-empty string`);
 		}
@@ -1756,7 +1843,9 @@ export function normalizeRerankConfig(raw: unknown, path: string): RerankConfig 
 	if (record.apiKeyEnv !== undefined) {
 		if (defaultApiKeyEnv === undefined) {
 			throw new ConfigError(
-				`${path}.apiKeyEnv is not supported for provider "${provider}": it uses the credential stored by /login`,
+				provider === DECISION_RERANK_PROVIDER
+					? `${path}.apiKeyEnv is not supported for provider "${provider}": it uses the configured decision model (jev)`
+					: `${path}.apiKeyEnv is not supported for provider "${provider}": it uses the credential stored by /login`,
 			);
 		}
 		if (typeof record.apiKeyEnv !== "string" || !API_KEY_ENV_PATTERN.test(record.apiKeyEnv)) {
@@ -1765,6 +1854,11 @@ export function normalizeRerankConfig(raw: unknown, path: string): RerankConfig 
 		out.apiKeyEnv = record.apiKeyEnv;
 	}
 	if (record.baseUrl !== undefined) {
+		if (provider === DECISION_RERANK_PROVIDER) {
+			throw new ConfigError(
+				`${path}.baseUrl is not supported for provider "${provider}": it uses the configured decision model (jev)`,
+			);
+		}
 		if (typeof record.baseUrl !== "string" || record.baseUrl.trim() === "") {
 			throw new ConfigError(`${path}.baseUrl must be a non-empty string`);
 		}
@@ -2214,9 +2308,68 @@ export function buildAgentOptions(
 				: {}),
 		};
 	}
+	if (config.htmem !== undefined) opts.htmem = config.htmem;
 	const wombatMirrors = wombatMirrorExclusions(config.datasources);
 	if (config.excludePaths !== undefined || wombatMirrors.length > 0) {
 		opts.excludePaths = [...new Set([...(config.excludePaths ?? []), ...wombatMirrors])];
+	}
+	const userExclusionsSet = new Set(config.excludePaths ?? []);
+	const reservedExclusions = wombatMirrors.filter((entry) => !userExclusionsSet.has(entry));
+	const indexingConfigPath =
+		config.configPath !== undefined && existsSync(config.configPath) ? config.configPath : undefined;
+	if (indexingConfigPath !== undefined || reservedExclusions.length > 0) {
+		opts.indexing = {
+			...(indexingConfigPath !== undefined
+				? {
+						persist: (scope: IndexingScope): void => {
+							const raw = readRawConfigObject(indexingConfigPath);
+							const next: Record<string, unknown> = { ...raw, searchPaths: [...scope.searchPaths] };
+							if (scope.excludePaths.length > 0) next.excludePaths = [...scope.excludePaths];
+							else delete next.excludePaths;
+							writeConfigObject(indexingConfigPath, next);
+						},
+					}
+				: {}),
+			...(reservedExclusions.length > 0 ? { reservedExclusions } : {}),
+		};
+	}
+	const initialWombatConnections = readWombatConnectionsFromDatasources(
+		config.datasources as Readonly<Record<string, unknown>> | undefined,
+	);
+	if (indexingConfigPath !== undefined || initialWombatConnections.length > 0) {
+		opts.wombatConfig = {
+			connections: initialWombatConnections,
+			...(indexingConfigPath !== undefined
+				? {
+						read: (): readonly WombatConnectionSnapshot[] => {
+							const raw = readRawConfigObject(indexingConfigPath);
+							const datasources =
+								typeof raw.datasources === "object" &&
+								raw.datasources !== null &&
+								!Array.isArray(raw.datasources)
+									? (raw.datasources as Readonly<Record<string, unknown>>)
+									: undefined;
+							return readWombatConnectionsFromDatasources(datasources);
+						},
+						persist: (nextConnection: WombatConnectionSnapshot): WombatConnectionSnapshot => {
+							const raw = readRawConfigObject(indexingConfigPath);
+							const existing =
+								typeof raw.datasources === "object" &&
+								raw.datasources !== null &&
+								!Array.isArray(raw.datasources)
+									? (raw.datasources as Readonly<Record<string, unknown>>)
+									: undefined;
+							const datasources = applyWombatConnectionToDatasources(existing, nextConnection);
+							writeConfigObject(indexingConfigPath, { ...raw, datasources });
+							return (
+								readWombatConnectionsFromDatasources(datasources).find(
+									(entry) => entry.alias === nextConnection.alias,
+								) ?? nextConnection
+							);
+						},
+					}
+				: {}),
+		};
 	}
 	if (config.limits !== undefined) opts.limits = config.limits;
 	if (config.refresh !== undefined) opts.refresh = config.refresh;
@@ -2299,7 +2452,7 @@ function buildModelFromConfiguredEndpoint(reference: AgentModelConfig & { baseUr
 		input: reference.input ?? ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: reference.contextWindow ?? 128_000,
-		maxTokens: reference.maxTokens ?? 16_384,
+		maxTokens: reference.maxTokens ?? reference.contextWindow ?? 128_000,
 		// The hosted plan's limits hold even before its catalog is loaded.
 		...(reference.provider === DAZZI_PROVIDER_ID ? { inputLimits: DAZZI_INPUT_LIMITS } : {}),
 	};

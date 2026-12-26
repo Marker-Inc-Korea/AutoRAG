@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 
-export const MINSYNC_MIN_VERSION = "0.7.9";
+export const MINSYNC_MIN_VERSION = "0.8.3";
 
 const VERSION_PROBE_TIMEOUT_MS = 5_000;
 

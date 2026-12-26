@@ -66,6 +66,7 @@ export function renderEvidenceRows(rows: readonly EvidenceRow[], recordCut: Reco
 
 export interface RecordCutToolOptions {
 	readonly recordCut?: RecordCut;
+	readonly versionBadge?: (sourcePath: string) => string;
 }
 
 export function registerAndRender(

@@ -2,11 +2,10 @@
 import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { releaseEmbedders } from "../embedding/index.ts";
+import { releaseEmbedders } from "../embedding/registry.ts";
 import { commandUsage } from "./command-help.ts";
-import { runAutomate } from "./commands/automate.ts";
 import type { CommandContext } from "./commands/types.ts";
-import { renderError } from "./output.ts";
+import { enforceSupportedRuntime } from "./runtime-check.ts";
 import { readPackageVersion } from "./version.ts";
 
 const DEPRECATED_FLAG_ALIASES: Readonly<Record<string, string>> = { "sync-hister": "sync-nogon" };
@@ -40,6 +39,8 @@ const BOOLEAN_FLAGS = new Set([
 	"mirrors",
 	"raw",
 	"images-only",
+	"cold-only",
+	"enable",
 ]);
 const VALUE_FLAGS = new Set([
 	"config",
@@ -91,6 +92,17 @@ const VALUE_FLAGS = new Set([
 	"email",
 	"client-json",
 	"tier",
+	"bundle",
+	"binary",
+	"device",
+	"beams",
+	"min-label",
+	"python",
+	"epochs",
+	"min-queries",
+	"trainer",
+	"negative-strategy",
+	"backbone",
 ]);
 
 const COMMANDS = [
@@ -102,6 +114,7 @@ const COMMANDS = [
 	"evidence",
 	"memory",
 	"ltr",
+	"htmem",
 	"index",
 	"watch",
 	"health",
@@ -141,6 +154,8 @@ Commands:
   memory export-ltr    Export the learning-to-rank log as LightGBM files (--output)
   ltr status|list|train  Learning-to-rank: train a ranking model from the search log
   ltr enable|disable|use Serve a trained model after the reranker (opt-in); auto-train on|off
+  htmem status|train|use|search Optional HT-MEM vector query adaptation over external ht-mem CLI (requires MinSync vector DB)
+  htmem export-train     Export ranking-log positives for offline HT-MEM training (--output)
   index reset          Remove parsed/minsync indexes (--method)
   index rebuild        Reset then re-run a refresh (--method minsync|all)
   health               Check model/provider auth and completion access (no index check)
@@ -281,6 +296,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 			const { runLtr } = await import("./commands/ltr.ts");
 			return runLtr(ctx);
 		}
+		case "htmem": {
+			const { runHtMem } = await import("./commands/htmem.ts");
+			return runHtMem(ctx);
+		}
 		case "index": {
 			const { runIndex } = await import("./commands/index.ts");
 			return runIndex(ctx);
@@ -313,6 +332,7 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 			return runUpdateCheck(ctx);
 		}
 		case "automate": {
+			const { runAutomate } = await import("./commands/automate.ts");
 			return runAutomate(ctx);
 		}
 		case "connect": {
@@ -368,6 +388,7 @@ export async function main(argv: readonly string[]): Promise<number> {
 	try {
 		return await dispatch(command as CommandName, ctx);
 	} catch (error) {
+		const { renderError } = await import("./output.ts");
 		process.stderr.write(`${renderError(error, { json, debug })}\n`);
 		return 1;
 	} finally {
@@ -391,13 +412,20 @@ async function dispatchLite(ctx: CommandContext): Promise<number> {
 }
 
 if (isInvokedDirectly()) {
-	main(process.argv.slice(2)).then(
-		(code) => {
-			process.exitCode = code;
-		},
-		(error) => {
-			process.stderr.write(`${renderError(error, { json: false, debug: false })}\n`);
-			process.exitCode = 1;
-		},
-	);
+	enforceSupportedRuntime()
+		.then((handled) => (handled ? undefined : main(process.argv.slice(2))))
+		.then(
+			(code) => {
+				if (code !== undefined) process.exitCode = code;
+			},
+			async (error) => {
+				try {
+					const { renderError } = await import("./output.ts");
+					process.stderr.write(`${renderError(error, { json: false, debug: false })}\n`);
+				} catch {
+					process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+				}
+				process.exitCode = 1;
+			},
+		);
 }
