@@ -6,6 +6,8 @@ export {
 	buildLightFindRefreshArgs,
 	buildLightFindSearchArgs,
 	buildLightFindWatchArgs,
+	DEFAULT_LIGHTFIND_EXCLUDE_NAMES,
+	defaultLightFindExcludes,
 	type LightFindBackend,
 	LightFindClient,
 	type LightFindClientOptions,
