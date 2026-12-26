@@ -146,6 +146,7 @@ export function syncMinSyncWorkspace(
 		}
 
 		let visualStaged = false;
+		let syncedVisualStamp = visualStamp;
 		if (visualStamp !== undefined) {
 			const visualMinSyncPath = minSyncVisualDocumentPath(workspacePath, entry.virtualPath);
 			try {
@@ -154,6 +155,7 @@ export function syncMinSyncWorkspace(
 					previousEntry.visualStamp === visualStamp &&
 					isRegularFile(visualMinSyncPath);
 				syncStagedFile(filesRoot, visualOutputPath, visualMinSyncPath, visualUnchanged);
+				syncedVisualStamp = fileStamp(visualOutputPath) ?? visualStamp;
 				stagedEntries.push({
 					virtualPath: entry.virtualPath,
 					sourcePath: entry.sourcePath,
@@ -178,7 +180,7 @@ export function syncMinSyncWorkspace(
 					previousEntry?.imageSourcePath === entry.sourcePath &&
 					previousEntry.imageStamp === imageStamp &&
 					isRegularFile(imageMinSyncPath);
-				syncStagedFile(filesRoot, entry.sourcePath, imageMinSyncPath, imageUnchanged);
+				syncStagedFile(filesRoot, entry.sourcePath, imageMinSyncPath, imageUnchanged, false);
 				stagedEntries.push({
 					virtualPath: entry.virtualPath,
 					sourcePath: entry.sourcePath,
@@ -198,7 +200,9 @@ export function syncMinSyncWorkspace(
 		currentState[entry.virtualPath] = {
 			outputPath: mirrorEntry.outputPath,
 			updatedAt: mirrorEntry.updatedAt,
-			...(visualStaged && visualStamp !== undefined ? { visualOutputPath, visualStamp } : {}),
+			...(visualStaged && syncedVisualStamp !== undefined
+				? { visualOutputPath, visualStamp: syncedVisualStamp }
+				: {}),
 			...(imageStaged && imageStamp !== undefined ? { imageSourcePath: entry.sourcePath, imageStamp } : {}),
 		};
 	}
@@ -268,16 +272,35 @@ function ensureManagedDirectory(filesRoot: string, directory: string): void {
 	}
 }
 
-function syncStagedFile(filesRoot: string, sourcePath: string, targetPath: string, unchanged: boolean): void {
+function syncStagedFile(
+	filesRoot: string,
+	sourcePath: string,
+	targetPath: string,
+	unchanged: boolean,
+	coalesceIntoTarget = true,
+): void {
 	if (unchanged) {
 		if (isDetachedSameDeviceCopy(sourcePath, targetPath) && filesHaveIdenticalBytes(sourcePath, targetPath)) {
-			linkOrCopyFileAtomically(sourcePath, targetPath);
+			if (coalesceIntoTarget) {
+				linkOrCopyFileAtomically(targetPath, sourcePath);
+			} else {
+				linkOrCopyFileAtomically(sourcePath, targetPath);
+			}
 		}
 		return;
 	}
-	if (!filesHaveIdenticalBytes(sourcePath, targetPath) || isDetachedSameDeviceCopy(sourcePath, targetPath)) {
+	if (!filesHaveIdenticalBytes(sourcePath, targetPath)) {
 		ensureManagedDirectory(filesRoot, dirname(targetPath));
 		linkOrCopyFileAtomically(sourcePath, targetPath);
+		return;
+	}
+	if (isDetachedSameDeviceCopy(sourcePath, targetPath)) {
+		if (coalesceIntoTarget) {
+			linkOrCopyFileAtomically(targetPath, sourcePath);
+		} else {
+			ensureManagedDirectory(filesRoot, dirname(targetPath));
+			linkOrCopyFileAtomically(sourcePath, targetPath);
+		}
 	}
 }
 
