@@ -1,8 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resolveShellRunConcurrency } from "../../src/automation/dispatch.ts";
+import { runLtr } from "../../src/cli/commands/ltr.ts";
+import { acquireFileLock } from "../../src/filesystem/file-lock.ts";
+import { RetrievalMemory } from "../../src/memory/memory.ts";
 import {
 	assertWorkspaceFreeDiskSpace,
 	checkWorkspaceFreeDiskSpace,
@@ -141,8 +145,89 @@ describe("IsolatedParseRunner recycling, idle cleanup, and direct source read", 
 				"kordoc",
 				{ virtualPath: "/docs/missing.docx", sourcePath: join(root, "missing.docx"), bytes: Buffer.alloc(0) },
 				undefined,
-				{ readFromSourcePath: true },
+				{ readFromSourcePath: true, transientRetries: 1, transientBackoffMs: 1 },
 			),
 		).rejects.toSatisfy((error: unknown) => error instanceof ParseWorkerReadError && error.code === "ENOENT");
+	});
+
+	it("does not resurrect evicted warnings across concurrent RetrievalMemory writers", () => {
+		const memoryPath = join(root, "memory.json");
+		const writerA = new RetrievalMemory({ storagePath: memoryPath });
+		writerA.load();
+		for (let i = 0; i < 50; i += 1) {
+			writerA.getSchema().warnings.push({ code: `w-${i}`, message: `msg-${i}`, timestamp: 1000 + i });
+		}
+		writerA.save();
+
+		const staleReader = new RetrievalMemory({ storagePath: memoryPath });
+		staleReader.load();
+
+		const writerB = new RetrievalMemory({ storagePath: memoryPath });
+		writerB.load();
+		writerB.getSchema().warnings.push({ code: "w-50", message: "msg-50", timestamp: 2000 });
+		writerB.save();
+
+		staleReader.recordCuratedResultsSession({
+			sessionId: "s1",
+			query: "test",
+			results: [],
+		});
+		staleReader.save();
+
+		const finalMem = new RetrievalMemory({ storagePath: memoryPath });
+		finalMem.load();
+		const codes = finalMem.getSchema().warnings.map((w) => w.code);
+		expect(codes).not.toContain("w-0");
+		expect(codes).toContain("w-50");
+	});
+
+	it("respects the config write lock during ltr config patches", async () => {
+		const configPath = join(root, "config.json");
+		writeFileSync(configPath, JSON.stringify({ workspacePath: root, memoryPath: join(root, "memory.json") }), "utf8");
+		const lockPath = `${configPath}.lock`;
+		const lock = acquireFileLock(lockPath, {
+			timeoutMs: 1_000,
+			staleMs: 30_000,
+			retryMs: 5,
+			timeoutError: () => new Error("lock held"),
+		});
+		const stderrLines: string[] = [];
+		const stdoutLines: string[] = [];
+		const releaser = spawn(
+			process.execPath,
+			[
+				"-e",
+				"setTimeout(() => require('node:fs').rmSync(process.argv[1], { recursive: true, force: true }), 120)",
+				lockPath,
+			],
+			{ stdio: "ignore" },
+		);
+		try {
+			const startedAt = Date.now();
+			const code = await runLtr({
+				positionals: ["enable"],
+				flags: { config: configPath },
+				repeatedFlags: {},
+				cwd: root,
+				json: true,
+				debug: false,
+				stdout: (line) => stdoutLines.push(line),
+				stderr: (line) => stderrLines.push(line),
+			});
+			expect(Date.now() - startedAt).toBeGreaterThanOrEqual(80);
+			expect(code).toBe(0);
+			expect(stderrLines).toEqual([]);
+			expect(stdoutLines.join("\n")).toContain('"enabled":true');
+			expect(JSON.parse(readFileSync(configPath, "utf8")).ltr).toEqual({ enabled: true });
+		} finally {
+			await new Promise<void>((resolveExit) => {
+				if (releaser.exitCode !== null) {
+					resolveExit();
+					return;
+				}
+				releaser.once("exit", () => resolveExit());
+			});
+			lock.release();
+		}
 	});
 });

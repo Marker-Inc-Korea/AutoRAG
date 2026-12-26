@@ -419,6 +419,7 @@ export class RetrievalMemory {
 	private dirtyEvidenceIds = new Set<string>();
 	private dirtyJudgedIds = new Set<string>();
 	private dirtyPendingIds = new Set<string>();
+	private loadedWarningKeys = new Set<string>();
 
 	constructor(options: RetrievalMemoryOptions) {
 		this.storagePath = options.storagePath;
@@ -550,6 +551,7 @@ export class RetrievalMemory {
 		this.dirtyEvidenceIds.clear();
 		this.dirtyJudgedIds.clear();
 		this.dirtyPendingIds.clear();
+		this.loadedWarningKeys = new Set(this.data.warnings.map(warningKey));
 	}
 
 	private readPersistedData(): MemorySchema {
@@ -653,7 +655,7 @@ export class RetrievalMemory {
 			const warningKeys = new Set(merged.warnings.map(warningKey));
 			for (const warning of this.data.warnings) {
 				const key = warningKey(warning);
-				if (warningKeys.has(key)) continue;
+				if (this.loadedWarningKeys.has(key) || warningKeys.has(key)) continue;
 				warningKeys.add(key);
 				merged.warnings.push(warning);
 			}

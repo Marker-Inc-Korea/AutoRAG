@@ -37,6 +37,8 @@ export interface ParseWorkerRequest {
 	readonly sourcePath?: string;
 	readonly bytes?: Uint8Array;
 	readonly readFromSourcePath?: boolean;
+	readonly transientRetries?: number;
+	readonly transientBackoffMs?: number;
 }
 
 export type ParseWorkerResponse =
@@ -115,6 +117,8 @@ export interface IsolatedParseRunnerOptions {
 
 export interface IsolatedParseCallOptions {
 	readonly readFromSourcePath?: boolean;
+	readonly transientRetries?: number;
+	readonly transientBackoffMs?: number;
 }
 
 export class IsolatedParseRunner {
@@ -285,7 +289,17 @@ export class IsolatedParseRunner {
 				parserName,
 				virtualPath: input.virtualPath,
 				...(input.sourcePath === undefined ? {} : { sourcePath: input.sourcePath }),
-				...(readFromSourcePath ? { readFromSourcePath: true } : { bytes: input.bytes }),
+				...(readFromSourcePath
+					? {
+							readFromSourcePath: true,
+							...(callOptions?.transientRetries === undefined
+								? {}
+								: { transientRetries: callOptions.transientRetries }),
+							...(callOptions?.transientBackoffMs === undefined
+								? {}
+								: { transientBackoffMs: callOptions.transientBackoffMs }),
+						}
+					: { bytes: input.bytes }),
 			};
 			worker.postMessage(request);
 		});

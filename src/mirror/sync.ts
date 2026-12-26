@@ -811,7 +811,9 @@ async function syncWithRegistry(
 							parser.name,
 							input,
 							options.signal,
-							readDirectlyInWorker ? { readFromSourcePath: true } : undefined,
+							readDirectlyInWorker
+								? { readFromSourcePath: true, transientRetries, transientBackoffMs }
+								: undefined,
 						)
 					: await parser.parse(input);
 			} catch (error) {

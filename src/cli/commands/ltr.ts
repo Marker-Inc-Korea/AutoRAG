@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { resolveAutoRAGHome } from "../../config/home.ts";
+import { acquireFileLock } from "../../filesystem/file-lock.ts";
 import { applyLtrPatch, getLtrStatus, type LtrPatch, type LtrSettings, type LtrStatus } from "../../ltr/manager.ts";
 import { deleteLtrModel, type LtrModelMeta, listLtrModels, ltrDirectory } from "../../ltr/model-store.ts";
 import { writeFileAtomic } from "../../mirror/atomic-write.ts";
@@ -216,14 +217,29 @@ function usageError(ctx: CommandContext, message: string): number {
 	return 2;
 }
 
+const CONFIG_LOCK_RETRY_MS = 10;
+const CONFIG_LOCK_TIMEOUT_MS = 10_000;
+const CONFIG_LOCK_STALE_MS = 30_000;
+
 function patchConfig(ctx: CommandContext, configPath: string | undefined, patch: LtrPatch): number {
 	if (configPath === undefined) throw new Error("no config file to update");
-	const raw = readRawJsonObject(configPath);
-	const current = raw.ltr === undefined ? undefined : parseLtrSection(raw.ltr, "ltr");
-	const next = applyLtrPatch(current, patch);
-	writeFileAtomic(configPath, `${JSON.stringify({ ...raw, ltr: next }, null, 2)}\n`);
-	ctx.stdout(ctx.json ? JSON.stringify({ ltr: next }) : `ltr: ${JSON.stringify(next)}`);
-	return 0;
+	const lock = acquireFileLock(`${configPath}.lock`, {
+		timeoutMs: CONFIG_LOCK_TIMEOUT_MS,
+		staleMs: CONFIG_LOCK_STALE_MS,
+		retryMs: CONFIG_LOCK_RETRY_MS,
+		timeoutError: () => new Error(`Timed out waiting to write config file: ${configPath}`),
+	});
+	try {
+		const raw = readRawJsonObject(configPath);
+		const current = raw.ltr === undefined ? undefined : parseLtrSection(raw.ltr, "ltr");
+		const next = applyLtrPatch(current, patch);
+		lock.assertOwned();
+		writeFileAtomic(configPath, `${JSON.stringify({ ...raw, ltr: next }, null, 2)}\n`);
+		ctx.stdout(ctx.json ? JSON.stringify({ ltr: next }) : `ltr: ${JSON.stringify(next)}`);
+		return 0;
+	} finally {
+		lock.release();
+	}
 }
 
 function formatModel(model: LtrModelMeta): string {

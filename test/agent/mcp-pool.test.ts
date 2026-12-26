@@ -1,4 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -169,5 +171,76 @@ describe("SharedStdioMcpPool", () => {
 		await pool.closeAll();
 		expect(pool.activeProcessCount).toBe(0);
 		await expect.poll(() => isAlive(pid!), { timeout: 5_000 }).toBe(false);
+	});
+
+	it("delegates HTTP server configs to StreamableHttpTransport while still pooling stdio servers", async () => {
+		let receivedHeader: string | undefined;
+		const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+			receivedHeader = typeof req.headers["x-test"] === "string" ? req.headers["x-test"] : undefined;
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }));
+		});
+		await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", () => resolveListen()));
+		const { port } = server.address() as AddressInfo;
+		try {
+			const httpEntry = {
+				name: "remote",
+				config: { url: `http://127.0.0.1:${port}/mcp`, headers: { "X-Test": "ok-header" } },
+				source: "agent",
+				disabled: false,
+			} as unknown as Parameters<SharedStdioMcpPool["createTransport"]>[0];
+			const httpTransport = pool.createTransport(httpEntry, root);
+			const received: unknown[] = [];
+			httpTransport.onMessage((msg) => received.push(msg));
+			await httpTransport.start();
+			await httpTransport.send({ jsonrpc: "2.0", id: 1, method: "ping" } as Parameters<
+				typeof httpTransport.send
+			>[0]);
+			expect(receivedHeader).toBe("ok-header");
+			expect(received).toEqual([{ jsonrpc: "2.0", id: 1, result: { ok: true } }]);
+			expect(pool.activeProcessCount).toBe(0);
+			await httpTransport.close();
+
+			const stdio1 = pool.createTransport(stdioEntry("mixed-stdio"), root);
+			const stdio2 = pool.createTransport(stdioEntry("mixed-stdio"), root);
+			await Promise.all([stdio1.start(), stdio2.start()]);
+			expect(pool.activeProcessCount).toBe(1);
+			await Promise.all([stdio1.close(), stdio2.close()]);
+			expect(pool.activeProcessCount).toBe(0);
+		} finally {
+			await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+		}
+	});
+
+	it("cleans up initialize state when writeLine rejects before exit", async () => {
+		const exitImmediately = join(root, "exit-now.mjs");
+		writeFileSync(exitImmediately, "process.stdin.destroy();\nsetTimeout(() => process.exit(0), 200);\n", "utf8");
+		const entry = {
+			name: "broken-init",
+			config: { command: process.execPath, args: [exitImmediately] },
+			source: "agent",
+			disabled: false,
+		} as unknown as Parameters<SharedStdioMcpPool["createTransport"]>[0];
+		const t1 = pool.createTransport(entry, root);
+		const t2 = pool.createTransport(entry, root);
+		const errors: Error[] = [];
+		t1.onError((err) => errors.push(err));
+		t2.onError((err) => errors.push(err));
+		await Promise.all([t1.start(), t2.start()]);
+		const rawProc = (
+			pool as unknown as {
+				processes: Map<string, { child?: { stdin?: { writable: boolean } }; initializeWireId?: number }>;
+			}
+		).processes
+			.values()
+			.next().value;
+		if (rawProc?.child?.stdin) {
+			Object.defineProperty(rawProc.child.stdin, "writable", { value: false, configurable: true });
+		}
+		await expect(
+			t1.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} } as Parameters<typeof t1.send>[0]),
+		).rejects.toThrow(/MCP connection closed/);
+		expect(rawProc?.initializeWireId).toBeUndefined();
+		await Promise.all([t1.close(), t2.close()]);
 	});
 });

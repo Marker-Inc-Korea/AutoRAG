@@ -1,12 +1,161 @@
 import { type ChildProcess, execSync, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { McpTransportFactory } from "@earendil-works/pi-coding-agent";
 
 type PiMcpTransport = ReturnType<McpTransportFactory>;
 type PiMcpMessage = Parameters<PiMcpTransport["send"]>[0];
+type PiMcpSendOptions = Parameters<PiMcpTransport["send"]>[1];
+type PiMcpMessageListener = Parameters<PiMcpTransport["onMessage"]>[0];
+type PiMcpErrorListener = Parameters<PiMcpTransport["onError"]>[0];
+type PiMcpCloseListener = Parameters<PiMcpTransport["onClose"]>[0];
 type PiMcpEntry = Parameters<McpTransportFactory>[0];
+type PiMcpAuthProvider = Parameters<McpTransportFactory>[2];
 type JsonRpcId = string | number;
+
+interface StreamableHttpTransportOptions {
+	readonly url: string;
+	readonly headers?: Readonly<Record<string, string>>;
+	readonly authProvider?: PiMcpAuthProvider;
+}
+
+type StreamableHttpTransportCtor = new (options: StreamableHttpTransportOptions) => PiMcpTransport;
+
+const PI_MCP_SPECIFIER = "@earendil-works/pi-mcp";
+const PI_CODING_AGENT_SPECIFIER = "@earendil-works/pi-coding-agent";
+
+let cachedStreamableHttpCtor: StreamableHttpTransportCtor | undefined;
+
+async function loadStreamableHttpTransportCtor(): Promise<StreamableHttpTransportCtor> {
+	if (cachedStreamableHttpCtor !== undefined) return cachedStreamableHttpCtor;
+	try {
+		const mod = (await import(PI_MCP_SPECIFIER)) as {
+			readonly StreamableHttpTransport: StreamableHttpTransportCtor;
+		};
+		cachedStreamableHttpCtor = mod.StreamableHttpTransport;
+		return cachedStreamableHttpCtor;
+	} catch {
+		const codingAgentUrl = import.meta.resolve(PI_CODING_AGENT_SPECIFIER);
+		const codingAgentDir = dirname(fileURLToPath(codingAgentUrl));
+		const candidates = [
+			resolve(codingAgentDir, "..", "node_modules", "@earendil-works", "pi-mcp", "dist", "index.js"),
+			resolve(codingAgentDir, "..", "..", "pi-mcp", "dist", "index.js"),
+		];
+		for (const candidate of candidates) {
+			if (!existsSync(candidate)) continue;
+			const mod = (await import(pathToFileURL(candidate).href)) as {
+				readonly StreamableHttpTransport: StreamableHttpTransportCtor;
+			};
+			cachedStreamableHttpCtor = mod.StreamableHttpTransport;
+			return cachedStreamableHttpCtor;
+		}
+		throw new Error("Unable to load StreamableHttpTransport from @earendil-works/pi-mcp");
+	}
+}
+
+class LazyStreamableHttpTransport implements PiMcpTransport {
+	private readonly options: StreamableHttpTransportOptions;
+	private inner: PiMcpTransport | undefined;
+	private startPromise: Promise<void> | undefined;
+	private closed = false;
+	private closeEmitted = false;
+	private protocolVersion: string | undefined;
+	private readonly messageListeners = new Set<PiMcpMessageListener>();
+	private readonly errorListeners = new Set<PiMcpErrorListener>();
+	private readonly closeListeners = new Set<PiMcpCloseListener>();
+	private readonly innerUnsubs: (() => void)[] = [];
+
+	constructor(options: StreamableHttpTransportOptions) {
+		this.options = options;
+	}
+
+	async start(): Promise<void> {
+		if (this.closed) throw new Error("MCP HTTP transport closed");
+		if (this.startPromise !== undefined) return this.startPromise;
+		this.startPromise = (async () => {
+			const StreamableHttpTransport = await loadStreamableHttpTransportCtor();
+			if (this.closed) throw new Error("MCP HTTP transport closed");
+			const inner = new StreamableHttpTransport(this.options);
+			this.innerUnsubs.push(
+				inner.onMessage((message) => {
+					for (const listener of this.messageListeners) listener(message);
+				}),
+				inner.onError((error) => {
+					for (const listener of this.errorListeners) listener(error);
+				}),
+				inner.onClose(() => {
+					this.emitCloseOnce();
+				}),
+			);
+			if (this.protocolVersion !== undefined) inner.setProtocolVersion?.(this.protocolVersion);
+			this.inner = inner;
+			await inner.start();
+			if (this.closed) {
+				this.inner = undefined;
+				try {
+					await inner.close().catch(() => {});
+				} finally {
+					for (const unsub of this.innerUnsubs.splice(0)) unsub();
+				}
+			}
+		})();
+		return this.startPromise;
+	}
+
+	setProtocolVersion(version: string): void {
+		this.protocolVersion = version;
+		this.inner?.setProtocolVersion?.(version);
+	}
+
+	async send(message: PiMcpMessage, options?: PiMcpSendOptions): Promise<void> {
+		if (this.inner === undefined) throw new Error("MCP HTTP transport not started");
+		return this.inner.send(message, options);
+	}
+
+	async close(): Promise<void> {
+		if (this.closed) return;
+		this.closed = true;
+		const inner = this.inner;
+		this.inner = undefined;
+		if (inner !== undefined) {
+			try {
+				await inner.close();
+			} finally {
+				for (const unsub of this.innerUnsubs.splice(0)) unsub();
+			}
+		}
+		this.emitCloseOnce();
+	}
+
+	onMessage(listener: PiMcpMessageListener): () => void {
+		this.messageListeners.add(listener);
+		return () => {
+			this.messageListeners.delete(listener);
+		};
+	}
+
+	onError(listener: PiMcpErrorListener): () => void {
+		this.errorListeners.add(listener);
+		return () => {
+			this.errorListeners.delete(listener);
+		};
+	}
+
+	onClose(listener: PiMcpCloseListener): () => void {
+		this.closeListeners.add(listener);
+		return () => {
+			this.closeListeners.delete(listener);
+		};
+	}
+
+	private emitCloseOnce(): void {
+		if (this.closeEmitted) return;
+		this.closeEmitted = true;
+		for (const listener of this.closeListeners) listener();
+	}
+}
 
 const DEFAULT_IDLE_TTL_MS = 0;
 const STDIN_CLOSE_GRACE_MS = 500;
@@ -489,7 +638,19 @@ class PooledStdioProcess {
 				if (this.initializeWireId !== undefined) return;
 				const wireId = this.nextWireId++;
 				this.initializeWireId = wireId;
-				await this.writeLine({ ...message, id: wireId });
+				try {
+					await this.writeLine({ ...message, id: wireId });
+				} catch (error) {
+					if (this.initializeWireId === wireId) {
+						this.initializeWireId = undefined;
+					}
+					const waiters = this.initializeWaiters.splice(0);
+					const err = error instanceof Error ? error : new Error(String(error));
+					for (const waiter of waiters) {
+						if (waiter.client !== client) waiter.client.deliverError(err);
+					}
+					throw error;
+				}
 				return;
 			}
 			const wireId = this.nextWireId++;
@@ -673,10 +834,18 @@ export class SharedStdioMcpPool {
 		});
 	}
 
-	createTransport(entry: PiMcpEntry, cwd: string): PiMcpTransport {
+	createTransport(entry: PiMcpEntry, cwd: string, authProvider?: PiMcpAuthProvider): PiMcpTransport {
 		const config = entry.config;
 		if ("url" in config) {
-			throw new Error(`Pooled stdio MCP transport does not handle HTTP server "${entry.name}"`);
+			const headers: Record<string, string> = {};
+			for (const [key, value] of Object.entries(config.headers ?? {})) {
+				headers[key] = resolveEnvValueOrThrow(value, `MCP server "${entry.name}" header "${key}"`);
+			}
+			return new LazyStreamableHttpTransport({
+				url: config.url,
+				headers,
+				...(authProvider === undefined ? {} : { authProvider }),
+			});
 		}
 		const env: Record<string, string> = {};
 		for (const [key, value] of Object.entries(config.env ?? {})) {
@@ -711,7 +880,7 @@ export function createPooledMcpTransportFactory(
 ): McpTransportFactory {
 	const pool = options?.pool ?? getSharedMcpPool();
 	if (options?.idleTtlMs !== undefined) pool.setIdleTtlMs(options.idleTtlMs);
-	return (entry, cwd) => pool.createTransport(entry, cwd);
+	return (entry, cwd, authProvider) => pool.createTransport(entry, cwd, authProvider);
 }
 
 export async function closeSharedMcpPool(): Promise<void> {

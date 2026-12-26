@@ -52,8 +52,7 @@ export function createAutoRAGMcpClient(
 	if (servers.length === 0 && errors.length === 0) return undefined;
 
 	const hasStdio = servers.some(([, config]) => typeof config.command === "string");
-	const hasHttp = servers.some(([, config]) => typeof config.url === "string");
-	const usePooledStdio = options.poolStdio !== false && hasStdio && !hasHttp;
+	const usePooledStdio = options.poolStdio !== false && hasStdio;
 
 	const register: ExtensionFactory = (pi) => {
 		for (const [name, config] of servers) {
