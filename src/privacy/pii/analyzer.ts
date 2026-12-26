@@ -1,3 +1,4 @@
+import { normalizeForPii, remapSpanToSource } from "./normalize.ts";
 import { BUILTIN_PII_RECOGNIZERS, type PiiEntityType, type PiiLanguage, type PiiRecognizer } from "./recognizers.ts";
 
 export interface PiiSpan {
@@ -146,6 +147,10 @@ export function resolveSpanConflicts(spans: readonly PiiSpan[]): PiiSpan[] {
 
 export function analyzePii(text: string, options: AnalyzePiiOptions = {}): PiiSpan[] {
 	if (text.length === 0) return [];
+	const normalized = normalizeForPii(text);
+	const scanText = normalized.text;
+	if (scanText.length === 0) return [];
+
 	const threshold = options.scoreThreshold ?? DEFAULT_SCORE_THRESHOLD;
 	const similarityFactor = options.contextEnhancer?.similarityFactor ?? DEFAULT_SIMILARITY_FACTOR;
 	const minScoreWithContext = options.contextEnhancer?.minScoreWithContext ?? DEFAULT_MIN_SCORE_WITH_CONTEXT;
@@ -161,10 +166,21 @@ export function analyzePii(text: string, options: AnalyzePiiOptions = {}): PiiSp
 
 		for (const pattern of recognizer.patterns) {
 			const regex = globalClone(pattern.regex);
-			for (const match of text.matchAll(regex)) {
-				const raw = match[0];
-				const start = match.index;
-				if (raw.length === 0 || start === undefined) continue;
+			for (const match of scanText.matchAll(regex)) {
+				const fullMatch = match[0];
+				const fullStart = match.index;
+				if (fullMatch.length === 0 || fullStart === undefined) continue;
+
+				let raw = fullMatch;
+				let start = fullStart;
+				if (pattern.captureGroup !== undefined) {
+					const captured = match[pattern.captureGroup];
+					if (captured === undefined || captured.length === 0) continue;
+					const offsetInFull = fullMatch.lastIndexOf(captured);
+					if (offsetInFull < 0) continue;
+					raw = captured;
+					start = fullStart + offsetInFull;
+				}
 				const end = start + raw.length;
 				let score = pattern.score;
 
@@ -178,17 +194,18 @@ export function analyzePii(text: string, options: AnalyzePiiOptions = {}): PiiSp
 
 				let contextBoosted = false;
 				if (score < 1 && mergedContext.length > 0) {
-					if (hasMatchingContext(text, start, end, mergedContext, options.contextEnhancer)) {
+					if (hasMatchingContext(scanText, start, end, mergedContext, options.contextEnhancer)) {
 						score = Math.min(1, Math.max(score + similarityFactor, minScoreWithContext));
 						contextBoosted = true;
 					}
 				}
 
 				if (score < threshold) continue;
+				const remapped = remapSpanToSource(start, end, normalized);
 				candidates.push({
 					entityType: recognizer.entityType,
-					start,
-					end,
+					start: remapped.start,
+					end: remapped.end,
 					score,
 					recognizerName: recognizer.name,
 					contextBoosted,

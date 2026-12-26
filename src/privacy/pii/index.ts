@@ -18,6 +18,7 @@ export {
 	type PiiVaultEntry,
 	type PiiVaultOptions,
 } from "./anonymizer.ts";
+export { type NormalizedPiiText, normalizeForPii, remapSpanToSource } from "./normalize.ts";
 export {
 	BUILTIN_PII_RECOGNIZERS,
 	type PiiEntityType,
@@ -33,10 +34,16 @@ export {
 	ibanValid,
 	isPaymentCardNumber,
 	jpMyNumberValidate,
+	krAccountDigitsValid,
 	krBrnValid,
+	krCrnValid,
 	krDriverLicenseValid,
 	krFrnValidate,
+	krPersonValid,
 	krRrnValidate,
+	krVehicleValid,
 	luhnValid,
+	ukNinoValid,
+	usBankRoutingValid,
 	usSsnValid,
 } from "./validators.ts";

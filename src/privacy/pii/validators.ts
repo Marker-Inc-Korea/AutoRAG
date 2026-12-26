@@ -95,6 +95,7 @@ const IBAN_COUNTRY_LENGTHS: Readonly<Record<string, number>> = {
 
 const KR_RRN_WEIGHTS = [2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5] as const;
 const KR_BRN_WEIGHTS = [1, 3, 7, 1, 3, 7, 1, 3, 5] as const;
+const KR_CRN_WEIGHTS = [1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2] as const;
 const KR_DRIVER_LICENSE_REGIONS = new Set([
 	"11",
 	"12",
@@ -114,12 +115,426 @@ const KR_DRIVER_LICENSE_REGIONS = new Set([
 	"26",
 	"28",
 ]);
+const KR_VEHICLE_HANGUL = new Set([
+	"가",
+	"나",
+	"다",
+	"라",
+	"마",
+	"거",
+	"너",
+	"더",
+	"러",
+	"머",
+	"버",
+	"서",
+	"어",
+	"저",
+	"고",
+	"노",
+	"도",
+	"로",
+	"모",
+	"보",
+	"소",
+	"오",
+	"조",
+	"구",
+	"누",
+	"두",
+	"루",
+	"무",
+	"부",
+	"수",
+	"우",
+	"주",
+	"바",
+	"사",
+	"아",
+	"자",
+	"배",
+	"하",
+	"허",
+	"호",
+	"외",
+	"영",
+	"준",
+	"협",
+	"대",
+	"국",
+	"합",
+	"육",
+	"해",
+	"공",
+]);
+const KR_SINGLE_SURNAMES = new Set([
+	"김",
+	"이",
+	"박",
+	"최",
+	"정",
+	"강",
+	"조",
+	"윤",
+	"장",
+	"임",
+	"한",
+	"오",
+	"서",
+	"신",
+	"권",
+	"황",
+	"안",
+	"송",
+	"전",
+	"홍",
+	"유",
+	"고",
+	"문",
+	"양",
+	"손",
+	"배",
+	"백",
+	"허",
+	"남",
+	"심",
+	"노",
+	"하",
+	"곽",
+	"성",
+	"차",
+	"주",
+	"우",
+	"구",
+	"민",
+	"류",
+	"나",
+	"진",
+	"지",
+	"엄",
+	"변",
+	"채",
+	"원",
+	"방",
+	"천",
+	"공",
+	"현",
+	"함",
+	"여",
+	"염",
+	"추",
+	"도",
+	"소",
+	"석",
+	"선",
+	"설",
+	"마",
+	"길",
+	"연",
+	"위",
+	"표",
+	"명",
+	"기",
+	"반",
+	"왕",
+	"금",
+	"옥",
+	"육",
+	"인",
+	"맹",
+	"제",
+	"모",
+	"탁",
+	"국",
+	"어",
+	"은",
+	"편",
+	"용",
+	"예",
+	"경",
+	"봉",
+	"사",
+	"부",
+	"가",
+	"복",
+	"태",
+	"목",
+	"형",
+	"피",
+	"두",
+	"감",
+	"음",
+	"빈",
+	"동",
+	"온",
+	"호",
+	"범",
+	"팽",
+	"승",
+	"간",
+	"상",
+	"시",
+	"단",
+	"견",
+	"당",
+	"화",
+	"창",
+	"옹",
+	"묵",
+	"근",
+	"삼",
+	"수",
+	"운",
+	"을",
+	"탄",
+	"포",
+	"엽",
+	"비",
+	"월",
+	"갈",
+	"내",
+	"춘",
+	"곡",
+	"분",
+	"후",
+	"독",
+	"초",
+	"판",
+	"필",
+	"라",
+	"려",
+	"료",
+	"륙",
+	"륵",
+	"린",
+	"만",
+	"매",
+	"벽",
+	"산",
+	"순",
+	"숭",
+	"아",
+	"악",
+	"애",
+	"야",
+	"약",
+	"외",
+	"익",
+	"자",
+	"재",
+	"종",
+	"준",
+	"직",
+	"촉",
+	"충",
+	"치",
+	"택",
+	"토",
+	"탕",
+	"학",
+	"항",
+	"혜",
+	"회",
+	"휘",
+]);
+const KR_COMPOUND_SURNAMES = new Set([
+	"남궁",
+	"황보",
+	"제갈",
+	"사공",
+	"선우",
+	"독고",
+	"동방",
+	"서문",
+	"어금",
+	"장곡",
+	"이매",
+	"강전",
+	"을지",
+	"유전",
+	"공손",
+	"망절",
+	"사마",
+	"소봉",
+]);
+const KR_PERSON_STOPWORDS = new Set([
+	"관계자",
+	"관리자",
+	"사용자",
+	"운영자",
+	"작성자",
+	"수신인",
+	"발신인",
+	"수신자",
+	"발신자",
+	"대리인",
+	"담당자",
+	"상담원",
+	"상담사",
+	"신청인",
+	"신청자",
+	"구독자",
+	"지원자",
+	"이용자",
+	"보호자",
+	"고객명",
+	"고객",
+	"선생님",
+	"교수님",
+	"어머니",
+	"아버지",
+	"대표자",
+	"대표이사",
+	"임직원",
+	"가입자",
+	"페이지",
+	"개발자",
+	"학생회",
+	"직장인",
+	"한국인",
+	"외국인",
+	"계약자",
+	"예금주",
+	"명의자",
+	"피보험자",
+	"운전자",
+	"승인자",
+	"예약자",
+	"소지자",
+	"인수자",
+	"여행자",
+	"민원인",
+	"청구인",
+	"기안자",
+	"결재자",
+	"검토자",
+	"보고자",
+	"참석자",
+	"위임자",
+	"수임자",
+	"출장자",
+	"응답자",
+	"조사자",
+	"당사자",
+	"고소인",
+	"피의자",
+	"피해자",
+	"용의자",
+	"참고인",
+	"감정인",
+	"신고자",
+	"신고인",
+	"수사관",
+	"조사관",
+	"평가자",
+	"면담자",
+	"추천인",
+	"팀장",
+	"과장",
+	"부장",
+	"차장",
+	"대리",
+	"사장",
+	"회장",
+	"이사",
+	"상무",
+	"전무",
+	"실장",
+	"소장",
+	"원장",
+	"본부장",
+	"센터장",
+	"지점장",
+	"매니저",
+	"변호사",
+	"회계사",
+	"세무사",
+	"연구원",
+	"선생",
+	"교수",
+	"박사",
+	"의사",
+	"간호사",
+	"약사",
+	"지도교수",
+	"진료과",
+	"안내사항",
+	"방화벽",
+	"호스트",
+	"분류기",
+	"상품명",
+	"상호명",
+	"문자열",
+	"목적지",
+	"마감일",
+	"시작일",
+	"연락처",
+	"전화번호",
+	"전화",
+	"휴대폰",
+	"휴대전화",
+	"이메일",
+	"주소",
+	"거주지",
+	"소재지",
+	"배송지",
+	"주민번호",
+	"주민등록",
+	"성별",
+	"국적",
+	"나이",
+	"직책",
+	"직위",
+	"소속",
+	"부서",
+	"기관",
+	"비고",
+	"메모",
+	"계좌",
+	"계좌번호",
+	"은행명",
+	"생년월일",
+	"서명",
+	"날인",
+	"직인",
+	"인감",
+	"정보",
+	"내역",
+	"확인",
+	"동의",
+	"김팀장",
+	"이팀장",
+	"박팀장",
+	"최팀장",
+	"정팀장",
+	"강팀장",
+	"김과장",
+	"이과장",
+	"박과장",
+	"김부장",
+	"이부장",
+	"박부장",
+	"김대리",
+	"이대리",
+	"박대리",
+	"김대표",
+	"이대표",
+	"박대표",
+	"김사장",
+	"이사장",
+	"박사장",
+	"김교수",
+	"이교수",
+	"박교수",
+]);
+
 const CN_ID_WEIGHTS = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2] as const;
 const CN_ID_CHECKS = "10X98765432";
 const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 const BECH32_GENERATOR = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3] as const;
 const BECH32M_CONST = 0x2bc830a3;
+const UK_NINO_BANNED_PREFIXES = new Set(["BG", "GB", "NK", "KN", "TN", "NT", "ZZ"]);
 
 function isValidCalendarDate(year: number, month: number, day: number): boolean {
 	if (month < 1 || month > 12 || day < 1 || day > 31) return false;
@@ -189,6 +604,17 @@ export function krBrnValid(value: string): boolean {
 	return checkDigit === Number(digits[9]);
 }
 
+export function krCrnValid(value: string): boolean {
+	const digits = digitsOf(value);
+	if (digits.length !== 13) return false;
+	let total = 0;
+	for (let i = 0; i < 12; i++) {
+		total += Number(digits[i]) * KR_CRN_WEIGHTS[i]!;
+	}
+	const checkDigit = (10 - (total % 10)) % 10;
+	return checkDigit === Number(digits[12]);
+}
+
 function krNationalIdSum(digits: string): number {
 	let sum = 0;
 	for (let i = 0; i < 12; i++) {
@@ -241,6 +667,31 @@ export function krDriverLicenseValid(value: string): boolean {
 	return KR_DRIVER_LICENSE_REGIONS.has(digits.slice(0, 2));
 }
 
+export function krVehicleValid(value: string): boolean {
+	const match = /([0-9]{2,3})\s?([가-힣])\s?([0-9]{4})$/.exec(value.trim());
+	if (match === null) return false;
+	const purpose = match[2]!;
+	const suffix = match[3]!;
+	if (suffix === "0000") return false;
+	return KR_VEHICLE_HANGUL.has(purpose);
+}
+
+export function krAccountDigitsValid(value: string): boolean {
+	const digits = digitsOf(value);
+	if (digits.length < 10 || digits.length > 16) return false;
+	if (/^01[016789]\d{7,8}$/.test(digits)) return false;
+	return true;
+}
+
+export function krPersonValid(value: string): boolean {
+	const trimmed = value.trim();
+	if (trimmed.length < 2 || trimmed.length > 4) return false;
+	if (!/^[가-힣]{2,4}$/.test(trimmed)) return false;
+	if (KR_PERSON_STOPWORDS.has(trimmed)) return false;
+	if (trimmed.length >= 3 && KR_COMPOUND_SURNAMES.has(trimmed.slice(0, 2))) return true;
+	return KR_SINGLE_SURNAMES.has(trimmed.slice(0, 1));
+}
+
 export function cnIdValid(value: string): boolean {
 	const compact = value.replace(/\s/g, "").toUpperCase();
 	if (!/^[1-9]\d{5}(?:18|19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dX]$/.test(compact)) {
@@ -281,6 +732,27 @@ export function usSsnValid(value: string): boolean {
 	if (group === "00" || serial === "0000") return false;
 	if (/^(\d)\1{8}$/.test(digits)) return false;
 	return true;
+}
+
+export function usBankRoutingValid(value: string): boolean {
+	const digits = digitsOf(value);
+	if (digits.length !== 9) return false;
+	const prefix = Number(digits.slice(0, 2));
+	const validPrefix =
+		(prefix >= 0 && prefix <= 12) ||
+		(prefix >= 21 && prefix <= 32) ||
+		(prefix >= 61 && prefix <= 72) ||
+		prefix === 80;
+	if (!validPrefix) return false;
+	const d = [...digits].map(Number);
+	const checksum = 3 * (d[0]! + d[3]! + d[6]!) + 7 * (d[1]! + d[4]! + d[7]!) + (d[2]! + d[5]! + d[8]!);
+	return checksum % 10 === 0;
+}
+
+export function ukNinoValid(value: string): boolean {
+	const compact = value.replace(/\s+/g, "").toUpperCase();
+	if (!/^(?:QQ|[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z])\d{6}[A-D]$/.test(compact)) return false;
+	return !UK_NINO_BANNED_PREFIXES.has(compact.slice(0, 2));
 }
 
 function decodeBase58(input: string): Buffer | null {

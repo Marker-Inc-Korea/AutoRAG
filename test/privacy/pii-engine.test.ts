@@ -11,11 +11,15 @@ import {
 	isPaymentCardNumber,
 	jpMyNumberValidate,
 	krBrnValid,
+	krCrnValid,
 	krDriverLicenseValid,
 	krFrnValidate,
 	krRrnValidate,
+	krVehicleValid,
 	luhnValid,
 	type PiiRecognizer,
+	ukNinoValid,
+	usBankRoutingValid,
 	usSsnValid,
 } from "../../src/privacy/pii/index.ts";
 
@@ -258,5 +262,87 @@ describe("Presidio-ported anonymizer operators, encryption, and reversible vault
 			reply: "kim@corp.kr 과 lee@corp.kr 에게 010-1111-2222 안내 완료했습니다.",
 			n: 1,
 		});
+	});
+});
+
+describe("ko-pii ported Korean and English upgrades", () => {
+	it("validates Korean CRN, Korean vehicle plates, US ABA routing, and UK NINO", () => {
+		expect(krCrnValid("130111-0006246")).toBe(true);
+		expect(krCrnValid("130111-0006240")).toBe(false);
+		expect(krVehicleValid("123허4567")).toBe(true);
+		expect(krVehicleValid("45가6789")).toBe(true);
+		expect(krVehicleValid("45가0000")).toBe(false);
+		expect(krVehicleValid("45힣6789")).toBe(false);
+		expect(usBankRoutingValid("021000021")).toBe(true);
+		expect(usBankRoutingValid("021000022")).toBe(false);
+		expect(ukNinoValid("QQ 12 34 56 C")).toBe(true);
+		expect(ukNinoValid("BG 12 34 56 C")).toBe(false);
+	});
+
+	it("detects Korean bank accounts with bank-name anchors, parenthesized/070 phones, non-hyphen RRNs, CRN, vehicle, medical, court case, and abbreviated addresses", () => {
+		const accountResult = anonymizePii(
+			"우리은행 1002-123-456789 / 카카오뱅크 3333-01-1234567 / 신한 110-222-333444으로 입금 / 3333-05-9876543 카카오뱅크",
+			{ languages: ["ko"] },
+		);
+		expect(accountResult.counts.BANK_ACCOUNT).toBe(4);
+		expect(accountResult.text).not.toContain("1002-123-456789");
+		expect(accountResult.text).not.toContain("3333-01-1234567");
+		expect(accountResult.text).not.toContain("110-222-333444");
+		expect(accountResult.text).not.toContain("3333-05-9876543");
+
+		expect(anonymizePii("회사 (02) 555-1234 / (031) 789-4561 / 070-4321-8765").text).toBe(
+			"회사 [KR_PHONE] / [KR_PHONE] / [KR_PHONE]",
+		);
+		expect(anonymizePii("주민번호 9001011234568 / 외국인등록번호 9001015234561", { languages: ["ko"] }).text).toBe(
+			"주민번호 [KR_RRN] / 외국인등록번호 [KR_FRN]",
+		);
+		expect(anonymizePii("법인등록번호 130111-0006246 / 가짜 130111-0006240", { languages: ["ko"] }).text).toBe(
+			"법인등록번호 [KR_CRN] / 가짜 130111-0006240",
+		);
+		expect(anonymizePii("차량 123허4567 / 매출 12가3456원 / 재고 123가4567건", { languages: ["ko"] }).text).toBe(
+			"차량 [KR_VEHICLE] / 매출 12가3456원 / 재고 123가4567건",
+		);
+		expect(anonymizePii("건강보험증번호 1-2345678901, 사건번호 2024가합12345", { languages: ["ko"] }).text).toBe(
+			"건강보험증번호 [KR_MEDICAL_INSURANCE], 사건번호 [KR_COURT_CASE]",
+		);
+		expect(anonymizePii("주소: 서울 강남구 역삼동 123-45", { languages: ["ko"] }).text).toBe("주소: [KR_ADDRESS]");
+		expect(anonymizePii("경기 성남시 분당구 판교역로 235 에이치스퀘어 7층", { languages: ["ko"] }).text).toBe(
+			"[KR_ADDRESS]",
+		);
+	});
+
+	it("detects Korean person names via fields, honorifics, titles, and self-intros without flagging role nouns", () => {
+		const text =
+			"성명: 홍길동, 계약자: 이철수, 김다은님 확인 바랍니다. 박서준 과장과 김지훈 변호사, 저는 정수진입니다.";
+		const res = anonymizePii(text, { languages: ["ko"] });
+		expect(res.counts.KR_PERSON).toBe(6);
+		expect(res.text).toBe(
+			"성명: [KR_PERSON], 계약자: [KR_PERSON], [KR_PERSON]님 확인 바랍니다. [KR_PERSON] 과장과 [KR_PERSON] 변호사, 저는 [KR_PERSON]입니다.",
+		);
+		expect(analyzePii("관계자님 담당자님 관리자님 팀장님 고객님", { languages: ["ko"] })).toEqual([]);
+		expect(analyzePii("보호자 연락처 담당자 이메일 신청인 주소 계약자 서명", { languages: ["ko"] })).toEqual([]);
+	});
+
+	it("normalizes fullwidth, zero-width, and combining-mark obfuscated PII and remaps original offsets", () => {
+		const text =
+			"전각 ０１０－１２３４－５６７８, 제로폭 9001\u200b01-1234568, 결합 9001\u030101-5234561, 영문 １２３－４５－６７８９, alice\u200b@example.com";
+		const res = anonymizePii(text);
+		expect(res.text).toBe("전각 [KR_PHONE], 제로폭 [KR_RRN], 결합 [KR_FRN], 영문 [US_SSN], [EMAIL]");
+	});
+
+	it("detects IPv6, UK NINO, US ABA routing, and extended US street suffixes without KR_PHONE false positives on routing numbers", () => {
+		const res = anonymizePii(
+			"IPv6 2001:0db8:85a3:0000:0000:8a2e:0370:7334, UK NINO QQ 12 34 56 C, ABA routing 021000021, 742 Evergreen Terrace, Suite 12B",
+		);
+		expect(res.counts).toMatchObject({
+			IP_ADDR: 1,
+			UK_NINO: 1,
+			US_BANK_ROUTING: 1,
+			ADDRESS: 1,
+		});
+		expect(analyzePii("bad ABA 021000022 and code BG 12 34 56 C")).toEqual([]);
+		expect(anonymizePii("Sent from 215.114.180.213. Version 1.2.3.4.5 unchanged.").text).toBe(
+			"Sent from [IP_ADDR]. Version 1.2.3.4.5 unchanged.",
+		);
 	});
 });

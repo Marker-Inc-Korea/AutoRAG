@@ -48,14 +48,22 @@ describe.skipIf(!LIVE)("Presidio PII engine live e2e over CLI, AutoRAGLite, and 
 
 		const docContent = [
 			"# HR Verification Record",
+			"성명: 홍길동",
 			"이메일: kim@corp.kr",
-			"Phone: 010-1234-5678",
+			"Phone: 010-1234-5678 / 회사 (02) 555-1234",
 			"사업자등록번호: 220-81-62517",
+			"법인등록번호: 130111-0006246",
+			"입금계좌: 우리은행 1002-123-456789 / 카카오뱅크 3333-01-1234567",
 			"가짜사업자: 123-45-67890",
 			"운전면허번호: 11-22-123456-78",
 			"여권번호: M123A4567",
 			"외국인등록번호: 900101-5234561",
+			"차량번호: 123허4567",
+			"건강보험증번호: 1-2345678901",
+			"사건번호: 2024가합12345",
+			"주소: 서울 강남구 역삼동 123-45",
 			"BTC: 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa",
+			"전각전화: ０１０－１２３４－５６７８",
 			"Uncontextualized code: M123A4567 and 11-22-123456-78",
 		].join("\n");
 		writeFileSync(join(docsDir, "hr-record.md"), `${docContent}\n`, "utf8");
@@ -90,14 +98,22 @@ describe.skipIf(!LIVE)("Presidio PII engine live e2e over CLI, AutoRAGLite, and 
 		});
 		expect(readRedacted.status).toBe(200);
 		const redactedText = (JSON.parse(readRedacted.body) as { text: string }).text;
+		expect(redactedText).toContain("성명: [KR_PERSON]");
 		expect(redactedText).toContain("이메일: [EMAIL]");
-		expect(redactedText).toContain("Phone: [KR_PHONE]");
+		expect(redactedText).toContain("Phone: [KR_PHONE] / 회사 [KR_PHONE]");
 		expect(redactedText).toContain("사업자등록번호: [KR_BRN]");
+		expect(redactedText).toContain("법인등록번호: [KR_CRN]");
+		expect(redactedText).toContain("입금계좌: 우리은행 [BANK_ACCOUNT] / 카카오뱅크 [BANK_ACCOUNT]");
 		expect(redactedText).toContain("가짜사업자: 123-45-67890");
 		expect(redactedText).toContain("운전면허번호: [KR_DRIVER_LICENSE]");
 		expect(redactedText).toContain("여권번호: [KR_PASSPORT]");
 		expect(redactedText).toContain("외국인등록번호: [KR_FRN]");
+		expect(redactedText).toContain("차량번호: [KR_VEHICLE]");
+		expect(redactedText).toContain("건강보험증번호: [KR_MEDICAL_INSURANCE]");
+		expect(redactedText).toContain("사건번호: [KR_COURT_CASE]");
+		expect(redactedText).toContain("주소: [KR_ADDRESS]");
 		expect(redactedText).toContain("BTC: [CRYPTO]");
+		expect(redactedText).toContain("전각전화: [KR_PHONE]");
 		expect(redactedText).toContain("Uncontextualized code: M123A4567 and 11-22-123456-78");
 
 		const readVaulted = await gateway({
