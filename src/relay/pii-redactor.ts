@@ -1,9 +1,9 @@
-import { PII_RULES, type PiiLanguage, type PiiRule } from "./pii-rules.ts";
+import { type AnonymizePiiOptions, anonymizePii, type PiiVault } from "../privacy/pii/index.ts";
 
-export type { PiiLanguage } from "./pii-rules.ts";
+export type { PiiLanguage } from "../privacy/pii/index.ts";
 
-export interface RedactOptions {
-	readonly languages?: readonly PiiLanguage[];
+export interface RedactOptions extends AnonymizePiiOptions {
+	readonly vault?: PiiVault;
 }
 
 export interface AsyncRedactOptions extends RedactOptions {
@@ -26,28 +26,18 @@ export interface RedactJsonResult<T> {
 	readonly totalRedacted: number;
 }
 
-function activeRules(languages: readonly PiiLanguage[] | undefined): readonly PiiRule[] {
-	const selected = languages === undefined || languages.length === 0 ? ["auto" as const] : languages;
-	if (selected.includes("auto")) return PII_RULES;
-	return PII_RULES.filter((rule) => rule.scope === "universal" || selected.includes(rule.scope));
-}
-
 function result(text: string, counts: Record<string, number>): RedactTextResult {
 	const totalRedacted = Object.values(counts).reduce((sum, count) => sum + count, 0);
 	return { text, counts, totalRedacted };
 }
 
 export function redactText(text: string, options: RedactOptions = {}): RedactTextResult {
-	const counts: Record<string, number> = {};
-	let current = text;
-	for (const rule of activeRules(options.languages)) {
-		current = current.replace(rule.pattern, (match) => {
-			if (rule.validate !== undefined && !rule.validate(match)) return match;
-			counts[rule.label] = (counts[rule.label] ?? 0) + 1;
-			return `[${rule.label}]`;
-		});
+	if (options.vault !== undefined) {
+		const anonymized = options.vault.anonymize(text);
+		return { text: anonymized.text, counts: anonymized.counts, totalRedacted: anonymized.totalRedacted };
 	}
-	return result(current, counts);
+	const anonymized = anonymizePii(text, options);
+	return { text: anonymized.text, counts: anonymized.counts, totalRedacted: anonymized.totalRedacted };
 }
 
 function mergeCounts(into: Record<string, number>, from: RedactionCounts): void {

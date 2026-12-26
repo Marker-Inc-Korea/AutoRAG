@@ -1,4 +1,5 @@
 export { redactMessages, redactValue, withSecretRedaction } from "./apply.ts";
+export * from "./pii/index.ts";
 export {
 	configureSecretRedaction,
 	DEFAULT_REDACT_SECRETS,

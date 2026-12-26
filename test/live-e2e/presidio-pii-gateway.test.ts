@@ -1,0 +1,148 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createAutoRAGLite } from "../../src/core.ts";
+import { createPiiVault } from "../../src/privacy/pii/index.ts";
+import { createOutboundGateway } from "../../src/relay/outbound-gateway.ts";
+
+const CLI_ENTRY = resolve(import.meta.dirname, "../../dist/cli/index.js");
+const LIVE = process.env.AUTORAG_LIVE_E2E === "1" && existsSync(CLI_ENTRY);
+
+function runCli(args: readonly string[], env: NodeJS.ProcessEnv, cwd: string): string {
+	const result = spawnSync(process.execPath, [CLI_ENTRY, ...args], {
+		cwd,
+		env,
+		encoding: "utf8",
+		timeout: 120_000,
+	});
+	if (result.status !== 0) {
+		throw new Error(`CLI failed (status=${result.status})\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
+	}
+	return result.stdout;
+}
+
+describe.skipIf(!LIVE)("Presidio PII engine live e2e over CLI, AutoRAGLite, and outbound gateway", () => {
+	const roots: string[] = [];
+
+	function makeTempDir(prefix: string): string {
+		const dir = mkdtempSync(join(tmpdir(), prefix));
+		roots.push(dir);
+		return dir;
+	}
+
+	afterEach(() => {
+		for (const dir of roots.splice(0)) {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("redacts real parsed corpus documents through outbound gateway REST and MCP with reversible vault support", async () => {
+		const root = makeTempDir("autorag-presidio-e2e-");
+		const home = join(root, ".autorag-home");
+		const configPath = join(home, "config.json");
+		const docsDir = join(root, "docs");
+		mkdirSync(home, { recursive: true });
+		mkdirSync(docsDir, { recursive: true });
+
+		const docContent = [
+			"# HR Verification Record",
+			"이메일: kim@corp.kr",
+			"Phone: 010-1234-5678",
+			"사업자등록번호: 220-81-62517",
+			"가짜사업자: 123-45-67890",
+			"운전면허번호: 11-22-123456-78",
+			"여권번호: M123A4567",
+			"외국인등록번호: 900101-5234561",
+			"BTC: 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa",
+			"Uncontextualized code: M123A4567 and 11-22-123456-78",
+		].join("\n");
+		writeFileSync(join(docsDir, "hr-record.md"), `${docContent}\n`, "utf8");
+
+		const env: NodeJS.ProcessEnv = {
+			...process.env,
+			AUTORAG_HOME: home,
+			AUTORAG_CONFIG: configPath,
+		};
+		delete env.OPENAI_API_KEY;
+		delete env.AUTORAG_OPENAI_API_KEY;
+
+		runCli(["init", "--search-paths", docsDir, "--force"], env, root);
+		runCli(["refresh", "--method", "parsed", "--json"], env, root);
+
+		const lite = createAutoRAGLite({ flags: { config: configPath }, env, cwd: root });
+		const vault = createPiiVault();
+		const gateway = createOutboundGateway({
+			lite,
+			tokens: [
+				{ id: "redacted", label: "redacted", token: "tok-redacted" },
+				{ id: "vaulted", label: "vaulted", token: "tok-vaulted", redactOptions: { vault } },
+				{ id: "full", label: "full", token: "tok-full", mode: "full-access" },
+			],
+		});
+
+		const readRedacted = await gateway({
+			method: "POST",
+			path: "/api/read",
+			headers: { authorization: "Bearer tok-redacted", "content-type": "application/json" },
+			body: JSON.stringify({ path: "hr-record.md" }),
+		});
+		expect(readRedacted.status).toBe(200);
+		const redactedText = (JSON.parse(readRedacted.body) as { text: string }).text;
+		expect(redactedText).toContain("이메일: [EMAIL]");
+		expect(redactedText).toContain("Phone: [KR_PHONE]");
+		expect(redactedText).toContain("사업자등록번호: [KR_BRN]");
+		expect(redactedText).toContain("가짜사업자: 123-45-67890");
+		expect(redactedText).toContain("운전면허번호: [KR_DRIVER_LICENSE]");
+		expect(redactedText).toContain("여권번호: [KR_PASSPORT]");
+		expect(redactedText).toContain("외국인등록번호: [KR_FRN]");
+		expect(redactedText).toContain("BTC: [CRYPTO]");
+		expect(redactedText).toContain("Uncontextualized code: M123A4567 and 11-22-123456-78");
+
+		const readVaulted = await gateway({
+			method: "POST",
+			path: "/api/read",
+			headers: { authorization: "Bearer tok-vaulted", "content-type": "application/json" },
+			body: JSON.stringify({ path: "hr-record.md" }),
+		});
+		expect(readVaulted.status).toBe(200);
+		const vaultedText = (JSON.parse(readVaulted.body) as { text: string }).text;
+		expect(vaultedText).toContain("[EMAIL_1]");
+		expect(vaultedText).toContain("[KR_PHONE_1]");
+		expect(vault.deanonymize(vaultedText)).toBe(`${docContent}\n`);
+
+		const readFull = await gateway({
+			method: "POST",
+			path: "/api/read",
+			headers: { authorization: "Bearer tok-full", "content-type": "application/json" },
+			body: JSON.stringify({ path: "hr-record.md" }),
+		});
+		expect(readFull.status).toBe(200);
+		expect((JSON.parse(readFull.body) as { text: string }).text).toBe(`${docContent}\n`);
+
+		const mcpRes = await gateway({
+			method: "POST",
+			path: "/mcp",
+			headers: {
+				authorization: "Bearer tok-redacted",
+				"content-type": "application/json",
+				accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: { name: "autorag.read", arguments: { path: join(docsDir, "hr-record.md") } },
+			}),
+		});
+		expect(mcpRes.status).toBe(200);
+		expect(mcpRes.headers["x-dazzi-access-mode"]).toBe("pii-redacted");
+		expect(Number(mcpRes.headers["x-dazzi-pii-redacted-count"])).toBeGreaterThanOrEqual(7);
+		expect(mcpRes.body).not.toContain("kim@corp.kr");
+		expect(mcpRes.body).not.toContain("010-1234-5678");
+		expect(mcpRes.body).not.toContain("220-81-62517");
+		expect(mcpRes.body).not.toContain("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa");
+		expect(mcpRes.body).toContain("123-45-67890");
+	});
+});

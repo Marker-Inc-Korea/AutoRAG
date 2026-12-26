@@ -3,7 +3,13 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import type { AutoRAGLite } from "../core.ts";
 import { createAutoRAGMcpServer } from "../mcp/server.ts";
 import { handleApi } from "./gateway-api.ts";
-import { type AsyncRedactOptions, type PiiLanguage, redactJsonAsync, redactTextAsync } from "./pii-redactor.ts";
+import {
+	type AsyncRedactOptions,
+	type PiiLanguage,
+	type RedactOptions,
+	redactJsonAsync,
+	redactTextAsync,
+} from "./pii-redactor.ts";
 import type { HttpTunnelHandler, TunnelHttpRequest, TunnelHttpResponse } from "./protocol.ts";
 
 export type GatewayAccessMode = "pii-redacted" | "full-access";
@@ -14,6 +20,7 @@ export interface GatewayToken {
 	readonly token: string;
 	readonly mode?: GatewayAccessMode;
 	readonly languages?: readonly PiiLanguage[];
+	readonly redactOptions?: RedactOptions;
 }
 
 export interface McpFetchHandler {
@@ -25,6 +32,7 @@ export interface OutboundGatewayOptions {
 	readonly mcpHandler?: McpFetchHandler;
 	readonly tokens: readonly GatewayToken[];
 	readonly defaultMode?: GatewayAccessMode;
+	readonly defaultRedactOptions?: RedactOptions;
 	readonly customRedactor?: (text: string) => Promise<string>;
 	readonly acceptRelayGrants?: boolean;
 }
@@ -163,6 +171,8 @@ export function createOutboundGateway(options: OutboundGatewayOptions): HttpTunn
 		const principal: Principal = {
 			mode,
 			options: {
+				...options.defaultRedactOptions,
+				...entry.redactOptions,
 				...(entry.languages === undefined ? {} : { languages: entry.languages }),
 				...(options.customRedactor === undefined ? {} : { customRedactor: options.customRedactor }),
 			},
