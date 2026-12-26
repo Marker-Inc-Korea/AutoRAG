@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { writeAutoRAGHomePointer } from "../../src/config/home.ts";
 
 const CLI_ENTRY = resolve(import.meta.dirname, "../../dist/cli/index.js");
+const LIVE = process.env.AUTORAG_LIVE_E2E === "1" && existsSync(CLI_ENTRY);
 
 function runCli(args: readonly string[], env: NodeJS.ProcessEnv, cwd: string): string {
 	const result = spawnSync(process.execPath, [CLI_ENTRY, ...args], {
@@ -20,7 +21,7 @@ function runCli(args: readonly string[], env: NodeJS.ProcessEnv, cwd: string): s
 	return result.stdout;
 }
 
-describe("home-location pointer live e2e", () => {
+describe.skipIf(!LIVE)("home-location pointer live e2e", () => {
 	const roots: string[] = [];
 
 	function makeTempDir(prefix: string): string {
