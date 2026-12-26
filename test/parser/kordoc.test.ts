@@ -56,6 +56,7 @@ describe("KordocParser structure fidelity", () => {
 	it("keeps a table nested inside a table cell and never leaks header.xml", async () => {
 		const parsed = await parseWith("/docs/nested.hwpx", await createNestedTableHwpxFixture());
 
+		expect(parsed.pages?.mode).toBe("section");
 		expect(parsed.markdown).toContain("outerCellMarker");
 		expect(parsed.markdown).toContain("innerA1Marker");
 		expect(parsed.markdown).toContain("innerB1Marker");
@@ -77,13 +78,13 @@ describe("KordocParser structure fidelity", () => {
 		expect(parsed.metadata).toMatchObject({ parser: "kordoc", format: "docx" });
 	});
 
-	it("runs on kordoc >= 4.25.94 and preserves per-page PDF text", async () => {
+	it("runs on kordoc >= 4.26.17 and preserves per-page PDF text", async () => {
 		const parser = new KordocParser();
-		const match = /^(\d+)\.(\d+)\.(\d+)\+pages4$/.exec(parser.version);
+		const match = /^(\d+)\.(\d+)\.(\d+)\+pages5$/.exec(parser.version);
 		expect(match, `unexpected KordocParser version: ${parser.version}`).not.toBeNull();
 		const [, major, minor, patch] = match!.map(Number);
-		const isAtLeast42594 = major > 4 || (major === 4 && (minor > 25 || (minor === 25 && patch >= 94)));
-		expect(isAtLeast42594, `expected kordoc >= 4.25.94, got ${parser.version}`).toBe(true);
+		const isAtLeast42617 = major > 4 || (major === 4 && (minor > 26 || (minor === 26 && patch >= 17)));
+		expect(isAtLeast42617, `expected kordoc >= 4.26.17, got ${parser.version}`).toBe(true);
 
 		const parsed = await parseWith("/docs/sample.pdf", createMinimalPdfBuffer("kordoc 4.25 PDF marker"));
 		expect(parsed.markdown).toContain("kordoc 4.25 PDF marker");

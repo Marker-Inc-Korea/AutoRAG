@@ -74,9 +74,39 @@ it("keeps the section and adjacent page placements when recovering a split row",
 	expect(locateChunk(markdown, "# Rules", pages)?.pageStart).toBe(1);
 });
 
+it("anchors the PDF outline to the recovered first line of each page", async () => {
+	const { pages, outline } = await parseTable({
+		outline: [
+			{ level: 1, text: "Table", pageNumber: 1 },
+			{ level: 2, text: "Continuation", pageNumber: 2 },
+		],
+	});
+	expect(locateChunk(tableMarkdown, "| A | first second |", pages)).toEqual({
+		lineStart: 3,
+		lineEnd: 3,
+		pageStart: 1,
+		pageEnd: 2,
+	});
+	expect(outline?.map(({ pageNumber, lineStart }) => [pageNumber, lineStart])).toEqual([
+		[1, 1],
+		[2, 3],
+	]);
+});
+
 it("keeps an existing placement even when the measured range disagrees", async () => {
 	const { pages } = await parseTable({ pages: [{ pageNumber: 1, markdown: tableMarkdown }] });
 	expect(pages?.spans).toEqual([{ page: 1, lineStart: 1, lineEnd: 3 }]);
+});
+
+it("leaves the joined row unplaced when normal alignment already placed the header", async () => {
+	const { pages } = await parseTable({
+		pages: [
+			{ pageNumber: 1, markdown: "| ID | Text |\n| --- | --- |" },
+			{ pageNumber: 2, markdown: "| A | second |" },
+		],
+	});
+	expect(pages?.spans).toEqual([{ page: 1, lineStart: 1, lineEnd: 2 }]);
+	expect(locateChunk(tableMarkdown, "| A | first second |", pages)).toEqual({ lineStart: 3, lineEnd: 3 });
 });
 
 it("does not infer pages from uncertain, malformed or ambiguous matches", async () => {
