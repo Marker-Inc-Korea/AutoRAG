@@ -1,8 +1,17 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import type { IRTable } from "kordoc";
 import { ParseError } from "./errors.ts";
-import { alignPages, isGfmTableHeader, isGfmTableRow, type PageMode, type ParsedPages } from "./pages.ts";
+import {
+	alignPages,
+	isGfmTableHeader,
+	isGfmTableRow,
+	type PageMode,
+	type PageSpan,
+	type ParsedPages,
+	parseGfmPipeCells,
+} from "./pages.ts";
 import { type OutlineEntry, type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
 function installedKordocVersion(): string {
@@ -48,6 +57,7 @@ export interface KordocParseSuccess {
 	readonly fileType?: string;
 	readonly markdown: string;
 	readonly pages?: readonly KordocPageMarkdown[];
+	readonly tables?: readonly IRTable[];
 	readonly outline?: readonly KordocOutlineItem[];
 	readonly metadata?: { readonly pageCount?: number; readonly pageMode?: string };
 	readonly warnings?: readonly KordocWarning[];
@@ -97,6 +107,8 @@ const defaultParse: KordocParseFn = async (bytes, options) => {
 		images: false,
 		ocr: options.ocr ?? false,
 		hancomFallback: false,
+		reflowPages: false,
+		rowPages: true,
 	});
 	if (result.success) {
 		return {
@@ -104,6 +116,10 @@ const defaultParse: KordocParseFn = async (bytes, options) => {
 			fileType: result.fileType,
 			markdown: result.markdown,
 			warnings: result.warnings,
+			tables:
+				result.fileType === "pdf"
+					? result.blocks.flatMap((block) => (block.table ? [block.table] : []))
+					: undefined,
 			...(result.pages === undefined ? {} : { pages: result.pages }),
 			...(result.outline === undefined ? {} : { outline: result.outline }),
 			metadata: { pageCount: result.metadata?.pageCount, pageMode: result.metadata?.pageMode },
@@ -114,7 +130,7 @@ const defaultParse: KordocParseFn = async (bytes, options) => {
 
 export class KordocParser extends Parser {
 	readonly name = "kordoc";
-	readonly version = `${KORDOC_VERSION}+pages3`;
+	readonly version = `${KORDOC_VERSION}+pages5`;
 	readonly extensions: readonly string[];
 
 	readonly #parse: KordocParseFn;
@@ -267,12 +283,108 @@ function kordocPages(result: KordocParseSuccess): ParseOutput["pages"] {
 		mode === "layout" && result.fileType !== undefined && HANCOM_LAYOUT_FORMATS.has(result.fileType)
 			? sanitizeHancomLayoutPages(result.pages, result.metadata?.pageCount)
 			: result.pages;
-	return alignPages(
+	const aligned = alignPages(
 		result.markdown.normalize("NFC"),
 		rawPages.map((page) => ({ page: page.pageNumber, markdown: page.markdown.normalize("NFC") })),
 		mode as PageMode,
 		result.metadata?.pageCount,
 	);
+	if (
+		mode !== "layout" ||
+		result.fileType !== "pdf" ||
+		!result.tables?.some((t) => t.rowPages?.some((p) => p.source === "measured" && p.start < p.end))
+	)
+		return aligned;
+	return recoverSplitRows(result.markdown, result.tables, rawPages, aligned, result.metadata?.pageCount);
+}
+
+function tableKey(rows: string[][]): string {
+	return JSON.stringify(
+		rows.map((row) =>
+			row.map((cell) =>
+				cell
+					.normalize("NFC")
+					.replace(/<br\s*\/?>/giu, " ")
+					.replace(/\s+/gu, " ")
+					.trim(),
+			),
+		),
+	);
+}
+
+function measuredTableSpans(table: IRTable, line: number, available: ReadonlySet<number>): PageSpan[] {
+	const ranges = table.rowPages;
+	if (
+		!table.hasHeader ||
+		table.rows !== table.cells.length ||
+		ranges?.length !== table.rows ||
+		!ranges.some((p, i) => i > 0 && p.start < p.end)
+	)
+		return [];
+	const spans: PageSpan[] = [];
+	for (const [i, { start, end, source }] of ranges.entries()) {
+		const row = table.cells[i];
+		if (row.length !== table.cols || row.some((c) => c.rowSpan !== 1 || c.colSpan !== 1 || c.blocks?.length))
+			return [];
+		const previous = ranges[i - 1];
+		if (
+			source !== "measured" ||
+			!Number.isSafeInteger(start) ||
+			!Number.isSafeInteger(end) ||
+			start < 1 ||
+			end < start ||
+			(previous && (start < previous.end || start > previous.end + 1))
+		)
+			return [];
+		const lineEnd = line + i + 1;
+		for (let page = start; page <= end; page++) {
+			if (!available.has(page)) return [];
+			const last = spans.at(-1);
+			if (last?.page === page) spans[spans.length - 1] = { ...last, lineEnd };
+			else spans.push({ page, lineStart: i === 0 ? line : lineEnd, lineEnd });
+		}
+	}
+	return spans;
+}
+
+function recoverSplitRows(
+	markdown: string,
+	tables: readonly IRTable[],
+	pages: readonly KordocPageMarkdown[],
+	aligned: ParsedPages | undefined,
+	pageCount: number | undefined,
+): ParsedPages | undefined {
+	const lines = markdown.split("\n");
+	const starts = new Map<string, number | null>();
+	for (const { startLine, endLine } of findMarkdownTables(markdown)) {
+		if (!isGfmTableHeader(lines[startLine], lines[startLine + 1] ?? "")) continue;
+		const rows = [lines[startLine], ...lines.slice(startLine + 2, endLine + 1)].map(
+			(line) => parseGfmPipeCells(line) ?? [],
+		);
+		const key = tableKey(rows);
+		starts.set(key, starts.has(key) ? null : startLine + 1);
+	}
+	const byKey = new Map<string, IRTable | null>();
+	for (const table of tables) {
+		const key = tableKey(table.cells.map((row) => row.map((cell) => cell.text)));
+		byKey.set(key, byKey.has(key) ? null : table);
+	}
+	const available = new Set(pages.map((p) => p.pageNumber).filter((page) => page <= (pageCount ?? pages.length)));
+	for (const span of aligned?.spans ?? []) available.delete(span.page);
+	const spans = [...(aligned?.spans ?? [])];
+	for (const [key, line] of starts) {
+		const table = byKey.get(key);
+		if (!line || !table) continue;
+		const additions = measuredTableSpans(table, line, available);
+		if (!additions.length) continue;
+		if (aligned?.spans.some((s) => s.lineStart <= line + table.rows && s.lineEnd >= line)) continue;
+		for (const span of additions) spans.push(span);
+	}
+	if (spans.length === (aligned?.spans.length ?? 0)) return aligned;
+	spans.sort((a, b) => a.page - b.page);
+	if (spans.some((s, i) => i > 0 && (spans[i - 1].page === s.page || spans[i - 1].lineEnd > s.lineStart)))
+		return aligned;
+	return { mode: "layout", pageCount, spans };
 }
 
 function kordocOutline(
