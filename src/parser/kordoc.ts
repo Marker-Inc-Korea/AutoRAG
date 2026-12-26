@@ -98,6 +98,7 @@ const defaultParse: KordocParseFn = async (bytes, options) => {
 		images: false,
 		ocr: options.ocr ?? false,
 		hancomFallback: false,
+		reflowPages: false,
 	});
 	if (result.success) {
 		return {
@@ -115,7 +116,7 @@ const defaultParse: KordocParseFn = async (bytes, options) => {
 
 export class KordocParser extends Parser {
 	readonly name = "kordoc";
-	readonly version = `${KORDOC_VERSION}+pages3`;
+	readonly version = `${KORDOC_VERSION}+pages4`;
 	readonly extensions: readonly string[];
 
 	readonly #parse: KordocParseFn;
