@@ -4,6 +4,7 @@ export interface DatasourceCatalogEntry {
 	readonly datasourceId: string;
 	readonly name: string;
 	readonly type: string;
+	readonly contentType?: string;
 	readonly description: string;
 	readonly tags: readonly string[];
 	readonly capabilities: readonly string[];

@@ -8,7 +8,7 @@ import { AttachmentRootsSkill, resolveAttachmentRoots } from "../attachments.ts"
 import type { ConnectorSemanticOptions } from "../connector-semantic.ts";
 import { DescribedDatasourceSkill } from "../described-skill.ts";
 import type { EmbeddingEndpointSource } from "../embedding-env.ts";
-import { resolveSidecarOptions } from "../sidecar/config.ts";
+import { resolveCrawlerArchivePath, resolveSidecarOptions } from "../sidecar/config.ts";
 import { CRAWLER_DESCRIPTORS, type CrawlerDescriptor } from "../sidecar/descriptors.ts";
 import { canonicalDatasourceTemplate } from "../template-aliases.ts";
 import type { DatasourceSkill } from "../types.ts";
@@ -86,6 +86,11 @@ function chatCrawlerArgs(
 	registrationName: string,
 	embedding: DatasourceEmbeddingOptions,
 ) {
+	const archiveDbPath = resolveCrawlerArchivePath({
+		descriptor,
+		connector: config.connector,
+		defaultCrawlerDb,
+	});
 	const sidecar = resolveSidecarOptions({
 		descriptor,
 		connector: config.connector,
@@ -102,6 +107,8 @@ function chatCrawlerArgs(
 		...(config.tags !== undefined ? { tags: config.tags } : {}),
 		channelIds: config.channels?.ids,
 		channelNames: config.channels?.names,
+		archiveDbPath,
+		archiveDescriptor: descriptor,
 		...(sidecar === undefined ? {} : { sidecar }),
 		connectorOptions: {
 			...config.connector,
@@ -350,6 +357,7 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 			...(config.tags !== undefined ? { tags: config.tags } : {}),
 			channelIds: config.channels?.ids,
 			channelNames: config.channels?.names,
+			archiveDbPath: join(dataDir, "archive.sqlite3"),
 			...(sidecar === undefined ? {} : { sidecar }),
 		});
 	},

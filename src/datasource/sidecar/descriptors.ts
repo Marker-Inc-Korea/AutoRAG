@@ -1,9 +1,35 @@
 import type { DatabaseSync } from "node:sqlite";
+import { sqliteTableColumns } from "../preview.ts";
 import {
 	enrichDiscordThreadMetadata,
 	expandDiscordAllowedChannelIds,
 	loadDiscordThreadParents,
 } from "../skills/discrawl/threads.ts";
+import type { DatasourcePreview, DatasourcePreviewMessage } from "../types.ts";
+
+export interface CrawlerPreviewCustomReadInput {
+	readonly chunkId: string;
+	readonly source: string;
+	readonly platform: string;
+	readonly platformLabel: string;
+	readonly before: number;
+	readonly after: number;
+	readonly fallbackSubtitle?: string;
+}
+
+export interface CrawlerPreviewSpec {
+	readonly platformLabel?: string;
+	readonly parseKey?: (chunkId: string) => string;
+	readonly textExpression?: (db: DatabaseSync) => string;
+	readonly senderExpression?: (db: DatabaseSync) => string;
+	readonly fromMeExpression?: (db: DatabaseSync) => string;
+	readonly systemExpression?: (db: DatabaseSync) => string;
+	readonly subtitleExpression?: string;
+	readonly formatTitle?: (channelName: string) => string;
+	readonly formatSubtitle?: (rawSubtitle: string, anchor: Readonly<Record<string, unknown>>) => string | undefined;
+	readonly createTextFormatter?: (db: DatabaseSync) => (text: string) => string;
+	readonly customRead?: (db: DatabaseSync, input: CrawlerPreviewCustomReadInput) => DatasourcePreview | null;
+}
 
 export interface ResolvedChannelFilter {
 	readonly channelIds: readonly string[];
@@ -35,9 +61,210 @@ export interface CrawlerDescriptor {
 		channelNames: readonly string[],
 	) => ResolvedChannelFilter;
 	readonly hierarchy: (metadata: Readonly<Record<string, unknown>>) => readonly string[];
+	readonly preview?: CrawlerPreviewSpec;
 }
 
 const str = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 ? value : undefined);
+
+function parseSlackPreviewKey(chunkId: string): string {
+	if (chunkId.includes("|")) return chunkId;
+	const decimal = /^(.+)-(\d+)-(\d+)$/u.exec(chunkId);
+	if (decimal?.[1] && decimal[2] && decimal[3]) return `${decimal[1]}|${decimal[2]}.${decimal[3]}`;
+	const integer = /^(.+)-(\d+)$/u.exec(chunkId);
+	if (integer?.[1] && integer[2]) return `${integer[1]}|${integer[2]}`;
+	return chunkId;
+}
+
+function loadSlackMap(db: DatabaseSync, sql: string): Map<string, string> {
+	const map = new Map<string, string>();
+	try {
+		const rows = db.prepare(sql).all() as readonly { readonly id?: unknown; readonly name?: unknown }[];
+		for (const row of rows) {
+			if (typeof row.id === "string" && typeof row.name === "string" && row.name.trim() !== "") {
+				map.set(row.id, row.name.trim());
+			}
+		}
+	} catch {}
+	return map;
+}
+
+function createSlackMrkdwnFormatter(db: DatabaseSync): (text: string) => string {
+	const users = loadSlackMap(db, "SELECT id, coalesce(nullif(real_name, ''), nullif(name, '')) as name FROM users");
+	const channels = loadSlackMap(db, "SELECT id, name FROM channels");
+	return (text: string): string =>
+		text
+			.replace(
+				/<@([A-Z0-9]+)(?:\|([^>]+))?>/gu,
+				(_match, id: string, label?: string) => `@${label?.trim() || users.get(id) || id}`,
+			)
+			.replace(
+				/<#([A-Z0-9]+)(?:\|([^>]+))?>/gu,
+				(_match, id: string, label?: string) => `#${label?.trim() || channels.get(id) || id}`,
+			)
+			.replace(/<!subteam\^[^|>]+(?:\|([^>]+))?>/gu, (_match, label?: string) => label?.trim() || "@team")
+			.replace(/<!(here|channel|everyone)(?:\|[^>]+)?>/gu, (_match, tag: string) => `@${tag}`)
+			.replace(
+				/<(mailto:([^|>]+)|https?:\/\/[^|>]+)(?:\|([^>]+))?>/giu,
+				(_match, target: string, mailtoAddr?: string, label?: string) => {
+					if (mailtoAddr) return label?.trim() || mailtoAddr;
+					const cleanLabel = label?.trim();
+					if (!cleanLabel || cleanLabel === target || cleanLabel.endsWith("...") || cleanLabel.endsWith("…"))
+						return target;
+					return cleanLabel;
+				},
+			)
+			.replaceAll("&amp;", "&")
+			.replaceAll("&lt;", "<")
+			.replaceAll("&gt;", ">");
+}
+
+function detectKakaoOwnerSenderId(db: DatabaseSync, accountHash: string | null): string | null {
+	const cols = sqliteTableColumns(db, "messages");
+	if (!cols.has("sender_id") || !cols.has("chat_id")) return null;
+	const hasAccount = accountHash !== null && accountHash !== "" && cols.has("account_hash");
+	const hasChatType = cols.has("chat_type");
+
+	const queryTop = (directOnly: boolean): readonly { readonly sender_id?: unknown; readonly rooms?: unknown }[] => {
+		const filters = ["sender_id IS NOT NULL", "sender_id <> ''"];
+		const params: (string | number)[] = [];
+		if (hasAccount) {
+			filters.push("account_hash = ?");
+			params.push(accountHash);
+		}
+		if (directOnly && hasChatType) filters.push("chat_type = 'direct'");
+		return db
+			.prepare(
+				`SELECT sender_id, count(DISTINCT chat_id) as rooms FROM messages WHERE ${filters.join(" AND ")} GROUP BY sender_id ORDER BY rooms DESC, count(*) DESC LIMIT 2`,
+			)
+			.all(...params) as readonly { readonly sender_id?: unknown; readonly rooms?: unknown }[];
+	};
+
+	if (hasChatType) {
+		const directRows = queryTop(true);
+		const firstRooms = Number(directRows[0]?.rooms ?? 0);
+		const secondRooms = Number(directRows[1]?.rooms ?? 0);
+		if (typeof directRows[0]?.sender_id === "string" && firstRooms >= 2 && firstRooms > secondRooms) {
+			return directRows[0].sender_id;
+		}
+	}
+	const allRows = queryTop(false);
+	const firstRooms = Number(allRows[0]?.rooms ?? 0);
+	const secondRooms = Number(allRows[1]?.rooms ?? 0);
+	if (
+		typeof allRows[0]?.sender_id === "string" &&
+		firstRooms >= 3 &&
+		(allRows[1] === undefined || firstRooms >= secondRooms * 2)
+	) {
+		return allRows[0].sender_id;
+	}
+	return null;
+}
+
+function readKakaoPreview(db: DatabaseSync, input: CrawlerPreviewCustomReadInput): DatasourcePreview | null {
+	const liveFilter =
+		"length(trim(coalesce(text, ''))) > 0 and not (json_valid(text) and (json_extract(text, '$.feedType') is not null or json_extract(text, '$.csIP') is not null))";
+	const chunkCols = sqliteTableColumns(db, "chunks");
+	const msgCols = sqliteTableColumns(db, "messages");
+	const hasChunkAccount = chunkCols.has("account_hash");
+	const hasMsgSenderId = msgCols.has("sender_id");
+	const chunk = db
+		.prepare(
+			`SELECT ${hasChunkAccount ? "account_hash, " : ""}chat_id, chat_name, started_at, ended_at FROM chunks WHERE chunk_id = ? LIMIT 1`,
+		)
+		.get(input.chunkId) as
+		| {
+				readonly account_hash?: unknown;
+				readonly chat_id?: unknown;
+				readonly chat_name?: unknown;
+				readonly started_at?: unknown;
+				readonly ended_at?: unknown;
+		  }
+		| undefined;
+	if (
+		chunk === undefined ||
+		typeof chunk.chat_id !== "string" ||
+		typeof chunk.started_at !== "string" ||
+		typeof chunk.ended_at !== "string"
+	) {
+		return null;
+	}
+	const ownerSenderId = hasMsgSenderId
+		? detectKakaoOwnerSenderId(db, typeof chunk.account_hash === "string" ? chunk.account_hash : null)
+		: null;
+
+	type KakaoRow = {
+		readonly message_id?: unknown;
+		readonly sender_id?: unknown;
+		readonly sender_nickname?: unknown;
+		readonly timestamp?: unknown;
+		readonly text?: unknown;
+	};
+	const selectCols = hasMsgSenderId
+		? "message_id, sender_id, sender_nickname, timestamp, text"
+		: "message_id, '' as sender_id, sender_nickname, timestamp, text";
+	const before = (
+		db
+			.prepare(
+				`SELECT ${selectCols} FROM messages WHERE chat_id = ? AND timestamp < ? AND ${liveFilter} ORDER BY timestamp DESC, message_id DESC LIMIT ?`,
+			)
+			.all(chunk.chat_id, chunk.started_at, input.before) as readonly KakaoRow[]
+	)
+		.slice()
+		.reverse();
+	const center = db
+		.prepare(
+			`SELECT ${selectCols} FROM messages WHERE chat_id = ? AND timestamp >= ? AND timestamp <= ? AND ${liveFilter} ORDER BY timestamp ASC, message_id ASC LIMIT 40`,
+		)
+		.all(chunk.chat_id, chunk.started_at, chunk.ended_at) as readonly KakaoRow[];
+	const after = db
+		.prepare(
+			`SELECT ${selectCols} FROM messages WHERE chat_id = ? AND timestamp > ? AND ${liveFilter} ORDER BY timestamp ASC, message_id ASC LIMIT ?`,
+		)
+		.all(chunk.chat_id, chunk.ended_at, input.after) as readonly KakaoRow[];
+
+	const seen = new Set<string>();
+	const messages: DatasourcePreviewMessage[] = [];
+	for (const row of [...before, ...center, ...after]) {
+		const text = typeof row.text === "string" ? row.text.trim() : "";
+		if (text === "") continue;
+		const id = String(row.message_id ?? `${row.timestamp ?? ""}-${messages.length}`);
+		if (seen.has(id)) continue;
+		seen.add(id);
+		const sender =
+			typeof row.sender_nickname === "string" && row.sender_nickname.trim() !== ""
+				? row.sender_nickname.trim()
+				: "Unknown";
+		const senderId = typeof row.sender_id === "string" ? row.sender_id : "";
+		const lowered = sender.toLowerCase();
+		const isSelf = (ownerSenderId !== null && senderId === ownerSenderId) || lowered === "나" || lowered === "me";
+		const timestamp =
+			typeof row.timestamp === "string" && row.timestamp.trim() !== "" ? row.timestamp.trim() : undefined;
+		const highlighted = timestamp !== undefined && timestamp >= chunk.started_at && timestamp <= chunk.ended_at;
+		messages.push({
+			id: `kakao-${id}`,
+			sender,
+			role: isSelf ? "self" : "other",
+			text,
+			...(timestamp !== undefined ? { timestamp } : {}),
+			...(highlighted ? { highlighted: true } : {}),
+		});
+	}
+	if (messages.length === 0) return null;
+	const chatName =
+		typeof chunk.chat_name === "string" && chunk.chat_name.trim() !== ""
+			? chunk.chat_name.trim()
+			: input.platformLabel;
+	return {
+		kind: "chat",
+		platform: input.platform,
+		platformLabel: input.platformLabel,
+		title: chatName,
+		...(input.fallbackSubtitle !== undefined && input.fallbackSubtitle !== ""
+			? { subtitle: input.fallbackSubtitle }
+			: {}),
+		messages,
+	};
+}
 
 const slack: CrawlerDescriptor = {
 	id: "slack",
@@ -69,6 +296,24 @@ const slack: CrawlerDescriptor = {
 		"channels",
 		str(metadata.channelName) ?? str(metadata.channelId) ?? "unknown",
 	],
+	preview: {
+		platformLabel: "Slack",
+		parseKey: parseSlackPreviewKey,
+		textExpression: (db) =>
+			sqliteTableColumns(db, "messages").has("normalized_text")
+				? "coalesce(nullif(trim(m.text), ''), m.normalized_text, '')"
+				: "coalesce(m.text, '')",
+		senderExpression: (db) =>
+			sqliteTableColumns(db, "messages").has("raw_json")
+				? "coalesce(nullif(u.real_name, ''), nullif(u.name, ''), nullif(json_extract(m.raw_json, '$.bot_profile.name'), ''), nullif(json_extract(m.raw_json, '$.username'), ''), nullif(m.user_id, ''), 'Slack')"
+				: "coalesce(nullif(u.real_name, ''), nullif(u.name, ''), nullif(m.user_id, ''), 'Slack')",
+		systemExpression: (db) =>
+			sqliteTableColumns(db, "messages").has("subtype")
+				? "case when lower(coalesce(m.subtype, '')) in ('channel_join', 'channel_leave', 'channel_purpose', 'channel_topic') then 1 else 0 end"
+				: "0",
+		formatTitle: (name) => (name !== "" ? `#${name}` : "Slack"),
+		createTextFormatter: createSlackMrkdwnFormatter,
+	},
 };
 
 export const discordDescriptor: CrawlerDescriptor = {
@@ -124,6 +369,12 @@ export const discordDescriptor: CrawlerDescriptor = {
 		"channels",
 		str(metadata.channelName) ?? str(metadata.channelId) ?? "unknown",
 	],
+	preview: {
+		platformLabel: "Discord",
+		subtitleExpression: "coalesce(g.name, '')",
+		formatTitle: (name) => (name !== "" ? `#${name}` : "Discord"),
+		formatSubtitle: (raw) => (raw === "" || /^Discord Desktop Guild \S+$/u.test(raw) ? undefined : raw),
+	},
 };
 
 function chatCrawler(id: string): CrawlerDescriptor {
@@ -146,6 +397,9 @@ function chatCrawler(id: string): CrawlerDescriptor {
 		channelIdExpression: "m.chat_jid",
 		channelNameExpression: "m.chat_name",
 		hierarchy: (metadata) => ["chats", str(metadata.chatName) ?? str(metadata.chatId) ?? "unknown"],
+		preview: {
+			fromMeExpression: (db) => (sqliteTableColumns(db, "messages").has("from_me") ? "coalesce(m.from_me, 0)" : "0"),
+		},
 	};
 }
 
@@ -170,6 +424,10 @@ const kakao: CrawlerDescriptor = {
 	channelIdExpression: "m.chat_id",
 	channelNameExpression: "m.chat_name",
 	hierarchy: (metadata) => ["chats", str(metadata.chatName) ?? str(metadata.chatId) ?? "unknown"],
+	preview: {
+		platformLabel: "KakaoTalk",
+		customRead: readKakaoPreview,
+	},
 };
 
 const teams: CrawlerDescriptor = {
@@ -232,6 +490,10 @@ const imessage: CrawlerDescriptor = {
 	channelNameExpression:
 		"coalesce(nullif(trim(c.display_name), ''), nullif(trim(c.room_name), ''), nullif(trim(c.chat_identifier), ''), c.guid, '')",
 	hierarchy: (metadata) => ["chats", str(metadata.chatName) ?? str(metadata.chatId) ?? "unknown"],
+	preview: {
+		platformLabel: "iMessage",
+		fromMeExpression: () => "coalesce(m.is_from_me, 0)",
+	},
 };
 
 export const CRAWLER_DESCRIPTORS = {

@@ -26,6 +26,64 @@ export interface SearchFilterSpec {
 	readonly values: readonly { readonly id: string; readonly detail?: string }[];
 }
 
+export type DatasourcePreviewMessageRole = "self" | "other" | "assistant" | "system";
+
+export interface DatasourcePreviewMessage {
+	readonly id: string;
+	readonly sender: string;
+	readonly role: DatasourcePreviewMessageRole;
+	readonly text: string;
+	readonly timestamp?: string;
+	readonly highlighted?: boolean;
+	readonly turnIndex?: number;
+}
+
+export interface DatasourcePreviewAttachment {
+	readonly name: string;
+	readonly type: string;
+	readonly size: number;
+}
+
+export type DatasourcePreview =
+	| {
+			readonly kind: "chat";
+			readonly platform: string;
+			readonly platformLabel: string;
+			readonly title: string;
+			readonly subtitle?: string;
+			readonly messages: readonly DatasourcePreviewMessage[];
+	  }
+	| {
+			readonly kind: "mail";
+			readonly subject: string;
+			readonly from: readonly string[];
+			readonly to: readonly string[];
+			readonly cc: readonly string[];
+			readonly date: string | null;
+			readonly text: string | null;
+			readonly html: string | null;
+			readonly attachments: readonly DatasourcePreviewAttachment[];
+	  }
+	| {
+			readonly kind: "web";
+			readonly title: string;
+			readonly url: string;
+			readonly domain: string;
+			readonly excerpt: string;
+			readonly author?: string;
+			readonly timestamp?: string;
+	  }
+	| {
+			readonly kind: "file";
+			readonly path: string;
+	  };
+
+export interface DatasourcePreviewOptions {
+	readonly before?: number;
+	readonly after?: number;
+	readonly signal?: AbortSignal;
+}
+
 export interface DatasourceSkill {
 	describe(): DatasourceSkillDescriptor;
 	polling(): PollingMetadata;
@@ -36,6 +94,7 @@ export interface DatasourceSkill {
 	searchFilters?(): Promise<readonly SearchFilterSpec[]>;
 	attachmentRoots?(): readonly DatasourceAttachmentRoot[];
 	grep?(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]>;
+	preview?(source: string, options?: DatasourcePreviewOptions): Promise<DatasourcePreview | null>;
 }
 
 export interface DatasourceGrepOptions {

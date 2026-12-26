@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { FallbackRetrievalMethod } from "../../../retrieval/fallback.ts";
 import type { RetrievalMethod } from "../../../retrieval/types.ts";
 import { grepDirectoryWithRipgrep } from "../../grep.ts";
+import { previewWombatArchive } from "../../preview.ts";
 import { datasourceSourcePath, matchesDatasourceScope } from "../../scope.ts";
 import { datasourceSearchToolName } from "../../tool-naming.ts";
 import type {
@@ -11,6 +13,8 @@ import type {
 	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
+	DatasourcePreview,
+	DatasourcePreviewOptions,
 	DatasourceSkill,
 	DatasourceSkillDescriptor,
 	DatasourceSkillManifest,
@@ -219,6 +223,15 @@ export class WombatSkill implements DatasourceSkill {
 			});
 		}
 		return hits;
+	}
+
+	async preview(source: string, options?: DatasourcePreviewOptions): Promise<DatasourcePreview | null> {
+		const catalogDbPath = join(dirname(wombatMirrorDir(this.connectorOptions)), "catalog.sqlite3");
+		return previewWombatArchive(catalogDbPath, source, {
+			...options,
+			platform: "wombat",
+			platformLabel: "AI Session",
+		});
 	}
 
 	describeSources(): readonly SourceDescription[] {
