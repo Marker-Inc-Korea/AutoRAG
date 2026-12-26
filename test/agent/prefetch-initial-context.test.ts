@@ -55,12 +55,6 @@ function emitModel(onPrompt?: (text: string) => void) {
 	registration.setResponses([
 		(context) => {
 			onPrompt?.(extractUserText(context));
-			return fauxAssistantMessage([{ type: "text", text: "초기 후보를 확인하고 있습니다." }], {
-				stopReason: "stop",
-			});
-		},
-		(context) => {
-			onPrompt?.(extractUserText(context));
 			return fauxAssistantMessage(`Refund exceptions require director approval. [file:${refundRef}]`, {
 				stopReason: "stop",
 			});
@@ -209,5 +203,157 @@ describe("AutoRAGAgent prefetchInitialRetrievalContext", () => {
 		const context = await internals.prefetchInitialRetrievalContext("refund", ["refund"], {});
 
 		expect(context).toContain(longContent);
+	});
+
+	it("appends lightfind self-IDF file-name hits separately without mixing them into the reranker pool", async () => {
+		mkdirSync(join(root, ".autorag", "lightfind"), { recursive: true });
+		writeFileSync(join(root, ".autorag", "lightfind", "lightfind.lfdb"), "lfdb");
+		const escrowFile = join(docs, "q4-vendor-escrow-addendum.pdf");
+		writeFileSync(escrowFile, "escrow");
+		const rerankedSources: string[] = [];
+
+		const agent = new AutoRAGAgent({
+			model: emitModel(),
+			searchPaths: [docs],
+			workspacePath: root,
+			memoryPath: join(root, "memory.json"),
+			minSync: { autoInstall: false },
+			lightfind: {
+				binaryPath: "/usr/local/bin/lightfind",
+				watch: false,
+				run: async (_cmd, args) => {
+					if (args[0] === "--version") return { code: 0, stdout: "lightfind 0.2.2\n", stderr: "" };
+					if (args[0] === "idf") {
+						return {
+							code: 0,
+							stdout:
+								`${JSON.stringify({ path: escrowFile, name: "q4-vendor-escrow-addendum.pdf", type: "file", size: 6, mtime: 100, score: 6.5, matched: ["escrow", "vendor"] })}\n` +
+								`${JSON.stringify({ done: true, total: 1, corpus_files: 40, term_df: { escrow: 1, vendor: 1 } })}\n`,
+							stderr: "",
+						};
+					}
+					return { code: 2, stdout: "", stderr: "unexpected" };
+				},
+			},
+		});
+		const internals = agent as unknown as {
+			minSyncMethod: unknown;
+			reranker: unknown;
+			prefetchInitialRetrievalContext: (
+				query: string,
+				searchQueries: readonly string[],
+				options: Record<string, unknown>,
+			) => Promise<string>;
+		};
+		internals.reranker = {
+			describe: () => ({ name: "fake", provider: "fake", model: "fake-rerank", available: true }),
+			rerank: async (_query: string, candidates: readonly { readonly source: string }[]) => {
+				rerankedSources.push(...candidates.map((c) => c.source));
+				return candidates;
+			},
+		};
+		const policyFile = join(docs, "refund-policy.txt");
+		const notesFile = join(docs, "meeting-notes.txt");
+		writeFileSync(notesFile, "Weekly sync notes.");
+		internals.minSyncMethod = {
+			isReady: () => true,
+			isBinaryMissing: () => false,
+			retrieve: async () => [
+				{
+					id: "1",
+					source: policyFile,
+					content: "Refund exceptions require director approval.",
+					score: 0.9,
+					metadata: {},
+				},
+				{ id: "2", source: notesFile, content: "Weekly sync notes.", score: 0.5, metadata: {} },
+			],
+		};
+
+		const context = await internals.prefetchInitialRetrievalContext(
+			"Who approves the vendor escrow addendum?",
+			["Who approves the vendor escrow addendum?"],
+			{},
+		);
+
+		expect(rerankedSources).toEqual([policyFile, notesFile]);
+		expect(rerankedSources).not.toContain(escrowFile);
+		expect(context).toContain("Matching file names (lightfind):");
+		expect(context).toContain(escrowFile);
+		expect(context).toContain("escrow");
+	});
+
+	it("injects lightfind self-IDF file-name candidates into extra-routed turns", async () => {
+		mkdirSync(join(root, ".autorag", "lightfind"), { recursive: true });
+		writeFileSync(join(root, ".autorag", "lightfind", "lightfind.lfdb"), "lfdb");
+		const filingFile = join(docs, "AMD_2025_Q2_Earnings_Call.mp3");
+		writeFileSync(filingFile, "audio");
+
+		const agent = new AutoRAGAgent({
+			model: emitModel(),
+			searchPaths: [docs],
+			workspacePath: root,
+			memoryPath: join(root, "memory.json"),
+			minSync: { autoInstall: false },
+			lightfind: {
+				binaryPath: "/usr/local/bin/lightfind",
+				watch: false,
+				run: async (_cmd, args) => {
+					if (args[0] === "--version") return { code: 0, stdout: "lightfind 0.2.2\n", stderr: "" };
+					if (args[0] === "idf") {
+						return {
+							code: 0,
+							stdout:
+								`${JSON.stringify({ path: filingFile, name: "AMD_2025_Q2_Earnings_Call.mp3", type: "file", size: 5, mtime: 100, score: 8.2, matched: ["amd", "earnings"] })}\n` +
+								`${JSON.stringify({ done: true, total: 1, corpus_files: 30, term_df: { amd: 1, earnings: 1 } })}\n`,
+							stderr: "",
+						};
+					}
+					return { code: 2, stdout: "", stderr: "unexpected" };
+				},
+			},
+		});
+
+		const plainPrompt = agent.buildExtraPrompt("What is 2 + 2?");
+		expect(plainPrompt).toContain("no prefetched retrieval and no follow-up turn");
+		expect(plainPrompt).not.toContain("Matching file names (lightfind):");
+
+		const capturedPrompts: string[] = [];
+		const internals = agent as unknown as {
+			minSyncMethod: unknown;
+			planQuery: () => Promise<unknown>;
+			runActionTurn: (
+				session: unknown,
+				signal: AbortSignal,
+				turn: { readonly id: string; readonly label: string; readonly prompt: string },
+				transcript: unknown,
+			) => Promise<string | undefined>;
+			jev: unknown;
+		};
+		internals.minSyncMethod = {
+			isReady: () => true,
+			isBinaryMissing: () => false,
+			retrieve: async () => [],
+		};
+		internals.jev = {
+			check: async () => ({ ok: true, backend: "test", model: "test" }),
+		};
+		internals.planQuery = async () => ({
+			route: "extra",
+			queries: ["What was AMD's Q2 2025 earnings impact?"],
+			datasources: [],
+			web: false,
+		});
+		internals.runActionTurn = async (_session, _signal, turn) => {
+			capturedPrompts.push(turn.prompt);
+			return "Answered from AMD earnings call.";
+		};
+
+		await agent.searchDocuments("What was AMD's Q2 2025 earnings impact?");
+
+		expect(capturedPrompts).toHaveLength(1);
+		expect(capturedPrompts[0]).toContain("Matching file names (lightfind):");
+		expect(capturedPrompts[0]).toContain(filingFile);
+		expect(capturedPrompts[0]).not.toContain("no prefetched retrieval");
 	});
 });

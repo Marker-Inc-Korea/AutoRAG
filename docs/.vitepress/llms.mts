@@ -16,7 +16,7 @@ export function renderLlmsTxt(): string {
 	const lines = [
 		"# AutoRAG Agent",
 		"",
-		"> Personal librarian agent that finds, reads, and cites documents, chats, mail, and code on the user's own machine. These docs are the single source of truth for installing, indexing, connecting datasources, and driving AutoRAG from an agent.",
+		"> Local-first RAG and personal librarian agent that searches documents, chats, mail, and code in place and overfits retrieval to the user's corpus via on-device small-model fine-tuning (WASM XGBoost LTR and zero-reembed Query-LoRA). These docs are the single source of truth for installing, indexing, adapting retrieval, connecting datasources, and driving AutoRAG from an agent.",
 		"",
 		`Read the Markdown source on GitHub (${REPO}/tree/main/docs), not the rendered site. Where a page and the code disagree, the code wins.`,
 		"",

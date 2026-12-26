@@ -394,6 +394,30 @@ describe("SpreadsheetParser workbook structure and values", () => {
 		]);
 	});
 
+	it("preserves exact short decimals alongside integer-rounded display formats without bloating long floats", async () => {
+		const sheet = XLSX.utils.aoa_to_sheet([
+			["항목", "평균연수입", "비율", "정밀도"],
+			["분양", 738.53, 0.5635514018691589, 12.3456789],
+			["주문", 744, 0.321, 915.25],
+			["임대", 477.125, 0.15, 492],
+		]);
+		sheet.B2.z = "#,##0";
+		sheet.C2.z = "0.0%";
+		sheet.D2.z = "0.0";
+		sheet.B3.z = "#,##0";
+		sheet.C3.z = "0.0%";
+		sheet.D3.z = "#,##0";
+		sheet.B4.z = "#,##0";
+		sheet.C4.z = "0.0%";
+		sheet.D4.z = "#,##0";
+		const workbook = XLSX.utils.book_new();
+		XLSX.utils.book_append_sheet(workbook, sheet, "소득");
+		const { markdown } = await parse(workbook);
+		expect(lineContaining(markdown, "분양")).toBe("| 2 | 분양 | 739 (738.53) | 56.4% | 12.3 |");
+		expect(lineContaining(markdown, "주문")).toBe("| 3 | 주문 | 744 | 32.1% | 915 (915.25) |");
+		expect(lineContaining(markdown, "임대")).toBe("| 4 | 임대 | 477 (477.125) | 15.0% | 492 |");
+	});
+
 	it("shows the formula when a formula cell has no saved result", async () => {
 		const { markdown } = await parse(createUncachedFormulaWorkbook());
 
@@ -452,5 +476,67 @@ describe("SpreadsheetParser workbook structure and values", () => {
 		["/docs/a.xls", Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0])],
 	])("rejects %s bytes that are not a readable workbook with a typed parse error", async (virtualPath, bytes) => {
 		await expect(new SpreadsheetParser().parse({ virtualPath, bytes })).rejects.toBeInstanceOf(ParseError);
+	});
+
+	it("parses Hancom HCell workbooks whose sharedStrings contain custom rich-text tags", async () => {
+		const cfb = XLSX.CFB.utils.cfb_new();
+		const add = (path: string, xml: string) => XLSX.CFB.utils.cfb_add(cfb, path, Buffer.from(xml, "utf8"));
+		add(
+			"[Content_Types].xml",
+			'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+				'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+				'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+				'<Default Extension="xml" ContentType="application/xml"/>' +
+				'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+				'<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>' +
+				'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+				"</Types>",
+		);
+		add(
+			"_rels/.rels",
+			'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+				'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+				'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+				"</Relationships>",
+		);
+		add(
+			"xl/workbook.xml",
+			'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+				'<x:workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+				'<x:sheets><x:sheet name="정규 교원수" sheetId="1" r:id="rId1"/></x:sheets></x:workbook>',
+		);
+		add(
+			"xl/_rels/workbook.xml.rels",
+			'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+				'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+				'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+				'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>' +
+				"</Relationships>",
+		);
+		add(
+			"xl/sharedStrings.xml",
+			'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+				'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:hs="http://schemas.haansoft.com/office/spreadsheet/8.0" count="3" uniqueCount="3">' +
+				'<si><r><rPr><hs:size val="11"/></rPr><t>구분</t></r></si>' +
+				'<si><r><rPr><hs:size val="11"/></rPr><t>유치원</t></r></si>' +
+				'<si><r><rPr><hs:size val="11"/></rPr><t>초등학교</t></r></si>' +
+				"</sst>",
+		);
+		add(
+			"xl/worksheets/sheet1.xml",
+			'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+				'<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData>' +
+				'<x:row r="1"><x:c r="A1" t="s"><x:v>0</x:v></x:c><x:c r="B1"><x:v>2024</x:v></x:c></x:row>' +
+				'<x:row r="2"><x:c r="A2" t="s"><x:v>1</x:v></x:c><x:c r="B2"><x:v>12821</x:v></x:c></x:row>' +
+				'<x:row r="3"><x:c r="A3" t="s"><x:v>2</x:v></x:c><x:c r="B3"><x:v>45045</x:v></x:c></x:row>' +
+				'<x:row r="4"><x:c r="A4" t="s"><x:v>1</x:v></x:c><x:c r="B4"><x:v>12642</x:v></x:c></x:row>' +
+				"</x:sheetData></x:worksheet>",
+		);
+		const zipBytes = XLSX.CFB.write(cfb, { type: "buffer", fileType: "zip" }) as Buffer;
+		const { markdown } = await new SpreadsheetParser().parse({ virtualPath: "/docs/hcell.xlsx", bytes: zipBytes });
+		expect(markdown).toContain("## 정규 교원수");
+		expect(markdown).toContain("| Row | 구분 | 2024 |");
+		expect(markdown).toContain("| 2 | 유치원 | 12821 |");
+		expect(markdown).toContain("| 3 | 초등학교 | 45045 |");
 	});
 });

@@ -10,7 +10,9 @@ import {
 	scanWithDupey,
 	scanWorkspaceMirrorsWithDupey,
 } from "../../src/dupey/index.ts";
-import { loadMirrorIndex } from "../../src/mirror/index.ts";
+import { loadMirrorIndex, syncParsedMirrors } from "../../src/mirror/index.ts";
+import { createDefaultParserRegistry } from "../../src/parser/defaults.ts";
+import { writeFakeMinSync } from "../helpers/fake-minsync.ts";
 
 let workspace: string;
 let docsDir: string;
@@ -26,6 +28,39 @@ afterEach(() => {
 });
 
 describe("single-parse exact duplicate detection and dupey mirror adapters", () => {
+	it("keeps a file reached through overlapping roots and excludes only distinct older copies", async () => {
+		const nested = join(docsDir, "reports");
+		mkdirSync(nested);
+		const keeper = join(nested, "current.txt");
+		const older = join(nested, "archive.txt");
+		const minSyncBinaryPath = join(workspace, "minsync.mjs");
+		writeFakeMinSync(minSyncBinaryPath);
+		writeFileSync(keeper, "quarterly figures\n");
+		utimesSync(keeper, 200, 200);
+		const options = {
+			root: workspace,
+			searchPaths: [docsDir, nested],
+			registry: createDefaultParserRegistry(),
+			singleParseExactDedup: true,
+			minSyncBinaryPath,
+		};
+
+		await syncParsedMirrors(options);
+		const first = loadMirrorIndex(workspace, { minSyncBinaryPath });
+		expect(first.entries["/docs/reports/current.txt"]?.sourcePath).toBe(keeper);
+		expect(first.entries["/reports/current.txt"]?.sourcePath).toBe(keeper);
+		expect(loadExactDuplicateMap(workspace)).toEqual([]);
+
+		writeFileSync(older, "quarterly figures\n");
+		utimesSync(older, 100, 100);
+		await syncParsedMirrors(options);
+		const refreshed = loadMirrorIndex(workspace, { minSyncBinaryPath });
+		expect(Object.keys(refreshed.entries).sort()).toEqual(["/docs/reports/current.txt", "/reports/current.txt"]);
+		expect(loadExactDuplicateMap(workspace)).toEqual([
+			expect.objectContaining({ duplicatePath: older, keeperPath: keeper, byteHash: expect.any(String) }),
+		]);
+	});
+
 	it("groups byte-identical files by size and SHA-256 while keeping the newest copy", async () => {
 		const older = join(docsDir, "a-old.txt");
 		const newer = join(docsDir, "b-new.txt");

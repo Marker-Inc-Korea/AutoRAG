@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
+import { buildControlledEnv, setEnvEntry } from "../process/controlled-env.ts";
 import { portableSpawnCommand } from "../process/portable-spawn.ts";
 import { TREE_KILL_GRACE_MS, terminateProcessTree } from "../process/terminate-tree.ts";
-import { DEFAULT_CONNECTOR_SYNC_TIMEOUT_MS } from "./connector-timeouts.ts";
 import type {
 	CrawlerCliOptions,
 	CrawlerFailure,
@@ -13,25 +13,6 @@ import type {
 
 const DEFAULT_SEARCH_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_BUFFER_BYTES = 1_048_576;
-const SAFE_ENV_KEYS = new Set([
-	"HOME",
-	"LANG",
-	"LC_ALL",
-	"PATH",
-	"TMPDIR",
-	"TMP",
-	"TEMP",
-	"NO_COLOR",
-	"APPDATA",
-	"INL_CACHE_DIR",
-	"ComSpec",
-	"LOCALAPPDATA",
-	"PATHEXT",
-	"SystemDrive",
-	"SystemRoot",
-	"USERPROFILE",
-	"WINDIR",
-]);
 
 type ProcessResult = {
 	readonly ok: boolean;
@@ -60,7 +41,7 @@ export class CrawlerCliClient {
 		const result = await this.run(
 			this.profile.syncArgs(this.options),
 			signal,
-			this.options.indexTimeoutMs ?? this.options.timeoutMs ?? DEFAULT_CONNECTOR_SYNC_TIMEOUT_MS,
+			this.options.indexTimeoutMs ?? this.options.timeoutMs,
 		);
 		if (!result.ok) return toFailure(result);
 		const count = this.profile.parseSyncCount(result.stdout);
@@ -84,10 +65,13 @@ export class CrawlerCliClient {
 	private async run(
 		args: readonly string[],
 		signal: AbortSignal | undefined,
-		timeoutMs: number,
+		timeoutMs: number | undefined,
 	): Promise<ProcessResult> {
-		const env = controlledEnv(this.profile.allowedEnvPrefixes, this.options.env);
-		env.CRAWLKIT_NO_UPDATE_CHECK = "1";
+		const env = buildControlledEnv({
+			configuredEnv: this.options.env,
+			allowedPrefixes: ["CRAWLKIT_", ...this.profile.allowedEnvPrefixes],
+		});
+		setEnvEntry(env, "CRAWLKIT_NO_UPDATE_CHECK", "1");
 		return spawnCrawler(
 			this.options.binaryPath ?? this.profile.binaryName,
 			args,
@@ -106,14 +90,15 @@ function spawnCrawler(
 	env: NodeJS.ProcessEnv,
 	signal: AbortSignal | undefined,
 	options: CrawlerCliOptions,
-	timeoutMs: number,
+	timeoutMs: number | undefined,
 	cwd?: string,
 ): Promise<ProcessResult> {
 	return new Promise((resolve) => {
-		const portable = portableSpawnCommand(command, args);
+		const portable = portableSpawnCommand(command, args, process.platform, env);
 		const child = spawn(portable.command, [...portable.args], {
 			env,
 			...(cwd === undefined ? {} : { cwd }),
+			...(portable.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
 			detached: process.platform !== "win32",
 			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
@@ -127,7 +112,7 @@ function spawnCrawler(
 		const finish = (code: number | null): void => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timeout);
+			if (timeout !== undefined) clearTimeout(timeout);
 			clearTimeout(pipeGuard);
 			signal?.removeEventListener("abort", abortHandler);
 			resolve({
@@ -142,10 +127,13 @@ function spawnCrawler(
 				code,
 			});
 		};
-		const timeout = setTimeout(() => {
-			finalReason = "timeout";
-			terminateProcessTree(child, "SIGKILL");
-		}, timeoutMs);
+		const timeout =
+			timeoutMs !== undefined && timeoutMs > 0
+				? setTimeout(() => {
+						finalReason = "timeout";
+						terminateProcessTree(child, "SIGKILL");
+					}, timeoutMs)
+				: undefined;
 		const abortHandler = (): void => {
 			finalReason ??= "aborted";
 			terminateProcessTree(child, "SIGKILL");
@@ -171,7 +159,7 @@ function spawnCrawler(
 		child.on("error", (error: NodeJS.ErrnoException) => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timeout);
+			if (timeout !== undefined) clearTimeout(timeout);
 			clearTimeout(pipeGuard);
 			signal?.removeEventListener("abort", abortHandler);
 			resolve({
@@ -189,31 +177,6 @@ function spawnCrawler(
 		});
 		child.on("close", (code) => finish(code));
 	});
-}
-
-function controlledEnv(
-	allowedPrefixes: readonly string[],
-	configured: Readonly<Record<string, string | undefined>> | undefined,
-): NodeJS.ProcessEnv {
-	const env: NodeJS.ProcessEnv = {};
-	for (const [key, value] of Object.entries(process.env)) {
-		if (value !== undefined && isAllowedEnvKey(key, allowedPrefixes)) env[key] = value;
-	}
-	for (const [key, value] of Object.entries(configured ?? {})) {
-		if (value === undefined) delete env[key];
-		else if (isAllowedEnvKey(key, allowedPrefixes)) env[key] = value;
-	}
-	return env;
-}
-
-function isAllowedEnvKey(key: string, allowedPrefixes: readonly string[]): boolean {
-	return (
-		SAFE_ENV_KEYS.has(key) ||
-		(process.platform === "win32" &&
-			[...SAFE_ENV_KEYS].some((safeKey) => safeKey.toUpperCase() === key.toUpperCase())) ||
-		key.startsWith("CRAWLKIT_") ||
-		allowedPrefixes.some((prefix) => key.startsWith(prefix))
-	);
 }
 
 function appendBounded(state: BufferState, chunk: string, maxBytes: number): BufferState {

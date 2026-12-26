@@ -4,13 +4,18 @@ import { ffmpegBinaries } from "../minsync/media-support.ts";
 import { mediaKindOfPath } from "../parser/media-metadata.ts";
 
 export const MAX_VIDEO_SECONDS = 60;
+export const MAX_SCENE_VIDEO_SECONDS = 600;
 export const MAX_VIDEO_FRAMES = 16;
 export const DEFAULT_VIDEO_SECONDS = 30;
 export const DEFAULT_VIDEO_FRAMES = 8;
+export const DEFAULT_SCENE_THRESHOLD = 0.15;
 export const VIDEO_FRAME_EDGE = 768;
+export const VIDEO_FRAME_EDGE_HIGH = 1280;
 const MIN_FRAME_GAP_SECONDS = 0.5;
 const FFMPEG_TIMEOUT_MS = 60_000;
 const FRAME_CONCURRENCY = 4;
+
+export type VideoFrameMode = "uniform" | "scene";
 
 export function isVideoPath(path: string): boolean {
 	return extname(path) !== "" && mediaKindOfPath(path) === "video";
@@ -89,6 +94,114 @@ function run(command: string, args: readonly string[], signal?: AbortSignal): Pr
 	});
 }
 
+function runStderr(command: string, args: readonly string[], signal?: AbortSignal): Promise<string> {
+	return new Promise((resolve, reject) => {
+		execFile(
+			command,
+			[...args],
+			{ encoding: "utf8", maxBuffer: 16 * 1024 * 1024, timeout: FFMPEG_TIMEOUT_MS, signal },
+			(error, _stdout, stderr) => {
+				if (error !== null) reject(error);
+				else resolve(stderr);
+			},
+		);
+	});
+}
+
+export function parseScenePtsTimes(stderr: string): number[] {
+	const times: number[] = [];
+	const pattern = /pts_time:\s*([0-9]+(?:\.[0-9]+)?)/gu;
+	for (const match of stderr.matchAll(pattern)) {
+		const value = Number(match[1]);
+		if (Number.isFinite(value) && value >= 0) times.push(value);
+	}
+	return times;
+}
+
+export function selectSceneTimes(
+	candidates: readonly number[],
+	start: number,
+	end: number,
+	maxFrames: number,
+): number[] {
+	const deduped: number[] = [];
+	const sorted = [...candidates]
+		.filter((time) => Number.isFinite(time) && time >= start && time <= end)
+		.sort((a, b) => a - b);
+	for (const time of sorted) {
+		const prev = deduped[deduped.length - 1];
+		if (prev === undefined || time - prev >= MIN_FRAME_GAP_SECONDS) {
+			deduped.push(roundMs(time));
+		}
+	}
+	const anchor = roundMs(Math.min(end, start + Math.min(0.5, (end - start) * 0.1)));
+	if (
+		deduped.length === 0 ||
+		(deduped[0]! - start > Math.max(2, (end - start) / Math.max(2, maxFrames)) && deduped.length < maxFrames)
+	) {
+		if (deduped.length === 0 || Math.abs(deduped[0]! - anchor) >= MIN_FRAME_GAP_SECONDS) {
+			deduped.unshift(anchor);
+		}
+	}
+	if (deduped.length <= maxFrames) return deduped;
+	if (maxFrames <= 1) return [deduped[0]!];
+	const picked: number[] = [];
+	for (let index = 0; index < maxFrames; index++) {
+		const pos = Math.round((index * (deduped.length - 1)) / (maxFrames - 1));
+		picked.push(deduped[pos]!);
+	}
+	return picked;
+}
+
+export async function detectSceneFrameTimes(
+	path: string,
+	input: FramePlanInput & { readonly threshold?: number },
+	signal?: AbortSignal,
+): Promise<FramePlan | undefined> {
+	const start = Math.max(0, input.start ?? 0);
+	if (!(start < input.total)) return undefined;
+	const defaultDuration = Math.min(input.total - start, MAX_SCENE_VIDEO_SECONDS);
+	const length = Math.min(Math.max(input.duration ?? defaultDuration, 0), MAX_SCENE_VIDEO_SECONDS);
+	const end = roundMs(Math.min(start + length, input.total));
+	const window = end - start;
+	const wanted = Math.min(Math.max(Math.floor(input.frames ?? DEFAULT_VIDEO_FRAMES), 1), MAX_VIDEO_FRAMES);
+	const threshold = input.threshold ?? DEFAULT_SCENE_THRESHOLD;
+	const fallback = (): FramePlan => {
+		const count = Math.max(1, Math.min(wanted, Math.ceil(window / MIN_FRAME_GAP_SECONDS)));
+		const times = Array.from({ length: count }, (_, index) => roundMs(start + ((index + 0.5) * window) / count));
+		return { start, end, times };
+	};
+	if (window < 1) return fallback();
+	try {
+		const { ffmpeg } = ffmpegBinaries();
+		const stderr = await runStderr(
+			ffmpeg,
+			[
+				"-v",
+				"info",
+				"-ss",
+				String(start),
+				"-t",
+				String(window),
+				"-i",
+				path,
+				"-vf",
+				`select='gt(scene,${threshold})',showinfo`,
+				"-an",
+				"-f",
+				"null",
+				"-",
+			],
+			signal,
+		);
+		const rawOffsets = parseScenePtsTimes(stderr);
+		const absoluteTimes = rawOffsets.map((offset) => roundMs(start + offset));
+		const selected = selectSceneTimes(absoluteTimes, start, end, wanted);
+		if (selected.length >= 2) return { start, end, times: selected };
+	} catch {}
+	return fallback();
+}
+
 export async function probeVideoDuration(path: string, signal?: AbortSignal): Promise<number> {
 	const { ffprobe } = ffmpegBinaries();
 	const out = await run(
@@ -116,9 +229,11 @@ export interface VideoFrame {
 	readonly jpeg: Buffer;
 }
 
-const SCALE_DOWN = `scale='if(gt(iw,ih),min(${VIDEO_FRAME_EDGE},iw),-2)':'if(gt(iw,ih),-2,min(${VIDEO_FRAME_EDGE},ih))'`;
+function scaleFilter(edge: number): string {
+	return `scale='if(gt(iw,ih),min(${edge},iw),-2)':'if(gt(iw,ih),-2,min(${edge},ih))'`;
+}
 
-async function frameAt(path: string, time: number, signal?: AbortSignal): Promise<VideoFrame> {
+async function frameAt(path: string, time: number, edge: number, signal?: AbortSignal): Promise<VideoFrame> {
 	const { ffmpeg } = ffmpegBinaries();
 	const jpeg = await run(
 		ffmpeg,
@@ -132,7 +247,7 @@ async function frameAt(path: string, time: number, signal?: AbortSignal): Promis
 			"-frames:v",
 			"1",
 			"-vf",
-			SCALE_DOWN,
+			scaleFilter(edge),
 			"-q:v",
 			"4",
 			"-f",
@@ -151,13 +266,15 @@ export async function extractVideoFrames(
 	path: string,
 	times: readonly number[],
 	signal?: AbortSignal,
+	options?: { readonly highRes?: boolean },
 ): Promise<VideoFrame[]> {
+	const edge = options?.highRes === true ? VIDEO_FRAME_EDGE_HIGH : VIDEO_FRAME_EDGE;
 	const frames: VideoFrame[] = new Array(times.length);
 	let next = 0;
 	const worker = async (): Promise<void> => {
 		while (next < times.length) {
 			const index = next++;
-			frames[index] = await frameAt(path, times[index] as number, signal);
+			frames[index] = await frameAt(path, times[index] as number, edge, signal);
 		}
 	};
 	await Promise.all(Array.from({ length: Math.min(FRAME_CONCURRENCY, times.length) }, worker));

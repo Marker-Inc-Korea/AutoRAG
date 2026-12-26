@@ -9,7 +9,7 @@ This page shows how `autorag refresh` moves documents from your search roots int
 
 ## The indexing pipeline
 
-Indexing is model-free. No LLM is constructed, and a query never indexes.
+Bulk indexing is model-free and runs only through `autorag refresh` or `autorag watch` — you can start asking in `autorag tui`, `autorag search`, or `autorag-mcp` immediately after `init` without waiting for indexing to finish (unindexed roots fall back to `filename_search` OS/walk search, dual-surface `grep`, and on-demand single-file binary `read` with write-through mirror caching, while background `autorag refresh` progressively unlocks BM25 → SPLADE → dense hybrid search).
 
 1. **Search roots.** The configured `searchPaths` are walked. Files that no parser claims, files that exceed the parse-size cap, and byte-identical exact duplicates (size + streaming SHA-256) are skipped before parsing.
 2. **Parsed mirrors (single-parse).** Every parseable source is parsed **once** into Markdown under `<workspace>/.autorag/parsed/files/<sha256>.md`, keyed by the SHA-256 of its virtual path. Exact canonical-text duplicates are also deduplicated in-process and recorded in `<workspace>/.autorag/parsed/exact-duplicates.json`, so `autorag duplicates` (`dupey scan-mirrors`) clusters exact and near-duplicate document families directly from mirrors without re-parsing source files. Parsing is incremental and durable: unchanged, verified mirrors are never read or parsed again, and the recording of completed work is owned by MinSync's stage protocol.

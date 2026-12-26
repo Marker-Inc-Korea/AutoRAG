@@ -1,5 +1,19 @@
 import { createHash } from "node:crypto";
-import { countTokens } from "gpt-tokenizer/encoding/o200k_base";
+import { createRequire } from "node:module";
+
+type CountTokensFn = (input: string, options?: { readonly disallowedSpecial?: Set<string> }) => number;
+
+let cachedCountTokens: CountTokensFn | undefined;
+
+function loadCountTokens(): CountTokensFn {
+	if (cachedCountTokens === undefined) {
+		const mod = createRequire(import.meta.url)("gpt-tokenizer/encoding/o200k_base") as {
+			readonly countTokens: CountTokensFn;
+		};
+		cachedCountTokens = mod.countTokens;
+	}
+	return cachedCountTokens;
+}
 
 const PLAIN_TEXT = { disallowedSpecial: new Set<string>() };
 const CACHE_MIN_CHARS = 2_000;
@@ -18,6 +32,7 @@ export function tokensBeyondCharGuess(parts: readonly string[]): number {
 
 function countText(text: string): number {
 	if (text.length === 0) return 0;
+	const countTokens = loadCountTokens();
 	if (text.length < CACHE_MIN_CHARS) return countTokens(text, PLAIN_TEXT);
 	const key = `${text.length}:${createHash("sha1").update(text).digest("base64")}`;
 	const hit = cache.get(key);

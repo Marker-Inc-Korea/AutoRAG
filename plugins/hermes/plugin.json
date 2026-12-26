@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "autorag",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Search your files and chat/mail archives (Slack, Discord, Telegram, WhatsApp, KakaoTalk, email, Notion, Obsidian) from Hermes via local AutoRAG Lite (stdio) or the remote Dazzi relay (https://relay.dazziapp.com/mcp, OAuth 2.1, read-only with default on-device PII masking). Local hybrid retrieval, cited evidence, and duplicate detection; only the results Hermes reads go to your Hermes model.",
   "author": {
     "name": "Marker Inc. Korea",
