@@ -63,6 +63,17 @@ describe("runInit", () => {
 		expect(config.model).toEqual({ provider: "test-provider", id: "single-agent" });
 	});
 
+	it("writes privacy.pii from --redact-pii and rejects an unknown rule id", async () => {
+		expect(await runInit(makeCtx({ flags: { "redact-pii": "kr-rrn, email" } }))).toBe(0);
+		expect(JSON.parse(readFileSync(homeConfigPath(), "utf8")).privacy).toEqual({ pii: ["kr-rrn", "email"] });
+		expect(await runInit(makeCtx({ flags: { "redact-pii": "all", config: homeConfigPath(), force: true } }))).toBe(0);
+		expect(JSON.parse(readFileSync(homeConfigPath(), "utf8")).privacy).toEqual({ pii: true });
+		expect(
+			await runInit(makeCtx({ flags: { "redact-pii": "passport", config: homeConfigPath(), force: true } })),
+		).toBe(2);
+		expect(JSON.parse(readFileSync(homeConfigPath(), "utf8")).privacy).toEqual({ pii: true });
+	});
+
 	it("does not write private model defaults without model flags", async () => {
 		const code = await runInit(makeCtx());
 

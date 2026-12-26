@@ -1,6 +1,6 @@
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
-import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import { redact } from "../privacy/index.ts";
 
 export const MAX_DECOMPOSED_QUERIES = 5;
 
@@ -85,7 +85,7 @@ export function createModelDecompositionCompleter(
 				messages: [
 					{
 						role: "user",
-						content: secretRedactionEnabled() ? redactSecrets(prompt) : prompt,
+						content: redact(prompt),
 						timestamp: Date.now(),
 					},
 				],

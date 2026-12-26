@@ -1,5 +1,5 @@
 import { check, type Judgment, type Question, type State, type Verdict } from "jev-use";
-import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import { redact } from "../privacy/index.ts";
 import type { Reranker, RerankerDescriptor, RerankOptions } from "./rerank.ts";
 import type { RetrievalResult } from "./types.ts";
 
@@ -169,21 +169,20 @@ export class DecisionReranker implements Reranker {
 		if (results.length === 0) return [];
 		if (options.signal?.aborted) throw abortErrorOf(options.signal);
 
-		const redact = secretRedactionEnabled();
 		const candidates: BatchCandidate[] = [];
 		for (let index = 0; index < results.length; index += 1) {
 			const content = (results[index] as RetrievalResult).content;
 			if (content.trim() === "") continue;
 			candidates.push({
 				originalIndex: index,
-				content: redact ? redactSecrets(content) : content,
+				content: redact(content),
 			});
 		}
 		if (candidates.length === 0) {
 			return options.topN === undefined ? [...results] : results.slice(0, options.topN);
 		}
 
-		const safeQuery = redact ? redactSecrets(query) : query;
+		const safeQuery = redact(query);
 		const batches: BatchCandidate[][] = [];
 		for (let offset = 0; offset < candidates.length; offset += this.maxBatchSize) {
 			batches.push(candidates.slice(offset, offset + this.maxBatchSize));

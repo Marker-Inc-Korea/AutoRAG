@@ -28,7 +28,7 @@ import {
 import type { LightFindBackend } from "../lightfind/index.ts";
 import { createElicitationSendApprover, type SendApprover } from "../messaging/approvers.ts";
 import { isParsedRefreshComplete } from "../mirror/paths.ts";
-import { redactValue, secretRedactionEnabled } from "../privacy/index.ts";
+import { redact, redactValue } from "../privacy/index.ts";
 import { RetrievalSelectionError } from "../retrieval/index.ts";
 import { parseTimeWindow, TimeWindowError } from "../retrieval/time-window.ts";
 import { CODE_TOOL_INSTRUCTIONS, CODE_TOOL_NAME, captureCallableTools, registerCodeTool } from "./code-tool.ts";
@@ -295,7 +295,7 @@ export interface AutoRAGMcpServerOptions {
 }
 
 function jsonResult<T extends object>(value: T, isError = false) {
-	const out = secretRedactionEnabled(process.env, "mcp") ? redactValue(value) : value;
+	const out = redactValue(value, (text) => redact(text, process.env, "mcp"));
 	return {
 		content: [{ type: "text" as const, text: JSON.stringify(out) }],
 		structuredContent: out,
