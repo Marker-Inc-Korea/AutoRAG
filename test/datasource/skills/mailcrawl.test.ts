@@ -363,6 +363,31 @@ process.exit(3);
 		expect(calls()).toEqual([]);
 	});
 
+	it("forwards low-spec kiwi daemon and memory tuning env vars to mailcrawl", async () => {
+		writeFake(JSON.stringify([]));
+		const client = new MailcrawlClient({
+			binaryPath,
+			env: {
+				MAILCRAWL_KIWI_DAEMON: "1",
+				MAILCRAWL_KIWI_IDLE_MS: "180000",
+				MAILCRAWL_KIWI_SOCKET: "/tmp/kiwi.sock",
+				MAILCRAWL_KIWI_LOAD_MULTI_DICT: "0",
+				MAILCRAWL_KIWI_LOAD_TYPO_DICT: "0",
+				MAILCRAWL_ALLOW_LOW_MEM_ONNX: "1",
+			},
+		});
+
+		expect(await client.search("bm25", "query")).toMatchObject({ ok: true });
+		expect(calls()[0]?.embeddingEnv).toMatchObject({
+			MAILCRAWL_KIWI_DAEMON: "1",
+			MAILCRAWL_KIWI_IDLE_MS: "180000",
+			MAILCRAWL_KIWI_SOCKET: "/tmp/kiwi.sock",
+			MAILCRAWL_KIWI_LOAD_MULTI_DICT: "0",
+			MAILCRAWL_KIWI_LOAD_TYPO_DICT: "0",
+			MAILCRAWL_ALLOW_LOW_MEM_ONNX: "1",
+		});
+	});
+
 	it("bounds UTF-8 process output by bytes", async () => {
 		writeFake(JSON.stringify("😀".repeat(32)));
 		const client = new MailcrawlClient({ binaryPath, maxBufferBytes: 8 });
