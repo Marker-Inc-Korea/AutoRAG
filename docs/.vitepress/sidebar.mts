@@ -41,6 +41,16 @@ export const SECTIONS: readonly Section[] = [
 		],
 	},
 	{
+		text: "Tutorials",
+		base: "/tutorials/",
+		groups: [
+			{
+				text: "Learn RAG with AutoRAG",
+				items: [{ text: "RAG tutorial notebooks", link: "/tutorials/overview" }],
+			},
+		],
+	},
+	{
 		text: "Agents",
 		base: "/agents/",
 		groups: [
