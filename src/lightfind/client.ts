@@ -384,7 +384,12 @@ export function defaultLightFindExcludes(
 		};
 	}
 	if (platform === "win32") {
-		const systemDrive = (env.SystemDrive?.trim() || "C:").replace(/[\\/]+$/u, "");
+		const rawDrive = env.SystemDrive?.trim() || "C:";
+		let end = rawDrive.length;
+		while (end > 0 && (rawDrive[end - 1] === "/" || rawDrive[end - 1] === "\\")) {
+			end -= 1;
+		}
+		const systemDrive = rawDrive.slice(0, end) || "C:";
 		return {
 			names: DEFAULT_LIGHTFIND_EXCLUDE_NAMES,
 			paths: [
