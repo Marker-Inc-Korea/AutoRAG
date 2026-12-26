@@ -1,4 +1,16 @@
-import { getPowerShellConfig, getShellConfig } from "@earendil-works/pi-coding-agent";
+import { createRequire } from "node:module";
+
+interface PiShellConfigModule {
+	readonly getShellConfig: (customShellPath?: string) => { readonly shell: string };
+	readonly getPowerShellConfig: () => { readonly shell: string };
+}
+
+let cachedPiShellModule: PiShellConfigModule | undefined;
+
+function loadPiShellModule(): PiShellConfigModule {
+	cachedPiShellModule ??= createRequire(import.meta.url)("@earendil-works/pi-coding-agent") as PiShellConfigModule;
+	return cachedPiShellModule;
+}
 
 export type ShellToolName = "bash" | "powershell";
 
@@ -21,7 +33,7 @@ export interface ShellDetectionOptions {
 
 function defaultResolveBash(customShellPath?: string): string | undefined {
 	try {
-		return getShellConfig(customShellPath).shell;
+		return loadPiShellModule().getShellConfig(customShellPath).shell;
 	} catch {
 		return undefined;
 	}
@@ -29,7 +41,7 @@ function defaultResolveBash(customShellPath?: string): string | undefined {
 
 function defaultResolvePowerShell(): string | undefined {
 	try {
-		return getPowerShellConfig().shell;
+		return loadPiShellModule().getPowerShellConfig().shell;
 	} catch {
 		return undefined;
 	}

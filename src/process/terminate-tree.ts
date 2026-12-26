@@ -34,6 +34,32 @@ export function terminateProcessTree(child: ChildProcess, signal: NodeJS.Signals
 	}
 }
 
+export function terminateProcessTreeWithEscalation(
+	child: ChildProcess,
+	graceMs: number = TREE_KILL_GRACE_MS,
+): () => void {
+	if (process.platform === "win32") {
+		terminateProcessTree(child, "SIGKILL");
+		return () => {};
+	}
+	terminateProcessTree(child, "SIGTERM");
+	let cleared = false;
+	const timer = setTimeout(
+		() => {
+			if (!cleared) terminateProcessTree(child, "SIGKILL");
+		},
+		Math.max(0, graceMs),
+	);
+	timer.unref?.();
+	const cancel = (): void => {
+		if (cleared) return;
+		cleared = true;
+		clearTimeout(timer);
+	};
+	child.once("close", cancel);
+	return cancel;
+}
+
 function killDirectChild(child: ChildProcess, signal: NodeJS.Signals): boolean {
 	if (child.exitCode !== null || child.signalCode !== null) return false;
 	try {

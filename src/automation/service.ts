@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { resolveAutoRAGHome, resolveUserHome } from "../config/home.ts";
 import { pathEnvValue } from "../process/path-env.ts";
 import { type Automation, loadAutomations } from "./config.ts";
-import { isAutomationDaemonRunning } from "./daemon.ts";
+import { isAutomationDaemonRunning } from "./lock.ts";
 import { type AutomationRunRecord, autoragCliCommand, readLastAutomationRun } from "./run.ts";
 
 export interface AutomationServiceSpec {

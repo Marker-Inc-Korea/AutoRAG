@@ -32,7 +32,7 @@ import { registerIntentTracing } from "./intent-tracing.ts";
 import { createAutoRAGMcpClient, mcpPromptAddendum } from "./mcp-client.ts";
 import { fitRequestLimits } from "./request-limits.ts";
 import { ALL_PI_BUILTIN_TOOL_NAMES, resolveBuiltinToolNames } from "./shell-tools.ts";
-import { estimateTextTokens } from "./token-count.ts";
+import { estimateTextTokens, estimateTextTokensUpperBound } from "./token-count.ts";
 import { createWelcomeHeader } from "./welcome-header.ts";
 
 export { ALL_PI_BUILTIN_TOOL_NAMES, resolveBuiltinToolNames };
@@ -184,12 +184,21 @@ function guardContext(
 			.getAllTools()
 			.filter((tool) => activeTools.has(tool.name))
 			.map(({ name, description, parameters }) => ({ name, description, parameters }));
-		const fixedOverheadTokens =
-			estimateTextTokens(ctx.getSystemPrompt()) + estimateTextTokens(JSON.stringify(toolDeclarations));
+		const systemPrompt = ctx.getSystemPrompt();
+		const toolDeclarationsJson = JSON.stringify(toolDeclarations);
+		let cachedExactOverhead: number | undefined;
+		const fixedOverhead = {
+			upperBound: () =>
+				estimateTextTokensUpperBound(systemPrompt) + estimateTextTokensUpperBound(toolDeclarationsJson),
+			exact: () => {
+				cachedExactOverhead ??= estimateTextTokens(systemPrompt) + estimateTextTokens(toolDeclarationsJson);
+				return cachedExactOverhead;
+			},
+		};
 		const guarded = await createContextTokenGuardedTransform(
 			ctx.model,
 			contextTransform,
-			() => fixedOverheadTokens,
+			fixedOverhead,
 		)(event.messages);
 		return { messages: redactMessages(guarded) };
 	});

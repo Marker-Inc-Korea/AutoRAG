@@ -79,6 +79,9 @@ export interface MemorySchema {
 export interface RetrievalMemoryOptions {
 	storagePath: string;
 	insightExtractor?: InsightExtractor;
+	readonly maxCuratedResults?: number;
+	readonly maxEvidenceChunks?: number;
+	readonly maxJudgedEvidence?: number;
 }
 
 export interface SessionEvidenceRef extends NormalizedEvidenceRef, EvidenceContext {
@@ -103,6 +106,9 @@ export interface SessionRecordInput {
 }
 
 const MAX_WARNINGS = 50;
+const DEFAULT_MAX_CURATED_RESULTS = 2_000;
+const DEFAULT_MAX_EVIDENCE_CHUNKS = 4_000;
+const DEFAULT_MAX_JUDGED_EVIDENCE = 4_000;
 const INSIGHT_BATCH_SIZE = 100;
 const MIN_INSIGHT_SUPPORT = 5;
 const MIN_INSIGHT_RUNS = 2;
@@ -132,14 +138,6 @@ function emptyMemory(): MemorySchema {
 		insights: [],
 		pendingInsightEntries: [],
 	};
-}
-
-function cloneMemory(data: MemorySchema): MemorySchema {
-	return structuredClone(data);
-}
-
-function recordsEqual(left: unknown, right: unknown): boolean {
-	return JSON.stringify(left) === JSON.stringify(right);
 }
 
 function warningKey(warning: MemoryWarning): string {
@@ -410,17 +408,30 @@ function defaultInsightExtractor(records: readonly JudgedEvidenceRecord[], now: 
 export class RetrievalMemory {
 	private readonly storagePath: string;
 	private readonly insightExtractor: InsightExtractor;
+	private readonly maxCuratedResults: number;
+	private readonly maxEvidenceChunks: number;
+	private readonly maxJudgedEvidence: number;
 	private data: MemorySchema = emptyMemory();
-	private persistedData: MemorySchema = emptyMemory();
+	private curatedIndex = new Map<string, number>();
+	private evidenceIndex = new Map<string, number>();
+	private judgedIds = new Set<string>();
+	private dirtyCuratedIds = new Set<string>();
+	private dirtyEvidenceIds = new Set<string>();
+	private dirtyJudgedIds = new Set<string>();
+	private dirtyPendingIds = new Set<string>();
 
 	constructor(options: RetrievalMemoryOptions) {
 		this.storagePath = options.storagePath;
 		this.insightExtractor = options.insightExtractor ?? defaultInsightExtractor;
+		this.maxCuratedResults = Math.max(1, Math.floor(options.maxCuratedResults ?? DEFAULT_MAX_CURATED_RESULTS));
+		this.maxEvidenceChunks = Math.max(1, Math.floor(options.maxEvidenceChunks ?? DEFAULT_MAX_EVIDENCE_CHUNKS));
+		this.maxJudgedEvidence = Math.max(1, Math.floor(options.maxJudgedEvidence ?? DEFAULT_MAX_JUDGED_EVIDENCE));
 	}
 
 	load(): void {
 		this.data = this.readPersistedData();
-		this.persistedData = cloneMemory(this.data);
+		this.rebuildIndices();
+		this.clearDirty();
 	}
 
 	save(): void {
@@ -432,14 +443,17 @@ export class RetrievalMemory {
 		try {
 			this.data = this.mergeWithPersisted(this.readPersistedData());
 			this.summarizeCompleteBatches();
+			this.pruneRetention();
 			this.data.warnings = this.data.warnings.slice(-MAX_WARNINGS);
 			tmpPath = `${this.storagePath}.${randomUUID()}.tmp`;
-			writeFileSync(tmpPath, `${JSON.stringify(this.data, null, 2)}\n`, "utf-8");
+			writeFileSync(tmpPath, `${JSON.stringify(this.data)}\n`, "utf-8");
 			lock.assertOwned();
 			renameWithRetry(tmpPath, this.storagePath);
-			this.persistedData = cloneMemory(this.data);
+			this.rebuildIndices();
+			this.clearDirty();
 		} catch (error) {
 			this.data = localData;
+			this.rebuildIndices();
 			throw error;
 		} finally {
 			try {
@@ -485,19 +499,25 @@ export class RetrievalMemory {
 				...(result.confidence !== undefined ? { confidence: result.confidence } : {}),
 				createdAt: now,
 			};
-			const existingIndex = this.data.curatedResults.findIndex((entry) => entry.resultId === id);
-			if (existingIndex >= 0) this.data.curatedResults[existingIndex] = record;
-			else this.data.curatedResults.push(record);
+			const existingIndex = this.curatedIndex.get(id);
+			if (existingIndex !== undefined) {
+				this.data.curatedResults[existingIndex] = record;
+			} else {
+				this.curatedIndex.set(id, this.data.curatedResults.length);
+				this.data.curatedResults.push(record);
+			}
+			this.dirtyCuratedIds.add(id);
 		}
 	}
 
 	recordJudgedEvidence(records: readonly JudgedEvidenceRecord[]): void {
-		const known = new Set(this.data.judgedEvidence.map((record) => record.id));
 		for (const record of records) {
-			if (known.has(record.id)) continue;
-			known.add(record.id);
+			if (this.judgedIds.has(record.id)) continue;
+			this.judgedIds.add(record.id);
 			this.data.judgedEvidence.push(record);
 			this.data.pendingInsightEntries.push(record.id);
+			this.dirtyJudgedIds.add(record.id);
+			this.dirtyPendingIds.add(record.id);
 		}
 	}
 
@@ -511,6 +531,25 @@ export class RetrievalMemory {
 					b.updatedAt - a.updatedAt ||
 					a.domain.localeCompare(b.domain),
 			);
+	}
+
+	private rebuildIndices(): void {
+		this.curatedIndex = new Map();
+		for (let i = 0; i < this.data.curatedResults.length; i += 1) {
+			this.curatedIndex.set(this.data.curatedResults[i]!.resultId, i);
+		}
+		this.evidenceIndex = new Map();
+		for (let i = 0; i < this.data.evidenceChunks.length; i += 1) {
+			this.evidenceIndex.set(this.data.evidenceChunks[i]!.stableEvidenceId, i);
+		}
+		this.judgedIds = new Set(this.data.judgedEvidence.map((record) => record.id));
+	}
+
+	private clearDirty(): void {
+		this.dirtyCuratedIds.clear();
+		this.dirtyEvidenceIds.clear();
+		this.dirtyJudgedIds.clear();
+		this.dirtyPendingIds.clear();
 	}
 
 	private readPersistedData(): MemorySchema {
@@ -546,96 +585,116 @@ export class RetrievalMemory {
 	}
 
 	private mergeWithPersisted(persisted: MemorySchema): MemorySchema {
-		const merged = cloneMemory(persisted);
-		const baselineResults = new Map(this.persistedData.curatedResults.map((record) => [record.resultId, record]));
-		for (const record of this.data.curatedResults) {
-			const baseline = baselineResults.get(record.resultId);
-			if (baseline && recordsEqual(record, baseline)) continue;
-			const existingIndex = merged.curatedResults.findIndex((item) => item.resultId === record.resultId);
-			if (existingIndex < 0) merged.curatedResults.push(record);
-			else if (record.createdAt >= merged.curatedResults[existingIndex].createdAt) {
-				merged.curatedResults[existingIndex] = record;
+		const merged = persisted;
+
+		if (this.dirtyCuratedIds.size > 0) {
+			const mergedIndex = new Map<string, number>();
+			for (let i = 0; i < merged.curatedResults.length; i += 1) {
+				mergedIndex.set(merged.curatedResults[i]!.resultId, i);
+			}
+			for (const id of this.dirtyCuratedIds) {
+				const localIdx = this.curatedIndex.get(id);
+				if (localIdx === undefined) continue;
+				const record = this.data.curatedResults[localIdx]!;
+				const existingIndex = mergedIndex.get(id);
+				if (existingIndex === undefined) {
+					mergedIndex.set(id, merged.curatedResults.length);
+					merged.curatedResults.push(record);
+				} else if (record.createdAt >= merged.curatedResults[existingIndex]!.createdAt) {
+					merged.curatedResults[existingIndex] = record;
+				}
 			}
 		}
 
-		const baselineEvidence = new Map(
-			this.persistedData.evidenceChunks.map((record) => [record.stableEvidenceId, record]),
-		);
-		for (const record of this.data.evidenceChunks) {
-			const baseline = baselineEvidence.get(record.stableEvidenceId);
-			if (baseline && recordsEqual(record, baseline)) continue;
-			const existingIndex = merged.evidenceChunks.findIndex(
-				(item) => item.stableEvidenceId === record.stableEvidenceId,
-			);
-			if (existingIndex < 0) {
-				merged.evidenceChunks.push(record);
-				continue;
+		if (this.dirtyEvidenceIds.size > 0) {
+			const mergedIndex = new Map<string, number>();
+			for (let i = 0; i < merged.evidenceChunks.length; i += 1) {
+				mergedIndex.set(merged.evidenceChunks[i]!.stableEvidenceId, i);
 			}
-			const existing = merged.evidenceChunks[existingIndex];
-			const latest = record.lastSeenAt >= existing.lastSeenAt ? record : existing;
-			merged.evidenceChunks[existingIndex] = {
-				...latest,
-				firstSeenAt: Math.min(existing.firstSeenAt, record.firstSeenAt),
-				lastSeenAt: Math.max(existing.lastSeenAt, record.lastSeenAt),
-			};
-		}
-
-		const baselineJudgedIds = new Set(this.persistedData.judgedEvidence.map((record) => record.id));
-		const judgedIds = new Set(merged.judgedEvidence.map((record) => record.id));
-		for (const record of this.data.judgedEvidence) {
-			if (baselineJudgedIds.has(record.id) || judgedIds.has(record.id)) continue;
-			judgedIds.add(record.id);
-			merged.judgedEvidence.push(record);
-		}
-
-		const baselinePending = new Set(this.persistedData.pendingInsightEntries);
-		const pending = new Set(merged.pendingInsightEntries);
-		for (const id of this.data.pendingInsightEntries) {
-			if (baselinePending.has(id) || pending.has(id)) continue;
-			pending.add(id);
-			merged.pendingInsightEntries.push(id);
-		}
-
-		const baselineWarningKeys = new Set(this.persistedData.warnings.map(warningKey));
-		const warningKeys = new Set(merged.warnings.map(warningKey));
-		for (const warning of this.data.warnings) {
-			const key = warningKey(warning);
-			if (baselineWarningKeys.has(key) || warningKeys.has(key)) continue;
-			warningKeys.add(key);
-			merged.warnings.push(warning);
-		}
-
-		const baselineInsights = new Map(this.persistedData.insights.map((insight) => [insight.clusterKey, insight]));
-		for (const insight of this.data.insights) {
-			const baseline = baselineInsights.get(insight.clusterKey);
-			if (baseline && recordsEqual(insight, baseline)) continue;
-			const existingIndex = merged.insights.findIndex((item) => item.clusterKey === insight.clusterKey);
-			if (existingIndex < 0) {
-				merged.insights.push(insight);
-				continue;
+			for (const id of this.dirtyEvidenceIds) {
+				const localIdx = this.evidenceIndex.get(id);
+				if (localIdx === undefined) continue;
+				const record = this.data.evidenceChunks[localIdx]!;
+				const existingIndex = mergedIndex.get(id);
+				if (existingIndex === undefined) {
+					mergedIndex.set(id, merged.evidenceChunks.length);
+					merged.evidenceChunks.push(record);
+					continue;
+				}
+				const existing = merged.evidenceChunks[existingIndex]!;
+				const latest = record.lastSeenAt >= existing.lastSeenAt ? record : existing;
+				merged.evidenceChunks[existingIndex] = {
+					...latest,
+					firstSeenAt: Math.min(existing.firstSeenAt, record.firstSeenAt),
+					lastSeenAt: Math.max(existing.lastSeenAt, record.lastSeenAt),
+				};
 			}
-			const existing = merged.insights[existingIndex];
-			const supportDelta = baseline
-				? Math.max(0, insight.supportingEvidenceCount - baseline.supportingEvidenceCount)
-				: insight.supportingEvidenceCount;
-			const support = existing.supportingEvidenceCount + supportDelta;
-			merged.insights[existingIndex] = {
-				...existing,
-				recommendedSources: Array.from(
-					new Set([...existing.recommendedSources, ...insight.recommendedSources]),
-				).slice(0, 3),
-				recommendedMethods: Array.from(
-					new Set([...existing.recommendedMethods, ...insight.recommendedMethods]),
-				).slice(0, 3),
-				rationale: insight.updatedAt >= existing.updatedAt ? insight.rationale : existing.rationale,
-				supportingEvidenceCount: support,
-				confidence: Math.max(existing.confidence, insight.confidence, Math.min(1, support / 100)),
-				createdAt: Math.min(existing.createdAt, insight.createdAt),
-				updatedAt: Math.max(existing.updatedAt, insight.updatedAt),
-			};
+		}
+
+		if (this.dirtyJudgedIds.size > 0) {
+			const judgedIds = new Set(merged.judgedEvidence.map((record) => record.id));
+			for (const record of this.data.judgedEvidence) {
+				if (!this.dirtyJudgedIds.has(record.id) || judgedIds.has(record.id)) continue;
+				judgedIds.add(record.id);
+				merged.judgedEvidence.push(record);
+			}
+		}
+
+		if (this.dirtyPendingIds.size > 0) {
+			const pending = new Set(merged.pendingInsightEntries);
+			for (const id of this.data.pendingInsightEntries) {
+				if (!this.dirtyPendingIds.has(id) || pending.has(id)) continue;
+				pending.add(id);
+				merged.pendingInsightEntries.push(id);
+			}
+		}
+
+		if (this.data.warnings.length > 0) {
+			const warningKeys = new Set(merged.warnings.map(warningKey));
+			for (const warning of this.data.warnings) {
+				const key = warningKey(warning);
+				if (warningKeys.has(key)) continue;
+				warningKeys.add(key);
+				merged.warnings.push(warning);
+			}
 		}
 
 		return merged;
+	}
+
+	private pruneRetention(): void {
+		if (this.data.curatedResults.length > this.maxCuratedResults) {
+			this.data.curatedResults = this.data.curatedResults.slice(-this.maxCuratedResults);
+		}
+		if (this.data.evidenceChunks.length > this.maxEvidenceChunks) {
+			const referenced = new Set<string>();
+			for (const item of this.data.curatedResults) {
+				for (const id of item.evidenceIds) referenced.add(id);
+			}
+			const kept: EvidenceChunkRecord[] = [];
+			const unreferenced: EvidenceChunkRecord[] = [];
+			for (const chunk of this.data.evidenceChunks) {
+				if (referenced.has(chunk.stableEvidenceId)) kept.push(chunk);
+				else unreferenced.push(chunk);
+			}
+			const remaining = Math.max(0, this.maxEvidenceChunks - kept.length);
+			const tail = remaining > 0 ? unreferenced.slice(-remaining) : [];
+			this.data.evidenceChunks =
+				kept.length > this.maxEvidenceChunks ? kept.slice(-this.maxEvidenceChunks) : [...kept, ...tail];
+		}
+		if (this.data.judgedEvidence.length > this.maxJudgedEvidence) {
+			const pendingSet = new Set(this.data.pendingInsightEntries);
+			const kept = this.data.judgedEvidence.slice(-this.maxJudgedEvidence);
+			const keptIds = new Set(kept.map((record) => record.id));
+			const pinned: JudgedEvidenceRecord[] = [];
+			for (const record of this.data.judgedEvidence) {
+				if (pendingSet.has(record.id) && !keptIds.has(record.id)) {
+					pinned.push(record);
+					keptIds.add(record.id);
+				}
+			}
+			this.data.judgedEvidence = pinned.length === 0 ? kept : [...pinned, ...kept];
+		}
 	}
 
 	private summarizeCompleteBatches(): void {
@@ -664,13 +723,18 @@ export class RetrievalMemory {
 	}
 
 	private mergeInsights(insights: readonly RetrievalInsight[]): void {
+		const byCluster = new Map<string, number>();
+		for (let i = 0; i < this.data.insights.length; i += 1) {
+			byCluster.set(this.data.insights[i]!.clusterKey, i);
+		}
 		for (const insight of insights) {
-			const existingIndex = this.data.insights.findIndex((entry) => entry.clusterKey === insight.clusterKey);
-			if (existingIndex < 0) {
+			const existingIndex = byCluster.get(insight.clusterKey);
+			if (existingIndex === undefined) {
+				byCluster.set(insight.clusterKey, this.data.insights.length);
 				this.data.insights.push(insight);
 				continue;
 			}
-			const existing = this.data.insights[existingIndex];
+			const existing = this.data.insights[existingIndex]!;
 			const sources = Array.from(new Set([...existing.recommendedSources, ...insight.recommendedSources])).slice(
 				0,
 				3,
@@ -700,19 +764,19 @@ export class RetrievalMemory {
 			firstSeenAt: timestamp,
 			lastSeenAt: timestamp,
 		};
-		const existingIndex = this.data.evidenceChunks.findIndex(
-			(entry) => entry.stableEvidenceId === ref.stableEvidenceId,
-		);
-		if (existingIndex >= 0) {
-			const existing = this.data.evidenceChunks[existingIndex];
+		const existingIndex = this.evidenceIndex.get(ref.stableEvidenceId);
+		if (existingIndex !== undefined) {
+			const existing = this.data.evidenceChunks[existingIndex]!;
 			this.data.evidenceChunks[existingIndex] = {
 				...record,
 				firstSeenAt: existing.firstSeenAt,
 				lastSeenAt: timestamp,
 			};
 		} else {
+			this.evidenceIndex.set(ref.stableEvidenceId, this.data.evidenceChunks.length);
 			this.data.evidenceChunks.push(record);
 		}
+		this.dirtyEvidenceIds.add(ref.stableEvidenceId);
 	}
 }
 

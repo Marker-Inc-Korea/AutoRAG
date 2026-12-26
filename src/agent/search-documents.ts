@@ -336,8 +336,8 @@ export function recordStructuredResultsSession(
 	memory: RetrievalMemory,
 	componentDiagnostics: readonly SearchDocumentDiagnostic[] = [],
 	options: {
-		/** Skip the retrieval-memory write. */
 		readonly isolateMemory?: boolean;
+		readonly deferSave?: boolean;
 	} = {},
 ): SearchDocumentsResponse {
 	assertResultsMappingOneToOne("results", details.results, details.mapping);
@@ -359,7 +359,7 @@ export function recordStructuredResultsSession(
 	}
 	if (!options.isolateMemory) {
 		memory.recordCuratedResultsSession({ sessionId, query, results: memoryResults });
-		memory.save();
+		if (options.deferSave !== true) memory.save();
 	}
 
 	const results = toSearchResults(

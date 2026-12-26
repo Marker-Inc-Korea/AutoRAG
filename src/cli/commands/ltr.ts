@@ -1,17 +1,148 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { resolveAutoRAGHome } from "../../config/home.ts";
 import { applyLtrPatch, getLtrStatus, type LtrPatch, type LtrSettings, type LtrStatus } from "../../ltr/manager.ts";
 import { deleteLtrModel, type LtrModelMeta, listLtrModels, ltrDirectory } from "../../ltr/model-store.ts";
-import { trainLtrModel } from "../../ltr/trainer.ts";
-import { normalizeLtrConfig, readRawConfigObject, resolveConfig, writeConfigObject } from "../config.ts";
+import { writeFileAtomic } from "../../mirror/atomic-write.ts";
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
 const USAGE =
 	"Usage: autorag ltr <status|list|train|enable|disable|use <model|latest>|auto-train <on|off> [--min-new-runs <n>]|delete <model>>";
+const DEFAULT_CONFIG_FILENAME = "config.json";
+const LEGACY_CONFIG_FILENAME = "autorag.config.json";
+const LTR_ALLOWLIST: Readonly<Record<string, true>> = { enabled: true, model: true, autoTrain: true };
+const LTR_AUTO_TRAIN_ALLOWLIST: Readonly<Record<string, true>> = { enabled: true, minNewRuns: true };
+const LTR_MODEL_ID_PATTERN = /^(latest|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$/u;
+
+function resolvePersistedPath(target: string, origin: string): string {
+	return isAbsolute(target) ? target : resolve(origin, target);
+}
+
+function flagString(flags: CommandContext["flags"], key: string): string | undefined {
+	const value = flags[key];
+	return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function envString(env: NodeJS.ProcessEnv, key: string): string | undefined {
+	const value = env[key];
+	return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function readRawJsonObject(configPath: string): Record<string, unknown> {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(readFileSync(configPath, "utf8"));
+	} catch (error) {
+		throw new Error(`Invalid JSON in config file ${configPath}: ${(error as Error).message}`);
+	}
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+		throw new Error(`Config file ${configPath} must contain a JSON object`);
+	}
+	return parsed as Record<string, unknown>;
+}
+
+function parseLtrSection(raw: unknown, path: string): LtrSettings {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw new Error(`${path} must be an object`);
+	}
+	const record = raw as Record<string, unknown>;
+	for (const key of Object.keys(record)) {
+		if (!Object.hasOwn(LTR_ALLOWLIST, key)) throw new Error(`${path}.${key} is not a recognized field`);
+	}
+	let enabled: boolean | undefined;
+	if (record.enabled !== undefined) {
+		if (typeof record.enabled !== "boolean") throw new Error(`${path}.enabled must be a boolean`);
+		enabled = record.enabled;
+	}
+	let model: string | undefined;
+	if (record.model !== undefined) {
+		if (typeof record.model !== "string" || !LTR_MODEL_ID_PATTERN.test(record.model)) {
+			throw new Error(
+				`${path}.model must be a non-empty string: \`latest\` or a model id from \`autorag ltr list\``,
+			);
+		}
+		model = record.model;
+	}
+	let autoTrain: LtrSettings["autoTrain"];
+	if (record.autoTrain !== undefined) {
+		if (typeof record.autoTrain !== "object" || record.autoTrain === null || Array.isArray(record.autoTrain)) {
+			throw new Error(`${path}.autoTrain must be an object`);
+		}
+		const auto = record.autoTrain as Record<string, unknown>;
+		for (const key of Object.keys(auto)) {
+			if (!Object.hasOwn(LTR_AUTO_TRAIN_ALLOWLIST, key)) {
+				throw new Error(`${path}.autoTrain.${key} is not a recognized field`);
+			}
+		}
+		let autoEnabled: boolean | undefined;
+		if (auto.enabled !== undefined) {
+			if (typeof auto.enabled !== "boolean") throw new Error(`${path}.autoTrain.enabled must be a boolean`);
+			autoEnabled = auto.enabled;
+		}
+		let minNewRuns: number | undefined;
+		if (auto.minNewRuns !== undefined) {
+			if (typeof auto.minNewRuns !== "number" || !Number.isInteger(auto.minNewRuns) || auto.minNewRuns < 1) {
+				throw new Error(`${path}.autoTrain.minNewRuns must be a positive integer`);
+			}
+			minNewRuns = auto.minNewRuns;
+		}
+		autoTrain = {
+			...(autoEnabled !== undefined ? { enabled: autoEnabled } : {}),
+			...(minNewRuns !== undefined ? { minNewRuns } : {}),
+		};
+	}
+	return {
+		...(enabled !== undefined ? { enabled } : {}),
+		...(model !== undefined ? { model } : {}),
+		...(autoTrain !== undefined ? { autoTrain } : {}),
+	};
+}
+
+function resolveLtrCliConfig(ctx: CommandContext): {
+	readonly configPath: string;
+	readonly memoryPath: string;
+	readonly ltr: LtrSettings | undefined;
+} {
+	const env = process.env;
+	const home = resolveAutoRAGHome(env);
+	const explicitFlag = flagString(ctx.flags, "config");
+	const explicitEnv = envString(env, "AUTORAG_CONFIG");
+	const explicit = explicitFlag !== undefined || explicitEnv !== undefined;
+	const primaryPath = explicitFlag ?? explicitEnv ?? join(home, DEFAULT_CONFIG_FILENAME);
+	const legacyPath = explicit ? undefined : join(ctx.cwd, LEGACY_CONFIG_FILENAME);
+
+	let activeConfigPath = resolve(primaryPath);
+	let raw: Record<string, unknown> = {};
+	if (existsSync(primaryPath)) {
+		raw = readRawJsonObject(primaryPath);
+	} else if (explicit) {
+		throw new Error(`Config file not found: ${primaryPath}`);
+	} else if (legacyPath !== undefined && existsSync(legacyPath)) {
+		activeConfigPath = resolve(legacyPath);
+		raw = readRawJsonObject(legacyPath);
+	}
+
+	const configOrigin = dirname(activeConfigPath);
+	const fileWorkspace =
+		typeof raw.workspacePath === "string" ? resolvePersistedPath(raw.workspacePath, configOrigin) : undefined;
+	const workspacePath =
+		flagString(ctx.flags, "workspace") ?? envString(env, "AUTORAG_WORKSPACE") ?? fileWorkspace ?? ctx.cwd;
+	const fileMemory =
+		typeof raw.memoryPath === "string" ? resolvePersistedPath(raw.memoryPath, workspacePath) : undefined;
+	const memoryPath =
+		flagString(ctx.flags, "memory-path") ??
+		envString(env, "AUTORAG_MEMORY_PATH") ??
+		fileMemory ??
+		join(home, "memory.json");
+	const ltr = raw.ltr === undefined ? undefined : parseLtrSection(raw.ltr, "ltr");
+	return { configPath: activeConfigPath, memoryPath, ltr };
+}
 
 export async function runLtr(ctx: CommandContext): Promise<number> {
 	const [subcommand, argument] = ctx.positionals;
 	try {
-		const config = resolveConfig({ flags: ctx.flags, cwd: ctx.cwd, readOnly: true });
+		const config = resolveLtrCliConfig(ctx);
 		const emit = (value: unknown, human: string): void => ctx.stdout(ctx.json ? JSON.stringify(value) : human);
 		const directory = ltrDirectory(config.memoryPath);
 
@@ -27,6 +158,7 @@ export async function runLtr(ctx: CommandContext): Promise<number> {
 				return 0;
 			}
 			case "train": {
+				const { trainLtrModel } = await import("../../ltr/trainer.ts");
 				const result = await trainLtrModel({ memoryPath: config.memoryPath });
 				const summary = {
 					status: result.status,
@@ -86,10 +218,10 @@ function usageError(ctx: CommandContext, message: string): number {
 
 function patchConfig(ctx: CommandContext, configPath: string | undefined, patch: LtrPatch): number {
 	if (configPath === undefined) throw new Error("no config file to update");
-	const raw = readRawConfigObject(configPath);
-	const current = raw.ltr === undefined ? undefined : (normalizeLtrConfig(raw.ltr, "ltr") as LtrSettings);
+	const raw = readRawJsonObject(configPath);
+	const current = raw.ltr === undefined ? undefined : parseLtrSection(raw.ltr, "ltr");
 	const next = applyLtrPatch(current, patch);
-	writeConfigObject(configPath, { ...raw, ltr: next });
+	writeFileAtomic(configPath, `${JSON.stringify({ ...raw, ltr: next }, null, 2)}\n`);
 	ctx.stdout(ctx.json ? JSON.stringify({ ltr: next }) : `ltr: ${JSON.stringify(next)}`);
 	return 0;
 }

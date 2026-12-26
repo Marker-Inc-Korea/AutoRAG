@@ -14,6 +14,14 @@ export {
 	loadCloudFingerprints,
 	saveCloudFingerprints,
 } from "./cloud-fingerprints.ts";
+export {
+	assertWorkspaceFreeDiskSpace,
+	checkWorkspaceFreeDiskSpace,
+	DEFAULT_MIN_FREE_DISK_BYTES,
+	type FreeDiskSpaceInfo,
+	type StatFsFn,
+	type StatFsLike,
+} from "./disk-space.ts";
 export type { ParsedMirrorEntry, ParsedMirrorIndex } from "./index-store.ts";
 export { emptyMirrorIndex, loadMirrorIndex, loadMirrorIndexAsync } from "./index-store.ts";
 export type {
