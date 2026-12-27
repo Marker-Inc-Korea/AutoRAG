@@ -213,7 +213,7 @@ Most RAG stacks ship a naive `split → embed → top-k` loop inside 6 Docker co
 |---|---|---|
 | **MCP Server** | Give Claude Code, Claude Duet, OpenCode, Codex, Cursor, Gemini CLI &amp; Hermes eyes on your files, emails &amp; chats | [`autorag-mcp`](docs/agents/mcp-server.md) · [Glama directory](https://glama.ai/mcp/servers/Marker-Inc-Korea/AutoRAG) |
 | **CLI &amp; Lite** | Scripts, indexing, retrieval, duplicate scans, LTR &amp; Query-LoRA fine-tuning | [CLI Reference](docs/reference/cli.md) |
-| **Terminal UI** | Interactive, steerable search sessions in your terminal | [`autorag tui`](docs/guide/installation.md) |
+| **Terminal UI** | Interactive, steerable search with numbered sources in your terminal | [`autorag tui`](docs/agents/librarian.md) |
 | **TypeScript SDK** | Embed the librarian or custom `RetrievalMethod`s in your app | [TypeScript API](docs/reference/typescript-api.md) |
 | **Messengers** | Ask your computer from Telegram, Discord, or WhatsApp | [Messenger Bridges](docs/agents/messengers.md) |
 | **Desktop App** | Native AI file manager for macOS &amp; Windows | [**dazziapp.com**](https://dazziapp.com) |

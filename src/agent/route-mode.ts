@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { matchesKey } from "@earendil-works/pi-tui";
+import type { SelectDialog } from "../tui/contract.ts";
 import type { QueryRoute } from "./query-routing.ts";
 
 export type RouteMode = "auto" | QueryRoute;
@@ -118,6 +119,9 @@ export class RouteModeController {
 
 export interface RouteModeControlsOptions {
 	readonly controller: RouteModeController;
+	readonly keysActive?: () => boolean;
+	readonly selectWith?: () => SelectDialog | undefined;
+	readonly terminal?: boolean;
 }
 
 export function createRouteModeControls(options: RouteModeControlsOptions): ExtensionFactory {
@@ -129,6 +133,7 @@ export function createRouteModeControls(options: RouteModeControlsOptions): Exte
 		let unsubscribeMode: (() => void) | undefined;
 
 		const showStatus = (ui: ExtensionContext["ui"], mode: RouteMode): void => {
+			if (options.terminal === true) return;
 			const text = routeModeStatusLabel(mode);
 			const color = mode === "auto" ? "muted" : "accent";
 			ui.setStatus(ROUTE_MODE_STATUS_KEY, ui.theme?.fg ? ui.theme.fg(color, text) : text);
@@ -143,6 +148,7 @@ export function createRouteModeControls(options: RouteModeControlsOptions): Exte
 			unsubscribeMode = controller.subscribe((mode) => showStatus(ui, mode));
 			unsubscribeKeys = ui.onTerminalInput((data) => {
 				if (!matchesKey(data, ROUTE_MODE_CYCLE_KEY)) return undefined;
+				if (options.keysActive?.() === false) return undefined;
 				const mode = controller.cycle();
 				ui.notify(`Route mode: ${mode} — ${MODE_SUMMARY[mode]}`, "info");
 				return { consume: true };
@@ -184,7 +190,10 @@ export function createRouteModeControls(options: RouteModeControlsOptions): Exte
 					return;
 				}
 				if (mode === undefined) {
-					const choice = await ctx.ui.select(
+					const select =
+						options.selectWith?.() ??
+						((title: string, choices: readonly string[]) => ctx.ui.select(title, [...choices]));
+					const choice = await select(
 						`Route mode (now ${controller.mode})`,
 						modes.map((candidate) => `${candidate} - ${MODE_SUMMARY[candidate]}`),
 					);

@@ -233,6 +233,10 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		return isMinSyncBinaryMissing({ root: this.root, binaryPath: this.binaryPath });
 	}
 
+	needsManualInstall(): boolean {
+		return (!this.autoInstall || this.binaryPath !== undefined) && this.isBinaryMissing();
+	}
+
 	isExplicitBinaryMissing(): boolean {
 		return this.binaryPath !== undefined && !existsSync(this.binaryPath);
 	}

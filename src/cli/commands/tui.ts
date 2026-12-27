@@ -4,6 +4,9 @@ import { AutoRAGAgent, type AutoRAGAgentOptions, type AutoRAGThinkingLevel } fro
 import { resolveInteractiveTuiMode } from "../../agent/pi-session.ts";
 import { parseRouteMode, ROUTE_MODES, type RouteMode } from "../../agent/route-mode.ts";
 import { warmFileeBinary } from "../../convert/index.ts";
+import type { TerminalUi } from "../../tui/contract.ts";
+import { createTerminalUi } from "../../tui/index.ts";
+import { rewriteExitLine, splitSearchPaths } from "../../tui/startup.ts";
 import {
 	buildAgentOptions,
 	resolveConfig,
@@ -46,13 +49,57 @@ function parseRouteModeFlag(flags: CommandContext["flags"]): RouteMode | undefin
 	return mode;
 }
 
+function withoutMissingFolders(options: AutoRAGAgentOptions): AutoRAGAgentOptions {
+	const { available, missing } = splitSearchPaths(options.searchPaths);
+	return missing.length === 0 ? options : { ...options, searchPaths: available, unavailableSearchPaths: missing };
+}
+
+interface TextOutput {
+	write: (...args: never[]) => boolean;
+}
+
+export interface InteractiveOverrides {
+	readonly refreshTitle: () => void;
+	readonly sessionId: () => string;
+	readonly output?: TextOutput;
+}
+
+type ShutdownOptions = { readonly fromSignal?: boolean };
+
+export function overrideInteractiveMode(
+	mode: object,
+	{ refreshTitle, sessionId, output = process.stdout }: InteractiveOverrides,
+): void {
+	const target = mode as {
+		shutdown?: (options?: ShutdownOptions) => Promise<void>;
+		updateTerminalTitle?: () => void;
+	};
+	if (typeof target.updateTerminalTitle === "function") target.updateTerminalTitle = refreshTitle;
+	const shutdown = target.shutdown;
+	if (typeof shutdown !== "function") return;
+	let rewriting = false;
+	target.shutdown = async (options) => {
+		if (rewriting || options?.fromSignal === true) return shutdown.call(mode, options);
+		rewriting = true;
+		const { write } = output as { write: (...args: unknown[]) => boolean };
+		output.write = (...[chunk, ...rest]: unknown[]) =>
+			write.call(output, typeof chunk === "string" ? rewriteExitLine(chunk, sessionId()) : chunk, ...rest);
+		try {
+			await shutdown.call(mode, options);
+		} finally {
+			output.write = write;
+			rewriting = false;
+		}
+	};
+}
+
 export async function createTuiAgent(ctx: CommandContext): Promise<AutoRAGAgent> {
 	const config = resolveConfig({
 		flags: ctx.flags,
 		cwd: ctx.cwd,
 	});
 	const options: AutoRAGAgentOptions = {
-		...buildAgentOptions(config),
+		...withoutMissingFolders(buildAgentOptions(config)),
 		hostContext: { surface: "tui" },
 	};
 	options.updateNotice = async () =>
@@ -86,11 +133,25 @@ export async function createTuiAgent(ctx: CommandContext): Promise<AutoRAGAgent>
 export async function runTui(ctx: CommandContext): Promise<number> {
 	try {
 		const agent = await createTuiAgent(ctx);
-		const hosted = await agent.createPiInteractiveRuntime();
+		const { resume } = ctx.flags;
+		let ui: TerminalUi | undefined;
+		const hosted = await agent.createPiInteractiveRuntime({
+			terminal: (host) => {
+				ui = createTerminalUi(host);
+				return ui;
+			},
+			openTarget: openCitationTarget,
+			...(typeof resume === "string" ? { sessionPath: await agent.interactiveSessionPath(resume) } : {}),
+			...(ctx.flags.continue === true ? { continueRecent: true } : {}),
+		});
 		try {
 			const interactive = new InteractiveMode(hosted.runtime, {
 				verbose: ctx.debug,
 				tuiMode: resolveInteractiveTuiMode(hosted.runtime.session.settingsManager),
+			});
+			overrideInteractiveMode(interactive, {
+				sessionId: () => hosted.runtime.session.sessionId,
+				refreshTitle: () => ui?.refreshTitle(),
 			});
 			interactive.showNewVersionNotification = () => undefined;
 			interactive.showPackageUpdateNotification = () => undefined;

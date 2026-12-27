@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BashOperations, ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -10,6 +10,7 @@ import {
 	describeReadOnlyBlock,
 	PERMISSION_MODES,
 	PermissionController,
+	type PermissionGateOptions,
 	type PermissionMode,
 	parsePermissionMode,
 	READONLY_PROMPT_ADDENDUM,
@@ -18,6 +19,7 @@ import {
 	SEND_APPROVAL_HEADING,
 	SEND_DENY,
 	SEND_DENY_WITH_NOTE,
+	WriteApprovals,
 } from "../../src/agent/permission-gate.ts";
 import type { ReadOnlySandbox } from "../../src/agent/readonly-sandbox.ts";
 import type { SendApprovalRequest, SendApprover } from "../../src/messaging/approvers.ts";
@@ -36,6 +38,7 @@ afterEach(() => {
 type Handler = (event: Record<string, unknown>, ctx: ExtensionContext) => unknown;
 
 interface HarnessOptions {
+	readonly controller?: PermissionController;
 	readonly mode?: PermissionMode;
 	readonly hasUI?: boolean;
 	readonly trustedPaths?: readonly string[];
@@ -45,6 +48,7 @@ interface HarnessOptions {
 	readonly approveSend?: SendApprover;
 	readonly describeChannel?: (id: string) => string | undefined;
 	readonly sandbox?: ReadOnlySandbox;
+	readonly gate?: Partial<PermissionGateOptions>;
 }
 
 interface Verdict {
@@ -93,7 +97,7 @@ function harness(options: HarnessOptions = {}) {
 		}
 	>();
 	const registeredTools = new Map<string, ToolDefinition>();
-	const controller = new PermissionController(options.mode ?? "readonly");
+	const controller = options.controller ?? new PermissionController(options.mode ?? "readonly");
 	const pi = {
 		on: (event: string, handler: Handler) => {
 			handlers.set(event, [...(handlers.get(event) ?? []), handler]);
@@ -149,6 +153,7 @@ function harness(options: HarnessOptions = {}) {
 		...(options.describeChannel === undefined ? {} : { describeChannel: options.describeChannel }),
 		...(options.trustedPaths === undefined ? {} : { trustedPaths: options.trustedPaths }),
 		...(options.sandbox === undefined ? {} : { createSandbox: () => options.sandbox as ReadOnlySandbox }),
+		...options.gate,
 	})(pi);
 
 	const emit = async (event: string, payload: Record<string, unknown> = {}) => {
@@ -878,7 +883,125 @@ describe.skipIf(process.platform === "win32")("createPermissionGate bash grep wr
 		expect(firstEntry).toContain("autorag-bash-bin-");
 
 		await h.shutdown();
-		const { existsSync } = await import("node:fs");
 		expect(existsSync(firstEntry!)).toBe(false);
+	});
+});
+
+describe("terminal options", () => {
+	const write = { path: "a.txt", content: "x" };
+
+	it("asks once per run and keeps the block text on a decline", async () => {
+		const plain = await harness().call("write", write);
+		const requestWriteAccess = vi.fn(async () => false);
+		const h = harness({ gate: { requestWriteAccess } });
+		await h.emit("agent_start");
+		expect(await h.call("write", write)).toEqual(plain);
+		expect(await h.call("edit", { path: "b.txt" })).toMatchObject({ block: true });
+		expect(requestWriteAccess).toHaveBeenCalledTimes(1);
+		await h.emit("agent_start");
+		await h.call("write", write);
+		expect(requestWriteAccess).toHaveBeenCalledTimes(2);
+	});
+
+	it("never asks for allowed tools", async () => {
+		const requestWriteAccess = vi.fn(async () => true);
+		const h = harness({ gate: { requestWriteAccess } });
+		expect(await h.call("read", { path: "a.txt" })).toBeUndefined();
+		expect(requestWriteAccess).not.toHaveBeenCalled();
+	});
+
+	it("allows after an accept, and blocks again once the user returns to read-only", async () => {
+		const requestWriteAccess = vi.fn(async () => {
+			h.controller.set("full");
+			return true;
+		});
+		const h = harness({ gate: { requestWriteAccess } });
+		const verdicts = await Promise.all([h.call("write", write), h.call("edit", { path: "b.txt" })]);
+		expect(verdicts).toEqual([undefined, undefined]);
+		expect(requestWriteAccess).toHaveBeenCalledTimes(1);
+		h.controller.set("readonly");
+		expect(await h.call("write", write)).toMatchObject({ block: true });
+		expect(requestWriteAccess).toHaveBeenCalledTimes(1);
+	});
+
+	it("lets the current mode decide even when an old accept is handed back", async () => {
+		const h = harness({ gate: { requestWriteAccess: async () => true } });
+		await h.emit("agent_start");
+		expect(await h.call("write", write)).toMatchObject({ block: true });
+	});
+
+	it("keeps a decline when the mode changes while the question is open", async () => {
+		const requestWriteAccess = async () => {
+			h.controller.set("full");
+			return false;
+		};
+		const h = harness({ gate: { requestWriteAccess } });
+		expect(await h.call("write", write)).toMatchObject({ block: true });
+	});
+
+	it("refuses an allowed write that starts after the return to read-only", async () => {
+		const controller = new PermissionController("full");
+		const writeApprovals = new WriteApprovals(controller);
+		const h = harness({ controller, gate: { writeApprovals } });
+		const tool = h.registeredTools.get("write") as unknown as {
+			execute: (id: string, input: unknown, signal: undefined, update: undefined, ctx: unknown) => Promise<unknown>;
+		};
+		const target = join(root, "raced.txt");
+		const input = { path: target, content: "x" };
+		expect(await h.call("write", input)).toBeUndefined();
+		controller.set("readonly");
+		await expect(tool.execute("c1", input, undefined, undefined, h.ctx)).rejects.toThrow();
+		expect(existsSync(target)).toBe(false);
+		controller.set("full");
+		expect(await h.call("write", input)).toBeUndefined();
+		await tool.execute("c1", input, undefined, undefined, h.ctx);
+		expect(existsSync(target)).toBe(true);
+		expect(harness().registeredTools.has("write")).toBe(false);
+	});
+
+	it("blocks when the question cannot be asked", async () => {
+		const h = harness({ gate: { requestWriteAccess: () => Promise.reject(new Error("closed")) } });
+		expect(await h.call("write", write)).toMatchObject({ block: true });
+	});
+
+	it("leaves Shift+Tab alone while keys are inactive", async () => {
+		let active = false;
+		const h = harness({ gate: { keysActive: () => active } });
+		await h.start();
+		expect(h.press("\x1b[Z")).toBe(false);
+		expect(h.controller.mode).toBe("readonly");
+		active = true;
+		expect(h.press("\x1b[Z")).toBe(true);
+		expect(h.controller.mode).toBe("full");
+	});
+
+	it("asks through the given dialog and decides sends by its labels", async () => {
+		const answers = [SEND_ALLOW_ONCE, SEND_DENY, undefined];
+		const selectWith = vi.fn(async (_title: string, _options: readonly string[]) => answers.shift());
+		const h = harness({ gate: { selectWith: () => selectWith } });
+		const send = { channel: "slack", text: "hi" };
+		expect(await h.call("send_message", send)).toBeUndefined();
+		expect(await h.call("send_message", send)).toMatchObject({ block: true });
+		expect(await h.call("send_message", send)).toMatchObject({ block: true });
+		expect(h.select).not.toHaveBeenCalled();
+		expect(selectWith.mock.calls[0]?.[1]).toEqual([SEND_ALLOW_ONCE, SEND_DENY, SEND_DENY_WITH_NOTE]);
+
+		answers.push(undefined);
+		selectWith.mockImplementationOnce(async (_title, options) => options.find((option) => option.startsWith("full")));
+		await h.commands.get("permissions")?.handler("", h.ctx);
+		expect(h.controller.mode).toBe("full");
+	});
+
+	it("uses the built-in dialog when no other is ready", async () => {
+		const h = harness({ answers: [SEND_ALLOW_ONCE], gate: { selectWith: () => undefined } });
+		expect(await h.call("send_message", { channel: "slack", text: "hi" })).toBeUndefined();
+		expect(h.select).toHaveBeenCalledTimes(1);
+	});
+
+	it("writes no footer status in terminal mode", async () => {
+		const h = harness({ gate: { terminal: true } });
+		await h.start();
+		h.controller.cycle();
+		expect(h.statuses).toEqual([]);
 	});
 });

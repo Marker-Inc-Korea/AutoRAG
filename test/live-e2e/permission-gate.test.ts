@@ -37,8 +37,7 @@ const say = (text: string): FauxResponseStep => fauxAssistantMessage(text, { sto
 
 async function openSession(mode: PermissionMode, responses: FauxResponseStep[]) {
 	const registration = registerFauxProvider({ api: `faux-live-${randomUUID()}`, models: [{ id: "live" }] });
-	// Two-phase local route: fast answer first, then verification runs the scripted tool calls.
-	registration.setResponses([say("fast"), ...responses]);
+	registration.setResponses(responses);
 	const agentDir = join(root, "agent");
 	mkdirSync(agentDir, { recursive: true });
 	const model = registration.getModel();
@@ -131,6 +130,7 @@ describe.skipIf(process.platform !== "darwin")("live E2E: OS-level read-only per
 			try {
 				await t.session.prompt("Inspect target.txt", { source: "interactive" });
 				await t.agent.waitForIdle();
+				expect(t.session.messages.some((m) => m.role === "toolResult" && m.toolName === "bash")).toBe(true);
 				expect(existsSync(target)).toBe(true);
 				expect(readFileSync(target, "utf8")).toBe("original");
 			} finally {

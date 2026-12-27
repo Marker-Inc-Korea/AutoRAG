@@ -29,7 +29,7 @@ AutoRAG is a customized [Pi](https://github.com/earendil-works/pi-mono) agent. `
 
 ### Terminal UI
 
-`autorag tui` hosts Pi's interactive mode (`InteractiveMode` from `@earendil-works/pi-coding-agent`) on the AutoRAG librarian; there is no separate AutoRAG renderer. Pi owns the terminal UI and its native in-session commands — `/login`, `/logout`, `/model`, `/resume`, `/new`, `/tree`, `/compact`, and `/settings` — so provider sign-in and model selection work on first launch even before an AutoRAG model is configured. AutoRAG runs the same two-phase search in that session, so resume and two-phase search keep working together. AutoRAG suppresses Pi's `run pi update` banner and instead checks the published `@autorag/librarian` release.
+`autorag tui` hosts Pi's interactive mode (`InteractiveMode` from `@earendil-works/pi-coding-agent`) on the AutoRAG librarian. `src/tui/` supplies the prompt, footer, welcome box, activity row, tool rows, sources, dialogs, and panels as Pi extensions; only `src/cli/commands/tui.ts` passes them, through `createPiInteractiveRuntime({ terminal })`. Without that option (the desktop app, library callers) prompts, messages, and errors keep their plain form. In terminal mode the session stores the question as typed as the user message and the generated search context as a hidden `autorag.turn-context` message. Pi owns the terminal UI and its native in-session commands — `/login`, `/logout`, `/model`, `/resume`, `/new`, `/tree`, `/compact`, and `/settings` — so provider sign-in and model selection work on first launch even before an AutoRAG model is configured. AutoRAG runs the same two-phase search in that session, so resume and two-phase search keep working together. AutoRAG suppresses Pi's `run pi update` banner and instead checks the published `@autorag/librarian` release.
 
 ## Data flow of one search
 
@@ -63,6 +63,7 @@ Every area under `src/` owns one concern. The agent loop orchestrates them; they
 | `src/mirror/` | Parsed-mirror sync, page sidecars, path mapping, atomic writes, and cloud fingerprinting |
 | `src/find/` | Query planning and ranking for name/content discovery |
 | `src/cli/` | The `autorag` CLI: argument parsing, config resolution, every `commands/*` implementation, and the TUI entry |
+| `src/tui/` | The terminal interface of `autorag tui`: `contract.ts` is the seam with the agent, `index.ts` connects the parts |
 | `src/mcp/` | The `autorag-mcp` MCP server and its HTTP transport, preflight, and reloading-lite surface |
 | `src/cloud/` | The hosted model provider, OAuth login and token storage, model listing, and the Jev backend |
 | `src/lightfind/` | Cross-platform `lightfind` file-name search client: per-workspace DB, daemon socket, and the slow-walk fallback |

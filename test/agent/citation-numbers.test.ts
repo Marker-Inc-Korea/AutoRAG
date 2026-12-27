@@ -117,4 +117,30 @@ describe("CitationNumbers", () => {
 		expect(numbers.numberFor(nfd.normalize("NFC"))).toBe(1);
 		expect(numbers.numberFor("/docs/other.pdf")).toBe(2);
 	});
+
+	it("peeks at a number without assigning one", () => {
+		const numbers = new CitationNumbers();
+
+		expect(numbers.peek("/a.txt")).toBeUndefined();
+		expect(numbers.nextNumber).toBe(1);
+		expect(numbers.numberFor("/a.txt")).toBe(1);
+		expect(numbers.peek("/a.txt")).toBe(1);
+		expect(numbers.takeUnsaved()).toHaveLength(1);
+	});
+
+	it("peeks across Unicode normalization forms", () => {
+		const numbers = new CitationNumbers();
+		numbers.numberFor("/docs/이력서.pdf".normalize("NFD"));
+
+		expect(numbers.peek("/docs/이력서.pdf".normalize("NFC"))).toBe(1);
+	});
+
+	it("reports the number the next new source gets, also after a restore", () => {
+		const numbers = new CitationNumbers();
+		numbers.restore([{ source: "/a.txt", number: 3 }], 6);
+		const next = numbers.nextNumber;
+
+		expect(numbers.nextNumber).toBe(next);
+		expect(numbers.numberFor("/new.txt")).toBe(next);
+	});
 });
