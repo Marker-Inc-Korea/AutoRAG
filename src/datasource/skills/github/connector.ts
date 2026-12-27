@@ -101,7 +101,6 @@ export class GitHubConnector implements DatasourceConnector {
 		>();
 
 		for (const repo of repos) {
-			if (documents.length >= maxDocuments) break;
 			const [owner, name] = repo.split("/", 2);
 			if (owner === undefined || name === undefined || owner.length === 0 || name.length === 0) {
 				warnings.push(`repository entry ${repos.indexOf(repo) + 1} is not owner/repo`);
@@ -113,12 +112,13 @@ export class GitHubConnector implements DatasourceConnector {
 			const nextDocs: Record<string, string> = prior ? { ...prior.docs } : {};
 			let latestUpdatedAtMs = prior ? (parseEpochMs(prior.syncedAt) ?? 0) : 0;
 			let repoFailed = false;
+			let repoDocCount = 0;
 			const documentIndexes = new Map<number, number>();
 			const pullDocumentIndexes = new Map<number, number>();
 			let oldestCreatedAt = Number.POSITIVE_INFINITY;
 			let oldestPullCreatedAt = Number.POSITIVE_INFINITY;
 
-			for (let page = 1; page <= maxPages && documents.length < maxDocuments; page += 1) {
+			for (let page = 1; page <= maxPages && repoDocCount < maxDocuments; page += 1) {
 				const sinceParam = prior ? `&since=${encodeURIComponent(prior.syncedAt)}` : "";
 				const url = `${baseUrl}/repos/${owner}/${name}/issues?state=all&sort=updated&direction=desc&per_page=100&page=${page}${sinceParam}`;
 				const result = await httpJson(url, request);
@@ -134,7 +134,7 @@ export class GitHubConnector implements DatasourceConnector {
 				const items = asArray(result.json);
 				if (items.length === 0) break;
 				for (const raw of items) {
-					if (documents.length >= maxDocuments) break;
+					if (repoDocCount >= maxDocuments) break;
 					const item = asRecord(raw);
 					const number = asNumber(item?.number);
 					const title = asString(item?.title);
@@ -165,6 +165,7 @@ export class GitHubConnector implements DatasourceConnector {
 						oldestPullCreatedAt = Math.min(oldestPullCreatedAt, parseEpochMs(item.created_at) ?? 0);
 					}
 					nextDocs[docId] = updatedAtRaw;
+					repoDocCount += 1;
 					documents.push({
 						docId,
 						hierarchy: [owner, name, isPull ? "pulls" : "issues"],
