@@ -9,10 +9,13 @@ import {
 import {
 	createDocxFixture,
 	createEmlFixture,
+	createEncodedHtmlFixture,
 	createEucKrEmlFixture,
+	createHtmlFixture,
 	createHwpxFixture,
 	createPptxFixture,
 	createRichXlsFixture,
+	createXhtmlFixture,
 	createXlsFixture,
 	createXlsxFixture,
 } from "../fixtures/document-formats.ts";
@@ -103,6 +106,21 @@ describe("ParserRegistry", () => {
 			},
 			{ path: "/docs/thread.eml", marker: "EML decision marker", bytes: createEmlFixture("EML decision marker") },
 			{ path: "/docs/korean.eml", marker: "한글 메일 marker", bytes: createEucKrEmlFixture("한글 메일 marker") },
+			{
+				path: "/docs/page.html",
+				marker: "HTML refund marker",
+				bytes: Buffer.from(createHtmlFixture("HTML refund marker")),
+			},
+			{
+				path: "/docs/notice.htm",
+				marker: "한글 공지 marker",
+				bytes: createEncodedHtmlFixture("한글 공지 marker", "euc-kr"),
+			},
+			{
+				path: "/docs/event.xhtml",
+				marker: "XHTML event marker",
+				bytes: Buffer.from(createXhtmlFixture("XHTML event marker")),
+			},
 		] as const;
 
 		for (const testCase of cases) {

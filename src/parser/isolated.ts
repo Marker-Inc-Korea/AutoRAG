@@ -20,8 +20,21 @@ export function resolveDefaultParseWorkerMaxHeapMb(totalMemoryBytes: number = to
 	return 1536;
 }
 
-export const ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set(["kordoc", "spreadsheet", "csv", "pptx", "eml"]);
-export const NON_KORDOC_ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set(["spreadsheet", "csv", "pptx", "eml"]);
+export const ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set([
+	"kordoc",
+	"spreadsheet",
+	"csv",
+	"pptx",
+	"eml",
+	"html",
+]);
+export const NON_KORDOC_ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set([
+	"spreadsheet",
+	"csv",
+	"pptx",
+	"eml",
+	"html",
+]);
 
 export interface WorkerParserOptions {
 	readonly languages?: DefaultParserRegistryOptions["languages"];
