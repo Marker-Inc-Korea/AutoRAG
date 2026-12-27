@@ -1,5 +1,5 @@
 const DOCS_LINK = /^https:\/\/docs\.google\.com(?=\/)/iu;
-const EDIT_PATH = /^\/document\/(?:u\/[0-9]+\/)?d\/([A-Za-z0-9_-]{1,256})\/edit\/?$/u;
+const DOC_PATH = /^\/document\/(?:u\/[0-9]+\/)?d\/([A-Za-z0-9_-]{1,256})(?:\/(?:edit|view|preview))?\/?$/u;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const EXPORT_HOST = /^doc-[a-z0-9]+-[a-z0-9]+-docstext\.googleusercontent\.com$/u;
@@ -28,17 +28,17 @@ export type GoogleDocReadResult =
 
 class DocumentTooLarge extends Error {}
 
-function parseEditLink(url: string): { id: string; url: string } | undefined {
+function parseDocLink(url: string): { id: string; url: string } | undefined {
 	if (url.length > 8192 || /[\s\\\p{Cc}]/u.test(url)) return undefined;
 	const origin = DOCS_LINK.exec(url)?.[0];
 	if (!origin) return undefined;
 	const path = url.slice(origin.length).split(/[?#]/u, 1)[0] ?? "";
-	const id = EDIT_PATH.exec(path)?.[1];
+	const id = DOC_PATH.exec(path)?.[1];
 	if (id !== undefined) return { id, url: `https://docs.google.com/document/d/${id}/edit` };
 }
 
 export function normalizeGoogleDocUrl(url: string): string | undefined {
-	return parseEditLink(url)?.url;
+	return parseDocLink(url)?.url;
 }
 
 function cancelBody(body: ReadableStream<Uint8Array> | null): void {
@@ -106,7 +106,7 @@ function reasonForStatus(status: number): ReadFailure {
 }
 
 export async function readGoogleDoc(url: string, options: ReadGoogleDocOptions = {}): Promise<GoogleDocReadResult> {
-	const link = parseEditLink(url);
+	const link = parseDocLink(url);
 	if (link === undefined) return { ok: false, reason: "invalid-url" };
 	const { id, url: canonicalUrl } = link;
 	const fail = (reason: ReadFailure): GoogleDocReadResult => ({ ok: false, url: canonicalUrl, reason });

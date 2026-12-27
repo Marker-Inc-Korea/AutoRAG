@@ -11,6 +11,12 @@ export {
 	parseFeedToMarkdown,
 } from "./feeds.ts";
 export {
+	type GoogleDocReadResult,
+	normalizeGoogleDocUrl,
+	type ReadGoogleDocOptions,
+	readGoogleDoc,
+} from "./google-docs.ts";
+export {
 	type FetchProvider,
 	htmlToBasicMarkdown,
 	isLowQualityOutput,

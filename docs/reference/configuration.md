@@ -159,9 +159,9 @@ The default chain is credential-free: model-native providers reuse the agent's o
 
 ### Google Docs links
 
-In `autorag search` or the TUI, the `read_google_doc` tool can open a Google Docs edit link found in a mail or chat result when Google allows anonymous text export. It returns a bounded excerpt, an evidence ID, and the document's edit URL. For more text, use the next offset reported by the tool.
+In `autorag search` or the TUI, `web_fetch` automatically detects public Google Docs links (`/edit`, `/view`, `/preview`, or `/d/<id>`) — such as links found in mail or chat search results — and reads them via Google's anonymous plain-text export endpoint, citing the canonical document URL with an evidence ID.
 
-The tool uses the existing web-fetch setting and requires no Google account configuration. A Google Doc shared with anyone who has the link can be read when downloading is allowed. Sign-in requirements and denied exports return a read failure. Excerpts follow the session's existing model and evidence history settings.
+No Google account configuration or extra tool is required. A Google Doc shared with anyone who has the link can be read when downloading is allowed; private or sign-in-required documents return a fetch failure without following login redirects. Set `"webSearch": { "fetch": false }` to disable `web_fetch` (including Google Docs link reading).
 
 ### limits
 

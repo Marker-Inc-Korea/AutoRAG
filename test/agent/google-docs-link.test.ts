@@ -8,16 +8,12 @@ import { MockBackend } from "jev-use";
 import { expect, it, vi } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
 import { EvidenceLedger } from "../../src/agent/evidence-ledger.ts";
-import { createGoogleDocsReadTool, READ_GOOGLE_DOC_TOOL_NAME } from "../../src/agent/google-docs-tool.ts";
-import {
-	DECOMPOSE_QUESTION_ID,
-	FOLLOW_UP_QUESTION_ID,
-	QUERY_ROUTE_QUESTION_ID,
-} from "../../src/agent/query-routing.ts";
+import { DECOMPOSE_QUESTION_ID, QUERY_ROUTE_QUESTION_ID } from "../../src/agent/query-routing.ts";
+import { createWebFetchTool, WEB_FETCH_TOOL_NAME } from "../../src/agent/web-fetch-tool.ts";
 import { citationsRelevant } from "../helpers/citations-relevant.ts";
 
 const url = "https://docs.google.com/document/d/fixture_17/edit";
-const trackedUrl = `${url}?usp=sharing#heading=h.example`;
+const trackedUrl = "https://docs.google.com/document/d/fixture_17/view?usp=sharing#heading=h.example";
 const clause = "The Operations Lead approves equipment quotes up to 400,000 KRW.";
 
 function googleDoc(text: string): Response {
@@ -45,10 +41,9 @@ async function withAgent(
 			minSync: { autoInstall: false },
 			memoryEmbedder: false,
 			rankingLog: false,
-			...(enabled ? {} : { webSearch: false }),
+			webSearch: enabled ? { fetch: { fetch: fetchImpl } } : false,
 			lightfind: false,
 			filee: false,
-			googleDocsFetch: fetchImpl,
 			jev: {
 				backend: citationsRelevant(
 					new MockBackend({
@@ -58,7 +53,6 @@ async function withAgent(
 							confidence: 0.8,
 						},
 						[DECOMPOSE_QUESTION_ID]: { answer: 0.1 },
-						[FOLLOW_UP_QUESTION_ID]: { answer: 0.1 },
 					}),
 				),
 			},
@@ -74,7 +68,7 @@ async function withAgent(
 	}
 }
 
-it("follows a link from the registered mail search response and cites the Google Docs text", async () => {
+it("follows a Google Docs link via web_fetch without adding a separate tool and cites the canonical URL", async () => {
 	await withAgent(true, async (agent, reg, fetchImpl) => {
 		const excerpt = `Quote received. Approval policy: ${trackedUrl}`;
 		const mail = "/mailcrawl/fixture/chunks/message-1";
@@ -82,6 +76,11 @@ it("follows a link from the registered mail search response and cites the Google
 			results: [{ id: "mail-1", source: mail, content: excerpt, score: 1, metadata: {} }],
 			diagnostics: [],
 		});
+		const registeredToolNames = (
+			(agent as unknown as { innerAgent: { state: { tools: { name: string }[] } } }).innerAgent.state.tools ?? []
+		).map((t) => t.name);
+		expect(registeredToolNames).toContain(WEB_FETCH_TOOL_NAME);
+		expect(registeredToolNames).not.toContain("read_google_doc");
 		reg.setResponses([
 			fauxAssistantMessage([fauxToolCall("search_all_documents", { query: "equipment quote" })], {
 				stopReason: "toolUse",
@@ -95,7 +94,7 @@ it("follows a link from the registered mail search response and cites the Google
 				expect(observed).toContain(trackedUrl);
 				expect(observed).not.toContain(clause);
 				expect(fetchImpl).not.toHaveBeenCalled();
-				return fauxAssistantMessage([fauxToolCall(READ_GOOGLE_DOC_TOOL_NAME, { url: trackedUrl })], {
+				return fauxAssistantMessage([fauxToolCall(WEB_FETCH_TOOL_NAME, { url: trackedUrl })], {
 					stopReason: "toolUse",
 				});
 			},
@@ -103,7 +102,7 @@ it("follows a link from the registered mail search response and cites the Google
 				const observed = JSON.stringify(
 					[...context.messages]
 						.reverse()
-						.find((m) => m.role === "toolResult" && m.toolName === READ_GOOGLE_DOC_TOOL_NAME),
+						.find((m) => m.role === "toolResult" && m.toolName === WEB_FETCH_TOOL_NAME),
 				);
 				expect(observed).toContain(clause);
 				expect(observed).toContain(url);
@@ -124,12 +123,12 @@ it("follows a link from the registered mail search response and cites the Google
 	});
 });
 
-it("does not advertise Google Docs when web fetching is disabled", async () => {
+it("does not advertise web_fetch when web search is disabled", async () => {
 	await withAgent(false, async (agent, reg, fetchImpl) => {
 		reg.setResponses([
 			(context) => {
 				expect(context).not.toMatchObject({
-					tools: expect.arrayContaining([expect.objectContaining({ name: READ_GOOGLE_DOC_TOOL_NAME })]),
+					tools: expect.arrayContaining([expect.objectContaining({ name: WEB_FETCH_TOOL_NAME })]),
 				});
 				expect(context).toMatchObject({
 					tools: expect.arrayContaining([expect.objectContaining({ name: "search_all_documents" })]),
@@ -142,33 +141,34 @@ it("does not advertise Google Docs when web fetching is disabled", async () => {
 	});
 });
 
-it("rejects other URLs before making a request", async () => {
-	const ledger = new EvidenceLedger();
-	const fetchImpl = vi.fn<typeof fetch>();
-	const tool = createGoogleDocsReadTool(ledger, fetchImpl);
-	const invalid = await tool.execute("bad-url", { url: `https://elsewhere.example/${randomUUID()}` });
-	expect(invalid.details).toEqual({ ok: false, reason: "invalid-url" });
-	expect(fetchImpl).not.toHaveBeenCalled();
-	expect(ledger.takeUnsaved()).toEqual([]);
-});
-
-it("checks access on every read without exposing a provider error body", async () => {
+it("checks access on every read without recording failed reads or exposing a provider error body", async () => {
 	const ledger = new EvidenceLedger();
 	const opaque = randomUUID();
 	const fetchImpl = vi
 		.fn<typeof fetch>()
 		.mockResolvedValueOnce(googleDoc(clause))
 		.mockResolvedValueOnce(new Response(opaque, { status: 403 }));
-	const tool = createGoogleDocsReadTool(ledger, fetchImpl);
+	const tool = createWebFetchTool({ fetch: fetchImpl }, ledger);
+
 	const found = await tool.execute("approved", { url });
-	expect(found.details).toMatchObject({ ok: true, url, evidenceId: "e1" });
+	expect(found.details).toMatchObject({
+		method: WEB_FETCH_TOOL_NAME,
+		finalUrl: url,
+		fetchMethod: "google-docs",
+		available: true,
+	});
 	expect(ledger.lookup("e1", { allowLocalFiles: false })).toEqual([
-		expect.objectContaining({ source: url, content: `${clause}\n` }),
+		expect.objectContaining({ source: url, content: clause }),
 	]);
 	expect(ledger.takeUnsaved()).toHaveLength(1);
 
 	const denied = await tool.execute("denied", { url });
-	expect(denied.details).toEqual({ ok: false, reason: "forbidden", url });
+	expect(denied.details).toMatchObject({
+		method: WEB_FETCH_TOOL_NAME,
+		finalUrl: url,
+		fetchMethod: "failed",
+		available: false,
+	});
 	expect(fetchImpl).toHaveBeenCalledTimes(2);
 	expect(JSON.stringify(denied)).not.toContain(opaque);
 	expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).has("authorization")).toBe(false);
@@ -184,21 +184,13 @@ it("never records evidence from a cancelled read", async () => {
 		expect(options?.signal?.aborted).toBe(true);
 		return googleDoc(clause);
 	});
-	const tool = createGoogleDocsReadTool(ledger, fetchImpl);
+	const tool = createWebFetchTool({ fetch: fetchImpl }, ledger);
 	const result = await tool.execute("abort", { url }, controller.signal);
-	expect(result.details).toEqual({ ok: false, reason: "aborted", url });
+	expect(result.details).toMatchObject({
+		method: WEB_FETCH_TOOL_NAME,
+		fetchMethod: "failed",
+		available: false,
+	});
 	expect(fetchImpl).toHaveBeenCalledOnce();
 	expect(ledger.takeUnsaved()).toEqual([]);
-});
-
-it("reopens a long document at the returned offset and keeps each citation within the ledger's bound", async () => {
-	const ledger = new EvidenceLedger();
-	const fetchImpl = vi.fn<typeof fetch>(async () => googleDoc(`${"A".repeat(1_999)}😀${clause}`));
-	const tool = createGoogleDocsReadTool(ledger, fetchImpl);
-	const first = await tool.execute("head", { url });
-	expect(first.details).toEqual({ ok: true, url, evidenceId: "e1", nextOffset: 1_999 });
-	const next = await tool.execute("tail", { url, offset: 1_999 });
-	expect(next.details).toEqual({ ok: true, url, evidenceId: "e2" });
-	expect(ledger.lookup("e2", { allowLocalFiles: false })[0]?.content).toBe(`😀${clause}\n`);
-	expect(fetchImpl).toHaveBeenCalledTimes(2);
 });

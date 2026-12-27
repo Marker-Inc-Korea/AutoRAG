@@ -1,17 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
-import { normalizeGoogleDocUrl, readGoogleDoc } from "../../src/agent/google-docs-reader.ts";
+import { normalizeGoogleDocUrl, readGoogleDoc } from "../../src/web/fetch/google-docs.ts";
+import { renderUrl } from "../../src/web/fetch/render.ts";
 
 const ID = "test_document-AB12";
 const LINK = `https://docs.google.com/document/d/${ID}/edit`;
 const EXPORT = "https://doc-0g-84-docstext.googleusercontent.com/export/test";
 const plainText = (text: string) => new Response(text, { headers: { "content-type": "text/plain; charset=utf-8" } });
 
-describe("Google Docs edit links", () => {
+describe("Google Docs links", () => {
 	it.each([
 		LINK,
 		`${LINK}/?usp=sharing#heading=h.synthetic`,
 		`https://DOCS.GOOGLE.COM/document/u/3/d/${ID}/edit?tab=t.0`,
-	])("resolves an edit link to the same canonical address", (url) => {
+		`https://docs.google.com/document/d/${ID}/view?usp=sharing`,
+		`https://docs.google.com/document/d/${ID}/preview`,
+		`https://docs.google.com/document/d/${ID}`,
+		`https://docs.google.com/document/u/1/d/${ID}/`,
+	])("resolves supported Google Docs links to the same canonical address", (url) => {
 		expect(normalizeGoogleDocUrl(url)).toBe(LINK);
 	});
 
@@ -26,10 +31,10 @@ describe("Google Docs edit links", () => {
 		LINK.replace(ID, "a%2Fb"),
 		LINK.replace("/edit", "/copy"),
 		LINK.replace("/edit", "/../edit"),
-		LINK.replace("/edit", "/preview"),
+		LINK.replace("/edit", "/export"),
 		`https://docs.google.com/url?continue=${encodeURIComponent(LINK)}`,
 		`https://docs.google.com\\document/d/${ID}/edit`,
-	])("rejects a location outside the edit-link contract", async (url) => {
+	])("rejects a location outside the Google Docs link contract", async (url) => {
 		const fetchImpl = vi.fn<typeof fetch>();
 		expect(await readGoogleDoc(url, { fetchImpl })).toEqual({ ok: false, reason: "invalid-url" });
 		expect(fetchImpl).not.toHaveBeenCalled();
@@ -158,5 +163,35 @@ describe("readGoogleDoc", () => {
 			reason: "timeout",
 		});
 		expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+	});
+});
+
+describe("renderUrl Google Docs integration", () => {
+	it("exports public Google Docs links through the text export endpoint without scraping HTML", async () => {
+		const fetchImpl = vi.fn<typeof fetch>(async () => plainText("Budget policy\nDirector approves.\n"));
+		const rendered = await renderUrl(`https://docs.google.com/document/d/${ID}/view?usp=sharing`, {
+			fetch: fetchImpl,
+		});
+		expect(rendered).toMatchObject({
+			finalUrl: LINK,
+			contentType: "text/plain",
+			method: "google-docs",
+			content: "Budget policy\nDirector approves.",
+			truncated: false,
+		});
+		expect(fetchImpl).toHaveBeenCalledTimes(1);
+		expect(String(fetchImpl.mock.calls[0]?.[0])).toBe(`https://docs.google.com/document/d/${ID}/export?format=txt`);
+	});
+
+	it("returns a failed render result instead of scraping a sign-in page for private Google Docs", async () => {
+		const fetchImpl = vi.fn<typeof fetch>(async () => Response.redirect("https://accounts.google.com/ServiceLogin"));
+		const rendered = await renderUrl(LINK, { fetch: fetchImpl });
+		expect(rendered).toMatchObject({
+			finalUrl: LINK,
+			method: "failed",
+			content: "",
+		});
+		expect(rendered.notes.join(" ")).toContain("forbidden");
+		expect(fetchImpl).toHaveBeenCalledTimes(1);
 	});
 });
