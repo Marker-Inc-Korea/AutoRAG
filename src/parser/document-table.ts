@@ -3,6 +3,8 @@ import {
 	type CellKind,
 	classifyText,
 	detectDocumentHeaderRows,
+	MAX_CAPTION_CHARS,
+	type RenderedTableRow,
 	renderDocumentTable,
 	type SheetCell,
 	type SheetGrid,
@@ -34,6 +36,7 @@ const QUOTED_LEGEND = /[‘'“"]([^’'”"\s]{1,2})[’'”"]\s*(?:는|은|표
 const NUMBERED_NOTE = /^\s*(?:[-*•◦]\s+)?(\d{1,2})\\?\)\s+(.+)$/u;
 const STARRED_NOTE = /^\s*(?:[-•◦]\s+)?((?:\\?\*){1,3})\s*(?!\*)(.+)$/u;
 const MAX_EXTRA_HEADER_ROWS = 2;
+const MAX_HEADER_ROWS = 3;
 const MAX_SPAN = 1_000;
 const MAX_LABEL_CHARS = 20;
 const PHONE = /(?:^|\D)(?:(?:0\d{1,2}|1\d{3})[-.)\s]{1,2}\d{3,4}|1[5-9]\d{2})[-.\s]\d{4}(?!\d)/u;
@@ -41,10 +44,16 @@ const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/u;
 const URL_TEXT = /\bhttps?:\/\/|\bwww\./iu;
 const AMOUNT =
 	/^[-+]?[₩$€£¥]?\s?(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s?(?:%|원|천원|만원|백만원|억원)$|^[-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/u;
-const NOTE_LEAD = /^(?:\\?[*＊※☞]|[(（])/u;
+const NOTE_LEAD = /^(?:\\?[*＊※☞]|[(（](?!(?:\d{1,2}|[가-힣]|[a-z])[)）]\s))/u;
+const BOLD_LINE = /^\*\*([^*]+)\*\*$/u;
+const PERCENT = /%$/u;
+const FULL_DATE = /^\d{4}[-./]\s?\d{1,2}[-./]\s?\d{1,2}\.?$/u;
+const DATE_LABEL = /(?:일|일자|일시|날짜|기간|date)$/iu;
+const CONTACT_ROLE = /^(?:책임자|담당자)$/u;
+const COLUMN_WORD = /^(?:구분|항목|내용|세부내용|비고|번호|순번|연번|유형|기준|금액|수량|단위|합계|일자)$/u;
 const SOURCE_LEAD = /^(?:출처|자료|주|단위|비고|source|note)\s*[:：)]/iu;
 const LOWERCASE_LEAD = /^[a-z]/u;
-const SENTENCE_END = /[.。]$/u;
+const SENTENCE_END = /(?:[.。]|니다|한다|하였다|했다|같다|된다|이다)$/u;
 const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
 export interface DocumentTablesResult {
@@ -235,7 +244,7 @@ function decodeEntity(entity: string, body: string): string {
 
 function titleText(rows: readonly ParsedCell[][], width: number): string | undefined {
 	const [first] = rows;
-	if (first === undefined || first.length !== 1 || width < 2 || rows.length < 3) return undefined;
+	if (first === undefined || first.length !== 1 || width < 2 || rows.length < 2) return undefined;
 	const [cell] = first as [ParsedCell];
 	return cell.colspan >= width && cell.text !== "" ? cell.text : undefined;
 }
@@ -248,19 +257,19 @@ function headerRowCount(
 ): number {
 	let count = start;
 	while (count < rows.length && isHeaderOnly(rows[count] as ParsedCell[])) count++;
-	if (count === start && start > 0 && count < rows.length - 1 && isLabelRow(rows[count] as ParsedCell[])) count++;
+	if (count === start && start > 0 && count < rows.length - 1 && isColumnNameRow(rows[count] as ParsedCell[])) count++;
 	if (count === start) count = start + detectDocumentHeaderRows(grid, start);
-	const firstDataLike = rows.findIndex((row, index) => index >= start && index < count && isDataLikeRow(row));
-	if (firstDataLike !== -1) count = firstDataLike;
 	if (count === start) return 0;
 	const symbolRow = cells.findIndex((row, index) => index >= count && symbolCount(row) >= 2);
-	if (symbolRow === -1) return count - start;
 	let extra = 0;
 	while (extra < MAX_EXTRA_HEADER_ROWS && count < symbolRow && isTextRow(cells[count] ?? [])) {
 		count++;
 		extra++;
 	}
-	return count - start;
+	count = spannedHeaderEnd(rows, start, count);
+	const firstDataRow = rows.findIndex((row, index) => index >= start && index < count && isDataRow(row, index, cells));
+	if (firstDataRow === -1) return count - start;
+	return spannedHeaderEnd(rows, start, firstDataRow) === firstDataRow ? firstDataRow - start : 0;
 }
 
 function isLabelRow(row: readonly ParsedCell[]): boolean {
@@ -272,12 +281,40 @@ function isLabelRow(row: readonly ParsedCell[]): boolean {
 	);
 }
 
-function isDataLikeRow(row: readonly ParsedCell[]): boolean {
-	return row.some((cell) => isDataLikeText(cell.text));
+function isColumnNameRow(row: readonly ParsedCell[]): boolean {
+	return isLabelRow(row) && row.some((cell) => COLUMN_WORD.test(cell.text.replace(/\s+/g, "")));
 }
 
-function isDataLikeText(text: string): boolean {
-	return PHONE.test(text) || EMAIL.test(text) || URL_TEXT.test(text) || AMOUNT.test(text.trim());
+function spannedHeaderEnd(rows: readonly ParsedCell[][], start: number, count: number): number {
+	const reach = rows
+		.slice(start, count)
+		.reduce((max, row, index) => row.reduce((end, cell) => Math.max(end, start + index + cell.rowspan), max), count);
+	if (reach === count) return count;
+	const grouped = rows.slice(start, count).some((row) => row.some((cell) => cell.colspan > 1));
+	return grouped && reach - start <= MAX_HEADER_ROWS && reach < rows.length ? reach : start;
+}
+
+function isDataRow(
+	row: readonly ParsedCell[],
+	index: number,
+	cells: readonly (readonly (SheetCell | undefined)[])[],
+): boolean {
+	if (row.some(({ text }) => PHONE.test(text) || EMAIL.test(text) || URL_TEXT.test(text))) return true;
+	if (hasLabeledDate(row)) return true;
+	const below = cells.slice(index + 1);
+	return (cells[index] ?? []).some((cell, col) => {
+		if (cell === undefined) return false;
+		const values = below.map((other) => other[col]?.text ?? "");
+		if (CONTACT_ROLE.test(cell.text)) return values.some((text) => text !== cell.text && CONTACT_ROLE.test(text));
+		if (!AMOUNT.test(cell.text)) return false;
+		return values.some((text) => (PERCENT.test(cell.text) ? PERCENT.test(text) : cellKind(text) === "number"));
+	});
+}
+
+function hasLabeledDate(row: readonly ParsedCell[]): boolean {
+	const dates = row.flatMap((cell, index) => (FULL_DATE.test(cell.text) ? [index] : []));
+	const [only] = dates;
+	return dates.length === 1 && only !== undefined && only > 0 && DATE_LABEL.test((row[only - 1] as ParsedCell).text);
 }
 
 function isHeaderOnly(row: readonly ParsedCell[]): boolean {
@@ -293,13 +330,33 @@ function isTextRow(row: readonly (SheetCell | undefined)[]): boolean {
 	return filled.length > 0 && filled.every((cell) => cell.kind === "text");
 }
 
-function renderTable(table: ParsedTable, captionLine: string | undefined) {
-	const caption = [captionLine, table.title].filter((part): part is string => part !== undefined).join(" · ");
-	return renderDocumentTable(table.grid, {
-		...(caption === "" ? {} : { caption }),
+function renderTable(table: ParsedTable, captionLine: string | undefined): RenderedTableRow[] {
+	const title = table.title;
+	const longTitle = title !== undefined && title.length > MAX_CAPTION_LINE_CHARS;
+	const joined = [captionLine, longTitle ? undefined : title].filter((part) => part !== undefined).join(" · ");
+	const caption = joined.length > MAX_CAPTION_CHARS ? title : joined;
+	const rows = renderDocumentTable(table.grid, {
+		...(caption === undefined || caption === "" ? {} : { caption }),
 		titleRows: table.titleRows,
 		headerRows: table.headerRows - table.titleRows,
 	});
+	if (rows.length === 0) return rows;
+	const body = [...unusedHeaderRows(table, rows, caption), ...rows];
+	return longTitle ? [{ row: 0, lines: [title], captionPrefixLength: 0 }, ...body] : body;
+}
+
+function unusedHeaderRows(
+	table: ParsedTable,
+	rows: readonly RenderedTableRow[],
+	caption: string | undefined,
+): RenderedTableRow[] {
+	const { grid, titleRows, headerRows } = table;
+	const rendered = rows.flatMap((row) => row.lines.map((line) => line.slice(row.captionPrefixLength))).join("\n");
+	const labels = grid.rows.slice(titleRows, headerRows).flatMap((row) => row ?? []);
+	if (labels.every((cell) => cell === undefined || rendered.includes(cell.text))) return [];
+	return renderDocumentTable(grid, { ...(caption === undefined ? {} : { caption }), titleRows }).filter(
+		({ row }) => row < headerRows,
+	);
 }
 
 interface TableNotes {
@@ -451,10 +508,13 @@ function captionBefore(lines: readonly string[], tableStart: number): string | u
 		if (text === "") continue;
 		if (TABLE_END.test(text) || text.startsWith("|") || text.startsWith("<")) return undefined;
 		const heading = HEADING.test(text);
-		const body = text.replace(/^#{1,6}\s+/, "").replace(/^[-•]\s+/, "");
+		const body = text
+			.replace(/^#{1,6}\s+/, "")
+			.replace(/^[-•]\s+/, "")
+			.replace(BOLD_LINE, "$1");
 		if (NOTE_LEAD.test(body) || SOURCE_LEAD.test(body) || LOWERCASE_LEAD.test(body)) return undefined;
 		if (!heading && SENTENCE_END.test(body)) return undefined;
-		const caption = text
+		const caption = body
 			.replace(/^#{1,6}\s+/, "")
 			.replace(/^[-*•]\s+/, "")
 			.replace(/\\([\\`*_{}[\]()#+\-.!~|>])/g, "$1")

@@ -505,3 +505,75 @@ describe("renderDocumentTables guards against misreading ordinary document table
 		]);
 	});
 });
+
+describe("renderDocumentTables handles variations of the guarded tables", () => {
+	const table = (first: string, ...rest: string[]) =>
+		["<table>", `<tr>${first}</tr>`, ...rest.map((row) => `<tr>${row}</tr>`), "</table>"].join("\n");
+	const th = (...cells: string[]) => cells.map((cell) => `<th>${cell}</th>`).join("");
+	const td = (...cells: string[]) => cells.map((cell) => `<td>${cell}</td>`).join("");
+	const render = (markdown: string) => lines(renderDocumentTables(markdown).markdown);
+	const long = "소비자의 책임 있는 사유로 제품이 훼손된 경우에는 교환 또는 환급을 요구할 수 없음";
+
+	it.each([
+		[table(th("담당 부서", "책임자", "류성재"), td("회계팀", "담당자", "고광순")), "담당 부서 | 책임자 | 류성재"],
+		[
+			table(th("성명", "홍길동", "생년월일", "1990-01-01"), td("주소", "서울", "직업", "회사원")),
+			"성명 | 홍길동 | 생년월일 | 1990-01-01",
+		],
+		[table(th("서울", "1,000"), td("부산", "500")), "서울 | 1,000"],
+	])("keeps a first data row as data in %j", (markdown, first) => {
+		expect(render(markdown)[0]).toBe(first);
+	});
+
+	it("keeps percentage column headers whose column holds other values", () => {
+		expect(render(table(th("구분", "10%", "20%"), td("A", "1", "2")))).toEqual(["구분: A | 10%: 1 | 20%: 2"]);
+	});
+
+	it.each([
+		["(1) 지원 현황", "(1) 지원 현황"],
+		["**지원 현황**", "지원 현황"],
+	])("uses the title line %j as the caption", (line, caption) => {
+		expect(render(`${line}\n${table(th("구분", "값"), td("a", "1"))}`)[1]).toBe(`[${caption}] 구분: a | 값: 1`);
+	});
+
+	it("reads grouped column headers written with td under a title row", () => {
+		const markdown = table(
+			'<th colspan="4">지원 현황</th>',
+			'<td rowspan="2">구분</td><td colspan="2">2025년</td><td rowspan="2">비고</td>',
+			td("상반기", "하반기"),
+			td("서울", "10", "20", "-"),
+		);
+		expect(render(markdown)).toEqual([
+			"[지원 현황] 구분: 서울 | 2025년 > 상반기: 10 | 2025년 > 하반기: 20 | 비고: -",
+		]);
+	});
+
+	it("keeps a first-row cell that is merged down into the data rows", () => {
+		const markdown = table('<th rowspan="3">총괄</th><th>가</th>', td("나"), td("다"));
+		expect(render(markdown)).toEqual(["총괄 | 가", "총괄 | 나", "총괄 | 다"]);
+	});
+
+	it("writes the header row once when a label has no value of its own", () => {
+		const markdown = table(th("구분", "상반기", "하반기"), '<td>서울</td><td colspan="2">10</td>');
+		expect(render(markdown)).toEqual(["구분 | 상반기 | 하반기", "구분: 서울 | 상반기: 10"]);
+	});
+
+	it("does not turn key-value pairs under a title row into column headers", () => {
+		const markdown = table('<th colspan="2">개요</th>', td("사업명", "청년지원"), td("기간", "1년"));
+		expect(render(markdown)).toEqual(["[개요] 사업명 | 청년지원", "[개요] 기간 | 1년"]);
+	});
+
+	it("writes a long title row once in full and keeps page spans on its rows", () => {
+		const title = long.repeat(3);
+		const result = renderDocumentTables(table(`<th colspan="2">${title}</th>`, td("항목", "내용"), td("a", "b")));
+		expect(lines(result.markdown)).toEqual([title, "항목: a | 내용: b"]);
+		expect(result.remapPages({ mode: "layout", spans: [{ page: 1, lineStart: 1, lineEnd: 5 }] }).spans).toEqual([
+			{ page: 1, lineStart: 1, lineEnd: 2 },
+		]);
+	});
+
+	it("repeats a long merged row key in shortened form so later rows stay identifiable", () => {
+		const markdown = table(th("기준", "등급"), `<td rowspan="2">${long}</td><td>A</td>`, td("B"));
+		expect(render(markdown)).toEqual([`기준: ${long} | 등급: A`, `기준: ${long.slice(0, 39)}… | 등급: B`]);
+	});
+});

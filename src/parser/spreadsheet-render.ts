@@ -28,7 +28,7 @@ const MIN_HEADER_DATA_ROWS = 3;
 const MIN_TYPED_SHARE = 0.8;
 const MAX_COLUMNS = 16_384;
 const MAX_HEADER_CELL_CHARS = 60;
-const MAX_CAPTION_CHARS = 120;
+export const MAX_CAPTION_CHARS = 120;
 const MAX_CAPTION_BLOCK_ROWS = 3;
 const MAX_CAPTION_GAP_ROWS = 2;
 const COLUMN_STRIDE = 1 << 20;
@@ -95,7 +95,7 @@ interface LabeledItem {
 	readonly value: string;
 }
 
-export const MAX_FILL_DOWN_CHARS = 40;
+const MAX_FILL_DOWN_CHARS = 40;
 
 export function detectDocumentHeaderRows(grid: SheetGrid, firstRow: number): number {
 	const view = new SheetView(grid);
@@ -153,10 +153,13 @@ function renderDocumentRow(
 	for (let col = band.left; col <= band.right; col++) {
 		const resolved = view.resolve(row, col);
 		if (resolved === undefined || resolved.col !== col) continue;
-		const value = clean(resolved.cell.text);
+		let value = clean(resolved.cell.text);
 		if (resolved.row !== row) {
 			if (resolved.row < firstDataRow || !fillsDown(resolved.merge)) continue;
-			if (value.length > MAX_FILL_DOWN_CHARS) continue;
+			if (value.length > MAX_FILL_DOWN_CHARS) {
+				if (col !== band.left) continue;
+				value = `${value.slice(0, MAX_FILL_DOWN_CHARS - 1)}…`;
+			}
 		}
 		if (resolved.merge !== undefined && resolved.merge.right > resolved.merge.left) spanning = col;
 		const label = labels?.get(col);
