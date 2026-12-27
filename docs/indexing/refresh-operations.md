@@ -46,7 +46,8 @@ Per-file parse and source diagnostics (an error in one file never stops the run)
 | `parser-failed` | warning | kordoc, spreadsheet, CSV, PPTX, EML, or HTML parse failed, timed out, overran its heap, or its worker crashed. |
 | `parser-crashed` | warning | The parser threw a plain `Error` or a non-`ParseError` value; `reason` carries the error name. The message is withheld because it may contain a path. |
 | `parser-skipped` | warning | The source exceeds the parse-size cap (default 50 MiB), or an image is too small to OCR. |
-| `parser-warning` | warning | A parser emitted a non-fatal warning (kordoc warnings, a truncated sheet). |
+| `parser-warning` | warning | A parser emitted a non-fatal warning (kordoc warnings, a truncated sheet, a PPTX chart or SmartArt diagram left out). |
+| `visual-render-warning` | warning | Visual parsing skipped an embedded image (unsupported format, empty, or over the size cap), stopped at a cap, or noted that embedded images were extracted (`visualParse.embeddedImages`). |
 | `needs-ocr` | warning | The parser read no text at all and flagged the document as needing OCR (a scanned PDF with OCR off). The file is recorded as skipped with reason `needs-ocr` instead of committed as an empty mirror, and the warning stays visible in `autorag refresh` and `autorag status` until a refresh reads the file. Enable `parserOptions.ocr.enabled` to read scanned pages. |
 | `mirror-write-failed` | warning | Writing the parsed mirror failed; `reason` carries the errno code. |
 | `duplicate-excluded` | info | An older exact duplicate was excluded; the newest copy remains indexed. |

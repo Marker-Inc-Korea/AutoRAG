@@ -281,6 +281,7 @@ export interface VisualParseCliConfig {
 	extractor?: VisualParseExtractorCliConfig;
 	/** Independent OCR configuration for `ocr`-routed pages (local engine, remote OCR model, or `false` to disable). */
 	ocr?: VisualParseOcrCliConfig | false;
+	embeddedImages?: boolean;
 	/** Cap on pages inspected per document (default 50). */
 	maxPagesPerFile?: number;
 	/** Maximum width in pixels for rendered pages (default 1024). */
@@ -1894,6 +1895,7 @@ const VISUAL_PARSE_FIELDS: Readonly<Record<string, true>> = {
 	gate: true,
 	extractor: true,
 	ocr: true,
+	embeddedImages: true,
 	maxPagesPerFile: true,
 	maxWidthPx: true,
 	concurrency: true,
@@ -2059,6 +2061,12 @@ export function normalizeVisualParseConfig(raw: unknown, path = "visualParse"): 
 			throw new ConfigError(`${path}.enabled must be a boolean`);
 		}
 		out.enabled = record.enabled;
+	}
+	if (record.embeddedImages !== undefined) {
+		if (typeof record.embeddedImages !== "boolean") {
+			throw new ConfigError(`${path}.embeddedImages must be a boolean`);
+		}
+		out.embeddedImages = record.embeddedImages;
 	}
 	if (record.threshold !== undefined) {
 		if (
@@ -2264,6 +2272,9 @@ export function buildAgentOptions(
 						...(config.visualParse.gate !== undefined ? { gate: config.visualParse.gate } : {}),
 						...(config.visualParse.extractor !== undefined ? { extractor: config.visualParse.extractor } : {}),
 						...(config.visualParse.ocr !== undefined ? { ocr: config.visualParse.ocr } : {}),
+						...(config.visualParse.embeddedImages !== undefined
+							? { embeddedImages: config.visualParse.embeddedImages }
+							: {}),
 						...(config.visualParse.maxPagesPerFile !== undefined
 							? { maxPagesPerFile: config.visualParse.maxPagesPerFile }
 							: {}),
