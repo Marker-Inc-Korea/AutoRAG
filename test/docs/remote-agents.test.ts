@@ -7,7 +7,7 @@ const DOC = readFileSync(new URL("../../docs/agents/remote-agents.md", import.me
 
 describe("docs/agents/remote-agents.md matches the server", () => {
 	it("names only tools the server really registers", async () => {
-		const registered = await registeredMcpToolNames({ readOnly: false });
+		const registered = await registeredMcpToolNames({ readOnly: false, withAgent: true });
 		const mentioned = [...new Set(DOC.match(/\bautorag\.[a-z]+(?:\.[a-z]+)?\b/g) ?? [])].filter(
 			// `autorag.example.test` style hosts are not tool names.
 			(name) => !name.endsWith(".test"),

@@ -94,7 +94,7 @@ approval before indexing:
 | Windows | Documents, Downloads, Desktop shell folders | OneDrive document roots, user-named project docs |
 
 Supported parsed formats are `md`, `markdown`, `txt`, `text`, `pdf`, `docx`,
-`pptx`, `xlsx`, `xlsm`, `xlsb`, `xls`, `ods`, `csv`, `tsv`, `hwp`, `hwpx`, and `eml`. OCR for `png`, `jpg`, `jpeg`,
+`pptx`, `xlsx`, `xlsm`, `xlsb`, `xls`, `ods`, `csv`, `tsv`, `html`, `htm`, `xhtml`, `hwp`, `hwpx`, and `eml`. OCR for `png`, `jpg`, `jpeg`,
 and `webp` is optional (`parserOptions.ocr.enabled`); `bmp` and `tiff` are not parsed. Do not present legacy
 `.doc` as a supported parsed format.
 
@@ -174,10 +174,15 @@ replace the implicit `~/.autorag/config.json`. Legacy cwd
 ### Retrieval defaults
 
 MinSync is enabled by default. Leave it enabled unless the
-user explicitly asks otherwise. Indexing never happens while answering: a
-question only reads indexes that `autorag refresh` (or `autorag watch`) built,
-so run a refresh after setup and whenever documents change. A never-refreshed
-workspace still answers, but without MinSync evidence.
+user explicitly asks otherwise. Bulk indexing never blocks answering: right
+after `autorag init`, `autorag tui`, `autorag search`, and `autorag-mcp` already
+work on unindexed folders via `filename_search` (OS-native Spotlight / Windows
+Search and bounded walk fallback), dual-surface `grep` (parsed mirrors plus
+unmirrored plain text without duplicate scans), and on-demand binary `read`
+(with write-through mirror caching). Run `autorag refresh` (or
+`autorag refresh --background-upgrade`) to build the full MinSync index
+progressively so hybrid retrieval gets faster and higher-recall as indexing
+finishes.
 
 Refresh (never a query) auto-installs the MinSync binary: a verified
 GitHub release into `<workspace>/.autorag/bin` (`minSync.autoInstall` defaults
@@ -185,17 +190,47 @@ to true). Set `"autoInstall": false` only
 when managing the binary yourself. Refresh is incremental: MinSync syncs only
 changed parsed mirrors.
 
-Exact duplicate exclusion is enabled by default. AutoRAG invokes the external
-`dupey` CLI before parsed-mirror indexing, keeps the newest filesystem copy for
-each exact canonical-text hash, and excludes older copies from the mirror.
-Install dupey during setup when it is missing (`command -v dupey || cargo
-install dupey --locked`) and tell the user the feature is available; when installation
-is impossible, refresh continues without this optimization and the user is
-told duplicate exclusion is off. Set `"excludeExactDuplicates": false` to
-index every copy.
+Exact duplicate exclusion is enabled by default using a single-parse flow.
+During `autorag refresh`, AutoRAG deduplicates byte-identical files (size +
+SHA-256) before parsing and canonical-text-identical mirrors during parsing,
+persisting skipped copies to `<workspace>/.autorag/parsed/exact-duplicates.json`
+without re-parsing source files. `autorag duplicates` scans those pre-parsed
+mirrors via `dupey scan-mirrors` (zero document re-parsing); pass `--raw` for a
+raw directory scan or `--images-only` for image duplicates. Install dupey during
+setup when it is missing (`command -v dupey || cargo install dupey --locked`)
+and tell the user the feature is available. Set `"excludeExactDuplicates": false`
+to index every copy.
+
+### Hardware-based indexing tiers and progressive 2-stage refresh
+
+When `minSync.embedder` and `minSync.sparse` are omitted (or `"auto"`), AutoRAG
+probes host hardware and selects an automatic indexing tier:
+
+| Tier | Hardware rule | Indexes built |
+|---|---|---|
+| `bm25-only` | RAM < 16 GiB, or Windows/Linux **without a discrete GPU** | Multilingual BM25 only (zero ML models downloaded or run) |
+| `sparse+bm25` | RAM ≥ 16 GiB with hardware accelerator (Apple Silicon 16–23 GiB, or CUDA GPU < 8 GB VRAM) | `KURE-Sparse-nano` SPLADE + BM25 |
+| `full` | High-spec (Apple Silicon ≥ 24 GiB unified RAM, or CUDA ≥ 8 GB VRAM + ≥ 16 GiB RAM) | Dense (`EmbeddingGemma-2`) + SPLADE + BM25 |
+
+On a fresh workspace with `sparse+bm25` or `full` hardware, `autorag refresh`
+(and `autorag index rebuild`) runs **progressive 2-stage indexing** by default:
+
+1. **Stage 1 (`bm25-only`)**: parses every target document once and commits a
+   fast BM25 index so queries work immediately.
+2. **Stage 2 (ML upgrade)**: upgrades MinSync in place to the target hardware
+   tier (`sparse+bm25` or `full`), downloading SPLADE/Dense models and encoding
+   chunks without re-parsing any documents.
+
+Useful flags for initial indexing:
+
+```bash
+autorag refresh --background-upgrade   # return right after Stage 1 (bm25-only); run Stage 2 ML upgrade in background
+autorag refresh --no-progressive       # build directly at the target hardware tier
+autorag refresh --tier bm25-only       # override tier for one run (bm25-only | sparse+bm25 | full)
+```
 
 AutoRAG owns no embedding model. im-not-llm provisions the embedder
-(`Qwen/Qwen3-Embedding-0.6B`, 1024 dimensions) in its own cache
+(`google/embeddinggemma-2`, 768 dimensions) in its own cache
 (`~/.cache/im-not-llm/models`); there is no local model download and no bundled
 runtime. One shared embedder serves everything that embeds inside
 AutoRAG: MinSync indexing/query, memory similar-question search, the
@@ -444,9 +479,9 @@ setup. Configure datasources directly in trusted config, wizard-style:
    skipped.
 
 Datasource skills belong in trusted config. Builtin
-template names are `kakao`, `imessage`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
+template names are `kakao`, `imessage`, `apple-notes`, `whatsapp`, `telegram`, `teams`, `slack`, `discord`,
 `clawgallery`, `notion`, `github`, `github-gist`,
-`mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, and `wombat`. Config keys may be connection
+`mailcrawl`, `obsidian`, `rss`, `lark`, `nogon`, `wombat`, and `bookmarks`. Config keys may be connection
 aliases with `"type": "<template>"`. Unknown names are skipped with an
 `unknown-datasource-skill` warning; they do not fail config resolution.
 `scope` narrows a query to a sub-path as ordinary filtering. Tags are descriptive metadata only, not search filters. MCP `datasourceIds` selects configured connections before retrieval; discover their IDs with `autorag.datasources.list`.
@@ -457,18 +492,21 @@ aliases with `"type": "<template>"`. Unknown names are skipped with an
     "github": { "connector": { "repos": ["owner/repo"], "tokenEnv": "GITHUB_TOKEN" } },
     "github-gist": { "connector": { "tokenEnv": "GITHUB_TOKEN" } },
     "mailcrawl": { "instanceId": "personal", "connector": { "account": "personal", "mailbox": "INBOX", "binaryPath": "mailcrawl" } },
-    "wombat": { "connector": { "binaryPath": "wombat", "agents": ["codex", "claude-code"] } },
+    "wombat": { "connector": { "binaryPath": "wombat", "agents": ["codex", "claude-code"], "includeSubagents": false } },
     "obsidian": { "connector": { "vaultPath": "/path/to/vault" } },
-    "rss": { "connector": { "feeds": [{ "url": "https://example.com/feed.xml" }] } }
+    "rss": { "connector": { "feeds": [{ "url": "https://example.com/feed.xml" }] } },
+    "bookmarks": { "connector": { "browsers": ["chrome", "arc", "brave", "edge"] } }
   }
 }
 ```
 
+For `wombat`, prefer the `manage_wombat` tool to inspect detected coding agents and update tracked `agents`, custom `sources`, `includeSubagents`, or `includeEphemeral`. Supported agent ids: `codex`, `claude-code`, `opencode`, `pi`, `omp`, `hermes`, `aside`, `kiro`, `droid`, `goose`, `vibe`, `aider`, `codebuddy`, `iflow`, `continue`, `copilot`, `crush`, `qwen`, `kilo`, `gemini`. Leave `agents` unset to track every installed agent.
+
 Tokens are environment-variable names, not raw secrets. CLI-backed connectors
 keep authentication in their external tool configuration.
 
-Mailcrawl must be installed separately (`@nomadamas/mailcrawl@0.3.0` or newer)
-and configured through its own Himalaya account (or `source: "files"` with `paths` for `.eml`/`.mbox` archives on disk without Himalaya). AutoRAG runs its local `sync`
+Mailcrawl must be installed separately (`@nomadamas/mailcrawl@0.3.7` or newer; `0.3.0+` minimum)
+and configured through its own Himalaya account, a read-only local desktop client (`source`: `"apple-mail"`, `"thunderbird"` incl. Maildir/Betterbird, `"mailspring"`, `"em-client"`, `"spark"`, or `"auto"`), or `source: "files"` with `paths` for `.eml`/`.emlx`/`.mbox`/Maildir archives on disk without Himalaya. AutoRAG runs its local `sync`
 and `index` lifecycle, then uses the mailcrawl CLI for BM25, semantic, or
 hybrid search. Do not use 0.1.3 or earlier: a no-op sync followed by `index`
 fails with `text array must be non-empty`. 0.3.0 embeds through the same
@@ -508,7 +546,7 @@ it up is an agent task with these steps. Run each command; do not just describe 
 whatever its `config.yml` `semantic_search` block says. Pointing it at a different
 model does not fail: vectors simply stop lining up and results get worse. So Nogon
 must use the same model as AutoRAG, which is the `inl serve` daemon (model
-`Qwen/Qwen3-Embedding-0.6B`, 1024 dimensions, with Qwen3's query instruction).
+`google/embeddinggemma-2`, 768 dimensions, with its query and passage prompts).
 
 ```bash
 autorag setup --format json            # reports nogon.embedding.differs: the keys that disagree
@@ -537,13 +575,16 @@ autorag setup --sync-nogon            # writes them, restarts Nogon, re-embeds p
 
 ## Verify and build indexes
 
-Configuration alone is not a successful setup:
+You can start `autorag tui`, `autorag search`, or `autorag-mcp` immediately
+after `autorag init` (unindexed workspaces fall back cleanly to
+`filename_search`, dual-surface `grep`, and on-demand binary `read`). For full
+hybrid BM25 / SPLADE / dense retrieval, build and verify the indexes:
 
 ```bash
 autorag setup --format json
 autorag status --json
 autorag health --json
-autorag refresh --json
+autorag refresh --background-upgrade --json
 autorag search "summarize the collection" --top-k 3 --json --debug
 ```
 
@@ -556,7 +597,7 @@ autorag search "summarize the collection" --top-k 3 --json --debug
   not prove live provider access.
 - `refresh` syncs parsed mirrors, MinSync, configured datasources, and
   native file-name indexes. `--method <csv>` may
-  deliberately narrow it (`parsed,minsync,datasources,everything,fsearch,all`).
+  deliberately narrow it (`parsed,minsync,datasources,lightfind,all`).
 - Use `refresh --force` for a full resync only when incremental refresh is not
   enough. Keep destructive reset/rebuild operations scoped to workspace
   `.autorag` indexes, never source documents.

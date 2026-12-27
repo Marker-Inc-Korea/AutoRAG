@@ -356,6 +356,36 @@ describe("MCP autorag.read over parsed mirrors", () => {
 		expect(payload(escRes)).toMatchObject({ errorCode: "path-out-of-scope" });
 	});
 
+	it("detects binary only within the first 8KB for unindexed plain files", async () => {
+		const f = createFixture();
+		const lateNul = join(f.docs, "late-nul.log");
+		writeFileSync(lateNul, Buffer.concat([Buffer.alloc(8192, 0x61), Buffer.from([0x00]), Buffer.from("tail\n")]));
+		const windowEdgeNul = join(f.docs, "edge-nul.log");
+		writeFileSync(windowEdgeNul, Buffer.concat([Buffer.alloc(8191, 0x61), Buffer.from([0x00])]));
+		const smallBinary = join(f.docs, "small.bin");
+		writeFileSync(smallBinary, Buffer.from([0x61, 0x00, 0x62]));
+		const smallText = join(f.docs, "small.txt");
+		writeFileSync(smallText, "short text\n", "utf8");
+
+		const client = await connect(f.lite, { readOnly: true });
+
+		const lateRes = await client.callTool({ name: "autorag.read", arguments: { path: "late-nul.log" } });
+		expect(lateRes.isError).not.toBe(true);
+		expect(payload(lateRes)).toMatchObject({ ok: true, mirrorKind: "plain", lineStart: 1, totalLines: 2 });
+
+		const edgeRes = await client.callTool({ name: "autorag.read", arguments: { path: "edge-nul.log" } });
+		expect(edgeRes.isError).toBe(true);
+		expect(payload(edgeRes)).toMatchObject({ errorCode: "mirror-not-found" });
+
+		const smallBinRes = await client.callTool({ name: "autorag.read", arguments: { path: "small.bin" } });
+		expect(smallBinRes.isError).toBe(true);
+		expect(payload(smallBinRes)).toMatchObject({ errorCode: "mirror-not-found" });
+
+		const smallTxtRes = await client.callTool({ name: "autorag.read", arguments: { path: "small.txt" } });
+		expect(smallTxtRes.isError).not.toBe(true);
+		expect(payload(smallTxtRes)).toMatchObject({ ok: true, mirrorKind: "plain", totalLines: 2 });
+	});
+
 	it("enforces byte truncation on oversized lines with nextOffset", async () => {
 		const f = createFixture();
 		const hugeLines = Array.from({ length: 40 }, (_, i) => `row-${i + 1}: ${"x".repeat(2000)}`).join("\n");

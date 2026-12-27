@@ -49,9 +49,7 @@ export interface ResolvedTurndownOptions {
 }
 
 export type RuleFilter =
-	| string
-	| readonly string[]
-	| ((node: TurndownNode, options: ResolvedTurndownOptions) => boolean);
+	string | readonly string[] | ((node: TurndownNode, options: ResolvedTurndownOptions) => boolean);
 
 export type ReplacementFunction = (content: string, node: TurndownNode, options: ResolvedTurndownOptions) => string;
 

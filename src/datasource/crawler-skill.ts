@@ -7,7 +7,9 @@ import type {
 import { connectorSyncTimeoutHint } from "./connector-timeouts.ts";
 import type { CrawlerHit, CrawlerSearchOptions, CrawlerSearchResult, CrawlerSyncResult } from "./crawler-types.ts";
 import { datasourceCliError } from "./errors.ts";
+import { previewCrawlerArchive } from "./preview.ts";
 import { datasourceSourcePath, matchesDatasourceScope } from "./scope.ts";
+import type { CrawlerDescriptor } from "./sidecar/descriptors.ts";
 import { CrawlerSidecar, type CrawlerSidecarOptions, type SidecarSyncResult } from "./sidecar/index.ts";
 import { sidecarFirstMethod } from "./sidecar/methods.ts";
 import { datasourceSearchToolName } from "./tool-naming.ts";
@@ -18,6 +20,8 @@ import type {
 	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
+	DatasourcePreview,
+	DatasourcePreviewOptions,
 	DatasourceSkill,
 	DatasourceSkillDescriptor,
 	DatasourceSkillManifest,
@@ -52,6 +56,8 @@ export interface CrawlerDatasourceSkillOptions {
 	readonly channelIds?: readonly string[];
 	readonly channelNames?: readonly string[];
 	readonly sidecar?: CrawlerSidecarOptions;
+	readonly archiveDbPath?: string;
+	readonly archiveDescriptor?: CrawlerDescriptor;
 }
 
 const DEFAULT_INSTANCE_ID = "default";
@@ -67,6 +73,8 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 	private readonly channelIds: ReadonlySet<string>;
 	private readonly channelNames: ReadonlySet<string>;
 	private readonly sidecar: CrawlerSidecar | undefined;
+	private readonly archiveDbPath: string | undefined;
+	private readonly archiveDescriptor: CrawlerDescriptor | undefined;
 	private lastIndexedAt: number | undefined;
 
 	constructor(definition: CrawlerDatasourceDefinition, options: CrawlerDatasourceSkillOptions) {
@@ -87,6 +95,8 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 		this.lastIndexedAt = options.lastIndexedAt;
 		this.channelIds = new Set(options.channelIds ?? []);
 		this.channelNames = new Set(options.channelNames ?? []);
+		this.archiveDbPath = options.archiveDbPath;
+		this.archiveDescriptor = options.archiveDescriptor;
 		this.sidecar =
 			options.sidecar === undefined
 				? undefined
@@ -124,7 +134,7 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 	async index(options?: DatasourceIndexOptions): Promise<DatasourceIndexResult> {
 		try {
 			const result = await this.client.sync(options?.signal);
-			if (!result.ok) return this.fail(failureCode(result.reason), result.reason);
+			if (!result.ok) return this.fail(failureCode(result.reason), result.reason, result.stderr);
 			this.lastIndexedAt = Date.now();
 			return {
 				ok: true,
@@ -182,6 +192,17 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 		this.sidecar?.close();
 	}
 
+	async preview(source: string, options?: DatasourcePreviewOptions): Promise<DatasourcePreview | null> {
+		const dbPath = this.sidecar?.crawlerDbPath ?? this.archiveDbPath;
+		const descriptor = this.sidecar?.descriptor ?? this.archiveDescriptor;
+		if (dbPath === undefined || descriptor === undefined) return null;
+		return previewCrawlerArchive(dbPath, descriptor, source, {
+			...options,
+			platform: descriptor.id,
+			fallbackSubtitle: `${this.definition.datasourceId} · ${this.instanceId}`,
+		});
+	}
+
 	async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
 		const { sidecar } = this;
 		if (sidecar === undefined || pattern.length === 0) return [];
@@ -235,6 +256,7 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 					skillType: this.definition.skillType,
 					instanceId: this.instanceId,
 					tags: this.tags,
+					contentType: this.definition.contentType,
 				},
 				cli,
 			),
@@ -249,6 +271,7 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 			instanceId: this.instanceId,
 			tags: this.tags,
 			backendName: this.definition.backendName,
+			contentType: this.definition.contentType,
 			channelIds: this.channelIds,
 			channelNames: this.channelNames,
 		});
@@ -301,8 +324,10 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 		};
 	}
 
-	private fail(code: DatasourceDiagnosticCode, reason: string): DatasourceIndexResult {
-		const base = `${this.definition.backendName} ${reason}`;
+	private fail(code: DatasourceDiagnosticCode, reason: string, stderr = ""): DatasourceIndexResult {
+		const trimmed = stderr.trim();
+		const detail = trimmed.length > 0 ? `${reason}: ${trimmed}` : reason;
+		const base = `${this.definition.backendName} ${detail}`;
 		const message = reason === "timeout" ? `${base} — ${connectorSyncTimeoutHint()}` : base;
 		return {
 			ok: false,
@@ -318,7 +343,7 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 					source: this.definition.datasourceId,
 				},
 			],
-			error: reason,
+			error: detail,
 			code,
 			message,
 		};
@@ -332,6 +357,7 @@ type CrawlerLexicalMethodOptions = {
 	readonly instanceId: string;
 	readonly tags: readonly string[];
 	readonly backendName: string;
+	readonly contentType: string;
 	readonly channelIds: ReadonlySet<string>;
 	readonly channelNames: ReadonlySet<string>;
 };
@@ -375,6 +401,7 @@ class CrawlerLexicalMethod implements RetrievalMethod {
 					datasourceId: this.options.datasourceId,
 					instanceId: this.options.instanceId,
 					backend: this.options.backendName,
+					contentType: this.options.contentType,
 					...(hit.title !== undefined ? { title: hit.title } : {}),
 					...(hit.hierarchy !== undefined ? { hierarchy: hit.hierarchy.join("/") } : {}),
 					...(hit.publishedAt !== undefined ? { publishedAt: hit.publishedAt } : {}),

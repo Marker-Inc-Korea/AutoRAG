@@ -200,6 +200,51 @@ describe("visual page extractors (VLM & OCR)", () => {
 		expect(seen).toEqual([{ model: "reasoner", reasoning: "minimal" }, { model: "plain" }]);
 	});
 
+	it("fails aborted and empty length-capped replies, and keeps partial or plainly empty ones", async () => {
+		const reply = (
+			stopReason: AssistantMessage["stopReason"],
+			content: AssistantMessage["content"],
+			errorMessage?: string,
+		) =>
+			vi.fn(
+				async (model: Model<Api>): Promise<AssistantMessage> => ({
+					role: "assistant",
+					content,
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					usage: {
+						input: 1,
+						output: 1,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 2,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+					stopReason,
+					...(errorMessage === undefined ? {} : { errorMessage }),
+					timestamp: Date.now(),
+				}),
+			);
+		const extract = (complete: ReturnType<typeof reply>) =>
+			createVlmVisualPageExtractor({ model: fakeVisionChatModel(), apiKey: "k", maxRetries: 2, complete }).extract({
+				virtualPath: "/docs/a.pptx",
+				page: 2,
+				image: { data: samplePng, mimeType: "image/png" },
+			});
+		const thinkingOnly = [{ type: "thinking" as const, thinking: "planning the transcription" }];
+
+		const timedOut = reply("aborted", thinkingOnly, "VLM visual extraction timed out after 60000ms");
+		await expect(extract(timedOut)).rejects.toThrow("timed out after 60000ms");
+		expect(timedOut).toHaveBeenCalledTimes(1);
+		await expect(extract(reply("aborted", []))).rejects.toThrow(Error);
+		await expect(extract(reply("length", thinkingOnly))).rejects.toThrow(Error);
+		await expect(
+			extract(reply("length", [...thinkingOnly, { type: "text", text: "Partial table" }])),
+		).resolves.toMatchObject({ markdown: "Partial table" });
+		await expect(extract(reply("stop", []))).resolves.toMatchObject({ markdown: "" });
+	});
+
 	it("rejects a non-vision chat model for VLM extraction", () => {
 		const textOnlyModel: Model<Api> = { ...fakeVisionChatModel(), input: ["text"] };
 		expect(() => createVlmVisualPageExtractor({ model: textOnlyModel, apiKey: "k" })).toThrow(/image|vision/i);

@@ -30,7 +30,7 @@ export async function createDocxFixture(text: string): Promise<Buffer> {
 	return Buffer.from(await zip.generateAsync({ type: "uint8array" }));
 }
 
-export async function createPptxFixture(text: string): Promise<Buffer> {
+export async function createPptxFixture(text: string | { readonly shapes: string }): Promise<Buffer> {
 	const zip = new JSZip();
 	zip.file(
 		"[Content_Types].xml",
@@ -46,7 +46,7 @@ export async function createPptxFixture(text: string): Promise<Buffer> {
 		xml(`<?xml version="1.0" encoding="UTF-8"?>
 		<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
 			xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-			<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>${escapeXml(text)}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld>
+			<p:cSld><p:spTree>${typeof text === "string" ? `<p:sp><p:txBody><a:p><a:r><a:t>${escapeXml(text)}</a:t></a:r></a:p></p:txBody></p:sp>` : text.shapes}</p:spTree></p:cSld>
 		</p:sld>`),
 	);
 	return Buffer.from(await zip.generateAsync({ type: "uint8array" }));
@@ -170,6 +170,58 @@ export function createEucKrEmlFixture(text: string): Buffer {
 	);
 }
 
+export function createHtmlFixture(text: string): string {
+	return `<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>시립도서관</title>
+<style>.notice > a { color: red; } /* STYLE_ONLY */</style>
+<script>if (window.innerWidth < 600) document.write("</div><p>SCRIPT_ONLY</p>");</script>
+</head>
+<body>
+<h1>도서관 이용 안내</h1>
+<p>${text}</p>
+<p>열람실은 평일 <strong>오전 9시</strong>에 엽니다. 자세한 내용은 <a href="https://example.com/hours">운영 시간표</a>를 확인하세요.</p>
+<h2>대출 규칙</h2>
+<ul>
+<li>일반 도서는 5권까지 빌릴 수 있습니다.
+<li>참고 도서는 관내에서만 열람합니다.
+</ul>
+<table>
+<tr><th>구분<th>대출 기간
+<tr><td>일반 도서<td>14일
+<tr><td>정기 간행물<td>7일
+</table>
+<script type="module">console.log("MODULE_ONLY");</script>
+</body>
+</html>
+`;
+}
+
+export function createXhtmlFixture(text: string): string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ko">
+<head><title>연간 행사</title></head>
+<body>
+<h2>독서의 달 행사</h2>
+<p>${text}</p>
+<ol>
+<li>작가와의 만남</li>
+<li>북 큐레이션 전시</li>
+</ol>
+</body>
+</html>
+`;
+}
+
+export function createEncodedHtmlFixture(text: string, encoding: string, meta = ""): Buffer {
+	return iconv.encode(`<html><head>${meta}</head><body><p>${text}</p></body></html>\n`, encoding, {
+		addBOM: encoding.startsWith("utf-16"),
+	});
+}
+
 function xml(value: string): string {
 	return value.replaceAll(/\t+/g, "").trim();
 }
@@ -183,15 +235,25 @@ function escapeXml(value: string): string {
 		.replaceAll("'", "&apos;");
 }
 
+type DeckSlide =
+	| string
+	| {
+			readonly shapes: string;
+			readonly outside?: string;
+			readonly charts?: Readonly<Record<string, string | null>>;
+			readonly diagrams?: Readonly<Record<string, string | null>>;
+			readonly layout?: string;
+	  };
+
 /**
  * A PPTX with real slide order. `slides[i]` lives in `ppt/slides/slide{fileNumber}.xml`; `order` lists file
  * numbers in presentation order (so a reordered deck has a file number that differs from its slide number),
  * and `notes[fileNumber]` attaches a speaker note through the slide's relationships.
  */
 export async function createDeckPptxFixture(options: {
-	readonly slides: Readonly<Record<number, string>>;
+	readonly slides: Readonly<Record<number, DeckSlide>>;
 	readonly order: readonly number[];
-	readonly notes?: Readonly<Record<number, string>>;
+	readonly notes?: Readonly<Record<number, DeckSlide>>;
 }): Promise<Buffer> {
 	const zip = new JSZip();
 	zip.file(
@@ -220,22 +282,42 @@ export async function createDeckPptxFixture(options: {
 			)
 			.join("")}</Relationships>`),
 	);
-	const text = (value: string) =>
-		`<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>${escapeXml(value)}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld>`;
-	const wrap = (tag: string, value: string) =>
-		`<?xml version="1.0" encoding="UTF-8"?><p:${tag} xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${text(value)}</p:${tag}>`;
+	const text = (value: DeckSlide) =>
+		`<p:cSld><p:spTree>${typeof value === "string" ? `<p:sp><p:txBody><a:p><a:r><a:t>${escapeXml(value)}</a:t></a:r></a:p></p:txBody></p:sp>` : value.shapes}</p:spTree></p:cSld>${typeof value === "string" ? "" : (value.outside ?? "")}`;
+	const wrap = (tag: string, value: DeckSlide) =>
+		`<?xml version="1.0" encoding="UTF-8"?><p:${tag} xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${text(value)}</p:${tag}>`;
+	const relationshipType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+	let linkedCount = 0;
 	for (const [file, value] of Object.entries(options.slides)) {
 		zip.file(`ppt/slides/slide${file}.xml`, wrap("sld", value));
+		const relationships: string[] = [];
 		const note = options.notes?.[Number(file)];
 		if (note !== undefined) {
 			const noteFile = Number(file) + 100;
 			zip.file(`ppt/notesSlides/notesSlide${noteFile}.xml`, wrap("notes", note));
+			relationships.push(
+				`<Relationship Id="rId1" Type="${relationshipType}/notesSlide" Target="../notesSlides/notesSlide${noteFile}.xml"/>`,
+			);
+		}
+		if (typeof value !== "string" && value.layout !== undefined) {
+			zip.file(`ppt/slideLayouts/slideLayout${file}.xml`, wrap("sldLayout", { shapes: value.layout }));
+			relationships.push(
+				`<Relationship Id="rIdLayout" Type="${relationshipType}/slideLayout" Target="../slideLayouts/slideLayout${file}.xml"/>`,
+			);
+		}
+		const linked = typeof value === "string" ? {} : { chart: value.charts, diagramData: value.diagrams };
+		for (const [type, parts] of Object.entries(linked)) {
+			for (const [id, part] of Object.entries(parts ?? {})) {
+				linkedCount += 1;
+				const target = type === "chart" ? `charts/chart${linkedCount}.xml` : `diagrams/data${linkedCount}.xml`;
+				if (part !== null) zip.file(`ppt/${target}`, part);
+				relationships.push(`<Relationship Id="${id}" Type="${relationshipType}/${type}" Target="../${target}"/>`);
+			}
+		}
+		if (relationships.length > 0) {
 			zip.file(
 				`ppt/slides/_rels/slide${file}.xml.rels`,
-				xml(`<?xml version="1.0" encoding="UTF-8"?>
-				<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-					<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide${noteFile}.xml"/>
-				</Relationships>`),
+				`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationships.join("")}</Relationships>`,
 			);
 		}
 	}

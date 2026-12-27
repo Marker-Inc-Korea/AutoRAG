@@ -6,6 +6,8 @@ export {
 } from "./defaults.ts";
 export { EmlParser } from "./eml.ts";
 export { ParseError } from "./errors.ts";
+export { HtmlParser } from "./html.ts";
+export { IcsParser } from "./ics.ts";
 export {
 	ImageMetadataParser,
 	isStandaloneImagePath,
@@ -57,7 +59,9 @@ export {
 	type RemoteOcrProviderId,
 } from "./remote-ocr.ts";
 export { SPREADSHEET_EXTENSIONS, SpreadsheetParser, type SpreadsheetParserOptions } from "./spreadsheet.ts";
+export { IpynbParser, STRUCTURED_TEXT_EXTENSIONS, StructuredTextParser } from "./structured-text.ts";
 export {
+	type OutlineEntry,
 	type ParseDiagnostic,
 	type ParseDiagnosticCode,
 	type ParseInput,

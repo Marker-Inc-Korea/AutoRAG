@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { AutoRAGAgent } from "../agent/agent.ts";
+import { createLightFindSearchTool } from "../agent/lightfind-search-tool.ts";
 import { toToolDefinition } from "../agent/pi-session.ts";
 import { createSearchAllDocumentsTool } from "../agent/search-all-tool.ts";
 import {
@@ -15,6 +16,7 @@ const MAX_INSTANCE_SCOPES = 8;
 
 export interface RetrievalToolOptions {
 	readonly searchAll?: boolean;
+	readonly lightfind?: boolean;
 	readonly datasources?: readonly string[];
 }
 
@@ -24,7 +26,10 @@ export interface RetrievalToolkit {
 }
 
 export function hasRetrievalTools(options: RetrievalToolOptions | undefined): boolean {
-	return options !== undefined && (options.searchAll === true || (options.datasources?.length ?? 0) > 0);
+	return (
+		options !== undefined &&
+		(options.searchAll === true || options.lightfind === true || (options.datasources?.length ?? 0) > 0)
+	);
 }
 
 export async function createRetrievalToolkit(
@@ -35,12 +40,13 @@ export async function createRetrievalToolkit(
 
 	const scratch = await mkdtemp(join(tmpdir(), "autorag-profile-retrieval-"));
 	const { selfConfig: _selfConfig, ...agentOptions } = buildAgentOptions(config);
+	const includeLightfind = options.lightfind ?? options.searchAll === true;
 	const agent = new AutoRAGAgent({
 		...agentOptions,
 		memoryPath: join(scratch, "memory.json"),
 		memoryEmbedder: false,
 		webSearch: false,
-		lightfind: false,
+		lightfind: includeLightfind ? agentOptions.lightfind : false,
 		dupey: false,
 	});
 	try {
@@ -62,15 +68,18 @@ export async function createRetrievalToolkit(
 			}));
 		const tools = [
 			...(options.searchAll === true ? [createSearchAllDocumentsTool(agent)] : []),
+			...(includeLightfind ? [createLightFindSearchTool(agent)] : []),
 			...createSingleDatasourceSearchTools(agent, specs),
 		].map((tool) => toToolDefinition(tool));
 		return {
 			tools,
 			dispose: async () => {
+				await agent.stopLightfind().catch(() => undefined);
 				await rm(scratch, { recursive: true, force: true });
 			},
 		};
 	} catch (error) {
+		await agent.stopLightfind().catch(() => undefined);
 		await rm(scratch, { recursive: true, force: true });
 		throw error;
 	}

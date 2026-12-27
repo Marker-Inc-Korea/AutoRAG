@@ -1,4 +1,15 @@
-import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, type Stats, statSync } from "node:fs";
+import {
+	closeSync,
+	type Dirent,
+	existsSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	readSync,
+	realpathSync,
+	type Stats,
+	statSync,
+} from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	createParsedMirrorMapper,
@@ -209,7 +220,13 @@ function findUniqueBasenameInMirrors(
 
 export type ResolvedConfiguredPath =
 	| { readonly ok: true; readonly path: string }
-	| { readonly ok: false; readonly errorCode: "path-out-of-scope" | "file-not-found"; readonly message: string };
+	| {
+			readonly ok: false;
+			readonly errorCode: "path-out-of-scope" | "file-not-found";
+			readonly message: string;
+			readonly hint?: string;
+			readonly suggestedPath?: string;
+	  };
 
 export function resolveConfiguredSourcePath(
 	requestedPath: string,
@@ -275,7 +292,8 @@ export function resolveConfiguredSourcePath(
 		}
 	}
 
-	if (searchPaths.length === 1) {
+	const suggestedPath = suggestRootRelativePath(normalizedSegments, workspacePath, searchPaths, excludePaths);
+	if (searchPaths.length === 1 && suggestedPath === undefined) {
 		const candidate = resolve(searchPaths[0]!, trimmed);
 		if (isLexicallyContained(candidate, searchPaths[0]!)) {
 			return { ok: true, path: candidate };
@@ -286,7 +304,36 @@ export function resolveConfiguredSourcePath(
 		ok: false,
 		errorCode: "file-not-found",
 		message: `Could not locate "${trimmed}" under configured AutoRAG search roots.`,
+		hint: "Pass a `source` returned by autorag.search, autorag.grep, or autorag.search.files unchanged, or a path relative to a search root without the root folder's name.",
+		...(suggestedPath === undefined ? {} : { suggestedPath }),
 	};
+}
+
+function recoveryOf(failure: { readonly hint?: string; readonly suggestedPath?: string }): Record<string, unknown> {
+	return {
+		...(failure.hint === undefined ? {} : { hint: failure.hint }),
+		...(failure.suggestedPath === undefined ? {} : { suggestedPath: failure.suggestedPath }),
+	};
+}
+
+function suggestRootRelativePath(
+	segments: readonly string[],
+	workspacePath: string,
+	searchPaths: readonly string[],
+	excludePaths: readonly string[],
+): string | undefined {
+	if (segments.length < 2) return undefined;
+	const rest = segments.slice(1).join("/");
+	const mapper = createParsedMirrorMapper({ workspaceRoot: workspacePath, searchPaths });
+	for (const root of searchPaths) {
+		if (basename(root) !== segments[0]) continue;
+		const candidate = resolve(root, rest);
+		if (!isLexicallyContained(candidate, root) || isExcludedPath(candidate, excludePaths)) continue;
+		if (!existsSync(candidate) && mapper.toMirrorFile(candidate) === undefined) continue;
+		const retry = resolveConfiguredSourcePath(rest, workspacePath, searchPaths, excludePaths);
+		if (retry.ok && retry.path === candidate) return rest;
+	}
+	return undefined;
 }
 
 export function resolveSearchScope(
@@ -354,12 +401,10 @@ export type McpGrepResponse =
 	| {
 			readonly ok: true;
 			readonly pattern: string;
-			readonly stale: boolean;
 			readonly matchCount: number;
 			readonly matchedSources: readonly string[];
 			readonly truncated: boolean;
 			readonly output: string;
-			readonly diagnostics: readonly unknown[];
 	  }
 	| {
 			readonly ok: false;
@@ -371,8 +416,6 @@ export type McpGrepResponse =
 export async function executeMcpGrep(
 	lite: AutoRAGLite,
 	params: McpGrepParams,
-	stale: boolean,
-	diagnostics: readonly unknown[],
 	signal?: AbortSignal,
 ): Promise<McpGrepResponse> {
 	const searchPaths = lite.config.searchPaths;
@@ -385,9 +428,7 @@ export async function executeMcpGrep(
 	let resolvedPath: string | undefined;
 	if (params.path !== undefined) {
 		const check = resolveConfiguredSourcePath(params.path, lite.config.workspacePath, searchPaths, excludePaths);
-		if (!check.ok) {
-			return { ok: false, errorCode: check.errorCode, message: check.message };
-		}
+		if (!check.ok) return { ok: false, errorCode: check.errorCode, message: check.message, extra: recoveryOf(check) };
 		resolvedPath = check.path;
 	}
 
@@ -436,27 +477,35 @@ export async function executeMcpGrep(
 	return {
 		ok: true,
 		pattern: params.pattern,
-		stale,
 		matchCount: result.matchCount,
 		matchedSources: filteredSources,
 		truncated,
 		output,
-		diagnostics,
 	};
 }
 
+const BINARY_SNIFF_BYTES = 8192;
+
 function isLikelyBinaryFile(filePath: string): boolean {
-	let buf: Buffer;
 	try {
-		const raw = readFileSync(filePath);
-		buf = raw.subarray(0, Math.min(raw.length, 8192));
+		const fd = openSync(filePath, "r");
+		try {
+			const buf = Buffer.alloc(BINARY_SNIFF_BYTES);
+			let bytesRead = 0;
+			while (bytesRead < buf.length) {
+				const n = readSync(fd, buf, bytesRead, buf.length - bytesRead, bytesRead);
+				if (n === 0) break;
+				bytesRead += n;
+			}
+			return buf.subarray(0, bytesRead).includes(0);
+		} finally {
+			try {
+				closeSync(fd);
+			} catch {}
+		}
 	} catch {
 		return true;
 	}
-	for (let i = 0; i < buf.length; i++) {
-		if (buf[i] === 0) return true;
-	}
-	return false;
 }
 
 export interface McpReadParams {
@@ -548,7 +597,7 @@ export function executeMcpRead(lite: AutoRAGLite, params: McpReadParams): McpRea
 	const excludePaths = lite.config.excludePaths ?? [];
 	const resolved = resolveConfiguredSourcePath(params.path, lite.config.workspacePath, searchPaths, excludePaths);
 	if (!resolved.ok) {
-		return { ok: false, errorCode: resolved.errorCode, message: resolved.message };
+		return { ok: false, errorCode: resolved.errorCode, message: resolved.message, extra: recoveryOf(resolved) };
 	}
 
 	const mapper = createParsedMirrorMapper({
@@ -690,7 +739,7 @@ export function buildMcpInstructions(flags: McpInstructionsFlags): string | unde
 	}
 	if (flags.hasGrep) {
 		steps.push(
-			`${steps.length + 1}. Pinpoint exact lines: call \`autorag.grep\` on a candidate file/folder (or the whole corpus for exact terms, figures, tickers, or clauses) to search AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, text) in milliseconds — much faster and lighter than running pdftotext/Python in Bash or opening raw PDFs.`,
+			`${steps.length + 1}. Pinpoint exact lines: call \`autorag.grep\` on a candidate file/folder (or the whole corpus for exact terms, figures, tickers, or clauses) to search AutoRAG's pre-parsed markdown mirrors (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, HTML, text) in milliseconds — much faster and lighter than running pdftotext/Python in Bash or opening raw PDFs.`,
 		);
 	}
 	if (flags.hasRead) {
@@ -704,7 +753,7 @@ export function buildMcpInstructions(flags: McpInstructionsFlags): string | unde
 		`${steps.length + 1}. Original-file fallback: parsed mirrors contain extracted text (not PDF font colors, unindexed images, or skipped oversized binaries). Whenever a question depends on visual layout, colors, images, or files missing a mirror, fall back directly to native Read/Glob/Bash on the original file.`,
 	);
 	return (
-		"AutoRAG indexes local documents (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, text) and connected datasources into pre-parsed markdown mirrors and hybrid search indexes.\n\n" +
+		"AutoRAG indexes local documents (PDF, DOCX, XLSX, PPTX, HWP/HWPX, EML, HTML, text) and connected datasources into pre-parsed markdown mirrors and hybrid search indexes.\n\n" +
 		"Recommended workflow (fast, exact, low-token):\n" +
 		steps.join("\n")
 	);

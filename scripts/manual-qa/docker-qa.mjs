@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -122,11 +122,34 @@ function runDocker(args) {
 	return result.status ?? 1;
 }
 
-function buildImage() {
+const MINSYNC_INSTALLER_PATH = resolve(REPO_ROOT, "src/minsync/installer.ts");
+const MINSYNC_VERSION_PATTERN = /^export const MINSYNC_VERSION = "([^"]+)";$/mu;
+
+export function readPinnedMinSyncVersion(installerPath = MINSYNC_INSTALLER_PATH) {
+	const content = readFileSync(installerPath, "utf8");
+	const match = MINSYNC_VERSION_PATTERN.exec(content);
+	if (match === null) {
+		throw new Error(`Could not read MINSYNC_VERSION from ${installerPath}`);
+	}
+	return match[1];
+}
+
+export function buildImageArgs() {
 	const image = dockerImageName();
 	const platform = process.env.QA_PLATFORM?.trim() || "linux/amd64";
 	const dockerfile = process.env.QA_DOCKERFILE?.trim() || "scripts/ci/qa.Dockerfile";
-	return runDocker(["build", "--platform", platform, "-f", dockerfile, "-t", image, "scripts/ci"]);
+	const minsyncVersion = process.env.MINSYNC_VERSION?.trim() || readPinnedMinSyncVersion();
+	const minsyncSha256 = process.env.MINSYNC_SHA256?.trim() || "";
+	const args = ["build", "--platform", platform, "--build-arg", `MINSYNC_VERSION=${minsyncVersion}`];
+	if (minsyncSha256.length > 0) {
+		args.push("--build-arg", `MINSYNC_SHA256=${minsyncSha256}`);
+	}
+	args.push("-f", dockerfile, "-t", image, "scripts/ci");
+	return args;
+}
+
+function buildImage() {
+	return runDocker(buildImageArgs());
 }
 
 function runShell() {

@@ -31,6 +31,9 @@ appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({
   dataDir: process.env.MAILCRAWL_DATA_DIR ?? null,
   openai: process.env.OPENAI_API_KEY ?? null,
   inlCache: process.env.INL_CACHE_DIR ?? null,
+  appData: process.env.APPDATA ?? null,
+  localAppData: process.env.LOCALAPPDATA ?? null,
+  userProfile: process.env.USERPROFILE ?? null,
   embeddingEnv
 }) + "\\n");
 process.stdout.write(${JSON.stringify(output)});
@@ -44,6 +47,9 @@ function calls(): readonly {
 	readonly dataDir: string | null;
 	readonly openai: string | null;
 	readonly inlCache: string | null;
+	readonly appData: string | null;
+	readonly localAppData: string | null;
+	readonly userProfile: string | null;
 	readonly embeddingEnv: Record<string, string>;
 }[] {
 	if (!existsSync(logPath)) return [];
@@ -363,6 +369,31 @@ process.exit(3);
 		expect(calls()).toEqual([]);
 	});
 
+	it("forwards low-spec kiwi daemon and memory tuning env vars to mailcrawl", async () => {
+		writeFake(JSON.stringify([]));
+		const client = new MailcrawlClient({
+			binaryPath,
+			env: {
+				MAILCRAWL_KIWI_DAEMON: "1",
+				MAILCRAWL_KIWI_IDLE_MS: "180000",
+				MAILCRAWL_KIWI_SOCKET: "/tmp/kiwi.sock",
+				MAILCRAWL_KIWI_LOAD_MULTI_DICT: "0",
+				MAILCRAWL_KIWI_LOAD_TYPO_DICT: "0",
+				MAILCRAWL_ALLOW_LOW_MEM_ONNX: "1",
+			},
+		});
+
+		expect(await client.search("bm25", "query")).toMatchObject({ ok: true });
+		expect(calls()[0]?.embeddingEnv).toMatchObject({
+			MAILCRAWL_KIWI_DAEMON: "1",
+			MAILCRAWL_KIWI_IDLE_MS: "180000",
+			MAILCRAWL_KIWI_SOCKET: "/tmp/kiwi.sock",
+			MAILCRAWL_KIWI_LOAD_MULTI_DICT: "0",
+			MAILCRAWL_KIWI_LOAD_TYPO_DICT: "0",
+			MAILCRAWL_ALLOW_LOW_MEM_ONNX: "1",
+		});
+	});
+
 	it("bounds UTF-8 process output by bytes", async () => {
 		writeFake(JSON.stringify("😀".repeat(32)));
 		const client = new MailcrawlClient({ binaryPath, maxBufferBytes: 8 });
@@ -490,7 +521,7 @@ setInterval(() => undefined, 1000);
 });
 
 describe("MailcrawlClient default non-interactive budget", () => {
-	it("gives sync and index one hour, and search the short interactive default", async () => {
+	it("sets no default wall-clock timeout on sync or index while keeping the 60s interactive search default", async () => {
 		writeFake(JSON.stringify({ added: 0, updated: 0, unchanged: 1, chunksAdded: 1, archiveRevision: "r1" }));
 		const spy = vi.spyOn(globalThis, "setTimeout");
 		try {
@@ -499,14 +530,21 @@ describe("MailcrawlClient default non-interactive budget", () => {
 			const syncDelays = spy.mock.calls
 				.map((call) => call[1])
 				.filter((ms) => typeof ms === "number" && ms >= 60_000);
-			expect(syncDelays).toContain(3_600_000);
+			expect(syncDelays).toEqual([]);
 			spy.mockClear();
+			writeFake(JSON.stringify({ embedded: 1, reused: 0, generation: "g1" }));
+			await client.index();
+			const indexDelays = spy.mock.calls
+				.map((call) => call[1])
+				.filter((ms) => typeof ms === "number" && ms >= 60_000);
+			expect(indexDelays).toEqual([]);
+			spy.mockClear();
+			writeFake(JSON.stringify([]));
 			await client.search("bm25", "refund");
 			const searchDelays = spy.mock.calls
 				.map((call) => call[1])
 				.filter((ms) => typeof ms === "number" && ms >= 60_000);
 			expect(searchDelays).toContain(60_000);
-			expect(searchDelays).not.toContain(3_600_000);
 		} finally {
 			spy.mockRestore();
 		}
@@ -736,6 +774,53 @@ describe("MailcrawlSkill", () => {
 			.retrievalMethods()[0]
 			?.retrieve("approval", { topK: 5, scope: "/mailcrawl/personal/**" });
 		expect(retrieved?.[0]?.source).toBe("/mailcrawl/personal/chunks/m1:latest:0");
+	});
+
+	it("forwards local desktop client sources and Windows profile environment variables to mailcrawl", async () => {
+		writeFake(JSON.stringify({ added: 2, updated: 0, unchanged: 0, chunksAdded: 2, archiveRevision: "r2" }));
+		const client = new MailcrawlClient({
+			binaryPath,
+			source: "em-client",
+			account: "em-client",
+			env: {
+				APPDATA: "C:\\Users\\qa\\AppData\\Roaming",
+				LOCALAPPDATA: "C:\\Users\\qa\\AppData\\Local",
+				USERPROFILE: "C:\\Users\\qa",
+				MAILCRAWL_CLIENT_HOME: "/tmp/qa-home",
+				MAILCRAWL_CLIENT_PLATFORM: "win32",
+				OPENAI_API_KEY: "must-not-leak",
+			},
+		});
+		expect(await client.sync()).toMatchObject({ ok: true, data: { added: 2, chunksAdded: 2 } });
+		const recorded = calls()[0];
+		expect(recorded?.args).toEqual(["sync", "--json", "--account", "em-client", "--source", "em-client"]);
+		expect(recorded?.appData).toBe("C:\\Users\\qa\\AppData\\Roaming");
+		expect(recorded?.localAppData).toBe("C:\\Users\\qa\\AppData\\Local");
+		expect(recorded?.userProfile).toBe("C:\\Users\\qa");
+		expect(recorded?.embeddingEnv.MAILCRAWL_CLIENT_HOME).toBe("/tmp/qa-home");
+		expect(recorded?.embeddingEnv.MAILCRAWL_CLIENT_PLATFORM).toBe("win32");
+		expect(recorded?.openai).toBeNull();
+	});
+
+	it("forwards spark local client source with custom paths", async () => {
+		writeFake(JSON.stringify({ added: 3, updated: 0, unchanged: 0, chunksAdded: 3, archiveRevision: "r3" }));
+		const client = new MailcrawlClient({
+			binaryPath,
+			source: "spark",
+			account: "spark",
+			paths: ["/tmp/spark/core-data"],
+		});
+		expect(await client.sync()).toMatchObject({ ok: true, data: { added: 3, chunksAdded: 3 } });
+		expect(calls()[0]?.args).toEqual([
+			"sync",
+			"--json",
+			"--account",
+			"spark",
+			"--source",
+			"spark",
+			"--path",
+			"/tmp/spark/core-data",
+		]);
 	});
 
 	it("rejects unsafe instance identifiers", () => {

@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DatasourceChunkStore } from "../../../src/datasource/chunk-store.ts";
 import type { ConnectorDocument } from "../../../src/datasource/connector.ts";
+import { ConnectorSemanticIndex, ConnectorSemanticMethod } from "../../../src/datasource/connector-semantic.ts";
 import { GitHubGistConnector } from "../../../src/datasource/skills/github-gist/connector.ts";
-import { GistSemanticIndex, GitHubGistSemanticMethod } from "../../../src/datasource/skills/github-gist/semantic.ts";
 import { GitHubGistSkill } from "../../../src/datasource/skills/github-gist/skill.ts";
 import type { Embedder, EmbedOptions } from "../../../src/embedding/embedder.ts";
 import { createMockFetch } from "../../fixtures/mock-fetch.ts";
@@ -44,8 +44,8 @@ function store(workspaceRoot?: string) {
 	return new DatasourceChunkStore({ skillName: "github-gist", instanceId: "default", workspaceRoot });
 }
 
-function method(chunks: DatasourceChunkStore, index: GistSemanticIndex, embedder: Embedder) {
-	return new GitHubGistSemanticMethod({
+function method(chunks: DatasourceChunkStore, index: ConnectorSemanticIndex, embedder: Embedder) {
+	return new ConnectorSemanticMethod({
 		skillName: "github-gist",
 		skillType: "github-gist",
 		instanceId: "default",
@@ -67,7 +67,7 @@ function signal() {
 describe("GitHub Gist vector freshness", () => {
 	it("rejects changed content after failed embedding and keeps metadata-only updates searchable", async () => {
 		const chunks = store();
-		const index = new GistSemanticIndex();
+		const index = new ConnectorSemanticIndex();
 		const embedder = controlledEmbedder();
 		chunks.replaceDocuments([document("changed", "old text"), document("keeper", "steady text")]);
 		expect(await index.sync(chunks.chunks(), embedder)).toEqual({ ok: true, embedded: 2 });
@@ -88,7 +88,7 @@ describe("GitHub Gist vector freshness", () => {
 
 	it("invalidates a vector when only the title changes", async () => {
 		const chunks = store();
-		const index = new GistSemanticIndex();
+		const index = new ConnectorSemanticIndex();
 		const embedder = controlledEmbedder();
 		chunks.replaceDocuments([document("gist", "same body", "old title")]);
 		await index.sync(chunks.chunks(), embedder);
@@ -102,13 +102,13 @@ describe("GitHub Gist vector freshness", () => {
 		const root = workspace();
 		const statePath = join(root, "vectors.json");
 		const chunks = store(root);
-		const index = new GistSemanticIndex({ statePath });
+		const index = new ConnectorSemanticIndex({ statePath });
 		const embedder = controlledEmbedder();
 		chunks.replaceDocuments([document("changed", "old text"), document("keeper", "steady text")]);
 		await index.sync(chunks.chunks(), embedder);
 		chunks.updateDocuments([document("changed", "new persisted text")]);
 
-		const restoredIndex = new GistSemanticIndex({ statePath });
+		const restoredIndex = new ConnectorSemanticIndex({ statePath });
 		// Existing low-level callers can still rank without supplying a chunk snapshot.
 		expect(restoredIndex.searchByVector([1, 0], 1)[0]?.chunkId).toBe("changed");
 		const hits = await method(store(root), restoredIndex, embedder).retrieve("query", { topK: 5 });
@@ -117,7 +117,7 @@ describe("GitHub Gist vector freshness", () => {
 
 	it("does not let stale and deleted high-scoring entries consume the candidate limit", async () => {
 		const chunks = store();
-		const index = new GistSemanticIndex();
+		const index = new ConnectorSemanticIndex();
 		const embedder = controlledEmbedder();
 		const outdated = Array.from({ length: 8 }, (_, i) => document(`old-${i}`, "high-scoring old text"));
 		chunks.replaceDocuments([...outdated, document("keeper", "steady text")]);
@@ -132,7 +132,7 @@ describe("GitHub Gist vector freshness", () => {
 
 	it("validates and maps the current chunks after query embedding resumes", async () => {
 		const chunks = store();
-		const index = new GistSemanticIndex();
+		const index = new ConnectorSemanticIndex();
 		const base = controlledEmbedder();
 		chunks.replaceDocuments([document("changed", "old text"), document("keeper", "steady text")]);
 		await index.sync(chunks.chunks(), base);
@@ -160,7 +160,7 @@ describe("GitHub Gist vector freshness", () => {
 
 	it("rejects vectors from an in-flight sync whose chunk snapshot became outdated", async () => {
 		const chunks = store();
-		const index = new GistSemanticIndex();
+		const index = new ConnectorSemanticIndex();
 		const base = controlledEmbedder();
 		chunks.replaceDocuments([document("gist", "original text")]);
 		const started = signal();

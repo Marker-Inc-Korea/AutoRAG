@@ -2,6 +2,7 @@ import type { ParsedPages } from "./pages.ts";
 import {
 	type CellKind,
 	classifyText,
+	detectDocumentHeaderRows,
 	renderDocumentTable,
 	type SheetCell,
 	type SheetGrid,
@@ -176,7 +177,8 @@ function parseTable(lines: readonly string[], start: number, end: number): Parse
 		}
 	}
 	const grid: SheetGrid = { name: "", rows: cells, merges };
-	return { grid, rowLines, headerRows: headerRowCount(rows, cells) };
+	const thRows = headerRowCount(rows, cells);
+	return { grid, rowLines, headerRows: thRows > 0 ? thRows : detectDocumentHeaderRows(grid, 0) };
 }
 
 function parseCells(rowHtml: string): ParsedCell[] {
@@ -247,7 +249,7 @@ function isTextRow(row: readonly (SheetCell | undefined)[]): boolean {
 function renderTable(table: ParsedTable, caption: string | undefined) {
 	return renderDocumentTable(table.grid, {
 		...(caption === undefined ? {} : { caption }),
-		...(table.headerRows > 0 ? { headerRows: table.headerRows } : {}),
+		headerRows: table.headerRows,
 	});
 }
 

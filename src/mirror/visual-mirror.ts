@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { cpus, totalmem } from "node:os";
 import {
 	createDefaultPageRenderer,
 	DEFAULT_VISUAL_MAX_PAGES_PER_FILE,
@@ -26,6 +27,33 @@ export const DEFAULT_VISUAL_PAGE_CONCURRENCY = 8;
 export const DEFAULT_VISUAL_GATE_CONCURRENCY = 12;
 export const DEFAULT_VISUAL_OCR_CONCURRENCY = 2;
 export const DEFAULT_VISUAL_FILE_CONCURRENCY = 3;
+
+const GIB = 1024 ** 3;
+
+export interface VisualMirrorConcurrencyDefaults {
+	readonly page: number;
+	readonly gate: number;
+	readonly ocr: number;
+	readonly file: number;
+}
+
+export function resolveVisualMirrorConcurrencyDefaults(
+	totalMemoryBytes: number = totalmem(),
+	cpuCount: number = cpus().length,
+): VisualMirrorConcurrencyDefaults {
+	if (totalMemoryBytes <= 8 * GIB || cpuCount <= 4) {
+		return { page: 2, gate: 3, ocr: 1, file: 1 };
+	}
+	if (totalMemoryBytes <= 16 * GIB || cpuCount < 8) {
+		return { page: 4, gate: 6, ocr: 1, file: 2 };
+	}
+	return {
+		page: DEFAULT_VISUAL_PAGE_CONCURRENCY,
+		gate: DEFAULT_VISUAL_GATE_CONCURRENCY,
+		ocr: DEFAULT_VISUAL_OCR_CONCURRENCY,
+		file: DEFAULT_VISUAL_FILE_CONCURRENCY,
+	};
+}
 
 export class AsyncSemaphore {
 	private active = 0;
@@ -59,17 +87,16 @@ export interface VisualMirrorSharedLimiters {
 }
 
 export function createVisualMirrorSharedLimiters(options: VisualMirrorSyncOptions): VisualMirrorSharedLimiters {
-	const vlmConcurrency = Math.max(1, Math.floor(options.concurrency ?? DEFAULT_VISUAL_PAGE_CONCURRENCY));
+	const defaults = resolveVisualMirrorConcurrencyDefaults();
+	const vlmConcurrency = Math.max(1, Math.floor(options.concurrency ?? defaults.page));
 	const gateConcurrency = Math.max(
 		1,
 		Math.floor(
 			options.gateConcurrency ??
-				(options.concurrency !== undefined
-					? Math.max(vlmConcurrency, DEFAULT_VISUAL_GATE_CONCURRENCY)
-					: DEFAULT_VISUAL_GATE_CONCURRENCY),
+				(options.concurrency !== undefined ? Math.max(vlmConcurrency, defaults.gate) : defaults.gate),
 		),
 	);
-	const ocrConcurrency = Math.max(1, Math.floor(options.ocrConcurrency ?? DEFAULT_VISUAL_OCR_CONCURRENCY));
+	const ocrConcurrency = Math.max(1, Math.floor(options.ocrConcurrency ?? defaults.ocr));
 	return {
 		gate: new AsyncSemaphore(gateConcurrency),
 		vlm: new AsyncSemaphore(vlmConcurrency),
@@ -79,6 +106,7 @@ export function createVisualMirrorSharedLimiters(options: VisualMirrorSyncOption
 
 export interface VisualPageRecord {
 	readonly page: number;
+	readonly part?: number;
 	readonly imageSha256: string;
 	readonly baseTextSha256: string;
 	readonly gateFingerprint: string;
@@ -150,7 +178,7 @@ function pickExtractorForRoute(
 }
 
 export interface VisualMirrorDiagnostic {
-	readonly code: "visual-render-failed" | "visual-gate-failed" | "visual-extract-failed";
+	readonly code: "visual-render-failed" | "visual-render-warning" | "visual-gate-failed" | "visual-extract-failed";
 	readonly page?: number;
 	readonly message: string;
 }
@@ -169,6 +197,16 @@ function sha256Text(text: string): string {
 	return createHash("sha256").update(text).digest("hex");
 }
 
+export function visualPageKey(page: number, part?: number): string {
+	return part === undefined ? String(page) : `${page}.${part}`;
+}
+
+export function compareVisualPageKeys(a: string, b: string): number {
+	const [pageA = 0, partA = 0] = a.split(".").map(Number);
+	const [pageB = 0, partB = 0] = b.split(".").map(Number);
+	return pageA - pageB || partA - partB;
+}
+
 export function loadVisualManifest(root: string, virtualPath: string): VisualMirrorManifest | undefined {
 	const path = parsedVisualManifestPath(root, virtualPath);
 	if (!existsSync(path)) return undefined;
@@ -185,7 +223,9 @@ export function loadVisualManifest(root: string, virtualPath: string): VisualMir
 }
 
 export function saveVisualManifest(root: string, virtualPath: string, manifest: VisualMirrorManifest): void {
-	const sortedPages = Object.fromEntries(Object.entries(manifest.pages).sort(([a], [b]) => Number(a) - Number(b)));
+	const sortedPages = Object.fromEntries(
+		Object.entries(manifest.pages).sort(([a], [b]) => compareVisualPageKeys(a, b)),
+	);
 	writeFileAtomic(
 		parsedVisualManifestPath(root, virtualPath),
 		`${JSON.stringify({ ...manifest, pages: sortedPages }, null, 2)}\n`,
@@ -228,22 +268,26 @@ export function renderVisualMirrorMarkdown(manifest: VisualMirrorManifest): {
 	readonly markdown: string;
 	readonly pages: ParsedPages | undefined;
 } {
-	const richPages: PageMarkdownInput[] = Object.values(manifest.pages)
+	const richRecords = Object.values(manifest.pages)
 		.filter((record): record is VisualPageRecord & { readonly markdown: string } => {
 			return record.visuallyRich && typeof record.markdown === "string" && record.markdown.trim().length > 0;
 		})
-		.sort((a, b) => a.page - b.page)
-		.map((record) => {
-			const extractorTag =
-				record.extractorKind !== undefined && record.extractorModel !== undefined
-					? `${record.extractorKind}:${record.extractorModel}`
-					: "visual";
-			const body = normalizeMarkdown(maskSecrets(record.markdown.trim()));
-			return {
-				page: record.page,
-				markdown: `## Page ${record.page} (Visual Extraction — ${extractorTag})\n\n${body}`,
-			};
-		});
+		.sort((a, b) => a.page - b.page || (a.part ?? 0) - (b.part ?? 0));
+	const byPage = new Map<number, { readonly tags: Set<string>; readonly bodies: string[] }>();
+	for (const record of richRecords) {
+		const group = byPage.get(record.page) ?? { tags: new Set<string>(), bodies: [] };
+		group.tags.add(
+			record.extractorKind !== undefined && record.extractorModel !== undefined
+				? `${record.extractorKind}:${record.extractorModel}`
+				: "visual",
+		);
+		group.bodies.push(normalizeMarkdown(maskSecrets(record.markdown.trim())));
+		byPage.set(record.page, group);
+	}
+	const richPages: PageMarkdownInput[] = [...byPage].map(([page, group]) => ({
+		page,
+		markdown: `## Page ${page} (Visual Extraction — ${[...group.tags].join(", ")})\n\n${group.bodies.join("\n\n")}`,
+	}));
 
 	if (richPages.length === 0) {
 		return { markdown: "", pages: undefined };
@@ -369,6 +413,9 @@ export async function syncVisualMirrorForFile(input: {
 			maxPagesPerFile,
 			maxWidthPx,
 			signal: input.signal,
+			onWarning: (message, page) => {
+				diagnostics.push({ code: "visual-render-warning", ...(page !== undefined ? { page } : {}), message });
+			},
 		});
 	} catch (error) {
 		if (input.signal?.aborted) throw abortReason(input.signal);
@@ -446,6 +493,7 @@ export async function syncVisualMirrorForFile(input: {
 				pagesExtracted += 1;
 				nextPages[args.pageKey] = {
 					page: args.rendered.page,
+					...(args.rendered.part !== undefined ? { part: args.rendered.part } : {}),
 					imageSha256: args.rendered.sha256,
 					baseTextSha256: args.baseTextSha256,
 					gateFingerprint: input.options.gate.fingerprint,
@@ -475,7 +523,7 @@ export async function syncVisualMirrorForFile(input: {
 
 	const screenPage = async (rendered: (typeof renderedPages)[number]): Promise<void> => {
 		if (input.signal?.aborted) throw abortReason(input.signal);
-		const pageKey = String(rendered.page);
+		const pageKey = visualPageKey(rendered.page, rendered.part);
 		const extractedText = maskSecrets(baseTexts.get(rendered.page) ?? "");
 		const baseTextSha256 = sha256Text(extractedText);
 		const cached = previousManifest?.pages[pageKey];
@@ -545,6 +593,7 @@ export async function syncVisualMirrorForFile(input: {
 		if (route === "plain" || targetExtractor === undefined) {
 			nextPages[pageKey] = {
 				page: rendered.page,
+				...(rendered.part !== undefined ? { part: rendered.part } : {}),
 				imageSha256: rendered.sha256,
 				baseTextSha256,
 				gateFingerprint: input.options.gate.fingerprint,
@@ -632,8 +681,9 @@ export async function accumulateVisualPages(input: {
 					extractedText,
 					signal: input.signal,
 				});
-				mergedPages[String(page.page)] = {
+				mergedPages[visualPageKey(page.page, page.part)] = {
 					page: page.page,
+					...(page.part !== undefined ? { part: page.part } : {}),
 					imageSha256: page.sha256,
 					baseTextSha256: sha256Text(extractedText),
 					gateFingerprint: existing?.gateFingerprint ?? "targeted",
@@ -650,7 +700,7 @@ export async function accumulateVisualPages(input: {
 			}),
 		),
 	);
-	extractedPages.sort((a, b) => a - b);
+	const distinctPages = [...new Set(extractedPages)].sort((a, b) => a - b);
 
 	const maxSeenPage = Object.values(mergedPages).reduce((max, record) => Math.max(max, record.page), 0);
 	const manifest: VisualMirrorManifest = {
@@ -670,7 +720,7 @@ export async function accumulateVisualPages(input: {
 	saveVisualManifest(input.root, input.virtualPath, manifest);
 	materializeVisualMirror(input.root, input.virtualPath, manifest);
 	return {
-		extractedPages,
+		extractedPages: distinctPages,
 		visualMirrorPath: parsedVisualOutputPath(input.root, input.virtualPath),
 	};
 }

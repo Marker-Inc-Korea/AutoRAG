@@ -1,5 +1,14 @@
-import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import { redactTextForSurface } from "../privacy/index.ts";
 import type { Embedder, EmbeddingIdentity } from "./embedder.ts";
+
+function isLoopbackBaseUrl(baseUrl: string): boolean {
+	try {
+		const host = new URL(baseUrl).hostname.toLowerCase();
+		return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+	} catch {
+		return false;
+	}
+}
 
 export type EmbeddingProtocol = "openai" | "tei";
 
@@ -67,7 +76,8 @@ export function createHttpEmbedder(options: HttpEmbedderOptions): Embedder {
 	let probing: Promise<void> | undefined;
 
 	async function request(batch: readonly string[]): Promise<number[][]> {
-		const outbound = secretRedactionEnabled() ? batch.map(redactSecrets) : batch;
+		const surface = isLoopbackBaseUrl(options.baseUrl) ? "local" : "remote";
+		const outbound = batch.map((item) => redactTextForSurface(item, surface, options.env ?? process.env));
 		const response = await fetchImpl(endpoint(options), {
 			method: "POST",
 			headers: headers(options),

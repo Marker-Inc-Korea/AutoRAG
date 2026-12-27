@@ -1,4 +1,4 @@
-export const DUPEY_MIN_VERSION = "0.3.3";
+export const DUPEY_MIN_VERSION = "0.4.0";
 
 const VERSION_LINE = /^dupey\s+(\d+\.\d+\.\d+)(?:[-+][^\s]*)?\s*$/mu;
 
