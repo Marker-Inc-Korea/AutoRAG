@@ -1,7 +1,25 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { configuredModelEnvNames, containerEnvironment, parseRunnerArgs } from "../../scripts/manual-qa/docker-qa.mjs";
+import {
+	buildImageArgs,
+	configuredModelEnvNames,
+	containerEnvironment,
+	parseRunnerArgs,
+	readPinnedMinSyncVersion,
+} from "../../scripts/manual-qa/docker-qa.mjs";
+import { MINSYNC_VERSION } from "../../src/minsync/installer.ts";
 
-const ENV_KEYS = ["QA_MODEL_ENV", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "HOME"] as const;
+const ENV_KEYS = [
+	"QA_MODEL_ENV",
+	"OPENAI_API_KEY",
+	"ANTHROPIC_API_KEY",
+	"HOME",
+	"QA_IMAGE",
+	"QA_PLATFORM",
+	"QA_DOCKERFILE",
+	"MINSYNC_VERSION",
+	"MINSYNC_SHA256",
+] as const;
 const saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
@@ -102,5 +120,61 @@ describe("containerEnvironment", () => {
 		expect(fixed.HOME).toBe("/tmp/autorag-home");
 		expect(fixed.AUTORAG_HOME).toBe("/tmp/autorag-home/.autorag");
 		expect(fixed.AUTORAG_CONFIG).toBe("/tmp/autorag-home/.autorag/config.json");
+	});
+});
+
+describe("buildImageArgs and qa.Dockerfile SSOT", () => {
+	it("reads MINSYNC_VERSION from src/minsync/installer.ts and passes it as a build arg", () => {
+		setEnv({
+			QA_IMAGE: undefined,
+			QA_PLATFORM: undefined,
+			QA_DOCKERFILE: undefined,
+			MINSYNC_VERSION: undefined,
+			MINSYNC_SHA256: undefined,
+		});
+		expect(readPinnedMinSyncVersion()).toBe(MINSYNC_VERSION);
+		expect(buildImageArgs()).toEqual([
+			"build",
+			"--platform",
+			"linux/amd64",
+			"--build-arg",
+			`MINSYNC_VERSION=${MINSYNC_VERSION}`,
+			"-f",
+			"scripts/ci/qa.Dockerfile",
+			"-t",
+			"autorag-qa-linux",
+			"scripts/ci",
+		]);
+	});
+
+	it("honors explicit MINSYNC_VERSION, MINSYNC_SHA256, and QA_PLATFORM overrides", () => {
+		setEnv({
+			QA_IMAGE: "custom-qa",
+			QA_PLATFORM: "linux/arm64",
+			QA_DOCKERFILE: "scripts/ci/qa.Dockerfile",
+			MINSYNC_VERSION: "0.9.0",
+			MINSYNC_SHA256: "a".repeat(64),
+		});
+		expect(buildImageArgs()).toEqual([
+			"build",
+			"--platform",
+			"linux/arm64",
+			"--build-arg",
+			"MINSYNC_VERSION=0.9.0",
+			"--build-arg",
+			`MINSYNC_SHA256=${"a".repeat(64)}`,
+			"-f",
+			"scripts/ci/qa.Dockerfile",
+			"-t",
+			"custom-qa",
+			"scripts/ci",
+		]);
+	});
+
+	it("keeps qa.Dockerfile free of hardcoded MinSync version or sha256 defaults", () => {
+		const dockerfile = readFileSync(new URL("../../scripts/ci/qa.Dockerfile", import.meta.url), "utf8");
+		expect(dockerfile).toMatch(/^ARG MINSYNC_VERSION$/mu);
+		expect(dockerfile).not.toMatch(/^ARG MINSYNC_VERSION=\S+/mu);
+		expect(dockerfile).not.toMatch(/^ARG MINSYNC_SHA256=[a-f0-9]{64}/mu);
 	});
 });
