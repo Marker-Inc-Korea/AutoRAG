@@ -133,6 +133,7 @@ export interface LightFindClientOptions extends LightFindOptions {
 	readonly pollIntervalMs?: number;
 	readonly walkMaxVisited?: number;
 	readonly walkDeadlineMs?: number;
+	readonly parentPid?: number | false;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -512,15 +513,20 @@ export function buildLightFindRefreshArgs(
 export function buildLightFindWatchArgs(
 	dbPath: string,
 	socketPath: string,
-	options?: { readonly excludeFromFile?: string },
+	options?: { readonly excludeFromFile?: string; readonly parentPid?: number },
 ): string[] {
 	const args = ["watch", "--db", dbPath, "--socket", socketPath];
 	if (options?.excludeFromFile !== undefined) {
 		args.push("--exclude-from", options.excludeFromFile);
 	}
+	if (options?.parentPid !== undefined && Number.isInteger(options.parentPid) && options.parentPid > 0) {
+		args.push("--parent-pid", String(options.parentPid));
+	}
 	args.push("--quiet");
 	return args;
 }
+
+const watchParentPidSupportCache = new Map<string, boolean>();
 
 function excludeArgsExceedBudget(
 	dbPath: string,
@@ -771,6 +777,7 @@ export class LightFindClient {
 	private readonly watchExcludesPath: string;
 	private binary: Promise<{ readonly ok: true; readonly path: string } | LightFindFailure> | undefined;
 	private idfSubcommandSupported: boolean | undefined;
+	private watchParentPidSupported: boolean | undefined;
 	private readonly queue = new SharedExclusiveQueue();
 
 	constructor(options: LightFindClientOptions) {
@@ -1222,6 +1229,28 @@ export class LightFindClient {
 		return this.watchExcludesPath;
 	}
 
+	private async resolveWatchParentPid(binaryPath: string): Promise<number | undefined> {
+		if (this.options.parentPid === false) return undefined;
+		if (typeof this.options.parentPid === "number") {
+			return Number.isInteger(this.options.parentPid) && this.options.parentPid > 0
+				? this.options.parentPid
+				: undefined;
+		}
+		if (this.watchParentPidSupported === undefined) {
+			const useSharedCache = this.options.run === undefined;
+			const cached = useSharedCache ? watchParentPidSupportCache.get(binaryPath) : undefined;
+			if (cached !== undefined) {
+				this.watchParentPidSupported = cached;
+			} else {
+				const probe = await this.run(binaryPath, ["watch", "--help"], this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+				const supported = probe.code === 0 && /--parent-pid\b/u.test(`${probe.stdout}\n${probe.stderr}`);
+				this.watchParentPidSupported = supported;
+				if (useSharedCache) watchParentPidSupportCache.set(binaryPath, supported);
+			}
+		}
+		return this.watchParentPidSupported ? process.pid : undefined;
+	}
+
 	private async ensureWatch(binaryPath: string, excludeFromFile?: string): Promise<boolean> {
 		const pollMs = this.options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
 		const tracked = this.readWatchPid();
@@ -1233,11 +1262,11 @@ export class LightFindClient {
 		}
 		if (await this.serving(binaryPath)) return true;
 		rmSync(this.socketPath(), { force: true });
-		const watchArgs = buildLightFindWatchArgs(
-			this.dbPath,
-			this.socketPath(),
-			excludeFromFile !== undefined ? { excludeFromFile } : undefined,
-		);
+		const parentPid = await this.resolveWatchParentPid(binaryPath);
+		const watchArgs = buildLightFindWatchArgs(this.dbPath, this.socketPath(), {
+			...(excludeFromFile !== undefined ? { excludeFromFile } : {}),
+			...(parentPid !== undefined ? { parentPid } : {}),
+		});
 		const pid = this.launch(binaryPath, watchArgs);
 		if (pid === undefined) return false;
 		writeFileSync(this.pidPath, String(pid));

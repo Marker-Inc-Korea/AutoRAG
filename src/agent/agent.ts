@@ -2381,9 +2381,10 @@ export class AutoRAGAgent {
 		sessionId: string,
 		question: string,
 		details: AutoRAGResultsDetails,
+		options?: { readonly deferSave?: boolean },
 	): Promise<SearchDocumentDiagnostic | undefined> {
 		const pending = await this.judgeEvidenceForMemory(sessionId, question, details);
-		return pending === undefined ? undefined : this.commitJudgedEvidence(pending);
+		return pending === undefined ? undefined : this.commitJudgedEvidence(pending, options);
 	}
 
 	private async judgeEvidenceForMemory(
@@ -2435,14 +2436,16 @@ export class AutoRAGAgent {
 		return { judgment, units };
 	}
 
-	private commitJudgedEvidence(pending: PendingEvidenceJudgment): SearchDocumentDiagnostic {
+	private commitJudgedEvidence(
+		pending: PendingEvidenceJudgment,
+		options?: { readonly deferSave?: boolean },
+	): SearchDocumentDiagnostic {
 		const { judgment, units } = pending;
 		if (judgment.fallbackReason !== undefined) this.rankingRun?.supported(undefined);
 		else {
 			const support = new Map<string, number>();
 			for (const unit of units) {
 				const probability = judgment.probabilities[unit.id];
-				// One chunk can back several results; its label is the best support Jev gave it.
 				if (probability !== undefined)
 					support.set(unit.chunkKey, Math.max(support.get(unit.chunkKey) ?? 0, probability));
 			}
@@ -2470,7 +2473,7 @@ export class AutoRAGAgent {
 				.filter((unit) => keptIds.has(unit.id))
 				.map((unit) => ({ ...unit.record, probability: judgment.probabilities[unit.id] ?? 0, createdAt: now })),
 		);
-		this.memory.save();
+		if (options?.deferSave !== true) this.memory.save();
 		return diagnostic;
 	}
 
@@ -3613,13 +3616,17 @@ export class AutoRAGAgent {
 				captured,
 				this.memory,
 				componentDiagnostics,
-				{ isolateMemory: isolatedRun },
+				{ isolateMemory: isolatedRun, deferSave: !isolatedRun },
 			);
-			// A config or organize report, or an extra turn that cited no evidence,
-			// is not retrieved evidence.
 			let memoryDiagnostic: SearchDocumentDiagnostic | undefined;
 			if (!isolatedRun) {
-				memoryDiagnostic = await this.recordJudgedEvidence(sessionId, trimmedQuery, captured);
+				try {
+					memoryDiagnostic = await this.recordJudgedEvidence(sessionId, trimmedQuery, captured, {
+						deferSave: true,
+					});
+				} finally {
+					this.memory.save();
+				}
 			}
 			const rankingDiagnostic = isolatedRun ? undefined : await this.persistRankingRun(captured);
 			const extraDiagnostics = [memoryDiagnostic, rankingDiagnostic].filter(

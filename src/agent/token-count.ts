@@ -20,7 +20,26 @@ const CACHE_MIN_CHARS = 2_000;
 const CACHE_ENTRIES = 64;
 const cache = new Map<string, number>();
 
+export function isTokenizerLoaded(): boolean {
+	return cachedCountTokens !== undefined;
+}
+
+export function estimateTextTokensUpperBound(text: string): number {
+	if (text.length === 0) return 0;
+	return Math.max(Math.ceil(text.length / 4), Buffer.byteLength(text, "utf8"));
+}
+
+export function tokensBeyondCharGuessUpperBound(parts: readonly string[]): number {
+	let excess = 0;
+	for (const part of parts) {
+		if (part.length === 0) continue;
+		excess += Math.max(0, Buffer.byteLength(part, "utf8") - Math.ceil(part.length / 4));
+	}
+	return excess;
+}
+
 export function estimateTextTokens(text: string): number {
+	if (text.length === 0) return 0;
 	return Math.max(Math.ceil(text.length / 4), countText(text));
 }
 

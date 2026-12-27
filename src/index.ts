@@ -100,6 +100,13 @@ export {
 	type WombatToolHost,
 } from "./agent/index.ts";
 export {
+	closeSharedMcpPool,
+	createPooledMcpTransportFactory,
+	getSharedMcpPool,
+	type PooledMcpTransportOptions,
+	SharedStdioMcpPool,
+} from "./agent/mcp-pool.ts";
+export {
 	createInspectRuntimeStateTool,
 	INSPECT_RUNTIME_STATE_TOOL_NAME,
 	type InspectRuntimeStateDetails,

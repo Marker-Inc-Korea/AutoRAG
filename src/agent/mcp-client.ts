@@ -8,6 +8,7 @@ import {
 	type McpServerConfig,
 } from "@earendil-works/pi-coding-agent";
 import { z } from "zod";
+import { createPooledMcpTransportFactory, type PooledMcpTransportOptions } from "./mcp-pool.ts";
 
 export const MCP_SERVERS_SECTION = "mcp_servers";
 
@@ -30,7 +31,14 @@ export interface AutoRAGMcpClient {
 	readonly toolNames: readonly string[];
 }
 
-export function createAutoRAGMcpClient(agentDir: string): AutoRAGMcpClient | undefined {
+export interface AutoRAGMcpClientOptions extends PooledMcpTransportOptions {
+	readonly poolStdio?: boolean;
+}
+
+export function createAutoRAGMcpClient(
+	agentDir: string,
+	options: AutoRAGMcpClientOptions = {},
+): AutoRAGMcpClient | undefined {
 	const path = join(agentDir, "mcp.json");
 	if (!existsSync(path)) return undefined;
 	const errors: string[] = [];
@@ -43,6 +51,9 @@ export function createAutoRAGMcpClient(agentDir: string): AutoRAGMcpClient | und
 	}
 	if (servers.length === 0 && errors.length === 0) return undefined;
 
+	const hasStdio = servers.some(([, config]) => typeof config.command === "string");
+	const usePooledStdio = options.poolStdio !== false && hasStdio;
+
 	const register: ExtensionFactory = (pi) => {
 		for (const [name, config] of servers) {
 			try {
@@ -53,7 +64,10 @@ export function createAutoRAGMcpClient(agentDir: string): AutoRAGMcpClient | und
 			}
 		}
 	};
-	const mcp = createMcpExtension({ loadConfig: () => ({ servers: [], errors }) });
+	const mcp = createMcpExtension({
+		loadConfig: () => ({ servers: [], errors }),
+		...(usePooledStdio ? { createTransport: createPooledMcpTransportFactory(options) } : {}),
+	});
 	return {
 		extensionFactories: [register, mcp, createCodemodeExtension(), createToolSearchExtension()],
 		toolNames: MCP_TOOL_NAMES,

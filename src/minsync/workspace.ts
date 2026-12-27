@@ -13,11 +13,12 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { lstat, readdir, readFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { normalizeVirtualPath } from "../filesystem/source-paths.ts";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
-import { loadMirrorIndex } from "../mirror/index-store.ts";
-import { parsedVisualOutputPath } from "../mirror/paths.ts";
+import { loadMirrorIndex, loadMirrorIndexAsync, type ParsedMirrorIndex } from "../mirror/index-store.ts";
+import { PARSED_VISUAL_SUBDIR, parsedMirrorRoot, parsedVisualOutputPath } from "../mirror/paths.ts";
 import { isStandaloneImagePath } from "../parser/image-metadata.ts";
 import { isStandaloneMediaPath } from "../parser/media-metadata.ts";
 import {
@@ -209,6 +210,7 @@ export function syncMinSyncWorkspace(
 
 	removeUnexpectedStagedFiles(filesRoot, desiredPaths);
 	saveStagingState(workspacePath, { version: 1, entries: currentState });
+	invalidateMinSyncPathMapCache(root);
 
 	return { workspacePath, entries: stagedEntries, excluded, stagingFailed };
 }
@@ -395,13 +397,166 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
 }
 
-export function buildMinSyncPathMap(
+interface CachedMinSyncPathMap {
+	readonly rootKey: string;
+	readonly stamp: string;
+	readonly map: ReadonlyMap<string, MinSyncWorkspaceEntry>;
+}
+
+const MAX_PATH_MAP_CACHE_ENTRIES = 16;
+const minSyncPathMapCache = new Map<string, CachedMinSyncPathMap>();
+
+export function invalidateMinSyncPathMapCache(root?: string): void {
+	if (root === undefined) {
+		minSyncPathMapCache.clear();
+		return;
+	}
+	const rootKey = resolve(root);
+	for (const [key, entry] of minSyncPathMapCache) {
+		if (entry.rootKey === rootKey) minSyncPathMapCache.delete(key);
+	}
+}
+
+function cachePathMapEntry(key: string, entry: CachedMinSyncPathMap): void {
+	minSyncPathMapCache.delete(key);
+	minSyncPathMapCache.set(key, entry);
+	while (minSyncPathMapCache.size > MAX_PATH_MAP_CACHE_ENTRIES) {
+		const oldest = minSyncPathMapCache.keys().next().value;
+		if (oldest === undefined) break;
+		minSyncPathMapCache.delete(oldest);
+	}
+}
+
+function pathMapCacheKey(
 	root: string,
 	workspacePath: string,
 	minSyncBinaryPath?: string,
+): {
+	readonly rootKey: string;
+	readonly key: string;
+} {
+	const rootKey = resolve(root);
+	return { rootKey, key: `${rootKey}\0${resolve(workspacePath)}\0${minSyncBinaryPath ?? ""}` };
+}
+
+function readDirectoryNamesSync(directory: string): readonly string[] | undefined {
+	try {
+		return readdirSync(directory).sort();
+	} catch {
+		return undefined;
+	}
+}
+
+async function readDirectoryNamesAsync(directory: string): Promise<readonly string[] | undefined> {
+	try {
+		return (await readdir(directory)).sort();
+	} catch {
+		return undefined;
+	}
+}
+
+function computePathMapStampSync(
+	root: string,
+	workspacePath: string,
+): {
+	readonly stamp: string;
+	readonly visualNames: ReadonlySet<string>;
+	readonly workspaceFilesExist: boolean;
+} {
+	const stageDir = join(parsedMirrorRoot(root), "stage");
+	const stageStat = lstatSync(stageDir, { throwIfNoEntry: false });
+	const stageParts: string[] = [];
+	if (stageStat?.isDirectory()) {
+		stageParts.push(`d:${stageStat.mtimeMs}`);
+		for (const name of readDirectoryNamesSync(stageDir) ?? []) {
+			const childStat = lstatSync(join(stageDir, name), { throwIfNoEntry: false });
+			stageParts.push(childStat ? `${name}:${childStat.size}:${childStat.mtimeMs}` : `${name}:x`);
+		}
+	} else {
+		stageParts.push("missing");
+	}
+	const visualDir = join(parsedMirrorRoot(root), PARSED_VISUAL_SUBDIR);
+	const visualStat = lstatSync(visualDir, { throwIfNoEntry: false });
+	const visualEntries = visualStat?.isDirectory() ? (readDirectoryNamesSync(visualDir) ?? []) : [];
+	const visualStamp = visualStat?.isDirectory() ? `${visualStat.mtimeMs}:${visualEntries.length}` : "missing";
+	const stateStat = lstatSync(stagingStatePath(workspacePath), { throwIfNoEntry: false });
+	const stateStamp = stateStat?.isFile() ? `${stateStat.size}:${stateStat.mtimeMs}` : "missing";
+	const filesStat = lstatSync(join(workspacePath, "files"), { throwIfNoEntry: false });
+	const filesStamp = filesStat?.isDirectory() ? `${filesStat.mtimeMs}` : "missing";
+	return {
+		stamp: `${stageParts.join(",")}|${visualStamp}|${stateStamp}|${filesStamp}`,
+		visualNames: new Set(visualEntries),
+		workspaceFilesExist: filesStat?.isDirectory() === true,
+	};
+}
+
+async function computePathMapStampAsync(
+	root: string,
+	workspacePath: string,
+): Promise<{
+	readonly stamp: string;
+	readonly visualNames: ReadonlySet<string>;
+	readonly workspaceFilesExist: boolean;
+}> {
+	const stageDir = join(parsedMirrorRoot(root), "stage");
+	const [stageStat, visualStat, stateStat, filesStat] = await Promise.all([
+		lstat(stageDir).catch(() => undefined),
+		lstat(join(parsedMirrorRoot(root), PARSED_VISUAL_SUBDIR)).catch(() => undefined),
+		lstat(stagingStatePath(workspacePath)).catch(() => undefined),
+		lstat(join(workspacePath, "files")).catch(() => undefined),
+	]);
+	const stageParts: string[] = [];
+	if (stageStat?.isDirectory()) {
+		stageParts.push(`d:${stageStat.mtimeMs}`);
+		const stageNames = (await readDirectoryNamesAsync(stageDir)) ?? [];
+		const childStats = await Promise.all(
+			stageNames.map((name) => lstat(join(stageDir, name)).catch(() => undefined)),
+		);
+		for (let i = 0; i < stageNames.length; i += 1) {
+			const childStat = childStats[i];
+			stageParts.push(childStat ? `${stageNames[i]}:${childStat.size}:${childStat.mtimeMs}` : `${stageNames[i]}:x`);
+		}
+	} else {
+		stageParts.push("missing");
+	}
+	const visualDir = join(parsedMirrorRoot(root), PARSED_VISUAL_SUBDIR);
+	const visualEntries = visualStat?.isDirectory() ? ((await readDirectoryNamesAsync(visualDir)) ?? []) : [];
+	const visualStamp = visualStat?.isDirectory() ? `${visualStat.mtimeMs}:${visualEntries.length}` : "missing";
+	const stateStamp = stateStat?.isFile() ? `${stateStat.size}:${stateStat.mtimeMs}` : "missing";
+	const filesStamp = filesStat?.isDirectory() ? `${filesStat.mtimeMs}` : "missing";
+	return {
+		stamp: `${stageParts.join(",")}|${visualStamp}|${stateStamp}|${filesStamp}`,
+		visualNames: new Set(visualEntries),
+		workspaceFilesExist: filesStat?.isDirectory() === true,
+	};
+}
+
+async function loadStagingStateAsync(workspacePath: string): Promise<MinSyncStagingState | undefined> {
+	try {
+		const parsed: unknown = JSON.parse(await readFile(stagingStatePath(workspacePath), "utf8"));
+		return isMinSyncStagingState(parsed) ? parsed : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function populateMinSyncPathMap(
+	root: string,
+	workspacePath: string,
+	index: ParsedMirrorIndex,
+	visualNames: ReadonlySet<string>,
+	workspaceFilesExist: boolean,
+	stagingState: MinSyncStagingState | undefined,
 ): ReadonlyMap<string, MinSyncWorkspaceEntry> {
-	const index = loadMirrorIndex(root, { minSyncBinaryPath });
 	const byPath = new Map<string, MinSyncWorkspaceEntry>();
+	const stagedVisualVirtualPaths =
+		stagingState === undefined
+			? undefined
+			: new Set(
+					Object.entries(stagingState.entries)
+						.filter(([, entry]) => entry.visualOutputPath !== undefined)
+						.map(([virtualPath]) => virtualPath),
+				);
 	for (const entry of Object.values(index.entries)) {
 		const minSyncPath = minSyncDocumentPath(workspacePath, entry.virtualPath);
 		const mapped: MinSyncWorkspaceEntry = {
@@ -419,7 +574,13 @@ export function buildMinSyncPathMap(
 
 		const visualOutputPath = parsedVisualOutputPath(root, entry.virtualPath);
 		const visualMinSyncPath = minSyncVisualDocumentPath(workspacePath, entry.virtualPath);
-		if (existsSync(visualOutputPath) || existsSync(visualMinSyncPath)) {
+		const hasParsedVisual = visualNames.has(basename(visualOutputPath));
+		const hasStagedVisual =
+			hasParsedVisual ||
+			(stagedVisualVirtualPaths !== undefined
+				? stagedVisualVirtualPaths.has(entry.virtualPath)
+				: workspaceFilesExist && existsSync(visualMinSyncPath));
+		if (hasStagedVisual) {
 			const mappedVisual: MinSyncWorkspaceEntry = {
 				virtualPath: entry.virtualPath,
 				sourcePath: entry.sourcePath,
@@ -448,6 +609,60 @@ export function buildMinSyncPathMap(
 		}
 	}
 	return byPath;
+}
+
+export function buildMinSyncPathMap(
+	root: string,
+	workspacePath: string,
+	minSyncBinaryPath?: string,
+): ReadonlyMap<string, MinSyncWorkspaceEntry> {
+	const { rootKey, key } = pathMapCacheKey(root, workspacePath, minSyncBinaryPath);
+	const stampInfo = computePathMapStampSync(root, workspacePath);
+	const cached = minSyncPathMapCache.get(key);
+	if (cached !== undefined && cached.stamp === stampInfo.stamp) {
+		cachePathMapEntry(key, cached);
+		return cached.map;
+	}
+	const index = loadMirrorIndex(root, { minSyncBinaryPath });
+	const stagingState = loadStagingState(workspacePath);
+	const map = populateMinSyncPathMap(
+		root,
+		workspacePath,
+		index,
+		stampInfo.visualNames,
+		stampInfo.workspaceFilesExist,
+		stagingState,
+	);
+	cachePathMapEntry(key, { rootKey, stamp: stampInfo.stamp, map });
+	return map;
+}
+
+export async function buildMinSyncPathMapAsync(
+	root: string,
+	workspacePath: string,
+	minSyncBinaryPath?: string,
+): Promise<ReadonlyMap<string, MinSyncWorkspaceEntry>> {
+	const { rootKey, key } = pathMapCacheKey(root, workspacePath, minSyncBinaryPath);
+	const stampInfo = await computePathMapStampAsync(root, workspacePath);
+	const cached = minSyncPathMapCache.get(key);
+	if (cached !== undefined && cached.stamp === stampInfo.stamp) {
+		cachePathMapEntry(key, cached);
+		return cached.map;
+	}
+	const [index, stagingState] = await Promise.all([
+		loadMirrorIndexAsync(root, { minSyncBinaryPath }),
+		loadStagingStateAsync(workspacePath),
+	]);
+	const map = populateMinSyncPathMap(
+		root,
+		workspacePath,
+		index,
+		stampInfo.visualNames,
+		stampInfo.workspaceFilesExist,
+		stagingState,
+	);
+	cachePathMapEntry(key, { rootKey, stamp: stampInfo.stamp, map });
+	return map;
 }
 
 function legacyParsedVirtualPath(root: string, virtualPath: string): string {

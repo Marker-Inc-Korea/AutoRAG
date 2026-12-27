@@ -9,18 +9,23 @@ import {
 } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 
-const lastEstimates = new Map<string, number>();
+const lastEstimates = new Map<string, number | (() => number)>();
 const ceilings = new Map<string, number>();
 const modelKey = (model: Pick<Model<Api>, "provider" | "id">): string => `${model.provider}/${model.id}`;
 
-export function recordRequestEstimate(model: Pick<Model<Api>, "provider" | "id">, estimatedTokens: number): void {
+export function recordRequestEstimate(
+	model: Pick<Model<Api>, "provider" | "id">,
+	estimatedTokens: number | (() => number),
+): void {
 	lastEstimates.set(modelKey(model), estimatedTokens);
 }
 
 export function noteContextOverflow(model: Pick<Model<Api>, "provider" | "id">): void {
 	const key = modelKey(model);
-	const failed = lastEstimates.get(key);
-	if (failed === undefined) return;
+	const raw = lastEstimates.get(key);
+	if (raw === undefined) return;
+	const failed = typeof raw === "function" ? raw() : raw;
+	lastEstimates.set(key, failed);
 	ceilings.set(key, Math.min(Math.floor(failed / 2), ceilings.get(key) ?? Number.POSITIVE_INFINITY));
 }
 
