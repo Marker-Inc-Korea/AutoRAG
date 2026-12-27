@@ -68,7 +68,12 @@ import {
 	DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
 	LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
 } from "../parser/audio-transcribe.ts";
-import { configureSecretRedaction, type SecretRedactionSettings } from "../privacy/index.ts";
+import {
+	configureSecretRedaction,
+	PII_REDACTION_MODES,
+	type PiiRedactionMode,
+	type SecretRedactionSettings,
+} from "../privacy/index.ts";
 import {
 	OPENROUTER_PROVIDER_ID,
 	refreshOpenRouterCatalog,
@@ -1210,13 +1215,21 @@ export function normalizePrivacyConfig(raw: unknown): PrivacyCliConfig {
 		throw new ConfigError("Config field 'privacy' must be an object");
 	}
 	const record = raw as Record<string, unknown>;
-	const out: { redact?: boolean; redactMcp?: boolean } = {};
+	const out: { redact?: boolean; redactMcp?: boolean; piiMode?: PiiRedactionMode } = {};
 	for (const [key, value] of Object.entries(record)) {
-		if (key !== "redact" && key !== "redactMcp") {
-			throw new ConfigError(`privacy.${key} is not a recognized field`);
+		if (key === "redact" || key === "redactMcp") {
+			if (typeof value !== "boolean") throw new ConfigError(`privacy.${key} must be true or false`);
+			out[key] = value;
+			continue;
 		}
-		if (typeof value !== "boolean") throw new ConfigError(`privacy.${key} must be true or false`);
-		out[key] = value;
+		if (key === "piiMode") {
+			if (typeof value !== "string" || !PII_REDACTION_MODES.includes(value as PiiRedactionMode)) {
+				throw new ConfigError(`privacy.piiMode must be one of ${PII_REDACTION_MODES.join(", ")}`);
+			}
+			out.piiMode = value as PiiRedactionMode;
+			continue;
+		}
+		throw new ConfigError(`privacy.${key} is not a recognized field`);
 	}
 	return out;
 }

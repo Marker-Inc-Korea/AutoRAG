@@ -171,6 +171,29 @@ describe("outbound gateway", () => {
 		expect(JSON.parse(open.body).diagnostics[0].message).toBe(PII);
 	});
 
+	it("applies per-token Presidio anonymizer operators on outbound responses", async () => {
+		const handle = createOutboundGateway({
+			lite: fakeLite(),
+			mcpHandler,
+			tokens: [
+				{
+					id: "masked",
+					label: "masked agent",
+					token: "token-masked",
+					redactOptions: {
+						operators: {
+							KR_PHONE: { type: "mask", maskingChar: "*", keepSuffix: 4 },
+						},
+					},
+				},
+			],
+		});
+		const response = await handle(call("token-masked", "POST", "/api/read", { path: "contact.txt" }));
+		expect(response.status).toBe(200);
+		expect(JSON.parse(response.body).text).toBe("Reach [EMAIL] or *********5678\n");
+		expect(response.headers["x-dazzi-pii-redacted-count"]).toBe("2");
+	});
+
 	describe("calls the relay vouches for with an OAuth grant", () => {
 		const principal = { kind: "oauth-grant" as const, grantId: "g_1", clientId: "dzc_1", clientName: "Claude" };
 		const mcpCall = (extra: Partial<TunnelHttpRequest> = {}) => ({

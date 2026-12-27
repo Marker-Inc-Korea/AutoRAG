@@ -5,10 +5,21 @@ import { luhnValid } from "../../src/relay/pii-rules.ts";
 describe("pii redactor", () => {
 	it("redacts Korean identifiers", () => {
 		const input =
-			"주민번호 900101-1234567, 전화 010-1234-5678 / 02-123-4567, 사업자 123-45-67890, 서울특별시 강남구 테헤란로 123 5층";
+			"주민번호 900101-1234567, 외국인등록번호 900101-5234561, 전화 010-1234-5678 / 02-123-4567, 사업자 220-81-62517, 운전면허번호 11-22-123456-78, 여권번호 M123A4567, 서울특별시 강남구 테헤란로 123 5층";
 		const { text, counts } = redactText(input, { languages: ["ko"] });
-		expect(text).toBe("주민번호 [KR_RRN], 전화 [KR_PHONE] / [KR_PHONE], 사업자 [KR_BRN], [KR_ADDRESS]");
-		expect(counts).toMatchObject({ KR_RRN: 1, KR_PHONE: 2, KR_BRN: 1, KR_ADDRESS: 1 });
+		expect(text).toBe(
+			"주민번호 [KR_RRN], 외국인등록번호 [KR_FRN], 전화 [KR_PHONE] / [KR_PHONE], 사업자 [KR_BRN], 운전면허번호 [KR_DRIVER_LICENSE], 여권번호 [KR_PASSPORT], [KR_ADDRESS]",
+		);
+		expect(counts).toMatchObject({
+			KR_RRN: 1,
+			KR_FRN: 1,
+			KR_PHONE: 2,
+			KR_BRN: 1,
+			KR_DRIVER_LICENSE: 1,
+			KR_PASSPORT: 1,
+			KR_ADDRESS: 1,
+		});
+		expect(redactText("가짜 사업자 123-45-67890", { languages: ["ko"] }).text).toBe("가짜 사업자 123-45-67890");
 		expect(redactText("경기도 성남시 분당구 정자동 12-3번지").text).toBe("[KR_ADDRESS]");
 	});
 
