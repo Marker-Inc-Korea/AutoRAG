@@ -113,9 +113,9 @@ function createSlackMrkdwnFormatter(db: DatabaseSync): (text: string) => string 
 					return cleanLabel;
 				},
 			)
-			.replaceAll("&amp;", "&")
-			.replaceAll("&lt;", "<")
-			.replaceAll("&gt;", ">");
+			.replace(/&(amp|lt|gt);/gu, (_match, entity: string) =>
+				entity === "amp" ? "&" : entity === "lt" ? "<" : ">",
+			);
 }
 
 function detectKakaoOwnerSenderId(db: DatabaseSync, accountHash: string | null): string | null {
