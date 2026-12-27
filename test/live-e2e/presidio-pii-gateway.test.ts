@@ -163,7 +163,7 @@ describe.skipIf(!LIVE)("Presidio PII engine live e2e over CLI, AutoRAGLite, and 
 		expect(mcpRes.body).toContain("123-45-67890");
 	});
 
-	it("enforces three-tier privacy.piiMode across parsed mirror indexing and remote gateway live", async () => {
+	it("enforces three-tier privacy.piiMode dynamically on outbound boundaries while keeping local parsed mirrors intact", async () => {
 		const root = makeTempDir("autorag-pii-3tier-e2e-");
 		const home = join(root, ".autorag-home");
 		const configPath = join(home, "config.json");
@@ -173,7 +173,8 @@ describe.skipIf(!LIVE)("Presidio PII engine live e2e over CLI, AutoRAGLite, and 
 
 		const doc =
 			"성명: 홍길동\n주민등록번호: 900101-1234568\n입금계좌: 우리은행 1002-123-456789\n이메일: kim@corp.kr\n";
-		writeFileSync(join(docsDir, "profile.txt"), doc, "utf8");
+		const profilePath = join(docsDir, "profile.txt");
+		writeFileSync(profilePath, doc, "utf8");
 
 		const baseEnv: NodeJS.ProcessEnv = { ...process.env, AUTORAG_HOME: home, AUTORAG_CONFIG: configPath };
 		delete baseEnv.OPENAI_API_KEY;
@@ -189,18 +190,55 @@ describe.skipIf(!LIVE)("Presidio PII engine live e2e over CLI, AutoRAGLite, and 
 		);
 		expect(entry).toBeDefined();
 		const mirrorFile = entry!.outputPath;
-		const rawMirror = readFileSync(mirrorFile, "utf8");
-		expect(rawMirror).toContain("홍길동");
-		expect(rawMirror).toContain("900101-1234568");
+		expect(readFileSync(mirrorFile, "utf8")).toContain("홍길동");
 
 		const allEnv: NodeJS.ProcessEnv = { ...baseEnv, AUTORAG_PII_MODE: "all" };
-		runCli(["refresh", "--method", "parsed", "--json"], allEnv, root);
-		const maskedMirror = readFileSync(mirrorFile, "utf8");
-		expect(maskedMirror).toContain("[KR_PERSON]");
-		expect(maskedMirror).toContain("[KR_RRN]");
-		expect(maskedMirror).toContain("[BANK_ACCOUNT]");
-		expect(maskedMirror).toContain("[EMAIL]");
-		expect(maskedMirror).not.toContain("홍길동");
-		expect(maskedMirror).not.toContain("900101-1234568");
+		const secondRefresh = JSON.parse(runCli(["refresh", "--method", "parsed", "--json"], allEnv, root)) as {
+			parsed?: { written?: number };
+		};
+		expect(secondRefresh.parsed?.written ?? 0).toBe(0);
+		expect(readFileSync(mirrorFile, "utf8")).toContain("홍길동");
+		expect(readFileSync(mirrorFile, "utf8")).toContain("900101-1234568");
+
+		const prevPiiMode = process.env.AUTORAG_PII_MODE;
+		try {
+			const gateway = createOutboundGateway({
+				lite,
+				tokens: [{ id: "full", label: "local-mcp-passthrough", token: "tok-full", mode: "full-access" }],
+			});
+			const mcpCall = () =>
+				gateway({
+					method: "POST",
+					path: "/mcp",
+					headers: {
+						authorization: "Bearer tok-full",
+						"content-type": "application/json",
+						accept: "application/json, text/event-stream",
+					},
+					body: JSON.stringify({
+						jsonrpc: "2.0",
+						id: 1,
+						method: "tools/call",
+						params: { name: "autorag.read", arguments: { path: profilePath } },
+					}),
+				});
+
+			process.env.AUTORAG_PII_MODE = "remote";
+			const remoteRes = await mcpCall();
+			expect(remoteRes.body).toContain("홍길동");
+			expect(remoteRes.body).toContain("900101-1234568");
+
+			process.env.AUTORAG_PII_MODE = "all";
+			const allRes = await mcpCall();
+			expect(allRes.body).toContain("[KR_PERSON]");
+			expect(allRes.body).toContain("[KR_RRN]");
+			expect(allRes.body).toContain("[BANK_ACCOUNT]");
+			expect(allRes.body).toContain("[EMAIL]");
+			expect(allRes.body).not.toContain("홍길동");
+			expect(allRes.body).not.toContain("900101-1234568");
+		} finally {
+			if (prevPiiMode === undefined) delete process.env.AUTORAG_PII_MODE;
+			else process.env.AUTORAG_PII_MODE = prevPiiMode;
+		}
 	});
 });

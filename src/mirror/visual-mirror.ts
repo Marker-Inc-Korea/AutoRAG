@@ -11,14 +11,14 @@ import { joinPages, type PageMarkdownInput, type ParsedPages } from "../parser/p
 import { normalizeMarkdown } from "../parser/text.ts";
 import type { VisualExtractorKind, VisualPageExtractor } from "../parser/visual-extractor.ts";
 import type { VisualPageGate, VisualPageRoute } from "../parser/visual-gate.ts";
-import { redactTextForSurface } from "../privacy/index.ts";
+import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
 import { abortReason } from "../process/abort-reason.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { readPagesSidecar, writePagesSidecar } from "./pages-sidecar.ts";
 import { parsedVisualManifestPath, parsedVisualOutputPath } from "./paths.ts";
 
 function maskSecrets(text: string): string {
-	return redactTextForSurface(text, "local");
+	return secretRedactionEnabled() ? redactSecrets(text) : text;
 }
 
 const VISUAL_MANIFEST_VERSION = 1;
