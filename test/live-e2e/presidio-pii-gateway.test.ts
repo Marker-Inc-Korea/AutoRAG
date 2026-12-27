@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAutoRAGLite } from "../../src/core.ts";
+import { loadMirrorIndex } from "../../src/mirror/index.ts";
 import { createPiiVault } from "../../src/privacy/pii/index.ts";
 import { createOutboundGateway } from "../../src/relay/outbound-gateway.ts";
 
@@ -160,5 +161,46 @@ describe.skipIf(!LIVE)("Presidio PII engine live e2e over CLI, AutoRAGLite, and 
 		expect(mcpRes.body).not.toContain("220-81-62517");
 		expect(mcpRes.body).not.toContain("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa");
 		expect(mcpRes.body).toContain("123-45-67890");
+	});
+
+	it("enforces three-tier privacy.piiMode across parsed mirror indexing and remote gateway live", async () => {
+		const root = makeTempDir("autorag-pii-3tier-e2e-");
+		const home = join(root, ".autorag-home");
+		const configPath = join(home, "config.json");
+		const docsDir = join(root, "docs");
+		mkdirSync(home, { recursive: true });
+		mkdirSync(docsDir, { recursive: true });
+
+		const doc =
+			"성명: 홍길동\n주민등록번호: 900101-1234568\n입금계좌: 우리은행 1002-123-456789\n이메일: kim@corp.kr\n";
+		writeFileSync(join(docsDir, "profile.txt"), doc, "utf8");
+
+		const baseEnv: NodeJS.ProcessEnv = { ...process.env, AUTORAG_HOME: home, AUTORAG_CONFIG: configPath };
+		delete baseEnv.OPENAI_API_KEY;
+		delete baseEnv.AUTORAG_OPENAI_API_KEY;
+		delete baseEnv.AUTORAG_PII_MODE;
+
+		runCli(["init", "--search-paths", docsDir, "--force"], baseEnv, root);
+		runCli(["refresh", "--method", "parsed", "--json"], baseEnv, root);
+
+		const lite = createAutoRAGLite({ flags: { config: configPath }, env: baseEnv, cwd: root });
+		const entry = Object.values(loadMirrorIndex(lite.config.workspacePath).entries).find((item) =>
+			item.virtualPath.endsWith("profile.txt"),
+		);
+		expect(entry).toBeDefined();
+		const mirrorFile = entry!.outputPath;
+		const rawMirror = readFileSync(mirrorFile, "utf8");
+		expect(rawMirror).toContain("홍길동");
+		expect(rawMirror).toContain("900101-1234568");
+
+		const allEnv: NodeJS.ProcessEnv = { ...baseEnv, AUTORAG_PII_MODE: "all" };
+		runCli(["refresh", "--method", "parsed", "--json"], allEnv, root);
+		const maskedMirror = readFileSync(mirrorFile, "utf8");
+		expect(maskedMirror).toContain("[KR_PERSON]");
+		expect(maskedMirror).toContain("[KR_RRN]");
+		expect(maskedMirror).toContain("[BANK_ACCOUNT]");
+		expect(maskedMirror).toContain("[EMAIL]");
+		expect(maskedMirror).not.toContain("홍길동");
+		expect(maskedMirror).not.toContain("900101-1234568");
 	});
 });

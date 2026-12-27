@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import type { AutoRAGLite } from "../core.ts";
 import { createAutoRAGMcpServer } from "../mcp/server.ts";
+import { piiRedactionEnabled } from "../privacy/index.ts";
 import { handleApi } from "./gateway-api.ts";
 import {
 	type AsyncRedactOptions,
@@ -119,7 +120,8 @@ function finish(response: TunnelHttpResponse, principal: Principal, count: numbe
 }
 
 export function createOutboundGateway(options: OutboundGatewayOptions): HttpTunnelHandler {
-	const defaultMode = options.defaultMode ?? "pii-redacted";
+	const resolveDefaultMode = (): GatewayAccessMode =>
+		options.defaultMode ?? (piiRedactionEnabled(process.env, "remote") ? "pii-redacted" : "full-access");
 	const mcp: McpFetchHandler =
 		options.mcpHandler ??
 		createMcpHandler(() => createAutoRAGMcpServer(options.lite, { readOnly: true }), { legacy: "stateless" });
@@ -167,7 +169,7 @@ export function createOutboundGateway(options: OutboundGatewayOptions): HttpTunn
 		if (entry === undefined) {
 			return json(401, { ok: false, error: "unauthorized" }, { "www-authenticate": 'Bearer realm="autorag"' });
 		}
-		const mode = entry.mode ?? defaultMode;
+		const mode = entry.mode ?? resolveDefaultMode();
 		const principal: Principal = {
 			mode,
 			options: {

@@ -4,7 +4,7 @@ import type { ParsedPages } from "../parser/pages.ts";
 import type { ParserRegistry } from "../parser/registry.ts";
 import { normalizeMarkdown } from "../parser/text.ts";
 import type { OutlineEntry } from "../parser/types.ts";
-import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import { redactTextForSurface } from "../privacy/index.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { writePagesSidecar } from "./pages-sidecar.ts";
 import { DEFAULT_MAX_SOURCE_BYTES } from "./sync.ts";
@@ -122,10 +122,7 @@ export async function parseDocumentOnDemand(
 			}),
 			timeoutMs,
 		);
-		let markdown = normalizeMarkdown(parsed.markdown);
-		if (secretRedactionEnabled()) {
-			markdown = redactSecrets(markdown);
-		}
+		const markdown = redactTextForSurface(normalizeMarkdown(parsed.markdown), "local");
 		if (markdown.trim().length === 0) {
 			return {
 				ok: false,
