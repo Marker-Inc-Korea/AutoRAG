@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { deriveResultsFromAnswer } from "../../src/agent/answer-citations.ts";
+import { citedChunks, deriveResultsFromAnswer } from "../../src/agent/answer-citations.ts";
 import { CitationNumbers } from "../../src/agent/citation-numbers.ts";
 import { answerMarkers } from "../../src/agent/citations.ts";
-import { EvidenceLedger } from "../../src/agent/evidence-ledger.ts";
+import { createLocalFileCitationGuard, EvidenceLedger } from "../../src/agent/evidence-ledger.ts";
 
 const allowLocal = () => ({ allowLocalFiles: true, numbers: new CitationNumbers() });
 const denyLocal = () => ({ allowLocalFiles: false, numbers: new CitationNumbers() });
@@ -404,5 +404,84 @@ describe("structured evidence location (#1692)", () => {
 		expect(details.mapping[0]?.number).toBe(1);
 		expect(details.results[0]?.evidence).toHaveLength(2);
 		expect(details.mapping[0]?.source).toBe(nfdPath);
+	});
+
+	it("blocks local-file citation fallback for files outside search roots, excluded paths, and escaping symlinks", () => {
+		const allowedRoot = join(root, "docs");
+		const excludedDir = join(allowedRoot, "private");
+		const outsideDir = join(root, "outside");
+		mkdirSync(excludedDir, { recursive: true });
+		mkdirSync(outsideDir, { recursive: true });
+
+		const allowedFile = join(allowedRoot, "public.txt");
+		const excludedFile = join(excludedDir, "secret.txt");
+		const globExcludedFile = join(allowedRoot, "api.key");
+		const outsideFile = join(outsideDir, "credentials.txt");
+		const symlinkOutside = join(allowedRoot, "escape.txt");
+		const symlinkExcluded = join(allowedRoot, "alias-secret.txt");
+
+		writeFileSync(allowedFile, "public knowledge");
+		writeFileSync(excludedFile, "PRIVATE_EXCLUDED_TOKEN");
+		writeFileSync(globExcludedFile, "GLOB_EXCLUDED_KEY");
+		writeFileSync(outsideFile, "OUTSIDE_ROOT_SECRET");
+		symlinkSync(outsideFile, symlinkOutside);
+		symlinkSync(excludedFile, symlinkExcluded);
+
+		const isAllowedLocalFile = createLocalFileCitationGuard([allowedRoot], [excludedDir, "**/*.key"]);
+		const options = { allowLocalFiles: true, isAllowedLocalFile, numbers: new CitationNumbers() };
+
+		const ledger = new EvidenceLedger();
+		expect(ledger.lookup(allowedFile, options)).toHaveLength(1);
+		expect(ledger.lookup(excludedFile, options)).toEqual([]);
+		expect(ledger.lookup(globExcludedFile, options)).toEqual([]);
+		expect(ledger.lookup(outsideFile, options)).toEqual([]);
+		expect(ledger.lookup(symlinkOutside, options)).toEqual([]);
+		expect(ledger.lookup(symlinkExcluded, options)).toEqual([]);
+
+		expect(citedChunks(`Look at [file:${outsideFile}] and [file:${excludedFile}].`, ledger, options)).toEqual([]);
+
+		const leaked = deriveResultsFromAnswer(
+			`Outside [file:${outsideFile}], excluded [file:${excludedFile}], glob [file:${globExcludedFile}], escape [file:${symlinkOutside}], alias [file:${symlinkExcluded}].`,
+			ledger,
+			options,
+		);
+		expect(leaked.details.results).toEqual([]);
+		expect(leaked.details.mapping).toEqual([]);
+		expect(JSON.stringify(leaked.details)).not.toContain("OUTSIDE_ROOT_SECRET");
+		expect(JSON.stringify(leaked.details)).not.toContain("PRIVATE_EXCLUDED_TOKEN");
+		expect(JSON.stringify(leaked.details)).not.toContain("GLOB_EXCLUDED_KEY");
+
+		const valid = deriveResultsFromAnswer(`Allowed [file:${allowedFile}].`, ledger, options);
+		expect(valid.details.results).toHaveLength(1);
+		expect(valid.details.results[0]?.evidence[0]?.excerpt).toBe("public knowledge");
+		expect(valid.details.mapping[0]?.source).toBe(allowedFile);
+	});
+
+	it("blocks all local-file citation fallbacks when no search roots are configured", () => {
+		const file = join(root, "orphan.txt");
+		writeFileSync(file, "ORPHAN_CONTENT");
+		const isAllowedLocalFile = createLocalFileCitationGuard([], []);
+		const options = { allowLocalFiles: true, isAllowedLocalFile, numbers: new CitationNumbers() };
+
+		const derived = deriveResultsFromAnswer(`See [file:${file}].`, new EvidenceLedger(), options);
+		expect(derived.details.results).toEqual([]);
+		expect(JSON.stringify(derived.details)).not.toContain("ORPHAN_CONTENT");
+	});
+
+	it("matches Korean NFD on-disk files against NFC search roots and excludePaths", () => {
+		const koreanRoot = join(root, "문서".normalize("NFD"));
+		const koreanExcluded = join(koreanRoot, "비공개".normalize("NFD"));
+		mkdirSync(koreanExcluded, { recursive: true });
+		const allowedFile = join(koreanRoot, "회의록.txt".normalize("NFD"));
+		const excludedFile = join(koreanExcluded, "메모.txt".normalize("NFD"));
+		writeFileSync(allowedFile, "allowed korean note");
+		writeFileSync(excludedFile, "SECRET_KOREAN_NOTE");
+
+		const isAllowedLocalFile = createLocalFileCitationGuard(
+			[join(root, "문서".normalize("NFC"))],
+			[join(root, "문서", "비공개").normalize("NFC")],
+		);
+		expect(isAllowedLocalFile(allowedFile)).toBe(true);
+		expect(isAllowedLocalFile(excludedFile)).toBe(false);
 	});
 });

@@ -41,7 +41,7 @@ describe("AutoRAGAgent searchDocuments", () => {
 	it("returns structured results without any child-agent dispatch", async () => {
 		const agent = new AutoRAGAgent({
 			model: modelFor(),
-			searchPaths: ["test/fixtures/sample-project"],
+			searchPaths: ["test/fixtures/sample-project", root],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			jev: baselineJev(),
@@ -77,7 +77,7 @@ describe("AutoRAGAgent searchDocuments", () => {
 			model,
 			apiKey,
 			providerApiKeys: { [model.provider]: apiKey },
-			searchPaths: ["test/fixtures/sample-project"],
+			searchPaths: ["test/fixtures/sample-project", root],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			jev: baselineJev(),
@@ -91,7 +91,7 @@ describe("AutoRAGAgent searchDocuments", () => {
 	it("rejects concurrent searches and recovers after completion", async () => {
 		const agent = new AutoRAGAgent({
 			model: modelFor("first"),
-			searchPaths: ["test/fixtures/sample-project"],
+			searchPaths: ["test/fixtures/sample-project", root],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			jev: baselineJev(),
@@ -105,7 +105,7 @@ describe("AutoRAGAgent searchDocuments", () => {
 	it("returns an empty structured response for blank queries", async () => {
 		const agent = new AutoRAGAgent({
 			model: modelFor(),
-			searchPaths: ["test/fixtures/sample-project"],
+			searchPaths: ["test/fixtures/sample-project", root],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			jev: baselineJev(),
@@ -117,7 +117,7 @@ describe("AutoRAGAgent searchDocuments", () => {
 	it("preserves startup diagnostics for blank queries", async () => {
 		const agent = new AutoRAGAgent({
 			model: modelFor(),
-			searchPaths: ["test/fixtures/sample-project"],
+			searchPaths: ["test/fixtures/sample-project", root],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			jev: baselineJev(),
@@ -158,7 +158,7 @@ describe("AutoRAGAgent searchDocuments", () => {
 		registrations.push(registration);
 		const agent = new AutoRAGAgent({
 			model: registration.getModel(),
-			searchPaths: ["test/fixtures/sample-project"],
+			searchPaths: ["test/fixtures/sample-project", root],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			jev: baselineJev(),
@@ -189,7 +189,7 @@ describe("AutoRAGAgent searchDocuments", () => {
 		registrations.push(registration);
 		const agent = new AutoRAGAgent({
 			model: registration.getModel(),
-			searchPaths: ["test/fixtures/sample-project"],
+			searchPaths: ["test/fixtures/sample-project", root],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			jev: baselineJev(),

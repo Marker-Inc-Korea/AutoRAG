@@ -59,7 +59,7 @@ describe("provider transcript", () => {
 
 		const agent = new AutoRAGAgent({
 			model: registration.getModel(),
-			searchPaths: ["test/fixtures/sample-project"],
+			searchPaths: ["test/fixtures/sample-project", root],
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },

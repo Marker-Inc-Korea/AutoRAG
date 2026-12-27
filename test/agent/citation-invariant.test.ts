@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -91,6 +91,42 @@ describe("answer citations resolve to results (#1788)", () => {
 		expect(complete.response.results.map((result) => result.number)).toEqual([1]);
 		expect(complete.response.answer).not.toContain("[e99]");
 		expect(complete.response.answer).not.toContain("[7]");
+	});
+
+	it("blocks local-file citation fallback for outside, excluded, and escaping symlink paths", async () => {
+		const excludedDir = join(docs, "private");
+		const outsideDir = join(root, "outside");
+		mkdirSync(excludedDir, { recursive: true });
+		mkdirSync(outsideDir, { recursive: true });
+
+		const allowedFile = join(docs, "fromis.txt");
+		const excludedFile = join(excludedDir, "secret.txt");
+		const outsideFile = join(outsideDir, "credentials.txt");
+		const escapeLink = join(docs, "escape.txt");
+		writeFileSync(excludedFile, "EXCLUDED_PRIVATE_SECRET_VALUE\n");
+		writeFileSync(outsideFile, "OUTSIDE_ROOT_SECRET_VALUE\n");
+		symlinkSync(outsideFile, escapeLink);
+
+		const model = fauxModel(
+			fauxAssistantMessage(
+				`Allowed [file:${allowedFile}]. Excluded [file:${excludedFile}]. Outside [file:${outsideFile}]. Symlink [file:${escapeLink}].`,
+				{ stopReason: "stop" },
+			),
+		);
+		const agent = new AutoRAGAgent({
+			...agentOptions(model),
+			excludePaths: [excludedDir],
+		});
+		const events: SearchDocumentsStreamEvent[] = [];
+		for await (const event of agent.searchDocumentsStream("summarize the notes")) events.push(event);
+
+		const complete = events.find((event) => event.type === "complete");
+		if (complete?.type !== "complete") throw new Error("missing complete event");
+		expect(complete.response.results).toHaveLength(1);
+		expect(complete.response.results[0]?.title).toBe("fromis.txt");
+		const serialized = JSON.stringify(complete.response);
+		expect(serialized).not.toContain("EXCLUDED_PRIVATE_SECRET_VALUE");
+		expect(serialized).not.toContain("OUTSIDE_ROOT_SECRET_VALUE");
 	});
 
 	it("strips unmatched citations from externally curated reports and reports a diagnostic", () => {
