@@ -1,5 +1,5 @@
 import type { AutoRAGRefreshResult, AutoRAGRefreshStatus } from "../agent/agent.ts";
-import { DecisionModelUnavailableError } from "../agent/decision-model-check.ts";
+import { DecisionModelUnavailableError } from "../agent/decision-model-error.ts";
 import type { EvidenceBoardSnapshot } from "../agent/evidence-board.ts";
 import type { SearchDocumentsResponse } from "../agent/search-documents.ts";
 import type { MemorySchema } from "../memory/memory.ts";

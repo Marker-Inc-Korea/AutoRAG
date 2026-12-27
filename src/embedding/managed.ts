@@ -4,6 +4,7 @@ import {
 	ensureInlDaemon,
 	type InlDaemon,
 	probeInlDaemon,
+	resolveDefaultDaemonIdleTimeoutSeconds,
 } from "./daemon.ts";
 import type { Embedder, EmbedderHealth, EmbeddingIdentity, EmbedOptions, ManagedEmbedder } from "./embedder.ts";
 import { createHttpEmbedder, type EmbeddingProtocol } from "./http-embedder.ts";
@@ -29,6 +30,8 @@ export interface ManagedEmbedderOptions {
 	readonly kind?: "dense" | "multimodal";
 	readonly model?: string;
 	readonly autoStart?: boolean;
+	readonly idleTimeoutSeconds?: number;
+	readonly modelIdleTimeoutSeconds?: number;
 	readonly launcher?: { readonly path: string; readonly kind?: DaemonLauncher };
 	readonly resolveMinSyncBinary?: () => Promise<string>;
 	readonly inProcess?: () => Promise<InProcessEmbedder>;
@@ -115,11 +118,16 @@ export function createManagedEmbedder(options: ManagedEmbedderOptions): ManagedE
 		});
 
 	const startDaemon = (): Promise<InlDaemon> => {
+		const modelIdleTimeoutSeconds =
+			options.modelIdleTimeoutSeconds ??
+			(options.idleTimeoutSeconds === undefined ? resolveDefaultDaemonIdleTimeoutSeconds() : undefined);
 		startingDaemon ??= ensureInlDaemon({
 			kind: wantedKind,
 			model: wantedModel,
 			...(options.home === undefined ? {} : { home: options.home }),
 			...(options.env === undefined ? {} : { env: options.env }),
+			...(options.idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds: options.idleTimeoutSeconds }),
+			...(modelIdleTimeoutSeconds === undefined ? {} : { modelIdleTimeoutSeconds }),
 			...(options.launcher === undefined ? {} : { launcher: options.launcher }),
 			...(options.resolveMinSyncBinary === undefined ? {} : { resolveMinSyncBinary: options.resolveMinSyncBinary }),
 			fetchImpl,

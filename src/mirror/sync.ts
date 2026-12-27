@@ -28,6 +28,7 @@ import {
 	findDefaultParseWorkerUrl,
 	IsolatedParseRunner,
 	isolatedParserNames,
+	ParseWorkerReadError,
 	validateIsolationOptions,
 	workerParserOptions,
 } from "../parser/isolated.ts";
@@ -42,6 +43,7 @@ import { abortReason } from "../process/abort-reason.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { CloudGate } from "./cloud.ts";
 import { type CloudFingerprint, loadCloudFingerprints, saveCloudFingerprints } from "./cloud-fingerprints.ts";
+import { assertWorkspaceFreeDiskSpace } from "./disk-space.ts";
 import {
 	loadMirrorIndexAsync,
 	mirrorIndexFromStage,
@@ -55,9 +57,9 @@ import { parsedMirrorRoot, parsedOutputPath } from "./paths.ts";
 import {
 	AsyncSemaphore,
 	createVisualMirrorSharedLimiters,
-	DEFAULT_VISUAL_FILE_CONCURRENCY,
 	isVisualMirrorUpToDate,
 	removeVisualMirror,
+	resolveVisualMirrorConcurrencyDefaults,
 	syncVisualMirrorForFile,
 	type VisualMirrorSyncOptions,
 } from "./visual-mirror.ts";
@@ -154,6 +156,7 @@ export interface ParsedMirrorSyncOptions {
 	readonly cloudSleep?: (ms: number) => Promise<void>;
 	readonly cloudFingerprints?: CloudFingerprintSyncOptions;
 	readonly visualParse?: VisualMirrorSyncOptions;
+	readonly minFreeDiskBytes?: number;
 }
 
 export interface CloudFingerprintSyncOptions {
@@ -738,12 +741,22 @@ async function syncWithRegistry(
 		let batchStart = 0;
 		const visualSharedLimiters =
 			options.visualParse !== undefined ? createVisualMirrorSharedLimiters(options.visualParse) : undefined;
+		const defaultVisualFileConcurrency = resolveVisualMirrorConcurrencyDefaults().file;
 		const visualFileLimiter =
 			options.visualParse !== undefined
 				? new AsyncSemaphore(
-						Math.max(1, Math.floor(options.visualParse.fileConcurrency ?? DEFAULT_VISUAL_FILE_CONCURRENCY)),
+						Math.max(1, Math.floor(options.visualParse.fileConcurrency ?? defaultVisualFileConcurrency)),
 					)
 				: undefined;
+		const WORKER_DIRECT_READ_MIN_BYTES = 1024 * 1024;
+		const ensureFreeDiskSpace = async (): Promise<void> => {
+			try {
+				await assertWorkspaceFreeDiskSpace(options.root, options.minFreeDiskBytes);
+			} catch (error) {
+				throw new MirrorWorkspaceError(options.root, error);
+			}
+		};
+		if (pending.size > 0) await ensureFreeDiskSpace();
 		type PrefetchedEntryOutcome =
 			| { readonly kind: "read-error"; readonly error: unknown }
 			| { readonly kind: "too-small-image"; readonly message: string }
@@ -758,17 +771,30 @@ async function syncWithRegistry(
 
 		const readAndParseEntry = async (entry: CurrentEntry): Promise<PrefetchedEntryOutcome> => {
 			const parser = registry.getForVirtualPath(entry.virtualPath)!;
-			let bytes: Awaited<ReturnType<typeof readFile>>;
-			try {
-				bytes =
-					parser.readsBytes === false
-						? Buffer.alloc(0)
-						: await withTransientRetry(() => readFile(entry.sourcePath), transientRetries, transientBackoffMs);
-			} catch (error) {
-				return { kind: "read-error", error };
+			const useIsolated = isolated !== undefined && isolatedNames.has(parser.name);
+			const isStandaloneImage =
+				parser.name === "kordoc" &&
+				STANDALONE_OCR_IMAGE_EXTENSIONS.has(normalizeExtension(extname(entry.virtualPath)));
+			const readDirectlyInWorker =
+				useIsolated &&
+				parser.readsBytes !== false &&
+				options.visualParse === undefined &&
+				!isStandaloneImage &&
+				entry.sizeBytes >= WORKER_DIRECT_READ_MIN_BYTES;
+			let bytes: Uint8Array;
+			if (parser.readsBytes === false || readDirectlyInWorker) {
+				bytes = Buffer.alloc(0);
+			} else {
+				try {
+					bytes = await withTransientRetry(() => readFile(entry.sourcePath), transientRetries, transientBackoffMs);
+				} catch (error) {
+					return { kind: "read-error", error };
+				}
 			}
 			const tooSmallImage =
-				parser.name === "kordoc" ? standaloneImageTooSmallMessage(entry.virtualPath, bytes) : undefined;
+				parser.name === "kordoc" && !readDirectlyInWorker
+					? standaloneImageTooSmallMessage(entry.virtualPath, bytes)
+					: undefined;
 			if (tooSmallImage !== undefined) {
 				return { kind: "too-small-image", message: tooSmallImage };
 			}
@@ -780,11 +806,18 @@ async function syncWithRegistry(
 					bytes,
 					...(parser.readsBytes === false ? { sizeBytes: entry.sizeBytes } : {}),
 				};
-				parsed =
-					isolated !== undefined && isolatedNames.has(parser.name)
-						? await isolated.parse(parser.name, input, options.signal)
-						: await parser.parse(input);
+				parsed = useIsolated
+					? await isolated.parse(
+							parser.name,
+							input,
+							options.signal,
+							readDirectlyInWorker
+								? { readFromSourcePath: true, transientRetries, transientBackoffMs }
+								: undefined,
+						)
+					: await parser.parse(input);
 			} catch (error) {
+				if (error instanceof ParseWorkerReadError) return { kind: "read-error", error };
 				return { kind: "parse-error", error };
 			}
 			let info: BigIntStats;
@@ -803,6 +836,7 @@ async function syncWithRegistry(
 
 		let loopBatchIndex = 0;
 		for (;;) {
+			if (loopBatchIndex > 0 && pending.size > 0) await ensureFreeDiskSpace();
 			const batchSize = resolveMirrorBatchSize(loopBatchIndex, explicitBatchSize);
 			const batchLimit = Math.min(batchStart + batchSize, current.length);
 			let batchEnd = batchLimit;

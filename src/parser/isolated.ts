@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -8,6 +9,16 @@ import { ParseError, ParseIsolationError } from "./errors.ts";
 import type { ParseInput, ParseOutput } from "./types.ts";
 
 export const DEFAULT_PARSE_FILE_TIMEOUT_MS = 120_000;
+export const DEFAULT_MAX_FILES_PER_WORKER = 100;
+export const DEFAULT_PARSE_WORKER_IDLE_MS = 30_000;
+
+const GIB = 1024 ** 3;
+
+export function resolveDefaultParseWorkerMaxHeapMb(totalMemoryBytes: number = totalmem()): number {
+	if (totalMemoryBytes <= 8 * GIB) return 512;
+	if (totalMemoryBytes <= 16 * GIB) return 1024;
+	return 1536;
+}
 
 export const ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set(["kordoc", "spreadsheet", "csv", "pptx", "eml"]);
 export const NON_KORDOC_ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set(["spreadsheet", "csv", "pptx", "eml"]);
@@ -24,11 +35,22 @@ export interface ParseWorkerRequest {
 	readonly parserName: string;
 	readonly virtualPath: string;
 	readonly sourcePath?: string;
-	readonly bytes: Uint8Array;
+	readonly bytes?: Uint8Array;
+	readonly readFromSourcePath?: boolean;
+	readonly transientRetries?: number;
+	readonly transientBackoffMs?: number;
 }
 
 export type ParseWorkerResponse =
 	| { readonly id: number; readonly ok: true; readonly output: ParseOutput }
+	| {
+			readonly id: number;
+			readonly ok: false;
+			readonly kind: "read-error";
+			readonly code?: string;
+			readonly message: string;
+			readonly stack?: string;
+	  }
 	| {
 			readonly id: number;
 			readonly ok: false;
@@ -44,6 +66,17 @@ export type ParseWorkerResponse =
 			readonly message: string;
 			readonly stack?: string;
 	  };
+
+export class ParseWorkerReadError extends Error {
+	readonly code: string | undefined;
+
+	constructor(message: string, code?: string, stack?: string) {
+		super(message);
+		this.name = "ParseWorkerReadError";
+		this.code = code;
+		if (stack !== undefined) this.stack = stack;
+	}
+}
 
 export function isolatedParserNames(options: DefaultParserRegistryOptions): ReadonlySet<string> {
 	const kordoc = options.kordoc;
@@ -77,23 +110,54 @@ export interface IsolatedParseRunnerOptions {
 	readonly parserOptions: WorkerParserOptions;
 	readonly fileTimeoutMs?: number;
 	readonly maxHeapMb?: number;
+	readonly maxFilesPerWorker?: number;
+	readonly idleTimeoutMs?: number;
 	readonly workerUrl?: URL;
+}
+
+export interface IsolatedParseCallOptions {
+	readonly readFromSourcePath?: boolean;
+	readonly transientRetries?: number;
+	readonly transientBackoffMs?: number;
 }
 
 export class IsolatedParseRunner {
 	readonly #options: IsolatedParseRunnerOptions;
 	readonly #fileTimeoutMs: number;
+	readonly #maxHeapMb: number;
+	readonly #maxFilesPerWorker: number;
+	readonly #idleTimeoutMs: number;
 	#worker: Worker | undefined;
+	#handledByWorker = 0;
+	#spawnCount = 0;
+	#inFlight = 0;
+	#idleTimer: ReturnType<typeof setTimeout> | undefined;
 	#nextId = 0;
 	#tail: Promise<unknown> = Promise.resolve();
 
 	constructor(options: IsolatedParseRunnerOptions) {
 		this.#options = options;
 		this.#fileTimeoutMs = options.fileTimeoutMs ?? DEFAULT_PARSE_FILE_TIMEOUT_MS;
+		this.#maxHeapMb = options.maxHeapMb ?? resolveDefaultParseWorkerMaxHeapMb();
+		this.#maxFilesPerWorker = Math.max(1, Math.floor(options.maxFilesPerWorker ?? DEFAULT_MAX_FILES_PER_WORKER));
+		this.#idleTimeoutMs = Math.max(0, Math.floor(options.idleTimeoutMs ?? DEFAULT_PARSE_WORKER_IDLE_MS));
 	}
 
-	parse(parserName: string, input: ParseInput, signal?: AbortSignal): Promise<ParseOutput> {
-		const run = this.#tail.then(() => this.#run(parserName, input, signal));
+	get workerSpawnCount(): number {
+		return this.#spawnCount;
+	}
+
+	get hasLiveWorker(): boolean {
+		return this.#worker !== undefined;
+	}
+
+	parse(
+		parserName: string,
+		input: ParseInput,
+		signal?: AbortSignal,
+		callOptions?: IsolatedParseCallOptions,
+	): Promise<ParseOutput> {
+		const run = this.#tail.then(() => this.#run(parserName, input, signal, callOptions));
 		this.#tail = run.then(
 			() => undefined,
 			() => undefined,
@@ -102,29 +166,78 @@ export class IsolatedParseRunner {
 	}
 
 	async close(): Promise<void> {
+		this.#clearIdleTimer();
 		const worker = this.#worker;
 		this.#worker = undefined;
+		this.#handledByWorker = 0;
 		await worker?.terminate();
 	}
 
-	#run(parserName: string, input: ParseInput, signal: AbortSignal | undefined): Promise<ParseOutput> {
+	#clearIdleTimer(): void {
+		if (this.#idleTimer !== undefined) {
+			clearTimeout(this.#idleTimer);
+			this.#idleTimer = undefined;
+		}
+	}
+
+	#scheduleIdleCleanup(): void {
+		this.#clearIdleTimer();
+		if (this.#idleTimeoutMs <= 0 || this.#worker === undefined || this.#inFlight > 0) return;
+		const worker = this.#worker;
+		const timer = setTimeout(() => {
+			this.#idleTimer = undefined;
+			if (this.#inFlight === 0 && this.#worker === worker) {
+				this.#discard(worker);
+			}
+		}, this.#idleTimeoutMs);
+		timer.unref?.();
+		this.#idleTimer = timer;
+	}
+
+	#run(
+		parserName: string,
+		input: ParseInput,
+		signal: AbortSignal | undefined,
+		callOptions: IsolatedParseCallOptions | undefined,
+	): Promise<ParseOutput> {
 		return new Promise((resolve, reject) => {
 			if (signal?.aborted) {
 				reject(abortReason(signal));
 				return;
 			}
+			this.#clearIdleTimer();
+			this.#inFlight += 1;
 			const worker = this.#worker ?? this.#spawn();
 			const id = ++this.#nextId;
+			let settled = false;
+			const finish = (): void => {
+				if (settled) return;
+				settled = true;
+				this.#inFlight = Math.max(0, this.#inFlight - 1);
+				clearTimeout(timer);
+				signal?.removeEventListener("abort", onAbort);
+				worker.off("message", onMessage);
+				worker.off("error", onError);
+				worker.off("exit", onExit);
+			};
 			const lost = (code: ParseIsolationError["code"], message: string): void => {
-				settle();
+				finish();
 				this.#discard(worker);
 				reject(new ParseError(parserName, input.virtualPath, new ParseIsolationError(code, message)));
 			};
 			const onMessage = (response: ParseWorkerResponse): void => {
 				if (response.id !== id) return;
-				settle();
+				finish();
+				this.#handledByWorker += 1;
+				if (this.#handledByWorker >= this.#maxFilesPerWorker && this.#worker === worker) {
+					this.#discard(worker);
+				} else {
+					this.#scheduleIdleCleanup();
+				}
 				if (response.ok) {
 					resolve(response.output);
+				} else if (response.kind === "read-error") {
+					reject(new ParseWorkerReadError(response.message, response.code, response.stack));
 				} else if (response.kind === "parse-error") {
 					reject(
 						new ParseError(
@@ -156,7 +269,7 @@ export class IsolatedParseRunner {
 				lost("WORKER_CRASHED", `parse worker exited with code ${code} before returning a result`);
 			};
 			const onAbort = (): void => {
-				settle();
+				finish();
 				this.#discard(worker);
 				reject(abortReason(signal as AbortSignal));
 			};
@@ -166,23 +279,27 @@ export class IsolatedParseRunner {
 					`parse exceeded the ${this.#fileTimeoutMs}ms per-file deadline and its worker was terminated`,
 				);
 			}, this.#fileTimeoutMs);
-			const settle = (): void => {
-				clearTimeout(timer);
-				signal?.removeEventListener("abort", onAbort);
-				worker.off("message", onMessage);
-				worker.off("error", onError);
-				worker.off("exit", onExit);
-			};
 			worker.on("message", onMessage);
 			worker.on("error", onError);
 			worker.on("exit", onExit);
 			signal?.addEventListener("abort", onAbort, { once: true });
+			const readFromSourcePath = callOptions?.readFromSourcePath === true && input.sourcePath !== undefined;
 			const request: ParseWorkerRequest = {
 				id,
 				parserName,
 				virtualPath: input.virtualPath,
 				...(input.sourcePath === undefined ? {} : { sourcePath: input.sourcePath }),
-				bytes: input.bytes,
+				...(readFromSourcePath
+					? {
+							readFromSourcePath: true,
+							...(callOptions?.transientRetries === undefined
+								? {}
+								: { transientRetries: callOptions.transientRetries }),
+							...(callOptions?.transientBackoffMs === undefined
+								? {}
+								: { transientBackoffMs: callOptions.transientBackoffMs }),
+						}
+					: { bytes: input.bytes }),
 			};
 			worker.postMessage(request);
 		});
@@ -191,22 +308,30 @@ export class IsolatedParseRunner {
 	#spawn(): Worker {
 		const worker = new Worker(this.#options.workerUrl ?? defaultWorkerUrl(), {
 			workerData: this.#options.parserOptions,
-			...(this.#options.maxHeapMb === undefined
-				? {}
-				: { resourceLimits: { maxOldGenerationSizeMb: this.#options.maxHeapMb } }),
+			resourceLimits: { maxOldGenerationSizeMb: this.#maxHeapMb },
 		});
 		worker.unref();
 		const forget = (): void => {
-			if (this.#worker === worker) this.#worker = undefined;
+			if (this.#worker === worker) {
+				this.#worker = undefined;
+				this.#handledByWorker = 0;
+				this.#clearIdleTimer();
+			}
 		};
 		worker.on("error", forget);
 		worker.on("exit", forget);
 		this.#worker = worker;
+		this.#handledByWorker = 0;
+		this.#spawnCount += 1;
 		return worker;
 	}
 
 	#discard(worker: Worker): void {
-		if (this.#worker === worker) this.#worker = undefined;
+		if (this.#worker === worker) {
+			this.#worker = undefined;
+			this.#handledByWorker = 0;
+			this.#clearIdleTimer();
+		}
 		void worker.terminate();
 	}
 }

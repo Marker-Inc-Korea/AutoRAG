@@ -49,6 +49,36 @@ describe("SearchProgressTracker", () => {
 		expect(tracker.snapshot().query).toBe("question two");
 	});
 
+	it("records a model per model-backed step and leaves untagged steps without one", async () => {
+		const tracker = new SearchProgressTracker(clock().now);
+		tracker.begin("q");
+		await tracker.step("fast", "Drafting a first answer", async () => undefined, undefined, " answer-model ");
+		tracker.beginStep("verify", "Verifying", "verify-model");
+		await tracker.track("minsync", "MinSync semantic search", Promise.resolve([]), {
+			model: "native:google/embeddinggemma-2",
+		});
+		tracker.beginStep("plain", "Plain step");
+		expect(tracker.snapshot().steps.map((step) => [step.id, step.model])).toEqual([
+			["fast", "answer-model"],
+			["verify", "verify-model"],
+			["minsync", "native:google/embeddinggemma-2"],
+			["plain", undefined],
+		]);
+		expect(tracker.snapshot().steps.find((step) => step.id === "plain")).not.toHaveProperty("model");
+	});
+
+	it("adds a model to a running tracked step when a later call carries it", async () => {
+		const tracker = new SearchProgressTracker(clock().now);
+		tracker.begin("q");
+		const first = tracker.track("minsync", "MinSync semantic search", Promise.resolve([]));
+		const second = tracker.track("minsync", "MinSync semantic search", Promise.resolve([]), {
+			model: "dense-model",
+		});
+		expect(tracker.snapshot().steps[0]?.model).toBe("dense-model");
+		await Promise.all([first, second]);
+		expect(tracker.snapshot().steps[0]?.model).toBe("dense-model");
+	});
+
 	it("closes a step with its status, detail and end time", () => {
 		const time = clock();
 		const tracker = new SearchProgressTracker(time.now);
@@ -213,6 +243,42 @@ describe("renderSearchProgress", () => {
 			"  ✓ Routing the question — local · 1s",
 			`  ${frame} MinSync semantic search · 3s`,
 			"  ✗ FSearch — exit 2 · 1s",
+		]);
+	});
+
+	it("shows each model next to its step and leaves untagged steps unchanged", () => {
+		const lines = renderSearchProgress(
+			snapshot({
+				steps: [
+					{
+						id: "fast",
+						label: "Drafting a first answer",
+						model: "answer-model",
+						status: "done",
+						detail: "local",
+						startedAt: 0,
+						endedAt: 1_000,
+					},
+					{
+						id: "rerank",
+						label: "Ranking the candidates",
+						model: "test-rerank",
+						status: "running",
+						startedAt: 1_000,
+					},
+					{ id: "route", label: "Routing the question", status: "done", startedAt: 0, endedAt: 1_000 },
+				],
+			}),
+			4_000,
+			plain,
+			120,
+			"Esc",
+		);
+		const frame = lines[0]?.[0] ?? "";
+		expect(lines.slice(1)).toEqual([
+			"  ✓ Drafting a first answer · answer-model — local · 1s",
+			`  ${frame} Ranking the candidates · test-rerank · 3s`,
+			"  ✓ Routing the question · 1s",
 		]);
 	});
 
