@@ -18,16 +18,29 @@ const MARKUP_ENTITIES: Readonly<Record<string, string>> = {
 	apos: "'",
 	nbsp: " ",
 };
+const HIDDEN_ELEMENTS: ReadonlySet<string> = new Set(["script", "style"]);
+const LINE_ELEMENTS = /^(?:p|div|tr|li|h\d)$/u;
 
 function failureText(error: unknown): string {
 	return oneLine(error instanceof Error ? error.message : String(error));
 }
 
 function plainMarkup(html: string): string {
-	return html
-		.replace(/<(style|script)\b[\s\S]*?<\/\1\s*>/giu, "")
-		.replace(/<(?:br|\/p|\/div|\/tr|\/li|\/h\d)\b[^>]*>/giu, "\n")
-		.replace(/<[^>]*>/gu, "")
+	let hiddenBy: string | undefined;
+	let text = "";
+	for (const [index, part] of html.split(/<([^>]*)>/u).entries()) {
+		if (index % 2 === 0) {
+			if (hiddenBy === undefined) text += part;
+			continue;
+		}
+		const [, closing, name] = /^(\/?)([a-z][a-z\d]*)/iu.exec(part)?.map((group) => group.toLowerCase()) ?? [];
+		if (name === undefined) continue;
+		if (hiddenBy !== undefined) {
+			if (closing && name === hiddenBy) hiddenBy = undefined;
+		} else if (!closing && HIDDEN_ELEMENTS.has(name)) hiddenBy = name;
+		else if (name === "br" || (closing && LINE_ELEMENTS.test(name))) text += "\n";
+	}
+	return text
 		.replace(/&(amp|lt|gt|quot|apos|nbsp);/giu, (raw, name: string) => MARKUP_ENTITIES[name.toLowerCase()] ?? raw)
 		.replace(/\n{3,}/gu, "\n\n")
 		.trim();

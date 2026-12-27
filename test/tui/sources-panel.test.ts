@@ -95,7 +95,7 @@ describe("openSource", () => {
 			cc: [],
 			date: null,
 			text: null,
-			html: "<style>.x{}</style><p>BODY&amp;MORE</p>",
+			html: "<style>.x{}</style><p>BODY&amp;MORE</p><SCRIPT>HIDDEN</SCRIPT >AFTER<script>UNCLOSED",
 			attachments: [],
 		};
 		const { ctx, panels } = createPanelContext();
@@ -103,7 +103,8 @@ describe("openSource", () => {
 		await settle();
 		const text = panels[0]!.render(60).join("\n");
 		expect(text).toContain("BODY&MORE");
-		expect(text).not.toMatch(/<p>|\.x\{/u);
+		expect(text).toContain("AFTER");
+		expect(text).not.toMatch(/[<>]|\.x\{|HIDDEN|UNCLOSED/u);
 	});
 
 	it("warns when there is no preview or reading it fails", async () => {
