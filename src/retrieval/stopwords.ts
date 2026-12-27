@@ -1,18 +1,5 @@
 export type StopwordLanguage =
-	| "ar"
-	| "de"
-	| "en"
-	| "es"
-	| "fr"
-	| "hi"
-	| "it"
-	| "ja"
-	| "ko"
-	| "pt"
-	| "ru"
-	| "th"
-	| "vi"
-	| "zh";
+	"ar" | "de" | "en" | "es" | "fr" | "hi" | "it" | "ja" | "ko" | "pt" | "ru" | "th" | "vi" | "zh";
 
 const words = (list: string): string[] => list.split(/\s+/u).filter((word) => word.length > 0);
 

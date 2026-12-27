@@ -102,6 +102,22 @@ describe("EvidenceLedger", () => {
 		expect(refs.map((ref) => ref.content)).toEqual(["one", "two"]);
 	});
 
+	it("resolves a cited path whose Unicode normalization differs from the recorded source, keeping the recorded form", () => {
+		const nfcPath = "/docs/한글_이력서.pdf";
+		const nfdPath = nfcPath.normalize("NFD");
+		const ledger = new EvidenceLedger();
+		ledger.register({ method: "minsync", source: nfdPath, content: "decomposed chunk" });
+		ledger.register({ method: "minsync", source: "/docs/보고서.pdf", content: "composed chunk" });
+
+		const fromNfc = ledger.lookup(`[${nfcPath}]`, denyLocal);
+		const fromNfd = ledger.lookup("/docs/보고서.pdf".normalize("NFD"), denyLocal);
+
+		expect(fromNfc).toHaveLength(1);
+		expect(fromNfc[0]).toMatchObject({ method: "minsync", source: nfdPath, content: "decomposed chunk" });
+		expect(fromNfd).toHaveLength(1);
+		expect(fromNfd[0]).toMatchObject({ method: "minsync", source: "/docs/보고서.pdf", content: "composed chunk" });
+	});
+
 	it("returns no match for an id the run never issued, so the caller drops it", () => {
 		const ledger = new EvidenceLedger();
 		ledger.registerResult("tool", result("/a.txt", "x"));
@@ -268,5 +284,19 @@ describe("EvidenceLedger", () => {
 			section: "제5조(회원의 의무)",
 		});
 		expect(ledger.lookup(id, allowLocal)[0]).not.toHaveProperty("evidenceLocation");
+	});
+
+	it("gives one chunk one id when it is recorded under both Unicode normalization forms of its path", () => {
+		const ledger = new EvidenceLedger();
+		const nfd = "/docs/한글_이력서.pdf".normalize("NFD");
+		const first = ledger.register({ method: "minsync", source: nfd, content: "same chunk" });
+		const second = ledger.register({
+			method: "read_parsed_file",
+			source: nfd.normalize("NFC"),
+			content: "same chunk",
+		});
+
+		expect(second).toBe(first);
+		expect(ledger.lookup(first, denyLocal)[0]?.retrieverMix).toEqual(["minsync", "read_parsed_file"]);
 	});
 });

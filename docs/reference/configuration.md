@@ -29,8 +29,7 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `languages` | `string[]` | `["ko","en"]` | OCR and parser languages |
 | `model` | `AgentModelConfig` | none | Librarian chat model (see below) |
 | `minSync` | object \| `false` | `{enabled:true,autoInstall:true}` | MinSync indexing. `false` and `enabled:false` are rejected — MinSync is required |
-| `everything` | object \| `false` | enabled on Windows | Windows-only Everything file-name search; `false` disables |
-| `fsearch` | object \| `false` | enabled on macOS/Linux | `fsearch-cli` file-name search; `false` disables |
+| `lightfind` | object \| `false` | enabled on all platforms | Cross-platform `lightfind` file-name search; `false` disables (legacy `fsearch` / `everything` keys still map here) |
 | `webSearch` | object | enabled | `web_search` + `web_fetch` tools |
 | `jev` | object | `{backend:<default>}` | The required decision model |
 | `queryDecomposition` | object \| `false` | `{model:<default>}` | Question decomposition; `false` lets the session model decompose |
@@ -39,6 +38,7 @@ Relative paths in the config file (and in a migrated legacy config) resolve agai
 | `rankingLog` | `boolean` | `true` | `false` stops writing the learning-to-rank log beside the memory file |
 | `ltr` | object | absent (off) | Opt-in learning-to-rank serving and retraining (see below) |
 | `parserOptions` | object | `{}` | Parser and OCR tuning |
+| `visualParse` | object \| `false` | absent (off) | Opt-in visual parsing of pages and images (see below) |
 | `dupey` | object | `{enabled:true}` | Exact/near-duplicate scan settings |
 | `excludeExactDuplicates` | `boolean` | `true` | Drop exact-duplicate copies from the local index |
 | `filee` | object | enabled | `filee-cli` behind the conversion tools; `enabled:false` removes them |
@@ -74,13 +74,13 @@ The same shape is used by `jev.sllm.model` and `queryDecomposition.model`.
 | `workspacePath` | `string` | workspace | Override where MinSync stores its workspace |
 | `maxChunkSize` | integer > 0 | MinSync default | Chunk size limit |
 | `installer` | object | — | Installer tuning forwarded to the MinSync binary fetcher |
-| `embedder` | object | native Qwen3-Embedding-0.6B | Vector embedder (below) |
+| `embedder` | object | `auto` | Vector embedder (below) |
 
 `minSync.embedder` fields (unknown keys are rejected):
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `id` | `string` | `native:Qwen/Qwen3-Embedding-0.6B` | Embedder id; `none` selects a sparse-only SPLADE index |
+| `id` | `string` | `auto` | Embedder id; omitted or `auto` picks by hardware (`native:google/embeddinggemma-2` at 768 dimensions where a dense model fits, otherwise `none`); `none` selects a sparse-only SPLADE index |
 | `baseUrl` | `string` | — | Remote embedder endpoint |
 | `apiKeyEnv` | `string` | — | Env var holding the bearer key (**name only**) |
 | `dimension` | integer > 0 | — | Vector dimension |
@@ -105,15 +105,15 @@ The decision model is required; an absent section or `{}` uses the default backe
 
 ### rerank
 
-Opt-in: reranking runs only when `model` is named. A block without a model is treated as off and reported once as a `rerank-disabled` diagnostic.
+Opt-in: reranking runs when `model` is named (for `openrouter` or `dazzi`) or when `provider` is `"jev"` (batched pointwise `noul` scoring using the configured decision model). A `openrouter` / `dazzi` block without a model is treated as off and reported once as a `rerank-disabled` diagnostic.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | `boolean` | — (`false` disables) | Turn the block off without deleting it |
-| `provider` | `"openrouter"` \| `"dazzi"` | `openrouter` | Provider |
-| `model` | `string` | — (required to enable) | Wire model id |
-| `apiKeyEnv` | `string` | `OPENROUTER_API_KEY` for `openrouter` | Env var holding the key (**name only**). Rejected for `dazzi` |
-| `baseUrl` | `string` | provider default | Override the provider base URL |
+| `provider` | `"openrouter"` \| `"dazzi"` \| `"jev"` | `openrouter` | Provider (`jev` reuses the configured decision model) |
+| `model` | `string` | — (required for `openrouter` / `dazzi`; rejected for `jev`) | Wire model id |
+| `apiKeyEnv` | `string` | `OPENROUTER_API_KEY` for `openrouter` | Env var holding the key (**name only**). Rejected for `dazzi` and `jev` |
+| `baseUrl` | `string` | provider default | Override the provider base URL. Rejected for `jev` |
 | `topN` | integer > 0 | `25` | Return only the top N merged results |
 | `timeoutMs` | integer > 0 | provider default | Per-request timeout |
 
@@ -128,31 +128,20 @@ Opt-in: with no `ltr` block, or `enabled` not `true`, search order is exactly wh
 | `autoTrain.enabled` | `boolean` | `false` | Retrain in the background once enough new runs are logged |
 | `autoTrain.minNewRuns` | integer > 0 | `200` | New logged runs between automatic retrains |
 
-### everything
+### lightfind
 
-Windows only; ignored on other platforms.
-
-| Field | Type | Default | Meaning |
-|---|---|---|---|
-| `enabled` | `boolean` | `true` | Enable the bundled file-name search |
-| `timeoutMs` | integer | test seam | Search timeout |
-| `startupTimeoutMs` | integer | test seam | Startup timeout |
-| `indexTimeoutMs` | integer | test seam | Index timeout |
-
-### fsearch
-
-macOS/Linux only; ignored on other platforms.
+Cross-platform file-name search (macOS, Linux, and Windows) backed by [`lightfind`](https://github.com/NomaDamas/lightfind). Legacy `fsearch` and `everything` top-level keys are still accepted as aliases for compatibility.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `enabled` | `boolean` | `true` | Enable `fsearch-cli` file-name search |
-| `binaryPath` | `string` | on `PATH` | Path to the client |
+| `enabled` | `boolean` | `true` | Enable `lightfind` file-name search |
+| `binaryPath` | `string` | on `PATH` | Path to the `lightfind` executable |
 | `timeoutMs` | integer | test seam | Search timeout |
 | `startupTimeoutMs` | integer | test seam | Startup timeout |
 | `indexTimeoutMs` | integer | test seam | Index timeout |
-| `watch` | `boolean` | `true` | Keep a `fsearch-cli watch` daemon live |
+| `watch` | `boolean` | `true` | Keep a `lightfind` watch daemon live |
 
-Without `fsearch-cli`, name search falls back to a bounded filesystem walk.
+Without `lightfind`, name search falls back to a bounded filesystem walk.
 
 ### webSearch
 
@@ -239,6 +228,22 @@ is masked afterwards. Use a local vision model if the images themselves must not
 | `fileTimeoutMs` | integer | `120000` | Hard per-file parse deadline; a parse past it is skipped as `parser-failed` |
 | `maxHeapMb` | integer | — | V8 old-generation heap limit for the parse worker |
 
+### visualParse
+
+Opt-in second stage that renders pages (PDF, HWP/HWPX, image files), asks a vision decision gate whether each page needs a VLM, OCR, or nothing more, and writes what is read to a supplementary visual mirror. It runs when a refresh names the `visual` method (`autorag refresh --method visual`). A present block turns it on; `false` or `enabled: false` turns it off. Page images go to the configured gate and extractor (see [privacy](#privacy)).
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | `boolean` | `true` when the block is present | `false` disables visual parsing |
+| `embeddedImages` | `boolean` | `false` | Also extract the PNG, JPEG, and WebP images embedded in `.pptx` and `.docx` (see [Parsing and languages](../indexing/parsing-and-languages.md#embedded-images-in-pptx-and-docx)) |
+| `threshold` | number in (0, 1] | `0.6` | Gate probability at which a page counts as visually rich |
+| `gate` | object | the `jev` decision model | Vision gate override: `{ backend, model, threshold }` |
+| `extractor` | object | none | `{ kind, model, engine, languages, timeoutMs }` with `kind` `"vlm"` or `"ocr"`; a `vlm` extractor without `model` uses `dazzi` / `z-ai/glm-5.3-flash` |
+| `ocr` | object \| `false` | local OCR (`auto`) | OCR for `ocr`-routed pages: `{ engine, model, languages, timeoutMs }` with `engine` `auto`, `kordoc`, `tesseract`, `api`, or `vlm`; `api` requires `model`; `false` disables |
+| `maxPagesPerFile` | integer | `50` | Pages, or embedded images, inspected per file |
+| `maxWidthPx` | integer | `1024` | Maximum width of a rendered page |
+| `concurrency`, `gateConcurrency`, `ocrConcurrency`, `fileConcurrency` | integer | `8`, `12`, `2`, `3` | Concurrent VLM calls, gate calls, local OCR workers, and files |
+
 ### dupey, filee
 
 | Key | Field | Type | Default | Meaning |
@@ -297,15 +302,14 @@ Secrets never appear in the config: a connector references a credential by envir
     "autoInstall": true,
     "maxChunkSize": 1500,
     "embedder": {
-      "id": "native:Qwen/Qwen3-Embedding-0.6B",
-      "dimension": 1024,
-      "queryPrefix": "Instruct: retrieve\nQuery:",
+      "id": "native:google/embeddinggemma-2",
+      "dimension": 768,
+      "queryPrefix": "task: search result | query: ",
       "batchSize": 32
     }
   },
 
-  "everything": { "enabled": true },
-  "fsearch": { "enabled": true, "watch": true },
+  "lightfind": { "enabled": true, "watch": true },
   "webSearch": { "enabled": true, "provider": "auto", "timeoutSeconds": 60 },
 
   "jev": { "backend": "openrouter", "model": "<decision-model-id>", "fallback": true },
@@ -345,7 +349,7 @@ Malformed config fails fast with a `ConfigError`; the command exits `2`. Unknown
 - `MinSync is required and cannot be disabled; remove `minSync: false` / `minSync.enabled: false` from the config.`
 - `jev.enabled is no longer supported: ...` — the old `enabled` switch was removed; the decision model is required.
 - `--permission-mode must be one of: readonly, full`.
-- `rerank.provider must be one of: openrouter, dazzi`.
+- `rerank.provider must be one of: openrouter, dazzi, jev`.
 
 ::: warning **Secrets**
 Never put API keys, tokens, or personal paths in the config. The only credential-shaped field is an environment-variable **name** (`apiKeyEnv`, `connector.tokenEnv`, `connector.*Env`); the value stays in the environment. See [Environment variables](environment-variables.md).

@@ -1,4 +1,5 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	type BashOperations,
 	createBashToolDefinition,
@@ -15,6 +16,7 @@ import { describeSend, SEND_MESSAGE_TOOL_NAME, SEND_SHOWN_TEXT_CHARS } from "../
 import type { SendDestination } from "../messaging/types.ts";
 import { type BashGrepWrapper, createBashGrepWrapper } from "./bash-grep-wrapper.ts";
 import { createReadOnlySandbox, type ReadOnlySandbox, type ReadOnlySandboxOptions } from "./readonly-sandbox.ts";
+import type { RuntimeSurface } from "./runtime-surface.ts";
 import { SUBAGENT_TOOL_NAME, subagentNamesInCall } from "./subagents.ts";
 
 export type PermissionMode = "readonly" | "full";
@@ -78,6 +80,7 @@ export class PermissionController {
 
 export interface PermissionGateOptions {
 	readonly controller: PermissionController;
+	readonly surface?: RuntimeSurface;
 	readonly trustedPaths?: readonly string[];
 	readonly sandboxOptions?: ReadOnlySandboxOptions;
 	readonly createSandbox?: (options?: ReadOnlySandboxOptions) => ReadOnlySandbox;
@@ -87,13 +90,37 @@ export interface PermissionGateOptions {
 	readonly mutatingSubagents?: ReadonlySet<string>;
 }
 
-export const READONLY_PROMPT_ADDENDUM = [
-	"Permission mode: READ-ONLY.",
-	"This session has read-only access to the disk.",
-	"Direct file modifications (`write`, `edit`, `convert_files`, saving/deleting automations, changing LTR settings) are disabled,",
-	"and `bash` runs inside an OS-level read-only filesystem sandbox where creating, editing, moving, renaming, or deleting any file outside the session temp directory (`$TMPDIR`) is blocked by the kernel.",
-	"Read, search, inspect, and answer freely. If the user asks you to create, modify, organize, convert, or delete files, explain that the session is in read-only mode and tell them they can switch to `full` mode with Shift+Tab, `/permissions full`, or `--permission-mode full`.",
-].join(" ");
+function readOnlySwitchGuidance(surface?: RuntimeSurface): string {
+	switch (surface) {
+		case "dazzi":
+			return "click the permission-mode toggle button (Read-only / Full) at the bottom-left of the chat input box";
+		case "tui":
+			return "press `Shift+Tab` or run `/permissions full`";
+		case "cli":
+			return "re-run with `--permission-mode full`";
+		case "mcp":
+			return "enable write access when launching the MCP server";
+		default:
+			return "switch to `full` mode with Shift+Tab, `/permissions full`, or `--permission-mode full`";
+	}
+}
+
+export function buildReadOnlyPromptAddendum(surface?: RuntimeSurface): string {
+	const switchHint = readOnlySwitchGuidance(surface);
+	const switchSentence =
+		surface === "dazzi" || surface === "tui" || surface === "cli" || surface === "mcp"
+			? `If the user asks you to create, modify, organize, convert, or delete files, explain that the session is in read-only mode and tell them they can ${switchHint}.`
+			: `If the user asks you to create, modify, organize, convert, or delete files, explain that the session is in read-only mode and tell them they can ${switchHint}.`;
+	return [
+		"Permission mode: READ-ONLY.",
+		"This session has read-only access to the disk.",
+		"Direct file modifications (`write`, `edit`, `convert_files`, `finder_tags_assign`, saving/deleting automations, changing LTR settings) are disabled,",
+		"and `bash` runs inside an OS-level read-only filesystem sandbox where creating, editing, moving, renaming, or deleting any file outside the session temp directory (`$TMPDIR`) is blocked by the kernel.",
+		`Read, search, inspect, and answer freely. ${switchSentence}`,
+	].join(" ");
+}
+
+export const READONLY_PROMPT_ADDENDUM = buildReadOnlyPromptAddendum();
 
 export const SEND_APPROVAL_PROMPT_ADDENDUM = `Every ${SEND_MESSAGE_TOOL_NAME} call is shown to the user for approval before it is sent, one message at a time; send only what the user asked you to, and if a send is denied do not send it again.`;
 
@@ -116,9 +143,77 @@ function resolveToolPath(raw: string, cwd: string): string {
 	return resolve(cwd, raw);
 }
 
+export interface ScratchPathFs {
+	readonly lstatSync: (path: string) => { isSymbolicLink(): boolean };
+	readonly realpathSync: (path: string) => string;
+}
+
+const DEFAULT_SCRATCH_PATH_FS: ScratchPathFs = {
+	lstatSync,
+	realpathSync,
+};
+
+function fsErrorCode(error: unknown): string | undefined {
+	return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+		? error.code
+		: undefined;
+}
+
 function isWithinDir(candidate: string, dir: string): boolean {
 	const rel = relative(dir, candidate);
 	return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
+}
+
+function resolveCanonicalPath(target: string, fsOps: ScratchPathFs): string | undefined {
+	const missing: string[] = [];
+	let current = resolve(target);
+	while (true) {
+		try {
+			const real = fsOps.realpathSync(current);
+			return missing.length === 0 ? real : join(real, ...missing.reverse());
+		} catch (error) {
+			const code = fsErrorCode(error);
+			if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;
+			try {
+				if (fsOps.lstatSync(current).isSymbolicLink()) return undefined;
+			} catch {}
+			const parent = dirname(current);
+			if (parent === current) return undefined;
+			missing.push(basename(current));
+			current = parent;
+		}
+	}
+}
+
+function isWithinScratchDir(candidate: string, scratchDir: string, fsOps: ScratchPathFs): boolean {
+	const realScratch = resolveCanonicalPath(scratchDir, fsOps);
+	if (realScratch === undefined) return false;
+
+	const missing: string[] = [];
+	let current = resolve(candidate);
+	while (true) {
+		let stat: { isSymbolicLink(): boolean };
+		try {
+			stat = fsOps.lstatSync(current);
+		} catch (error) {
+			const code = fsErrorCode(error);
+			if (code !== "ENOENT" && code !== "ENOTDIR") return false;
+			const parent = dirname(current);
+			if (parent === current) return false;
+			missing.push(basename(current));
+			current = parent;
+			continue;
+		}
+		if (missing.length === 0 && stat.isSymbolicLink()) return false;
+		let realCurrent: string;
+		try {
+			realCurrent = fsOps.realpathSync(current);
+		} catch {
+			return false;
+		}
+		const resolvedTarget = missing.length === 0 ? realCurrent : join(realCurrent, ...missing.reverse());
+		return isWithinDir(resolvedTarget, realScratch);
+	}
 }
 
 export function describeReadOnlyBlock(
@@ -128,6 +223,7 @@ export function describeReadOnlyBlock(
 	trustedPaths: ReadonlySet<string>,
 	scratchDir: string | undefined,
 	mutatingSubagents: ReadonlySet<string> = new Set(),
+	fsOps: ScratchPathFs = DEFAULT_SCRATCH_PATH_FS,
 ): string | undefined {
 	if (toolName === SUBAGENT_TOOL_NAME) {
 		const writers = [...new Set(subagentNamesInCall(input).filter((name) => mutatingSubagents.has(name)))];
@@ -138,13 +234,14 @@ export function describeReadOnlyBlock(
 		if (rawPath !== "") {
 			const abs = resolveToolPath(rawPath, cwd);
 			if (trustedPaths.has(abs)) return undefined;
-			if (scratchDir !== undefined && isWithinDir(abs, scratchDir)) return undefined;
+			if (scratchDir !== undefined && isWithinScratchDir(abs, scratchDir, fsOps)) return undefined;
 		}
 		return `${toolName} (${rawPath || "file"})`;
 	}
+	if (toolName === "finder_tags_assign") return "finder_tags_assign";
 	if (toolName === "convert_files") {
 		const outputDir = typeof input.outputDir === "string" ? resolveToolPath(input.outputDir, cwd) : undefined;
-		if (outputDir !== undefined && scratchDir !== undefined && isWithinDir(outputDir, scratchDir)) {
+		if (outputDir !== undefined && scratchDir !== undefined && isWithinScratchDir(outputDir, scratchDir, fsOps)) {
 			return undefined;
 		}
 		return "convert_files";
@@ -159,14 +256,23 @@ export function describeReadOnlyBlock(
 		if (action === "status") return undefined;
 		return `manage_ltr (${action || "mutate"})`;
 	}
+	if (toolName === "manage_indexing") {
+		const action = typeof input.action === "string" ? input.action : "";
+		if (action === "status") return undefined;
+		return `manage_indexing (${action || "mutate"})`;
+	}
+	if (toolName === "manage_wombat") {
+		const action = typeof input.action === "string" ? input.action : "";
+		if (action === "status") return undefined;
+		return `manage_wombat (${action || "mutate"})`;
+	}
 	return undefined;
 }
 
-function readOnlyBlockedReason(action: string): string {
+function readOnlyBlockedReason(action: string, surface?: RuntimeSurface): string {
 	return (
 		`Blocked: session is in read-only permission mode, so ${action} is not allowed. ` +
-		"Do not retry mutating operations in read-only mode. Tell the user they can switch to full mode " +
-		"(Shift+Tab or `/permissions full` in the TUI, or `--permission-mode full` on the CLI) if they want you to make changes."
+		`Do not retry mutating operations in read-only mode. Tell the user they can ${readOnlySwitchGuidance(surface)} if they want you to make changes.`
 	);
 }
 
@@ -358,7 +464,7 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 		pi.on("before_agent_start", (event) => {
 			const sends = pi.getActiveTools?.().includes(SEND_MESSAGE_TOOL_NAME) === true;
 			const parts = [
-				...(controller.isReadOnly ? [READONLY_PROMPT_ADDENDUM] : []),
+				...(controller.isReadOnly ? [buildReadOnlyPromptAddendum(options.surface)] : []),
 				...(sends ? [SEND_APPROVAL_PROMPT_ADDENDUM] : []),
 			];
 			if (parts.length === 0) return undefined;
@@ -438,7 +544,7 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 				mutatingSubagents,
 			);
 			if (blocked === undefined) return undefined;
-			return { block: true, reason: readOnlyBlockedReason(blocked) };
+			return { block: true, reason: readOnlyBlockedReason(blocked, options.surface) };
 		});
 	};
 }

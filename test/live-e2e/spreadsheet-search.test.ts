@@ -108,23 +108,19 @@ describe.skipIf(!LIVE)("live: spreadsheets are searchable with their labels", ()
 		[
 			"인건비 편성액은 얼마인가?",
 			"연구비 예산.xlsx",
-			"비목: 인건비 | 산출근거: 책임 1명 × 12월 / 참여 2명 × 12월 | 편성액: 742,000",
+			"| 4 | 직접비 (comment: 내부 인력 3명 기준) | 인건비 | 책임 1명 × 12월 / 참여 2명 × 12월 | 742,000 | 32.1% | 내부 |",
 		],
 		[
 			"외부전문가활용비 편성액",
 			"세부예산.xlsx",
-			"비목: 외부전문가활용비 | 세목: 자문료 | 산출근거: 자문 3회 × 105,000 | 편성액: 315000",
+			"| 354 | 직접비 | 외부전문가활용비 | 자문료 | 자문 3회 × 105,000 | 315000 |  |",
 		],
-		[
-			"해외출장 일본 체재비",
-			"출장.ods",
-			"[출장!A9:D9 · 해외출장] 일자: 2026-05-20 | 국가: 일본 | 항공료: 450000 | 체재비: 630000",
-		],
+		["해외출장 일본 체재비", "출장.ods", "| 9 | 2026-05-20 | 일본 | 450000 | 630000 |"],
 		["연구책임자는 누구인가", "신청서.xls", "주관기관 | 마커 | 연구책임자 | 홍길동"],
-		["인건비 세부사업237 집행액", "세부사업별.xlsb", "세부사업237 집행액: 4321987"],
-		["직원30 항목18", "연구비 예산.xlsx", "| 항목18: 987654 |"],
-		["회의비 편성액", "운영비.csv", "비목: 회의비 | 산출근거: 월 2회 / × 12월 | 편성액: 480,000 | 비고: 내부"],
-		["연구지원팀 인원", "인원현황.tsv", "[인원현황!A2:C2] 부서: 연구지원팀 | 인원: 4 | 예산: 1200000"],
+		["인건비 세부사업237 집행액", "세부사업별.xlsb", "4321987"],
+		["직원30 항목18", "연구비 예산.xlsx", "987654"],
+		["회의비 편성액", "운영비.csv", "| 4 | 회의비 | 월 2회 / × 12월 | 480,000 | 내부 |"],
+		["연구지원팀 인원", "인원현황.tsv", "| 2 | 연구지원팀 | 4 | 1200000 |"],
 	])("ranks the row that answers %j in the top 3, with its labels, from %s", (query, file, expected) => {
 		const hit = retrieve(query)
 			.slice(0, 3)
@@ -136,12 +132,14 @@ describe.skipIf(!LIVE)("live: spreadsheets are searchable with their labels", ()
 		expect(existsSync(hit?.source ?? "")).toBe(true);
 	});
 
-	it("keeps the row key on every piece of a row split for being too wide", () => {
-		const line = retrieve("인건비 세부사업237 집행액")
-			.flatMap((result) => result.content.split("\n"))
-			.find((candidate) => candidate.includes("세부사업237 집행액: 4321987"));
+	it("keeps the row key and column header on the sub-table chunk for a wide sheet", () => {
+		const hit = retrieve("인건비 세부사업237 집행액").find(
+			(candidate) => candidate.content.includes("세부사업237 집행액") && candidate.content.includes("4321987"),
+		);
+		const rowLine = hit?.content.split("\n").find((line) => line.includes("4321987"));
 
-		expect(line).toMatch(/^\[세부사업별![A-Z]+2:[A-Z]+2\] 구분: 인건비 \| /);
+		expect(hit).toBeDefined();
+		expect(rowLine).toMatch(/^\| 2 \| 인건비 \| /);
 	});
 
 	it.skipIf(!process.env.OPENROUTER_API_KEY)(

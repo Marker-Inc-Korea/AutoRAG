@@ -1,6 +1,7 @@
 import { type Dirent, realpathSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isSystemDirectoryToSkip } from "./system-dirs.ts";
 
 export interface FileNameSearchMatch {
 	readonly path: string;
@@ -138,6 +139,7 @@ async function walkDirectory(context: WalkContext, directory: string): Promise<v
 		const absPath = join(directory, entry.name);
 		if (entry.isDirectory()) {
 			if (SKIP_DIR_NAMES[entry.name] === true) continue;
+			if (isSystemDirectoryToSkip(entry.name, absPath)) continue;
 			if (isExcluded(absPath, context.excluded)) continue;
 			if (context.kind !== "files" && matchesEntry(context, absPath, entry.name)) {
 				context.matches.push({ path: absPath, type: "folder" });

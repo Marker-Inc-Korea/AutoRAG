@@ -32,7 +32,7 @@ const STATE_VERSION = 1;
 
 async function defaultGhTokenRunner(): Promise<string | undefined> {
 	return new Promise((resolve) => {
-		execFile("gh", ["auth", "token"], { timeout: GH_TOKEN_TIMEOUT_MS }, (error, stdout) => {
+		execFile("gh", ["auth", "token"], { timeout: GH_TOKEN_TIMEOUT_MS, windowsHide: true }, (error, stdout) => {
 			if (error) {
 				resolve(undefined);
 				return;

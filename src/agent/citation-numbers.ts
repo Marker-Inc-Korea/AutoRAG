@@ -30,10 +30,11 @@ export class CitationNumbers {
 	private lastNumber = 0;
 
 	numberFor(source: string): number {
-		const known = this.bySource.get(source);
+		const key = source.normalize("NFC");
+		const known = this.bySource.get(key);
 		if (known !== undefined) return known;
 		const number = ++this.lastNumber;
-		this.bySource.set(source, number);
+		this.bySource.set(key, number);
 		this.unsaved.push({ source, number });
 		return number;
 	}
@@ -65,7 +66,7 @@ export class CitationNumbers {
 
 	restore(entries: readonly CitationNumberEntry[], numberFloor = 0): void {
 		this.clear();
-		for (const entry of entries) this.bySource.set(entry.source, entry.number);
+		for (const entry of entries) this.bySource.set(entry.source.normalize("NFC"), entry.number);
 		this.lastNumber = Math.max(this.lastNumber, numberFloor, highestCitationNumber(entries));
 	}
 }

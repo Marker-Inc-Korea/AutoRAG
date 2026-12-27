@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { XMLParser } from "fast-xml-parser";
-import JSZip from "jszip";
+import type JSZipTypes from "jszip";
 
 const parser = new XMLParser({
 	ignoreAttributes: false,
@@ -15,6 +15,7 @@ const MAX_TEXT_CHUNKS = 20_000;
 
 export interface ZipXmlReadOptions {
 	readonly maxFiles?: number;
+	readonly maxBytes?: number;
 }
 
 export async function readZipXmlFiles(
@@ -23,6 +24,8 @@ export async function readZipXmlFiles(
 	options: ZipXmlReadOptions = {},
 ): Promise<{ readonly name: string; readonly xml: string }[]> {
 	const maxFiles = options.maxFiles ?? MAX_XML_FILES;
+	const maxBytes = options.maxBytes ?? MAX_XML_BYTES;
+	const { default: JSZip } = await import("jszip");
 	const zip = await JSZip.loadAsync(bytes);
 	const files = Object.values(zip.files)
 		.filter((file) => !file.dir && pathPattern.test(file.name))
@@ -34,13 +37,13 @@ export async function readZipXmlFiles(
 	let totalXmlBytes = 0;
 	for (const file of files) {
 		const declaredSize = uncompressedSize(file);
-		if (declaredSize !== undefined && totalXmlBytes + declaredSize > MAX_XML_BYTES) {
-			throw new Error(`archive XML content exceeds limit of ${MAX_XML_BYTES} bytes`);
+		if (declaredSize !== undefined && totalXmlBytes + declaredSize > maxBytes) {
+			throw new Error(`archive XML content exceeds limit of ${maxBytes} bytes`);
 		}
-		const xml = await readXmlFile(file, MAX_XML_BYTES - totalXmlBytes);
+		const xml = await readXmlFile(file, maxBytes - totalXmlBytes, maxBytes);
 		totalXmlBytes += Buffer.byteLength(xml);
-		if (totalXmlBytes > MAX_XML_BYTES) {
-			throw new Error(`archive XML content exceeds limit of ${MAX_XML_BYTES} bytes`);
+		if (totalXmlBytes > maxBytes) {
+			throw new Error(`archive XML content exceeds limit of ${maxBytes} bytes`);
 		}
 		parts.push({ name: file.name, xml });
 	}
@@ -56,19 +59,23 @@ export async function readZipXmlTextParts(
 	for (const part of await readZipXmlFiles(bytes, pathPattern)) {
 		const chunks = extractTextFromXml(part.xml);
 		total += chunks.length;
-		if (total > MAX_TEXT_CHUNKS) {
-			throw new Error(`archive text chunk count exceeds limit of ${MAX_TEXT_CHUNKS}`);
-		}
+		assertTextChunkBudget(total);
 		parts.push({ name: part.name, chunks });
 	}
 	return parts;
+}
+
+export function assertTextChunkBudget(total: number): void {
+	if (total > MAX_TEXT_CHUNKS) {
+		throw new Error(`archive text chunk count exceeds limit of ${MAX_TEXT_CHUNKS}`);
+	}
 }
 
 export async function readZipXmlText(bytes: Uint8Array, pathPattern: RegExp): Promise<string[]> {
 	return (await readZipXmlTextParts(bytes, pathPattern)).flatMap((part) => part.chunks);
 }
 
-async function readXmlFile(file: JSZip.JSZipObject, remainingBytes: number): Promise<string> {
+async function readXmlFile(file: JSZipTypes.JSZipObject, remainingBytes: number, maxBytes: number): Promise<string> {
 	const stream = file.nodeStream("nodebuffer");
 	return new Promise((resolve, reject) => {
 		const chunks: Buffer[] = [];
@@ -78,7 +85,7 @@ async function readXmlFile(file: JSZip.JSZipObject, remainingBytes: number): Pro
 			totalBytes += buffer.byteLength;
 			if (totalBytes > remainingBytes) {
 				destroyStream(stream);
-				reject(new Error(`archive XML content exceeds limit of ${MAX_XML_BYTES} bytes`));
+				reject(new Error(`archive XML content exceeds limit of ${maxBytes} bytes`));
 				return;
 			}
 			chunks.push(buffer);
@@ -88,7 +95,7 @@ async function readXmlFile(file: JSZip.JSZipObject, remainingBytes: number): Pro
 	});
 }
 
-function uncompressedSize(file: JSZip.JSZipObject): number | undefined {
+function uncompressedSize(file: JSZipTypes.JSZipObject): number | undefined {
 	const data = Reflect.get(file, "_data");
 	if (!isRecord(data)) return undefined;
 	const size = data.uncompressedSize;

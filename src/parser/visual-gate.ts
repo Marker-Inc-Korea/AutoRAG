@@ -11,7 +11,7 @@ import {
 } from "../agent/decision-backends.ts";
 import { isDazziSignedIn } from "../cloud/credential.ts";
 import { DazziJevBackend, type DazziJevBackendOptions } from "../cloud/jev-backend.ts";
-import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import { redactTextForSurface } from "../privacy/index.ts";
 import { isStandaloneImagePath } from "./image-metadata.ts";
 import type { VisualImageMimeType } from "./page-render.ts";
 
@@ -32,7 +32,7 @@ export const VISION_DECISION_PROVIDER_DEFAULT_MODELS: Readonly<Record<string, st
 	typesafe: "jev-latest",
 	"cloudflare-workers-ai": "@cf/cloudflare/clef-omni",
 	[BIVIA_PROVIDER_ID]: BIVIA_DEFAULT_MODEL,
-	dazzi: "jev-1.13",
+	dazzi: "~typesafe/jev-latest",
 };
 
 export const VISION_DECISION_PROVIDER_ORDER: readonly string[] = [
@@ -211,7 +211,7 @@ function buildStateText(input: VisualGateInput): string {
 		].join("\n");
 	}
 	const raw = input.extractedText?.trim() ?? "";
-	const text = secretRedactionEnabled() ? redactSecrets(raw) : raw;
+	const text = redactTextForSurface(raw, "local");
 	const snippet = text.length > MAX_STATE_TEXT_CHARS ? `${text.slice(0, MAX_STATE_TEXT_CHARS)}\n…(truncated)` : text;
 	return [
 		`Document: ${basename(input.virtualPath)}`,

@@ -194,4 +194,14 @@ describe("EvidenceOriginIndex", () => {
 		});
 		expect(index.resolve({ source: "", method: "all", excerpt: "any unrelated ref text at all" })).toBeUndefined();
 	});
+
+	it("resolves a ref whose source differs from the remembered source only in Unicode normalization form", () => {
+		const index = new EvidenceOriginIndex();
+		const nfd = "/docs/한글_이력서.pdf".normalize("NFD");
+		index.add(candidate(nfd, "Built a RAG pipeline in 2025.", "resume projects"));
+
+		expect(
+			index.resolve({ source: nfd.normalize("NFC"), method: "vector", excerpt: "Built a RAG pipeline in 2025." }),
+		).toEqual({ query: "resume projects", method: "vector", source: nfd });
+	});
 });

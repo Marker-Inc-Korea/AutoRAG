@@ -53,7 +53,7 @@ Prerequisites:
 
 - Node.js 24+, Bun, and repository dependencies (`bun install --frozen-lockfile`).
 - A bootstrapped corpus root. Bootstrap is explicit; live targets never create one implicitly.
-- MinSync 0.7.9 or newer on `PATH` (the floor and the pinned install are both 0.7.9: `MINSYNC_MIN_VERSION` in `src/minsync/version.ts`, `MINSYNC_VERSION` in `src/minsync/installer.ts`). The runner starts a loopback `inl serve`/`minsync serve` daemon for the run, checks its `/health` endpoint, and stops it afterward. The Docker QA image ships the pinned, sha256-verified `minsync`, so `make e2e-live*` needs nothing on the host. MinSync publishes a Linux x86_64 build only, so that image is `linux/amd64` (the default `QA_PLATFORM`); on an Apple Silicon host it runs under emulation, and building it for arm64 fails for that reason. Keep `MINSYNC_VERSION`/`MINSYNC_SHA256` in `scripts/ci/qa.Dockerfile` in step with `MINSYNC_VERSION` in `src/minsync/installer.ts`.
+- MinSync 0.8.3 or newer on `PATH` (the floor and the pinned install are both defined by `MINSYNC_MIN_VERSION` in `src/minsync/version.ts` and `MINSYNC_VERSION` in `src/minsync/installer.ts`). The runner starts a loopback `inl serve`/`minsync serve` daemon for the run, checks its `/health` endpoint, and stops it afterward. `make qa-image` reads `MINSYNC_VERSION` directly from `src/minsync/installer.ts`, passes it to `scripts/ci/qa.Dockerfile`, and verifies the GitHub Release asset's SHA-256 digest during the build, so `make e2e-live*` needs nothing on the host and the Dockerfile carries no hardcoded MinSync version or digest. The default `QA_PLATFORM` is `linux/amd64`; Linux `arm64` is also supported when `QA_PLATFORM=linux/arm64` is set.
 - `OPENAI_API_KEY` and `AUTORAG_OPENAI_API_KEY` unset. Embeddings stay local during live E2E; do not configure a remote `minSync.embedder` endpoint or send corpus text off the machine.
 
 ### Bootstrap
@@ -88,7 +88,7 @@ The summary separates the core MinSync result (`commandsSummary.core`) from `dat
 
 When validating local-file retrieval changes, run a real semantic query through the shared embedder. The local MinSync backend is the default; a remote embedding service is used only when the operator explicitly configures `minSync.embedder`.
 
-The default path uses MinSync's Qwen3-Embedding-0.6B engine (1024 dimensions; queries carry Qwen3's `Instruct: …\nQuery:` header, passages are raw). Vectors come from a loopback `inl serve` daemon. When none answers and `minSync.autoInstall` is not `false`, `autorag setup` starts one (`inl serve`, falling back to `minsync serve`) and the shared embedder starts one on demand; `autorag status` only probes. `autorag setup` and `autorag status` report the resolved `embedding.backend` (`daemon` or `remote`) with its provider, model, and dimension, or why none is alive.
+The default path uses MinSync's `google/embeddinggemma-2` engine (768 dimensions; queries carry the `task: search result | query: ` prompt and passages the `title: none | text: ` prompt). Vectors come from a loopback `inl serve` daemon. When none answers and `minSync.autoInstall` is not `false`, `autorag setup` starts one (`inl serve`, falling back to `minsync serve`) and the shared embedder starts one on demand; `autorag status` only probes. `autorag setup` and `autorag status` report the resolved `embedding.backend` (`daemon` or `remote`) with its provider, model, and dimension, or why none is alive.
 
 Run the isolated experiment. Both AutoRAG variables point inside the temp workspace, so `init --force` cannot reach the shared `~/.autorag`:
 
@@ -158,6 +158,7 @@ Each harness uses its CLI's native launch surface; AutoRAG supplies only explici
 | `bun scripts/manual-qa/run-qa-lazykatok-live.ts` | A real KakaoTalk archive through the `lazykatok` CLI (source-native `/kakao/<instance>/chunks/<chunk>` identity, keyword/BM25 retrieval) |
 | `bun scripts/manual-qa/run-qa-mailcrawl.ts` | The deterministic mailcrawl process boundary, missing-binary diagnostics, and the agent datasource loop |
 | `bun scripts/manual-qa/run-qa-mailcrawl-live.ts` | A real mailcrawl fixture and `--source files` (`.eml`/`.mbox`) sync plus BM25/semantic/hybrid retrieval |
+| `bun scripts/manual-qa/run-qa-apple-notes-live.ts "query"` | The operator's real Notes database through a read-only snapshot (macOS with Full Disk Access; not runnable in `make qa-shell`): incremental index, no-op re-index that leaves the live database files unchanged, lexical and semantic search. Prints counts, diagnostics, and opaque sources, never note text |
 | `bun scripts/manual-qa/run-qa-github-gist-live.ts` | A real GitHub REST API with the `gh` token: incremental gist index, no-op re-index, lexical and semantic search |
 | `bun scripts/manual-qa/run-qa-lark-live.ts` | A real `lark-cli` on a logged-in tenant; prints `/lark/...` identities and refuses to pass with no hits |
 | `bun scripts/manual-qa/run-qa-clawgallery-live.ts /path/to/images "query"` | The real ClawGallery CLI plus a local image folder (incremental bootstrap + hybrid search) |

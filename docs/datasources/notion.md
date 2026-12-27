@@ -47,12 +47,12 @@ autorag refresh --method datasources
 
 - notcrawl owns the archive; refresh runs `notcrawl [--config <path>] sync` and maps the reported page count.
 - Chunk identity is the opaque source `/notion/<instance>/chunks/<chunk-id>`. Source descriptions list hierarchy paths such as `/notion/<instance>/pages/<page-id>`.
-- Each hit carries `title`, an optional `parentTitle`, a `url`, and `lastEditedTime`; the time is notcrawl's `last_edited_time`.
+- Each hit carries `title`, an optional `parentTitle`, a `url`, `createdTime`, and `lastEditedTime` when present in `notcrawl` output or its local archive.
 
 ## Search behavior
 
 - Retrieval is lexical FTS5 (`notion-fts`), scoped to the instance path (see [Scope narrowing](search-semantics.md#scope-narrowing)). There is no semantic method for Notion.
-- A `since`/`until` window is applied after the search over the hit's `last_edited_time` (see [Time windows](search-semantics.md#time-windows)).
+- A `since`/`until` window is applied after the search using the page's `created_time` (falling back to `last_edited_time`) read from `notcrawl` output or its read-only archive (see [Time windows](search-semantics.md#time-windows)).
 - The agent may also call notcrawl directly through `bash`, for example `notcrawl search "<query>" --limit 20`.
 
 ## Migrating

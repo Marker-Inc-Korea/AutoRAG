@@ -143,6 +143,21 @@ describe("visualParse CLI config", () => {
 		expect(() => normalizeVisualParseConfig({ enabled: true, maxPagesPerFile: 0 })).toThrow(ConfigError);
 	});
 
+	it("keeps embeddedImages as an opt-in boolean and forwards it through buildAgentOptions", () => {
+		expect(normalizeVisualParseConfig({ embeddedImages: true })).toEqual({ embeddedImages: true });
+		expect(normalizeVisualParseConfig({ embeddedImages: false })).toEqual({ embeddedImages: false });
+		expect(normalizeVisualParseConfig({ enabled: true })).toEqual({ enabled: true });
+		expect(() => normalizeVisualParseConfig({ embeddedImages: "true" })).toThrow(ConfigError);
+		expect(() => normalizeVisualParseConfig({ embeddedImages: 1 })).toThrow(ConfigError);
+		expect(buildAgentOptions(baseConfig({ embeddedImages: true })).visualParse).toMatchObject({
+			embeddedImages: true,
+		});
+		expect(buildAgentOptions(baseConfig({ embeddedImages: false })).visualParse).toMatchObject({
+			embeddedImages: false,
+		});
+		expect(buildAgentOptions(baseConfig({ enabled: true })).visualParse).not.toHaveProperty("embeddedImages");
+	});
+
 	it("resolves visualParse from config.json and forwards it through buildAgentOptions", () => {
 		const configPath = join(root, "config.json");
 		writeFileSync(

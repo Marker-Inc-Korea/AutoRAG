@@ -38,8 +38,7 @@ const FINGERPRINTED: readonly NogonSemanticKey[] = [
 ];
 
 export type DeriveResult =
-	| { readonly ok: true; readonly settings: NogonSemanticSettings }
-	| { readonly ok: false; readonly reason: string };
+	{ readonly ok: true; readonly settings: NogonSemanticSettings } | { readonly ok: false; readonly reason: string };
 
 export function deriveNogonSemanticSettings(endpoint: ResolvedEmbeddingEndpoint): DeriveResult {
 	if (endpoint.protocol !== "openai") {
@@ -88,8 +87,7 @@ interface Located {
 }
 
 type Locate =
-	| { readonly ok: true; readonly found: Located | undefined }
-	| { readonly ok: false; readonly reason: string };
+	{ readonly ok: true; readonly found: Located | undefined } | { readonly ok: false; readonly reason: string };
 
 function indentOf(line: string): number {
 	return line.length - line.trimStart().length;
@@ -262,8 +260,7 @@ function renderValue(key: NogonSemanticKey, settings: NogonSemanticSettings): st
 }
 
 export type ApplyResult =
-	| { readonly ok: true; readonly text: string }
-	| { readonly ok: false; readonly reason: string };
+	{ readonly ok: true; readonly text: string } | { readonly ok: false; readonly reason: string };
 
 export function applyNogonSemanticSettings(text: string, settings: NogonSemanticSettings): ApplyResult {
 	const newline = text.includes("\r\n") ? "\r\n" : "\n";

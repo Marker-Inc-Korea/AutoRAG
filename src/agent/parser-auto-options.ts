@@ -7,6 +7,7 @@ export function withAutoIncludedMedia(input: {
 	readonly parserOptions?: DefaultParserRegistryOptions;
 	readonly embedder?: MinSyncEmbedderConfig;
 	readonly visualParseConfigured?: boolean;
+	readonly audioParseConfigured?: boolean;
 	readonly ffmpeg?: () => boolean;
 }): DefaultParserRegistryOptions | undefined {
 	const { parserOptions, embedder } = input;
@@ -15,7 +16,8 @@ export function withAutoIncludedMedia(input: {
 		parserOptions?.ocr?.enabled !== true &&
 		(isMultimodalEmbedder(embedder) || input.visualParseConfigured === true);
 	const autoIncludeMedia =
-		parserOptions?.media === undefined && mediaIndexingEnabled(embedder, input.ffmpeg ?? ffmpegAvailable);
+		parserOptions?.media === undefined &&
+		(mediaIndexingEnabled(embedder, input.ffmpeg ?? ffmpegAvailable) || input.audioParseConfigured === true);
 	if (!autoIncludeImages && !autoIncludeMedia) return parserOptions;
 	return {
 		...parserOptions,

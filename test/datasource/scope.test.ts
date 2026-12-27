@@ -3,6 +3,7 @@ import {
 	buildDatasourceChunkSource,
 	buildDatasourceInstanceSource,
 	DATASOURCE_CHUNKS_SEGMENT,
+	datasourceChunkFilter,
 	datasourceSourceHasFragment,
 	filterDatasourceScope,
 	isDatasourceSource,
@@ -62,6 +63,33 @@ describe("datasource scope helpers", () => {
 			expect(isDatasourceSource("/")).toBe(false);
 			expect(isDatasourceSource("")).toBe(false);
 			expect(isDatasourceSource("/kakao/acct-1#frag")).toBe(false);
+		});
+	});
+
+	describe("datasourceChunkFilter", () => {
+		it.each([
+			undefined,
+			"/",
+			"/team",
+			"team//ex/",
+			"/team/ex/chunks",
+			"/team/ex/*",
+			"/team/ex/chunks/*",
+			"/team/ex/chunks/item-1",
+			"/team/ex/chunks/예산".normalize("NFD"),
+			"/team/other",
+		])("matches full source filtering for scope %s", (scope) => {
+			const ids = ["item-1", "item-10", "예산", "item-1#meta", "nested/id", "item-1 /", "a\nb"];
+			const accept = datasourceChunkFilter("team", "ex", scope);
+			const expected = ids.filter((id) =>
+				matchesDatasourceScope(buildDatasourceChunkSource("team", "ex", id), scope),
+			);
+			expect(ids.filter(accept)).toEqual(expected);
+		});
+
+		it("rejects fragments in the shared source prefix even without a scope", () => {
+			expect(datasourceChunkFilter("team#meta", "ex", undefined)("item")).toBe(false);
+			expect(datasourceChunkFilter("team", "ex#meta", undefined)("item")).toBe(false);
 		});
 	});
 

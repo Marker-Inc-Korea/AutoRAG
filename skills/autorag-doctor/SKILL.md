@@ -64,7 +64,7 @@ Each CLI owns its archive, so ask the CLI, not AutoRAG. A datasource is only
 | Datasource | Native check | Re-sync when empty or stale |
 |---|---|---|
 | MinSync (local docs) | `minsync status`, `minsync check`, `minsync verify` | `autorag refresh --method minsync` |
-| Everything (Windows file names) | `autorag status --json` → `components.everything` | `autorag refresh --method everything --json` |
+| Lightfind (cross-platform file names) | `autorag status --json` → `components.lightfind` | `autorag refresh --method lightfind --json` |
 | KakaoTalk | `lazykatok doctor` | `lazykatok sync && lazykatok index` |
 | Discord | `discrawl --json metadata` | `discrawl sync` |
 | Slack | `slacrawl --json doctor` | `slacrawl sync` |
@@ -189,7 +189,7 @@ different dimensions can never be compared, so the index must be rebuilt:
 autorag index rebuild --method minsync
 ```
 
-The default is MinSync's local `Qwen/Qwen3-Embedding-0.6B` engine at 1024
+The default is MinSync's local `google/embeddinggemma-2` engine at 768
 dimensions, reached through a running `inl serve` daemon or, failing that,
 MinSync's in-process engine. Both report one identity (`provider: minsync`), so
 a store never re-embeds because the daemon appeared or went away. Vectors

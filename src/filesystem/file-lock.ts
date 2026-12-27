@@ -32,9 +32,7 @@ interface LockFileSnapshot {
 }
 
 type LockFileInspection =
-	| { readonly kind: "missing" }
-	| { readonly kind: "other" }
-	| ({ readonly kind: "file" } & LockFileSnapshot);
+	{ readonly kind: "missing" } | { readonly kind: "other" } | ({ readonly kind: "file" } & LockFileSnapshot);
 
 export interface FileLockOptions {
 	readonly timeoutMs: number;

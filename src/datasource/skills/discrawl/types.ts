@@ -52,6 +52,7 @@ export interface DiscrawlOptions {
 	readonly embeddingRuntime?: DiscrawlEmbeddingRuntime | (() => Promise<DiscrawlEmbeddingRuntime | undefined>);
 	readonly embeddingModel?: string;
 	readonly defaultMode?: DiscrawlSearchMode;
+	readonly fullCache?: boolean;
 	readonly attachmentTimeoutMs?: number;
 	readonly env?: Readonly<Record<string, string | undefined>>;
 }

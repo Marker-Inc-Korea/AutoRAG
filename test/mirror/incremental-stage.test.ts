@@ -305,4 +305,70 @@ describe("MinSync-owned incremental parsing", () => {
 		expect(readFileSync(output("a"), "utf8")).toBe("Alpha parsed-1\n");
 		expect(readFileSync(output("b"), "utf8")).toBe("Bravo parsed-1\n");
 	});
+
+	it("does not invalidate cached mirrors when kordoc.parse runtime wrapper changes or is added", async () => {
+		const parser = new VersionedParser();
+		const options = { root, searchPaths: [source], registry: new ParserRegistry([parser]) };
+		const wrapperA = async () => ({ success: true as const, markdown: "a" });
+		const wrapperB = async () => ({ success: true as const, markdown: "b" });
+		await syncParsedMirrors({ ...options, parserOptions: { languages: ["ko", "en"] } });
+		parser.attempts.length = 0;
+		await syncParsedMirrors({
+			...options,
+			parserOptions: { languages: ["ko", "en"], kordoc: { parse: wrapperA } },
+		});
+		expect(parser.attempts).toEqual([]);
+		await syncParsedMirrors({
+			...options,
+			parserOptions: { languages: ["ko", "en"], kordoc: { parse: wrapperB } },
+		});
+		expect(parser.attempts).toEqual([]);
+	});
+
+	it("does not invalidate non-audio mirrors when Stage 2 audio parserOptions are attached", async () => {
+		const parser = new VersionedParser();
+		const options = { root, searchPaths: [source], registry: new ParserRegistry([parser]) };
+		await syncParsedMirrors({ ...options, parserOptions: { languages: ["ko", "en"] } });
+		parser.attempts.length = 0;
+		await syncParsedMirrors({
+			...options,
+			parserOptions: {
+				languages: ["ko", "en"],
+				audio: {
+					transcriber: async () => ({ text: "" }),
+					model: "openai/whisper-small",
+				},
+			},
+		});
+		expect(parser.attempts).toEqual([]);
+	});
+
+	it("preserves staged file mtime when reparsed markdown bytes are identical", async () => {
+		class StableOutputParser extends PlainTextParser {
+			version = "1";
+			async parse(input: ParseInput): Promise<ParseOutput> {
+				return { markdown: `${new TextDecoder().decode(input.bytes).trim()}\n` };
+			}
+		}
+		const parser = new StableOutputParser();
+		const options = { root, searchPaths: [source], registry: new ParserRegistry([parser]) };
+		await syncParsedMirrors(options);
+		const staged = syncMinSyncWorkspace(root).entries.map((entry) => entry.minSyncPath);
+		const before = staged.map((path) => statSync(path, { bigint: true }).mtimeNs);
+
+		await new Promise((resolve) => setTimeout(resolve, 15));
+		parser.version = "2";
+		const reparsed = await syncParsedMirrors(options);
+		expect(reparsed.written).toBe(2);
+		syncMinSyncWorkspace(root);
+		const afterIdentical = staged.map((path) => statSync(path, { bigint: true }).mtimeNs);
+		expect(afterIdentical).toEqual(before);
+
+		writeFileSync(join(source, "a.txt"), "Alpha updated\n");
+		await syncParsedMirrors(options);
+		syncMinSyncWorkspace(root);
+		const afterChanged = staged.map((path) => statSync(path, { bigint: true }).mtimeNs);
+		expect(afterChanged[0]).not.toEqual(before[0]);
+		expect(afterChanged[1]).toEqual(before[1]);
+	});
 });

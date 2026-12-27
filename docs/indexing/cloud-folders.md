@@ -71,7 +71,7 @@ Storage that has no desktop sync app can be mounted instead: `rclone mount <remo
 
 The rclone-backed `cloud-drive` datasource is removed and is not migrated or shimmed: because no code recognizes it, a config entry that still names it is skipped with the `unknown-datasource-skill` warning. Remove it from `datasources`, add the sync folder to `searchPaths` above, then delete the old `.autorag/datasources/<name>/` mirror data (`mirror/`, `manifest.json`, `chunks.json`) — AutoRAG no longer reads it.
 
-The `spotlight` datasource is also removed: a config entry that names it is skipped with the `retired-datasource-skill` warning. Delete those entries and use the parsed mirror (`searchPaths`) plus fsearch name search instead.
+The `spotlight` datasource is also removed: a config entry that names it is skipped with the `retired-datasource-skill` warning. Delete those entries and use the parsed mirror (`searchPaths`) plus `lightfind` name search instead.
 
 Google Docs, Sheets, and Slides are a known gap: in a sync folder they appear only as small `.gdoc`/`.gsheet`/`.gslides` pointer files with no document content, so they are not indexed beyond their names. Whether `rclone mount` / `rclone serve webdav` exports them as readable files is unverified.
 

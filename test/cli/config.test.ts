@@ -412,7 +412,7 @@ describe("single-model CLI config", () => {
 				reasoning: false,
 				input: ["text"],
 				contextWindow: 128_000,
-				maxTokens: 16_384,
+				maxTokens: 128_000,
 			});
 			expect(model.compat).toBeUndefined();
 		});

@@ -52,8 +52,11 @@ function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
 	return normA === 0 || normB === 0 ? 0 : dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
+const VECTOR_QUERY_BATCH_SIZE = 500;
+
 class VectorStore {
 	private readonly db: DatabaseSync;
+	private wrote = false;
 
 	private constructor(db: DatabaseSync) {
 		this.db = db;
@@ -73,35 +76,54 @@ class VectorStore {
 		try {
 			db.exec(`PRAGMA busy_timeout = 5000;
 PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA journal_size_limit = 8388608;
+PRAGMA cache_size = -4000;
+PRAGMA temp_store = MEMORY;
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, vector BLOB NOT NULL) WITHOUT ROWID;`);
 			const wanted = JSON.stringify([VECTOR_STORE_VERSION, identity.provider, identity.model, identity.dimension]);
 			const stored = db.prepare("SELECT value FROM meta WHERE key = 'identity'").get() as
 				| { value: string }
 				| undefined;
+			const store = new VectorStore(db);
 			if (stored?.value !== wanted) {
 				db.exec("BEGIN IMMEDIATE");
 				db.exec("DELETE FROM vectors");
 				db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('identity', ?)").run(wanted);
 				db.exec("COMMIT");
+				store.wrote = true;
 			}
-			return new VectorStore(db);
+			return store;
 		} catch (error) {
 			db.close();
 			throw error;
 		}
 	}
 
-	load(dimension: number): Map<string, Float32Array> {
+	load(dimension: number, keys?: readonly string[]): Map<string, Float32Array> {
 		const vectors = new Map<string, Float32Array>();
-		const rows = this.db.prepare("SELECT key, vector FROM vectors").all() as {
-			key: string;
-			vector: Uint8Array;
-		}[];
-		for (const row of rows) {
-			if (row.vector.byteLength !== dimension * Float32Array.BYTES_PER_ELEMENT) continue;
-			// SQLite hands out unaligned views, so copy into a fresh buffer.
-			vectors.set(row.key, new Float32Array(row.vector.slice().buffer));
+		const expectedBytes = dimension * Float32Array.BYTES_PER_ELEMENT;
+		const collect = (rows: readonly { key: string; vector: Uint8Array }[]): void => {
+			for (const row of rows) {
+				if (row.vector.byteLength !== expectedBytes) continue;
+				const copy = new Float32Array(dimension);
+				new Uint8Array(copy.buffer).set(row.vector);
+				vectors.set(row.key, copy);
+			}
+		};
+		if (keys === undefined) {
+			collect(this.db.prepare("SELECT key, vector FROM vectors").all() as { key: string; vector: Uint8Array }[]);
+			return vectors;
+		}
+		if (keys.length === 0) return vectors;
+		for (let offset = 0; offset < keys.length; offset += VECTOR_QUERY_BATCH_SIZE) {
+			const batch = keys.slice(offset, offset + VECTOR_QUERY_BATCH_SIZE);
+			const placeholders = batch.map(() => "?").join(", ");
+			const rows = this.db
+				.prepare(`SELECT key, vector FROM vectors WHERE key IN (${placeholders})`)
+				.all(...batch) as { key: string; vector: Uint8Array }[];
+			collect(rows);
 		}
 		return vectors;
 	}
@@ -114,6 +136,7 @@ CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, vector BLOB NOT NULL) 
 				insert.run(key, new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength));
 			}
 			this.db.exec("COMMIT");
+			this.wrote = true;
 		} catch (error) {
 			this.db.exec("ROLLBACK");
 			throw error;
@@ -121,6 +144,11 @@ CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, vector BLOB NOT NULL) 
 	}
 
 	close(): void {
+		if (this.wrote) {
+			try {
+				this.db.exec("PRAGMA wal_checkpoint(PASSIVE);");
+			} catch {}
+		}
 		this.db.close();
 	}
 }
@@ -139,28 +167,33 @@ async function rankByVector(
 		} catch {}
 	}
 	try {
-		const vectors = store?.load(identity.dimension) ?? new Map<string, Float32Array>();
-		const missing = questions.filter((question) => !vectors.has(questionKey(question)));
-		const embedded = await embedder.embed([query, ...missing], { role: "document" });
+		const keyedQuestions = questions.map((question) => ({ question, key: questionKey(question) }));
+		const vectors =
+			store?.load(
+				identity.dimension,
+				keyedQuestions.map((entry) => entry.key),
+			) ?? new Map<string, Float32Array>();
+		const missing = keyedQuestions.filter((entry) => !vectors.has(entry.key));
+		const embedded = await embedder.embed([query, ...missing.map((entry) => entry.question)], { role: "document" });
 		const queryVector = embedded[0];
 		if (queryVector === undefined || embedded.length !== missing.length + 1) {
 			throw new Error("embedder returned a different number of vectors than texts");
 		}
 		const fresh: [string, Float32Array][] = [];
-		for (const [index, question] of missing.entries()) {
+		for (const [index, entry] of missing.entries()) {
 			const vector = embedded[index + 1];
 			if (vector === undefined || vector.length !== identity.dimension) continue;
-			const entry: [string, Float32Array] = [questionKey(question), Float32Array.from(vector)];
-			vectors.set(entry[0], entry[1]);
-			fresh.push(entry);
+			const pair: [string, Float32Array] = [entry.key, Float32Array.from(vector)];
+			vectors.set(pair[0], pair[1]);
+			fresh.push(pair);
 		}
 		try {
 			if (fresh.length > 0) store?.save(fresh);
 		} catch {}
-		return questions
-			.map((question, index) => ({
+		return keyedQuestions
+			.map((entry, index) => ({
 				index,
-				similarity: cosine(queryVector, vectors.get(questionKey(question)) ?? []),
+				similarity: cosine(queryVector, vectors.get(entry.key) ?? []),
 			}))
 			.filter((entry) => entry.similarity >= VECTOR_MIN_SIMILARITY)
 			.sort((a, b) => b.similarity - a.similarity || a.index - b.index)

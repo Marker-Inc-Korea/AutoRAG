@@ -1,14 +1,17 @@
 import { API_PATH, DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID, resolveBaseUrl } from "../cloud/config.ts";
 import { readDazziLoginToken } from "../cloud/credential.ts";
 import {
+	AUDIO_TRANSCRIPTION_PROVIDERS,
 	type AudioTranscriptionParserOptions,
 	type AudioVadOptions,
 	audioTranscriptionProviderSpec,
 	createHttpAudioTranscriber,
 	createLocalInlAudioTranscriber,
+	DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC,
 	DEFAULT_LOCAL_AUDIO_CONCURRENCY,
 	DEFAULT_LOCAL_AUDIO_MAX_CHUNK_SEC,
 	DEFAULT_LOCAL_AUDIO_TRANSCRIPTION_MODEL,
+	GOOGLE_STT_MODEL_ID,
 	LOCAL_AUDIO_TRANSCRIPTION_PROVIDER,
 } from "../parser/audio-transcribe.ts";
 
@@ -73,14 +76,27 @@ export function resolveAudioParserOptions(params: {
 	let sendZdr = false;
 
 	if (explicitProvider === undefined || explicitProvider === "") {
-		const dazziKey = cfg.apiKeyEnv ? undefined : readDazziLoginToken(params.agentDir);
+		const envOnly = env.AUTORAG_AUTH_MODE === "environment" || process.env.AUTORAG_AUTH_MODE === "environment";
+		const dazziKey = cfg.apiKeyEnv || envOnly ? undefined : readDazziLoginToken(params.agentDir);
 		if (dazziKey) {
 			provider = "dazzi";
 			apiKey = dazziKey;
 			baseUrl = cfg.baseUrl ?? `${resolveBaseUrl(env)}${API_PATH}`;
 		} else {
-			const spec = audioTranscriptionProviderSpec("openrouter")!;
-			provider = "openrouter";
+			const remoteProviders = Object.values(AUDIO_TRANSCRIPTION_PROVIDERS).filter(
+				(candidate) => candidate.id !== LOCAL_AUDIO_TRANSCRIPTION_PROVIDER && candidate.id !== "dazzi",
+			);
+			const matched =
+				cfg.apiKeyEnv === undefined
+					? remoteProviders.find((candidate) => {
+							const envName = candidate.defaultApiKeyEnv;
+							if (envName === undefined) return false;
+							const val = env[envName];
+							return typeof val === "string" && val.trim().length > 0;
+						})
+					: undefined;
+			const spec = matched ?? audioTranscriptionProviderSpec("openrouter")!;
+			provider = spec.id;
 			apiKey = env[cfg.apiKeyEnv ?? spec.defaultApiKeyEnv ?? "OPENROUTER_API_KEY"];
 			baseUrl = cfg.baseUrl ?? spec.defaultBaseUrl;
 			sendZdr = spec.sendZdr === true;
@@ -121,12 +137,23 @@ export function resolveAudioParserOptions(params: {
 		sendZdr,
 	});
 
+	const vad: AudioVadOptions | undefined =
+		model === GOOGLE_STT_MODEL_ID
+			? {
+					...cfg.vad,
+					maxChunkSec: Math.min(
+						cfg.vad?.maxChunkSec ?? DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC,
+						DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC,
+					),
+				}
+			: cfg.vad;
+
 	return {
 		transcriber,
 		model,
 		...(cfg.language !== undefined ? { language: cfg.language } : {}),
 		...(cfg.includeVideo !== undefined ? { includeVideo: cfg.includeVideo } : {}),
-		...(cfg.vad !== undefined ? { vad: cfg.vad } : {}),
+		...(vad !== undefined ? { vad } : {}),
 		...(cfg.concurrency !== undefined ? { concurrency: cfg.concurrency } : {}),
 		...(cfg.maxDurationSec !== undefined ? { maxDurationSec: cfg.maxDurationSec } : {}),
 		env,

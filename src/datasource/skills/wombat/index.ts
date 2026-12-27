@@ -1,4 +1,14 @@
-export { validateWombatAgents, WOMBAT_AGENTS, wombatMirrorDir } from "./agents.ts";
+export {
+	defaultWombatAgentCandidatePaths,
+	detectLocalWombatAgents,
+	normalizeWombatAgentId,
+	validateWombatAgents,
+	WOMBAT_AGENT_SPECS,
+	WOMBAT_AGENTS,
+	type WombatAgentSpec,
+	type WombatDetectedAgent,
+	wombatMirrorDir,
+} from "./agents.ts";
 export { findWombatBinary } from "./binary.ts";
 export { WombatClient, type WombatSearchClient, type WombatSyncClient } from "./client.ts";
 export { WOMBAT_MODES, WombatMethod } from "./methods.ts";
@@ -14,6 +24,11 @@ export type {
 	WombatSearchMode,
 	WombatSearchOptions,
 	WombatSearchResult,
+	WombatSessionDetail,
+	WombatSessionTurn,
+	WombatShowOptions,
+	WombatShowResult,
 	WombatSyncInfo,
 	WombatSyncResult,
 } from "./types.ts";
+export { isSupportedWombatVersion, parseWombatVersion, WOMBAT_MIN_VERSION } from "./version.ts";

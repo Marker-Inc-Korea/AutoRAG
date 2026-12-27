@@ -46,7 +46,7 @@ For an existing configuration, edit the `excludePaths` array and run `autorag re
 
 An entry without `*`, `?`, or `[` is a literal file or directory path: it excludes that exact path and all descendants of an excluded directory. An entry with a glob character is a glob over the whole absolute path (`**/node_modules/**`, `**/Downloads/**`, `**/*.log`) and is never resolved against a directory. Relative paths in JSON resolve against the configured `workspacePath`, or the config file's directory when `workspacePath` is absent.
 
-Exclusions apply before the walk descends, so excluded contents do not consume the walk budget. Native fsearch and Everything results are filtered before pagination, including exact file exclusions and stale index entries; a native filename index may retain metadata for an individually excluded file, but the filter keeps it out of search results. Excluded files never enter the parsed mirror, so MinSync never chunks them.
+Exclusions apply before the walk descends, so excluded contents do not consume the walk budget. Native `lightfind` results are filtered before pagination, including exact file exclusions and stale index entries; a native filename index may retain metadata for an individually excluded file, but the filter keeps it out of search results. Excluded files never enter the parsed mirror, so MinSync never chunks them.
 
 ## Exact-duplicate exclusion
 

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DiscrawlClient, nativeGatewayBaseUrl } from "../../../../src/datasource/skills/discrawl/client.ts";
 import type { DiscrawlOptions } from "../../../../src/datasource/skills/discrawl/types.ts";
 
@@ -314,7 +314,68 @@ describe("DiscrawlClient sync", () => {
 		const result = await new DiscrawlClient({ binaryPath }).sync();
 		expect(result.ok).toBe(true);
 		if (result.ok) expect(result.data.messages).toBe(12);
-		expect(result.stderr.trim()).toBe("--json wiretap");
+		expect(result.stderr.trim()).toBe(
+			process.platform === "win32" ? "--json wiretap --full-cache" : "--json wiretap",
+		);
+	});
+
+	it("passes --full-cache when fullCache is true and omits it when false", async () => {
+		const binaryPath = stubBinary(`echo "$@" >&2; echo '{"messages": 4}'`);
+		const withFull = await new DiscrawlClient({ binaryPath, fullCache: true }).sync();
+		expect(withFull.ok).toBe(true);
+		expect(withFull.stderr.trim()).toBe("--json wiretap --full-cache");
+
+		const withoutFull = await new DiscrawlClient({ binaryPath, fullCache: false }).sync();
+		expect(withoutFull.ok).toBe(true);
+		expect(withoutFull.stderr.trim()).toBe("--json wiretap");
+	});
+
+	it("sets no default wall-clock timeout on sync or embed while keeping the 30s timeout on interactive queries", async () => {
+		const binaryPath = stubBinary(
+			`case "$*" in *wiretap*) echo '{"messages": 1}' ;; *embed*) printf 'processed=1\\nsucceeded=1\\nfailed=0\\nremaining_backlog=0\\n' ;; *) echo '[]' ;; esac`,
+		);
+		const spy = vi.spyOn(globalThis, "setTimeout");
+		try {
+			const client = new DiscrawlClient({ binaryPath });
+			await client.sync();
+			const syncTimeouts = spy.mock.calls
+				.map((call) => call[1])
+				.filter((ms) => typeof ms === "number" && ms >= 30_000);
+			expect(syncTimeouts).toEqual([]);
+
+			spy.mockClear();
+			await client.embed();
+			const embedTimeouts = spy.mock.calls
+				.map((call) => call[1])
+				.filter((ms) => typeof ms === "number" && ms >= 30_000);
+			expect(embedTimeouts).toEqual([]);
+
+			spy.mockClear();
+			await client.search("fts", "q");
+			const searchTimeouts = spy.mock.calls
+				.map((call) => call[1])
+				.filter((ms) => typeof ms === "number" && ms >= 30_000);
+			expect(searchTimeouts).toContain(30_000);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("forwards Windows runtime environment variables to discrawl", async () => {
+		const binaryPath = stubBinary(
+			'echo "up=$USERPROFILE|lad=$LOCALAPPDATA|sr=$SystemRoot|cs=$ComSpec" >&2; echo "[]"',
+		);
+		const result = await new DiscrawlClient({
+			binaryPath,
+			env: {
+				USERPROFILE: "/win/user",
+				LOCALAPPDATA: "/win/local",
+				SystemRoot: "/win/sys",
+				ComSpec: "/win/cmd.exe",
+			},
+		}).search("fts", "q");
+		expect(result.ok).toBe(true);
+		expect(result.stderr).toContain("up=/win/user|lad=/win/local|sr=/win/sys|cs=/win/cmd.exe");
 	});
 
 	it("ignores a legacy bot source selector and never reaches the Discord API path", async () => {
@@ -322,7 +383,9 @@ describe("DiscrawlClient sync", () => {
 		const legacy = { binaryPath, source: "discord", guildId: "g1" } as unknown as DiscrawlOptions;
 		const result = await new DiscrawlClient(legacy).sync();
 		expect(result.ok).toBe(true);
-		expect(result.stderr.trim()).toBe("--json wiretap");
+		expect(result.stderr.trim()).toBe(
+			process.platform === "win32" ? "--json wiretap --full-cache" : "--json wiretap",
+		);
 	});
 });
 

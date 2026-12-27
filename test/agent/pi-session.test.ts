@@ -15,11 +15,11 @@ import {
 	createAutoRAGPiInteractiveRuntime,
 	createAutoRAGPiSession,
 	PI_BUILTIN_TOOL_NAMES,
+	toToolDefinition,
 } from "../../src/agent/pi-session.ts";
 import {
 	DECOMPOSE_QUESTION_ID,
 	datasourceQuestionId,
-	FOLLOW_UP_QUESTION_ID,
 	QUERY_ROUTE_QUESTION_ID,
 	type QueryRoute,
 	WEB_DATASOURCE_ID,
@@ -51,8 +51,7 @@ function customTool(): AgentTool {
 	};
 }
 
-/** Jev routing every query to `route`; `followUp` is the post-fast-answer "verify?" probability. */
-function jevRoute(route: QueryRoute, followUp = 0.9): JevBackend {
+function jevRoute(route: QueryRoute): JevBackend {
 	return citationsRelevant(
 		new MockBackend({
 			[QUERY_ROUTE_QUESTION_ID]: {
@@ -61,7 +60,6 @@ function jevRoute(route: QueryRoute, followUp = 0.9): JevBackend {
 				confidence: 0.8,
 			},
 			[DECOMPOSE_QUESTION_ID]: { answer: 0.1 },
-			[FOLLOW_UP_QUESTION_ID]: { answer: followUp },
 		}),
 	);
 }
@@ -375,6 +373,31 @@ describe("AutoRAG pi coding-agent host", () => {
 		}
 	});
 
+	it("activates powershell instead of bash when builtinToolNames targets Windows without bash", async () => {
+		const registration = registerFauxProvider({
+			api: `faux-win-${Date.now()}`,
+			models: [{ id: "pi-host-win-test" }],
+		});
+		registration.setResponses([fauxAssistantMessage("ok")]);
+		try {
+			const hosted = await createAutoRAGPiSession({
+				cwd: root,
+				agentDir: join(root, "agent"),
+				sessionDir: join(root, "sessions"),
+				model: registration.getModel(),
+				getSystemPrompt: () => "AutoRAG system prompt",
+				customTools: [customTool()],
+				builtinToolNames: ["read", "powershell", "edit", "write", "grep", "find", "ls"],
+			});
+			const active = hosted.session.getActiveToolNames();
+			expect(active).toContain("powershell");
+			expect(active).not.toContain("bash");
+			hosted.session.dispose();
+		} finally {
+			registration.unregister();
+		}
+	});
+
 	it("creates a persistent interactive pi runtime", async () => {
 		const registration = registerFauxProvider({
 			api: `faux-runtime-${Date.now()}`,
@@ -487,6 +510,78 @@ describe("AutoRAG pi coding-agent host", () => {
 		}
 	});
 
+	it("preserves executionMode, outputSchema, and constrainedSampling in the tool definition", () => {
+		const outputSchema = Type.Object({ ok: Type.Boolean() });
+		const constrainedSampling = { type: "json_schema", strict: "prefer" } as const;
+		const tool: AgentTool = {
+			...customTool(),
+			executionMode: "sequential",
+			outputSchema,
+			constrainedSampling,
+		};
+		const definition = toToolDefinition(tool);
+		expect(definition.executionMode).toBe("sequential");
+		expect(definition.outputSchema).toBe(outputSchema);
+		expect(definition.constrainedSampling).toBe(constrainedSampling);
+	});
+
+	it("preserves an explicit constrainedSampling disable and omits unset execution fields", () => {
+		const disabled = toToolDefinition({ ...customTool(), constrainedSampling: false });
+		expect(disabled.constrainedSampling).toBe(false);
+		const plain = toToolDefinition(customTool());
+		expect("executionMode" in plain).toBe(false);
+		expect("outputSchema" in plain).toBe(false);
+		expect("constrainedSampling" in plain).toBe(false);
+	});
+
+	it("runs a sequential custom tool one call at a time within a turn", async () => {
+		const registration = registerFauxProvider({
+			api: `faux-sequential-${Date.now()}`,
+			models: [{ id: "sequential-model" }],
+		});
+		let running = 0;
+		let maxRunning = 0;
+		const tool: AgentTool = {
+			name: "sequential_probe",
+			label: "Sequential probe",
+			description: "Sequential AutoRAG test tool",
+			parameters: Type.Object({ n: Type.Number() }),
+			executionMode: "sequential",
+			async execute() {
+				running += 1;
+				maxRunning = Math.max(maxRunning, running);
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				running -= 1;
+				return { content: [{ type: "text", text: "ok" }], details: {} };
+			},
+		};
+		registration.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("sequential_probe", { n: 1 }),
+					fauxToolCall("sequential_probe", { n: 2 }),
+					fauxToolCall("sequential_probe", { n: 3 }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done", { stopReason: "stop" }),
+		]);
+		try {
+			const hosted = await createAutoRAGPiSession({
+				cwd: root,
+				agentDir: join(root, "agent"),
+				model: registration.getModel(),
+				getSystemPrompt: () => "AutoRAG system prompt",
+				customTools: [tool],
+			});
+			await hosted.session.prompt("go");
+			hosted.session.dispose();
+			expect(maxRunning).toBe(1);
+		} finally {
+			registration.unregister();
+		}
+	});
+
 	it("injects an AutoRAG update notice into the interactive session on startup", async () => {
 		const registration = registerFauxProvider({
 			api: `faux-update-${Date.now()}`,
@@ -580,16 +675,10 @@ describe("AutoRAG pi coding-agent host", () => {
 		}
 	});
 
-	it("delivers a message typed between search phases to the next phase's model request", async () => {
-		// While Jev routes the query no model turn streams, so pi hands Enter to the
-		// input handler as an idle prompt. It still belongs to the running search:
-		// the fast phase's own request must carry it, not a new search.
+	it("delivers a message typed while routing to the single-pass model request", async () => {
 		const seen: string[] = [];
-		const routing = holdingJev(jevRoute("local", 0.9), QUERY_ROUTE_QUESTION_ID);
-		const tui = await tuiAgent(
-			[seeingStep("Fast answer: Paris.", seen), seeingStep("Verified: Paris, not Lyon.", seen)],
-			routing.backend,
-		);
+		const routing = holdingJev(jevRoute("local"), QUERY_ROUTE_QUESTION_ID);
+		const tui = await tuiAgent([seeingStep("Verified: Paris, not Lyon.", seen)], routing.backend);
 		try {
 			await tui.session.prompt("What is the capital of France?", { source: "interactive" });
 			await routing.entered;
@@ -598,91 +687,30 @@ describe("AutoRAG pi coding-agent host", () => {
 			await tui.agent.waitForIdle();
 
 			expect(seen[0]).toContain("Check Lyon too.");
-			expect(tui.registration.state.callCount).toBe(2);
+			expect(tui.registration.state.callCount).toBe(1);
 			expect(tui.session.sessionName).toBe("What is the capital of France?");
 		} finally {
 			await tui.dispose();
 		}
 	});
 
-	it("verifies a fast answer that Jev would accept once the user steered the search", async () => {
-		// A steer says the search is going wrong: even a fast answer Jev would
-		// accept as final goes on to verification, which restates the correction.
+	it("runs a continuation turn when the user steers during the single-pass answer", async () => {
 		const seen: string[] = [];
-		const fast = heldStep(fauxAssistantMessage("Fast answer: Lyon.", { stopReason: "stop" }));
-		const tui = await tuiAgent(
-			[fast.held, seeingStep("Corrected: Paris.", seen), seeingStep("Verified: Paris.", seen)],
-			jevRoute("local", 0.05),
-		);
+		const first = heldStep(fauxAssistantMessage("Initial: Lyon.", { stopReason: "stop" }));
+		const tui = await tuiAgent([first.held, seeingStep("Verified: Paris.", seen)], jevRoute("local"));
 		try {
 			await tui.session.prompt("What is the capital of France?", { source: "interactive" });
-			await fast.entered;
+			await first.entered;
 			await tui.session.prompt("Lyon is wrong.", { source: "interactive", streamingBehavior: "steer" });
-			fast.release();
+			first.release();
 			await tui.agent.waitForIdle();
 
-			expect(tui.registration.state.callCount).toBe(3);
-			// The verification prompt, not the steer itself, and it restates the steer.
-			expect(seen[1]).toContain("Original query: What is the capital of France?");
-			expect(seen[1]).toContain("Lyon is wrong.");
+			expect(tui.registration.state.callCount).toBe(2);
+			expect(seen[0]).toContain("Lyon is wrong.");
 			const answers = tui.session.messages.flatMap((message) =>
 				message.role === "assistant" ? [textOf(message.content)] : [],
 			);
 			expect(answers.at(-1)).toBe("Verified: Paris.");
-		} finally {
-			await tui.dispose();
-		}
-	});
-
-	it("shows a correction of the fast answer in the TUI transcript as the struck original and its replacement", async () => {
-		const seen: string[] = [];
-		const tui = await tuiAgent(
-			[
-				fauxAssistantMessage("Lyon is the capital of France.", { stopReason: "stop" }),
-				fauxAssistantMessage(
-					[
-						fauxToolCall("revise_answer", {
-							op: "replace",
-							claimId: "c1",
-							text: "Paris is the capital of France.",
-							reason: "Lyon is not the capital",
-						}),
-					],
-					{ stopReason: "toolUse" },
-				),
-				seeingStep("Corrected the capital.", seen),
-			],
-			jevRoute("local", 0.9),
-		);
-		try {
-			await tui.session.prompt("What is the capital of France?", { source: "interactive" });
-			await tui.agent.waitForIdle();
-
-			// The tool the terminal draws is the one registered with pi, renderers included.
-			const definition = tui.session.getToolDefinition("revise_answer");
-			expect(definition?.renderResult).toBeTypeOf("function");
-
-			const result = tui.session.messages.find(
-				(message) => message.role === "toolResult" && message.toolName === "revise_answer",
-			);
-			if (result?.role !== "toolResult") throw new Error("the correction left no tool result in the transcript");
-			expect(result.isError).toBe(false);
-			expect(result.details).toEqual({
-				revision: {
-					op: "replace",
-					claimId: "c1",
-					original: "Lyon is the capital of France.",
-					replacement: "Paris is the capital of France.",
-					reason: "Lyon is not the capital",
-				},
-			});
-			// The model that verified saw the claim it could name.
-			const prompt = tui.session.messages.flatMap((message) =>
-				message.role === "user"
-					? [typeof message.content === "string" ? message.content : textOf(message.content)]
-					: [],
-			);
-			expect(prompt.join("\n")).toContain("c1: Lyon is the capital of France.");
 		} finally {
 			await tui.dispose();
 		}
@@ -767,7 +795,6 @@ describe("AutoRAG pi coding-agent host", () => {
 				confidence: 0.8,
 			},
 			[DECOMPOSE_QUESTION_ID]: { answer: 0.1 },
-			[FOLLOW_UP_QUESTION_ID]: { answer: 0.9 },
 			[datasourceQuestionId("kakao")]: { answer: 0.9 },
 			// The gate also asks about the public web; this run must not search it.
 			[datasourceQuestionId(WEB_DATASOURCE_ID)]: { answer: 0 },
@@ -795,34 +822,30 @@ describe("AutoRAG pi coding-agent host", () => {
 	it("answers a steer that arrives after verification's final request within the same search", async () => {
 		// The steer lands after the last phase's model request settled and before
 		// the search ends: one more verification turn answers it in this search
-		// instead of it running later as an unrelated query.
 		const seen: string[] = [];
 		const tui = await tuiAgent(
 			[
-				fauxAssistantMessage("Fast answer: Paris.", { stopReason: "stop" }),
 				fauxAssistantMessage("Verified: Paris.", { stopReason: "stop" }),
 				seeingStep("Paris, about 2.1 million people.", seen),
 			],
-			jevRoute("local", 0.9),
+			jevRoute("local"),
 		);
 		try {
-			// Typed the moment verification's turn settles (the second settle of the run).
 			let settles = 0;
 			const unsubscribe = tui.session.subscribe((event) => {
-				if (event.type !== "agent_settled" || ++settles < 2) return;
+				if (event.type !== "agent_settled" || ++settles < 1) return;
 				unsubscribe();
 				void tui.session.prompt("Also give the population.", { source: "interactive" });
 			});
 			await tui.session.prompt("What is the capital of France?", { source: "interactive" });
 			await tui.agent.waitForIdle();
 
-			expect(tui.registration.state.callCount).toBe(3);
+			expect(tui.registration.state.callCount).toBe(2);
 			expect(seen[0]).toContain("Also give the population.");
 			const answers = tui.session.messages.flatMap((message) =>
 				message.role === "assistant" ? [textOf(message.content)] : [],
 			);
 			expect(answers.at(-1)).toBe("Paris, about 2.1 million people.");
-			// Answered within the search it corrected, not as a new query.
 			expect(tui.session.sessionName).toBe("What is the capital of France?");
 		} finally {
 			await tui.dispose();
@@ -835,7 +858,7 @@ describe("AutoRAG pi coding-agent host", () => {
 		const fast = heldStep(fauxAssistantMessage("Fast answer: Paris.", { stopReason: "stop" }));
 		const tui = await tuiAgent(
 			[fast.held, fauxAssistantMessage("Verification that must not run.", { stopReason: "stop" })],
-			jevRoute("local", 0.9),
+			jevRoute("local"),
 		);
 		try {
 			await tui.session.prompt("What is the capital of France?", { source: "interactive" });
@@ -885,8 +908,8 @@ describe("AutoRAG pi coding-agent host", () => {
 		// no command used to start pi's own prompt on the bound session between
 		// phases, outside the harness, and the next phase then failed as busy.
 		const seen: string[] = [];
-		const routing = holdingJev(jevRoute("local", 0.9), QUERY_ROUTE_QUESTION_ID);
-		const tui = await tuiAgent([seeingStep("Fast answer.", seen), seeingStep("Verified.", seen)], routing.backend);
+		const routing = holdingJev(jevRoute("local"), QUERY_ROUTE_QUESTION_ID);
+		const tui = await tuiAgent([seeingStep("Verified.", seen)], routing.backend);
 		try {
 			await tui.session.prompt("What does my hosts file say?", { source: "interactive" });
 			await routing.entered;
@@ -899,7 +922,7 @@ describe("AutoRAG pi coding-agent host", () => {
 			);
 			expect(errors).toEqual([]);
 			expect(seen[0]).toContain("/etc/hosts is the file I mean.");
-			expect(tui.registration.state.callCount).toBe(2);
+			expect(tui.registration.state.callCount).toBe(1);
 		} finally {
 			await tui.dispose();
 		}
@@ -937,7 +960,7 @@ describe("AutoRAG pi coding-agent host", () => {
 	it("stops the search on Esc between phases, before its next phase runs", async () => {
 		// pi's Esc only aborts a streaming turn. Between phases AutoRAG reads
 		// the key itself and ends the search.
-		const routing = holdingJev(jevRoute("local", 0.9), QUERY_ROUTE_QUESTION_ID);
+		const routing = holdingJev(jevRoute("local"), QUERY_ROUTE_QUESTION_ID);
 		const tui = await tuiAgent([fauxAssistantMessage("Must not run.", { stopReason: "stop" })], routing.backend);
 		try {
 			await tui.session.prompt("What is the capital of France?", { source: "interactive" });
@@ -1272,23 +1295,13 @@ describe("AutoRAG pi coding-agent host", () => {
 			});
 
 			it("includes a steer the user typed while the search ran", async () => {
-				const { backend, states } = citationStates(jevRoute("local", 0.05));
+				const { backend, states } = citationStates(jevRoute("local"));
 				const fast = heldStep(fauxAssistantMessage("Fast answer: Lyon.", { stopReason: "stop" }));
-				const tui = await tuiAgent(
-					[
-						fast.held,
-						// The steer lands after the fast turn: pi answers it within the fast phase, then verification runs.
-						fauxAssistantMessage("Noted: checking Paris.", { stopReason: "stop" }),
-						search,
-						citingStep((ids) => `Paris [${ids[0]}].`),
+				const tui = await tuiAgent([fast.held, search, citingStep((ids) => `Paris [${ids[0]}].`)], backend, {
+					datasourceSkills: [
+						scriptedDatasource("kakao", [[{ source: "/kakao/room/a.txt", content: "paris fact" }]]),
 					],
-					backend,
-					{
-						datasourceSkills: [
-							scriptedDatasource("kakao", [[{ source: "/kakao/room/a.txt", content: "paris fact" }]]),
-						],
-					},
-				);
+				});
 				try {
 					const run = tui.agent.searchDocuments("capital of france?");
 					await fast.entered;
@@ -1394,7 +1407,7 @@ describe("AutoRAG pi coding-agent host", () => {
 			}
 		});
 
-		it("numbers the quick answer and the verification answer of one search from one sequence", async () => {
+		it("numbers citations consistently across consecutive turns in one conversation", async () => {
 			const alpha = join(root, "alpha.txt");
 			const beta = join(root, "beta.txt");
 			writeFileSync(alpha, "alpha fact");
@@ -1404,19 +1417,20 @@ describe("AutoRAG pi coding-agent host", () => {
 					fauxAssistantMessage(`Beta first [file:${beta}]. Then alpha [file:${alpha}].`, { stopReason: "stop" }),
 					fauxAssistantMessage(`Alpha first [file:${alpha}]. Then beta [file:${beta}].`, { stopReason: "stop" }),
 				],
-				jevRoute("local", 0.9),
+				jevRoute("local"),
 			);
 			try {
-				const preliminaries: string[] = [];
-				let finalAnswer = "";
+				let firstAnswer = "";
 				for await (const event of tui.agent.searchDocumentsStream("what are alpha and beta?")) {
-					if (event.type === "preliminary") preliminaries.push(event.response.answer);
-					if (event.type === "complete") finalAnswer = event.response.answer;
+					if (event.type === "complete") firstAnswer = event.response.answer;
+				}
+				let secondAnswer = "";
+				for await (const event of tui.agent.searchDocumentsStream("repeat alpha and beta")) {
+					if (event.type === "complete") secondAnswer = event.response.answer;
 				}
 
-				expect(preliminaries).toEqual(["Beta first [1]. Then alpha [2]."]);
-				// The verification answer cites the same sources in the other order: each keeps the number the quick answer showed.
-				expect(finalAnswer).toBe("Alpha first [2]. Then beta [1].");
+				expect(firstAnswer).toBe("Beta first [1]. Then alpha [2].");
+				expect(secondAnswer).toBe("Alpha first [2]. Then beta [1].");
 			} finally {
 				await tui.dispose();
 			}
@@ -1558,7 +1572,6 @@ describe("AutoRAG pi coding-agent host", () => {
 					confidence: 0.8,
 				},
 				[DECOMPOSE_QUESTION_ID]: { answer: 0.1 },
-				[FOLLOW_UP_QUESTION_ID]: { answer: 0.1 },
 				[datasourceQuestionId("kakao")]: { answer: 0.9 },
 				// The gate also asks about the public web; these runs must not search it.
 				[datasourceQuestionId(WEB_DATASOURCE_ID)]: { answer: 0 },

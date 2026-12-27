@@ -83,8 +83,8 @@ Native stores stay owned by their CLIs — AutoRAG never rebuilds them. Fix a br
 | `embedder-unavailable` | No remote endpoint answered and no `inl serve` daemon could start | Run `inl serve` by hand to read its error, install im-not-llm (`cargo install inl-server --locked`) or MinSync (`cargo install minsync`), or configure a remote `minSync.embedder` |
 | `embedding-identity-mismatch` | Indexed vectors use a different embedder | `autorag index rebuild --method minsync` |
 | `embedding-unavailable` | A datasource sidecar could not embed (same cause as `embedder-unavailable`) | Start the daemon, then re-sync that datasource |
-| `everything-index-failed` | Windows Everything instance could not start or index; the message carries the ES exit code and stderr | Fix the reported cause, then `autorag refresh --method everything --json` |
-| `fsearch-index-failed` | The macOS/Linux fsearch-cli index could not be built | Check `fsearch-cli`, then `autorag refresh --method fsearch` |
+| `lightfind-binary-missing` | Warning: `lightfind` is not installed; file-name search falls back to a slower filesystem walk | Install `lightfind` on `PATH` (or configure `lightfind.binaryPath`), then `autorag refresh --method lightfind` |
+| `lightfind-index-failed` | The `lightfind` file-name index could not be built | Check `lightfind` output and permissions, then `autorag refresh --method lightfind --json` |
 | `datasource-index-failed` | Backing CLI failed to index | Run that CLI's own doctor from the table above |
 | `datasource-empty` | Store has no matching content | Re-sync with the CLI, or accept as empty |
 | `datasource-auth-error` | Datasource credentials missing or rejected | Report the environment-variable **name**; never its value |
@@ -97,6 +97,7 @@ Native stores stay owned by their CLIs — AutoRAG never rebuilds them. Fix a br
 | `walk-truncated` | The directory walk hit its entry/depth cap under a root | Raise `refresh.maxScannedEntries` / `refresh.maxDepth` |
 | `search-root-unavailable` | A search root is missing, unlistable, or empty while it previously held documents; mirrors kept | Restore the root, then `autorag refresh` |
 | `parser-warning` | kordoc parsed a file with a warning; the file is still indexed | Inspect the warning; fix the source if the parse matters |
+| `needs-ocr` | Warning: the parser read no text and flagged the document as needing OCR (a scanned PDF with OCR off); the file is skipped, not indexed empty | Enable `parserOptions.ocr.enabled`, then `autorag refresh` |
 | `decision-model-unavailable` | The session decision model (Jev) cannot answer; `autorag search` exits 3 | Sign in with `/login` or set `OPENROUTER_API_KEY`; the `reason` names what failed |
 | `decision-model-fallback` | Jev was unavailable; the session ran on the fallback small chat model | Fix Jev's credential, or keep the fallback intentionally |
 | `query-route-fallback` | Jev routing unavailable; searched local with the original question | `test -n "$OPENROUTER_API_KEY"`; report the env var name, never its value |
@@ -139,7 +140,7 @@ A refresh killed mid-run can leave an `inl serve` daemon or a `minsync` child al
 autorag index rebuild --method minsync
 ```
 
-The default is MinSync's local `Qwen/Qwen3-Embedding-0.6B` engine at 1024 dimensions, reached through a running daemon or MinSync's in-process engine (both report the identity `provider: minsync`). Changing the embedder's `dimension` in config **without** a rebuild leaves retrieval silently empty.
+The default is MinSync's local `google/embeddinggemma-2` engine at 768 dimensions, reached through a running daemon or MinSync's in-process engine (both report the identity `provider: minsync`). Changing the embedder's `dimension` in config **without** a rebuild leaves retrieval silently empty.
 
 ### Stale index
 
@@ -155,6 +156,8 @@ A file the parser failed on (corrupt PDF, encrypted HWP) or that was unreadable 
 ```bash
 autorag refresh --retry-failed --json
 ```
+
+A `needs-ocr` skip is not a failure: neither `--retry-failed` nor `--force` re-parses a file already recorded as skipped with `needs-ocr`. It is read again when the source changes (mtime or size) or `parserOptions.ocr.enabled` changes; `--force` is needed only for empty mirrors committed before the `needs-ocr` skip existed.
 
 For continuous freshness install an hourly `autorag watch --once` job (cron, launchd, systemd timer, or Task Scheduler).
 
