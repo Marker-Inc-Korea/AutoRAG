@@ -156,16 +156,16 @@ Never move, rename, edit, or delete my documents while setting up.
 ```bash
 bun install -g @autorag/librarian   # 또는: npm install -g @autorag/librarian
 
-# 파일 옮길 필요 없이 지금 폴더 그대로 인덱싱 (Docker 없음, $0 로컬 임베딩)
+# 파일 옮길 필요 없이 지금 폴더 그대로 설정 (Docker 없음, $0 로컬 임베딩)
 autorag lite init --search-paths "$HOME/Documents" --workspace "$HOME/.autorag/workspace"
-autorag refresh --json
 
-# 하이브리드 검색 (SPLADE + 로컬 벡터 + 리랭커)
-autorag lite retrieve "환불 승인 기준" --top-k 5 --json
-
-# 터미널 UI(TUI)나 MCP 서버 실행
+# 인덱싱 완료를 기다리지 않고 TUI / CLI / MCP 바로 실행 가능
 autorag tui
 autorag-mcp
+
+# 백그라운드 점진적 인덱싱 (1단계 BM25 -> 2단계 SPLADE + 로컬 벡터) 후 하이브리드 검색
+autorag refresh --background-upgrade --json
+autorag lite retrieve "환불 승인 기준" --top-k 5 --json
 ```
 
 ---

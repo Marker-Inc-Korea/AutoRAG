@@ -19,6 +19,7 @@ export const PAST_CHATS_SOURCE_PREFIX = "/past_chats";
 export const PAST_CHATS_METHOD_PREFIX = "past_chats";
 const DEFAULT_AGENT = "dazzi";
 const DEFAULT_READ_MAX_CHARS = 24_000;
+const DEFAULT_SYNC_DEBOUNCE_MS = 1_500;
 const TAGS = ["past-chats", "memory", "sessions"] as const;
 
 export interface SessionMemorySyncOutcome {
@@ -85,6 +86,7 @@ export interface SessionMemoryServiceDeps {
 	readonly agent?: string;
 	readonly binaryPath?: string;
 	readonly minSyncBinary?: (install: boolean) => Promise<string>;
+	readonly syncDebounceMs?: number;
 }
 
 export interface SessionMemoryAgentConfig {
@@ -252,10 +254,12 @@ class PastChatsRetrievalMethod implements RetrievalMethod {
 
 export function createSessionMemoryService(deps: SessionMemoryServiceDeps): SessionMemoryService {
 	const agent = deps.agent ?? DEFAULT_AGENT;
+	const syncDebounceMs = Math.max(0, deps.syncDebounceMs ?? DEFAULT_SYNC_DEBOUNCE_MS);
 	const resolveSemantic = (): boolean =>
 		typeof deps.semanticSearch === "function" ? deps.semanticSearch() : (deps.semanticSearch ?? true);
 	let inflight: Promise<SessionMemorySyncOutcome> | null = null;
 	let pendingResync = false;
+	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 	const makeClient = (semantic: boolean): WombatClient =>
 		new WombatClient({
@@ -292,6 +296,10 @@ export function createSessionMemoryService(deps: SessionMemoryServiceDeps): Sess
 	};
 
 	const syncNow = (signal?: AbortSignal): Promise<SessionMemorySyncOutcome> => {
+		if (debounceTimer !== null) {
+			clearTimeout(debounceTimer);
+			debounceTimer = null;
+		}
 		if (inflight !== null) {
 			pendingResync = true;
 			return inflight;
@@ -312,7 +320,17 @@ export function createSessionMemoryService(deps: SessionMemoryServiceDeps): Sess
 			pendingResync = true;
 			return;
 		}
-		void syncNow().catch(() => undefined);
+		if (debounceTimer !== null) return;
+		if (syncDebounceMs === 0) {
+			void syncNow().catch(() => undefined);
+			return;
+		}
+		const timer = setTimeout(() => {
+			debounceTimer = null;
+			void syncNow().catch(() => undefined);
+		}, syncDebounceMs);
+		timer.unref?.();
+		debounceTimer = timer;
 	};
 
 	const search = async (query: string, options: SessionMemorySearchOptions = {}): Promise<RetrievalResult[]> => {

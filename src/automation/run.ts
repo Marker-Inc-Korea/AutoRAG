@@ -1,15 +1,28 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import {
+	appendFileSync,
+	closeSync,
+	existsSync,
+	fstatSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	readSync,
+	renameSync,
+	statSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveAutoRAGHome, resolveUserHome } from "../config/home.ts";
 import { portableSpawnCommand } from "../process/portable-spawn.ts";
-import { terminateProcessTree } from "../process/terminate-tree.ts";
+import { TREE_KILL_GRACE_MS, terminateProcessTreeWithEscalation } from "../process/terminate-tree.ts";
 import type { Automation, AutomationEvent } from "./config.ts";
 
 export const AUTOMATION_MAX_APPEND_FILES = 100;
 const MAX_CAPTURE_BYTES = 16 * 1024;
 const MAX_LOG_FILE_BYTES = 1024 * 1024;
+const TAIL_READ_BYTES = 64 * 1024;
+const POST_KILL_CLOSE_FALLBACK_MS = TREE_KILL_GRACE_MS + 1_000;
 
 export interface AutomationRunRecord {
 	readonly id: string;
@@ -47,11 +60,37 @@ export function appendAutomationRunLog(home: string, record: AutomationRunRecord
 	appendFileSync(logPath, `${JSON.stringify(record)}\n`, "utf8");
 }
 
+function readLastLine(path: string): string | undefined {
+	let fd: number;
+	try {
+		fd = openSync(path, "r");
+	} catch {
+		return undefined;
+	}
+	try {
+		const size = fstatSync(fd).size;
+		if (size === 0) return undefined;
+		const windowSize = Math.min(size, TAIL_READ_BYTES);
+		const start = size - windowSize;
+		const buffer = Buffer.allocUnsafe(windowSize);
+		const bytesRead = readSync(fd, buffer, 0, windowSize, start);
+		const text = buffer.subarray(0, bytesRead).toString("utf8").trimEnd();
+		if (text.length === 0) return undefined;
+		const lastNewline = text.lastIndexOf("\n");
+		if (lastNewline >= 0) return text.slice(lastNewline + 1);
+		if (start === 0) return text;
+	} finally {
+		closeSync(fd);
+	}
+	const full = readFileSync(path, "utf8").trimEnd();
+	const lastNewline = full.lastIndexOf("\n");
+	return lastNewline >= 0 ? full.slice(lastNewline + 1) : full || undefined;
+}
+
 export function readLastAutomationRun(home: string, id: string): AutomationRunRecord | undefined {
 	const logPath = automationLogPath(home, id);
 	if (!existsSync(logPath)) return undefined;
-	const lines = readFileSync(logPath, "utf8").trim().split("\n");
-	const last = lines.at(-1);
+	const last = readLastLine(logPath);
 	if (!last) return undefined;
 	try {
 		return JSON.parse(last) as AutomationRunRecord;
@@ -135,10 +174,18 @@ export async function runAutomation(
 		.slice(0, AUTOMATION_MAX_APPEND_FILES)
 		.map((ev) => ({ type: ev.type, path: ev.path }));
 
+	let cancelKillEscalation: (() => void) | undefined;
+	let fallbackCloseTimer: NodeJS.Timeout | undefined;
+
 	const finish = (exitCode: number | null, signal: NodeJS.Signals | null, error?: string): void => {
 		if (settled) return;
 		settled = true;
 		clearTimeout(timer);
+		if (fallbackCloseTimer !== undefined) {
+			clearTimeout(fallbackCloseTimer);
+			fallbackCloseTimer = undefined;
+		}
+		cancelKillEscalation?.();
 		const record: AutomationRunRecord = {
 			id: automation.id,
 			startedAt,
@@ -167,7 +214,11 @@ export async function runAutomation(
 
 	const timer = setTimeout(() => {
 		timedOut = true;
-		terminateProcessTree(child, "SIGKILL");
+		cancelKillEscalation = terminateProcessTreeWithEscalation(child, TREE_KILL_GRACE_MS);
+		fallbackCloseTimer = setTimeout(() => {
+			finish(null, "SIGKILL");
+		}, POST_KILL_CLOSE_FALLBACK_MS);
+		fallbackCloseTimer.unref?.();
 	}, automation.timeoutMs);
 	timer.unref?.();
 

@@ -155,16 +155,16 @@ Never move, rename, edit, or delete my documents while setting up.
 ```bash
 bun install -g @autorag/librarian   # または: npm install -g @autorag/librarian
 
-# 既存フォルダを移動せずそのままインデックス化（Docker 不要・$0 ローカル埋め込み）
+# 既存フォルダを移動せずそのまま設定（Docker 不要・$0 ローカル埋め込み）
 autorag lite init --search-paths "$HOME/Documents" --workspace "$HOME/.autorag/workspace"
-autorag refresh --json
 
-# ハイブリッド検索（SPLADE + ローカルベクトル + リランカー）
-autorag lite retrieve "返金承認ルール" --top-k 5 --json
-
-# インタラクティブ TUI または MCP サーバーを起動
+# インデックス完了を待たずに TUI / CLI / MCP をすぐ利用可能
 autorag tui
 autorag-mcp
+
+# バックグラウンドで段階的インデックス構築（Stage 1 BM25 -> Stage 2 SPLADE + ローカルベクトル）
+autorag refresh --background-upgrade --json
+autorag lite retrieve "返金承認ルール" --top-k 5 --json
 ```
 
 ---

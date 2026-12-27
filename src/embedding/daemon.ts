@@ -1,5 +1,6 @@
-import { spawn } from "node:child_process";
-import { accessSync, constants, readdirSync, readFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { accessSync, constants, readdirSync, readFileSync, statSync } from "node:fs";
+import { totalmem } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { resolveUserHome } from "../config/home.ts";
 import { pathEnvValue } from "../process/path-env.ts";
@@ -21,10 +22,47 @@ export type DaemonLauncher = "inl" | "minsync";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 const HEALTH_TIMEOUT_MS = 2_000;
+const HELP_PROBE_TIMEOUT_MS = 3_000;
 const DEFAULT_READY_TIMEOUT_MS = 10 * 60 * 1_000;
 const POLL_INTERVAL_MS = 150;
 const STDERR_LIMIT = 4_000;
 const STOP_TIMEOUT_MS = 15_000;
+const GIB = 1024 * 1024 * 1024;
+
+export function resolveDefaultDaemonIdleTimeoutSeconds(totalMemoryBytes: number = totalmem()): number {
+	if (!Number.isFinite(totalMemoryBytes) || totalMemoryBytes <= 8 * GIB) return 180;
+	if (totalMemoryBytes <= 16 * GIB) return 300;
+	return 600;
+}
+
+const modelIdleSupportCache = new Map<string, { readonly stamp: string; readonly supported: boolean }>();
+
+export function probeInlModelIdleTimeoutSupport(binaryPath: string, env: NodeJS.ProcessEnv = process.env): boolean {
+	let stamp = "";
+	try {
+		const info = statSync(binaryPath);
+		stamp = `${info.mtimeMs}:${info.size}`;
+	} catch {
+		return false;
+	}
+	const cached = modelIdleSupportCache.get(binaryPath);
+	if (cached !== undefined && cached.stamp === stamp) return cached.supported;
+	let supported = false;
+	try {
+		const res = spawnSync(binaryPath, ["serve", "--help"], {
+			encoding: "utf8",
+			timeout: HELP_PROBE_TIMEOUT_MS,
+			windowsHide: true,
+			env,
+		});
+		if (res.status === 0) {
+			const combined = `${res.stdout ?? ""}\n${res.stderr ?? ""}`;
+			supported = combined.includes("--model-idle-timeout");
+		}
+	} catch {}
+	modelIdleSupportCache.set(binaryPath, { stamp, supported });
+	return supported;
+}
 
 export interface InlDaemon {
 	readonly baseUrl: string;
@@ -136,6 +174,7 @@ export interface EnsureDaemonOptions extends ProbeOptions {
 	readonly dtype?: string;
 	readonly readyTimeoutMs?: number;
 	readonly idleTimeoutSeconds?: number;
+	readonly modelIdleTimeoutSeconds?: number;
 	readonly launcher?: { readonly path: string; readonly kind?: DaemonLauncher };
 	readonly resolveMinSyncBinary?: () => Promise<string>;
 }
@@ -187,10 +226,25 @@ async function resolveLauncher(
 	);
 }
 
-function launcherArgs(kind: DaemonLauncher, options: EnsureDaemonOptions): readonly string[] {
+function launcherArgs(
+	kind: DaemonLauncher,
+	options: EnsureDaemonOptions,
+	supportsModelIdleTimeout: boolean,
+): readonly string[] {
 	if (kind === "inl") {
 		const args = ["serve"];
-		if (options.idleTimeoutSeconds !== undefined) args.push("--idle-timeout", String(options.idleTimeoutSeconds));
+		if (options.idleTimeoutSeconds !== undefined) {
+			args.push("--idle-timeout", String(options.idleTimeoutSeconds));
+		}
+		if (options.modelIdleTimeoutSeconds !== undefined) {
+			if (supportsModelIdleTimeout) {
+				args.push("--model-idle-timeout", String(options.modelIdleTimeoutSeconds));
+			} else if (options.idleTimeoutSeconds === undefined && options.modelIdleTimeoutSeconds > 0) {
+				args.push("--idle-timeout", String(options.modelIdleTimeoutSeconds));
+			}
+		} else if (options.idleTimeoutSeconds === undefined && supportsModelIdleTimeout) {
+			args.push("--model-idle-timeout", String(resolveDefaultDaemonIdleTimeoutSeconds()));
+		}
 		const engine = options.kind ?? "dense";
 		if (engine === "sparse") args.push("--sparse");
 		else if (engine === "multimodal") args.push("--multimodal");
@@ -210,7 +264,12 @@ function launcherArgs(kind: DaemonLauncher, options: EnsureDaemonOptions): reado
 		const id = options.model.includes(":") ? options.model : `${prefix}${options.model}`;
 		args.push("--embedder", id);
 	}
-	if (options.idleTimeoutSeconds !== undefined) args.push("--idle-timeout", String(options.idleTimeoutSeconds));
+	const effectiveIdle =
+		options.idleTimeoutSeconds ??
+		(options.modelIdleTimeoutSeconds !== undefined && options.modelIdleTimeoutSeconds > 0
+			? options.modelIdleTimeoutSeconds
+			: undefined);
+	if (effectiveIdle !== undefined) args.push("--idle-timeout", String(effectiveIdle));
 	return args;
 }
 
@@ -221,7 +280,12 @@ export async function ensureInlDaemon(options: EnsureDaemonOptions): Promise<Inl
 	const env = options.env ?? process.env;
 	const launcher = await resolveLauncher(options, env);
 	const label = launcher.kind === "inl" ? "inl serve" : "minsync serve";
-	const child = spawn(launcher.path, launcherArgs(launcher.kind, options), {
+	const supportsModelIdleTimeout =
+		launcher.kind === "inl" &&
+		(options.modelIdleTimeoutSeconds !== undefined || options.idleTimeoutSeconds === undefined)
+			? probeInlModelIdleTimeoutSupport(launcher.path, env)
+			: false;
+	const child = spawn(launcher.path, launcherArgs(launcher.kind, options, supportsModelIdleTimeout), {
 		env,
 		...(options.cwd === undefined ? {} : { cwd: options.cwd }),
 		detached: process.platform !== "win32",

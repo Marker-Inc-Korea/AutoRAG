@@ -6,6 +6,8 @@ export {
 	buildLightFindRefreshArgs,
 	buildLightFindSearchArgs,
 	buildLightFindWatchArgs,
+	DEFAULT_LIGHTFIND_EXCLUDE_NAMES,
+	defaultLightFindExcludes,
 	type LightFindBackend,
 	LightFindClient,
 	type LightFindClientOptions,
@@ -40,4 +42,15 @@ export {
 	type LightFindIdfHit,
 	type PerTermLightFindResult,
 } from "./idf.ts";
+export {
+	buildSpotlightPredicate,
+	buildWindowsSearchSql,
+	normalizeExtensions,
+	type OsNativeSearchBackend,
+	type OsNativeSearchOptions,
+	type OsNativeSearchResult,
+	osNativeFileSearch,
+	type PortableFileQuery,
+	parsePortableFileQuery,
+} from "./os-search.ts";
 export { type LightFindWalkOptions, type LightFindWalkResult, walkFileSearch } from "./walk.ts";

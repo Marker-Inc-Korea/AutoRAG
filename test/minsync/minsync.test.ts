@@ -2602,10 +2602,10 @@ process.stdin.once("data", () => console.log(JSON.stringify({ ok: false, op: "un
 	it("surfaces loader stderr and cleans up when a newly installed binary crashes on startup", async () => {
 		const installedBinary = join(root, ".autorag", "bin", "minsync");
 		const release = {
-			tagName: "v0.8.0",
+			tagName: "v0.8.3",
 			assets: [
 				{
-					name: "minsync-v0.8.0-x86_64-unknown-linux-gnu.tar.gz",
+					name: "minsync-v0.8.3-x86_64-unknown-linux-gnu.tar.gz",
 					downloadUrl: "https://example.test/minsync-x64.tgz",
 					sha256: "d".repeat(64),
 				},
@@ -3553,11 +3553,11 @@ describe("MinSync version floor", () => {
 
 	it("treats 0.7.10 as outdated: it predates incremental LSM sparse and 1-header-per-chunk tables", async () => {
 		const outdated = versionedBinary(join(root, "outdated-bin"), "0.7.10");
-		const current = versionedBinary(join(root, "current-bin"), "0.8.0");
+		const current = versionedBinary(join(root, "current-bin"), "0.8.3");
 		process.env.PATH = [dirname(outdated), dirname(current)].join(delimiter);
 
 		await expect(resolveMinSyncBinary({ root, install: false })).resolves.toBe(current);
-		expect(MINSYNC_VERSION).toBe("0.8.0");
+		expect(MINSYNC_VERSION).toBe("0.8.3");
 	});
 
 	it("refuses an outdated binary instead of running it, naming its version", async () => {

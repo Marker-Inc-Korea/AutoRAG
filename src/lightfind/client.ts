@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, homedir, constants as osConstants, setPriority, totalmem } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep, win32 } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
 import { SharedExclusiveQueue } from "../filesystem/shared-exclusive-queue.ts";
@@ -13,6 +13,7 @@ import {
 	type LightFindIdfHit,
 	type PerTermLightFindResult,
 } from "./idf.ts";
+import { normalizeExtensions, osNativeFileSearch } from "./os-search.ts";
 import { walkFileSearch } from "./walk.ts";
 
 export interface LightFindEntry {
@@ -35,6 +36,7 @@ export type LightFindSort =
 
 export interface LightFindSearchRequest {
 	readonly query: string;
+	readonly extensions?: readonly string[];
 	readonly regex?: boolean;
 	readonly matchCase?: boolean;
 	readonly matchPath?: boolean;
@@ -53,7 +55,7 @@ export interface LightFindFailure {
 	readonly message: string;
 }
 
-export type LightFindBackend = "lightfind" | "walk";
+export type LightFindBackend = "lightfind" | "spotlight" | "windows-search" | "walk";
 
 export type LightFindSearchResult =
 	| {
@@ -131,6 +133,7 @@ export interface LightFindClientOptions extends LightFindOptions {
 	readonly pollIntervalMs?: number;
 	readonly walkMaxVisited?: number;
 	readonly walkDeadlineMs?: number;
+	readonly parentPid?: number | false;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -235,7 +238,15 @@ export function buildLightFindSearchArgs(
 		request.path !== undefined
 			? MAX_RESULTS_CAP
 			: Math.min((request.offset ?? 0) + (request.maxResults ?? DEFAULT_MAX_RESULTS), MAX_RESULTS_CAP);
-	args.push("--limit", String(limit), "--", request.query);
+	const extensions = normalizeExtensions(request.extensions);
+	const trimmedQuery = request.query.trim();
+	const effectiveQuery =
+		extensions.length > 0 && !request.regex
+			? trimmedQuery.length > 0
+				? `${trimmedQuery} ext:${extensions.join(";")}`
+				: `ext:${extensions.join(";")}`
+			: request.query;
+	args.push("--limit", String(limit), "--", effectiveQuery);
 	return args;
 }
 
@@ -252,11 +263,188 @@ export function buildLightFindIdfArgs(dbPath: string, socketPath: string, reques
 	return args;
 }
 
+export const DEFAULT_LIGHTFIND_EXCLUDE_NAMES: readonly string[] = [
+	".git",
+	"node_modules",
+	".venv",
+	"venv",
+	"__pycache__",
+	"target",
+	".next",
+	".nuxt",
+	".turbo",
+	".parcel-cache",
+	".gradle",
+	".m2",
+	"Pods",
+	"DerivedData",
+	".pnpm-store",
+	".npm",
+	".yarn",
+	".bun",
+	".cargo",
+	".rustup",
+	".pytest_cache",
+	".mypy_cache",
+	".ruff_cache",
+	".tox",
+	".conda",
+	".pyenv",
+	".nvm",
+	".rbenv",
+	".cache",
+	".autorag",
+	".wombat",
+	"Caches",
+	"Cache",
+	"GPUCache",
+	"Code Cache",
+	"CachedData",
+	"Crashpad",
+	"ShaderCache",
+	".Spotlight-V100",
+	".fseventsd",
+	".DocumentRevisions-V100",
+	".TemporaryItems",
+	".Trashes",
+	".Trash",
+	"Backups.backupdb",
+	".AppleDouble",
+	"$RECYCLE.BIN",
+	"$Recycle.Bin",
+	"System Volume Information",
+	"$SysReset",
+	"$WinREAgent",
+	"WindowsApps",
+	"WpSystem",
+	"WUDownloadCache",
+	"MSOCache",
+	"PerfLogs",
+	"Recovery",
+];
+
+const MACOS_USER_LIBRARY_KEEP = new Set(["CloudStorage", "Mobile Documents"]);
+
+const MACOS_USER_LIBRARY_FALLBACK_EXCLUDES: readonly string[] = [
+	"Application Support",
+	"Biome",
+	"Caches",
+	"Containers",
+	"Cookies",
+	"Daemon Containers",
+	"Developer",
+	"Group Containers",
+	"HTTPStorages",
+	"Logs",
+	"Mail",
+	"Messages",
+	"Metadata",
+	"Preferences",
+	"Safari",
+	"Saved Application State",
+	"WebKit",
+];
+
+function macosUserLibraryExcludes(home: string): string[] {
+	const libraryRoot = join(home, "Library");
+	const entries = new Set<string>(MACOS_USER_LIBRARY_FALLBACK_EXCLUDES);
+	try {
+		for (const name of readdirSync(libraryRoot)) {
+			if (!MACOS_USER_LIBRARY_KEEP.has(name)) {
+				entries.add(name);
+			}
+		}
+	} catch {}
+	return [...entries].sort().map((name) => join(libraryRoot, name));
+}
+
+export function defaultLightFindExcludes(
+	platform: NodeJS.Platform = process.platform,
+	home: string = homedir(),
+	env: NodeJS.ProcessEnv = process.env,
+): { readonly names: readonly string[]; readonly paths: readonly string[] } {
+	if (platform === "darwin") {
+		return {
+			names: DEFAULT_LIGHTFIND_EXCLUDE_NAMES,
+			paths: [
+				"/System",
+				"/Library",
+				"/Applications",
+				"/opt",
+				"/usr",
+				"/bin",
+				"/sbin",
+				"/cores",
+				"/private/var",
+				"/private/tmp",
+				join(home, "Applications"),
+				join(home, ".local"),
+				join(home, ".gemini"),
+				...macosUserLibraryExcludes(home),
+			],
+		};
+	}
+	if (platform === "win32") {
+		const rawDrive = env.SystemDrive?.trim() || "C:";
+		let end = rawDrive.length;
+		while (end > 0 && (rawDrive[end - 1] === "/" || rawDrive[end - 1] === "\\")) {
+			end -= 1;
+		}
+		const systemDrive = rawDrive.slice(0, end) || "C:";
+		return {
+			names: DEFAULT_LIGHTFIND_EXCLUDE_NAMES,
+			paths: [
+				`${systemDrive}\\Windows`,
+				`${systemDrive}\\Program Files`,
+				`${systemDrive}\\Program Files (x86)`,
+				`${systemDrive}\\ProgramData`,
+				`${systemDrive}\\Recovery`,
+				`${systemDrive}\\PerfLogs`,
+				`${systemDrive}\\MSOCache`,
+				`${systemDrive}\\$Recycle.Bin`,
+				`${systemDrive}\\System Volume Information`,
+				win32.join(home, "AppData"),
+				win32.join(home, ".local"),
+				win32.join(home, ".gemini"),
+			],
+		};
+	}
+	return {
+		names: DEFAULT_LIGHTFIND_EXCLUDE_NAMES,
+		paths: [
+			"/usr",
+			"/bin",
+			"/sbin",
+			"/lib",
+			"/lib64",
+			"/opt",
+			"/proc",
+			"/sys",
+			"/dev",
+			"/run",
+			"/snap",
+			"/var/cache",
+			"/var/log",
+			"/var/tmp",
+			"/var/lib/flatpak",
+			"/tmp",
+			join(home, ".local", "share", "Trash"),
+			join(home, ".local", "share", "flatpak"),
+			join(home, ".snap"),
+			join(home, ".gemini"),
+		],
+	};
+}
+
 export function buildLightFindIndexArgs(
 	dbPath: string,
 	folders: readonly string[],
 	excludeFolders: readonly string[],
-	options?: { readonly excludeFromFile?: string; readonly concurrency?: number },
+	options?: {
+		readonly excludeFromFile?: string;
+		readonly excludeNames?: readonly string[];
+		readonly concurrency?: number;
+	},
 ): string[] {
 	const concurrency = options?.concurrency ?? adaptiveLightFindConcurrency();
 	const args = ["index", "--db", dbPath, "--concurrency", String(concurrency)];
@@ -273,6 +461,13 @@ export function buildLightFindIndexArgs(
 		args.push("--exclude-path", folder);
 		argvBytes += entryBytes;
 	}
+	const nameFlagBytes = Buffer.byteLength("--exclude-name", "utf8") + 1;
+	for (const name of options?.excludeNames ?? []) {
+		const entryBytes = nameFlagBytes + Buffer.byteLength(name, "utf8") + 1;
+		if (argvBytes + entryBytes > MAX_INDEX_ARGV_BYTES) break;
+		args.push("--exclude-name", name);
+		argvBytes += entryBytes;
+	}
 	return args;
 }
 
@@ -281,6 +476,7 @@ export function buildLightFindRefreshArgs(
 	excludeFolders: readonly string[],
 	options?: {
 		readonly excludeFromFile?: string;
+		readonly excludeNames?: readonly string[];
 		readonly includeFolders?: readonly string[];
 		readonly concurrency?: number;
 	},
@@ -303,6 +499,13 @@ export function buildLightFindRefreshArgs(
 		args.push("--exclude-path", folder);
 		argvBytes += entryBytes;
 	}
+	const nameFlagBytes = Buffer.byteLength("--exclude-name", "utf8") + 1;
+	for (const name of options?.excludeNames ?? []) {
+		const entryBytes = nameFlagBytes + Buffer.byteLength(name, "utf8") + 1;
+		if (argvBytes + entryBytes > MAX_INDEX_ARGV_BYTES) break;
+		args.push("--exclude-name", name);
+		argvBytes += entryBytes;
+	}
 	args.push("--json");
 	return args;
 }
@@ -310,20 +513,26 @@ export function buildLightFindRefreshArgs(
 export function buildLightFindWatchArgs(
 	dbPath: string,
 	socketPath: string,
-	options?: { readonly excludeFromFile?: string },
+	options?: { readonly excludeFromFile?: string; readonly parentPid?: number },
 ): string[] {
 	const args = ["watch", "--db", dbPath, "--socket", socketPath];
 	if (options?.excludeFromFile !== undefined) {
 		args.push("--exclude-from", options.excludeFromFile);
 	}
+	if (options?.parentPid !== undefined && Number.isInteger(options.parentPid) && options.parentPid > 0) {
+		args.push("--parent-pid", String(options.parentPid));
+	}
 	args.push("--quiet");
 	return args;
 }
+
+const watchParentPidSupportCache = new Map<string, boolean>();
 
 function excludeArgsExceedBudget(
 	dbPath: string,
 	folders: readonly string[],
 	excludeFolders: readonly string[],
+	excludeNames: readonly string[] = [],
 ): boolean {
 	let argvBytes =
 		Buffer.byteLength("index", "utf8") +
@@ -337,6 +546,11 @@ function excludeArgsExceedBudget(
 	const excludeFlagBytes = Buffer.byteLength("--exclude-path", "utf8") + 1;
 	for (const folder of excludeFolders) {
 		argvBytes += excludeFlagBytes + Buffer.byteLength(folder, "utf8") + 1;
+		if (argvBytes > MAX_INDEX_ARGV_BYTES) return true;
+	}
+	const nameFlagBytes = Buffer.byteLength("--exclude-name", "utf8") + 1;
+	for (const name of excludeNames) {
+		argvBytes += nameFlagBytes + Buffer.byteLength(name, "utf8") + 1;
 		if (argvBytes > MAX_INDEX_ARGV_BYTES) return true;
 	}
 	return false;
@@ -563,6 +777,7 @@ export class LightFindClient {
 	private readonly watchExcludesPath: string;
 	private binary: Promise<{ readonly ok: true; readonly path: string } | LightFindFailure> | undefined;
 	private idfSubcommandSupported: boolean | undefined;
+	private watchParentPidSupported: boolean | undefined;
 	private readonly queue = new SharedExclusiveQueue();
 
 	constructor(options: LightFindClientOptions) {
@@ -599,6 +814,22 @@ export class LightFindClient {
 					: undefined;
 			if (unavailable !== undefined || !binary.ok) {
 				try {
+					const osMatch = await osNativeFileSearch(this.options.folders, request, {
+						platform: this.platform,
+						excludeFolders: this.options.excludeFolders,
+						run: this.run,
+						timeoutMs: this.options.timeoutMs,
+					});
+					if (osMatch !== undefined) {
+						const osLabel = osMatch.backend === "spotlight" ? "macOS Spotlight" : "Windows Search";
+						return {
+							ok: true,
+							backend: osMatch.backend,
+							results: osMatch.entries,
+							truncated: osMatch.truncated || undefined,
+							note: `${unavailable}; answered with ${osLabel}${osMatch.truncated ? " (truncated)" : ""}.`,
+						};
+					}
 					const walked = await walkFileSearch(this.options.folders, request, {
 						excludeFolders: this.options.excludeFolders,
 						maxVisited: this.options.walkMaxVisited,
@@ -822,13 +1053,16 @@ export class LightFindClient {
 
 	private async runWithExcludes(
 		binaryPath: string,
-		allExcludes: readonly string[],
+		allExcludePaths: readonly string[],
+		allExcludeNames: readonly string[],
 		timeoutMs: number | undefined,
 		buildArgs: (excludeFromFile?: string) => string[],
 	): Promise<{ readonly args: string[]; readonly result: LightFindRunResult }> {
-		if (excludeArgsExceedBudget(this.dbPath, this.options.folders, allExcludes)) {
+		if (excludeArgsExceedBudget(this.dbPath, this.options.folders, allExcludePaths, allExcludeNames)) {
 			const excludeFilePath = join(this.stateDir, "excludes.txt");
-			const lineSafeExcludes = allExcludes.filter((path) => !path.includes("\n") && !path.includes("\r"));
+			const lineSafeExcludes = [...new Set([...allExcludePaths, ...allExcludeNames])].filter(
+				(entry) => entry.length > 0 && !entry.includes("\n") && !entry.includes("\r"),
+			);
 			writeFileSync(excludeFilePath, `${lineSafeExcludes.join("\n")}\n`, "utf8");
 			let args: string[];
 			let result: LightFindRunResult;
@@ -849,20 +1083,32 @@ export class LightFindClient {
 		return { args, result };
 	}
 
+	private resolveDefaultExcludes(): { readonly paths: readonly string[]; readonly names: readonly string[] } {
+		const defaults = defaultLightFindExcludes(this.platform);
+		const safePaths = defaults.paths.filter(
+			(excludedPath) => !this.options.folders.some((folder) => folderCovers(excludedPath, folder, this.platform)),
+		);
+		return { paths: safePaths, names: defaults.names };
+	}
+
 	private async indexLocked(binaryPath: string): Promise<LightFindIndexResult> {
 		mkdirSync(this.stateDir, { recursive: true });
-		const allExcludes = [
+		const defaults = this.resolveDefaultExcludes();
+		const allExcludePaths = [
 			...new Set([
 				join(this.options.root, ".autorag"),
 				...this.options.folders.map((folder) => join(folder, ".autorag")),
+				...defaults.paths,
 				...(this.options.excludeFolders ?? []),
 			]),
 		];
+		const allExcludeNames = defaults.names;
+		const allWatchExcludes = [...new Set([...allExcludePaths, ...allExcludeNames])];
 		const timeoutMs = this.options.indexTimeoutMs;
 		let indexArgs: string[];
 		let indexed: LightFindRunResult;
 		const existing = await this.inspectExistingDb(binaryPath);
-		const desiredWatchExcludes = this.formatWatchExcludes(allExcludes);
+		const desiredWatchExcludes = this.formatWatchExcludes(allWatchExcludes);
 		const currentWatchExcludes = this.readWatchExcludesFile();
 		if (existing.exists && existing.coversAll && this.options.watch !== false) {
 			if (existing.live && currentWatchExcludes === desiredWatchExcludes) {
@@ -874,7 +1120,7 @@ export class LightFindClient {
 				};
 			}
 			if (existing.live || (existing.isSuperset && existing.files + existing.folders > 0)) {
-				const watchExcludeFile = this.writeWatchExcludesFile(allExcludes);
+				const watchExcludeFile = this.writeWatchExcludesFile(allWatchExcludes);
 				const watchLive = await this.ensureWatch(binaryPath, watchExcludeFile);
 				return {
 					ok: true,
@@ -886,23 +1132,33 @@ export class LightFindClient {
 		}
 		if (existing.exists) {
 			const includeFolders = existing.coversAll ? undefined : this.options.folders;
-			const refreshed = await this.runWithExcludes(binaryPath, allExcludes, timeoutMs, (excludeFromFile) =>
-				buildLightFindRefreshArgs(this.dbPath, allExcludes, {
-					...(excludeFromFile !== undefined ? { excludeFromFile } : {}),
-					...(includeFolders !== undefined ? { includeFolders } : {}),
-				}),
+			const refreshed = await this.runWithExcludes(
+				binaryPath,
+				allExcludePaths,
+				allExcludeNames,
+				timeoutMs,
+				(excludeFromFile) =>
+					buildLightFindRefreshArgs(this.dbPath, allExcludePaths, {
+						...(excludeFromFile !== undefined ? { excludeFromFile } : { excludeNames: allExcludeNames }),
+						...(includeFolders !== undefined ? { includeFolders } : {}),
+					}),
 			);
 			if (
 				isUnsupportedRefreshSubcommand(refreshed.result) ||
 				(includeFolders !== undefined && isUnsupportedRefreshIncludeOption(refreshed.result))
 			) {
-				const full = await this.runWithExcludes(binaryPath, allExcludes, timeoutMs, (excludeFromFile) =>
-					buildLightFindIndexArgs(
-						this.dbPath,
-						this.options.folders,
-						allExcludes,
-						excludeFromFile !== undefined ? { excludeFromFile } : undefined,
-					),
+				const full = await this.runWithExcludes(
+					binaryPath,
+					allExcludePaths,
+					allExcludeNames,
+					timeoutMs,
+					(excludeFromFile) =>
+						buildLightFindIndexArgs(
+							this.dbPath,
+							this.options.folders,
+							allExcludePaths,
+							excludeFromFile !== undefined ? { excludeFromFile } : { excludeNames: allExcludeNames },
+						),
 				);
 				indexArgs = full.args;
 				indexed = full.result;
@@ -911,13 +1167,18 @@ export class LightFindClient {
 				indexed = refreshed.result;
 			}
 		} else {
-			const full = await this.runWithExcludes(binaryPath, allExcludes, timeoutMs, (excludeFromFile) =>
-				buildLightFindIndexArgs(
-					this.dbPath,
-					this.options.folders,
-					allExcludes,
-					excludeFromFile !== undefined ? { excludeFromFile } : undefined,
-				),
+			const full = await this.runWithExcludes(
+				binaryPath,
+				allExcludePaths,
+				allExcludeNames,
+				timeoutMs,
+				(excludeFromFile) =>
+					buildLightFindIndexArgs(
+						this.dbPath,
+						this.options.folders,
+						allExcludePaths,
+						excludeFromFile !== undefined ? { excludeFromFile } : { excludeNames: allExcludeNames },
+					),
 			);
 			indexArgs = full.args;
 			indexed = full.result;
@@ -932,7 +1193,7 @@ export class LightFindClient {
 		} catch (error) {
 			return { ok: false, reason: "index-failed", message: (error as Error).message };
 		}
-		const watchExcludeFile = this.writeWatchExcludesFile(allExcludes);
+		const watchExcludeFile = this.writeWatchExcludesFile(allWatchExcludes);
 		const watchLive = this.options.watch === false ? undefined : await this.ensureWatch(binaryPath, watchExcludeFile);
 		return {
 			ok: true,
@@ -968,6 +1229,28 @@ export class LightFindClient {
 		return this.watchExcludesPath;
 	}
 
+	private async resolveWatchParentPid(binaryPath: string): Promise<number | undefined> {
+		if (this.options.parentPid === false) return undefined;
+		if (typeof this.options.parentPid === "number") {
+			return Number.isInteger(this.options.parentPid) && this.options.parentPid > 0
+				? this.options.parentPid
+				: undefined;
+		}
+		if (this.watchParentPidSupported === undefined) {
+			const useSharedCache = this.options.run === undefined;
+			const cached = useSharedCache ? watchParentPidSupportCache.get(binaryPath) : undefined;
+			if (cached !== undefined) {
+				this.watchParentPidSupported = cached;
+			} else {
+				const probe = await this.run(binaryPath, ["watch", "--help"], this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+				const supported = probe.code === 0 && /--parent-pid\b/u.test(`${probe.stdout}\n${probe.stderr}`);
+				this.watchParentPidSupported = supported;
+				if (useSharedCache) watchParentPidSupportCache.set(binaryPath, supported);
+			}
+		}
+		return this.watchParentPidSupported ? process.pid : undefined;
+	}
+
 	private async ensureWatch(binaryPath: string, excludeFromFile?: string): Promise<boolean> {
 		const pollMs = this.options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
 		const tracked = this.readWatchPid();
@@ -979,11 +1262,11 @@ export class LightFindClient {
 		}
 		if (await this.serving(binaryPath)) return true;
 		rmSync(this.socketPath(), { force: true });
-		const watchArgs = buildLightFindWatchArgs(
-			this.dbPath,
-			this.socketPath(),
-			excludeFromFile !== undefined ? { excludeFromFile } : undefined,
-		);
+		const parentPid = await this.resolveWatchParentPid(binaryPath);
+		const watchArgs = buildLightFindWatchArgs(this.dbPath, this.socketPath(), {
+			...(excludeFromFile !== undefined ? { excludeFromFile } : {}),
+			...(parentPid !== undefined ? { parentPid } : {}),
+		});
 		const pid = this.launch(binaryPath, watchArgs);
 		if (pid === undefined) return false;
 		writeFileSync(this.pidPath, String(pid));

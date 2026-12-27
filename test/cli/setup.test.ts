@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runSetup } from "../../src/cli/setup.ts";
+import { discoverBookmarkFiles, resolveDefaultBrowserRoots } from "../../src/datasource/skills/bookmarks/paths.ts";
 import { stopInlDaemon } from "../../src/embedding/daemon.ts";
 import type { ManagedEmbedder } from "../../src/embedding/embedder.ts";
 import type { CloudFileProbe, CloudRoot } from "../../src/filesystem/cloud-placeholder.ts";
@@ -769,5 +770,175 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 		expect(report.mode).toBe("sparse");
 		expect(report.embedding.reason ?? "").not.toContain("@nomadamas/minsync-native");
 		expect(report.embedding.reason ?? "").toContain("inl serve");
+	});
+});
+
+describe("setup bookmarks probe", () => {
+	it("reports bookmarks as configured when profilePath exists and skipped when missing", async () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-setup-bookmarks-"));
+		roots.push(root);
+		const profileDir = join(root, "Chrome", "Default");
+		mkdirSync(profileDir, { recursive: true });
+		const bookmarksFile = join(profileDir, "Bookmarks");
+		writeFileSync(bookmarksFile, JSON.stringify({ version: 1, roots: {} }));
+		const configPath = join(root, "config.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				searchPaths: [join(root, "docs")],
+				workspacePath: root,
+				datasources: {
+					bookmarks: { connector: { profilePath: profileDir } },
+				},
+			}),
+		);
+		const configured = await runSetup({
+			configPath,
+			workspacePath: root,
+			deps: {
+				env: { HOME: root, PATH: "/bin" },
+				executable: () => undefined,
+				acquireLock: fakeLock,
+				embedder: fakeEmbedder({}),
+			},
+		});
+		expect(configured.datasources.find((entry) => entry.name === "bookmarks")).toEqual({
+			name: "bookmarks",
+			state: "configured",
+		});
+
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				searchPaths: [join(root, "docs")],
+				workspacePath: root,
+				datasources: {
+					bookmarks: { connector: { profilePath: join(root, "missing-profile") } },
+				},
+			}),
+		);
+		const missing = await runSetup({
+			configPath,
+			workspacePath: root,
+			deps: {
+				env: { HOME: root, PATH: "/bin" },
+				executable: () => undefined,
+				acquireLock: fakeLock,
+				embedder: fakeEmbedder({}),
+			},
+		});
+		expect(missing.datasources.find((entry) => entry.name === "bookmarks")).toEqual({
+			name: "bookmarks",
+			state: "skipped",
+			reason: "native store is not present",
+		});
+	});
+
+	it("matches discoverBookmarkFiles across browser filters, profile filters, empty directories, and file profilePath", async () => {
+		const root = mkdtempSync(join(tmpdir(), "autorag-setup-bookmarks-consistency-"));
+		roots.push(root);
+		const home = join(root, "home");
+		const env = { HOME: home, PATH: "/bin" };
+		const darwinRoots = resolveDefaultBrowserRoots("darwin", env);
+		const chromeDefault = join(darwinRoots.chrome[0]!, "Default", "Bookmarks");
+		mkdirSync(join(chromeDefault, ".."), { recursive: true });
+		writeFileSync(chromeDefault, JSON.stringify({ version: 1, roots: {} }));
+
+		const configPath = join(root, "config.json");
+		const runWithBookmarksConnector = async (connector: Record<string, unknown>) => {
+			writeFileSync(
+				configPath,
+				JSON.stringify({
+					searchPaths: [join(root, "docs")],
+					workspacePath: root,
+					datasources: { bookmarks: { connector } },
+				}),
+			);
+			const report = await runSetup({
+				configPath,
+				workspacePath: root,
+				deps: {
+					platform: "darwin",
+					env,
+					executable: () => undefined,
+					acquireLock: fakeLock,
+					embedder: fakeEmbedder({}),
+				},
+			});
+			return report.datasources.find((entry) => entry.name === "bookmarks");
+		};
+
+		const arcOnly = await runWithBookmarksConnector({ browsers: ["arc"] });
+		expect(discoverBookmarkFiles({ platform: "darwin", env, browsers: ["arc"] }).files).toEqual([]);
+		expect(arcOnly).toEqual({ name: "bookmarks", state: "skipped", reason: "native store is not present" });
+
+		const chromeOnly = await runWithBookmarksConnector({ browsers: ["chrome"] });
+		expect(discoverBookmarkFiles({ platform: "darwin", env, browsers: ["chrome"] }).files).toHaveLength(1);
+		expect(chromeOnly).toEqual({ name: "bookmarks", state: "configured" });
+
+		const emptyDir = join(root, "empty-profile-dir");
+		mkdirSync(emptyDir, { recursive: true });
+		const emptyProfileResult = await runWithBookmarksConnector({ profilePath: emptyDir });
+		expect(discoverBookmarkFiles({ profilePath: emptyDir }).files).toEqual([]);
+		expect(emptyProfileResult).toEqual({
+			name: "bookmarks",
+			state: "skipped",
+			reason: "native store is not present",
+		});
+
+		const missingProfile = await runWithBookmarksConnector({ profilePath: join(root, "no-such-dir") });
+		expect(discoverBookmarkFiles({ profilePath: join(root, "no-such-dir") }).files).toEqual([]);
+		expect(missingProfile).toEqual({
+			name: "bookmarks",
+			state: "skipped",
+			reason: "native store is not present",
+		});
+
+		const customRoot = join(root, "CustomRoot");
+		const customProfile2File = join(customRoot, "Profile 2", "Bookmarks");
+		mkdirSync(join(customProfile2File, ".."), { recursive: true });
+		writeFileSync(customProfile2File, JSON.stringify({ version: 1, roots: {} }));
+
+		const directFileResult = await runWithBookmarksConnector({ profilePath: customProfile2File });
+		expect(discoverBookmarkFiles({ profilePath: customProfile2File }).files).toHaveLength(1);
+		expect(directFileResult).toEqual({ name: "bookmarks", state: "configured" });
+
+		const nonMatchingProfileFilter = await runWithBookmarksConnector({
+			profilePath: customRoot,
+			profiles: ["Default"],
+		});
+		expect(discoverBookmarkFiles({ profilePath: customRoot, profiles: ["Default"] }).files).toEqual([]);
+		expect(nonMatchingProfileFilter).toEqual({
+			name: "bookmarks",
+			state: "skipped",
+			reason: "native store is not present",
+		});
+
+		const matchingProfileFilter = await runWithBookmarksConnector({
+			profilePath: customRoot,
+			profiles: ["Profile 2"],
+		});
+		expect(discoverBookmarkFiles({ profilePath: customRoot, profiles: ["Profile 2"] }).files).toHaveLength(1);
+		expect(matchingProfileFilter).toEqual({ name: "bookmarks", state: "configured" });
+
+		const defaultNonMatchingProfile = await runWithBookmarksConnector({
+			browsers: ["chrome"],
+			profiles: ["Profile 9"],
+		});
+		expect(
+			discoverBookmarkFiles({ platform: "darwin", env, browsers: ["chrome"], profiles: ["Profile 9"] }).files,
+		).toEqual([]);
+		expect(defaultNonMatchingProfile).toEqual({
+			name: "bookmarks",
+			state: "skipped",
+			reason: "native store is not present",
+		});
+
+		const unknownBrowser = await runWithBookmarksConnector({ browsers: ["firefox"] });
+		expect(unknownBrowser).toEqual({
+			name: "bookmarks",
+			state: "skipped",
+			reason: "native store is not present",
+		});
 	});
 });

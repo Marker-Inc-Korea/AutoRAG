@@ -1,6 +1,6 @@
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
-import type { LightFindSearchRequest, LightFindSearchResult } from "../lightfind/index.ts";
+import type { LightFindBackend, LightFindSearchRequest, LightFindSearchResult } from "../lightfind/index.ts";
 import {
 	collectNameCandidates,
 	mergeNameHits,
@@ -9,7 +9,8 @@ import {
 	searchNameCandidates,
 } from "./name-candidates.ts";
 
-export const LIGHTFIND_SEARCH_TOOL_NAME = "lightfind_search";
+export const FILENAME_SEARCH_TOOL_NAME = "filename_search";
+export const LIGHTFIND_SEARCH_TOOL_NAME = FILENAME_SEARCH_TOOL_NAME;
 
 const MAX_RESULTS_CAP = 1000;
 const DEFAULT_MAX_RESULTS = 100;
@@ -19,21 +20,26 @@ export interface LightFindSearchProvider {
 }
 
 export interface LightFindSearchDetails {
-	readonly method: typeof LIGHTFIND_SEARCH_TOOL_NAME;
+	readonly method: typeof FILENAME_SEARCH_TOOL_NAME;
 	readonly resultCount: number;
 	readonly sources: readonly string[];
 	readonly results: readonly { readonly source: string; readonly excerpt: string }[];
 }
 
-const lightfindSearchSchema = Type.Object({
+const filenameSearchSchema = Type.Object({
 	query: Type.String({
 		description:
-			'LightFind query syntax over file and folder names: space = AND, OR keyword = OR (never the pipe |), ! = NOT, "quoted phrase", wildcards (*.pdf), ext:pdf;docx, size:>10mb, path:<fragment>, case:, regex:, and Korean Choseong initials. When the slow-walk fallback answers (lightfind not installed), only substring/regex name matching applies.',
+			'File or folder name query: space = AND, "quoted phrase", wildcards (*.pdf), and Korean Choseong initials when indexed. Prefer the structured `extensions`, `kind`, and `path` parameters over backend-specific query prefixes so searches stay consistent across LightFind, OS native search, and filesystem walk fallbacks.',
 	}),
 	alternatives: Type.Optional(
 		Type.Array(Type.String(), {
 			description:
 				"Other names to try in the same call, such as a translation, an abbreviation, or another spelling. Every name is searched at once with the same options and the hits are merged, each marked with the names that found it. Prefer this over repeated calls when the exact name is unknown.",
+		}),
+	),
+	extensions: Type.Optional(
+		Type.Array(Type.String(), {
+			description: 'Optional file extensions to filter by (e.g. ["pdf", "docx", "hwp"]). Works across all backends.',
 		}),
 	),
 	regex: Type.Optional(Type.Boolean({ description: "Treat query as a regular expression." })),
@@ -66,45 +72,54 @@ export interface LightFindSearchToolOptions {
 	readonly versionBadge?: (sourcePath: string) => string;
 }
 
-export function createLightFindSearchTool(
+function backendLabelFor(backends: readonly LightFindBackend[]): string {
+	if (backends.includes("lightfind")) return "Filename search (LightFind)";
+	if (backends.includes("spotlight")) return "Filename search (macOS Spotlight fallback)";
+	if (backends.includes("windows-search")) return "Filename search (Windows Search fallback)";
+	return "Filename search (filesystem walk fallback)";
+}
+
+export function createFilenameSearchTool(
 	provider: LightFindSearchProvider,
 	toolOptions: LightFindSearchToolOptions = {},
-): AgentTool<typeof lightfindSearchSchema, LightFindSearchDetails> {
+): AgentTool<typeof filenameSearchSchema, LightFindSearchDetails> {
 	return {
-		name: LIGHTFIND_SEARCH_TOOL_NAME,
-		label: "LightFind Search",
+		name: FILENAME_SEARCH_TOOL_NAME,
+		label: "Filename Search",
 		description:
-			"Instantly find files and folders by name, extension, path, size, or modified date across the configured search folders using lightfind (macOS/Windows/Linux), falling back to a slow filesystem walk when lightfind is not installed. Returns absolute paths; read file contents with bash.",
-		parameters: lightfindSearchSchema,
+			"Find files and folders by name, extension, path, size, or modified date across the configured search folders. Uses the fast LightFind index when ready and automatically falls back to macOS Spotlight / Windows Search or a bounded filesystem walk before indexing finishes. Returns absolute paths; inspect file contents with `read` or `grep`.",
+		parameters: filenameSearchSchema,
 		async execute(_toolCallId, params): Promise<AgentToolResult<LightFindSearchDetails>> {
 			const { alternatives, ...options } = params;
 			const { candidates, dropped } = collectNameCandidates(params.query, alternatives, {
 				matchCase: params.matchCase,
 			});
-			if (candidates.length === 0) {
+			const hasExtensions = (params.extensions?.length ?? 0) > 0;
+			const effectiveCandidates = candidates.length === 0 && hasExtensions ? [""] : candidates;
+			if (effectiveCandidates.length === 0) {
 				return {
-					content: [{ type: "text", text: "LightFind query was empty; nothing searched." }],
-					details: { method: LIGHTFIND_SEARCH_TOOL_NAME, resultCount: 0, sources: [], results: [] },
+					content: [{ type: "text", text: "Filename search query was empty; nothing searched." }],
+					details: { method: FILENAME_SEARCH_TOOL_NAME, resultCount: 0, sources: [], results: [] },
 				};
 			}
 			const maxResults = Math.min(params.maxResults ?? DEFAULT_MAX_RESULTS, MAX_RESULTS_CAP);
 			const searchOne = (candidate: string): Promise<LightFindSearchResult> =>
 				provider.searchLightfind({ ...options, query: candidate, maxResults });
-			const single = candidates.length === 1 && dropped === 0;
-			const outcomes = await searchNameCandidates(candidates, searchOne);
+			const single = effectiveCandidates.length === 1 && dropped === 0;
+			const outcomes = await searchNameCandidates(effectiveCandidates, searchOne);
 			const failures = renderNameSearchProblems(outcomes, dropped);
 			const succeeded = outcomes.flatMap((outcome) => (outcome.result.ok ? [outcome.result] : []));
 			const first = outcomes[0]?.result;
 			if (single && first !== undefined && !first.ok) {
 				return {
-					content: [{ type: "text", text: `LightFind ${first.reason}: ${first.message}` }],
-					details: { method: LIGHTFIND_SEARCH_TOOL_NAME, resultCount: 0, sources: [], results: [] },
+					content: [{ type: "text", text: `Filename search ${first.reason}: ${first.message}` }],
+					details: { method: FILENAME_SEARCH_TOOL_NAME, resultCount: 0, sources: [], results: [] },
 				};
 			}
 			if (succeeded.length === 0) {
 				return {
-					content: [{ type: "text", text: `LightFind failed for every name:\n${failures.join("\n")}` }],
-					details: { method: LIGHTFIND_SEARCH_TOOL_NAME, resultCount: 0, sources: [], results: [] },
+					content: [{ type: "text", text: `Filename search failed for every name:\n${failures.join("\n")}` }],
+					details: { method: FILENAME_SEARCH_TOOL_NAME, resultCount: 0, sources: [], results: [] },
 				};
 			}
 			const merged = mergeNameHits(outcomes, maxResults);
@@ -113,8 +128,7 @@ export function createLightFindSearchTool(
 				const badge = hit.entry.type === "file" ? (toolOptions.versionBadge?.(hit.entry.path) ?? "") : "";
 				return badge.length > 0 ? `${base}${badge}` : base;
 			});
-			const walked = succeeded.some((result) => result.backend === "walk");
-			const backendLabel = walked ? "LightFind slow filesystem walk (lightfind unavailable)" : "LightFind";
+			const backendLabel = backendLabelFor(succeeded.map((result) => result.backend));
 			const limited = succeeded.find(
 				(result) =>
 					result.backend === "lightfind" &&
@@ -127,15 +141,16 @@ export function createLightFindSearchTool(
 					: "";
 			const notes = [...new Set(succeeded.flatMap((result) => (result.note !== undefined ? [result.note] : [])))];
 			const noteSuffix = [...notes, ...failures].map((line) => `\n${line}`).join("");
-			const names = single ? "" : ` (${candidates.length} names searched)`;
+			const names = single ? "" : ` (${effectiveCandidates.length} names searched)`;
+			const queryLabel = effectiveCandidates.filter((item) => item.length > 0).join(" | ") || "(extensions filter)";
 			const text =
 				lines.length === 0
-					? `${backendLabel} found no files or folders matching: ${candidates.join(" | ")}${noteSuffix}`
+					? `${backendLabel} found no files or folders matching: ${queryLabel}${noteSuffix}`
 					: `${backendLabel} found ${lines.length} item(s)${names}${limitNote}:\n${lines.join("\n")}${noteSuffix}`;
 			return {
 				content: [{ type: "text", text }],
 				details: {
-					method: LIGHTFIND_SEARCH_TOOL_NAME,
+					method: FILENAME_SEARCH_TOOL_NAME,
 					resultCount: merged.length,
 					sources: merged.map((hit) => hit.entry.path),
 					results: merged.map((hit, index) => ({ source: hit.entry.path, excerpt: lines[index]! })),
@@ -144,3 +159,5 @@ export function createLightFindSearchTool(
 		},
 	};
 }
+
+export const createLightFindSearchTool = createFilenameSearchTool;

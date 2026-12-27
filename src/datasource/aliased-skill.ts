@@ -95,6 +95,28 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 				const results = await method.retrieve(query, originalOptions);
 				return results.filter((result) => this.matchesChannel(result)).map((result) => this.rewriteResult(result));
 			},
+			...(method.normalizeScope !== undefined
+				? {
+						normalizeScope: (scope: string | undefined) => {
+							if (scope === undefined) return undefined;
+							const trimmed = scope.trim();
+							const aliasRoot = `/${this.alias}`;
+							const originalRoot = `/${this.originalId}`;
+							const targetsAlias = trimmed === aliasRoot || trimmed.startsWith(`${aliasRoot}/`);
+							if (
+								!targetsAlias &&
+								this.alias !== this.originalId &&
+								(trimmed === originalRoot || trimmed.startsWith(`${originalRoot}/`))
+							) {
+								return scope;
+							}
+							const inner = targetsAlias ? rewriteScope(trimmed, this.alias, this.originalId) : trimmed;
+							const normalized = method.normalizeScope!(inner);
+							if (normalized === undefined) return undefined;
+							return targetsAlias ? rewriteSource(normalized, this.originalId, this.alias) : normalized;
+						},
+					}
+				: {}),
 		}));
 	}
 

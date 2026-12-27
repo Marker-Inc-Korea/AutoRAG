@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, join, normalize } from "node:path";
-import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
+import { readPagesSidecarAsync } from "../mirror/pages-sidecar.ts";
 import { DEFAULT_MAX_MEDIA_BYTES, mediaKindOfPath } from "../parser/media-metadata.ts";
 import type { ParsedPages } from "../parser/pages.ts";
 import { abortReason } from "../process/abort-reason.ts";
@@ -49,7 +50,7 @@ import type {
 	MinSyncSyncProgress,
 	MinSyncSyncResult,
 } from "./types.ts";
-import { buildMinSyncPathMap, syncMinSyncWorkspace } from "./workspace.ts";
+import { buildMinSyncPathMapAsync, syncMinSyncWorkspace } from "./workspace.ts";
 import { beginFirstBuild, type FirstBuildSession, runWorkspaceQuery, runWorkspaceSync } from "./workspace-lock.ts";
 
 export interface MinSyncVectorMethodOptions {
@@ -253,7 +254,7 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		const baseQueryK =
 			this.recordCut === undefined ? scopedK : this.recordCut.fusedLimit(scopedK, OVERFETCH_ABSOLUTE_CAP);
 		const binaryPath = await this.resolveBinary({ install: false });
-		const byPath = buildMinSyncPathMap(this.root, this.workspacePath, binaryPath);
+		const byPath = await buildMinSyncPathMapAsync(this.root, this.workspacePath, binaryPath);
 		let hasVisualMirrors = false;
 		for (const entry of byPath.values()) {
 			if (entry.mirrorKind === "visual" || entry.mirrorKind === "image") {
@@ -326,17 +327,21 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 		const results: RetrievalResult[] = [];
 		const missingSources: RetrievalMissingSource[] = [];
 		const mirrorTexts = new Map<string, MirrorDocument | undefined>();
+		const resolvedSources = new Map<string, string>();
 		for (const hit of hits) {
 			const entry = byPath.get(hit.path);
 			if (!entry || !matchesVirtualPathScope(entry.virtualPath, options.scope)) continue;
-			let resolvedSource: string;
-			try {
-				resolvedSource = realpathSync(normalize(entry.sourcePath));
-			} catch (error) {
-				const code = fileSystemErrorCode(error);
-				if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
-				missingSources.push({ virtualPath: entry.virtualPath, sourcePath: entry.sourcePath, code });
-				continue;
+			let resolvedSource = resolvedSources.get(entry.sourcePath);
+			if (resolvedSource === undefined) {
+				try {
+					resolvedSource = await realpath(normalize(entry.sourcePath));
+					resolvedSources.set(entry.sourcePath, resolvedSource);
+				} catch (error) {
+					const code = fileSystemErrorCode(error);
+					if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+					missingSources.push({ virtualPath: entry.virtualPath, sourcePath: entry.sourcePath, code });
+					continue;
+				}
 			}
 			const chunkDiscriminator = hit.docId ?? basename(hit.path);
 			const chunkId = `minsync:${entry.virtualPath}:${chunkDiscriminator}`;
@@ -346,7 +351,11 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 			const location =
 				isImageHit || mediaKind !== undefined
 					? undefined
-					: locateChunkInMirror(mirrorTexts, entry, withoutHeading(hit.text, hit.headingPath ?? hit.path));
+					: await locateChunkInMirrorAsync(
+							mirrorTexts,
+							entry,
+							withoutHeading(hit.text, hit.headingPath ?? hit.path),
+						);
 			const content =
 				mediaKind !== undefined
 					? describeMediaHit(mediaKind, basename(entry.sourcePath), mediaSpan)
@@ -656,20 +665,26 @@ interface MirrorDocument {
 	readonly pages: ParsedPages | undefined;
 }
 
-function locateChunkInMirror(
+async function locateChunkInMirrorAsync(
 	cache: Map<string, MirrorDocument | undefined>,
 	entry: { readonly minSyncPath: string; readonly parsedOutputPath: string },
 	chunk: string,
-): ChunkLocation | undefined {
-	const path = existsSync(entry.minSyncPath) ? entry.minSyncPath : entry.parsedOutputPath;
+): Promise<ChunkLocation | undefined> {
+	let path = entry.minSyncPath;
+	let fileStat = await stat(path).catch(() => undefined);
+	if (fileStat === undefined) {
+		path = entry.parsedOutputPath;
+		fileStat = await stat(path).catch(() => undefined);
+	}
 	let document: MirrorDocument | undefined;
 	if (cache.has(path)) {
 		document = cache.get(path);
 	} else {
 		try {
-			if (statSync(path).size <= MAX_MIRROR_BYTES) {
-				const text = readFileSync(path, "utf8");
-				document = { index: buildChunkLocationIndex(text), pages: readPagesSidecar(entry.parsedOutputPath, text) };
+			if (fileStat !== undefined && fileStat.size <= MAX_MIRROR_BYTES) {
+				const text = await readFile(path, "utf8");
+				const pages = await readPagesSidecarAsync(entry.parsedOutputPath, text);
+				document = { index: buildChunkLocationIndex(text), pages };
 			}
 		} catch {
 			document = undefined;

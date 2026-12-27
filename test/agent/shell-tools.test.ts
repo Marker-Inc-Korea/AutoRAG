@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { runtimeContextAddendum } from "../../src/agent/environment-prompt.ts";
 import {
 	detectAvailableShells,
 	replaceBashWithPlatformShells,
@@ -33,6 +34,17 @@ describe("detectAvailableShells", () => {
 		expect(probedPowerShell).toBe(false);
 		expect(shells).toEqual({ platform: "darwin", bash: "/bin/bash", powershell: undefined });
 	});
+
+	it.skipIf(process.platform === "win32")(
+		"detects a real POSIX bash/sh shell without mocks and keeps runtimeContextAddendum healthy",
+		() => {
+			const shells = detectAvailableShells();
+			expect(shells.bash).toBeTruthy();
+			expect(shells.powershell).toBeUndefined();
+			const addendum = runtimeContextAddendum("/tmp");
+			expect(addendum).not.toContain("no shell could be found");
+		},
+	);
 });
 
 describe("resolveShellToolNames", () => {

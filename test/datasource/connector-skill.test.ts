@@ -1,11 +1,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DatasourceChunkStore } from "../../src/datasource/chunk-store.ts";
 import type { ConnectorFetchResult, DatasourceConnector } from "../../src/datasource/connector.ts";
 import { boundDiagnosticText, sanitizeIdSegment } from "../../src/datasource/connector.ts";
+import { SemanticConnectorSkill } from "../../src/datasource/connector-semantic.ts";
 import { ConnectorDatasourceSkill, type ConnectorSkillDefinition } from "../../src/datasource/connector-skill.ts";
+import { RetrievalEngine } from "../../src/retrieval/engine.ts";
 
 const DEFINITION: ConnectorSkillDefinition = {
 	skillName: "slack",
@@ -179,6 +181,75 @@ describe("ConnectorDatasourceSkill", () => {
 		expect(scoped).toEqual([]);
 		const allowed = await method?.retrieve("budget", { topK: 10, scope: "/slack/ws-1/**" });
 		expect(allowed?.length).toBe(2);
+	});
+
+	describe("chunk scope before the candidate limit", () => {
+		const engine = new RetrievalEngine();
+		const prefix = "/team/ws-1/chunks/";
+		const documents = [
+			{ docId: "a-top", content: "budget" },
+			{ docId: "entry-10", content: "budget" },
+			{ docId: "reportXmd", content: "budget" },
+			...Array.from({ length: 57 }, (_, i) => ({ docId: `other-${i}`, content: "budget" })),
+			{ docId: "keep-a", content: "budget notes" },
+			{ docId: "keep-b", content: "budget notes from Monday" },
+			{ docId: "keep-c", content: "budget notes from Monday afternoon" },
+			{ docId: "a-bottom", content: "budget follow up" },
+			{ docId: "tie-z", content: "budget draft" },
+			{ docId: "tie-a", content: "budget draft" },
+			{ docId: "entry-1", content: "budget minutes" },
+			{ docId: "report.md", content: "budget summary" },
+			{ docId: "예산", content: "budget memo" },
+		];
+
+		beforeAll(async () => {
+			const connector = new StubConnector();
+			connector.result = { ok: true, documents };
+			const skill = new SemanticConnectorSkill(DEFINITION, {
+				connector,
+				skillName: "team",
+				instanceId: "ws-1",
+				semantic: {
+					embedder: {
+						identity: async () => ({ provider: "stub", model: "scope", dimension: 2 }),
+						embed: async (texts) => texts.map((text) => [1, text.trim().split(/\s+/).length - 1]),
+					},
+				},
+			});
+			expect(await skill.index()).toMatchObject({ ok: true, chunkCount: documents.length });
+			engine.registerMany(skill.retrievalMethods());
+		});
+
+		describe.each(["lexical", "semantic"])("%s", (channel) => {
+			it.each<[string, string, number, string[]]>([
+				["finds the last chunk by exact id", `${prefix}keep-c`, 1, ["keep-c"]],
+				["limits a glob in score order", `${prefix}keep-*`, 2, ["keep-a", "keep-b"]],
+				["searches beyond 60 stronger hits", `${prefix}keep-*`, 20, ["keep-a", "keep-b", "keep-c"]],
+				["fills a partially matched page", `${prefix}a-*`, 2, ["a-top", "a-bottom"]],
+				["breaks ties by id, not insertion order", `${prefix}tie-*`, 1, ["tie-a"]],
+				["rejects a longer id with the same prefix", `${prefix}entry-1`, 1, ["entry-1"]],
+				["matches dots literally", `${prefix}report.md`, 1, ["report.md"]],
+				["matches a decomposed Korean scope", `${prefix}예산`.normalize("NFD"), 1, ["예산"]],
+				["matches a wildcard instance and suffix", "/team/*/chunks/*-c", 1, ["keep-c"]],
+				["normalizes redundant separators", "team//ws-1/chunks/keep-b/", 1, ["keep-b"]],
+				["preserves instance ranking", "/team/ws-1", 2, ["a-top", "entry-10"]],
+				["excludes a different instance", "/team/ws-2", 2, []],
+				["excludes the underlying name of an alias", "/slack/ws-1", 2, []],
+			])("%s", async (_name, scope, topK, expected) => {
+				const method = `team-${channel}`;
+				const all = await engine.retrieveByMethod("budget", { topK: documents.length });
+				const ranked = all.byMethod.get(method) ?? [];
+				expect(ranked).toHaveLength(documents.length);
+				const scoped = await engine.retrieveByMethod("budget", { topK, scope });
+				expect(scoped.diagnostics).toEqual([]);
+				const hits = scoped.byMethod.get(method);
+				const sources = expected.map((id) => prefix + id);
+				expect(hits?.map((hit) => hit.source)).toEqual(sources);
+				expect(hits).toEqual(ranked.filter((hit) => sources.includes(hit.source)));
+				const direct = await engine.getMethodRegistry().get(method)?.retrieve("budget", { topK, scope });
+				expect(direct).toEqual(hits);
+			});
+		});
 	});
 
 	it("honors a time window by publishedAt before cutting to topK, so newer off-window chunks cannot crowd it out", async () => {

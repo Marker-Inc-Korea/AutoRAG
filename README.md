@@ -155,16 +155,16 @@ Never move, rename, edit, or delete my documents while setting up.
 ```bash
 bun install -g @autorag/librarian   # or: npm install -g @autorag/librarian
 
-# Index existing folders in place (no Docker, $0 local embeddings)
+# Configure existing folders in place (no Docker, $0 local embeddings)
 autorag lite init --search-paths "$HOME/Documents" --workspace "$HOME/.autorag/workspace"
-autorag refresh --json
 
-# Hybrid search (SPLADE + local vectors + reranker) with exact passage citations
-autorag lite retrieve "refund approval policy" --top-k 5 --json
-
-# Or launch the interactive TUI / MCP server
+# Works right away — launch TUI / CLI / MCP immediately, or build full hybrid indexes in parallel
 autorag tui
 autorag-mcp
+
+# Build/refresh hybrid indexes (progressive Stage 1 BM25 -> Stage 2 SPLADE + local vectors)
+autorag refresh --background-upgrade --json
+autorag lite retrieve "refund approval policy" --top-k 5 --json
 ```
 
 ---

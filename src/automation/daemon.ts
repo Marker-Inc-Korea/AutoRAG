@@ -1,5 +1,15 @@
-import { existsSync, mkdirSync, unwatchFile, watchFile } from "node:fs";
-import { join, resolve } from "node:path";
+import {
+	copyFileSync,
+	existsSync,
+	type FSWatcher,
+	mkdirSync,
+	statSync,
+	truncateSync,
+	unwatchFile,
+	watch,
+	watchFile,
+} from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import parcelWatcher from "@parcel/watcher";
 import { resolveAutoRAGHome } from "../config/home.ts";
 import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts";
@@ -12,12 +22,18 @@ import {
 	PACKAGE_BUNDLE_EXCLUDES,
 } from "./config.ts";
 import { runRule } from "./dispatch.ts";
+import { AutomationDaemonAlreadyRunningError, automationDaemonLockPath, isAutomationDaemonRunning } from "./lock.ts";
 import type { AutomationRunRecord } from "./run.ts";
+
+export { AutomationDaemonAlreadyRunningError, automationDaemonLockPath, isAutomationDaemonRunning };
 
 export const DEFAULT_MAX_RUNS_PER_MINUTE = 20;
 export const DEFAULT_MAX_AGENT_RUNS_PER_MINUTE = 6;
 const RUNAWAY_WINDOW_MS = 60_000;
-const CONFIG_POLL_INTERVAL_MS = 1000;
+const CONFIG_WATCH_DEBOUNCE_MS = 150;
+const CONFIG_POLL_FALLBACK_MS = 5_000;
+const MAX_DAEMON_LOG_BYTES = 5 * 1024 * 1024;
+const DAEMON_LOG_ROTATE_INTERVAL_MS = 5 * 60_000;
 const PARCEL_IGNORED_SEGMENTS = [
 	"**/.git/**",
 	"**/node_modules/**",
@@ -68,30 +84,14 @@ export interface AutomationDaemonHandle {
 	stop(): Promise<void>;
 }
 
-export class AutomationDaemonAlreadyRunningError extends Error {
-	constructor(home: string) {
-		super(`Automation daemon is already running for ${home}`);
-		this.name = "AutomationDaemonAlreadyRunningError";
-	}
-}
-
-export function automationDaemonLockPath(home: string = resolveAutoRAGHome()): string {
-	return join(home, "automations", "daemon.lock");
-}
-
-export function isAutomationDaemonRunning(home: string = resolveAutoRAGHome()): boolean {
-	const lockPath = automationDaemonLockPath(home);
-	if (!existsSync(lockPath)) return false;
+export function rotateDaemonLogIfOversized(home: string, maxBytes: number = MAX_DAEMON_LOG_BYTES): boolean {
+	const logPath = join(home, "automations", "daemon.log");
 	try {
-		const handle = acquireFileLock(lockPath, {
-			timeoutMs: 0,
-			staleMs: 0,
-			timeoutError: () => new AutomationDaemonAlreadyRunningError(home),
-		});
-		handle.release();
-		return false;
-	} catch (error) {
-		if (error instanceof AutomationDaemonAlreadyRunningError) return true;
+		if (!existsSync(logPath) || statSync(logPath).size < maxBytes) return false;
+		copyFileSync(logPath, `${logPath}.1`);
+		truncateSync(logPath, 0);
+		return true;
+	} catch {
 		return false;
 	}
 }
@@ -110,6 +110,88 @@ const defaultParcelBackend: AutomationWatcherBackend = async (dir, onEvents, onE
 	);
 };
 
+interface SharedRootEntry {
+	readonly listeners: Set<(events: readonly AutomationEvent[]) => void>;
+	readonly errorListeners: Set<(error: Error) => void>;
+	subscription?: AutomationSubscription;
+	opening?: Promise<void>;
+}
+
+class SharedRootWatcher {
+	private readonly backend: AutomationWatcherBackend;
+	private readonly roots = new Map<string, SharedRootEntry>();
+
+	constructor(backend: AutomationWatcherBackend) {
+		this.backend = backend;
+	}
+
+	async subscribe(
+		dir: string,
+		onEvents: (events: readonly AutomationEvent[]) => void,
+		onError: (error: Error) => void,
+	): Promise<AutomationSubscription> {
+		let entry = this.roots.get(dir);
+		if (entry === undefined) {
+			entry = { listeners: new Set(), errorListeners: new Set() };
+			this.roots.set(dir, entry);
+			const activeEntry = entry;
+			activeEntry.opening = this.backend(
+				dir,
+				(events) => {
+					for (const listener of activeEntry.listeners) listener(events);
+				},
+				(error) => {
+					for (const listener of activeEntry.errorListeners) listener(error);
+				},
+			).then(
+				(subscription) => {
+					activeEntry.subscription = subscription;
+				},
+				(error) => {
+					if (this.roots.get(dir) === activeEntry) this.roots.delete(dir);
+					throw error;
+				},
+			);
+		}
+		entry.listeners.add(onEvents);
+		entry.errorListeners.add(onError);
+		try {
+			await entry.opening;
+		} catch (error) {
+			entry.listeners.delete(onEvents);
+			entry.errorListeners.delete(onError);
+			throw error;
+		}
+		const targetEntry = entry;
+		let released = false;
+		return {
+			unsubscribe: async () => {
+				if (released) return;
+				released = true;
+				targetEntry.listeners.delete(onEvents);
+				targetEntry.errorListeners.delete(onError);
+				if (targetEntry.listeners.size === 0 && this.roots.get(dir) === targetEntry) {
+					this.roots.delete(dir);
+					await targetEntry.subscription?.unsubscribe();
+				}
+			},
+		};
+	}
+
+	async closeAll(): Promise<void> {
+		const entries = [...this.roots.values()];
+		this.roots.clear();
+		await Promise.allSettled(
+			entries.map(async (entry) => {
+				entry.listeners.clear();
+				entry.errorListeners.clear();
+				await entry.opening?.catch(() => undefined);
+				await entry.subscription?.unsubscribe();
+			}),
+		);
+	}
+}
+
 interface RuleScheduler {
 	stop(): Promise<void>;
 }
@@ -117,14 +199,14 @@ interface RuleScheduler {
 function createRuleScheduler(deps: {
 	readonly automation: Automation;
 	readonly home: string;
-	readonly watcher: AutomationWatcherBackend;
+	readonly sharedWatcher: SharedRootWatcher;
 	readonly runner: AutomationRunner;
 	readonly maxRunsPerMinute: number;
 	readonly verifyRegularFiles: boolean;
 	readonly onRun?: (automation: Automation, record: AutomationRunRecord) => void;
 	readonly onError: (message: string) => void;
 }): Promise<RuleScheduler> {
-	const { automation, home, watcher, runner, verifyRegularFiles, onRun, onError } = deps;
+	const { automation, home, sharedWatcher, runner, verifyRegularFiles, onRun, onError } = deps;
 	const maxRunsPerMinute =
 		automation.agent === undefined
 			? deps.maxRunsPerMinute
@@ -132,7 +214,8 @@ function createRuleScheduler(deps: {
 	const pending = new Map<string, AutomationEvent>();
 	const recentRuns: number[] = [];
 	const subscriptions: AutomationSubscription[] = [];
-	const homePrefix = `${resolve(home)}/`;
+	const resolvedHome = resolve(home);
+	const homePrefix = `${resolvedHome}/`;
 	let timer: NodeJS.Timeout | undefined;
 	let inFlight = false;
 	let stopped = false;
@@ -187,7 +270,7 @@ function createRuleScheduler(deps: {
 		let added = false;
 		for (const ev of events) {
 			const abs = resolve(ev.path);
-			if (abs === resolve(home) || abs.startsWith(homePrefix)) continue;
+			if (abs === resolvedHome || abs.startsWith(homePrefix)) continue;
 			if (!matchesAutomationPath(automation, root, ev.path)) continue;
 
 			const prev = pending.get(ev.path);
@@ -211,7 +294,7 @@ function createRuleScheduler(deps: {
 				continue;
 			}
 			try {
-				const sub = await watcher(
+				const sub = await sharedWatcher.subscribe(
 					root,
 					(evs) => ingest(root, evs),
 					(err) => onError(`Automation "${automation.id}" watcher error on ${root}: ${err.message}`),
@@ -249,7 +332,9 @@ export async function startAutomationDaemon(options: AutomationDaemonOptions = {
 		timeoutError: () => new AutomationDaemonAlreadyRunningError(home),
 	});
 
-	const watcher = options.watcher ?? defaultParcelBackend;
+	rotateDaemonLogIfOversized(home);
+
+	const sharedWatcher = new SharedRootWatcher(options.watcher ?? defaultParcelBackend);
 	const runner: AutomationRunner =
 		options.runner ??
 		((automation, events) => runRule(automation, events, { home, env, selfCommand: options.selfCommand }));
@@ -259,6 +344,18 @@ export async function startAutomationDaemon(options: AutomationDaemonOptions = {
 
 	let schedulers: RuleScheduler[] = [];
 	let stopped = false;
+	let reloading: Promise<void> | undefined;
+	let reloadPending = false;
+	let lastConfigStamp = "";
+
+	const readConfigStamp = (): string => {
+		try {
+			const s = statSync(configPath);
+			return `${s.size}:${s.mtimeMs}`;
+		} catch {
+			return "missing";
+		}
+	};
 
 	const startRules = async (automations: readonly Automation[]): Promise<RuleScheduler[]> => {
 		const built: RuleScheduler[] = [];
@@ -268,7 +365,7 @@ export async function startAutomationDaemon(options: AutomationDaemonOptions = {
 				await createRuleScheduler({
 					automation,
 					home,
-					watcher,
+					sharedWatcher,
 					runner,
 					maxRunsPerMinute,
 					verifyRegularFiles,
@@ -280,8 +377,9 @@ export async function startAutomationDaemon(options: AutomationDaemonOptions = {
 		return built;
 	};
 
-	const reload = async (): Promise<void> => {
+	const reloadOnce = async (): Promise<void> => {
 		if (stopped) return;
+		lastConfigStamp = readConfigStamp();
 		let automations: Automation[];
 		try {
 			automations = loadAutomations(configPath, env);
@@ -295,20 +393,81 @@ export async function startAutomationDaemon(options: AutomationDaemonOptions = {
 		schedulers = await startRules(automations);
 	};
 
+	const reload = async (): Promise<void> => {
+		if (stopped) return;
+		if (reloading !== undefined) {
+			reloadPending = true;
+			await reloading;
+			return;
+		}
+		reloading = (async () => {
+			try {
+				do {
+					reloadPending = false;
+					await reloadOnce();
+				} while (reloadPending && !stopped);
+			} finally {
+				reloading = undefined;
+			}
+		})();
+		await reloading;
+	};
+
 	try {
 		await reload();
 	} catch (error) {
+		await sharedWatcher.closeAll();
 		lock.release();
 		throw error;
 	}
 
+	const logRotateInterval = setInterval(() => rotateDaemonLogIfOversized(home), DAEMON_LOG_ROTATE_INTERVAL_MS);
+	logRotateInterval.unref?.();
+
+	let configWatcher: FSWatcher | undefined;
+	let configDebounce: NodeJS.Timeout | undefined;
+	let usingPollFallback = false;
+
+	const scheduleConfigReload = (): void => {
+		if (stopped) return;
+		if (readConfigStamp() === lastConfigStamp) return;
+		clearTimeout(configDebounce);
+		configDebounce = setTimeout(() => {
+			configDebounce = undefined;
+			if (readConfigStamp() !== lastConfigStamp) void reload();
+		}, CONFIG_WATCH_DEBOUNCE_MS);
+		configDebounce.unref?.();
+	};
+
 	const watchingConfig = options.watchConfigFile !== false;
 	if (watchingConfig) {
-		watchFile(configPath, { interval: CONFIG_POLL_INTERVAL_MS, persistent: false }, (curr, prev) => {
-			if (curr.mtimeMs !== prev.mtimeMs || curr.size !== prev.size) {
-				void reload();
-			}
-		});
+		const configName = basename(configPath);
+		try {
+			configWatcher = watch(dirname(configPath), { persistent: false }, (_eventType, filename) => {
+				if (filename === null || filename === undefined || filename === configName) {
+					scheduleConfigReload();
+				}
+			});
+			configWatcher.on("error", () => {
+				configWatcher?.close();
+				configWatcher = undefined;
+				if (!stopped && !usingPollFallback) {
+					usingPollFallback = true;
+					watchFile(configPath, { interval: CONFIG_POLL_FALLBACK_MS, persistent: false }, (curr, prev) => {
+						if (curr.mtimeMs !== prev.mtimeMs || curr.size !== prev.size) {
+							void reload();
+						}
+					});
+				}
+			});
+		} catch {
+			usingPollFallback = true;
+			watchFile(configPath, { interval: CONFIG_POLL_FALLBACK_MS, persistent: false }, (curr, prev) => {
+				if (curr.mtimeMs !== prev.mtimeMs || curr.size !== prev.size) {
+					void reload();
+				}
+			});
+		}
 	}
 
 	return {
@@ -316,9 +475,21 @@ export async function startAutomationDaemon(options: AutomationDaemonOptions = {
 		async stop(): Promise<void> {
 			if (stopped) return;
 			stopped = true;
-			if (watchingConfig) unwatchFile(configPath);
+			clearInterval(logRotateInterval);
+			clearTimeout(configDebounce);
+			configDebounce = undefined;
+			if (configWatcher !== undefined) {
+				configWatcher.close();
+				configWatcher = undefined;
+			}
+			if (usingPollFallback) {
+				unwatchFile(configPath);
+				usingPollFallback = false;
+			}
+			await reloading?.catch(() => undefined);
 			const active = schedulers.splice(0);
 			await Promise.allSettled(active.map((s) => s.stop()));
+			await sharedWatcher.closeAll();
 			lock.release();
 		},
 	};

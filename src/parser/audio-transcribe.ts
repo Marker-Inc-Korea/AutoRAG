@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { cpus, totalmem } from "node:os";
 import { basename, extname } from "node:path";
 import { DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID, normalizeBaseUrl } from "../cloud/config.ts";
 import { type EnsureDaemonOptions, ensureInlDaemon, type InlDaemon } from "../embedding/daemon.ts";
@@ -19,6 +20,17 @@ export const DEFAULT_LOCAL_AUDIO_IDLE_TIMEOUT_SEC = 300;
 export const DEFAULT_AUDIO_MAX_DURATION_SEC = 14_400;
 export const DEFAULT_AUDIO_SEGMENT_CONCURRENCY = 3;
 export const DEFAULT_AUDIO_HTTP_TIMEOUT_MS = 120_000;
+
+const AUDIO_GIB = 1024 ** 3;
+
+export function resolveDefaultAudioSegmentConcurrency(
+	totalMemoryBytes: number = totalmem(),
+	cpuCount: number = cpus().length,
+): number {
+	if (totalMemoryBytes <= 8 * AUDIO_GIB || cpuCount <= 4) return 1;
+	if (totalMemoryBytes <= 16 * AUDIO_GIB || cpuCount < 8) return 2;
+	return DEFAULT_AUDIO_SEGMENT_CONCURRENCY;
+}
 
 export interface AudioTranscriptionModelSpec {
 	readonly provider: string;
@@ -611,7 +623,7 @@ export async function transcribeMediaFile(
 		};
 	}
 
-	const concurrency = Math.max(1, Math.floor(options.concurrency ?? DEFAULT_AUDIO_SEGMENT_CONCURRENCY));
+	const concurrency = Math.max(1, Math.floor(options.concurrency ?? resolveDefaultAudioSegmentConcurrency()));
 	const results = new Array<AudioTranscriptionSegment | undefined>(speechSegments.length);
 	let nextIndex = 0;
 

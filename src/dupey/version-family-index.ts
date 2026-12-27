@@ -302,3 +302,49 @@ export class WorkspaceVersionFamilyCache {
 		return found === undefined ? "" : formatVersionBadge(found);
 	}
 }
+
+export function lookupVersionFamilyInPayload(
+	payload: StoredVersionFamiliesPayload,
+	filePath: string,
+	platform: NodeJS.Platform = process.platform,
+): VersionFamilyLookup | undefined {
+	if (filePath.trim().length === 0 || payload.families.length === 0) return undefined;
+	const targetKey = normalizeLookupKey(filePath, platform);
+	for (const family of payload.families) {
+		const headKey = normalizeLookupKey(family.head, platform);
+		const matchedMember = family.members.find((member) => normalizeLookupKey(member.path, platform) === targetKey);
+		if (targetKey !== headKey && matchedMember === undefined) continue;
+		if (!existsSync(family.head)) return undefined;
+		const isLatest = targetKey === headKey;
+		const others: VersionFamilyMemberSummary[] = [];
+		if (!isLatest) {
+			others.push({ path: family.head, relation: "latest" });
+		}
+		for (const member of family.members) {
+			const memberKey = normalizeLookupKey(member.path, platform);
+			if (memberKey === targetKey || memberKey === headKey) continue;
+			if (!existsSync(member.path)) continue;
+			others.push({ path: member.path, relation: clampRelation(member.relation) });
+		}
+		if (others.length === 0) return undefined;
+		let editedAfterHead = false;
+		if (!isLatest) {
+			try {
+				const currentMtime = statSync(filePath).mtimeMs;
+				const headMtime = statSync(family.head).mtimeMs;
+				if (currentMtime > headMtime + STALE_MTIME_TOLERANCE_MS) editedAfterHead = true;
+			} catch {}
+		}
+		return {
+			path: resolve(filePath),
+			head: family.head,
+			isLatest,
+			relation: isLatest ? "latest" : clampRelation(matchedMember?.relation),
+			familySize: others.length + 1,
+			others,
+			editedAfterHead,
+			...(payload.scannedAt ? { scannedAt: payload.scannedAt } : {}),
+		};
+	}
+	return undefined;
+}

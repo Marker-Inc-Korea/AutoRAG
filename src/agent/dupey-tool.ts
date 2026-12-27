@@ -7,17 +7,33 @@ export const SCAN_DUPLICATE_DOCUMENTS_TOOL_NAME = "scan_duplicate_documents";
 const MAX_RENDERED_FAMILIES = 200;
 const MAX_RENDERED_MEMBERS = 50;
 
+export type ScanDuplicateDocumentsSource = "cache" | "scoped-jit" | "blocked";
+
+export interface ScanDuplicateDocumentsOptions {
+	readonly path?: string;
+}
+
 export interface ScanDuplicateDocumentsDetails {
 	readonly scans: readonly DupeyScanResult[];
 	readonly familyCount: number;
 	readonly exactDuplicateCount: number;
+	readonly source?: ScanDuplicateDocumentsSource;
+	readonly globalScanBlocked?: boolean;
+	readonly note?: string;
 }
 
 export interface ScanDuplicateDocumentsProvider {
-	scanDuplicateDocuments(): Promise<ScanDuplicateDocumentsDetails>;
+	scanDuplicateDocuments(options?: ScanDuplicateDocumentsOptions): Promise<ScanDuplicateDocumentsDetails>;
 }
 
-const scanDuplicateDocumentsSchema = Type.Object({});
+const scanDuplicateDocumentsSchema = Type.Object({
+	path: Type.Optional(
+		Type.String({
+			description:
+				"Optional specific subfolder (or file, whose parent folder will be scanned) inside configured search roots for a fast scoped on-demand dupey scan. Omit only to inspect cached workspace-wide duplicate results — the agent cannot trigger a full global scan interactively.",
+		}),
+	),
+});
 
 export function createScanDuplicateDocumentsTool(
 	provider: ScanDuplicateDocumentsProvider,
@@ -26,10 +42,13 @@ export function createScanDuplicateDocumentsTool(
 		name: SCAN_DUPLICATE_DOCUMENTS_TOOL_NAME,
 		label: "Scan Duplicate Documents",
 		description:
-			"Scan configured local document roots with dupey and report exact, near, and containment families with their files, relation, similarity scores, and the selected latest candidate. Read-only: never moves or deletes files.",
+			"Inspect duplicate and version families with dupey (exact, near, and containment families with similarity scores and latest candidate). Pass a specific subfolder in `path` for a fast scoped on-demand scan, or omit `path` to read cached background scan results. Full global workspace scans cannot be triggered directly by the agent. Read-only: never moves or deletes files.",
 		parameters: scanDuplicateDocumentsSchema,
-		async execute(): Promise<AgentToolResult<ScanDuplicateDocumentsDetails>> {
-			const details = await provider.scanDuplicateDocuments();
+		async execute(_toolCallId, params): Promise<AgentToolResult<ScanDuplicateDocumentsDetails>> {
+			const trimmedPath = params.path?.trim();
+			const details = await provider.scanDuplicateDocuments(
+				trimmedPath !== undefined && trimmedPath.length > 0 ? { path: trimmedPath } : {},
+			);
 			return {
 				content: [{ type: "text", text: renderScanReport(details) }],
 				details,
@@ -39,11 +58,24 @@ export function createScanDuplicateDocumentsTool(
 }
 
 function renderScanReport(details: ScanDuplicateDocumentsDetails): string {
+	if (details.globalScanBlocked === true) {
+		return (
+			details.note ??
+			"Full global dupey scan is blocked for agent calls. Pass a specific subfolder in `path` for a fast scoped scan."
+		);
+	}
 	const errors = details.scans.reduce((count, scan) => count + scan.errors.length, 0);
+	const header =
+		details.source === "cache"
+			? `Loaded cached workspace duplicate families (${details.scans.length} root(s), no live global scan triggered).`
+			: details.source === "scoped-jit"
+				? `dupey scoped on-demand scan completed for ${details.scans.map((scan) => scan.dir).join(", ") || "target folder"}.`
+				: `dupey scanned ${details.scans.length} configured root(s).`;
 	const lines = [
-		`dupey scanned ${details.scans.length} configured root(s).`,
+		header,
 		`families=${details.familyCount} exactDuplicates=${details.exactDuplicateCount} extractionErrors=${errors}`,
 		"Review exact families before cleanup; near/contains families are not safe deletion evidence.",
+		...(details.note !== undefined ? [details.note] : []),
 	];
 	let rendered = 0;
 	let omitted = 0;

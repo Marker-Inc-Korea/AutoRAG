@@ -16,7 +16,6 @@ import { AutoRAGAgent, type AutoRAGAgentOptions } from "../../src/agent/agent.ts
 import {
 	DECOMPOSE_QUESTION_ID,
 	datasourceQuestionId,
-	FOLLOW_UP_QUESTION_ID,
 	QUERY_ROUTE_QUESTION_ID,
 	WEB_DATASOURCE_ID,
 } from "../../src/agent/query-routing.ts";
@@ -153,8 +152,7 @@ function slowDatasource(datasourceId: string) {
 	return { skill, entered, aborted: () => aborted, release: () => release() };
 }
 
-/** Jev on the local route; `followUp` is P(verify) after the fast answer; `datasources` are searched before it. */
-function jevLocal(followUp: number, datasources: readonly string[] = []): JevBackend {
+function jevLocal(datasources: readonly string[] = []): JevBackend {
 	return new MockBackend({
 		[QUERY_ROUTE_QUESTION_ID]: {
 			answer: "local",
@@ -162,8 +160,6 @@ function jevLocal(followUp: number, datasources: readonly string[] = []): JevBac
 			confidence: 0.8,
 		},
 		[DECOMPOSE_QUESTION_ID]: { answer: 0.1 },
-		[FOLLOW_UP_QUESTION_ID]: { answer: followUp },
-		// The gate also asks about the public web; these runs must not search it.
 		[datasourceQuestionId(WEB_DATASOURCE_ID)]: { answer: 0 },
 		...Object.fromEntries(datasources.map((id) => [datasourceQuestionId(id), { answer: 0.9 }])),
 	});
@@ -199,58 +195,47 @@ async function collect(stream: AsyncGenerator<SearchDocumentsStreamEvent>): Prom
 
 function answers(events: readonly SearchDocumentsStreamEvent[]) {
 	return {
-		quick: events.flatMap((event) => (event.type === "preliminary" ? [event.response.answer] : [])),
 		final: events.flatMap((event) => (event.type === "complete" ? [event.response.answer] : [])),
 	};
 }
 
 describe("steering a searchDocuments() run", () => {
-	it("delivers a steer sent while the fast phase streams to its next model request, in the same search", async () => {
+	it("delivers a steer sent while the search streams to its next model request, in the same search", async () => {
 		const seen: string[][] = [];
-		const fast = heldStep(
+		const first = heldStep(
 			fauxAssistantMessage([fauxToolCall("semantic_search_local_docs", { query: "capital of france" })], {
 				stopReason: "toolUse",
 			}),
 		);
-		const { model, registration } = fauxModel(
-			fast.held,
-			seeingStep("Fast answer: Paris, and Lyon is not the capital.", seen),
-			seeingStep("Verified: Paris, not Lyon.", seen),
-		);
+		const { model, registration } = fauxModel(first.held, seeingStep("Verified: Paris, not Lyon.", seen));
 		const agent = agentWith({ model });
 
 		const run = collect(agent.searchDocumentsStream("What is the capital of France?"));
-		await fast.entered;
+		await first.entered;
 		expect(agent.steer("Check Lyon too.")).toBe(true);
-		fast.release();
+		first.release();
 		const events = await run;
 
-		// The fast phase's very next request carried the steer, framed as a correction.
 		expect(seen[0]?.at(-1)).toContain("Check Lyon too.");
-		expect(seen[0]?.at(-1)).toContain("The user interrupted the running search with this correction");
-		// Verification restates it; no second search ran.
-		expect(seen[1]?.at(-1)).toContain("Check Lyon too.");
-		expect(registration.state.callCount).toBe(3);
+		expect(registration.state.callCount).toBe(2);
 		expect(answers(events)).toEqual({
-			quick: ["Fast answer: Paris, and Lyon is not the capital."],
 			final: ["Verified: Paris, not Lyon."],
 		});
 	});
 
-	it("cuts a slow baseline prefetch short when steered before the fast answer, so the steer reaches the fast phase", async () => {
+	it("cuts a slow baseline prefetch short when steered before the model call, so the steer reaches the model", async () => {
 		const datasource = slowDatasource("kakao");
 		const seen: string[][] = [];
-		const { model } = fauxModel(seeingStep("Fast answer.", seen), seeingStep("Verified.", seen));
+		const { model } = fauxModel(seeingStep("Verified.", seen));
 		const agent = agentWith({
 			model,
-			jev: { backend: jevLocal(0.9, ["kakao"]) },
+			jev: { backend: jevLocal(["kakao"]) },
 			datasourceSkills: [datasource.skill],
 		});
 		try {
 			const run = collect(agent.searchDocumentsStream("What did Minji say about the launch?"));
 			await datasource.entered;
 			expect(agent.steer("Only the messages from last week.")).toBe(true);
-			// No release: only the steer may end the prefetch.
 			await run;
 
 			expect(datasource.aborted()).toBe(true);
@@ -260,12 +245,11 @@ describe("steering a searchDocuments() run", () => {
 		}
 	});
 
-	it("cuts a slow retrieval tool short when steered after the fast answer, and the final answer follows the steer", async () => {
+	it("cuts a slow retrieval tool short when steered mid-run, and the final answer follows the steer", async () => {
 		const datasource = slowDatasource("kakao");
 		const toolResults: string[] = [];
 		const seen: string[][] = [];
 		const { model, registration } = fauxModel(
-			fauxAssistantMessage("Fast answer: the launch is in May.", { stopReason: "stop" }),
 			fauxAssistantMessage([fauxToolCall("search_datasource_kakao", { query: "launch date" })], {
 				stopReason: "toolUse",
 			}),
@@ -281,83 +265,43 @@ describe("steering a searchDocuments() run", () => {
 		);
 		const agent = agentWith({ model, datasourceSkills: [datasource.skill] });
 		try {
-			const quick: string[] = [];
-			const run = (async () => {
-				const events: SearchDocumentsStreamEvent[] = [];
-				for await (const event of agent.searchDocumentsStream("When is the launch?")) {
-					if (event.type === "preliminary") quick.push(event.response.answer);
-					events.push(event);
-				}
-				return events;
-			})();
+			const run = collect(agent.searchDocumentsStream("When is the launch?"));
 			await datasource.entered;
-			expect(quick).toEqual(["Fast answer: the launch is in May."]);
 			expect(agent.steer("Use the June plan, not the April one.")).toBe(true);
-			// No release: only the steer may end the retrieval.
 			const events = await run;
 
 			expect(datasource.aborted()).toBe(true);
 			expect(toolResults.some((text) => text.includes("Skipped due to the user's steering message"))).toBe(true);
 			expect(seen[0]?.[0]).toContain("Use the June plan, not the April one.");
-			expect(registration.state.callCount).toBe(3);
+			expect(registration.state.callCount).toBe(2);
 			expect(answers(events).final).toEqual(["Correction: per the June plan, the launch is in July."]);
 		} finally {
 			datasource.release();
 		}
 	});
 
-	it("verifies a fast answer Jev would accept as final once the search was steered", async () => {
+	it("answers a steer that lands right after the final turn with one continuation turn", async () => {
 		const seen: string[][] = [];
-		const fast = heldStep(fauxAssistantMessage("Fast answer: Lyon.", { stopReason: "stop" }));
-		const { model, registration } = fauxModel(
-			fast.held,
-			seeingStep("Corrected: Paris.", seen),
-			seeingStep("Verified: Paris.", seen),
-		);
-		const agent = agentWith({ model, jev: { backend: jevLocal(0.05) } });
-
-		const run = collect(agent.searchDocumentsStream("What is the capital of France?"));
-		await fast.entered;
-		expect(agent.steer("Lyon is wrong.")).toBe(true);
-		fast.release();
-		const events = await run;
-
-		expect(registration.state.callCount).toBe(3);
-		expect(seen[1]?.at(-1)).toContain("Original query: What is the capital of France?");
-		expect(seen[1]?.at(-1)).toContain("Lyon is wrong.");
-		expect(answers(events).final).toEqual(["Verified: Paris."]);
-	});
-
-	it("answers a steer that lands after verification's last request with one more turn of the same search", async () => {
-		const seen: string[][] = [];
-		const verification = heldStep(fauxAssistantMessage("Verified: Paris.", { stopReason: "stop" }));
-		const { model, registration } = fauxModel(
-			fauxAssistantMessage("Fast answer: Paris.", { stopReason: "stop" }),
-			verification.held,
-			seeingStep("Paris, about 2.1 million people.", seen),
-		);
+		const turn = heldStep(fauxAssistantMessage("Verified: Paris.", { stopReason: "stop" }));
+		const { model, registration } = fauxModel(turn.held, seeingStep("Paris, about 2.1 million people.", seen));
 		const agent = agentWith({ model });
 		let settles = 0;
 		agent.subscribe((event) => {
-			// The moment verification's turn ends, before the search returns.
-			if (event.type === "agent_end" && ++settles === 2) agent.steer("Also give the population.");
+			if (event.type === "agent_end" && ++settles === 1) agent.steer("Also give the population.");
 		});
 
 		const run = collect(agent.searchDocumentsStream("What is the capital of France?"));
-		await verification.entered;
-		verification.release();
+		await turn.entered;
+		turn.release();
 		const events = await run;
 
-		expect(registration.state.callCount).toBe(3);
+		expect(registration.state.callCount).toBe(2);
 		expect(seen[0]?.join("\n")).toContain("Also give the population.");
 		expect(answers(events).final).toEqual(["Paris, about 2.1 million people."]);
 	});
 
 	it("refuses a steer when no search runs, so the caller asks it as a new question", async () => {
-		const { model } = fauxModel(
-			fauxAssistantMessage("Fast answer.", { stopReason: "stop" }),
-			fauxAssistantMessage("Verified.", { stopReason: "stop" }),
-		);
+		const { model } = fauxModel(fauxAssistantMessage("Verified.", { stopReason: "stop" }));
 		const agent = agentWith({ model });
 
 		expect(agent.steer("Too early.")).toBe(false);
@@ -368,48 +312,45 @@ describe("steering a searchDocuments() run", () => {
 	it("keeps a steer from one search out of the next search", async () => {
 		const firstSeen: string[][] = [];
 		const nextSeen: string[][] = [];
-		const fast = heldStep(fauxAssistantMessage("Fast answer: Lyon.", { stopReason: "stop" }));
+		const first = heldStep(fauxAssistantMessage("Initial: Lyon.", { stopReason: "stop" }));
 		const { model } = fauxModel(
-			fast.held,
-			// The steer lands after the fast turn: pi answers it within the fast phase, then verification runs.
+			first.held,
 			seeingStep("Corrected: Paris.", firstSeen),
-			seeingStep("Verified: Paris.", firstSeen),
-			seeingStep("Fast answer: Leonardo.", nextSeen),
 			seeingStep("Verified: Leonardo da Vinci.", nextSeen),
 		);
 		const agent = agentWith({ model });
 
-		const first = collect(agent.searchDocumentsStream("What is the capital of France?"));
-		await fast.entered;
+		const firstRun = collect(agent.searchDocumentsStream("What is the capital of France?"));
+		await first.entered;
 		agent.steer("Lyon is wrong.");
-		fast.release();
-		await first;
+		first.release();
+		await firstRun;
 		const next = await collect(agent.searchDocumentsStream("Who painted the Mona Lisa?"));
 
 		expect(firstSeen.flat().join("\n")).toContain("Lyon is wrong.");
-		expect(nextSeen).toHaveLength(2);
+		expect(nextSeen).toHaveLength(1);
 		expect(nextSeen.map((messages) => messages.at(-1)).join("\n")).not.toContain("Lyon is wrong.");
 		expect(answers(next).final).toEqual(["Verified: Leonardo da Vinci."]);
 	});
 });
 
 describe("aborting a searchDocuments() run", () => {
-	it("stops the whole search: no later phase runs after the fast phase is aborted", async () => {
-		const fast = heldStep(fauxAssistantMessage("Fast answer: Paris.", { stopReason: "stop" }));
+	it("stops the search cleanly when aborted mid-turn", async () => {
+		const first = heldStep(fauxAssistantMessage("Partial: Paris.", { stopReason: "stop" }));
 		const { model, registration } = fauxModel(
-			fast.held,
-			fauxAssistantMessage("Verification that must not run.", { stopReason: "stop" }),
+			first.held,
+			fauxAssistantMessage("Must not run.", { stopReason: "stop" }),
 		);
 		const agent = agentWith({ model });
 
 		const run = collect(agent.searchDocumentsStream("What is the capital of France?"));
-		await fast.entered;
+		await first.entered;
 		agent.abort();
-		fast.release();
+		first.release();
 		const events = await run;
 
 		expect(registration.state.callCount).toBe(1);
-		expect(answers(events).final.join("\n")).not.toContain("Verification that must not run.");
+		expect(answers(events).final.join("\n")).not.toContain("Must not run.");
 	});
 
 	it("stops a slow baseline prefetch and never reaches the model", async () => {
@@ -417,7 +358,7 @@ describe("aborting a searchDocuments() run", () => {
 		const { model, registration } = fauxModel(fauxAssistantMessage("Must not run.", { stopReason: "stop" }));
 		const agent = agentWith({
 			model,
-			jev: { backend: jevLocal(0.9, ["kakao"]) },
+			jev: { backend: jevLocal(["kakao"]) },
 			datasourceSkills: [datasource.skill],
 		});
 		try {
@@ -434,16 +375,13 @@ describe("aborting a searchDocuments() run", () => {
 	});
 
 	it("does not carry an abort into the next search", async () => {
-		const { model, registration } = fauxModel(
-			fauxAssistantMessage("Fast answer.", { stopReason: "stop" }),
-			fauxAssistantMessage("Verified.", { stopReason: "stop" }),
-		);
+		const { model, registration } = fauxModel(fauxAssistantMessage("Verified.", { stopReason: "stop" }));
 		const agent = agentWith({ model });
 
 		agent.abort();
 		const events = await collect(agent.searchDocumentsStream("What is the capital of France?"));
 
-		expect(registration.state.callCount).toBe(2);
+		expect(registration.state.callCount).toBe(1);
 		expect(answers(events).final).toEqual(["Verified."]);
 	});
 });

@@ -243,6 +243,7 @@ describe("AutoRAG Lite MCP server", () => {
 				"autorag.grep",
 				"autorag.read",
 				"autorag.search.files",
+				"autorag.code",
 				"autorag.datasources.list",
 				"autorag.datasources.get",
 				"autorag.duplicates",
@@ -297,6 +298,7 @@ describe("AutoRAG Lite MCP server", () => {
 		expect(names).not.toContain("autorag.convert");
 		expect(names).toContain("autorag.convert.formats");
 		expect(names).toContain("autorag.search");
+		expect(names).toContain("autorag.code");
 		expect(names).toContain("autorag.grep");
 		expect(names).toContain("autorag.read");
 		expect(names).toContain("autorag.evidence");

@@ -5,13 +5,10 @@ export type QueryRoute = "local" | "organize" | "extra" | "config";
 
 export const QUERY_ROUTE_QUESTION_ID = "route";
 export const DECOMPOSE_QUESTION_ID = "decompose";
-export const FOLLOW_UP_QUESTION_ID = "follow_up";
 
 export const FALLBACK_QUERY_ROUTE: QueryRoute = "local";
 
 export const DECOMPOSE_PROBABILITY_THRESHOLD = 0.5;
-
-export const FOLLOW_UP_PROBABILITY_THRESHOLD = 0.5;
 
 export const NON_LOCAL_ROUTE_PROBABILITY_THRESHOLD = 0.75;
 
@@ -25,38 +22,6 @@ export const WEB_DATASOURCE_ID = "web";
 
 const WEB_DATASOURCE_DESCRIPTION =
 	"The public internet: current events, recent releases, prices, exchange rates, version numbers, and public facts beyond the assistant's knowledge or likely to have changed since its training. It never holds the user's private records (their files, chats, mail, or notes).";
-
-const FOLLOW_UP_QUESTION = check(
-	"Is any part of the user's question left unanswered, uncertain, possibly inaccurate, or asking the user to clarify?",
-	{
-		true: "Some part is missing, hedged, vague, contradictory, says it was not found or needs verification, or the answer asks the user to clarify.",
-		false: "Every part of the question is answered with a concrete, specific, consistent fact (a name, date, number, or definite statement).",
-	},
-);
-
-export interface FollowUpDecision {
-	readonly followUp: boolean;
-	readonly probability?: number;
-	readonly fallbackReason?: string;
-}
-
-export async function needsFollowUp(judge: JevJudge, query: string, answer: string): Promise<FollowUpDecision> {
-	let verdicts: readonly Verdict[];
-	try {
-		verdicts = (
-			await judge(`User question: ${query}\n\nFirst answer:\n${answer}`, [
-				{ ...FOLLOW_UP_QUESTION, id: FOLLOW_UP_QUESTION_ID },
-			])
-		).verdicts;
-	} catch (error) {
-		return { followUp: true, fallbackReason: error instanceof Error ? error.message : String(error) };
-	}
-	const verdict = verdicts.find((entry) => entry.id === FOLLOW_UP_QUESTION_ID);
-	if (typeof verdict?.answer !== "number") {
-		return { followUp: true, fallbackReason: verdict?.hint ?? "Jev returned no usable follow-up verdict." };
-	}
-	return { followUp: verdict.answer >= FOLLOW_UP_PROBABILITY_THRESHOLD, probability: verdict.answer };
-}
 
 const BASE_ROUTE_OPTIONS: Record<Exclude<QueryRoute, "config">, string> = {
 	local: "Any question seeking information, facts, explanations, definitions, concepts, analysis, comparisons, or summaries — even when the assistant's intrinsic knowledge might seem sufficient, because the user's local library and datasources (files, books, papers, notes, reports, contracts, chats such as Discord, KakaoTalk, Slack, email, calendar, or history) may hold relevant records. Prefer local for every factual, historical, scientific, technical, legal, financial, literary, conceptual, or analytical question, whenever the question refers to the user's own life, situation, plans, or records ('my', 'I', 'we', 'our', a named friend, family member, or colleague, or 'my case/hearing/appointment/routine'), for any fact that may be recent, specific, niche, or changing (current events, recent releases, prices, versions), and for any request to find, locate, open, or look up a document, file, slide deck, presentation, paper, note, or message ('find the slides about X', 'where is the Y presentation', 'Z 관련 자료 찾아줘'). When unsure, always choose local.",

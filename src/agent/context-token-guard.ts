@@ -2,7 +2,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Model, SystemMessage } from "@earendil-works/pi-ai";
 import { calculateContextTokens, estimateTokens } from "@earendil-works/pi-coding-agent";
 import { contextOverflowCeiling, recordRequestEstimate } from "../cloud/context-overflow.ts";
-import { estimateTextTokens, tokensBeyondCharGuess } from "./token-count.ts";
+import { estimateTextTokens, tokensBeyondCharGuess, tokensBeyondCharGuessUpperBound } from "./token-count.ts";
 
 const CONTEXT_HEADROOM = 1.2;
 const GUARD_MARKER = "[AutoRAG context guard: omitted context to stay within the model context budget.]";
@@ -11,6 +11,7 @@ const RETRIEVAL_TOOL_NAMES: Record<string, true> = {
 	search_all_documents: true,
 	semantic_search_local_docs: true,
 	search_single_datasource_documents: true,
+	filename_search: true,
 	lightfind_search: true,
 };
 
@@ -27,15 +28,31 @@ interface CandidateSection {
 	readonly blocks: readonly CandidateBlock[];
 }
 
+export type FixedOverheadEstimator =
+	| (() => number)
+	| {
+			readonly upperBound: () => number;
+			readonly exact: () => number;
+	  };
+
 export function createContextTokenGuardedTransform(
 	model: ContextTokenGuardModel,
 	base?: (messages: AgentMessage[]) => Promise<AgentMessage[]>,
-	fixedOverheadTokens: () => number = () => 0,
+	fixedOverheadTokens: FixedOverheadEstimator = () => 0,
 ): (messages: AgentMessage[]) => Promise<AgentMessage[]> {
 	return async (messages) => {
 		const transformed = base === undefined ? messages : await base(messages);
 		const currentModel = typeof model === "function" ? model() : model;
-		return guardAgentContextMessages(currentModel, transformed, transformed === messages, fixedOverheadTokens());
+		if (typeof fixedOverheadTokens === "function") {
+			return guardAgentContextMessages(currentModel, transformed, transformed === messages, fixedOverheadTokens());
+		}
+		return guardAgentContextMessagesWithLazyOverhead(
+			currentModel,
+			transformed,
+			transformed === messages,
+			fixedOverheadTokens.upperBound,
+			fixedOverheadTokens.exact,
+		);
 	};
 }
 
@@ -45,26 +62,48 @@ export function guardAgentContextMessages(
 	useReportedUsage = true,
 	fixedOverheadTokens = 0,
 ): AgentMessage[] {
-	const guarded = guardWithinBudget(model, messages, useReportedUsage, fixedOverheadTokens);
-	if (model !== undefined && guarded.length > 0) {
-		recordRequestEstimate(model, estimateContextMessageTokens(guarded, false) + fixedOverheadTokens);
+	return guardAgentContextMessagesWithLazyOverhead(
+		model,
+		messages,
+		useReportedUsage,
+		() => fixedOverheadTokens,
+		() => fixedOverheadTokens,
+	);
+}
+
+function guardAgentContextMessagesWithLazyOverhead(
+	model: Model<any> | undefined,
+	messages: AgentMessage[],
+	useReportedUsage: boolean,
+	fixedOverheadUpperBound: () => number,
+	fixedOverheadExact: () => number,
+): AgentMessage[] {
+	const result = guardWithinBudget(model, messages, useReportedUsage, fixedOverheadUpperBound, fixedOverheadExact);
+	if (model !== undefined && result.messages.length > 0) {
+		if (result.fastAccepted) {
+			const snapshot = result.messages;
+			recordRequestEstimate(model, () => estimateContextMessageTokens(snapshot, false) + fixedOverheadExact());
+		} else {
+			recordRequestEstimate(model, estimateContextMessageTokens(result.messages, false) + result.exactFixedOverhead);
+		}
 	}
-	return guarded;
+	return result.messages;
 }
 
 function guardWithinBudget(
 	model: Model<any> | undefined,
 	messages: AgentMessage[],
-	useReportedUsage = true,
-	fixedOverheadTokens = 0,
-): AgentMessage[] {
+	useReportedUsage: boolean,
+	fixedOverheadUpperBound: () => number,
+	fixedOverheadExact: () => number,
+): { readonly messages: AgentMessage[]; readonly fastAccepted: boolean; readonly exactFixedOverhead: number } {
 	if (
 		model === undefined ||
 		!Number.isFinite(model.contextWindow) ||
 		model.contextWindow <= 0 ||
 		messages.length === 0
 	) {
-		return messages;
+		return { messages, fastAccepted: true, exactFixedOverhead: 0 };
 	}
 
 	const usableContext = Math.floor(model.contextWindow / CONTEXT_HEADROOM);
@@ -77,10 +116,16 @@ function guardWithinBudget(
 		Math.max(0, usableContext - outputReserve),
 		overflowCeiling ?? Number.POSITIVE_INFINITY,
 	);
-	const budget = Math.max(0, inputBudget - fixedOverheadTokens);
 	const reported = useReportedUsage && findLastAssistantUsage(messages) !== undefined;
+	const fastBudget = reported ? inputBudget : Math.max(0, inputBudget - fixedOverheadUpperBound());
+	if (estimateContextMessageTokensUpperBound(messages, useReportedUsage) <= fastBudget) {
+		return { messages, fastAccepted: true, exactFixedOverhead: 0 };
+	}
+
+	const exactFixedOverhead = fixedOverheadExact();
+	const budget = Math.max(0, inputBudget - exactFixedOverhead);
 	if (estimateContextMessageTokens(messages, useReportedUsage) <= (reported ? inputBudget : budget)) {
-		return messages;
+		return { messages, fastAccepted: false, exactFixedOverhead };
 	}
 
 	const candidates: CandidateSection[] = [];
@@ -131,8 +176,50 @@ function guardWithinBudget(
 			});
 		}
 	}
-	if (guarded !== messages && estimateContextMessageTokens(guarded, false) <= budget) return guarded;
-	return fitNewestToolResult(guarded, budget);
+	if (guarded !== messages && estimateContextMessageTokens(guarded, false) <= budget) {
+		return { messages: guarded, fastAccepted: false, exactFixedOverhead };
+	}
+	return { messages: fitNewestToolResult(guarded, budget), fastAccepted: false, exactFixedOverhead };
+}
+
+function estimateContextMessageTokensUpperBound(messages: readonly AgentMessage[], useReportedUsage = false): number {
+	if (useReportedUsage) {
+		const usage = findLastAssistantUsage(messages);
+		if (usage !== undefined) {
+			return (
+				calculateContextTokens(usage.usage) +
+				messages
+					.slice(usage.index + 1)
+					.reduce((total, message) => total + estimateMessageTokensUpperBound(message), 0)
+			);
+		}
+	}
+	return messages.reduce((total, message) => total + estimateMessageTokensUpperBound(message), 0);
+}
+
+function estimateMessageTokensUpperBound(message: AgentMessage): number {
+	if (message.role === "system") return estimateSystemMessageTokensUpperBound(message);
+	const estimate = estimateTokens(message) + tokensBeyondCharGuessUpperBound(messageTextParts(message));
+	return message.role === "toolResult" ? estimate + Math.ceil(message.toolName.length / 4) : estimate;
+}
+
+function estimateSystemMessageTokensUpperBound(message: SystemMessage): number {
+	const parts: string[] = [];
+	let chars = 0;
+	if (typeof message.content === "string") parts.push(message.content);
+	else {
+		for (const block of message.content) {
+			if (block.type === "text") parts.push(block.text);
+			else if (block.type === "image") chars += 4_800;
+		}
+	}
+	parts.push(
+		JSON.stringify(message.sections ?? {}),
+		JSON.stringify(message.toolsAdded ?? []),
+		JSON.stringify(message.toolsRemoved ?? []),
+	);
+	for (const part of parts) chars += part.length;
+	return Math.ceil(chars / 4) + tokensBeyondCharGuessUpperBound(parts);
 }
 
 export function estimateContextMessageTokens(messages: readonly AgentMessage[], useReportedUsage = false): number {

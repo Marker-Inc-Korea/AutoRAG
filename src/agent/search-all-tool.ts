@@ -1,13 +1,19 @@
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
+import type { LocalIndexReadiness } from "../mirror/readiness.ts";
 import { resultContextSuffix } from "../retrieval/chunk-location.ts";
 import type { RetrievalDiagnostic, RetrievalResult, RetrievalWindowReport } from "../retrieval/types.ts";
 import { EvidenceLedger } from "./evidence-ledger.ts";
+import { LIGHTFIND_SEARCH_TOOL_NAME } from "./lightfind-search-tool.ts";
 import { type RecordCutToolOptions, registerAndRender } from "./result-render.ts";
 import { type SearchDocumentRetrievalTraceResult, toRetrievalTraceResults } from "./search-documents.ts";
 import { diagnosticSummary, parseToolWindow, timeWindowProperties, windowNotice } from "./time-window-tool.ts";
 
 export const SEARCH_ALL_DOCUMENTS_TOOL_NAME = "search_all_documents";
+
+const LOCAL_EMPTY_GUIDANCE = `Local document index is not ready yet (parsed mirrors are empty or initial indexing has not finished). Do NOT conclude local files are missing — use \`grep\` and \`${LIGHTFIND_SEARCH_TOOL_NAME}\` (then \`read\` on candidate documents).`;
+
+const LOCAL_PARTIAL_GUIDANCE = `Local document index is still building (partial coverage). Local files may be missing from these results — also use \`grep\` and \`${LIGHTFIND_SEARCH_TOOL_NAME}\` before concluding nothing else matches.`;
 
 const searchAllSchema = Type.Object({
 	query: Type.String({ description: "Query to search across all configured retrieval methods." }),
@@ -46,21 +52,25 @@ export interface SearchAllDocumentsDetails {
 	readonly resultCount: number;
 	readonly sources: readonly string[];
 	readonly diagnostics: readonly RetrievalDiagnostic[];
+	readonly localIndexStatus?: LocalIndexReadiness;
 	readonly perMethodCounts?: Readonly<Record<string, number>>;
 	readonly window?: RetrievalWindowReport;
 	readonly results?: readonly SearchDocumentRetrievalTraceResult[];
 }
 
+export interface SearchAllDocumentsToolOptions extends RecordCutToolOptions {
+	readonly localIndexReadiness?: () => LocalIndexReadiness;
+}
+
 export function createSearchAllDocumentsTool(
 	provider: SearchAllDocumentsProvider,
 	ledger: EvidenceLedger = new EvidenceLedger(),
-	options: RecordCutToolOptions = {},
+	options: SearchAllDocumentsToolOptions = {},
 ): AgentTool<typeof searchAllSchema, SearchAllDocumentsDetails> {
 	return {
 		name: SEARCH_ALL_DOCUMENTS_TOOL_NAME,
 		label: "Search All Documents",
-		description:
-			"Search across all configured retrieval methods (posix, MinSync, datasources) and return every distinct chunk they found, with only pure duplicates removed. This is the exhaustive retrieval surface: one call can return many candidates, including several passages of the same document, so judge the evidence yourself rather than assuming it was pre-filtered. Authority is server-configured; tool arguments can only provide query, topK, an optional narrowing scope, and an optional since/until time window. A time window only narrows: methods that cannot date a result exclude it and are reported, never passed through as in range.",
+		description: `Search across all configured retrieval methods (posix, MinSync, datasources) and return every distinct chunk they found, with only pure duplicates removed. This is the exhaustive retrieval surface: one call can return many candidates, including several passages of the same document, so judge the evidence yourself rather than assuming it was pre-filtered. Authority is server-configured; tool arguments can only provide query, topK, an optional narrowing scope, and an optional since/until time window. A time window only narrows: methods that cannot date a result exclude it and are reported, never passed through as in range. If local indexing is not ready yet, switch to \`grep\` and \`${LIGHTFIND_SEARCH_TOOL_NAME}\` (plus \`read\`) for local files.`,
 		parameters: searchAllSchema,
 		async execute(_toolCallId, params, signal): Promise<AgentToolResult<SearchAllDocumentsDetails>> {
 			const query = params.query.trim();
@@ -71,9 +81,10 @@ export function createSearchAllDocumentsTool(
 				};
 			}
 			const window = parseToolWindow(params);
+			const readiness = options.localIndexReadiness?.();
 			const {
 				results,
-				diagnostics,
+				diagnostics: rawDiagnostics,
 				perMethodCounts,
 				window: windowReport,
 			} = await provider.searchAllDocuments(query, {
@@ -82,6 +93,18 @@ export function createSearchAllDocumentsTool(
 				...window,
 				...(signal === undefined ? {} : { signal }),
 			});
+			const diagnostics: RetrievalDiagnostic[] =
+				readiness === "empty" && !rawDiagnostics.some((d) => d.code === "local-index-not-ready")
+					? [
+							...rawDiagnostics,
+							{
+								code: "local-index-not-ready",
+								severity: "warning",
+								source: "minsync",
+								message: LOCAL_EMPTY_GUIDANCE,
+							},
+						]
+					: [...rawDiagnostics];
 			const { text } = registerAndRender(
 				ledger,
 				SEARCH_ALL_DOCUMENTS_TOOL_NAME,
@@ -92,12 +115,15 @@ export function createSearchAllDocumentsTool(
 				options.recordCut,
 			);
 			return {
-				content: [{ type: "text", text: withDiagnostics(text, results.length, diagnostics, windowReport) }],
+				content: [
+					{ type: "text", text: withDiagnostics(text, results.length, diagnostics, windowReport, readiness) },
+				],
 				details: {
 					method: "search_all_documents",
 					resultCount: results.length,
 					sources: [...new Set(results.map((result) => result.source))],
 					diagnostics,
+					...(readiness !== undefined ? { localIndexStatus: readiness } : {}),
 					...(perMethodCounts ? { perMethodCounts } : {}),
 					...(windowReport === undefined ? {} : { window: windowReport }),
 					results: toRetrievalTraceResults(results),
@@ -112,10 +138,20 @@ function withDiagnostics(
 	resultCount: number,
 	diagnostics: readonly RetrievalDiagnostic[],
 	window: RetrievalWindowReport | undefined,
+	readiness: LocalIndexReadiness | undefined,
 ): string {
 	const notice = windowNotice(window, resultCount);
 	const diagnosticText = diagnosticSummary(diagnostics, "all");
 	const noticeText = notice === undefined ? "" : `\n\n${notice}`;
-	if (resultCount === 0) return `No results.${noticeText}${diagnosticText}`;
-	return `Merged results (cite evidence by its [eN] id):\n\n${rows}${noticeText}${diagnosticText}`;
+	const readinessNote =
+		readiness === "empty"
+			? `\n\n[${LOCAL_EMPTY_GUIDANCE}]`
+			: readiness === "partial"
+				? `\n\n[${LOCAL_PARTIAL_GUIDANCE}]`
+				: "";
+	if (resultCount === 0) {
+		const prefix = readiness === "empty" ? "Local document search failed (local index not ready)." : "No results.";
+		return `${prefix}${noticeText}${readinessNote}${diagnosticText}`;
+	}
+	return `Merged results (cite evidence by its [eN] id):\n\n${rows}${noticeText}${readinessNote}${diagnosticText}`;
 }

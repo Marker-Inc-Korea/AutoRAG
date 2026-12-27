@@ -35,7 +35,7 @@ A descriptor carries:
 
 Datasources that can serve a hybrid chain register one `FallbackRetrievalMethod` per connection (the hybrid when it works, a component only when it does not), so the pipeline sees a single method per datasource rather than double-counting a hybrid and its own component.
 
-File-name search (`lightfind_search`) and web search (`web_search`, `web_fetch`) are agent tools, not registry methods. On top of these base channels, AutoRAG can adapt retrieval to your corpus via on-device small-model fine-tuning: [Learning to rank](learning-to-rank.md) (`autorag ltr`) reorders candidates with an in-process WASM XGBoost ranker, and [Query-LoRA adaptation](query-lora.md) (`autorag htmem`) optionally specializes the query encoder over frozen MinSync vectors without re-embedding. See [../indexing/overview.md](../indexing/overview.md) for indexing and [../datasources/overview.md](../datasources/overview.md) for datasource methods.
+File-name search (`filename_search`) and web search (`web_search`, `web_fetch`) are agent tools, not registry methods. On top of these base channels, AutoRAG can adapt retrieval to your corpus via on-device small-model fine-tuning: [Learning to rank](learning-to-rank.md) (`autorag ltr`) reorders candidates with an in-process WASM XGBoost ranker, and [Query-LoRA adaptation](query-lora.md) (`autorag htmem`) optionally specializes the query encoder over frozen MinSync vectors without re-embedding. See [../indexing/overview.md](../indexing/overview.md) for indexing and [../datasources/overview.md](../datasources/overview.md) for datasource methods.
 
 ## Merging and deduplication
 
@@ -104,10 +104,10 @@ The pipeline returns diagnostics alongside partial results, and every surface th
 
 The librarian agent gets the merged pool with evidence ids:
 
-- `search_all_documents` takes `{ query, topK?, scope?, since?, until? }` and returns every distinct chunk from every registered method, with an `[eN]` evidence id beside each result. Extra model-provided properties are never forwarded.
+- `search_all_documents` takes `{ query, topK?, scope?, since?, until? }` and returns every distinct chunk from every registered method, with an `[eN]` evidence id beside each result. Extra model-provided properties are never forwarded. When local indexing has not run yet, it surfaces an explicit status guiding the agent to `filename_search`, `grep`, and on-demand `read`.
 - `search_datasource_<id>` searches one connection only and is **not** model-reranked; its merged order is kept.
-- `semantic_search_local_docs` runs MinSync vector retrieval over the parsed mirrors.
-- `lightfind_search` locates files and folders by name across macOS, Linux, and Windows (with a bounded filesystem walk fallback); `web_search` / `web_fetch` reach the public internet.
+- `semantic_search_local_docs` runs MinSync vector retrieval over the parsed mirrors (and reports explicit fallback guidance before local indexing finishes).
+- `filename_search` locates files and folders by name across macOS, Linux, and Windows using `lightfind`, with zero-wait fallback to macOS Spotlight (`mdfind`), Windows Search, and a bounded filesystem walk; `web_search` / `web_fetch` reach the public internet.
 
 There is no `lexical_search_local_docs` tool: BM25-style lexical search runs inside the datasource chunk store and inside retrieval memory's similar-question search, and MinSync's lexical leg is SPLADE. Every retrieval tool prints `[eN]` ids; see [evidence-and-citations.md](evidence-and-citations.md).
 

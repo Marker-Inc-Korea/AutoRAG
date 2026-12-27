@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { PageSpan, ParsedPages } from "../parser/pages.ts";
 import type { OutlineEntry } from "../parser/types.ts";
@@ -97,10 +98,10 @@ function parseOutline(value: unknown): readonly OutlineEntry[] | undefined {
 	return entries.length > 0 ? entries : undefined;
 }
 
-function readRawSidecar(mirrorPath: string, markdown: string): Record<string, unknown> | undefined {
+function parseRawSidecar(rawText: string, markdown: string): Record<string, unknown> | undefined {
 	let raw: unknown;
 	try {
-		raw = JSON.parse(readFileSync(pagesSidecarPath(mirrorPath), "utf8"));
+		raw = JSON.parse(rawText);
 	} catch {
 		return undefined;
 	}
@@ -110,12 +111,41 @@ function readRawSidecar(mirrorPath: string, markdown: string): Record<string, un
 	return sidecar;
 }
 
+function readRawSidecar(mirrorPath: string, markdown: string): Record<string, unknown> | undefined {
+	try {
+		return parseRawSidecar(readFileSync(pagesSidecarPath(mirrorPath), "utf8"), markdown);
+	} catch {
+		return undefined;
+	}
+}
+
+async function readRawSidecarAsync(mirrorPath: string, markdown: string): Promise<Record<string, unknown> | undefined> {
+	try {
+		return parseRawSidecar(await readFile(pagesSidecarPath(mirrorPath), "utf8"), markdown);
+	} catch {
+		return undefined;
+	}
+}
+
 export function readPagesSidecar(mirrorPath: string, markdown: string): ParsedPages | undefined {
 	const sidecar = readRawSidecar(mirrorPath, markdown);
 	return sidecar === undefined ? undefined : parsePages(sidecar.pages);
 }
 
+export async function readPagesSidecarAsync(mirrorPath: string, markdown: string): Promise<ParsedPages | undefined> {
+	const sidecar = await readRawSidecarAsync(mirrorPath, markdown);
+	return sidecar === undefined ? undefined : parsePages(sidecar.pages);
+}
+
 export function readOutlineSidecar(mirrorPath: string, markdown: string): readonly OutlineEntry[] | undefined {
 	const sidecar = readRawSidecar(mirrorPath, markdown);
+	return sidecar === undefined ? undefined : parseOutline(sidecar.outline);
+}
+
+export async function readOutlineSidecarAsync(
+	mirrorPath: string,
+	markdown: string,
+): Promise<readonly OutlineEntry[] | undefined> {
+	const sidecar = await readRawSidecarAsync(mirrorPath, markdown);
 	return sidecar === undefined ? undefined : parseOutline(sidecar.outline);
 }
