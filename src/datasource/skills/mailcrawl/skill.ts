@@ -1,7 +1,10 @@
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { FallbackRetrievalMethod } from "../../../retrieval/fallback.ts";
 import type { RetrievalMethod } from "../../../retrieval/types.ts";
 import { grepMailcrawlArchiveSqlite } from "../../grep.ts";
+import { previewMailcrawlArchive } from "../../preview.ts";
 import { datasourceSourcePath } from "../../scope.ts";
 import { datasourceSearchToolName } from "../../tool-naming.ts";
 import type {
@@ -11,6 +14,7 @@ import type {
 	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
+	DatasourcePreview,
 	DatasourceSkill,
 	DatasourceSkillDescriptor,
 	DatasourceSkillManifest,
@@ -142,6 +146,23 @@ export class MailcrawlSkill implements DatasourceSkill {
 			grepOptions: options,
 		});
 	}
+	async preview(source: string): Promise<DatasourcePreview | null> {
+		const rawDir = this.dataDir ?? this.envDataDir ?? process.env.MAILCRAWL_DATA_DIR;
+		const candidates: string[] = [];
+		if (rawDir !== undefined && rawDir.trim().length > 0) {
+			const expanded = expandMailcrawlHome(rawDir.trim());
+			const resolvedDir = isAbsolute(expanded) ? expanded : resolve(expanded);
+			candidates.push(join(resolvedDir, "archive.sqlite"));
+		} else {
+			candidates.push(
+				join(homedir(), ".mailcrawl", "archive.sqlite"),
+				join(resolve(".mailcrawl"), "archive.sqlite"),
+			);
+		}
+		const dbPath = candidates.find((candidate) => existsSync(candidate));
+		if (dbPath === undefined) return null;
+		return previewMailcrawlArchive(dbPath, source);
+	}
 	describeSources(): readonly SourceDescription[] {
 		return this.instances.map((instanceId) => ({
 			source: datasourceSourcePath("mailcrawl", instanceId),
@@ -180,4 +201,10 @@ export class MailcrawlSkill implements DatasourceSkill {
 			message,
 		};
 	}
+}
+
+function expandMailcrawlHome(value: string): string {
+	if (value === "~") return homedir();
+	if (value.startsWith("~/") || value.startsWith("~\\")) return join(homedir(), value.slice(2));
+	return value;
 }
