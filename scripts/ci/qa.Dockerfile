@@ -11,16 +11,15 @@ RUN apt-get update \
 ARG TARGETARCH
 
 # The live E2E starts a shared im-not-llm embedding daemon (`minsync serve` is a compatible launcher) and every index runs through the `minsync` CLI, so the image must carry it on
-# PATH; nothing in the run installs it. The release ships a Linux build for x86_64 only, so this image is amd64
-# (the default QA_PLATFORM) and any other architecture fails here instead of at run time. Keep the version in step
-# with MINSYNC_VERSION in src/minsync/installer.ts; the sha256 is the release asset digest. MinSync 0.6.0 and later
-# link glibc 2.43 (the release job runs on ubuntu-latest), so the base image must carry at least that: on Ubuntu 24.04
-# (glibc 2.39) `minsync` fails to start with "version `GLIBC_2.43' not found".
-ARG MINSYNC_VERSION=0.7.9
-ARG MINSYNC_SHA256=f8de57637ad9208b904093a3556fc49796ae220f40944817c39cac0a217fa305
+# PATH; nothing in the run installs it. This image downloads the x86_64 asset only, so it is amd64 (the default
+# QA_PLATFORM) and any other architecture fails here instead of at run time. Keep the version in step with
+# MINSYNC_VERSION in src/minsync/installer.ts; the sha256 is the release asset digest. MinSync 0.8.3 needs
+# glibc 2.35 or newer from the base image.
+ARG MINSYNC_VERSION=0.8.3
+ARG MINSYNC_SHA256=10d0c3141a00a755434273121b88badc90e2fd48f750c4ea2ae0e19b9e04b3be
 RUN set -eu; \
 	if [ "${TARGETARCH:-amd64}" != "amd64" ]; then \
-		echo "MinSync ${MINSYNC_VERSION} publishes no Linux ${TARGETARCH} build; build this image with QA_PLATFORM=linux/amd64" >&2; \
+		echo "This image installs the MinSync x86_64 build only, not ${TARGETARCH}; build it with QA_PLATFORM=linux/amd64" >&2; \
 		exit 1; \
 	fi; \
 	apt-get update; \
