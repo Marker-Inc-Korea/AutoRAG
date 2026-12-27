@@ -1,7 +1,7 @@
 import { XMLParser } from "fast-xml-parser";
 import { ParseError } from "./errors.ts";
 import { joinPages, type PageMarkdownInput } from "./pages.ts";
-import { renderSlide, type SlideInput, unbulletedPlaceholders } from "./pptx-render.ts";
+import { loadChartNumberFormatter, renderSlide, type SlideInput, unbulletedPlaceholders } from "./pptx-render.ts";
 import { normalizeMarkdown } from "./text.ts";
 import { type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
 import { assertTextChunkBudget, readZipXmlFiles } from "./xml-text.ts";
@@ -174,6 +174,10 @@ export class PptxParser extends Parser {
 					})
 				).map((part) => [part.name, part.xml]),
 			);
+			const hasLinkedCharts = order.some(({ linked }) =>
+				[...linked.values()].some((name) => name.startsWith("ppt/charts/")),
+			);
+			const formatChartNumber = hasLinkedCharts ? await loadChartNumberFormatter() : undefined;
 			const slides: PageMarkdownInput[] = [];
 			const unbulletedByLayout = new Map<string, ReadonlySet<string>>();
 			for (const { slide, notes, layout, linked } of order) {
@@ -186,7 +190,11 @@ export class PptxParser extends Parser {
 					unbulletedByLayout.set(layout, unbulletedPlaceholders(layoutSource));
 				}
 				const unbulleted = layout === undefined ? undefined : unbulletedByLayout.get(layout);
-				const blocks = render(source, label, { parts, ...(unbulleted === undefined ? {} : { unbulleted }) });
+				const blocks = render(source, label, {
+					parts,
+					...(unbulleted === undefined ? {} : { unbulleted }),
+					...(formatChartNumber === undefined ? {} : { formatChartNumber }),
+				});
 				const noteSource = notes === undefined ? undefined : sources.get(notes);
 				if (noteSource !== undefined) blocks.push(...render(noteSource, label));
 				slides.push({ page: slides.length + 1, markdown: normalizeMarkdown(blocks.join("\n\n")) });
