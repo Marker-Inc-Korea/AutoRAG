@@ -3347,7 +3347,13 @@ export class AutoRAGAgent {
 				try {
 					if (conversational) {
 						setThinking(this.finalThinkingLevel);
-						await this.searchProgress.step("answer", "Answering", () => promptWithStopTracking(trimmedQuery));
+						await this.searchProgress.step(
+							"answer",
+							"Answering",
+							() => promptWithStopTracking(trimmedQuery),
+							undefined,
+							resolved.model.id,
+						);
 						while (
 							!this.interactive.userAborted &&
 							!planAbort.signal.aborted &&
@@ -3366,6 +3372,7 @@ export class AutoRAGAgent {
 								planAbort.signal,
 								setThinking,
 								lastTurnStopReason,
+								resolved.model.id,
 							);
 						}
 						if (turnText !== undefined) captured = await this.deriveAnswer(turnText);
@@ -3434,6 +3441,7 @@ export class AutoRAGAgent {
 								id: "organize",
 								label: "Organizing files and folders",
 								prompt: this.buildOrganizePrompt(trimmedQuery, plan.organizeSkill),
+								model: resolved.model.id,
 							},
 							transcript,
 						);
@@ -3471,6 +3479,7 @@ export class AutoRAGAgent {
 								id: "extra",
 								label: "Carrying out the request",
 								prompt: this.buildExtraPrompt(trimmedQuery, extraLocalSection),
+								model: resolved.model.id,
 							},
 							transcript,
 						);
@@ -3515,18 +3524,28 @@ export class AutoRAGAgent {
 						);
 						if (stopped() || planAbort.signal.aborted) return;
 						boardTracker.flushIfDirty();
-						await this.searchProgress.step("answer", "Searching and verifying sources", () =>
-							promptWithStopTracking(
-								this.buildSinglePassPrompt(trimmedQuery, options, baseline, this.interactive.steers),
-							),
+						await this.searchProgress.step(
+							"answer",
+							"Searching and verifying sources",
+							() =>
+								promptWithStopTracking(
+									this.buildSinglePassPrompt(trimmedQuery, options, baseline, this.interactive.steers),
+								),
+							undefined,
+							resolved.model.id,
 						);
 						while (!stopped() && !planAbort.signal.aborted && progressiveQueue.hasPending()) {
 							const lateBlocks = progressiveQueue.drain();
 							if (lateBlocks.length === 0) break;
-							await this.searchProgress.step("late-evidence", "Incorporating additional sources", () =>
-								promptWithStopTracking(
-									`${formatLatePrefetchBlocks(lateBlocks)}\n\nIncorporate any newly arrived primary evidence above if it changes, updates, or completes the answer to "${trimmedQuery}", citing with [eN] ids. End with the complete final answer as plain text.`,
-								),
+							await this.searchProgress.step(
+								"late-evidence",
+								"Incorporating additional sources",
+								() =>
+									promptWithStopTracking(
+										`${formatLatePrefetchBlocks(lateBlocks)}\n\nIncorporate any newly arrived primary evidence above if it changes, updates, or completes the answer to "${trimmedQuery}", citing with [eN] ids. End with the complete final answer as plain text.`,
+									),
+								undefined,
+								resolved.model.id,
 							);
 						}
 						while (!stopped() && !planAbort.signal.aborted && this.interactive.queuedSteers.length > 0) {
@@ -3543,6 +3562,7 @@ export class AutoRAGAgent {
 								planAbort.signal,
 								setThinking,
 								lastTurnStopReason,
+								resolved.model.id,
 							);
 						}
 						if (finalText !== undefined) {
@@ -4096,6 +4116,7 @@ export class AutoRAGAgent {
 					"Splitting the question into search queries",
 					() => decomposeQuery(createModelDecompositionCompleter(target, signal), query),
 					(list) => `${list.length} ${list.length === 1 ? "query" : "queries"}`,
+					target.model.id,
 				)
 				.then(
 					(list): { readonly queries: readonly string[] } => ({ queries: list }),
@@ -4530,6 +4551,7 @@ export class AutoRAGAgent {
 				"Ranking the candidates",
 				() => this.rerankPrefetchPool(query, minSyncResults, datasourceResults, webResults, signal),
 				(ranked) => (ranked === undefined ? undefined : `${ranked.length} kept`),
+				this.reranker?.describe().model,
 			);
 		} catch (error) {
 			rerankFailed = true;
@@ -4707,10 +4729,17 @@ export class AutoRAGAgent {
 		if (bm25 !== undefined) {
 			channels.push({ id: "minsync-bm25", channel: "bm25", label: "MinSync BM25 search", method: bm25 });
 		}
+		const denseEmbedderModel =
+			typeof this.minSyncMethod.queryEmbedderModel === "function"
+				? this.minSyncMethod.queryEmbedderModel()
+				: undefined;
 		return retrieveMinSyncChannelUnion(channels, searchQuery, {
 			retrievalOptions: options,
 			track: (entry, run) =>
-				this.searchProgress.track(entry.id, entry.label, run, { count: (found) => found.length }),
+				this.searchProgress.track(entry.id, entry.label, run, {
+					count: (found) => found.length,
+					...(entry.id === "minsync" && denseEmbedderModel !== undefined ? { model: denseEmbedderModel } : {}),
+				}),
 			onChannelFailure: ({ entry, error }) => {
 				const kind = entry.id === "minsync" ? "dense" : entry.id === "minsync-sparse" ? "SPLADE" : "BM25";
 				this.routingDiagnostics.push({
@@ -4927,7 +4956,12 @@ export class AutoRAGAgent {
 	private async runActionTurn(
 		session: AutoRAGSearchSession,
 		signal: AbortSignal,
-		step: { readonly id: string; readonly label: string; readonly prompt: string },
+		step: {
+			readonly id: string;
+			readonly label: string;
+			readonly prompt: string;
+			readonly model?: string;
+		},
 		transcript: () => readonly AgentMessage[],
 	): Promise<string | undefined> {
 		// pi's bash tool refuses to run from a missing cwd, and the request may
@@ -4940,10 +4974,16 @@ export class AutoRAGAgent {
 			}
 		});
 		try {
-			await this.searchProgress.step(step.id, step.label, () => {
-				lastTurnStopReason = undefined;
-				return session.prompt(step.prompt);
-			});
+			await this.searchProgress.step(
+				step.id,
+				step.label,
+				() => {
+					lastTurnStopReason = undefined;
+					return session.prompt(step.prompt);
+				},
+				undefined,
+				step.model,
+			);
 			while (!this.interactive.userAborted && !signal.aborted && this.interactive.queuedSteers.length > 0) {
 				lastTurnStopReason = undefined;
 				await session.prompt(buildSteerContinuationPrompt(this.interactive.steers));
@@ -4962,6 +5002,7 @@ export class AutoRAGAgent {
 			signal,
 			(level) => session.piSession?.setThinkingLevel(level),
 			lastTurnStopReason,
+			step.model,
 		);
 	}
 
@@ -4972,6 +5013,7 @@ export class AutoRAGAgent {
 		signal: AbortSignal,
 		setThinking: (level: AutoRAGThinkingLevel) => void,
 		observedStopReason?: string,
+		model?: string,
 	): Promise<string | undefined> {
 		if (stopped() || signal.aborted) return undefined;
 		const stopReason = observedStopReason ?? lastAssistantStopReason(transcript());
@@ -4982,8 +5024,12 @@ export class AutoRAGAgent {
 			setThinking("off");
 			const prompt =
 				"Your previous turn hit the output token limit before finishing. Write your complete, concise final answer now as plain text with inline [eN] citations using the evidence and calculations already gathered; do not call tools or re-derive from scratch.";
-			await this.searchProgress.step("recover", "Finalizing answer after output limit", () =>
-				session.prompt(prompt),
+			await this.searchProgress.step(
+				"recover",
+				"Finalizing answer after output limit",
+				() => session.prompt(prompt),
+				undefined,
+				model,
 			);
 		} finally {
 			if (previousTools !== undefined) session.piSession?.setActiveToolsByName(previousTools);

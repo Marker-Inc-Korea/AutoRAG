@@ -35,6 +35,7 @@ import {
 	isSparseOnlyEmbedder,
 	NONE_SPARSE_ID,
 	SPARSE_ONLY_EMBEDDER_ID,
+	stripNativeEmbedderPrefix,
 } from "./embedder-config.ts";
 import { type MinSyncIndexingTier, resolveMinSyncRetrieverPlan } from "./hardware.ts";
 import type { EnsureMinSyncBinaryOptions } from "./installer.ts";
@@ -161,6 +162,13 @@ export class MinSyncVectorMethod implements RetrievalMethod {
 
 	resolvedTier(): MinSyncIndexingTier {
 		return this.resolvedTierValue;
+	}
+
+	queryEmbedderModel(): string | undefined {
+		if (readBuiltWorkspaceTier(this.workspacePath) !== undefined) return undefined;
+		const id = this.embedder?.id;
+		if (id === undefined || isSparseOnlyEmbedder(this.embedder)) return undefined;
+		return stripNativeEmbedderPrefix(id);
 	}
 
 	beginFirstBuild(): FirstBuildSession | undefined {
