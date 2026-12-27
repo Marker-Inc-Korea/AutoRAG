@@ -1,4 +1,8 @@
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { RetrievalMethod } from "../../../retrieval/types.ts";
+import { previewCrawlerArchive } from "../../preview.ts";
 import { datasourceSourcePath, matchesDatasourceScope } from "../../scope.ts";
 import { CRAWLER_DESCRIPTORS } from "../../sidecar/descriptors.ts";
 import { SidecarRetrievalMethod } from "../../sidecar/methods.ts";
@@ -10,6 +14,8 @@ import type {
 	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
+	DatasourcePreview,
+	DatasourcePreviewOptions,
 	DatasourceSkill,
 	DatasourceSkillDescriptor,
 	DatasourceSkillManifest,
@@ -25,6 +31,7 @@ import {
 } from "./methods.ts";
 import { DiscrawlRankedMethod, type DiscrawlRankedMethodOptions } from "./ranked-method.ts";
 import { DiscrawlSidecar, type DiscrawlSidecarOptions, type DiscrawlStatusClient } from "./sidecar.ts";
+import { loadDiscordThreadParents } from "./threads.ts";
 import type {
 	DiscrawlDoctorResult,
 	DiscrawlEmbedResult,
@@ -55,6 +62,7 @@ export interface DiscrawlSkillOptions {
 	readonly channelIds?: readonly string[];
 	readonly channelNames?: readonly string[];
 	readonly sidecar?: DiscrawlSidecarOptions;
+	readonly archiveDbPath?: string;
 	readonly attachments?: DiscordAttachmentSyncer;
 }
 
@@ -74,6 +82,7 @@ export class DiscrawlSkill implements DatasourceSkill {
 	private readonly defaultMode: DiscrawlSearchMode;
 	private readonly embedLimit: number | undefined;
 	private readonly sidecar: DiscrawlSidecar | undefined;
+	private readonly archiveDbPath: string | undefined;
 	private readonly retrievalScope: Pick<DiscrawlRankedMethodOptions, "workspaceId" | "channelIds" | "channelNames">;
 	private readonly attachments: DiscordAttachmentSyncer | undefined;
 	private lastIndexedAt: number | undefined;
@@ -88,6 +97,7 @@ export class DiscrawlSkill implements DatasourceSkill {
 		this.embeddingModel = options.embeddingModel ?? DEFAULT_DISCRAWL_EMBEDDING_MODEL;
 		this.defaultMode = options.defaultMode ?? DEFAULT_DISCRAWL_MODE;
 		this.embedLimit = options.embedLimit;
+		this.archiveDbPath = options.archiveDbPath;
 		this.attachments = options.attachments;
 		this.lastIndexedAt = options.lastIndexedAt;
 		this.retrievalScope = {
@@ -169,7 +179,7 @@ export class DiscrawlSkill implements DatasourceSkill {
 		if (!doctor.ok) return this.fail(failureCode(doctor, "datasource-unavailable"), describe(doctor), diagnostics);
 		const modelWarning = this.englishOnlyModelDiagnostic(doctor.data.embeddingModel ?? this.embeddingModel);
 		if (modelWarning !== undefined) diagnostics.push(modelWarning);
-		if (!doctor.data.databaseOk) {
+		if (!doctor.data.databaseOk && !isDatabaseNotFound(doctor.data.metadata)) {
 			return this.fail("datasource-unavailable", "discrawl archive database is not ready", diagnostics);
 		}
 
@@ -239,9 +249,14 @@ export class DiscrawlSkill implements DatasourceSkill {
 					skillType: DISCORD_SKILL_TYPE,
 					instanceId: this.instanceId,
 					tags: this.tags,
+					contentType: "chat",
 				}),
 				nativeFts: fts,
 				semantic,
+				resolveThreadParents: async (signal) => {
+					const resolved = await sidecar.get(signal);
+					return resolved.readCrawler((db) => loadDiscordThreadParents(db, "crawler.")) ?? new Map();
+				},
 				...this.retrievalScope,
 			}),
 		];
@@ -249,6 +264,32 @@ export class DiscrawlSkill implements DatasourceSkill {
 
 	close(): void {
 		this.sidecar?.close();
+	}
+
+	async preview(source: string, options?: DatasourcePreviewOptions): Promise<DatasourcePreview | null> {
+		let dbPath = this.archiveDbPath;
+		if (dbPath === undefined && this.sidecar !== undefined) {
+			const resolved = await this.sidecar.get(options?.signal).catch(() => undefined);
+			dbPath = resolved?.crawlerDbPath;
+		}
+		if (dbPath === undefined && this.client.status !== undefined) {
+			const status = await this.client.status(options?.signal).catch(() => undefined);
+			if (status?.ok && status.data.databasePath) dbPath = status.data.databasePath;
+		}
+		if (dbPath === undefined || !existsSync(dbPath)) {
+			const fallbacks = [
+				join(homedir(), "Library", "Application Support", "discrawl", "discrawl.db"),
+				join(homedir(), ".config", "discrawl", "discrawl.db"),
+				join(homedir(), ".discrawl", "discrawl.db"),
+			];
+			dbPath = fallbacks.find((candidate) => existsSync(candidate));
+		}
+		if (dbPath === undefined) return null;
+		return previewCrawlerArchive(dbPath, CRAWLER_DESCRIPTORS.discord, source, {
+			...options,
+			platform: DISCORD_DATASOURCE_ID,
+			fallbackSubtitle: `${DISCORD_DATASOURCE_ID} · ${this.instanceId}`,
+		});
 	}
 
 	async grep(pattern: string, options?: DatasourceGrepOptions): Promise<readonly DatasourceGrepHit[]> {
@@ -467,6 +508,11 @@ export class DiscrawlSkill implements DatasourceSkill {
 			message,
 		};
 	}
+}
+
+function isDatabaseNotFound(metadata: Readonly<Record<string, unknown>> | undefined): boolean {
+	const value = metadata?.database;
+	return typeof value === "string" && value.trim().toLowerCase() === "not found";
 }
 
 function failureCode(failure: DiscrawlFailure, fallback: DatasourceDiagnosticCode): DatasourceDiagnosticCode {

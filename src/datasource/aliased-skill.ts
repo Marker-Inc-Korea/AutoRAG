@@ -5,6 +5,8 @@ import type {
 	DatasourceGrepOptions,
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
+	DatasourcePreview,
+	DatasourcePreviewOptions,
 	DatasourceSkill,
 	DatasourceSkillDescriptor,
 	DatasourceSkillManifest,
@@ -25,6 +27,7 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 	private readonly channelIds: ReadonlySet<string>;
 	private readonly channelNames: ReadonlySet<string>;
 	readonly grep?: (pattern: string, options?: DatasourceGrepOptions) => Promise<readonly DatasourceGrepHit[]>;
+	readonly preview?: (source: string, options?: DatasourcePreviewOptions) => Promise<DatasourcePreview | null>;
 
 	constructor(skill: DatasourceSkill, options: AliasDatasourceSkillOptions) {
 		this.skill = skill;
@@ -46,6 +49,24 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 						source: rewriteSource(hit.source, this.originalId, this.alias),
 						...(hit.metadata !== undefined ? { metadata: { ...hit.metadata, datasourceId: this.alias } } : {}),
 					}));
+			};
+		}
+		if (typeof skill.preview === "function") {
+			this.preview = async (source, previewOptions) => {
+				const innerSource = rewriteScope(source, this.alias, this.originalId) ?? source;
+				const preview = await this.skill.preview!(innerSource, previewOptions);
+				if (preview === null) return null;
+				if (
+					preview.kind === "chat" &&
+					this.alias !== this.originalId &&
+					preview.subtitle?.startsWith(`${this.originalId} · `)
+				) {
+					return {
+						...preview,
+						subtitle: `${this.alias}${preview.subtitle.slice(this.originalId.length)}`,
+					};
+				}
+				return preview;
 			};
 		}
 	}
@@ -95,6 +116,28 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 				const results = await method.retrieve(query, originalOptions);
 				return results.filter((result) => this.matchesChannel(result)).map((result) => this.rewriteResult(result));
 			},
+			...(method.normalizeScope !== undefined
+				? {
+						normalizeScope: (scope: string | undefined) => {
+							if (scope === undefined) return undefined;
+							const trimmed = scope.trim();
+							const aliasRoot = `/${this.alias}`;
+							const originalRoot = `/${this.originalId}`;
+							const targetsAlias = trimmed === aliasRoot || trimmed.startsWith(`${aliasRoot}/`);
+							if (
+								!targetsAlias &&
+								this.alias !== this.originalId &&
+								(trimmed === originalRoot || trimmed.startsWith(`${originalRoot}/`))
+							) {
+								return scope;
+							}
+							const inner = targetsAlias ? rewriteScope(trimmed, this.alias, this.originalId) : trimmed;
+							const normalized = method.normalizeScope!(inner);
+							if (normalized === undefined) return undefined;
+							return targetsAlias ? rewriteSource(normalized, this.originalId, this.alias) : normalized;
+						},
+					}
+				: {}),
 		}));
 	}
 
@@ -135,13 +178,13 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 
 	private matchesMetadataChannel(metadata: Readonly<Record<string, unknown>>): boolean {
 		if (this.channelIds.size === 0 && this.channelNames.size === 0) return true;
-		const id = [metadata.channelId, metadata.chatId, metadata.roomId].find(
-			(value): value is string => typeof value === "string",
+		const ids = [metadata.channelId, metadata.parentChannelId, metadata.chatId, metadata.roomId].filter(
+			(value): value is string => typeof value === "string" && value.length > 0,
 		);
-		const name = [metadata.channelName, metadata.chatName, metadata.roomName].find(
-			(value): value is string => typeof value === "string",
+		const names = [metadata.channelName, metadata.parentChannelName, metadata.chatName, metadata.roomName].filter(
+			(value): value is string => typeof value === "string" && value.length > 0,
 		);
-		return (id !== undefined && this.channelIds.has(id)) || (name !== undefined && this.channelNames.has(name));
+		return ids.some((id) => this.channelIds.has(id)) || names.some((name) => this.channelNames.has(name));
 	}
 
 	private rewriteResult(result: RetrievalResult): RetrievalResult {

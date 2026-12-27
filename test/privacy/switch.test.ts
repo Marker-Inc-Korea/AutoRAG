@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	configureSecretRedaction,
+	DEFAULT_PII_MODE,
 	DEFAULT_REDACT_SECRETS,
 	DEFAULT_REDACT_SECRETS_MCP,
+	piiRedactionEnabled,
+	resolvedPiiMode,
 	secretRedactionEnabled,
 	setSecretRedactionSurface,
 } from "../../src/privacy/index.ts";
@@ -58,5 +61,44 @@ describe("secret redaction switch", () => {
 		// An unrecognised value is not an override.
 		expect(secretRedactionEnabled({ AUTORAG_REDACT_SECRETS: "maybe" }, "default")).toBe(false);
 		expect(secretRedactionEnabled({ AUTORAG_REDACT_SECRETS: "maybe" }, "mcp")).toBe(true);
+	});
+});
+
+describe("three-tier PII redaction mode", () => {
+	it("defaults to remote-only (local false, remote true)", () => {
+		expect(DEFAULT_PII_MODE).toBe("remote");
+		expect(resolvedPiiMode({})).toBe("remote");
+		expect(piiRedactionEnabled({}, "local")).toBe(false);
+		expect(piiRedactionEnabled({}, "remote")).toBe(true);
+	});
+
+	it("supports off (allow all), remote (remote only), and all (local + remote) from config", () => {
+		configureSecretRedaction({ piiMode: "off" });
+		expect(resolvedPiiMode({})).toBe("off");
+		expect(piiRedactionEnabled({}, "local")).toBe(false);
+		expect(piiRedactionEnabled({}, "remote")).toBe(false);
+
+		configureSecretRedaction({ piiMode: "remote" });
+		expect(resolvedPiiMode({})).toBe("remote");
+		expect(piiRedactionEnabled({}, "local")).toBe(false);
+		expect(piiRedactionEnabled({}, "remote")).toBe(true);
+
+		configureSecretRedaction({ piiMode: "all" });
+		expect(resolvedPiiMode({})).toBe("all");
+		expect(piiRedactionEnabled({}, "local")).toBe(true);
+		expect(piiRedactionEnabled({}, "remote")).toBe(true);
+
+		configureSecretRedaction(undefined);
+		expect(resolvedPiiMode({})).toBe("remote");
+	});
+
+	it("lets AUTORAG_PII_MODE override config in every direction and ignores invalid values", () => {
+		configureSecretRedaction({ piiMode: "remote" });
+		expect(piiRedactionEnabled({ AUTORAG_PII_MODE: "all" }, "local")).toBe(true);
+		expect(piiRedactionEnabled({ AUTORAG_PII_MODE: "ALL" }, "remote")).toBe(true);
+		expect(piiRedactionEnabled({ AUTORAG_PII_MODE: "off" }, "remote")).toBe(false);
+		expect(piiRedactionEnabled({ AUTORAG_PII_MODE: " off " }, "local")).toBe(false);
+		expect(piiRedactionEnabled({ AUTORAG_PII_MODE: "invalid" }, "local")).toBe(false);
+		expect(piiRedactionEnabled({ AUTORAG_PII_MODE: "invalid" }, "remote")).toBe(true);
 	});
 });

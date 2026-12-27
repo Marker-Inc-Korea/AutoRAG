@@ -170,6 +170,58 @@ export function createEucKrEmlFixture(text: string): Buffer {
 	);
 }
 
+export function createHtmlFixture(text: string): string {
+	return `<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>시립도서관</title>
+<style>.notice > a { color: red; } /* STYLE_ONLY */</style>
+<script>if (window.innerWidth < 600) document.write("</div><p>SCRIPT_ONLY</p>");</script>
+</head>
+<body>
+<h1>도서관 이용 안내</h1>
+<p>${text}</p>
+<p>열람실은 평일 <strong>오전 9시</strong>에 엽니다. 자세한 내용은 <a href="https://example.com/hours">운영 시간표</a>를 확인하세요.</p>
+<h2>대출 규칙</h2>
+<ul>
+<li>일반 도서는 5권까지 빌릴 수 있습니다.
+<li>참고 도서는 관내에서만 열람합니다.
+</ul>
+<table>
+<tr><th>구분<th>대출 기간
+<tr><td>일반 도서<td>14일
+<tr><td>정기 간행물<td>7일
+</table>
+<script type="module">console.log("MODULE_ONLY");</script>
+</body>
+</html>
+`;
+}
+
+export function createXhtmlFixture(text: string): string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ko">
+<head><title>연간 행사</title></head>
+<body>
+<h2>독서의 달 행사</h2>
+<p>${text}</p>
+<ol>
+<li>작가와의 만남</li>
+<li>북 큐레이션 전시</li>
+</ol>
+</body>
+</html>
+`;
+}
+
+export function createEncodedHtmlFixture(text: string, encoding: string, meta = ""): Buffer {
+	return iconv.encode(`<html><head>${meta}</head><body><p>${text}</p></body></html>\n`, encoding, {
+		addBOM: encoding.startsWith("utf-16"),
+	});
+}
+
 function xml(value: string): string {
 	return value.replaceAll(/\t+/g, "").trim();
 }

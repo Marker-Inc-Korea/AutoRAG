@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, normalizePrivacyConfig, resolveConfig } from "../../src/cli/config.ts";
-import { configureSecretRedaction, secretRedactionEnabled } from "../../src/privacy/index.ts";
+import {
+	configureSecretRedaction,
+	piiRedactionEnabled,
+	resolvedPiiMode,
+	secretRedactionEnabled,
+} from "../../src/privacy/index.ts";
 
 let root: string;
 
@@ -62,6 +67,25 @@ describe("privacy config", () => {
 			/privacy.redactSecrets is not a recognized field/,
 		);
 		expect(() => resolveFrom({ privacy: { redactMcp: 1 } })).toThrow(ConfigError);
+		expect(() => normalizePrivacyConfig({ piiMode: "strict" })).toThrow(/privacy.piiMode must be one of/);
+		expect(() => normalizePrivacyConfig({ piiMode: true })).toThrow(/privacy.piiMode must be one of/);
 		expect(normalizePrivacyConfig({})).toEqual({});
+	});
+
+	it("validates and applies three-tier privacy.piiMode from config", () => {
+		const all = resolveFrom({ privacy: { piiMode: "all" } });
+		expect(all.privacy).toEqual({ piiMode: "all" });
+		expect(resolvedPiiMode({})).toBe("all");
+		expect(piiRedactionEnabled({}, "local")).toBe(true);
+		expect(piiRedactionEnabled({}, "remote")).toBe(true);
+
+		const off = resolveFrom({ privacy: { piiMode: "off" } });
+		expect(off.privacy).toEqual({ piiMode: "off" });
+		expect(piiRedactionEnabled({}, "remote")).toBe(false);
+
+		resolveFrom({});
+		expect(resolvedPiiMode({})).toBe("remote");
+		expect(piiRedactionEnabled({}, "local")).toBe(false);
+		expect(piiRedactionEnabled({}, "remote")).toBe(true);
 	});
 });

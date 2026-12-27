@@ -153,4 +153,15 @@ describe("standalone audio and video files", () => {
 		linkOrCopyFileAtomically(source, target, linkSync);
 		expect(statSync(target).ino).toBe(statSync(source).ino);
 	});
+
+	it("hardlinks parsed text mirrors into the MinSync workspace when on the same filesystem", async () => {
+		const root = makeTempDir("autorag-text-hardlink-");
+		const docs = join(root, "docs");
+		mkdirSync(docs, { recursive: true });
+		writeFileSync(join(docs, "note.txt"), "hello world\n");
+		await syncParsedMirrors({ root, searchPaths: [docs] });
+		const staged = syncMinSyncWorkspace(root);
+		const entry = staged.entries.find((item) => item.virtualPath === "/docs/note.txt")!;
+		expect(statSync(entry.minSyncPath).ino).toBe(statSync(entry.parsedOutputPath).ino);
+	});
 });

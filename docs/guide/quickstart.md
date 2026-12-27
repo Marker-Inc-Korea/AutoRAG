@@ -34,14 +34,14 @@ autorag lite init --search-paths "$QA_ROOT/autorag-demo" --workspace "$QA_ROOT/w
 
 `lite init` writes the model-free config and exits 0. Add `--force` (with an explicit `--config`/`AUTORAG_CONFIG`) to replace an existing config.
 
-### Build the indexes
+### Build the indexes (or start right away)
 
 ```bash
-autorag refresh --json      # parses sources, then syncs MinSync, datasources, and name search
-autorag status --json       # freshness and per-component health (model-free, path-opaque)
+autorag refresh --background-upgrade --json  # parses sources and builds fast Stage-1 BM25, upgrading ML in background
+autorag status --json                        # freshness and per-component health (model-free, path-opaque)
 ```
 
-`autorag refresh` is model-free and exits 0 on success. A never-refreshed workspace still answers, but with no MinSync evidence. `autorag status` reports `stale`, `state`, `diagnostics`, and per-component state for `minsync` and `datasources`.
+`autorag refresh` is model-free and exits 0 on success. Even before indexing finishes, `autorag tui`, `autorag search`, and MCP `autorag.search.files` / `autorag.grep` / `autorag.read` already work immediately using OS-native file-name fallback, dual-surface plain-text grep, and on-demand binary document parsing; completing `autorag refresh` unlocks fast BM25 / SPLADE / dense hybrid retrieval (`autorag lite retrieve` and MCP `autorag.search`). `autorag status` reports `stale`, `state`, `diagnostics`, and per-component state for `minsync` and `datasources`.
 
 ### Retrieve
 

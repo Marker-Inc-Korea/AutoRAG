@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, join, matchesGlob, resolve } from "node:path";
 import { resolveAutoRAGHome, resolveUserHome } from "../config/home.ts";
 import { writeFileAtomic } from "../mirror/atomic-write.ts";
 import { getAutomationProfile, listAutomationProfiles } from "../profiles/automation-profiles.ts";
-import { isInProgressDownloadOrTempFile } from "./temp-file-filter.ts";
+import { hasTempOrHiddenRelativeSegment, relativePathInsideRoot } from "./temp-file-filter.ts";
 
 export {
 	type FilterSafeAutomationEventsOptions,
@@ -24,6 +24,7 @@ export interface AutomationEvent {
 
 export interface AutomationAgentRetrieval {
 	readonly searchAll: boolean;
+	readonly lightfind?: boolean;
 	readonly datasources: readonly string[];
 }
 
@@ -133,7 +134,7 @@ function parsePositiveInt(value: unknown, field: string, fallback: number): numb
 }
 
 const AGENT_KEYS: Readonly<Record<string, true>> = { profile: true, task: true, retrieval: true };
-const RETRIEVAL_KEYS: Readonly<Record<string, true>> = { searchAll: true, datasources: true };
+const RETRIEVAL_KEYS: Readonly<Record<string, true>> = { searchAll: true, lightfind: true, datasources: true };
 
 function parseAgent(value: unknown, id: string): AutomationAgent {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -155,6 +156,7 @@ function parseAgent(value: unknown, id: string): AutomationAgent {
 		throw new AutomationConfigError(`Automation "${id}.agent.task" must be a non-empty string`);
 	}
 	let searchAll = false;
+	let lightfind: boolean | undefined;
 	let datasources: string[] = [];
 	if (record.retrieval !== undefined) {
 		const retrieval = record.retrieval;
@@ -171,11 +173,25 @@ function parseAgent(value: unknown, id: string): AutomationAgent {
 			throw new AutomationConfigError(`Automation "${id}.agent.retrieval.searchAll" must be a boolean`);
 		}
 		searchAll = fields.searchAll === true;
+		if (fields.lightfind !== undefined && typeof fields.lightfind !== "boolean") {
+			throw new AutomationConfigError(`Automation "${id}.agent.retrieval.lightfind" must be a boolean`);
+		}
+		if (fields.lightfind !== undefined) {
+			lightfind = fields.lightfind;
+		}
 		if (fields.datasources !== undefined) {
 			datasources = requireStringArray(fields.datasources, `${id}.agent.retrieval.datasources`, false);
 		}
 	}
-	return { profile: record.profile, task: record.task.trim(), retrieval: { searchAll, datasources } };
+	return {
+		profile: record.profile,
+		task: record.task.trim(),
+		retrieval: {
+			searchAll,
+			...(lightfind !== undefined ? { lightfind } : {}),
+			datasources,
+		},
+	};
 }
 
 export function parseAutomations(raw: unknown, env: NodeJS.ProcessEnv = process.env): Automation[] {
@@ -328,22 +344,10 @@ function globMatches(relPosix: string, pattern: string): boolean {
 	return false;
 }
 
-function canonicalizePath(target: string): string {
-	const resolved = resolve(target);
-	try {
-		return realpathSync(resolved);
-	} catch {
-		const parent = dirname(resolved);
-		if (parent === resolved) return resolved;
-		return join(canonicalizePath(parent), basename(resolved));
-	}
-}
-
 export function matchesAutomationPath(automation: Automation, watchedRoot: string, filePath: string): boolean {
-	const rel = relative(canonicalizePath(watchedRoot), canonicalizePath(filePath));
-	if (rel.length === 0 || rel === "." || rel.startsWith("..") || isAbsolute(rel)) return false;
-	if (isInProgressDownloadOrTempFile(filePath, watchedRoot)) return false;
-	const relPosix = rel.replaceAll("\\", "/");
+	const relPosix = relativePathInsideRoot(watchedRoot, filePath);
+	if (relPosix === null) return false;
+	if (hasTempOrHiddenRelativeSegment(relPosix)) return false;
 
 	for (const pattern of DEFAULT_EXCLUDES) {
 		if (globMatches(relPosix, pattern)) return false;

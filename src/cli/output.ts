@@ -1,6 +1,6 @@
 import type { AutoRAGRefreshResult, AutoRAGRefreshStatus } from "../agent/agent.ts";
-import type { Revision } from "../agent/answer-revision.ts";
-import { DecisionModelUnavailableError } from "../agent/decision-model-check.ts";
+import { DecisionModelUnavailableError } from "../agent/decision-model-error.ts";
+import type { EvidenceBoardSnapshot } from "../agent/evidence-board.ts";
 import type { SearchDocumentsResponse } from "../agent/search-documents.ts";
 import type { MemorySchema } from "../memory/memory.ts";
 import { describeLocation } from "../retrieval/chunk-location.ts";
@@ -12,6 +12,8 @@ export interface RenderOptions {
 	debug?: boolean;
 	hint?: SearchHealthHint;
 }
+
+export interface SearchRenderOptions extends RenderOptions {}
 
 function diagnosticProjection(d: {
 	readonly code: string;
@@ -85,6 +87,9 @@ function refreshEnvelope(result: AutoRAGRefreshResult) {
 		}));
 	}
 	if (result.lightfind !== undefined) envelope.lightfind = result.lightfind;
+	if (result.tier !== undefined) envelope.tier = result.tier;
+	if (result.staged !== undefined) envelope.staged = result.staged;
+	if (result.pendingUpgradeTier !== undefined) envelope.pendingUpgradeTier = result.pendingUpgradeTier;
 	return envelope;
 }
 
@@ -98,6 +103,9 @@ function renderRefreshHuman(result: AutoRAGRefreshResult, debug: boolean): strin
 	);
 	if (result.minsync !== undefined) {
 		const parts = [`ok=${result.minsync.ok}`, `synced=${result.minsync.synced}`];
+		if (result.tier !== undefined) parts.push(`tier=${result.tier}`);
+		if (result.staged === true) parts.push("staged=true");
+		if (result.pendingUpgradeTier !== undefined) parts.push(`pendingUpgrade=${result.pendingUpgradeTier}`);
 		if (result.minsync.filesSkippedCount !== undefined) parts.push(`skipped=${result.minsync.filesSkippedCount}`);
 		if (result.minsync.reason !== undefined) {
 			parts.push(`reason=${result.minsync.reason}`);
@@ -121,9 +129,11 @@ function renderRefreshHuman(result: AutoRAGRefreshResult, debug: boolean): strin
 	const visibleDiagnostics =
 		debug || !ok
 			? (result.diagnostics ?? [])
-			: (result.diagnostics ?? []).filter((d) => d.code === "duplicate-scan-failed");
+			: (result.diagnostics ?? []).filter((d) => d.code === "duplicate-scan-failed" || d.code === "needs-ocr");
 	for (const d of visibleDiagnostics) {
-		lines.push(`  diagnostic: [${d.severity}] ${d.code}: ${d.message}`);
+		lines.push(
+			`  diagnostic: [${d.severity}] ${d.code}: ${d.message}${d.source === undefined ? "" : ` source=${d.source}`}`,
+		);
 	}
 	return lines.join("\n");
 }
@@ -169,7 +179,9 @@ function renderStatusHuman(status: AutoRAGRefreshStatus, debug: boolean): string
 	if (status.lastError) lines.push(`  lastError: ${status.lastError}`);
 	if (debug || status.diagnostics.length > 0) {
 		for (const d of status.diagnostics) {
-			lines.push(`  diagnostic: [${d.severity}] ${d.code}: ${d.message}`);
+			lines.push(
+				`  diagnostic: [${d.severity}] ${d.code}: ${d.message}${d.source === undefined ? "" : ` source=${d.source}`}`,
+			);
 		}
 	}
 	return lines.join("\n");
@@ -288,29 +300,23 @@ function renderSearchHuman(resp: SearchDocumentsResponse, debug: boolean): strin
 	return lines.join("\n");
 }
 
-export function renderSearch(resp: SearchDocumentsResponse, opts: RenderOptions): string {
+export function renderSearch(resp: SearchDocumentsResponse, opts: SearchRenderOptions): string {
 	if (opts.json) {
 		return JSON.stringify(searchEnvelope(resp, opts.debug ?? false), null, 2);
 	}
 	return renderSearchHuman(resp, opts.debug ?? false);
 }
 
-export function renderPreliminary(resp: SearchDocumentsResponse, opts: RenderOptions): string {
+export function renderEvidenceBoard(board: EvidenceBoardSnapshot, opts: RenderOptions): string | undefined {
 	if (opts.json) {
-		return JSON.stringify({ type: "preliminary", response: searchEnvelope(resp, opts.debug ?? false) }, null, 2);
+		return JSON.stringify({ type: "evidence-board", board });
 	}
-	return `fast answer (still verifying):\n${renderSearchHuman(resp, opts.debug ?? false)}`;
-}
-
-export function renderRevision(revision: Revision, opts: RenderOptions): string {
-	if (opts.json) return JSON.stringify({ type: "revision", revision }, null, 2);
-	const subject = revision.claimId === undefined ? "" : ` ${revision.claimId}`;
-	if (revision.op === "confirm") return `Checked${subject} — ${revision.reason}`;
-	const headline = { replace: "Corrected", retract: "Retracted", add: "Added" }[revision.op];
-	const lines = [`${headline}${subject} — ${revision.reason}`];
-	if (revision.original !== undefined) lines.push(...revision.original.split("\n").map((line) => `− ${line}`));
-	if (revision.replacement !== undefined) lines.push(...revision.replacement.split("\n").map((line) => `+ ${line}`));
-	return lines.join("\n");
+	if (board.stage !== "reranking" || board.candidates.length === 0) return undefined;
+	const top = board.candidates
+		.slice(0, 4)
+		.map((candidate) => `#${candidate.rank} ${candidate.title}`)
+		.join(" · ");
+	return `candidates (${board.totalScanned}): ${top}`;
 }
 
 function renderMemoryHuman(schema: MemorySchema, debug: boolean): string {

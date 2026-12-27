@@ -25,6 +25,15 @@ export {
 } from "./connector-skill.ts";
 export { mapDatasourceDiagnostic, mapDatasourceDiagnostics } from "./diagnostics.ts";
 export { type CronParseResult, isDue, parseCronExpr } from "./polling.ts";
+export {
+	extractPreviewChunkId,
+	formatPlatformLabel,
+	openReadOnlySqlite,
+	previewCrawlerArchive,
+	previewMailcrawlArchive,
+	previewWombatArchive,
+	withReadOnlySqlite,
+} from "./preview.ts";
 export { DatasourceSkillRegistry, type RegisteredDatasourceSkill } from "./registry.ts";
 export {
 	buildDatasourceChunkSource,
@@ -39,6 +48,33 @@ export {
 	normalizeVirtualPath,
 	type ResultsByMethod,
 } from "./scope.ts";
+export {
+	BOOKMARKS_SKILL_DEFINITION,
+	type BookmarkBrowser,
+	type BookmarksAccessPolicy,
+	BookmarksConnector,
+	type BookmarksConnectorOptions,
+	BookmarksLexicalMethod,
+	BookmarksSkill,
+	type BookmarksSkillOptions,
+	bookmarkScopeCanMatchInstance,
+	type DiscoverBookmarkFilesOptions,
+	type DiscoverBookmarkFilesResult,
+	type DiscoveredBookmarkFile,
+	defaultBookmarkStoreCandidates,
+	discoverBookmarkFiles,
+	isSensitiveBookmarkQueryParam,
+	matchesRawBookmarkHierarchy,
+	normalizeBookmarkScope,
+	type ParsedBookmarkScope,
+	parseBookmarkScope,
+	parseChromiumTimestampMs,
+	resolveDefaultBrowserRoots,
+	type SanitizedBookmarkUrl,
+	SUPPORTED_BOOKMARK_BROWSERS,
+	sanitizeBookmarkTitle,
+	sanitizeBookmarkUrl,
+} from "./skills/bookmarks/index.ts";
 export {
 	DEFAULT_DISCRAWL_EMBEDDING_MODEL,
 	DEFAULT_DISCRAWL_MODE,
@@ -155,8 +191,16 @@ export {
 } from "./skills/telecrawl/index.ts";
 export { WacrawlClient, type WacrawlOptions, WacrawlSkill, type WacrawlSkillOptions } from "./skills/wacrawl/index.ts";
 export {
+	defaultWombatAgentCandidatePaths,
+	detectLocalWombatAgents,
+	normalizeWombatAgentId,
+	validateWombatAgents,
+	WOMBAT_AGENT_SPECS,
+	WOMBAT_AGENTS,
 	WOMBAT_MODES,
+	type WombatAgentSpec,
 	WombatClient,
+	type WombatDetectedAgent,
 	type WombatFailure,
 	type WombatFailureReason,
 	WombatMethod,
@@ -167,6 +211,7 @@ export {
 	WombatSkill,
 	type WombatSkillOptions,
 	type WombatSyncResult,
+	wombatMirrorDir,
 } from "./skills/wombat/index.ts";
 export type {
 	DatasourceDiagnostic,
@@ -176,6 +221,11 @@ export type {
 	DatasourceIndexOptions,
 	DatasourceIndexResult,
 	DatasourceInstance,
+	DatasourcePreview,
+	DatasourcePreviewAttachment,
+	DatasourcePreviewMessage,
+	DatasourcePreviewMessageRole,
+	DatasourcePreviewOptions,
 	DatasourceSkill,
 	DatasourceSkillDescriptor,
 	DatasourceSkillManifest,

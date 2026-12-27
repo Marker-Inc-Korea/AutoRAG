@@ -1,7 +1,7 @@
 import { normalizeSessionEvidenceRef, type RetrievalMemory, type SessionEvidenceRef } from "../memory/memory.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
-import type { Revision } from "./answer-revision.ts";
 import { assertResultsMappingOneToOne, formatCitationList, stripUnresolvedCitations } from "./citations.ts";
+import type { EvidenceBoardCandidate, EvidenceBoardSnapshot, ReadingFocusUpdate } from "./evidence-board.ts";
 import type { ImageGenerationProgressEvent } from "./image-generation-tool.ts";
 import type { AutoRAGMappingEntry, AutoRAGResultsDetails } from "./results.ts";
 
@@ -20,6 +20,7 @@ export type SearchDocumentDiagnosticCode =
 	| "no-verified-results"
 	| "unknown-warning"
 	| "caller-tool-dropped"
+	| "local-index-not-ready"
 	| "minsync-staging-excluded"
 	| "minsync-staging-failed"
 	| "minsync-file-skipped"
@@ -38,6 +39,7 @@ export type SearchDocumentDiagnosticCode =
 	| "parser-warning"
 	| "duplicate-excluded"
 	| "duplicate-scan-failed"
+	| "needs-ocr"
 	| "unsupported-file"
 	| "stale-index"
 	| "deleted-mirror"
@@ -142,6 +144,7 @@ export interface SearchDocumentRetrievalTraceResult {
 	readonly source?: string;
 	readonly excerpt: string;
 	readonly score?: number;
+	readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -175,19 +178,75 @@ export interface SearchDocumentsResponse {
 	 * fallback path (missing final emit); absent or empty otherwise.
 	 */
 	readonly retrievalTrace?: readonly SearchDocumentRetrievalTraceEntry[];
+	readonly boardSummary?: readonly EvidenceBoardCandidate[];
 }
 
-/** Cap and shape retrieval results for the run trace (additive tool details). */
+const TRACE_METADATA_KEYS = [
+	"method",
+	"datasourceId",
+	"instanceId",
+	"title",
+	"subject",
+	"from",
+	"channelId",
+	"channelName",
+	"guildId",
+	"guildName",
+	"chatId",
+	"chatName",
+	"threadId",
+	"messageId",
+	"sessionId",
+	"sessionKey",
+	"agent",
+	"docId",
+	"pageId",
+	"file",
+	"hierarchy",
+	"url",
+	"path",
+	"publishedAt",
+	"sourceMtimeMs",
+	"date",
+	"startedAt",
+	"timestamp",
+	"pageStart",
+	"pageEnd",
+	"lineNumber",
+	"startSec",
+	"section",
+] as const;
+
+function pickTraceMetadata(
+	metadata: Record<string, unknown> | undefined,
+): Readonly<Record<string, unknown>> | undefined {
+	if (metadata === undefined) return undefined;
+	const picked: Record<string, unknown> = {};
+	let hasAny = false;
+	for (const key of TRACE_METADATA_KEYS) {
+		const value = metadata[key];
+		if (typeof value === "string" || typeof value === "number") {
+			picked[key] = value;
+			hasAny = true;
+		}
+	}
+	return hasAny ? picked : undefined;
+}
+
 export function toRetrievalTraceResults(
 	results: readonly RetrievalResult[],
 	limit = 5,
 	excerptChars = 300,
 ): readonly SearchDocumentRetrievalTraceResult[] {
-	return results.slice(0, limit).map((result) => ({
-		source: result.source,
-		excerpt: result.content.replace(/\s+/gu, " ").slice(0, excerptChars),
-		score: result.score,
-	}));
+	return results.slice(0, limit).map((result) => {
+		const metadata = pickTraceMetadata(result.metadata);
+		return {
+			source: result.source,
+			excerpt: result.content.replace(/\s+/gu, " ").slice(0, excerptChars),
+			score: result.score,
+			...(metadata !== undefined ? { metadata } : {}),
+		};
+	});
 }
 
 export type SearchDocumentsStreamEvent =
@@ -202,23 +261,14 @@ export type SearchDocumentsStreamEvent =
 			readonly event: ImageGenerationProgressEvent;
 	  }
 	| {
-			/**
-			 * Immediate first answer from the minimal-thinking fast phase. Always
-			 * yielded before `complete` when the two-phase flow produced one; the
-			 * `complete` event's response remains the verified final answer.
-			 */
-			readonly type: "preliminary";
-			readonly response: SearchDocumentsResponse;
+			readonly type: "evidence-board";
+			readonly sessionId: string;
+			readonly board: EvidenceBoardSnapshot;
 	  }
 	| {
-			/**
-			 * The verification phase corrected the preliminary answer the caller already holds. Yielded once per
-			 * correction, after `preliminary` and before `complete`. `revision.original` is the claim as the
-			 * caller read it in the preliminary answer; citations use the `[n]` numbers of `response.results`.
-			 * The `complete` event's answer is the preliminary answer with every revision applied.
-			 */
-			readonly type: "revision";
-			readonly revision: Revision;
+			readonly type: "reading-focus";
+			readonly sessionId: string;
+			readonly focus: ReadingFocusUpdate;
 	  }
 	| {
 			readonly type: "complete";
@@ -284,29 +334,6 @@ function toSearchResults(
 	}));
 }
 
-/**
- * Build the preliminary (fast-phase) search response. Unlike
- * {@link recordStructuredResultsSession} this NEVER touches memory — the final
- * response owns that.
- */
-export function createPreliminarySearchDocumentsResponse(
-	sessionId: string,
-	query: string,
-	details: AutoRAGResultsDetails,
-	diagnostics: readonly SearchDocumentDiagnostic[] = [],
-): SearchDocumentsResponse {
-	const sourceByNumber = new Map(details.mapping.map((entry) => [entry.number, entry.source]));
-	return {
-		sessionId,
-		query,
-		results: toSearchResults(details, sourceByNumber),
-		answer: details.answer,
-		searched: details.results.length,
-		warnings: [],
-		diagnostics: [...diagnostics],
-	};
-}
-
 export function createEmptySearchDocumentsResponse(
 	sessionId: string,
 	query: string,
@@ -366,8 +393,8 @@ export function recordStructuredResultsSession(
 	memory: RetrievalMemory,
 	componentDiagnostics: readonly SearchDocumentDiagnostic[] = [],
 	options: {
-		/** Skip the retrieval-memory write. */
 		readonly isolateMemory?: boolean;
+		readonly deferSave?: boolean;
 	} = {},
 ): SearchDocumentsResponse {
 	assertResultsMappingOneToOne("results", details.results, details.mapping);
@@ -389,7 +416,7 @@ export function recordStructuredResultsSession(
 	}
 	if (!options.isolateMemory) {
 		memory.recordCuratedResultsSession({ sessionId, query, results: memoryResults });
-		memory.save();
+		if (options.deferSave !== true) memory.save();
 	}
 
 	const results = toSearchResults(

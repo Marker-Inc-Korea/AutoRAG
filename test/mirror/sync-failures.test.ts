@@ -306,6 +306,31 @@ describe("source read failures", () => {
 			},
 		]);
 	});
+
+	it("preserves an existing parsed mirror on transient source-read-failed (e.g. iCloud EDEADLK) and retries next refresh", async () => {
+		writeCorpus();
+		await sync();
+		const priorEntry = loadMirrorIndex(root).entries["/docs/b.txt"];
+		expect(priorEntry).toBeDefined();
+
+		fsMock.readFileHook = (path) => {
+			if (String(path).endsWith("b.txt")) throw errno("EDEADLK");
+		};
+		const failed = await sync({ force: true });
+		expect(failed.deleted).toBe(0);
+		expect(
+			failed.diagnostics.filter((d) => d.code === "source-read-failed" && d.source === "/docs/b.txt"),
+		).toHaveLength(1);
+		const preserved = loadMirrorIndex(root).entries["/docs/b.txt"];
+		expect(preserved).toBeDefined();
+		expect(preserved?.outputPath).toBe(priorEntry?.outputPath);
+
+		fsMock.readFileHook = undefined;
+		writeFileSync(join(source, "b.txt"), "Bravo recovered\n");
+		const recovered = await sync();
+		expect(recovered.diagnostics).toEqual([]);
+		expect(loadMirrorIndex(root).entries["/docs/b.txt"]).toBeDefined();
+	});
 });
 
 describe("mirror write failures", () => {

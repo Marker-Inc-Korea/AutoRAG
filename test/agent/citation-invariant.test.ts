@@ -72,28 +72,22 @@ const unit = (number: number) => ({
 
 describe("answer citations resolve to results (#1788)", () => {
 	it("derives results from cited evidence so every remaining number resolves", async () => {
-		// The model cites a real file it read plus ids no tool returned; the
-		// derivation keeps [1] and drops the rest, so no [n] is left dangling.
 		const model = fauxModel(
 			fauxAssistantMessage(
 				`- fromis_9 has five members [file:${join(docs, "fromis.txt")}] and also [e99] and [7].`,
 				{ stopReason: "stop" },
 			),
-			fauxAssistantMessage(`- verified: five members [file:${join(docs, "fromis.txt")}].`, { stopReason: "stop" }),
 		);
 		const agent = new AutoRAGAgent(agentOptions(model));
 		const events: SearchDocumentsStreamEvent[] = [];
 		for await (const event of agent.searchDocumentsStream("프로미스 나인 총 몇명이지.")) events.push(event);
 
-		const preliminary = events.find((event) => event.type === "preliminary");
 		const complete = events.find((event) => event.type === "complete");
-		if (preliminary?.type !== "preliminary" || complete?.type !== "complete") throw new Error("missing events");
-		for (const response of [preliminary.response, complete.response]) {
-			expectCitationsResolve(response);
-			expect(response.diagnostics).toContainEqual(
-				expect.objectContaining({ code: "citation-without-result", severity: "warning" }),
-			);
-		}
+		if (complete?.type !== "complete") throw new Error("missing complete event");
+		expectCitationsResolve(complete.response);
+		expect(complete.response.diagnostics).toContainEqual(
+			expect.objectContaining({ code: "citation-without-result", severity: "warning" }),
+		);
 		expect(complete.response.results.map((result) => result.number)).toEqual([1]);
 		expect(complete.response.answer).not.toContain("[e99]");
 		expect(complete.response.answer).not.toContain("[7]");

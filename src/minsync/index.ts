@@ -128,6 +128,8 @@ export type {
 } from "./types.ts";
 export {
 	buildMinSyncPathMap,
+	buildMinSyncPathMapAsync,
+	invalidateMinSyncPathMapCache,
 	type MinSyncWorkspaceEntry,
 	type MinSyncWorkspaceSyncResult,
 	syncMinSyncWorkspace,

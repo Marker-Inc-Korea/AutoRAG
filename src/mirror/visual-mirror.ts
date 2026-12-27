@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { cpus, totalmem } from "node:os";
 import {
 	createDefaultPageRenderer,
 	DEFAULT_VISUAL_MAX_PAGES_PER_FILE,
@@ -26,6 +27,33 @@ export const DEFAULT_VISUAL_PAGE_CONCURRENCY = 8;
 export const DEFAULT_VISUAL_GATE_CONCURRENCY = 12;
 export const DEFAULT_VISUAL_OCR_CONCURRENCY = 2;
 export const DEFAULT_VISUAL_FILE_CONCURRENCY = 3;
+
+const GIB = 1024 ** 3;
+
+export interface VisualMirrorConcurrencyDefaults {
+	readonly page: number;
+	readonly gate: number;
+	readonly ocr: number;
+	readonly file: number;
+}
+
+export function resolveVisualMirrorConcurrencyDefaults(
+	totalMemoryBytes: number = totalmem(),
+	cpuCount: number = cpus().length,
+): VisualMirrorConcurrencyDefaults {
+	if (totalMemoryBytes <= 8 * GIB || cpuCount <= 4) {
+		return { page: 2, gate: 3, ocr: 1, file: 1 };
+	}
+	if (totalMemoryBytes <= 16 * GIB || cpuCount < 8) {
+		return { page: 4, gate: 6, ocr: 1, file: 2 };
+	}
+	return {
+		page: DEFAULT_VISUAL_PAGE_CONCURRENCY,
+		gate: DEFAULT_VISUAL_GATE_CONCURRENCY,
+		ocr: DEFAULT_VISUAL_OCR_CONCURRENCY,
+		file: DEFAULT_VISUAL_FILE_CONCURRENCY,
+	};
+}
 
 export class AsyncSemaphore {
 	private active = 0;
@@ -59,17 +87,16 @@ export interface VisualMirrorSharedLimiters {
 }
 
 export function createVisualMirrorSharedLimiters(options: VisualMirrorSyncOptions): VisualMirrorSharedLimiters {
-	const vlmConcurrency = Math.max(1, Math.floor(options.concurrency ?? DEFAULT_VISUAL_PAGE_CONCURRENCY));
+	const defaults = resolveVisualMirrorConcurrencyDefaults();
+	const vlmConcurrency = Math.max(1, Math.floor(options.concurrency ?? defaults.page));
 	const gateConcurrency = Math.max(
 		1,
 		Math.floor(
 			options.gateConcurrency ??
-				(options.concurrency !== undefined
-					? Math.max(vlmConcurrency, DEFAULT_VISUAL_GATE_CONCURRENCY)
-					: DEFAULT_VISUAL_GATE_CONCURRENCY),
+				(options.concurrency !== undefined ? Math.max(vlmConcurrency, defaults.gate) : defaults.gate),
 		),
 	);
-	const ocrConcurrency = Math.max(1, Math.floor(options.ocrConcurrency ?? DEFAULT_VISUAL_OCR_CONCURRENCY));
+	const ocrConcurrency = Math.max(1, Math.floor(options.ocrConcurrency ?? defaults.ocr));
 	return {
 		gate: new AsyncSemaphore(gateConcurrency),
 		vlm: new AsyncSemaphore(vlmConcurrency),

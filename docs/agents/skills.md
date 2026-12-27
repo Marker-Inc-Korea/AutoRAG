@@ -70,7 +70,7 @@ shell command.
 ### Skills in the npm package
 
 `package.json` `files` publishes `dist`, `skills`, `internal-skills`, `README.md`,
-`NOTICE`, `licenses`, and `vendor`.
+`NOTICE`, and `licenses`.
 
 - `skills/` holds the parent-agent skills above (`autorag`, `autorag-setup`,
   `autorag-lite-setup`, `autorag-doctor`).

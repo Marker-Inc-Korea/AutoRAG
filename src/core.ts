@@ -15,6 +15,7 @@ import {
 } from "./agent/search-documents.ts";
 import { buildAgentOptions, type CliConfig, type ResolveConfigInput, resolveConfig } from "./cli/config.ts";
 import type { ConvertAndRelateResult, FileeConvertRequest } from "./convert/index.ts";
+import type { DatasourcePreview, DatasourcePreviewOptions } from "./datasource/types.ts";
 import type { LightFindSearchRequest, LightFindSearchResult } from "./lightfind/index.ts";
 import type { MemorySchema } from "./memory/memory.ts";
 import { RetrievalMemory } from "./memory/memory.ts";
@@ -45,7 +46,10 @@ export class AutoRAGLite {
 
 	constructor(config: CliConfig) {
 		this.config = config;
-		const agentOptions: Omit<AutoRAGAgentOptions, "model"> = buildAgentOptions(config);
+		const agentOptions: Omit<AutoRAGAgentOptions, "model"> = {
+			...buildAgentOptions(config),
+			hostContext: { surface: "sdk" },
+		};
 		this.agent = new AutoRAGAgent(agentOptions);
 		this.retrievalEngine = this.agent.getRetrievalEngine();
 		this.memory = new RetrievalMemory({ storagePath: config.memoryPath });
@@ -93,6 +97,10 @@ export class AutoRAGLite {
 
 	listDatasources(): DatasourceCatalogEntry[] {
 		return this.agent.listDatasources();
+	}
+
+	previewDatasource(source: string, options?: DatasourcePreviewOptions): Promise<DatasourcePreview | null> {
+		return this.agent.previewDatasource(source, options);
 	}
 
 	searchSelected(
@@ -200,20 +208,34 @@ export type {
 } from "./cli/config.ts";
 export {
 	AUTORAG_HOME_ENV,
+	AUTORAG_HOME_POINTER_FILENAME,
+	autoRAGHomePointerPath,
 	buildAgentOptions,
 	ConfigError,
 	DEFAULT_CONFIG_FILENAME,
+	defaultAutoRAGHome,
 	LEGACY_CONFIG_FILENAME,
 	normalizeEmbedder,
 	normalizeIndexingConfig,
 	normalizeLegacyConfigPaths,
+	readAutoRAGHomePointer,
 	readRawConfigObject,
 	resolveAgentModel,
 	resolveAgentModelDetailed,
+	resolveAutoRAGHome,
 	resolveConfig,
 	resolveConfigPath,
 	resolveConfigReadOnly,
 	resolveModel,
+	rewriteRelocatedConfigPaths,
+	writeAutoRAGHomePointer,
 	writeConfigObject,
 	writeDefaultConfig,
 } from "./cli/config.ts";
+export type {
+	DatasourcePreview,
+	DatasourcePreviewAttachment,
+	DatasourcePreviewMessage,
+	DatasourcePreviewMessageRole,
+	DatasourcePreviewOptions,
+} from "./datasource/types.ts";

@@ -1,5 +1,4 @@
 import type { AddressObject } from "mailparser";
-import { simpleParser } from "mailparser";
 import { ParseError } from "./errors.ts";
 import { normalizeMarkdown } from "./text.ts";
 import { type ParseInput, type ParseOutput, Parser } from "./types.ts";
@@ -10,6 +9,7 @@ export class EmlParser extends Parser {
 
 	async parse(input: ParseInput): Promise<ParseOutput> {
 		try {
+			const { simpleParser } = await import("mailparser");
 			const parsed = await simpleParser(Buffer.from(input.bytes));
 			const from = addressText(parsed.from);
 			const to = addressText(parsed.to);

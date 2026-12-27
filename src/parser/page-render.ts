@@ -4,8 +4,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { promisify } from "node:util";
-import JSZip from "jszip";
-import { renderDocument as kordocRenderDocument } from "kordoc";
+import type JSZipTypes from "jszip";
 import { abortReason } from "../process/abort-reason.ts";
 import { embeddedImageParts } from "./office.ts";
 
@@ -247,6 +246,7 @@ async function renderHwpPages(
 					.sort((a, b) => a - b)
 					.slice(0, maxPages)
 			: `1-${maxPages}`;
+	const { renderDocument: kordocRenderDocument } = await import("kordoc");
 	const rendered = await kordocRenderDocument(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
 		format: "png",
 		pages: selectedPages,
@@ -269,14 +269,14 @@ async function renderHwpPages(
 	return pages.sort((a, b) => a.page - b.page);
 }
 
-function declaredSize(file: JSZip.JSZipObject): number {
+function declaredSize(file: JSZipTypes.JSZipObject): number {
 	const data: unknown = Reflect.get(file, "_data");
 	const size =
 		typeof data === "object" && data !== null ? (data as { uncompressedSize?: unknown }).uncompressedSize : undefined;
 	return typeof size === "number" ? size : 0;
 }
 
-async function readWithin(file: JSZip.JSZipObject, limit: number): Promise<Uint8Array | undefined> {
+async function readWithin(file: JSZipTypes.JSZipObject, limit: number): Promise<Uint8Array | undefined> {
 	if (declaredSize(file) > limit) return undefined;
 	const stream = file.nodeStream("nodebuffer");
 	return new Promise((resolve, reject) => {
@@ -301,6 +301,7 @@ async function extractEmbeddedImages(
 	extension: string,
 	maxImages: number,
 ): Promise<RenderedPage[]> {
+	const { default: JSZip } = await import("jszip");
 	const zip = await JSZip.loadAsync(input.bytes);
 	const pages = await embeddedImageParts(input.bytes, extension, Object.keys(zip.files));
 	const wantedPages =
