@@ -2,10 +2,7 @@ import { API_PATH, PROVIDER_ID as DAZZI_PROVIDER_ID, resolveBaseUrl } from "../c
 import { OPENROUTER_DEFAULT_BASE_URL, OPENROUTER_PROVIDER_ID } from "./openrouter-catalog.ts";
 
 export type ImageGenerationProtocol =
-	| "openai-images"
-	| "openrouter-images"
-	| "openai-codex-responses"
-	| "google-gemini-image";
+	"openai-images" | "openrouter-images" | "openai-codex-responses" | "google-gemini-image";
 
 export interface ImageModelEntry {
 	readonly provider: string;

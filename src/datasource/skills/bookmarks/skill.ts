@@ -61,8 +61,7 @@ interface BookmarksLexicalMethodOptions {
 const DEFAULT_TOP_K = 20;
 
 type SanitizedChunkResult =
-	| { readonly ok: false }
-	| { readonly ok: true; readonly chunk: StoredChunk; readonly changed: boolean };
+	{ readonly ok: false } | { readonly ok: true; readonly chunk: StoredChunk; readonly changed: boolean };
 
 interface SanitizedStoreSnapshot {
 	readonly hasLegacy: boolean;

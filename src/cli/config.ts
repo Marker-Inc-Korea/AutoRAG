@@ -2641,13 +2641,7 @@ export interface ResolvedAgentModel {
 }
 
 export type AgentModelResolutionSource =
-	| "config"
-	| "flags"
-	| "env"
-	| "local_runtime"
-	| "catalog"
-	| "configured_alias"
-	| "mixed";
+	"config" | "flags" | "env" | "local_runtime" | "catalog" | "configured_alias" | "mixed";
 
 export interface AgentModelAuth {
 	readonly present: boolean;
