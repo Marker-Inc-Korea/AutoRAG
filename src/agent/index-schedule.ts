@@ -15,8 +15,7 @@ export interface IndexSchedule {
 export type ScheduleDenyReason = "battery" | "outside-window" | "outside-day";
 
 export type ScheduleDecision =
-	| { readonly allowed: true }
-	| { readonly allowed: false; readonly reason: ScheduleDenyReason };
+	{ readonly allowed: true } | { readonly allowed: false; readonly reason: ScheduleDenyReason };
 
 const DAYS: readonly ScheduleDay[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const POWER_POLICIES: readonly PowerPolicy[] = ["any", "ac"];

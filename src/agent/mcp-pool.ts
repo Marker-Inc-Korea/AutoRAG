@@ -324,8 +324,7 @@ interface InflightRequest {
 }
 
 type InitializeOutcome =
-	| { readonly ok: true; readonly result: unknown }
-	| { readonly ok: false; readonly error: unknown };
+	{ readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly error: unknown };
 
 class PooledClientSession implements PiMcpTransport {
 	private readonly pool: SharedStdioMcpPool;

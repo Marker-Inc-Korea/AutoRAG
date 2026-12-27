@@ -4,8 +4,7 @@ const NOTE_TEXT_PATH = [2, 3, 2] as const;
 const ATTACHMENT_PLACEHOLDER = /￼/gu;
 
 export type NoteBodyResult =
-	| { readonly ok: true; readonly text: string }
-	| { readonly ok: false; readonly reason: "undecodable" | "no-text" };
+	{ readonly ok: true; readonly text: string } | { readonly ok: false; readonly reason: "undecodable" | "no-text" };
 
 export function decodeNoteBody(data: Uint8Array): NoteBodyResult {
 	let message: Uint8Array;

@@ -12,12 +12,7 @@ import { createParsedMirrorMapper } from "./parsed-mirror-tools.ts";
 export type EvidenceBoardStage = "discovering" | "reranking" | "verifying" | "analyzing" | "settled";
 
 export type EvidenceCandidateActivity =
-	| "matched"
-	| "reading"
-	| "comparing-versions"
-	| "verifying-numbers"
-	| "verified"
-	| "superseded";
+	"matched" | "reading" | "comparing-versions" | "verifying-numbers" | "verified" | "superseded";
 
 export type EvidenceVersionRelation = "latest" | "older" | "near-duplicate" | "exact-duplicate";
 

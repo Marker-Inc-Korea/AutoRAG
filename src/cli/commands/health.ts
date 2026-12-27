@@ -11,13 +11,7 @@ import { renderHealth } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
 export type HealthCategory =
-	| "config"
-	| "model_resolution"
-	| "auth_missing"
-	| "provider_unreachable"
-	| "completion_failed"
-	| "timeout"
-	| "ok";
+	"config" | "model_resolution" | "auth_missing" | "provider_unreachable" | "completion_failed" | "timeout" | "ok";
 
 export interface HealthCoverage {
 	modelProvider: boolean;

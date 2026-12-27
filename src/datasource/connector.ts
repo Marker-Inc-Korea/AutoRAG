@@ -2,14 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatasourceDiagnosticCode } from "./types.ts";
 
 export type ConnectorFailureReason =
-	| "not-configured"
-	| "auth"
-	| "permission"
-	| "rate-limited"
-	| "unavailable"
-	| "api-error"
-	| "invalid-data"
-	| "empty";
+	"not-configured" | "auth" | "permission" | "rate-limited" | "unavailable" | "api-error" | "invalid-data" | "empty";
 
 export interface ConnectorDocument {
 	readonly docId: string;

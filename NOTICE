@@ -24,7 +24,7 @@ License: MIT
 @earendil-works/pi-tui@1.7.0
 License: MIT
 
-@llblab/pi-telegram@0.60.1
+@llblab/pi-telegram@0.72.0
 License: MIT
 
 @modelcontextprotocol/server@2.4.0
@@ -36,13 +36,13 @@ License: MIT
 chardet@2.2.0
 License: MIT
 
-discord.js@14.27.0
+discord.js@14.29.0
 License: Apache-2.0
 
 fast-xml-parser@5.12.1
 License: MIT
 
-gpt-tokenizer@4.1.0
+gpt-tokenizer@4.1.2
 License: MIT
 
 iconv-lite@0.7.3
@@ -69,7 +69,7 @@ License: MIT
 pi-discord-remote@0.2.4
 License: MIT
 
-puppeteer-core@25.16.0
+puppeteer-core@26.3.0
 License: Apache-2.0
 
 slides-grab@1.5.2

@@ -32,12 +32,7 @@ export interface ParsedMirrorEntry {
 }
 
 export type ParsedMirrorSkipReason =
-	| "duplicate-excluded"
-	| "user-excluded"
-	| "parser-skipped"
-	| "parser-failed"
-	| "source-unreadable"
-	| "needs-ocr";
+	"duplicate-excluded" | "user-excluded" | "parser-skipped" | "parser-failed" | "source-unreadable" | "needs-ocr";
 
 export interface ParsedMirrorSkipEntry {
 	readonly virtualPath: string;
