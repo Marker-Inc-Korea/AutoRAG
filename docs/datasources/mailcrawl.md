@@ -9,8 +9,8 @@ This page shows how to connect Gmail, IMAP, Maildir, or static `.eml`/`.mbox` em
 
 ## Prerequisites
 
-- `@nomadamas/mailcrawl@0.3.0` or newer (Node.js 24+). Do not use 0.1.3 or earlier: a no-op sync followed by `index` fails with `text array must be non-empty`.
-- A Himalaya account configured separately, or `connector.source: "files"` with `connector.paths` to index static `.eml` files, `.mbox`/`.mbx` archives, Apple Mail bundles, or directories without Himalaya.
+- `@nomadamas/mailcrawl@0.3.7` or newer (Node.js 24+; `0.3.0+` minimum for `--source files` and shared `inl serve` embeddings, `0.3.7+` for Maildir, Betterbird Flatpak, eM Client, and Spark Desktop/Classic). Do not use 0.1.3 or earlier: a no-op sync followed by `index` fails with `text array must be non-empty`.
+- A Himalaya account configured separately, a local desktop client (`connector.source`: `"apple-mail"`, `"thunderbird"`, `"mailspring"`, `"em-client"`, `"spark"`, or `"auto"`), or `connector.source: "files"` with `connector.paths` to index static `.eml`/`.emlx` files, `.mbox`/`.mbx` archives, Maildir (`cur/` + `new/`) folders, or Apple Mail bundles without Himalaya.
 - Email search is the sole mail path; the former `mail-export` connector is retired.
 
 ## Connect
@@ -38,8 +38,8 @@ Refresh runs `mailcrawl sync`, then `mailcrawl index`.
 |---|---|
 | `binaryPath` | Explicit mailcrawl path; default is a bare `mailcrawl` lookup. |
 | `account` / `mailbox` | Himalaya account and mailbox; they also narrow retrieval results. |
-| `source` | `files` indexes `.eml`/`.mbox` on disk; otherwise Himalaya sync. |
-| `paths` | Paths used with `source: "files"`. |
+| `source` | `files` indexes `.eml`/`.emlx`/`.mbox`/Maildir on disk; `apple-mail`, `thunderbird` (incl. Maildir & Betterbird), `mailspring`, `em-client`, `spark`, or `auto` sync local desktop clients read-only; otherwise Himalaya IMAP sync. |
+| `paths` | Paths used with `source: "files"` or to override a local client data path. |
 | `dataDir` | Explicit mailcrawl data directory; set it only to move the native archive. |
 | `pageSize` / `concurrency` / `readTimeoutMs` | IMAP window size, parallel reads, and per-message read deadline. |
 | `includeCategories` / `excludeCategories` | Categories re-included or excluded from sync. |

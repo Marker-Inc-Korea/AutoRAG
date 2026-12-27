@@ -274,6 +274,35 @@ describe("progressive tiered indexing in AutoRAGAgent", () => {
 		expect(queriedModes).toEqual(["bm25"]);
 	});
 
+	it("reports the dense embedder model only when the built workspace uses the dense embedder", () => {
+		const minsyncDir = join(root, ".autorag", "minsync", ".minsync");
+		mkdirSync(minsyncDir, { recursive: true });
+		const method = new MinSyncVectorMethod({
+			root,
+			binaryPath: fakeMinSyncBin,
+			workspacePath: join(root, ".autorag", "minsync"),
+			autoInstall: false,
+			embedder: { id: "native:google/embeddinggemma-2" },
+			sparse: { id: "native:KURE-Sparse-nano" },
+			bm25: { enabled: true, language: "multilingual" },
+		});
+		expect(method.queryEmbedderModel()).toBe("google/embeddinggemma-2");
+
+		writeFileSync(
+			join(minsyncDir, "config.toml"),
+			'[embedder]\nid = "none"\n\n[sparse]\nid = "native:KURE-Sparse-nano"\n\n[bm25]\nenabled = true\nlanguage = "multilingual"\n',
+			"utf8",
+		);
+		expect(method.queryEmbedderModel()).toBeUndefined();
+
+		writeFileSync(
+			join(minsyncDir, "config.toml"),
+			'[embedder]\nid = "none"\n\n[sparse]\nid = "none"\n\n[bm25]\nenabled = true\nlanguage = "multilingual"\n',
+			"utf8",
+		);
+		expect(method.queryEmbedderModel()).toBeUndefined();
+	});
+
 	it("preserves Stage 1 bm25-only workspace when mode-switch preflight embedder check fails", async () => {
 		const wsDir = join(root, "minsync-preserve");
 		const dotDir = join(wsDir, ".minsync");

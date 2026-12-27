@@ -50,11 +50,13 @@ export interface RetrievalOptions {
 export interface RetrievalMethod {
 	describe(): RetrievalMethodDescriptor;
 	retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]>;
+	normalizeScope?(scope: string | undefined): string | undefined;
 }
 
 export type RetrievalDiagnosticCode =
 	| "retrieval-method-failed"
 	| "retrieval-source-missing"
+	| "local-index-not-ready"
 	| "rerank-failed"
 	| "time-window-untimed"
 	| "time-window-ceiling";

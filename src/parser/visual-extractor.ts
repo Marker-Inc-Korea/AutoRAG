@@ -2,9 +2,8 @@ import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { Api, AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
-import { parse as kordocParse } from "kordoc";
 import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
-import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import { redactTextForSurface } from "../privacy/index.ts";
 import { isStandaloneImagePath } from "./image-metadata.ts";
 import { BUILTIN_OCR_LANGUAGES, createTesseractOcrProvider, type OcrProvider } from "./ocr-engines.ts";
 import type { VisualImageMimeType } from "./page-render.ts";
@@ -150,7 +149,7 @@ function buildVlmUserText(input: VisualExtractInput): string {
 		].join("\n\n");
 	}
 	const rawBaseText = input.extractedText?.trim() ?? "";
-	const baseText = secretRedactionEnabled() ? redactSecrets(rawBaseText) : rawBaseText;
+	const baseText = redactTextForSurface(rawBaseText, "local");
 	const snippet =
 		baseText.length > MAX_CONTEXT_TEXT_CHARS
 			? `${baseText.slice(0, MAX_CONTEXT_TEXT_CHARS)}\n…(truncated)`
@@ -289,8 +288,9 @@ export interface OcrVisualPageExtractorOptions {
 
 function createKordocBuiltinOcrProvider(): OcrProvider {
 	return async (pageImage) => {
+		const { parse: kordocParse } = await import("kordoc");
 		const buf = Buffer.from(pageImage.buffer, pageImage.byteOffset, pageImage.byteLength);
-		const result = await kordocParse(buf, { ocr: true });
+		const result = await kordocParse(buf, { plain: true, images: false, ocr: true });
 		if (!result.success) {
 			throw new Error(result.error || "kordoc built-in PP-OCRv5 failed");
 		}

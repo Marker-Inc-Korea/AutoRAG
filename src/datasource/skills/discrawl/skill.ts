@@ -25,6 +25,7 @@ import {
 } from "./methods.ts";
 import { DiscrawlRankedMethod, type DiscrawlRankedMethodOptions } from "./ranked-method.ts";
 import { DiscrawlSidecar, type DiscrawlSidecarOptions, type DiscrawlStatusClient } from "./sidecar.ts";
+import { loadDiscordThreadParents } from "./threads.ts";
 import type {
 	DiscrawlDoctorResult,
 	DiscrawlEmbedResult,
@@ -169,7 +170,7 @@ export class DiscrawlSkill implements DatasourceSkill {
 		if (!doctor.ok) return this.fail(failureCode(doctor, "datasource-unavailable"), describe(doctor), diagnostics);
 		const modelWarning = this.englishOnlyModelDiagnostic(doctor.data.embeddingModel ?? this.embeddingModel);
 		if (modelWarning !== undefined) diagnostics.push(modelWarning);
-		if (!doctor.data.databaseOk) {
+		if (!doctor.data.databaseOk && !isDatabaseNotFound(doctor.data.metadata)) {
 			return this.fail("datasource-unavailable", "discrawl archive database is not ready", diagnostics);
 		}
 
@@ -242,6 +243,10 @@ export class DiscrawlSkill implements DatasourceSkill {
 				}),
 				nativeFts: fts,
 				semantic,
+				resolveThreadParents: async (signal) => {
+					const resolved = await sidecar.get(signal);
+					return resolved.readCrawler((db) => loadDiscordThreadParents(db, "crawler.")) ?? new Map();
+				},
 				...this.retrievalScope,
 			}),
 		];
@@ -467,6 +472,11 @@ export class DiscrawlSkill implements DatasourceSkill {
 			message,
 		};
 	}
+}
+
+function isDatabaseNotFound(metadata: Readonly<Record<string, unknown>> | undefined): boolean {
+	const value = metadata?.database;
+	return typeof value === "string" && value.trim().toLowerCase() === "not found";
 }
 
 function failureCode(failure: DiscrawlFailure, fallback: DatasourceDiagnosticCode): DatasourceDiagnosticCode {

@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { createWorker, type Worker } from "tesseract.js";
+import type { Worker } from "tesseract.js";
 import type { LanguageTag } from "../language.ts";
 
 const TESSERACT_LANGUAGES: Record<LanguageTag, string> = {
@@ -132,6 +132,7 @@ async function runTesseract(
 		if (tooSmall !== undefined) throw new Error(tooSmall);
 		const { cachePath } = recognition;
 		if (cachePath !== undefined) await mkdir(cachePath, { recursive: true });
+		const { createWorker } = await import("tesseract.js");
 		worker = await createWorker(recognition.language, undefined, {
 			...(cachePath === undefined ? {} : { cachePath }),
 			// createWorker.js rejects the job with this payload, then throws from the worker message

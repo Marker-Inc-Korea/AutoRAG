@@ -45,6 +45,33 @@ describe("environmentAddendum", () => {
 		});
 		expect(text).toMatch(/no shell/i);
 	});
+
+	it("reports powershell when Windows has PowerShell without bash", () => {
+		const text = environmentAddendum({
+			cwd: "C:\\Users\\demo\\Downloads",
+			platform: "win32",
+			arch: "x64",
+			release: "10.0.26100",
+			shell: undefined,
+			powershell: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+		});
+		expect(text).toContain("powershell");
+		expect(text).toContain("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+		expect(text).not.toMatch(/no shell could be found/i);
+	});
+
+	it("reports both powershell and bash when both are available on Windows", () => {
+		const text = environmentAddendum({
+			cwd: "C:\\work",
+			platform: "win32",
+			arch: "x64",
+			release: "10.0.26100",
+			shell: "C:\\Program Files\\Git\\bin\\bash.exe",
+			powershell: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+		});
+		expect(text).toContain("C:\\Program Files\\PowerShell\\7\\pwsh.exe");
+		expect(text).toContain("C:\\Program Files\\Git\\bin\\bash.exe");
+	});
 });
 
 describe("runtimeContextAddendum", () => {

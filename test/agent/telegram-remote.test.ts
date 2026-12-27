@@ -8,11 +8,7 @@ import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { MockBackend } from "jev-use";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
-import {
-	DECOMPOSE_QUESTION_ID,
-	FOLLOW_UP_QUESTION_ID,
-	QUERY_ROUTE_QUESTION_ID,
-} from "../../src/agent/query-routing.ts";
+import { DECOMPOSE_QUESTION_ID, QUERY_ROUTE_QUESTION_ID } from "../../src/agent/query-routing.ts";
 import { FAKE_TELEGRAM_USER, FakeTelegramApi } from "../helpers/fake-telegram.ts";
 
 const BOT_TOKEN = "777000:FAKE-TOKEN-FOR-LOCAL-QA";
@@ -102,7 +98,6 @@ async function telegramAgent(answer: string) {
 					confidence: 0.8,
 				},
 				[DECOMPOSE_QUESTION_ID]: { answer: 0.1 },
-				[FOLLOW_UP_QUESTION_ID]: { answer: 0.1 },
 			}),
 		},
 	});

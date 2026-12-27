@@ -7,7 +7,7 @@ description: "How to configure the opt-in reranker, what it does to the merged e
 
 AutoRAG can reorder its merged retrieval evidence with a dedicated rerank model. Reranking is a post-retrieval stage: the pipeline fans out across every registered method, filters by scope, merges and dedupes the chunks, and then the configured reranker reorders the survivors by relevance to the query.
 
-Reranking is **opt-in**. It runs only when you name a rerank model in the `rerank` block (`rerank.model`); with no block, `"rerank": false`, or a block without a model, AutoRAG does not call a reranker and sends none of your text to one. Two providers are supported: the hosted **Dazzi Models** plan (`dazzi`, using your `/login` credential) and **OpenRouter** (`openrouter`, a plain HTTPS call to its rerank endpoint with your own key). `model` is the provider's own rerank model id; AutoRAG ships no default, so pick one from your provider's model list.
+Reranking is **opt-in**. It runs when you name a rerank model in the `rerank` block (`rerank.model`) for a dedicated reranker, or when you set `"provider": "jev"` to rerank with the configured decision model; with no block, `"rerank": false`, or a `openrouter` / `dazzi` block without a model, AutoRAG does not call a reranker and sends none of your text to one. Three providers are supported: the hosted **Dazzi Models** plan (`dazzi`, using your `/login` credential), **OpenRouter** (`openrouter`, a plain HTTPS call to its rerank endpoint with your own key), and the configured **decision model** (`jev`, batched pointwise `noul` relevance scoring over the active `jev` backend). For `openrouter` and `dazzi`, `model` is the provider's own rerank model id; AutoRAG ships no default, so pick one from your provider's model list.
 
 The local MinSync embedder remains the zero-configuration default. Remote reranking — like a remote `minSync.embedder` — is an explicit, trusted-config opt-in, and nothing falls back between providers silently.
 
@@ -26,11 +26,11 @@ The local MinSync embedder remains the zero-configuration default. Remote rerank
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `enabled` | boolean | `true` when the block names a `model` | `false` disables reranking |
-| `provider` | string | `openrouter` | Rerank provider id — `openrouter` or `dazzi` (any other value is a config error) |
-| `model` | string | none (required to enable) | Provider wire model id. Reranking runs only when this is set |
-| `apiKeyEnv` | string | `OPENROUTER_API_KEY` (`openrouter`); not supported for `dazzi` | Env var holding the provider API key (never the secret itself). `dazzi` uses the credential stored by `/login`, and setting `apiKeyEnv` with it is a config error |
-| `baseUrl` | string | provider default | Override the provider base URL (e.g. a proxy or self-hosted endpoint); for `dazzi` this is the API base **including** `/v1` |
+| `enabled` | boolean | `true` when the block enables a reranker | `false` disables reranking |
+| `provider` | string | `openrouter` | Rerank provider id — `openrouter`, `dazzi`, or `jev` (any other value is a config error) |
+| `model` | string | none | Provider wire model id. Required for `openrouter` / `dazzi`; rejected for `jev` |
+| `apiKeyEnv` | string | `OPENROUTER_API_KEY` (`openrouter`); not supported for `dazzi` or `jev` | Env var holding the provider API key (never the secret itself) |
+| `baseUrl` | string | provider default | Override the provider base URL (e.g. a proxy or self-hosted endpoint); for `dazzi` this is the API base **including** `/v1`. Rejected for `jev` |
 | `topN` | positive integer | `25` | Keep only the top N merged results after reranking |
 | `timeoutMs` | positive integer | `60000` | Per-request timeout. A reranker that does not answer within it fails the call, which is reported and falls back to retrieval order. The hosted reranker takes about 15 s for 172 documents and 45 s for 300 |
 
@@ -55,6 +55,19 @@ Alternatively, `provider: "dazzi"` reranks through the hosted Dazzi Models plan 
 
 The rerank client appends `/rerank` to the base URL, so an explicit `rerank.baseUrl` for `dazzi` is the API base **including** `/v1` (`https://api.dazziapp.com/v1`); the base derived from `AUTORAG_BASE_URL` gets `/v1` appended unless it already ends in `/v1`.
 
+To rerank with the configured decision model instead of a dedicated reranker:
+
+```json
+{
+  "rerank": {
+    "enabled": true,
+    "provider": "jev"
+  }
+}
+```
+
+With `provider: "jev"`, AutoRAG sends candidates in batches of up to 100 as `{ question, passages }` in the decision state with one independent `noul` relevance question per passage, orders candidates by `P(yes)` with ties broken by first-stage position, caps passage lengths to a 24k-token budget, and retries with shorter excerpts on context-length errors.
+
 ## Behavior
 
 - The reranker runs **after** merge/dedup, so it reorders the distinct evidence pool and keeps the top `topN` (default **25**). `search_all_documents` merges up to `limits.mergedEvidenceCeiling` chunks (default 500).
@@ -71,4 +84,4 @@ The rerank client appends `/rerank` to the base URL, so an explicit `rerank.base
 
 ## Wire format
 
-The client is a plain `fetch` POST to `<base>/rerank` with `{ model, query, documents, top_n }` and a bearer token. It reads only `results[].index` and `results[].relevance_score` from the response, so any endpoint with that shape works, including a self-hosted or gateway server set through `baseUrl`. `openrouter` and `dazzi` are the only supported `provider` ids; any other value is rejected as a configuration error. For an in-process implementation, pass a custom `Reranker` to `RetrievalEngine` through its `reranker` option.
+The HTTP rerank client is a plain `fetch` POST to `<base>/rerank` with `{ model, query, documents, top_n }` and a bearer token. It reads only `results[].index` and `results[].relevance_score` from the response, so any endpoint with that shape works, including a self-hosted or gateway server set through `baseUrl`. `openrouter`, `dazzi`, and `jev` are the supported `provider` ids; any other value is rejected as a configuration error. For an in-process implementation, pass a custom `Reranker` to `RetrievalEngine` through its `reranker` option.

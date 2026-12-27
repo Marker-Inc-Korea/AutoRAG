@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FauxResponseStep, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { type FauxResponseStep, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { MockBackend } from "jev-use";
@@ -21,11 +21,7 @@ const sandboxHome = vi.hoisted(() => {
 });
 
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
-import {
-	DECOMPOSE_QUESTION_ID,
-	FOLLOW_UP_QUESTION_ID,
-	QUERY_ROUTE_QUESTION_ID,
-} from "../../src/agent/query-routing.ts";
+import { DECOMPOSE_QUESTION_ID, QUERY_ROUTE_QUESTION_ID } from "../../src/agent/query-routing.ts";
 
 const GUILD = "7001";
 const TOKEN = "fake-bot-token";
@@ -120,7 +116,6 @@ async function discordAgent(
 					confidence: 0.8,
 				},
 				[DECOMPOSE_QUESTION_ID]: { answer: 0.1 },
-				[FOLLOW_UP_QUESTION_ID]: { answer: options.followUp ?? 0.1 },
 			}),
 		},
 		discordRemote: options.discordRemote,
@@ -162,56 +157,19 @@ describe("Discord remote control", () => {
 		}
 	});
 
-	it("shows the fast answer while verification runs, then the final answer pinging the asker", async () => {
+	it("posts the single-pass verified answer pinging the asker on local route", async () => {
 		writeDiscordConfig([ALLOWED]);
-		const tui = await discordAgent(["Fast answer: Lyon.", "Verified: Paris."], {
+		const tui = await discordAgent(["Verified: Paris."], {
 			discordRemote: true,
 			route: "local",
-			followUp: 0.9,
 		});
 		try {
 			await fake.waitFor(() => fake.sessionChannelId !== undefined, "session channel");
 			fake.sendUserMessage(fake.sessionChannelId as string, ALLOWED, "Capital of France?");
 			await fake.waitForPost((post) => post.content.includes("Verified: Paris."));
 			await tui.agent.waitForIdle();
-			const answers = fake.posted.filter((post) => post.content.includes("Paris") || post.content.includes("Lyon"));
-			expect(answers.map((post) => post.content)).toEqual(["Fast answer: Lyon.", `<@${ALLOWED}> Verified: Paris.`]);
-		} finally {
-			await tui.dispose();
-		}
-	});
-
-	it("posts each correction of the fast answer to the channel, then the closing reply pinging the asker", async () => {
-		writeDiscordConfig([ALLOWED]);
-		const correction = fauxAssistantMessage(
-			[
-				fauxToolCall("revise_answer", {
-					op: "replace",
-					claimId: "c1",
-					text: "Paris.",
-					reason: "Lyon is not the capital",
-				}),
-			],
-			{ stopReason: "toolUse" },
-		);
-		const tui = await discordAgent(["Lyon.", correction, "Corrected the capital."], {
-			discordRemote: true,
-			route: "local",
-			followUp: 0.9,
-		});
-		try {
-			await fake.waitFor(() => fake.sessionChannelId !== undefined, "session channel");
-			fake.sendUserMessage(fake.sessionChannelId as string, ALLOWED, "Capital of France?");
-			await fake.waitForPost((post) => post.content.includes("Corrected the capital."));
-			await tui.agent.waitForIdle();
-			const posts = fake.posted
-				.map((post) => post.content)
-				.filter((content) => /Lyon|Paris|Corrected/u.test(content));
-			expect(posts).toEqual([
-				"Lyon.",
-				"✎ Corrected c1 — Lyon is not the capital\n~~Lyon.~~\n**Paris.**",
-				`<@${ALLOWED}> Corrected the capital.`,
-			]);
+			const answers = fake.posted.filter((post) => post.content.includes("Paris"));
+			expect(answers.map((post) => post.content)).toEqual([`<@${ALLOWED}> Verified: Paris.`]);
 		} finally {
 			await tui.dispose();
 		}

@@ -95,11 +95,17 @@ interface SidecarRow {
 	readonly hash: string;
 }
 
+interface ResolvedWhere {
+	readonly where: string;
+	readonly params: SQLInputValue[];
+	readonly enrichMetadata?: (metadata: Readonly<Record<string, string>>) => Readonly<Record<string, string>>;
+}
+
 export class CrawlerSidecar {
 	readonly descriptor: CrawlerDescriptor;
 	private readonly options: CrawlerSidecarOptions;
 	private readonly select: string;
-	private readonly where: string;
+	private readonly staticWhere: string;
 	private opened: DatabaseSync | undefined;
 	private attached: { readonly dev: number; readonly ino: number } | undefined;
 	private ftsTables: readonly { readonly table: string; readonly joinOn: string }[];
@@ -118,20 +124,50 @@ export class CrawlerSidecar {
 			`${descriptor.epochSecondsExpression ?? "null"} as epoch`,
 			...metadataColumns,
 		].join(", ");
-		const scope = descriptor.scopeExpression !== undefined && options.workspaceId !== undefined;
+		this.staticWhere = this.buildWhereClause(options.channelIds ?? [], options.channelNames ?? []);
+	}
+
+	private buildWhereClause(channelIds: readonly string[], channelNames: readonly string[]): string {
+		const { descriptor, workspaceId } = this.options;
+		const scope = descriptor.scopeExpression !== undefined && workspaceId !== undefined;
 		const allowlist = [
-			...((options.channelIds?.length ?? 0) > 0
-				? [`${descriptor.channelIdExpression} in (${options.channelIds?.map(() => "?").join(", ")})`]
+			...(channelIds.length > 0
+				? [`${descriptor.channelIdExpression} in (${channelIds.map(() => "?").join(", ")})`]
 				: []),
-			...((options.channelNames?.length ?? 0) > 0
-				? [`${descriptor.channelNameExpression} in (${options.channelNames?.map(() => "?").join(", ")})`]
+			...(channelNames.length > 0
+				? [`${descriptor.channelNameExpression} in (${channelNames.map(() => "?").join(", ")})`]
 				: []),
 		];
-		this.where = [
+		return [
 			descriptor.liveWhere,
 			...(scope ? [`${descriptor.scopeExpression} = ?`] : []),
 			...(allowlist.length > 0 ? [`(${allowlist.join(" or ")})`] : []),
 		].join(" and ");
+	}
+
+	private resolveWhere(): ResolvedWhere {
+		const { descriptor, channelIds = [], channelNames = [] } = this.options;
+		if (descriptor.resolveChannelFilter === undefined) {
+			return {
+				where: this.staticWhere,
+				params: this.buildWhereParams(channelIds, channelNames),
+			};
+		}
+		const resolved = descriptor.resolveChannelFilter(this.db, channelIds, channelNames);
+		return {
+			where: this.buildWhereClause(resolved.channelIds, channelNames),
+			params: this.buildWhereParams(resolved.channelIds, channelNames),
+			...(resolved.enrichMetadata === undefined ? {} : { enrichMetadata: resolved.enrichMetadata }),
+		};
+	}
+
+	private buildWhereParams(channelIds: readonly string[], channelNames: readonly string[]): SQLInputValue[] {
+		const { descriptor, workspaceId } = this.options;
+		return [
+			...(descriptor.scopeExpression !== undefined && workspaceId !== undefined ? [workspaceId] : []),
+			...channelIds,
+			...channelNames,
+		];
 	}
 
 	private get db(): DatabaseSync {
@@ -162,13 +198,13 @@ export class CrawlerSidecar {
 			if (this.attached.dev === file.dev && this.attached.ino === file.ino) return true;
 			this.detachCrawler();
 		}
-		const crawlerUri = `${pathToFileURL(this.options.crawlerDbPath).href}?mode=ro`.replaceAll("'", "''");
+		const crawlerUri = toReadOnlySqliteAttachUri(this.options.crawlerDbPath).replaceAll("'", "''");
 		this.db.exec(`attach database '${crawlerUri}' as crawler`);
 		const { descriptor } = this.options;
 		try {
 			this.db
-				.prepare(`select ${this.select} from ${descriptor.fromClause} where ${this.where} limit 0`)
-				.all(...this.whereParams());
+				.prepare(`select ${this.select} from ${descriptor.fromClause} where ${this.staticWhere} limit 0`)
+				.all(...this.buildWhereParams(this.options.channelIds ?? [], this.options.channelNames ?? []));
 			this.db.prepare(`select 1 from ${descriptor.fts.table} limit 0`).all();
 			this.ftsTables = [
 				{ table: descriptor.fts.table, joinOn: descriptor.fts.joinOn },
@@ -196,20 +232,16 @@ export class CrawlerSidecar {
 		return this.options.embedder !== undefined;
 	}
 
+	readCrawler<T>(reader: (db: DatabaseSync) => T): T | undefined {
+		if (!this.attachCrawler()) return undefined;
+		return reader(this.db);
+	}
+
 	close(): void {
 		this.opened?.close();
 		this.opened = undefined;
 		this.attached = undefined;
 		this.lastSemantic = undefined;
-	}
-
-	private whereParams(): SQLInputValue[] {
-		const { descriptor, workspaceId, channelIds = [], channelNames = [] } = this.options;
-		return [
-			...(descriptor.scopeExpression !== undefined && workspaceId !== undefined ? [workspaceId] : []),
-			...channelIds,
-			...channelNames,
-		];
 	}
 
 	private windowPredicate(window: TimeWindow | undefined): { readonly sql: string; readonly params: SQLInputValue[] } {
@@ -239,6 +271,7 @@ export class CrawlerSidecar {
 			ignoreCase: options.ignoreCase,
 		});
 		const { descriptor } = this.options;
+		const filter = this.resolveWhere();
 		const windowed = this.windowPredicate(options.window);
 		const likeClauses: string[] = [];
 		const likeParams: SQLInputValue[] = [];
@@ -252,13 +285,13 @@ export class CrawlerSidecar {
 		const rows = this.db
 			.prepare(
 				`select ${this.select} from ${descriptor.fromClause}
-				where ${this.where}${windowed.sql}${extraWhere}${orderSql}`,
+				where ${filter.where}${windowed.sql}${extraWhere}${orderSql}`,
 			)
-			.iterate(...this.whereParams(), ...windowed.params, ...likeParams) as Iterable<Row>;
+			.iterate(...filter.params, ...windowed.params, ...likeParams) as Iterable<Row>;
 
 		const hits: SidecarGrepHit[] = [];
 		for (const raw of rows) {
-			const parsed = this.toRow(raw);
+			const parsed = this.toRow(raw, filter.enrichMetadata);
 			const matched = matchLinesInText(
 				parsed.content,
 				matcher,
@@ -283,6 +316,7 @@ export class CrawlerSidecar {
 		const match = toMatchQuery(query);
 		if (match === undefined || topK <= 0 || !this.attachCrawler()) return [];
 		const { descriptor } = this.options;
+		const filter = this.resolveWhere();
 		const tables = this.ftsTables;
 		const byKey = new Map<string, { readonly row: Row; readonly bm25: number }>();
 		const rankings: string[][] = [];
@@ -292,10 +326,10 @@ export class CrawlerSidecar {
 				.prepare(
 					`select ${this.select}, bm25(${table}) as rank
 					from ${descriptor.fromClause} join ${table} on ${joinOn}
-					where ${table} match ? and ${this.where}${windowed.sql}
+					where ${table} match ? and ${filter.where}${windowed.sql}
 					order by rank limit ?`,
 				)
-				.all(match, ...this.whereParams(), ...windowed.params, topK) as Row[];
+				.all(match, ...filter.params, ...windowed.params, topK) as Row[];
 			const keys: string[] = [];
 			for (const row of rows) {
 				const key = String(row.k);
@@ -307,12 +341,12 @@ export class CrawlerSidecar {
 		if (rankings.length === 1) {
 			return rankings[0]!.map((key) => {
 				const entry = byKey.get(key)!;
-				return this.toHit(this.toRow(entry.row), -entry.bm25);
+				return this.toHit(this.toRow(entry.row, filter.enrichMetadata), -entry.bm25);
 			});
 		}
 		return reciprocalRankFusion(rankings)
 			.slice(0, topK)
-			.map(({ key, score }) => this.toHit(this.toRow(byKey.get(key)!.row), score));
+			.map(({ key, score }) => this.toHit(this.toRow(byKey.get(key)!.row, filter.enrichMetadata), score));
 	}
 
 	private presentExtraTables(
@@ -469,30 +503,32 @@ export class CrawlerSidecar {
 
 	private prune(): number {
 		const { descriptor } = this.options;
+		const filter = this.resolveWhere();
 		const result = this.db
 			.prepare(
 				`delete from sidecar_vec where message_key not in (
-					select ${descriptor.keyExpression} from ${descriptor.fromClause} where ${this.where}
+					select ${descriptor.keyExpression} from ${descriptor.fromClause} where ${filter.where}
 				)`,
 			)
-			.run(...this.whereParams());
+			.run(...filter.params);
 		if (Number(result.changes) > 0) this.lastSemantic = undefined;
 		return Number(result.changes);
 	}
 
 	private pendingKeys(): string[] {
 		const { descriptor } = this.options;
+		const filter = this.resolveWhere();
 		const rows = this.db
 			.prepare(
 				`select ${this.select}, v.hash as stored_hash
 				from ${descriptor.fromClause}
 				left join sidecar_vec v on v.message_key = ${descriptor.keyExpression}
-				where ${this.where}`,
+				where ${filter.where}`,
 			)
-			.iterate(...this.whereParams()) as Iterable<Row>;
+			.iterate(...filter.params) as Iterable<Row>;
 		const pending: string[] = [];
 		for (const row of rows) {
-			if (row.stored_hash !== this.toRow(row).hash) pending.push(String(row.k));
+			if (row.stored_hash !== this.toRow(row, filter.enrichMetadata).hash) pending.push(String(row.k));
 		}
 		return pending;
 	}
@@ -501,14 +537,15 @@ export class CrawlerSidecar {
 		const { descriptor } = this.options;
 		const out = new Map<string, SidecarRow>();
 		if (keys.length === 0) return out;
+		const filter = this.resolveWhere();
 		const windowed = this.windowPredicate(window);
 		const rows = this.db
 			.prepare(
 				`select ${this.select} from ${descriptor.fromClause}
-				where ${descriptor.keyExpression} in (${keys.map(() => "?").join(", ")}) and ${this.where}${windowed.sql}`,
+				where ${descriptor.keyExpression} in (${keys.map(() => "?").join(", ")}) and ${filter.where}${windowed.sql}`,
 			)
-			.all(...keys, ...this.whereParams(), ...windowed.params) as Row[];
-		const byKey = new Map(rows.map((row) => [String(row.k), this.toRow(row)]));
+			.all(...keys, ...filter.params, ...windowed.params) as Row[];
+		const byKey = new Map(rows.map((row) => [String(row.k), this.toRow(row, filter.enrichMetadata)]));
 		for (const key of keys) {
 			const row = byKey.get(key);
 			if (row !== undefined) out.set(key, row);
@@ -547,13 +584,17 @@ export class CrawlerSidecar {
 		}
 	}
 
-	private toRow(row: Row): SidecarRow {
-		const metadata: Record<string, string> = {};
+	private toRow(
+		row: Row,
+		enrichMetadata?: (metadata: Readonly<Record<string, string>>) => Readonly<Record<string, string>>,
+	): SidecarRow {
+		const rawMetadata: Record<string, string> = {};
 		for (const [index, column] of this.options.descriptor.metadata.entries()) {
 			const value = row[`m${index}`];
 			if ((typeof value === "string" && value.length > 0) || typeof value === "number")
-				metadata[column.key] = String(value);
+				rawMetadata[column.key] = String(value);
 		}
+		const metadata = enrichMetadata === undefined ? rawMetadata : { ...enrichMetadata(rawMetadata) };
 		const title = typeof row.title === "string" && row.title.length > 0 ? row.title : undefined;
 		const epoch = typeof row.epoch === "number" && Number.isFinite(row.epoch) ? row.epoch : undefined;
 		const content = String(row.content ?? "");
@@ -579,6 +620,46 @@ export class CrawlerSidecar {
 			metadata: row.metadata,
 		};
 	}
+}
+
+function encodeSqliteUriPath(rest: string): string {
+	return rest
+		.split(/[\\/]+/u)
+		.filter((segment) => segment.length > 0)
+		.map((segment) => encodeURIComponent(segment))
+		.join("/");
+}
+
+export function toReadOnlySqliteAttachUri(dbPath: string): string {
+	const extendedUnc = /^\\\\\?\\UNC\\([^\\/]+)[\\/](.*)$/iu.exec(dbPath);
+	if (extendedUnc !== null) {
+		const host = encodeURIComponent(extendedUnc[1] ?? "");
+		const rest = encodeSqliteUriPath(extendedUnc[2] ?? "");
+		return `file:////${host}/${rest}?mode=ro`;
+	}
+	const extendedDrive = /^\\\\\?\\([A-Za-z]:)[\\/](.*)$/u.exec(dbPath);
+	if (extendedDrive !== null) {
+		const drive = extendedDrive[1] ?? "";
+		const rest = encodeSqliteUriPath(extendedDrive[2] ?? "");
+		return `file:///${drive}/${rest}?mode=ro`;
+	}
+	const unc = /^\\\\([^\\/?][^\\/]*)[\\/](.*)$/u.exec(dbPath);
+	if (unc !== null) {
+		const host = encodeURIComponent(unc[1] ?? "");
+		const rest = encodeSqliteUriPath(unc[2] ?? "");
+		return `file:////${host}/${rest}?mode=ro`;
+	}
+	const drive = /^([A-Za-z]:)[\\/](.*)$/u.exec(dbPath);
+	if (drive !== null) {
+		const letter = drive[1] ?? "";
+		const rest = encodeSqliteUriPath(drive[2] ?? "");
+		return `file:///${letter}/${rest}?mode=ro`;
+	}
+	const href = pathToFileURL(dbPath).href;
+	if (href.startsWith("file://") && !href.startsWith("file:///") && !href.startsWith("file://localhost/")) {
+		return `file:////${href.slice("file://".length)}?mode=ro`;
+	}
+	return `${href}?mode=ro`;
 }
 
 export function toMatchQuery(text: string): string | undefined {

@@ -335,59 +335,39 @@ describe("runSearch", () => {
 		expect(JSON.parse(stdout[0]).answer).toBe("[1] answer");
 	});
 
-	it("renders the preliminary fast answer before the final response", async () => {
+	it("emits evidence-board and reading-focus events before the complete JSON response", async () => {
 		const { ctx, stdout } = context(["query"]);
 		await runSearch(ctx, {
 			agentFactory: () => ({
 				async *searchDocumentsStream() {
 					yield {
-						type: "preliminary" as const,
-						response: { ...response, answer: "[1] fast answer" },
+						type: "evidence-board" as const,
+						sessionId: "session",
+						board: {
+							stage: "reranking" as const,
+							totalScanned: 4,
+							elapsedMs: 420,
+							candidates: [
+								{
+									id: "/docs/contract.md",
+									source: "/docs/contract.md",
+									title: "contract.md",
+									locationLabel: "docs",
+									rank: 1,
+									previousRank: 3,
+									activity: "matched" as const,
+									methods: ["minsync"],
+								},
+							],
+						},
 					};
-					yield { type: "complete" as const, response };
-				},
-			}),
-		});
-		expect(stdout).toHaveLength(2);
-		const first = JSON.parse(stdout[0]);
-		expect(first.type).toBe("preliminary");
-		expect(first.response.answer).toBe("[1] fast answer");
-		expect(JSON.parse(stdout[1]).answer).toBe("[1] answer");
-	});
-
-	it("marks the preliminary fast answer distinctly in human output", async () => {
-		const { ctx, stdout } = context(["query"]);
-		ctx.json = false;
-		await runSearch(ctx, {
-			agentFactory: () => ({
-				async *searchDocumentsStream() {
 					yield {
-						type: "preliminary" as const,
-						response: { ...response, answer: "[1] fast answer" },
-					};
-					yield { type: "complete" as const, response };
-				},
-			}),
-		});
-		expect(stdout[0]).toContain("fast answer");
-		expect(stdout[0].toLowerCase()).toContain("verif");
-		expect(stdout[1]).toContain("[1] answer");
-	});
-
-	it("emits each revision between the preliminary and the final response as its own JSON event", async () => {
-		const { ctx, stdout } = context(["query"]);
-		await runSearch(ctx, {
-			agentFactory: () => ({
-				async *searchDocumentsStream() {
-					yield { type: "preliminary" as const, response: { ...response, answer: "Lyon [1]" } };
-					yield {
-						type: "revision" as const,
-						revision: {
-							op: "replace" as const,
-							claimId: "c1",
-							original: "Lyon [1]",
-							replacement: "Paris [2]",
-							reason: "Lyon is not the capital",
+						type: "reading-focus" as const,
+						sessionId: "session",
+						focus: {
+							candidateId: "/docs/contract.md",
+							activity: "reading" as const,
+							statusLabel: "Reading",
 						},
 					};
 					yield { type: "complete" as const, response };
@@ -395,61 +375,43 @@ describe("runSearch", () => {
 			}),
 		});
 		expect(stdout).toHaveLength(3);
-		expect(JSON.parse(stdout[1])).toEqual({
-			type: "revision",
-			revision: {
-				op: "replace",
-				claimId: "c1",
-				original: "Lyon [1]",
-				replacement: "Paris [2]",
-				reason: "Lyon is not the capital",
-			},
-		});
+		expect(JSON.parse(stdout[0]).type).toBe("evidence-board");
+		expect(JSON.parse(stdout[1]).type).toBe("reading-focus");
+		expect(JSON.parse(stdout[2]).answer).toBe("[1] answer");
 	});
 
-	it("keeps the change marks distinct from a claim's own bullet in human output", async () => {
+	it("renders reranked candidate summary in human output before the final answer", async () => {
 		const { ctx, stdout } = context(["query"]);
 		ctx.json = false;
 		await runSearch(ctx, {
 			agentFactory: () => ({
 				async *searchDocumentsStream() {
 					yield {
-						type: "revision" as const,
-						revision: {
-							op: "retract" as const,
-							claimId: "c2",
-							original: "- Paid monthly [3]",
-							reason: "no source",
+						type: "evidence-board" as const,
+						sessionId: "session",
+						board: {
+							stage: "reranking" as const,
+							totalScanned: 2,
+							elapsedMs: 300,
+							candidates: [
+								{
+									id: "/docs/contract.md",
+									source: "/docs/contract.md",
+									title: "contract.md",
+									locationLabel: "docs",
+									rank: 1,
+									activity: "matched" as const,
+									methods: ["minsync"],
+								},
+							],
 						},
 					};
 					yield { type: "complete" as const, response };
 				},
 			}),
 		});
-		expect(stdout[0]).toBe(["Retracted c2 — no source", "− - Paid monthly [3]"].join("\n"));
-	});
-
-	it("shows a revision in human output as the struck-out original, its replacement and the reason", async () => {
-		const { ctx, stdout } = context(["query"]);
-		ctx.json = false;
-		await runSearch(ctx, {
-			agentFactory: () => ({
-				async *searchDocumentsStream() {
-					yield {
-						type: "revision" as const,
-						revision: {
-							op: "replace" as const,
-							claimId: "c1",
-							original: "Lyon [1]",
-							replacement: "Paris [2]",
-							reason: "Lyon is not the capital",
-						},
-					};
-					yield { type: "complete" as const, response };
-				},
-			}),
-		});
-		expect(stdout[0]).toBe(["Corrected c1 — Lyon is not the capital", "− Lyon [1]", "+ Paris [2]"].join("\n"));
+		expect(stdout[0]).toContain("contract.md");
+		expect(stdout[1]).toContain("[1] answer");
 	});
 
 	it("forwards thinking-level flags to the agent", async () => {

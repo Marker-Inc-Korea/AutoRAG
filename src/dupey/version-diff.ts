@@ -3,7 +3,7 @@ import { basename, resolve } from "node:path";
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
 import { createDefaultParserRegistry, type ParserRegistry } from "../parser/index.ts";
-import { redactSecrets, secretRedactionEnabled } from "../privacy/index.ts";
+import { redactTextForSurface } from "../privacy/index.ts";
 import type { DupeyRelation } from "./cli.ts";
 
 export type DiffLineKind = "context" | "added" | "removed";
@@ -636,8 +636,9 @@ const LANGUAGE_LABELS: Readonly<Record<string, string>> = {
 
 export function buildVersionDiffSystemPrompt(language?: string): string {
 	const lang = language !== undefined ? LANGUAGE_LABELS[language] : undefined;
-	const langRule = lang !== undefined ? ` Reply in ${lang}.` : " Match the document language.";
-	return `Summarize the document diff in 1-2 ultra-short sentences covering key additions and removals. Plain text only, no bullets or preamble.${langRule}`;
+	const langRule =
+		lang !== undefined ? ` Polite workplace ${lang}.` : " Polite workplace tone in the document language.";
+	return `Summarize key changes between two document versions in 1-2 short plain sentences for a non-developer. No bullets, greetings, or jargon.${langRule}`;
 }
 
 export function formatCompactDiffForLlm(
@@ -708,7 +709,7 @@ export function createModelVersionDiffCompleter(
 				messages: [
 					{
 						role: "user",
-						content: secretRedactionEnabled() ? redactSecrets(userPrompt) : userPrompt,
+						content: redactTextForSurface(userPrompt, "local"),
 						timestamp: Date.now(),
 					},
 				],

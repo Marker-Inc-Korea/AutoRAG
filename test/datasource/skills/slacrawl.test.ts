@@ -30,6 +30,8 @@ appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({
   openai: process.env.OPENAI_API_KEY ?? null,
   updateCheck: process.env.CRAWLKIT_NO_UPDATE_CHECK ?? null,
 }) + "\\n");
+if (process.env.SLACRAWL_FAKE_STDERR) process.stderr.write(process.env.SLACRAWL_FAKE_STDERR);
+if (process.env.SLACRAWL_FAKE_EXIT) process.exit(Number(process.env.SLACRAWL_FAKE_EXIT));
 process.stdout.write(process.env.SLACRAWL_FAKE_OUTPUT ?? "{}");
 `,
 	);
@@ -151,9 +153,70 @@ describe("SlacrawlClient", () => {
 		});
 		expect(await client.search("query")).toMatchObject({ ok: true, hits: [] });
 	});
+
+	it("parses nested status.messages from slacrawl v0.12 sync JSON output", async () => {
+		writeFakeSlacrawl();
+		const client = new SlacrawlClient({
+			binaryPath,
+			syncSource: "wiretap",
+			env: {
+				SLACRAWL_FAKE_OUTPUT: JSON.stringify({
+					archive_profile: { mode: "wiretap", sources: [] },
+					status: {
+						workspaces: 2,
+						channels: 14,
+						users: 31,
+						messages: 42,
+						last_sync_at: "0001-01-01T00:00:00Z",
+						thread_state: "partial",
+					},
+					summary: { desktop: { available: true } },
+				}),
+			},
+		});
+		expect(await client.sync()).toMatchObject({ ok: true, count: 42 });
+	});
 });
 
 describe("SlackSkill", () => {
+	it("surfaces CLI stderr in index() failures instead of bare nonzero-exit", async () => {
+		writeFakeSlacrawl();
+		const stderrText = "error: open /tmp/home/.slacrawl/config.toml: no such file or directory";
+		const failingClient = new SlacrawlClient({
+			binaryPath,
+			syncSource: "wiretap",
+			env: {
+				SLACRAWL_FAKE_EXIT: "1",
+				SLACRAWL_FAKE_STDERR: `${stderrText}\n`,
+			},
+		});
+		const skill = new SlackSkill({ client: failingClient, instanceId: "workspace" });
+		const result = await skill.index();
+		expect(result).toMatchObject({
+			ok: false,
+			code: "datasource-index-failed",
+			error: `nonzero-exit: ${stderrText}`,
+			message: `slacrawl nonzero-exit: ${stderrText}`,
+		});
+		expect(result.diagnostics[0]?.message).toBe(`slacrawl nonzero-exit: ${stderrText}`);
+	});
+
+	it("keeps bare reason when sync fails without stderr", async () => {
+		writeFakeSlacrawl();
+		const silentFailClient = new SlacrawlClient({
+			binaryPath,
+			env: { SLACRAWL_FAKE_EXIT: "1" },
+		});
+		const skill = new SlackSkill({ client: silentFailClient, instanceId: "workspace" });
+		const result = await skill.index();
+		expect(result).toMatchObject({
+			ok: false,
+			code: "datasource-index-failed",
+			error: "nonzero-exit",
+			message: "slacrawl nonzero-exit",
+		});
+	});
+
 	it("indexes and retrieves Slack messages through the slacrawl surface", async () => {
 		writeFakeSlacrawl();
 		const syncClient = new SlacrawlClient({

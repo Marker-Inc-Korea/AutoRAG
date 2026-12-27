@@ -23,6 +23,7 @@ export interface AttachmentResolveInput {
 	readonly config: { readonly connector?: Record<string, unknown> };
 	readonly home: string;
 	readonly env: NodeJS.ProcessEnv;
+	readonly platform?: NodeJS.Platform;
 }
 
 type AttachmentResolver = (input: AttachmentResolveInput) => readonly DatasourceAttachmentRoot[];
@@ -67,14 +68,19 @@ const ATTACHMENT_RESOLVERS: Readonly<Record<string, AttachmentResolver>> = {
 				description: "WhatsApp media copied by wacrawl (only filled when imported with --copy-media).",
 			},
 		];
+		const platform = input.platform ?? process.platform;
 		const source =
 			stringOption(input.config.connector, "sourcePath") ??
-			join(input.home, "Library", "Group Containers", "group.net.whatsapp.WhatsApp.shared");
-		roots.push({
-			id: "desktop-media",
-			path: join(expandHome(source, input.home), "Message", "Media"),
-			description: "WhatsApp Desktop's own media store, read-only; the archive's media_path points here.",
-		});
+			(platform === "win32"
+				? undefined
+				: join(input.home, "Library", "Group Containers", "group.net.whatsapp.WhatsApp.shared"));
+		if (source !== undefined) {
+			roots.push({
+				id: "desktop-media",
+				path: join(expandHome(source, input.home), "Message", "Media"),
+				description: "WhatsApp Desktop's own media store, read-only; the archive's media_path points here.",
+			});
+		}
 		return roots;
 	},
 	slack: (input) => [

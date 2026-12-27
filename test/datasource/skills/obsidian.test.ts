@@ -14,8 +14,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ObsidianSkill } from "../../../src/datasource/skills/obsidian/index.ts";
+import { MinSyncClient } from "../../../src/minsync/client.ts";
 import type { RetrievalMethod } from "../../../src/retrieval/types.ts";
 import { type FakeMinSync, installFakeMinSync } from "../../fixtures/fake-minsync.ts";
 
@@ -397,5 +398,27 @@ describe("ObsidianSkill description", () => {
 		expect(skill.describe().capabilities).not.toContain("semantic");
 		const hits = await method(skill, "obsidian-sparse").retrieve("frozen", { topK: 5 });
 		expect(hits.map((hit) => hit.source)).toEqual(["/obsidian/vault-1/Projects/Budget.md"]);
+	});
+
+	it("normalizes Windows backslash hit paths returned by MinSync", async () => {
+		note("Projects/Roadmap.md", "# Roadmap\nMobile launch details.");
+		const skill = makeSkill();
+		await skill.index();
+		const spy = vi.spyOn(MinSyncClient.prototype, "query").mockResolvedValue([
+			{
+				path: "files\\Projects\\Roadmap.md",
+				text: "Mobile launch details.",
+				score: 0.9,
+				docId: "d1",
+			},
+		]);
+		try {
+			const hits = await method(skill, "obsidian-sparse").retrieve("mobile", { topK: 5 });
+			expect(hits).toHaveLength(1);
+			expect(hits[0]?.source).toBe("/obsidian/vault-1/Projects/Roadmap.md");
+			expect(hits[0]?.metadata.file).toBe("Projects/Roadmap.md");
+		} finally {
+			spy.mockRestore();
+		}
 	});
 });

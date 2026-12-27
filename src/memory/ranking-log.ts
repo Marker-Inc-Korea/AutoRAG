@@ -334,15 +334,30 @@ export interface RankingLogListing {
 	readonly skipped: number;
 }
 
+const DEFAULT_MAX_RANKING_RUNS = 5_000;
+const RANKING_PRUNE_INTERVAL = 50;
+
+export interface RankingLogStoreOptions {
+	readonly maxRuns?: number;
+}
+
 export class RankingLogStore {
 	private readonly db: DatabaseSync;
+	private readonly maxRuns: number;
+	private wrote = false;
+	private appendsSincePrune = 0;
 
-	constructor(path: string) {
+	constructor(path: string, options: RankingLogStoreOptions = {}) {
 		mkdirSync(dirname(path), { recursive: true });
+		this.maxRuns = Math.max(1, Math.floor(options.maxRuns ?? DEFAULT_MAX_RANKING_RUNS));
 		const db = new DatabaseSync(path);
 		try {
 			db.exec(`PRAGMA busy_timeout = 5000;
 PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA journal_size_limit = 8388608;
+PRAGMA cache_size = -4000;
+PRAGMA temp_store = MEMORY;
 CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, record TEXT NOT NULL) WITHOUT ROWID;`);
 		} catch (error) {
 			db.close();
@@ -357,6 +372,23 @@ CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, started_at INTEGER NOT
 		this.db
 			.prepare("INSERT OR IGNORE INTO runs (run_id, started_at, record) VALUES (?, ?, ?)")
 			.run(record.runId, record.startedAt, JSON.stringify(record));
+		this.wrote = true;
+		this.appendsSincePrune += 1;
+		if (this.appendsSincePrune >= Math.min(RANKING_PRUNE_INTERVAL, this.maxRuns)) {
+			this.appendsSincePrune = 0;
+			this.prune();
+		}
+	}
+
+	prune(): void {
+		const total = this.count();
+		if (total <= this.maxRuns) return;
+		const excess = total - this.maxRuns;
+		this.db
+			.prepare(
+				"DELETE FROM runs WHERE run_id IN (SELECT run_id FROM runs ORDER BY started_at ASC, run_id ASC LIMIT ?)",
+			)
+			.run(excess);
 	}
 
 	list(): RankingLogListing {
@@ -386,6 +418,11 @@ CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, started_at INTEGER NOT
 	}
 
 	close(): void {
+		if (this.wrote) {
+			try {
+				this.db.exec("PRAGMA wal_checkpoint(PASSIVE);");
+			} catch {}
+		}
 		this.db.close();
 	}
 }

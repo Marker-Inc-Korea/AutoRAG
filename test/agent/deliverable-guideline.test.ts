@@ -73,10 +73,6 @@ describe("answer deliverable/artifact behavior (#1832)", () => {
 
 		const model = fauxModel(
 			fauxAssistantMessage(
-				"- Confirm conduct of Ms. Tan Mei Ling's matter before the mention date.\n- Preparing the ready-to-send reply file in verification.",
-				{ stopReason: "stop" },
-			),
-			fauxAssistantMessage(
 				[
 					{ type: "text", text: "Writing the context-aligned .eml reply draft." },
 					fauxToolCall("write", { path: deliverablePath, content: draftEmailContent }),
@@ -115,10 +111,7 @@ describe("answer deliverable/artifact behavior (#1832)", () => {
 			"At [22], the court held that an applicant seeking interim maintenance must show immediate financial need.",
 		].join("\n");
 
-		const model = fauxModel(
-			fauxAssistantMessage("Preparing citation block...", { stopReason: "stop" }),
-			fauxAssistantMessage(citationBlock, { stopReason: "stop" }),
-		);
+		const model = fauxModel(fauxAssistantMessage(citationBlock, { stopReason: "stop" }));
 		const agent = new AutoRAGAgent(agentOptions(model));
 
 		const response = await agent.searchDocuments("Generate a standard-format case citation for direct insertion.");

@@ -209,8 +209,9 @@ export class ObsidianVaultIndex {
 			const hits = await client.query(query, fetch, effectiveMode, options.signal);
 			const results: RetrievalResult[] = [];
 			for (const hit of hits) {
-				const relativePath = hit.path.startsWith("files/")
-					? hit.path.slice("files/".length).normalize("NFC")
+				const normalizedPath = hit.path.replaceAll("\\", "/");
+				const relativePath = normalizedPath.startsWith("files/")
+					? normalizedPath.slice("files/".length).normalize("NFC")
 					: undefined;
 				const note = relativePath === undefined ? undefined : staged.entries[relativePath];
 				if (relativePath === undefined || note === undefined) continue;

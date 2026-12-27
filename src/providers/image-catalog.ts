@@ -17,6 +17,15 @@ export interface ImageModelEntry {
 	readonly supportsStreaming: boolean;
 }
 
+const DAZZI_IMAGE_MODELS = [
+	{ id: "microsoft/mai-image-2.7-flash", name: "MAI-Image-2.7 Flash" },
+	{ id: "microsoft/mai-image-2.7", name: "MAI-Image-2.7" },
+	{ id: "krea/krea-2-medium-turbo", name: "Krea 2 Medium Turbo" },
+	{ id: "krea/krea-2-medium", name: "Krea 2 Medium" },
+	{ id: "krea/krea-2-large", name: "Krea 2 Large" },
+	{ id: "krea/k3-edit", name: "K3 Edit" },
+] as const;
+
 const GPT_IMAGE_MODELS = [
 	{ id: "gpt-image-2.6-sunburst", name: "GPT-Image-2.6 Sunburst" },
 	{ id: "gpt-image-2.6-flare", name: "GPT-Image-2.6 Flare" },
@@ -25,14 +34,14 @@ const GPT_IMAGE_MODELS = [
 ] as const;
 
 const STATIC_IMAGE_MODELS: Readonly<Record<string, readonly ImageModelEntry[]>> = {
-	[DAZZI_PROVIDER_ID]: GPT_IMAGE_MODELS.map((m) => ({
+	[DAZZI_PROVIDER_ID]: DAZZI_IMAGE_MODELS.map((m) => ({
 		provider: DAZZI_PROVIDER_ID,
 		id: m.id,
 		name: m.name,
 		protocol: "openai-images",
 		supportsReferences: true,
 		maxReferences: 16,
-		supportsStreaming: true,
+		supportsStreaming: false,
 	})),
 	openai: GPT_IMAGE_MODELS.map((m) => ({
 		provider: "openai",
@@ -216,7 +225,7 @@ export async function fetchDazziImageModels(
 			protocol: "openai-images",
 			supportsReferences: true,
 			maxReferences: 16,
-			supportsStreaming: true,
+			supportsStreaming: false,
 		});
 	}
 	return models.length > 0 ? models : staticImageModelsForProvider(DAZZI_PROVIDER_ID);

@@ -32,10 +32,7 @@ function groundedSource(answer: string): string {
 function modelFor(answer = "grounded answer") {
 	const source = groundedSource(answer);
 	const registration = registerFauxProvider({ api: `faux-${randomUUID()}`, models: [{ id: "single-agent" }] });
-	registration.setResponses([
-		fauxAssistantMessage("Initial pass.", { stopReason: "stop" }),
-		fauxAssistantMessage(`${answer} [file:${source}]`, { stopReason: "stop" }),
-	]);
+	registration.setResponses([fauxAssistantMessage(`${answer} [file:${source}]`, { stopReason: "stop" })]);
 	registrations.push(registration);
 	return registration.getModel();
 }
@@ -69,7 +66,6 @@ describe("AutoRAGAgent searchDocuments", () => {
 			models: [{ id: "credential-model" }],
 		});
 		registration.setResponses([
-			fauxAssistantMessage("Initial pass.", { stopReason: "stop" }),
 			(_context, options) => {
 				expect(options?.apiKey).toBe(apiKey);
 				return fauxAssistantMessage(`authenticated [file:${authSource}]`, { stopReason: "stop" });
@@ -150,9 +146,6 @@ describe("AutoRAGAgent searchDocuments", () => {
 		const source = groundedSource("확인된 답변");
 		const registration = registerFauxProvider({ api: `faux-${randomUUID()}`, models: [{ id: "streaming-agent" }] });
 		registration.setResponses([
-			// The fast phase ends in a plain answer (never progress).
-			fauxAssistantMessage("초기 확인 중입니다.", { stopReason: "stop" }),
-			// A message that ends on a tool call is a progress note, not an answer.
 			fauxAssistantMessage(
 				[
 					{ type: "text", text: "류동현 선임은 오픈소스 과제 담당자로 보입니다. 추가 자료를 확인하겠습니다." },
@@ -184,7 +177,6 @@ describe("AutoRAGAgent searchDocuments", () => {
 		const source = groundedSource("확인된 답변");
 		const registration = registerFauxProvider({ api: `faux-${randomUUID()}`, models: [{ id: "intent-agent" }] });
 		registration.setResponses([
-			fauxAssistantMessage("초기 확인 중입니다.", { stopReason: "stop" }),
 			fauxAssistantMessage(
 				[
 					{ type: "text", text: "이 메모는 intent가 있으므로 진행 상황으로 보내지 않는다." },

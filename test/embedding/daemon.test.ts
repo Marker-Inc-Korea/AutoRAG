@@ -4,7 +4,12 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ensureInlDaemon, InlDaemonError, probeInlDaemon } from "../../src/embedding/daemon.ts";
+import {
+	ensureInlDaemon,
+	InlDaemonError,
+	probeInlDaemon,
+	resolveDefaultDaemonIdleTimeoutSeconds,
+} from "../../src/embedding/daemon.ts";
 import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
 
 let home: string;
@@ -239,5 +244,84 @@ describe("ensureInlDaemon", () => {
 			"--dtype",
 			"int8",
 		]);
+	});
+
+	it("scales default idle timeout by host RAM and probes --model-idle-timeout with fallback and explicit-0 override", async () => {
+		const GIB = 1024 ** 3;
+		expect(resolveDefaultDaemonIdleTimeoutSeconds(8 * GIB)).toBe(180);
+		expect(resolveDefaultDaemonIdleTimeoutSeconds(16 * GIB)).toBe(300);
+		expect(resolveDefaultDaemonIdleTimeoutSeconds(64 * GIB)).toBe(600);
+
+		const argsLog = join(home, "inl-model-idle-args.txt");
+		const modernInl = join(bin, "inl");
+		writeFileSync(
+			modernInl,
+			`#!/bin/sh
+if [ "$1" = "serve" ] && [ "$2" = "--help" ]; then
+  echo "  --model-idle-timeout <SECS>  Evict model weights when idle"
+  exit 0
+fi
+printf '%s\\n' "$@" > "${argsLog}"
+exit 1
+`,
+		);
+		chmodSync(modernInl, 0o755);
+
+		await expect(
+			ensureInlDaemon({
+				home,
+				env: isolatedEnv(),
+				modelIdleTimeoutSeconds: 180,
+				readyTimeoutMs: 5_000,
+			}),
+		).rejects.toBeInstanceOf(InlDaemonError);
+		expect(readFileSync(argsLog, "utf8").trim().split("\n")).toEqual(["serve", "--model-idle-timeout", "180"]);
+
+		await expect(
+			ensureInlDaemon({
+				home,
+				env: isolatedEnv(),
+				readyTimeoutMs: 5_000,
+			}),
+		).rejects.toBeInstanceOf(InlDaemonError);
+		expect(readFileSync(argsLog, "utf8").trim().split("\n")).toEqual([
+			"serve",
+			"--model-idle-timeout",
+			String(resolveDefaultDaemonIdleTimeoutSeconds()),
+		]);
+
+		await expect(
+			ensureInlDaemon({
+				home,
+				env: isolatedEnv(),
+				idleTimeoutSeconds: 0,
+				readyTimeoutMs: 5_000,
+			}),
+		).rejects.toBeInstanceOf(InlDaemonError);
+		expect(readFileSync(argsLog, "utf8").trim().split("\n")).toEqual(["serve", "--idle-timeout", "0"]);
+
+		const legacyInl = join(bin, "inl-legacy");
+		writeFileSync(
+			legacyInl,
+			`#!/bin/sh
+if [ "$1" = "serve" ] && [ "$2" = "--help" ]; then
+  echo "  --idle-timeout <SECS>"
+  exit 0
+fi
+printf '%s\\n' "$@" > "${argsLog}"
+exit 1
+`,
+		);
+		chmodSync(legacyInl, 0o755);
+		await expect(
+			ensureInlDaemon({
+				home,
+				launcher: { path: legacyInl, kind: "inl" },
+				env: isolatedEnv(),
+				modelIdleTimeoutSeconds: 180,
+				readyTimeoutMs: 5_000,
+			}),
+		).rejects.toBeInstanceOf(InlDaemonError);
+		expect(readFileSync(argsLog, "utf8").trim().split("\n")).toEqual(["serve", "--idle-timeout", "180"]);
 	});
 });

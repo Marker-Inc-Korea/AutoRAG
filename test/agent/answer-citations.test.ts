@@ -384,4 +384,25 @@ describe("structured evidence location (#1692)", () => {
 		expect(wrong.diagnostics.map((d) => d.code)).toContain("line-reference-unverified");
 		expect(right.diagnostics.map((d) => d.code)).not.toContain("line-reference-unverified");
 	});
+
+	it("merges two chunks of the same Korean file registered under NFD and NFC into one citation number", () => {
+		const nfcPath = "/docs/회의록/분기보고서.md".normalize("NFC");
+		const nfdPath = "/docs/회의록/분기보고서.md".normalize("NFD");
+		const ledger = new EvidenceLedger();
+		const id1 = ledger.register({ source: nfdPath, method: "minsync", content: "1분기 매출은 10억원입니다." });
+		const id2 = ledger.register({ source: nfcPath, method: "bash", content: "2분기 매출은 12억원입니다." });
+
+		const { details } = deriveResultsFromAnswer(
+			`1분기는 10억 ${cite(id1)}, 2분기는 12억 ${cite(id2)}.`,
+			ledger,
+			denyLocal(),
+		);
+
+		expect(details.results).toHaveLength(1);
+		expect(details.mapping).toHaveLength(1);
+		expect(details.results[0]?.number).toBe(1);
+		expect(details.mapping[0]?.number).toBe(1);
+		expect(details.results[0]?.evidence).toHaveLength(2);
+		expect(details.mapping[0]?.source).toBe(nfdPath);
+	});
 });
