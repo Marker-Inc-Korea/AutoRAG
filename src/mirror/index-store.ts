@@ -5,7 +5,7 @@ import { z } from "zod";
 import { lookupMinSyncInPath } from "../minsync/binary.ts";
 import { minSyncBinaryMissingError } from "../minsync/errors.ts";
 import { executableName } from "../minsync/installer.ts";
-import { type MinSyncStageInspectReport, readMinSyncStage } from "../minsync/stage.ts";
+import { type MinSyncStageInspectReport, readMinSyncStage, readMinSyncStageAsync } from "../minsync/stage.ts";
 import { parsedMirrorRoot } from "./paths.ts";
 
 const mirrorSourceSchema = z.object({
@@ -84,6 +84,25 @@ export function loadMirrorIndex(
 			output_root: join(parsedMirrorRoot(root), "files"),
 		}),
 	);
+}
+
+export async function loadMirrorIndexAsync(
+	root: string,
+	options: { readonly minSyncBinaryPath?: string } = {},
+): Promise<ParsedMirrorIndex> {
+	const stateDir = join(parsedMirrorRoot(root), "stage");
+	if (!existsSync(stateDir)) return emptyMirrorIndex();
+	const binaryPath =
+		options.minSyncBinaryPath ??
+		lookupMinSyncInPath(process.env) ??
+		join(root, ".autorag", "bin", executableName(process.platform));
+	if (!existsSync(binaryPath)) throw minSyncBinaryMissingError();
+	const report = await readMinSyncStageAsync(binaryPath, stateDir, root, {
+		stage: "parse",
+		source_id: "autorag-parsed-mirror",
+		output_root: join(parsedMirrorRoot(root), "files"),
+	});
+	return mirrorIndexFromStage(root, report);
 }
 
 export function mirrorSourceMetadata(

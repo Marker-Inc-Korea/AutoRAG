@@ -320,6 +320,19 @@ describe("resultContextSuffix", () => {
 		expect(suffix).not.toContain("not allowed");
 		expect(resultContextSuffix({ method: "bm25", score: 0.9 })).toBe("");
 	});
+
+	it("renders sourceMtimeMs as modified when no message timestamp is present", () => {
+		const mtimeMs = Date.UTC(2025, 10, 15, 10, 30);
+		expect(resultContextSuffix({ lineNumber: 4, sourceMtimeMs: mtimeMs }, { locale: "en-US", timeZone: "UTC" })).toBe(
+			' (line 4; modified: "Nov 15, 2025, 10:30 AM")',
+		);
+		expect(
+			resultContextSuffix(
+				{ timestamp: Date.UTC(2025, 10, 1, 9, 0), sourceMtimeMs: mtimeMs },
+				{ locale: "en-US", timeZone: "UTC" },
+			),
+		).toBe(' (at: "Nov 1, 2025, 9:00 AM")');
+	});
 });
 
 const PAGED_DOC = ["alpha one", "alpha two", "", "bravo one", "bravo two", "", "charlie one", "", "delta one", ""].join(

@@ -95,6 +95,28 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 				const results = await method.retrieve(query, originalOptions);
 				return results.filter((result) => this.matchesChannel(result)).map((result) => this.rewriteResult(result));
 			},
+			...(method.normalizeScope !== undefined
+				? {
+						normalizeScope: (scope: string | undefined) => {
+							if (scope === undefined) return undefined;
+							const trimmed = scope.trim();
+							const aliasRoot = `/${this.alias}`;
+							const originalRoot = `/${this.originalId}`;
+							const targetsAlias = trimmed === aliasRoot || trimmed.startsWith(`${aliasRoot}/`);
+							if (
+								!targetsAlias &&
+								this.alias !== this.originalId &&
+								(trimmed === originalRoot || trimmed.startsWith(`${originalRoot}/`))
+							) {
+								return scope;
+							}
+							const inner = targetsAlias ? rewriteScope(trimmed, this.alias, this.originalId) : trimmed;
+							const normalized = method.normalizeScope!(inner);
+							if (normalized === undefined) return undefined;
+							return targetsAlias ? rewriteSource(normalized, this.originalId, this.alias) : normalized;
+						},
+					}
+				: {}),
 		}));
 	}
 
@@ -135,13 +157,13 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 
 	private matchesMetadataChannel(metadata: Readonly<Record<string, unknown>>): boolean {
 		if (this.channelIds.size === 0 && this.channelNames.size === 0) return true;
-		const id = [metadata.channelId, metadata.chatId, metadata.roomId].find(
-			(value): value is string => typeof value === "string",
+		const ids = [metadata.channelId, metadata.parentChannelId, metadata.chatId, metadata.roomId].filter(
+			(value): value is string => typeof value === "string" && value.length > 0,
 		);
-		const name = [metadata.channelName, metadata.chatName, metadata.roomName].find(
-			(value): value is string => typeof value === "string",
+		const names = [metadata.channelName, metadata.parentChannelName, metadata.chatName, metadata.roomName].filter(
+			(value): value is string => typeof value === "string" && value.length > 0,
 		);
-		return (id !== undefined && this.channelIds.has(id)) || (name !== undefined && this.channelNames.has(name));
+		return ids.some((id) => this.channelIds.has(id)) || names.some((name) => this.channelNames.has(name));
 	}
 
 	private rewriteResult(result: RetrievalResult): RetrievalResult {

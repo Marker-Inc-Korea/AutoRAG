@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { XMLParser } from "fast-xml-parser";
-import JSZip from "jszip";
+import type JSZipTypes from "jszip";
 
 const parser = new XMLParser({
 	ignoreAttributes: false,
@@ -23,6 +23,7 @@ export async function readZipXmlFiles(
 	options: ZipXmlReadOptions = {},
 ): Promise<{ readonly name: string; readonly xml: string }[]> {
 	const maxFiles = options.maxFiles ?? MAX_XML_FILES;
+	const { default: JSZip } = await import("jszip");
 	const zip = await JSZip.loadAsync(bytes);
 	const files = Object.values(zip.files)
 		.filter((file) => !file.dir && pathPattern.test(file.name))
@@ -68,7 +69,7 @@ export async function readZipXmlText(bytes: Uint8Array, pathPattern: RegExp): Pr
 	return (await readZipXmlTextParts(bytes, pathPattern)).flatMap((part) => part.chunks);
 }
 
-async function readXmlFile(file: JSZip.JSZipObject, remainingBytes: number): Promise<string> {
+async function readXmlFile(file: JSZipTypes.JSZipObject, remainingBytes: number): Promise<string> {
 	const stream = file.nodeStream("nodebuffer");
 	return new Promise((resolve, reject) => {
 		const chunks: Buffer[] = [];
@@ -88,7 +89,7 @@ async function readXmlFile(file: JSZip.JSZipObject, remainingBytes: number): Pro
 	});
 }
 
-function uncompressedSize(file: JSZip.JSZipObject): number | undefined {
+function uncompressedSize(file: JSZipTypes.JSZipObject): number | undefined {
 	const data = Reflect.get(file, "_data");
 	if (!isRecord(data)) return undefined;
 	const size = data.uncompressedSize;

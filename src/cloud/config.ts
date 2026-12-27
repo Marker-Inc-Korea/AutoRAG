@@ -26,15 +26,17 @@ export const DEFAULT_DAZZI_VLM_MODEL_ID = "z-ai/glm-5.3-flash";
  */
 export const DEFAULT_DAZZI_QUERY_DECOMPOSITION_MODEL_ID = "openai/gpt-6-luna";
 
-export const DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID = "qwen/qwen3-asr-1.7b";
+export const DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID = "google/stt-v2-standard";
 
-export const DEFAULT_DAZZI_IMAGE_MODEL_ID = "gpt-image-2.6-flare";
+export const DEFAULT_DAZZI_IMAGE_MODEL_ID = "microsoft/mai-image-2.7-flash";
 
 export const DAZZI_IMAGE_MODEL_IDS = [
-	"gpt-image-2.6-flare",
-	"gpt-image-2.6-sunburst",
-	"gpt-image-2.5-flare",
-	"gpt-image-2.5-sunburst",
+	"microsoft/mai-image-2.7-flash",
+	"microsoft/mai-image-2.7",
+	"krea/krea-2-medium-turbo",
+	"krea/krea-2-medium",
+	"krea/krea-2-large",
+	"krea/k3-edit",
 ] as const;
 
 /** Server root, e.g. `https://api.dazziapp.com`. The API lives under `<root>/v1`. */

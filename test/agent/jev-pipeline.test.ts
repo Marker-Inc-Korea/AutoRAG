@@ -26,7 +26,6 @@ import { EVIDENCE_QUESTION_ID_PREFIX } from "../../src/agent/evidence-judgment.t
 import {
 	DECOMPOSE_QUESTION_ID,
 	datasourceQuestionId,
-	FOLLOW_UP_QUESTION_ID,
 	QUERY_ROUTE_QUESTION_ID,
 	type QueryRoute,
 	WEB_DATASOURCE_ID,
@@ -98,7 +97,7 @@ function finalAnswer(answer: string): FauxResponseStep {
 function jevRouting(
 	route: QueryRoute,
 	decomposeProbability: number,
-	followUpProbability = 0.9,
+	_unusedFollowUp = 0.9,
 	datasourceProbabilities: Readonly<Record<string, number>> = {},
 	webProbability = 0,
 ): JevBackend {
@@ -107,10 +106,6 @@ function jevRouting(
 		new MockBackend({
 			[QUERY_ROUTE_QUESTION_ID]: { answer: route, distribution, confidence: 0.8 },
 			[DECOMPOSE_QUESTION_ID]: { answer: decomposeProbability },
-			[FOLLOW_UP_QUESTION_ID]: { answer: followUpProbability },
-			// The gate asks about the public web whenever web tools are enabled, so
-			// every test pins that answer too: unpinned, the mock synthesizes one and
-			// a run would start a real web search.
 			[datasourceQuestionId(WEB_DATASOURCE_ID)]: { answer: webProbability },
 			...Object.fromEntries(
 				Object.entries(datasourceProbabilities).map(([datasourceId, answer]) => [
@@ -402,8 +397,8 @@ describe("Jev query pipeline before the fast answer", () => {
 		expect(minSync.queries).toEqual([]);
 		expect(prompts).toHaveLength(1);
 		expect(prompts[0]).toContain("What is the capital of France?");
-		expect(prompts[0]).not.toContain("Baseline retrieval evidence");
-		expect(events.some((event) => event.type === "preliminary")).toBe(false);
+		expect(prompts[0]).not.toContain("Initial retrieval evidence");
+		expect(events.some((event) => event.type === "evidence-board")).toBe(false);
 		const complete = events.find((event) => event.type === "complete");
 		if (complete?.type !== "complete") throw new Error("expected a complete event");
 		expect(complete.response.answer).toBe("Paris is the capital of France.");
@@ -420,10 +415,7 @@ describe("Jev query pipeline before the fast answer", () => {
 				decompositionPrompts,
 			),
 		);
-		const model = fauxModel(
-			capture(fastAnswer("Fast: Q3 and Q4 approvers found."), prompts),
-			capture(finalAnswer("Verified approvers."), prompts),
-		);
+		const model = fauxModel(capture(finalAnswer("Verified approvers."), prompts));
 		const agent = agentWith({
 			model,
 			jev: { backend: jevRouting("local", 0.9) },
@@ -438,12 +430,12 @@ describe("Jev query pipeline before the fast answer", () => {
 		expect(decompositionPrompts[0]).toContain("Who approved the Q3 and Q4 budgets?");
 		expect([...minSync.queries].sort()).toEqual(["Q3 budget approver", "Q4 budget approver"]);
 		expect(minSync.stats.maxInFlight).toBe(2);
-		const fastPrompt = prompts[0] ?? "";
-		expect(fastPrompt).toContain("Baseline retrieval evidence");
-		expect(fastPrompt).toContain("evidence for Q3 budget approver");
-		expect(fastPrompt).toContain("evidence for Q4 budget approver");
-		expect(fastPrompt).toContain("Q3 budget approver");
-		expect(events.some((event) => event.type === "preliminary")).toBe(true);
+		const prompt = prompts[0] ?? "";
+		expect(prompt).toContain("Initial retrieval evidence");
+		expect(prompt).toContain("evidence for Q3 budget approver");
+		expect(prompt).toContain("evidence for Q4 budget approver");
+		expect(prompt).toContain("Q3 budget approver");
+		expect(events.some((event) => event.type === "evidence-board")).toBe(true);
 		const complete = events.find((event) => event.type === "complete");
 		expect(complete?.type === "complete" && complete.response.answer).toBe("Verified approvers.");
 	});
@@ -635,12 +627,7 @@ describe("Jev query pipeline before the fast answer", () => {
 			source: "chunk_77ab",
 			method: "datasource:discord",
 		}));
-		const model = fauxModel(
-			fastAnswer("Not sure yet."),
-			finalAnswer("The raid is on Saturday [e2]."),
-			fastAnswer("Saturday [e4]."),
-			finalAnswer("Saturday [e4]."),
-		);
+		const model = fauxModel(finalAnswer("The raid is on Saturday [e2]."), finalAnswer("Saturday [e4]."));
 		const agent = agentWith({
 			model,
 			jev: { backend: recordingJev },
@@ -679,11 +666,8 @@ describe("Jev query pipeline before the fast answer", () => {
 		// The evidence ledger keeps issuing ids across runs, so each run's
 		// baseline chunk is two ordinals past the previous run's.
 		const model = fauxModel(
-			fastAnswer("Not sure."),
 			finalAnswer("Standup is at 10 [e2]."),
-			fastAnswer("Not sure."),
 			finalAnswer("Standup is at 10 [e4]."),
-			fastAnswer("10 [e6]."),
 			finalAnswer("10am [e6]."),
 		);
 		const agent = agentWith({
@@ -1042,40 +1026,26 @@ describe("Jev query pipeline before the fast answer", () => {
 		});
 	});
 
-	describe("query decomposition overlaps the fast answer", () => {
-		it("starts the fast answer's first model call while decomposition is still in flight", async () => {
-			const events: string[] = [];
-			let fastStarted: () => void = () => {};
-			const fastSeen = new Promise<void>((resolve) => {
-				fastStarted = resolve;
-			});
+	describe("query decomposition with single-pass prefetch", () => {
+		it("searches every decomposed sub-query after decomposition settles", async () => {
 			const decompositionModel = fauxModel(async () => {
-				events.push("decompose:start");
-				await Promise.race([fastSeen, new Promise((resolve) => setTimeout(resolve, 400))]);
-				events.push("decompose:end");
 				return fauxAssistantMessage('{"queries": ["release date", "release owner"]}', {
 					stopReason: "stop",
 				}) as AssistantMessage;
 			});
-			const model = fauxModel(() => {
-				events.push("fast:start");
-				fastStarted();
-				return fastAnswer("Fast release answer.") as AssistantMessage;
-			}, finalAnswer("Verified release answer."));
+			const model = fauxModel(finalAnswer("Verified release answer."));
 			const agent = agentWith({
 				model,
 				jev: { backend: jevRouting("local", 0.9) },
 				queryDecomposition: { model: decompositionModel },
-				parallelFastPhase: true,
 			});
 			const minSync = recordingMinSync();
 			injectMinSync(agent, minSync.method);
 
-			await agent.searchDocuments("when is the release and who owns it?");
+			const response = await agent.searchDocuments("when is the release and who owns it?");
 
-			expect(events).toContain("decompose:start");
-			expect(events.indexOf("fast:start")).toBeLessThan(events.indexOf("decompose:end"));
 			expect([...minSync.queries].sort()).toEqual(["release date", "release owner"]);
+			expect(response.answer).toBe("Verified release answer.");
 		});
 
 		it("records the datasource selection before the routed plan that names the decomposed queries", async () => {
@@ -1181,13 +1151,7 @@ describe("Jev query pipeline before the fast answer", () => {
 		const response = await agent.searchDocuments("who approved the Q3 budget?");
 
 		const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
-		const chain = [
-			"decision-model-checked",
-			"datasources-selected",
-			"query-routed",
-			"follow-up-skipped",
-			"evidence-judged",
-		] as const;
+		const chain = ["decision-model-checked", "datasources-selected", "query-routed", "evidence-judged"] as const;
 		const positions = chain.map((code) => codes.indexOf(code));
 		expect(positions.every((position) => position >= 0)).toBe(true);
 		expect([...positions].sort((a, b) => a - b)).toEqual(positions);
@@ -1197,8 +1161,7 @@ describe("Jev query pipeline before the fast answer", () => {
 		const prompts: string[] = [];
 		const model = fauxModel(
 			fauxAssistantMessage('["lease signer", "lease start date"]', { stopReason: "stop" }),
-			capture(fastAnswer("Fast lease answer."), prompts),
-			finalAnswer("Verified lease answer."),
+			capture(finalAnswer("Verified lease answer."), prompts),
 		);
 		const agent = agentWith({ model, jev: { backend: jevRouting("local", 0.8) } });
 		const minSync = recordingMinSync();
@@ -1292,7 +1255,7 @@ describe("Jev query pipeline before the fast answer", () => {
 	it("reports a failed web search and runs normally without its evidence", async () => {
 		const webQueries = registerFakeWebSearch({ error: "all providers failed" });
 		const prompts: string[] = [];
-		const model = fauxModel(capture(fastAnswer("Fast local answer."), prompts), finalAnswer("Verified answer."));
+		const model = fauxModel(capture(finalAnswer("Verified answer."), prompts));
 		const agent = agentWith({
 			model,
 			jev: { backend: jevRouting("local", 0.1, 0.9, {}, 0.9) },
@@ -1428,12 +1391,8 @@ describe("Jev query pipeline before the fast answer", () => {
 				decompositionPrompts,
 			),
 		);
-		const model = fauxModel(
-			capture(fastAnswer("Fast: approvers found."), prompts),
-			capture(finalAnswer("Verified approvers."), prompts),
-		);
+		const model = fauxModel(capture(finalAnswer("Verified approvers."), prompts));
 		const slack = recordingDatasource("slack", "Company Slack: engineering and release channels");
-		// An extra verdict at 0.6: below the floor, so it must not run as an extra turn.
 		const routing = citationsRelevant(
 			new MockBackend({
 				[QUERY_ROUTE_QUESTION_ID]: {
@@ -1442,7 +1401,6 @@ describe("Jev query pipeline before the fast answer", () => {
 					confidence: 0.2,
 				},
 				[DECOMPOSE_QUESTION_ID]: { answer: 0.9 },
-				[FOLLOW_UP_QUESTION_ID]: { answer: 0.9 },
 				[datasourceQuestionId("slack")]: { answer: 0.8 },
 			}),
 		);
@@ -1457,12 +1415,10 @@ describe("Jev query pipeline before the fast answer", () => {
 
 		const response = await agent.searchDocuments("Who approved the Q3 and Q4 budgets?");
 
-		// A floor fallback is a real local plan: decomposition and the datasource
-		// check both ran, and every search query reached both sources.
 		expect(decompositionPrompts).toHaveLength(1);
 		expect([...minSync.queries].sort()).toEqual(["Q3 budget approver", "Q4 budget approver"]);
 		expect([...slack.queries].sort()).toEqual(["Q3 budget approver", "Q4 budget approver"]);
-		expect(prompts[0]).toContain("Baseline retrieval evidence");
+		expect(prompts[0]).toContain("Initial retrieval evidence");
 		expect(response.answer).toBe("Verified approvers.");
 		expect(
 			response.diagnostics?.some(
@@ -1510,194 +1466,28 @@ describe("Jev query pipeline before the fast answer", () => {
 		expect(response.diagnostics?.some((diagnostic) => diagnostic.code === "query-route-fallback")).toBe(true);
 	});
 
-	it("ends after the fast answer when Jev says no correction, clarification, or further research is needed", async () => {
+	it("records judged evidence for the single-pass answer into memory", async () => {
 		const prompts: string[] = [];
 		const source = join(docs, "who-approved-the-Q3-budget-.txt");
-		const model = fauxModel(capture(fastAnswer("The Q3 budget was approved by Mina Park [e1]."), prompts));
-		const agent = agentWith({ model, jev: { backend: jevRouting("local", 0.1, 0.1) } });
+		const model = fauxModel(capture(finalAnswer("The Q3 budget was approved by Mina Park [e1]."), prompts));
+		const agent = agentWith({ model, jev: { backend: jevRouting("local", 0.1) } });
 		injectMinSync(agent, recordingMinSync().method);
 
 		const events = await collect(agent, "who approved the Q3 budget?");
 
-		// Only the fast prompt reached the model: no verification phase ran.
 		expect(prompts).toHaveLength(1);
-		expect(events.some((event) => event.type === "preliminary")).toBe(false);
 		const complete = events.find((event) => event.type === "complete");
 		if (complete?.type !== "complete") throw new Error("expected a complete event");
 		expect(complete.response.answer).toBe("The Q3 budget was approved by Mina Park [1].");
 		expect(complete.response.results.map((result) => result.source)).toEqual([source]);
-		// The stored evidence is what the retrieval step recorded, not the fast
-		// answer's own text: the memory must hold the real chunk.
 		const [stored] = storedEvidence(join(root, "memory.json"), complete.response.sessionId, 1);
 		expect(stored?.source).toBe(source);
 		expect(stored?.method).toBe("baseline");
 		expect(stored?.content).toBe("evidence for who approved the Q3 budget?");
 		expect(stored?.retrievalResultId).toBe("hit-who approved the Q3 budget?");
 		expect(complete.response.diagnostics?.some((diagnostic) => diagnostic.code === "no-final-answer")).toBe(false);
-		expect(
-			complete.response.diagnostics?.some(
-				(diagnostic) => diagnostic.code === "follow-up-skipped" && diagnostic.message.includes("0.10"),
-			),
-		).toBe(true);
 	});
 
-	it("continues to verification when Jev says the fast answer needs follow-up", async () => {
-		const prompts: string[] = [];
-		const model = fauxModel(
-			capture(fastAnswer("The approver is not stated in the evidence."), prompts),
-			capture(finalAnswer("Verified: Mina Park approved the Q3 budget."), prompts),
-		);
-		const agent = agentWith({ model, jev: { backend: jevRouting("local", 0.1, 0.8) } });
-		injectMinSync(agent, recordingMinSync().method);
-
-		const events = await collect(agent, "who approved the Q3 budget?");
-
-		expect(prompts).toHaveLength(2);
-		expect(events.some((event) => event.type === "preliminary")).toBe(true);
-		const complete = events.find((event) => event.type === "complete");
-		expect(complete?.type === "complete" && complete.response.answer).toBe(
-			"Verified: Mina Park approved the Q3 budget.",
-		);
-	});
-
-	describe("follow-up check and citation relevance run concurrently", () => {
-		function timeline(inner: JevBackend, holdMs = 400): { backend: JevBackend; events: string[] } {
-			const events: string[] = [];
-			let followUpStarted: () => void = () => {};
-			const followUpSeen = new Promise<void>((resolve) => {
-				followUpStarted = resolve;
-			});
-			const backend: JevBackend = {
-				name: inner.name,
-				async judge(request) {
-					if (request.questions.some((question) => question.id?.startsWith(CITATION_QUESTION_ID_PREFIX))) {
-						events.push("citation:start");
-						await Promise.race([followUpSeen, new Promise((resolve) => setTimeout(resolve, holdMs))]);
-						const verdict = await inner.judge(request);
-						events.push("citation:end");
-						return verdict;
-					}
-					if (request.questions.some((question) => question.id === FOLLOW_UP_QUESTION_ID)) {
-						events.push("follow_up:start");
-						followUpStarted();
-						const verdict = await inner.judge(request);
-						events.push("follow_up:end");
-						return verdict;
-					}
-					return inner.judge(request);
-				},
-			};
-			return { backend, events };
-		}
-
-		it("starts the follow-up check while citation relevance is still in flight and still ends on the fast answer", async () => {
-			const calls = timeline(jevRouting("local", 0.1, 0.1));
-			const model = fauxModel(fastAnswer("The Q3 budget was approved by Mina Park [e1]."));
-			const agent = agentWith({ model, jev: { backend: calls.backend } });
-			injectMinSync(agent, recordingMinSync().method);
-
-			const response = await agent.searchDocuments("who approved the Q3 budget?");
-
-			expect(calls.events).toContain("follow_up:start");
-			expect(calls.events.indexOf("follow_up:start")).toBeLessThan(calls.events.indexOf("citation:end"));
-			expect(response.answer).toBe("The Q3 budget was approved by Mina Park [1].");
-			expect(response.diagnostics?.some((diagnostic) => diagnostic.code === "follow-up-skipped")).toBe(true);
-		});
-
-		it("records citation diagnostics before follow-up diagnostics even when the follow-up verdict lands first", async () => {
-			const inner = jevRouting("local", 0.1, 0.1, { slack: 0.9 });
-			let followUpEnded: () => void = () => {};
-			const followUpDone = new Promise<void>((resolve) => {
-				followUpEnded = resolve;
-			});
-			const isCitation = (id: string | undefined): boolean => id?.startsWith(CITATION_QUESTION_ID_PREFIX) === true;
-			const backend: JevBackend = {
-				name: inner.name,
-				async judge(request) {
-					if (request.questions.some((question) => isCitation(question.id))) {
-						await Promise.race([followUpDone, new Promise((resolve) => setTimeout(resolve, 400))]);
-						const rest = await inner.judge({
-							...request,
-							questions: request.questions.filter((question) => !isCitation(question.id)),
-						});
-						let next = 0;
-						return {
-							...rest,
-							answers: request.questions.map((question) => {
-								if (!isCitation(question.id)) return rest.answers[next++] ?? { answer: 0 };
-								return { answer: question.question.includes("Moved in May") ? 0.02 : 0.95 };
-							}),
-						};
-					}
-					const verdict = await inner.judge(request);
-					if (request.questions.some((question) => question.id === FOLLOW_UP_QUESTION_ID)) followUpEnded();
-					return verdict;
-				},
-			};
-			const model = fauxModel(fastAnswer("Mina Park approved the Q3 budget [e2]. The office moved in May [e3]."));
-			const agent = agentWith({ model, jev: { backend }, datasourceSkills: [evidenceDatasource()] });
-			injectMinSync(agent, recordingMinSync().method);
-
-			const response = await agent.searchDocuments("who approved the Q3 budget?");
-
-			const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
-			expect(codes).toContain("citation-irrelevant");
-			expect(codes).toContain("follow-up-skipped");
-			expect(codes.indexOf("citation-irrelevant")).toBeLessThan(codes.indexOf("follow-up-skipped"));
-		});
-
-		it("judges the fast answer as the model wrote it, with its [eN] markers and before citation filtering", async () => {
-			const states: string[] = [];
-			const inner = jevRouting("local", 0.1, 0.1);
-			const backend: JevBackend = {
-				name: inner.name,
-				async judge(request) {
-					if (request.questions.some((question) => question.id === FOLLOW_UP_QUESTION_ID)) {
-						states.push(String(request.state));
-					}
-					return inner.judge(request);
-				},
-			};
-			const model = fauxModel(fastAnswer("The Q3 budget was approved by Mina Park [e1]."));
-			const agent = agentWith({ model, jev: { backend } });
-			injectMinSync(agent, recordingMinSync().method);
-
-			await agent.searchDocuments("who approved the Q3 budget?");
-
-			expect(states).toHaveLength(1);
-			expect(states[0]).toContain("First answer:\nThe Q3 budget was approved by Mina Park [e1].");
-			expect(states[0]).not.toContain("Mina Park [1].");
-		});
-
-		it("verifies the fast answer and reports the fallback when the follow-up check itself fails", async () => {
-			const inner = jevRouting("local", 0.1, 0.1);
-			const failing: JevBackend = {
-				name: "follow-up-exploding",
-				async judge(request) {
-					if (request.questions.some((question) => question.id === FOLLOW_UP_QUESTION_ID)) {
-						throw new Error("follow-up backend exploded");
-					}
-					return inner.judge(request);
-				},
-			};
-			const prompts: string[] = [];
-			const model = fauxModel(
-				capture(fastAnswer("The Q3 budget was approved by Mina Park [e1]."), prompts),
-				capture(finalAnswer("Verified: Mina Park approved the Q3 budget."), prompts),
-			);
-			const agent = agentWith({ model, jev: { backend: failing } });
-			injectMinSync(agent, recordingMinSync().method);
-
-			const response = await agent.searchDocuments("who approved the Q3 budget?");
-
-			expect(prompts).toHaveLength(2);
-			expect(response.answer).toBe("Verified: Mina Park approved the Q3 budget.");
-			const fallback = response.diagnostics?.find((diagnostic) => diagnostic.code === "follow-up-check-fallback");
-			expect(fallback?.message).toContain("follow-up backend exploded");
-		});
-	});
-
-	/** Cites the two baseline slack chunks: budget is `e2`, office is `e3`. */
 	function twoEvidenceAnswer(): FauxResponseStep {
 		return finalAnswer("Mina Park approved the Q3 budget [e2]. The office moved in May [e3].");
 	}
@@ -1762,7 +1552,7 @@ describe("Jev query pipeline before the fast answer", () => {
 
 		it("removes a cited chunk Jev finds unrelated from the answer, the results, and the memory judgment", async () => {
 			const judge = citationJudge("Moved in May");
-			const model = fauxModel(fastAnswer("Not sure."), twoEvidenceAnswer());
+			const model = fauxModel(twoEvidenceAnswer());
 			const agent = agentWith({ model, jev: { backend: judge.backend }, datasourceSkills: [evidenceDatasource()] });
 			injectMinSync(agent, recordingMinSync().method);
 
@@ -1789,7 +1579,7 @@ describe("Jev query pipeline before the fast answer", () => {
 					return inner.judge(request);
 				},
 			};
-			const model = fauxModel(fastAnswer("Not sure."), twoEvidenceAnswer());
+			const model = fauxModel(twoEvidenceAnswer());
 			const agent = agentWith({ model, jev: { backend: failing }, datasourceSkills: [evidenceDatasource()] });
 			injectMinSync(agent, recordingMinSync().method);
 
@@ -1841,7 +1631,7 @@ describe("Jev query pipeline before the fast answer", () => {
 				text.includes("Mina Park approved") ? 0.7 : 0.69,
 			);
 			const slack = evidenceDatasource();
-			const model = fauxModel(fastAnswer("Not sure."), twoEvidenceAnswer());
+			const model = fauxModel(twoEvidenceAnswer());
 			const agent = agentWith({
 				model,
 				jev: { backend: judge.backend },
@@ -1879,7 +1669,7 @@ describe("Jev query pipeline before the fast answer", () => {
 				},
 			};
 			const slack = evidenceDatasource();
-			const model = fauxModel(fastAnswer("Not sure."), twoEvidenceAnswer());
+			const model = fauxModel(twoEvidenceAnswer());
 			const agent = agentWith({
 				model,
 				jev: { backend: failing },
@@ -1902,7 +1692,7 @@ describe("Jev query pipeline before the fast answer", () => {
 				fauxAssistantMessage('{"queries": ["Q3 budget approver", "office move date"]}', { stopReason: "stop" }),
 			);
 			const slack = recordingDatasource("slack", "Company Slack");
-			const model = fauxModel(fastAnswer("Not sure."), finalAnswer("Found it [e4]."));
+			const model = fauxModel(finalAnswer("Found it [e4]."));
 			const agent = agentWith({
 				model,
 				jev: { backend: judge.backend },
@@ -1921,71 +1711,6 @@ describe("Jev query pipeline before the fast answer", () => {
 				method: "search_datasource_slack",
 			});
 			expect(judge.calls[0]?.questions[0]).toContain("office move date");
-		});
-
-		function followUpTimeline(inner: JevBackend, holdMs = 400): { backend: JevBackend; events: string[] } {
-			const events: string[] = [];
-			let evidenceStarted: () => void = () => {};
-			const evidenceSeen = new Promise<void>((resolve) => {
-				evidenceStarted = resolve;
-			});
-			const backend: JevBackend = {
-				name: inner.name,
-				async judge(request) {
-					if (request.questions.some((question) => question.id === FOLLOW_UP_QUESTION_ID)) {
-						events.push("follow_up:start");
-						await Promise.race([evidenceSeen, new Promise((resolve) => setTimeout(resolve, holdMs))]);
-						const verdict = await inner.judge(request);
-						events.push("follow_up:end");
-						return verdict;
-					}
-					if (request.questions.some((question) => question.id.startsWith(EVIDENCE_QUESTION_ID_PREFIX))) {
-						events.push("evidence:start");
-						evidenceStarted();
-						const verdict = await inner.judge(request);
-						events.push("evidence:end");
-						return verdict;
-					}
-					return inner.judge(request);
-				},
-			};
-			return { backend, events };
-		}
-
-		it("starts the evidence judgment while the follow-up check is still in flight on a final fast answer", async () => {
-			const calls = followUpTimeline(jevRouting("local", 0.1, 0.1));
-			const model = fauxModel(fastAnswer("The Q3 budget was approved by Mina Park [e1]."));
-			const agent = agentWith({ model, jev: { backend: calls.backend } });
-			injectMinSync(agent, recordingMinSync().method);
-
-			const response = await agent.searchDocuments("who approved the Q3 budget?");
-
-			expect(calls.events).toContain("evidence:start");
-			expect(calls.events.indexOf("evidence:start")).toBeLessThan(calls.events.indexOf("follow_up:end"));
-			expect(response.answer).toBe("The Q3 budget was approved by Mina Park [1].");
-			const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
-			expect(codes).toContain("follow-up-skipped");
-			expect(codes).toContain("evidence-judged");
-			expect(codes.indexOf("follow-up-skipped")).toBeLessThan(codes.indexOf("evidence-judged"));
-		});
-
-		it("discards the speculative judgment when verification runs and stores only the final answer's evidence", async () => {
-			const judge = evidenceJudge(jevRouting("local", 0.1, 0.9, { slack: 0.9 }), () => 0.95);
-			const model = fauxModel(
-				fastAnswer("The office moved in May [e3]."),
-				finalAnswer("Mina Park approved the Q3 budget [e2]."),
-			);
-			const agent = agentWith({ model, jev: { backend: judge.backend }, datasourceSkills: [evidenceDatasource()] });
-			injectMinSync(agent, recordingMinSync().method);
-
-			await agent.searchDocuments("who approved the Q3 budget?");
-
-			expect(judge.calls).toHaveLength(2);
-			expect(judge.calls[0]?.state).toContain("The office moved in May");
-			expect(judge.calls[1]?.state).toContain("Mina Park approved the Q3 budget");
-			const stored = new RetrievalMemory({ storagePath: join(root, "memory.json") });
-			stored.load();
-			expect(stored.getJudgedEvidence().map((record) => record.title)).toEqual(["budget"]);
 		});
 	});
 
@@ -2032,27 +1757,24 @@ describe("Jev query pipeline before the fast answer", () => {
 				const prompts: string[] = [];
 				const budget = "/slack/default/budget";
 				const office = "/slack/default/office";
-				// The draft cites the office chunk; the final answer cites the budget chunk and the office chunk again.
-				const model = fauxModel(
-					citeBaselineEvidence(prompts, office, (id) => `The office moved in May [${id}].`),
-					(context) => {
-						const prompt = context.messages
-							.flatMap((message) =>
-								message.role === "user" && typeof message.content !== "string"
-									? message.content.map((part) => (part.type === "text" ? part.text : ""))
+				const model = fauxModel((context) => {
+					const prompt = context.messages
+						.flatMap((message) =>
+							message.role === "user" && typeof message.content !== "string"
+								? message.content.map((part) => (part.type === "text" ? part.text : ""))
+								: typeof message.content === "string"
+									? [message.content]
 									: [],
-							)
-							.join("\n");
-						const budgetId = baselineEvidenceId(prompts[0] ?? prompt, budget) ?? "e1";
-						const officeId = baselineEvidenceId(prompts[0] ?? prompt, office) ?? "e2";
-						return fauxAssistantMessage(
-							`Mina Park approved the Q3 budget [${budgetId}]. Moved in May [${officeId}].`,
-							{
-								stopReason: "stop",
-							},
-						) as AssistantMessage;
-					},
-				);
+						)
+						.join("\n");
+					prompts.push(prompt);
+					const budgetId = baselineEvidenceId(prompt, budget) ?? "e1";
+					const officeId = baselineEvidenceId(prompt, office) ?? "e2";
+					return fauxAssistantMessage(
+						`Mina Park approved the Q3 budget [${budgetId}]. Moved in May [${officeId}].`,
+						{ stopReason: "stop" },
+					) as AssistantMessage;
+				});
 				const judge = labellingJudge(
 					jevRouting("local", 0.1, 0.9, { slack: 0.9 }),
 					(text) => (text.includes("Moved in May") ? 0.1 : 0.9),
@@ -2116,7 +1838,6 @@ describe("Jev query pipeline before the fast answer", () => {
 
 		it("logs what a retrieval tool showed the model during verification as a tool observation and exposure", async () => {
 			const model = fauxModel(
-				fastAnswer("Not sure."),
 				fauxAssistantMessage([fauxToolCall("search_datasource_slack", { query: "budget approver" })], {
 					stopReason: "toolUse",
 				}),
@@ -2298,15 +2019,10 @@ describe("Jev query pipeline before the fast answer", () => {
 					};
 				},
 			} satisfies JevBackend;
-			const model = fauxModel(
-				fastAnswer("Not sure."),
-				twoEvidenceAnswer(),
-				(context) => {
-					contexts.push(context.messages.map((message) => JSON.stringify(message.content)).join("\n"));
-					return fastAnswer("Something else.") as AssistantMessage;
-				},
-				finalAnswer("Something else."),
-			);
+			const model = fauxModel(twoEvidenceAnswer(), (context) => {
+				contexts.push(context.messages.map((message) => JSON.stringify(message.content)).join("\n"));
+				return finalAnswer("Something else.") as AssistantMessage;
+			});
 			const agent = agentWith({
 				model,
 				memoryPath,

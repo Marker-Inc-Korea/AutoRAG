@@ -104,15 +104,15 @@ The decision model is required; an absent section or `{}` uses the default backe
 
 ### rerank
 
-Opt-in: reranking runs only when `model` is named. A block without a model is treated as off and reported once as a `rerank-disabled` diagnostic.
+Opt-in: reranking runs when `model` is named (for `openrouter` or `dazzi`) or when `provider` is `"jev"` (batched pointwise `noul` scoring using the configured decision model). A `openrouter` / `dazzi` block without a model is treated as off and reported once as a `rerank-disabled` diagnostic.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | `boolean` | — (`false` disables) | Turn the block off without deleting it |
-| `provider` | `"openrouter"` \| `"dazzi"` | `openrouter` | Provider |
-| `model` | `string` | — (required to enable) | Wire model id |
-| `apiKeyEnv` | `string` | `OPENROUTER_API_KEY` for `openrouter` | Env var holding the key (**name only**). Rejected for `dazzi` |
-| `baseUrl` | `string` | provider default | Override the provider base URL |
+| `provider` | `"openrouter"` \| `"dazzi"` \| `"jev"` | `openrouter` | Provider (`jev` reuses the configured decision model) |
+| `model` | `string` | — (required for `openrouter` / `dazzi`; rejected for `jev`) | Wire model id |
+| `apiKeyEnv` | `string` | `OPENROUTER_API_KEY` for `openrouter` | Env var holding the key (**name only**). Rejected for `dazzi` and `jev` |
+| `baseUrl` | `string` | provider default | Override the provider base URL. Rejected for `jev` |
 | `topN` | integer > 0 | `25` | Return only the top N merged results |
 | `timeoutMs` | integer > 0 | provider default | Per-request timeout |
 
@@ -326,7 +326,7 @@ Malformed config fails fast with a `ConfigError`; the command exits `2`. Unknown
 - `MinSync is required and cannot be disabled; remove `minSync: false` / `minSync.enabled: false` from the config.`
 - `jev.enabled is no longer supported: ...` — the old `enabled` switch was removed; the decision model is required.
 - `--permission-mode must be one of: readonly, full`.
-- `rerank.provider must be one of: openrouter, dazzi`.
+- `rerank.provider must be one of: openrouter, dazzi, jev`.
 
 ::: warning **Secrets**
 Never put API keys, tokens, or personal paths in the config. The only credential-shaped field is an environment-variable **name** (`apiKeyEnv`, `connector.tokenEnv`, `connector.*Env`); the value stays in the environment. See [Environment variables](environment-variables.md).

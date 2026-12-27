@@ -400,7 +400,7 @@ describe("syncParsedMirrors", () => {
 		expect(index.skipped?.["/docs/private.txt"]?.reason).toBe("user-excluded");
 	});
 
-	it("excludes every source under an excluded directory", async () => {
+	it("excludes every source under an excluded directory and prunes it during walk", async () => {
 		const dir = join(source, "private");
 		mkdirSync(dir);
 		writeFileSync(join(dir, "a.txt"), "A\n");
@@ -416,11 +416,70 @@ describe("syncParsedMirrors", () => {
 		});
 		const index = loadMirrorIndex(root);
 
-		expect(result.skipped).toBe(2);
+		expect(result.deleted).toBe(2);
 		expect(index.entries["/docs/private/a.txt"]).toBeUndefined();
 		expect(index.entries["/docs/private/b.txt"]).toBeUndefined();
-		expect(index.skipped?.["/docs/private/a.txt"]?.reason).toBe("user-excluded");
 		expect(index.entries["/docs/keep.txt"]).toBeDefined();
+
+		const reIncluded = await detectMirrorStaleness({
+			root,
+			searchPaths: [source],
+			registry: createDefaultParserRegistry(),
+		});
+		expect(reIncluded.map((d) => d.source).sort()).toEqual(["/docs/private/a.txt", "/docs/private/b.txt"]);
+		expect(reIncluded.every((d) => d.reason === "source-added")).toBe(true);
+	});
+
+	it("prunes excluded directories before hitting maxScannedEntries and skips system directories", async () => {
+		const excludedDir = join(source, "huge-excluded");
+		const appDataDir = join(source, "AppData");
+		const steamDir = join(source, "SteamLibrary");
+		const userLibraryDir = join(source, "Library");
+		mkdirSync(excludedDir);
+		mkdirSync(appDataDir);
+		mkdirSync(steamDir);
+		mkdirSync(userLibraryDir);
+		for (let i = 0; i < 20; i += 1) {
+			writeFileSync(join(excludedDir, `noise-${i}.txt`), `Noise ${i}\n`);
+			writeFileSync(join(appDataDir, `cache-${i}.txt`), `Cache ${i}\n`);
+			writeFileSync(join(steamDir, `asset-${i}.txt`), `Asset ${i}\n`);
+		}
+		writeFileSync(join(userLibraryDir, "reference.txt"), "User reference\n");
+		writeFileSync(join(source, "keep.txt"), "Keep\n");
+
+		const result = await syncParsedMirrors({
+			root,
+			searchPaths: [source],
+			registry: createDefaultParserRegistry(),
+			userExcludedSourcePaths: new Set([excludedDir]),
+			maxScannedEntries: 15,
+		});
+		const index = loadMirrorIndex(root);
+
+		expect(result.diagnostics.some((d) => d.code === "walk-truncated")).toBe(false);
+		expect(Object.keys(index.entries).sort()).toEqual(["/docs/Library/reference.txt", "/docs/keep.txt"]);
+	});
+
+	it("deletes mirrors under a newly excluded large directory without triggering mass-delete suppression", async () => {
+		const bulk = join(source, "bulk");
+		mkdirSync(bulk);
+		for (let i = 0; i < 110; i += 1) {
+			writeFileSync(join(bulk, `doc-${i}.txt`), `Doc ${i}\n`);
+		}
+		writeFileSync(join(source, "keep.txt"), "Keep\n");
+
+		await syncParsedMirrors({ root, searchPaths: [source], registry: createDefaultParserRegistry() });
+		const result = await syncParsedMirrors({
+			root,
+			searchPaths: [source],
+			registry: createDefaultParserRegistry(),
+			userExcludedSourcePaths: new Set([bulk]),
+		});
+		const index = loadMirrorIndex(root);
+
+		expect(result.diagnostics.some((d) => d.code === "mass-delete-suppressed")).toBe(false);
+		expect(result.deleted).toBe(110);
+		expect(Object.keys(index.entries)).toEqual(["/docs/keep.txt"]);
 	});
 
 	it("excludes by glob: `**/scratch/**` skips that directory at any depth, and other files stay", async () => {
@@ -439,7 +498,6 @@ describe("syncParsedMirrors", () => {
 		const index = loadMirrorIndex(root);
 
 		expect(index.entries["/docs/app/scratch/tmp/a.txt"]).toBeUndefined();
-		expect(index.skipped?.["/docs/app/scratch/tmp/a.txt"]?.reason).toBe("user-excluded");
 		expect(index.entries["/docs/app/keep.txt"]).toBeDefined();
 		expect(index.entries["/docs/root.txt"]).toBeDefined();
 		expect(result.written).toBe(2);

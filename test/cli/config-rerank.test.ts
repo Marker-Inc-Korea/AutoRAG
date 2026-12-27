@@ -11,6 +11,7 @@ import {
 	writeDefaultConfig,
 } from "../../src/cli/config.ts";
 import {
+	DECISION_RERANK_PROVIDER,
 	DEFAULT_RERANK_API_KEY_ENV,
 	DEFAULT_RERANK_PROVIDER,
 	DEFAULT_RERANK_TOP_N,
@@ -92,6 +93,23 @@ describe("normalizeRerankConfig", () => {
 		);
 	});
 
+	it("accepts provider jev without a model and rejects model, apiKeyEnv, and baseUrl", () => {
+		expect(normalizeRerankConfig({ enabled: true, provider: DECISION_RERANK_PROVIDER }, "rerank")).toEqual({
+			enabled: true,
+			provider: DECISION_RERANK_PROVIDER,
+			topN: DEFAULT_RERANK_TOP_N,
+		});
+		expect(() =>
+			normalizeRerankConfig({ provider: DECISION_RERANK_PROVIDER, model: "typesafe/jev-1.14" }, "rerank"),
+		).toThrow(/model is not supported for provider "jev"/);
+		expect(() =>
+			normalizeRerankConfig({ provider: DECISION_RERANK_PROVIDER, apiKeyEnv: "OPENROUTER_API_KEY" }, "rerank"),
+		).toThrow(/apiKeyEnv is not supported for provider "jev"/);
+		expect(() =>
+			normalizeRerankConfig({ provider: DECISION_RERANK_PROVIDER, baseUrl: "https://example.com" }, "rerank"),
+		).toThrow(/baseUrl is not supported for provider "jev"/);
+	});
+
 	it("returns false for an explicit disable", () => {
 		expect(normalizeRerankConfig(false, "rerank")).toBe(false);
 	});
@@ -126,6 +144,15 @@ describe("rerank agent options", () => {
 	it("passes the configured provider, model, and topN through", () => {
 		const opts = buildAgentOptions(baseConfig({ provider: "openrouter", model: "voyageai/rerank-3-lite", topN: 5 }));
 		expect(opts.rerank).toEqual({ provider: "openrouter", model: "voyageai/rerank-3-lite", topN: 5 });
+	});
+
+	it("passes a jev rerank block without a model through as enabled", () => {
+		expect(
+			buildAgentOptions(baseConfig({ enabled: true, provider: DECISION_RERANK_PROVIDER, topN: 15 })).rerank,
+		).toEqual({
+			provider: DECISION_RERANK_PROVIDER,
+			topN: 15,
+		});
 	});
 
 	it("passes a block without a model through as is and never invents one", () => {

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
@@ -247,7 +247,8 @@ describe("AutoRAGAgent", () => {
 	it("does not cap retrieval tools at three executions per source", async () => {
 		// A prior sync creates the MinSync workspace; without it the query's spawn
 		// fails on the missing working directory, and CI has no repo-local one.
-		mkdirSync(join(tmpDir, ".autorag", "minsync"), { recursive: true });
+		mkdirSync(join(tmpDir, ".autorag", "minsync", ".minsync"), { recursive: true });
+		writeFileSync(join(tmpDir, ".autorag", "minsync", ".minsync", "cursor.json"), "{}");
 		const agent = new AutoRAGAgent({
 			model: fakeModel(),
 			searchPaths: [FIXTURE_DIR],

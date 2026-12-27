@@ -1,7 +1,12 @@
 import { accessSync, constants, existsSync } from "node:fs";
-import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { delimiter, isAbsolute, join, resolve, win32 } from "node:path";
 import { resolveAutoRAGHome, resolveUserHome } from "../config/home.ts";
 import { type ResolvedFileeBinary, type ResolveFileeBinaryOptions, resolveFileeBinary } from "../convert/index.ts";
+import {
+	type BookmarkBrowser,
+	type DiscoverBookmarkFilesOptions,
+	discoverBookmarkFiles,
+} from "../datasource/skills/bookmarks/paths.ts";
 import { canonicalDatasourceTemplate, datasourceSkillSupported } from "../datasource/skills/factory.ts";
 import {
 	findNogonEntries,
@@ -31,6 +36,7 @@ import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import { AUTO_RETRIEVER_ID, isSparseOnlyEmbedder } from "../minsync/embedder-config.ts";
 import type { MinSyncEmbedderConfig } from "../minsync/types.ts";
+import { getEnvEntry } from "../process/controlled-env.ts";
 import { pathEnvValue } from "../process/path-env.ts";
 import { normalizeEmbedder, readRawConfigObject, writeConfigObject } from "./config.ts";
 
@@ -142,24 +148,54 @@ function configuredCredentialNames(entry: Record<string, unknown> | undefined, d
 	}
 	return [...new Set(names)];
 }
+function bookmarkDiscoveryOptions(
+	entry: Record<string, unknown> | undefined,
+	platform: NodeJS.Platform,
+	env: NodeJS.ProcessEnv,
+): DiscoverBookmarkFilesOptions {
+	const browsers = Array.isArray(entry?.browsers)
+		? entry.browsers.filter((item): item is BookmarkBrowser => typeof item === "string" && item.trim().length > 0)
+		: undefined;
+	const profiles = Array.isArray(entry?.profiles)
+		? entry.profiles.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+		: undefined;
+	return {
+		...(typeof entry?.profilePath === "string" ? { profilePath: entry.profilePath } : {}),
+		...(typeof entry?.profileLabel === "string" ? { profileLabel: entry.profileLabel } : {}),
+		...(browsers !== undefined && browsers.length > 0 ? { browsers } : {}),
+		...(profiles !== undefined && profiles.length > 0 ? { profiles } : {}),
+		platform,
+		env,
+	};
+}
+
 function storesFor(
 	name: string,
 	entry: Record<string, unknown> | undefined,
 	workspace: string,
 	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
 ): readonly string[] {
 	for (const key of ["storePath", "databasePath", "dataDir", "vaultPath", "configPath"]) {
 		if (typeof entry?.[key] === "string") return [entry[key] as string];
 	}
-	if (name === "discord") return discrawlStoreCandidates(workspace, env);
+	if (name === "discord") return discrawlStoreCandidates(workspace, env, platform);
 	if (name === "kakao") return [join(workspace, ".autorag", "datasources", "lazykatok")];
 	return [];
 }
 
-function discrawlStoreCandidates(workspace: string, env: NodeJS.ProcessEnv): readonly string[] {
+function discrawlStoreCandidates(
+	workspace: string,
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform = process.platform,
+): readonly string[] {
 	const home = resolveUserHome(env);
 	const xdgDataHome = env.XDG_DATA_HOME;
+	const localAppData = platform === "win32" ? getEnvEntry(env, "LOCALAPPDATA", "win32") : undefined;
 	return [
+		...(localAppData && (win32.isAbsolute(localAppData) || isAbsolute(localAppData))
+			? [join(localAppData, "discrawl", "discrawl.db")]
+			: []),
 		...(xdgDataHome && isAbsolute(xdgDataHome) ? [join(xdgDataHome, "discrawl", "discrawl.db")] : []),
 		join(home, "Library", "Application Support", "discrawl", "discrawl.db"),
 		join(home, ".local", "share", "discrawl", "discrawl.db"),
@@ -187,6 +223,7 @@ function datasourceNames(config: Record<string, unknown>, platform: NodeJS.Platf
 			"obsidian",
 			"rss",
 			"wombat",
+			"bookmarks",
 		]),
 	];
 }
@@ -364,15 +401,25 @@ export async function runSetup(options: {
 					continue;
 				}
 			}
-			const stores = storesFor(
-				type,
-				entry?.connector as Record<string, unknown> | undefined,
-				options.workspacePath,
-				env,
-			);
-			if (stores.length > 0 && !stores.some((store) => exists(store))) {
-				datasources.push({ name, state: "skipped", reason: "native store is not present" });
-				continue;
+			if (type === "bookmarks") {
+				const discovered = discoverBookmarkFiles(bookmarkDiscoveryOptions(connector, platform, env));
+				if (!discovered.files.some((file) => exists(file.filePath))) {
+					datasources.push({
+						name,
+						state: "skipped",
+						reason:
+							discovered.explicitError === "permission"
+								? "native store is not accessible (permission denied)"
+								: "native store is not present",
+					});
+					continue;
+				}
+			} else {
+				const stores = storesFor(type, connector, options.workspacePath, env, platform);
+				if (stores.length > 0 && !stores.some((store) => exists(store))) {
+					datasources.push({ name, state: "skipped", reason: "native store is not present" });
+					continue;
+				}
 			}
 			if (value === undefined) {
 				datasources.push({ name, state: "skipped", reason: "not configured" });
@@ -417,7 +464,7 @@ export async function runSetup(options: {
 		const nogonEntries = findNogonEntries(raw);
 		let nogonReports: readonly NogonSetupReport[] = [];
 		if (nogonEntries.length > 0) {
-			const nogonDeps = options.deps?.nogon ?? systemNogonDeps(env, executable("nogon"));
+			const nogonDeps = options.deps?.nogon ?? systemNogonDeps(env, executable("nogon"), platform);
 			const nogonResult = await setupNogon({
 				entries: nogonEntries,
 				embedder,

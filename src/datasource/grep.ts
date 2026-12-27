@@ -190,7 +190,7 @@ export async function grepDirectoryWithRipgrep(options: DirectoryGrepOptions): P
 		if (options.literal) args.push("--fixed-strings");
 		args.push("--", options.pattern, ".");
 
-		const child = spawn(rgPath, args, { cwd: rootDir, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(rgPath, args, { cwd: rootDir, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
 		const rl = createInterface({ input: child.stdout });
 		let stderr = "";
 		let aborted = false;

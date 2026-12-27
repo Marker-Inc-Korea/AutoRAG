@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ParseError } from "../../src/parser/index.ts";
-import { IsolatedParseRunner } from "../../src/parser/isolated.ts";
+import {
+	ISOLATED_PARSER_NAMES,
+	IsolatedParseRunner,
+	isolatedParserNames,
+	workerParserOptions,
+} from "../../src/parser/isolated.ts";
 import { createDocxFixture } from "../fixtures/document-formats.ts";
 
 const hostileWorker = new URL("../fixtures/parse-workers/hostile-worker.ts", import.meta.url);
@@ -125,5 +130,22 @@ describe("IsolatedParseRunner", () => {
 			runner.parse("kordoc", { virtualPath: "/docs/ok.bin", bytes }, AbortSignal.abort()),
 		);
 		expect((error as Error).name).toBe("AbortError");
+	});
+
+	it("keeps non-kordoc parsers isolated when custom kordoc.parse is injected", () => {
+		const withCustomKordoc = {
+			languages: ["ko", "en"] as const,
+			kordoc: {
+				parse: async () => ({ success: true as const, markdown: "" }),
+			},
+		};
+		const names = isolatedParserNames(withCustomKordoc);
+		expect(names.has("kordoc")).toBe(false);
+		expect(names.has("spreadsheet")).toBe(true);
+		expect(names.has("csv")).toBe(true);
+		expect(names.has("pptx")).toBe(true);
+		expect(names.has("eml")).toBe(true);
+		expect(workerParserOptions(withCustomKordoc)).toEqual({ languages: ["ko", "en"] });
+		expect(isolatedParserNames({})).toBe(ISOLATED_PARSER_NAMES);
 	});
 });

@@ -48,9 +48,14 @@ function makeFixture() {
 			// Pass the shim explicitly: `portableSpawnCommand` only rewrites a shebang
 			// script to its interpreter when it can see the file at that exact path.
 			dupey: { binaryPath: dupeyBinary },
-			// RSS needs no external install and fetches nothing until a feed is configured and polled, so a
-			// configured skill yields a dynamic datasource tool without touching the network or a binary.
-			datasources: { rss: { enabled: true } },
+			datasources: {
+				rss: {
+					enabled: true,
+					connector: {
+						feeds: [{ url: "data:application/xml,<rss><channel><title>Fixture</title></channel></rss>" }],
+					},
+				},
+			},
 		}),
 	);
 	return { root, docs, config, binDir };
@@ -238,6 +243,8 @@ describe("AutoRAG Lite MCP stdio", () => {
 			"autorag.status",
 			"autorag.search",
 			"autorag.search.files",
+			"autorag.code",
+			"autorag.ask",
 			"autorag.datasources.list",
 			"autorag.datasources.get",
 			"autorag.duplicates",

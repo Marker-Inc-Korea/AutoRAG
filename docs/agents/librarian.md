@@ -132,17 +132,17 @@ are not registered.
 | Tool | Arguments | Purpose |
 | --- | --- | --- |
 | `bash` | `command` | Filesystem discovery and document reading with real paths (`ls`, `find`, `cat`); in local sessions it also performs user-requested file organization. Recursive `grep`/`rg` over a whole search root belongs to the `grep` tool below, not `bash`. |
-| `grep` | `pattern`, `path?`, `glob?`, `ignoreCase?`, `literal?`, `context?`, `limit?` | Exact-string and regex search. Inside configured search folders it searches the [parsed markdown mirrors](#parsed-mirror-grep-and-read) instead of the originals (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML); with a datasource virtual path (`/<datasourceId>` such as `/wombat`, `/mailcrawl`, `/telegram`, `/slack`, `/discord`, `/kakao`, `/obsidian`, `/notion`, or `/datasources`) it runs exact-match grep directly over parsed datasource mirrors or read-only SQLite archives; elsewhere it is Pi's plain `grep`. |
-| `read` | `path`, `offset?`, `limit?`, `start?`, `duration?`, `frames?` | Read a file. For parsed document formats (and anything under a cloud folder) inside the search folders it reads the parsed markdown mirror; for a video (`.mp4 .m4v .mov .mkv .webm`) it returns still frames of one time range as images (see [Reading a video](#reading-a-video)); for an audio file (`.mp3 .m4a .wav .flac .ogg .opus .aac`) it returns the length and a note that audio cannot be played, never the bytes; everything else is Pi's plain `read`. |
+| `grep` | `pattern`, `path?`, `glob?`, `ignoreCase?`, `literal?`, `context?`, `limit?` | Exact-string and regex search. Inside configured search folders it searches the [parsed markdown mirrors](#parsed-mirror-grep-and-read) (PDF, HWP/HWPX, DOCX, XLSX, PPTX, EML) and, while parsing is incomplete, also scans unmirrored plain-text source files without scanning already-mirrored files twice; with a datasource virtual path (`/<datasourceId>` such as `/wombat`, `/mailcrawl`, `/telegram`, `/slack`, `/discord`, `/kakao`, `/obsidian`, `/notion`, or `/datasources`) it runs exact-match grep directly over parsed datasource mirrors or read-only SQLite archives; elsewhere it is Pi's plain `grep`. |
+| `read` | `path`, `offset?`, `limit?`, `start?`, `duration?`, `frames?` | Read a file. For parsed document formats (and anything under a cloud folder) inside the search folders it reads the parsed markdown mirror — and if a binary document (PDF, DOCX, HWP/HWPX, PPTX, XLSX, EML) has no mirror yet, it parses the file on demand and writes through to the mirror cache; for a video (`.mp4 .m4v .mov .mkv .webm`) it returns still frames of one time range as images (see [Reading a video](#reading-a-video)); for an audio file (`.mp3 .m4a .wav .flac .ogg .opus .aac`) it returns the length and a note that audio cannot be played, never the bytes; everything else is Pi's plain `read`. |
 | `write` | `path`, `content` | Create or save a file in a local session. |
 | `edit` | `path`, old/new text | Update or replace an existing file in a local session. |
-| `search_all_documents` | `query`, `topK?`, `scope?`, `since?`, `until?` | Fan out across every configured retrieval method and merge/rank candidates. |
-| `semantic_search_local_docs` | `query`, `topK?`, `scope?` | MinSync semantic/vector retrieval over parsed mirrors. |
+| `search_all_documents` | `query`, `topK?`, `scope?`, `since?`, `until?` | Fan out across every configured retrieval method and merge/rank candidates. When local indexing is not built yet, reports explicit local-index status and guides the agent to `filename_search`, `grep`, and on-demand `read`. |
+| `semantic_search_local_docs` | `query`, `topK?`, `scope?` | MinSync semantic/vector retrieval over parsed mirrors; reports explicit unindexed status and fallback tools when local indexing has not run yet. |
 | `search_datasource_<id>` | `query`, `topK?`, `scope?`, `since?`, `until?` | One generated tool per configured datasource connection; searches only that connection. |
-| `lightfind_search` | `query`, `alternatives?`, `regex?`, `matchCase?`, `matchPath?`, `kind?`, `path?`, `sort?`, `offset?`, `maxResults?` | Cross-platform (macOS/Linux/Windows) file/folder name search over configured roots using `lightfind`; falls back to a bounded filesystem walk. |
+| `filename_search` | `query`, `alternatives?`, `regex?`, `matchCase?`, `matchPath?`, `kind?`, `path?`, `sort?`, `offset?`, `maxResults?` | Unified cross-platform (macOS/Linux/Windows) file/folder name search over configured roots using `lightfind`, with zero-wait fallback to macOS Spotlight (`mdfind`), Windows Search, and a bounded filesystem walk. |
 | `load_datasource_skill` | `name` | Load instructions for a configured datasource skill. |
 | `check_memory` | `query` | Inspect evidence earlier searches found, similar past questions, and long-term insights. |
-| `scan_duplicate_documents` | none | Read-only dupey scan of configured local document roots. |
+| `scan_duplicate_documents` | `directory?` | Read-only dupey scan: uses `dupey scan-mirrors` over parsed mirrors when ready, or runs a fast directory-scoped JIT scan when `directory` is provided (never triggers an unrequested global raw scan). |
 | `convert_files` | `inputs`, `to`, `outputDir?`, `recursive?`, `quality?`, `overwrite?`, `skipExisting?`, `keepDates?` | Offline file conversion (Filee). |
 | `list_file_conversions` | `from?` | List known formats, or what one source format can become. |
 | `calculator` | `operation`, `expression?`, `timeZone?`, `toTimeZone?`, `date?`, `datetime?`, `from?`, `to?`, plus per-operation count fields | Exact arithmetic, date, and time-zone math. |
@@ -212,10 +212,9 @@ no path for `grep`):
 - **Never stale without saying so.** A plain-text file edited after the last refresh is searched and
   read from disk; for a document format whose original is newer than its mirror, the result says
   the source changed since the last refresh.
-- **Falls back to Pi.** A path outside the search folders, or a file with no mirror yet, goes to
-  Pi's own `grep`/`read`. When `rg` is not installed the search runs in-process instead.
+- **Zero-wait fallback before refresh finishes.** While parsing is incomplete or has not run yet, `grep` scans both existing parsed mirrors and unmirrored plain-text source files (skipping already-mirrored files so nothing is scanned twice), and `read` parses unindexed binary documents (PDF, DOCX, HWP/HWPX, PPTX, XLSX, EML) on demand and writes through to the parsed mirror cache so later reads are instant. A path outside the search folders goes to Pi's own `grep`/`read`. When `rg` is not installed the search runs in-process instead.
 
-Like every query path, this only reads what `refresh` built: it never parses or indexes.
+Bulk corpus indexing still runs only through `autorag refresh` / `autorag watch` — on-demand `read` parses only the single file requested.
 
 The librarian may organize, create, and modify local files with `bash`/`write`/`edit` when the user
 asks, but never performs permanent, unrecoverable deletion: files are moved to the OS trash instead.

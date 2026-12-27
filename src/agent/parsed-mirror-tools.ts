@@ -32,28 +32,36 @@ import {
 	minSyncVisualDocumentPath,
 	minSyncWorkspaceRoot,
 } from "../minsync/paths.ts";
-import { readPagesSidecar } from "../mirror/pages-sidecar.ts";
-import { parsedOutputPath, parsedVisualOutputPath } from "../mirror/paths.ts";
+import { type JitParseOutcome, type JitParseTarget, parseDocumentOnDemand } from "../mirror/jit-parse.ts";
+import { readOutlineSidecar, readPagesSidecar } from "../mirror/pages-sidecar.ts";
+import { isParsedRefreshComplete, parsedOutputPath, parsedVisualOutputPath } from "../mirror/paths.ts";
+import type { DefaultParserRegistryOptions } from "../parser/defaults.ts";
 import { type ParsedPages, pageRange } from "../parser/pages.ts";
 import { buildSectionIndex, type SectionIndex, sectionAt } from "../parser/sections.ts";
+import type { OutlineEntry } from "../parser/types.ts";
 import { pathEnvValue } from "../process/path-env.ts";
 import { describeLocation } from "../retrieval/chunk-location.ts";
+import { runUnmirroredRawGrep } from "./dual-surface-grep.ts";
 import type { EvidenceLedger } from "./evidence-ledger.ts";
 import type { SearchDocumentRetrievalTraceResult } from "./search-documents.ts";
 import {
 	DEFAULT_VIDEO_FRAMES,
 	DEFAULT_VIDEO_SECONDS,
+	detectSceneFrameTimes,
 	extractVideoFrames,
 	FINE_FRAME_GAP_SECONDS,
 	formatVideoTime,
 	isAudioPath,
 	isVideoPath,
+	MAX_SCENE_VIDEO_SECONDS,
 	MAX_VIDEO_FRAMES,
 	MAX_VIDEO_SECONDS,
 	parseTimeSpec,
 	planFrameTimes,
 	probeVideoDuration,
 } from "./video-frames.ts";
+
+const SPREADSHEET_MIRROR_EXTENSIONS = new Set([".xlsx", ".xlsm", ".xlsb", ".xls", ".ods"]);
 
 const PARSED_DOCUMENT_READ_EXTENSIONS = new Set([
 	".pdf",
@@ -70,6 +78,8 @@ const PARSED_DOCUMENT_READ_EXTENSIONS = new Set([
 	".ods",
 	".pptx",
 	".eml",
+	".ics",
+	".ipynb",
 ]);
 
 const DEFAULT_GREP_LIMIT = 100;
@@ -78,7 +88,7 @@ const GREP_MAX_LINE_LENGTH = 500;
 
 export interface ParsedMirrorMapperOptions {
 	readonly workspaceRoot: string;
-	readonly searchPaths: readonly string[];
+	readonly searchPaths: readonly string[] | (() => readonly string[]);
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
 }
 
@@ -120,13 +130,29 @@ export interface MirrorLineLocation {
 	readonly section?: string;
 }
 
+export interface MirrorDestination {
+	readonly sourcePath: string;
+	readonly virtualPath: string;
+	readonly mirrorPath: string;
+	readonly pagesMirrorPath: string;
+}
+
 export interface ParsedMirrorMapper {
 	readonly filesRoot: string;
 	readonly sourceRoots: readonly SourceRoot[];
 	toMirrorFile(sourceFile: string): MirrorFileMapping | undefined;
+	resolveMirrorDestination(sourceFile: string): MirrorDestination | undefined;
 	toMirrorTarget(requestedPath: string | undefined, cwd?: string): MirrorTarget | undefined;
+	resolveRawGrepRoots(requestedPath: string | undefined, cwd?: string): readonly string[] | undefined;
+	listMirroredPathsUnder(sourceRoot: string): {
+		readonly relativePosixPaths: readonly string[];
+		readonly absolutePaths: ReadonlySet<string>;
+	};
 	toSourcePath(mirrorFilePath: string): MirrorSourceResolution | undefined;
 	locateLine(mirrorFilePath: string, lineNumber: number, lineEnd?: number): MirrorLineLocation | undefined;
+	getOutline(
+		mirrorFilePath: string,
+	): { readonly entries: readonly OutlineEntry[]; readonly lineCount: number } | undefined;
 	isUnderCloudRoot(sourcePath: string): Promise<boolean>;
 }
 
@@ -215,57 +241,84 @@ export function rewriteVisualMirrorGlob(glob: string): string {
 export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): ParsedMirrorMapper {
 	const workspaceRoot = resolve(options.workspaceRoot);
 	const filesRoot = join(minSyncWorkspaceRoot(workspaceRoot), "files");
-	const sourceRoots = planSourceRoots(options.searchPaths);
-	const bindings: RootBinding[] = sourceRoots.map((root) => ({
-		root,
-		resolvedRoot: resolve(root.rootPath),
-		realRoot: safeRealpath(root.rootPath),
-		prefixSegment: root.prefix.replace(/^\/+/, ""),
-	}));
-	const bySpecificity = [...bindings].sort((a, b) => b.resolvedRoot.length - a.resolvedRoot.length);
-	const byPrefix = new Map(bindings.map((binding) => [binding.prefixSegment, binding]));
+	const readSearchPaths =
+		typeof options.searchPaths === "function" ? options.searchPaths : () => options.searchPaths as readonly string[];
+	interface BindingSnapshot {
+		readonly key: string;
+		readonly sourceRoots: readonly SourceRoot[];
+		readonly bySpecificity: readonly RootBinding[];
+		readonly byPrefix: ReadonlyMap<string, RootBinding>;
+	}
+	let cachedSnapshot: BindingSnapshot | undefined;
+	const currentSnapshot = (): BindingSnapshot => {
+		const paths = readSearchPaths();
+		const key = paths.join("\0");
+		if (cachedSnapshot !== undefined && cachedSnapshot.key === key) return cachedSnapshot;
+		const sourceRoots = planSourceRoots(paths);
+		const bindings: RootBinding[] = sourceRoots.map((root) => ({
+			root,
+			resolvedRoot: resolve(root.rootPath),
+			realRoot: safeRealpath(root.rootPath),
+			prefixSegment: root.prefix.replace(/^\/+/, ""),
+		}));
+		const bySpecificity = [...bindings].sort((a, b) => b.resolvedRoot.length - a.resolvedRoot.length);
+		const byPrefix = new Map(bindings.map((binding) => [binding.prefixSegment, binding]));
+		cachedSnapshot = { key, sourceRoots, bySpecificity, byPrefix };
+		return cachedSnapshot;
+	};
 
 	interface CachedMirrorDoc {
 		readonly mtimeMs: number;
 		readonly lines: readonly string[];
 		readonly pages: ParsedPages | undefined;
+		readonly outline: readonly OutlineEntry[] | undefined;
 		readonly sections: SectionIndex;
 	}
 	const docCache = new Map<string, CachedMirrorDoc>();
 	let cachedCloudRoots: Promise<readonly string[]> | undefined;
 
 	const findOwner = (candidate: string): { readonly binding: RootBinding; readonly resolved: string } | undefined => {
+		const { bySpecificity } = currentSnapshot();
 		const abs = resolve(candidate);
 		for (const binding of bySpecificity) {
 			if (isInsideDir(abs, binding.resolvedRoot)) return { binding, resolved: abs };
 		}
 		const real = safeRealpath(abs);
-		if (real !== abs) {
-			for (const binding of bySpecificity) {
-				if (isInsideDir(real, binding.realRoot)) {
-					const rel = relative(binding.realRoot, real);
-					return { binding, resolved: rel === "" ? binding.resolvedRoot : join(binding.resolvedRoot, rel) };
-				}
+		for (const binding of bySpecificity) {
+			if (isInsideDir(real, binding.realRoot)) {
+				const rel = relative(binding.realRoot, real);
+				return { binding, resolved: rel === "" ? binding.resolvedRoot : join(binding.resolvedRoot, rel) };
 			}
 		}
 		return undefined;
 	};
 
-	const toMirrorFile = (sourceFile: string): MirrorFileMapping | undefined => {
+	const resolveMirrorDestination = (sourceFile: string): MirrorDestination | undefined => {
 		const owner = findOwner(sourceFile);
 		if (owner === undefined) return undefined;
 		const virtualPath = sourceIdentifier(owner.binding.root, owner.resolved);
 		const wsRoot = minSyncWorkspaceRoot(workspaceRoot);
-		const mirrorPath = minSyncDocumentPath(wsRoot, virtualPath);
-		if (!isRegularFile(mirrorPath)) return undefined;
-		const candidateVisual = minSyncVisualDocumentPath(wsRoot, virtualPath);
 		return {
 			sourcePath: owner.resolved,
 			virtualPath,
-			mirrorPath,
+			mirrorPath: minSyncDocumentPath(wsRoot, virtualPath),
 			pagesMirrorPath: parsedOutputPath(workspaceRoot, virtualPath),
+		};
+	};
+
+	const toMirrorFile = (sourceFile: string): MirrorFileMapping | undefined => {
+		const destination = resolveMirrorDestination(sourceFile);
+		if (destination === undefined) return undefined;
+		if (!isRegularFile(destination.mirrorPath)) return undefined;
+		const wsRoot = minSyncWorkspaceRoot(workspaceRoot);
+		const candidateVisual = minSyncVisualDocumentPath(wsRoot, destination.virtualPath);
+		return {
+			sourcePath: destination.sourcePath,
+			virtualPath: destination.virtualPath,
+			mirrorPath: destination.mirrorPath,
+			pagesMirrorPath: destination.pagesMirrorPath,
 			...(isRegularFile(candidateVisual) ? { visualMirrorPath: candidateVisual } : {}),
-			stale: isMirrorStale(owner.resolved, mirrorPath),
+			stale: isMirrorStale(destination.sourcePath, destination.mirrorPath),
 		};
 	};
 
@@ -315,6 +368,79 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		return { kind: "file", mapping, mirrorPath: mapping.mirrorPath };
 	};
 
+	const resolveRawGrepRoots = (requestedPath: string | undefined, cwd?: string): readonly string[] | undefined => {
+		const snapshot = currentSnapshot();
+		if (snapshot.bySpecificity.length === 0) return undefined;
+		const trimmed = requestedPath?.trim();
+		if (trimmed === undefined || trimmed === "" || trimmed === ".") {
+			if (cwd !== undefined) {
+				const cwdOwner = findOwner(cwd);
+				if (cwdOwner !== undefined && isDirectoryPath(cwdOwner.resolved)) {
+					return [cwdOwner.resolved];
+				}
+			}
+			return snapshot.bySpecificity.map((binding) => binding.resolvedRoot);
+		}
+		const abs = resolveUserPath(trimmed, cwd ?? workspaceRoot);
+		if (abs === workspaceRoot || safeRealpath(abs) === safeRealpath(workspaceRoot)) {
+			const wsOwner = findOwner(abs);
+			if (wsOwner === undefined) {
+				return snapshot.bySpecificity.map((binding) => binding.resolvedRoot);
+			}
+		}
+		const owner = findOwner(abs);
+		if (owner === undefined) return undefined;
+		if (isDirectoryPath(owner.resolved)) return [owner.resolved];
+		return undefined;
+	};
+
+	const listMirroredPathsUnder = (
+		sourceRoot: string,
+	): { readonly relativePosixPaths: readonly string[]; readonly absolutePaths: ReadonlySet<string> } => {
+		const relativePosixPaths: string[] = [];
+		const absolutePaths = new Set<string>();
+		if (!isDirectoryPath(filesRoot)) return { relativePosixPaths, absolutePaths };
+		const owner = findOwner(sourceRoot);
+		if (owner === undefined) return { relativePosixPaths, absolutePaths };
+		const relToBinding = relative(owner.binding.resolvedRoot, owner.resolved);
+		const mirrorDir =
+			relToBinding === ""
+				? join(filesRoot, owner.binding.prefixSegment)
+				: join(filesRoot, owner.binding.prefixSegment, relToBinding);
+		if (!isDirectoryPath(mirrorDir)) return { relativePosixPaths, absolutePaths };
+
+		const resolvedRoot = resolve(owner.resolved);
+		const walkMirrors = (dir: string): void => {
+			let entries: Dirent[];
+			try {
+				entries = readdirSync(dir, { withFileTypes: true });
+			} catch {
+				return;
+			}
+			for (const entry of entries) {
+				const full = join(dir, entry.name);
+				if (entry.isDirectory()) {
+					walkMirrors(full);
+					continue;
+				}
+				if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name.endsWith(MINSYNC_VISUAL_SUFFIX)) {
+					continue;
+				}
+				const mapped = toSourcePath(full);
+				if (mapped === undefined) continue;
+				const absSource = resolve(mapped.sourcePath);
+				if (!isInsideDir(absSource, resolvedRoot)) continue;
+				absolutePaths.add(absSource);
+				const relPosix = relative(resolvedRoot, absSource).split(sep).join("/");
+				if (relPosix.length > 0 && !relPosix.startsWith("..")) {
+					relativePosixPaths.push(relPosix);
+				}
+			}
+		};
+		walkMirrors(mirrorDir);
+		return { relativePosixPaths, absolutePaths };
+	};
+
 	const toSourcePath = (mirrorFilePath: string): MirrorSourceResolution | undefined => {
 		const resolvedFilesRoot = safeRealpath(filesRoot);
 		const candidate = safeRealpath(mirrorFilePath);
@@ -328,7 +454,7 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		if (slash === -1) return undefined;
 		const prefixSegment = withoutSuffix.slice(0, slash);
 		const rest = withoutSuffix.slice(slash + 1);
-		const binding = byPrefix.get(prefixSegment);
+		const binding = currentSnapshot().byPrefix.get(prefixSegment);
 		if (binding === undefined || rest.length === 0) return undefined;
 		const sourcePath = resolve(binding.resolvedRoot, ...rest.split("/"));
 		const virtualPath = `/${prefixSegment}/${rest}`;
@@ -359,11 +485,39 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		}
 		const resolved = toSourcePath(mirrorFilePath);
 		const pages = resolved !== undefined ? readPagesSidecar(resolved.pagesMirrorPath, markdown) : undefined;
+		const outline = resolved !== undefined ? readOutlineSidecar(resolved.pagesMirrorPath, markdown) : undefined;
 		const lines = markdown.split("\n");
-		const entry: CachedMirrorDoc = { mtimeMs, lines, pages, sections: buildSectionIndex(lines) };
+		const entry: CachedMirrorDoc = { mtimeMs, lines, pages, outline, sections: buildSectionIndex(lines) };
 		if (docCache.size > 256) docCache.clear();
 		docCache.set(mirrorFilePath, entry);
 		return entry;
+	};
+
+	const getOutline = (
+		mirrorFilePath: string,
+	): { readonly entries: readonly OutlineEntry[]; readonly lineCount: number } | undefined => {
+		const doc = loadMirrorDoc(mirrorFilePath);
+		if (doc === undefined) return undefined;
+		if (doc.outline !== undefined && doc.outline.length > 0) {
+			return { entries: doc.outline, lineCount: doc.lines.length };
+		}
+		if (doc.sections.headingLines.length === 0) return undefined;
+		const entries: OutlineEntry[] = [];
+		for (let index = 0; index < doc.sections.headingLines.length; index++) {
+			const lineIndex = doc.sections.headingLines[index] as number;
+			const rawLine = (doc.lines[lineIndex] ?? "").trim();
+			const hashMatch = /^(#{1,6})\s+/u.exec(rawLine);
+			const level = hashMatch?.[1]?.length ?? 1;
+			const lineStart = lineIndex + 1;
+			const page = doc.pages?.mode === "layout" ? pageRange(doc.pages, lineStart, lineStart)?.pageStart : undefined;
+			entries.push({
+				level,
+				text: doc.sections.labels[index] as string,
+				...(page !== undefined ? { pageNumber: page } : {}),
+				lineStart,
+			});
+		}
+		return entries.length > 0 ? { entries, lineCount: doc.lines.length } : undefined;
 	};
 
 	const locateLine = (
@@ -400,11 +554,17 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 
 	return {
 		filesRoot,
-		sourceRoots,
+		get sourceRoots() {
+			return currentSnapshot().sourceRoots;
+		},
 		toMirrorFile,
+		resolveMirrorDestination,
 		toMirrorTarget,
+		resolveRawGrepRoots,
+		listMirroredPathsUnder,
 		toSourcePath,
 		locateLine,
+		getOutline,
 		isUnderCloudRoot,
 	};
 }
@@ -622,12 +782,14 @@ export interface MirrorGrepExecutionResult {
 		readonly sources: readonly string[];
 		readonly results: readonly SearchDocumentRetrievalTraceResult[];
 		readonly perFileCapped?: boolean;
+		readonly dualSurface?: boolean;
 	};
 }
 
 export interface RunMirrorGrepOptions {
 	readonly mapper: ParsedMirrorMapper;
-	readonly target: MirrorTarget;
+	readonly target?: MirrorTarget;
+	readonly unmirroredRawRoots?: readonly string[];
 	readonly pattern: string;
 	readonly glob?: string;
 	readonly ignoreCase?: boolean;
@@ -644,183 +806,227 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 	if (options.signal?.aborted) throw new Error("Operation aborted");
 	const rgPath = resolveRipgrepBinary(options.rgPath);
 
-	const isDir = options.target.kind !== "file";
 	const contextValue =
 		options.context !== undefined && options.context > 0 ? Math.min(Math.floor(options.context), 20) : 0;
 	const effectiveLimit = Math.max(1, Math.floor(options.limit ?? DEFAULT_GREP_LIMIT));
 	const maxPerFile = Math.max(1, Math.floor(options.maxMatchesPerFile ?? DEFAULT_PER_FILE_MATCH_CAP));
+	const dualSurface = (options.unmirroredRawRoots?.length ?? 0) > 0;
+	const target = options.target;
 
-	const hits =
-		rgPath === undefined
-			? runJsMirrorGrep({
-					mapper: options.mapper,
-					target: options.target,
+	const mirrorHits =
+		target === undefined
+			? { rows: [] as MirrorGrepHit[], matchCount: 0, matchLimitReached: false, perFileCapped: false }
+			: rgPath === undefined
+				? runJsMirrorGrep({
+						mapper: options.mapper,
+						target,
+						pattern: options.pattern,
+						glob: options.glob,
+						ignoreCase: options.ignoreCase,
+						literal: options.literal,
+						contextValue,
+						effectiveLimit,
+						maxPerFile,
+						signal: options.signal,
+					})
+				: await new Promise<{
+						readonly rows: MirrorGrepHit[];
+						readonly matchCount: number;
+						readonly matchLimitReached: boolean;
+						readonly perFileCapped: boolean;
+					}>((resolvePromise, rejectPromise) => {
+						const isDir = target.kind !== "file";
+						const args: string[] = [
+							"--no-config",
+							"--json",
+							"--line-number",
+							"--color=never",
+							"--no-ignore",
+							"--hidden",
+							"--max-count",
+							String(maxPerFile),
+						];
+						if (options.ignoreCase) args.push("--ignore-case");
+						if (options.literal) args.push("--fixed-strings");
+						if (options.glob !== undefined && options.glob.trim() !== "") {
+							const trimmedGlob = options.glob.trim();
+							const baseGlob = rewriteMirrorGlob(trimmedGlob);
+							const visualGlob = rewriteVisualMirrorGlob(trimmedGlob);
+							args.push("--glob", baseGlob);
+							if (visualGlob !== baseGlob) args.push("--glob", visualGlob);
+						}
+						if (contextValue > 0) args.push("--context", String(contextValue));
+						if (isDir) {
+							args.push("--", options.pattern, ".");
+						} else {
+							args.push("--", options.pattern, target.mirrorPath);
+							if (target.mapping.visualMirrorPath !== undefined) {
+								args.push(target.mapping.visualMirrorPath);
+							}
+						}
+
+						const child = spawn(rgPath, args, {
+							cwd: isDir ? target.mirrorPath : undefined,
+							stdio: ["ignore", "pipe", "pipe"],
+						});
+						const rl = createInterface({ input: child.stdout });
+						let stderr = "";
+						let matchCount = 0;
+						let matchLimitReached = false;
+						let perFileCapped = false;
+						let aborted = false;
+						let killedDueToLimit = false;
+						let done = false;
+						let limitHit = false;
+						let lastFile: string | undefined;
+						let trailingContextEnd = 0;
+						const perFileCount = new Map<string, number>();
+						const rows: MirrorGrepHit[] = [];
+
+						const stopChild = (dueToLimit = false): void => {
+							if (!child.killed) {
+								killedDueToLimit = dueToLimit;
+								child.kill();
+							}
+						};
+						const onAbort = (): void => {
+							aborted = true;
+							stopChild();
+						};
+						options.signal?.addEventListener("abort", onAbort, { once: true });
+						child.stderr?.on("data", (chunk: Buffer) => {
+							stderr += chunk.toString("utf8");
+						});
+						const cleanup = (): void => {
+							rl.close();
+							options.signal?.removeEventListener("abort", onAbort);
+						};
+
+						rl.on("line", (line) => {
+							if (done || line.trim().length === 0) return;
+							let event: {
+								type?: string;
+								data?: {
+									path?: RgTextField;
+									line_number?: number;
+									lines?: RgTextField;
+								};
+							};
+							try {
+								event = JSON.parse(line);
+							} catch {
+								return;
+							}
+							const isMatch = event.type === "match";
+							if (!isMatch && event.type !== "context") return;
+							const rawPath = decodeRgText(event.data?.path);
+							const lineNumber = event.data?.line_number;
+							if (!rawPath || typeof lineNumber !== "number") return;
+							const mirrorPath = isDir ? resolve(target.mirrorPath, rawPath) : resolve(rawPath);
+							const mapped = target.kind === "file" ? target.mapping : options.mapper.toSourcePath(mirrorPath);
+							if (mapped === undefined) return;
+							const lineText = decodeRgText(event.data?.lines).replace(/\r?\n?$/, "");
+
+							if (!limitHit) {
+								lastFile = mirrorPath;
+								rows.push({
+									mirrorPath,
+									sourcePath: mapped.sourcePath,
+									lineNumber,
+									text: lineText,
+									isMatch,
+								});
+								if (!isMatch) return;
+								matchCount += 1;
+								const fileCount = (perFileCount.get(mirrorPath) ?? 0) + 1;
+								perFileCount.set(mirrorPath, fileCount);
+								if (fileCount >= maxPerFile) perFileCapped = true;
+								if (matchCount >= effectiveLimit) {
+									limitHit = true;
+									trailingContextEnd = lineNumber + contextValue;
+								}
+								return;
+							}
+
+							const inWindow = mirrorPath === lastFile && lineNumber <= trailingContextEnd;
+							if (inWindow) {
+								rows.push({
+									mirrorPath,
+									sourcePath: mapped.sourcePath,
+									lineNumber,
+									text: lineText,
+									isMatch: false,
+								});
+							}
+							if (isMatch) matchLimitReached = true;
+							if (matchLimitReached && !(inWindow && lineNumber < trailingContextEnd)) {
+								done = true;
+								stopChild(true);
+							}
+						});
+
+						child.on("error", (error) => {
+							cleanup();
+							rejectPromise(new Error(`Failed to run ripgrep: ${error.message}`));
+						});
+						child.on("close", (code) => {
+							cleanup();
+							if (aborted) {
+								rejectPromise(new Error("Operation aborted"));
+								return;
+							}
+							if (!killedDueToLimit && code !== 0 && code !== 1) {
+								rejectPromise(new Error(stderr.trim() || `ripgrep exited with code ${code}`));
+								return;
+							}
+							resolvePromise({ rows, matchCount, matchLimitReached, perFileCapped });
+						});
+					});
+
+	const rawHits =
+		dualSurface && !mirrorHits.matchLimitReached && effectiveLimit - mirrorHits.matchCount > 0
+			? await runUnmirroredRawGrep({
+					sourceRoots: options.unmirroredRawRoots!,
+					mirroredPathsForRoot: (sourceRoot) => options.mapper.listMirroredPathsUnder(sourceRoot),
+					isUnderCloudRoot: (sourceRoot) => options.mapper.isUnderCloudRoot(sourceRoot),
 					pattern: options.pattern,
 					glob: options.glob,
 					ignoreCase: options.ignoreCase,
 					literal: options.literal,
 					contextValue,
-					effectiveLimit,
+					effectiveLimit: effectiveLimit - mirrorHits.matchCount,
 					maxPerFile,
+					rgPath,
 					signal: options.signal,
 				})
-			: await new Promise<{
-					readonly rows: MirrorGrepHit[];
-					readonly matchCount: number;
-					readonly matchLimitReached: boolean;
-					readonly perFileCapped: boolean;
-				}>((resolvePromise, rejectPromise) => {
-					const args: string[] = [
-						"--no-config",
-						"--json",
-						"--line-number",
-						"--color=never",
-						"--no-ignore",
-						"--hidden",
-						"--max-count",
-						String(maxPerFile),
-					];
-					if (options.ignoreCase) args.push("--ignore-case");
-					if (options.literal) args.push("--fixed-strings");
-					if (options.glob !== undefined && options.glob.trim() !== "") {
-						const trimmedGlob = options.glob.trim();
-						const baseGlob = rewriteMirrorGlob(trimmedGlob);
-						const visualGlob = rewriteVisualMirrorGlob(trimmedGlob);
-						args.push("--glob", baseGlob);
-						if (visualGlob !== baseGlob) args.push("--glob", visualGlob);
-					}
-					if (contextValue > 0) args.push("--context", String(contextValue));
-					if (isDir) {
-						args.push("--", options.pattern, ".");
-					} else {
-						args.push("--", options.pattern, options.target.mirrorPath);
-						if (options.target.mapping.visualMirrorPath !== undefined) {
-							args.push(options.target.mapping.visualMirrorPath);
-						}
-					}
+			: { rows: [], matchCount: 0, matchLimitReached: false, perFileCapped: false };
 
-					const child = spawn(rgPath, args, {
-						cwd: isDir ? options.target.mirrorPath : undefined,
-						stdio: ["ignore", "pipe", "pipe"],
-					});
-					const rl = createInterface({ input: child.stdout });
-					let stderr = "";
-					let matchCount = 0;
-					let matchLimitReached = false;
-					let perFileCapped = false;
-					let aborted = false;
-					let killedDueToLimit = false;
-					let done = false;
-					let limitHit = false;
-					let lastFile: string | undefined;
-					let trailingContextEnd = 0;
-					const perFileCount = new Map<string, number>();
-					const rows: MirrorGrepHit[] = [];
+	const hits = {
+		rows: [
+			...mirrorHits.rows,
+			...rawHits.rows.map(
+				(row): MirrorGrepHit => ({
+					mirrorPath: "",
+					sourcePath: row.sourcePath,
+					lineNumber: row.lineNumber,
+					text: row.text,
+					isMatch: row.isMatch,
+				}),
+			),
+		],
+		matchCount: mirrorHits.matchCount + rawHits.matchCount,
+		matchLimitReached: mirrorHits.matchLimitReached || rawHits.matchLimitReached,
+		perFileCapped: mirrorHits.perFileCapped || rawHits.perFileCapped,
+	};
 
-					const stopChild = (dueToLimit = false): void => {
-						if (!child.killed) {
-							killedDueToLimit = dueToLimit;
-							child.kill();
-						}
-					};
-					const onAbort = (): void => {
-						aborted = true;
-						stopChild();
-					};
-					options.signal?.addEventListener("abort", onAbort, { once: true });
-					child.stderr?.on("data", (chunk: Buffer) => {
-						stderr += chunk.toString("utf8");
-					});
-					const cleanup = (): void => {
-						rl.close();
-						options.signal?.removeEventListener("abort", onAbort);
-					};
-
-					rl.on("line", (line) => {
-						if (done || line.trim().length === 0) return;
-						let event: {
-							type?: string;
-							data?: {
-								path?: RgTextField;
-								line_number?: number;
-								lines?: RgTextField;
-							};
-						};
-						try {
-							event = JSON.parse(line);
-						} catch {
-							return;
-						}
-						const isMatch = event.type === "match";
-						if (!isMatch && event.type !== "context") return;
-						const rawPath = decodeRgText(event.data?.path);
-						const lineNumber = event.data?.line_number;
-						if (!rawPath || typeof lineNumber !== "number") return;
-						const mirrorPath = isDir ? resolve(options.target.mirrorPath, rawPath) : resolve(rawPath);
-						const mapped =
-							options.target.kind === "file" ? options.target.mapping : options.mapper.toSourcePath(mirrorPath);
-						if (mapped === undefined) return;
-						const lineText = decodeRgText(event.data?.lines).replace(/\r?\n?$/, "");
-
-						if (!limitHit) {
-							lastFile = mirrorPath;
-							rows.push({
-								mirrorPath,
-								sourcePath: mapped.sourcePath,
-								lineNumber,
-								text: lineText,
-								isMatch,
-							});
-							if (!isMatch) return;
-							matchCount += 1;
-							const fileCount = (perFileCount.get(mirrorPath) ?? 0) + 1;
-							perFileCount.set(mirrorPath, fileCount);
-							if (fileCount >= maxPerFile) perFileCapped = true;
-							if (matchCount >= effectiveLimit) {
-								limitHit = true;
-								trailingContextEnd = lineNumber + contextValue;
-							}
-							return;
-						}
-
-						const inWindow = mirrorPath === lastFile && lineNumber <= trailingContextEnd;
-						if (inWindow) {
-							rows.push({
-								mirrorPath,
-								sourcePath: mapped.sourcePath,
-								lineNumber,
-								text: lineText,
-								isMatch: false,
-							});
-						}
-						if (isMatch) matchLimitReached = true;
-						if (matchLimitReached && !(inWindow && lineNumber < trailingContextEnd)) {
-							done = true;
-							stopChild(true);
-						}
-					});
-
-					child.on("error", (error) => {
-						cleanup();
-						rejectPromise(new Error(`Failed to run ripgrep: ${error.message}`));
-					});
-					child.on("close", (code) => {
-						cleanup();
-						if (aborted) {
-							rejectPromise(new Error("Operation aborted"));
-							return;
-						}
-						if (!killedDueToLimit && code !== 0 && code !== 1) {
-							rejectPromise(new Error(stderr.trim() || `ripgrep exited with code ${code}`));
-							return;
-						}
-						resolvePromise({ rows, matchCount, matchLimitReached, perFileCapped });
-					});
-				});
+	const dualSurfaceNotice =
+		"Parsing is still in progress: searched already-parsed mirrors plus unmirrored plain-text files without rescanning mirrored files. Unparsed binary documents (PDF/HWP/DOCX/XLSX/PPTX) are not included yet — use `filename_search` to find candidate files by name and `read` to parse them on demand.";
 
 	if (hits.matchCount === 0) {
 		return {
-			output: "No matches found in parsed document mirrors.",
+			output: dualSurface
+				? `No matches found in parsed document mirrors or unmirrored plain-text files.\n\n[${dualSurfaceNotice}]`
+				: "No matches found in parsed document mirrors.",
 			matchCount: 0,
 			matchedSources: [],
 			details: {
@@ -830,6 +1036,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 				matchCount: 0,
 				sources: [],
 				results: [],
+				...(dualSurface ? { dualSurface: true } : {}),
 			},
 		};
 	}
@@ -846,6 +1053,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 			prev !== undefined &&
 			lastRow !== undefined &&
 			prev.mirrorPath === row.mirrorPath &&
+			prev.sourcePath === row.sourcePath &&
 			row.lineNumber <= lastRow.lineNumber + 1
 		) {
 			prev.rows.push(row);
@@ -875,7 +1083,11 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 		if (!matchedSources.has(sourcePath)) {
 			matchedSources.add(sourcePath);
 			const firstMirrorPath = fileBlocks[0]?.mirrorPath;
-			if (firstMirrorPath !== undefined && isMirrorStale(sourcePath, firstMirrorPath)) {
+			if (
+				firstMirrorPath !== undefined &&
+				firstMirrorPath.length > 0 &&
+				isMirrorStale(sourcePath, firstMirrorPath)
+			) {
 				staleSources.add(sourcePath);
 			}
 		}
@@ -892,7 +1104,8 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 			const matchedRows = block.rows.filter((row) => row.isMatch);
 			const matchStart = matchedRows[0]?.lineNumber ?? firstLine;
 			const matchEnd = matchedRows[matchedRows.length - 1]?.lineNumber ?? lastLine;
-			const loc = options.mapper.locateLine(block.mirrorPath, matchStart, matchEnd);
+			const loc =
+				block.mirrorPath.length > 0 ? options.mapper.locateLine(block.mirrorPath, matchStart, matchEnd) : undefined;
 			const snippet = block.rows.map((row) => row.text).join("\n");
 			const evidenceId = options.ledger?.register({
 				method: "grep",
@@ -944,7 +1157,9 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 	const truncation = truncateHead(rawOutput, { maxLines: Number.MAX_SAFE_INTEGER });
 	let output = truncation.content;
 	const notices: string[] = [
-		"Searched parsed markdown mirrors (includes PDF/HWP/DOCX/XLSX/PPTX); line numbers (L#) are parsed-markdown lines — pass offset=L# to `read` on the original path to inspect surrounding context.",
+		dualSurface
+			? dualSurfaceNotice
+			: "Searched parsed markdown mirrors (includes PDF/HWP/DOCX/XLSX/PPTX); line numbers (L#) are parsed-markdown lines — pass offset=L# to `read` on the original path to inspect surrounding context.",
 	];
 	if (staleSources.size > 0) {
 		const listed = [...staleSources].slice(0, 5).join(", ");
@@ -976,6 +1191,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 		...(truncation.truncated ? { truncation } : {}),
 		...(linesTruncated ? { linesTruncated: true } : {}),
 		...(hits.perFileCapped ? { perFileCapped: true } : {}),
+		...(dualSurface ? { dualSurface: true } : {}),
 	};
 
 	return {
@@ -1014,6 +1230,12 @@ const readSchema = Type.Object({
 	path: Type.String({ description: "Path to the file to read (relative or absolute)" }),
 	offset: Type.Optional(Type.Number({ description: "Line number to start reading from (1-indexed)" })),
 	limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read" })),
+	outline: Type.Optional(
+		Type.Boolean({
+			description:
+				"Documents only: when true, return the document's table of contents / heading outline with page numbers and L# line offsets instead of body text. Useful for jumping straight to a chapter or section in long PDFs, manuals, books, or 10-Ks.",
+		}),
+	),
 	start: Type.Optional(
 		Type.Union([Type.Number(), Type.String()], {
 			description:
@@ -1022,23 +1244,40 @@ const readSchema = Type.Object({
 	),
 	duration: Type.Optional(
 		Type.Number({
-			description: `Video files only: how many seconds to look at from start (default ${DEFAULT_VIDEO_SECONDS}, at most ${MAX_VIDEO_SECONDS}).`,
+			description: `Video files only: how many seconds to look at from start (default ${DEFAULT_VIDEO_SECONDS}, at most ${MAX_VIDEO_SECONDS} in uniform mode or ${MAX_SCENE_VIDEO_SECONDS} in scene mode).`,
 		}),
 	),
 	frames: Type.Optional(
 		Type.Number({
-			description: `Video files only: how many still frames to take, evenly spread over the range (default ${DEFAULT_VIDEO_FRAMES}, at most ${MAX_VIDEO_FRAMES}). Use fewer for a quick look, more to catch a short event.`,
+			description: `Video files only: how many still frames to take over the range (default ${DEFAULT_VIDEO_FRAMES}, at most ${MAX_VIDEO_FRAMES}). Use fewer for a quick look, more to catch a short event.`,
+		}),
+	),
+	mode: Type.Optional(
+		Type.Union([Type.Literal("uniform"), Type.Literal("scene")], {
+			description:
+				'Video files only: "uniform" (default) takes evenly spaced frames; "scene" detects visual scene or slide transitions across up to 600 s so slide decks, screen recordings, and long videos can be scanned without missing cuts.',
+		}),
+	),
+	highRes: Type.Optional(
+		Type.Boolean({
+			description:
+				"Video files only: when true, extract frames at higher resolution (up to 1280px edge instead of 768px) to read small equations, tables, code, or dense slide text.",
 		}),
 	),
 });
 
 export interface ParsedMirrorToolsExtensionOptions {
 	readonly workspaceRoot: string;
-	readonly searchPaths: readonly string[];
+	readonly searchPaths: readonly string[] | (() => readonly string[]);
 	readonly ledger?: EvidenceLedger;
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
+	readonly isCloudPlaceholder?: (sourcePath: string) => Promise<boolean>;
 	readonly rgPath?: string;
 	readonly datasourceSkills?: readonly DatasourceSkill[];
+	readonly versionBadge?: (sourcePath: string) => string;
+	readonly parserOptions?: DefaultParserRegistryOptions;
+	readonly maxSourceBytes?: number;
+	readonly jitParse?: (target: JitParseTarget) => Promise<JitParseOutcome>;
 }
 
 const textResult = (text: string): { content: [{ type: "text"; text: string }]; details: undefined } => ({
@@ -1095,9 +1334,55 @@ async function readAudioNote(
 	);
 }
 
+const MAX_OUTLINE_LINES = 200;
+const OUTLINE_HINT_MIN_LINES = 150;
+
+function formatSourceFileMeta(sourcePath: string): string | undefined {
+	try {
+		const st = statSync(sourcePath);
+		if (!st.isFile()) return undefined;
+		const iso = new Date(st.mtimeMs).toISOString().slice(0, 16).replace("T", " ");
+		return `modified=${iso} UTC, size=${formatSize(st.size)}`;
+	} catch {
+		return undefined;
+	}
+}
+
+function hasAudioTranscriptMirror(mirrorPath: string): boolean {
+	try {
+		const text = readFileSync(mirrorPath, "utf8").trim();
+		if (text.length === 0) return false;
+		if (/^# [^\n]+\n\nAudio file \(Format: [^)]+\)\.$/u.test(text)) return false;
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function formatOutlineLines(entries: readonly OutlineEntry[]): string {
+	const capped = entries.slice(0, MAX_OUTLINE_LINES);
+	const lines = capped.map((entry) => {
+		const indent = "  ".repeat(Math.max(0, entry.level - 1));
+		const loc: string[] = [];
+		if (entry.pageNumber !== undefined) loc.push(`p.${entry.pageNumber}`);
+		if (entry.lineStart !== undefined) loc.push(`L${entry.lineStart}`);
+		return `${indent}- ${entry.text}${loc.length > 0 ? ` (${loc.join(", ")})` : ""}`;
+	});
+	if (entries.length > MAX_OUTLINE_LINES) {
+		lines.push(`… (${entries.length - MAX_OUTLINE_LINES} more entries omitted)`);
+	}
+	return lines.join("\n");
+}
+
 async function readVideoRange(
 	abs: string,
-	params: { readonly start?: unknown; readonly duration?: unknown; readonly frames?: unknown },
+	params: {
+		readonly start?: unknown;
+		readonly duration?: unknown;
+		readonly frames?: unknown;
+		readonly mode?: unknown;
+		readonly highRes?: unknown;
+	},
 	ledger: EvidenceLedger | undefined,
 	ctx: unknown,
 	signal: AbortSignal | undefined,
@@ -1125,6 +1410,8 @@ async function readVideoRange(
 	const duration =
 		typeof requestedDuration === "number" && Number.isFinite(requestedDuration) ? requestedDuration : undefined;
 	const frames = typeof requestedFrames === "number" && Number.isFinite(requestedFrames) ? requestedFrames : undefined;
+	const mode = params.mode === "scene" ? "scene" : "uniform";
+	const highRes = params.highRes === true;
 	if (!ffmpegAvailable())
 		return textResult(`Cannot show ${name}: ffmpeg and ffprobe are not installed or not on PATH.`);
 	let total: number;
@@ -1135,14 +1422,17 @@ async function readVideoRange(
 			`Could not read ${name} as a video, so no frames can be shown. The file may be damaged or not a video.`,
 		);
 	}
-	const plan = planFrameTimes({ start, duration, frames, total });
+	const plan =
+		mode === "scene"
+			? await detectSceneFrameTimes(abs, { start, duration, frames, total }, signal)
+			: planFrameTimes({ start, duration, frames, total });
 	if (plan === undefined)
 		return textResult(
 			`start ${clock(start)} is past the end of ${name}, which is only ${clock(total)} long. Pick a start before ${clock(total)}.`,
 		);
 	let shots: Awaited<ReturnType<typeof extractVideoFrames>>;
 	try {
-		shots = await extractVideoFrames(abs, plan.times, signal);
+		shots = await extractVideoFrames(abs, plan.times, signal, { highRes });
 	} catch {
 		return textResult(`Could not decode frames of ${name} between ${clock(plan.start)} and ${clock(plan.end)}.`);
 	}
@@ -1150,7 +1440,9 @@ async function readVideoRange(
 	const at = (seconds: number): string => formatVideoTime(seconds, fine);
 	const span = `${at(plan.start)}–${at(plan.end)}`;
 	const times = shots.map((shot) => at(shot.time)).join(", ");
-	const summary = `Video file: ${name}, ${span} of ${clock(total)}: ${shots.length} frame${shots.length === 1 ? "" : "s"} viewed at ${times}`;
+	const modeNote = mode === "scene" ? ", scene-change keyframes" : "";
+	const resNote = highRes ? ", high-res" : "";
+	const summary = `Video file: ${name}, ${span} of ${clock(total)}: ${shots.length} frame${shots.length === 1 ? "" : "s"} viewed at ${times}${modeNote}${resNote}`;
 	const evidenceId = ledger?.register({
 		method: "read",
 		source: abs,
@@ -1161,7 +1453,7 @@ async function readVideoRange(
 	});
 	const gap = (plan.end - plan.start) / shots.length;
 	const gapLabel = String(gap >= 10 ? Math.round(gap) : Math.round(gap * 10) / 10);
-	const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}${summary}. Still frames only, about ${gapLabel} s apart: motion between them and any sound are not shown, and an event shorter than the gap can be missed, so these frames alone do not show that something is absent. Use start/duration/frames to look at another range or more closely.]`;
+	const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}${summary}. Still frames only, about ${gapLabel} s apart: motion between them and any sound are not shown, and an event shorter than the gap can be missed, so these frames alone do not show that something is absent. Use start/duration/frames/mode/highRes to look at another range or more closely.]`;
 	const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
 		{ type: "text", text: header },
 	];
@@ -1246,6 +1538,7 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 				}
 				const cwd = ctx?.cwd || options.workspaceRoot;
 				const target = mapper.toMirrorTarget(params.path, cwd);
+				const refreshComplete = isParsedRefreshComplete(options.workspaceRoot);
 				if (target !== undefined) {
 					if (
 						target.kind === "file" &&
@@ -1255,9 +1548,12 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 					) {
 						return baseGrep.execute(toolCallId, params, signal, onUpdate, ctx);
 					}
+					const unmirroredRawRoots =
+						!refreshComplete && target.kind !== "file" ? mapper.resolveRawGrepRoots(params.path, cwd) : undefined;
 					const result = await runMirrorGrep({
 						mapper,
 						target,
+						...(unmirroredRawRoots !== undefined ? { unmirroredRawRoots } : {}),
 						pattern: params.pattern,
 						glob: params.glob,
 						ignoreCase: params.ignoreCase,
@@ -1272,6 +1568,28 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 						content: [{ type: "text", text: result.output }],
 						details: result.details,
 					};
+				}
+				if (!refreshComplete) {
+					const rawRoots = mapper.resolveRawGrepRoots(params.path, cwd);
+					if (rawRoots !== undefined && rawRoots.length > 0) {
+						const result = await runMirrorGrep({
+							mapper,
+							unmirroredRawRoots: rawRoots,
+							pattern: params.pattern,
+							glob: params.glob,
+							ignoreCase: params.ignoreCase,
+							literal: params.literal,
+							context: params.context,
+							limit: params.limit,
+							ledger: options.ledger,
+							rgPath: options.rgPath,
+							signal,
+						});
+						return {
+							content: [{ type: "text", text: result.output }],
+							details: result.details,
+						};
+					}
 				}
 				return baseGrep.execute(toolCallId, params, signal, onUpdate, ctx);
 			},
@@ -1300,12 +1618,172 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 				}
 				const cwd = ctx?.cwd || options.workspaceRoot;
 				const abs = resolveUserPath(params.path, cwd);
+				let mapping = mapper.toMirrorFile(abs);
+				let ephemeralJit:
+					| {
+							readonly markdown: string;
+							readonly pages?: ParsedPages;
+							readonly outline?: readonly OutlineEntry[];
+					  }
+					| undefined;
+				let parsedOnDemand = false;
+				if (mapping === undefined && shouldPreferMirrorForRead(abs) && isRegularFile(abs)) {
+					const destination = mapper.resolveMirrorDestination(abs);
+					const target: JitParseTarget =
+						destination !== undefined
+							? {
+									sourcePath: destination.sourcePath,
+									virtualPath: destination.virtualPath,
+									mirrorPath: destination.mirrorPath,
+									pagesMirrorPath: destination.pagesMirrorPath,
+								}
+							: { sourcePath: abs };
+					const runJit =
+						options.jitParse ??
+						((jitTarget: JitParseTarget) =>
+							parseDocumentOnDemand(jitTarget, {
+								workspaceRoot: options.workspaceRoot,
+								parserOptions: options.parserOptions,
+								maxSourceBytes: options.maxSourceBytes,
+								isCloudPlaceholder: options.isCloudPlaceholder,
+							}));
+					const jitResult = await runJit(target);
+					if (!jitResult.ok) {
+						return textResult(
+							`[Unable to parse document ${abs} on demand (${jitResult.reason}): ${jitResult.message}]`,
+						);
+					}
+					parsedOnDemand = true;
+					if (jitResult.persistedMirrorPath !== undefined) {
+						mapping = mapper.toMirrorFile(abs);
+					}
+					if (mapping === undefined) {
+						ephemeralJit = {
+							markdown: jitResult.markdown,
+							...(jitResult.pages !== undefined ? { pages: jitResult.pages } : {}),
+							...(jitResult.outline !== undefined ? { outline: jitResult.outline } : {}),
+						};
+					}
+				}
+				if (params.outline === true) {
+					if (mapping !== undefined) {
+						const outlineInfo = mapper.getOutline(mapping.mirrorPath);
+						if (outlineInfo !== undefined && outlineInfo.entries.length > 0) {
+							const body = formatOutlineLines(outlineInfo.entries);
+							const fileMeta = formatSourceFileMeta(mapping.sourcePath);
+							const evidenceId = options.ledger?.register({
+								method: "read",
+								source: mapping.sourcePath,
+								content: body,
+								lineNumber: 1,
+								lineEnd: outlineInfo.lineCount,
+							});
+							const jitNote = parsedOnDemand ? " · parsed on demand" : "";
+							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Outline of ${mapping.sourcePath} (${outlineInfo.entries.length} entries, ${outlineInfo.lineCount} lines${fileMeta !== undefined ? `, ${fileMeta}` : ""})${jitNote} — use read(path, offset=L#) to open a section]`;
+							return textResult(`${header}\n${body}`);
+						}
+					}
+					if (ephemeralJit !== undefined) {
+						const lines = ephemeralJit.markdown.split("\n");
+						const entries: readonly OutlineEntry[] =
+							ephemeralJit.outline && ephemeralJit.outline.length > 0
+								? ephemeralJit.outline
+								: (() => {
+										const sections = buildSectionIndex(lines);
+										return sections.headingLines.map((lineIndex, idx) => {
+											const hashMatch = /^(#{1,6})\s+/u.exec((lines[lineIndex] ?? "").trim());
+											return {
+												level: hashMatch?.[1]?.length ?? 1,
+												text: sections.labels[idx] as string,
+												lineStart: lineIndex + 1,
+											};
+										});
+									})();
+						if (entries.length > 0) {
+							const body = formatOutlineLines(entries);
+							const fileMeta = formatSourceFileMeta(abs);
+							const evidenceId = options.ledger?.register({
+								method: "read",
+								source: abs,
+								content: body,
+								lineNumber: 1,
+								lineEnd: lines.length,
+							});
+							return textResult(
+								`[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Outline of ${abs} (${entries.length} entries, ${lines.length} lines${fileMeta !== undefined ? `, ${fileMeta}` : ""}) · parsed on demand — use read(path, offset=L#) to open a section]\n${body}`,
+							);
+						}
+						return textResult(`No outline or headings found for ${abs}. Use read(path, offset=1) to inspect it.`);
+					}
+					if (isRegularFile(abs) && !shouldPreferMirrorForRead(abs)) {
+						try {
+							const rawLines = readFileSync(abs, "utf8").split("\n");
+							const sections = buildSectionIndex(rawLines);
+							if (sections.headingLines.length > 0) {
+								const entries: OutlineEntry[] = sections.headingLines.map((lineIndex, idx) => {
+									const hashMatch = /^(#{1,6})\s+/u.exec((rawLines[lineIndex] ?? "").trim());
+									return {
+										level: hashMatch?.[1]?.length ?? 1,
+										text: sections.labels[idx] as string,
+										lineStart: lineIndex + 1,
+									};
+								});
+								const body = formatOutlineLines(entries);
+								const fileMeta = formatSourceFileMeta(abs);
+								return textResult(
+									`[Outline of ${abs} (${entries.length} entries, ${rawLines.length} lines${fileMeta !== undefined ? `, ${fileMeta}` : ""}) — use read(path, offset=L#) to open a section]\n${body}`,
+								);
+							}
+						} catch {}
+					}
+					return textResult(
+						`No outline or headings found for ${abs}. Use read(path, offset=1) or grep to inspect it.`,
+					);
+				}
+				if (ephemeralJit !== undefined) {
+					const allLines = ephemeralJit.markdown.split("\n");
+					const startLine = params.offset ? Math.max(1, Math.floor(params.offset)) : 1;
+					const requestedLimit = params.limit ? Math.max(1, Math.floor(params.limit)) : allLines.length;
+					const slice = allLines.slice(startLine - 1, startLine - 1 + requestedLimit);
+					const truncated = truncateHead(slice.join("\n"), { maxLines: requestedLimit });
+					const shownLines = truncated.content.length === 0 ? 0 : truncated.content.split("\n").length;
+					const endLine = startLine + Math.max(0, shownLines - 1);
+					const pageSpan =
+						ephemeralJit.pages !== undefined ? pageRange(ephemeralJit.pages, startLine, endLine) : undefined;
+					const evidenceId = options.ledger?.register({
+						method: "read",
+						source: abs,
+						content: truncated.content,
+						lineNumber: startLine,
+						lineEnd: endLine,
+						...(pageSpan !== undefined ? { pageStart: pageSpan.pageStart, pageEnd: pageSpan.pageEnd } : {}),
+					});
+					const locLabel = describeLocation({
+						lineStart: startLine,
+						lineEnd: endLine,
+						...(pageSpan !== undefined ? { pageStart: pageSpan.pageStart, pageEnd: pageSpan.pageEnd } : {}),
+					});
+					const fileMeta = formatSourceFileMeta(abs);
+					const metaParts = [locLabel, fileMeta].filter((part): part is string => part !== undefined);
+					const versionNote = options.versionBadge?.(abs) ?? "";
+					const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed on demand: ${abs}${metaParts.length > 0 ? ` (${metaParts.join("; ")})` : ""}${versionNote}]`;
+					const footer =
+						endLine < allLines.length
+							? `\n\n[Showing lines ${startLine}-${endLine} of ${allLines.length}. Use offset=${endLine + 1} to continue.]`
+							: "";
+					return textResult(`${header}\n${truncated.content}${footer}`);
+				}
 				if (isVideoPath(abs) && isRegularFile(abs)) return readVideoRange(abs, params, options.ledger, ctx, signal);
-				if (isAudioPath(abs) && isRegularFile(abs)) return readAudioNote(abs, params, options.ledger, signal);
-				const mapping = mapper.toMirrorFile(abs);
+				if (isAudioPath(abs) && isRegularFile(abs)) {
+					if (mapping === undefined || !hasAudioTranscriptMirror(mapping.mirrorPath)) {
+						return readAudioNote(abs, params, options.ledger, signal);
+					}
+				}
 				if (mapping !== undefined) {
 					const preferMirror =
-						shouldPreferMirrorForRead(mapping.sourcePath) || (await mapper.isUnderCloudRoot(mapping.sourcePath));
+						shouldPreferMirrorForRead(mapping.sourcePath) ||
+						(isAudioPath(mapping.sourcePath) && hasAudioTranscriptMirror(mapping.mirrorPath)) ||
+						(await mapper.isUnderCloudRoot(mapping.sourcePath));
 					if (preferMirror) {
 						const mirrorResult = await baseRead.execute(
 							toolCallId,
@@ -1341,12 +1819,26 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 								...(loc?.pageStart !== undefined ? { pageStart: loc.pageStart, pageEnd: loc.pageEnd } : {}),
 								...(loc?.section !== undefined ? { section: loc.section } : {}),
 							});
+							const fileMeta = formatSourceFileMeta(mapping.sourcePath);
+							const metaParts = [locLabel, fileMeta].filter((part): part is string => part !== undefined);
+							const outlineInfo = startLine === 1 ? mapper.getOutline(mapping.mirrorPath) : undefined;
+							const outlineNote =
+								outlineInfo !== undefined && outlineInfo.lineCount >= OUTLINE_HINT_MIN_LINES
+									? ` · outline available (${outlineInfo.entries.length} entries; call read with outline=true)`
+									: "";
 							const staleNote = mapping.stale ? " — warning: source modified after last refresh" : "";
 							const visualNote =
 								mapping.visualMirrorPath !== undefined
 									? ` · visual extraction mirror available: ${mapping.visualMirrorPath}`
 									: "";
-							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed mirror of ${mapping.sourcePath}${locLabel !== undefined ? ` (${locLabel})` : ""}${staleNote}${visualNote}]`;
+							const versionNote = options.versionBadge?.(mapping.sourcePath) ?? "";
+							const spreadsheetNote = SPREADSHEET_MIRROR_EXTENSIONS.has(
+								extname(mapping.sourcePath).toLowerCase(),
+							)
+								? " · spreadsheet display view (formatted cells may round values; read raw workbook via python3 for exact calculations)"
+								: "";
+							const jitNote = parsedOnDemand ? " · parsed on demand" : "";
+							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed mirror of ${mapping.sourcePath}${metaParts.length > 0 ? ` (${metaParts.join("; ")})` : ""}${jitNote}${outlineNote}${staleNote}${visualNote}${versionNote}${spreadsheetNote}]`;
 							const combinedText = `${header}\n${textBlock.text}`;
 							return {
 								...mirrorResult,
@@ -1369,7 +1861,8 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 									lineNumber: 1,
 									lineEnd: excerpt.split("\n").length,
 								});
-								const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Visual/OCR extraction of ${mapping.sourcePath}]`;
+								const versionNote = options.versionBadge?.(mapping.sourcePath) ?? "";
+								const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Visual/OCR extraction of ${mapping.sourcePath}${versionNote}]`;
 								return {
 									...imageResult,
 									content: [...imageResult.content, { type: "text" as const, text: `${header}\n${excerpt}` }],
@@ -1379,7 +1872,17 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 						return imageResult;
 					}
 				}
-				return baseRead.execute(toolCallId, params, signal, onUpdate, ctx);
+				const rawResult = await baseRead.execute(toolCallId, params, signal, onUpdate, ctx);
+				const versionNote = options.versionBadge?.(abs) ?? "";
+				if (versionNote.length === 0) return rawResult;
+				const firstTextIndex = rawResult.content.findIndex((item) => item.type === "text");
+				if (firstTextIndex < 0) return rawResult;
+				const updatedContent = rawResult.content.map((item, idx) =>
+					idx === firstTextIndex && item.type === "text"
+						? { ...item, text: `[Version notice for ${abs}:${versionNote}]\n${item.text}` }
+						: item,
+				);
+				return { ...rawResult, content: updatedContent };
 			},
 		};
 

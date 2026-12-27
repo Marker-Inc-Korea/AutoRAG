@@ -14,7 +14,7 @@ import type {
 } from "../../../../src/datasource/skills/discrawl/types.ts";
 import { DEFAULT_DISCRAWL_EMBEDDING_MODEL } from "../../../../src/datasource/skills/discrawl/types.ts";
 
-function okDoctor(overrides: Partial<Record<string, boolean | string>> = {}): DiscrawlDoctorResult {
+function okDoctor(overrides: Partial<Record<string, unknown>> = {}): DiscrawlDoctorResult {
 	return {
 		ok: true,
 		stdout: "",
@@ -204,6 +204,52 @@ describe("DiscrawlSkill index", () => {
 			ok: false,
 			code: "datasource-unavailable",
 		});
+
+		stub.doctorResult = okDoctor({ databaseOk: false, metadata: { database: "error" } });
+		expect(await new DiscrawlSkill({ client: asClient(stub) }).index()).toMatchObject({
+			ok: false,
+			code: "datasource-unavailable",
+		});
+	});
+
+	it("bootstraps via sync when doctor reports database=not found", async () => {
+		const client = indexClient();
+		client.doctor.mockResolvedValue(
+			okDoctor({
+				ready: false,
+				databaseOk: false,
+				ftsOk: false,
+				embeddingsOk: true,
+				metadata: { database: "not found", desktop_cache: "ok" },
+			}),
+		);
+		const result = await new DiscrawlSkill({ client }).index();
+		expect(result).toMatchObject({ ok: true, skill: "discord", chunkCount: 5 });
+		expect(client.sync).toHaveBeenCalledTimes(1);
+		expect(client.embed).toHaveBeenCalledTimes(1);
+	});
+
+	it("surfaces sync failure when bootstrapping from database=not found fails", async () => {
+		const client = indexClient();
+		client.doctor.mockResolvedValue(
+			okDoctor({
+				ready: false,
+				databaseOk: false,
+				ftsOk: false,
+				metadata: { database: "not found", desktop_cache: "ok" },
+			}),
+		);
+		client.sync.mockResolvedValue({
+			ok: false,
+			reason: "nonzero-exit",
+			stdout: "",
+			stderr: "wiretap failed",
+			code: 1,
+		});
+		const result = await new DiscrawlSkill({ client }).index();
+		expect(result).toMatchObject({ ok: false, code: "datasource-index-failed" });
+		expect(client.sync).toHaveBeenCalledTimes(1);
+		expect(client.embed).not.toHaveBeenCalled();
 	});
 
 	it("maps a missing binary to datasource-unavailable instead of throwing", async () => {

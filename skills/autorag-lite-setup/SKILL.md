@@ -215,12 +215,19 @@ AUTORAG_CONFIG=/absolute/path/to/.autorag/config.json autorag lite refresh --jso
   missing (`command -v dupey || cargo install dupey --locked`). Set
   `"excludeExactDuplicates": false` to index every copy.
 
-Content search requires a completed refresh. MCP `autorag.search` returns
-`isError: true` with `errorCode: "index-not-ready"` until refresh completes.
-Always refresh first, and refresh again when roots change. Stale indexes can
-still return results with `stale: true` and diagnostics; use `strict: true`
-to reject stale answers, or call `autorag.refresh` before searching. Sources
-deliberately skipped during refresh do not count as stale.
+Even before `autorag.refresh` finishes, the MCP server is immediately usable:
+`autorag.search.files` falls back to macOS Spotlight / Windows Search and a
+bounded filesystem walk, `autorag.grep` scans unmirrored plain-text files
+alongside parsed mirrors without duplicates, and `autorag.read` parses
+unindexed binary documents (PDF, DOCX, HWP/HWPX, PPTX, XLSX, EML) on demand
+with a write-through mirror cache. Hybrid content search (`autorag.search`)
+returns `isError: true` with `errorCode: "index-not-ready"` for local documents
+until refresh completes, so start `autorag.refresh` (or
+`autorag lite refresh --background-upgrade`) to unlock hybrid search while
+using `autorag.search.files`, `autorag.grep`, and `autorag.read` right away.
+Stale indexes can still return results with `stale: true` and diagnostics; use
+`strict: true` to reject stale answers, or call `autorag.refresh` before
+searching. Sources deliberately skipped during refresh do not count as stale.
 
 ## Watch and scheduled freshness
 

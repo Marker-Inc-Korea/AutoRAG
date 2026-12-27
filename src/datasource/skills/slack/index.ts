@@ -74,14 +74,26 @@ function workspaceArgs(options: CrawlerCliOptions): readonly string[] {
 	return workspace === undefined || workspace.length === 0 ? [] : ["-workspace", workspace];
 }
 
+const COUNT_KEYS = ["messages", "message_count", "messageCount", "synced", "count"] as const;
+
+function countFromRecord(record: Record<string, unknown>): number | undefined {
+	for (const key of COUNT_KEYS) {
+		const value = record[key];
+		if (typeof value === "number" && Number.isFinite(value)) return value;
+	}
+	return undefined;
+}
+
 function parseCount(stdout: string): number | undefined {
 	const parsed = parseJson(stdout);
 	if (parsed === undefined) return undefined;
 	if (Array.isArray(parsed)) return parsed.length;
 	if (!isRecord(parsed)) return undefined;
-	for (const key of ["messages", "message_count", "messageCount", "synced", "count"]) {
-		const value = parsed[key];
-		if (typeof value === "number" && Number.isFinite(value)) return value;
+	const direct = countFromRecord(parsed);
+	if (direct !== undefined) return direct;
+	if (isRecord(parsed.status)) {
+		const nested = countFromRecord(parsed.status);
+		if (nested !== undefined) return nested;
 	}
 	return 0;
 }

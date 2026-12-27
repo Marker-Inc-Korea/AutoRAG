@@ -15,6 +15,7 @@ import {
 	saveLtrModel,
 	writeLtrState,
 } from "./model-store.ts";
+import { MIN_TRAINING_RUNS, shouldRetrain } from "./retrain-policy.ts";
 import {
 	averageRankers,
 	DEFAULT_LTR_OBJECTIVE,
@@ -38,7 +39,8 @@ export function holdoutPasses(holdout: LtrHoldoutMetrics): boolean {
 	return mrrPasses || ndcgPasses;
 }
 
-export const MIN_TRAINING_RUNS = 300;
+export { MIN_TRAINING_RUNS, shouldRetrain };
+
 const VALID_FRACTION = 0.15;
 const HOLDOUT_FRACTION = 0.2;
 const BOOTSTRAP_SAMPLES = 2_000;
@@ -241,15 +243,6 @@ export async function trainLtrModel(options: TrainOptions): Promise<TrainResult>
 	return passedGate
 		? { ...base, status: "trained", model: meta, reason: summary }
 		: { ...base, status: "rejected", model: meta, reason: `did not beat the reranker's order: ${summary}` };
-}
-
-export function shouldRetrain(input: {
-	readonly loggedRuns: number;
-	readonly lastAttemptRuns: number | undefined;
-	readonly minNewRuns: number;
-}): boolean {
-	if (input.loggedRuns < MIN_TRAINING_RUNS) return false;
-	return input.loggedRuns - (input.lastAttemptRuns ?? 0) >= input.minNewRuns;
 }
 
 export { readLtrState };

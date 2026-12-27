@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { BigIntStats, Dir } from "node:fs";
+import { type BigIntStats, type Dir, existsSync } from "node:fs";
 import { opendir, readFile, stat } from "node:fs/promises";
 import { cpus, totalmem } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
@@ -17,15 +17,18 @@ import {
 	canonicalPathMapper,
 	isPathInside,
 } from "../filesystem/cloud-placeholder.ts";
-import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
+import { createDirectoryExclusionMatcher, createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
 import { planSourceRoots, type SourceRoot, sourceIdentifier } from "../filesystem/source-paths.ts";
+import { isSystemDirectoryToSkip } from "../filesystem/system-dirs.ts";
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import { MinSyncStageSession } from "../minsync/stage.ts";
 import { createDefaultParserRegistry, type DefaultParserRegistryOptions } from "../parser/defaults.ts";
 import { ParseError, ParseIsolationError } from "../parser/errors.ts";
 import {
-	ISOLATED_PARSER_NAMES,
+	findDefaultParseWorkerUrl,
 	IsolatedParseRunner,
+	isolatedParserNames,
+	ParseWorkerReadError,
 	validateIsolationOptions,
 	workerParserOptions,
 } from "../parser/isolated.ts";
@@ -40,10 +43,12 @@ import { abortReason } from "../process/abort-reason.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { CloudGate } from "./cloud.ts";
 import { type CloudFingerprint, loadCloudFingerprints, saveCloudFingerprints } from "./cloud-fingerprints.ts";
+import { assertWorkspaceFreeDiskSpace } from "./disk-space.ts";
 import {
-	loadMirrorIndex,
+	loadMirrorIndexAsync,
 	mirrorIndexFromStage,
 	mirrorStageKey,
+	type ParsedMirrorEntry,
 	type ParsedMirrorIndex,
 	type ParsedMirrorSkipReason,
 } from "./index-store.ts";
@@ -52,9 +57,9 @@ import { parsedMirrorRoot, parsedOutputPath } from "./paths.ts";
 import {
 	AsyncSemaphore,
 	createVisualMirrorSharedLimiters,
-	DEFAULT_VISUAL_FILE_CONCURRENCY,
 	isVisualMirrorUpToDate,
 	removeVisualMirror,
+	resolveVisualMirrorConcurrencyDefaults,
 	syncVisualMirrorForFile,
 	type VisualMirrorSyncOptions,
 } from "./visual-mirror.ts";
@@ -70,6 +75,13 @@ export const DEFAULT_MAX_SCANNED_ENTRIES = 2_000_000;
 export const DEFAULT_MAX_WALK_DEPTH = 64;
 
 export const DEFAULT_MIRROR_BATCH_SIZE = 25;
+
+export function resolveMirrorBatchSize(loopBatchIndex: number, explicitBatchSize?: number): number {
+	if (explicitBatchSize !== undefined) return Math.max(1, Math.floor(explicitBatchSize));
+	if (loopBatchIndex < 2) return DEFAULT_MIRROR_BATCH_SIZE;
+	if (loopBatchIndex === 2) return 100;
+	return 250;
+}
 
 const GIB = 1024 ** 3;
 
@@ -144,6 +156,7 @@ export interface ParsedMirrorSyncOptions {
 	readonly cloudSleep?: (ms: number) => Promise<void>;
 	readonly cloudFingerprints?: CloudFingerprintSyncOptions;
 	readonly visualParse?: VisualMirrorSyncOptions;
+	readonly minFreeDiskBytes?: number;
 }
 
 export interface CloudFingerprintSyncOptions {
@@ -301,18 +314,20 @@ export async function syncParsedMirrors(options: ParsedMirrorSyncOptions): Promi
 	const effectiveOptions: ParsedMirrorSyncOptions =
 		resolvedParserOptions === options.parserOptions ? options : { ...options, parserOptions: resolvedParserOptions };
 	const registry = effectiveOptions.registry ?? createDefaultParserRegistry(effectiveOptions.parserOptions);
-	const workerOptions =
-		effectiveOptions.registry === undefined ? workerParserOptions(effectiveOptions.parserOptions ?? {}) : undefined;
+	const resolvedOptions = effectiveOptions.parserOptions ?? {};
+	const workerUrl = effectiveOptions.registry === undefined ? findDefaultParseWorkerUrl() : undefined;
+	const isolatedNames = isolatedParserNames(resolvedOptions);
 	const isolated =
-		workerOptions === undefined
+		workerUrl === undefined
 			? undefined
 			: new IsolatedParseRunner({
-					parserOptions: workerOptions,
+					parserOptions: workerParserOptions(resolvedOptions),
 					fileTimeoutMs: effectiveOptions.parserOptions?.fileTimeoutMs,
 					maxHeapMb: effectiveOptions.parserOptions?.maxHeapMb,
+					workerUrl,
 				});
 	try {
-		return await syncWithRegistry(effectiveOptions, registry, isolated);
+		return await syncWithRegistry(effectiveOptions, registry, isolated, isolatedNames);
 	} finally {
 		await isolated?.close();
 	}
@@ -409,11 +424,31 @@ function contentIdentity(info: BigIntStats): string {
 
 type SourceOmission = { reason: ParsedMirrorSkipReason; diagnostic?: Omit<ParsedMirrorDiagnostic, "source"> };
 
+function shouldPreserveAudioTranscription(
+	entry: CurrentEntry,
+	parserName: string | undefined,
+	previousEntry: ParsedMirrorEntry | undefined,
+	force: boolean | undefined,
+	isOmitted: boolean,
+): previousEntry is ParsedMirrorEntry {
+	if (force === true || isOmitted || previousEntry === undefined) return false;
+	if (parserName !== undefined && parserName !== "media-metadata") return false;
+	return (
+		previousEntry.parserName === "audio-transcription" &&
+		previousEntry.sourcePath === entry.sourcePath &&
+		previousEntry.sourceMtimeNs === entry.mtimeNs &&
+		previousEntry.sourceSizeBytes === entry.sizeBytes &&
+		previousEntry.sourceVersion === entry.sourceVersion &&
+		existsSync(previousEntry.outputPath)
+	);
+}
+
 function sourcePlan(
 	current: readonly CurrentEntry[],
 	registry: ParserRegistry,
 	options: ParsedMirrorSyncOptions,
 	recordedDuplicateSources?: ReadonlySet<string>,
+	previousEntries?: Readonly<Record<string, ParsedMirrorEntry>>,
 ): {
 	versions: Map<string, string>;
 	omitted: Map<string, SourceOmission>;
@@ -452,13 +487,21 @@ function sourcePlan(
 						}
 					: {}),
 			});
+		const previousEntry = previousEntries?.[entry.virtualPath];
+		const preserveAudio = shouldPreserveAudioTranscription(
+			entry,
+			parser?.name,
+			previousEntry,
+			options.force,
+			omitted.has(entry.virtualPath),
+		);
 		versions.set(
 			entry.virtualPath,
 			JSON.stringify({
 				virtualPath: entry.virtualPath,
 				sourcePath: entry.sourcePath,
-				parserName: parser?.name ?? "unsupported",
-				parserVersion: parser?.version,
+				parserName: preserveAudio ? previousEntry.parserName : (parser?.name ?? "unsupported"),
+				parserVersion: preserveAudio ? previousEntry.parserVersion : parser?.version,
 				sourceMtimeNs: entry.mtimeNs,
 				sourceSizeBytes: entry.sizeBytes,
 				sourceVersion: entry.sourceVersion,
@@ -473,11 +516,17 @@ async function syncWithRegistry(
 	options: ParsedMirrorSyncOptions,
 	registry: ParserRegistry,
 	isolated: IsolatedParseRunner | undefined,
+	isolatedNames: ReadonlySet<string>,
 ): Promise<ParsedMirrorSyncResult> {
-	const listing = await listCurrentFiles(options.searchPaths, supportedExtensionSet(registry), walkLimits(options));
+	const listing = await listCurrentFiles(
+		options.searchPaths,
+		supportedExtensionSet(registry),
+		walkLimits(options),
+		options.userExcludedSourcePaths,
+	);
 	const current = listing.entries;
 	const binaryPath = await resolveMinSyncBinary({ root: options.root, binaryPath: options.minSyncBinaryPath });
-	const previous = loadMirrorIndex(options.root, { minSyncBinaryPath: binaryPath });
+	const previous = await loadMirrorIndexAsync(options.root, { minSyncBinaryPath: binaryPath });
 	const diagnostics: ParsedMirrorDiagnostic[] = [...listing.diagnostics];
 	const preservedPrefixes = [...listing.unreliablePrefixes];
 	for (const unavailable of listing.unavailableRoots) {
@@ -545,15 +594,19 @@ async function syncWithRegistry(
 			? { ...options, excludeSourcePaths: effectiveExcludeSourcePaths }
 			: options;
 	const seenTextHashes = new Map<string, string>();
-	const { versions, omitted } = sourcePlan(current, registry, effectiveOptions);
+	const { versions, omitted } = sourcePlan(current, registry, effectiveOptions, undefined, previous.entries);
 	const currentPaths = new Set(current.map((entry) => entry.virtualPath));
 	const pathsByKey = new Map([...currentPaths, ...(previous.known ?? [])].map((path) => [mirrorStageKey(path), path]));
 	const staleCandidates = new Set(
-		Object.keys(previous.entries).filter(
-			(path) =>
-				!currentPaths.has(path) &&
-				!preservedPrefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`)),
-		),
+		Object.keys(previous.entries).filter((path) => {
+			if (currentPaths.has(path)) return false;
+			if (preservedPrefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) return false;
+			const prevEntry = previous.entries[path];
+			if (prevEntry !== undefined && isPathExcluded(prevEntry.sourcePath, options.userExcludedSourcePaths)) {
+				return false;
+			}
+			return true;
+		}),
 	);
 	const indexedCount = Object.keys(previous.entries).length;
 	const maxDeleteRatio = options.maxDeleteRatio ?? DEFAULT_MAX_DELETE_RATIO;
@@ -655,12 +708,14 @@ async function syncWithRegistry(
 			}
 		};
 		const deferDeletions = options.onBatch !== undefined;
-		const batchSize = Math.max(1, Math.floor(options.batchSize ?? DEFAULT_MIRROR_BATCH_SIZE));
+		const explicitBatchSize = options.batchSize;
 		const parseConcurrency = Math.max(
 			1,
 			Math.floor(
 				options.parseConcurrency ??
-					(isolated === undefined && options.registry === undefined ? resolveDefaultParseConcurrency() : 1),
+					((isolated === undefined || !isolatedNames.has("kordoc")) && options.registry === undefined
+						? resolveDefaultParseConcurrency()
+						: 1),
 			),
 		);
 		let batchIndex = 0;
@@ -686,12 +741,22 @@ async function syncWithRegistry(
 		let batchStart = 0;
 		const visualSharedLimiters =
 			options.visualParse !== undefined ? createVisualMirrorSharedLimiters(options.visualParse) : undefined;
+		const defaultVisualFileConcurrency = resolveVisualMirrorConcurrencyDefaults().file;
 		const visualFileLimiter =
 			options.visualParse !== undefined
 				? new AsyncSemaphore(
-						Math.max(1, Math.floor(options.visualParse.fileConcurrency ?? DEFAULT_VISUAL_FILE_CONCURRENCY)),
+						Math.max(1, Math.floor(options.visualParse.fileConcurrency ?? defaultVisualFileConcurrency)),
 					)
 				: undefined;
+		const WORKER_DIRECT_READ_MIN_BYTES = 1024 * 1024;
+		const ensureFreeDiskSpace = async (): Promise<void> => {
+			try {
+				await assertWorkspaceFreeDiskSpace(options.root, options.minFreeDiskBytes);
+			} catch (error) {
+				throw new MirrorWorkspaceError(options.root, error);
+			}
+		};
+		if (pending.size > 0) await ensureFreeDiskSpace();
 		type PrefetchedEntryOutcome =
 			| { readonly kind: "read-error"; readonly error: unknown }
 			| { readonly kind: "too-small-image"; readonly message: string }
@@ -706,17 +771,30 @@ async function syncWithRegistry(
 
 		const readAndParseEntry = async (entry: CurrentEntry): Promise<PrefetchedEntryOutcome> => {
 			const parser = registry.getForVirtualPath(entry.virtualPath)!;
-			let bytes: Awaited<ReturnType<typeof readFile>>;
-			try {
-				bytes =
-					parser.readsBytes === false
-						? Buffer.alloc(0)
-						: await withTransientRetry(() => readFile(entry.sourcePath), transientRetries, transientBackoffMs);
-			} catch (error) {
-				return { kind: "read-error", error };
+			const useIsolated = isolated !== undefined && isolatedNames.has(parser.name);
+			const isStandaloneImage =
+				parser.name === "kordoc" &&
+				STANDALONE_OCR_IMAGE_EXTENSIONS.has(normalizeExtension(extname(entry.virtualPath)));
+			const readDirectlyInWorker =
+				useIsolated &&
+				parser.readsBytes !== false &&
+				options.visualParse === undefined &&
+				!isStandaloneImage &&
+				entry.sizeBytes >= WORKER_DIRECT_READ_MIN_BYTES;
+			let bytes: Uint8Array;
+			if (parser.readsBytes === false || readDirectlyInWorker) {
+				bytes = Buffer.alloc(0);
+			} else {
+				try {
+					bytes = await withTransientRetry(() => readFile(entry.sourcePath), transientRetries, transientBackoffMs);
+				} catch (error) {
+					return { kind: "read-error", error };
+				}
 			}
 			const tooSmallImage =
-				parser.name === "kordoc" ? standaloneImageTooSmallMessage(entry.virtualPath, bytes) : undefined;
+				parser.name === "kordoc" && !readDirectlyInWorker
+					? standaloneImageTooSmallMessage(entry.virtualPath, bytes)
+					: undefined;
 			if (tooSmallImage !== undefined) {
 				return { kind: "too-small-image", message: tooSmallImage };
 			}
@@ -728,11 +806,18 @@ async function syncWithRegistry(
 					bytes,
 					...(parser.readsBytes === false ? { sizeBytes: entry.sizeBytes } : {}),
 				};
-				parsed =
-					isolated !== undefined && ISOLATED_PARSER_NAMES.has(parser.name)
-						? await isolated.parse(parser.name, input, options.signal)
-						: await parser.parse(input);
+				parsed = useIsolated
+					? await isolated.parse(
+							parser.name,
+							input,
+							options.signal,
+							readDirectlyInWorker
+								? { readFromSourcePath: true, transientRetries, transientBackoffMs }
+								: undefined,
+						)
+					: await parser.parse(input);
 			} catch (error) {
+				if (error instanceof ParseWorkerReadError) return { kind: "read-error", error };
 				return { kind: "parse-error", error };
 			}
 			let info: BigIntStats;
@@ -749,7 +834,10 @@ async function syncWithRegistry(
 			};
 		};
 
+		let loopBatchIndex = 0;
 		for (;;) {
+			if (loopBatchIndex > 0 && pending.size > 0) await ensureFreeDiskSpace();
+			const batchSize = resolveMirrorBatchSize(loopBatchIndex, explicitBatchSize);
 			const batchLimit = Math.min(batchStart + batchSize, current.length);
 			let batchEnd = batchLimit;
 			const changedBefore = written + deleted;
@@ -990,7 +1078,7 @@ async function syncWithRegistry(
 								continue;
 							}
 							try {
-								writePagesSidecar(outputPath, markdown, parsed.pages);
+								writePagesSidecar(outputPath, markdown, parsed.pages, parsed.outline);
 							} catch (error) {
 								diagnostics.push({
 									code: "mirror-write-failed",
@@ -1161,6 +1249,7 @@ async function syncWithRegistry(
 			}
 			if (finalBatch || batchStopped) break;
 			batchStart = batchEnd;
+			loopBatchIndex += 1;
 		}
 		await session.finish();
 		if (options.singleParseExactDedup === true) {
@@ -1228,6 +1317,7 @@ export async function detectMirrorStaleness(options: ParsedMirrorSyncOptions): P
 			effectiveOptions.searchPaths,
 			supportedExtensionSet(registry),
 			walkLimits(effectiveOptions),
+			effectiveOptions.userExcludedSourcePaths,
 		)
 	).entries;
 	if (current.length === 0) return [];
@@ -1260,7 +1350,13 @@ export async function detectMirrorStaleness(options: ParsedMirrorSyncOptions): P
 		const recordedDuplicates = effectiveOptions.reuseRecordedDuplicateExclusions
 			? recordedDuplicateSources(previous, current)
 			: undefined;
-		const { versions, omitted } = sourcePlan(current, registry, effectiveOptions, recordedDuplicates);
+		const { versions, omitted } = sourcePlan(
+			current,
+			registry,
+			effectiveOptions,
+			recordedDuplicates,
+			previous.entries,
+		);
 		const fingerprint = parseFingerprint(effectiveOptions);
 		const plan = await session.plan({
 			stage: "parse",
@@ -1374,6 +1470,7 @@ function normalizeExtension(extension: string): string {
 }
 
 const matcherBySet = new WeakMap<ReadonlySet<string>, (path: string) => boolean>();
+const dirMatcherBySet = new WeakMap<ReadonlySet<string>, (path: string) => boolean>();
 
 export function isPathExcluded(sourcePath: string, excluded: ReadonlySet<string> | undefined): boolean {
 	if (excluded === undefined || excluded.size === 0) return false;
@@ -1383,6 +1480,16 @@ export function isPathExcluded(sourcePath: string, excluded: ReadonlySet<string>
 		matcherBySet.set(excluded, matcher);
 	}
 	return matcher(sourcePath);
+}
+
+function isDirectoryExcluded(dirPath: string, excluded: ReadonlySet<string> | undefined): boolean {
+	if (excluded === undefined || excluded.size === 0) return false;
+	let matcher = dirMatcherBySet.get(excluded);
+	if (matcher === undefined) {
+		matcher = createDirectoryExclusionMatcher([...excluded]);
+		dirMatcherBySet.set(excluded, matcher);
+	}
+	return matcher(dirPath);
 }
 
 type SearchRootUnavailableReason = "gone" | "not-a-directory" | "unreadable" | "empty";
@@ -1416,6 +1523,7 @@ interface WalkState {
 	readonly sourceRoot: SourceRoot;
 	readonly supportedExtensions: ReadonlySet<string>;
 	readonly limits: WalkLimits;
+	readonly userExcludedSourcePaths: ReadonlySet<string> | undefined;
 	readonly listing: CurrentFileListing;
 	readonly unreadableDirectories: Set<string>;
 	readonly truncationReasons: Set<string>;
@@ -1469,9 +1577,11 @@ async function listCurrentFiles(
 	searchPaths: readonly string[],
 	supportedExtensions: ReadonlySet<string>,
 	limits: WalkLimits,
+	userExcludedSourcePaths?: ReadonlySet<string>,
 ): Promise<CurrentFileListing> {
 	const listing: CurrentFileListing = { entries: [], diagnostics: [], unreliablePrefixes: [], unavailableRoots: [] };
 	for (const sourceRoot of planSourceRoots(searchPaths)) {
+		if (isDirectoryExcluded(sourceRoot.rootPath, userExcludedSourcePaths)) continue;
 		const reason = await probeSearchRoot(sourceRoot.rootPath);
 		if (reason !== undefined) {
 			listing.unavailableRoots.push({ prefix: sourceRoot.prefix, reason });
@@ -1481,6 +1591,7 @@ async function listCurrentFiles(
 			sourceRoot,
 			supportedExtensions,
 			limits,
+			userExcludedSourcePaths,
 			listing,
 			unreadableDirectories: new Set(),
 			truncationReasons: new Set(),
@@ -1546,6 +1657,8 @@ async function collectFiles(state: WalkState, directory: string, depth: number):
 			if (PRODUCT_ARTIFACT_FILE_NAMES.has(entry.name)) continue;
 			const sourcePath = resolve(directory, entry.name);
 			if (entry.isDirectory()) {
+				if (isSystemDirectoryToSkip(entry.name, sourcePath)) continue;
+				if (isDirectoryExcluded(sourcePath, state.userExcludedSourcePaths)) continue;
 				if (depth + 1 > state.limits.maxDepth) {
 					listing.unreliablePrefixes.push(sourceIdentifier(sourceRoot, sourcePath));
 					warnWalkTruncated(state, "max-depth");

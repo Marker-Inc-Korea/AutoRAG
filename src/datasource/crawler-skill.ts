@@ -124,7 +124,7 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 	async index(options?: DatasourceIndexOptions): Promise<DatasourceIndexResult> {
 		try {
 			const result = await this.client.sync(options?.signal);
-			if (!result.ok) return this.fail(failureCode(result.reason), result.reason);
+			if (!result.ok) return this.fail(failureCode(result.reason), result.reason, result.stderr);
 			this.lastIndexedAt = Date.now();
 			return {
 				ok: true,
@@ -301,8 +301,10 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 		};
 	}
 
-	private fail(code: DatasourceDiagnosticCode, reason: string): DatasourceIndexResult {
-		const base = `${this.definition.backendName} ${reason}`;
+	private fail(code: DatasourceDiagnosticCode, reason: string, stderr = ""): DatasourceIndexResult {
+		const trimmed = stderr.trim();
+		const detail = trimmed.length > 0 ? `${reason}: ${trimmed}` : reason;
+		const base = `${this.definition.backendName} ${detail}`;
 		const message = reason === "timeout" ? `${base} — ${connectorSyncTimeoutHint()}` : base;
 		return {
 			ok: false,
@@ -318,7 +320,7 @@ export class CrawlerDatasourceSkill implements DatasourceSkill {
 					source: this.definition.datasourceId,
 				},
 			],
-			error: reason,
+			error: detail,
 			code,
 			message,
 		};

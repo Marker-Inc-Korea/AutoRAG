@@ -68,7 +68,9 @@ embedding: daemon (minsync/google/embeddinggemma-2, 768d)
 
 ## Platform notes
 
-**MinSync (all platforms).** MinSync is required and auto-installs into `<workspace>/.autorag/bin`, from crates.io (`cargo install minsync`) or, when cargo is unavailable, a verified GitHub release asset. It shares im-not-llm's model cache at `~/.cache/im-not-llm/models`. There is no supported way to disable MinSync.
+**Linux runtime (Ubuntu 24.04 LTS / Debian).** `autorag` and `autorag-mcp` run directly on Node.js `>= 24` or Bun `>= 1.2`. If system `node` on `PATH` is older than 24 (such as Ubuntu 24.04's `apt` Node 20) and `bun` is installed, the launcher automatically re-execs under `bun`. On Bun-only Linux hosts without a `node` binary on `PATH`, run via `bunx --bun @autorag/librarian` or install Node.js 24+. Bun's default blocked postinstall scripts (`@parcel/watcher`, `tesseract.js`, `protobufjs`, `onnxruntime-node`) do not block core CLI, indexing, retrieval, or MCP usage.
+
+**MinSync (all platforms).** MinSync is required and auto-installs into `<workspace>/.autorag/bin`, from crates.io (`cargo install minsync`) or, when cargo is unavailable, a verified GitHub release asset (`x86_64` and `arm64` on Linux, `arm64` on macOS, `x86_64` on Windows). It shares im-not-llm's model cache at `~/.cache/im-not-llm/models`. There is no supported way to disable MinSync.
 
 **filee-cli (all platforms, automatic).** `autorag setup` and the TUI download the pinned filee-cli release (SHA-256 verified) into `<AUTORAG_HOME>/tools/filee-cli/<version>/` so the agent can convert between formats offline. A `filee`/`filee-cli` already on `PATH` is used instead. Set `"filee": { "autoInstall": false }` to forbid the download.
 

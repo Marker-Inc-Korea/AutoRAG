@@ -3,6 +3,7 @@ import { DEFAULT_LANGUAGES, type LanguageTag } from "../language.ts";
 import { AudioTranscriptionParser, type AudioTranscriptionParserOptions } from "./audio-transcribe.ts";
 import { CsvParser } from "./csv.ts";
 import { EmlParser } from "./eml.ts";
+import { IcsParser } from "./ics.ts";
 import { ImageMetadataParser } from "./image-metadata.ts";
 import { KordocParser, type KordocParserOptions } from "./kordoc.ts";
 import { MediaMetadataParser } from "./media-metadata.ts";
@@ -11,6 +12,7 @@ import { PptxParser } from "./office.ts";
 import { PlainTextParser } from "./plain-text.ts";
 import { ParserRegistry } from "./registry.ts";
 import { SpreadsheetParser } from "./spreadsheet.ts";
+import { IpynbParser, StructuredTextParser } from "./structured-text.ts";
 
 export interface DefaultParserRegistryOptions {
 	readonly ocr?: OcrOptions;
@@ -65,6 +67,9 @@ export function createDefaultParserRegistry(options: DefaultParserRegistryOption
 	const audioCoversAllMedia = audioParser !== undefined && options.audio?.includeVideo !== false;
 	const parsers = [
 		new PlainTextParser(),
+		new IcsParser(),
+		new StructuredTextParser(),
+		new IpynbParser(),
 		new KordocParser(kordocOptions),
 		new SpreadsheetParser(),
 		new CsvParser(),

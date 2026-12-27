@@ -52,7 +52,6 @@ interface Dialog {
 async function sendThroughSession(mode: PermissionMode, answer: string | undefined) {
 	const registration = registerFauxProvider({ api: `faux-send-${randomUUID()}`, models: [{ id: "send" }] });
 	registration.setResponses([
-		fauxAssistantMessage("fast answer", { stopReason: "stop" }),
 		fauxAssistantMessage([fauxToolCall("send_message", { channel: "ops", text: "deploy finished" })], {
 			stopReason: "toolUse",
 		}),

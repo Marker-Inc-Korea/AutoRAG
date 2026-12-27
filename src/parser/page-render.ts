@@ -4,7 +4,6 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { promisify } from "node:util";
-import { renderDocument as kordocRenderDocument } from "kordoc";
 import { abortReason } from "../process/abort-reason.ts";
 
 const execFileAsync = promisify(execFile);
@@ -240,6 +239,7 @@ async function renderHwpPages(
 					.sort((a, b) => a - b)
 					.slice(0, maxPages)
 			: `1-${maxPages}`;
+	const { renderDocument: kordocRenderDocument } = await import("kordoc");
 	const rendered = await kordocRenderDocument(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
 		format: "png",
 		pages: selectedPages,

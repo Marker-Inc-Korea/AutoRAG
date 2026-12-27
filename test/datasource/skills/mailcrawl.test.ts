@@ -369,6 +369,31 @@ process.exit(3);
 		expect(calls()).toEqual([]);
 	});
 
+	it("forwards low-spec kiwi daemon and memory tuning env vars to mailcrawl", async () => {
+		writeFake(JSON.stringify([]));
+		const client = new MailcrawlClient({
+			binaryPath,
+			env: {
+				MAILCRAWL_KIWI_DAEMON: "1",
+				MAILCRAWL_KIWI_IDLE_MS: "180000",
+				MAILCRAWL_KIWI_SOCKET: "/tmp/kiwi.sock",
+				MAILCRAWL_KIWI_LOAD_MULTI_DICT: "0",
+				MAILCRAWL_KIWI_LOAD_TYPO_DICT: "0",
+				MAILCRAWL_ALLOW_LOW_MEM_ONNX: "1",
+			},
+		});
+
+		expect(await client.search("bm25", "query")).toMatchObject({ ok: true });
+		expect(calls()[0]?.embeddingEnv).toMatchObject({
+			MAILCRAWL_KIWI_DAEMON: "1",
+			MAILCRAWL_KIWI_IDLE_MS: "180000",
+			MAILCRAWL_KIWI_SOCKET: "/tmp/kiwi.sock",
+			MAILCRAWL_KIWI_LOAD_MULTI_DICT: "0",
+			MAILCRAWL_KIWI_LOAD_TYPO_DICT: "0",
+			MAILCRAWL_ALLOW_LOW_MEM_ONNX: "1",
+		});
+	});
+
 	it("bounds UTF-8 process output by bytes", async () => {
 		writeFake(JSON.stringify("😀".repeat(32)));
 		const client = new MailcrawlClient({ binaryPath, maxBufferBytes: 8 });
@@ -496,7 +521,7 @@ setInterval(() => undefined, 1000);
 });
 
 describe("MailcrawlClient default non-interactive budget", () => {
-	it("gives sync and index one hour, and search the short interactive default", async () => {
+	it("sets no default wall-clock timeout on sync or index while keeping the 60s interactive search default", async () => {
 		writeFake(JSON.stringify({ added: 0, updated: 0, unchanged: 1, chunksAdded: 1, archiveRevision: "r1" }));
 		const spy = vi.spyOn(globalThis, "setTimeout");
 		try {
@@ -505,14 +530,21 @@ describe("MailcrawlClient default non-interactive budget", () => {
 			const syncDelays = spy.mock.calls
 				.map((call) => call[1])
 				.filter((ms) => typeof ms === "number" && ms >= 60_000);
-			expect(syncDelays).toContain(3_600_000);
+			expect(syncDelays).toEqual([]);
 			spy.mockClear();
+			writeFake(JSON.stringify({ embedded: 1, reused: 0, generation: "g1" }));
+			await client.index();
+			const indexDelays = spy.mock.calls
+				.map((call) => call[1])
+				.filter((ms) => typeof ms === "number" && ms >= 60_000);
+			expect(indexDelays).toEqual([]);
+			spy.mockClear();
+			writeFake(JSON.stringify([]));
 			await client.search("bm25", "refund");
 			const searchDelays = spy.mock.calls
 				.map((call) => call[1])
 				.filter((ms) => typeof ms === "number" && ms >= 60_000);
 			expect(searchDelays).toContain(60_000);
-			expect(searchDelays).not.toContain(3_600_000);
 		} finally {
 			spy.mockRestore();
 		}

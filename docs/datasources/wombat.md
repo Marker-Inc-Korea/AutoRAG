@@ -9,13 +9,14 @@ The `wombat` datasource searches your past conversations with coding agents: wha
 
 ## Prerequisites
 
-- The `wombat` CLI installed. It lands in `~/.cargo/bin`, which a desktop app's `PATH` often omits; setup finds it there anyway.
+- The `wombat` CLI (`>= 0.1.7` for built-in conversation memory and Dazzi sessions) installed. It lands in `~/.cargo/bin`, which a desktop app's `PATH` often omits; setup finds it there anyway.
 
 ```bash
 cargo install wombat-sessions
 ```
 
-- At least one supported agent with session logs on this machine. wombat parses: `codex`, `claude-code`, `opencode`, `pi`, `omp`, `hermes`, `aside`, `kiro`, `droid`, `goose`, `vibe`, `aider`, `codebuddy`, `iflow`, `continue`, `copilot`, `crush`, `qwen`, `kilo`, `gemini`.
+- At least one supported agent with session logs on this machine. wombat parses: `codex`, `claude-code`, `opencode`, `pi`, `omp`, `hermes`, `aside`, `kiro`, `droid`, `goose`, `vibe`, `aider`, `codebuddy`, `iflow`, `continue`, `copilot`, `crush`, `qwen`, `kilo`, `gemini`, `antigravity`, `dazzi`.
+- Built-in conversation memory (`search_past_chats` / `read_past_chat`) automatically uses `wombat >= 0.1.7` in an isolated directory (`<autoragHome>/session-memory`), separate from `~/.wombat` and external coding-agent datasources.
 - MinSync, resolved exactly as for the local-file index (see the shared setup below).
 
 ## Connect

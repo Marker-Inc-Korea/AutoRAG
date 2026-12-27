@@ -43,7 +43,7 @@ describe("createRetrievalToolkit lightfind support", () => {
 		expect(hasRetrievalTools({ searchAll: true })).toBe(true);
 	});
 
-	it("exposes lightfind_search when lightfind is enabled or searchAll is enabled, and respects explicit opt-out", async () => {
+	it("exposes filename_search when lightfind is enabled or searchAll is enabled, and respects explicit opt-out", async () => {
 		const { root } = await makeWorkspaceConfig();
 		const config = resolveConfigReadOnly({
 			flags: { config: join(root, "config.json") },
@@ -53,7 +53,7 @@ describe("createRetrievalToolkit lightfind support", () => {
 
 		const lightfindOnly = await createRetrievalToolkit(config, { lightfind: true });
 		try {
-			expect(lightfindOnly.tools.map((t) => t.name)).toEqual(["lightfind_search"]);
+			expect(lightfindOnly.tools.map((t) => t.name)).toEqual(["filename_search"]);
 			const tool = lightfindOnly.tools[0]!;
 			const result = await (
 				tool.execute as unknown as (
@@ -70,7 +70,7 @@ describe("createRetrievalToolkit lightfind support", () => {
 		try {
 			const names = withSearchAll.tools.map((t) => t.name);
 			expect(names).toContain("search_all_documents");
-			expect(names).toContain("lightfind_search");
+			expect(names).toContain("filename_search");
 		} finally {
 			await withSearchAll.dispose();
 		}
@@ -79,7 +79,7 @@ describe("createRetrievalToolkit lightfind support", () => {
 		try {
 			const names = optedOut.tools.map((t) => t.name);
 			expect(names).toContain("search_all_documents");
-			expect(names).not.toContain("lightfind_search");
+			expect(names).not.toContain("filename_search");
 		} finally {
 			await optedOut.dispose();
 		}

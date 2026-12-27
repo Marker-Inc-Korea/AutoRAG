@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, join, matchesGlob, resolve } from "node:path";
 import { resolveAutoRAGHome, resolveUserHome } from "../config/home.ts";
 import { writeFileAtomic } from "../mirror/atomic-write.ts";
 import { getAutomationProfile, listAutomationProfiles } from "../profiles/automation-profiles.ts";
-import { isInProgressDownloadOrTempFile } from "./temp-file-filter.ts";
+import { hasTempOrHiddenRelativeSegment, relativePathInsideRoot } from "./temp-file-filter.ts";
 
 export {
 	type FilterSafeAutomationEventsOptions,
@@ -344,22 +344,10 @@ function globMatches(relPosix: string, pattern: string): boolean {
 	return false;
 }
 
-function canonicalizePath(target: string): string {
-	const resolved = resolve(target);
-	try {
-		return realpathSync(resolved);
-	} catch {
-		const parent = dirname(resolved);
-		if (parent === resolved) return resolved;
-		return join(canonicalizePath(parent), basename(resolved));
-	}
-}
-
 export function matchesAutomationPath(automation: Automation, watchedRoot: string, filePath: string): boolean {
-	const rel = relative(canonicalizePath(watchedRoot), canonicalizePath(filePath));
-	if (rel.length === 0 || rel === "." || rel.startsWith("..") || isAbsolute(rel)) return false;
-	if (isInProgressDownloadOrTempFile(filePath, watchedRoot)) return false;
-	const relPosix = rel.replaceAll("\\", "/");
+	const relPosix = relativePathInsideRoot(watchedRoot, filePath);
+	if (relPosix === null) return false;
+	if (hasTempOrHiddenRelativeSegment(relPosix)) return false;
 
 	for (const pattern of DEFAULT_EXCLUDES) {
 		if (globMatches(relPosix, pattern)) return false;

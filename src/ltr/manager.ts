@@ -10,8 +10,9 @@ import {
 	ltrDirectory,
 	readLtrState,
 } from "./model-store.ts";
+import { shouldRetrain } from "./retrain-policy.ts";
 import { createLtrScorer } from "./scorer.ts";
-import { shouldRetrain, type TrainResult, trainLtrModel } from "./trainer.ts";
+import type { TrainResult } from "./trainer.ts";
 
 export const DEFAULT_AUTO_TRAIN_MIN_NEW_RUNS = 200;
 
@@ -122,6 +123,7 @@ export async function runAutoTrain(options: AutoTrainOptions): Promise<TrainResu
 		return undefined;
 	}
 	try {
+		const { trainLtrModel } = await import("./trainer.ts");
 		return await trainLtrModel({
 			memoryPath,
 			...(options.signal !== undefined ? { signal: options.signal } : {}),

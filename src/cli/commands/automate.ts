@@ -8,9 +8,7 @@ import {
 	loadAutomations,
 	matchesAutomation,
 } from "../../automation/config.ts";
-import { AutomationDaemonAlreadyRunningError, startAutomationDaemon } from "../../automation/daemon.ts";
-import { runRule } from "../../automation/dispatch.ts";
-import { getAutomationStatus, installAutomationService, uninstallAutomationService } from "../../automation/service.ts";
+import { AutomationDaemonAlreadyRunningError } from "../../automation/lock.ts";
 import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
@@ -33,6 +31,7 @@ function eventMatchesAnyRoot(automation: Automation, event: AutomationEvent): bo
 
 async function runAutomateDaemon(ctx: CommandContext): Promise<number> {
 	try {
+		const { startAutomationDaemon } = await import("../../automation/daemon.ts");
 		const handle = await startAutomationDaemon({
 			onRun: (automation, record) => {
 				if (ctx.json) {
@@ -83,6 +82,7 @@ export async function runAutomate(ctx: CommandContext): Promise<number> {
 		const sub = ctx.positionals[0];
 		if (sub === "daemon") return runAutomateDaemon(ctx);
 		if (sub === "install") {
+			const { installAutomationService } = await import("../../automation/service.ts");
 			const installed = await installAutomationService();
 			ctx.stdout(
 				ctx.json
@@ -92,6 +92,7 @@ export async function runAutomate(ctx: CommandContext): Promise<number> {
 			return 0;
 		}
 		if (sub === "uninstall") {
+			const { uninstallAutomationService } = await import("../../automation/service.ts");
 			const desc = await uninstallAutomationService();
 			ctx.stdout(
 				ctx.json
@@ -101,6 +102,7 @@ export async function runAutomate(ctx: CommandContext): Promise<number> {
 			return 0;
 		}
 		if (sub === "status") {
+			const { getAutomationStatus } = await import("../../automation/service.ts");
 			const report = getAutomationStatus();
 			if (ctx.json) {
 				ctx.stdout(JSON.stringify({ ok: report.configError === undefined, ...report }));
@@ -160,6 +162,7 @@ export async function runAutomate(ctx: CommandContext): Promise<number> {
 			return 2;
 		}
 
+		const { runRule } = await import("../../automation/dispatch.ts");
 		const record = await runRule(automation, matched);
 		const ok = record.exitCode === 0 && !record.timedOut && record.error === undefined;
 		if (ctx.json) {

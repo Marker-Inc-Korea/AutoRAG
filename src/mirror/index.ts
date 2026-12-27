@@ -14,9 +14,24 @@ export {
 	loadCloudFingerprints,
 	saveCloudFingerprints,
 } from "./cloud-fingerprints.ts";
+export {
+	assertWorkspaceFreeDiskSpace,
+	checkWorkspaceFreeDiskSpace,
+	DEFAULT_MIN_FREE_DISK_BYTES,
+	type FreeDiskSpaceInfo,
+	type StatFsFn,
+	type StatFsLike,
+} from "./disk-space.ts";
 export type { ParsedMirrorEntry, ParsedMirrorIndex } from "./index-store.ts";
-export { emptyMirrorIndex, loadMirrorIndex } from "./index-store.ts";
-export { pagesSidecarPath, readPagesSidecar, writePagesSidecar } from "./pages-sidecar.ts";
+export { emptyMirrorIndex, loadMirrorIndex, loadMirrorIndexAsync } from "./index-store.ts";
+export type {
+	JitParseFailureReason,
+	JitParseOptions,
+	JitParseOutcome,
+	JitParseTarget,
+} from "./jit-parse.ts";
+export { parseDocumentOnDemand } from "./jit-parse.ts";
+export { pagesSidecarPath, readOutlineSidecar, readPagesSidecar, writePagesSidecar } from "./pages-sidecar.ts";
 export type { PersistedDuplicateScanWarning } from "./paths.ts";
 export {
 	isParsedRefreshComplete,
@@ -30,6 +45,11 @@ export {
 	refreshReadinessPath,
 	writeParsedRefreshReadiness,
 } from "./paths.ts";
+export {
+	inspectLocalIndexReadiness,
+	isMinSyncUnindexedError,
+	type LocalIndexReadiness,
+} from "./readiness.ts";
 export type {
 	ParsedMirrorDiagnostic,
 	ParsedMirrorDiagnosticCode,

@@ -15,12 +15,7 @@ import { type JevBackend, MockBackend } from "jev-use";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AutoRAGAgent, type AutoRAGAgentOptions } from "../../src/agent/agent.ts";
 import { EVIDENCE_QUESTION_ID_PREFIX } from "../../src/agent/evidence-judgment.ts";
-import {
-	DECOMPOSE_QUESTION_ID,
-	FOLLOW_UP_QUESTION_ID,
-	QUERY_ROUTE_QUESTION_ID,
-	type QueryRoute,
-} from "../../src/agent/query-routing.ts";
+import { DECOMPOSE_QUESTION_ID, QUERY_ROUTE_QUESTION_ID, type QueryRoute } from "../../src/agent/query-routing.ts";
 import { SEARCH_ALL_DOCUMENTS_TOOL_NAME } from "../../src/agent/search-all-tool.ts";
 import type { SearchDocumentsStreamEvent } from "../../src/agent/search-documents.ts";
 import { SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME } from "../../src/agent/search-minsync-tool.ts";
@@ -103,7 +98,6 @@ function jevRouting(route: QueryRoute | "config"): MockBackend {
 	return new MockBackend({
 		[QUERY_ROUTE_QUESTION_ID]: { answer: route, distribution, confidence: 0.9 },
 		[DECOMPOSE_QUESTION_ID]: { answer: 0.9 },
-		[FOLLOW_UP_QUESTION_ID]: { answer: 0.9 },
 	});
 }
 
@@ -178,7 +172,7 @@ describe("Jev config branch: the agent configures itself", () => {
 			]),
 		);
 		expect(minSync.queries).toEqual([]);
-		expect(events.some((event) => event.type === "preliminary")).toBe(false);
+		expect(events.some((event) => event.type === "evidence-board")).toBe(false);
 		const complete = events.find((event) => event.type === "complete");
 		if (complete?.type !== "complete") throw new Error("expected a complete event");
 		expect(complete.response.answer).toBe("- Default model is now `new/model`.");
@@ -357,10 +351,7 @@ describe("Jev config branch: the agent configures itself", () => {
 
 	it("falls back to local search with a diagnostic when the setup skill cannot be loaded", async () => {
 		const decompositionModel = fauxModel(fauxAssistantMessage('["switch the agent model"]', { stopReason: "stop" }));
-		const model = fauxModel(
-			fauxAssistantMessage("Fast.", { stopReason: "stop" }),
-			fauxAssistantMessage("Verified.", { stopReason: "stop" }),
-		);
+		const model = fauxModel(fauxAssistantMessage("Verified.", { stopReason: "stop" }));
 		const agent = agentWith({
 			model,
 			jev: { backend: jevRouting("config") },

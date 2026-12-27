@@ -13,6 +13,7 @@ import { CRAWLER_DESCRIPTORS, type CrawlerDescriptor } from "../sidecar/descript
 import { canonicalDatasourceTemplate } from "../template-aliases.ts";
 import type { DatasourceSkill } from "../types.ts";
 import { type AppleNotesConnectorOptions, AppleNotesSkill } from "./apple-notes/index.ts";
+import { type BookmarksConnectorOptions, BookmarksSkill } from "./bookmarks/index.ts";
 import { ClawGalleryClient, type ClawGalleryOptions, ClawGallerySkill } from "./clawgallery/index.ts";
 import {
 	DiscordAttachmentStore,
@@ -401,6 +402,12 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 			...connector,
 		});
 	},
+	bookmarks: (config, workspaceRoot, registrationName) =>
+		new BookmarksSkill({
+			...common(config, workspaceRoot),
+			skillName: registrationName,
+			connectorOptions: config.connector as BookmarksConnectorOptions,
+		}),
 };
 
 function wombatSharedMinSync(

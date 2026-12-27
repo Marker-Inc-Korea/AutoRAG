@@ -19,6 +19,7 @@ Edits inside `src/`, `test/`, `scripts/`, `skills/`, `internal-skills/`, and `do
 - Sending corpus text to a remote provider without an explicit trusted-config opt-in (the local MinSync embedder remains the zero-config default)
 - Hard-coding provider credentials in config files or argv; store only environment-variable, keychain, or profile references
 - Creating git worktrees (this clone is the isolation boundary)
+- Adding a global wall-clock timeout to indexing, refresh, sync, or compaction operations (`lightfind index/refresh`, `minsync sync`, parsed-mirror refresh, etc.); large corpora and external volumes legitimately exceed arbitrary 10–30 minute limits and killing them mid-build wastes work and leaves orphaned staging artifacts (keep bounded timeouts only for interactive queries, probes, and per-file parse isolation)
 
 ### Required
 

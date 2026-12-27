@@ -1,24 +1,45 @@
+import { cpus, totalmem } from "node:os";
 import { type Automation, type AutomationEvent, filterSafeAutomationEvents } from "./config.ts";
 import { type AutomationRunRecord, type RunAutomationOptions, runAutomation } from "./run.ts";
-import { type RunAgentAutomationOptions, runAgentAutomation } from "./run-agent.ts";
+import type { RunAgentAutomationOptions } from "./run-agent.ts";
 
 export const AGENT_RUN_CONCURRENCY = 1;
 
-let activeAgentRuns = 0;
-const waiting: Array<() => void> = [];
+const GIB = 1024 ** 3;
 
-async function acquireAgentSlot(): Promise<() => void> {
-	if (activeAgentRuns >= AGENT_RUN_CONCURRENCY) {
-		await new Promise<void>((resolve) => waiting.push(resolve));
-	} else {
-		activeAgentRuns += 1;
-	}
-	return () => {
-		const next = waiting.shift();
-		if (next === undefined) activeAgentRuns -= 1;
-		else next();
-	};
+export function resolveShellRunConcurrency(
+	totalMemoryBytes: number = totalmem(),
+	cpuCount: number = cpus().length,
+): number {
+	return totalMemoryBytes <= 8 * GIB || cpuCount <= 4 ? 2 : 4;
 }
+
+class ConcurrencyGate {
+	private readonly limit: () => number;
+	private active = 0;
+	private readonly waiting: Array<() => void> = [];
+
+	constructor(limit: () => number) {
+		this.limit = limit;
+	}
+
+	async acquire(): Promise<() => void> {
+		const cap = Math.max(1, this.limit());
+		if (this.active >= cap) {
+			await new Promise<void>((resolve) => this.waiting.push(resolve));
+		} else {
+			this.active += 1;
+		}
+		return () => {
+			const next = this.waiting.shift();
+			if (next === undefined) this.active -= 1;
+			else next();
+		};
+	}
+}
+
+const agentGate = new ConcurrencyGate(() => AGENT_RUN_CONCURRENCY);
+const shellGate = new ConcurrencyGate(() => resolveShellRunConcurrency());
 
 export type RunRuleOptions = RunAutomationOptions & RunAgentAutomationOptions;
 
@@ -42,9 +63,17 @@ export async function runRule(
 			stderr: "",
 		};
 	}
-	if (automation.agent === undefined) return runAutomation(automation, safeEvents, options);
-	const release = await acquireAgentSlot();
+	if (automation.agent === undefined) {
+		const release = await shellGate.acquire();
+		try {
+			return await runAutomation(automation, safeEvents, options);
+		} finally {
+			release();
+		}
+	}
+	const release = await agentGate.acquire();
 	try {
+		const { runAgentAutomation } = await import("./run-agent.ts");
 		return await runAgentAutomation(automation, safeEvents, options);
 	} finally {
 		release();

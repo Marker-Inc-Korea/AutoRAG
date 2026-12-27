@@ -264,10 +264,16 @@ const RULES: readonly Rule[] = [
 ];
 
 export type SecretRedactionSurface = "default" | "mcp";
+export type PiiRedactionMode = "off" | "remote" | "all";
+export type PiiRedactionSurface = "local" | "remote";
+
+export const PII_REDACTION_MODES = ["off", "remote", "all"] as const;
+export const DEFAULT_PII_MODE: PiiRedactionMode = "remote";
 
 export interface SecretRedactionSettings {
 	readonly redact?: boolean;
 	readonly redactMcp?: boolean;
+	readonly piiMode?: PiiRedactionMode;
 }
 
 export const DEFAULT_REDACT_SECRETS = false;
@@ -282,6 +288,29 @@ export function setSecretRedactionSurface(surface: SecretRedactionSurface): void
 
 export function configureSecretRedaction(settings: SecretRedactionSettings | undefined): void {
 	configured = settings ?? {};
+}
+
+export function parsePiiMode(raw: unknown): PiiRedactionMode | undefined {
+	if (typeof raw !== "string") return undefined;
+	const value = raw.trim().toLowerCase();
+	if (value === "off" || value === "remote" || value === "all") return value;
+	return undefined;
+}
+
+export function resolvedPiiMode(env: Readonly<Record<string, string | undefined>> = process.env): PiiRedactionMode {
+	const override = parsePiiMode(env.AUTORAG_PII_MODE);
+	if (override !== undefined) return override;
+	return configured.piiMode ?? DEFAULT_PII_MODE;
+}
+
+export function piiRedactionEnabled(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+	surface: PiiRedactionSurface = "local",
+): boolean {
+	const mode = resolvedPiiMode(env);
+	if (mode === "all") return true;
+	if (mode === "remote") return surface === "remote";
+	return false;
 }
 
 function envOverride(env: Readonly<Record<string, string | undefined>>): boolean | undefined {
