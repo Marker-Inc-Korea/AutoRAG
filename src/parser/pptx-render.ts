@@ -1,6 +1,16 @@
 import { XMLParser } from "fast-xml-parser";
-import * as XLSX from "xlsx";
 import { assertTextChunkBudget } from "./xml-text.ts";
+
+export type ChartNumberFormatter = (code: string, value: number, date1904: boolean) => string;
+
+let chartFormatterPromise: Promise<ChartNumberFormatter> | undefined;
+
+export function loadChartNumberFormatter(): Promise<ChartNumberFormatter> {
+	chartFormatterPromise ??= import("xlsx").then(
+		(mod) => (code: string, value: number, date1904: boolean) => mod.SSF.format(code, value, { date1904 }),
+	);
+	return chartFormatterPromise;
+}
 
 type XmlNode = Readonly<Record<string, unknown>>;
 
@@ -13,6 +23,7 @@ export interface SlideInput {
 	readonly textChunks?: number;
 	readonly parts?: ReadonlyMap<string, LinkedPart>;
 	readonly unbulleted?: ReadonlySet<string>;
+	readonly formatChartNumber?: ChartNumberFormatter;
 }
 
 export interface RenderedSlide {
@@ -25,6 +36,7 @@ interface SlideState extends RenderedSlide {
 	readonly parts: ReadonlyMap<string, LinkedPart>;
 	readonly unbulleted: ReadonlySet<string>;
 	readonly bodyBullets: boolean;
+	readonly formatChartNumber?: ChartNumberFormatter;
 }
 
 type ParagraphKind = "title" | "bulleted" | "plain";
@@ -182,19 +194,19 @@ function caption(node: XmlNode | undefined, slide: RenderedSlide): string {
 		.join(" ");
 }
 
-function formatNumber(raw: string, code: string, date1904: boolean): string {
+function formatNumber(raw: string, code: string, date1904: boolean, formatter?: ChartNumberFormatter): string {
 	const value = Number(raw);
 	if (raw.trim() === "" || !Number.isFinite(value)) return raw;
 	const plain = String(Number(value.toPrecision(15)));
-	if (code === "" || code === "General" || /\[DBNum\d\]/i.test(code)) return plain;
+	if (code === "" || code === "General" || /\[DBNum\d\]/i.test(code) || formatter === undefined) return plain;
 	try {
-		return XLSX.SSF.format(code, value, { date1904 }).trim() || plain;
+		return formatter(code, value, date1904).trim() || plain;
 	} catch {
 		return plain;
 	}
 }
 
-function pointsOf(cache: XmlNode, slide: RenderedSlide, date1904: boolean): string[] {
+function pointsOf(cache: XmlNode, slide: SlideState, date1904: boolean): string[] {
 	const numeric = tagOf(cache) === "c:numCache" || tagOf(cache) === "c:numLit";
 	const format = textOf(childOf(cache, "c:formatCode"));
 	const values: string[] = [];
@@ -205,12 +217,14 @@ function pointsOf(cache: XmlNode, slide: RenderedSlide, date1904: boolean): stri
 		slide.textChunks += 1;
 		assertTextChunkBudget(slide.textChunks + index);
 		const raw = textOf(childOf(point, "c:v"));
-		values[index] = numeric ? formatNumber(raw, attributeOf(point, "formatCode") ?? format, date1904) : raw;
+		values[index] = numeric
+			? formatNumber(raw, attributeOf(point, "formatCode") ?? format, date1904, slide.formatChartNumber)
+			: raw;
 	}
 	return values;
 }
 
-function valuesOf(source: XmlNode | undefined, slide: RenderedSlide, date1904: boolean): string[] {
+function valuesOf(source: XmlNode | undefined, slide: SlideState, date1904: boolean): string[] {
 	const candidates = source === undefined ? [] : childrenOf(source).flatMap((child) => [child, ...childrenOf(child)]);
 	const cache = candidates.find((candidate) => CHART_CACHES.has(tagOf(candidate)));
 	if (cache === undefined) return [];
@@ -248,7 +262,7 @@ function chartTable(header: readonly string[], columns: readonly (readonly strin
 	);
 }
 
-function renderChart(part: LinkedPart, slide: RenderedSlide): void {
+function renderChart(part: LinkedPart, slide: SlideState): void {
 	if (part.xml === undefined) throw new Error("part is not in the archive");
 	const space = (xml.parse(part.xml) as XmlNode[]).find((node) => tagOf(node) === "c:chartSpace");
 	const chart = childOf(space, "c:chart");
@@ -339,7 +353,7 @@ function linkedBlocks(
 	label: string,
 	id: string | undefined,
 	slide: SlideState,
-	render: (part: LinkedPart, slide: RenderedSlide) => void,
+	render: (part: LinkedPart, slide: SlideState) => void,
 ): void {
 	const part = slide.parts.get(id ?? "") ?? { name: id ?? "", xml: undefined };
 	const start = slide.blocks.length;
@@ -421,6 +435,7 @@ export function renderSlide(source: string, input: SlideInput = {}): RenderedSli
 		parts: input.parts ?? new Map(),
 		unbulleted: input.unbulleted ?? new Set(),
 		bodyBullets: root !== undefined && tagOf(root) === "p:sld",
+		...(input.formatChartNumber === undefined ? {} : { formatChartNumber: input.formatChartNumber }),
 	};
 	const tree = childOf(childOf(root, "p:cSld"), "p:spTree");
 	if (tree !== undefined) collectBlocks(childrenOf(tree), "plain", slide);
