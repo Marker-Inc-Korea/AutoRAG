@@ -95,6 +95,8 @@ interface LabeledItem {
 	readonly value: string;
 }
 
+export const MAX_FILL_DOWN_CHARS = 40;
+
 export function detectDocumentHeaderRows(grid: SheetGrid, firstRow: number): number {
 	const view = new SheetView(grid);
 	if (view.rowCount <= firstRow || view.colCount === 0) return 0;
@@ -154,6 +156,7 @@ function renderDocumentRow(
 		const value = clean(resolved.cell.text);
 		if (resolved.row !== row) {
 			if (resolved.row < firstDataRow || !fillsDown(resolved.merge)) continue;
+			if (value.length > MAX_FILL_DOWN_CHARS) continue;
 		}
 		if (resolved.merge !== undefined && resolved.merge.right > resolved.merge.left) spanning = col;
 		const label = labels?.get(col);

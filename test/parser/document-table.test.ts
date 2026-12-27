@@ -78,11 +78,7 @@ describe("renderDocumentTables turns kordoc HTML tables into self-describing row
 			"after",
 		].join("\n");
 
-		expect(lines(renderDocumentTables(markdown).markdown)).toEqual([
-			"before",
-			"[before] 백신: <혼합> | 비고: A & B",
-			"after",
-		]);
+		expect(lines(renderDocumentTables(markdown).markdown)).toEqual(["before", "백신: <혼합> | 비고: A & B", "after"]);
 	});
 
 	it("preserves out-of-range numeric entities and decodes valid ones", () => {
@@ -165,12 +161,7 @@ describe("renderDocumentTables keeps page spans on the rendered lines", () => {
 		].join("\n");
 		const result = renderDocumentTables(markdown);
 
-		expect(lines(result.markdown)).toEqual([
-			"page one text",
-			"[page one text] a: r1 | b: 1",
-			"[page one text] a: r2 | b: 2",
-			"page two text",
-		]);
+		expect(lines(result.markdown)).toEqual(["page one text", "a: r1 | b: 1", "a: r2 | b: 2", "page two text"]);
 		expect(
 			result.remapPages({
 				mode: "layout",
@@ -427,5 +418,90 @@ describe("renderDocumentTables keeps O and ○ apart when the document defines b
 		expect(lines(renderDocumentTables(table("[ ○ : 지원 가능 ]")).markdown)[0]).toBe(
 			"구분: 행 | 가: O | 나: ○ (O=지원 가능; ○=지원 가능)",
 		);
+	});
+});
+
+describe("renderDocumentTables guards against misreading ordinary document tables", () => {
+	it("does not use a first row that holds contact data as column headers", () => {
+		const markdown = [
+			"<table>",
+			"<tr><th>담당 부서</th><th>금융위원회</th><th>책임자</th><th>팀 장</th><th>류성재</th><th>(02-2100-2690)</th></tr>",
+			"<tr><td>&lt;총괄&gt;</td><td>회계제도팀</td><td>담당자</td><td>사무관</td><td>고광순</td><td>(02-2100-2692)</td></tr>",
+			"</table>",
+		].join("\n");
+
+		expect(lines(renderDocumentTables(markdown).markdown)).toEqual([
+			"담당 부서 | 금융위원회 | 책임자 | 팀 장 | 류성재 | (02-2100-2690)",
+			"<총괄> | 회계제도팀 | 담당자 | 사무관 | 고광순 | (02-2100-2692)",
+		]);
+	});
+
+	it.each([
+		"※ 은행연합회, 금융투자협회에서 집계",
+		"\\* 회사관계자 1인에 대한 과징금 1,000만원",
+		"or fitness for specific purposes of the data presented.",
+		"(단위: 억원)",
+		"출처: 금융감독원",
+		"아래 표와 같이 조치하였다.",
+	])("does not promote the note or sentence %j above a table to its caption", (note) => {
+		const markdown = [
+			note,
+			"<table>",
+			"<tr><th>구분</th><th>건수</th></tr>",
+			"<tr><td>은행</td><td>3</td></tr>",
+			"</table>",
+		].join("\n");
+
+		expect(lines(renderDocumentTables(markdown).markdown)).toEqual([note, "구분: 은행 | 건수: 3"]);
+	});
+
+	it("still uses a short title line above a table as its caption", () => {
+		const markdown = [
+			"표 1. 대출 현황",
+			"<table>",
+			"<tr><th>구분</th><th>건수</th></tr>",
+			"<tr><td>은행</td><td>3</td></tr>",
+			"</table>",
+		].join("\n");
+
+		expect(lines(renderDocumentTables(markdown).markdown)).toEqual([
+			"표 1. 대출 현황",
+			"[표 1. 대출 현황] 구분: 은행 | 건수: 3",
+		]);
+	});
+
+	it("keeps a long merged remark on its first row instead of copying it into every row", () => {
+		const remark =
+			"다만, 소비자의 책임 있는 사유로 제품이 훼손된 경우에는 교환 또는 환급을 요구할 수 없으며 수리비를 부담한다.";
+		const markdown = [
+			"<table>",
+			"<tr><th>분쟁유형</th><th>해결기준</th><th>비고</th></tr>",
+			`<tr><td>품질하자</td><td>교환</td><td rowspan="3">${remark}</td></tr>`,
+			"<tr><td>부품하자</td><td>수리</td></tr>",
+			"<tr><td>배송지연</td><td>환급</td></tr>",
+			"</table>",
+		].join("\n");
+
+		expect(lines(renderDocumentTables(markdown).markdown)).toEqual([
+			`분쟁유형: 품질하자 | 해결기준: 교환 | 비고: ${remark}`,
+			"분쟁유형: 부품하자 | 해결기준: 수리",
+			"분쟁유형: 배송지연 | 해결기준: 환급",
+		]);
+	});
+
+	it("reads a full-width title row as the caption and the td row under it as the column headers", () => {
+		const markdown = [
+			"<table>",
+			'<tr><th colspan="3">소비자분쟁해결기준</th></tr>',
+			"<tr><td>분쟁유형</td><td>해결기준</td><td>비 고</td></tr>",
+			"<tr><td>품질하자</td><td>교환</td><td>1개월 이내</td></tr>",
+			"<tr><td>배송지연</td><td>환급</td><td>-</td></tr>",
+			"</table>",
+		].join("\n");
+
+		expect(lines(renderDocumentTables(markdown).markdown)).toEqual([
+			"[소비자분쟁해결기준] 분쟁유형: 품질하자 | 해결기준: 교환 | 비 고: 1개월 이내",
+			"[소비자분쟁해결기준] 분쟁유형: 배송지연 | 해결기준: 환급 | 비 고: -",
+		]);
 	});
 });
