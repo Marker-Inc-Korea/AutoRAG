@@ -56,6 +56,7 @@ describe("KordocParser structure fidelity", () => {
 	it("keeps a table nested inside a table cell and never leaks header.xml", async () => {
 		const parsed = await parseWith("/docs/nested.hwpx", await createNestedTableHwpxFixture());
 
+		expect(parsed.pages?.mode).toBe("section");
 		expect(parsed.markdown).toContain("outerCellMarker");
 		expect(parsed.markdown).toContain("innerA1Marker");
 		expect(parsed.markdown).toContain("innerB1Marker");
@@ -79,7 +80,7 @@ describe("KordocParser structure fidelity", () => {
 
 	it("runs on kordoc >= 4.26.17 and preserves per-page PDF text", async () => {
 		const parser = new KordocParser();
-		const match = /^(\d+)\.(\d+)\.(\d+)\+pages4$/.exec(parser.version);
+		const match = /^(\d+)\.(\d+)\.(\d+)\+pages5$/.exec(parser.version);
 		expect(match, `unexpected KordocParser version: ${parser.version}`).not.toBeNull();
 		const [, major, minor, patch] = match!.map(Number);
 		const isAtLeast42617 = major > 4 || (major === 4 && (minor > 26 || (minor === 26 && patch >= 17)));
