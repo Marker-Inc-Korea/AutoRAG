@@ -17,6 +17,7 @@ const webFetchSchema = Type.Object({
 
 export interface WebFetchToolOptions {
 	readonly timeoutSeconds?: number;
+	readonly fetch?: typeof fetch;
 }
 
 export interface WebFetchToolDetails {
@@ -58,7 +59,7 @@ export function createWebFetchTool(
 		name: WEB_FETCH_TOOL_NAME,
 		label: "Web Fetch",
 		description:
-			"Fetch and read a public web page as markdown/text. Use it to read specific URLs — pages found via web_search, official docs, papers, GitHub files. Handles HTML→markdown rendering, feeds, JSON, and content negotiation. Only http(s) URLs: never local file paths or datasource virtual ids.",
+			"Fetch and read a public web page or public Google Docs link as markdown/text. Use it to read specific URLs — pages found via web_search, Google Docs links in mail/chat results, official docs, papers, GitHub files. Handles HTML→markdown rendering, public Google Docs text export, feeds, JSON, and content negotiation. Only http(s) URLs: never local file paths or datasource virtual ids.",
 		parameters: webFetchSchema,
 		async execute(_toolCallId, params, signal): Promise<AgentToolResult<WebFetchToolDetails>> {
 			const url = params.url.trim();
@@ -87,7 +88,29 @@ export function createWebFetchTool(
 					timeoutSeconds: options.timeoutSeconds,
 					raw: params.raw,
 					signal,
+					...(options.fetch ? { fetch: options.fetch } : {}),
 				});
+				if (rendered.method === "failed") {
+					const errorDetail = rendered.notes.join("; ") || "fetch failed";
+					const text =
+						`URL: ${rendered.finalUrl}\n` +
+						`Content-Type: ${rendered.contentType}\n` +
+						`Method: failed\n` +
+						(rendered.notes.length > 0 ? `Notes: ${errorDetail}\n` : "");
+					return {
+						content: [{ type: "text", text }],
+						details: {
+							method: WEB_FETCH_TOOL_NAME,
+							url,
+							finalUrl: rendered.finalUrl,
+							contentType: rendered.contentType,
+							fetchMethod: rendered.method,
+							truncated: false,
+							available: false,
+							error: errorDetail,
+						},
+					};
+				}
 				const evidenceId = ledger.register({
 					method: WEB_FETCH_TOOL_NAME,
 					source: rendered.finalUrl,

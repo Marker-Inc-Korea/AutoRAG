@@ -157,6 +157,12 @@ Without `lightfind`, name search falls back to a bounded filesystem walk.
 
 The default chain is credential-free: model-native providers reuse the agent's own model credentials; a self-hosted `SEARXNG_ENDPOINT` is the only env-gated option. Set `"fetch": false` to disable page fetching alone.
 
+### Google Docs links
+
+In `autorag search` or the TUI, `web_fetch` automatically detects public Google Docs links (`/edit`, `/view`, `/preview`, or `/d/<id>`) — such as links found in mail or chat search results — and reads them via Google's anonymous plain-text export endpoint, citing the canonical document URL with an evidence ID.
+
+No Google account configuration or extra tool is required. A Google Doc shared with anyone who has the link can be read when downloading is allowed; private or sign-in-required documents return a fetch failure without following login redirects. Set `"webSearch": { "fetch": false }` to disable `web_fetch` (including Google Docs link reading).
+
 ### limits
 
 | Field | Type | Default | Meaning |

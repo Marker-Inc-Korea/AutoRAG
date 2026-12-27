@@ -2,6 +2,7 @@
 
 import { convertBinaryPayload, fetchBinary } from "./convert.ts";
 import { extractDocumentLinks, formatJson, parseAlternateLinks, parseFeedToMarkdown } from "./feeds.ts";
+import { normalizeGoogleDocUrl, readGoogleDoc } from "./google-docs.ts";
 import { isLowQualityOutput, renderHtmlToText } from "./html-renderer.ts";
 import { tryContentNegotiation, tryLlmEndpoints, tryMdSuffix } from "./negotiate.ts";
 import { finalizeOutput, loadPage, looksLikeHtml, MAX_BYTES, type RenderResult } from "./page-loader.ts";
@@ -67,6 +68,40 @@ export async function renderUrl(url: string, options: RenderUrlOptions = {}): Pr
 	}
 
 	url = normalizeUrl(url);
+
+	if (!raw && normalizeGoogleDocUrl(url) !== undefined) {
+		const doc = await readGoogleDoc(url, {
+			signal,
+			...(fetchImpl ? { fetchImpl } : {}),
+			timeoutMs: Math.round(timeout * 1000),
+		});
+		if (signal?.aborted) {
+			throw new Error("aborted");
+		}
+		if (doc.ok) {
+			const output = finalizeOutput(doc.text);
+			return {
+				url,
+				finalUrl: doc.url,
+				contentType: "text/plain",
+				method: "google-docs",
+				content: output.content,
+				fetchedAt,
+				truncated: output.truncated,
+				notes: ["Exported public Google Doc as plain text"],
+			};
+		}
+		return {
+			url,
+			finalUrl: "url" in doc ? doc.url : url,
+			contentType: "unknown",
+			method: "failed",
+			content: "",
+			fetchedAt,
+			truncated: false,
+			notes: [`Failed to read Google Doc (${doc.reason})`],
+		};
+	}
 
 	const load = (target: string, extra: { headers?: Record<string, string> } = {}) =>
 		loadPage(target, { timeout, signal, ...(fetchImpl ? { fetch: fetchImpl } : {}), ...extra });
