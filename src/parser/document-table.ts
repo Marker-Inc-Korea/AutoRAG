@@ -19,6 +19,7 @@ const ROW = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
 const CELL = /<(td|th)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
 const SYMBOL = /^(?:[○●◎◯△▲▽▼×✕✖✓✔★☆◆◇■□]|[OXox]|-|–|—)(?:\*{1,3}|\d{1,2}\)|[a-z]\))?$/u;
 const MAX_CAPTION_LINE_CHARS = 80;
+const MAX_CAPTION_DISTANCE = 5;
 const NOTE_WINDOW = 30;
 const MAX_NOTE_CHARS = 120;
 const MAX_NOTES_PER_ROW = 3;
@@ -39,21 +40,41 @@ const MAX_EXTRA_HEADER_ROWS = 2;
 const MAX_HEADER_ROWS = 3;
 const MAX_SPAN = 1_000;
 const MAX_LABEL_CHARS = 20;
-const PHONE = /(?:^|\D)(?:(?:0\d{1,2}|1\d{3})[-.)\s]{1,2}\d{3,4}|1[5-9]\d{2})[-.\s]\d{4}(?!\d)/u;
-const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/u;
+const MAX_HEADER_CELL_CHARS = 60;
+const PHONE =
+	/^[(（]?(?:(?:\+?82[-.\s]?)?0?\d{1,2}[-.)\s]{1,2}\d{3,4}[-.\s]\d{4}|1\d{3}[-.\s]\d{4}|\d{3,4}-\d{4})(?!\d)|\D0\d{1,2}[-.)\s]{1,2}\d{3,4}[-.\s]\d{4}(?!\d)|\D1[5-9]\d{2}-\d{4}(?!\d)/u;
+const YEAR_RANGE = /^(?:19|20)\d{2}\s?[-~]\s?(?:19|20)\d{2}$/u;
+const EMAIL = /[\w.+-]{1,64}@[\w-]{1,63}\.\w/u;
 const URL_TEXT = /\bhttps?:\/\/|\bwww\./iu;
 const AMOUNT =
 	/^[-+]?[₩$€£¥]?\s?(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s?(?:%|원|천원|만원|백만원|억원)$|^[-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/u;
-const NOTE_LEAD = /^(?:\\?[*＊※☞]|[(（](?!(?:\d{1,2}|[가-힣]|[a-z])[)）]\s))/u;
-const BOLD_LINE = /^\*\*([^*]+)\*\*$/u;
+const QUANTITY = /^[-+△▲▽▼]?\s?\d[\d,.]*\s?(?:%|[가-힣A-Za-z㎡]{1,3})?$/u;
+const ROUND_AMOUNT = /^[1-9][0,]*(?:%|원|천원|만원|백만원|억원)$/u;
+const VALUE_TEXT =
+	/^(?:\d[\d,.]*(?:g|kg|㎡|원|천원|만원|백만원|억원|명|세|대|점)?|(?=.*\d)[A-Z\d][A-Z\d-]{5,}|\d{4}[-./]\s?\d.*|.*\d월\s?\d.*일.*)$/u;
+const GROUP_LABEL = /(?:구분|항목|과목)$/u;
+const YEAR_LABEL = /^(?:19|20)\d{2}(?:년도?)?$/u;
+const PERIOD_LABEL = /^(?:(?:19|20)\d{2}(?:년도?)?|\d{1,2}(?:분기|월|차|회차?|학년|주차|일차|단계))$/u;
 const PERCENT = /%$/u;
 const FULL_DATE = /^\d{4}[-./]\s?\d{1,2}[-./]\s?\d{1,2}\.?$/u;
 const DATE_LABEL = /(?:일|일자|일시|날짜|기간|date)$/iu;
 const CONTACT_ROLE = /^(?:책임자|담당자)$/u;
-const COLUMN_WORD = /^(?:구분|항목|내용|세부내용|비고|번호|순번|연번|유형|기준|금액|수량|단위|합계|일자)$/u;
-const SOURCE_LEAD = /^(?:출처|자료|주|단위|비고|source|note)\s*[:：)]/iu;
-const LOWERCASE_LEAD = /^[a-z]/u;
-const SENTENCE_END = /(?:[.。]|니다|한다|하였다|했다|같다|된다|이다)$/u;
+const COLUMN_WORD = /^(?:구분|항목|번호|순번|연번|유형|no\.?)$/iu;
+const LABEL_WORD =
+	/(?:[가-힣]명|명칭|번호|순번|연번|(?:작성|시행|설립|등록|접수|배포|기준|마감|개최|신청|발행|생년월|행사|입사)일|일자|일시|일정|기간|시점|시간|시각|기관|부서|금액|비용|예산|사업비|연구비|대상|내용|목적|방법|기한|장소|위치|주소|소재지|근무지|연락처|전화|팩스|이메일|담당자?|책임자|대표자?|대표이사|신청인|이름|소속|직위|직급|직책|직업|학력|경력|유형|기준|구분|분류|항목|종류|금리|한도|자격|요건|조건|근거|법조문|법령|사유|이유|배경|개요|경과|계획|방안|문제점|회사|이자율|연도|정보|성분|용법|제목|수신|(?:신청|제안|작성|계약|보호|예금)자|(?:임대|임차|매도|매수|위임|수임)인|규모|크기|무게|면적|수량|단가|단위|규격|비율|현황|결과|의견|지역|과목|업종|성별|연령|나이|점수|배점|목표|효과|형태|행사장|휴가|급여|비목|[가-힣]액|과제|행사|요금|차종|연식|내역|날짜|사번|실적|비고|분야|강사|인원|제조사)$/u;
+const UNIT_TEXT = /^[[(（〈]?\s*단위\s*[:：]/u;
+const SUB_LABEL = /^[(（].*[)）]$|[(（][^()（）]*(?:원|명|건|%|개)[)）]$/u;
+const NOTE_LEAD = /^(?:\\?[*＊※☞†‡]|[◦○]\s*※|[(（]주\d*[)）]\s|[(（][^()（）]*(?:[)）]$|$))/u;
+const BOLD_LINE = /^\*\*([^*]+)\*\*$/u;
+const SOURCE_LEAD =
+	/^(?:[[〈(<]?(?:자료\s?출처|출처|자료|주석|주\s?\d{0,2}|단위|비고|문의처?|source|note)\s*[-:：)〉>\]]|\[\s*[^[\]:：\s]{1,3}\s*[:：])/iu;
+const LOWERCASE_LEAD = /^[a-z]+(?![-A-Za-z가-힣\d])/u;
+const SENTENCE_END =
+	/(?:[.。,]|[가-힣]다|세요|[하되있없이시]고|며|(?:[하되보이르치시]|으)면|지만|하되|반면|[하되]여|따라|위해|의거|되어|있어|있는|하는|되는|것|십시오|참조|참고|[어아]남|[어아]짐|[있없같많않았었였렸했됐졌]음|됨|바람|(?<!사서|우편|보관|투표|투입|수거)함|(?<![책위모선취퇴해신후전역담이부재연게레타])임|(?<=[가-힣])(?:은|는|를|에게|에서|으로|부터)|(?<![마가])을|(?:잠정치|추정치)(?:\s?기준)?|현재)$/u;
+const STATEMENT =
+	/(?:다|요)\.\s|\s(?:is|are|was|were|may|must)\s|(?:^|\s)[^\s]*(?<![있없하되받또위같많작높낮])(?:은|는)\s.*(?:증가|감소|상승|하락|추세|증감률|별도|제출|지급|접수|\d[\d,.]*\s?[가-힣%]{0,2}|의미|제외|포함|예정|필요|가능|불가)$/u;
+const NOT_A_TITLE = /^(?:[-\s\d]+|!\[.*|[`~]{3}.*|이하 여백|페이지\s?[\d\s/]+|[\d\s.]+년[\d\s월일말.]*기준)$/u;
+const TITLE_BRACKET = /^\\?<(?=\s*(?:표|그림|별표|붙임)|\s+\S.*>$)/u;
 const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
 export interface DocumentTablesResult {
@@ -114,12 +135,13 @@ export function renderDocumentTables(markdown: string): DocumentTablesResult {
 			endOf[line] = blockStart;
 		}
 		let lastRendered = blockStart;
+		let started = false;
 		let lastPlacedLine = -1;
 		for (const [row, line] of table.rowLines.entries()) {
 			const placed = rowOutput.get(row);
 			if (placed === undefined) {
 				if (line !== lastPlacedLine) {
-					startOf[line] = Math.min(lastRendered + (row >= table.headerRows ? 1 : 0), blockEnd);
+					startOf[line] = Math.min(lastRendered + (started ? 1 : 0), blockEnd);
 					endOf[line] = lastRendered;
 				}
 				continue;
@@ -127,6 +149,7 @@ export function renderDocumentTables(markdown: string): DocumentTablesResult {
 			if (line !== lastPlacedLine) startOf[line] = placed.first;
 			endOf[line] = placed.last;
 			lastRendered = placed.last;
+			started = true;
 			lastPlacedLine = line;
 		}
 		const closingLine = lines[end] as string;
@@ -199,8 +222,7 @@ function parseTable(lines: readonly string[], start: number, end: number): Parse
 	}
 	const grid: SheetGrid = { name: "", rows: cells, merges };
 	const width = cells.reduce((max, row) => Math.max(max, row.length), 0);
-	const title = titleText(rows, width);
-	const titleRows = title === undefined ? 0 : 1;
+	const { title, titleRows } = tableTitle(rows, width);
 	return { grid, rowLines, titleRows, title, headerRows: titleRows + headerRowCount(rows, cells, grid, titleRows) };
 }
 
@@ -242,73 +264,263 @@ function decodeEntity(entity: string, body: string): string {
 		: entity;
 }
 
-function titleText(rows: readonly ParsedCell[][], width: number): string | undefined {
-	const [first] = rows;
-	if (first === undefined || first.length !== 1 || width < 2 || rows.length < 2) return undefined;
-	const [cell] = first as [ParsedCell];
-	return cell.colspan >= width && cell.text !== "" ? cell.text : undefined;
+function tableTitle(
+	rows: readonly ParsedCell[][],
+	width: number,
+): { readonly title: string | undefined; readonly titleRows: number } {
+	const parts: string[] = [];
+	for (const row of rows.slice(0, rows.length - 1)) {
+		const named = row.filter((cell) => !UNIT_TEXT.test(cell.text));
+		const [cell] = named.length === 0 ? row : named;
+		if (cell === undefined || cell.text === "" || width < 2) break;
+		const covers = row.length === 1 ? cell.colspan >= width : named.length === 1 && cell.colspan > 1;
+		if (!covers || row.some((other) => other.rowspan > 1)) break;
+		if (parts.length > 0 && !UNIT_TEXT.test(cell.text)) break;
+		parts.push(...row.map((other) => other.text));
+	}
+	const unique = parts.filter((part, index) => parts.indexOf(part) === index);
+	let titleRows = 0;
+	for (let count = 0; count < parts.length; titleRows++) count += (rows[titleRows] as ParsedCell[]).length;
+	return { title: unique.length === 0 ? undefined : unique.join(" "), titleRows };
 }
 
-function headerRowCount(
-	rows: readonly ParsedCell[][],
-	cells: readonly (SheetCell | undefined)[][],
-	grid: SheetGrid,
-	start: number,
-): number {
+type Cells = readonly (readonly (SheetCell | undefined)[])[];
+
+function headerRowCount(rows: readonly ParsedCell[][], cells: Cells, grid: SheetGrid, start: number): number {
+	const first = rows[start];
+	if (first === undefined || first.some((cell) => cell.text.length > MAX_HEADER_CELL_CHARS)) return 0;
 	let count = start;
 	while (count < rows.length && isHeaderOnly(rows[count] as ParsedCell[])) count++;
-	if (count === start && start > 0 && count < rows.length - 1 && isColumnNameRow(rows[count] as ParsedCell[])) count++;
-	if (count === start) count = start + detectDocumentHeaderRows(grid, start);
+	if (count === start && start > 0 && count < rows.length - 1 && isColumnNameRow(first, cells, start)) count++;
+	const unmerged = first.every((cell) => cell.rowspan === 1);
+	if (count === start && !unmerged) count = start + detectDocumentHeaderRows(grid, start);
+	if (count === start || isFormRow(rows, cells, start)) return 0;
+	count = spannedHeaderEnd(grid, start, count);
 	if (count === start) return 0;
+	if (count === start + 1 && dividesBlankCorner(rows, cells, start)) count++;
 	const symbolRow = cells.findIndex((row, index) => index >= count && symbolCount(row) >= 2);
 	let extra = 0;
-	while (extra < MAX_EXTRA_HEADER_ROWS && count < symbolRow && isTextRow(cells[count] ?? [])) {
+	while (
+		extra < MAX_EXTRA_HEADER_ROWS &&
+		count < symbolRow &&
+		isTextRow(cells[count] ?? []) &&
+		continuesFirstLabel(cells[count - 1]?.[0]?.text, cells[count]?.[0]?.text)
+	) {
 		count++;
 		extra++;
 	}
-	count = spannedHeaderEnd(rows, start, count);
-	const firstDataRow = rows.findIndex((row, index) => index >= start && index < count && isDataRow(row, index, cells));
+	const firstDataRow = rows.findIndex(
+		(row, index) =>
+			index >= start &&
+			index < count &&
+			(row.some((cell) => cell.text.length > MAX_HEADER_CELL_CHARS) || isDataRow(row, index, cells)),
+	);
 	if (firstDataRow === -1) return count - start;
-	return spannedHeaderEnd(rows, start, firstDataRow) === firstDataRow ? firstDataRow - start : 0;
+	return spannedHeaderEnd(grid, start, firstDataRow) === firstDataRow ? firstDataRow - start : 0;
 }
 
-function isLabelRow(row: readonly ParsedCell[]): boolean {
-	const texts = row.map((cell) => cell.text);
+function continuesFirstLabel(above: string | undefined, below: string | undefined): boolean {
+	return above === "" || below === "" || (above !== undefined && above === below);
+}
+
+function dividesBlankCorner(rows: readonly ParsedCell[][], cells: Cells, start: number): boolean {
+	const [corner, ...groups] = rows[start] as ParsedCell[];
+	const next = rows[start + 1] ?? [];
 	return (
-		texts.length >= 2 &&
-		new Set(texts).size === texts.length &&
-		texts.every((text) => text !== "" && text.length <= MAX_LABEL_CHARS && cellKind(text) === "text")
+		corner !== undefined &&
+		start + 2 < rows.length &&
+		(next[0]?.text === "" || (corner.text === "" && COLUMN_WORD.test(compactText(next[0]?.text ?? "")))) &&
+		next.length > groups.length + 1 &&
+		groups.some((group) => group.colspan > 1) &&
+		isTextRow(cells[start + 1] ?? [])
 	);
 }
 
-function isColumnNameRow(row: readonly ParsedCell[]): boolean {
-	return isLabelRow(row) && row.some((cell) => COLUMN_WORD.test(cell.text.replace(/\s+/g, "")));
+function isFieldName(text: string): boolean {
+	const compact = compactText(text).replace(/[(（][^()（）]*[)）]$/u, "");
+	return compact.length <= MAX_LABEL_CHARS && LABEL_WORD.test(compact);
 }
 
-function spannedHeaderEnd(rows: readonly ParsedCell[][], start: number, count: number): number {
-	const reach = rows
-		.slice(start, count)
-		.reduce((max, row, index) => row.reduce((end, cell) => Math.max(end, start + index + cell.rowspan), max), count);
-	if (reach === count) return count;
-	const grouped = rows.slice(start, count).some((row) => row.some((cell) => cell.colspan > 1));
-	return grouped && reach - start <= MAX_HEADER_ROWS && reach < rows.length ? reach : start;
+function isLabelWord(text: string): boolean {
+	return isFieldName(text) || YEAR_LABEL.test(compactText(text));
 }
 
-function isDataRow(
-	row: readonly ParsedCell[],
-	index: number,
-	cells: readonly (readonly (SheetCell | undefined)[])[],
+function isColumnNameRow(row: readonly ParsedCell[], cells: Cells, start: number): boolean {
+	const texts = row.map((cell) => cell.text);
+	const short = texts.every(
+		(text) => text !== "" && text.length <= MAX_LABEL_CHARS && (cellKind(text) === "text" || PERIOD_LABEL.test(text)),
+	);
+	if (texts.length < 2 || !short || new Set(texts).size !== texts.length) return false;
+	if (texts.some((text) => COLUMN_WORD.test(compactText(text)) || compactText(text) === "비고")) return true;
+	const named = texts.filter(isLabelWord).length;
+	if (named * 2 >= texts.length && (texts.length > 2 || named === 2)) return true;
+	return texts.length > 2 && texts.slice(1).every((_, index) => isQuantityColumn(cells, start, index + 1));
+}
+
+function isQuantity(text: string): boolean {
+	const kind = cellKind(text);
+	return kind === "number" || kind === "symbol" || QUANTITY.test(text);
+}
+
+function isQuantityColumn(cells: Cells, start: number, col: number): boolean {
+	const label = cells[start]?.[col]?.text;
+	if (label !== undefined && isQuantity(label) && !PERIOD_LABEL.test(label)) return false;
+	const values = cells.slice(start + 1).flatMap((row) => {
+		const text = row[col]?.text ?? "";
+		return text === "" ? [] : [text];
+	});
+	const quantities = values.filter((text) => isQuantity(text) && !PERIOD_LABEL.test(text));
+	return quantities.length * 2 > values.length;
+}
+
+interface PlacedCell extends SheetMerge {
+	readonly text: string;
+}
+
+function placedCells(grid: SheetGrid, start: number, end: number): PlacedCell[] {
+	const merges = new Map((grid.merges ?? []).map((merge) => [`${merge.top}:${merge.left}`, merge]));
+	return grid.rows.slice(start, end).flatMap((row, index) =>
+		(row ?? []).flatMap((cell, left) => {
+			if (cell === undefined) return [];
+			const top = start + index;
+			const area = merges.get(`${top}:${left}`) ?? { top, left, bottom: top, right: left };
+			return [{ ...area, text: cell.text }];
+		}),
+	);
+}
+
+function spannedHeaderEnd(grid: SheetGrid, start: number, count: number): number {
+	let end = count;
+	let cells = placedCells(grid, start, end);
+	for (;;) {
+		const reach = cells.reduce((max, cell) => Math.max(max, cell.bottom + 1), end);
+		if (reach === end) break;
+		if (reach - start > MAX_HEADER_ROWS || reach >= grid.rows.length) return start;
+		end = reach;
+		cells = placedCells(grid, start, end);
+	}
+	if (end === count) return count;
+	const groups = cells.filter((cell) => cell.bottom < end - 1 && cell.text !== "");
+	const below = (group: PlacedCell) =>
+		cells.filter((cell) => cell.top === group.bottom + 1 && cell.left >= group.left && cell.right <= group.right);
+	const hasDivided = groups.some((group) => below(group).length > 1);
+	const readable = groups.every((group) => {
+		const children = below(group);
+		if (children.length > 1) return true;
+		const child = children[0]?.text ?? "";
+		if (SUB_LABEL.test(child) || YEAR_LABEL.test(child) || YEAR_LABEL.test(group.text)) return true;
+		if (group.right > group.left || !hasDivided) return false;
+		return !isLabelWord(child) || !isLabelWord(group.text);
+	});
+	return groups.length > 0 && readable ? end : start;
+}
+
+function compactText(text: string): string {
+	return text.replace(/\s+/g, "");
+}
+
+function isFormRow(rows: readonly ParsedCell[][], cells: Cells, start: number): boolean {
+	const row = rows[start] as ParsedCell[];
+	const label = compactText(row[0]?.text ?? "");
+	if (row.length % 2 !== 0 || label === "" || row.some((cell) => cell.rowspan > 1)) return false;
+	if (COLUMN_WORD.test(label)) return false;
+	const below = rows
+		.slice(start + 1)
+		.filter((other, index) => other.length > 1 && cells[start + 1 + index]?.[0]?.text);
+	const mostlyNames = isMostRows(below, (other) => isFieldName((other[0] as ParsedCell).text));
+	return row.length === 2
+		? isPairForm(row, below, mostlyNames, cells, start)
+		: isWideForm(row, below, mostlyNames, cells, start);
+}
+
+function isMostRows(
+	rows: readonly (readonly ParsedCell[])[],
+	matches: (row: readonly ParsedCell[]) => boolean,
 ): boolean {
-	if (row.some(({ text }) => PHONE.test(text) || EMAIL.test(text) || URL_TEXT.test(text))) return true;
-	if (hasLabeledDate(row)) return true;
+	const count = rows.filter(matches).length;
+	return count * 2 >= rows.length;
+}
+
+function isPairForm(
+	row: readonly ParsedCell[],
+	below: readonly (readonly ParsedCell[])[],
+	mostlyNames: boolean,
+	cells: Cells,
+	start: number,
+): boolean {
+	const [label, value] = row as [ParsedCell, ParsedCell];
+	if (isFieldName(value.text) && !mostlyNames) return false;
+	if (label.colspan === 1 && value.colspan === 1) {
+		if (GROUP_LABEL.test(compactText(label.text))) return false;
+		return isFieldName(label.text) && (mostlyNames || value.text.length > MAX_LABEL_CHARS);
+	}
+	if (isMostRows(below, (other) => other.length === 2 && other[0]?.colspan === label.colspan)) return true;
+	if (label.colspan > 1) return mostlyNames;
+	const pairs = value.colspan === 3;
+	return (mostlyNames || pairs) && !isQuantityColumn(cells, start, 1);
+}
+
+function isWideForm(
+	row: readonly ParsedCell[],
+	below: readonly (readonly ParsedCell[])[],
+	mostlyNames: boolean,
+	cells: Cells,
+	start: number,
+): boolean {
+	const texts = row.map((cell) => cell.text);
+	if (GROUP_LABEL.test(compactText(texts[0] as string)) || isQuantityColumn(cells, start, 2)) return false;
+	if (new Set(texts.slice(1).map((text) => text.at(-1))).size === 1) return false;
+	const keys = texts.filter((_, col) => col % 2 === 0);
+	const values = texts.filter((_, col) => col % 2 === 1);
+	const namedKeys = keys.filter(isFieldName).length;
+	const namedValues = values.filter(isFieldName).length;
+	if (namedValues * 2 > values.length) return false;
+	const holds = (col: number, role: string) => cells.some((other) => compactText(other[col]?.text ?? "") === role);
+	if (row.some((_, col) => col % 2 === 0 && holds(col, "책임자") && holds(col, "담당자"))) return true;
+	const isNamed = (other: readonly ParsedCell[], cell: number) => isFieldName(other[cell]?.text ?? "");
+	const namesInside =
+		below.every((other) => isNamed(other, 0)) || below.some((other) => isNamed(other, other.length === 2 ? 0 : 2));
+	if (namedKeys === keys.length && mostlyNames && namesInside) return true;
+	const isValue = (text: string) => VALUE_TEXT.test(text) && !PERIOD_LABEL.test(text);
+	if (namedKeys > 0 && values.some(isValue) && !keys.some(isValue)) return true;
+	const isPair = (other: readonly ParsedCell[]) => other.length === 2;
+	return isMostRows(below, isPair) && (below.every(isPair) || (namedKeys > 0 && namedValues === 0));
+}
+
+function isDataRow(row: readonly ParsedCell[], index: number, cells: Cells): boolean {
 	const below = cells.slice(index + 1);
+	if ((cells[index] ?? []).some((cell, col) => cell !== undefined && isContact(cell.text, below, col))) return true;
+	if (COLUMN_WORD.test(compactText(row[0]?.text ?? "")) || isAmountScale(row)) return false;
+	if (hasLabeledDate(row)) return true;
 	return (cells[index] ?? []).some((cell, col) => {
 		if (cell === undefined) return false;
 		const values = below.map((other) => other[col]?.text ?? "");
-		if (CONTACT_ROLE.test(cell.text)) return values.some((text) => text !== cell.text && CONTACT_ROLE.test(text));
+		if (CONTACT_ROLE.test(compactText(cell.text)))
+			return values.some(
+				(text) => compactText(text) !== compactText(cell.text) && CONTACT_ROLE.test(compactText(text)),
+			);
 		if (!AMOUNT.test(cell.text)) return false;
 		return values.some((text) => (PERCENT.test(cell.text) ? PERCENT.test(text) : cellKind(text) === "number"));
 	});
+}
+
+function isContact(text: string, below: Cells, col: number): boolean {
+	const holds = (value: string) =>
+		!YEAR_RANGE.test(value) && (PHONE.test(value) || EMAIL.test(value) || URL_TEXT.test(value));
+	if (!holds(text)) return false;
+	return !/^[가-힣A-Za-z\s]+[(（][^()（）]*[)）]$/u.test(text) || below.some((row) => holds(row[col]?.text ?? ""));
+}
+
+function isAmountScale(row: readonly ParsedCell[]): boolean {
+	const [label, ...amounts] = row;
+	const sizes = amounts.map((cell) => Number.parseInt(cell.text.replace(/,/g, ""), 10));
+	return (
+		label !== undefined &&
+		amounts.length > 1 &&
+		isLabelWord(label.text) &&
+		amounts.every((cell) => ROUND_AMOUNT.test(cell.text)) &&
+		sizes.every((size, index) => index === 0 || size > (sizes[index - 1] as number))
+	);
 }
 
 function hasLabeledDate(row: readonly ParsedCell[]): boolean {
@@ -332,9 +544,11 @@ function isTextRow(row: readonly (SheetCell | undefined)[]): boolean {
 
 function renderTable(table: ParsedTable, captionLine: string | undefined): RenderedTableRow[] {
 	const title = table.title;
-	const longTitle = title !== undefined && title.length > MAX_CAPTION_LINE_CHARS;
+	const longTitle =
+		title !== undefined &&
+		(title.length > MAX_CAPTION_LINE_CHARS || NOTE_LEAD.test(title) || SOURCE_LEAD.test(title));
 	const joined = [captionLine, longTitle ? undefined : title].filter((part) => part !== undefined).join(" · ");
-	const caption = joined.length > MAX_CAPTION_CHARS ? title : joined;
+	const caption = joined.length > MAX_CAPTION_CHARS ? (longTitle ? undefined : title) : joined;
 	const rows = renderDocumentTable(table.grid, {
 		...(caption === undefined || caption === "" ? {} : { caption }),
 		titleRows: table.titleRows,
@@ -351,9 +565,12 @@ function unusedHeaderRows(
 	caption: string | undefined,
 ): RenderedTableRow[] {
 	const { grid, titleRows, headerRows } = table;
-	const rendered = rows.flatMap((row) => row.lines.map((line) => line.slice(row.captionPrefixLength))).join("\n");
+	const items = rows.flatMap((row) => row.lines.flatMap((line) => line.slice(row.captionPrefixLength).split(" | ")));
+	const used = new Set(items.flatMap((item) => item.slice(0, Math.max(0, item.indexOf(": "))).split(" > ")));
+	const isUsed = (text: string) =>
+		used.has(text) || (text.includes(": ") && items.some((item) => item.includes(`${text}: `)));
 	const labels = grid.rows.slice(titleRows, headerRows).flatMap((row) => row ?? []);
-	if (labels.every((cell) => cell === undefined || rendered.includes(cell.text))) return [];
+	if (labels.every((cell) => cell === undefined || cell.text === "" || isUsed(cell.text))) return [];
 	return renderDocumentTable(grid, { ...(caption === undefined ? {} : { caption }), titleRows }).filter(
 		({ row }) => row < headerRows,
 	);
@@ -503,25 +720,31 @@ function footnoteMarkers(value: string): string[] {
 }
 
 function captionBefore(lines: readonly string[], tableStart: number): string | undefined {
-	for (let line = tableStart - 1; line >= 0 && line >= tableStart - 3; line--) {
+	for (let line = tableStart - 1; line >= 0 && line >= tableStart - MAX_CAPTION_DISTANCE; line--) {
 		const text = (lines[line] as string).trim();
 		if (text === "") continue;
-		if (TABLE_END.test(text) || text.startsWith("|") || text.startsWith("<")) return undefined;
-		const heading = HEADING.test(text);
+		if (TABLE_END.test(text) || text.startsWith("|")) return undefined;
 		const body = text
 			.replace(/^#{1,6}\s+/, "")
 			.replace(/^[-•]\s+/, "")
 			.replace(BOLD_LINE, "$1");
-		if (NOTE_LEAD.test(body) || SOURCE_LEAD.test(body) || LOWERCASE_LEAD.test(body)) return undefined;
-		if (!heading && SENTENCE_END.test(body)) return undefined;
+		if (body.length > MAX_CAPTION_LINE_CHARS * 2) return undefined;
+		if (UNIT_TEXT.test(body)) continue;
+		if (body.startsWith("<") && !TITLE_BRACKET.test(body)) return undefined;
+		if (!isTitleLine(body, HEADING.test(text))) return undefined;
 		const caption = body
-			.replace(/^#{1,6}\s+/, "")
-			.replace(/^[-*•]\s+/, "")
-			.replace(/\\([\\`*_{}[\]()#+\-.!~|>])/g, "$1")
+			.replace(/\\([\\`*_{}[\]()#+\-.!~|<>])/g, "$1")
 			.replace(/\[/g, "(")
 			.replace(/\]/g, ")")
 			.trim();
 		return caption === "" || caption.length > MAX_CAPTION_LINE_CHARS ? undefined : caption;
 	}
 	return undefined;
+}
+
+function isTitleLine(body: string, heading: boolean): boolean {
+	if (NOTE_LEAD.test(body) || SOURCE_LEAD.test(body) || LOWERCASE_LEAD.test(body)) return false;
+	if (heading) return true;
+	const ending = body.replace(/\s*(?:[:：!]|(?<![은는])\?)$/u, "");
+	return !(SENTENCE_END.test(ending) || STATEMENT.test(body) || NOT_A_TITLE.test(body) || PHONE.test(body));
 }

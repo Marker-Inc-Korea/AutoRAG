@@ -63,13 +63,28 @@ A deck is read up to 2,200 slide, notes, layout, chart, and diagram parts, 20 MB
 
 ## Tables in PDF, HWP, HWPX, and DOCX
 
-`kordoc` writes a table with merged cells as an HTML `<table>`. The mirror replaces each such table with one line per row in the same form as a spreadsheet row, so a chunk that holds only a few rows still says which table, column, and condition each value belongs to:
+`kordoc` writes a table with merged cells as an HTML `<table>`. The mirror replaces each such table with one line per row, so a chunk that holds only a few rows still says which table, column, and condition each value belongs to:
 
 ```text
 [라. 전형유형별 지원자격] 구분: 일반계 > 과학고 | 학생부종합 > 기회균형: △ | 학생부교과 > 추천인재: O (O=지원 가능; △=세부 지원자격에 따라 다름)
 ```
 
-The short line right above the table becomes its caption, unless it reads as a note or a sentence: it starts with `*`, `※`, a parenthesis that is not a number such as `(1)`, a lowercase letter, or a source label such as `출처:` or `단위:`, or it ends like a sentence (headings excepted). A first row that is one cell spanning the whole table is a title: it joins the caption, or is written once above the rows when it is longer than 80 characters. `<th>` rows are the header, extended by up to two plain-text rows that sit directly above a grid of marks (`O`, `X`, `○`, `△`, `★`, `-`) and down to where its merged cells end when it has grouped columns (three rows at most); stacked header levels join with `>`. Under a title, a row of short labels that includes a common column name such as `구분` or `비고` is also the header. `kordoc` marks the first row of every table as `<th>`, so a row that looks like data (a phone number, an e-mail address, a URL, a labeled date, an amount above other amounts, `책임자` above `담당자`, or a cell merged down into the data rows) is not used as a header, and the table is written without column labels. A vertically merged cell of up to 40 characters is repeated in every row it covers; a longer one is written in full once, and only a merged first column is repeated, shortened to 40 characters. Adjacent row labels under one header join with `>`. When a column label would not appear in any row, because its column is empty or merged into another, the header row is written once above the rows. A bracket legend (`[ ○ : 지원 가능 ]`) or a quoted legend (`‘★’는 …`) near the table, and numbered or starred footnotes right below it (`11) …`, `* …`), are appended to the rows that use that mark, at most three per row; the legend and footnote lines themselves stay in the mirror. A table nested inside another table is kept as HTML. Text after the closing tag of a rewritten table stays on a separate line below its rows. Page citations are aligned on the original text and then moved to the rewritten lines, so they cover the same pages as before.
+**Caption.** The short line right above the table becomes its caption; a `(단위: …)` line in between is skipped. A line that reads as a note, a source, a legend, contact details, or part of a sentence is not used. A first row that is one cell spanning the whole table is a title: it joins the caption, or is written once above the rows when it is longer than 80 characters or is itself a note.
+
+**Column labels.** `kordoc` marks the first row of every table as `<th>`, whatever it holds, so the mirror decides from the layout and the cell text whether that row is a header:
+
+- Label and value pairs (`계약명 | 청사 보안 용역` above `계약금액 | …`), contact details, and cells merged down into the data rows are data. The table is then written without column labels.
+- A header can have up to three levels, joined with `>`. Under a title, the next row is the header when its cells read as column names or stand above columns of numbers.
+- A grid of marks (`O`, `X`, `○`, `△`, `★`, `-`) can take up to two more text rows above it into the header.
+- When a label would not appear in any row, because its column is empty or merged into another, the header rows are written once above the data.
+
+These are heuristics. A table that gives no clear sign can be written without labels, and an unusual form can still be read as a table with a header.
+
+**Merged and long cells.** A vertically merged cell of up to 40 characters is repeated in every row it covers. A longer one is written in full once, and only a merged first column is repeated, shortened to 40 characters. Adjacent values under one header join with `>`. A row that is too long for one chunk continues on more lines, and each line after the first cell ends starts with that cell, shortened the same way.
+
+**Legends and footnotes.** A bracket legend (`[ ○ : 지원 가능 ]`) or a quoted legend (`‘★’는 …`) near the table, and numbered or starred footnotes right below it (`11) …`, `* …`), are appended to the rows that use that mark, at most three per row. The legend and footnote lines themselves stay in the mirror.
+
+A table nested inside another table is kept as HTML. Text after the closing tag of a rewritten table stays on a separate line below its rows. Page citations are aligned on the original text and then moved to the rewritten lines.
 
 ## Images and scanned pages
 

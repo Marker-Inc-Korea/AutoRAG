@@ -184,13 +184,15 @@ function labeledText(item: LabeledItem): string {
 }
 
 function splitDocumentRow(items: readonly LabeledItem[], prefix: string): string[] {
-	const [key, ...rest] = items as [LabeledItem, ...LabeledItem[]];
-	const keyHead = `${labeledText(key)} | `;
+	const [key] = items as [LabeledItem, ...LabeledItem[]];
+	const shortKey =
+		key.value.length > MAX_FILL_DOWN_CHARS ? `${key.value.slice(0, MAX_FILL_DOWN_CHARS - 1)}…` : key.value;
+	const keyHead = `${labeledText({ ...key, value: shortKey })} | `;
 	const lines: string[] = [];
-	let piece: LabeledItem[] = [key];
+	let piece: LabeledItem[] = [];
 	const render = (parts: readonly LabeledItem[]) =>
-		prefix + (lines.length === 0 ? "" : keyHead) + parts.map(labeledText).join(" | ");
-	for (const item of rest) {
+		prefix + (lines.length === 0 || parts[0]?.col === key.col ? "" : keyHead) + parts.map(labeledText).join(" | ");
+	for (const item of items) {
 		const overhead = tokenWeight(`${prefix}${keyHead}${item.label ?? ""}: `);
 		const budget = Math.max(MIN_VALUE_TOKENS, MAX_LINE_TOKENS - overhead);
 		for (const value of splitValue(item.value, budget)) {
