@@ -118,6 +118,7 @@ export interface PermissionGateOptions {
 	readonly controller: PermissionController;
 	readonly surface?: RuntimeSurface;
 	readonly trustedPaths?: readonly string[];
+	readonly getExcludedReadPaths?: () => readonly string[];
 	readonly sandboxOptions?: ReadOnlySandboxOptions;
 	readonly createSandbox?: (options?: ReadOnlySandboxOptions) => ReadOnlySandbox;
 	readonly approveSend?: SendApprover;
@@ -328,21 +329,33 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 		let unsubscribeKeys: (() => void) | undefined;
 		let unsubscribeMode: (() => void) | undefined;
 		let sandbox: ReadOnlySandbox | undefined;
+		let sandboxExcludedKey: string | undefined;
 		let grepWrapper: BashGrepWrapper | undefined;
 		let localOps: BashOperations | undefined;
 		let localShellPath: string | undefined;
 		let localPowerShellOps: BashOperations | undefined;
 
 		const ensureSandbox = (): ReadOnlySandbox => {
+			const deniedReadPaths = [
+				...(options.sandboxOptions?.deniedReadPaths ?? []),
+				...(options.getExcludedReadPaths?.() ?? []),
+			];
+			const nextExcludedKey = deniedReadPaths.join("\0");
+			if (sandbox !== undefined && sandboxExcludedKey !== nextExcludedKey) {
+				sandbox.dispose();
+				sandbox = undefined;
+			}
 			if (sandbox === undefined) {
 				sandbox = sandboxFactory({
 					...options.sandboxOptions,
+					...(deniedReadPaths.length > 0 ? { deniedReadPaths } : {}),
 					...(trustedPaths.size > 0
 						? {
 								extraWritablePaths: [...(options.sandboxOptions?.extraWritablePaths ?? []), ...trustedPaths],
 							}
 						: {}),
 				});
+				sandboxExcludedKey = nextExcludedKey;
 			}
 			return sandbox;
 		};

@@ -1,9 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
-import { constants, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { constants, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { access as fsAccess } from "node:fs/promises";
 import { constants as osConstants, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { BashOperations } from "@earendil-works/pi-coding-agent";
+import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
 import {
 	buildWindowsLowIlInvocation,
 	prepareWindowsReadOnlySandbox,
@@ -34,6 +35,7 @@ export interface ReadOnlySandboxOptions {
 	readonly probeBinary?: (name: string) => string | undefined;
 	readonly runWindowsSetupCommand?: WindowsSandboxPrepareOptions["runCommand"];
 	readonly extraWritablePaths?: readonly string[];
+	readonly deniedReadPaths?: readonly string[];
 }
 
 const SEATBELT_BIN = "/usr/bin/sandbox-exec";
@@ -42,7 +44,11 @@ export function escapeSeatbeltString(value: string): string {
 	return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
 }
 
-export function buildSeatbeltProfile(writableDirs: readonly string[], writableFiles: readonly string[] = []): string {
+export function buildSeatbeltProfile(
+	writableDirs: readonly string[],
+	writableFiles: readonly string[] = [],
+	deniedReadPaths: readonly string[] = [],
+): string {
 	const rules: string[] = [
 		"(version 1)",
 		"(allow default)",
@@ -66,6 +72,15 @@ export function buildSeatbeltProfile(writableDirs: readonly string[], writableFi
 			if (seenFiles.has(candidate)) continue;
 			seenFiles.add(candidate);
 			rules.push(`(allow file-write* (literal "${escapeSeatbeltString(candidate)}"))`);
+		}
+	}
+	const seenDenied = new Set<string>();
+	for (const raw of deniedReadPaths) {
+		if (isGlobExclusion(raw)) continue;
+		for (const candidate of canonicalVariants(raw)) {
+			if (candidate === "/" || seenDenied.has(candidate)) continue;
+			seenDenied.add(candidate);
+			rules.push(`(deny file-read* (subpath "${escapeSeatbeltString(candidate)}"))`);
 		}
 	}
 	return rules.join("\n");
@@ -171,6 +186,7 @@ function resolveSandboxInvocation(
 	platform: NodeJS.Platform,
 	scratchDir: string,
 	extraWritablePaths: readonly string[],
+	deniedReadPaths: readonly string[],
 	probeBinary: (name: string) => string | undefined,
 	runWindowsSetupCommand?: WindowsSandboxPrepareOptions["runCommand"],
 ): {
@@ -192,7 +208,7 @@ function resolveSandboxInvocation(
 				unavailableReason: `macOS read-only sandbox binary not found at ${SEATBELT_BIN}`,
 			};
 		}
-		const profile = buildSeatbeltProfile([scratchDir], extraWritablePaths);
+		const profile = buildSeatbeltProfile([scratchDir], extraWritablePaths, deniedReadPaths);
 		return {
 			backend: "seatbelt",
 			wrap: (shell, shellArgs, command) => ({
@@ -241,6 +257,22 @@ function resolveSandboxInvocation(
 					const resolved = resolve(extra);
 					args.push("--bind", resolved, resolved);
 				}
+				const masked = new Set<string>();
+				for (const raw of deniedReadPaths) {
+					if (isGlobExclusion(raw)) continue;
+					for (const candidate of canonicalVariants(raw)) {
+						if (candidate === "/" || masked.has(candidate)) continue;
+						try {
+							const st = statSync(candidate);
+							masked.add(candidate);
+							if (st.isDirectory()) {
+								args.push("--tmpfs", candidate);
+							} else if (st.isFile()) {
+								args.push("--ro-bind", "/dev/null", candidate);
+							}
+						} catch {}
+					}
+				}
 				args.push("--", shell, ...shellArgs, command);
 				return { bin, args };
 			},
@@ -284,12 +316,11 @@ function resolveSandboxInvocation(
 function killProcessTree(pid: number): void {
 	if (process.platform === "win32") {
 		try {
-			const child = spawn(join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), [
-				"/F",
-				"/T",
-				"/PID",
-				String(pid),
-			]);
+			const child = spawn(
+				join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"),
+				["/F", "/T", "/PID", String(pid)],
+				{ stdio: "ignore", windowsHide: true },
+			);
 			child.once("error", () => undefined);
 		} catch {}
 		return;
@@ -312,11 +343,13 @@ export function createReadOnlySandbox(options: ReadOnlySandboxOptions = {}): Rea
 	if (!ownedScratch) mkdirSync(rawScratch, { recursive: true });
 	const scratchDir = realpathSync(rawScratch);
 	const extraWritablePaths = options.extraWritablePaths ?? [];
+	const deniedReadPaths = options.deniedReadPaths ?? [];
 
 	const resolved = resolveSandboxInvocation(
 		platform,
 		scratchDir,
 		extraWritablePaths,
+		deniedReadPaths,
 		probeBinary,
 		options.runWindowsSetupCommand,
 	);

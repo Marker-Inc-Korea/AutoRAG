@@ -1,7 +1,5 @@
-import { isAbsolute } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { answerMarkers } from "../agent/citations.ts";
-import { isRegularFile } from "../agent/evidence-ledger.ts";
 import type { CitationNumberView } from "./contract.ts";
 import type { SourceRef } from "./source-ref.ts";
 import { GLYPH, neutralise } from "./style.ts";
@@ -9,6 +7,7 @@ import { GLYPH, neutralise } from "./style.ts";
 export interface CitationDeps {
 	readonly numbers: CitationNumberView;
 	readonly sourceOf: (id: string) => string | undefined;
+	readonly isCitableFile: (path: string) => boolean;
 	readonly refOf: (source: string) => SourceRef;
 	readonly rejectedIn?: (answer: string) => ReadonlySet<string>;
 	readonly running: () => boolean;
@@ -76,7 +75,7 @@ function codeTest(markdown: string): (index: number) => boolean {
 	return (index) => ranges.some(([start, end]) => index >= start && index < end);
 }
 
-function holdsOnlySources(text: string): boolean {
+function holdsOnlySources(text: string, isCitableFile: CitationDeps["isCitableFile"]): boolean {
 	let rest = "";
 	let cursor = 0;
 	for (const marker of answerMarkers(text, isCitableFile)) {
@@ -87,12 +86,12 @@ function holdsOnlySources(text: string): boolean {
 	return cursor > 0 && /^[\s,]*$/u.test(rest + text.slice(cursor));
 }
 
-function unquoteCitations(markdown: string): string {
+function unquoteCitations(markdown: string, isCitableFile: CitationDeps["isCitableFile"]): string {
 	let out = "";
 	let cursor = 0;
 	for (const [start, end] of codeRanges(markdown).spans) {
 		const text = markdown.slice(start, end).replace(/^`+|`+$/gu, "");
-		if (markdown[end] === "(" || !holdsOnlySources(text)) continue;
+		if (markdown[end] === "(" || !holdsOnlySources(text, isCitableFile)) continue;
 		out += markdown.slice(cursor, start) + text.trim();
 		cursor = end;
 	}
@@ -118,12 +117,8 @@ function dropRepeatedReferences(markdown: string): string {
 	);
 }
 
-function isCitableFile(path: string): boolean {
-	return isAbsolute(path) && isRegularFile(path);
-}
-
 export function renderCitations(markdown: string, deps: CitationDeps): string {
-	const text = dropRepeatedReferences(joinTableBreaks(unquoteCitations(markdown)));
+	const text = dropRepeatedReferences(joinTableBreaks(unquoteCitations(markdown, deps.isCitableFile)));
 	const inCode = codeTest(text);
 	const rejected = deps.rejectedIn?.(markdown);
 	const running = deps.running();
@@ -150,7 +145,7 @@ export function renderCitations(markdown: string, deps: CitationDeps): string {
 	let out = "";
 	let cursor = 0;
 	let last: { readonly number: number; readonly end: number } | undefined;
-	for (const marker of answerMarkers(text, isCitableFile)) {
+	for (const marker of answerMarkers(text, deps.isCitableFile)) {
 		const literal = inCode(marker.end - 1);
 		const cited =
 			marker.kind === "number"

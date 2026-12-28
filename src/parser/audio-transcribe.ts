@@ -338,7 +338,7 @@ function runBinaryCapture(
 			rejectPromise(new Error("Audio processing aborted"));
 			return;
 		}
-		const child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
 		const outChunks: Buffer[] = [];
 		const errChunks: Buffer[] = [];
 		let settled = false;

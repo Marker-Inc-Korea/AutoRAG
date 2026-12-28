@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -30,6 +30,7 @@ function deps(overrides: Partial<CitationDeps> = {}): CitationDeps {
 	return {
 		numbers: new CitationNumbers(),
 		sourceOf: (id) => sources[id],
+		isCitableFile: () => false,
 		refOf: (source) => ({ kind: "file", title: source, ...(urls[source] ? { url: urls[source] } : {}) }),
 		running: () => true,
 		hyperlinks: () => false,
@@ -107,6 +108,14 @@ describe("renderCitations", () => {
 		expect(renderCitations("x `[e9]`.", deps({ running: () => false }))).toBe("x.");
 	});
 
+	it("numbers a named file only when it may be cited", () => {
+		const text = "a [file:/docs/open.md] b [file:/docs/private/x.md].";
+		const isCitableFile = (path: string) => path === "/docs/open.md";
+		const shown = renderCitations(text, deps({ isCitableFile }));
+		expect(shown).toContain("a [1] b");
+		expect(shown).not.toContain("[2]");
+	});
+
 	it("drops a source rejected in that answer even when it has a number", () => {
 		const numbers = new CitationNumbers();
 		for (const id of ["e1", "e2"]) numbers.numberFor(sources[id] as string);
@@ -167,7 +176,11 @@ describe("citation links", () => {
 			const url = pathToFileURL(path).href;
 			const out = renderCitations(
 				`see [file:${path}] here`,
-				deps({ hyperlinks: () => true, refOf: () => ({ kind: "file", title: "a", url }) }),
+				deps({
+					hyperlinks: () => true,
+					isCitableFile: existsSync,
+					refOf: () => ({ kind: "file", title: "a", url }),
+				}),
 			);
 			expect(out).toBe(`see [[1](<${url}>)] here`);
 		} finally {

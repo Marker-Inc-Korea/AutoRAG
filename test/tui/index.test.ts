@@ -63,6 +63,7 @@ function fakeHost() {
 		folders: () => state.folders,
 		datasources: () => [],
 		evidenceSource: () => undefined,
+		isCitableFile: () => false,
 		readIndex: () => ({
 			progress: { state: "success", sourceFiles: { total: state.files } },
 			ownerAlive: false,

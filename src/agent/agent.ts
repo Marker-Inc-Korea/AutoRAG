@@ -52,7 +52,11 @@ import {
 	defaultCloudProbe,
 	isPathInside,
 } from "../filesystem/cloud-placeholder.ts";
-import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
+import {
+	createCanonicalPathExclusionMatcher,
+	isGlobExclusion,
+	resolveAllowExcludedToolAccess,
+} from "../filesystem/path-exclusions.ts";
 import { planSourceRoots, virtualRootMatches } from "../filesystem/source-paths.ts";
 import { createFinderTagsClient, type FinderTagsProvider } from "../finder-tags/index.ts";
 import {
@@ -226,7 +230,12 @@ import {
 	type ReadingFocusUpdate,
 } from "./evidence-board.ts";
 import { type EvidenceJudgment, type EvidenceJudgmentUnit, judgeEvidence } from "./evidence-judgment.ts";
-import { EvidenceLedger, isRegularFile, type LedgerEvidenceInput } from "./evidence-ledger.ts";
+import {
+	createLocalFileCitationGuard,
+	EvidenceLedger,
+	type LedgerEvidenceInput,
+	type LookupEvidenceOptions,
+} from "./evidence-ledger.ts";
 import { EvidenceOriginIndex } from "./evidence-origins.ts";
 import { createEvidencePersistence } from "./evidence-persistence.ts";
 import { probeExtraLocalHints } from "./extra-local-hint.ts";
@@ -371,6 +380,7 @@ import { createWorkspaceTreeTool, WORKSPACE_TREE_TOOL_NAME } from "./workspace-t
 
 const MINSYNC_SYSTEMIC_FAILURE_THRESHOLD = 3;
 const MINSYNC_BATCH_FAILURE_LIMIT = 100;
+const EMPTY_EXCLUSIONS: readonly string[] = [];
 
 /**
  * Retrieval datasource tools whose executions count toward the per-search
@@ -970,6 +980,7 @@ export interface AutoRAGAgentOptions {
 	excludeExactDuplicates?: boolean;
 	exactDuplicateMode?: "dupey" | "single-parse";
 	excludePaths?: readonly string[];
+	allowExcludedToolAccess?: boolean;
 	indexing?: {
 		readonly persist?: (scope: IndexingScope) => void;
 		readonly reservedExclusions?: readonly string[];
@@ -1329,6 +1340,7 @@ export class AutoRAGAgent {
 	private userExcludePaths: readonly string[];
 	private readonly reservedExcludePaths: readonly string[];
 	private excludePaths: readonly string[];
+	private readonly allowExcludedToolAccess: boolean;
 	private readonly indexingPersist: ((scope: IndexingScope) => void) | undefined;
 	private wombatConnections: readonly WombatConnectionSnapshot[];
 	private readonly wombatConfigRead: (() => readonly WombatConnectionSnapshot[]) | undefined;
@@ -1486,6 +1498,7 @@ export class AutoRAGAgent {
 		this.reservedExcludePaths = [...reservedSet];
 		this.userExcludePaths = pinnedExclusions.filter((entry) => !reservedSet.has(entry));
 		this.excludePaths = [...new Set([...this.userExcludePaths, ...this.reservedExcludePaths])];
+		this.allowExcludedToolAccess = resolveAllowExcludedToolAccess(options.allowExcludedToolAccess);
 		this.indexingPersist = options.indexing?.persist;
 		this.wombatConnections = [...(options.wombatConfig?.connections ?? [])];
 		this.wombatConfigRead = options.wombatConfig?.read;
@@ -1549,11 +1562,13 @@ export class AutoRAGAgent {
 		this.minSyncBm25Method =
 			bm25Only || !bm25On ? undefined : new MinSyncVectorMethod({ ...minSyncDefaults, mode: "bm25" });
 		this.methodRegistry.register(
-			new MinSyncHybridMethod(minSyncDefaults, {
-				primary: () => this.minSyncMethod,
-				sparse: () => this.minSyncSparseMethod,
-				bm25: () => this.minSyncBm25Method,
-			}),
+			this.wrapLocalRetrievalMethod(
+				new MinSyncHybridMethod(minSyncDefaults, {
+					primary: () => this.minSyncMethod,
+					sparse: () => this.minSyncSparseMethod,
+					bm25: () => this.minSyncBm25Method,
+				}),
+			),
 		);
 		const memPath = memoryPath ?? join(resolveAutoRAGHome(), "memory.json");
 		const pastChatsOption = options.pastChatsMemory;
@@ -1602,7 +1617,7 @@ export class AutoRAGAgent {
 					device: htMemStatus.settings.device,
 					beams: htMemStatus.settings.beams,
 				});
-				this.methodRegistry.register(this.htMemMethod);
+				this.methodRegistry.register(this.wrapLocalRetrievalMethod(this.htMemMethod));
 			}
 		}
 		const registeredDatasourceIds = new Set<string>();
@@ -1619,7 +1634,7 @@ export class AutoRAGAgent {
 				...(options.lightfind ?? {}),
 				root: this.workspaceProjectRoot,
 				folders: this.searchPaths,
-				excludeFolders: this.excludePaths,
+				excludeFolders: this.reservedExcludePaths,
 			});
 			if (lightfindClient.isSupported()) this.lightfindClient = lightfindClient;
 		}
@@ -1699,7 +1714,7 @@ export class AutoRAGAgent {
 				const baseMethod = this.remoteFilteredRetrievalMethod(this.minSyncMethod);
 				return this.htMemMethod === undefined
 					? baseMethod
-					: createHtMemBackedVectorMethod(baseMethod, this.htMemMethod);
+					: createHtMemBackedVectorMethod(baseMethod, this.wrapLocalRetrievalMethod(this.htMemMethod));
 			},
 			(scope) => this.resolveRetrievalScope(scope),
 			this.evidenceLedger,
@@ -1779,7 +1794,7 @@ export class AutoRAGAgent {
 						...(this.lightfindOptions ?? {}),
 						root: this.workspaceProjectRoot,
 						folders: this.searchPaths,
-						excludeFolders: this.excludePaths,
+						excludeFolders: this.reservedExcludePaths,
 					});
 					this.lightfindClient = updatedLightfind.isSupported() ? updatedLightfind : undefined;
 				}
@@ -1836,6 +1851,7 @@ export class AutoRAGAgent {
 					}),
 			// The self-configuration turn edits AutoRAG's own config at the user's request.
 			...(this.selfConfig === undefined ? {} : { trustedPaths: [resolve(this.selfConfig.configPath)] }),
+			getExcludedReadPaths: () => (this.allowExcludedToolAccess ? EMPTY_EXCLUSIONS : this.excludePaths),
 		};
 		this.permissionGate = createPermissionGate(this.permissionGateOptions);
 		this.routeModes =
@@ -1851,6 +1867,8 @@ export class AutoRAGAgent {
 		this.parsedMirrorTools = createParsedMirrorToolsExtension({
 			workspaceRoot: this.workspaceProjectRoot,
 			searchPaths: () => this.searchPaths,
+			excludePaths: () => this.excludePaths,
+			allowExcludedToolAccess: () => this.allowExcludedToolAccess,
 			ledger: this.evidenceLedger,
 			cloudRoots: () => this.cloudRoots(),
 			isCloudPlaceholder:
@@ -1876,7 +1894,7 @@ export class AutoRAGAgent {
 			this.lightfindClient !== undefined ? createLightFindSearchTool(this, { versionBadge }) : undefined;
 		const workspaceTreeTool =
 			this.searchPaths.length > 0
-				? createWorkspaceTreeTool({ searchPaths: this.searchPaths, excludePaths: this.excludePaths })
+				? createWorkspaceTreeTool({ searchPaths: this.searchPaths, excludePaths: this.reservedExcludePaths })
 				: undefined;
 		const finderTagsProvider =
 			process.platform === "darwin" ? (options.finderTagsProvider ?? createFinderTagsClient()) : undefined;
@@ -2087,6 +2105,29 @@ export class AutoRAGAgent {
 		if (this.fileeOptions === false) throw new Error("File conversion is disabled.");
 		const filee = await resolveFileeOptions(this.fileeOptions, { env: process.env });
 		return listFileeFormats(from, { ...filee, ...(signal !== undefined ? { signal } : {}) });
+	}
+
+	private localCitationGuardCache:
+		| {
+				readonly searchPaths: readonly string[];
+				readonly excludePaths: readonly string[];
+				readonly check: (path: string) => boolean;
+		  }
+		| undefined;
+
+	private isAllowedLocalCitationFile(targetPath: string): boolean {
+		const effectiveExclusions = this.allowExcludedToolAccess ? EMPTY_EXCLUSIONS : this.excludePaths;
+		const cached = this.localCitationGuardCache;
+		if (
+			cached !== undefined &&
+			cached.searchPaths === this.searchPaths &&
+			cached.excludePaths === effectiveExclusions
+		) {
+			return cached.check(targetPath);
+		}
+		const check = createLocalFileCitationGuard(this.searchPaths, effectiveExclusions);
+		this.localCitationGuardCache = { searchPaths: this.searchPaths, excludePaths: effectiveExclusions, check };
+		return check(targetPath);
 	}
 
 	private isInsideConfiguredSearchPaths(targetPath: string): boolean {
@@ -2874,6 +2915,7 @@ export class AutoRAGAgent {
 	private currentSystemPromptConfig(models: Partial<SystemPromptConfig> = {}): SystemPromptConfig {
 		return {
 			...this.baseSystemPromptConfig,
+			enforceExcludePaths: !this.allowExcludedToolAccess && this.excludePaths.length > 0,
 			...models,
 		};
 	}
@@ -2912,8 +2954,8 @@ export class AutoRAGAgent {
 		const path: unknown = event.args?.path;
 		if (typeof path !== "string" || path.trim() === "") return;
 		const source = resolve(this.workspaceProjectRoot, path);
-		if (source.split(sep).includes(".autorag") || !this.isInsideConfiguredSearchPaths(source)) return;
-		if (isRegularFile(source)) reads.set(event.toolCallId, source);
+		if (source.split(sep).includes(".autorag")) return;
+		if (this.isAllowedLocalCitationFile(source)) reads.set(event.toolCallId, source);
 	}
 
 	private publishSources(
@@ -2961,6 +3003,7 @@ export class AutoRAGAgent {
 			],
 			datasources: () => this.listDatasources(),
 			runtimeState: this.runtimeState,
+			isCitableFile: (path) => this.isAllowedLocalCitationFile(path),
 			evidenceSource: (id) => this.evidenceLedger.lookup(id, { allowLocalFiles: false })[0]?.source,
 			readIndex: () => {
 				const progress = readRefreshProgress(this.workspaceProjectRoot);
@@ -3254,7 +3297,10 @@ export class AutoRAGAgent {
 	private async deriveAnswer(text: string): Promise<AutoRAGResultsDetails> {
 		this.terminalTurn?.left.signal.throwIfAborted();
 		if (this.terminalTurn !== undefined) this.terminalTurn.answered = true;
-		const options = { allowLocalFiles: true };
+		const options: LookupEvidenceOptions = {
+			allowLocalFiles: true,
+			isAllowedLocalFile: (filePath) => this.isAllowedLocalCitationFile(filePath),
+		};
 		let excludedChunks: ReadonlySet<string> | undefined;
 		let removedSources: readonly string[] = [];
 		const chunks = citedChunks(text, this.evidenceLedger, options);
@@ -3290,7 +3336,7 @@ export class AutoRAGAgent {
 		this.conversationQueries.flush();
 		this.publishSources(derived.details, {
 			removed: excludedChunks?.size ?? 0,
-			unresolved: this.terminal === undefined ? 0 : countUnresolvedCitations(text, this.evidenceLedger),
+			unresolved: this.terminal === undefined ? 0 : countUnresolvedCitations(text, this.evidenceLedger, options),
 			rejectedSources: removedSources,
 		});
 		this.routingDiagnostics.push(...derived.diagnostics);
@@ -3855,8 +3901,13 @@ export class AutoRAGAgent {
 							this.searchPaths.length > 0 && bm25Source !== undefined
 								? probeExtraLocalHints({
 										query: trimmedQuery,
-										peekBm25: (q, topK, sig) =>
-											bm25Source.retrieve(q, { topK, ...(sig !== undefined ? { signal: sig } : {}) }),
+										peekBm25: async (q, topK, sig) =>
+											this.filterExcludedRetrievalResults(
+												await bm25Source.retrieve(q, {
+													topK,
+													...(sig !== undefined ? { signal: sig } : {}),
+												}),
+											),
 										signal: planAbort.signal,
 									})
 								: Promise.resolve(undefined),
@@ -5180,7 +5231,7 @@ export class AutoRAGAgent {
 			typeof this.minSyncMethod.queryEmbedderModel === "function"
 				? this.minSyncMethod.queryEmbedderModel()
 				: undefined;
-		return retrieveMinSyncChannelUnion(channels, searchQuery, {
+		const candidates = await retrieveMinSyncChannelUnion(channels, searchQuery, {
 			retrievalOptions: options,
 			track: (entry, run) =>
 				this.searchProgress.track(entry.id, entry.label, run, {
@@ -5197,6 +5248,7 @@ export class AutoRAGAgent {
 				});
 			},
 		});
+		return this.filterExcludedRetrievalResults(candidates);
 	}
 
 	/**
@@ -6557,6 +6609,44 @@ export class AutoRAGAgent {
 		return this.innerAgent.state.systemPrompt;
 	}
 
+	private excludedPathMatcherCache:
+		| { readonly excludePaths: readonly string[]; readonly matches: (path: string) => boolean }
+		| undefined;
+
+	private excludedPathMatcher(): (path: string) => boolean {
+		const cached = this.excludedPathMatcherCache;
+		if (cached !== undefined && cached.excludePaths === this.excludePaths) return cached.matches;
+		const matches = createCanonicalPathExclusionMatcher(this.excludePaths);
+		this.excludedPathMatcherCache = { excludePaths: this.excludePaths, matches };
+		return matches;
+	}
+
+	private filterExcludedRetrievalResults(results: readonly RetrievalResult[]): RetrievalResult[] {
+		if (this.allowExcludedToolAccess || this.excludePaths.length === 0) return [...results];
+		const isExcluded = this.excludedPathMatcher();
+		return results.filter((result) => {
+			if (isAbsolute(result.source) && isExcluded(result.source)) return false;
+			const metaSource = result.metadata?.sourcePath;
+			if (typeof metaSource === "string" && isAbsolute(metaSource) && isExcluded(metaSource)) return false;
+			return true;
+		});
+	}
+
+	private wrapLocalRetrievalMethod<
+		T extends {
+			retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]>;
+			describe(): { name: string };
+		},
+	>(method: T): T {
+		return new Proxy(method, {
+			get: (target, property, receiver) => {
+				if (property !== "retrieve") return Reflect.get(target, property, receiver);
+				return async (query: string, options: RetrievalOptions) =>
+					this.filterExcludedRetrievalResults(await target.retrieve.call(target, query, options));
+			},
+		}) as T;
+	}
+
 	private remoteFilteredRetrievalMethod<
 		T extends {
 			retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]>;
@@ -6568,7 +6658,7 @@ export class AutoRAGAgent {
 				if (property !== "retrieve") return Reflect.get(target, property, receiver);
 				return async (query: string, options: RetrievalOptions) => {
 					const effective = { ...this.activeRetrievalOptions, ...options };
-					return target.retrieve.call(target, query, effective);
+					return this.filterExcludedRetrievalResults(await target.retrieve.call(target, query, effective));
 				};
 			},
 		}) as T;
@@ -6664,13 +6754,13 @@ function frameSteers(messages: AgentMessage[], isSteer: (message: UserMessage) =
 	});
 }
 
-function countUnresolvedCitations(answer: string, ledger: EvidenceLedger): number {
+function countUnresolvedCitations(answer: string, ledger: EvidenceLedger, options: LookupEvidenceOptions): number {
 	const prose = answer
 		.replace(/(```|~~~)[\s\S]*?(?:\1|$)/gu, "")
 		.replace(/`([^`\n]*)`/gu, (_span, inner: string) =>
 			/^\s*(?:\[(?:e\d|file:)[^\]]*\]\s*)+$/u.test(inner) ? inner : "",
 		);
-	const resolves = (reference: string): boolean => ledger.lookup(reference, { allowLocalFiles: true }).length > 0;
+	const resolves = (reference: string): boolean => ledger.lookup(reference, options).length > 0;
 	let unresolved = 0;
 	let rest = "";
 	let cursor = 0;

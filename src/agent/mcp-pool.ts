@@ -218,6 +218,7 @@ function resolveEnvValueOrThrow(raw: string, description: string): string {
 				encoding: "utf8",
 				timeout: 10_000,
 				stdio: ["ignore", "pipe", "ignore"],
+				windowsHide: true,
 			}).trim();
 			if (output.length > 0) return output;
 		} catch {}

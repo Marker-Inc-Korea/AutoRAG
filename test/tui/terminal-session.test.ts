@@ -1,12 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FauxResponseStep, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import type { AgentSession, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { type JevBackend, MockBackend } from "jev-use";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent, type AutoRAGAgentOptions, type AutoRAGInteractiveOptions } from "../../src/agent/agent.ts";
 import { CITATION_QUESTION_ID_PREFIX } from "../../src/agent/citation-relevance.ts";
 import { resolveSessionPath } from "../../src/agent/pi-session.ts";
@@ -545,6 +554,43 @@ describe("terminal mode of the interactive session", () => {
 		await tui.dispose();
 	});
 
+	it("never presents an excluded or outside file as a source", async () => {
+		const recorded = recorder();
+		const hidden = join(docs, "private", "secret.md");
+		const outside = join(root, "outside.md");
+		const link = join(docs, "link.md");
+		mkdirSync(join(docs, "private"));
+		writeFileSync(hidden, "notice secret");
+		writeFileSync(outside, "notice outside");
+		symlinkSync(outside, link);
+		const reads = [hidden, link].map((path) => fauxToolCall("read", { path }));
+		const tui = await start(
+			[
+				fauxAssistantMessage(reads, { stopReason: "toolUse" }),
+				fauxAssistantMessage(`Kept [file:${hidden}] and [file:${outside}] and [file:${link}].`, {
+					stopReason: "stop",
+				}),
+			],
+			"extra",
+			{ terminal: stubTerminal(recorded) },
+			{ excludePaths: [join(docs, "private")] },
+		);
+		try {
+			await tui.ask("notice?");
+			expect(recorded.sources).toHaveLength(1);
+			expect(recorded.sources[0]).toMatchObject({ cited: [], checked: [], unresolved: 3 });
+			const { isCitableFile } = recorded.host ?? {};
+			expect([hidden, outside, link, join(docs, "lease.md")].map((path) => isCitableFile?.(path))).toEqual([
+				false,
+				false,
+				false,
+				true,
+			]);
+		} finally {
+			await tui.dispose();
+		}
+	});
+
 	it("counts unrelated passages, unresolved markers and rejected sources apart", async () => {
 		const recorded = recorder();
 		const lease = join(docs, "lease.md");
@@ -730,6 +776,36 @@ describe("terminal host", () => {
 		const excluded = args.flatMap((arg, index) => (args[index - 1] === "--exclude-dir" ? [arg] : []));
 		expect(excluded).toEqual(expect.arrayContaining([".autorag", ".minsync"]));
 		await tui.dispose();
+	});
+
+	it("finds nothing in excluded folders", async () => {
+		const recorded = recorder();
+		const hidden = join(docs, "private", "secret.md");
+		const ready = vi.spyOn(MinSyncVectorMethod.prototype, "isReady").mockReturnValue(true);
+		const retrieve = vi.spyOn(MinSyncVectorMethod.prototype, "retrieve").mockResolvedValue(
+			[hidden, join(docs, "lease.md")].map((source) => ({
+				id: source,
+				source,
+				content: "notice",
+				score: 1,
+				metadata: {},
+			})),
+		);
+		const tui = await start(
+			[],
+			"extra",
+			{ terminal: stubTerminal(recorded) },
+			{ excludePaths: [join(docs, "private")] },
+		);
+		try {
+			const found = await recorded.host?.find("notice", new AbortController().signal);
+			expect(retrieve).toHaveBeenCalled();
+			expect(found?.results.map(({ source }) => source)).toEqual([join(docs, "lease.md")]);
+		} finally {
+			ready.mockRestore();
+			retrieve.mockRestore();
+			await tui.dispose();
+		}
 	});
 
 	it("exposes folders, index and runtime state", async () => {

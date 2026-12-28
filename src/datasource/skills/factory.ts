@@ -361,11 +361,11 @@ const BUILDERS: Readonly<Record<string, SkillBuilder>> = {
 			...(sidecar === undefined ? {} : { sidecar }),
 		});
 	},
-	github: (config, workspaceRoot, registrationName) =>
+	github: (config, workspaceRoot, registrationName, embedding) =>
 		new GitHubSkill({
 			...common(config, workspaceRoot),
 			skillName: registrationName,
-			connectorOptions: config.connector as GitHubConnectorOptions,
+			...semanticConnector<GitHubConnectorOptions>(config, embedding),
 		}),
 	"apple-notes": (config, workspaceRoot, registrationName, embedding) =>
 		new AppleNotesSkill({

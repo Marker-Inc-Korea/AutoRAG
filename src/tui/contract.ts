@@ -110,6 +110,7 @@ export interface TerminalHost {
 	datasources(): readonly DatasourceCatalogEntry[];
 	runtimeState(): Promise<RuntimeStateSnapshot>;
 	evidenceSource(id: string): string | undefined;
+	isCitableFile(path: string): boolean;
 	readIndex(): IndexReading;
 	embeddingHealth(): Promise<EmbedderHealth>;
 	refreshStatus(): Promise<AutoRAGRefreshStatus>;

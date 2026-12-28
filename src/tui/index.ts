@@ -269,6 +269,7 @@ export function createTerminalUi(host: TerminalHost): TerminalUi {
 		registerCitations(pi, {
 			numbers: host.numbers,
 			sourceOf: (id) => host.evidenceSource(id),
+			isCitableFile: (path) => host.isCitableFile(path),
 			refOf,
 			rejectedIn: (answer) => store.rejectedIn(answer),
 			running: () => host.searchRunning(),
