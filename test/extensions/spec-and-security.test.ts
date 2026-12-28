@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -284,5 +285,71 @@ describe("extension manifest, compatibility, integrity, secrets, and sandbox", (
 			expect(netRes.exitCode).not.toBe(0);
 		}
 		mkdirSync(join(allowedDir, "noop"), { recursive: true });
+	});
+
+	it("validates icon, screenshots, and readme fields and bundles storefront assets in build-registry.mjs", () => {
+		const valid = parseExtensionManifest({
+			schemaVersion: 1,
+			id: "storefront-ext",
+			version: "1.0.0",
+			kind: "datasource",
+			title: "Storefront",
+			description: "Tests storefront metadata",
+			author: "tester",
+			license: "MIT",
+			icon: "./icon.svg",
+			readme: "./README.md",
+			screenshots: [{ src: "./assets/shot-1.png", caption: "Search results" }, "https://example.com/shot-2.png"],
+			permissions: { filesystem: "none", network: "none", secrets: [] },
+			datasource: { protocol: "stdio-json", command: ["node", "./index.mjs"] },
+		});
+		expect(valid.icon).toBe("./icon.svg");
+		expect(valid.readme).toBe("./README.md");
+		expect(valid.screenshots).toEqual([
+			{ src: "./assets/shot-1.png", caption: "Search results" },
+			{ src: "https://example.com/shot-2.png" },
+		]);
+
+		expect(() =>
+			parseExtensionManifest({
+				schemaVersion: 1,
+				id: "bad-icon",
+				version: "1.0.0",
+				kind: "datasource",
+				title: "Bad Icon",
+				description: "Rejects traversal",
+				author: "tester",
+				license: "MIT",
+				icon: "../escape.svg",
+				permissions: { filesystem: "none", network: "none", secrets: [] },
+				datasource: { protocol: "stdio-json", command: ["node", "./index.mjs"] },
+			}),
+		).toThrow(ExtensionManifestError);
+
+		expect(() =>
+			parseExtensionManifest({
+				schemaVersion: 1,
+				id: "bad-scheme",
+				version: "1.0.0",
+				kind: "datasource",
+				title: "Bad Scheme",
+				description: "Rejects javascript URI",
+				author: "tester",
+				license: "MIT",
+				screenshots: [{ src: "javascript:alert(1)" }],
+				permissions: { filesystem: "none", network: "none", secrets: [] },
+				datasource: { protocol: "stdio-json", command: ["node", "./index.mjs"] },
+			}),
+		).toThrow(ExtensionManifestError);
+
+		const regOut = makeTempDir("autorag-reg-out-");
+		execFileSync(process.execPath, ["scripts/extensions/build-registry.mjs", "examples/extensions", regOut]);
+		const registry = JSON.parse(readFileSync(join(regOut, "registry.json"), "utf8")) as {
+			extensions: { id: string; iconUrl?: string; readme?: string }[];
+		};
+		const canvas = registry.extensions.find((e) => e.id === "canvas-lms");
+		expect(canvas?.iconUrl).toBe("./assets/canvas-lms/icon.svg");
+		expect(canvas?.readme).toContain("Canvas LMS");
+		expect(existsSync(join(regOut, "assets/canvas-lms/icon.svg"))).toBe(true);
 	});
 });

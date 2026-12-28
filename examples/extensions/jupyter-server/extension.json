@@ -7,6 +7,8 @@
   "description": "Read-only Jupyter Server datasource that walks notebooks via the Contents API and indexes markdown, code, and output cells (ported from community PR #2434).",
   "author": "sooy0817 & AutoRAG Community",
   "license": "Apache-2.0",
+  "icon": "./icon.svg",
+  "readme": "./README.md",
   "minAutoragVersion": "2.20.0",
   "categories": ["development", "notebooks", "research"],
   "tags": ["jupyter", "ipynb", "notebooks", "python", "ml", "experiments"],

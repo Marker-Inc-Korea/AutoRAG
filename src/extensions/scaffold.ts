@@ -116,6 +116,15 @@ console.log("OK:", out.trim());
 `;
 }
 
+function defaultIconSvg(title: string): string {
+	const letter = (title.trim().slice(0, 1) || "E").toUpperCase();
+	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#18181B"/>
+  <text x="32" y="40" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="28" font-weight="600" fill="#FAFAFA">${letter}</text>
+</svg>
+`;
+}
+
 export function scaffoldExtension(options: ScaffoldExtensionOptions): ScaffoldExtensionResult {
 	const id = toExtensionId(options.name);
 	if (!EXTENSION_ID_PATTERN.test(id)) {
@@ -137,6 +146,9 @@ export function scaffoldExtension(options: ScaffoldExtensionOptions): ScaffoldEx
 		description: `${title} extension for AutoRAG and Dazzi.`,
 		author: options.author ?? "local-dev",
 		license: "MIT",
+		icon: "./icon.svg",
+		readme: "./README.md",
+		screenshots: [],
 		minAutoragVersion: "2.20.0",
 		permissions: {
 			filesystem: options.kind === "datasource" ? "read-only" : "scoped-write",
@@ -197,6 +209,7 @@ export function scaffoldExtension(options: ScaffoldExtensionOptions): ScaffoldEx
 	};
 
 	write("extension.json", `${JSON.stringify(manifest, null, 2)}\n`);
+	write("icon.svg", defaultIconSvg(title));
 	if (options.kind === "bundle") {
 		write("index.mjs", datasourceEntrypointSource(id));
 		write("automation.mjs", automationEntrypointSource(id));

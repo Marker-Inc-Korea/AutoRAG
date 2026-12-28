@@ -133,6 +133,16 @@ export interface AutomationExtensionSpec {
 	readonly actions?: readonly ActionAutomationSpec[];
 }
 
+export interface ExtensionScreenshotSpec {
+	readonly src: string;
+	readonly caption?: string;
+}
+
+export interface RegistryExtensionScreenshot {
+	readonly url: string;
+	readonly caption?: string;
+}
+
 export interface ExtensionManifest {
 	readonly schemaVersion: number;
 	readonly id: string;
@@ -142,6 +152,9 @@ export interface ExtensionManifest {
 	readonly description: string;
 	readonly author: string;
 	readonly license: string;
+	readonly icon?: string;
+	readonly screenshots?: readonly ExtensionScreenshotSpec[];
+	readonly readme?: string;
 	readonly minAutoragVersion?: string;
 	readonly maxAutoragVersion?: string;
 	readonly minProtocolVersion?: number;
@@ -227,6 +240,9 @@ export interface RegistryExtensionEntry {
 	readonly description: string;
 	readonly author: string;
 	readonly license: string;
+	readonly iconUrl?: string;
+	readonly screenshots?: readonly RegistryExtensionScreenshot[];
+	readonly readme?: string;
 	readonly trustTier: ExtensionTrustTier;
 	readonly categories: readonly string[];
 	readonly tags: readonly string[];

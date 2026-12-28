@@ -19,6 +19,7 @@ import {
 	type ExtensionPermissions,
 	type ExtensionPlatform,
 	type ExtensionRegistryIndex,
+	type ExtensionScreenshotSpec,
 	type ExtensionTrustTier,
 	type FilesystemPermission,
 	type InstalledExtensionRecord,
@@ -29,6 +30,7 @@ import {
 	type NetworkPermission,
 	REGISTRY_SCHEMA_VERSION,
 	type RegistryExtensionEntry,
+	type RegistryExtensionScreenshot,
 	type RegistryVersionEntry,
 	type WatchAutomationAgentSpec,
 	type WatchAutomationTemplate,
@@ -478,6 +480,41 @@ function parseAutomationSpec(raw: unknown, context: string): AutomationExtension
 	};
 }
 
+function assertAssetRef(value: string, field: string): string {
+	const trimmed = value.trim();
+	if (trimmed.length === 0) {
+		throw new ExtensionManifestError(`${field} must be a non-empty relative path or https URL`);
+	}
+	if (/^https:\/\//iu.test(trimmed)) return trimmed;
+	if (/^[a-z][a-z0-9+.-]*:/iu.test(trimmed)) {
+		throw new ExtensionManifestError(`${field} only allows https URLs or relative paths: ${value}`);
+	}
+	return assertRelativeSafePath(trimmed, field);
+}
+
+function parseManifestScreenshots(raw: unknown, context: string): ExtensionScreenshotSpec[] | undefined {
+	if (raw === undefined) return undefined;
+	if (!Array.isArray(raw) || raw.length > 8) {
+		throw new ExtensionManifestError(`${context}.screenshots must be an array of at most 8 items`);
+	}
+	const out: ExtensionScreenshotSpec[] = [];
+	for (const [idx, item] of raw.entries()) {
+		if (typeof item === "string") {
+			out.push({ src: assertAssetRef(item, `${context}.screenshots[${idx}]`) });
+		} else if (isRecord(item)) {
+			const src = assertAssetRef(
+				requireString(item, "src", `${context}.screenshots[${idx}]`),
+				`${context}.screenshots[${idx}].src`,
+			);
+			const caption = optionalString(item, "caption", `${context}.screenshots[${idx}]`);
+			out.push({ src, ...(caption !== undefined ? { caption } : {}) });
+		} else {
+			throw new ExtensionManifestError(`${context}.screenshots[${idx}] must be a string or { src, caption? }`);
+		}
+	}
+	return out;
+}
+
 const KNOWN_MANIFEST_KEYS = new Set([
 	"schemaVersion",
 	"id",
@@ -487,6 +524,9 @@ const KNOWN_MANIFEST_KEYS = new Set([
 	"description",
 	"author",
 	"license",
+	"icon",
+	"screenshots",
+	"readme",
 	"minAutoragVersion",
 	"maxAutoragVersion",
 	"minProtocolVersion",
@@ -529,6 +569,11 @@ export function parseExtensionManifest(raw: unknown): ExtensionManifest {
 	const description = requireString(raw, "description", "extension");
 	const author = requireString(raw, "author", "extension");
 	const license = requireString(raw, "license", "extension");
+	const rawIcon = optionalString(raw, "icon", "extension");
+	const icon = rawIcon !== undefined ? assertAssetRef(rawIcon, "extension.icon") : undefined;
+	const screenshots = parseManifestScreenshots(raw.screenshots, "extension");
+	const rawReadme = optionalString(raw, "readme", "extension");
+	const readme = rawReadme !== undefined ? assertRelativeSafePath(rawReadme, "extension.readme") : undefined;
 	const minAutoragVersion = optionalString(raw, "minAutoragVersion", "extension");
 	if (minAutoragVersion !== undefined && parseSemver(minAutoragVersion) === null) {
 		throw new ExtensionManifestError(`extension.minAutoragVersion must be valid semver`);
@@ -592,6 +637,9 @@ export function parseExtensionManifest(raw: unknown): ExtensionManifest {
 		description,
 		author,
 		license,
+		...(icon !== undefined ? { icon } : {}),
+		...(screenshots !== undefined && screenshots.length > 0 ? { screenshots } : {}),
+		...(readme !== undefined ? { readme } : {}),
 		...(minAutoragVersion !== undefined ? { minAutoragVersion } : {}),
 		...(maxAutoragVersion !== undefined ? { maxAutoragVersion } : {}),
 		...(minProtocolVersion !== undefined ? { minProtocolVersion } : {}),
@@ -911,6 +959,23 @@ export function parseRegistryIndex(raw: unknown, registryUrl?: string): Extensio
 		const tags = optionalStringArray(item, "tags", ctx) ?? [];
 		const homepage = optionalString(item, "homepage", ctx);
 		const repository = optionalString(item, "repository", ctx);
+		const iconUrl = optionalString(item, "iconUrl", ctx);
+		const readme = typeof item.readme === "string" && item.readme.trim().length > 0 ? item.readme : undefined;
+		const screenshots: RegistryExtensionScreenshot[] | undefined = Array.isArray(item.screenshots)
+			? item.screenshots
+					.flatMap((entry): RegistryExtensionScreenshot[] => {
+						if (typeof entry === "string" && entry.trim().length > 0) return [{ url: entry.trim() }];
+						if (isRecord(entry) && typeof entry.url === "string" && entry.url.trim().length > 0) {
+							const caption =
+								typeof entry.caption === "string" && entry.caption.trim().length > 0
+									? entry.caption.trim()
+									: undefined;
+							return [{ url: entry.url.trim(), ...(caption !== undefined ? { caption } : {}) }];
+						}
+						return [];
+					})
+					.slice(0, 8)
+			: undefined;
 		const minAutoragVersion = optionalString(item, "minAutoragVersion", ctx);
 		const maxAutoragVersion = optionalString(item, "maxAutoragVersion", ctx);
 		const minProtocolVersion =
@@ -937,6 +1002,9 @@ export function parseRegistryIndex(raw: unknown, registryUrl?: string): Extensio
 			description,
 			author,
 			license,
+			...(iconUrl !== undefined ? { iconUrl } : {}),
+			...(screenshots !== undefined && screenshots.length > 0 ? { screenshots } : {}),
+			...(readme !== undefined ? { readme } : {}),
 			trustTier,
 			categories,
 			tags,

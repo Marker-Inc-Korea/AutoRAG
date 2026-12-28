@@ -7,6 +7,8 @@
   "description": "Read-only Canvas LMS datasource for enrolled courses, assignments, deadlines, syllabi, announcements, and grading policies (ported from community PR #2409).",
   "author": "opolo17 & AutoRAG Community",
   "license": "Apache-2.0",
+  "icon": "./icon.svg",
+  "readme": "./README.md",
   "minAutoragVersion": "2.20.0",
   "categories": ["education", "lms", "productivity"],
   "tags": ["canvas", "lms", "courses", "assignments", "syllabus", "university"],

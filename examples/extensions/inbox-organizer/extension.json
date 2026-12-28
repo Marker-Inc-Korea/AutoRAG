@@ -7,6 +7,8 @@
   "description": "Folder-watch automation for sorting screenshots and PDFs by date and type, plus an on-demand file outline & inventory action.",
   "author": "AutoRAG Official",
   "license": "Apache-2.0",
+  "icon": "./icon.svg",
+  "readme": "./README.md",
   "minAutoragVersion": "2.20.0",
   "categories": ["automation", "organization", "productivity"],
   "tags": ["organize", "screenshots", "downloads", "pdf", "outline", "magic-action"],
