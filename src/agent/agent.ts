@@ -52,7 +52,7 @@ import {
 	defaultCloudProbe,
 	isPathInside,
 } from "../filesystem/cloud-placeholder.ts";
-import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
+import { isGlobExclusion, resolveAllowExcludedToolAccess } from "../filesystem/path-exclusions.ts";
 import { planSourceRoots, virtualRootMatches } from "../filesystem/source-paths.ts";
 import { createFinderTagsClient, type FinderTagsProvider } from "../finder-tags/index.ts";
 import {
@@ -351,6 +351,7 @@ import { createWorkspaceTreeTool, WORKSPACE_TREE_TOOL_NAME } from "./workspace-t
 
 const MINSYNC_SYSTEMIC_FAILURE_THRESHOLD = 3;
 const MINSYNC_BATCH_FAILURE_LIMIT = 100;
+const EMPTY_EXCLUSIONS: readonly string[] = [];
 
 /**
  * Retrieval datasource tools whose executions count toward the per-search
@@ -953,6 +954,7 @@ export interface AutoRAGAgentOptions {
 	excludeExactDuplicates?: boolean;
 	exactDuplicateMode?: "dupey" | "single-parse";
 	excludePaths?: readonly string[];
+	allowExcludedToolAccess?: boolean;
 	indexing?: {
 		readonly persist?: (scope: IndexingScope) => void;
 		readonly reservedExclusions?: readonly string[];
@@ -1271,6 +1273,7 @@ export class AutoRAGAgent {
 	private userExcludePaths: readonly string[];
 	private readonly reservedExcludePaths: readonly string[];
 	private excludePaths: readonly string[];
+	private readonly allowExcludedToolAccess: boolean;
 	private readonly indexingPersist: ((scope: IndexingScope) => void) | undefined;
 	private wombatConnections: readonly WombatConnectionSnapshot[];
 	private readonly wombatConfigRead: (() => readonly WombatConnectionSnapshot[]) | undefined;
@@ -1418,6 +1421,7 @@ export class AutoRAGAgent {
 		this.reservedExcludePaths = [...reservedSet];
 		this.userExcludePaths = pinnedExclusions.filter((entry) => !reservedSet.has(entry));
 		this.excludePaths = [...new Set([...this.userExcludePaths, ...this.reservedExcludePaths])];
+		this.allowExcludedToolAccess = resolveAllowExcludedToolAccess(options.allowExcludedToolAccess);
 		this.indexingPersist = options.indexing?.persist;
 		this.wombatConnections = [...(options.wombatConfig?.connections ?? [])];
 		this.wombatConfigRead = options.wombatConfig?.read;
@@ -1551,7 +1555,7 @@ export class AutoRAGAgent {
 				...(options.lightfind ?? {}),
 				root: this.workspaceProjectRoot,
 				folders: this.searchPaths,
-				excludeFolders: this.excludePaths,
+				excludeFolders: this.reservedExcludePaths,
 			});
 			if (lightfindClient.isSupported()) this.lightfindClient = lightfindClient;
 		}
@@ -1703,7 +1707,7 @@ export class AutoRAGAgent {
 						...(this.lightfindOptions ?? {}),
 						root: this.workspaceProjectRoot,
 						folders: this.searchPaths,
-						excludeFolders: this.excludePaths,
+						excludeFolders: this.reservedExcludePaths,
 					});
 					this.lightfindClient = updatedLightfind.isSupported() ? updatedLightfind : undefined;
 				}
@@ -1760,6 +1764,7 @@ export class AutoRAGAgent {
 					}),
 			// The self-configuration turn edits AutoRAG's own config at the user's request.
 			...(this.selfConfig === undefined ? {} : { trustedPaths: [resolve(this.selfConfig.configPath)] }),
+			getExcludedReadPaths: () => (this.allowExcludedToolAccess ? EMPTY_EXCLUSIONS : this.excludePaths),
 		});
 		this.routeModes =
 			options.routeModeController ??
@@ -1774,6 +1779,8 @@ export class AutoRAGAgent {
 		this.parsedMirrorTools = createParsedMirrorToolsExtension({
 			workspaceRoot: this.workspaceProjectRoot,
 			searchPaths: () => this.searchPaths,
+			excludePaths: () => this.excludePaths,
+			allowExcludedToolAccess: () => this.allowExcludedToolAccess,
 			ledger: this.evidenceLedger,
 			cloudRoots: () => this.cloudRoots(),
 			isCloudPlaceholder:
@@ -1799,7 +1806,7 @@ export class AutoRAGAgent {
 			this.lightfindClient !== undefined ? createLightFindSearchTool(this, { versionBadge }) : undefined;
 		const workspaceTreeTool =
 			this.searchPaths.length > 0
-				? createWorkspaceTreeTool({ searchPaths: this.searchPaths, excludePaths: this.excludePaths })
+				? createWorkspaceTreeTool({ searchPaths: this.searchPaths, excludePaths: this.reservedExcludePaths })
 				: undefined;
 		const finderTagsProvider =
 			process.platform === "darwin" ? (options.finderTagsProvider ?? createFinderTagsClient()) : undefined;
@@ -2020,16 +2027,17 @@ export class AutoRAGAgent {
 		| undefined;
 
 	private isAllowedLocalCitationFile(targetPath: string): boolean {
+		const effectiveExclusions = this.allowExcludedToolAccess ? EMPTY_EXCLUSIONS : this.excludePaths;
 		const cached = this.localCitationGuardCache;
 		if (
 			cached !== undefined &&
 			cached.searchPaths === this.searchPaths &&
-			cached.excludePaths === this.excludePaths
+			cached.excludePaths === effectiveExclusions
 		) {
 			return cached.check(targetPath);
 		}
-		const check = createLocalFileCitationGuard(this.searchPaths, this.excludePaths);
-		this.localCitationGuardCache = { searchPaths: this.searchPaths, excludePaths: this.excludePaths, check };
+		const check = createLocalFileCitationGuard(this.searchPaths, effectiveExclusions);
+		this.localCitationGuardCache = { searchPaths: this.searchPaths, excludePaths: effectiveExclusions, check };
 		return check(targetPath);
 	}
 

@@ -24,6 +24,7 @@ import { formatDatasourceGrepOutput, grepDatasourceSkills, resolveDatasourceGrep
 import type { DatasourceSkill } from "../datasource/types.ts";
 import { type CloudRoot, canonicalPath, isPathInside } from "../filesystem/cloud-placeholder.ts";
 import { factorCommonRoot } from "../filesystem/common-root.ts";
+import { createCanonicalPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
 import { planSourceRoots, type SourceRoot, sourceIdentifier } from "../filesystem/source-paths.ts";
 import { ffmpegAvailable } from "../minsync/media-support.ts";
 import {
@@ -608,6 +609,7 @@ function resolveRipgrepBinary(override?: string): string | undefined {
 function runJsMirrorGrep(options: {
 	readonly mapper: ParsedMirrorMapper;
 	readonly target: MirrorTarget;
+	readonly isExcludedPath?: (sourcePath: string) => boolean;
 	readonly pattern: string;
 	readonly glob?: string;
 	readonly ignoreCase?: boolean;
@@ -678,6 +680,7 @@ function runJsMirrorGrep(options: {
 		if (options.signal?.aborted) throw new Error("Operation aborted");
 		const mapped = options.target.kind === "file" ? options.target.mapping : options.mapper.toSourcePath(mirrorPath);
 		if (mapped === undefined) continue;
+		if (options.isExcludedPath?.(mapped.sourcePath) === true) continue;
 		let text: string;
 		try {
 			text = readFileSync(mirrorPath, "utf8");
@@ -793,6 +796,7 @@ export interface RunMirrorGrepOptions {
 	readonly mapper: ParsedMirrorMapper;
 	readonly target?: MirrorTarget;
 	readonly unmirroredRawRoots?: readonly string[];
+	readonly excludePaths?: readonly string[];
 	readonly pattern: string;
 	readonly glob?: string;
 	readonly ignoreCase?: boolean;
@@ -808,6 +812,8 @@ export interface RunMirrorGrepOptions {
 export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<MirrorGrepExecutionResult> {
 	if (options.signal?.aborted) throw new Error("Operation aborted");
 	const rgPath = resolveRipgrepBinary(options.rgPath);
+	const excludePaths = options.excludePaths ?? [];
+	const isExcludedPath = excludePaths.length > 0 ? createCanonicalPathExclusionMatcher(excludePaths) : undefined;
 
 	const contextValue =
 		options.context !== undefined && options.context > 0 ? Math.min(Math.floor(options.context), 20) : 0;
@@ -823,6 +829,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 				? runJsMirrorGrep({
 						mapper: options.mapper,
 						target,
+						...(isExcludedPath !== undefined ? { isExcludedPath } : {}),
 						pattern: options.pattern,
 						glob: options.glob,
 						ignoreCase: options.ignoreCase,
@@ -928,6 +935,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 							const mirrorPath = isDir ? resolve(target.mirrorPath, rawPath) : resolve(rawPath);
 							const mapped = target.kind === "file" ? target.mapping : options.mapper.toSourcePath(mirrorPath);
 							if (mapped === undefined) return;
+							if (isExcludedPath?.(mapped.sourcePath) === true) return;
 							const lineText = decodeRgText(event.data?.lines).replace(/\r?\n?$/, "");
 
 							if (!limitHit) {
@@ -992,6 +1000,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 					sourceRoots: options.unmirroredRawRoots!,
 					mirroredPathsForRoot: (sourceRoot) => options.mapper.listMirroredPathsUnder(sourceRoot),
 					isUnderCloudRoot: (sourceRoot) => options.mapper.isUnderCloudRoot(sourceRoot),
+					...(excludePaths.length > 0 ? { excludePaths } : {}),
 					pattern: options.pattern,
 					glob: options.glob,
 					ignoreCase: options.ignoreCase,
@@ -1272,6 +1281,8 @@ const readSchema = Type.Object({
 export interface ParsedMirrorToolsExtensionOptions {
 	readonly workspaceRoot: string;
 	readonly searchPaths: readonly string[] | (() => readonly string[]);
+	readonly excludePaths?: readonly string[] | (() => readonly string[]);
+	readonly allowExcludedToolAccess?: boolean | (() => boolean);
 	readonly ledger?: EvidenceLedger;
 	readonly cloudRoots?: () => Promise<readonly CloudRoot[]>;
 	readonly isCloudPlaceholder?: (sourcePath: string) => Promise<boolean>;
@@ -1473,6 +1484,45 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 		searchPaths: options.searchPaths,
 		cloudRoots: options.cloudRoots,
 	});
+	const readExcludePaths =
+		typeof options.excludePaths === "function"
+			? options.excludePaths
+			: () => (options.excludePaths ?? []) as readonly string[];
+	const isExcludedAccessAllowed =
+		typeof options.allowExcludedToolAccess === "function"
+			? options.allowExcludedToolAccess
+			: () => options.allowExcludedToolAccess === true;
+	let cachedExclusionMatcher:
+		| { readonly key: string; readonly paths: readonly string[]; readonly matches: (path: string) => boolean }
+		| undefined;
+	const currentExclusionPolicy = (): {
+		readonly excludePaths: readonly string[];
+		readonly isExcluded: (path: string) => boolean;
+	} => {
+		if (isExcludedAccessAllowed()) {
+			return { excludePaths: [], isExcluded: () => false };
+		}
+		const paths = readExcludePaths();
+		if (paths.length === 0) {
+			return { excludePaths: [], isExcluded: () => false };
+		}
+		const key = paths.join("\0");
+		if (cachedExclusionMatcher === undefined || cachedExclusionMatcher.key !== key) {
+			cachedExclusionMatcher = {
+				key,
+				paths,
+				matches: createCanonicalPathExclusionMatcher(paths),
+			};
+		}
+		return { excludePaths: cachedExclusionMatcher.paths, isExcluded: cachedExclusionMatcher.matches };
+	};
+	const isPathOrMirrorExcluded = (targetPath: string, isExcluded: (path: string) => boolean): boolean => {
+		if (isExcluded(targetPath)) return true;
+		const mapped = mapper.toSourcePath(targetPath);
+		return mapped !== undefined && isExcluded(mapped.sourcePath);
+	};
+	const excludedAccessMessage = (action: "read" | "search", targetPath: string): string =>
+		`Access denied: ${targetPath} is inside an excluded path (excludePaths), so its contents cannot be ${action === "read" ? "read" : "searched"}. Enable privacy.allowExcludedToolAccess (or set AUTORAG_ALLOW_EXCLUDED_TOOL_ACCESS=1) if you want the assistant to inspect excluded files.`;
 
 	return (pi: ExtensionAPI): void => {
 		if (typeof pi.registerTool !== "function") return;
@@ -1540,6 +1590,16 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 					};
 				}
 				const cwd = ctx?.cwd || options.workspaceRoot;
+				const { excludePaths, isExcluded } = currentExclusionPolicy();
+				if (params.path !== undefined && params.path.trim().length > 0 && excludePaths.length > 0) {
+					const requestedAbs = resolveUserPath(params.path, cwd);
+					if (isPathOrMirrorExcluded(requestedAbs, isExcluded)) {
+						return {
+							content: [{ type: "text", text: excludedAccessMessage("search", requestedAbs) }],
+							details: undefined,
+						};
+					}
+				}
 				const target = mapper.toMirrorTarget(params.path, cwd);
 				const refreshComplete = isParsedRefreshComplete(options.workspaceRoot);
 				if (target !== undefined) {
@@ -1557,6 +1617,7 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 						mapper,
 						target,
 						...(unmirroredRawRoots !== undefined ? { unmirroredRawRoots } : {}),
+						...(excludePaths.length > 0 ? { excludePaths } : {}),
 						pattern: params.pattern,
 						glob: params.glob,
 						ignoreCase: params.ignoreCase,
@@ -1578,6 +1639,31 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 						const result = await runMirrorGrep({
 							mapper,
 							unmirroredRawRoots: rawRoots,
+							...(excludePaths.length > 0 ? { excludePaths } : {}),
+							pattern: params.pattern,
+							glob: params.glob,
+							ignoreCase: params.ignoreCase,
+							literal: params.literal,
+							context: params.context,
+							limit: params.limit,
+							ledger: options.ledger,
+							rgPath: options.rgPath,
+							signal,
+						});
+						return {
+							content: [{ type: "text", text: result.output }],
+							details: result.details,
+						};
+					}
+				}
+				if (excludePaths.length > 0) {
+					const requestedAbs =
+						params.path !== undefined && params.path.trim().length > 0 ? resolveUserPath(params.path, cwd) : cwd;
+					if (isDirectoryPath(requestedAbs)) {
+						const result = await runMirrorGrep({
+							mapper,
+							unmirroredRawRoots: [requestedAbs],
+							excludePaths,
 							pattern: params.pattern,
 							glob: params.glob,
 							ignoreCase: params.ignoreCase,
@@ -1621,6 +1707,10 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 				}
 				const cwd = ctx?.cwd || options.workspaceRoot;
 				const abs = resolveUserPath(params.path, cwd);
+				const { excludePaths, isExcluded } = currentExclusionPolicy();
+				if (excludePaths.length > 0 && isPathOrMirrorExcluded(abs, isExcluded)) {
+					return textResult(excludedAccessMessage("read", abs));
+				}
 				let mapping = mapper.toMirrorFile(abs);
 				let ephemeralJit:
 					| {

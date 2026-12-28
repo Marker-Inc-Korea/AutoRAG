@@ -4,6 +4,11 @@ import { type Dirent, existsSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from "node:os";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
+import {
+	createCanonicalDirectoryExclusionMatcher,
+	createCanonicalPathExclusionMatcher,
+	isGlobExclusion,
+} from "../filesystem/path-exclusions.ts";
 
 export interface RawGrepHit {
 	readonly sourcePath: string;
@@ -33,6 +38,7 @@ export interface UnmirroredRawGrepOptions {
 	readonly contextValue: number;
 	readonly effectiveLimit: number;
 	readonly maxPerFile: number;
+	readonly excludePaths?: readonly string[];
 	readonly rgPath?: string;
 	readonly signal?: AbortSignal;
 }
@@ -145,7 +151,11 @@ export function globTargetsOnlyBinaryDocuments(glob: string | undefined): boolea
 	return SKIP_RAW_BINARY_EXTENSIONS.has(extMatch[1].toLowerCase());
 }
 
-function buildTempIgnoreFileContent(mirroredRelPosix: readonly string[]): string {
+function buildTempIgnoreFileContent(
+	sourceRoot: string,
+	mirroredRelPosix: readonly string[],
+	excludePaths: readonly string[],
+): string {
 	const lines: string[] = [];
 	for (const dir of SKIP_RAW_DIR_NAMES) {
 		lines.push(`${dir}/`);
@@ -156,6 +166,15 @@ function buildTempIgnoreFileContent(mirroredRelPosix: readonly string[]): string
 	}
 	for (const rel of mirroredRelPosix) {
 		if (rel.length > 0) lines.push(escapeGitignoreLine(rel));
+	}
+	const resolvedRoot = resolve(sourceRoot);
+	for (const entry of excludePaths) {
+		if (isGlobExclusion(entry)) continue;
+		const rel = relative(resolvedRoot, resolve(entry));
+		if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) continue;
+		const relPosix = rel.split(sep).join("/");
+		lines.push(escapeGitignoreLine(relPosix));
+		lines.push(`${escapeGitignoreLine(relPosix)}/`);
 	}
 	return `${lines.join("\n")}\n`;
 }
@@ -202,6 +221,8 @@ function compileRawGlob(glob: string): (relPosix: string, fileName: string) => b
 function runJsRawRootGrep(options: {
 	readonly sourceRoot: string;
 	readonly mirroredAbsolutePaths: ReadonlySet<string>;
+	readonly isExcludedDir: (dirPath: string) => boolean;
+	readonly isExcludedFile: (filePath: string) => boolean;
 	readonly pattern: string;
 	readonly glob?: string;
 	readonly ignoreCase?: boolean;
@@ -219,6 +240,7 @@ function runJsRawRootGrep(options: {
 	const files: string[] = [];
 	const walk = (dir: string): void => {
 		if (options.signal?.aborted) throw new Error("Operation aborted");
+		if (options.isExcludedDir(dir)) return;
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(dir, { withFileTypes: true });
@@ -229,11 +251,21 @@ function runJsRawRootGrep(options: {
 		for (const entry of entries) {
 			if (entry.isDirectory()) {
 				if (SKIP_RAW_DIR_NAMES.has(entry.name)) continue;
-				walk(join(dir, entry.name));
+				const childDir = join(dir, entry.name);
+				if (options.isExcludedDir(childDir)) continue;
+				walk(childDir);
 				continue;
 			}
-			if (!entry.isFile()) continue;
+			if (!entry.isFile() && !entry.isSymbolicLink()) continue;
 			const full = resolve(dir, entry.name);
+			if (options.isExcludedFile(full)) continue;
+			if (entry.isSymbolicLink()) {
+				try {
+					if (!statSync(full).isFile()) continue;
+				} catch {
+					continue;
+				}
+			}
 			if (options.mirroredAbsolutePaths.has(full)) continue;
 			if (SKIP_RAW_BINARY_EXTENSIONS.has(extname(entry.name).toLowerCase())) continue;
 			if (globMatcher !== undefined) {
@@ -312,6 +344,8 @@ async function runRgRawRootGrep(options: {
 	readonly sourceRoot: string;
 	readonly mirroredRelPosix: readonly string[];
 	readonly mirroredAbsolutePaths: ReadonlySet<string>;
+	readonly excludePaths: readonly string[];
+	readonly isExcludedFile: (filePath: string) => boolean;
 	readonly pattern: string;
 	readonly glob?: string;
 	readonly ignoreCase?: boolean;
@@ -322,7 +356,11 @@ async function runRgRawRootGrep(options: {
 	readonly signal?: AbortSignal;
 }): Promise<UnmirroredRawGrepResult> {
 	const ignoreFilePath = join(tmpdir(), `autorag-grep-skip-${process.pid}-${randomUUID()}.ignore`);
-	writeFileSync(ignoreFilePath, buildTempIgnoreFileContent(options.mirroredRelPosix), "utf8");
+	writeFileSync(
+		ignoreFilePath,
+		buildTempIgnoreFileContent(options.sourceRoot, options.mirroredRelPosix, options.excludePaths),
+		"utf8",
+	);
 	try {
 		return await new Promise<UnmirroredRawGrepResult>((resolvePromise, rejectPromise) => {
 			const args: string[] = [
@@ -407,6 +445,7 @@ async function runRgRawRootGrep(options: {
 				if (!rawPath || typeof lineNumber !== "number") return;
 				const sourcePath = isAbsolute(rawPath) ? resolve(rawPath) : resolve(options.sourceRoot, rawPath);
 				if (options.mirroredAbsolutePaths.has(sourcePath)) return;
+				if (options.isExcludedFile(sourcePath)) return;
 				const lineText = decodeRgText(event.data?.lines).replace(/\r?\n?$/u, "");
 
 				if (!limitHit) {
@@ -466,9 +505,14 @@ export async function runUnmirroredRawGrep(options: UnmirroredRawGrepOptions): P
 	let anyLimitReached = false;
 	let anyPerFileCapped = false;
 
+	const excludePaths = options.excludePaths ?? [];
+	const isExcludedDir = createCanonicalDirectoryExclusionMatcher(excludePaths);
+	const isExcludedFile = createCanonicalPathExclusionMatcher(excludePaths);
+
 	for (const sourceRoot of options.sourceRoots) {
 		if (options.signal?.aborted) throw new Error("Operation aborted");
 		if (!existsSync(sourceRoot)) continue;
+		if (isExcludedDir(sourceRoot)) continue;
 		if (await options.isUnderCloudRoot(sourceRoot)) continue;
 		const remainingLimit = options.effectiveLimit - totalMatches;
 		if (remainingLimit <= 0) {
@@ -481,6 +525,8 @@ export async function runUnmirroredRawGrep(options: UnmirroredRawGrepOptions): P
 				? runJsRawRootGrep({
 						sourceRoot,
 						mirroredAbsolutePaths: absolutePaths,
+						isExcludedDir,
+						isExcludedFile,
 						pattern: options.pattern,
 						glob: options.glob,
 						ignoreCase: options.ignoreCase,
@@ -495,6 +541,8 @@ export async function runUnmirroredRawGrep(options: UnmirroredRawGrepOptions): P
 						sourceRoot,
 						mirroredRelPosix: relativePosixPaths,
 						mirroredAbsolutePaths: absolutePaths,
+						excludePaths,
+						isExcludedFile,
 						pattern: options.pattern,
 						glob: options.glob,
 						ignoreCase: options.ignoreCase,
