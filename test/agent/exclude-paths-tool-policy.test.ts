@@ -503,6 +503,23 @@ describe("AutoRAGAgent Finder discovery vs content citation policy", () => {
 		});
 		expect(strictAgent.getSystemPrompt()).toContain("Respect excluded paths");
 		expect(strictAgent.getSystemPrompt()).toContain("NEVER try to bypass");
+		expect(strictAgent.getSystemPrompt()).toContain("manage_indexing");
+		expect(strictAgent.getSystemPrompt()).toContain("privacy.allowExcludedToolAccess");
+
+		const dazziAgent = new AutoRAGAgent({
+			searchPaths: [root],
+			workspacePath: ws,
+			excludePaths: [secretDir],
+			hostContext: { surface: "dazzi", appName: "Dazzi" },
+			lightfind: false,
+			dupey: false,
+			filee: false,
+			webSearch: false,
+			imageGeneration: false,
+		});
+		expect(dazziAgent.getSystemPrompt()).toContain("Settings → Indexing");
+		expect(dazziAgent.getSystemPrompt()).toContain("Settings → Privacy");
+		expect(dazziAgent.getSystemPrompt()).toContain("Finder list");
 
 		const openAgent = new AutoRAGAgent({
 			searchPaths: [root],
