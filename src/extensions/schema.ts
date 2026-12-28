@@ -52,6 +52,7 @@ const VALID_DS_CAPABILITIES = new Set<DatasourceExtensionCapability>([
 	"grep",
 	"searchFilters",
 	"search",
+	"options",
 ]);
 const VALID_FILTER_MATCH_MODES = new Set<DatasourceFilterMatchMode>(["exact", "contains", "prefix"]);
 const VALID_WATCH_EVENTS = new Set<WatchEventType>(["create", "update", "delete"]);
@@ -214,6 +215,11 @@ function parseConfigSchema(raw: unknown, context: string): ExtensionConfigSchema
 				: {}),
 			...(typeof propRaw.minimum === "number" ? { minimum: propRaw.minimum } : {}),
 			...(typeof propRaw.maximum === "number" ? { maximum: propRaw.maximum } : {}),
+			...(typeof propRaw.dynamicOptions === "boolean" ? { dynamicOptions: propRaw.dynamicOptions } : {}),
+			...(Array.isArray(propRaw.dependsOn) &&
+			propRaw.dependsOn.every((dep) => typeof dep === "string" && dep.trim().length > 0)
+				? { dependsOn: propRaw.dependsOn.map((dep) => (dep as string).trim()) }
+				: {}),
 		};
 	}
 	const required = optionalStringArray(raw, "required", context);

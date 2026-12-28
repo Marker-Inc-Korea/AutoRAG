@@ -31,6 +31,8 @@ export interface ConfigSchemaProperty {
 	readonly items?: { readonly type: "string" | "number" | "integer" };
 	readonly minimum?: number;
 	readonly maximum?: number;
+	readonly dynamicOptions?: boolean;
+	readonly dependsOn?: readonly string[];
 }
 
 export interface ExtensionConfigSchema {
@@ -39,7 +41,14 @@ export interface ExtensionConfigSchema {
 	readonly required?: readonly string[];
 }
 
-export type DatasourceExtensionCapability = "fetch" | "healthcheck" | "preview" | "grep" | "searchFilters" | "search";
+export type DatasourceExtensionCapability =
+	| "fetch"
+	| "healthcheck"
+	| "preview"
+	| "grep"
+	| "searchFilters"
+	| "search"
+	| "options";
 
 export interface DatasourceChunkingSpec {
 	readonly mode?: "auto" | "prechunked";

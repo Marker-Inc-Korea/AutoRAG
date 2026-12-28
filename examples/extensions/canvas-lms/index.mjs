@@ -298,6 +298,42 @@ async function handlePreview(config, params) {
 	});
 }
 
+async function handleOptions(config, params) {
+	const field = typeof params?.field === "string" ? params.field.trim() : "";
+	if (field !== "courseIds") {
+		writeResponse({ ok: false, reason: "invalid-data", message: `Unsupported options field: ${field}` });
+		return;
+	}
+	const origin = resolveOrigin(config.baseUrl);
+	if (origin === null) {
+		writeResponse({ ok: false, reason: "not-configured", message: "Set config.baseUrl to your Canvas LMS URL first." });
+		return;
+	}
+	const token = resolveToken();
+	if (token.length === 0) {
+		writeResponse({ ok: false, reason: "auth", message: "Save CANVAS_API_TOKEN first." });
+		return;
+	}
+	const res = await canvasGet(origin, token, "/api/v1/courses?enrollment_state=active&per_page=100");
+	if (!res.ok) {
+		writeResponse({ ok: false, reason: res.reason, message: res.message });
+		return;
+	}
+	const courses = Array.isArray(res.data) ? res.data : [];
+	writeResponse({
+		ok: true,
+		options: courses
+			.filter((course) => course && course.id !== undefined && course.id !== null)
+			.map((course) => ({
+				value: String(course.id),
+				label: String(course.name ?? `Course ${course.id}`),
+				...(typeof course.course_code === "string" && course.course_code.trim().length > 0
+					? { description: course.course_code.trim() }
+					: {}),
+			})),
+	});
+}
+
 try {
 	const req = readRequest();
 	const config = req.config && typeof req.config === "object" ? req.config : {};
@@ -305,6 +341,7 @@ try {
 	else if (req.op === "fetch") await handleFetch(config);
 	else if (req.op === "searchFilters") await handleSearchFilters(config);
 	else if (req.op === "preview") await handlePreview(config, req.params);
+	else if (req.op === "options") await handleOptions(config, req.params);
 	else writeResponse({ ok: false, reason: "invalid-data", message: `Unsupported op: ${String(req.op)}` });
 } catch (error) {
 	writeResponse({ ok: false, reason: "api-error", message: error instanceof Error ? error.message : String(error) });

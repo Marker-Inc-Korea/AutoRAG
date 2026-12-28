@@ -39,7 +39,9 @@
         "type": "array",
         "title": "Course IDs (optional)",
         "description": "Restrict indexing to specific numeric course IDs; leave empty for all active courses.",
-        "items": { "type": "string" }
+        "items": { "type": "string" },
+        "dynamicOptions": true,
+        "dependsOn": ["baseUrl", "CANVAS_API_TOKEN"]
       },
       "includeAnnouncements": {
         "type": "boolean",
@@ -62,7 +64,7 @@
       "mode": "poll",
       "intervalMs": 900000
     },
-    "capabilities": ["fetch", "healthcheck", "preview", "searchFilters"],
+    "capabilities": ["fetch", "healthcheck", "preview", "searchFilters", "options"],
     "contentType": "text/markdown",
     "tags": ["canvas", "lms", "assignments", "courses"],
     "semantic": true,
