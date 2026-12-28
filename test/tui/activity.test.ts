@@ -213,6 +213,30 @@ describe("installActivity", () => {
 		expect(ui.text()).toContain("둘째 질문");
 	});
 
+	it("shows what the model is thinking until it writes or calls a tool", () => {
+		const ui = install();
+		const update = (assistantMessageEvent: object) => ui.emit("message_update", { assistantMessageEvent });
+		ui.emit("session_start");
+		ui.progress.begin("q");
+		ui.emit("tool_execution_start", { toolName: "read", args: { i: "계약서 확인" } });
+		update({ type: "thinking_start" });
+		expect(ui.text()).toContain("Thinking");
+		update({ type: "thinking_delta", delta: "OLD ".repeat(200) });
+		update({ type: "thinking_delta", delta: "두 계약서의\n\u001b[31m납기일이 다르다" });
+		expect(ui.text()).toContain("납기일이 다르다");
+		expect(ui.text()).not.toContain("계약서 확인");
+		const rows = ui.text().split("\n");
+		expect(rows.length).toBeLessThanOrEqual(8);
+		for (const row of rows) expect(visibleWidth(row)).toBeLessThanOrEqual(60);
+		for (const type of ["text_delta", "toolcall_start"]) {
+			update({ type: "thinking_delta", delta: "새 생각" });
+			expect(ui.text()).toContain("새 생각");
+			update({ type, delta: "답" });
+			expect(ui.text()).not.toContain("새 생각");
+			expect(ui.text()).not.toContain("Thinking");
+		}
+	});
+
 	it("shows the newest intent and the datasource title", () => {
 		const ui = install();
 		ui.emit("session_start");

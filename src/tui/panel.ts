@@ -1,6 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Component, KeybindingsManager, TUI } from "@earendil-works/pi-tui";
 import { FRAME_MAX_WIDTH, FRAME_MIN_WIDTH, frame, GLYPH, type Paint } from "./style.ts";
+import { typedText } from "./typing.ts";
 
 const RESERVED_ROWS = 6;
 const FRAME_ROWS = 4;
@@ -27,6 +28,7 @@ interface PanelOptions {
 	readonly view: (bodyWidth: number) => PanelView;
 	readonly keys: PanelKeys;
 	readonly close: () => void;
+	readonly type: (text: string) => void;
 }
 
 class Panel implements Component {
@@ -79,7 +81,14 @@ class Panel implements Component {
 		else if (keybindings.matches(data, "tui.editor.cursorLeft")) this.route(keys.left);
 		else if (keybindings.matches(data, "tui.editor.cursorRight")) this.route(keys.right);
 		else if (keybindings.matches(data, "tui.select.confirm")) keys.enter?.();
-		else return;
+		else {
+			const text = typedText(data);
+			if (text !== undefined) {
+				close();
+				this.options.type(text);
+			}
+			return;
+		}
 		tui.requestRender();
 	}
 
@@ -104,6 +113,14 @@ export function showPanel(
 ): Promise<void> {
 	return ctx.ui.custom<void>((tui, paint, keybindings, done) => {
 		onOpen?.(() => tui.requestRender());
-		return new Panel({ tui, paint, keybindings, view, keys, close: () => done() });
+		return new Panel({
+			tui,
+			paint,
+			keybindings,
+			view,
+			keys,
+			close: () => done(),
+			type: (text) => ctx.ui.pasteToEditor(text),
+		});
 	});
 }

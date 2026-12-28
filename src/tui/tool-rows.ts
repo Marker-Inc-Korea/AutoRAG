@@ -172,6 +172,24 @@ const SEARCH = (verb: string, ...keys: readonly string[]): ToolView => ({
 	summary: resultSummary,
 });
 
+const TASK = (verb: string, target?: ToolView["target"]): ToolView => ({
+	verb,
+	...(target === undefined ? {} : { target }),
+	summary: ({ text }) => linesSummary(text),
+});
+
+function filesTarget(paths: unknown, deps: ToolRowDeps): string | undefined {
+	const [first, ...rest] = strings(paths);
+	if (first === undefined) return undefined;
+	return displayPath(first, deps) + (rest.length === 0 ? "" : ` +${rest.length}`);
+}
+
+function conversionTarget(args: Args, deps: ToolRowDeps): string | undefined {
+	const files = filesTarget(args.inputs, deps);
+	const to = str(args.to);
+	return files === undefined || to === undefined ? files : `${files} → ${oneLine(to)}`;
+}
+
 const VIEWS: ReadonlyMap<string, ToolView> = new Map([
 	["search_all_documents", SEARCH("Search all documents", "query")],
 	["semantic_search_local_docs", SEARCH("Search documents", "query")],
@@ -202,6 +220,21 @@ const VIEWS: ReadonlyMap<string, ToolView> = new Map([
 	["edit", { verb: "Edit", target: pathTarget, summary: editSummary }],
 	["write", { verb: "Write", target: pathTarget, summary: ({ args }) => linesSummary(str(args.content) ?? "") }],
 	["inspect_runtime_state", { verb: "Check AutoRAG", summary: () => "Done" }],
+	["inspect_document_versions", TASK("Compare versions", pathTarget)],
+	["scan_duplicate_documents", TASK("Find duplicates", pathTarget)],
+	["workspace_tree", TASK("List folders", pathTarget)],
+	["convert_files", TASK("Convert", conversionTarget)],
+	["list_file_conversions", TASK("List file conversions")],
+	["generate_image", TASK("Draw", quoted("prompt"))],
+	["read_past_chat", TASK("Read past chat")],
+	["finder_tags_list", TASK("List tags")],
+	["finder_tags_search", TASK("Search tags")],
+	["finder_tags_assign", TASK("Tag", (args, deps) => filesTarget(args.paths, deps))],
+	["subagent", TASK("Ask a helper", quoted("task"))],
+	["manage_automations", TASK("Manage automations")],
+	["manage_ltr", TASK("Manage ranking")],
+	["manage_wombat", TASK("Manage coding sessions")],
+	["load_datasource_skill", TASK("Read instructions", quoted("name"))],
 	["manage_indexing", { verb: "Manage indexed folders", summary: indexingSummary }],
 ]);
 

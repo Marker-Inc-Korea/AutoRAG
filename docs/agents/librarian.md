@@ -86,6 +86,10 @@ Colors follow the light or dark background of the terminal. In `/settings`, `dar
 yellow themes and `system` uses the terminal's own palette; a theme saved for Pi keeps working. The logo stays
 yellow in every theme.
 
+While a search runs, the row above the prompt says what AutoRAG is doing, with the model's latest thoughts under it.
+Typing in a panel or menu you opened closes it and continues in the prompt. A permission question stays open and takes
+only a picked answer.
+
 The footer shows the route mode, access, index state, `embeddings off` when nothing can embed, the
 model, and context use. In a narrow terminal it keeps problems and drops the rest.
 

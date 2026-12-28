@@ -3,12 +3,13 @@ import { getKeybindings, isKeyRelease, visibleWidth } from "@earendil-works/pi-t
 import { INTENT_FIELD, normalizeIntent } from "../agent/intent-tracing.ts";
 import type { SearchProgressSnapshot, SearchProgressStep } from "../agent/search-progress.ts";
 import type { TerminalHost } from "./contract.ts";
-import { clip, formatDuration, GLYPH, oneLine, type Paint, spinnerFrame } from "./style.ts";
+import { clip, formatDuration, GLYPH, oneLine, type Paint, plainLines, spinnerFrame, wrap } from "./style.ts";
 import { originalUserText, renderQuestion } from "./user-text.ts";
 
 export interface ActivityModel {
 	readonly snapshot: SearchProgressSnapshot;
 	readonly intent?: string;
+	readonly thinking?: string;
 	readonly pendingQuestion?: string;
 	readonly queued: readonly string[];
 	readonly now: number;
@@ -19,6 +20,8 @@ const FRAME_MS = 80;
 const DATASOURCE_PREFIX = "datasource:";
 const SHOWN_QUEUE = 3;
 const HINT_MIN_TEXT = 12;
+const THINKING_ROWS = 3;
+const THINKING_KEPT = 1_000;
 
 const PLANNING = "Chose where to look";
 const DOCUMENTS = "Documents";
@@ -52,7 +55,8 @@ export function stepLabel(id: string, fallback: string): string | undefined {
 	return LABELS.get(id) ?? fallback.replace(/^Datasource /u, "");
 }
 
-function liveText({ intent, snapshot }: ActivityModel): string {
+function liveText({ intent, snapshot, thinking }: ActivityModel): string {
+	if (thinking !== undefined) return "Thinking";
 	if (intent !== undefined) return oneLine(intent);
 	const step = snapshot.steps.filter((entry) => entry.status === "running").at(-1);
 	if (step === undefined) return "Working";
@@ -106,6 +110,16 @@ function trailRow(steps: readonly SearchProgressStep[], width: number, paint: Pa
 	return entries.length === 0 ? [] : [clip(indent + entries.join("  "), width)];
 }
 
+function thinkingRows(thinking: string | undefined, width: number, paint: Paint): string[] {
+	const text = oneLine(plainLines(thinking ?? ""));
+	if (text === "") return [];
+	const lead = `   ${GLYPH.branch} `;
+	const indent = " ".repeat(visibleWidth(lead));
+	return wrap(text, width - visibleWidth(lead))
+		.slice(-THINKING_ROWS)
+		.map((row, index) => paint.fg("dim", clip((index === 0 ? lead : indent) + row, width)));
+}
+
 function queueRows(queued: readonly string[], width: number, paint: Paint): string[] {
 	const rows = queued.slice(0, SHOWN_QUEUE).map((question) => `${GLYPH.next} next: ${oneLine(question)}`);
 	if (queued.length > SHOWN_QUEUE) rows.push(`${GLYPH.next} +${queued.length - SHOWN_QUEUE}`);
@@ -118,6 +132,7 @@ export function renderActivity(model: ActivityModel, width: number, paint: Paint
 	return [
 		...(question === "" ? [] : [...renderQuestion(question, width, paint), ""]),
 		liveRow(model, width, paint),
+		...thinkingRows(model.thinking, width, paint),
 		...trailRow(model.snapshot.steps, width, paint),
 		...queueRows(model.queued, width, paint),
 	];
@@ -159,6 +174,7 @@ function withTitles(snapshot: SearchProgressSnapshot, title: (id: string) => str
 export function installActivity(pi: ExtensionAPI, host: TerminalHost, options: ActivityOptions = {}): void {
 	let release: (() => void) | undefined;
 	let intent: string | undefined;
+	let thinking: string | undefined;
 	let delivered = false;
 
 	const title = (id: string): string =>
@@ -169,6 +185,7 @@ export function installActivity(pi: ExtensionAPI, host: TerminalHost, options: A
 		return {
 			snapshot: withTitles(snapshot, title),
 			...(intent === undefined ? {} : { intent }),
+			...(thinking === undefined ? {} : { thinking }),
 			...(delivered ? {} : { pendingQuestion: snapshot.query }),
 			queued: host.queuedQuestions(),
 			now: Date.now(),
@@ -210,6 +227,7 @@ export function installActivity(pi: ExtensionAPI, host: TerminalHost, options: A
 			shownSince = snapshot.startedAt;
 			shownQuery = snapshot.query;
 			intent = undefined;
+			thinking = undefined;
 			delivered = false;
 			if (!visible) show();
 		};
@@ -241,6 +259,14 @@ export function installActivity(pi: ExtensionAPI, host: TerminalHost, options: A
 	});
 	pi.on("tool_execution_start", (event) => {
 		intent = intentOf(event.args) ?? intent;
+	});
+	pi.on("message_update", ({ assistantMessageEvent: update }) => {
+		if (update.type === "thinking_start") thinking = "";
+		else if (update.type === "thinking_delta") thinking = ((thinking ?? "") + update.delta).slice(-THINKING_KEPT);
+		else if (update.type !== "thinking_end") thinking = undefined;
+	});
+	pi.on("message_end", () => {
+		thinking = undefined;
 	});
 	pi.on("message_start", (event) => {
 		if (event.message.role === "assistant") delivered = true;

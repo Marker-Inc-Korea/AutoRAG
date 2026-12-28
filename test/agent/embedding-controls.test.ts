@@ -372,6 +372,7 @@ describe("createEmbeddingControls", () => {
 				},
 			});
 			await harness.run("");
+			await vi.waitFor(() => expect(harness.notes.at(-1)?.message).toContain("Started"), { timeout: 30_000 });
 			expect(await probeInlDaemon({ home })).toBeDefined();
 			await harness.run("");
 			expect(asked).toHaveLength(3);
@@ -391,12 +392,33 @@ describe("createEmbeddingControls", () => {
 				selectWith: () => async (_title, options) => options[confirm ? 1 : 0],
 			});
 			await harness.run("on");
+			await vi.waitFor(() => expect(harness.notes.at(-1)?.message).toContain("Started"), { timeout: 30_000 });
 			await harness.press();
 			await harness.run("off");
 			expect(await probeInlDaemon({ home })).toBeDefined();
 			confirm = true;
 			await harness.run("off");
 			expect(await probeInlDaemon({ home })).toBeUndefined();
+		}, 60_000);
+
+		it("does not hold up the next question while the daemon starts", async () => {
+			let ready: (path: string) => void = () => undefined;
+			const harness = install(localEmbedder(), {
+				remote: false,
+				resolveMinSyncBinary: () =>
+					new Promise<string>((resolve) => {
+						ready = resolve;
+					}),
+				terminal: true,
+				selectWith: () => async (_title, options) => options[0],
+			});
+			await harness.run("");
+			expect(harness.notes.at(-1)?.message).toContain("keep asking");
+			await harness.run("on");
+			expect(harness.notes.at(-1)?.message).toContain("already being started");
+			ready(writeFakeInlExecutable(bin, home, { dimension: 4 }));
+			await vi.waitFor(() => expect(harness.notes.at(-1)?.message).toContain("Started"), { timeout: 30_000 });
+			expect(await probeInlDaemon({ home })).toBeDefined();
 		}, 60_000);
 
 		it("ignores the key while keys are inactive", async () => {

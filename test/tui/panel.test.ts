@@ -20,6 +20,22 @@ describe("showPanel", () => {
 		expect(panels[0]?.closed).toBe(true);
 	});
 
+	it("closes on typed text and hands it to the prompt", async () => {
+		for (const [data, text] of [
+			["납", "납"],
+			["a", "a"],
+			["\u001b[200~해지 통보\u001b[201~", "해지 통보"],
+		] as const) {
+			const { ctx, panels, typed } = createPanelContext();
+			const shown = showPanel(ctx, () => ({ title: "t", body: ["a"] }));
+			panels[0]?.press(KEY.down, " ");
+			expect(panels[0]?.closed).toBe(false);
+			panels[0]?.press(data);
+			await shown;
+			expect(typed).toEqual([text]);
+		}
+	});
+
 	it("leaves six terminal rows free and scrolls to both ends", () => {
 		const { ctx, panels } = createPanelContext({ rows: 20 });
 		void showPanel(ctx, () => ({ title: "t", body: lines(30), hint: "h" }));

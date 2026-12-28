@@ -11,6 +11,7 @@ import type { PermissionController } from "../agent/permission-gate.ts";
 import { SEND_APPROVAL_HEADING } from "../messaging/approvers.ts";
 import type { SelectDialog } from "./contract.ts";
 import { FRAME_MAX_WIDTH, FRAME_MIN_WIDTH, frame, GLYPH, oneLine, type Paint, wrap } from "./style.ts";
+import { typedText } from "./typing.ts";
 
 export interface SingleRow {
 	readonly row: string;
@@ -23,6 +24,7 @@ export interface DialogOptions {
 	readonly tone?: "accent" | "warning";
 	readonly initial?: number;
 	readonly cancelHint?: string;
+	readonly leaveOnTyping?: boolean;
 }
 
 const ROWS_OUTSIDE = 6;
@@ -55,6 +57,7 @@ function scrollStart(current: number, first: number, last: number, size: number,
 class DialogComponent implements Component {
 	readonly capturesViewportInput = true;
 	private selected: number;
+	private typedOver = false;
 	private bodyTop = 0;
 	private bodyRows = 1;
 	private bodyTotal = 0;
@@ -64,6 +67,7 @@ class DialogComponent implements Component {
 	private readonly keys: KeybindingsManager;
 	private readonly options: DialogOptions;
 	private readonly done: (choice: string | undefined) => void;
+	private readonly type: (text: string) => void;
 
 	constructor(
 		tui: TUI,
@@ -71,12 +75,14 @@ class DialogComponent implements Component {
 		keys: KeybindingsManager,
 		options: DialogOptions,
 		done: (choice: string | undefined) => void,
+		type: (text: string) => void,
 	) {
 		this.tui = tui;
 		this.paint = paint;
 		this.keys = keys;
 		this.options = options;
 		this.done = done;
+		this.type = type;
 		this.selected = Math.max(0, Math.min(options.initial ?? 0, options.choices.length - 1));
 	}
 
@@ -89,17 +95,23 @@ class DialogComponent implements Component {
 			return;
 		}
 		if (this.keys.matches(data, "tui.select.confirm")) {
-			const choice = choices[this.selected];
+			const choice = this.typedOver ? undefined : choices[this.selected];
 			if (choice !== undefined) this.done(choice);
 			return;
 		}
+		const typing = typedText(data);
 		if (this.keys.matches(data, "tui.select.up")) this.selected = Math.max(0, this.selected - 1);
 		else if (this.keys.matches(data, "tui.select.down"))
 			this.selected = Math.min(choices.length - 1, this.selected + 1);
 		else if (this.keys.matches(data, "tui.select.pageUp")) this.scroll(-1);
 		else if (this.keys.matches(data, "tui.select.pageDown") || data === " ") this.scroll(1);
 		else if (/^[1-9]$/u.test(data) && Number(data) <= choices.length) this.selected = Number(data) - 1;
-		else return;
+		else if (typing !== undefined && this.options.leaveOnTyping === true) {
+			this.done(undefined);
+			this.type(typing);
+			return;
+		} else if (typing === undefined) return;
+		this.typedOver = typing !== undefined && !/^[1-9]$/u.test(data);
 		this.tui.requestRender();
 	}
 
@@ -122,9 +134,11 @@ class DialogComponent implements Component {
 		const visible = text.slice(this.bodyTop, this.bodyTop + this.bodyRows);
 		const scrolls = text.length > this.bodyRows;
 		const position = `${this.bodyTop + 1}-${this.bodyTop + visible.length}/${text.length}`;
-		const hint = scrolls
-			? `pgup/pgdn ${position} · ↑↓ · enter · esc ${cancelHint}`
-			: `↑↓ choose · enter confirm · esc ${cancelHint}`;
+		const hint = this.typedOver
+			? `Pick an answer with ↑↓, or press esc to ${cancelHint}`
+			: scrolls
+				? `pgup/pgdn ${position} · ↑↓ · enter · esc ${cancelHint}`
+				: `↑↓ choose · enter confirm · esc ${cancelHint}`;
 		return frame({
 			title: this.paint.bold(replaceControlCharacters(title)),
 			body: [
@@ -173,7 +187,7 @@ export function showDialog(ctx: ExtensionContext, options: DialogOptions): Promi
 			(tui, theme, keybindings, done) => {
 				abort = () => done(undefined);
 				signal?.addEventListener("abort", abort, { once: true });
-				return new DialogComponent(tui, theme, keybindings, options, done);
+				return new DialogComponent(tui, theme, keybindings, options, done, (text) => ctx.ui.pasteToEditor(text));
 			},
 			{ blocked: { kind: options.tone === "warning" ? "permission" : "question", message: options.title } },
 		)
@@ -188,13 +202,14 @@ function splitHeading(title: string): { title: string; body: string[] } {
 }
 
 export function createSelectDialog(ctx: () => ExtensionContext | undefined): SelectDialog {
-	return async (title, options) => {
+	return async (title, options, { leaveOnTyping = false } = {}) => {
 		const current = ctx();
 		if (current === undefined) return undefined;
 		const sending = title.startsWith(SEND_APPROVAL_HEADING);
 		return showDialog(current, {
 			...splitHeading(title),
 			choices: options,
+			leaveOnTyping,
 			...(sending ? { tone: "warning", cancelHint: "deny" } : {}),
 		});
 	};

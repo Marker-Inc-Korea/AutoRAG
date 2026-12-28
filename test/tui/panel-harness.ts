@@ -30,6 +30,7 @@ export interface OpenPanel {
 export function createPanelContext(size: { rows: number } = { rows: 40 }) {
 	const panels: OpenPanel[] = [];
 	const notices: { message: string; type?: string }[] = [];
+	const typed: string[] = [];
 	const counts = { newSession: 0, shutdown: 0, renders: 0 };
 	const ctx = {
 		mode: "tui",
@@ -37,6 +38,7 @@ export function createPanelContext(size: { rows: number } = { rows: 40 }) {
 		cwd: "/work",
 		ui: {
 			theme: plain,
+			pasteToEditor: (text: string) => void typed.push(text),
 			notify: (message: string, type?: string) => {
 				notices.push({ message, type });
 			},
@@ -72,7 +74,7 @@ export function createPanelContext(size: { rows: number } = { rows: 40 }) {
 			counts.shutdown++;
 		},
 	};
-	return { ctx: ctx as unknown as ExtensionContext, panels, notices, counts, size };
+	return { ctx: ctx as unknown as ExtensionContext, panels, notices, counts, size, typed };
 }
 
 export function overflowing(rows: readonly string[], width: number): string[] {

@@ -49,6 +49,30 @@ describe("describeCall", () => {
 		expect(verbs).not.toContain(undefined);
 	});
 
+	it.each([
+		["inspect_document_versions", { path: "/home/me/work/docs/계약/a.md" }, "계약/a.md"],
+		["scan_duplicate_documents", { path: "/home/me/work/docs" }, "docs"],
+		["scan_duplicate_documents", {}, undefined],
+		["workspace_tree", { path: "/data/계약서" }, "계약서"],
+		[
+			"convert_files",
+			{ inputs: ["/home/me/work/docs/a.hwp", "/home/me/work/docs/b.hwp"], to: "pdf" },
+			"a.hwp +1 → pdf",
+		],
+		["generate_image", { prompt: "a cat" }, "“a cat”"],
+		["read_past_chat", { session: "s1" }, undefined],
+		["finder_tags_search", { tags: ["빨강"] }, undefined],
+		["finder_tags_assign", { paths: ["/home/me/work/docs/a.md"] }, "a.md"],
+		["subagent", { agent: "reviewer", task: "계약 비교" }, "“계약 비교”"],
+		["manage_automations", { action: "list" }, undefined],
+		["load_datasource_skill", { name: "kakao" }, "“kakao”"],
+	])("names %s %j in words", (name, args, target) => {
+		const row = describeCall(name, args, deps);
+		expect(row?.verb).toMatch(/^[A-Z][a-z]+( [a-z]+)*$/u);
+		expect(row?.target).toBe(target);
+		expect(describeResult(name, args, text("one\ntwo"), false, deps)?.summary).toBe("2 lines");
+	});
+
 	it("does not shorten a sibling that only shares a prefix", () => {
 		expect(describeCall("read", { path: "/home/me/work2/a.md" }, deps)?.target).toBe("/home/me/work2/a.md");
 		expect(describeCall("bash", { command: "ls /home/me/work/docs2" }, deps)?.target).toBe("ls docs2");

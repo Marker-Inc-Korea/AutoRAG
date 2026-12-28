@@ -125,7 +125,11 @@ export interface TerminalHost {
 	whenIdle(): Promise<void>;
 }
 
-export type SelectDialog = (title: string, options: readonly string[]) => Promise<string | undefined>;
+export type SelectDialog = (
+	title: string,
+	options: readonly string[],
+	behaviour?: { readonly leaveOnTyping?: boolean },
+) => Promise<string | undefined>;
 
 export interface TerminalUi {
 	readonly extensions: readonly ExtensionFactory[];

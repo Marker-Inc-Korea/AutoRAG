@@ -196,6 +196,7 @@ export function createRouteModeControls(options: RouteModeControlsOptions): Exte
 					const choice = await select(
 						`Route mode (now ${controller.mode})`,
 						modes.map((candidate) => `${candidate} - ${MODE_SUMMARY[candidate]}`),
+						{ leaveOnTyping: true },
 					);
 					mode = parseRouteMode(choice?.split(" ")[0]);
 					if (mode === undefined) return;

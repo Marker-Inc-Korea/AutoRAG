@@ -20,11 +20,13 @@ const plain = {
 function screen(rows = 30, signal?: AbortSignal) {
 	let component: Component | undefined;
 	const tokens: string[] = [];
+	const typed: string[] = [];
 	const ctx = {
 		mode: "tui",
 		hasUI: true,
 		signal,
 		ui: {
+			pasteToEditor: (text: string) => void typed.push(text),
 			custom: (factory: (...args: unknown[]) => Component) =>
 				new Promise((resolve) => {
 					component = factory(
@@ -44,6 +46,7 @@ function screen(rows = 30, signal?: AbortSignal) {
 	} as unknown as ExtensionContext;
 	return {
 		ctx,
+		typed,
 		tokens,
 		draw: (width = 60) => [...(component as Component).render(width)],
 		press: (...keys: string[]) => {
@@ -71,6 +74,26 @@ describe("showDialog", () => {
 			view.press(...keys);
 			await expect(answer).resolves.toBe(expected);
 		}
+	});
+
+	it("confirms nothing after typed text until a choice is picked, and says so", async () => {
+		const view = screen();
+		const answer = showDialog(view.ctx, options);
+		const before = view.draw().join("\n");
+		view.press("납", "기", ENTER, ENTER);
+		expect(view.draw().join("\n")).not.toBe(before);
+		expect(view.draw().join("\n")).toContain("esc");
+		expect(view.typed).toEqual([]);
+		view.press(DOWN, ENTER);
+		await expect(answer).resolves.toBe("Two");
+	});
+
+	it("closes a menu the user opened and hands typed text to the prompt", async () => {
+		const view = screen();
+		const answer = createSelectDialog(() => view.ctx)("Title", options.choices, { leaveOnTyping: true });
+		view.press("납");
+		await expect(answer).resolves.toBeUndefined();
+		expect(view.typed).toEqual(["납"]);
 	});
 
 	it("does not decide on a number alone", async () => {
