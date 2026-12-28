@@ -321,6 +321,7 @@ function spawnDupey(executable: string, args: readonly string[], options: DupeyC
 		const child = spawn(portable.command, [...portable.args], {
 			cwd: options.cwd,
 			stdio: ["ignore", "pipe", "pipe"],
+			windowsHide: true,
 		});
 		const stdoutChunks: Buffer[] = [];
 		const stderrChunks: Buffer[] = [];

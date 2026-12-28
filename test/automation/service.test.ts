@@ -10,6 +10,7 @@ import {
 	parseWindowsWhoamiSid,
 	renderLaunchdPlist,
 	renderSystemdUnit,
+	renderWindowsTaskLauncherJs,
 	renderWindowsTaskXml,
 	uninstallAutomationService,
 } from "../../src/automation/service.ts";
@@ -67,10 +68,38 @@ describe("service definition renderers", () => {
 		expect(plist).toContain("/opt/app &lt;1&gt;/dist/cli/index.js");
 		expect(plist).toContain("<key>SuccessfulExit</key>");
 
-		const xml = renderWindowsTaskXml(spec);
+		const xml = renderWindowsTaskXml({
+			...spec,
+			launcherPath: "/tmp/a&b/com.autorag.automate.js",
+		});
 		expect(xml).toContain("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>");
 		expect(xml).toContain("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>");
-		expect(xml).toContain("/opt/node &amp; co/bin/node");
+		expect(xml).toContain("<Command>wscript.exe</Command>");
+		expect(xml).toContain("<Arguments>//B //Nologo &quot;/tmp/a&amp;b/com.autorag.automate.js&quot;</Arguments>");
+		expect(xml).not.toContain("/opt/node &amp; co/bin/node");
+	});
+
+	it("renders a pure-ASCII WScript JScript launcher that hides the daemon window and preserves non-ASCII paths", () => {
+		const launcher = renderWindowsTaskLauncherJs({
+			id: "AutoRAG-Automate",
+			nodePath: "C:\\Program Files\\Dazzi\\resources\\tools\\node\\node.exe",
+			cliEntry: "C:\\Program Files\\Dazzi\\resources\\tools\\librarian\\dist\\cli\\index.js",
+			envFilePath: "C:\\Users\\이지현\\.autorag\\automations\\service.env",
+			logPath: "C:\\Users\\이지현\\.autorag\\automations\\daemon.log",
+			home: "C:\\Users\\이지현\\.autorag",
+			pathEnv: "C:\\Windows\\System32",
+		});
+		expect(/^[\x00-\x7f]+$/u.test(launcher)).toBe(true);
+		expect(launcher).toContain('new ActiveXObject("WScript.Shell")');
+		expect(launcher).toContain(", 0, true)");
+		expect(launcher).toContain("WScript.Quit(");
+		expect(launcher).toContain("\\uc774\\uc9c0\\ud604");
+		expect(launcher).not.toContain("cmd.exe");
+		expect(launcher).not.toContain("powershell");
+		const parsedCommand = JSON.parse(launcher.match(/var command = ("[^"]*(?:\\.[^"]*)*");/u)?.[1] ?? '""') as string;
+		expect(parsedCommand).toBe(
+			'"C:\\Program Files\\Dazzi\\resources\\tools\\node\\node.exe" "--env-file=C:\\Users\\이지현\\.autorag\\automations\\service.env" "C:\\Program Files\\Dazzi\\resources\\tools\\librarian\\dist\\cli\\index.js" automate daemon',
+		);
 	});
 
 	it("scopes Windows LogonTrigger and Principal to windowsUserId for non-admin registration", () => {
@@ -80,6 +109,7 @@ describe("service definition renderers", () => {
 			cliEntry: "C:\\Users\\demo\\cli.js",
 			envFilePath: "C:\\Users\\demo\\.autorag\\automations\\service.env",
 			logPath: "C:\\Users\\demo\\.autorag\\automations\\daemon.log",
+			launcherPath: "C:\\Users\\demo\\.autorag\\automations\\AutoRAG-Automate.js",
 			home: "C:\\Users\\demo\\.autorag",
 			pathEnv: "C:\\Windows\\System32",
 			windowsUserId: "S-1-5-21-12345-67890-1001",
@@ -87,6 +117,10 @@ describe("service definition renderers", () => {
 		expect(xml).toContain("<UserId>S-1-5-21-12345-67890-1001</UserId>");
 		expect(xml).toContain("<LogonType>InteractiveToken</LogonType>");
 		expect(xml).toContain("<RunLevel>LeastPrivilege</RunLevel>");
+		expect(xml).toContain("<Command>wscript.exe</Command>");
+		expect(xml).toContain(
+			"<Arguments>//B //Nologo &quot;C:\\Users\\demo\\.autorag\\automations\\AutoRAG-Automate.js&quot;</Arguments>",
+		);
 	});
 
 	it("parses the user SID from whoami /user /fo csv /nh including non-ASCII usernames", () => {
@@ -173,7 +207,7 @@ describe("installAutomationService / uninstallAutomationService / getAutomationS
 		}
 	});
 
-	it("resolves the current user SID on Windows and writes least-privilege Task XML", async () => {
+	it("resolves the current user SID on Windows and writes a hidden WScript launcher and least-privilege Task XML", async () => {
 		const calls: Array<{ cmd: string; args: readonly string[] }> = [];
 		const exec = async (cmd: string, args: readonly string[]) => {
 			calls.push({ cmd, args });
@@ -190,10 +224,77 @@ describe("installAutomationService / uninstallAutomationService / getAutomationS
 			exec,
 			waitForRunningMs: 0,
 		});
+		expect(installed.launcherPath).toBe(join(autoragHome, "automations", "AutoRAG-Automate.js"));
+		expect(existsSync(installed.launcherPath!)).toBe(true);
+		const launcher = readFileSync(installed.launcherPath!, "utf8");
+		expect(/^[\x00-\x7f]+$/u.test(launcher)).toBe(true);
+		expect(launcher).toContain('new ActiveXObject("WScript.Shell")');
+		expect(readFileSync(installed.envFilePath, "utf8")).toContain(`AUTORAG_DAEMON_LOG=${installed.logPath}`);
 		const xml = readFileSync(installed.definitionPath, "utf16le");
 		expect(xml).toContain("<UserId>S-1-5-21-111-222-1001</UserId>");
 		expect(xml).toContain("<LogonType>InteractiveToken</LogonType>");
 		expect(xml).toContain("<RunLevel>LeastPrivilege</RunLevel>");
+		expect(xml).toContain("<Command>wscript.exe</Command>");
+		expect(xml).toContain(`//B //Nologo &quot;${installed.launcherPath}&quot;`);
 		expect(calls.map((c) => `${c.cmd} ${c.args[0]}`)).toEqual(["whoami /user", "schtasks /Create", "schtasks /Run"]);
+
+		const lockDir = join(autoragHome, "automations", "daemon.lock");
+		mkdirSync(lockDir, { recursive: true });
+		writeFileSync(
+			join(lockDir, "owner-live.json"),
+			JSON.stringify({ token: "t1", pid: 424242, createdAt: Date.now() }),
+		);
+		calls.length = 0;
+
+		await uninstallAutomationService({
+			platform: "win32",
+			home: autoragHome,
+			env: { USERPROFILE: userHome, PATH: "C:\\Windows\\System32" },
+			exec,
+		});
+		expect(existsSync(installed.definitionPath)).toBe(false);
+		expect(existsSync(installed.envFilePath)).toBe(false);
+		expect(existsSync(installed.launcherPath!)).toBe(false);
+		expect(calls.map((c) => `${c.cmd} ${c.args.join(" ")}`)).toEqual([
+			"schtasks /End /TN AutoRAG-Automate",
+			"schtasks /Delete /TN AutoRAG-Automate /F",
+			"taskkill /PID 424242 /T /F",
+		]);
+	});
+
+	it("stops a previously installed Windows task and daemon process when reinstalling", async () => {
+		const calls: Array<{ cmd: string; args: readonly string[] }> = [];
+		const exec = async (cmd: string, args: readonly string[]) => {
+			calls.push({ cmd, args });
+			if (cmd === "whoami") {
+				return { code: 0, stdout: '"DESKTOP\\hana","S-1-5-21-111-222-1001"\r\n', stderr: "" };
+			}
+			return { code: 0, stdout: "", stderr: "" };
+		};
+		const env = { USERPROFILE: userHome, PATH: "C:\\Windows\\System32" };
+		const automationsDir = join(autoragHome, "automations");
+		const lockDir = join(automationsDir, "daemon.lock");
+		mkdirSync(lockDir, { recursive: true });
+		writeFileSync(join(automationsDir, "AutoRAG-Automate.xml"), "<Task/>", "utf16le");
+		writeFileSync(
+			join(lockDir, "owner-old.json"),
+			JSON.stringify({ token: "old", pid: 919191, createdAt: Date.now() }),
+		);
+
+		await installAutomationService({
+			platform: "win32",
+			home: autoragHome,
+			env,
+			selfCommand: ["C:\\Program Files\\nodejs\\node.exe", "C:\\app\\cli.js"],
+			exec,
+			waitForRunningMs: 0,
+		});
+		expect(calls.map((c) => `${c.cmd} ${c.args[0]}`)).toEqual([
+			"whoami /user",
+			"schtasks /End",
+			"taskkill /PID",
+			"schtasks /Create",
+			"schtasks /Run",
+		]);
 	});
 });

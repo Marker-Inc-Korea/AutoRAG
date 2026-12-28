@@ -34,6 +34,7 @@ function runPythonTrain(
 				timeout: timeoutMs,
 				maxBuffer: 16 * 1024 * 1024,
 				signal,
+				windowsHide: true,
 			},
 			(error, stdout, stderr) => {
 				if (error !== null) {

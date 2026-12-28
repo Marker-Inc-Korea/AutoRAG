@@ -351,6 +351,7 @@ async function runRgRawRootGrep(options: {
 			const child = spawn(options.rgPath, args, {
 				cwd: options.sourceRoot,
 				stdio: ["ignore", "pipe", "pipe"],
+				windowsHide: true,
 			});
 			const rl = createInterface({ input: child.stdout });
 			let stderr = "";

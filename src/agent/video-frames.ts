@@ -85,7 +85,7 @@ function run(command: string, args: readonly string[], signal?: AbortSignal): Pr
 		execFile(
 			command,
 			[...args],
-			{ encoding: "buffer", maxBuffer: 64 * 1024 * 1024, timeout: FFMPEG_TIMEOUT_MS, signal },
+			{ encoding: "buffer", maxBuffer: 64 * 1024 * 1024, timeout: FFMPEG_TIMEOUT_MS, signal, windowsHide: true },
 			(error, stdout) => {
 				if (error !== null) reject(error);
 				else resolve(stdout);
@@ -99,7 +99,7 @@ function runStderr(command: string, args: readonly string[], signal?: AbortSigna
 		execFile(
 			command,
 			[...args],
-			{ encoding: "utf8", maxBuffer: 16 * 1024 * 1024, timeout: FFMPEG_TIMEOUT_MS, signal },
+			{ encoding: "utf8", maxBuffer: 16 * 1024 * 1024, timeout: FFMPEG_TIMEOUT_MS, signal, windowsHide: true },
 			(error, _stdout, stderr) => {
 				if (error !== null) reject(error);
 				else resolve(stderr);
