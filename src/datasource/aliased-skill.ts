@@ -71,6 +71,10 @@ export class AliasedDatasourceSkill implements DatasourceSkill {
 		}
 	}
 
+	close(): void {
+		(this.skill as { close?(): void }).close?.();
+	}
+
 	describe(): DatasourceSkillDescriptor {
 		const descriptor = this.skill.describe();
 		return {

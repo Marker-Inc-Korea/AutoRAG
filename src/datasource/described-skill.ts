@@ -31,6 +31,10 @@ export class DescribedDatasourceSkill implements DatasourceSkill {
 		}
 	}
 
+	close(): void {
+		(this.skill as { close?(): void }).close?.();
+	}
+
 	describe(): DatasourceSkillDescriptor {
 		return { ...this.skill.describe(), description: this.description };
 	}

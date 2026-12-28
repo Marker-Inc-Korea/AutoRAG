@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, posix, win32 } from "node:path";
 import { resolveUserHome } from "../../../config/home.ts";
 import type { EmbedderEndpoint, ManagedEmbedder } from "../../../embedding/embedder.ts";
 import { portableSpawnCommand } from "../../../process/portable-spawn.ts";
@@ -96,23 +96,25 @@ export function defaultNogonConfigPath(
 	platform: NodeJS.Platform = process.platform,
 	home: string = resolveUserHome(env),
 ): string | undefined {
+	const paths = platform === "win32" ? win32 : posix;
 	const xdg = env.XDG_CONFIG_HOME;
 	const candidates: string[] = [];
 	if (env.NOGON_CONFIG) candidates.push(env.NOGON_CONFIG);
 	if (env.HISTER_CONFIG) candidates.push(env.HISTER_CONFIG);
 	for (const name of ["nogon", "hister"]) {
 		if (platform === "darwin") {
-			candidates.push(join(xdg || join(home, "Library", "Preferences"), name, "config.yml"));
-			candidates.push(join(home, "Library", "Application Support", name, "config.yml"));
+			candidates.push(paths.join(xdg || paths.join(home, "Library", "Preferences"), name, "config.yml"));
+			candidates.push(paths.join(home, "Library", "Application Support", name, "config.yml"));
 		} else if (platform === "win32") {
-			if (env.LOCALAPPDATA) candidates.push(join(env.LOCALAPPDATA, name, "config.yml"));
-			if (xdg) candidates.push(join(xdg, name, "config.yml"));
-			if (env.APPDATA) candidates.push(join(env.APPDATA, name, "config.yml"));
+			if (env.LOCALAPPDATA) candidates.push(paths.join(env.LOCALAPPDATA, name, "config.yml"));
+			if (xdg) candidates.push(paths.join(xdg, name, "config.yml"));
+			if (env.APPDATA) candidates.push(paths.join(env.APPDATA, name, "config.yml"));
 		} else {
-			candidates.push(join(xdg || join(home, ".config"), name, "config.yml"));
+			candidates.push(paths.join(xdg || paths.join(home, ".config"), name, "config.yml"));
 		}
-		if (name === "hister") candidates.push(join(home, ".histerrc"));
-		if (platform === "darwin" || platform === "win32") candidates.push(join(home, ".config", name, "config.yml"));
+		if (name === "hister") candidates.push(paths.join(home, ".histerrc"));
+		if (platform === "darwin" || platform === "win32")
+			candidates.push(paths.join(home, ".config", name, "config.yml"));
 	}
 	return candidates.find((path) => exists(path));
 }

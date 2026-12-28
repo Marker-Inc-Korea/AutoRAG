@@ -327,7 +327,7 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"Typing while a search runs works like Pi's own turns:",
 		"  Enter                  Steer the running search: a correction it applies",
 		"                         before its next model request, then verifies",
-		"  Alt+Enter              Queue a new question for after this search answers",
+		"  Alt+Enter              Queue a new question for after this search answers (Ctrl+Q on Windows)",
 		"  Esc                    Stop the search",
 		"",
 		"Flags:",

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { portableSpawnCommand } from "../process/portable-spawn.ts";
 import { exportHtMemTrainingData } from "./export.ts";
 import { inspectMinSyncLanceDb, normalizeHtMemBackboneId } from "./lancedb.ts";
 import { resolveHtMemBundlePath, validateHtMemBundle } from "./manager.ts";
@@ -27,14 +28,16 @@ function runPythonTrain(
 	signal?: AbortSignal,
 ): Promise<string> {
 	return new Promise((resolvePromise, reject) => {
+		const portable = portableSpawnCommand(pythonPath, args);
 		execFile(
-			pythonPath,
-			args,
+			portable.command,
+			[...portable.args],
 			{
 				timeout: timeoutMs,
 				maxBuffer: 16 * 1024 * 1024,
 				signal,
 				windowsHide: true,
+				...(portable.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
 			},
 			(error, stdout, stderr) => {
 				if (error !== null) {
