@@ -7,8 +7,11 @@ import {
 	type ActionAutomationSpec,
 	type AutomationExtensionSpec,
 	type ConfigSchemaProperty,
+	type DatasourceChunkingSpec,
 	type DatasourceExtensionCapability,
 	type DatasourceExtensionSpec,
+	type DatasourceFilterMatchMode,
+	type DatasourceFilterSpec,
 	EXTENSION_SCHEMA_VERSION,
 	type ExtensionConfigSchema,
 	type ExtensionKind,
@@ -46,7 +49,9 @@ const VALID_DS_CAPABILITIES = new Set<DatasourceExtensionCapability>([
 	"preview",
 	"grep",
 	"searchFilters",
+	"search",
 ]);
+const VALID_FILTER_MATCH_MODES = new Set<DatasourceFilterMatchMode>(["exact", "contains", "prefix"]);
 const VALID_WATCH_EVENTS = new Set<WatchEventType>(["create", "update", "delete"]);
 const VALID_CONFIG_TYPES = new Set(["string", "number", "integer", "boolean", "array"]);
 const VALID_CONFIG_FORMATS = new Set(["path", "directory", "secret", "url", "email"]);
@@ -262,6 +267,57 @@ function parseDatasourceSpec(raw: unknown, context: string): DatasourceExtension
 	}
 	const contentType = optionalString(raw, "contentType", context);
 	const tags = optionalStringArray(raw, "tags", context);
+
+	let chunking: DatasourceChunkingSpec | undefined;
+	if (raw.chunking !== undefined) {
+		if (!isRecord(raw.chunking)) {
+			throw new ExtensionManifestError(`${context}.chunking must be an object`);
+		}
+		const mode = raw.chunking.mode;
+		if (mode !== undefined && mode !== "auto" && mode !== "prechunked") {
+			throw new ExtensionManifestError(`${context}.chunking.mode must be "auto" or "prechunked"`);
+		}
+		const maxChunkChars = raw.chunking.maxChunkChars;
+		if (
+			maxChunkChars !== undefined &&
+			(typeof maxChunkChars !== "number" || !Number.isInteger(maxChunkChars) || maxChunkChars < 100)
+		) {
+			throw new ExtensionManifestError(`${context}.chunking.maxChunkChars must be an integer >= 100`);
+		}
+		chunking = {
+			...(mode !== undefined ? { mode } : {}),
+			...(maxChunkChars !== undefined ? { maxChunkChars } : {}),
+		};
+	}
+
+	let filters: Record<string, DatasourceFilterSpec> | undefined;
+	if (raw.filters !== undefined) {
+		if (!isRecord(raw.filters)) {
+			throw new ExtensionManifestError(`${context}.filters must be an object`);
+		}
+		filters = {};
+		for (const [name, fRaw] of Object.entries(raw.filters)) {
+			if (!isRecord(fRaw)) {
+				throw new ExtensionManifestError(`${context}.filters.${name} must be an object`);
+			}
+			const match = fRaw.match;
+			if (
+				match !== undefined &&
+				(typeof match !== "string" || !VALID_FILTER_MATCH_MODES.has(match as DatasourceFilterMatchMode))
+			) {
+				throw new ExtensionManifestError(`${context}.filters.${name}.match must be exact|contains|prefix`);
+			}
+			filters[name] = {
+				...(typeof fRaw.field === "string" && fRaw.field.trim().length > 0 ? { field: fRaw.field.trim() } : {}),
+				...(typeof fRaw.description === "string" && fRaw.description.trim().length > 0
+					? { description: fRaw.description.trim() }
+					: {}),
+				...(Array.isArray(fRaw.enum) ? { enum: fRaw.enum as (string | number)[] } : {}),
+				...(match !== undefined ? { match: match as DatasourceFilterMatchMode } : {}),
+			};
+		}
+	}
+
 	return {
 		protocol: "stdio-json",
 		protocolVersion,
@@ -271,6 +327,8 @@ function parseDatasourceSpec(raw: unknown, context: string): DatasourceExtension
 		...(contentType !== undefined ? { contentType } : {}),
 		...(tags !== undefined ? { tags } : {}),
 		...(typeof raw.semantic === "boolean" ? { semantic: raw.semantic } : {}),
+		...(chunking !== undefined ? { chunking } : {}),
+		...(filters !== undefined ? { filters } : {}),
 	};
 }
 
@@ -279,6 +337,7 @@ function parseWatchTemplate(raw: unknown, context: string): WatchAutomationTempl
 	const id = requireString(raw, "id", context);
 	const title = requireString(raw, "title", context);
 	const description = optionalString(raw, "description", context);
+	const folderHints = optionalStringArray(raw, "folderHints", context);
 	const rawEvents = optionalStringArray(raw, "events", context) ?? ["create", "update"];
 	for (const ev of rawEvents) {
 		if (!VALID_WATCH_EVENTS.has(ev as WatchEventType)) {
@@ -331,6 +390,7 @@ function parseWatchTemplate(raw: unknown, context: string): WatchAutomationTempl
 		id,
 		title,
 		...(description !== undefined ? { description } : {}),
+		...(folderHints !== undefined && folderHints.length > 0 ? { folderHints } : {}),
 		events: rawEvents as WatchEventType[],
 		include,
 		...(exclude !== undefined ? { exclude } : {}),

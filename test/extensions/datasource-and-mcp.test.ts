@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -66,10 +66,34 @@ describe("real community datasource extensions (Canvas LMS & Jupyter Server)", (
 							id: 101,
 							name: "Database Systems",
 							course_code: "CS301",
-							syllabus_body: "<p>Midterm 30%, Final 40%, Assignments 30%. Three absences fail.</p>",
+							syllabus_body: `<p>Midterm 30%, Final 40%, Assignments 30%. Three absences fail. ${"detail ".repeat(400)}</p>`,
+						},
+						{
+							id: 202,
+							name: "Operating Systems",
+							course_code: "CS401",
+							syllabus_body: "<p>Midterm 25%, Final 50%, Labs 25%.</p>",
 						},
 					],
 				};
+			}
+			if (url.startsWith("/api/v1/courses/202/assignments")) {
+				return {
+					status: 200,
+					body: [
+						{
+							id: 601,
+							name: "Page Table Lab",
+							due_at: "2026-12-30T23:59:00Z",
+							points_possible: 100,
+							description: "<p>Implement virtual memory lab for midterm prep.</p>",
+							submission: { workflow_state: "submitted" },
+						},
+					],
+				};
+			}
+			if (url.startsWith("/api/v1/courses/202/discussion_topics")) {
+				return { status: 200, body: [] };
 			}
 			if (url.startsWith("/api/v1/courses/101/assignments")) {
 				return {
@@ -135,12 +159,81 @@ describe("real community datasource extensions (Canvas LMS & Jupyter Server)", (
 		expect(hits.length).toBeGreaterThan(0);
 		expect(hits[0]!.content).toContain("B+ Tree Indexing Lab");
 
+		const syllabusHits = await methods[0]!.retrieve("Midterm", { topK: 10, filters: { kind: ["syllabus"] } });
+		expect(syllabusHits.length).toBe(2);
+		expect(syllabusHits.every((h) => h.metadata.kind === "syllabus")).toBe(true);
+
+		const dbOnlyHits = await methods[0]!.retrieve("Midterm", { topK: 10, filters: { course: ["database"] } });
+		expect(dbOnlyHits.length).toBeGreaterThan(0);
+		expect(dbOnlyHits.every((h) => h.metadata.courseCode === "CS301")).toBe(true);
+
+		const scopedCourseHits = await methods[0]!.retrieve("Midterm", {
+			topK: 10,
+			scope: "/canvas-lms/default/courses/CS401",
+		});
+		expect(scopedCourseHits.length).toBeGreaterThan(0);
+		expect(scopedCourseHits.every((h) => h.metadata.courseCode === "CS401")).toBe(true);
+
 		const filters = await skill.searchFilters?.();
-		expect(filters?.length).toBe(1);
-		expect(filters?.[0]?.values[0]?.id).toBe("/canvas-lms/default/courses/CS301");
+		expect(filters?.some((f) => f.name === "kind")).toBe(true);
+		expect(filters?.some((f) => f.name === "courseCode")).toBe(true);
+		expect(filters?.some((f) => f.name === "submissionState")).toBe(true);
 
 		const preview = await skill.preview?.("/canvas-lms/default/courses/CS301/assignments/501");
 		expect(preview?.kind).toBe("web");
+	});
+
+	it("supports extension-native op:search delegation with filters", async () => {
+		const home = makeTempDir("autorag-remote-search-home-");
+		const extDir = makeTempDir("autorag-remote-search-ext-");
+		writeFileSync(
+			join(extDir, "extension.json"),
+			JSON.stringify({
+				schemaVersion: 1,
+				id: "custom-lms-search",
+				version: "1.0.0",
+				kind: "datasource",
+				title: "Custom LMS Search",
+				description: "Native search delegation extension",
+				author: "tester",
+				license: "MIT",
+				permissions: { filesystem: "none", network: "none", secrets: [] },
+				datasource: {
+					protocol: "stdio-json",
+					command: ["node", "./index.mjs"],
+					capabilities: ["search"],
+					filters: {
+						course: { description: "Course filter", match: "contains" },
+					},
+				},
+			}),
+		);
+		writeFileSync(
+			join(extDir, "index.mjs"),
+			[
+				'import { readFileSync } from "node:fs";',
+				'const req = JSON.parse(readFileSync(0, "utf8") || "{}");',
+				'if (req.op === "search") {',
+				'  const course = req.params?.filters?.course?.[0] ?? "all";',
+				'  process.stdout.write(JSON.stringify({ ok: true, results: [{ id: "r1", source: `/custom-lms-search/default/${course}/1`, score: 0.95, title: `Hit for ${course}`, content: `Query=${req.params?.query} Course=${course}`, metadata: { course } }] }) + "\\n");',
+				"}",
+			].join("\n"),
+		);
+
+		await installExtensionFromLocal(extDir, { home });
+		const built = buildExtensionDatasourceSkills({ home });
+		expect(built.loadedIds).toEqual(["custom-lms-search"]);
+		const methods = built.skills[0]!.retrievalMethods();
+		expect(methods.length).toBe(1);
+		expect(methods[0]!.describe().type).toBe("remote");
+
+		const results = await methods[0]!.retrieve("final exam", {
+			topK: 5,
+			filters: { course: ["CS301"] },
+		});
+		expect(results.length).toBe(1);
+		expect(results[0]!.content).toBe("Query=final exam Course=CS301");
+		expect(results[0]!.metadata.course).toBe("CS301");
 	});
 
 	it("installs, healthchecks, indexes, and searches the Jupyter Server extension", async () => {

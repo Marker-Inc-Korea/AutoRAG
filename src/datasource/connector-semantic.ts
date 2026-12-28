@@ -11,11 +11,13 @@ import type {
 import { type DatasourceChunkStore, datasourceChunkStorePath, type StoredChunk } from "./chunk-store.ts";
 import { boundDiagnosticText } from "./connector.ts";
 import {
+	type ConnectorChunkFilter,
 	ConnectorDatasourceSkill,
 	type ConnectorSkillDefinition,
 	type ConnectorSkillOptions,
+	matchesChunkScope,
 } from "./connector-skill.ts";
-import { datasourceChunkFilter, datasourceSourcePath } from "./scope.ts";
+import { datasourceSourcePath } from "./scope.ts";
 import type { DatasourceIndexOptions, DatasourceIndexResult } from "./types.ts";
 
 export interface ConnectorSemanticSyncOk {
@@ -180,6 +182,7 @@ export interface ConnectorSemanticMethodOptions {
 	readonly store: DatasourceChunkStore;
 	readonly index: ConnectorSemanticIndex;
 	readonly embedder: Embedder;
+	readonly chunkFilter?: ConnectorChunkFilter;
 }
 
 const DEFAULT_TOP_K = 20;
@@ -216,11 +219,14 @@ export class ConnectorSemanticMethod implements RetrievalMethod {
 			return [];
 		}
 		if (queryVector === undefined) return [];
-		const { skillName, instanceId } = this.options;
-		const acceptChunk = datasourceChunkFilter(skillName, instanceId, options.scope);
+		const { skillName, instanceId, chunkFilter } = this.options;
+		const activeFilters =
+			options.filters !== undefined && Object.keys(options.filters).length > 0 ? options.filters : undefined;
 		const byChunkId = new Map<string, StoredChunk>();
 		for (const chunk of this.options.store.chunks()) {
-			if (acceptChunk(chunk.chunkId)) byChunkId.set(chunk.chunkId, chunk);
+			if (!matchesChunkScope(skillName, instanceId, chunk, options.scope)) continue;
+			if (activeFilters !== undefined && chunkFilter !== undefined && !chunkFilter(chunk, activeFilters)) continue;
+			byChunkId.set(chunk.chunkId, chunk);
 		}
 		const hits = this.options.index.searchByVector(queryVector, topK, byChunkId);
 		const mapped: RetrievalResult[] = [];
@@ -294,6 +300,7 @@ export class SemanticConnectorSkill extends ConnectorDatasourceSkill {
 				store: this.store,
 				index: this.semanticIndex,
 				embedder: this.semanticEmbedder,
+				chunkFilter: this.chunkFilter,
 			});
 		}
 	}

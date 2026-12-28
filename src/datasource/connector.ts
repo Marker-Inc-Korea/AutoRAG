@@ -10,6 +10,7 @@ export interface ConnectorDocument {
 	readonly title?: string;
 	readonly content: string;
 	readonly publishedAt?: number;
+	readonly noSplit?: boolean;
 	readonly metadata?: Readonly<Record<string, unknown>>;
 }
 

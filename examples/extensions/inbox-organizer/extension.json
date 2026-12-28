@@ -32,6 +32,7 @@
         "id": "sort-by-type-and-month",
         "title": "Sort new screenshots & documents by month",
         "description": "Moves newly created images and documents in the watched folder into Organized/<YYYY-MM>/<Category>/ subfolders.",
+        "folderHints": ["~/Desktop", "~/Downloads"],
         "events": ["create"],
         "include": ["**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.webp", "**/*.pdf", "**/*.md", "**/*.txt"],
         "exclude": ["**/Organized/**"],

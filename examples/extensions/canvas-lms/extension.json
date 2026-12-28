@@ -63,6 +63,33 @@
     "capabilities": ["fetch", "healthcheck", "preview", "searchFilters"],
     "contentType": "text/markdown",
     "tags": ["canvas", "lms", "assignments", "courses"],
-    "semantic": true
+    "semantic": true,
+    "chunking": {
+      "mode": "prechunked"
+    },
+    "filters": {
+      "course": {
+        "field": "courseName",
+        "description": "Filter by course title substring (e.g. Database Systems)",
+        "match": "contains"
+      },
+      "courseCode": {
+        "field": "courseCode",
+        "description": "Filter by exact course code (e.g. CS301)",
+        "match": "exact"
+      },
+      "kind": {
+        "field": "kind",
+        "description": "Filter by Canvas item kind",
+        "enum": ["syllabus", "assignment", "announcement"],
+        "match": "exact"
+      },
+      "submissionState": {
+        "field": "submissionState",
+        "description": "Filter assignments by submission state",
+        "enum": ["unsubmitted", "submitted", "graded"],
+        "match": "exact"
+      }
+    }
   }
 }

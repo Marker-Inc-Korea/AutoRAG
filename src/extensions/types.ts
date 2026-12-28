@@ -39,7 +39,21 @@ export interface ExtensionConfigSchema {
 	readonly required?: readonly string[];
 }
 
-export type DatasourceExtensionCapability = "fetch" | "healthcheck" | "preview" | "grep" | "searchFilters";
+export type DatasourceExtensionCapability = "fetch" | "healthcheck" | "preview" | "grep" | "searchFilters" | "search";
+
+export interface DatasourceChunkingSpec {
+	readonly mode?: "auto" | "prechunked";
+	readonly maxChunkChars?: number;
+}
+
+export type DatasourceFilterMatchMode = "exact" | "contains" | "prefix";
+
+export interface DatasourceFilterSpec {
+	readonly field?: string;
+	readonly description?: string;
+	readonly enum?: readonly (string | number)[];
+	readonly match?: DatasourceFilterMatchMode;
+}
 
 export interface DatasourceExtensionPolling {
 	readonly mode: "none" | "poll" | "cron";
@@ -56,6 +70,8 @@ export interface DatasourceExtensionSpec {
 	readonly contentType?: string;
 	readonly tags?: readonly string[];
 	readonly semantic?: boolean;
+	readonly chunking?: DatasourceChunkingSpec;
+	readonly filters?: Readonly<Record<string, DatasourceFilterSpec>>;
 }
 
 export type WatchEventType = "create" | "update" | "delete";
@@ -75,6 +91,7 @@ export interface WatchAutomationTemplate {
 	readonly id: string;
 	readonly title: string;
 	readonly description?: string;
+	readonly folderHints?: readonly string[];
 	readonly events: readonly WatchEventType[];
 	readonly include: readonly string[];
 	readonly exclude?: readonly string[];

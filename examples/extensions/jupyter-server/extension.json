@@ -68,6 +68,22 @@
     "capabilities": ["fetch", "healthcheck", "preview"],
     "contentType": "text/markdown",
     "tags": ["jupyter", "notebooks", "code"],
-    "semantic": true
+    "semantic": true,
+    "chunking": {
+      "mode": "prechunked"
+    },
+    "filters": {
+      "cellType": {
+        "field": "cellType",
+        "description": "Filter by Jupyter cell type",
+        "enum": ["markdown", "code"],
+        "match": "exact"
+      },
+      "notebook": {
+        "field": "notebookPath",
+        "description": "Filter by notebook path substring",
+        "match": "contains"
+      }
+    }
   }
 }

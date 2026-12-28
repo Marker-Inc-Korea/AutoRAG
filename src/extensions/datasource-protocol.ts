@@ -11,6 +11,7 @@ import type {
 	DatasourcePreviewOptions,
 	SearchFilterSpec,
 } from "../datasource/types.ts";
+import type { RetrievalOptions, RetrievalResult } from "../retrieval/types.ts";
 import { verifyDirectoryIntegrity } from "./integrity.ts";
 import { runExtensionSubprocess } from "./sandbox.ts";
 import { createExtensionSecretManager, type ExtensionSecretManager } from "./secrets.ts";
@@ -28,7 +29,7 @@ const VALID_FAILURE_REASONS = new Set<ConnectorFailureReason>([
 	"empty",
 ]);
 
-export type DatasourceProtocolOp = "fetch" | "healthcheck" | "preview" | "grep" | "searchFilters";
+export type DatasourceProtocolOp = "fetch" | "healthcheck" | "preview" | "grep" | "searchFilters" | "search";
 
 export interface DatasourceProtocolRequest {
 	readonly protocolVersion: number;
@@ -110,6 +111,7 @@ function parseDocuments(raw: unknown): ConnectorDocument[] | null {
 			...(typeof entry.publishedAt === "number" && Number.isFinite(entry.publishedAt)
 				? { publishedAt: entry.publishedAt }
 				: {}),
+			...(entry.noSplit === true ? { noSplit: true } : {}),
 			...(isRecord(entry.metadata) ? { metadata: entry.metadata } : {}),
 		});
 	}
@@ -429,5 +431,49 @@ export class StdioJsonDatasourceConnector implements DatasourceConnector {
 			filters.push({ name: item.name, description: item.description, values });
 		}
 		return filters;
+	}
+
+	async search(query: string, options: RetrievalOptions = {}): Promise<RetrievalResult[]> {
+		const res = await invokeDatasourceProtocol({
+			record: this.record,
+			manifest: this.manifest,
+			op: "search",
+			params: {
+				query,
+				...(options.topK !== undefined ? { topK: options.topK } : {}),
+				...(options.scope !== undefined ? { scope: options.scope } : {}),
+				...(options.since !== undefined ? { since: options.since } : {}),
+				...(options.until !== undefined ? { until: options.until } : {}),
+				...(options.filters !== undefined ? { filters: options.filters } : {}),
+			},
+			signal: options.signal,
+			secrets: this.secrets,
+			env: this.env,
+			requireOsSandbox: this.requireOsSandbox,
+		});
+		if (!res.ok || res.payload.ok === false || !Array.isArray(res.payload.results)) return [];
+		const out: RetrievalResult[] = [];
+		for (const item of res.payload.results) {
+			if (!isRecord(item) || typeof item.content !== "string") continue;
+			const id = typeof item.id === "string" && item.id.length > 0 ? item.id : `${this.manifest.id}:${out.length}`;
+			const source =
+				typeof item.source === "string" && item.source.length > 0
+					? item.source
+					: `/${this.manifest.id}/default/chunks/${id}`;
+			const score = typeof item.score === "number" && Number.isFinite(item.score) ? item.score : 1;
+			out.push({
+				id,
+				content: item.content,
+				source,
+				score,
+				metadata: {
+					...(isRecord(item.metadata) ? item.metadata : {}),
+					...(typeof item.title === "string" ? { title: item.title } : {}),
+					datasourceId: this.manifest.id,
+					method: `${this.manifest.id}-remote`,
+				},
+			});
+		}
+		return out;
 	}
 }
