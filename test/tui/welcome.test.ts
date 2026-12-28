@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { FolderState, IndexState } from "../../src/tui/contract.ts";
 import { describeIndex } from "../../src/tui/index-state.ts";
 import type { Paint } from "../../src/tui/style.ts";
-import { createWelcome, renderWelcome, type WelcomeModel } from "../../src/tui/welcome.ts";
+import { createWelcome, renderLogo, renderWelcome, type WelcomeModel } from "../../src/tui/welcome.ts";
 
 const paint = {
 	fg: (_token: string, text: string) => text,
@@ -110,13 +110,39 @@ describe("renderWelcome", () => {
 		expect(shown.split("\n")).toHaveLength(renderWelcome(ready, 110, 40, paint).length);
 	});
 
-	it("leaves the gap below it to the transcript", () => {
-		const welcome = createWelcome(
+	it("adds the gap below it only when the next row has none", () => {
+		const last = (below: string | undefined) =>
+			createWelcome(
+				() => ready,
+				() => 40,
+				() => paint,
+				() => below,
+			)
+				.render(110)
+				.at(-1)
+				?.trim();
+		expect(last("QUESTION")).toBe("");
+		expect(last("\u001b]133;A\u0007 QUESTION")).toBe("");
+		for (const below of [undefined, "", "  ", "\u001b[0m "]) expect(last(below)).not.toBe("");
+	});
+
+	it("puts the logo first and fits its size to the terminal", () => {
+		const logo = (width: number, rows: number) => renderLogo(width, rows, paint);
+		expect(logo(110, 40)).toHaveLength(6);
+		expect(logo(80, 24)).toHaveLength(6);
+		expect(logo(80, 23)).toHaveLength(4);
+		expect(logo(50, 40)).toHaveLength(4);
+		expect(logo(30, 40)).toEqual([]);
+		expect(logo(110, 19)).toEqual([]);
+		for (const width of [37, 60, 61, 110, 200])
+			for (const row of logo(width, 40)) expect(visibleWidth(row)).toBeLessThanOrEqual(Math.min(width, 100));
+		const shown = createWelcome(
 			() => ready,
 			() => 40,
 			() => paint,
-		);
-		expect(welcome.render(110).at(-1)?.trim()).not.toBe("");
+		).render(110);
+		expect(shown.slice(1, 7)).toEqual(logo(110, 40));
+		expect(shown[7]).toBe("");
 	});
 
 	it("rereads the model and the terminal height on render", () => {

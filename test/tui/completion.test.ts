@@ -55,9 +55,41 @@ describe("completion", () => {
 
 	it("lists AutoRAG commands, then chat and model commands, then the rest for a bare slash", async () => {
 		const listed = await suggest("/");
-		expect(AUTORAG_COMMANDS).toEqual(["sources", "status", "refresh", "mode", "permissions", "help"]);
-		expect(listed?.slice(0, 10)).toEqual([...AUTORAG_COMMANDS, "new", "resume", "model", "login"]);
+		expect(AUTORAG_COMMANDS.slice(0, 3)).toEqual(["sources", "find", "status"]);
+		expect(AUTORAG_COMMANDS).toContain("embedding");
+		expect(listed?.slice(0, AUTORAG_COMMANDS.length + 4)).toEqual([
+			...AUTORAG_COMMANDS,
+			"new",
+			"resume",
+			"model",
+			"login",
+		]);
 		expect([...(listed ?? [])].sort()).toEqual([...AUTORAG_COMMANDS, ...PI_COMMANDS].sort());
+	});
+
+	it("keeps aliases and pi's own project commands out of the list until they are typed", async () => {
+		const provider = fixed(["bug", "changelog", "clear", "exit", "quit"], "/");
+		expect(await suggest("/", provider)).toEqual(["quit"]);
+		expect(await suggest("/c", fixed(["changelog", "clear"], "/c"))).toEqual(["changelog", "clear"]);
+	});
+
+	it("describes pi's commands without naming pi", async () => {
+		const provider: AutocompleteProvider = {
+			...fixed([], "/"),
+			getSuggestions: async () => ({
+				items: [
+					{ value: "quit", label: "quit", description: "Quit pi" },
+					{ value: "other", label: "other", description: "KEPT" },
+				],
+				prefix: "/",
+			}),
+		};
+		const found = await wrapCompletion(provider).getSuggestions(["/"], 0, 1, {
+			signal: new AbortController().signal,
+		});
+		const [quit, other] = found?.items ?? [];
+		expect(quit?.description).not.toMatch(/\bpi\b/iu);
+		expect(other?.description).toBe("KEPT");
 	});
 
 	it("shows skills only when the query starts with skill", async () => {

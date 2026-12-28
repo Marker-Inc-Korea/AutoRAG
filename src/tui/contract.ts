@@ -1,5 +1,6 @@
 import type { ExtensionFactory, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AutoRAGRefreshOptions, AutoRAGRefreshResult, AutoRAGRefreshStatus } from "../agent/agent.ts";
+import type { ScanDuplicateDocumentsDetails } from "../agent/dupey-tool.ts";
 import type { PermissionController } from "../agent/permission-gate.ts";
 import type { PersistedRefreshProgress } from "../agent/refresh-progress.ts";
 import type { RouteModeController } from "../agent/route-mode.ts";
@@ -8,6 +9,7 @@ import type { SearchProgressTracker } from "../agent/search-progress.ts";
 import type { DatasourcePreview } from "../datasource/types.ts";
 import type { EmbedderHealth } from "../embedding/embedder.ts";
 import type { DatasourceCatalogEntry } from "../retrieval/selection.ts";
+import type { RetrievalResult } from "../retrieval/types.ts";
 
 export const TURN_CONTEXT_TYPE = "autorag.turn-context";
 export const ERROR_TYPE = "autorag.error";
@@ -89,10 +91,16 @@ export interface CitationNumberView {
 	readonly nextNumber: number;
 }
 
+export interface FindResult {
+	readonly results: readonly RetrievalResult[];
+	readonly problems: readonly string[];
+}
+
 export interface TerminalHost {
 	readonly version: string;
 	readonly cwd: string;
 	readonly configured: boolean;
+	readonly configPath?: string;
 	readonly settings: SettingsManager;
 	readonly progress: SearchProgressTracker;
 	readonly routeModes: RouteModeController;
@@ -106,6 +114,8 @@ export interface TerminalHost {
 	embeddingHealth(): Promise<EmbedderHealth>;
 	refreshStatus(): Promise<AutoRAGRefreshStatus>;
 	refresh(options: AutoRAGRefreshOptions): Promise<AutoRAGRefreshResult>;
+	find(query: string, signal: AbortSignal): Promise<FindResult>;
+	duplicates(): Promise<ScanDuplicateDocumentsDetails | undefined>;
 	previewSource(source: string): Promise<DatasourcePreview | null>;
 	openTarget(url: string): void;
 	searchRunning(): boolean;

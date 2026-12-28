@@ -10,10 +10,14 @@ const MIN_DESCRIPTION_WIDTH = 24;
 
 const COMMANDS: readonly HelpRow[] = [
 	["/sources [n]", "Open a source of an answer"],
+	["/find <words>", "Find passages without the model"],
 	["/status", "Model, folders, index"],
 	["/refresh", "Update the index"],
+	["/duplicates", "Identical and similar documents"],
 	["/mode", "Choose the route"],
 	["/permissions", "Read-only or full access"],
+	["/embedding", "Start or stop the embedding server"],
+	["/config", "Open the config file"],
 	["/new  /resume", "Start or reopen a chat"],
 	["/model  /login", "Choose or connect a model"],
 ];

@@ -715,6 +715,23 @@ describe("terminal mode of the interactive session", () => {
 });
 
 describe("terminal host", () => {
+	it("compares the user's documents without AutoRAG's own copies", async () => {
+		const calls: (readonly string[])[] = [];
+		const run = async (args: readonly string[]): Promise<string> => {
+			calls.push(args);
+			return args[0] === "--version"
+				? "dupey 99.0.0"
+				: JSON.stringify({ dir: args[1], files: [], families: [], errors: [] });
+		};
+		const recorded = recorder();
+		const tui = await start([], "extra", { terminal: stubTerminal(recorded) }, { dupey: { run } });
+		expect((await recorded.host?.duplicates())?.scans).toHaveLength(1);
+		const args = calls.find(([command]) => command === "scan") ?? [];
+		const excluded = args.flatMap((arg, index) => (args[index - 1] === "--exclude-dir" ? [arg] : []));
+		expect(excluded).toEqual(expect.arrayContaining([".autorag", ".minsync"]));
+		await tui.dispose();
+	});
+
 	it("exposes folders, index and runtime state", async () => {
 		const recorded = recorder();
 		const opened: string[] = [];

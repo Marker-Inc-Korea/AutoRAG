@@ -54,6 +54,10 @@ export function oneLine(text: string): string {
 		.trim();
 }
 
+export function isBlankRow(row: string): boolean {
+	return stripTerminalSequences(row).trim() === "";
+}
+
 export function clip(text: string, width: number): string {
 	return truncateToWidth(text, Math.max(0, width), GLYPH.ellipsis);
 }

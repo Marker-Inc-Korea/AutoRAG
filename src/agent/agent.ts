@@ -1112,6 +1112,8 @@ interface TerminalTurn {
 }
 
 const DISCARDED_EVIDENCE_ID = "e0";
+const TERMINAL_FIND_LIMIT = 20;
+const WORKSPACE_STATE_DIRS: readonly string[] = [".autorag", ".minsync"];
 
 class ObservedEvidenceLedger extends EvidenceLedger {
 	private readonly onSource: (source: string) => boolean;
@@ -2280,7 +2282,9 @@ export class AutoRAGAgent {
 		return lookupVersionFamilyInPayload(payload, absPath);
 	}
 
-	async scanDuplicateDocuments(): Promise<ScanDuplicateDocumentsDetails> {
+	async scanDuplicateDocuments(
+		options: { readonly excludeDirs?: readonly string[] } = {},
+	): Promise<ScanDuplicateDocumentsDetails> {
 		if (this.dupeyOptions === false) {
 			return { scans: [], familyCount: 0, exactDuplicateCount: 0 };
 		}
@@ -2294,7 +2298,7 @@ export class AutoRAGAgent {
 			if (scope.insideCloudRoot) continue;
 			scanRoots.push({
 				path: searchPath,
-				excludeDirs: scope.nestedCloudRoots.map((root) => basename(root.path)),
+				excludeDirs: [...scope.nestedCloudRoots.map((root) => basename(root.path)), ...(options.excludeDirs ?? [])],
 			});
 		}
 		const scans = await Promise.all(
@@ -2945,6 +2949,7 @@ export class AutoRAGAgent {
 			get configured() {
 				return configPath !== undefined && existsSync(configPath);
 			},
+			...(configPath === undefined ? {} : { configPath }),
 			settings,
 			progress: this.searchProgress,
 			routeModes: this.routeModes,
@@ -2969,6 +2974,18 @@ export class AutoRAGAgent {
 			embeddingHealth: () => this.embedder.health(),
 			refreshStatus: () => this.getRefreshStatus(),
 			refresh: (options) => this.refresh(false, options),
+			find: async (query, signal) => {
+				const { results, diagnostics } = await this.retrieveWithDiagnostics(query, {
+					topK: TERMINAL_FIND_LIMIT,
+					signal,
+				});
+				const problems = diagnostics.filter(({ severity }) => severity !== "info").map(({ message }) => message);
+				return { results, problems: [...new Set(problems)] };
+			},
+			duplicates: async () =>
+				this.dupeyOptions === false
+					? undefined
+					: this.scanDuplicateDocuments({ excludeDirs: WORKSPACE_STATE_DIRS }),
 			previewSource: (source) => this.previewDatasource(source),
 			openTarget,
 			searchRunning: () => this.interactive.run !== undefined,

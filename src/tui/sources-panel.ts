@@ -21,7 +21,7 @@ const MARKUP_ENTITIES: Readonly<Record<string, string>> = {
 const HIDDEN_ELEMENTS: ReadonlySet<string> = new Set(["script", "style"]);
 const LINE_ELEMENTS = /^(?:p|div|tr|li|h\d)$/u;
 
-function failureText(error: unknown): string {
+export function failureText(error: unknown): string {
 	return oneLine(error instanceof Error ? error.message : String(error));
 }
 
@@ -141,6 +141,28 @@ export async function openSource(
 	);
 }
 
+interface ItemListOptions {
+	readonly items: readonly CitedSourceItem[];
+	readonly selected: number;
+	readonly numbered: boolean;
+	readonly refOf: (source: string) => SourceRef;
+	readonly width: number;
+	readonly paint: Paint;
+}
+
+export function itemList({ items, selected, numbered, refOf, width, paint }: ItemListOptions): string[] {
+	const labels = numbered ? labelWidth(items) : 0;
+	const rows = items.map((item, index) => {
+		const mark = index === selected ? paint.fg("accent", `${GLYPH.prompt} `) : "  ";
+		return mark + sourceRow({ item, ref: refOf(item.source), labelWidth: labels, width, paint });
+	});
+	const excerpts = (items[selected]?.locations ?? [])
+		.map((location) => excerptText(location.excerpt, items[selected]?.source ?? ""))
+		.filter((excerpt) => excerpt !== "")
+		.flatMap((excerpt) => ["", ...wrap(excerpt, Math.max(1, width - 2)).map((row) => `  ${row}`)]);
+	return [...rows, ...excerpts.map((row) => paint.fg("muted", row))];
+}
+
 function openableItems(answer: AnswerSources): readonly CitedSourceItem[] {
 	return answer.cited.length > 0
 		? answer.cited
@@ -187,19 +209,10 @@ export async function showSourcesPanel(
 			const paint = ctx.ui.theme;
 			const answer = current();
 			const items = openableItems(answer);
-			const labels = answer.cited.length === 0 ? 0 : labelWidth(items);
-			const rows = items.map((item, index) => {
-				const mark = index === selected ? paint.fg("accent", `${GLYPH.prompt} `) : "  ";
-				return mark + sourceRow({ item, ref: refOf(item.source), labelWidth: labels, width, paint });
-			});
-			const excerpts = (items[selected]?.locations ?? [])
-				.map((location) => excerptText(location.excerpt, items[selected]?.source ?? ""))
-				.filter((excerpt) => excerpt !== "")
-				.flatMap((excerpt) => ["", ...wrap(excerpt, Math.max(1, width - 2)).map((row) => `  ${row}`)]);
 			const position = answers.length > 1 ? ` · ←→ answer ${answerIndex + 1} of ${answers.length}` : "";
 			return {
 				title: joinDot(["Sources", oneLine(answer.question)], paint),
-				body: [...rows, ...excerpts.map((row) => paint.fg("muted", row))],
+				body: itemList({ items, selected, numbered: answer.cited.length > 0, refOf, width, paint }),
 				focusRow: selected,
 				hint: `↑↓ choose · enter open${position} · esc close`,
 			};

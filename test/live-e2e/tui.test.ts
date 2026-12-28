@@ -57,7 +57,23 @@ function openTui(...flags: string[]): void {
 	const launcher = join(root, "launch.sh");
 	const command = ["env", ...assignments, quote(process.execPath), quote(CLI), "tui", ...flags].join(" ");
 	writeFileSync(launcher, `${command} 2>/dev/null\nexec cat\n`);
-	tmux("-f", "/dev/null", "new-session", "-d", "-s", "tui", "-x", "100", "-y", "40", "-c", docs, "/bin/sh", launcher);
+	writeFileSync(join(root, "tmux.conf"), "set -g extended-keys on\nset -g extended-keys-format csi-u\n");
+	tmux(
+		"-f",
+		join(root, "tmux.conf"),
+		"new-session",
+		"-d",
+		"-s",
+		"tui",
+		"-x",
+		"100",
+		"-y",
+		"40",
+		"-c",
+		docs,
+		"/bin/sh",
+		launcher,
+	);
 }
 
 const promptReady = (text: string): boolean => /╰─+╯\s*\n mode auto · read-only/u.test(text);
@@ -114,6 +130,8 @@ describe.skipIf(!LIVE)("terminal UI, real CLI and model", () => {
 		const answered = await screenUntil((text) => /^ {3}\[1\] \S/mu.test(text), 90_000);
 		expect(answered).toContain("32,000,000");
 		expect(answered).toMatch(/^ {3}\[1\] 용역계약_한빛\.md/mu);
+		expect(answered).toMatch(/\n\s*\n ❯ 한빛소프트/u);
+		expect(answered).toContain("╚═╝  ╚═╝ ╚═════╝");
 		expect(answered.split("한빛소프트 용역계약의 계약 금액은?").length - 1).toBe(1);
 		expect(answered).not.toMatch(/Initial retrieval evidence|^ ?Query: |\[e\d+\]\(/mu);
 
@@ -131,5 +149,6 @@ describe.skipIf(!LIVE)("terminal UI, real CLI and model", () => {
 		openTui("--resume", id);
 		const resumed = await screenUntil((text) => /^ {3}\[1\] \S/mu.test(text) && promptReady(text), 30_000);
 		expect(resumed).toContain("한빛소프트 용역계약의 계약 금액은?");
+		expect(resumed).toMatch(/! shell\s*\n\s*\n ❯ 한빛소프트/u);
 	}, 240_000);
 });

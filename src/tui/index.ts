@@ -17,6 +17,7 @@ import {
 import { createSelectDialog, requestWriteAccess } from "./dialog.ts";
 import { createFooter, type FooterModel } from "./footer.ts";
 import { describeIndex, watchIndex } from "./index-state.ts";
+import { rowBelow } from "./layout.ts";
 import { describeFailure, registerNotices } from "./notices.ts";
 import { PromptEditor } from "./prompt-editor.ts";
 import { RefreshControl, type RefreshOutcome } from "./refresh-control.ts";
@@ -197,7 +198,15 @@ export function createTerminalUi(host: TerminalHost): TerminalUi {
 				if (shown === undefined || !current.conversation) shown = welcomeModel(ctx);
 				return shown;
 			};
-			ui.setHeader((tui) => createWelcome(read, () => tui.terminal.rows, paint));
+			ui.setHeader((tui) => {
+				const header = createWelcome(
+					read,
+					() => tui.terminal.rows,
+					paint,
+					(width) => rowBelow(tui, header, width),
+				);
+				return header;
+			});
 		}
 		ui.addAutocompleteProvider(wrapCompletion);
 		ui.setHiddenThinkingLabel("");

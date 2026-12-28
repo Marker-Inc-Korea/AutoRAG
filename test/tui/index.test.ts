@@ -133,7 +133,7 @@ function fakeContext(mode: "tui" | "rpc" | "print", branch: unknown[] = []) {
 	const labels: string[] = [];
 	const panels: OpenPanel[] = [];
 	const statuses = new Map<string, string>();
-	const tui = { terminal: { rows: 40, columns: 110 }, invalidate: vi.fn(), requestRender: vi.fn() };
+	const tui = { children: [], terminal: { rows: 40, columns: 110 }, invalidate: vi.fn(), requestRender: vi.fn() };
 	const keys = new KeybindingsManager({
 		...TUI_KEYBINDINGS,
 		"app.clear": { defaultKeys: "ctrl+c", description: "" },

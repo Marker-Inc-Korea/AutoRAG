@@ -1,8 +1,26 @@
 import { type Component, visibleWidth } from "@earendil-works/pi-tui";
 import type { FolderState, IndexLine } from "./contract.ts";
 import { plainText, shortModelName } from "./footer.ts";
-import { clip, FRAME_MAX_WIDTH, frame, GLYPH, joinDot, type Paint, pad } from "./style.ts";
+import { clip, FRAME_MAX_WIDTH, frame, GLYPH, isBlankRow, joinDot, type Paint, pad } from "./style.ts";
 
+const LOGOS: readonly (readonly string[])[] = [
+	[
+		" █████╗ ██╗   ██╗████████╗ ██████╗ ██████╗  █████╗  ██████╗ ",
+		"██╔══██╗██║   ██║╚══██╔══╝██╔═══██╗██╔══██╗██╔══██╗██╔════╝ ",
+		"███████║██║   ██║   ██║   ██║   ██║██████╔╝███████║██║  ███╗",
+		"██╔══██║██║   ██║   ██║   ██║   ██║██╔══██╗██╔══██║██║   ██║",
+		"██║  ██║╚██████╔╝   ██║   ╚██████╔╝██║  ██║██║  ██║╚██████╔╝",
+		"╚═╝  ╚═╝ ╚═════╝    ╚═╝    ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝ ",
+	],
+	[
+		"   ___       __       ___  ___  _____",
+		"  / _ |__ __/ /____  / _ \\/ _ |/ ___/",
+		" / __ / // / __/ _ \\/ , _/ __ / (_ / ",
+		"/_/ |_\\_,_/\\__/\\___/_/|_/_/ |_\\___/  ",
+	],
+].map((rows) => rows.map((row) => row.trimEnd()));
+
+const LARGE_LOGO_ROWS = 24;
 const TWO_COLUMN_WIDTH = 84;
 const FULL_FORM_ROWS = 20;
 const LABEL_WIDTH = 9;
@@ -145,9 +163,33 @@ export function renderWelcome(model: WelcomeModel, width: number, rows: number, 
 	return [...frame({ title, body, width, paint }), hint];
 }
 
-export function createWelcome(read: () => WelcomeModel, rows: () => number, paint: () => Paint): Component {
+export function renderLogo(width: number, rows: number, paint: Paint): string[] {
+	if (rows < FULL_FORM_ROWS) return [];
+	const room = Math.min(width, FRAME_MAX_WIDTH);
+	const sizes = rows < LARGE_LOGO_ROWS ? LOGOS.slice(1) : LOGOS;
+	const logo = sizes.find((lines) => Math.max(...lines.map(visibleWidth)) <= room);
+	if (logo === undefined) return [];
+	const left = " ".repeat(Math.floor((room - Math.max(...logo.map(visibleWidth))) / 2));
+	return logo.map((line) => left + paint.fg("accent", line));
+}
+
+export function createWelcome(
+	read: () => WelcomeModel,
+	rows: () => number,
+	paint: () => Paint,
+	rowBelow: (width: number) => string | undefined = () => undefined,
+): Component {
 	return {
-		render: (width) => ["", ...renderWelcome(read(), width, rows(), paint())],
+		render: (width) => {
+			const logo = renderLogo(width, rows(), paint());
+			const below = rowBelow(width);
+			return [
+				"",
+				...(logo.length === 0 ? [] : [...logo, ""]),
+				...renderWelcome(read(), width, rows(), paint()),
+				...(below === undefined || isBlankRow(below) ? [] : [""]),
+			];
+		},
 		invalidate: () => undefined,
 	};
 }

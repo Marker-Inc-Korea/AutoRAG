@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import { isUnknownCommand, registerCommands } from "../../src/tui/commands.ts";
@@ -40,6 +41,8 @@ function setup(overrides: Partial<TerminalHost> = {}) {
 		embeddingHealth: async () => ({ backend: "remote", alive: true }),
 		openTarget: vi.fn(),
 		previewSource: vi.fn(async () => null),
+		find: vi.fn(async () => ({ results: [], problems: [] })),
+		duplicates: vi.fn(async () => undefined),
 		...overrides,
 	} as unknown as TerminalHost;
 	const startRefresh = vi.fn(() => "START");
@@ -58,16 +61,48 @@ function setup(overrides: Partial<TerminalHost> = {}) {
 
 describe("registerCommands", () => {
 	it("registers the AutoRAG commands", () => {
-		expect([...setup().commands.keys()].sort()).toEqual(["clear", "exit", "help", "refresh", "sources", "status"]);
+		expect([...setup().commands.keys()].sort()).toEqual([
+			"clear",
+			"config",
+			"duplicates",
+			"exit",
+			"find",
+			"help",
+			"refresh",
+			"sources",
+			"status",
+		]);
 	});
 
 	it("registers every command the help panel names", () => {
-		const known = [...setup().commands.keys(), "mode", "permissions", ...PI_COMMANDS];
+		const known = [...setup().commands.keys(), "mode", "permissions", "embedding", ...PI_COMMANDS];
 		const named = helpBody(96, () => "k", plain).flatMap((row) =>
 			[...row.matchAll(/(?:^|\s)\/([a-z]+)/gu)].map((match) => match[1] ?? ""),
 		);
 		expect(named.length).toBeGreaterThan(5);
 		expect(named.filter((name) => !known.includes(name))).toEqual([]);
+	});
+
+	it("searches for the typed words and asks for them when there are none", async () => {
+		const { commands, host } = setup();
+		const { ctx, notices, panels } = createPanelContext();
+		await commands.get("find")?.handler("  ", ctx);
+		expect(notices.map((notice) => notice.type)).toEqual(["warning"]);
+		expect(panels).toHaveLength(0);
+		void commands.get("find")?.handler(" lease end ", ctx);
+		await settle();
+		expect(host.find).toHaveBeenCalledWith("lease end", expect.any(AbortSignal));
+	});
+
+	it("opens the config file only when there is one", async () => {
+		const { ctx, notices } = createPanelContext();
+		const absent = setup({ configPath: "/nonexistent/config.json" });
+		await absent.commands.get("config")?.handler("", ctx);
+		expect(absent.host.openTarget).not.toHaveBeenCalled();
+		const present = setup({ configPath: import.meta.filename });
+		await present.commands.get("config")?.handler("", ctx);
+		expect(present.host.openTarget).toHaveBeenCalledWith(pathToFileURL(import.meta.filename).href);
+		expect(notices.map((notice) => notice.type)).toEqual(["warning", "info"]);
 	});
 
 	it("routes refresh and refresh stop", async () => {

@@ -77,7 +77,7 @@ autorag tui --resume <id>
 `--continue` reopens the most recent chat of the workspace and `--resume <id>` a specific one. Leaving
 the TUI prints the command with the id of the chat you were in.
 
-The welcome box shows the model, folders, datasources, and index, and names the command that fixes a
+Under the logo, the welcome box shows the model, folders, datasources, and index, and names the command that fixes a
 problem. A saved `quietStartup: true` hides it. A search folder that is missing at launch, such as one
 on a disconnected disk, is marked and skipped. `/refresh` does not run while a folder is missing, so
 its files stay in the index; reconnect it and start AutoRAG again.
@@ -91,8 +91,11 @@ model, and context use. In a narrow terminal it keeps problems and drops the res
 | --- | --- |
 | `/help` | Commands and keys. |
 | `/sources [n]` | List the sources of the answers, or open source `n`. |
+| `/find <words>` | Find passages in the index without asking the model, and open one. |
 | `/status` | Model, mode, access, index, embeddings, folders, and datasources. |
 | `/refresh [stop]` | Update the index, or stop the update started from this window. |
+| `/duplicates` | List identical and similar documents, and open one. Nothing is moved or deleted. |
+| `/config` | Open the config file. Changes apply the next time AutoRAG starts. |
 | `/mode`, `/permissions`, `/embedding` | See below and [Permission modes](permissions.md). |
 | `/clear`, `/exit` | Start a new chat, or quit. |
 

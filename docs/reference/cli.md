@@ -447,7 +447,7 @@ autorag tui [flags]
 
 Opens Pi's interactive mode over the AutoRAG librarian. Pi owns the terminal UI, provider login, model selection, session persistence, resume/fork/compaction, and settings; AutoRAG adds its retrieval tools and runs the two-phase search in the same session. Native commands (`/login`, `/model`, `/resume`, `/new`, `/tree`, `/compact`, `/settings`) are available in-session.
 
-AutoRAG adds `/help`, `/sources`, `/status`, `/refresh`, `/mode`, `/permissions`, and `/embedding`; see [the interactive terminal UI](../agents/librarian.md#the-interactive-terminal-ui).
+AutoRAG adds `/help`, `/sources`, `/find`, `/status`, `/refresh`, `/duplicates`, `/config`, `/mode`, `/permissions`, and `/embedding`; see [the interactive terminal UI](../agents/librarian.md#the-interactive-terminal-ui).
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|

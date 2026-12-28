@@ -1,6 +1,5 @@
 import { type ExtensionAPI, type ExtensionUIContext, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences } from "@earendil-works/pi-tui";
-import { GLYPH, neutralise, type Paint } from "./style.ts";
+import { GLYPH, isBlankRow, neutralise, type Paint } from "./style.ts";
 
 const QUESTION_PROMPTS: readonly RegExp[] = [
 	/^Query: ([\s\S]*?)(?: Cite at most \d+ sources\.)?(?: Restrict scope to [^\n]*\.)?\n\n(?=While the search ran, the user corrected it:\n|Initial retrieval evidence \(cite with the printed )/u,
@@ -55,14 +54,10 @@ function zoneMarks(row: string): string {
 	return row.startsWith(ZONE_MARK) ? row.slice(0, row.lastIndexOf(ZONE_END) + 1) : "";
 }
 
-function isBlank(row: string): boolean {
-	return stripTerminalSequences(row).trim() === "";
-}
-
 function withoutPadding(rows: readonly string[]): readonly string[] {
 	const [first = ""] = rows;
 	const last = rows.at(-1) ?? "";
-	if (rows.length < 3 || !isBlank(first) || !isBlank(last)) return rows;
+	if (rows.length < 3 || !isBlankRow(first) || !isBlankRow(last)) return rows;
 	const known = compactRows.get(rows);
 	if (known !== undefined) return known;
 	const inner = rows.slice(1, -1);

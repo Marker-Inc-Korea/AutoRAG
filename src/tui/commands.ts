@@ -1,10 +1,13 @@
 import { existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { type ExtensionAPI, keyText } from "@earendil-works/pi-coding-agent";
 import type { Keybinding } from "@earendil-works/pi-tui";
 import type { IndexLine, TerminalHost } from "./contract.ts";
+import { showDuplicatesPanel } from "./duplicates-panel.ts";
+import { showFindPanel } from "./find-panel.ts";
 import { helpBody } from "./help-panel.ts";
 import { showPanel } from "./panel.ts";
-import type { SourceRef } from "./source-ref.ts";
+import { type SourceRef, shortPath } from "./source-ref.ts";
 import type { SourcesStore } from "./sources-block.ts";
 import { showSourcesPanel } from "./sources-panel.ts";
 import { showStatusPanel } from "./status-panel.ts";
@@ -91,6 +94,33 @@ export function registerCommands(pi: ExtensionAPI, deps: CommandDeps): void {
 			return items.length > 0 ? items : null;
 		},
 		handler: async (args, ctx) => showSourcesPanel(ctx, store, refOf, host, sourceNumber(args)),
+	});
+
+	pi.registerCommand("find", {
+		description: "Find passages without asking the model",
+		handler: async (args, ctx) => {
+			const query = args.trim();
+			if (query === "") ctx.ui.notify("Type what to find, such as /find lease end date.", "warning");
+			else await showFindPanel(ctx, host, refOf, query);
+		},
+	});
+
+	pi.registerCommand("duplicates", {
+		description: "List identical and similar documents",
+		handler: async (_args, ctx) => showDuplicatesPanel(ctx, host, refOf),
+	});
+
+	pi.registerCommand("config", {
+		description: "Open the AutoRAG config file",
+		handler: async (_args, ctx) => {
+			const { configPath } = host;
+			if (configPath === undefined || !existsSync(configPath)) {
+				ctx.ui.notify("There is no config file yet. Run autorag setup in a shell.", "warning");
+				return;
+			}
+			host.openTarget(pathToFileURL(configPath).href);
+			ctx.ui.notify(`Opening ${shortPath(configPath)}. Start AutoRAG again to use your changes.`, "info");
+		},
 	});
 
 	pi.registerCommand("refresh", {
