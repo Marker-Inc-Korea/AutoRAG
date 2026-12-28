@@ -129,7 +129,7 @@ describe("real community datasource extensions (Canvas LMS & Jupyter Server)", (
 		const home = makeTempDir("autorag-canvas-home-");
 		const workspace = makeTempDir("autorag-canvas-ws-");
 		const secrets = createExtensionSecretManager(createMemorySecretStore());
-		const canvasExtDir = resolve("examples/extensions/canvas-lms");
+		const canvasExtDir = resolve("extensions/canvas-lms");
 
 		await installExtensionFromLocal(canvasExtDir, { home });
 		configureExtension("canvas-lms", { baseUrl }, { home });
@@ -277,7 +277,7 @@ describe("real community datasource extensions (Canvas LMS & Jupyter Server)", (
 		const home = makeTempDir("autorag-jupyter-home-");
 		const workspace = makeTempDir("autorag-jupyter-ws-");
 		const secrets = createExtensionSecretManager(createMemorySecretStore());
-		const jupyterExtDir = resolve("examples/extensions/jupyter-server");
+		const jupyterExtDir = resolve("extensions/jupyter-server");
 
 		await installExtensionFromLocal(jupyterExtDir, { home });
 		configureExtension("jupyter-server", { baseUrl }, { home });

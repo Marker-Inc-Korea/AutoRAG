@@ -48,9 +48,11 @@ import type {
 	ExtensionRegistryIndex,
 	InstalledExtensionRecord,
 	RegistryExtensionEntry,
+	RevokedExtensionEntry,
 } from "./types.ts";
 
-export const DEFAULT_EXTENSION_REGISTRY_URL = "https://marker-inc-korea.github.io/autorag-extensions/registry.json";
+export const DEFAULT_EXTENSION_REGISTRY_URL =
+	"https://github.com/Marker-Inc-Korea/AutoRAG/releases/download/extensions-registry/registry.json";
 export const EXTENSION_REGISTRY_URL_ENV = "AUTORAG_EXTENSION_REGISTRY_URL";
 
 const REGISTRY_FETCH_TIMEOUT_MS = 15_000;
@@ -115,6 +117,35 @@ export function readCachedRegistryIndex(options: RegistryClientOptions = {}): Ex
 	}
 }
 
+export function findExtensionRevocation(
+	revoked: readonly RevokedExtensionEntry[] | undefined,
+	id: string,
+	version: string,
+): RevokedExtensionEntry | undefined {
+	if (revoked === undefined || revoked.length === 0) return undefined;
+	return revoked.find(
+		(entry) => entry.id === id && (entry.versions === "*" || entry.versions.includes(version)),
+	);
+}
+
+export function enforceRegistryRevocations(
+	index: ExtensionRegistryIndex,
+	options: { readonly env?: NodeJS.ProcessEnv; readonly home?: string } = {},
+): readonly { readonly id: string; readonly version: string; readonly reason: string }[] {
+	if (index.revoked === undefined || index.revoked.length === 0) return [];
+	const installed = listInstalledExtensions(options);
+	const disabled: { readonly id: string; readonly version: string; readonly reason: string }[] = [];
+	for (const rec of installed) {
+		const hit = findExtensionRevocation(index.revoked, rec.id, rec.version);
+		if (hit === undefined) continue;
+		if (rec.enabled) {
+			setExtensionEnabled(rec.id, false, options);
+		}
+		disabled.push({ id: rec.id, version: rec.version, reason: hit.reason });
+	}
+	return disabled;
+}
+
 export async function fetchRegistryIndex(
 	options: RegistryClientOptions & { readonly useCacheFallback?: boolean } = {},
 ): Promise<ExtensionRegistryIndex> {
@@ -128,6 +159,9 @@ export async function fetchRegistryIndex(
 			const cacheFile = registryCachePath(options.env, options.home);
 			mkdirSync(dirname(cacheFile), { recursive: true });
 			writeFileAtomic(cacheFile, `${JSON.stringify(index, null, 2)}\n`);
+		} catch {}
+		try {
+			enforceRegistryRevocations(index, { env: options.env, home: options.home });
 		} catch {}
 		return index;
 	} catch (error) {
@@ -161,6 +195,7 @@ export async function searchRegistryExtensions(
 
 	const results: RegistrySearchResult[] = [];
 	for (const entry of index.extensions) {
+		if (findExtensionRevocation(index.revoked, entry.id, entry.version) !== undefined) continue;
 		if (options.kind !== undefined && entry.kind !== options.kind) continue;
 		if (
 			options.category !== undefined &&
@@ -374,6 +409,10 @@ export async function installExtensionFromRegistry(
 	const release = selectCompatibleRegistryVersion(entry, host);
 	if (!release.compatibility.compatible) {
 		throw new Error(release.compatibility.message);
+	}
+	const revoked = findExtensionRevocation(index.revoked, entry.id, release.version);
+	if (revoked !== undefined) {
+		throw new Error(`Extension "${entry.id}@${release.version}" has been revoked: ${revoked.reason}`);
 	}
 	const registryUrl = resolveRegistryUrl(options);
 	const resolvedTarballUrl = resolveTarballUrl(release.tarballUrl, registryUrl);

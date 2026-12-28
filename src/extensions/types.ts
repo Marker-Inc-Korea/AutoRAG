@@ -270,11 +270,19 @@ export interface RegistryExtensionEntry {
 	readonly versions?: readonly RegistryVersionEntry[];
 }
 
+export interface RevokedExtensionEntry {
+	readonly id: string;
+	readonly versions: "*" | readonly string[];
+	readonly reason: string;
+	readonly revokedAt?: string;
+}
+
 export interface ExtensionRegistryIndex {
 	readonly schemaVersion: number;
 	readonly generatedAt: string;
 	readonly registryUrl?: string;
 	readonly extensions: readonly RegistryExtensionEntry[];
+	readonly revoked?: readonly RevokedExtensionEntry[];
 }
 
 export type CompatibilityFailureReason =

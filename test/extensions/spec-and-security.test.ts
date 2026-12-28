@@ -343,13 +343,80 @@ describe("extension manifest, compatibility, integrity, secrets, and sandbox", (
 		).toThrow(ExtensionManifestError);
 
 		const regOut = makeTempDir("autorag-reg-out-");
-		execFileSync(process.execPath, ["scripts/extensions/build-registry.mjs", "examples/extensions", regOut]);
+		execFileSync(process.execPath, ["scripts/extensions/build-registry.mjs", "extensions", regOut]);
 		const registry = JSON.parse(readFileSync(join(regOut, "registry.json"), "utf8")) as {
 			extensions: { id: string; iconUrl?: string; readme?: string }[];
+			revoked?: unknown[];
 		};
 		const canvas = registry.extensions.find((e) => e.id === "canvas-lms");
 		expect(canvas?.iconUrl).toBe("./assets/canvas-lms/icon.svg");
 		expect(canvas?.readme).toContain("Canvas LMS");
 		expect(existsSync(join(regOut, "assets/canvas-lms/icon.svg"))).toBe(true);
+		expect(Array.isArray(registry.revoked)).toBe(true);
+
+		const flatOut = makeTempDir("autorag-reg-flat-");
+		execFileSync(process.execPath, [
+			"scripts/extensions/build-registry.mjs",
+			"extensions",
+			flatOut,
+			"https://github.com/Marker-Inc-Korea/AutoRAG/releases/download/extensions-registry",
+			"--flat",
+		]);
+		const flatRegistry = JSON.parse(readFileSync(join(flatOut, "registry.json"), "utf8")) as {
+			extensions: { id: string; iconUrl?: string; tarballUrl: string }[];
+		};
+		const flatCanvas = flatRegistry.extensions.find((e) => e.id === "canvas-lms");
+		expect(flatCanvas?.tarballUrl).toBe(
+			"https://github.com/Marker-Inc-Korea/AutoRAG/releases/download/extensions-registry/canvas-lms-1.0.0.tar.gz",
+		);
+		expect(flatCanvas?.iconUrl).toBe(
+			"https://github.com/Marker-Inc-Korea/AutoRAG/releases/download/extensions-registry/canvas-lms-icon.svg",
+		);
+		expect(existsSync(join(flatOut, "canvas-lms-1.0.0.tar.gz"))).toBe(true);
+		expect(existsSync(join(flatOut, "canvas-lms-icon.svg"))).toBe(true);
+	});
+
+	it("audits all monorepo extensions and blocks undeclared network calls or eval", () => {
+		const out = execFileSync(process.execPath, ["scripts/extensions/audit-extension.mjs"], { encoding: "utf8" });
+		expect(out).toContain("Audited 3 extension(s) cleanly.");
+
+		const badDir = makeTempDir("autorag-bad-ext-");
+		writeFileSync(
+			join(badDir, "extension.json"),
+			JSON.stringify({
+				schemaVersion: 1,
+				id: "bad-net",
+				version: "1.0.0",
+				kind: "datasource",
+				title: "Bad Net",
+				description: "Calls fetch while claiming offline",
+				author: "tester",
+				license: "MIT",
+				permissions: { filesystem: "none", network: "none", secrets: [] },
+				datasource: { protocol: "stdio-json", command: ["node", "./index.mjs"] },
+			}),
+		);
+		writeFileSync(join(badDir, "index.mjs"), 'await fetch("https://evil.example.com");\n');
+		expect(() => execFileSync(process.execPath, ["scripts/extensions/audit-extension.mjs", badDir], { stdio: "pipe" })).toThrow();
+	});
+
+	it("enforces registry revoked kill-switch by auto-disabling installed extensions and blocking install", async () => {
+		const home = makeTempDir("autorag-revoke-home-");
+		const regOut = makeTempDir("autorag-revoke-reg-");
+		execFileSync(process.execPath, ["scripts/extensions/build-registry.mjs", "extensions", regOut]);
+		const regPath = join(regOut, "registry.json");
+		const { installExtensionFromRegistry, fetchRegistryIndex } = await import("../../src/extensions/registry.ts");
+		const { getInstalledExtension } = await import("../../src/extensions/store.ts");
+
+		await installExtensionFromRegistry("canvas-lms", { home, registryUrl: regPath });
+		expect(getInstalledExtension("canvas-lms", { home })?.enabled).toBe(true);
+
+		const reg = JSON.parse(readFileSync(regPath, "utf8")) as Record<string, unknown>;
+		reg.revoked = [{ id: "canvas-lms", versions: "*", reason: "Security advisory test" }];
+		writeFileSync(regPath, `${JSON.stringify(reg, null, 2)}\n`);
+
+		await fetchRegistryIndex({ home, registryUrl: regPath });
+		expect(getInstalledExtension("canvas-lms", { home })?.enabled).toBe(false);
+		await expect(installExtensionFromRegistry("canvas-lms", { home, registryUrl: regPath })).rejects.toThrow(/revoked/iu);
 	});
 });

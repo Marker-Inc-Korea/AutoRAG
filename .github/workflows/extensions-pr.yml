@@ -1,0 +1,30 @@
+name: Extensions PR Audit & Tests
+
+on:
+  pull_request:
+    paths:
+      - "extensions/**"
+      - "scripts/extensions/**"
+      - "src/extensions/**"
+      - "test/extensions/**"
+      - ".github/workflows/extensions-pr.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  audit-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: bun install --frozen-lockfile
+      - name: Security & permission audit
+        run: node scripts/extensions/audit-extension.mjs
+      - name: Dry-run registry build
+        run: node scripts/extensions/build-registry.mjs extensions /tmp/autorag-ext-reg --flat
+      - name: Extension unit & sandbox tests
+        run: bun test test/extensions/

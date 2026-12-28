@@ -3,16 +3,21 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 
-const args = process.argv.slice(2);
-const sourceDir = resolve(args[0] ?? "examples/extensions");
-const outDir = resolve(args[1] ?? "dist/extensions-registry");
-const baseUrl = args[2] ?? "";
+const rawArgs = process.argv.slice(2);
+const flat = rawArgs.includes("--flat");
+const positional = rawArgs.filter((arg) => arg !== "--flat");
+const sourceDir = resolve(positional[0] ?? "extensions");
+const outDir = resolve(positional[1] ?? "dist/extensions-registry");
+const baseUrl = (positional[2] ?? "").replace(/\/+$/u, "");
 
 const MAX_README_BYTES = 32 * 1024;
 const ALLOWED_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"]);
 
-mkdirSync(join(outDir, "packages"), { recursive: true });
-mkdirSync(join(outDir, "assets"), { recursive: true });
+mkdirSync(outDir, { recursive: true });
+if (!flat) {
+	mkdirSync(join(outDir, "packages"), { recursive: true });
+	mkdirSync(join(outDir, "assets"), { recursive: true });
+}
 
 function safeRelativeInside(extDir, relPath) {
 	const trimmed = String(relPath ?? "").trim();
@@ -33,12 +38,16 @@ function publishAsset(extId, extDir, ref, fallbackName) {
 	if (!full || !existsSync(full) || !statSync(full).isFile()) return undefined;
 	const ext = extname(full).toLowerCase();
 	if (!ALLOWED_IMAGE_EXTS.has(ext)) return undefined;
+	const fileName = basename(full) || `${fallbackName}${ext}`;
+	if (flat) {
+		const flatName = `${extId}-${fileName}`;
+		copyFileSync(full, join(outDir, flatName));
+		return baseUrl ? `${baseUrl}/${flatName}` : `./${flatName}`;
+	}
 	const destDir = join(outDir, "assets", extId);
 	mkdirSync(destDir, { recursive: true });
-	const fileName = basename(full) || `${fallbackName}${ext}`;
 	copyFileSync(full, join(destDir, fileName));
-	const relUrl = `./assets/${extId}/${fileName}`;
-	return baseUrl ? `${baseUrl.replace(/\/+$/u, "")}/assets/${extId}/${fileName}` : relUrl;
+	return baseUrl ? `${baseUrl}/assets/${extId}/${fileName}` : `./assets/${extId}/${fileName}`;
 }
 
 function loadReadme(extDir, manifest) {
@@ -49,6 +58,23 @@ function loadReadme(extDir, manifest) {
 	return content.length > MAX_README_BYTES ? content.slice(0, MAX_README_BYTES) : content;
 }
 
+function loadRevoked(rootDir) {
+	const revokedPath = join(rootDir, "revoked.json");
+	if (!existsSync(revokedPath)) return [];
+	const parsed = JSON.parse(readFileSync(revokedPath, "utf8"));
+	const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.revoked) ? parsed.revoked : [];
+	return list.filter(
+		(entry) =>
+			entry &&
+			typeof entry === "object" &&
+			typeof entry.id === "string" &&
+			entry.id.trim().length > 0 &&
+			typeof entry.reason === "string" &&
+			entry.reason.trim().length > 0 &&
+			(entry.versions === "*" || (Array.isArray(entry.versions) && entry.versions.length > 0)),
+	);
+}
+
 const extensions = [];
 for (const entry of readdirSync(sourceDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
 	if (!entry.isDirectory()) continue;
@@ -57,10 +83,16 @@ for (const entry of readdirSync(sourceDir, { withFileTypes: true }).sort((a, b) 
 	if (!existsSync(manifestPath)) continue;
 	const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
 	const archiveName = `${manifest.id}-${manifest.version}.tar.gz`;
-	const archivePath = join(outDir, "packages", archiveName);
+	const archivePath = flat ? join(outDir, archiveName) : join(outDir, "packages", archiveName);
 	execFileSync("tar", ["-czf", archivePath, "-C", extDir, "."]);
 	const sha256 = createHash("sha256").update(readFileSync(archivePath)).digest("hex");
-	const tarballUrl = baseUrl ? `${baseUrl.replace(/\/+$/u, "")}/packages/${archiveName}` : `./packages/${archiveName}`;
+	const tarballUrl = flat
+		? baseUrl
+			? `${baseUrl}/${archiveName}`
+			: `./${archiveName}`
+		: baseUrl
+			? `${baseUrl}/packages/${archiveName}`
+			: `./packages/${archiveName}`;
 	const trustTier = manifest.author === "AutoRAG Official" ? "official" : "verified";
 	const publishedAt = new Date().toISOString();
 
@@ -116,11 +148,13 @@ for (const entry of readdirSync(sourceDir, { withFileTypes: true }).sort((a, b) 
 	});
 }
 
+const revoked = loadRevoked(sourceDir);
 const registry = {
 	schemaVersion: 1,
 	generatedAt: new Date().toISOString(),
 	extensions,
+	...(revoked.length > 0 ? { revoked } : { revoked: [] }),
 };
 
 writeFileSync(join(outDir, "registry.json"), `${JSON.stringify(registry, null, 2)}\n`, "utf8");
-console.log(`Built extension registry (${extensions.length} extensions) -> ${join(outDir, "registry.json")}`);
+console.log(`Built extension registry (${extensions.length} extensions, ${revoked.length} revoked) -> ${join(outDir, "registry.json")}`);

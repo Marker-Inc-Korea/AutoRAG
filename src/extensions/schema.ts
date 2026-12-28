@@ -32,6 +32,7 @@ import {
 	type RegistryExtensionEntry,
 	type RegistryExtensionScreenshot,
 	type RegistryVersionEntry,
+	type RevokedExtensionEntry,
 	type WatchAutomationAgentSpec,
 	type WatchAutomationTemplate,
 	type WatchEventType,
@@ -1029,11 +1030,35 @@ export function parseRegistryIndex(raw: unknown, registryUrl?: string): Extensio
 			...(versions !== undefined ? { versions } : {}),
 		});
 	}
+	const revoked: RevokedExtensionEntry[] = [];
+	if (Array.isArray(raw.revoked)) {
+		for (const item of raw.revoked) {
+			if (!isRecord(item)) continue;
+			const id = typeof item.id === "string" ? item.id.trim() : "";
+			const reason = typeof item.reason === "string" ? item.reason.trim() : "";
+			if (!EXTENSION_ID_PATTERN.test(id) || reason.length === 0) continue;
+			const versions: "*" | readonly string[] | undefined =
+				item.versions === "*"
+					? "*"
+					: Array.isArray(item.versions)
+						? item.versions.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim())
+						: undefined;
+			if (versions === undefined || (Array.isArray(versions) && versions.length === 0)) continue;
+			const revokedAt = typeof item.revokedAt === "string" && item.revokedAt.trim().length > 0 ? item.revokedAt.trim() : undefined;
+			revoked.push({
+				id,
+				versions,
+				reason,
+				...(revokedAt !== undefined ? { revokedAt } : {}),
+			});
+		}
+	}
 	return {
 		schemaVersion,
 		generatedAt,
 		...(registryUrl !== undefined ? { registryUrl } : {}),
 		extensions,
+		...(revoked.length > 0 ? { revoked } : {}),
 	};
 }
 

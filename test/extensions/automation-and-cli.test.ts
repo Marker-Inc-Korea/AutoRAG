@@ -57,7 +57,7 @@ describe("automation extension runtime and autorag ext CLI", () => {
 	it("materializes watch templates into automations.json and executes watch + action + sandbox diff", async () => {
 		const home = makeTempDir("autorag-auto-ext-home-");
 		const watchDir = makeTempDir("autorag-auto-ext-watch-");
-		const extDir = resolve("examples/extensions/inbox-organizer");
+		const extDir = resolve("extensions/inbox-organizer");
 
 		await installExtensionFromLocal(extDir, { home });
 		const actions = listInstalledExtensionActions({ home });
@@ -114,7 +114,7 @@ describe("automation extension runtime and autorag ext CLI", () => {
 		const scaffoldRoot = makeTempDir("autorag-cli-ext-scaffold-");
 		execFileSync(process.execPath, [
 			resolve("scripts/extensions/build-registry.mjs"),
-			resolve("examples/extensions"),
+			resolve("extensions"),
 			regOut,
 		]);
 		const registryUrl = pathToFileURL(join(regOut, "registry.json")).toString();
