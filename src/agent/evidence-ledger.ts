@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { closeSync, openSync, readSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
+import { isAbsolute, posix, resolve, win32 } from "node:path";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
-import { createPathExclusionMatcher, isGlobExclusion } from "../filesystem/path-exclusions.ts";
+import { createCanonicalPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
 import { EVIDENCE_CONTENT_CHARS } from "../retrieval/evidence-id.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
 import type { AutoRAGEvidenceRef } from "./results.ts";
@@ -80,23 +80,6 @@ export function canCiteLocalFile(path: string, options: LookupEvidenceOptions): 
 	return options.isAllowedLocalFile === undefined || options.isAllowedLocalFile(path);
 }
 
-function canonicalizeExclusionPath(entry: string): string[] {
-	if (isGlobExclusion(entry)) return [entry];
-	const resolved = resolve(entry);
-	const variants = [resolved];
-	try {
-		const real = realpathSync(resolved);
-		if (real !== resolved) variants.push(real);
-		return variants;
-	} catch {}
-	try {
-		const parentReal = realpathSync(dirname(resolved));
-		const joined = join(parentReal, basename(resolved));
-		if (joined !== resolved) variants.push(joined);
-	} catch {}
-	return variants;
-}
-
 export function createLocalFileCitationGuard(
 	searchPaths: readonly string[],
 	excludePaths: readonly string[],
@@ -108,8 +91,7 @@ export function createLocalFileCitationGuard(
 		const absolute = paths.resolve(target).normalize("NFC");
 		return platform === "win32" ? absolute.toLowerCase() : absolute;
 	};
-	const expandedExclusions = excludePaths.flatMap(canonicalizeExclusionPath);
-	const isExcluded = createPathExclusionMatcher(expandedExclusions, platform);
+	const isExcluded = createCanonicalPathExclusionMatcher(excludePaths, platform);
 	const roots = searchPaths.map((root) => {
 		const resolved = resolve(root);
 		let canonical = resolved;
