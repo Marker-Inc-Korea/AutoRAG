@@ -1,7 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { GitHubConnector } from "../../../src/datasource/skills/github/connector.ts";
 import { GitHubSkill } from "../../../src/datasource/skills/github/skill.ts";
+import type { Embedder } from "../../../src/embedding/embedder.ts";
 import { createMockFetch } from "../../fixtures/mock-fetch.ts";
+
+const tempDirs: string[] = [];
+function tempWorkspace(): string {
+	const dir = mkdtempSync(join(tmpdir(), "autorag-github-test-"));
+	tempDirs.push(dir);
+	return dir;
+}
+
+afterEach(() => {
+	for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 const ISSUES = [
 	{
@@ -264,7 +279,8 @@ describe("GitHubConnector", () => {
 	it("requests comments after every repository's issues and keeps same-numbered issues apart", async () => {
 		const mock = createMockFetch([...COMMENT_ROUTES, ...LIB_ROUTES]);
 		const result = await new GitHubConnector({ repos: ["acme/app", "acme/lib"], fetchImpl: mock.fetchImpl }).fetch();
-		expect(mock.requests.map((request) => request.includes("/issues/comments"))).toEqual([false, false, true, true]);
+		const issuePhase = mock.requests.filter((request) => !request.includes("/pulls/comments"));
+		expect(issuePhase.map((request) => request.includes("/issues/comments"))).toEqual([false, false, true, true]);
 		expect(result.ok).toBe(true);
 		if (result.ok) {
 			expect(result.documents).toHaveLength(6);
@@ -343,5 +359,165 @@ describe("GitHubSkill", () => {
 			expect(indexed).toMatchObject({ ok: true, chunkCount: 3 });
 			expect(indexed.diagnostics?.map((diagnostic) => diagnostic.code)).toEqual(["datasource-index-failed"]);
 		}
+	});
+
+	it("attaches PR review comments, author, and clickable html_url metadata", async () => {
+		const mock = createMockFetch([
+			{
+				match: "/repos/acme/app/pulls/comments",
+				json: [
+					{
+						id: 901,
+						pull_request_url: "https://api.github.com/repos/acme/app/pulls/13",
+						html_url: "https://github.com/acme/app/pull/13#discussion_r901",
+						user: { login: "erin" },
+						path: "src/theme/tokens.css",
+						created_at: "2024-03-06T00:00:00.000Z",
+						body: "Use neutral graphite variables instead of hardcoded hex.",
+					},
+				],
+			},
+			{
+				match: "/repos/acme/app/issues/comments",
+				json: COMMENTS,
+			},
+			{
+				match: "/repos/acme/app/issues",
+				json: [
+					{
+						...COMMENTED_ISSUES[1],
+						html_url: "https://github.com/acme/app/pull/13",
+						user: { login: "jeffrey" },
+					},
+				],
+			},
+		]);
+		const skill = new GitHubSkill({
+			instanceId: "acme",
+			connectorOptions: { repos: ["acme/app"], fetchImpl: mock.fetchImpl },
+		});
+		expect(await skill.index()).toMatchObject({ ok: true, chunkCount: 1 });
+		const [lexical] = skill.retrievalMethods();
+		const hits = await lexical?.retrieve("graphite tokens.css erin", { topK: 5 });
+		expect(hits?.[0]?.metadata).toMatchObject({
+			url: "https://github.com/acme/app/pull/13",
+			author: "jeffrey",
+			repo: "acme/app",
+			kind: "pull",
+		});
+		expect(hits?.[0]?.content).toContain("src/theme/tokens.css");
+		expect(hits?.[0]?.content).toContain("neutral graphite variables");
+	});
+
+	it("performs incremental since-based sync, updates changed issues with full comment threads, and prunes removed repos", async () => {
+		const workspace = tempWorkspace();
+		const initialIssues = [
+			{
+				number: 12,
+				title: "Crash on startup",
+				body: "Missing config file.",
+				state: "open",
+				comments: 1,
+				created_at: "2024-02-20T00:00:00.000Z",
+				updated_at: "2024-03-01T00:00:00.000Z",
+				html_url: "https://github.com/acme/app/issues/12",
+				user: { login: "alice" },
+				labels: [{ name: "bug" }],
+			},
+			{
+				number: 13,
+				title: "Add dark mode",
+				body: "Support macOS dark appearance.",
+				state: "open",
+				comments: 0,
+				created_at: "2024-02-25T00:00:00.000Z",
+				updated_at: "2024-03-02T00:00:00.000Z",
+				html_url: "https://github.com/acme/app/pull/13",
+				user: { login: "bob" },
+				labels: [],
+				pull_request: { url: "pr" },
+			},
+		];
+		const initialMock = createMockFetch([
+			{ match: "/repos/acme/app/issues/comments", json: [COMMENTS[2]] },
+			{ match: "/repos/acme/app/pulls/comments", json: [] },
+			{ match: "/repos/acme/app/issues", json: initialIssues },
+			{
+				match: "/repos/acme/old/issues",
+				json: [
+					{
+						number: 1,
+						title: "Legacy repo issue",
+						body: "Deprecated module.",
+						state: "closed",
+						comments: 0,
+						created_at: "2024-01-01T00:00:00.000Z",
+						updated_at: "2024-01-02T00:00:00.000Z",
+						html_url: "https://github.com/acme/old/issues/1",
+						user: { login: "olduser" },
+						labels: [],
+					},
+				],
+			},
+		]);
+		const embedSpy = vi.fn(async (texts: readonly string[]) => texts.map(() => [1, 0, 0]));
+		const embedder: Embedder = {
+			identity: async () => ({ provider: "test", model: "tiny", dimension: 3 }),
+			embed: embedSpy,
+		};
+
+		const firstSkill = new GitHubSkill({
+			workspaceRoot: workspace,
+			instanceId: "inc",
+			connectorOptions: { repos: ["acme/app", "acme/old"], fetchImpl: initialMock.fetchImpl },
+			semantic: { embedder },
+		});
+		expect(await firstSkill.index()).toMatchObject({ ok: true, chunkCount: 3 });
+		expect(embedSpy).toHaveBeenCalledTimes(1);
+
+		const noopMock = createMockFetch([
+			{ match: "/repos/acme/app/issues", json: [initialIssues[1]] },
+			{ match: "/repos/acme/old/issues", json: [] },
+		]);
+		const secondSkill = new GitHubSkill({
+			workspaceRoot: workspace,
+			instanceId: "inc",
+			connectorOptions: { repos: ["acme/app", "acme/old"], fetchImpl: noopMock.fetchImpl },
+			semantic: { embedder },
+		});
+		expect(await secondSkill.index()).toMatchObject({ ok: true, chunkCount: 3 });
+		expect(noopMock.requests.some((req) => req.includes("since=2024-03-02T00%3A00%3A00.000Z"))).toBe(true);
+		expect(embedSpy).toHaveBeenCalledTimes(1);
+
+		const updatedIssue12 = {
+			...initialIssues[0],
+			comments: 2,
+			updated_at: "2024-03-10T00:00:00.000Z",
+		};
+		const incrementalMock = createMockFetch([
+			{ match: "/repos/acme/app/issues/12/comments", json: [COMMENTS[2], COMMENTS[1]] },
+			{ match: "/repos/acme/app/issues", json: [updatedIssue12] },
+		]);
+		const thirdSkill = new GitHubSkill({
+			workspaceRoot: workspace,
+			instanceId: "inc",
+			connectorOptions: { repos: ["acme/app"], fetchImpl: incrementalMock.fetchImpl },
+			semantic: { embedder },
+		});
+		expect(await thirdSkill.index()).toMatchObject({ ok: true, chunkCount: 2 });
+		expect(incrementalMock.requests.some((req) => req.includes("/repos/acme/app/issues/12/comments"))).toBe(true);
+		expect(embedSpy).toHaveBeenCalledTimes(2);
+		expect(embedSpy.mock.calls[1]?.[0]).toHaveLength(1);
+
+		const methods = thirdSkill.retrievalMethods();
+		expect(methods.map((m) => m.describe().type)).toEqual(["bm25", "vector"]);
+		const lexical = methods[0]!;
+		const vector = methods[1]!;
+		const commentHit = await lexical.retrieve("nightly build regression fixture", { topK: 5 });
+		expect(commentHit[0]?.source).toBe("/github/inc/chunks/acme-app-12");
+		expect(await lexical.retrieve("Legacy deprecated module", { topK: 5 })).toHaveLength(0);
+		expect(await lexical.retrieve("dark appearance", { topK: 5 })).toHaveLength(1);
+		const semanticHits = await vector.retrieve("startup crash", { topK: 5 });
+		expect(semanticHits.length).toBeGreaterThan(0);
 	});
 });

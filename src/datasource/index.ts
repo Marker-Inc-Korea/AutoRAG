@@ -103,6 +103,7 @@ export {
 export {
 	GitHubConnector,
 	type GitHubConnectorOptions,
+	type GitHubSemanticOptions,
 	GitHubSkill,
 	type GitHubSkillOptions,
 } from "./skills/github/index.ts";
