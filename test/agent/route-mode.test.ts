@@ -21,6 +21,7 @@ import {
 	ROUTE_MODES,
 	type RouteMode,
 	RouteModeController,
+	type RouteModeControlsOptions,
 	routeModeStatusLabel,
 	routeOverrideForMode,
 } from "../../src/agent/route-mode.ts";
@@ -34,6 +35,7 @@ interface CommandReg {
 
 function createHarness(
 	options: { mode?: RouteMode; selfConfigEnabled?: boolean; answers?: (string | undefined)[] } = {},
+	controls: Partial<RouteModeControlsOptions> = {},
 ) {
 	const handlers = new Map<string, EventHandler[]>();
 	const commands = new Map<string, CommandReg>();
@@ -69,7 +71,7 @@ function createHarness(
 		},
 	} as unknown as ExtensionContext;
 
-	createRouteModeControls({ controller })(pi);
+	createRouteModeControls({ controller, ...controls })(pi);
 	const fire = (event: string) => {
 		for (const handler of handlers.get(event) ?? []) handler({}, ctx);
 	};
@@ -208,6 +210,45 @@ describe("createRouteModeControls (TUI Ctrl+P and /mode)", () => {
 		await h.runMode("config");
 		expect(h.controller.mode).toBe("auto");
 		expect(h.notices.at(-1)?.level).toBe("warning");
+	});
+});
+
+describe("createRouteModeControls terminal options", () => {
+	it("leaves the cycle key to a dialog while keys are inactive", () => {
+		let active = false;
+		const h = createHarness({}, { keysActive: () => active });
+		h.fire("session_start");
+		expect(h.press("\x10")).toBe(false);
+		expect(h.controller.mode).toBe("auto");
+		active = true;
+		expect(h.press("\x10")).toBe(true);
+		expect(h.controller.mode).toBe("local");
+	});
+
+	it("asks through selectWith and falls back to pi's picker", async () => {
+		const custom = vi.fn(async (_title: string, options: readonly string[]) =>
+			options.find((option) => option.startsWith("extra")),
+		);
+		let available = true;
+		const h = createHarness(
+			{ answers: ["organize - organize files"] },
+			{ selectWith: () => (available ? custom : undefined) },
+		);
+		await h.runMode("");
+		expect(h.controller.mode).toBe("extra");
+		expect(h.select).not.toHaveBeenCalled();
+		available = false;
+		await h.runMode("");
+		expect(h.controller.mode).toBe("organize");
+		expect(custom).toHaveBeenCalledTimes(1);
+	});
+
+	it("writes no status in terminal mode", () => {
+		const h = createHarness({}, { terminal: true });
+		h.fire("session_start");
+		expect(h.press("\x10")).toBe(true);
+		expect(h.controller.mode).toBe("local");
+		expect(h.statuses).toEqual([]);
 	});
 });
 

@@ -106,16 +106,9 @@ launchctl bootout gui/$(id -u)/dev.im-not-llm.inl-serve        # stop and unload
 
 ## TUI footer and the /embedding command
 
-`autorag tui` shows the embedding state in the footer and re-checks it every 15 s and after each toggle:
+`autorag tui` re-checks the embedding backend every 15 s. The footer stays quiet while one answers and shows `embeddings off` when nothing can embed or the configured remote does not answer. `/status` names the backend and the reason it is down.
 
-| Footer | Meaning |
-| --- | --- |
-| `embedding: daemon ● up` | An `inl serve` daemon answers `GET /health`. |
-| `embedding: in-process ●` | No daemon, but the in-process addon is loadable. |
-| `embedding: remote ● up` / `remote ○ down (…)` | The configured remote's health. |
-| `embedding: off ○ (/embedding on, or ctrl+shift+e, starts inl serve)` | Nothing can embed. |
-
-**Ctrl+Shift+E** and **`/embedding`** do the same thing. The key toggles; the command takes `on`, `off`, `toggle` (the default with no argument), or `status` (a one-line report without changing anything). `on` starts the daemon (`inl serve --idle-timeout 0`, so it stays on until you stop it, preferring an `inl` binary on `PATH` and falling back to `minsync serve`) and `off` stops it with `SIGTERM`. With a remote endpoint configured they only explain that there is no local daemon to manage. A daemon started by a launchd service is stopped too, and launchd then restarts it (`KeepAlive`); use `launchctl bootout` to stop it for good.
+**Ctrl+Shift+E** toggles the daemon. **`/embedding`** takes `on`, `off`, `toggle`, or `status` (a one-line report without changing anything); with no argument it shows the state and lets you choose. Stopping the daemon asks for confirmation. `on` starts the daemon (`inl serve --idle-timeout 0`, so it stays on until you stop it, preferring an `inl` binary on `PATH` and falling back to `minsync serve`) and `off` stops it with `SIGTERM`. With a remote endpoint configured they only explain that there is no local daemon to manage. A daemon started by a launchd service is stopped too, and launchd then restarts it (`KeepAlive`); use `launchctl bootout` to stop it for good.
 
 ## MinSync workspace state
 

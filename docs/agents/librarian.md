@@ -65,11 +65,54 @@ JSON carries only the answer and the numbered results.
 `autorag tui` runs Pi's interactive mode hosted on the librarian. Pi owns the terminal UI, provider
 credentials and OAuth, model selection, session persistence, resume/fork/compaction, settings, and
 extension loading; AutoRAG registers its domain tools and runs the two-phase search in the same
-session. The model's progress notes, fast answer, and final answer are ordinary assistant messages.
+session. The transcript shows your question as you typed it, short tool rows, and the answer with
+numbered sources.
 
 ```bash
 autorag tui
+autorag tui --continue
+autorag tui --resume <id>
 ```
+
+`--continue` reopens the most recent chat of the workspace and `--resume <id>` a specific one. Leaving
+the TUI prints the command with the id of the chat you were in.
+
+Under the logo, the welcome box shows the model, folders, datasources, and index, and names the command that fixes a
+problem. A saved `quietStartup: true` hides it. A search folder that is missing at launch, such as one
+on a disconnected disk, is marked and skipped. `/refresh` does not run while a folder is missing, so
+its files stay in the index; reconnect it and start AutoRAG again.
+
+Colors follow the light or dark background of the terminal. In `/settings`, `dark` and `light` are AutoRAG's
+yellow themes and `system` uses the terminal's own palette; a theme saved for Pi keeps working. The logo stays
+yellow in every theme.
+
+While a search runs, the row above the prompt says what AutoRAG is doing, with the model's latest thoughts under it.
+Typing in a panel or menu you opened closes it and continues in the prompt. A permission question stays open and takes
+only a picked answer.
+
+The footer shows the route mode, access, index state, `embeddings off` when nothing can embed, the
+model, and context use. In a narrow terminal it keeps problems and drops the rest.
+
+### AutoRAG commands
+
+| Command | Purpose |
+| --- | --- |
+| `/help` | Commands and keys. |
+| `/sources [n]` | List the sources of the answers, or open source `n`. |
+| `/find <words>` | Find passages in the index without asking the model, and open one. |
+| `/status` | Model, mode, access, index, embeddings, folders, and datasources. |
+| `/refresh [stop]` | Update the index, or stop the update started from this window. |
+| `/duplicates` | List identical and similar documents, and open one. Nothing is moved or deleted. |
+| `/config` | Open the config file. Changes apply the next time AutoRAG starts. |
+| `/mode`, `/permissions`, `/embedding` | See below and [Permission modes](permissions.md). |
+| `/clear`, `/exit` | Start a new chat, or quit. |
+
+### Sources
+
+Citations are numbered in the order they first appear in a conversation. Under each answer, a
+sources block lists every cited file or message with its location, and counts the sources that were
+checked but not cited. When nothing was cited, it says so and lists what was checked. In a terminal
+with hyperlinks the number itself is a link. `Ctrl+O` expands the block and the tool rows.
 
 ### Pi host commands
 
@@ -90,12 +133,16 @@ Input typed during a search behaves like Pi's own turns:
 | --- | --- |
 | `Enter` | Steer the running search: a correction applied before its next model request, then verified. |
 | `Alt+Enter` | Queue a new question for after the current search answers. |
-| `Esc` | Stop the search. |
+| `Alt+Up` | Move queued questions back into the prompt. |
+| `Esc`, or `Ctrl+C` with an empty prompt | Stop the search. |
+
+If a search stops or fails before the question reached the model, the question stays in the
+transcript, and `Up` brings it back into the prompt.
 
 ### Route mode (`auto`, `local`, `organize`, `extra`, `config`)
 
 The TUI starts in `auto` (Jev routes Turn 1 automatically) and shows the current mode in the
-footer (`mode: auto`). Press `Ctrl+P` to cycle through `auto → local → organize → extra → config`,
+footer (`mode auto`). Press `Ctrl+P` to cycle through `auto → local → organize → extra → config`,
 or run `/mode [auto|local|organize|extra|config]` (aliases such as `find`, `summarize`, `automate`
 are accepted; `/mode` with no argument opens a picker). You can also set the initial mode at launch
 with `autorag tui --mode <mode>`. Selecting an explicit mode bypasses Jev's initial branch
@@ -103,9 +150,10 @@ classification and runs that branch directly.
 
 ### Embedding controls
 
-The footer shows the embedding backend state and re-probes it periodically. `Ctrl+Shift+E` starts or
-stops the local `inl serve` daemon, and `/embedding [on|off|toggle|status]` does the same
-without a bound key. When `minSync.embedder` is a remote endpoint there is no local daemon to
+The footer shows `embeddings off` when no embedding backend answers, and re-probes it periodically;
+`/status` names the backend. `Ctrl+Shift+E` starts or stops the local `inl serve` daemon, and
+`/embedding [on|off|toggle|status]` does the same without a bound key. `/embedding` with no argument
+shows the state and lets you choose. Stopping the daemon asks first, because other programs may use it. When `minSync.embedder` is a remote endpoint there is no local daemon to
 toggle. See [Running the embedding daemon](../indexing/embedding-backends.md#running-the-embedding-daemon)
 and [TUI footer and the /embedding command](../indexing/embedding-backends.md#tui-footer-and-the-embedding-command).
 
@@ -223,8 +271,8 @@ In `ask` and `auto` permission modes, changes to existing files go through the a
 
 ## Progress and steering
 
-While a search runs, the host shows a progress widget built from the run's routing, decomposition,
-per-source hit/failure counts, and model phases, and each tool call displays its `i` line. In the
+While a search runs, the TUI shows one live line with the current step or the `i` line of the newest
+tool call, the elapsed time, and a row of finished steps with their hit counts. In the
 TUI, `Enter` steers the running search, `Alt+Enter` queues a follow-up, and `Esc` stops it. A steer
 is framed to the model as a correction of the running search, cuts in-flight retrieval short, and is
 restated to the verification phase. A steer that lands after verification's last request still gets

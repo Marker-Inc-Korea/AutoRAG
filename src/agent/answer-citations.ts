@@ -11,7 +11,7 @@ import type {
 } from "./results.ts";
 import type { SearchDocumentDiagnostic } from "./search-documents.ts";
 
-const MAX_EXCERPT_CHARS = 400;
+export const MAX_EXCERPT_CHARS = 400;
 const MAX_CLAIM_CHARS = 280;
 const CLAIM_LOOKBACK_CHARS = 600;
 

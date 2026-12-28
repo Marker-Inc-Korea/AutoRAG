@@ -54,7 +54,7 @@ the agent can still edit its own config when asked.
 
 | Where | How |
 | --- | --- |
-| TUI | **Shift+Tab** toggles `readonly` ↔ `full`. `/permissions` opens a picker; `/permissions readonly` or `/permissions full` sets a mode directly. The footer shows `permissions: read-only` or `permissions: full`. |
+| TUI | **Shift+Tab** toggles `readonly` ↔ `full`. `/permissions` opens a picker; `/permissions readonly` or `/permissions full` sets a mode directly. The footer shows `read-only` or `full access`. When a request needs to change files in `readonly` mode, a dialog offers to switch to `full` for the rest of the session. |
 | CLI | `autorag tui --permission-mode full`, `autorag search "…" --permission-mode readonly` |
 | Environment | `AUTORAG_PERMISSION_MODE=full` |
 | Config | `"permissionMode": "readonly"` in `~/.autorag/config.json` |

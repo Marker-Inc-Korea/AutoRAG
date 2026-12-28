@@ -3,9 +3,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import {
 	type BashOperations,
 	createBashToolDefinition,
+	createEditToolDefinition,
 	createLocalBashOperations,
 	createLocalPowerShellOperations,
 	createPowerShellToolDefinition,
+	createWriteToolDefinition,
 	type ExtensionAPI,
 	type ExtensionContext,
 	type ExtensionFactory,
@@ -14,6 +16,7 @@ import { matchesKey } from "@earendil-works/pi-tui";
 import { SEND_APPROVAL_HEADING, type SendApprovalRequest, type SendApprover } from "../messaging/approvers.ts";
 import { describeSend, SEND_MESSAGE_TOOL_NAME, SEND_SHOWN_TEXT_CHARS } from "../messaging/tool.ts";
 import type { SendDestination } from "../messaging/types.ts";
+import type { SelectDialog } from "../tui/contract.ts";
 import { type BashGrepWrapper, createBashGrepWrapper } from "./bash-grep-wrapper.ts";
 import { createReadOnlySandbox, type ReadOnlySandbox, type ReadOnlySandboxOptions } from "./readonly-sandbox.ts";
 import type { RuntimeSurface } from "./runtime-surface.ts";
@@ -78,6 +81,39 @@ export class PermissionController {
 	}
 }
 
+type ToolExecute = (toolCallId: string, ...rest: unknown[]) => Promise<unknown>;
+
+export class WriteApprovals {
+	private readonly actions = new Map<string, string>();
+	private readonly controller: PermissionController;
+	private readonly surface: RuntimeSurface | undefined;
+
+	constructor(controller: PermissionController, surface?: RuntimeSurface) {
+		this.controller = controller;
+		this.surface = surface;
+	}
+
+	record(toolCallId: string, action: string): void {
+		this.actions.set(toolCallId, action);
+	}
+
+	clear(): void {
+		this.actions.clear();
+	}
+
+	guard<T extends { execute: (toolCallId: string, ...rest: never[]) => Promise<unknown> }>(tool: T): T {
+		const execute = tool.execute as ToolExecute;
+		const guarded: ToolExecute = async (toolCallId, ...rest) => {
+			const action = this.actions.get(toolCallId);
+			this.actions.delete(toolCallId);
+			if (action !== undefined && this.controller.isReadOnly)
+				throw new Error(readOnlyBlockedReason(action, this.surface));
+			return execute.call(tool, toolCallId, ...rest);
+		};
+		return { ...tool, execute: guarded };
+	}
+}
+
 export interface PermissionGateOptions {
 	readonly controller: PermissionController;
 	readonly surface?: RuntimeSurface;
@@ -89,6 +125,11 @@ export interface PermissionGateOptions {
 	readonly describeChannel?: (channel: string) => string | undefined;
 	readonly whereChannel?: (channel: string) => SendDestination | undefined;
 	readonly mutatingSubagents?: ReadonlySet<string>;
+	readonly terminal?: boolean;
+	readonly keysActive?: () => boolean;
+	readonly selectWith?: () => SelectDialog | undefined;
+	readonly requestWriteAccess?: (reason: string) => Promise<boolean>;
+	readonly writeApprovals?: WriteApprovals;
 }
 
 function readOnlySwitchGuidance(surface?: RuntimeSurface): string {
@@ -395,6 +436,10 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 				});
 				pi.registerTool(psToolDef);
 			}
+			if (options.writeApprovals !== undefined) {
+				pi.registerTool(options.writeApprovals.guard(createWriteToolDefinition(process.cwd())));
+				pi.registerTool(options.writeApprovals.guard(createEditToolDefinition(process.cwd())));
+			}
 		}
 
 		pi.on("user_bash", () => {
@@ -402,7 +447,13 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 			return { operations: ensureSandbox().operations };
 		});
 
+		const select = (ctx: ExtensionContext, title: string, choices: string[]): Promise<string | undefined> => {
+			const dialog = options.selectWith?.();
+			return dialog === undefined ? ctx.ui.select(title, choices) : dialog(title, choices);
+		};
+
 		const showStatus = (ui: ExtensionContext["ui"], mode: PermissionMode): void => {
+			if (options.terminal === true) return;
 			const text = MODE_LABEL[mode];
 			const color = mode === "full" ? "warning" : "success";
 			ui.setStatus(STATUS_KEY, ui.theme?.fg ? ui.theme.fg(color, text) : text);
@@ -416,7 +467,7 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 			boundUi = ui;
 			unsubscribeMode = controller.subscribe((mode) => showStatus(ui, mode));
 			unsubscribeKeys = ui.onTerminalInput((data) => {
-				if (!matchesKey(data, "shift+tab")) return undefined;
+				if (!matchesKey(data, "shift+tab") || options.keysActive?.() === false) return undefined;
 				const mode = controller.cycle();
 				ui.notify(`Permission mode: ${mode} — ${MODE_SUMMARY[mode]}`, "info");
 				return { consume: true };
@@ -462,7 +513,8 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 					return;
 				}
 				if (mode === undefined) {
-					const choice = await ctx.ui.select(
+					const choice = await select(
+						ctx,
 						`Permission mode (now ${controller.mode})`,
 						PERMISSION_MODES.map((candidate) => `${candidate} - ${MODE_SUMMARY[candidate]}`),
 					);
@@ -526,7 +578,7 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 					reason: `Blocked: the message is too long to review (${input.text.length} characters; the limit is ${SEND_SHOWN_TEXT_CHARS}). Nothing was sent. Shorten it and try once more.`,
 				};
 			}
-			const choice = await ctx.ui.select(`${SEND_APPROVAL_HEADING}\n${describeSend(input)}`, [
+			const choice = await select(ctx, `${SEND_APPROVAL_HEADING}\n${describeSend(input)}`, [
 				SEND_ALLOW_ONCE,
 				SEND_DENY,
 				SEND_DENY_WITH_NOTE,
@@ -539,13 +591,24 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 			return refused(note);
 		};
 
+		let writeAccess: Promise<boolean> | undefined;
+		pi.on("agent_start", () => {
+			writeAccess = undefined;
+			options.writeApprovals?.clear();
+		});
+		const mayWrite = async (blocked: string): Promise<boolean> => {
+			if (options.requestWriteAccess === undefined) return false;
+			writeAccess ??= options.requestWriteAccess(blocked).catch(() => false);
+			return (await writeAccess) && !controller.isReadOnly;
+		};
+
 		pi.on("tool_call", async (event, ctx): Promise<Decision | undefined> => {
 			if (event.toolName === SEND_MESSAGE_TOOL_NAME) {
 				const turn = sendQueue.then(() => askSend(event.input as Record<string, unknown>, ctx));
 				sendQueue = turn.catch(() => undefined);
 				return turn;
 			}
-			if (!controller.isReadOnly) return undefined;
+			if (!controller.isReadOnly && options.writeApprovals === undefined) return undefined;
 			const input = event.input as Record<string, unknown>;
 			const scratchDir = sandbox?.scratchDir;
 			const blocked = describeReadOnlyBlock(
@@ -557,7 +620,10 @@ export function createPermissionGate(options: PermissionGateOptions): ExtensionF
 				mutatingSubagents,
 			);
 			if (blocked === undefined) return undefined;
-			return { block: true, reason: readOnlyBlockedReason(blocked, options.surface) };
+			if (controller.isReadOnly && !(await mayWrite(blocked)))
+				return { block: true, reason: readOnlyBlockedReason(blocked, options.surface) };
+			options.writeApprovals?.record(event.toolCallId, blocked);
+			return undefined;
 		});
 	};
 }
