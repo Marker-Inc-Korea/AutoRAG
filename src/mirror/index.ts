@@ -30,7 +30,7 @@ export type {
 	JitParseOutcome,
 	JitParseTarget,
 } from "./jit-parse.ts";
-export { parseDocumentOnDemand } from "./jit-parse.ts";
+export { DEFAULT_STALE_JIT_PARSE_TIMEOUT_MS, parseDocumentOnDemand } from "./jit-parse.ts";
 export { pagesSidecarPath, readOutlineSidecar, readPagesSidecar, writePagesSidecar } from "./pages-sidecar.ts";
 export type { PersistedDuplicateScanWarning } from "./paths.ts";
 export {

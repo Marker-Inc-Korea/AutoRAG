@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
@@ -33,7 +33,12 @@ import {
 	minSyncVisualDocumentPath,
 	minSyncWorkspaceRoot,
 } from "../minsync/paths.ts";
-import { type JitParseOutcome, type JitParseTarget, parseDocumentOnDemand } from "../mirror/jit-parse.ts";
+import {
+	DEFAULT_STALE_JIT_PARSE_TIMEOUT_MS,
+	type JitParseOutcome,
+	type JitParseTarget,
+	parseDocumentOnDemand,
+} from "../mirror/jit-parse.ts";
 import { readOutlineSidecar, readPagesSidecar } from "../mirror/pages-sidecar.ts";
 import { isParsedRefreshComplete, parsedOutputPath, parsedVisualOutputPath } from "../mirror/paths.ts";
 import type { DefaultParserRegistryOptions } from "../parser/defaults.ts";
@@ -158,6 +163,8 @@ export interface ParsedMirrorMapper {
 		mirrorFilePath: string,
 	): { readonly entries: readonly OutlineEntry[]; readonly lineCount: number } | undefined;
 	isUnderCloudRoot(sourcePath: string): Promise<boolean>;
+	isRealpathWithinSourceRoots(sourceFile: string): boolean;
+	invalidateMirrorCache(mirrorFilePath: string): void;
 }
 
 interface RootBinding {
@@ -197,6 +204,15 @@ function resolveUserPath(rawPath: string, cwd: string): string {
 function isRegularFile(path: string): boolean {
 	try {
 		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
+}
+
+function isNonSymlinkRegularFile(path: string): boolean {
+	try {
+		const info = lstatSync(path);
+		return !info.isSymbolicLink() && info.isFile();
 	} catch {
 		return false;
 	}
@@ -273,6 +289,7 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 
 	interface CachedMirrorDoc {
 		readonly mtimeMs: number;
+		readonly size: number;
 		readonly lines: readonly string[];
 		readonly pages: ParsedPages | undefined;
 		readonly outline: readonly OutlineEntry[] | undefined;
@@ -474,13 +491,16 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 
 	const loadMirrorDoc = (mirrorFilePath: string): CachedMirrorDoc | undefined => {
 		let mtimeMs: number;
+		let size: number;
 		try {
-			mtimeMs = statSync(mirrorFilePath).mtimeMs;
+			const info = statSync(mirrorFilePath);
+			mtimeMs = info.mtimeMs;
+			size = info.size;
 		} catch {
 			return undefined;
 		}
 		const cached = docCache.get(mirrorFilePath);
-		if (cached !== undefined && cached.mtimeMs === mtimeMs) return cached;
+		if (cached !== undefined && cached.mtimeMs === mtimeMs && cached.size === size) return cached;
 		let markdown: string;
 		try {
 			markdown = readFileSync(mirrorFilePath, "utf8");
@@ -491,7 +511,7 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		const pages = resolved !== undefined ? readPagesSidecar(resolved.pagesMirrorPath, markdown) : undefined;
 		const outline = resolved !== undefined ? readOutlineSidecar(resolved.pagesMirrorPath, markdown) : undefined;
 		const lines = markdown.split("\n");
-		const entry: CachedMirrorDoc = { mtimeMs, lines, pages, outline, sections: buildSectionIndex(lines) };
+		const entry: CachedMirrorDoc = { mtimeMs, size, lines, pages, outline, sections: buildSectionIndex(lines) };
 		if (docCache.size > 256) docCache.clear();
 		docCache.set(mirrorFilePath, entry);
 		return entry;
@@ -556,6 +576,16 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		return roots.some((root) => isPathInside(canonical, root));
 	};
 
+	const isRealpathWithinSourceRoots = (sourceFile: string): boolean => {
+		const { bySpecificity } = currentSnapshot();
+		const real = safeRealpath(sourceFile);
+		return bySpecificity.some((binding) => isInsideDir(real, binding.realRoot));
+	};
+
+	const invalidateMirrorCache = (mirrorFilePath: string): void => {
+		docCache.delete(mirrorFilePath);
+	};
+
 	return {
 		filesRoot,
 		get sourceRoots() {
@@ -570,6 +600,8 @@ export function createParsedMirrorMapper(options: ParsedMirrorMapperOptions): Pa
 		locateLine,
 		getOutline,
 		isUnderCloudRoot,
+		isRealpathWithinSourceRoots,
+		invalidateMirrorCache,
 	};
 }
 
@@ -1292,7 +1324,11 @@ export interface ParsedMirrorToolsExtensionOptions {
 	readonly versionBadge?: (sourcePath: string) => string;
 	readonly parserOptions?: DefaultParserRegistryOptions;
 	readonly maxSourceBytes?: number;
-	readonly jitParse?: (target: JitParseTarget) => Promise<JitParseOutcome>;
+	readonly staleJitTimeoutMs?: number;
+	readonly jitParse?: (
+		target: JitParseTarget,
+		options?: { readonly timeoutMs?: number; readonly stale?: boolean; readonly signal?: AbortSignal },
+	) => Promise<JitParseOutcome>;
 }
 
 const textResult = (text: string): { content: [{ type: "text"; text: string }]; details: undefined } => ({
@@ -1721,6 +1757,23 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 					  }
 					| undefined;
 				let parsedOnDemand = false;
+				let refreshedOnDemand = false;
+				let staleFallbackNote: string | undefined;
+				const runJit =
+					options.jitParse ??
+					((
+						jitTarget: JitParseTarget,
+						jitOpts?: { readonly timeoutMs?: number; readonly stale?: boolean; readonly signal?: AbortSignal },
+					) =>
+						parseDocumentOnDemand(jitTarget, {
+							workspaceRoot: options.workspaceRoot,
+							parserOptions: options.parserOptions,
+							maxSourceBytes: options.maxSourceBytes,
+							isCloudPlaceholder: options.isCloudPlaceholder,
+							...(jitOpts?.timeoutMs !== undefined ? { timeoutMs: jitOpts.timeoutMs } : {}),
+							...(jitOpts?.stale === true ? { rejectSymlinks: true } : {}),
+							...(jitOpts?.signal !== undefined ? { signal: jitOpts.signal } : {}),
+						}));
 				if (mapping === undefined && shouldPreferMirrorForRead(abs) && isRegularFile(abs)) {
 					const destination = mapper.resolveMirrorDestination(abs);
 					const target: JitParseTarget =
@@ -1732,16 +1785,7 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 									pagesMirrorPath: destination.pagesMirrorPath,
 								}
 							: { sourcePath: abs };
-					const runJit =
-						options.jitParse ??
-						((jitTarget: JitParseTarget) =>
-							parseDocumentOnDemand(jitTarget, {
-								workspaceRoot: options.workspaceRoot,
-								parserOptions: options.parserOptions,
-								maxSourceBytes: options.maxSourceBytes,
-								isCloudPlaceholder: options.isCloudPlaceholder,
-							}));
-					const jitResult = await runJit(target);
+					const jitResult = await runJit(target, { signal });
 					if (!jitResult.ok) {
 						return textResult(
 							`[Unable to parse document ${abs} on demand (${jitResult.reason}): ${jitResult.message}]`,
@@ -1758,6 +1802,50 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 							...(jitResult.outline !== undefined ? { outline: jitResult.outline } : {}),
 						};
 					}
+				} else if (mapping?.stale && shouldPreferMirrorForRead(mapping.sourcePath)) {
+					const canRefreshStale =
+						!(await mapper.isUnderCloudRoot(mapping.sourcePath)) &&
+						isNonSymlinkRegularFile(mapping.sourcePath) &&
+						mapper.isRealpathWithinSourceRoots(mapping.sourcePath) &&
+						(excludePaths.length === 0 || !isPathOrMirrorExcluded(safeRealpath(mapping.sourcePath), isExcluded));
+					if (canRefreshStale) {
+						const staleTimeoutMs = options.staleJitTimeoutMs ?? DEFAULT_STALE_JIT_PARSE_TIMEOUT_MS;
+						const staleTarget: JitParseTarget = {
+							sourcePath: mapping.sourcePath,
+							virtualPath: mapping.virtualPath,
+							mirrorPath: mapping.mirrorPath,
+							pagesMirrorPath: mapping.pagesMirrorPath,
+						};
+						try {
+							const jitResult = await runJit(staleTarget, {
+								timeoutMs: staleTimeoutMs,
+								stale: true,
+								signal,
+							});
+							if (jitResult.ok) {
+								refreshedOnDemand = true;
+								if (jitResult.persistedMirrorPath !== undefined) {
+									mapper.invalidateMirrorCache(mapping.mirrorPath);
+									mapping = mapper.toMirrorFile(abs) ?? mapping;
+								} else {
+									ephemeralJit = {
+										markdown: jitResult.markdown,
+										...(jitResult.pages !== undefined ? { pages: jitResult.pages } : {}),
+										...(jitResult.outline !== undefined ? { outline: jitResult.outline } : {}),
+									};
+									mapping = undefined;
+								}
+							} else {
+								staleFallbackNote =
+									jitResult.reason === "timed-out"
+										? ` — warning: source modified after last refresh (on-demand re-parse timed out after ${staleTimeoutMs}ms; showing previous mirror)`
+										: ` — warning: source modified after last refresh (on-demand re-parse skipped: ${jitResult.reason}; showing previous mirror)`;
+							}
+						} catch {
+							staleFallbackNote =
+								" — warning: source modified after last refresh (on-demand re-parse failed; showing previous mirror)";
+						}
+					}
 				}
 				if (params.outline === true) {
 					if (mapping !== undefined) {
@@ -1772,8 +1860,14 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 								lineNumber: 1,
 								lineEnd: outlineInfo.lineCount,
 							});
-							const jitNote = parsedOnDemand ? " · parsed on demand" : "";
-							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Outline of ${mapping.sourcePath} (${outlineInfo.entries.length} entries, ${outlineInfo.lineCount} lines${fileMeta !== undefined ? `, ${fileMeta}` : ""})${jitNote} — use read(path, offset=L#) to open a section]`;
+							const jitNote = parsedOnDemand
+								? " · parsed on demand"
+								: refreshedOnDemand
+									? " · refreshed on demand"
+									: "";
+							const staleNote =
+								staleFallbackNote ?? (mapping.stale ? " — warning: source modified after last refresh" : "");
+							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Outline of ${mapping.sourcePath} (${outlineInfo.entries.length} entries, ${outlineInfo.lineCount} lines${fileMeta !== undefined ? `, ${fileMeta}` : ""})${jitNote}${staleNote} — use read(path, offset=L#) to open a section]`;
 							return textResult(`${header}\n${body}`);
 						}
 					}
@@ -1920,7 +2014,8 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 								outlineInfo !== undefined && outlineInfo.lineCount >= OUTLINE_HINT_MIN_LINES
 									? ` · outline available (${outlineInfo.entries.length} entries; call read with outline=true)`
 									: "";
-							const staleNote = mapping.stale ? " — warning: source modified after last refresh" : "";
+							const staleNote =
+								staleFallbackNote ?? (mapping.stale ? " — warning: source modified after last refresh" : "");
 							const visualNote =
 								mapping.visualMirrorPath !== undefined
 									? ` · visual extraction mirror available: ${mapping.visualMirrorPath}`
@@ -1931,7 +2026,11 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 							)
 								? " · spreadsheet display view (formatted cells may round values; read raw workbook via python3 for exact calculations)"
 								: "";
-							const jitNote = parsedOnDemand ? " · parsed on demand" : "";
+							const jitNote = parsedOnDemand
+								? " · parsed on demand"
+								: refreshedOnDemand
+									? " · refreshed on demand"
+									: "";
 							const header = `[${evidenceId !== undefined ? `${evidenceId} | ` : ""}Parsed mirror of ${mapping.sourcePath}${metaParts.length > 0 ? ` (${metaParts.join("; ")})` : ""}${jitNote}${outlineNote}${staleNote}${visualNote}${versionNote}${spreadsheetNote}]`;
 							const combinedText = `${header}\n${textBlock.text}`;
 							return {
