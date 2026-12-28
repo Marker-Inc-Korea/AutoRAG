@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { resolveAutoRAGHome, resolveUserHome } from "../config/home.ts";
 import { pathEnvValue } from "../process/path-env.ts";
 import { type Automation, loadAutomations } from "./config.ts";
-import { isAutomationDaemonRunning } from "./lock.ts";
+import { isAutomationDaemonRunning, readAutomationDaemonPids } from "./lock.ts";
 import { type AutomationRunRecord, autoragCliCommand, readLastAutomationRun } from "./run.ts";
 
 export interface AutomationServiceSpec {
@@ -15,6 +15,7 @@ export interface AutomationServiceSpec {
 	readonly cliEntry: string;
 	readonly envFilePath: string;
 	readonly logPath: string;
+	readonly launcherPath?: string;
 	readonly home: string;
 	readonly pathEnv: string;
 	readonly configPath?: string;
@@ -27,6 +28,7 @@ export interface AutomationServiceDescriptor {
 	readonly definitionPath: string;
 	readonly envFilePath: string;
 	readonly logPath: string;
+	readonly launcherPath?: string;
 }
 
 export interface ServiceExecResult {
@@ -93,9 +95,33 @@ function systemdQuote(value: string): string {
 	return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 }
 
-function winArgQuote(value: string): string {
-	if (!/[\s"]/u.test(value)) return value;
-	return `"${value.replaceAll('"', '\\"')}"`;
+function quoteWindowsCommandToken(value: string): string {
+	const escaped = value.replace(/(\\*)"/gu, '$1$1\\"').replace(/(\\+)$/u, "$1$1");
+	return `"${escaped}"`;
+}
+
+function encodeAsciiJsString(value: string): string {
+	return JSON.stringify(value).replace(
+		/[^\x20-\x7e]/gu,
+		(ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+	);
+}
+
+export function renderWindowsTaskLauncherJs(spec: AutomationServiceSpec): string {
+	const command = [
+		quoteWindowsCommandToken(spec.nodePath),
+		quoteWindowsCommandToken(`--env-file=${spec.envFilePath}`),
+		quoteWindowsCommandToken(spec.cliEntry),
+		"automate",
+		"daemon",
+	].join(" ");
+	return [
+		'var shell = new ActiveXObject("WScript.Shell");',
+		`var command = ${encodeAsciiJsString(command)};`,
+		"var code = shell.Run(command, 0, true);",
+		"WScript.Quit(code);",
+		"",
+	].join("\r\n");
 }
 
 export function automationServiceDescriptor(options: AutomationServiceOptions = {}): AutomationServiceDescriptor {
@@ -139,6 +165,7 @@ export function automationServiceDescriptor(options: AutomationServiceOptions = 
 			definitionPath: join(automationsDir, `${id}.xml`),
 			envFilePath,
 			logPath,
+			launcherPath: join(automationsDir, `${id}.js`),
 		};
 	}
 	throw new Error(`Unsupported platform for automation service: ${platform}`);
@@ -230,7 +257,8 @@ async function resolveWindowsUserId(exec: ServiceCommandExec): Promise<string | 
 }
 
 export function renderWindowsTaskXml(spec: AutomationServiceSpec): string {
-	const args = `${winArgQuote(`--env-file=${spec.envFilePath}`)} ${winArgQuote(spec.cliEntry)} automate daemon`;
+	const launcherPath = spec.launcherPath ?? join(dirname(spec.envFilePath), `${spec.id}.js`);
+	const args = `//B //Nologo "${launcherPath}"`;
 	const userId = spec.windowsUserId?.trim();
 	const hasUserId = userId !== undefined && userId.length > 0;
 	return [
@@ -266,7 +294,7 @@ export function renderWindowsTaskXml(spec: AutomationServiceSpec): string {
 		"\t</Settings>",
 		'\t<Actions Context="Author">',
 		"\t\t<Exec>",
-		`\t\t\t<Command>${xmlEscape(spec.nodePath)}</Command>`,
+		"\t\t\t<Command>wscript.exe</Command>",
 		`\t\t\t<Arguments>${xmlEscape(args)}</Arguments>`,
 		"\t\t</Exec>",
 		"\t</Actions>",
@@ -320,6 +348,7 @@ export async function installAutomationService(
 		`AUTORAG_HOME=${home}`,
 		`PATH=${pathEnv}`,
 		...(configPath ? [`AUTORAG_CONFIG=${resolve(configPath)}`] : []),
+		...(desc.platform === "win32" ? [`AUTORAG_DAEMON_LOG=${desc.logPath}`] : []),
 	];
 	writeFileSync(desc.envFilePath, `${envLines.join("\n")}\n`, "utf8");
 
@@ -330,6 +359,7 @@ export async function installAutomationService(
 		cliEntry,
 		envFilePath: desc.envFilePath,
 		logPath: desc.logPath,
+		...(desc.launcherPath !== undefined ? { launcherPath: desc.launcherPath } : {}),
 		home,
 		pathEnv,
 		...(configPath ? { configPath: resolve(configPath) } : {}),
@@ -346,6 +376,16 @@ export async function installAutomationService(
 		await runChecked(exec, "systemctl", ["--user", "daemon-reload"]);
 		await runChecked(exec, "systemctl", ["--user", "enable", "--now", `${desc.id}.service`]);
 	} else if (desc.platform === "win32") {
+		const priorPids = readAutomationDaemonPids(home);
+		if (existsSync(desc.definitionPath) || priorPids.length > 0) {
+			await exec("schtasks", ["/End", "/TN", desc.id]);
+			for (const pid of priorPids) {
+				await exec("taskkill", ["/PID", String(pid), "/T", "/F"]);
+			}
+		}
+		if (desc.launcherPath !== undefined) {
+			writeFileSync(desc.launcherPath, renderWindowsTaskLauncherJs(spec), "utf8");
+		}
 		const utf16WithBom = Buffer.concat([
 			Buffer.from([0xff, 0xfe]),
 			Buffer.from(renderWindowsTaskXml(spec), "utf16le"),
@@ -374,12 +414,17 @@ export async function uninstallAutomationService(
 		await exec("systemctl", ["--user", "disable", "--now", `${desc.id}.service`]);
 		await exec("systemctl", ["--user", "daemon-reload"]);
 	} else if (desc.platform === "win32") {
+		const pids = readAutomationDaemonPids(home);
 		await exec("schtasks", ["/End", "/TN", desc.id]);
 		await exec("schtasks", ["/Delete", "/TN", desc.id, "/F"]);
+		for (const pid of pids) {
+			await exec("taskkill", ["/PID", String(pid), "/T", "/F"]);
+		}
 	}
 
 	rmSync(desc.definitionPath, { force: true });
 	rmSync(desc.envFilePath, { force: true });
+	if (desc.launcherPath !== undefined) rmSync(desc.launcherPath, { force: true });
 	return desc;
 }
 

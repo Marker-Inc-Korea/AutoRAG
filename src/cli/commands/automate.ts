@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { appendFileSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import {
 	AUTOMATION_EVENT_TYPES,
 	type Automation,
@@ -29,27 +30,57 @@ function eventMatchesAnyRoot(automation: Automation, event: AutomationEvent): bo
 	return automation.paths.some((root) => matchesAutomation(automation, root, event));
 }
 
+const DAEMON_LOG_MAX_BYTES = 5 * 1024 * 1024;
+
+export function createDaemonLogWriter(
+	logPath: string,
+	maxBytes: number = DAEMON_LOG_MAX_BYTES,
+): (line: string) => void {
+	const trimmed = logPath.trim();
+	if (trimmed.length === 0) return () => {};
+	return (line: string) => {
+		try {
+			mkdirSync(dirname(trimmed), { recursive: true });
+			try {
+				const info = statSync(trimmed);
+				if (info.isFile() && info.size >= maxBytes) {
+					rmSync(`${trimmed}.1`, { force: true });
+					renameSync(trimmed, `${trimmed}.1`);
+				}
+			} catch {}
+			appendFileSync(trimmed, `${new Date().toISOString()} ${line}\n`, "utf8");
+		} catch {}
+	};
+}
+
 async function runAutomateDaemon(ctx: CommandContext): Promise<number> {
+	const writeLog = createDaemonLogWriter(process.env.AUTORAG_DAEMON_LOG ?? "");
+	const emitOut = (line: string): void => {
+		writeLog(line);
+		ctx.stdout(line);
+	};
+	const emitErr = (line: string): void => {
+		writeLog(line);
+		ctx.stderr(line);
+	};
 	try {
 		const { startAutomationDaemon } = await import("../../automation/daemon.ts");
 		const handle = await startAutomationDaemon({
 			onRun: (automation, record) => {
 				if (ctx.json) {
-					ctx.stdout(JSON.stringify({ event: "run", ...record }));
+					emitOut(JSON.stringify({ event: "run", ...record }));
 				} else {
 					const status = record.timedOut
 						? "timed out"
 						: record.error
 							? `error (${record.error})`
 							: `exit ${record.exitCode}`;
-					ctx.stdout(
-						`[automate] ${automation.id}: ${status} (${record.durationMs}ms, events=${record.eventCount})`,
-					);
+					emitOut(`[automate] ${automation.id}: ${status} (${record.durationMs}ms, events=${record.eventCount})`);
 				}
 			},
-			onError: (msg) => ctx.stderr(`[automate] ${msg}`),
+			onError: (msg) => emitErr(`[automate] ${msg}`),
 		});
-		ctx.stdout(
+		emitOut(
 			ctx.json
 				? JSON.stringify({ ok: true, mode: "daemon", message: "automation daemon started" })
 				: "AutoRAG automation daemon started. Send SIGINT/SIGTERM to stop.",
@@ -69,10 +100,10 @@ async function runAutomateDaemon(ctx: CommandContext): Promise<number> {
 		return 0;
 	} catch (error) {
 		if (error instanceof AutomationDaemonAlreadyRunningError) {
-			ctx.stderr(error.message);
+			emitErr(error.message);
 			return 0;
 		}
-		ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
+		emitErr(renderError(error, { json: ctx.json, debug: ctx.debug }));
 		return 1;
 	}
 }

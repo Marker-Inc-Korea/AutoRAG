@@ -258,7 +258,7 @@ export const spawnFinderTagRunner: FinderTagRunner = (executable, args, stdin) =
 	new Promise((resolvePromise) => {
 		let child: ReturnType<typeof spawn>;
 		try {
-			child = spawn(executable, args, { stdio: ["pipe", "pipe", "pipe"] });
+			child = spawn(executable, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
 		} catch (error) {
 			resolvePromise({ stdout: new Uint8Array(), stderr: `${executable}: ${errorMessage(error)}`, exitCode: -1 });
 			return;

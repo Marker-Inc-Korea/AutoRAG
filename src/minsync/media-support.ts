@@ -19,7 +19,7 @@ export function ffmpegAvailable(env: NodeJS.ProcessEnv = process.env): boolean {
 	const { ffmpeg, ffprobe } = ffmpegBinaries(env);
 	const runs = (binary: string): boolean => {
 		try {
-			return spawnSync(binary, ["-version"], { stdio: "ignore", timeout: 10_000 }).status === 0;
+			return spawnSync(binary, ["-version"], { stdio: "ignore", timeout: 10_000, windowsHide: true }).status === 0;
 		} catch {
 			return false;
 		}

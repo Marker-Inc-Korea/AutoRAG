@@ -52,6 +52,7 @@ export function execHtMemCli(options: RunHtMemCommandOptions): Promise<string> {
 				maxBuffer: MAX_BUFFER_BYTES,
 				signal: options.signal,
 				encoding: "utf8",
+				windowsHide: true,
 			},
 			(error, stdout, stderr) => {
 				if (error) {

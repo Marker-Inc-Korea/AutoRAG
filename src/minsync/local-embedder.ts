@@ -78,6 +78,7 @@ function startOllama(): Promise<void> {
 		const child = spawn("ollama", ["serve"], {
 			detached: true,
 			stdio: "ignore",
+			windowsHide: true,
 		});
 		let settled = false;
 		child.once("error", (error) => {

@@ -871,6 +871,7 @@ export async function runMirrorGrep(options: RunMirrorGrepOptions): Promise<Mirr
 						const child = spawn(rgPath, args, {
 							cwd: isDir ? target.mirrorPath : undefined,
 							stdio: ["ignore", "pipe", "pipe"],
+							windowsHide: true,
 						});
 						const rl = createInterface({ input: child.stdout });
 						let stderr = "";

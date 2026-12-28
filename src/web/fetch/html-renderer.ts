@@ -62,7 +62,7 @@ function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): Abo
 
 function hasCommand(cmd: string): boolean {
 	try {
-		return spawnSync(cmd, ["--version"], { stdio: "ignore" }).status === 0;
+		return spawnSync(cmd, ["--version"], { stdio: "ignore", windowsHide: true }).status === 0;
 	} catch {
 		return false;
 	}
@@ -126,6 +126,7 @@ export async function renderHtmlToText(
 					signal: combineSignals(signal, remoteBudgetMs),
 					encoding: "utf-8",
 					maxBuffer: 10 * 1024 * 1024,
+					windowsHide: true,
 				});
 				return result.status === 0 ? (result.stdout ?? null) : null;
 			} catch {
