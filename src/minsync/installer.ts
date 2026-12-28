@@ -5,6 +5,7 @@ import { get } from "node:https";
 import { basename, delimiter, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { renameWithRetry } from "../mirror/atomic-write.ts";
+import { extractArchive } from "../process/archive.ts";
 import { pathEnvValue } from "../process/path-env.ts";
 import { spawnProcess } from "./process.ts";
 import { MinSyncStageSession } from "./stage.ts";
@@ -186,8 +187,9 @@ async function installReleaseAsset(asset: MinSyncReleaseAsset, destination: stri
 		if (!asset.name.endsWith(".tar.gz") && !asset.name.endsWith(".zip")) {
 			throw new MinSyncReleaseError(`Unsupported MinSync asset format: ${asset.name}`);
 		}
-		const extracted = await spawnProcess("tar", ["-xf", archive, "-C", tempDir], tempDir);
-		if (!extracted.ok) throw new MinSyncReleaseError(extracted.stderr || `Could not extract ${asset.name}`);
+		await extractArchive(archive, tempDir).catch((error: Error) => {
+			throw new MinSyncReleaseError(error.message);
+		});
 		renameWithRetry(join(tempDir, basename(destination)), destination);
 	} finally {
 		rmSync(tempDir, { recursive: true, force: true });
