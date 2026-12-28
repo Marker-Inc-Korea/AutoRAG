@@ -96,7 +96,8 @@ describe("service definition renderers", () => {
 		expect(launcher).toContain("\\uc774\\uc9c0\\ud604");
 		expect(launcher).not.toContain("cmd.exe");
 		expect(launcher).not.toContain("powershell");
-		const parsedCommand = JSON.parse(launcher.match(/var command = ("[^"]*(?:\\.[^"]*)*");/u)?.[1] ?? '""') as string;
+		const commandLine = launcher.split(/\r?\n/u).find((line) => line.startsWith("var command = "));
+		const parsedCommand = JSON.parse(commandLine?.slice("var command = ".length, -1) ?? '""') as string;
 		expect(parsedCommand).toBe(
 			'"C:\\Program Files\\Dazzi\\resources\\tools\\node\\node.exe" "--env-file=C:\\Users\\이지현\\.autorag\\automations\\service.env" "C:\\Program Files\\Dazzi\\resources\\tools\\librarian\\dist\\cli\\index.js" automate daemon',
 		);
