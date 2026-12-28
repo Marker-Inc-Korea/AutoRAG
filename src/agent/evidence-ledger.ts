@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { closeSync, openSync, readSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { closeSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
+import { createPathExclusionMatcher, isGlobExclusion } from "../filesystem/path-exclusions.ts";
 import { EVIDENCE_CONTENT_CHARS } from "../retrieval/evidence-id.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
 import type { AutoRAGEvidenceRef } from "./results.ts";
@@ -71,6 +72,72 @@ export function highestOrdinal(entries: readonly LedgerEntry[]): number {
 
 export interface LookupEvidenceOptions {
 	readonly allowLocalFiles: boolean;
+	readonly isAllowedLocalFile?: (path: string) => boolean;
+}
+
+export function canCiteLocalFile(path: string, options: LookupEvidenceOptions): boolean {
+	if (!options.allowLocalFiles || !isAbsolute(path) || !isRegularFile(path)) return false;
+	return options.isAllowedLocalFile === undefined || options.isAllowedLocalFile(path);
+}
+
+function canonicalizeExclusionPath(entry: string): string[] {
+	if (isGlobExclusion(entry)) return [entry];
+	const resolved = resolve(entry);
+	const variants = [resolved];
+	try {
+		const real = realpathSync(resolved);
+		if (real !== resolved) variants.push(real);
+		return variants;
+	} catch {}
+	try {
+		const parentReal = realpathSync(dirname(resolved));
+		const joined = join(parentReal, basename(resolved));
+		if (joined !== resolved) variants.push(joined);
+	} catch {}
+	return variants;
+}
+
+export function createLocalFileCitationGuard(
+	searchPaths: readonly string[],
+	excludePaths: readonly string[],
+	platform: NodeJS.Platform = process.platform,
+): (path: string) => boolean {
+	if (searchPaths.length === 0) return () => false;
+	const paths = platform === "win32" ? win32 : posix;
+	const normalize = (target: string): string => {
+		const absolute = paths.resolve(target).normalize("NFC");
+		return platform === "win32" ? absolute.toLowerCase() : absolute;
+	};
+	const expandedExclusions = excludePaths.flatMap(canonicalizeExclusionPath);
+	const isExcluded = createPathExclusionMatcher(expandedExclusions, platform);
+	const roots = searchPaths.map((root) => {
+		const resolved = resolve(root);
+		let canonical = resolved;
+		try {
+			canonical = realpathSync(resolved);
+		} catch {}
+		const normalized = normalize(canonical);
+		return {
+			normalized,
+			prefix: normalized.endsWith(paths.sep) ? normalized : `${normalized}${paths.sep}`,
+		};
+	});
+	return (candidate: string): boolean => {
+		if (!isAbsolute(candidate)) return false;
+		const resolvedCandidate = resolve(candidate);
+		let canonicalCandidate: string;
+		try {
+			canonicalCandidate = realpathSync(resolvedCandidate);
+		} catch {
+			return false;
+		}
+		if (!isRegularFile(canonicalCandidate)) return false;
+		if (isExcluded(resolvedCandidate) || isExcluded(canonicalCandidate)) return false;
+		const normalizedCandidate = normalize(canonicalCandidate);
+		return roots.some(
+			(root) => normalizedCandidate === root.normalized || normalizedCandidate.startsWith(root.prefix),
+		);
+	};
 }
 
 function metadataString(metadata: Record<string, unknown>, key: string): string | undefined {
@@ -234,7 +301,7 @@ export class EvidenceLedger {
 		const sourceKey = ref.normalize("NFC");
 		const bySource = this.entries.filter((entry) => entry.source.normalize("NFC") === sourceKey);
 		if (bySource.length > 0) return bySource.map(toEvidenceRef);
-		if (options.allowLocalFiles && isAbsolute(ref) && isRegularFile(ref)) {
+		if (canCiteLocalFile(ref, options)) {
 			return [{ method: "bash", source: ref, content: readFileExcerpt(ref) }];
 		}
 		return [];

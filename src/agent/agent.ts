@@ -216,7 +216,7 @@ import {
 	type ReadingFocusUpdate,
 } from "./evidence-board.ts";
 import { type EvidenceJudgment, type EvidenceJudgmentUnit, judgeEvidence } from "./evidence-judgment.ts";
-import { EvidenceLedger } from "./evidence-ledger.ts";
+import { createLocalFileCitationGuard, EvidenceLedger, type LookupEvidenceOptions } from "./evidence-ledger.ts";
 import { EvidenceOriginIndex } from "./evidence-origins.ts";
 import { createEvidencePersistence } from "./evidence-persistence.ts";
 import { probeExtraLocalHints } from "./extra-local-hint.ts";
@@ -2011,6 +2011,28 @@ export class AutoRAGAgent {
 		return listFileeFormats(from, { ...filee, ...(signal !== undefined ? { signal } : {}) });
 	}
 
+	private localCitationGuardCache:
+		| {
+				readonly searchPaths: readonly string[];
+				readonly excludePaths: readonly string[];
+				readonly check: (path: string) => boolean;
+		  }
+		| undefined;
+
+	private isAllowedLocalCitationFile(targetPath: string): boolean {
+		const cached = this.localCitationGuardCache;
+		if (
+			cached !== undefined &&
+			cached.searchPaths === this.searchPaths &&
+			cached.excludePaths === this.excludePaths
+		) {
+			return cached.check(targetPath);
+		}
+		const check = createLocalFileCitationGuard(this.searchPaths, this.excludePaths);
+		this.localCitationGuardCache = { searchPaths: this.searchPaths, excludePaths: this.excludePaths, check };
+		return check(targetPath);
+	}
+
 	private isInsideConfiguredSearchPaths(targetPath: string): boolean {
 		const resolvedTarget = resolve(targetPath);
 		let realTarget = resolvedTarget;
@@ -2808,7 +2830,9 @@ export class AutoRAGAgent {
 				this.cloudRelease,
 				createUserRequestPersistence(this.userRequests),
 				createEvidencePersistence(this.evidenceLedger, this.citationNumbers, this.conversationQueries),
-				createCitationLinks(this.evidenceLedger),
+				createCitationLinks(this.evidenceLedger, {
+					isAllowedLocalFile: (filePath) => this.isAllowedLocalCitationFile(filePath),
+				}),
 				createSearchProgressExtension(this.searchProgress, () => keyText("app.interrupt")),
 				createEmbeddingControls({
 					embedder: this.embedder,
@@ -2937,7 +2961,10 @@ export class AutoRAGAgent {
 	 * from the citations before the answer is returned or judged for memory.
 	 */
 	private async deriveAnswer(text: string): Promise<AutoRAGResultsDetails> {
-		const options = { allowLocalFiles: true };
+		const options: LookupEvidenceOptions = {
+			allowLocalFiles: true,
+			isAllowedLocalFile: (filePath) => this.isAllowedLocalCitationFile(filePath),
+		};
 		let excludedChunks: ReadonlySet<string> | undefined;
 		let removedSources: readonly string[] = [];
 		const chunks = citedChunks(text, this.evidenceLedger, options);

@@ -46,7 +46,10 @@ export function linkCitations(
 	return out + markdown.slice(cursor);
 }
 
-export function createCitationLinks(ledger: EvidenceLedger): ExtensionFactory {
+export function createCitationLinks(
+	ledger: EvidenceLedger,
+	options?: { readonly isAllowedLocalFile?: (path: string) => boolean },
+): ExtensionFactory {
 	return (pi) => {
 		const fileCache = new Map<string, boolean>();
 		pi.registerMarkdownTransformer((markdown, context) =>
@@ -59,7 +62,7 @@ export function createCitationLinks(ledger: EvidenceLedger): ExtensionFactory {
 							if (!isAbsolute(path)) return false;
 							let known = fileCache.get(path);
 							if (known === undefined) {
-								known = isRegularFile(path);
+								known = isRegularFile(path) && (options?.isAllowedLocalFile?.(path) ?? true);
 								fileCache.set(path, known);
 							}
 							return known;
