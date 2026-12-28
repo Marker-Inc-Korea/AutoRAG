@@ -8,7 +8,7 @@ import { writeFakeMinSync } from "../helpers/fake-minsync.ts";
 const temporaryRoots: string[] = [];
 
 function temporaryRoot(): string {
-	const root = mkdtempSync(join(tmpdir(), "autorag-scope-"));
+	const root = realpathSync.native(mkdtempSync(join(tmpdir(), "autorag-scope-")));
 	temporaryRoots.push(root);
 	return root;
 }

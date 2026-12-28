@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEmbedderFromConfig, ensureInlDaemon, releaseEmbedders } from "../../src/embedding/index.ts";
 import { EMBEDDINGGEMMA2_PASSAGE_PREFIX, EMBEDDINGGEMMA2_QUERY_PREFIX } from "../../src/embedding/prefixes.ts";
 import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
@@ -66,6 +66,7 @@ describe("createEmbedderFromConfig prefixes", () => {
 		let pid: number | undefined;
 		beforeEach(async () => {
 			home = mkdtempSync(join(tmpdir(), "autorag-from-config-home-"));
+			vi.stubEnv("LOCALAPPDATA", join(home, ".cache"));
 			bin = mkdtempSync(join(tmpdir(), "autorag-from-config-bin-"));
 			pid = (
 				await ensureInlDaemon({
@@ -77,9 +78,10 @@ describe("createEmbedderFromConfig prefixes", () => {
 			).pid;
 		}, 30_000);
 		afterEach(() => {
+			vi.unstubAllEnvs();
 			if (pid !== undefined) process.kill(pid, "SIGTERM");
-			rmSync(home, { recursive: true, force: true });
-			rmSync(bin, { recursive: true, force: true });
+			rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+			rmSync(bin, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 		});
 		const lengthOf = (vector: readonly number[] | undefined): number => Math.round((vector?.[0] ?? 0) * 100);
 

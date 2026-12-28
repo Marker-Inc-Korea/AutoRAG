@@ -694,10 +694,12 @@ describe("wombat detection", () => {
 	});
 
 	it("names the data dir wombat keeps its mirror in, honoring --data-dir and HOME", () => {
-		expect(wombatMirrorDir({ dataDir: "/data/w" }, {})).toBe("/data/w/mirror");
-		expect(wombatMirrorDir({}, { HOME: "/home/u" })).toBe("/home/u/.wombat/mirror");
-		expect(wombatMirrorDir({}, { HOME: "/home/u", WOMBAT_DATA_DIR: "/env/w" })).toBe("/env/w/mirror");
-		expect(wombatMirrorDir({ env: { WOMBAT_DATA_DIR: "/opt/w" } }, { HOME: "/home/u" })).toBe("/opt/w/mirror");
+		expect(wombatMirrorDir({ dataDir: "/data/w" }, {})).toBe(join("/data/w", "mirror"));
+		expect(wombatMirrorDir({}, { HOME: "/home/u" })).toBe(join("/home/u/.wombat", "mirror"));
+		expect(wombatMirrorDir({}, { HOME: "/home/u", WOMBAT_DATA_DIR: "/env/w" })).toBe(join("/env/w", "mirror"));
+		expect(wombatMirrorDir({ env: { WOMBAT_DATA_DIR: "/opt/w" } }, { HOME: "/home/u" })).toBe(
+			join("/opt/w", "mirror"),
+		);
 	});
 });
 

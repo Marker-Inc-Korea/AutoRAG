@@ -17,6 +17,7 @@ const sandboxHome = vi.hoisted(() => {
 	const { join: j } = require("node:path") as typeof import("node:path");
 	const home = mk(j(tmp(), "autorag-discord-home-"));
 	process.env.HOME = home;
+	process.env.USERPROFILE = home;
 	return home;
 });
 

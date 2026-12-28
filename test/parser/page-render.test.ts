@@ -129,7 +129,7 @@ describe("default visual page renderer + end-to-end multi-mirror retrieval", () 
 	});
 
 	it("retrieves hits from BOTH base text mirror and visual supplement mirror via AutoRAGAgent", async () => {
-		const root = mkdtempSync(join(tmpdir(), "autorag-visual-e2e-"));
+		const root = realpathSync.native(mkdtempSync(join(tmpdir(), "autorag-visual-e2e-")));
 		tempDirs.push(root);
 		const docs = join(root, "docs");
 		mkdirSync(docs, { recursive: true });

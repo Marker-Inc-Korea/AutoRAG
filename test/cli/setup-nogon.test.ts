@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { runSetup, type SetupDeps } from "../../src/cli/setup.ts";
@@ -399,7 +399,7 @@ describe("setup: Nogon shares the global embedding model", () => {
 		expect(systemNogonDeps({}, "/usr/bin/nogon", "linux").restart).toBeUndefined();
 
 		const home = "/win-home";
-		const expected = join(home, ".config", "nogon", "config.yml");
+		const expected = win32.join(home, ".config", "nogon", "config.yml");
 		expect(defaultNogonConfigPath({ USERPROFILE: home }, (path) => path === expected, "win32")).toBe(expected);
 	});
 });

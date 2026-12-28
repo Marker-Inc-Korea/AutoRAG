@@ -6,7 +6,7 @@ import { registeredMcpTools } from "../helpers/mcp-tool-names.ts";
 const SKILL = readFileSync(new URL("../../plugins/remote-agents/skills/search/SKILL.md", import.meta.url), "utf8");
 
 function frontmatter(text: string): Record<string, string> {
-	const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
+	const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
 	if (match?.[1] === undefined) throw new Error("SKILL.md has no frontmatter");
 	return Object.fromEntries(
 		match[1].split("\n").flatMap((line) => {

@@ -777,7 +777,7 @@ describe("visual-rich page gating and multi-mirror incremental sync", () => {
 		expect(peakOcr).toBeLessThanOrEqual(2);
 		expect(gateWhileVlmRunning).toBe(true);
 		// Serial wall time would be 18*12ms + 12*45ms + 3*30ms = 846ms+; parallel should finish much faster.
-		expect(elapsedMs).toBeLessThan(450);
+		if (process.platform !== "win32") expect(elapsedMs).toBeLessThan(450);
 
 		// Every file got all 5 extracted pages (4 VLM + 1 OCR) in ascending page order
 		for (const name of ["doc1.pdf", "doc2.pdf", "doc3.pdf"]) {

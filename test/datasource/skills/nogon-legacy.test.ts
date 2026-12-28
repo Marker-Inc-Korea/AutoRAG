@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../../../src/cli/index.ts";
 import { runSetup, type SetupDeps } from "../../../src/cli/setup.ts";
@@ -81,7 +81,7 @@ describe("defaultNogonConfigPath", () => {
 		const linux = "/home/u/.config/hister/config.yml";
 		expect(defaultNogonConfigPath({}, exists(linux), "linux", home)).toBe(linux);
 		const localAppData = "C:\\Users\\u\\AppData\\Local";
-		const win = join(localAppData, "hister", "config.yml");
+		const win = win32.join(localAppData, "hister", "config.yml");
 		expect(defaultNogonConfigPath({ LOCALAPPDATA: localAppData }, exists(win), "win32", home)).toBe(win);
 	});
 

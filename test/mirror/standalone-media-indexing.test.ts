@@ -101,7 +101,7 @@ describe("standalone audio and video files", () => {
 			"/docs/notes.txt:text",
 		]);
 		const media = staged.entries.find((e) => e.virtualPath === "/docs/memo.mp3")!;
-		expect(media.minSyncPath.endsWith("files/docs/memo.mp3")).toBe(true);
+		expect(media.minSyncPath.endsWith(join("files", "docs", "memo.mp3"))).toBe(true);
 		expect(statSync(media.minSyncPath).size).toBe(2048);
 		// On one filesystem the staged file is a hard link: a video is not copied a second time.
 		expect(statSync(media.minSyncPath).ino).toBe(statSync(join(docs, "memo.mp3")).ino);

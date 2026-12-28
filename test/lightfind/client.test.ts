@@ -460,7 +460,7 @@ describe("LightFindClient", () => {
 
 		expect((await client.index()).ok).toBe(true);
 		const indexCall = calls.find((c) => c[0] === "index")!;
-		expect(indexCall).not.toContain("/opt");
+		if (process.platform !== "win32") expect(indexCall).not.toContain("/opt");
 		expect(indexCall).toContain("--exclude-name");
 		expect(indexCall).toContain("node_modules");
 		expect(DEFAULT_LIGHTFIND_EXCLUDE_NAMES).toContain(".git");

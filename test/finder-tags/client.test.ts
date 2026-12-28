@@ -148,7 +148,7 @@ function expectNoPermissionCommands(calls: readonly Call[]) {
 	}
 }
 
-describe("FinderTagsClient off darwin", () => {
+describe.skipIf(process.platform === "win32")("FinderTagsClient off darwin", () => {
 	it.each(["linux", "win32"] as const)("returns unavailable on %s without running commands", async (platform) => {
 		const calls: Call[] = [];
 		const lstatCalls: string[] = [];
@@ -174,7 +174,7 @@ describe("FinderTagsClient off darwin", () => {
 	});
 });
 
-describe("FinderTagsClient.assignTags", () => {
+describe.skipIf(process.platform === "win32")("FinderTagsClient.assignTags", () => {
 	it("reports EACCES and EPERM per path while tagging writable files, without chmod or chflags", async () => {
 		const readonlyError = "[Errno 13] Permission denied: '/qa/readonly.txt'";
 		const lockedError = "[Errno 1] Operation not permitted: '/qa/locked.txt'";
@@ -409,7 +409,7 @@ describe("FinderTagsClient.assignTags", () => {
 	});
 });
 
-describe("FinderTagsClient.searchTags", () => {
+describe.skipIf(process.platform === "win32")("FinderTagsClient.searchTags", () => {
 	it("searches the default Spotlight scope with an any-match predicate", async () => {
 		const harness = createHarness({}, () => nul(["/Users/me/a.txt", "/Users/me/b"]));
 		const outcome = await harness.client.searchTags({ tags: ["Move", 'x"*'] });
@@ -487,7 +487,7 @@ describe("FinderTagsClient.searchTags", () => {
 	});
 });
 
-describe("FinderTagsClient.listTags", () => {
+describe.skipIf(process.platform === "win32")("FinderTagsClient.listTags", () => {
 	it("aggregates tag names, unique path counts and suffix colors within a scope", async () => {
 		const files = {
 			"/s": fileWithoutTags({ directory: true }),

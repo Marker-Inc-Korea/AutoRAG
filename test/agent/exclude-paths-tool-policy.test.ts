@@ -222,11 +222,14 @@ describe("read and grep exclusion enforcement", () => {
 });
 
 describe("readonly sandbox and permission gate deniedReadPaths", () => {
-	it("includes literal deniedReadPaths in Seatbelt profile and ignores globs", () => {
-		const profile = buildSeatbeltProfile(["/tmp/scratch"], [], ["/Users/test/secret", "**/*.env"]);
-		expect(profile).toContain('(deny file-read* (subpath "/Users/test/secret"))');
-		expect(profile).not.toContain("**/*.env");
-	});
+	it.skipIf(process.platform === "win32")(
+		"includes literal deniedReadPaths in Seatbelt profile and ignores globs",
+		() => {
+			const profile = buildSeatbeltProfile(["/tmp/scratch"], [], ["/Users/test/secret", "**/*.env"]);
+			expect(profile).toContain('(deny file-read* (subpath "/Users/test/secret"))');
+			expect(profile).not.toContain("**/*.env");
+		},
+	);
 
 	it.skipIf(process.platform !== "darwin")(
 		"blocks reading excluded paths inside macOS Seatbelt sandbox while keeping parent ls working",

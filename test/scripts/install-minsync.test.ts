@@ -120,7 +120,7 @@ describe("install-minsync", () => {
 				"https://downloads.example/minsync-v0.8.3-x86_64-unknown-linux-gnu.tar.gz",
 			]);
 			expect(readFileSync(destination, "utf8")).toContain("minsync 0.8.3");
-			expect(statSync(destination).mode & 0o111).not.toBe(0);
+			if (process.platform !== "win32") expect(statSync(destination).mode & 0o111).not.toBe(0);
 		} finally {
 			rmSync(temp, { recursive: true, force: true });
 		}
