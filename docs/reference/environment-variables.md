@@ -46,6 +46,8 @@ Chat and decision credentials are read through pi-ai's provider environment conv
 | Variable | Effect |
 |---|---|
 | `OPENROUTER_API_KEY` | Credential for the `openrouter` provider (chat and Jev backend) |
+| `AIMLAPI_API_KEY` | Credential for the `aimlapi` (AI/ML API) provider |
+| `AIMLAPI_BASE_URL` | Base URL override for the `aimlapi` provider (default `https://api.aimlapi.com/v1`) |
 | `OPENAI_API_KEY` | Credential for the `openai` provider |
 | `ANTHROPIC_API_KEY` | Credential for the `anthropic` provider |
 | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | Credential for the Google/Gemini provider |

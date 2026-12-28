@@ -77,6 +77,7 @@ import {
 import {
 	OPENROUTER_PROVIDER_ID,
 	refreshOpenRouterCatalog,
+	registerAimlapiProvider,
 	registerOpenRouterDynamicCatalog,
 	registerUpstageProvider,
 } from "../providers/index.ts";
@@ -2577,6 +2578,7 @@ function getModelRuntime(agentDir: string): Promise<ModelRuntime> {
 			});
 			await registerOpenRouterDynamicCatalog(envRuntime);
 			await registerUpstageProvider(envRuntime);
+			await registerAimlapiProvider(envRuntime);
 			return envRuntime;
 		}
 		const runtime = await ModelRuntime.create({
@@ -2590,6 +2592,7 @@ function getModelRuntime(agentDir: string): Promise<ModelRuntime> {
 		await registerDazziProvider(runtime);
 		await registerOpenRouterDynamicCatalog(runtime);
 		await registerUpstageProvider(runtime);
+		await registerAimlapiProvider(runtime);
 		return runtime;
 	})();
 	modelRuntimeCache.set(cacheKey, created);

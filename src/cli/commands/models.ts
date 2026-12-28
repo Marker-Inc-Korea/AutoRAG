@@ -7,8 +7,10 @@ import { readDazziLoginToken } from "../../cloud/credential.ts";
 import { DAZZI_DEFAULT_JEV_MODEL, listDazziDecisionModels } from "../../cloud/jev-backend.ts";
 import { registerDazziProvider } from "../../cloud/provider.ts";
 import {
+	AIMLAPI_PROVIDER_ID,
 	OPENROUTER_PROVIDER_ID,
 	refreshOpenRouterCatalog,
+	registerAimlapiProvider,
 	registerOpenRouterDynamicCatalog,
 	registerUpstageProvider,
 	UPSTAGE_PROVIDER_ID,
@@ -46,26 +48,29 @@ async function listModelCatalog(options: ModelCatalogOptions): Promise<readonly 
 	await registerDazziProvider(runtime);
 	await registerOpenRouterDynamicCatalog(runtime);
 	await registerUpstageProvider(runtime);
+	await registerAimlapiProvider(runtime);
 	if (options.decision !== true && (options.provider === undefined || options.provider === DAZZI_PROVIDER_ID)) {
 		await refreshDazziCatalog(runtime, agentDir);
 	}
 	if (options.decision !== true && (options.provider === undefined || options.provider === OPENROUTER_PROVIDER_ID)) {
 		await refreshOpenRouterCatalog(runtime);
 	}
-	if (
-		options.decision !== true &&
-		(options.provider === undefined || options.provider === UPSTAGE_PROVIDER_ID) &&
-		runtime.hasConfiguredAuth(UPSTAGE_PROVIDER_ID)
-	) {
-		try {
-			await runtime.refresh({
-				allowNetwork: true,
-				providers: [UPSTAGE_PROVIDER_ID],
-				force: true,
-				signal: AbortSignal.timeout(4_000),
-			});
-		} catch {
-			undefined;
+	for (const providerId of [UPSTAGE_PROVIDER_ID, AIMLAPI_PROVIDER_ID]) {
+		if (
+			options.decision !== true &&
+			(options.provider === undefined || options.provider === providerId) &&
+			runtime.hasConfiguredAuth(providerId)
+		) {
+			try {
+				await runtime.refresh({
+					allowNetwork: true,
+					providers: [providerId],
+					force: true,
+					signal: AbortSignal.timeout(4_000),
+				});
+			} catch {
+				undefined;
+			}
 		}
 	}
 	registerDecisionProviders(runtime);

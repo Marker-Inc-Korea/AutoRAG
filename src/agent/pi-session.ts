@@ -32,7 +32,11 @@ import type { TSchema } from "typebox";
 import { PROVIDER_ID as DAZZI_PROVIDER_ID } from "../cloud/config.ts";
 import { registerDazziProvider } from "../cloud/provider.ts";
 import { redactMessages, redactTextForSurface } from "../privacy/index.ts";
-import { registerOpenRouterDynamicCatalog, registerUpstageProvider } from "../providers/index.ts";
+import {
+	registerAimlapiProvider,
+	registerOpenRouterDynamicCatalog,
+	registerUpstageProvider,
+} from "../providers/index.ts";
 import { ERROR_TYPE, type NoticeDetails, type TerminalUi, TURN_CONTEXT_TYPE, UPDATE_TYPE } from "../tui/contract.ts";
 import { withTerminalThemes } from "../tui/theme.ts";
 import { createContextTokenGuardedTransform } from "./context-token-guard.ts";
@@ -388,6 +392,7 @@ export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): 
 	await registerDazziProvider(modelRuntime);
 	await registerOpenRouterDynamicCatalog(modelRuntime);
 	await registerUpstageProvider(modelRuntime);
+	await registerAimlapiProvider(modelRuntime);
 	await configureModelRuntime(modelRuntime, options.model, options.apiKey, options.providerApiKeys);
 	const customTools = [...options.customTools];
 	const extensionToolNames = [...(options.extensionToolNames ?? [])];
@@ -498,6 +503,7 @@ export async function createAutoRAGPiInteractiveRuntime(
 	await registerDazziProvider(modelRuntime);
 	await registerOpenRouterDynamicCatalog(modelRuntime);
 	await registerUpstageProvider(modelRuntime);
+	await registerAimlapiProvider(modelRuntime);
 	await configureModelRuntime(modelRuntime, options.model, options.apiKey, options.providerApiKeys);
 	const sessionManager = openInteractiveSession(options);
 	const createRuntime: CreateAgentSessionRuntimeFactory = async ({

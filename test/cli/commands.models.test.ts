@@ -380,4 +380,27 @@ describe("models commands", () => {
 			rmSync(agentDir, { recursive: true, force: true });
 		}
 	});
+
+	it("lists official AI/ML API chat models under --provider aimlapi", async () => {
+		const agentDir = mkdtempSync(join(tmpdir(), "autorag-models-aimlapi-"));
+		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		try {
+			const { ctx, stdout } = context(["list"], { provider: "aimlapi", json: true });
+			expect(await runModels(ctx)).toBe(0);
+			const parsed = JSON.parse(stdout[0] ?? "{}") as {
+				models: { provider: string; id: string; api: string }[];
+			};
+			const ids = parsed.models.map((m) => m.id);
+			expect(ids).toContain("openai/gpt-4o-mini");
+			expect(ids).toContain("anthropic/claude-sonnet-4-6");
+			expect(ids).toContain("google/gemini-2.5-flash");
+			expect(parsed.models.every((model) => model.provider === "aimlapi")).toBe(true);
+			expect(parsed.models.every((model) => model.api === "openai-completions")).toBe(true);
+		} finally {
+			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+			rmSync(agentDir, { recursive: true, force: true });
+		}
+	});
 });

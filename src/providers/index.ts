@@ -1,4 +1,16 @@
 export {
+	AIMLAPI_API_KEY_ENV,
+	AIMLAPI_BASE_URL_ENV,
+	AIMLAPI_BUILTIN_MODELS,
+	AIMLAPI_DEFAULT_BASE_URL,
+	AIMLAPI_PROVIDER_ID,
+	AIMLAPI_PROVIDER_NAME,
+	type AimlapiEnv,
+	createAimlapiProviderConfig,
+	registerAimlapiProvider,
+	resolveAimlapiBaseUrl,
+} from "./aimlapi.ts";
+export {
 	type DiscoverImageModelsOptions,
 	discoverImageModels,
 	type FetchImageModelsOptions,
