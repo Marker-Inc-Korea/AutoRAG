@@ -52,7 +52,11 @@ import {
 	defaultCloudProbe,
 	isPathInside,
 } from "../filesystem/cloud-placeholder.ts";
-import { isGlobExclusion, resolveAllowExcludedToolAccess } from "../filesystem/path-exclusions.ts";
+import {
+	createCanonicalPathExclusionMatcher,
+	isGlobExclusion,
+	resolveAllowExcludedToolAccess,
+} from "../filesystem/path-exclusions.ts";
 import { planSourceRoots, virtualRootMatches } from "../filesystem/source-paths.ts";
 import { createFinderTagsClient, type FinderTagsProvider } from "../finder-tags/index.ts";
 import {
@@ -1485,11 +1489,13 @@ export class AutoRAGAgent {
 		this.minSyncBm25Method =
 			bm25Only || !bm25On ? undefined : new MinSyncVectorMethod({ ...minSyncDefaults, mode: "bm25" });
 		this.methodRegistry.register(
-			new MinSyncHybridMethod(minSyncDefaults, {
-				primary: () => this.minSyncMethod,
-				sparse: () => this.minSyncSparseMethod,
-				bm25: () => this.minSyncBm25Method,
-			}),
+			this.wrapLocalRetrievalMethod(
+				new MinSyncHybridMethod(minSyncDefaults, {
+					primary: () => this.minSyncMethod,
+					sparse: () => this.minSyncSparseMethod,
+					bm25: () => this.minSyncBm25Method,
+				}),
+			),
 		);
 		const memPath = memoryPath ?? join(resolveAutoRAGHome(), "memory.json");
 		const pastChatsOption = options.pastChatsMemory;
@@ -1538,7 +1544,7 @@ export class AutoRAGAgent {
 					device: htMemStatus.settings.device,
 					beams: htMemStatus.settings.beams,
 				});
-				this.methodRegistry.register(this.htMemMethod);
+				this.methodRegistry.register(this.wrapLocalRetrievalMethod(this.htMemMethod));
 			}
 		}
 		const registeredDatasourceIds = new Set<string>();
@@ -1635,7 +1641,7 @@ export class AutoRAGAgent {
 				const baseMethod = this.remoteFilteredRetrievalMethod(this.minSyncMethod);
 				return this.htMemMethod === undefined
 					? baseMethod
-					: createHtMemBackedVectorMethod(baseMethod, this.htMemMethod);
+					: createHtMemBackedVectorMethod(baseMethod, this.wrapLocalRetrievalMethod(this.htMemMethod));
 			},
 			(scope) => this.resolveRetrievalScope(scope),
 			this.evidenceLedger,
@@ -3510,8 +3516,13 @@ export class AutoRAGAgent {
 							this.searchPaths.length > 0 && bm25Source !== undefined
 								? probeExtraLocalHints({
 										query: trimmedQuery,
-										peekBm25: (q, topK, sig) =>
-											bm25Source.retrieve(q, { topK, ...(sig !== undefined ? { signal: sig } : {}) }),
+										peekBm25: async (q, topK, sig) =>
+											this.filterExcludedRetrievalResults(
+												await bm25Source.retrieve(q, {
+													topK,
+													...(sig !== undefined ? { signal: sig } : {}),
+												}),
+											),
 										signal: planAbort.signal,
 									})
 								: Promise.resolve(undefined),
@@ -4833,7 +4844,7 @@ export class AutoRAGAgent {
 			typeof this.minSyncMethod.queryEmbedderModel === "function"
 				? this.minSyncMethod.queryEmbedderModel()
 				: undefined;
-		return retrieveMinSyncChannelUnion(channels, searchQuery, {
+		const candidates = await retrieveMinSyncChannelUnion(channels, searchQuery, {
 			retrievalOptions: options,
 			track: (entry, run) =>
 				this.searchProgress.track(entry.id, entry.label, run, {
@@ -4850,6 +4861,7 @@ export class AutoRAGAgent {
 				});
 			},
 		});
+		return this.filterExcludedRetrievalResults(candidates);
 	}
 
 	/**
@@ -6196,6 +6208,44 @@ export class AutoRAGAgent {
 		return this.innerAgent.state.systemPrompt;
 	}
 
+	private excludedPathMatcherCache:
+		| { readonly excludePaths: readonly string[]; readonly matches: (path: string) => boolean }
+		| undefined;
+
+	private excludedPathMatcher(): (path: string) => boolean {
+		const cached = this.excludedPathMatcherCache;
+		if (cached !== undefined && cached.excludePaths === this.excludePaths) return cached.matches;
+		const matches = createCanonicalPathExclusionMatcher(this.excludePaths);
+		this.excludedPathMatcherCache = { excludePaths: this.excludePaths, matches };
+		return matches;
+	}
+
+	private filterExcludedRetrievalResults(results: readonly RetrievalResult[]): RetrievalResult[] {
+		if (this.allowExcludedToolAccess || this.excludePaths.length === 0) return [...results];
+		const isExcluded = this.excludedPathMatcher();
+		return results.filter((result) => {
+			if (isAbsolute(result.source) && isExcluded(result.source)) return false;
+			const metaSource = result.metadata?.sourcePath;
+			if (typeof metaSource === "string" && isAbsolute(metaSource) && isExcluded(metaSource)) return false;
+			return true;
+		});
+	}
+
+	private wrapLocalRetrievalMethod<
+		T extends {
+			retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]>;
+			describe(): { name: string };
+		},
+	>(method: T): T {
+		return new Proxy(method, {
+			get: (target, property, receiver) => {
+				if (property !== "retrieve") return Reflect.get(target, property, receiver);
+				return async (query: string, options: RetrievalOptions) =>
+					this.filterExcludedRetrievalResults(await target.retrieve.call(target, query, options));
+			},
+		}) as T;
+	}
+
 	private remoteFilteredRetrievalMethod<
 		T extends {
 			retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]>;
@@ -6207,7 +6257,7 @@ export class AutoRAGAgent {
 				if (property !== "retrieve") return Reflect.get(target, property, receiver);
 				return async (query: string, options: RetrievalOptions) => {
 					const effective = { ...this.activeRetrievalOptions, ...options };
-					return target.retrieve.call(target, query, effective);
+					return this.filterExcludedRetrievalResults(await target.retrieve.call(target, query, effective));
 				};
 			},
 		}) as T;

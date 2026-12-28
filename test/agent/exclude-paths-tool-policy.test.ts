@@ -400,4 +400,88 @@ describe("AutoRAGAgent Finder discovery vs content citation policy", () => {
 		expect(openCited).toHaveLength(1);
 		expect(openCited[0]?.source).toBe(secretFile);
 	});
+
+	it("filters stale already-indexed excluded files out of MinSync retrieval immediately unless allowExcludedToolAccess is true", async () => {
+		const root = makeTempDir("autorag-retrieval-excl-");
+		const ws = makeTempDir("autorag-retrieval-excl-ws-");
+		const publicFile = join(root, "public.txt");
+		const excludedFile = join(root, "DAZZI 피드백.hwp");
+		writeFileSync(publicFile, "public content\n");
+		writeFileSync(excludedFile, "excluded content\n");
+		const [sourceRoot] = planSourceRoots([root]);
+		const mirrorFile = minSyncDocumentPath(minSyncWorkspaceRoot(ws), sourceIdentifier(sourceRoot!, publicFile));
+		mkdirSync(join(mirrorFile, ".."), { recursive: true });
+		writeFileSync(mirrorFile, "public content\n");
+		writeParsedRefreshReadiness(ws);
+
+		const stubHits = [
+			{ id: "c1", source: publicFile, content: "public snippet", score: 0.9, metadata: { method: "minsync" } },
+			{ id: "c2", source: excludedFile, content: "excluded snippet", score: 0.95, metadata: { method: "minsync" } },
+		];
+
+		const strictAgent = new AutoRAGAgent({
+			searchPaths: [root],
+			workspacePath: ws,
+			excludePaths: [excludedFile],
+			lightfind: false,
+			dupey: false,
+			filee: false,
+			webSearch: false,
+			imageGeneration: false,
+		});
+		const strictMinSync = (
+			strictAgent as unknown as {
+				minSyncMethod: { isReady: () => boolean; retrieve: (...args: unknown[]) => Promise<typeof stubHits> };
+			}
+		).minSyncMethod;
+		strictMinSync.isReady = () => true;
+		strictMinSync.retrieve = async () => stubHits;
+
+		const strictAll = await strictAgent.retrieveWithDiagnostics("피드백", { forRerank: true });
+		expect(strictAll.results.map((r) => r.source)).toEqual([publicFile]);
+
+		const strictPrefetch = await (
+			strictAgent as unknown as {
+				prefetchMinSyncCandidates(q: string, opts: Record<string, unknown>): Promise<typeof stubHits>;
+			}
+		).prefetchMinSyncCandidates("피드백", { topK: 10 });
+		expect(strictPrefetch.map((r) => r.source)).toEqual([publicFile]);
+
+		const strictSearchTool = (
+			strictAgent as unknown as {
+				tools: ReadonlyArray<{
+					name: string;
+					execute: (
+						id: string,
+						params: Record<string, unknown>,
+					) => Promise<{ content: Array<{ type: string; text?: string }> }>;
+				}>;
+			}
+		).tools.find((tool) => tool.name === "semantic_search_local_docs")!;
+		const strictToolRes = await strictSearchTool.execute("s1", { query: "피드백" });
+		expect(textOf(strictToolRes)).toContain("public.txt");
+		expect(textOf(strictToolRes)).not.toContain("DAZZI 피드백.hwp");
+
+		const openAgent = new AutoRAGAgent({
+			searchPaths: [root],
+			workspacePath: ws,
+			excludePaths: [excludedFile],
+			allowExcludedToolAccess: true,
+			lightfind: false,
+			dupey: false,
+			filee: false,
+			webSearch: false,
+			imageGeneration: false,
+		});
+		const openMinSync = (
+			openAgent as unknown as {
+				minSyncMethod: { isReady: () => boolean; retrieve: (...args: unknown[]) => Promise<typeof stubHits> };
+			}
+		).minSyncMethod;
+		openMinSync.isReady = () => true;
+		openMinSync.retrieve = async () => stubHits;
+
+		const openAll = await openAgent.retrieveWithDiagnostics("피드백", { forRerank: true });
+		expect(new Set(openAll.results.map((r) => r.source))).toEqual(new Set([excludedFile, publicFile]));
+	});
 });
