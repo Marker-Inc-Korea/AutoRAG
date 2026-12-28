@@ -2774,6 +2774,7 @@ export class AutoRAGAgent {
 	private currentSystemPromptConfig(models: Partial<SystemPromptConfig> = {}): SystemPromptConfig {
 		return {
 			...this.baseSystemPromptConfig,
+			enforceExcludePaths: !this.allowExcludedToolAccess && this.excludePaths.length > 0,
 			...models,
 		};
 	}

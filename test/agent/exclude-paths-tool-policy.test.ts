@@ -484,4 +484,37 @@ describe("AutoRAGAgent Finder discovery vs content citation policy", () => {
 		const openAll = await openAgent.retrieveWithDiagnostics("피드백", { forRerank: true });
 		expect(new Set(openAll.results.map((r) => r.source))).toEqual(new Set([excludedFile, publicFile]));
 	});
+
+	it("includes exclusion-respect system prompt rule only when exclusion enforcement is active", () => {
+		const root = makeTempDir("autorag-prompt-excl-");
+		const ws = makeTempDir("autorag-prompt-excl-ws-");
+		const secretDir = join(root, "confidential");
+		mkdirSync(secretDir, { recursive: true });
+
+		const strictAgent = new AutoRAGAgent({
+			searchPaths: [root],
+			workspacePath: ws,
+			excludePaths: [secretDir],
+			lightfind: false,
+			dupey: false,
+			filee: false,
+			webSearch: false,
+			imageGeneration: false,
+		});
+		expect(strictAgent.getSystemPrompt()).toContain("Respect excluded paths");
+		expect(strictAgent.getSystemPrompt()).toContain("NEVER try to bypass");
+
+		const openAgent = new AutoRAGAgent({
+			searchPaths: [root],
+			workspacePath: ws,
+			excludePaths: [secretDir],
+			allowExcludedToolAccess: true,
+			lightfind: false,
+			dupey: false,
+			filee: false,
+			webSearch: false,
+			imageGeneration: false,
+		});
+		expect(openAgent.getSystemPrompt()).not.toContain("Respect excluded paths");
+	});
 });

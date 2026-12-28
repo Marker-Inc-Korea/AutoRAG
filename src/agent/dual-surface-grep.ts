@@ -1,12 +1,23 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { type Dirent, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	type Dirent,
+	existsSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import {
+	canonicalizeExclusionPath,
 	createCanonicalDirectoryExclusionMatcher,
 	createCanonicalPathExclusionMatcher,
+	createPathExclusionMatcher,
 	isGlobExclusion,
 } from "../filesystem/path-exclusions.ts";
 
@@ -222,7 +233,7 @@ function runJsRawRootGrep(options: {
 	readonly sourceRoot: string;
 	readonly mirroredAbsolutePaths: ReadonlySet<string>;
 	readonly isExcludedDir: (dirPath: string) => boolean;
-	readonly isExcludedFile: (filePath: string) => boolean;
+	readonly isExcludedFile: (filePath: string, isSymlink?: boolean) => boolean;
 	readonly pattern: string;
 	readonly glob?: string;
 	readonly ignoreCase?: boolean;
@@ -258,7 +269,7 @@ function runJsRawRootGrep(options: {
 			}
 			if (!entry.isFile() && !entry.isSymbolicLink()) continue;
 			const full = resolve(dir, entry.name);
-			if (options.isExcludedFile(full)) continue;
+			if (options.isExcludedFile(full, entry.isSymbolicLink())) continue;
 			if (entry.isSymbolicLink()) {
 				try {
 					if (!statSync(full).isFile()) continue;
@@ -506,12 +517,42 @@ export async function runUnmirroredRawGrep(options: UnmirroredRawGrepOptions): P
 	let anyPerFileCapped = false;
 
 	const excludePaths = options.excludePaths ?? [];
-	const isExcludedDir = createCanonicalDirectoryExclusionMatcher(excludePaths);
-	const isExcludedFile = createCanonicalPathExclusionMatcher(excludePaths);
+	const dirMatch = createCanonicalDirectoryExclusionMatcher(excludePaths);
+	const fileMatch = createCanonicalPathExclusionMatcher(excludePaths);
+	const fastFileMatch =
+		excludePaths.length > 0
+			? createPathExclusionMatcher([...new Set(excludePaths.flatMap(canonicalizeExclusionPath))])
+			: () => false;
+	const dirCache = new Map<string, boolean>();
+	const isExcludedDir = (dirPath: string): boolean => {
+		const hit = dirCache.get(dirPath);
+		if (hit !== undefined) return hit;
+		const excluded = dirMatch(dirPath);
+		dirCache.set(dirPath, excluded);
+		return excluded;
+	};
+	const rootRealCache = new Map<string, string>();
+	const isExcludedFile = (filePath: string, isSymlink = true): boolean => {
+		if (excludePaths.length === 0) return false;
+		const resolved = resolve(filePath);
+		if (fastFileMatch(resolved)) return true;
+		for (const [root, realRoot] of rootRealCache) {
+			const rel = relative(root, resolved);
+			if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) {
+				if (fastFileMatch(join(realRoot, rel))) return true;
+				if (!isSymlink) return false;
+			}
+		}
+		return fileMatch(resolved);
+	};
 
 	for (const sourceRoot of options.sourceRoots) {
 		if (options.signal?.aborted) throw new Error("Operation aborted");
 		if (!existsSync(sourceRoot)) continue;
+		const resolvedSourceRoot = resolve(sourceRoot);
+		try {
+			rootRealCache.set(resolvedSourceRoot, realpathSync(resolvedSourceRoot));
+		} catch {}
 		if (isExcludedDir(sourceRoot)) continue;
 		if (await options.isUnderCloudRoot(sourceRoot)) continue;
 		const remainingLimit = options.effectiveLimit - totalMatches;

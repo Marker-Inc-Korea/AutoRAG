@@ -48,20 +48,17 @@ export function canonicalizeExclusionPath(entry: string): string[] {
 	return variants;
 }
 
-function candidateCanonicalVariants(candidatePath: string): string[] {
-	const resolved = resolve(candidatePath);
-	const variants = [resolved];
+function candidateRealpath(resolved: string): string | undefined {
 	try {
 		const real = realpathSync(resolved);
-		if (real !== resolved) variants.push(real);
-		return variants;
+		return real !== resolved ? real : undefined;
 	} catch {}
 	try {
 		const parentReal = realpathSync(dirname(resolved));
 		const joined = join(parentReal, basename(resolved));
-		if (joined !== resolved) variants.push(joined);
+		return joined !== resolved ? joined : undefined;
 	} catch {}
-	return variants;
+	return undefined;
 }
 
 export function createCanonicalPathExclusionMatcher(
@@ -71,7 +68,12 @@ export function createCanonicalPathExclusionMatcher(
 	if (excludedPaths.length === 0) return () => false;
 	const expanded = [...new Set(excludedPaths.flatMap(canonicalizeExclusionPath))];
 	const matches = createPathExclusionMatcher(expanded, platform);
-	return (candidatePath: string) => candidateCanonicalVariants(candidatePath).some((variant) => matches(variant));
+	return (candidatePath: string) => {
+		const resolved = resolve(candidatePath);
+		if (matches(resolved)) return true;
+		const real = candidateRealpath(resolved);
+		return real !== undefined && matches(real);
+	};
 }
 
 export function createCanonicalDirectoryExclusionMatcher(
@@ -81,7 +83,12 @@ export function createCanonicalDirectoryExclusionMatcher(
 	if (excludedPaths.length === 0) return () => false;
 	const expanded = [...new Set(excludedPaths.flatMap(canonicalizeExclusionPath))];
 	const matches = createDirectoryExclusionMatcher(expanded, platform);
-	return (dirPath: string) => candidateCanonicalVariants(dirPath).some((variant) => matches(variant));
+	return (dirPath: string) => {
+		const resolved = resolve(dirPath);
+		if (matches(resolved)) return true;
+		const real = candidateRealpath(resolved);
+		return real !== undefined && matches(real);
+	};
 }
 
 export function createDirectoryExclusionMatcher(

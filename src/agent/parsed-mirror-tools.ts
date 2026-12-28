@@ -1522,7 +1522,7 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 		return mapped !== undefined && isExcluded(mapped.sourcePath);
 	};
 	const excludedAccessMessage = (action: "read" | "search", targetPath: string): string =>
-		`Access denied: ${targetPath} is inside an excluded path (excludePaths), so its contents cannot be ${action === "read" ? "read" : "searched"}. Enable privacy.allowExcludedToolAccess (or set AUTORAG_ALLOW_EXCLUDED_TOOL_ACCESS=1) if you want the assistant to inspect excluded files.`;
+		`Access denied: ${targetPath} is inside an excluded path (excludePaths), so its contents cannot be ${action === "read" ? "read" : "searched"}. Do not attempt to bypass this exclusion via grep, bash, python, or other tools; respect the user's exclusion and inform them that this path is excluded (they can re-include it or enable privacy.allowExcludedToolAccess if they want you to inspect it).`;
 
 	return (pi: ExtensionAPI): void => {
 		if (typeof pi.registerTool !== "function") return;
