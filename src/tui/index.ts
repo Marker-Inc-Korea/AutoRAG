@@ -25,6 +25,7 @@ import { datasourceTitle, describeSource, type SourceRef } from "./source-ref.ts
 import { hasSourceNews, registerSourcesBlock, SourcesStore } from "./sources-block.ts";
 import { terminalTitle } from "./startup.ts";
 import { oneLine } from "./style.ts";
+import { logoInk } from "./theme.ts";
 import { registerToolRows } from "./tool-rows.ts";
 import { originalUserText, registerUserText } from "./user-text.ts";
 import { createWelcome, type WelcomeModel } from "./welcome.ts";
@@ -203,6 +204,7 @@ export function createTerminalUi(host: TerminalHost): TerminalUi {
 					read,
 					() => tui.terminal.rows,
 					paint,
+					() => logoInk(ui.theme),
 					(width) => rowBelow(tui, header, width),
 				);
 				return header;

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FauxResponseStep, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
-import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import type { AgentSession, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { type JevBackend, MockBackend } from "jev-use";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AutoRAGAgent, type AutoRAGAgentOptions, type AutoRAGInteractiveOptions } from "../../src/agent/agent.ts";
@@ -790,6 +790,24 @@ describe("terminal settings", () => {
 		await settings.flush();
 		await settings.reload();
 		expect(state()).toEqual([true, false]);
+		await tui.dispose();
+	});
+
+	it("offers the yellow themes and follows the terminal's appearance until the user chooses", async () => {
+		const names = ({ session }: { session: AgentSession }) =>
+			session.resourceLoader.getThemes().themes.map(({ name }) => name);
+		const plain = await start([], "extra");
+		expect(names(plain)).toEqual([]);
+		expect(plain.session.settingsManager.getThemeSetting()).toBeUndefined();
+		await plain.dispose();
+		const tui = await start([], "extra", { terminal: stubTerminal(recorder()) });
+		const settings = tui.session.settingsManager;
+		expect(names(tui)).toEqual(["dark", "light"]);
+		expect(settings.getThemeSetting()).toBe("light/dark");
+		expect(settings.getGlobalSettings().theme).toBeUndefined();
+		settings.setTheme("system");
+		expect(settings.getThemeSetting()).toBe("system");
+		await settings.flush();
 		await tui.dispose();
 	});
 

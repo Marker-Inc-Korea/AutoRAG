@@ -11,6 +11,8 @@ const paint = {
 	bold: (text: string) => text,
 } as Paint;
 
+const ink = (text: string) => text;
+
 const folder = (path: string, available = true): FolderState => ({ path, available });
 
 const ready: WelcomeModel = {
@@ -116,6 +118,7 @@ describe("renderWelcome", () => {
 				() => ready,
 				() => 40,
 				() => paint,
+				() => ink,
 				() => below,
 			)
 				.render(110)
@@ -127,7 +130,7 @@ describe("renderWelcome", () => {
 	});
 
 	it("puts the logo first and fits its size to the terminal", () => {
-		const logo = (width: number, rows: number) => renderLogo(width, rows, paint);
+		const logo = (width: number, rows: number) => renderLogo(width, rows, ink);
 		expect(logo(110, 40)).toHaveLength(6);
 		expect(logo(80, 24)).toHaveLength(6);
 		expect(logo(80, 23)).toHaveLength(4);
@@ -140,6 +143,7 @@ describe("renderWelcome", () => {
 			() => ready,
 			() => 40,
 			() => paint,
+			() => ink,
 		).render(110);
 		expect(shown.slice(1, 7)).toEqual(logo(110, 40));
 		expect(shown[7]).toBe("");
@@ -151,6 +155,7 @@ describe("renderWelcome", () => {
 			() => ready,
 			() => rows,
 			() => paint,
+			() => ink,
 		);
 		const tall = welcome.render(110).length;
 		rows = 10;

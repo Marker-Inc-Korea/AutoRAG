@@ -153,7 +153,7 @@ function fakeContext(mode: "tui" | "rpc" | "print", branch: unknown[] = []) {
 		sessionManager: { getBranch: () => branch, getSessionName: () => "세션", getCwd: () => "/work" },
 		getContextUsage: () => ({ percent: 12 }),
 		ui: {
-			theme: plain,
+			theme: { ...plain, appearance: "dark", style: (text: string) => text },
 			setEditorComponent: slot("editor"),
 			setFooter: slot("footer"),
 			setHeader: slot("header"),

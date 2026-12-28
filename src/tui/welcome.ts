@@ -2,6 +2,7 @@ import { type Component, visibleWidth } from "@earendil-works/pi-tui";
 import type { FolderState, IndexLine } from "./contract.ts";
 import { plainText, shortModelName } from "./footer.ts";
 import { clip, FRAME_MAX_WIDTH, frame, GLYPH, isBlankRow, joinDot, type Paint, pad } from "./style.ts";
+import type { LogoInk } from "./theme.ts";
 
 const LOGOS: readonly (readonly string[])[] = [
 	[
@@ -163,25 +164,26 @@ export function renderWelcome(model: WelcomeModel, width: number, rows: number, 
 	return [...frame({ title, body, width, paint }), hint];
 }
 
-export function renderLogo(width: number, rows: number, paint: Paint): string[] {
+export function renderLogo(width: number, rows: number, ink: LogoInk): string[] {
 	if (rows < FULL_FORM_ROWS) return [];
 	const room = Math.min(width, FRAME_MAX_WIDTH);
 	const sizes = rows < LARGE_LOGO_ROWS ? LOGOS.slice(1) : LOGOS;
 	const logo = sizes.find((lines) => Math.max(...lines.map(visibleWidth)) <= room);
 	if (logo === undefined) return [];
 	const left = " ".repeat(Math.floor((room - Math.max(...logo.map(visibleWidth))) / 2));
-	return logo.map((line) => left + paint.fg("accent", line));
+	return logo.map((line, row) => left + ink(line, row, logo.length));
 }
 
 export function createWelcome(
 	read: () => WelcomeModel,
 	rows: () => number,
 	paint: () => Paint,
+	ink: () => LogoInk,
 	rowBelow: (width: number) => string | undefined = () => undefined,
 ): Component {
 	return {
 		render: (width) => {
-			const logo = renderLogo(width, rows(), paint());
+			const logo = renderLogo(width, rows(), ink());
 			const below = rowBelow(width);
 			return [
 				"",

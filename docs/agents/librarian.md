@@ -82,6 +82,10 @@ problem. A saved `quietStartup: true` hides it. A search folder that is missing 
 on a disconnected disk, is marked and skipped. `/refresh` does not run while a folder is missing, so
 its files stay in the index; reconnect it and start AutoRAG again.
 
+Colors follow the light or dark background of the terminal. In `/settings`, `dark` and `light` are AutoRAG's
+yellow themes and `system` uses the terminal's own palette; a theme saved for Pi keeps working. The logo stays
+yellow in every theme.
+
 The footer shows the route mode, access, index state, `embeddings off` when nothing can embed, the
 model, and context use. In a narrow terminal it keeps problems and drops the rest.
 

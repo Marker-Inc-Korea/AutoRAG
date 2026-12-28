@@ -20,13 +20,21 @@ import {
 	type ToolDefinition,
 	type TuiMode,
 } from "@earendil-works/pi-coding-agent";
-import { getKeybindings, type KeyId, matchesKey } from "@earendil-works/pi-tui";
+import {
+	detectCapabilities,
+	getKeybindings,
+	getTerminalColorMode,
+	type KeyId,
+	matchesKey,
+	type TerminalColorMode,
+} from "@earendil-works/pi-tui";
 import type { TSchema } from "typebox";
 import { PROVIDER_ID as DAZZI_PROVIDER_ID } from "../cloud/config.ts";
 import { registerDazziProvider } from "../cloud/provider.ts";
 import { redactMessages, redactTextForSurface } from "../privacy/index.ts";
 import { registerOpenRouterDynamicCatalog, registerUpstageProvider } from "../providers/index.ts";
 import { ERROR_TYPE, type NoticeDetails, type TerminalUi, TURN_CONTEXT_TYPE, UPDATE_TYPE } from "../tui/contract.ts";
+import { withTerminalThemes } from "../tui/theme.ts";
 import { createContextTokenGuardedTransform } from "./context-token-guard.ts";
 import { runtimeContextAddendum } from "./environment-prompt.ts";
 import { registerIntentTracing } from "./intent-tracing.ts";
@@ -433,9 +441,18 @@ export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): 
 	};
 }
 
+function terminalColorMode(settings: SettingsManager): TerminalColorMode {
+	return getTerminalColorMode({ ...detectCapabilities(() => false), ...settings.getTerminalCapabilityOverrides() });
+}
+
 export function applyTerminalDefaults(settings: SettingsManager): void {
 	const chosen = () => ({ ...settings.getGlobalSettings(), ...settings.getProjectSettings() });
-	const saved = { quiet: settings.getQuietStartup.bind(settings), hide: settings.getHideThinkingBlock.bind(settings) };
+	const saved = {
+		quiet: settings.getQuietStartup.bind(settings),
+		hide: settings.getHideThinkingBlock.bind(settings),
+		theme: settings.getThemeSetting.bind(settings),
+	};
+	settings.getThemeSetting = () => (chosen().theme === undefined ? "light/dark" : saved.theme());
 	settings.getQuietStartup = () => (chosen().quietStartup === undefined ? true : saved.quiet());
 	settings.getHideThinkingBlock = () => (chosen().hideThinkingBlock === undefined ? true : saved.hide());
 }
@@ -500,6 +517,9 @@ export async function createAutoRAGPiInteractiveRuntime(
 				: { extensionFlagValues: new Map(Object.entries(options.extensionFlags)) }),
 			resourceLoaderOptions: {
 				...(options.extensionPaths === undefined ? {} : { additionalExtensionPaths: [...options.extensionPaths] }),
+				...(terminal === undefined
+					? {}
+					: { themesOverride: (loaded) => withTerminalThemes(loaded, terminalColorMode(settingsManager)) }),
 				extensionFactories: [
 					...(mcp?.extensionFactories ?? []),
 					...(terminal?.ui.extensions ?? []),
