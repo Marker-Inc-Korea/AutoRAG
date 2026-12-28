@@ -155,6 +155,25 @@ describe("registerAimlapiProvider", () => {
 		for (const model of AIMLAPI_BUILTIN_MODELS) expect(ids).toContain(model.id);
 	});
 
+	it("keeps built-in models when /v1/models returns malformed or empty payloads", async () => {
+		process.env[AIMLAPI_API_KEY_ENV] = "aiml_live_key";
+		let payload: unknown = { object: "list", data: "invalid" };
+		server = await startFakeServer(() => ({ body: payload }));
+		const runtime = await createRuntime();
+		await registerAimlapiProvider(runtime, {
+			...process.env,
+			[AIMLAPI_BASE_URL_ENV]: `${server.url}/v1`,
+		});
+		await runtime.refresh({ allowNetwork: true, providers: [AIMLAPI_PROVIDER_ID], force: true });
+		let ids = runtime.getModels(AIMLAPI_PROVIDER_ID).map((model) => model.id);
+		for (const model of AIMLAPI_BUILTIN_MODELS) expect(ids).toContain(model.id);
+
+		payload = { object: "list", data: [] };
+		await runtime.refresh({ allowNetwork: true, providers: [AIMLAPI_PROVIDER_ID], force: true });
+		ids = runtime.getModels(AIMLAPI_PROVIDER_ID).map((model) => model.id);
+		for (const model of AIMLAPI_BUILTIN_MODELS) expect(ids).toContain(model.id);
+	});
+
 	it("does not call the model endpoint without a key", async () => {
 		let calls = 0;
 		const fetchImpl = (async () => {

@@ -65,7 +65,7 @@ export OPENROUTER_API_KEY="..."   # value in the environment, name in the config
 autorag health --json             # confirms the credential resolves and works
 ```
 
-AutoRAG registers the official Upstage (`upstage`) and AI/ML API (`aimlapi`) providers with built-in chat models. Set `UPSTAGE_API_KEY` or `AIMLAPI_API_KEY` (or store a key in Pi's `auth.json`) and use a model id such as `upstage/solar-mini-4` or `aimlapi/openai/gpt-4o-mini`; `autorag models list` refreshes each provider's catalog from `GET /models` when a key is available. Override their endpoints with `UPSTAGE_BASE_URL` or `AIMLAPI_BASE_URL`.
+AutoRAG registers the official Upstage (`upstage`) and AI/ML API (`aimlapi`) providers with built-in chat models. Set `UPSTAGE_API_KEY` or `AIMLAPI_API_KEY` (or store a key in Pi's `auth.json`) and use a model id such as `upstage/solar-mini-4` or `aimlapi/deepseek/deepseek-chat`; `autorag models list` refreshes each provider's catalog from `GET /models` when a key is available. Override their endpoints with `UPSTAGE_BASE_URL` or `AIMLAPI_BASE_URL`.
 
 ## Health check
 
