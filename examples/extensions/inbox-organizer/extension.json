@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "inbox-organizer",
+  "version": "1.0.0",
+  "kind": "automation",
+  "title": "Inbox & Document Organizer",
+  "description": "Folder-watch automation for sorting screenshots and PDFs by date and type, plus an on-demand file outline & inventory action.",
+  "author": "AutoRAG Official",
+  "license": "Apache-2.0",
+  "minAutoragVersion": "2.20.0",
+  "categories": ["automation", "organization", "productivity"],
+  "tags": ["organize", "screenshots", "downloads", "pdf", "outline", "magic-action"],
+  "permissions": {
+    "filesystem": "scoped-write",
+    "network": "none",
+    "secrets": []
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "folderPrefix": {
+        "type": "string",
+        "title": "Subfolder Prefix",
+        "description": "Target subfolder root created inside the watched folder.",
+        "default": "Organized"
+      }
+    }
+  },
+  "automations": {
+    "watch": [
+      {
+        "id": "sort-by-type-and-month",
+        "title": "Sort new screenshots & documents by month",
+        "description": "Moves newly created images and documents in the watched folder into Organized/<YYYY-MM>/<Category>/ subfolders.",
+        "events": ["create"],
+        "include": ["**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.webp", "**/*.pdf", "**/*.md", "**/*.txt"],
+        "exclude": ["**/Organized/**"],
+        "debounceMs": 1000,
+        "mode": "script",
+        "command": ["node", "./index.mjs"],
+        "appendFiles": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "document-inventory",
+        "title": "Generate Document Outline & Inventory",
+        "description": "Creates a structured outline and size/word inventory for the selected files or folders (supports dry-run preview).",
+        "selection": "any",
+        "targetKind": "any",
+        "mode": "script",
+        "command": ["node", "./index.mjs"],
+        "supportsDryRun": true
+      }
+    ]
+  }
+}

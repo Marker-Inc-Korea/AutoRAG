@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "canvas-lms",
+  "version": "1.0.0",
+  "kind": "datasource",
+  "title": "Canvas LMS",
+  "description": "Read-only Canvas LMS datasource for enrolled courses, assignments, deadlines, syllabi, announcements, and grading policies (ported from community PR #2409).",
+  "author": "opolo17 & AutoRAG Community",
+  "license": "Apache-2.0",
+  "minAutoragVersion": "2.20.0",
+  "categories": ["education", "lms", "productivity"],
+  "tags": ["canvas", "lms", "courses", "assignments", "syllabus", "university"],
+  "repository": "https://github.com/Marker-Inc-Korea/AutoRAG/pull/2409",
+  "permissions": {
+    "filesystem": "none",
+    "network": ["*.instructure.com", "localhost", "127.0.0.1"],
+    "secrets": ["CANVAS_API_TOKEN"]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "baseUrl": {
+        "type": "string",
+        "title": "Canvas Base URL",
+        "description": "Your institution Canvas LMS URL (e.g. https://canvas.university.edu)",
+        "format": "url",
+        "placeholder": "https://school.instructure.com"
+      },
+      "CANVAS_API_TOKEN": {
+        "type": "string",
+        "title": "Canvas API Token",
+        "description": "Personal access token from Canvas Account > Settings > New Access Token (stored in OS Keychain).",
+        "format": "secret",
+        "secretKey": "CANVAS_API_TOKEN"
+      },
+      "courseIds": {
+        "type": "array",
+        "title": "Course IDs (optional)",
+        "description": "Restrict indexing to specific numeric course IDs; leave empty for all active courses.",
+        "items": { "type": "string" }
+      },
+      "includeAnnouncements": {
+        "type": "boolean",
+        "title": "Include Announcements",
+        "default": true
+      },
+      "includeSyllabi": {
+        "type": "boolean",
+        "title": "Include Syllabi",
+        "default": true
+      }
+    },
+    "required": ["baseUrl", "CANVAS_API_TOKEN"]
+  },
+  "datasource": {
+    "protocol": "stdio-json",
+    "protocolVersion": 1,
+    "command": ["node", "./index.mjs"],
+    "defaultPolling": {
+      "mode": "poll",
+      "intervalMs": 900000
+    },
+    "capabilities": ["fetch", "healthcheck", "preview", "searchFilters"],
+    "contentType": "text/markdown",
+    "tags": ["canvas", "lms", "assignments", "courses"],
+    "semantic": true
+  }
+}

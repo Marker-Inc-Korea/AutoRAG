@@ -41,6 +41,10 @@ const BOOLEAN_FLAGS = new Set([
 	"images-only",
 	"cold-only",
 	"enable",
+	"local",
+	"copy",
+	"dry-run",
+	"verify",
 ]);
 const VALUE_FLAGS = new Set([
 	"config",
@@ -103,6 +107,14 @@ const VALUE_FLAGS = new Set([
 	"trainer",
 	"negative-strategy",
 	"backbone",
+	"kind",
+	"registry",
+	"set",
+	"secret",
+	"sha256",
+	"template",
+	"paths",
+	"automation",
 ]);
 
 const COMMANDS = [
@@ -126,6 +138,7 @@ const COMMANDS = [
 	"automate",
 	"attachments",
 	"connect",
+	"ext",
 ] as const;
 type CommandName = (typeof COMMANDS)[number];
 
@@ -175,6 +188,7 @@ Commands:
   models list          List chat models from the pi runtime (--provider ID --available)
   update-check         Compare the running autorag against the published npm version
   automate <subcmd>    File-triggered automations (daemon|install|uninstall|status|run)
+  ext <subcmd>         Extensions & Marketplace (search|info|install|list|enable|disable|configure|health|activate|run-action|update|remove|create)
 
 Setup:
   autorag init --search-paths /path/to/docs,/path/to/notes   # choose folders
@@ -238,7 +252,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs | { error: string
 		if (value === undefined || (eq === -1 && value.startsWith("--"))) {
 			return { error: `Flag --${key} requires a value` };
 		}
-		if (key === "exclude" || key === "event" || key === "window") {
+		if (key === "exclude" || key === "event" || key === "window" || key === "set" || key === "secret") {
 			if (value.trim().length === 0) return { error: `Flag --${key} requires a non-empty value` };
 			repeatedFlags[key] ??= [];
 			repeatedFlags[key].push(value);
@@ -342,6 +356,10 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		case "attachments": {
 			const { runAttachments } = await import("./commands/attachments.ts");
 			return runAttachments(ctx);
+		}
+		case "ext": {
+			const { runExt } = await import("./commands/ext.ts");
+			return runExt(ctx);
 		}
 	}
 }
