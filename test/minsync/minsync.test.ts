@@ -3551,7 +3551,7 @@ describe("MinSync version floor", () => {
 		process.env.PATH = [dirname(outdated), dirname(current)].join(delimiter);
 
 		await expect(resolveMinSyncBinary({ root, install: false })).resolves.toBe(current);
-		expect(MINSYNC_VERSION).toBe("0.8.3");
+		expect(MINSYNC_VERSION).toBe("0.8.5");
 	});
 
 	it("refuses an outdated binary instead of running it, naming its version", async () => {
