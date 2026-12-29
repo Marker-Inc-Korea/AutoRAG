@@ -31,6 +31,7 @@ import {
 } from "../../src/htmem/index.ts";
 import { RankingLogStore, rankingLogPath } from "../../src/memory/ranking-log.ts";
 import type { RetrievalMethod, RetrievalOptions, RetrievalResult } from "../../src/retrieval/types.ts";
+import { writeNodeExecutable } from "../helpers/node-executable.ts";
 import { recordedRun } from "../ltr/helpers.ts";
 
 let root: string;
@@ -55,29 +56,35 @@ function createMockBundle(dir: string): void {
 	writeFileSync(join(dir, "doc_ids.json"), JSON.stringify(["financebench/AMD_2022_10K.pdf"]), "utf8");
 }
 
-function createMockHtMemBinary(path: string): void {
-	const script = [
-		"#!/bin/sh",
-		'cmd="$1"',
-		'if [ "$cmd" = "inspect" ]; then',
-		'  echo \'{"manifest":{"schema_version":1,"backbone":"BAAI/bge-small-en-v1.5","head_type":"polytree","dim":384},"stats":{"n_docs":711,"n_branches_actual":8,"n_leaves_total":34}}\'',
-		"  exit 0",
-		"fi",
-		'if [ "$cmd" = "search-bundle" ]; then',
-		'  if echo "$@" | grep -q "FAIL_NOW"; then',
-		'    echo "simulated bundle failure" >&2',
-		"    exit 3",
-		"  fi",
-		'  echo "loading bundle..."',
-		'  echo \'{"query":"AMD revenue","device":"cpu","latency_ms":4.95,"active_pct":42.4,"hits":[{"doc_id":"financebench/AMD_2022_10K.pdf","doc_index":0,"score":0.9123}]}\'',
-		"  exit 0",
-		"fi",
-		'echo "unknown command" >&2',
-		"exit 2",
-		"",
-	].join("\n");
-	writeFileSync(path, script, "utf8");
-	chmodSync(path, 0o755);
+function createMockHtMemBinary(directory: string): string {
+	return writeNodeExecutable(
+		directory,
+		"ht-mem",
+		`const [command, ...args] = process.argv.slice(2);
+if (command === "inspect") {
+  console.log(JSON.stringify({
+    manifest: { schema_version: 1, backbone: "BAAI/bge-small-en-v1.5", head_type: "polytree", dim: 384 },
+    stats: { n_docs: 711, n_branches_actual: 8, n_leaves_total: 34 },
+  }));
+} else if (command === "search-bundle") {
+  if (args.includes("FAIL_NOW")) {
+    console.error("simulated bundle failure");
+    process.exit(3);
+  }
+  console.log("loading bundle...");
+  console.log(JSON.stringify({
+    query: "AMD revenue",
+    device: "cpu",
+    latency_ms: 4.95,
+    active_pct: 42.4,
+    hits: [{ doc_id: "financebench/AMD_2022_10K.pdf", doc_index: 0, score: 0.9123 }],
+  }));
+} else {
+  console.error("unknown command");
+  process.exit(2);
+}
+`,
+	);
 }
 
 beforeEach(() => {
@@ -146,8 +153,7 @@ describe("htmem external CLI client and retrieval method", () => {
 		mkdirSync(join(workspacePath, ".autorag", "minsync"), { recursive: true });
 		const bundleDir = join(root, "victoria.htmem");
 		createMockBundle(bundleDir);
-		const mockBin = join(root, "ht-mem");
-		createMockHtMemBinary(mockBin);
+		const mockBin = createMockHtMemBinary(root);
 
 		expect(findHtMemBinary({ workspacePath, env: { [HTMEM_BINARY_ENV]: mockBin } })).toBe(mockBin);
 
@@ -225,8 +231,7 @@ describe("htmem training data export and CLI command", () => {
 	it("runs autorag htmem CLI subcommands with vector DB gating", async () => {
 		const bundleDir = join(root, "active.htmem");
 		createMockBundle(bundleDir);
-		const mockBin = join(root, "ht-mem");
-		createMockHtMemBinary(mockBin);
+		const mockBin = createMockHtMemBinary(root);
 
 		const runCli = async (positionals: string[], flags: Record<string, string | boolean> = {}) => {
 			let out = "";
@@ -320,8 +325,7 @@ describe("htmem training data export and CLI command", () => {
 			}),
 			"utf8",
 		);
-		const mockBin = join(root, "ht-mem");
-		createMockHtMemBinary(mockBin);
+		const mockBin = createMockHtMemBinary(root);
 
 		const method = new HtMemRetrievalMethod({
 			workspacePath,

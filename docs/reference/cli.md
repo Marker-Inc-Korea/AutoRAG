@@ -461,7 +461,7 @@ AutoRAG adds `/help`, `/sources`, `/find`, `/status`, `/refresh`, `/duplicates`,
 | `--whatsapp-group <jid>` | string | — | With `--whatsapp`, answer only this WhatsApp group |
 | `--discord` | boolean | off | Control the session from Discord via `pi-discord-remote`; needs `/pi-discord-remote setup` or `DISCORD_TOKEN` + `DISCORD_GUILD_ID` |
 
-Typing while a search runs steers it: Enter applies a correction before the next model request, Alt+Enter queues a new question, Esc stops the search. Exit code `1` on runtime error.
+Typing while a search runs steers it: Enter applies a correction before the next model request, Alt+Enter (Ctrl+Q on Windows) queues a new question, Esc stops the search. Exit code `1` on runtime error.
 
 ```bash
 autorag tui

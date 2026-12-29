@@ -12,7 +12,7 @@ const REFUND_FILE = "refund.md";
 const REFUND_TEXT = "Refund exceptions require director approval before payout.\n";
 
 function makeFixture() {
-	const root = mkdtempSync(join(tmpdir(), "autorag-mcp-stdio-"));
+	const root = realpathSync.native(mkdtempSync(join(tmpdir(), "autorag-mcp-stdio-")));
 	// Registered before any connection: even if the handshake or an assertion
 	// throws, the workspace and any spawned children are torn down.
 	onTestFinished(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));

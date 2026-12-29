@@ -1,9 +1,9 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	ensureInlDaemon,
 	InlDaemonError,
@@ -11,6 +11,7 @@ import {
 	resolveDefaultDaemonIdleTimeoutSeconds,
 } from "../../src/embedding/daemon.ts";
 import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
+import { writeNodeExecutable } from "../helpers/node-executable.ts";
 
 let home: string;
 let bin: string;
@@ -19,12 +20,14 @@ let servers: Server[] = [];
 beforeEach(() => {
 	home = mkdtempSync(join(tmpdir(), "autorag-daemon-home-"));
 	bin = mkdtempSync(join(tmpdir(), "autorag-daemon-bin-"));
+	vi.stubEnv("LOCALAPPDATA", join(home, ".cache"));
 });
 afterEach(() => {
 	for (const server of servers) server.close();
 	servers = [];
-	rmSync(home, { recursive: true, force: true });
-	rmSync(bin, { recursive: true, force: true });
+	vi.unstubAllEnvs();
+	rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+	rmSync(bin, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 const stateRoot = (): string => join(home, ".cache", "im-not-llm", "serve");
@@ -101,7 +104,7 @@ describe("probeInlDaemon", () => {
 });
 
 /** PATH with only temp `bin`, so the real system `inl`/`minsync` are never found. */
-const isolatedEnv = (): NodeJS.ProcessEnv => ({ HOME: home, PATH: bin });
+const isolatedEnv = (): NodeJS.ProcessEnv => ({ HOME: home, LOCALAPPDATA: join(home, ".cache"), PATH: bin });
 
 async function killDaemonChild(pid: number | undefined): Promise<void> {
 	if (pid !== undefined) process.kill(pid, "SIGTERM");
@@ -181,9 +184,7 @@ describe("ensureInlDaemon", () => {
 
 	it("fails fast when the launcher exits 0 without a server being up, instead of waiting out the timeout", async () => {
 		// An inert `inl` (or a `minsync` that does not know `serve`) prints something and exits 0.
-		const launcherPath = join(bin, "inl");
-		writeFileSync(launcherPath, "#!/bin/sh\necho '{}'\n");
-		chmodSync(launcherPath, 0o755);
+		const launcherPath = writeNodeExecutable(bin, "inl", `#!${process.execPath}\nconsole.log("{}");\n`);
 		const started = Date.now();
 		await expect(
 			ensureInlDaemon({
@@ -207,9 +208,7 @@ describe("ensureInlDaemon", () => {
 	});
 
 	it("requires inl (not minsync) for transcribe daemons and passes --transcribe/--device/--dtype", async () => {
-		const minsyncOnly = join(bin, "minsync");
-		writeFileSync(minsyncOnly, "#!/bin/sh\nexit 0\n");
-		chmodSync(minsyncOnly, 0o755);
+		writeNodeExecutable(bin, "minsync", `#!${process.execPath}\n`);
 		await expect(
 			ensureInlDaemon({
 				home,
@@ -219,9 +218,11 @@ describe("ensureInlDaemon", () => {
 		).rejects.toThrow(/`inl` is not on PATH/);
 
 		const argsLog = join(home, "inl-args.txt");
-		const fakeInl = join(bin, "inl");
-		writeFileSync(fakeInl, `#!/bin/sh\nprintf '%s\\n' "$@" > "${argsLog}"\nexit 1\n`);
-		chmodSync(fakeInl, 0o755);
+		writeNodeExecutable(
+			bin,
+			"inl",
+			`#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(argsLog)}, process.argv.slice(2).join("\\n"));\nprocess.exit(1);\n`,
+		);
 		await expect(
 			ensureInlDaemon({
 				home,
@@ -253,19 +254,19 @@ describe("ensureInlDaemon", () => {
 		expect(resolveDefaultDaemonIdleTimeoutSeconds(64 * GIB)).toBe(600);
 
 		const argsLog = join(home, "inl-model-idle-args.txt");
-		const modernInl = join(bin, "inl");
-		writeFileSync(
-			modernInl,
-			`#!/bin/sh
-if [ "$1" = "serve" ] && [ "$2" = "--help" ]; then
-  echo "  --model-idle-timeout <SECS>  Evict model weights when idle"
-  exit 0
-fi
-printf '%s\\n' "$@" > "${argsLog}"
-exit 1
+		writeNodeExecutable(
+			bin,
+			"inl",
+			`#!${process.execPath}
+const args = process.argv.slice(2);
+if (args[0] === "serve" && args[1] === "--help") {
+  console.log("  --model-idle-timeout <SECS>  Evict model weights when idle");
+  process.exit(0);
+}
+require("node:fs").writeFileSync(${JSON.stringify(argsLog)}, args.join("\\n"));
+process.exit(1);
 `,
 		);
-		chmodSync(modernInl, 0o755);
 
 		await expect(
 			ensureInlDaemon({
@@ -300,19 +301,19 @@ exit 1
 		).rejects.toBeInstanceOf(InlDaemonError);
 		expect(readFileSync(argsLog, "utf8").trim().split("\n")).toEqual(["serve", "--idle-timeout", "0"]);
 
-		const legacyInl = join(bin, "inl-legacy");
-		writeFileSync(
-			legacyInl,
-			`#!/bin/sh
-if [ "$1" = "serve" ] && [ "$2" = "--help" ]; then
-  echo "  --idle-timeout <SECS>"
-  exit 0
-fi
-printf '%s\\n' "$@" > "${argsLog}"
-exit 1
+		const legacyInl = writeNodeExecutable(
+			bin,
+			"inl-legacy",
+			`#!${process.execPath}
+const args = process.argv.slice(2);
+if (args[0] === "serve" && args[1] === "--help") {
+  console.log("  --idle-timeout <SECS>");
+  process.exit(0);
+}
+require("node:fs").writeFileSync(${JSON.stringify(argsLog)}, args.join("\\n"));
+process.exit(1);
 `,
 		);
-		chmodSync(legacyInl, 0o755);
 		await expect(
 			ensureInlDaemon({
 				home,

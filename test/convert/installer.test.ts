@@ -9,6 +9,7 @@ import {
 	FILEE_CLI_VERSION,
 	FileeCliError,
 	FileeInstallError,
+	fileeBinaryName,
 	resolveFileeBinary,
 	resolveFileeOptions,
 	selectFileeAsset,
@@ -157,7 +158,7 @@ describe("resolveFileeBinary", () => {
 
 	it("prefers the configured executable, then PATH, then the managed cache", async () => {
 		const home = tempRoot();
-		const onPath = pathWith("filee-cli");
+		const onPath = pathWith(fileeBinaryName(process.platform));
 		const configured = join(tempRoot(), "mine");
 		writeFileSync(configured, "x");
 

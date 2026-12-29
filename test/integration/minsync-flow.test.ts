@@ -12,7 +12,7 @@ let minsyncBinary: string;
 let minsyncWorkspace: string;
 
 beforeEach(() => {
-	root = mkdtempSync(join(tmpdir(), "autorag-minsync-flow-"));
+	root = realpathSync.native(mkdtempSync(join(tmpdir(), "autorag-minsync-flow-")));
 	docs = join(root, "docs");
 	minsyncBinary = join(root, "fake-minsync.mjs");
 	minsyncWorkspace = join(root, ".autorag", "minsync");

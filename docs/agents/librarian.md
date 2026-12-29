@@ -132,8 +132,8 @@ Input typed during a search behaves like Pi's own turns:
 | Key | Effect |
 | --- | --- |
 | `Enter` | Steer the running search: a correction applied before its next model request, then verified. |
-| `Alt+Enter` | Queue a new question for after the current search answers. |
-| `Alt+Up` | Move queued questions back into the prompt. |
+| `Alt+Enter` (`Ctrl+Q` on Windows) | Queue a new question for after the current search answers. |
+| `Alt+Up` (`Alt+Q` on Windows) | Move queued questions back into the prompt. |
 | `Esc`, or `Ctrl+C` with an empty prompt | Stop the search. |
 
 If a search stops or fails before the question reached the model, the question stays in the
@@ -273,7 +273,7 @@ In `ask` and `auto` permission modes, changes to existing files go through the a
 
 While a search runs, the TUI shows one live line with the current step or the `i` line of the newest
 tool call, the elapsed time, and a row of finished steps with their hit counts. In the
-TUI, `Enter` steers the running search, `Alt+Enter` queues a follow-up, and `Esc` stops it. A steer
+TUI, `Enter` steers the running search, `Alt+Enter` (`Ctrl+Q` on Windows) queues a follow-up, and `Esc` stops it. A steer
 is framed to the model as a correction of the running search, cuts in-flight retrieval short, and is
 restated to the verification phase. A steer that lands after verification's last request still gets
 one more verification turn.

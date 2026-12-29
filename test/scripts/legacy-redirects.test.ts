@@ -73,15 +73,18 @@ describe("legacy docs redirect stubs", () => {
 		expect(existsSync(join(site, ".buildinfo"))).toBe(false);
 	});
 
-	it("escapes the target so an unusual file name cannot break out of the markup", () => {
-		put(legacy, 'weird"><script>alert(1)</script>.html', "x");
-		put(legacy, "with space & amp.html", "x");
-		run();
+	it.skipIf(process.platform === "win32")(
+		"escapes the target so an unusual file name cannot break out of the markup",
+		() => {
+			put(legacy, 'weird"><script>alert(1)</script>.html', "x");
+			put(legacy, "with space & amp.html", "x");
+			run();
 
-		const stub = readFileSync(join(site, "with space & amp.html"), "utf8");
-		expect(stub).toContain("url=/legacy/with%20space%20&amp;%20amp.html");
-		expect(stub).not.toContain("<script>alert(1)");
-	});
+			const stub = readFileSync(join(site, "with space & amp.html"), "utf8");
+			expect(stub).toContain("url=/legacy/with%20space%20&amp;%20amp.html");
+			expect(stub).not.toContain("<script>alert(1)");
+		},
+	);
 
 	it("fails loudly when the legacy build is missing, so a broken Sphinx build cannot ship silently", () => {
 		expect(() => execFileSync(process.execPath, [SCRIPT, join(root, "nope"), site], { stdio: "pipe" })).toThrow();

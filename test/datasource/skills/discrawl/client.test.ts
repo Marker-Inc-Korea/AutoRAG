@@ -363,7 +363,7 @@ describe("DiscrawlClient sync", () => {
 
 	it("forwards Windows runtime environment variables to discrawl", async () => {
 		const binaryPath = stubBinary(
-			'echo "up=$USERPROFILE|lad=$LOCALAPPDATA|sr=$SystemRoot|cs=$ComSpec" >&2; echo "[]"',
+			'echo "up=$USERPROFILE|lad=$LOCALAPPDATA|sr=$SystemRoot$SYSTEMROOT|cs=$ComSpec$COMSPEC" >&2; echo "[]"',
 		);
 		const result = await new DiscrawlClient({
 			binaryPath,

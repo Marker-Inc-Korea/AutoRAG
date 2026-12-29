@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { executableName, writeNodeExecutable } from "./node-executable.ts";
 
 type ModuleFormat = "esm" | "cjs";
 
@@ -27,7 +27,7 @@ const STAGE_DISPATCH = `if (args[0] === "stage") {
  * cache (`minsync` on POSIX, `minsync.exe` on Windows).
  */
 export function fakeMinSyncExecutableName(platform: NodeJS.Platform = process.platform): string {
-	return platform === "win32" ? "minsync.exe" : "minsync";
+	return executableName("minsync", platform);
 }
 
 function fakeMinSyncScript(logPath: string | undefined, format: ModuleFormat): string {
@@ -91,17 +91,13 @@ export function writeFakeMinSync(binaryPath: string, logPath?: string): void {
 /**
  * Write the fake MinSync under the resolver's platform name into `directory`,
  * so a config-only stdio test resolves it from PATH or the workspace cache.
- * The resolver name has no `.mjs` extension, and Node loads a shebang script
- * without a module extension as CommonJS, so this entry uses `require` to work
- * on POSIX and on Windows (where the lookup name is `minsync.exe`).
+ * Node loads a shebang script without a module extension as CommonJS, so this
+ * entry uses `require`.
  *
  * @returns the written binary path.
  */
 export function writeFakeMinSyncExecutable(directory: string, logPath?: string): string {
-	const binaryPath = join(directory, fakeMinSyncExecutableName());
-	writeFileSync(binaryPath, fakeMinSyncScript(logPath, "cjs"));
-	chmodSync(binaryPath, 0o755);
-	return binaryPath;
+	return writeNodeExecutable(directory, "minsync", fakeMinSyncScript(logPath, "cjs"));
 }
 
 /**
@@ -114,7 +110,6 @@ export function writeFakeMinSyncExecutable(directory: string, logPath?: string):
  * over a test's own fake.
  */
 export function writeInertMinSyncExecutable(directory: string): string {
-	const binaryPath = join(directory, fakeMinSyncExecutableName());
 	const script = `#!/usr/bin/env node
 const args = process.argv.slice(2);
 ${STAGE_DISPATCH} (args[0] === "check") console.log(JSON.stringify({ vectorstore_ok: true, embedder_ok: true }));
@@ -122,9 +117,7 @@ else if (args[0] === "query") console.log(JSON.stringify({ results: [] }));
 else if (args[0] === "sync") console.log(JSON.stringify({ files_processed: 0 }));
 else console.log(JSON.stringify({ initialized: true }));
 `;
-	writeFileSync(binaryPath, script);
-	chmodSync(binaryPath, 0o755);
-	return binaryPath;
+	return writeNodeExecutable(directory, "minsync", script);
 }
 
 export function fakeMinSyncLoggedModes(logPath: string): string[] {

@@ -1,5 +1,4 @@
-import { chmodSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { writeNodeExecutable } from "./node-executable.ts";
 
 /**
  * Write a deterministic Dupey stand-in into `directory` under the filename the
@@ -7,11 +6,10 @@ import { join } from "node:path";
  * executable (`dupey` on POSIX, `dupey.exe` on Windows), and return its path.
  *
  * The script reports one exact duplicate group for the scanned directory.
- * Node loads a shebang script without a module extension as CommonJS, so
- * `require` works on POSIX and Windows alike (same trick as fake-minsync).
+ * Node loads a shebang script without a module extension as CommonJS, so the
+ * script uses `require`.
  */
 export function writeFakeDupeyExecutable(directory: string): string {
-	const binaryPath = join(directory, process.platform === "win32" ? "dupey.exe" : "dupey");
 	const script = `#!/usr/bin/env node
 const { join } = require("node:path");
 
@@ -35,7 +33,5 @@ console.log(JSON.stringify({
   errors: [],
 }));
 `;
-	writeFileSync(binaryPath, script);
-	chmodSync(binaryPath, 0o755);
-	return binaryPath;
+	return writeNodeExecutable(directory, "dupey", script);
 }

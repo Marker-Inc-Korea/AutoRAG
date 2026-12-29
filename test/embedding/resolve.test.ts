@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureInlDaemon, stopInlDaemon } from "../../src/embedding/daemon.ts";
 import type { InProcessEmbedder } from "../../src/embedding/in-process.ts";
 import { createManagedEmbedder } from "../../src/embedding/managed.ts";
@@ -11,11 +11,13 @@ let home: string;
 let bin: string;
 beforeEach(() => {
 	home = mkdtempSync(join(tmpdir(), "autorag-managed-home-"));
+	vi.stubEnv("LOCALAPPDATA", join(home, ".cache"));
 	bin = mkdtempSync(join(tmpdir(), "autorag-managed-bin-"));
 });
 afterEach(() => {
-	rmSync(home, { recursive: true, force: true });
-	rmSync(bin, { recursive: true, force: true });
+	vi.unstubAllEnvs();
+	rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+	rmSync(bin, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 function killDaemon(pid: number | undefined): void {

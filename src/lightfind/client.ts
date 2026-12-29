@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, homedir, constants as osConstants, setPriority, totalmem } from "node:os";
-import { basename, dirname, join, resolve, sep, win32 } from "node:path";
+import { basename, dirname, join, posix, resolve, sep, win32 } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createPathExclusionMatcher } from "../filesystem/path-exclusions.ts";
 import { SharedExclusiveQueue } from "../filesystem/shared-exclusive-queue.ts";
@@ -346,7 +346,7 @@ const MACOS_USER_LIBRARY_FALLBACK_EXCLUDES: readonly string[] = [
 ];
 
 function macosUserLibraryExcludes(home: string): string[] {
-	const libraryRoot = join(home, "Library");
+	const libraryRoot = posix.join(home, "Library");
 	const entries = new Set<string>(MACOS_USER_LIBRARY_FALLBACK_EXCLUDES);
 	try {
 		for (const name of readdirSync(libraryRoot)) {
@@ -355,7 +355,7 @@ function macosUserLibraryExcludes(home: string): string[] {
 			}
 		}
 	} catch {}
-	return [...entries].sort().map((name) => join(libraryRoot, name));
+	return [...entries].sort().map((name) => posix.join(libraryRoot, name));
 }
 
 export function defaultLightFindExcludes(
@@ -377,9 +377,9 @@ export function defaultLightFindExcludes(
 				"/cores",
 				"/private/var",
 				"/private/tmp",
-				join(home, "Applications"),
-				join(home, ".local"),
-				join(home, ".gemini"),
+				posix.join(home, "Applications"),
+				posix.join(home, ".local"),
+				posix.join(home, ".gemini"),
 				...macosUserLibraryExcludes(home),
 			],
 		};

@@ -1,8 +1,6 @@
-import { chmodSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { writeNodeExecutable } from "./node-executable.ts";
 
 export function writeFakeLightFindExecutable(directory: string, resultPath: string): string {
-	const binaryPath = join(directory, process.platform === "win32" ? "lightfind.exe" : "lightfind");
 	const script = `#!/usr/bin/env node
 const { mkdirSync, writeFileSync } = require("node:fs");
 const { basename, dirname } = require("node:path");
@@ -31,7 +29,5 @@ if (args[0] === "search") {
 console.error("unexpected fake lightfind command: " + args.join(" "));
 process.exit(2);
 `;
-	writeFileSync(binaryPath, script);
-	chmodSync(binaryPath, 0o755);
-	return binaryPath;
+	return writeNodeExecutable(directory, "lightfind", script);
 }

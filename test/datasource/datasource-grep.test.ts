@@ -32,6 +32,7 @@ import type { DatasourceSkill } from "../../src/datasource/types.ts";
 
 let root: string;
 let workspace: string;
+const opened: { close(): void }[] = [];
 
 beforeEach(() => {
 	root = mkdtempSync(join(tmpdir(), "autorag-ds-grep-"));
@@ -40,6 +41,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	for (const skill of opened.splice(0)) skill.close();
 	rmSync(root, { recursive: true, force: true });
 });
 
@@ -293,6 +295,7 @@ describe("DatasourceSkill.grep across real datasource types", () => {
 				search: async () => ({ ok: true, data: { hits: [] }, hits: [], stdout: "", stderr: "", code: 0 }),
 			},
 		});
+		opened.push(raw);
 		const wrapped: DatasourceSkill = new AttachmentRootsSkill(
 			new DescribedDatasourceSkill(
 				new AliasedDatasourceSkill(raw, { alias: "nomadamas", channelIds: ["c-1"] }),
@@ -433,6 +436,7 @@ describe("grep tool integration with virtual datasource paths", () => {
 				search: async () => ({ ok: true, hits: [], stdout: "", stderr: "", code: 0 }),
 			},
 		});
+		opened.push(tgSkill);
 
 		const ledger = new EvidenceLedger();
 		const factory = createParsedMirrorToolsExtension({
@@ -527,6 +531,7 @@ describe("grep tool integration with virtual datasource paths", () => {
 				search: async () => ({ ok: true, hits: [], stdout: "", stderr: "", code: 0 }),
 			},
 		});
+		opened.push(tgSkill);
 
 		expect(resolveDatasourceGrepTarget("/datasources", [tgSkill])).toEqual({ kind: "all", skills: [tgSkill] });
 		expect(resolveDatasourceGrepTarget("/telegram/default", [tgSkill])).toEqual({

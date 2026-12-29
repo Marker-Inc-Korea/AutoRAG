@@ -65,7 +65,7 @@ function lineCount(text: string): number {
 
 function inside(path: string, folder: string): string | undefined {
 	const rest = relative(folder.normalize("NFC"), path.normalize("NFC"));
-	return rest === ".." || rest.startsWith(`..${sep}`) || isAbsolute(rest) ? undefined : rest;
+	return rest === ".." || rest.startsWith(`..${sep}`) || isAbsolute(rest) ? undefined : rest.replaceAll(sep, "/");
 }
 
 function folderPaths(deps: ToolRowDeps): string[] {

@@ -211,6 +211,8 @@ async function start(
 	};
 }
 
+const FOLLOW_UP_KEY = process.platform === "win32" ? "\u0011" : "\u001b\r";
+
 type Started = Awaited<ReturnType<typeof start>>;
 
 function transcript(session: Started["session"]) {
@@ -634,7 +636,7 @@ describe("terminal mode of the interactive session", () => {
 			recorded.globalKeys = false;
 			expect(tui.press("\u001b")).toBe(false);
 			recorded.globalKeys = true;
-			tui.press("\u001b\r");
+			tui.press(FOLLOW_UP_KEY);
 			await tui.session.prompt("queued");
 			expect(recorded.host?.queuedQuestions()).toEqual(["queued"]);
 			expect(recorded.host?.takeQueuedQuestions()).toEqual(["queued"]);
@@ -688,7 +690,7 @@ describe("terminal mode of the interactive session", () => {
 			await tui.session.prompt("old question");
 			await waiting;
 			await tui.session.prompt("old steer");
-			tui.press("\u001b\r");
+			tui.press(FOLLOW_UP_KEY);
 			await tui.session.prompt("old follow-up");
 			if (reason === "new") await tui.hosted.runtime.newSession();
 			else {
