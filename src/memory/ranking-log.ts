@@ -6,8 +6,6 @@ import { z } from "zod";
 import { bm25Scores, tokenize } from "../retrieval/bm25.ts";
 import { evidenceChunkKey } from "../retrieval/evidence-id.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
-import type { JudgedEvidenceRecord } from "./judged-evidence.ts";
-import type { SimilarQuestion } from "./similar-queries.ts";
 
 export const RANKING_LOG_SCHEMA_VERSION = 1;
 
@@ -105,8 +103,6 @@ export interface RankingRunStart {
 export interface RankingRunFinish {
 	readonly finalCitationKeys: readonly string[];
 	readonly finishedAt: number;
-	readonly priorEvidence?: readonly JudgedEvidenceRecord[];
-	readonly similarQuestions?: readonly SimilarQuestion[];
 	readonly origin?: (evidence: { readonly source: string; readonly method: string }) => string | undefined;
 }
 
@@ -215,20 +211,6 @@ export class RankingRunRecorder {
 			pending.map((candidate) => candidate.content),
 		);
 		const questionTerms = [...new Set(tokenize(this.start.question))];
-		const before = (record: JudgedEvidenceRecord): boolean => record.createdAt < this.start.startedAt;
-		const priorBySource = new Map<string, number>();
-		for (const record of finish.priorEvidence ?? []) {
-			if (before(record)) priorBySource.set(record.source, (priorBySource.get(record.source) ?? 0) + 1);
-		}
-		let similarBySource: Map<string, number> | undefined;
-		if (finish.similarQuestions !== undefined) {
-			similarBySource = new Map();
-			for (const question of finish.similarQuestions) {
-				for (const record of question.records) {
-					if (before(record)) similarBySource.set(record.source, (similarBySource.get(record.source) ?? 0) + 1);
-				}
-			}
-		}
 		const candidates = pending.map((candidate, index): RankingCandidate => {
 			const tokens = tokenize(candidate.content);
 			const covered = questionTerms.filter((term) =>
@@ -254,9 +236,8 @@ export class RankingRunRecorder {
 					questionCoverage: questionTerms.length === 0 ? 0 : covered / questionTerms.length,
 				},
 				memory: {
-					priorSupport: priorBySource.get(candidate.source) ?? 0,
-					similarQuestionSupport:
-						similarBySource === undefined ? null : (similarBySource.get(candidate.source) ?? 0),
+					priorSupport: 0,
+					similarQuestionSupport: null,
 				},
 				labels: {
 					citedFinal,

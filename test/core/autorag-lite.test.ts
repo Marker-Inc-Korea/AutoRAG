@@ -2,7 +2,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { AutoRAGResultsDetails } from "../../src/agent/results.ts";
 import { createAutoRAGLite } from "../../src/core.ts";
 import * as publicApi from "../../src/index.ts";
 
@@ -17,7 +16,6 @@ type LiteProbe = {
 	readonly listDatasources: unknown;
 	readonly searchSelected: unknown;
 	readonly searchLightfind: unknown;
-	readonly recordStructuredResultsSession: unknown;
 };
 
 function isLiteFactory(value: unknown): value is LiteFactoryProbe {
@@ -35,7 +33,6 @@ function hasLiteSurface(value: unknown): value is LiteProbe {
 		"listDatasources",
 		"searchSelected",
 		"searchLightfind",
-		"recordStructuredResultsSession",
 	].every((key) => key in value);
 }
 
@@ -177,48 +174,6 @@ describe("public AutoRAG-lite core facade", () => {
 			reason: "unsupported-platform",
 			message: "LightFind is not enabled on this host.",
 		});
-	});
-
-	it("persists an opaque report without reading its source", () => {
-		const configPath = join(root, "config.json");
-		writeFileSync(
-			configPath,
-			JSON.stringify({
-				searchPaths: [root],
-				workspacePath: root,
-				memoryPath: join(root, "memory.json"),
-				minSync: { autoInstall: false },
-				lightfind: false,
-			}),
-		);
-		const lite = createAutoRAGLite({ flags: { config: configPath }, cwd: root });
-		const details: AutoRAGResultsDetails = {
-			answer: "[1] opaque result",
-			results: [
-				{
-					number: 1,
-					title: "Opaque result",
-					summary: "Submitted as data",
-					evidence: [{ excerpt: "opaque evidence" }],
-					confidence: 0.75,
-				},
-			],
-			mapping: [
-				{
-					number: 1,
-					source: "file:///do-not-read",
-					method: "fixture",
-					content: "opaque source content",
-					evidenceRefs: [],
-				},
-			],
-			warnings: [],
-		};
-		const response = lite.recordReport("opaque query", details);
-		const memory = lite.getMemorySchema();
-		expect(response.results[0]?.source).toBe("file:///do-not-read");
-		expect(memory.curatedResults[0]?.sessionId).toBe(response.sessionId);
-		expect(memory.evidenceChunks[0]?.source).toBe("file:///do-not-read");
 	});
 
 	it("resolves trusted config without persisting credentials", () => {

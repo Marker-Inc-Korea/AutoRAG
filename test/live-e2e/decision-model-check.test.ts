@@ -89,7 +89,6 @@ describe.skipIf(!LIVE)("decision-model check over OpenRouter", () => {
 				workspacePath: root,
 				memoryPath: join(root, "memory.json"),
 				minSync: { autoInstall: false },
-				memoryEmbedder: false,
 				jev: { backend: "openrouter" },
 			});
 			const error = await failure(agent.searchDocuments("where is the signed lease?"));

@@ -12,7 +12,7 @@ chunks. It is a retrieval server: it never writes an answer. You read the chunks
 Tool names are written below as `autorag.search`. Your host may add a prefix or change the dots to underscores
 (for example `<prefix>_autorag_search`); use whatever name your tool list shows for the same tool.
 
-This server is read-only: `autorag.refresh`, `autorag.report` and `autorag.convert` are not offered, so you cannot
+This server is read-only: `autorag.refresh` and `autorag.convert` are not offered, so you cannot
 re-index or change files. If the user asks for that, tell them to run it on their own machine.
 
 ## Workflow
@@ -36,8 +36,6 @@ re-index or change files. If the user asks for that, tell them to run it on thei
    section when present), or the channel, sender and date. Do not number citations and do not use any host-specific
    citation markup. If sources disagree, show both values with their sources. If nothing relevant came back, say so;
    do not fill the gap from memory.
-6. `autorag.evidence` with a `sessionId` from an earlier result re-reads the exact chunks behind it. Use it when the
-   user asks you to prove an answer.
 
 ## Reading the result
 

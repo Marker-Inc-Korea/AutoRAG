@@ -601,9 +601,6 @@ autorag search "summarize the collection" --top-k 3 --json --debug
 - Use `refresh --force` for a full resync only when incremental refresh is not
   enough. Keep destructive reset/rebuild operations scoped to workspace
   `.autorag` indexes, never source documents.
-- After a search, use `autorag evidence <sessionId> --json` to inspect the
-  exact source chunks behind numbered results, including source, method,
-  stable evidence ID, excerpt/content, chunk index, and line number.
 
 ## Connect external agents through MCP
 
@@ -615,10 +612,8 @@ reload/reconnect, discover schemas with `tools/list`, and exercise
 `autorag.status`, `autorag.datasources.list`, and a known-phrase
 `autorag.search` through MCP. Restart the MCP server after config changes.
 The MCP server returns model-free source chunks; the calling agent curates
-them. It does not invoke the configured librarian model. The same server also
-exposes `autorag.report` and `autorag.evidence` for the
-curation lifecycle; the matching CLI commands remain a maintenance path.
-Discover the exact schemas with MCP `tools/list`. Keep the full `autorag` skill
+them. It does not invoke the configured librarian model unless `autorag.ask` is
+called. Discover the exact schemas with MCP `tools/list`. Keep the full `autorag` skill
 only when model-backed curated search is also wanted. For MCP-only setup, use
 `autorag-lite-setup` instead of requiring live model health.
 

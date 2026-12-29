@@ -174,35 +174,20 @@ autorag search "What are our primary Q3 deliverables?" --top-k 5
 
 A message the agent wants to send (`send_message`, when you configured `messaging`) is shown in the terminal and goes only if you answer `y`; piped or run from cron it is refused. See [Sending messages](../agents/messaging.md).
 
-## evidence
-
-```text
-autorag evidence <session> [flags]
-```
-
-Shows the persisted source and chunk evidence attached to a search session, as recorded in retrieval memory.
-
-| Flag | Type | Default | Meaning |
-|---|---|---|---|
-| `--result <n>` | integer > 0 | all results | Show evidence for a single numbered result |
-
-JSON output serializes `{sessionId, results:[...]}`. MCP clients normally use the `autorag.evidence` tool; this command stays available for terminal maintenance.
-
 ## memory
 
 ```text
-autorag memory <inspect|export-ltr> [flags]
+autorag memory export-ltr [flags]
 ```
 
 | Subcommand | Effect |
 |---|---|
-| `inspect` | Renders a path-opaque snapshot of judged evidence, curated results, evidence chunks, and insights. Model-free; the storage path is never emitted |
-| `export-ltr` | Writes the learning-to-rank log beside the memory file as LightGBM LambdaRank files: `train`/`valid` `.tsv` with `.query` and `.position` sidecars, row ids, and a manifest. Model-free; reads the log only |
+| `export-ltr` | Writes the learning-to-rank log (`<memoryPath>.ranking.db`) as LightGBM LambdaRank files: `train`/`valid` `.tsv` with `.query` and `.position` sidecars, row ids, and a manifest. Model-free; reads the log only |
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
-| `--output <dir>` | path | none | `export-ltr` only; directory to write the dataset into (required) |
-| `--valid-fraction <0..1>` | number | `0.2` | `export-ltr` only; newest share of runs held out for validation |
+| `--output <dir>` | path | none | Directory to write the dataset into (required) |
+| `--valid-fraction <0..1>` | number | `0.2` | Newest share of runs held out for validation |
 
 Any other subcommand is a usage error (exit `2`). See [learning-to-rank.md](../retrieval/learning-to-rank.md).
 
@@ -365,20 +350,6 @@ Retrieves merged results without entering the model-backed agent loop.
 Results with no date are excluded by `--since`/`--until`, and the method is reported in `unsearched`. A stale index is reported as `"stale": true` plus stale-index diagnostics and still answers unless `--strict` is set. JSON output is a `LiteRetrieveEnvelope` (`ok`, `query`, `stale`, `results`, `unsearched`, optional `window`, `diagnostics`).
 
 Exit codes: `0` answered, `2` index not ready or `--strict` on a stale index, `1` runtime error.
-
-### lite report
-
-```text
-autorag lite report <query> [flags]
-```
-
-Persists a structured report curated externally into retrieval memory, validated against `reportSchema` (see [TypeScript API](typescript-api.md)).
-
-| Flag | Type | Default | Meaning |
-|---|---|---|---|
-| `--input <file>` | string | stdin | Read the report JSON body from `FILE` instead of stdin |
-
-JSON output is `{ok, sessionId, query, answer, resultCount, diagnostics?}`. `2` when the query is missing or the report fails schema validation, `1` on runtime error.
 
 ### lite find
 

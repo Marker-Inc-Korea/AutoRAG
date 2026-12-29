@@ -5,10 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { deriveResultsFromAnswer } from "../../src/agent/answer-citations.ts";
 import { CitationNumbers } from "../../src/agent/citation-numbers.ts";
 import { EvidenceLedger } from "../../src/agent/evidence-ledger.ts";
-import { recordStructuredResultsSession } from "../../src/agent/search-documents.ts";
-import { evidenceFor } from "../../src/cli/commands/evidence.ts";
+import { buildStructuredResultsResponse } from "../../src/agent/search-documents.ts";
 import { renderSearch } from "../../src/cli/output.ts";
-import { normalizeSessionEvidenceRef, RetrievalMemory } from "../../src/memory/memory.ts";
 import type { RetrievalResult } from "../../src/retrieval/types.ts";
 
 let dir: string;
@@ -47,46 +45,13 @@ describe("page evidence (#2111)", () => {
 		expect(details.results[0]?.evidence[0]).not.toHaveProperty("pageEnd");
 	});
 
-	it("survives the session record, the persisted memory, and `autorag evidence`", () => {
+	it("survives the structured results response", () => {
 		const ledger = new EvidenceLedger();
 		const id = ledger.registerResult("search_all_documents", hit);
 		const { details } = deriveResultsFromAnswer(`제5조 ${cite(id)}.`, ledger, denyLocal());
-		const memory = new RetrievalMemory({ storagePath: join(dir, "memory.json") });
-		memory.load();
 
-		const response = recordStructuredResultsSession("s1", "q", details, memory);
-		expect(response.results[0]?.evidence[0]).toMatchObject({ pageStart: 2, pageEnd: 3 });
-
-		const reloaded = new RetrievalMemory({ storagePath: join(dir, "memory.json") });
-		reloaded.load();
-		const view = evidenceFor(reloaded.getSchema(), "s1");
-		expect(view.results[0]?.chunks[0]).toMatchObject({ lineNumber: 7, lineEnd: 8, pageStart: 2, pageEnd: 3 });
-	});
-
-	it("rejects an invalid page rather than persisting it", () => {
-		for (const bad of [0, -1, 1.5, Number.NaN]) {
-			const ref = normalizeSessionEvidenceRef({
-				method: "m",
-				source: "opaque:s",
-				content: "c",
-				pageStart: bad,
-				pageEnd: bad,
-			});
-			expect(ref).not.toHaveProperty("pageStart");
-			expect(ref).not.toHaveProperty("pageEnd");
-		}
-	});
-
-	it("drops a page range that runs backwards", () => {
-		const ref = normalizeSessionEvidenceRef({
-			method: "m",
-			source: "opaque:s",
-			content: "c",
-			pageStart: 5,
-			pageEnd: 2,
-		});
-		expect(ref).not.toHaveProperty("pageStart");
-		expect(ref).not.toHaveProperty("pageEnd");
+		const response = buildStructuredResultsResponse("s1", "q", details);
+		expect(response.results[0]?.evidence[0]).toMatchObject({ lineNumber: 7, lineEnd: 8, pageStart: 2, pageEnd: 3 });
 	});
 
 	it("shows the page in search output: locations in JSON, a location line in text, and the debug evidence", () => {

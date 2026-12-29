@@ -251,8 +251,6 @@ describe("AutoRAG Lite MCP server", () => {
 				"autorag.refresh",
 				"autorag.convert",
 				"autorag.convert.formats",
-				"autorag.report",
-				"autorag.evidence",
 			].sort(),
 		);
 		await client.close();
@@ -294,14 +292,12 @@ describe("AutoRAG Lite MCP server", () => {
 		const { tools } = await client.listTools();
 		const names = tools.map((tool) => tool.name);
 		expect(names).not.toContain("autorag.refresh");
-		expect(names).not.toContain("autorag.report");
 		expect(names).not.toContain("autorag.convert");
 		expect(names).toContain("autorag.convert.formats");
 		expect(names).toContain("autorag.search");
 		expect(names).toContain("autorag.code");
 		expect(names).toContain("autorag.grep");
 		expect(names).toContain("autorag.read");
-		expect(names).toContain("autorag.evidence");
 		expect(names).toContain("autorag.search.files");
 		expect(names).toContain("autorag.datasources.list");
 		expect(names).toContain("autorag.datasources.get");

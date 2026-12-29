@@ -41,7 +41,7 @@ autorag.search {"query":"recent topic","datasourceIds":["discord"],"topK":3}
 autorag search "summarize the collection" --top-k 3 --json --debug
 ```
 
-Local-file hits must map to an absolute, existing path. Datasource hits keep source-native identities such as `/kakao/personal/chunks/42`; those are not filesystem paths and must never be passed to `cat`. Inspect the exact chunk behind a numbered result with `autorag evidence <session> --json` (or MCP `autorag.evidence`).
+Local-file hits must map to an absolute, existing path. Datasource hits keep source-native identities such as `/kakao/personal/chunks/42`; those are not filesystem paths and must never be passed to `cat`. Pass `--debug` to `autorag search --json` to inspect per-result evidence chunks directly.
 
 ## Per-datasource status
 

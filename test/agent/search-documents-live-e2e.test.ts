@@ -26,7 +26,6 @@ import type {
 } from "../../src/retrieval/types.ts";
 import { baselineJev } from "../helpers/baseline-jev.ts";
 import { writeFakeMinSync } from "../helpers/fake-minsync.ts";
-import { storedEvidence } from "../helpers/stored-evidence.ts";
 
 let root: string;
 let docs: string;
@@ -204,13 +203,7 @@ describe("AutoRAGAgent live single-agent searchDocuments e2e", () => {
 			jev: baselineJev(),
 		});
 
-		for (const name of [
-			"bash",
-			"check_memory",
-			"semantic_search_local_docs",
-			"search_all_documents",
-			"search_datasource_kakao",
-		]) {
+		for (const name of ["bash", "semantic_search_local_docs", "search_all_documents", "search_datasource_kakao"]) {
 			expect(toolNames(agent)).toContain(name);
 		}
 
@@ -234,8 +227,7 @@ describe("AutoRAGAgent live single-agent searchDocuments e2e", () => {
 		// path opacity is gone: the curated source path is retained verbatim in
 		// the stored evidence (below); the public response is not scrubbed.
 
-		const memoryPath = join(root, "memory.json");
-		expect(storedEvidence(memoryPath, response.sessionId, 1)[0]?.source).toBe(realpathSync(join(docs, "q3.txt")));
-		expect(storedEvidence(memoryPath, response.sessionId, 2)[0]?.source).toBe("/kakao/acct-1/chunks/refund-policy");
+		expect(response.results[0]?.source).toBe(realpathSync(join(docs, "q3.txt")));
+		expect(response.results[1]?.source).toBe("/kakao/acct-1/chunks/refund-policy");
 	});
 });

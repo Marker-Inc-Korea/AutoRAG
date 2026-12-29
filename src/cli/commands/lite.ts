@@ -38,9 +38,6 @@ Subcommands:
                        --refresh rebuilds the indexes incrementally first;
                        --strict fails with exit 2 when the index is stale instead
                        of answering from it.
-  autorag lite report <query>
-                       Persist a structured report from external curation
-                       (--input FILE  --json  --debug)
   autorag lite find <query>
                        Whole search without a model: the platform file-name
                        index, local document content, and every connected
@@ -94,10 +91,6 @@ export async function runLite(ctx: CommandContext): Promise<number> {
 		case "retrieve": {
 			const { runLiteRetrieve } = await import("./lite-retrieve.ts");
 			return runLiteRetrieve(subCtx);
-		}
-		case "report": {
-			const { runReport } = await import("./report.ts");
-			return runReport(subCtx);
 		}
 		case "find": {
 			const { runLiteFind } = await import("./lite-find.ts");

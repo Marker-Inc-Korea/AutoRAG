@@ -39,7 +39,6 @@ async function withAgent(
 			workspacePath: root,
 			memoryPath: join(root, "memory.json"),
 			minSync: { autoInstall: false },
-			memoryEmbedder: false,
 			rankingLog: false,
 			webSearch: enabled ? { fetch: { fetch: fetchImpl } } : false,
 			lightfind: false,

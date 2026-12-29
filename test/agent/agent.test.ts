@@ -1,11 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
-import type { JudgedEvidenceRecord } from "../../src/memory/judged-evidence.ts";
-import { RetrievalMemory } from "../../src/memory/memory.ts";
 import { baselineJev } from "../helpers/baseline-jev.ts";
 import { fakeMinSyncLoggedModes, writeFakeMinSync } from "../helpers/fake-minsync.ts";
 
@@ -22,10 +20,6 @@ afterEach(() => {
 
 interface AgentInternals {
 	lastQuery: string | undefined;
-	/** Set when a run starts; the run's first model request builds its memory message. */
-	memoryRunStart: boolean;
-	conversationId: string;
-	memory: RetrievalMemory;
 	minSyncMethod:
 		| {
 				describe(): { name: string };
@@ -49,29 +43,6 @@ function fakeModel() {
 	return { id: "test-model", provider: "test-provider", api: "test-api" } as never;
 }
 
-let recordCounter = 0;
-
-function judgedRecord(overrides: Partial<JudgedEvidenceRecord> = {}): JudgedEvidenceRecord {
-	recordCounter += 1;
-	const sessionId = overrides.sessionId ?? `session-${recordCounter}`;
-	const conversationId = overrides.conversationId ?? "past-conversation";
-	return {
-		id: `${conversationId}:${sessionId}:e${recordCounter}`,
-		sessionId,
-		conversationId,
-		question: "how to deploy the service",
-		searchQuery: "how to deploy the service",
-		method: "grep",
-		source: `${resolve(FIXTURE_DIR)}/docs/guide.md`,
-		stableEvidenceId: `e${recordCounter}`,
-		resultNumber: 1,
-		title: `Evidence ${recordCounter}`,
-		excerpt: `excerpt ${recordCounter}`,
-		probability: 0.9,
-		createdAt: recordCounter,
-		...overrides,
-	};
-}
 describe("AutoRAGAgent run duration", () => {
 	it("lets a run outlast the former 10 minute search timeout without aborting it", async () => {
 		vi.useFakeTimers();
@@ -334,84 +305,6 @@ describe("AutoRAGAgent", () => {
 		const unsubscribe = agent.subscribe(() => undefined);
 		expect(typeof unsubscribe).toBe("function");
 		expect(() => unsubscribe()).not.toThrow();
-	});
-
-	it("injects durable long-term insights into the memory context", async () => {
-		const memPath = join(tmpDir, "memory.json");
-		const seeded = new RetrievalMemory({ storagePath: memPath });
-		seeded.recordJudgedEvidence(
-			Array.from({ length: 100 }, (_, index) =>
-				judgedRecord({
-					sessionId: index % 2 === 0 ? "session-a" : "session-b",
-					createdAt: index,
-				}),
-			),
-		);
-		seeded.save();
-
-		const agent = new AutoRAGAgent({
-			searchPaths: [FIXTURE_DIR],
-			memoryPath: memPath,
-			memoryEmbedder: false,
-		});
-		internals(agent).lastQuery = "deploy the service";
-		internals(agent).memoryRunStart = true;
-
-		const transformed = await internals(agent).innerAgent.transformContext?.([
-			{ role: "user", content: [{ type: "text", text: "hello" }], timestamp: Date.now() },
-		]);
-
-		expect(transformed?.[0].content[0].text).toContain("<memory_context>");
-		expect(transformed?.[0].content[0].text).toContain("Long-Term Retrieval Insights");
-	});
-
-	it("injects current-conversation evidence into the memory context", async () => {
-		const agent = new AutoRAGAgent({
-			searchPaths: [FIXTURE_DIR],
-			memoryPath: join(tmpDir, "memory.json"),
-			memoryEmbedder: false,
-		});
-		internals(agent).memory.recordJudgedEvidence([
-			judgedRecord({
-				conversationId: internals(agent).conversationId,
-				question: "alpha topic",
-				searchQuery: "alpha topic",
-				title: "Alpha title",
-			}),
-		]);
-		internals(agent).lastQuery = "alpha topic";
-		internals(agent).memoryRunStart = true;
-
-		const transformed = await internals(agent).innerAgent.transformContext?.([
-			{ role: "user", content: [{ type: "text", text: "hello" }], timestamp: Date.now() },
-		]);
-
-		expect(transformed?.[0].content[0].text).toContain("<memory_context>");
-		expect(transformed?.[0].content[0].text).toContain("Current Conversation Memory");
-		expect(transformed?.[0].content[0].text).toContain("Alpha title");
-	});
-
-	it("returns messages unchanged when only another conversation has evidence", async () => {
-		const agent = new AutoRAGAgent({
-			searchPaths: [FIXTURE_DIR],
-			memoryPath: join(tmpDir, "memory.json"),
-			memoryEmbedder: false,
-		});
-		internals(agent).memory.recordJudgedEvidence([
-			judgedRecord({
-				conversationId: "other-conversation",
-				question: "alpha topic",
-				searchQuery: "alpha topic",
-			}),
-		]);
-		internals(agent).lastQuery = "photosynthesis cellular respiration";
-		internals(agent).memoryRunStart = true;
-
-		const messages = [{ role: "user" as const, content: [{ type: "text" as const, text: "hello" }], timestamp: 1 }];
-		const transformed = await internals(agent).innerAgent.transformContext?.(messages);
-
-		expect(transformed).toEqual(messages);
-		expect(transformed?.[0].content[0].text).not.toContain("<memory_context>");
 	});
 });
 

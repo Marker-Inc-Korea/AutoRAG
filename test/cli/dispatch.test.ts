@@ -312,7 +312,7 @@ describe("main health routing", () => {
 		expect(usage).toContain("--skip-probes");
 		expect(usage).toContain("--timeout-ms");
 		expect(usage).toContain("duplicates");
-		expect(usage).toContain("evidence <session>");
+		expect(usage).not.toContain("evidence <session>");
 	});
 
 	it("advertises and dispatches the lite headless namespace", async () => {
@@ -322,7 +322,7 @@ describe("main health routing", () => {
 		const usage = String(out.mock.calls[0]?.[0] ?? "");
 		expect(code).toBe(0);
 		expect(usage).toContain("lite retrieve");
-		expect(usage).toContain("lite report");
+		expect(usage).not.toContain("lite report");
 		expect(usage).toContain("lite init");
 		expect(usage).toContain("lite health");
 		expect(String(err.mock.calls[0]?.[0] ?? "")).not.toContain("Unknown command");
@@ -341,7 +341,6 @@ const COMMANDS_WITH_OWN_HELP = [
 	"refresh",
 	"status",
 	"search",
-	"evidence",
 	"memory",
 	"index",
 	"watch",
@@ -358,8 +357,7 @@ const COMMAND_HELP_TOKENS: Record<(typeof COMMANDS_WITH_OWN_HELP)[number], reado
 	refresh: ["--method", "--force"],
 	status: ["Usage: autorag status"],
 	search: ["--top-k", "--scope", "--fast-thinking", "--final-thinking"],
-	evidence: ["--result"],
-	memory: ["inspect"],
+	memory: ["export-ltr", "--output"],
 	index: ["reset", "rebuild", "--method", "--yes"],
 	watch: ["--once", "--immediate", "--debounce-ms"],
 	health: ["--skip-probes", "--timeout-ms"],

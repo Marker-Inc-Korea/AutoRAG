@@ -137,7 +137,7 @@ describe("dazzi plugin: skill and README", () => {
 		const all = new Set((await registeredMcpTools({ readOnly: false })).map((tool) => tool.name));
 		for (const name of new Set(SKILL.match(/\bautorag\.[a-z]+(?:\.[a-z]+)?\b/g) ?? []))
 			expect(all.has(name), name).toBe(true);
-		for (const name of ["autorag.refresh", "autorag.report", "autorag.convert"]) {
+		for (const name of ["autorag.refresh", "autorag.convert"]) {
 			expect(offered.has(name), name).toBe(false);
 			expect(SKILL).toContain(name);
 		}

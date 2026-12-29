@@ -1,9 +1,8 @@
-import { normalizeSessionEvidenceRef, type RetrievalMemory, type SessionEvidenceRef } from "../memory/memory.ts";
 import type { RetrievalResult } from "../retrieval/types.ts";
 import { assertResultsMappingOneToOne, formatCitationList, stripUnresolvedCitations } from "./citations.ts";
 import type { EvidenceBoardCandidate, EvidenceBoardSnapshot, ReadingFocusUpdate } from "./evidence-board.ts";
 import type { ImageGenerationProgressEvent } from "./image-generation-tool.ts";
-import type { AutoRAGMappingEntry, AutoRAGResultsDetails } from "./results.ts";
+import type { AutoRAGResultsDetails } from "./results.ts";
 
 export type SearchDocumentWarning = "empty-query";
 
@@ -89,9 +88,6 @@ export type SearchDocumentDiagnosticCode =
 	| "page-reference-unverified"
 	| "citation-irrelevant"
 	| "citation-relevance-fallback"
-	| "evidence-judged"
-	| "evidence-judgment-fallback"
-	| "memory-search-fallback"
 	| "ranking-log-failed"
 	| "ltr-unavailable"
 	| "ltr-failed"
@@ -351,85 +347,22 @@ export function createEmptySearchDocumentsResponse(
 	};
 }
 
-export function normalizeEntryEvidenceRefs(entry: AutoRAGMappingEntry): SessionEvidenceRef[] {
-	const rawRefs =
-		entry.evidenceRefs.length > 0
-			? entry.evidenceRefs
-			: [{ method: entry.method, source: entry.source, content: entry.content }];
-	const derivedRetrieverMix = Array.from(new Set(rawRefs.map((ref) => ref.method)));
-	return rawRefs.map((ref) => {
-		if (ref.excerpt === undefined && ref.content === undefined) {
-			throw new Error("results: every evidenceRef must include excerpt or content");
-		}
-		return normalizeSessionEvidenceRef({
-			method: ref.method,
-			source: ref.source,
-			...(ref.excerpt !== undefined ? { excerpt: ref.excerpt } : {}),
-			...(ref.content !== undefined ? { content: ref.content } : {}),
-			...(ref.retrievalResultId !== undefined ? { retrievalResultId: ref.retrievalResultId } : {}),
-			...(ref.chunkIndex !== undefined ? { chunkIndex: ref.chunkIndex } : {}),
-			...(ref.lineNumber !== undefined ? { lineNumber: ref.lineNumber } : {}),
-			...(ref.stableEvidenceId !== undefined ? { stableEvidenceId: ref.stableEvidenceId } : {}),
-			retrieverMix: ref.retrieverMix ?? derivedRetrieverMix,
-			...(ref.parserType !== undefined ? { parserType: ref.parserType } : {}),
-			...(ref.documentType !== undefined ? { documentType: ref.documentType } : {}),
-			...(ref.documentArea !== undefined ? { documentArea: ref.documentArea } : {}),
-			...(ref.evidenceType !== undefined ? { evidenceType: ref.evidenceType } : {}),
-			...(ref.lineEnd !== undefined ? { lineEnd: ref.lineEnd } : {}),
-			...(ref.pageStart !== undefined ? { pageStart: ref.pageStart } : {}),
-			...(ref.pageEnd !== undefined ? { pageEnd: ref.pageEnd } : {}),
-			...(ref.startSec !== undefined ? { startSec: ref.startSec } : {}),
-			...(ref.endSec !== undefined ? { endSec: ref.endSec } : {}),
-			...(ref.mediaKind !== undefined ? { mediaKind: ref.mediaKind } : {}),
-			...(ref.section !== undefined ? { section: ref.section } : {}),
-			...(ref.confidence !== undefined ? { confidence: ref.confidence } : {}),
-		});
-	});
-}
-
-export function recordStructuredResultsSession(
+export function buildStructuredResultsResponse(
 	sessionId: string,
 	query: string,
 	details: AutoRAGResultsDetails,
-	memory: RetrievalMemory,
 	componentDiagnostics: readonly SearchDocumentDiagnostic[] = [],
-	options: {
-		readonly isolateMemory?: boolean;
-		readonly deferSave?: boolean;
-	} = {},
 ): SearchDocumentsResponse {
 	assertResultsMappingOneToOne("results", details.results, details.mapping);
 
-	const memoryResults = [];
-	for (const entry of details.mapping) {
-		const evidenceRefs = normalizeEntryEvidenceRefs(entry);
-		const emittedResult = details.results.find((result) => result.number === entry.number);
-		memoryResults.push({
-			number: entry.number,
-			title: emittedResult?.title ?? `Result ${entry.number}`,
-			summary: emittedResult?.summary ?? entry.content,
-			content: entry.content,
-			method: entry.method,
-			source: entry.source,
-			...(emittedResult?.confidence !== undefined ? { confidence: confidenceFrom(emittedResult.confidence) } : {}),
-			evidenceRefs,
-		});
-	}
-	if (!options.isolateMemory) {
-		memory.recordCuratedResultsSession({ sessionId, query, results: memoryResults });
-		if (options.deferSave !== true) memory.save();
-	}
-
 	const results = toSearchResults(
 		details,
-		// An empty mapping source means "not reported".
 		new Map(details.mapping.map((entry) => [entry.number, entry.source || undefined])),
 	);
 	const citations = reconcileCitations(details.answer, results);
 	const answer = citations.answer;
 
 	const diagnostics: SearchDocumentDiagnostic[] = [...citations.diagnostics];
-	// Never silently drop unknown emitted warnings — route them to diagnostics.
 	for (const warning of details.warnings) {
 		if (warning === "empty-query") continue;
 		diagnostics.push({

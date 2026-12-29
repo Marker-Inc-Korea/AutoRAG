@@ -22,7 +22,6 @@ import {
 	DECISION_MODEL_UNAVAILABLE_CODE,
 	DecisionModelUnavailableError,
 } from "../../src/agent/decision-model-check.ts";
-import { EVIDENCE_QUESTION_ID_PREFIX } from "../../src/agent/evidence-judgment.ts";
 import {
 	DECOMPOSE_QUESTION_ID,
 	datasourceQuestionId,
@@ -34,16 +33,13 @@ import type { SearchDocumentsStreamEvent } from "../../src/agent/search-document
 import type { SearchProgressTracker } from "../../src/agent/search-progress.ts";
 import type { WebSearchToolOptions } from "../../src/agent/web-search-tool.ts";
 import type { DatasourceIndexResult, DatasourceSkill, PollingMetadata } from "../../src/datasource/types.ts";
-import type { JudgedEvidenceRecord } from "../../src/memory/judged-evidence.ts";
 import { buildLtrDataset, LTR_FEATURE_NAMES } from "../../src/memory/ltr-export.ts";
-import { RetrievalMemory } from "../../src/memory/memory.ts";
 import { RankingLogStore, type RankingRunRecord, rankingLogPath } from "../../src/memory/ranking-log.ts";
 import type { RetrievalOptions, RetrievalResult } from "../../src/retrieval/types.ts";
 import { clearRegisteredSearchProviders, registerSearchProvider } from "../../src/web/search/provider.ts";
 import { SEARCH_PROVIDER_ORDER, type SearchSource } from "../../src/web/search/types.ts";
 import { baselineJev } from "../helpers/baseline-jev.ts";
 import { citationsRelevant } from "../helpers/citations-relevant.ts";
-import { storedEvidence } from "../helpers/stored-evidence.ts";
 
 let root: string;
 let docs: string;
@@ -117,38 +113,6 @@ function jevRouting(
 	);
 }
 
-/**
- * Answers every evidence-support question with a fixed probability and
- * delegates all other questions, so memory tests control what Jev keeps.
- */
-function judgingEvidenceAs(probability: number, inner: JevBackend): JevBackend {
-	return {
-		name: inner.name,
-		async judge(request) {
-			const evidenceIndexes = request.questions
-				.map((question, index) => (question.id.startsWith(EVIDENCE_QUESTION_ID_PREFIX) ? index : -1))
-				.filter((index) => index >= 0);
-			if (evidenceIndexes.length === 0) return inner.judge(request);
-			const rest = await inner.judge({
-				...request,
-				questions: request.questions.filter((_, index) => !evidenceIndexes.includes(index)),
-			});
-			let next = 0;
-			return {
-				...rest,
-				answers: request.questions.map((_, index) =>
-					evidenceIndexes.includes(index) ? { answer: probability } : (rest.answers[next++] ?? { answer: 0 }),
-				),
-			};
-		},
-	};
-}
-
-/**
- * A chat datasource whose single retrieval method records every query it
- * receives. `resultFor` may override the surfaced source/method/content so a
- * test can pin the exact evidence string the model will cite in `refs`.
- */
 function recordingDatasource(
 	datasourceId: string,
 	description: string,
@@ -366,8 +330,6 @@ function agentWith(options: Partial<AutoRAGAgentOptions> & Pick<AutoRAGAgentOpti
 		memoryPath: join(root, "memory.json"),
 		workspacePath: root,
 		minSync: { autoInstall: false },
-		memoryEmbedder: false,
-		// A hermetic decision backend: individual tests override it with their own scenario.
 		jev: baselineJev(),
 		...options,
 	});
@@ -576,118 +538,6 @@ describe("Jev query pipeline before the fast answer", () => {
 					diagnostic.message.includes("0.90"),
 			),
 		).toBe(true);
-	});
-
-	it("tells Jev which datasources answered a similar past question, from retrieval memory", async () => {
-		const states: string[] = [];
-		const routing = judgingEvidenceAs(0.9, jevRouting("local", 0.1, 0.1, { slack: 0.9, discord: 0.1 }));
-		const recordingJev: JevBackend = {
-			name: "recording",
-			async judge(request) {
-				if (request.questions.some((question) => question.id === datasourceQuestionId("slack"))) {
-					states.push(String(request.state));
-				}
-				return routing.judge(request);
-			},
-		};
-		const pastSource = "/slack/default/release-plan";
-		const slack = recordingDatasource("slack", "Company Slack: engineering and release channels", () => ({
-			source: pastSource,
-		}));
-		const discord = recordingDatasource("discord", "Gaming community Discord server");
-		const model = fauxModel(fastAnswer("The release moved to Friday [e2]."), fastAnswer("Still Friday [e4]."));
-		const agent = agentWith({
-			model,
-			jev: { backend: recordingJev },
-			datasourceSkills: [slack.skill, discord.skill],
-		});
-		injectMinSync(agent, recordingMinSync().method);
-
-		await agent.searchDocuments("팀에서 릴리즈 날짜 언제로 정했지?");
-		await agent.searchDocuments("릴리즈 날짜 언제로 정했어?");
-
-		expect(states).toHaveLength(2);
-		expect(states[0]).not.toContain("Similar past questions");
-		expect(states[1]).toContain("Similar past questions");
-		expect(states[1]).toMatch(/"팀에서 릴리즈 날짜 언제로 정했지\?"\n {2}- "release-plan" \[slack\]/u);
-		expect(states[1]).not.toContain("[discord]");
-	});
-
-	it("attributes past evidence to the datasource named in its retrieval method, even without a virtual-path source", async () => {
-		const states: string[] = [];
-		const routing = judgingEvidenceAs(0.9, jevRouting("local", 0.1, 0.9, { slack: 0.1, discord: 0.9 }));
-		const recordingJev: JevBackend = {
-			name: "recording",
-			async judge(request) {
-				if (request.questions.some((question) => question.id === datasourceQuestionId("discord"))) {
-					states.push(String(request.state));
-				}
-				return routing.judge(request);
-			},
-		};
-		const slack = recordingDatasource("slack", "Company Slack: engineering and release channels");
-		const discord = recordingDatasource("discord", "Gaming community Discord server", () => ({
-			source: "chunk_77ab",
-			method: "datasource:discord",
-		}));
-		const model = fauxModel(finalAnswer("The raid is on Saturday [e2]."), finalAnswer("Saturday [e4]."));
-		const agent = agentWith({
-			model,
-			jev: { backend: recordingJev },
-			datasourceSkills: [slack.skill, discord.skill],
-		});
-		injectMinSync(agent, recordingMinSync().method);
-
-		await agent.searchDocuments("길드 레이드 언제 하기로 했지?");
-		await agent.searchDocuments("레이드 언제 하기로 했어?");
-
-		expect(states[1]).toContain('"길드 레이드 언제 하기로 했지?"');
-		expect(states[1]).toContain('"chunk_77ab" [discord]');
-		expect(states[1]).not.toContain("[slack]");
-	});
-
-	it("attributes evidence from a hyphenated datasource id to that datasource, not a shorter one it contains", async () => {
-		const states: string[] = [];
-		const routing = judgingEvidenceAs(0.9, jevRouting("local", 0.1, 0.9, { "kakao-work": 0.9, kakao: 0.1 }));
-		const recordingJev: JevBackend = {
-			name: "recording",
-			async judge(request) {
-				if (request.questions.some((question) => question.id === datasourceQuestionId("kakao-work"))) {
-					states.push(String(request.state));
-				}
-				return routing.judge(request);
-			},
-		};
-		const kakao = recordingDatasource("kakao", "Personal KakaoTalk chats");
-		const kakaoWork = recordingDatasource("kakao-work", "Work KakaoTalk chats", (_query, callIndex) =>
-			callIndex === 0
-				? { source: "chunk_9f", method: "search_datasource_kakao_work" }
-				: callIndex === 1
-					? { source: "chunk_a0", method: "kakao-work-lexical" }
-					: { source: "chunk_9f" },
-		);
-		// The evidence ledger keeps issuing ids across runs, so each run's
-		// baseline chunk is two ordinals past the previous run's.
-		const model = fauxModel(
-			finalAnswer("Standup is at 10 [e2]."),
-			finalAnswer("Standup is at 10 [e4]."),
-			finalAnswer("10am [e6]."),
-		);
-		const agent = agentWith({
-			model,
-			jev: { backend: recordingJev },
-			datasourceSkills: [kakao.skill, kakaoWork.skill],
-		});
-		injectMinSync(agent, recordingMinSync().method);
-
-		await agent.searchDocuments("회사 단톡 스탠드업 몇 시야?");
-		await agent.searchDocuments("회사 단톡방 스탠드업 몇 시였어?");
-		await agent.searchDocuments("회사 단톡 스탠드업 몇시?");
-
-		const state = states[2] ?? "";
-		// Two distinct past searches (one per method form), both attributed to kakao-work.
-		expect(state.match(/\[kakao-work\]/gu)).toHaveLength(2);
-		expect(state).not.toContain("[kakao]");
 	});
 
 	it("searches a selected datasource with every decomposed query and reranks its chunks in the same pool", async () => {
@@ -1154,7 +1004,7 @@ describe("Jev query pipeline before the fast answer", () => {
 		const response = await agent.searchDocuments("who approved the Q3 budget?");
 
 		const codes = response.diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
-		const chain = ["decision-model-checked", "datasources-selected", "query-routed", "evidence-judged"] as const;
+		const chain = ["decision-model-checked", "datasources-selected", "query-routed"] as const;
 		const positions = chain.map((code) => codes.indexOf(code));
 		expect(positions.every((position) => position >= 0)).toBe(true);
 		expect([...positions].sort((a, b) => a - b)).toEqual(positions);
@@ -1469,7 +1319,7 @@ describe("Jev query pipeline before the fast answer", () => {
 		expect(response.diagnostics?.some((diagnostic) => diagnostic.code === "query-route-fallback")).toBe(true);
 	});
 
-	it("records judged evidence for the single-pass answer into memory", async () => {
+	it("returns cited evidence for the single-pass answer without creating memory.json", async () => {
 		const prompts: string[] = [];
 		const source = join(docs, "who-approved-the-Q3-budget-.txt");
 		const model = fauxModel(capture(finalAnswer("The Q3 budget was approved by Mina Park [e1]."), prompts));
@@ -1483,11 +1333,8 @@ describe("Jev query pipeline before the fast answer", () => {
 		if (complete?.type !== "complete") throw new Error("expected a complete event");
 		expect(complete.response.answer).toBe("The Q3 budget was approved by Mina Park [1].");
 		expect(complete.response.results.map((result) => result.source)).toEqual([source]);
-		const [stored] = storedEvidence(join(root, "memory.json"), complete.response.sessionId, 1);
-		expect(stored?.source).toBe(source);
-		expect(stored?.method).toBe("baseline");
-		expect(stored?.content).toBe("evidence for who approved the Q3 budget?");
-		expect(stored?.retrievalResultId).toBe("hit-who approved the Q3 budget?");
+		expect(complete.response.results[0]?.evidence[0]?.excerpt).toBe("evidence for who approved the Q3 budget?");
+		expect(existsSync(join(root, "memory.json"))).toBe(false);
 		expect(complete.response.diagnostics?.some((diagnostic) => diagnostic.code === "no-final-answer")).toBe(false);
 	});
 
@@ -1641,8 +1488,6 @@ describe("Jev query pipeline before the fast answer", () => {
 			const removed = response.diagnostics?.find((diagnostic) => diagnostic.code === "citation-irrelevant");
 			expect(removed?.message).toContain("/slack/default/office");
 			expect(removed?.message).not.toContain("/slack/default/budget");
-			const judged = response.diagnostics?.find((diagnostic) => diagnostic.code === "evidence-judged");
-			expect(judged?.message).toContain("of 1 cited evidence");
 		});
 
 		it("keeps every citation and says why when Jev cannot judge relevance", async () => {
@@ -1668,141 +1513,12 @@ describe("Jev query pipeline before the fast answer", () => {
 			expect(fallback?.message).toContain("citation backend exploded");
 		});
 	});
-	describe("evidence judgment for retrieval memory", () => {
-		/** Records every evidence question Jev is asked, answering each from `byEvidence` (default 0.9). */
-		function evidenceJudge(
-			inner: JevBackend,
-			probabilityFor: (questionText: string) => number,
-		): { backend: JevBackend; calls: { state: string; questions: string[] }[] } {
-			const calls: { state: string; questions: string[] }[] = [];
-			const backend: JevBackend = {
-				name: inner.name,
-				async judge(request) {
-					const evidence = request.questions.filter((question) =>
-						question.id.startsWith(EVIDENCE_QUESTION_ID_PREFIX),
-					);
-					if (evidence.length === 0) return inner.judge(request);
-					calls.push({ state: String(request.state), questions: evidence.map((question) => question.question) });
-					const rest = await inner.judge({
-						...request,
-						questions: request.questions.filter(
-							(question) => !question.id.startsWith(EVIDENCE_QUESTION_ID_PREFIX),
-						),
-					});
-					let next = 0;
-					return {
-						...rest,
-						answers: request.questions.map((question) =>
-							question.id.startsWith(EVIDENCE_QUESTION_ID_PREFIX)
-								? { answer: probabilityFor(question.question) }
-								: (rest.answers[next++] ?? { answer: 0 }),
-						),
-					};
-				},
-			};
-			return { backend, calls };
-		}
-
-		it("judges every cited evidence in one Jev call and stores only what supports the question (p >= 0.7)", async () => {
-			const judge = evidenceJudge(jevRouting("local", 0.1, 0.9, { slack: 0.9 }), (text) =>
-				text.includes("Mina Park approved") ? 0.7 : 0.69,
-			);
-			const slack = evidenceDatasource();
-			const model = fauxModel(twoEvidenceAnswer());
-			const agent = agentWith({
-				model,
-				jev: { backend: judge.backend },
-				datasourceSkills: [slack],
-			});
-			injectMinSync(agent, recordingMinSync().method);
-
-			const response = await agent.searchDocuments("who approved the Q3 budget?");
-
-			expect(judge.calls).toHaveLength(1);
-			expect(judge.calls[0]?.questions).toHaveLength(2);
-			expect(judge.calls[0]?.state).toContain('"who approved the Q3 budget?"');
-			expect(judge.calls[0]?.state).not.toContain("Moved in May");
-			const stored = new RetrievalMemory({ storagePath: join(root, "memory.json") });
-			stored.load();
-			expect(stored.getJudgedEvidence().map((record) => record.title)).toEqual(["budget"]);
-			expect(stored.getJudgedEvidence()[0]).toMatchObject({
-				question: "who approved the Q3 budget?",
-				method: "search_datasource_slack",
-				source: "/slack/default/budget",
-				probability: 0.7,
-			});
-			const judged = response.diagnostics?.find((diagnostic) => diagnostic.code === "evidence-judged");
-			expect(judged?.message).toContain("1 supported");
-		});
-
-		it("stores nothing and says why when Jev cannot judge the evidence", async () => {
-			const failing: JevBackend = {
-				name: "flaky",
-				async judge(request) {
-					if (request.questions.some((question) => question.id.startsWith(EVIDENCE_QUESTION_ID_PREFIX))) {
-						throw new Error("evidence backend exploded");
-					}
-					return jevRouting("local", 0.1, 0.9, { slack: 0.9 }).judge(request);
-				},
-			};
-			const slack = evidenceDatasource();
-			const model = fauxModel(twoEvidenceAnswer());
-			const agent = agentWith({
-				model,
-				jev: { backend: failing },
-				datasourceSkills: [slack],
-			});
-			injectMinSync(agent, recordingMinSync().method);
-
-			const response = await agent.searchDocuments("who approved the Q3 budget?");
-
-			const fallback = response.diagnostics?.find((diagnostic) => diagnostic.code === "evidence-judgment-fallback");
-			expect(fallback?.message).toContain("evidence backend exploded");
-			const stored = new RetrievalMemory({ storagePath: join(root, "memory.json") });
-			stored.load();
-			expect(stored.getJudgedEvidence()).toEqual([]);
-		});
-
-		it("attributes cited evidence to the search query that surfaced it", async () => {
-			const judge = evidenceJudge(jevRouting("local", 0.9, 0.9, { slack: 0.9 }), () => 0.95);
-			const decompositionModel = fauxModel(
-				fauxAssistantMessage('{"queries": ["Q3 budget approver", "office move date"]}', { stopReason: "stop" }),
-			);
-			const slack = recordingDatasource("slack", "Company Slack");
-			const model = fauxModel(finalAnswer("Found it [e4]."));
-			const agent = agentWith({
-				model,
-				jev: { backend: judge.backend },
-				queryDecomposition: { model: decompositionModel },
-				datasourceSkills: [slack.skill],
-			});
-			injectMinSync(agent, recordingMinSync().method);
-
-			await agent.searchDocuments("When did the office move and who approved the budget?");
-
-			const stored = new RetrievalMemory({ storagePath: join(root, "memory.json") });
-			stored.load();
-			expect(stored.getJudgedEvidence()[0]).toMatchObject({
-				question: "When did the office move and who approved the budget?",
-				searchQuery: "office move date",
-				method: "search_datasource_slack",
-			});
-			expect(judge.calls[0]?.questions[0]).toContain("office move date");
-		});
-	});
-
 	describe("learning-to-rank log", () => {
-		/** Answers each citation question by `relevance`, each evidence question by `support`, the rest by `inner`. */
-		function labellingJudge(
-			inner: JevBackend,
-			relevance: (questionText: string) => number,
-			support: (questionText: string) => number,
-		): JevBackend {
+		function labellingJudge(inner: JevBackend, relevance: (questionText: string) => number): JevBackend {
 			return {
 				name: inner.name,
 				async judge(request) {
-					const own = (id: string): boolean =>
-						id.startsWith(CITATION_QUESTION_ID_PREFIX) || id.startsWith(EVIDENCE_QUESTION_ID_PREFIX);
+					const own = (id: string): boolean => id.startsWith(CITATION_QUESTION_ID_PREFIX);
 					const rest = await inner.judge({ ...request, questions: request.questions.filter((q) => !own(q.id)) });
 					let next = 0;
 					return {
@@ -1810,8 +1526,6 @@ describe("Jev query pipeline before the fast answer", () => {
 						answers: request.questions.map((question) => {
 							if (question.id.startsWith(CITATION_QUESTION_ID_PREFIX))
 								return { answer: relevance(question.question) };
-							if (question.id.startsWith(EVIDENCE_QUESTION_ID_PREFIX))
-								return { answer: support(question.question) };
 							return rest.answers[next++] ?? { answer: 0 };
 						}),
 					};
@@ -1852,10 +1566,8 @@ describe("Jev query pipeline before the fast answer", () => {
 						{ stopReason: "stop" },
 					) as AssistantMessage;
 				});
-				const judge = labellingJudge(
-					jevRouting("local", 0.1, 0.9, { slack: 0.9 }),
-					(text) => (text.includes("Moved in May") ? 0.1 : 0.9),
-					() => 0.85,
+				const judge = labellingJudge(jevRouting("local", 0.1, 0.9, { slack: 0.9 }), (text) =>
+					text.includes("Moved in May") ? 0.1 : 0.9,
 				);
 				const agent = agentWith({
 					model,
@@ -1874,10 +1586,9 @@ describe("Jev query pipeline before the fast answer", () => {
 					question: "who approved the Q3 budget?",
 					datasources: ["slack"],
 					reranker: { provider: "openrouter", model: "test-rerank" },
-					judgments: { citationRelevance: "judged", support: "judged" },
+					judgments: { citationRelevance: "judged", support: "not-run" },
 				});
 				const bySource = new Map(run?.candidates.map((candidate) => [candidate.source, candidate]));
-				// Every pool member is logged, cited or not: the negatives are what a ranker learns from.
 				expect([...bySource.keys()].sort()).toEqual(
 					[join(docs, "who-approved-the-Q3-budget-.txt"), budget, office].sort(),
 				);
@@ -1892,8 +1603,7 @@ describe("Jev query pipeline before the fast answer", () => {
 				expect(budgetRow?.rerank?.rank).toBeGreaterThan(0);
 				expect(budgetRow?.exposures[0]?.surface).toBe("baseline");
 				expect(budgetRow?.origin).toBe("slack");
-				expect(budgetRow?.labels).toEqual({ citedFinal: true, modelCited: true, relevance: 0.9, support: 0.85 });
-				// Cited twice, found unrelated both times, so the final answer dropped it: a labelled negative.
+				expect(budgetRow?.labels).toEqual({ citedFinal: true, modelCited: true, relevance: 0.9 });
 				expect(bySource.get(office)?.labels).toMatchObject({ citedFinal: false, modelCited: true, relevance: 0.1 });
 				expect(bySource.get(join(docs, "who-approved-the-Q3-budget-.txt"))?.labels).toEqual({
 					citedFinal: false,
@@ -1904,7 +1614,7 @@ describe("Jev query pipeline before the fast answer", () => {
 				expect(dataset.manifest.vocabularies.origin).toEqual({ "local files": 0, slack: 1 });
 				const rowBySource = new Map(dataset.train.rows.map((row) => [row.source, row]));
 				expect(dataset.train.groups).toEqual([3]);
-				expect([rowBySource.get(budget)?.label, rowBySource.get(office)?.label]).toEqual([3, 0]);
+				expect([rowBySource.get(budget)?.label, rowBySource.get(office)?.label]).toEqual([2, 0]);
 				expect(rowBySource.get(budget)?.features[LTR_FEATURE_NAMES.indexOf("origin_id")]).toBe(1);
 				expect(rowBySource.get(budget)?.features[LTR_FEATURE_NAMES.indexOf("primary_norm_score")]).toBe(1);
 				expect(rowBySource.get(office)?.features[LTR_FEATURE_NAMES.indexOf("primary_norm_score")]).toBe(0);
@@ -1935,11 +1645,7 @@ describe("Jev query pipeline before the fast answer", () => {
 			const agent = agentWith({
 				model,
 				jev: {
-					backend: labellingJudge(
-						jevRouting("local", 0.1),
-						() => 0.9,
-						() => 0.9,
-					),
+					backend: labellingJudge(jevRouting("local", 0.1), () => 0.9),
 				},
 				datasourceSkills: [evidenceDatasource()],
 			});
@@ -2013,107 +1719,6 @@ describe("Jev query pipeline before the fast answer", () => {
 
 			const [run] = loggedRuns();
 			expect(run?.candidates.map((candidate) => candidate.origin)).toEqual(["local files", "local files"]);
-		});
-	});
-
-	describe("memory as reference context", () => {
-		function seededMemory(records: readonly Partial<JudgedEvidenceRecord>[]): string {
-			const memoryPath = join(root, "memory.json");
-			const memory = new RetrievalMemory({ storagePath: memoryPath });
-			memory.load();
-			memory.recordJudgedEvidence(
-				records.map((partial, index) => ({
-					id: `seed-${index}`,
-					sessionId: `seed-session-${index}`,
-					conversationId: "earlier-conversation",
-					question: "when is the release",
-					searchQuery: "when is the release",
-					method: "search_datasource_slack",
-					source: "/slack/default/release-plan",
-					stableEvidenceId: `slack:seed-${index}`,
-					resultNumber: 1,
-					title: "Release plan",
-					excerpt: "The release moved to Friday.",
-					probability: 0.9,
-					createdAt: 1_000 + index,
-					...partial,
-				})),
-			);
-			memory.save();
-			return memoryPath;
-		}
-
-		it("shows similar past questions in the model's context and never reorders retrieval results", async () => {
-			const memoryPath = seededMemory([{}]);
-			const contexts: string[] = [];
-			const slack = recordingDatasource("slack", "Company Slack");
-			const model = fauxModel((context) => {
-				contexts.push(context.messages.map((message) => JSON.stringify(message.content)).join("\n"));
-				return fastAnswer("Friday.") as AssistantMessage;
-			});
-			const agent = agentWith({
-				model,
-				memoryPath,
-				jev: { backend: jevRouting("local", 0.1, 0.1, { slack: 0.9 }) },
-				datasourceSkills: [slack.skill],
-			});
-			injectMinSync(agent, recordingMinSync().method);
-
-			await agent.searchDocuments("when is the release date?");
-
-			const seen = contexts[0] ?? "";
-			expect(seen).toContain("<memory_context>");
-			expect(seen).toContain("Similar Past Questions");
-			expect(seen).toContain("The release moved to Friday.");
-		});
-
-		it("shows what the current conversation already found, even for an unrelated follow-up", async () => {
-			const memoryPath = seededMemory([]);
-			const contexts: string[] = [];
-			const slack = evidenceDatasource();
-			const judge = {
-				name: "judge",
-				async judge(request: Parameters<JevBackend["judge"]>[0]) {
-					const inner = jevRouting("local", 0.1, 0.9, { slack: 0.9 });
-					const evidence = request.questions.filter((question) =>
-						question.id.startsWith(EVIDENCE_QUESTION_ID_PREFIX),
-					);
-					if (evidence.length === 0) return inner.judge(request);
-					const rest = await inner.judge({
-						...request,
-						questions: request.questions.filter(
-							(question) => !question.id.startsWith(EVIDENCE_QUESTION_ID_PREFIX),
-						),
-					});
-					let next = 0;
-					return {
-						...rest,
-						answers: request.questions.map((question) =>
-							question.id.startsWith(EVIDENCE_QUESTION_ID_PREFIX)
-								? { answer: 0.9 }
-								: (rest.answers[next++] ?? { answer: 0 }),
-						),
-					};
-				},
-			} satisfies JevBackend;
-			const model = fauxModel(twoEvidenceAnswer(), (context) => {
-				contexts.push(context.messages.map((message) => JSON.stringify(message.content)).join("\n"));
-				return finalAnswer("Something else.") as AssistantMessage;
-			});
-			const agent = agentWith({
-				model,
-				memoryPath,
-				jev: { backend: judge },
-				datasourceSkills: [slack],
-			});
-			injectMinSync(agent, recordingMinSync().method);
-
-			await agent.searchDocuments("who approved the Q3 budget?");
-			await agent.searchDocuments("what is the weather on Mars?");
-
-			const seen = contexts[0] ?? "";
-			expect(seen).toContain("Current Conversation Memory");
-			expect(seen).toContain("budget");
 		});
 	});
 });

@@ -63,8 +63,8 @@ export function buildRuntimeSurfaceSection(context: HostContext): string {
 			break;
 		case "mcp": {
 			const writeTools = context.mcpReadOnly
-				? "Read-only MCP mode: mutating operations (`autorag.refresh`, `autorag.convert`, `autorag.report`) are disabled."
-				: "Read-write MCP mode: `autorag.refresh`, `autorag.convert`, and `autorag.report` are available alongside read-only tools.";
+				? "Read-only MCP mode: mutating operations (`autorag.refresh`, `autorag.convert`) are disabled."
+				: "Read-write MCP mode: `autorag.refresh` and `autorag.convert` are available alongside read-only tools.";
 			lines.push(
 				"Running inside `autorag-mcp` serving an external AI host or client over MCP.",
 				`- ${writeTools}`,

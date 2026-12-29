@@ -14,8 +14,8 @@ instructions.
   address in your agent's connector or plugin screen. Steps for each agent are in
   [`docs/agents/remote-agents.md`](../../docs/agents/remote-agents.md); copy-paste prompts for Muse and Grok Bot are in
   [`connect/`](connect).
-- **Read-only by default.** The server offers search and evidence tools (`autorag.search`, `autorag.search.files`,
-  `autorag.datasources.list`, `autorag.evidence` and a few more). It does not offer re-indexing, saving reports or file
+- **Read-only by default.** The server offers search and inspection tools (`autorag.search`, `autorag.search.files`,
+  `autorag.datasources.list`, `autorag.duplicates` and a few more). It does not offer re-indexing or file
   conversion unless you start it with `--allow-write`.
 
 ## Where your data goes

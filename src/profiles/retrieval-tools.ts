@@ -44,7 +44,6 @@ export async function createRetrievalToolkit(
 	const agent = new AutoRAGAgent({
 		...agentOptions,
 		memoryPath: join(scratch, "memory.json"),
-		memoryEmbedder: false,
 		webSearch: false,
 		lightfind: includeLightfind ? agentOptions.lightfind : false,
 		dupey: false,

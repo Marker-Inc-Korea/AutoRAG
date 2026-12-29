@@ -13,8 +13,8 @@ Rules for this connector:
 - Use the server's OAuth sign-in. Show me the Connect button and let me approve on the server's own page. Never ask me
   for a password, token or API key in this chat, and do not store any credential I did not enter on that page.
 - The server is read-only. After connecting, list the tools you can see. I expect `autorag.search`, `autorag.status`,
-  `autorag.search.files`, `autorag.datasources.list`, `autorag.datasources.get`, `autorag.evidence`,
-  `autorag.duplicates` and `autorag.convert.formats`. If you see `autorag.refresh`, `autorag.report` or
+  `autorag.search.files`, `autorag.datasources.list`, `autorag.datasources.get`,
+  `autorag.duplicates` and `autorag.convert.formats`. If you see `autorag.refresh` or
   `autorag.convert`, or the sign-in page is not the AutoRAG consent page I just described, stop and report that to me
   instead of continuing.
 - Do not create any scheduled task, routine or recurring job for this connector, and do not run it in the background.

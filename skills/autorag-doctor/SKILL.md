@@ -124,10 +124,6 @@ autorag search "summarize the collection" --top-k 3 --json --debug
   IDs with `autorag.datasources.list`; descriptor tags are metadata only, not
   search filters. Every configured connection is searchable — if one returns
   nothing, investigate its native store, connector, or the query itself.
-- `autorag.evidence {"sessionId":"...","resultNumber":N}` shows the exact chunk
-  behind a numbered result; use it to confirm a hit is real and its source is
-  readable. The CLI `autorag evidence SESSION --json` remains for terminal
-  repair.
 - Local-file hits must map to an absolute, existing path. Datasource hits keep
   source-native identities such as `/kakao/personal/chunks/42`; those are not
   filesystem paths and must never be passed to `cat`.

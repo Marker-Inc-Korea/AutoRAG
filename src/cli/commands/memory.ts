@@ -1,34 +1,20 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { buildLtrDataset, writeLtrDataset } from "../../memory/ltr-export.ts";
-import { RetrievalMemory } from "../../memory/memory.ts";
 import { RankingLogStore, rankingLogPath } from "../../memory/ranking-log.ts";
 import { resolveConfig } from "../config.ts";
-import { renderError, renderMemory } from "../output.ts";
+import { renderError } from "../output.ts";
 import type { CommandContext } from "./types.ts";
 
-const USAGE = "Usage: autorag memory <inspect|export-ltr> [--output <dir>] [--valid-fraction <0..1>]";
+const USAGE = "Usage: autorag memory export-ltr [--output <dir>] [--valid-fraction <0..1>]";
 
 const DEFAULT_VALID_FRACTION = 0.2;
 
 export async function runMemory(ctx: CommandContext): Promise<number> {
 	const subcommand = ctx.positionals[0];
 	if (subcommand === "export-ltr") return exportLtr(ctx);
-	if (subcommand !== "inspect") {
-		ctx.stderr(renderError(new Error(USAGE), { json: ctx.json, debug: ctx.debug }));
-		return 2;
-	}
-
-	try {
-		const config = resolveConfig({ flags: ctx.flags, cwd: ctx.cwd });
-		const memory = new RetrievalMemory({ storagePath: config.memoryPath });
-		memory.load();
-		ctx.stdout(renderMemory(memory.getSchema(), { json: ctx.json, debug: ctx.debug }));
-		return 0;
-	} catch (error) {
-		ctx.stderr(renderError(error, { json: ctx.json, debug: ctx.debug }));
-		return 1;
-	}
+	ctx.stderr(renderError(new Error(USAGE), { json: ctx.json, debug: ctx.debug }));
+	return 2;
 }
 
 function exportLtr(ctx: CommandContext): number {

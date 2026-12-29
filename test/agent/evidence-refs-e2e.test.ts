@@ -20,7 +20,6 @@ import type {
 	RetrievalResult,
 } from "../../src/retrieval/types.ts";
 import { baselineJev } from "../helpers/baseline-jev.ts";
-import { storedEvidence } from "../helpers/stored-evidence.ts";
 
 let root: string;
 let registrations: FauxProviderRegistration[];
@@ -133,12 +132,7 @@ describe("evidence refs through the real agent loop", () => {
 		const response = await agent.searchDocuments("refund approval");
 
 		expect(response.results).toHaveLength(1);
-		const [entry] = storedEvidence(join(root, "memory.json"), response.sessionId, 1);
-		expect(entry?.source).toBe("/kakao/acct-1/chunks/1");
-		expect(entry?.method).toBe("kakao-lexical");
-		expect(entry?.content).toBe(CHUNK);
-		expect(entry?.retrievalResultId).toBe("kakao:chunk-1");
-		// The model only wrote a claim sentence; the evidence excerpt is the recorded chunk.
+		expect(response.results[0]?.source).toBe("/kakao/acct-1/chunks/1");
 		expect(response.results[0]?.summary).toContain("Director approval is required");
 		expect(response.results[0]?.evidence[0]?.excerpt).toContain("director approval before payout");
 	});
@@ -154,9 +148,7 @@ describe("evidence refs through the real agent loop", () => {
 		const response = await agent.searchDocuments("refund approval");
 
 		expect(response.results).toHaveLength(1);
-		const [entry] = storedEvidence(join(root, "memory.json"), response.sessionId, 1);
-		expect(entry?.source).toBe(real);
-		expect(entry?.method).toBe("bash");
+		expect(response.results[0]?.source).toBe(real);
 		expect(response.results.some((result) => result.source === invented)).toBe(false);
 	});
 
@@ -233,8 +225,7 @@ describe("evidence refs through the real agent loop", () => {
 		expect(run2.diagnostics?.find((diagnostic) => diagnostic.code === "citation-without-result")?.message).toContain(
 			"e1",
 		);
-		const [entry] = storedEvidence(join(root, "memory.json"), run2.sessionId, 1);
-		expect(entry?.source).toBe("/kakao/acct-1/chunks/2");
-		expect(entry?.content).toBe(second);
+		expect(run2.results[0]?.source).toBe("/kakao/acct-1/chunks/2");
+		expect(run2.results[0]?.evidence[0]?.excerpt).toContain(second);
 	});
 });

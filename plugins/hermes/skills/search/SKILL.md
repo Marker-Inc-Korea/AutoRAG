@@ -55,11 +55,6 @@ with `tool_search` (query `autorag`) and read their schemas with `tool_describe`
    sources: plain text only, since not every surface renders anything else. If
    sources disagree, say so and show both values with their sources and dates. If
    nothing relevant came back, say that; do not fill the gap from memory.
-6. Optional audit trail: `autorag.report` with the query and a report object
-   persists the curated answer; `autorag.evidence` with the returned `sessionId`
-   re-reads the exact chunks behind each result. Use them when the user asks for
-   a verifiable answer. Read each tool's schema from the tool list; do not
-   invent fields.
 
 ## Reading the result envelope
 
@@ -113,9 +108,9 @@ computer through Dazzi OAuth (`https://relay.dazziapp.com/mcp`), search with the
   use `mcp__dazzi__autorag_*` (`mcp__dazzi__autorag_search`,
   `mcp__dazzi__autorag_search_files`, `mcp__dazzi__autorag_read`,
   `mcp__dazzi__autorag_grep`, `mcp__dazzi__autorag_duplicates`,
-  `mcp__dazzi__autorag_datasources_list`, `mcp__dazzi__autorag_evidence`) with
+  `mcp__dazzi__autorag_datasources_list`) with
   the same workflow above.
-- The relay is strictly read-only: `autorag.refresh`, `autorag.report`, and
+- The relay is strictly read-only: `autorag.refresh` and
   `autorag.convert` are not offered. If a tool answers that the computer is
   offline, tell the user to open Dazzi on that computer and keep it awake, then
   stop.

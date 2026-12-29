@@ -72,7 +72,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 		const backtick = (names: readonly string[]): string => names.map((name) => `\`${name}\``).join(", ");
 		const perDatasource = config.toolNames.filter((name) => name.startsWith("search_datasource_"));
 		const searchGroup = [
-			...pick(["search_all_documents", "semantic_search_local_docs", "load_datasource_skill", "check_memory"]),
+			...pick(["search_all_documents", "semantic_search_local_docs", "load_datasource_skill"]),
 			...discoveryTools,
 		];
 		const conversationMemoryGroup = pick(["search_past_chats", "read_past_chat"]);

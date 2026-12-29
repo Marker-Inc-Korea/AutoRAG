@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resolveShellRunConcurrency } from "../../src/automation/dispatch.ts";
 import { runLtr } from "../../src/cli/commands/ltr.ts";
 import { acquireFileLock } from "../../src/filesystem/file-lock.ts";
-import { RetrievalMemory } from "../../src/memory/memory.ts";
 import {
 	assertWorkspaceFreeDiskSpace,
 	checkWorkspaceFreeDiskSpace,
@@ -148,37 +147,6 @@ describe("IsolatedParseRunner recycling, idle cleanup, and direct source read", 
 				{ readFromSourcePath: true, transientRetries: 1, transientBackoffMs: 1 },
 			),
 		).rejects.toSatisfy((error: unknown) => error instanceof ParseWorkerReadError && error.code === "ENOENT");
-	});
-
-	it("does not resurrect evicted warnings across concurrent RetrievalMemory writers", () => {
-		const memoryPath = join(root, "memory.json");
-		const writerA = new RetrievalMemory({ storagePath: memoryPath });
-		writerA.load();
-		for (let i = 0; i < 50; i += 1) {
-			writerA.getSchema().warnings.push({ code: `w-${i}`, message: `msg-${i}`, timestamp: 1000 + i });
-		}
-		writerA.save();
-
-		const staleReader = new RetrievalMemory({ storagePath: memoryPath });
-		staleReader.load();
-
-		const writerB = new RetrievalMemory({ storagePath: memoryPath });
-		writerB.load();
-		writerB.getSchema().warnings.push({ code: "w-50", message: "msg-50", timestamp: 2000 });
-		writerB.save();
-
-		staleReader.recordCuratedResultsSession({
-			sessionId: "s1",
-			query: "test",
-			results: [],
-		});
-		staleReader.save();
-
-		const finalMem = new RetrievalMemory({ storagePath: memoryPath });
-		finalMem.load();
-		const codes = finalMem.getSchema().warnings.map((w) => w.code);
-		expect(codes).not.toContain("w-0");
-		expect(codes).toContain("w-50");
 	});
 
 	it("respects the config write lock during ltr config patches", async () => {

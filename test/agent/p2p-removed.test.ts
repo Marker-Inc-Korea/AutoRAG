@@ -43,10 +43,10 @@ describe("agent has no P2P surface", () => {
 		expect(names).not.toContain("query_peer_agent");
 	});
 
-	it("keeps the core retrieval and memory tools", () => {
+	it("keeps the core retrieval tools", () => {
 		const names = toolNames(makeAgent());
 		expect(names).toContain("search_all_documents");
-		expect(names).toContain("check_memory");
+		expect(names).not.toContain("check_memory");
 	});
 
 	it("is not a remote-session agent", () => {

@@ -123,7 +123,7 @@ claude mcp add --transport stdio --scope local autorag \
   -- "$(command -v autorag-mcp)"
 ```
 
-The server exposes `autorag.status`, `autorag.refresh`, `autorag.search`, `autorag.search.files`, `autorag.datasources.list`, and `autorag.evidence`, plus one search tool per integrated datasource. `AUTORAG_MCP_READ_ONLY=1` omits the write tools. Registration alone is not proof — reload the host and run a known-source `autorag.search` through it. See [MCP server](../agents/mcp-server.md) and [Agent skills](../agents/skills.md).
+The server exposes `autorag.status`, `autorag.refresh`, `autorag.search`, `autorag.search.files`, `autorag.datasources.list`, and `autorag.duplicates`, plus one search tool per integrated datasource. `AUTORAG_MCP_READ_ONLY=1` omits the write tools. Registration alone is not proof — reload the host and run a known-source `autorag.search` through it. See [MCP server](../agents/mcp-server.md) and [Agent skills](../agents/skills.md).
 
 ## 6. Keep it fresh
 

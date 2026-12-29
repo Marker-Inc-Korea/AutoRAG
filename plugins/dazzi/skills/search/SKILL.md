@@ -13,7 +13,7 @@ the answer. You read the passages and write the answer.
 Tool names are written below as `autorag.search`. Your host may add a prefix or change the dots to underscores (for
 example `Dazzi_autorag_search`); use whatever name your tool list shows for the same tool.
 
-The connector is read-only: `autorag.refresh`, `autorag.report` and `autorag.convert` are not offered, so you cannot
+The connector is read-only: `autorag.refresh` and `autorag.convert` are not offered, so you cannot
 re-index, move, change, delete or send files. If the user asks for that, say so and tell them to do it in the Dazzi app.
 
 ## Workflow
@@ -32,8 +32,6 @@ re-index, move, change, delete or send files. If the user asks for that, say so 
 4. Answer from the returned content only. Name the source in plain words for each claim: the file name (and page or
    section when present), or the channel, sender and date. If sources disagree, show both with their sources. If nothing
    relevant came back, say so; do not fill the gap from memory.
-5. `autorag.evidence` with a `sessionId` from an earlier result re-reads the exact passages behind it. Use it when the
-   user asks you to prove an answer.
 
 ## Masked text
 

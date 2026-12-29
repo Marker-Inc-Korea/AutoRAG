@@ -20,7 +20,6 @@ import { AutoRAGAgent, type AutoRAGAgentOptions, type AutoRAGInteractiveOptions 
 import { CITATION_QUESTION_ID_PREFIX } from "../../src/agent/citation-relevance.ts";
 import { resolveSessionPath } from "../../src/agent/pi-session.ts";
 import { DECOMPOSE_QUESTION_ID, QUERY_ROUTE_QUESTION_ID, type QueryRoute } from "../../src/agent/query-routing.ts";
-import { RetrievalMemory } from "../../src/memory/memory.ts";
 import { MinSyncVectorMethod } from "../../src/minsync/method.ts";
 import {
 	type AnswerSources,
@@ -171,7 +170,6 @@ async function start(
 		minSync: { autoInstall: false },
 		lightfind: false,
 		pastChatsMemory: false,
-		memoryEmbedder: false,
 		webSearch: false,
 		piAgentDir: agentDir,
 		piSessionDir: join(root, "sessions"),
@@ -239,42 +237,6 @@ describe("terminal mode of the interactive session", () => {
 			expect(answer?.role).toBe("assistant");
 			expect(seen[0]?.map((message) => message.role)).toEqual(["user", "user"]);
 			expect(seen[0]?.map((message) => message.text)).toEqual([question?.text, context?.text]);
-		} finally {
-			await tui.dispose();
-		}
-	});
-
-	it("places the memory context before the question and the generated context last", async () => {
-		const memoryPath = join(root, "memory.json");
-		const memory = new RetrievalMemory({ storagePath: memoryPath });
-		memory.load();
-		memory.recordJudgedEvidence([
-			{
-				id: "seed",
-				sessionId: "seed-session",
-				conversationId: "earlier-conversation",
-				question: "lease notice period overview",
-				searchQuery: "lease notice period overview",
-				method: "search_all_documents",
-				source: join(docs, "lease.md"),
-				stableEvidenceId: "file:seed",
-				resultNumber: 1,
-				title: "memory-marker",
-				excerpt: "memory-marker excerpt",
-				probability: 0.9,
-				createdAt: 1_000,
-			},
-		]);
-		memory.save();
-		const seen: Seen[] = [];
-		const tui = await start([seeing(seen)], "extra", { terminal: stubTerminal(recorder()) });
-		try {
-			await tui.ask("lease notice period");
-			const texts = seen[0]?.map((message) => message.text) ?? [];
-			expect(texts).toHaveLength(3);
-			expect(texts[0]).toContain("memory-marker");
-			expect(texts[1]).toBe("lease notice period");
-			expect(seen[0]?.at(-1)?.role).toBe("user");
 		} finally {
 			await tui.dispose();
 		}
