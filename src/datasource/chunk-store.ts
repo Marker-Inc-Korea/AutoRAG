@@ -26,6 +26,7 @@ export interface DatasourceChunkStoreOptions {
 	readonly instanceId: string;
 	readonly workspaceRoot?: string;
 	readonly maxChunkChars?: number;
+	readonly prechunked?: boolean;
 }
 
 const STORE_VERSION = 1;
@@ -55,6 +56,7 @@ export class DatasourceChunkStore {
 	private readonly instanceId: string;
 	private readonly storePath: string | undefined;
 	private readonly maxChunkChars: number;
+	private readonly prechunked: boolean;
 	private chunkList: StoredChunk[] = [];
 	private loaded = false;
 
@@ -62,6 +64,7 @@ export class DatasourceChunkStore {
 		this.skillName = options.skillName;
 		this.instanceId = options.instanceId;
 		this.maxChunkChars = options.maxChunkChars ?? DEFAULT_MAX_CHUNK_CHARS;
+		this.prechunked = options.prechunked === true;
 		this.storePath =
 			options.workspaceRoot === undefined
 				? undefined
@@ -69,7 +72,7 @@ export class DatasourceChunkStore {
 	}
 
 	replaceDocuments(documents: readonly ConnectorDocument[]): number {
-		this.chunkList = buildChunks(documents, this.maxChunkChars);
+		this.chunkList = buildChunks(documents, this.maxChunkChars, this.prechunked);
 		this.loaded = true;
 		this.persist();
 		return this.chunkList.length;
@@ -80,7 +83,12 @@ export class DatasourceChunkStore {
 		const replaced = new Set(documents.map((document) => document.docId));
 		const deleted = new Set(deletedDocIds);
 		const unchanged = this.chunkList.filter((chunk) => !replaced.has(chunk.docId) && !deleted.has(chunk.docId));
-		const additions = buildChunks(documents, this.maxChunkChars, new Set(unchanged.map((chunk) => chunk.chunkId)));
+		const additions = buildChunks(
+			documents,
+			this.maxChunkChars,
+			this.prechunked,
+			new Set(unchanged.map((chunk) => chunk.chunkId)),
+		);
 		this.chunkList = [...unchanged, ...additions];
 		this.loaded = true;
 		this.persist();
@@ -128,7 +136,7 @@ export class DatasourceChunkStore {
 		query: string,
 		topK: number,
 		window?: TimeWindow,
-		acceptChunk?: (chunkId: string) => boolean,
+		acceptChunk?: (chunkId: string, chunk: StoredChunk) => boolean,
 	): readonly ScoredChunk[] {
 		this.ensureLoaded();
 		if (tokenize(query).length === 0 || this.chunkList.length === 0 || topK <= 0) return [];
@@ -143,7 +151,7 @@ export class DatasourceChunkStore {
 			if (score <= 0) continue;
 			if (window !== undefined && chunk.publishedAt !== undefined && !inTimeWindow(chunk.publishedAt, window))
 				continue;
-			if (acceptChunk !== undefined && !acceptChunk(chunk.chunkId)) continue;
+			if (acceptChunk !== undefined && !acceptChunk(chunk.chunkId, chunk)) continue;
 			scored.push({ chunk, score });
 		}
 		const placed = (item: ScoredChunk): number =>
@@ -173,6 +181,7 @@ export class DatasourceChunkStore {
 function buildChunks(
 	documents: readonly ConnectorDocument[],
 	maxChunkChars: number,
+	prechunked = false,
 	seenIds = new Set<string>(),
 ): StoredChunk[] {
 	const chunks: StoredChunk[] = [];
@@ -183,7 +192,13 @@ function buildChunks(
 		const content = redact ? redactSecrets(document.content) : document.content;
 		const title = document.title !== undefined && redact ? redactSecrets(document.title) : document.title;
 		const metadata = redact ? redactValue({ ...(document.metadata ?? {}) }) : { ...(document.metadata ?? {}) };
-		const parts = splitContent(content, maxChunkChars);
+		const trimmed = content.trim();
+		const parts =
+			prechunked || document.noSplit === true
+				? trimmed.length > 0
+					? [trimmed]
+					: []
+				: splitContent(content, maxChunkChars);
 		for (const [index, part] of parts.entries()) {
 			let chunkId = parts.length === 1 ? docSegment : `${docSegment}-p${index + 1}`;
 			while (seenIds.has(chunkId)) chunkId = `${chunkId}x`;

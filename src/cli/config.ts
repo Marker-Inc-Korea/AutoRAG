@@ -49,6 +49,7 @@ import { discrawlEmbeddingRuntimeFor } from "../datasource/skills/discrawl/embed
 import { buildDatasourceSkills, type DatasourcesConfig } from "../datasource/skills/factory.ts";
 import { wombatMirrorDir } from "../datasource/skills/wombat/index.ts";
 import { createEmbedderFromConfig } from "../embedding/index.ts";
+import { buildExtensionDatasourceSkills } from "../extensions/loader.ts";
 import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts";
 import { isGlobExclusion, resolveAllowExcludedToolAccess } from "../filesystem/path-exclusions.ts";
 import type { HtMemConfig, HtMemDevice } from "../htmem/types.ts";
@@ -2416,42 +2417,55 @@ export function buildAgentOptions(
 			}),
 	});
 	opts.embedder = embedder;
-	if (config.datasources !== undefined) {
-		const { skills, unknown, retired } = buildDatasourceSkills(config.datasources, config.workspacePath, {
-			embedder,
-			discrawl: async () => discrawlEmbeddingRuntimeFor(await embedder.describeEndpoint()),
-			cliEndpoint: embeddingEndpointSource(embedder),
-			minSync: {
-				...(config.minSync?.autoInstall === undefined ? {} : { autoInstall: config.minSync.autoInstall }),
-				...(config.minSync?.installer === undefined ? {} : { installer: config.minSync.installer }),
-				...(config.minSync?.embedder === undefined ? {} : { embedder: config.minSync.embedder }),
-				...(config.minSync?.sparse === undefined ? {} : { sparse: config.minSync.sparse }),
-				...(config.minSync?.bm25 === undefined ? {} : { bm25: config.minSync.bm25 }),
-				...(config.minSync?.maxChunkSize === undefined ? {} : { maxChunkSize: config.minSync.maxChunkSize }),
-			},
+	const datasourceEmbedding = {
+		embedder,
+		discrawl: async () => discrawlEmbeddingRuntimeFor(await embedder.describeEndpoint()),
+		cliEndpoint: embeddingEndpointSource(embedder),
+		minSync: {
+			...(config.minSync?.autoInstall === undefined ? {} : { autoInstall: config.minSync.autoInstall }),
+			...(config.minSync?.installer === undefined ? {} : { installer: config.minSync.installer }),
+			...(config.minSync?.embedder === undefined ? {} : { embedder: config.minSync.embedder }),
+			...(config.minSync?.sparse === undefined ? {} : { sparse: config.minSync.sparse }),
+			...(config.minSync?.bm25 === undefined ? {} : { bm25: config.minSync.bm25 }),
+			...(config.minSync?.maxChunkSize === undefined ? {} : { maxChunkSize: config.minSync.maxChunkSize }),
+		},
+	};
+	const builtIn =
+		config.datasources !== undefined
+			? buildDatasourceSkills(config.datasources, config.workspacePath, datasourceEmbedding)
+			: { skills: [], unknown: [], retired: [] };
+	const existingNames = new Set(builtIn.skills.map((skill) => skill.describe().name));
+	const extensionResult = buildExtensionDatasourceSkills({
+		workspaceRoot: config.workspacePath,
+		datasourcesConfig: config.datasources,
+		embedding: datasourceEmbedding,
+		existingSkillNames: existingNames,
+	});
+	const combinedSkills = [...builtIn.skills, ...extensionResult.skills];
+	if (combinedSkills.length > 0) opts.datasourceSkills = combinedSkills;
+
+	const loadedExtensionIds = new Set(extensionResult.loadedIds);
+	const remainingUnknown = builtIn.unknown.filter((name) => !loadedExtensionIds.has(name));
+	const diagnostics: SearchDocumentDiagnostic[] = [...extensionResult.diagnostics];
+	if (builtIn.retired.length > 0) {
+		const names = builtIn.retired.map((name) => name.replace(/[^A-Za-z0-9._-]/g, "?").slice(0, 80));
+		diagnostics.push({
+			code: "retired-datasource-skill",
+			severity: "warning",
+			message: `Datasource config ignored because the Spotlight datasource was removed: ${names.join(", ")}. Delete these entries; use lightfind/mirror search (searchPaths) instead.`,
+			source: "datasources",
 		});
-		if (skills.length > 0) opts.datasourceSkills = skills;
-		const diagnostics: SearchDocumentDiagnostic[] = [];
-		if (retired.length > 0) {
-			const names = retired.map((name) => name.replace(/[^A-Za-z0-9._-]/g, "?").slice(0, 80));
-			diagnostics.push({
-				code: "retired-datasource-skill",
-				severity: "warning",
-				message: `Datasource config ignored because the Spotlight datasource was removed: ${names.join(", ")}. Delete these entries; use lightfind/mirror search (searchPaths) instead.`,
-				source: "datasources",
-			});
-		}
-		if (unknown.length > 0) {
-			const names = unknown.map((name) => name.replace(/[^A-Za-z0-9._-]/g, "?").slice(0, 80));
-			diagnostics.push({
-				code: "unknown-datasource-skill",
-				severity: "warning",
-				message: `Unknown datasource skill(s) in config were skipped: ${names.join(", ")}`,
-				source: "datasources",
-			});
-		}
-		if (diagnostics.length > 0) opts.startupDiagnostics = diagnostics;
 	}
+	if (remainingUnknown.length > 0) {
+		const names = remainingUnknown.map((name) => name.replace(/[^A-Za-z0-9._-]/g, "?").slice(0, 80));
+		diagnostics.push({
+			code: "unknown-datasource-skill",
+			severity: "warning",
+			message: `Unknown datasource skill(s) in config were skipped: ${names.join(", ")}`,
+			source: "datasources",
+		});
+	}
+	if (diagnostics.length > 0) opts.startupDiagnostics = diagnostics;
 	return opts as Omit<AutoRAGAgentOptions, "model">;
 }
 

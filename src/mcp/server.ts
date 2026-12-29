@@ -66,6 +66,7 @@ const datasourceSearchInput = z.strictObject({
 	query: z.string().trim().min(1),
 	topK: z.number().int().positive().max(100).optional(),
 	scope: z.string().trim().min(1).optional(),
+	filters: z.record(z.string(), z.array(z.string().trim().min(1)).min(1)).optional(),
 	...windowFields,
 });
 
@@ -750,7 +751,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				outputSchema: objectOutput,
 				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 			},
-			async ({ query, topK, scope, since, until }) => {
+			async ({ query, topK, scope, filters, since, until }) => {
 				const window = windowOrError({ since, until }, { query, datasourceId: entry.datasourceId });
 				if (!window.ok) return window.error;
 				const statusPromise = lite.getRefreshStatus();
@@ -760,7 +761,7 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 						.searchSelected(
 							query,
 							{ datasourceIds: [entry.datasourceId], local: false },
-							{ topK, scope, rerank: false, ...window.window },
+							{ topK, scope, ...(filters !== undefined ? { filters } : {}), rerank: false, ...window.window },
 						)
 						.then(
 							(retrieved) => ({ ok: true as const, retrieved }),

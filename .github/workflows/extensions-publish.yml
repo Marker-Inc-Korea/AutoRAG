@@ -1,0 +1,49 @@
+name: Publish Extensions Registry
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "extensions/**"
+      - "scripts/extensions/build-registry.mjs"
+      - "scripts/extensions/audit-extension.mjs"
+      - ".github/workflows/extensions-publish.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: extensions-registry-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Audit extensions
+        run: node scripts/extensions/audit-extension.mjs
+      - name: Build flat registry assets
+        run: |
+          node scripts/extensions/build-registry.mjs \
+            extensions \
+            dist/extensions-registry \
+            "https://github.com/${{ github.repository }}/releases/download/extensions-registry" \
+            --flat
+      - name: Publish rolling extensions-registry release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="extensions-registry"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "AutoRAG Extensions Registry" \
+              --notes "Automated rolling release for AutoRAG & Dazzi extensions. See extensions/README.md to contribute." \
+              --prerelease=false
+          fi
+          gh release upload "$TAG" dist/extensions-registry/* --clobber

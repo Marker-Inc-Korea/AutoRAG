@@ -69,6 +69,7 @@ export type SearchDocumentDiagnosticCode =
 	| "watch-limited"
 	| "unknown-datasource-skill"
 	| "retired-datasource-skill"
+	| "extension-datasource-skipped"
 	| "no-final-answer"
 	| "model-request-failed"
 	| "tool-call-burst"

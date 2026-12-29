@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "id": "jupyter-server",
+  "version": "1.0.0",
+  "kind": "datasource",
+  "title": "Jupyter Server Notebooks",
+  "description": "Read-only Jupyter Server datasource that walks notebooks via the Contents API and indexes markdown, code, and output cells (ported from community PR #2434).",
+  "author": "sooy0817 & AutoRAG Community",
+  "license": "Apache-2.0",
+  "icon": "./icon.svg",
+  "readme": "./README.md",
+  "minAutoragVersion": "2.20.0",
+  "categories": ["development", "notebooks", "research"],
+  "tags": ["jupyter", "ipynb", "notebooks", "python", "ml", "experiments"],
+  "repository": "https://github.com/Marker-Inc-Korea/AutoRAG/pull/2434",
+  "permissions": {
+    "filesystem": "none",
+    "network": ["localhost", "127.0.0.1"],
+    "secrets": ["JUPYTER_TOKEN"]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "baseUrl": {
+        "type": "string",
+        "title": "Jupyter Server URL",
+        "description": "Base URL of the Jupyter Server (e.g. http://127.0.0.1:8888)",
+        "format": "url",
+        "default": "http://127.0.0.1:8888",
+        "placeholder": "http://127.0.0.1:8888"
+      },
+      "root": {
+        "type": "string",
+        "title": "Root Subfolder (optional)",
+        "description": "Server-relative folder to index (empty for server root).",
+        "default": ""
+      },
+      "JUPYTER_TOKEN": {
+        "type": "string",
+        "title": "Jupyter API Token",
+        "description": "Token configured on the Jupyter Server (stored in OS Keychain).",
+        "format": "secret",
+        "secretKey": "JUPYTER_TOKEN"
+      },
+      "maxNotebooks": {
+        "type": "integer",
+        "title": "Max Notebooks",
+        "default": 500,
+        "minimum": 1,
+        "maximum": 5000
+      },
+      "maxDepth": {
+        "type": "integer",
+        "title": "Max Folder Depth",
+        "default": 8,
+        "minimum": 1,
+        "maximum": 32
+      }
+    },
+    "required": ["baseUrl"]
+  },
+  "datasource": {
+    "protocol": "stdio-json",
+    "protocolVersion": 1,
+    "command": ["node", "./index.mjs"],
+    "defaultPolling": {
+      "mode": "poll",
+      "intervalMs": 900000
+    },
+    "capabilities": ["fetch", "healthcheck", "preview"],
+    "contentType": "text/markdown",
+    "tags": ["jupyter", "notebooks", "code"],
+    "semantic": true,
+    "chunking": {
+      "mode": "prechunked"
+    },
+    "filters": {
+      "cellType": {
+        "field": "cellType",
+        "description": "Filter by Jupyter cell type",
+        "enum": ["markdown", "code"],
+        "match": "exact"
+      },
+      "notebook": {
+        "field": "notebookPath",
+        "description": "Filter by notebook path substring",
+        "match": "contains"
+      }
+    }
+  }
+}

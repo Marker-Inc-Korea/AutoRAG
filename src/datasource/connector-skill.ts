@@ -5,7 +5,7 @@ import type {
 	RetrievalOptions,
 	RetrievalResult,
 } from "../retrieval/types.ts";
-import { DatasourceChunkStore } from "./chunk-store.ts";
+import { DatasourceChunkStore, type StoredChunk } from "./chunk-store.ts";
 import type { ConnectorDocument, DatasourceConnector } from "./connector.ts";
 import { boundDiagnosticText, connectorFailureToDiagnosticCode } from "./connector.ts";
 import { compileGrepPattern, matchLinesInText } from "./grep.ts";
@@ -38,6 +38,27 @@ export interface ConnectorSkillDefinition {
 	readonly nativeCliNote?: string;
 }
 
+export type ConnectorChunkFilter = (
+	chunk: StoredChunk,
+	filters: Readonly<Record<string, readonly string[]>>,
+) => boolean;
+
+export function matchesChunkScope(
+	skillName: string,
+	instanceId: string,
+	chunk: StoredChunk,
+	scope: string | undefined,
+): boolean {
+	if (scope === undefined) return true;
+	const byChunkId = datasourceChunkFilter(skillName, instanceId, scope);
+	if (byChunkId(chunk.chunkId)) return true;
+	if (chunk.hierarchy.length > 0) {
+		const hierarchySource = `${datasourceSourcePath(skillName, instanceId)}/${chunk.hierarchy.join("/")}`;
+		if (matchesDatasourceScope(hierarchySource, scope)) return true;
+	}
+	return false;
+}
+
 export interface ConnectorSkillOptions {
 	readonly connector: DatasourceConnector;
 	readonly skillName?: string;
@@ -48,6 +69,8 @@ export interface ConnectorSkillOptions {
 	readonly lastIndexedAt?: number;
 	readonly workspaceRoot?: string;
 	readonly maxChunkChars?: number;
+	readonly prechunked?: boolean;
+	readonly chunkFilter?: ConnectorChunkFilter;
 	readonly dedupeWindowMs?: number;
 }
 
@@ -62,6 +85,7 @@ export class ConnectorDatasourceSkill implements DatasourceSkill {
 	protected readonly pollingIntervalMs: number;
 	protected readonly tags: readonly string[];
 	protected readonly store: DatasourceChunkStore;
+	protected readonly chunkFilter: ConnectorChunkFilter | undefined;
 	protected readonly dedupeWindowMs: number;
 	private lastIndexedAt: number | undefined;
 	private lastPolledAt: number | undefined;
@@ -84,12 +108,14 @@ export class ConnectorDatasourceSkill implements DatasourceSkill {
 		this.pollingIntervalMs = options.pollingIntervalMs ?? DEFAULT_POLLING_INTERVAL_MS;
 		this.tags = options.tags ?? definition.defaultTags;
 		this.lastIndexedAt = options.lastIndexedAt;
+		this.chunkFilter = options.chunkFilter;
 		this.dedupeWindowMs = options.dedupeWindowMs ?? 0;
 		this.store = new DatasourceChunkStore({
 			skillName: definition.skillName,
 			instanceId: this.instanceId,
 			workspaceRoot: options.workspaceRoot,
 			maxChunkChars: options.maxChunkChars,
+			prechunked: options.prechunked,
 		});
 	}
 
@@ -176,6 +202,7 @@ export class ConnectorDatasourceSkill implements DatasourceSkill {
 				instanceId: this.instanceId,
 				tags: this.tags,
 				store: this.store,
+				chunkFilter: this.chunkFilter,
 			}),
 		];
 	}
@@ -345,6 +372,7 @@ interface ConnectorLexicalMethodOptions {
 	readonly instanceId: string;
 	readonly tags: readonly string[];
 	readonly store: DatasourceChunkStore;
+	readonly chunkFilter?: ConnectorChunkFilter;
 }
 
 const DEFAULT_TOP_K = 20;
@@ -373,13 +401,15 @@ export class ConnectorLexicalMethod implements RetrievalMethod {
 		const trimmed = query.trim();
 		if (trimmed.length === 0) return [];
 		const topK = options.topK ?? DEFAULT_TOP_K;
-		const { skillName, instanceId } = this.options;
-		const hits = this.options.store.search(
-			trimmed,
-			topK,
-			windowFromOptions(options),
-			datasourceChunkFilter(skillName, instanceId, options.scope),
-		);
+		const { skillName, instanceId, chunkFilter } = this.options;
+		const activeFilters =
+			options.filters !== undefined && Object.keys(options.filters).length > 0 ? options.filters : undefined;
+		const hits = this.options.store.search(trimmed, topK, windowFromOptions(options), (_chunkId, chunk) => {
+			if (!matchesChunkScope(skillName, instanceId, chunk, options.scope)) return false;
+			if (activeFilters !== undefined && chunkFilter !== undefined && !chunkFilter(chunk, activeFilters))
+				return false;
+			return true;
+		});
 		const mapped: RetrievalResult[] = [];
 		for (const { chunk, score } of hits) {
 			const source = datasourceSourcePath(skillName, instanceId, chunk.chunkId);

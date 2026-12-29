@@ -396,6 +396,24 @@ const COMMAND_USAGE: Readonly<Record<Exclude<CommandName, "lite">, string>> = {
 		"Flags:",
 		"  --event <type:path>   Synthetic file event for `run` (repeatable)",
 	]),
+	ext: usage([
+		"autorag ext - manage AutoRAG & Dazzi extensions",
+		"",
+		"Usage:",
+		"  autorag ext search [query] [--kind datasource|automation|bundle] [--registry <url>]",
+		"  autorag ext info <id> [--registry <url>]",
+		"  autorag ext install <id|path|url> [--local] [--copy] [--yes] [--sha256 <hex>]",
+		"  autorag ext list",
+		"  autorag ext enable <id> | disable <id>",
+		"  autorag ext configure <id> [--set key=value ...] [--secret key=value ...]",
+		"  autorag ext health <id>",
+		"  autorag ext activate <id> --template <template-id> --paths <dir1,dir2>",
+		"  autorag ext deactivate <id> <automation-id>",
+		"  autorag ext run-action <id> <action-id> <path...> [--dry-run] [--verify]",
+		"  autorag ext update [id] [--registry <url>]",
+		"  autorag ext remove <id>",
+		"  autorag ext create <name> --kind datasource|automation|bundle [--output <dir>]",
+	]),
 };
 
 export function commandUsage(command: string | undefined): string | undefined {

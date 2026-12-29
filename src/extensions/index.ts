@@ -1,0 +1,146 @@
+export {
+	type ActionSandboxDiff,
+	type ActionSandboxFileSnapshot,
+	type InstalledActionExtensionEntry,
+	listInstalledExtensionActions,
+	parseQualifiedExtensionActionId,
+	qualifiedExtensionActionId,
+	type RunExtensionActionOptions,
+	type RunExtensionActionResult,
+	resolveExtensionActionPrompt,
+	runExtensionAction,
+	type VerifyExtensionActionResult,
+	verifyExtensionActionInSandbox,
+} from "./automation-action.ts";
+export {
+	type ActivateWatchOptions,
+	type ActivateWatchResult,
+	activateWatchExtension,
+	buildMaterializedAutomationId,
+	deactivateWatchExtension,
+	executeWatchExtension,
+	type InstalledWatchTemplateEntry,
+	listInstalledWatchTemplates,
+	removeAllMaterializedAutomations,
+	syncMaterializedAutomationsEnabled,
+} from "./automation-watch.ts";
+export {
+	checkExtensionCompatibility,
+	checkVersionConstraints,
+	compareSemver,
+	parseSemver,
+	type ResolvedRegistryRelease,
+	selectCompatibleRegistryVersion,
+} from "./compat.ts";
+export {
+	type DatasourceProtocolInvokeOptions,
+	type DatasourceProtocolOp,
+	type DatasourceProtocolRequest,
+	type ExtensionHealthcheckResult,
+	invokeDatasourceProtocol,
+	StdioJsonDatasourceConnector,
+} from "./datasource-protocol.ts";
+export { ExtensionDatasourceSkill, type ExtensionDatasourceSkillOptions } from "./datasource-skill.ts";
+export {
+	computeDirectoryIntegrity,
+	normalizeSha256,
+	sha256Buffer,
+	sha256File,
+	verifyBufferSha256,
+	verifyDirectoryIntegrity,
+} from "./integrity.ts";
+export {
+	type BuildExtensionDatasourcesOptions,
+	type BuildExtensionDatasourcesResult,
+	buildExtensionDatasourceSkills,
+	defaultExtensionHostInfo,
+	type LoadExtensionsOptions,
+	type LoadedExtensionEntry,
+	type LoadedExtensionStatus,
+	loadInstalledExtensionEntries,
+} from "./loader.ts";
+export {
+	EXTENSION_DATA_DIR_NAME,
+	EXTENSION_MANIFEST_FILENAME,
+	EXTENSIONS_DIR_NAME,
+	extensionDataDir,
+	extensionInstallDir,
+	extensionManifestPath,
+	extensionsRoot,
+	INSTALLED_LOCK_FILENAME,
+	INSTALLED_LOCK_GUARD_NAME,
+	installedLockGuardPath,
+	installedLockPath,
+	REGISTRY_CACHE_FILENAME,
+	registryCachePath,
+} from "./paths.ts";
+export {
+	configureExtension,
+	DEFAULT_EXTENSION_REGISTRY_URL,
+	EXTENSION_REGISTRY_URL_ENV,
+	fetchRegistryIndex,
+	healthcheckExtension,
+	type InstallExtensionResult,
+	installExtensionFromArchiveBytes,
+	installExtensionFromLocal,
+	installExtensionFromRegistry,
+	installExtensionFromUrl,
+	type RegistryClientOptions,
+	type RegistrySearchResult,
+	readCachedRegistryIndex,
+	removeExtension,
+	resolveRegistryUrl,
+	searchRegistryExtensions,
+	setExtensionEnabled,
+	setExtensionSecretValue,
+	updateInstalledExtension,
+} from "./registry.ts";
+export {
+	buildExtensionSeatbeltProfile,
+	buildIsolatedExtensionEnv,
+	type ExtensionSandboxBackend,
+	type ExtensionSubprocessOptions,
+	type ExtensionSubprocessResult,
+	resolveExtensionCommand,
+	runExtensionSubprocess,
+} from "./sandbox.ts";
+export {
+	type ScaffoldExtensionOptions,
+	type ScaffoldExtensionResult,
+	scaffoldExtension,
+} from "./scaffold.ts";
+export {
+	EXTENSION_ID_PATTERN,
+	ExtensionManifestError,
+	emptyInstalledLockfile,
+	isSupportedManifestSchema,
+	loadExtensionManifest,
+	parseExtensionManifest,
+	parseInstalledLockfile,
+	parsePermissions,
+	parseRegistryIndex,
+	serializeInstalledLockfile,
+	stripSecretFieldsFromConfig,
+	validateExtensionConfig,
+} from "./schema.ts";
+export {
+	createExtensionSecretManager,
+	createMemorySecretStore,
+	EXTENSION_SECRET_SERVICE_PREFIX,
+	type ExtensionSecretManager,
+	extensionSecretEnvVar,
+	extensionSecretService,
+} from "./secrets.ts";
+export {
+	type ExtensionStoreOptions,
+	getInstalledExtension,
+	type InstalledExtensionsWatchHandle,
+	listInstalledExtensions,
+	mutateInstalledLockfile,
+	readInstalledLockfile,
+	removeInstalledExtensionRecord,
+	upsertInstalledExtension,
+	watchInstalledExtensions,
+	writeInstalledLockfile,
+} from "./store.ts";
+export * from "./types.ts";
