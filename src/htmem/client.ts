@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { portableSpawnCommand } from "../process/portable-spawn.ts";
 import type { HtMemDevice, HtMemInspectResult, HtMemSearchResponse } from "./types.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -44,14 +45,17 @@ function parseLastJsonLine<T>(stdout: string, commandLabel: string): T {
 
 export function execHtMemCli(options: RunHtMemCommandOptions): Promise<string> {
 	return new Promise((resolvePromise, rejectPromise) => {
+		const portable = portableSpawnCommand(options.binaryPath, options.args);
 		execFile(
-			options.binaryPath,
-			[...options.args],
+			portable.command,
+			[...portable.args],
 			{
 				timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 				maxBuffer: MAX_BUFFER_BYTES,
 				signal: options.signal,
 				encoding: "utf8",
+				windowsHide: true,
+				...(portable.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
 			},
 			(error, stdout, stderr) => {
 				if (error) {

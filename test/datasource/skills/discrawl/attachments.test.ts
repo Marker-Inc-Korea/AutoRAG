@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	cachedMediaPath,
@@ -294,7 +294,7 @@ describe("DiscordAttachmentStore", () => {
 describe("discordAttachmentsRoot", () => {
 	it("lives under the AutoRAG home, independent of the OS user's other folders", () => {
 		expect(discordAttachmentsRoot("nomadamas", { AUTORAG_HOME: "/data/autorag" })).toBe(
-			join("/data/autorag", "attachments", "discord", "nomadamas"),
+			resolve("/data/autorag", "attachments", "discord", "nomadamas"),
 		);
 		expect(discordAttachmentsRoot("discord", { HOME: "/home/alice" })).toBe(
 			join("/home/alice", ".autorag", "attachments", "discord", "discord"),

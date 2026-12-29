@@ -13,7 +13,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ObsidianSkill } from "../../../src/datasource/skills/obsidian/index.ts";
 import { MinSyncClient } from "../../../src/minsync/client.ts";
@@ -66,7 +66,9 @@ function stagedFiles(instanceId = "vault-1"): string[] {
 		readdirSync(directory, { withFileTypes: true }).flatMap((entry) =>
 			entry.isDirectory() ? walk(join(directory, entry.name)) : [join(directory, entry.name)],
 		);
-	return existsSync(filesRoot) ? walk(filesRoot).map((path) => path.slice(filesRoot.length + 1)) : [];
+	return existsSync(filesRoot)
+		? walk(filesRoot).map((path) => path.slice(filesRoot.length + 1).replaceAll(sep, "/"))
+		: [];
 }
 
 function minsyncCalls(): { args: string[]; cwd: string }[] {
@@ -151,21 +153,24 @@ describe("ObsidianSkill indexing through MinSync", () => {
 		expect(stagedFiles()).toEqual(["Projects/Roadmap.md"]);
 	});
 
-	it("keeps notes under a folder it could not read and reports a warning", async () => {
-		note("Open/Visible.md", "# Visible\nreadable note");
-		note("Locked/Secret.md", "# Secret\nlocked note");
-		const skill = makeSkill();
-		await skill.index();
-		chmodSync(join(vault, "Locked"), 0o000);
-		try {
-			const result = await skill.index();
-			expect(result.ok).toBe(true);
-			expect(result.diagnostics.some((diagnostic) => diagnostic.severity === "warning")).toBe(true);
-			expect(stagedFiles().sort()).toEqual(["Locked/Secret.md", "Open/Visible.md"]);
-		} finally {
-			chmodSync(join(vault, "Locked"), 0o755);
-		}
-	});
+	it.skipIf(process.platform === "win32")(
+		"keeps notes under a folder it could not read and reports a warning",
+		async () => {
+			note("Open/Visible.md", "# Visible\nreadable note");
+			note("Locked/Secret.md", "# Secret\nlocked note");
+			const skill = makeSkill();
+			await skill.index();
+			chmodSync(join(vault, "Locked"), 0o000);
+			try {
+				const result = await skill.index();
+				expect(result.ok).toBe(true);
+				expect(result.diagnostics.some((diagnostic) => diagnostic.severity === "warning")).toBe(true);
+				expect(stagedFiles().sort()).toEqual(["Locked/Secret.md", "Open/Visible.md"]);
+			} finally {
+				chmodSync(join(vault, "Locked"), 0o755);
+			}
+		},
+	);
 
 	it("reports a missing minsync binary as an unavailable datasource instead of throwing", async () => {
 		note("Projects/Roadmap.md", "# Roadmap");

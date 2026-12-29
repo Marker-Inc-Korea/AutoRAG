@@ -151,6 +151,7 @@ function spawnFilee(executable: string, args: readonly string[], options: FileeC
 			cwd: options.cwd,
 			env,
 			stdio: ["ignore", "pipe", "pipe"],
+			windowsHide: true,
 		});
 		const stdout: Buffer[] = [];
 		const stderr: Buffer[] = [];

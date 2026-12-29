@@ -1,5 +1,4 @@
-import { chmodSync, copyFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { writeNodeExecutable } from "./node-executable.ts";
 
 export interface FakeServeOptions {
 	/** Executable to write: `inl` (default) or `minsync`, so PATH preference can be exercised. */
@@ -20,7 +19,6 @@ export interface FakeServeOptions {
  * `node`, so a test can put only this directory on the child's PATH.
  */
 export function writeFakeInlServe(directory: string, options: FakeServeOptions = {}): string {
-	const binaryPath = join(directory, options.name ?? "inl");
 	const script = `#!${process.execPath}
 const http = require("node:http");
 const fs = require("node:fs");
@@ -32,7 +30,8 @@ const failWith = ${JSON.stringify(options.failWith ?? "")};
 const args = process.argv.slice(2);
 if (args[0] !== "serve") { console.error("unexpected command: " + args.join(" ")); process.exit(2); }
 if (failWith) { console.error(failWith); process.exit(1); }
-const dir = path.join(process.env.HOME, ".cache", "im-not-llm", "serve", "fake-instance");
+const cache = process.platform === "win32" ? process.env.LOCALAPPDATA : path.join(process.env.HOME, ".cache");
+const dir = path.join(cache, "im-not-llm", "serve", "fake-instance");
 fs.mkdirSync(dir, { recursive: true });
 const health = () => ({ status: "ok", kind, model_id: model, dimension, dtype: "f32", device: "cpu", attention: "eager", max_length: 2048, max_inputs: 512, instance: "fake-instance", pid: process.pid, host: "127.0.0.1", port: server.address().port, url: "http://127.0.0.1:" + server.address().port, version: "0.3.3", loaded: true });
 const vector = (text) => Array.from({ length: dimension }, (_, i) => (text.length + i) / 100);
@@ -71,23 +70,5 @@ server.listen(0, "127.0.0.1", () => {
   console.log(JSON.stringify({ event: "serving", ...health() }));
 });
 `;
-	writeFileSync(binaryPath, script);
-	chmodSync(binaryPath, 0o755);
-	return binaryPath;
-}
-
-/** Write an `inl` executable for a child launched in the supplied temporary working directory. */
-export function writeFakeInlExecutable(
-	directory: string,
-	cwd: string,
-	options: Omit<FakeServeOptions, "name">,
-): string {
-	if (process.platform !== "win32") return writeFakeInlServe(directory, options);
-
-	// Node runs `serve` as its entry point when Windows launches `inl.exe serve ...`.
-	const executable = join(directory, "inl.exe");
-	const script = writeFakeInlServe(directory, { ...options, name: "daemon.cjs" });
-	copyFileSync(process.execPath, executable);
-	writeFileSync(join(cwd, "serve"), `process.argv.splice(2, 0, "serve"); require(${JSON.stringify(script)});\n`);
-	return executable;
+	return writeNodeExecutable(directory, options.name ?? "inl", script);
 }

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { posix, win32 } from "node:path";
 
 export const MIN_NODE_MAJOR = 24;
 export const MIN_BUN_MAJOR = 1;
@@ -52,23 +52,24 @@ export function locateBunBinary(options: RuntimeCheckOptions = {}): string | und
 	const env = options.env ?? process.env;
 	const platform = options.platform ?? process.platform;
 	const fileExists = options.fileExists ?? existsSync;
+	const pathApi = platform === "win32" ? win32 : posix;
 	const executable = platform === "win32" ? "bun.exe" : "bun";
 	const pathValue = readPathEnv(env);
 	if (pathValue !== undefined) {
-		for (const dir of pathValue.split(delimiter)) {
+		for (const dir of pathValue.split(pathApi.delimiter)) {
 			if (dir.length === 0) continue;
-			const candidate = join(dir, executable);
+			const candidate = pathApi.join(dir, executable);
 			if (fileExists(candidate)) return candidate;
 		}
 	}
 	const installRoot = env.BUN_INSTALL?.trim();
 	if (installRoot !== undefined && installRoot.length > 0) {
-		const candidate = join(installRoot, "bin", executable);
+		const candidate = pathApi.join(installRoot, "bin", executable);
 		if (fileExists(candidate)) return candidate;
 	}
 	const home = options.homeDir ?? env.HOME ?? env.USERPROFILE ?? homedir();
 	if (home.length > 0) {
-		const candidate = join(home, ".bun", "bin", executable);
+		const candidate = pathApi.join(home, ".bun", "bin", executable);
 		if (fileExists(candidate)) return candidate;
 	}
 	return undefined;

@@ -447,8 +447,12 @@ autorag tui [flags]
 
 Opens Pi's interactive mode over the AutoRAG librarian. Pi owns the terminal UI, provider login, model selection, session persistence, resume/fork/compaction, and settings; AutoRAG adds its retrieval tools and runs the two-phase search in the same session. Native commands (`/login`, `/model`, `/resume`, `/new`, `/tree`, `/compact`, `/settings`) are available in-session.
 
+AutoRAG adds `/help`, `/sources`, `/find`, `/status`, `/refresh`, `/duplicates`, `/config`, `/mode`, `/permissions`, and `/embedding`; see [the interactive terminal UI](../agents/librarian.md#the-interactive-terminal-ui).
+
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
+| `--resume <id>` | string | — | Reopen a chat of this workspace by its id or a unique prefix |
+| `--continue` | boolean | off | Reopen the most recent chat of this workspace |
 | `--fast-thinking <lvl>` | thinking level | minimal | Thinking level for the fast first answer |
 | `--final-thinking <lvl>` | thinking level | high | Thinking level for the verified answer |
 | `--permission-mode <m>` | `readonly` \| `full` | `readonly` | Disk permission mode; Shift+Tab or `/permissions` toggles it in-session |
@@ -457,10 +461,11 @@ Opens Pi's interactive mode over the AutoRAG librarian. Pi owns the terminal UI,
 | `--whatsapp-group <jid>` | string | — | With `--whatsapp`, answer only this WhatsApp group |
 | `--discord` | boolean | off | Control the session from Discord via `pi-discord-remote`; needs `/pi-discord-remote setup` or `DISCORD_TOKEN` + `DISCORD_GUILD_ID` |
 
-Typing while a search runs steers it: Enter applies a correction before the next model request, Alt+Enter queues a new question, Esc stops the search. Exit code `1` on runtime error.
+Typing while a search runs steers it: Enter applies a correction before the next model request, Alt+Enter (Ctrl+Q on Windows) queues a new question, Esc stops the search. Exit code `1` on runtime error.
 
 ```bash
 autorag tui
+autorag tui --continue
 autorag tui --telegram --permission-mode full
 ```
 

@@ -51,7 +51,7 @@ import { wombatMirrorDir } from "../datasource/skills/wombat/index.ts";
 import { createEmbedderFromConfig } from "../embedding/index.ts";
 import { buildExtensionDatasourceSkills } from "../extensions/loader.ts";
 import { acquireFileLock, type FileLockHandle } from "../filesystem/file-lock.ts";
-import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
+import { isGlobExclusion, resolveAllowExcludedToolAccess } from "../filesystem/path-exclusions.ts";
 import type { HtMemConfig, HtMemDevice } from "../htmem/types.ts";
 import { LanguageError, type LanguageTag, normalizeLanguages } from "../language.ts";
 import type { LtrSettings } from "../ltr/manager.ts";
@@ -186,8 +186,9 @@ export interface WebSearchCliConfig {
  * `auth.json`, and the hosted Dazzi Models `dazzi` backend uses the credential
  * stored by `/login`.
  */
-/** The `privacy` config section. See {@link SecretRedactionSettings}. */
-export type PrivacyCliConfig = SecretRedactionSettings;
+export interface PrivacyCliConfig extends SecretRedactionSettings {
+	readonly allowExcludedToolAccess?: boolean;
+}
 
 export interface JevCliConfig {
 	/**
@@ -1211,15 +1212,19 @@ const REFRESH_ALLOWLIST: Record<string, true> = {
 	schedule: true,
 };
 
-/** Validate the `privacy` config section. Both fields are optional booleans. */
 export function normalizePrivacyConfig(raw: unknown): PrivacyCliConfig {
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
 		throw new ConfigError("Config field 'privacy' must be an object");
 	}
 	const record = raw as Record<string, unknown>;
-	const out: { redact?: boolean; redactMcp?: boolean; piiMode?: PiiRedactionMode } = {};
+	const out: {
+		redact?: boolean;
+		redactMcp?: boolean;
+		piiMode?: PiiRedactionMode;
+		allowExcludedToolAccess?: boolean;
+	} = {};
 	for (const [key, value] of Object.entries(record)) {
-		if (key === "redact" || key === "redactMcp") {
+		if (key === "redact" || key === "redactMcp" || key === "allowExcludedToolAccess") {
 			if (typeof value !== "boolean") throw new ConfigError(`privacy.${key} must be true or false`);
 			out[key] = value;
 			continue;
@@ -2338,6 +2343,7 @@ export function buildAgentOptions(
 	if (config.excludePaths !== undefined || wombatMirrors.length > 0) {
 		opts.excludePaths = [...new Set([...(config.excludePaths ?? []), ...wombatMirrors])];
 	}
+	opts.allowExcludedToolAccess = resolveAllowExcludedToolAccess(config.privacy?.allowExcludedToolAccess);
 	const userExclusionsSet = new Set(config.excludePaths ?? []);
 	const reservedExclusions = wombatMirrors.filter((entry) => !userExclusionsSet.has(entry));
 	const indexingConfigPath =

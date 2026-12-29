@@ -19,7 +19,10 @@ const RUN_TIMEOUT_MS = 60_000;
 export const runCommand: CommandRunner = (command, args, options = {}) =>
 	new Promise((resolve, reject) => {
 		const portable = portableSpawnCommand(command, args);
-		const child = spawn(portable.command, [...portable.args], { stdio: ["pipe", "pipe", "pipe"] });
+		const child = spawn(portable.command, [...portable.args], {
+			stdio: ["pipe", "pipe", "pipe"],
+			windowsHide: true,
+		});
 		let stdout = "";
 		let stderr = "";
 		let settled = false;

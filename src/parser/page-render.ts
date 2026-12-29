@@ -201,7 +201,7 @@ async function renderPdfWithPdftoppm(
 			args.push("-f", "1", "-l", String(maxPages));
 		}
 		args.push(inputPdf, prefix);
-		await execFileAsync("pdftoppm", args, { signal, maxBuffer: 8 * 1024 * 1024 });
+		await execFileAsync("pdftoppm", args, { signal, maxBuffer: 8 * 1024 * 1024, windowsHide: true });
 		const entries = (await readdir(workDir))
 			.filter((name) => name.startsWith("page-") && name.endsWith(".png"))
 			.map((name) => {

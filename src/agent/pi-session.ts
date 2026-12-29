@@ -20,12 +20,21 @@ import {
 	type ToolDefinition,
 	type TuiMode,
 } from "@earendil-works/pi-coding-agent";
-import { getKeybindings, type KeyId, matchesKey } from "@earendil-works/pi-tui";
+import {
+	detectCapabilities,
+	getKeybindings,
+	getTerminalColorMode,
+	type KeyId,
+	matchesKey,
+	type TerminalColorMode,
+} from "@earendil-works/pi-tui";
 import type { TSchema } from "typebox";
 import { PROVIDER_ID as DAZZI_PROVIDER_ID } from "../cloud/config.ts";
 import { registerDazziProvider } from "../cloud/provider.ts";
 import { redactMessages, redactTextForSurface } from "../privacy/index.ts";
 import { registerOpenRouterDynamicCatalog, registerUpstageProvider } from "../providers/index.ts";
+import { ERROR_TYPE, type NoticeDetails, type TerminalUi, TURN_CONTEXT_TYPE, UPDATE_TYPE } from "../tui/contract.ts";
+import { withTerminalThemes } from "../tui/theme.ts";
 import { createContextTokenGuardedTransform } from "./context-token-guard.ts";
 import { runtimeContextAddendum } from "./environment-prompt.ts";
 import { registerIntentTracing } from "./intent-tracing.ts";
@@ -33,7 +42,6 @@ import { createAutoRAGMcpClient, mcpPromptAddendum } from "./mcp-client.ts";
 import { fitRequestLimits } from "./request-limits.ts";
 import { ALL_PI_BUILTIN_TOOL_NAMES, resolveBuiltinToolNames } from "./shell-tools.ts";
 import { estimateTextTokens, estimateTextTokensUpperBound } from "./token-count.ts";
-import { createWelcomeHeader } from "./welcome-header.ts";
 
 export { ALL_PI_BUILTIN_TOOL_NAMES, resolveBuiltinToolNames };
 export const PI_BUILTIN_TOOL_NAMES: readonly string[] = resolveBuiltinToolNames();
@@ -71,6 +79,14 @@ export interface AutoRAGInteractiveInput {
 
 export type AutoRAGInteractiveKey = "interrupt" | "followUp";
 
+export interface AutoRAGTerminalSession {
+	readonly ui: Pick<TerminalUi, "extensions" | "acceptsGlobalKeys" | "describeFailure">;
+	readonly settings: SettingsManager;
+	readonly takeTurnContext: () => string | undefined;
+	readonly takeOwnPrompt: (text: string) => boolean;
+	readonly leaveSession: () => void;
+}
+
 export interface AutoRAGPiInteractiveRuntimeOptions extends Omit<AutoRAGPiSessionOptions, "model"> {
 	readonly model?: Model<Api>;
 	readonly inactiveToolNames?: readonly string[];
@@ -78,7 +94,8 @@ export interface AutoRAGPiInteractiveRuntimeOptions extends Omit<AutoRAGPiSessio
 	readonly isSearchRunning?: () => boolean;
 	readonly onKey?: (key: AutoRAGInteractiveKey) => boolean;
 	readonly updateNotice?: () => Promise<string | undefined>;
-	readonly welcomeVersion?: string;
+	readonly continueRecent?: boolean;
+	readonly terminal?: AutoRAGTerminalSession;
 }
 
 export interface AutoRAGPiSession {
@@ -258,30 +275,66 @@ function userInputText(event: { readonly source: string; readonly text: string }
 	return undefined;
 }
 
+export function sendInteractiveFailure(pi: ExtensionAPI, error: unknown, details?: NoticeDetails): void {
+	const text =
+		details === undefined
+			? error instanceof Error
+				? error.message
+				: String(error)
+			: [details.title, details.reason, details.action].filter((line) => line !== undefined).join("\n");
+	pi.sendMessage(
+		{
+			customType: ERROR_TYPE,
+			content: [{ type: "text", text }],
+			display: true,
+			...(details === undefined ? {} : { details }),
+		},
+		{ triggerTurn: false },
+	);
+}
+
 function createAutoRAGInteractiveExtension(
 	cwd: string,
 	getSystemPrompt: () => string,
 	contextTransform: ((messages: AgentMessage[]) => Promise<AgentMessage[]>) | undefined,
-	options: Pick<AutoRAGPiInteractiveRuntimeOptions, "onInput" | "isSearchRunning" | "onKey">,
+	options: Pick<AutoRAGPiInteractiveRuntimeOptions, "onInput" | "isSearchRunning" | "onKey" | "terminal">,
 	updateNotice: (() => Promise<string | undefined>) | undefined,
 ): ExtensionFactory {
 	return (pi) => {
-		pi.on("before_agent_start", (event) => ({
-			systemPrompt: redactTextForSurface(
-				getSystemPrompt() + mcpPromptAddendum(event.systemPromptOptions.sections) + runtimeContextAddendum(cwd),
-				"local",
-			),
-		}));
+		const { onInput, isSearchRunning, onKey, terminal } = options;
+		pi.on("before_agent_start", (event) => {
+			const turnContext = terminal?.takeTurnContext();
+			return {
+				systemPrompt: redactTextForSurface(
+					getSystemPrompt() + mcpPromptAddendum(event.systemPromptOptions.sections) + runtimeContextAddendum(cwd),
+					"local",
+				),
+				...(turnContext === undefined
+					? {}
+					: {
+							message: {
+								customType: TURN_CONTEXT_TYPE,
+								content: [{ type: "text" as const, text: turnContext }],
+								display: false,
+							},
+						}),
+			};
+		});
 		guardContext(pi, contextTransform);
 		enforceRequestLimits(pi);
 		registerIntentTracing(pi);
+		if (terminal !== undefined) {
+			pi.on("session_shutdown", ({ reason }) => {
+				if (reason === "new" || reason === "resume" || reason === "fork") terminal.leaveSession();
+			});
+		}
 		if (updateNotice !== undefined) {
 			pi.on("session_start", () => {
 				void updateNotice()
 					.then((text) => {
 						if (text === undefined) return;
 						pi.sendMessage({
-							customType: "autorag.update",
+							customType: UPDATE_TYPE,
 							content: [{ type: "text", text }],
 							display: true,
 						});
@@ -289,16 +342,17 @@ function createAutoRAGInteractiveExtension(
 					.catch(() => undefined);
 			});
 		}
-		const { onInput, isSearchRunning, onKey } = options;
 		if (onKey !== undefined) {
 			pi.on("session_start", (_event, ctx) => {
 				ctx.ui.onTerminalInput((data) => {
+					if (terminal?.ui.acceptsGlobalKeys() === false) return undefined;
 					const key = interactiveKeyOf(data);
 					return key !== undefined && onKey(key) ? { consume: true } : undefined;
 				});
 			});
 		}
 		pi.on("input", (event) => {
+			if (event.source === "extension" && terminal?.takeOwnPrompt(event.text) === true) return undefined;
 			const text = userInputText(event);
 			if (text === undefined || text.length === 0) return undefined;
 			if (text.startsWith("/") && isSearchRunning?.() !== true) return undefined;
@@ -306,14 +360,7 @@ function createAutoRAGInteractiveExtension(
 			try {
 				disposition = onInput({ text, images: event.images, streamingBehavior: event.streamingBehavior }, pi);
 			} catch (error) {
-				pi.sendMessage(
-					{
-						customType: "autorag.error",
-						content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
-						display: true,
-					},
-					{ triggerTurn: false },
-				);
+				sendInteractiveFailure(pi, error, terminal?.ui.describeFailure(error, text));
 				return { action: "handled" };
 			}
 			return disposition.kind === "steer"
@@ -394,6 +441,40 @@ export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): 
 	};
 }
 
+function terminalColorMode(settings: SettingsManager): TerminalColorMode {
+	return getTerminalColorMode({ ...detectCapabilities(() => false), ...settings.getTerminalCapabilityOverrides() });
+}
+
+export function applyTerminalDefaults(settings: SettingsManager): void {
+	const chosen = () => ({ ...settings.getGlobalSettings(), ...settings.getProjectSettings() });
+	const saved = {
+		quiet: settings.getQuietStartup.bind(settings),
+		hide: settings.getHideThinkingBlock.bind(settings),
+		theme: settings.getThemeSetting.bind(settings),
+	};
+	settings.getThemeSetting = () => (chosen().theme === undefined ? "light/dark" : saved.theme());
+	settings.getQuietStartup = () => (chosen().quietStartup === undefined ? true : saved.quiet());
+	settings.getHideThinkingBlock = () => (chosen().hideThinkingBlock === undefined ? true : saved.hide());
+}
+
+export async function resolveSessionPath(id: string, cwd: string, sessionDir?: string): Promise<string> {
+	const sessions = await SessionManager.list(cwd, sessionDir);
+	const matches = sessions.filter((session) => session.id.startsWith(id));
+	const match = matches.find((session) => session.id === id) ?? (matches.length === 1 ? matches[0] : undefined);
+	if (match !== undefined && id !== "") return match.path;
+	throw new Error(
+		matches.length > 1
+			? `More than one session starts with "${id}". Pass the full session id.`
+			: `No session "${id}" in this workspace. Run \`autorag tui\`, then \`/resume\` to choose one.`,
+	);
+}
+
+function openInteractiveSession(options: AutoRAGPiInteractiveRuntimeOptions): SessionManager {
+	if (options.sessionPath) return SessionManager.open(options.sessionPath, options.sessionDir, options.cwd);
+	if (options.continueRecent === true) return SessionManager.continueRecent(options.cwd, options.sessionDir);
+	return SessionManager.create(options.cwd, options.sessionDir);
+}
+
 export interface AutoRAGPiInteractiveRuntime {
 	readonly runtime: AgentSessionRuntime;
 	readonly dispose: () => Promise<void>;
@@ -404,7 +485,9 @@ export async function createAutoRAGPiInteractiveRuntime(
 ): Promise<AutoRAGPiInteractiveRuntime> {
 	const agentDir = options.agentDir ?? getAgentDir();
 	const builtinToolNames = options.builtinToolNames ?? PI_BUILTIN_TOOL_NAMES;
-	const settingsManager = SettingsManager.create(options.cwd, agentDir);
+	const { terminal } = options;
+	const settingsManager = terminal?.settings ?? SettingsManager.create(options.cwd, agentDir);
+	if (terminal !== undefined) applyTerminalDefaults(settingsManager);
 	if (settingsManager.getDefaultTools() === undefined) {
 		settingsManager.applyOverrides({ defaultTools: [...builtinToolNames] });
 	}
@@ -416,9 +499,7 @@ export async function createAutoRAGPiInteractiveRuntime(
 	await registerOpenRouterDynamicCatalog(modelRuntime);
 	await registerUpstageProvider(modelRuntime);
 	await configureModelRuntime(modelRuntime, options.model, options.apiKey, options.providerApiKeys);
-	const sessionManager = options.sessionPath
-		? SessionManager.open(options.sessionPath, options.sessionDir, options.cwd)
-		: SessionManager.create(options.cwd, options.sessionDir);
+	const sessionManager = openInteractiveSession(options);
 	const createRuntime: CreateAgentSessionRuntimeFactory = async ({
 		cwd,
 		agentDir: runtimeAgentDir,
@@ -436,16 +517,17 @@ export async function createAutoRAGPiInteractiveRuntime(
 				: { extensionFlagValues: new Map(Object.entries(options.extensionFlags)) }),
 			resourceLoaderOptions: {
 				...(options.extensionPaths === undefined ? {} : { additionalExtensionPaths: [...options.extensionPaths] }),
+				...(terminal === undefined
+					? {}
+					: { themesOverride: (loaded) => withTerminalThemes(loaded, terminalColorMode(settingsManager)) }),
 				extensionFactories: [
 					...(mcp?.extensionFactories ?? []),
-					...(options.welcomeVersion === undefined
-						? []
-						: [createWelcomeHeader({ version: options.welcomeVersion, settings: settingsManager })]),
+					...(terminal?.ui.extensions ?? []),
 					createAutoRAGInteractiveExtension(
 						options.cwd,
 						options.getSystemPrompt,
 						options.contextTransform,
-						{ onInput: options.onInput, isSearchRunning: options.isSearchRunning, onKey: options.onKey },
+						options,
 						options.updateNotice,
 					),
 					...(options.extensionFactories ?? []),

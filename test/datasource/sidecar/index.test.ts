@@ -800,6 +800,9 @@ describe("CrawlerSidecar Windows URI and Slack descriptor", () => {
 		expect(toReadOnlySqliteAttachUri("C:\\Users\\Alice Smith\\db#1.sqlite")).toBe(
 			"file:///C:/Users/Alice%20Smith/db%231.sqlite?mode=ro",
 		);
+	});
+
+	it.skipIf(process.platform === "win32")("formats POSIX paths into SQLite read-only URIs", () => {
 		expect(toReadOnlySqliteAttachUri("/tmp/my dir/discrawl.db")).toBe("file:///tmp/my%20dir/discrawl.db?mode=ro");
 	});
 

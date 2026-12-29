@@ -1,8 +1,7 @@
-import { isAbsolute } from "node:path";
 import { evidenceChunkKey } from "../retrieval/evidence-id.ts";
 import type { CitationNumbers } from "./citation-numbers.ts";
 import { answerMarkers } from "./citations.ts";
-import { type EvidenceLedger, isRegularFile } from "./evidence-ledger.ts";
+import { canCiteLocalFile, type EvidenceLedger, type LookupEvidenceOptions } from "./evidence-ledger.ts";
 import { findUnverifiedLineClaims, findUnverifiedPageClaims } from "./location-claims.ts";
 import type {
 	AutoRAGEmittedResult,
@@ -12,7 +11,7 @@ import type {
 } from "./results.ts";
 import type { SearchDocumentDiagnostic } from "./search-documents.ts";
 
-const MAX_EXCERPT_CHARS = 400;
+export const MAX_EXCERPT_CHARS = 400;
 const MAX_CLAIM_CHARS = 280;
 const CLAIM_LOOKBACK_CHARS = 600;
 
@@ -60,12 +59,8 @@ export interface CitedChunk {
 	readonly sentences: readonly string[];
 }
 
-export function citedChunks(
-	text: string,
-	ledger: EvidenceLedger,
-	options: { readonly allowLocalFiles: boolean },
-): CitedChunk[] {
-	const isFile = (path: string): boolean => options.allowLocalFiles && isAbsolute(path) && isRegularFile(path);
+export function citedChunks(text: string, ledger: EvidenceLedger, options: LookupEvidenceOptions): CitedChunk[] {
+	const isFile = (path: string): boolean => canCiteLocalFile(path, options);
 	const chunks = new Map<string, { source: string; content: string; sentences: string[] }>();
 	for (const marker of answerMarkers(text, isFile)) {
 		if (marker.kind === "number") continue;
@@ -86,13 +81,12 @@ export function citedChunks(
 export function deriveResultsFromAnswer(
 	text: string,
 	ledger: EvidenceLedger,
-	options: {
-		readonly allowLocalFiles: boolean;
+	options: LookupEvidenceOptions & {
 		readonly numbers: CitationNumbers;
 		readonly excludedChunks?: ReadonlySet<string>;
 	},
 ): DerivedAnswer {
-	const isFile = (path: string): boolean => options.allowLocalFiles && isAbsolute(path) && isRegularFile(path);
+	const isFile = (path: string): boolean => canCiteLocalFile(path, options);
 	const sources = new Map<string, CitedSource>();
 	const dropped = new Set<string>();
 	let answer = "";

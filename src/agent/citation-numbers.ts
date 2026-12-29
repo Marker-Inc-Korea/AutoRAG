@@ -39,6 +39,14 @@ export class CitationNumbers {
 		return number;
 	}
 
+	peek(source: string): number | undefined {
+		return this.bySource.get(source.normalize("NFC"));
+	}
+
+	get nextNumber(): number {
+		return this.lastNumber + 1;
+	}
+
 	clear(): void {
 		this.bySource.clear();
 		this.unsaved = [];

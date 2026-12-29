@@ -1,5 +1,7 @@
 import type { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { openCitationTarget } from "../../src/cli/open-target.ts";
 
@@ -29,26 +31,30 @@ function fakeSpawn(outcomes: Record<string, Outcome>) {
 }
 
 describe("openCitationTarget", () => {
+	const dataUrl = process.platform === "win32" ? "file:///C:/data" : "file:///data";
 	const platformOpen = process.platform === "darwin" ? "open" : process.platform === "win32" ? "rundll32" : "xdg-open";
+	const platformArgs = process.platform === "win32" ? ["url.dll,FileProtocolHandler"] : [];
 
 	it("opens a local file in Dazzi by its decoded path", async () => {
 		const { calls, spawnFn, settled } = fakeSpawn({});
-		openCitationTarget("file:///data/reports/q3%20(final).pdf", spawnFn);
+		openCitationTarget(`${dataUrl}/reports/q3%20(final).pdf`, spawnFn);
 		await settled();
-		expect(calls).toEqual([{ command: "dazzi", args: ["--", "/data/reports/q3 (final).pdf"] }]);
+		expect(calls).toEqual([
+			{ command: "dazzi", args: ["--", join(fileURLToPath(dataUrl), "reports", "q3 (final).pdf")] },
+		]);
 	});
 
 	it("falls back to the platform opener when Dazzi is not installed", async () => {
 		const { calls, spawnFn, settled } = fakeSpawn({ dazzi: { error: new Error("spawn dazzi ENOENT") } });
-		openCitationTarget("file:///data/a.pdf", spawnFn);
+		openCitationTarget(`${dataUrl}/a.pdf`, spawnFn);
 		await settled();
 		expect(calls.map((call) => call.command)).toEqual(["dazzi", platformOpen]);
-		expect(calls[1]?.args.at(-1)).toBe("file:///data/a.pdf");
+		expect(calls[1]?.args.at(-1)).toBe(`${dataUrl}/a.pdf`);
 	});
 
 	it("falls back when Dazzi starts but exits non-zero", async () => {
 		const { calls, spawnFn, settled } = fakeSpawn({ dazzi: { exit: 1 } });
-		openCitationTarget("file:///data/a.pdf", spawnFn);
+		openCitationTarget(`${dataUrl}/a.pdf`, spawnFn);
 		await settled();
 		expect(calls.map((call) => call.command)).toEqual(["dazzi", platformOpen]);
 	});
@@ -57,6 +63,6 @@ describe("openCitationTarget", () => {
 		const { calls, spawnFn, settled } = fakeSpawn({});
 		openCitationTarget("https://example.com/a?b=1", spawnFn);
 		await settled();
-		expect(calls).toEqual([{ command: platformOpen, args: ["https://example.com/a?b=1"] }]);
+		expect(calls).toEqual([{ command: platformOpen, args: [...platformArgs, "https://example.com/a?b=1"] }]);
 	});
 });

@@ -1,14 +1,5 @@
 import { spawn } from "node:child_process";
-import {
-	chmodSync,
-	copyFileSync,
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +10,8 @@ import { runRefresh } from "../../src/cli/commands/refresh.ts";
 import type { CommandContext } from "../../src/cli/commands/types.ts";
 import { runWatch } from "../../src/cli/commands/watch.ts";
 import { SIGNAL_EXIT_CODES } from "../../src/cli/signal-abort.ts";
-import { fakeMinSyncExecutableName, fakeMinSyncStageSimulatorPath } from "../helpers/fake-minsync.ts";
+import { fakeMinSyncStageSimulatorPath } from "../helpers/fake-minsync.ts";
+import { writeNodeExecutable } from "../helpers/node-executable.ts";
 
 const CLI_ENTRY = fileURLToPath(new URL("../../src/cli/index.ts", import.meta.url));
 
@@ -58,7 +50,6 @@ afterEach(() => {
 
 /** A MinSync whose `sync` runs until it is killed, and records its own pid so a test can find the process. */
 function writeHangingMinSync(binaryPath: string, pidPath: string): void {
-	// The PATH copy is extensionless on POSIX and minsync.exe on Windows; both must load as CommonJS.
 	writeFileSync(
 		binaryPath,
 		`#!/usr/bin/env node
@@ -94,8 +85,7 @@ if (args[0] === "stage") {
 function installMinSync(source: string): void {
 	const binDir = join(root, "bin");
 	mkdirSync(binDir, { recursive: true });
-	copyFileSync(source, join(binDir, fakeMinSyncExecutableName()));
-	chmodSync(join(binDir, fakeMinSyncExecutableName()), 0o755);
+	writeNodeExecutable(binDir, "minsync", readFileSync(source, "utf8"));
 	isolateEnv({ PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` });
 }
 
@@ -241,37 +231,41 @@ describe("every command that runs a refresh stops on a signal", () => {
 });
 
 describe("autorag refresh as a real process", () => {
-	it("stops on SIGTERM without orphaning the sync it started", async () => {
-		const binary = join(root, "hang-minsync.cjs");
-		const pidPath = join(root, "sync.pid");
-		writeHangingMinSync(binary, pidPath);
-		const configPath = writeConfig(binary);
-		const child = spawn(process.execPath, [CLI_ENTRY, "refresh", "--method", "parsed,minsync", "--json"], {
-			cwd: root,
-			env: { ...process.env, AUTORAG_CONFIG: configPath, AUTORAG_HOME: join(root, "home", ".autorag") },
-			stdio: ["ignore", "pipe", "pipe"],
-		});
-		let stderr = "";
-		child.stderr.on("data", (chunk: Buffer) => {
-			stderr += chunk.toString();
-		});
-		const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
-			child.once("close", (code, signal) => resolve({ code, signal })),
-		);
-		await waitFor(() => existsSync(pidPath), "the fake sync to start");
-		const syncPid = Number(readFileSync(pidPath, "utf8"));
+	it.skipIf(process.platform === "win32")(
+		"stops on SIGTERM without orphaning the sync it started",
+		async () => {
+			const binary = join(root, "hang-minsync.cjs");
+			const pidPath = join(root, "sync.pid");
+			writeHangingMinSync(binary, pidPath);
+			const configPath = writeConfig(binary);
+			const child = spawn(process.execPath, [CLI_ENTRY, "refresh", "--method", "parsed,minsync", "--json"], {
+				cwd: root,
+				env: { ...process.env, AUTORAG_CONFIG: configPath, AUTORAG_HOME: join(root, "home", ".autorag") },
+				stdio: ["ignore", "pipe", "pipe"],
+			});
+			let stderr = "";
+			child.stderr.on("data", (chunk: Buffer) => {
+				stderr += chunk.toString();
+			});
+			const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+				child.once("close", (code, signal) => resolve({ code, signal })),
+			);
+			await waitFor(() => existsSync(pidPath), "the fake sync to start");
+			const syncPid = Number(readFileSync(pidPath, "utf8"));
 
-		child.kill("SIGTERM");
-		const result = await Promise.race([
-			exited,
-			new Promise<never>((_, reject) => setTimeout(() => reject(new Error("refresh ignored SIGTERM")), 30_000)),
-		]).catch((error) => {
-			child.kill("SIGKILL");
-			throw error;
-		});
+			child.kill("SIGTERM");
+			const result = await Promise.race([
+				exited,
+				new Promise<never>((_, reject) => setTimeout(() => reject(new Error("refresh ignored SIGTERM")), 30_000)),
+			]).catch((error) => {
+				child.kill("SIGKILL");
+				throw error;
+			});
 
-		expect(result.code).toBe(SIGNAL_EXIT_CODES.SIGTERM);
-		expect(stderr).toContain("Interrupted by SIGTERM");
-		await waitFor(() => !isAlive(syncPid), "the fake sync to exit", 15_000);
-	}, 120_000);
+			expect(result.code).toBe(SIGNAL_EXIT_CODES.SIGTERM);
+			expect(stderr).toContain("Interrupted by SIGTERM");
+			await waitFor(() => !isAlive(syncPid), "the fake sync to exit", 15_000);
+		},
+		120_000,
+	);
 });

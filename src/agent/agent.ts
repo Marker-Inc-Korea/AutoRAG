@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { type Dirent, existsSync, watch as fsWatch, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { Agent, AgentEvent, AgentMessage, AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import type { Api, ImageContent, Model, TextContent } from "@earendil-works/pi-ai";
+import type { Api, ImageContent, Model, TextContent, UserMessage } from "@earendil-works/pi-ai";
 import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { getAgentDir, keyText } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, keyText, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { resolveAutoRAGHome } from "../config/home.ts";
 import {
 	convertAndRelate,
@@ -52,7 +52,11 @@ import {
 	defaultCloudProbe,
 	isPathInside,
 } from "../filesystem/cloud-placeholder.ts";
-import { isGlobExclusion } from "../filesystem/path-exclusions.ts";
+import {
+	createCanonicalPathExclusionMatcher,
+	isGlobExclusion,
+	resolveAllowExcludedToolAccess,
+} from "../filesystem/path-exclusions.ts";
 import { planSourceRoots, virtualRootMatches } from "../filesystem/source-paths.ts";
 import { createFinderTagsClient, type FinderTagsProvider } from "../finder-tags/index.ts";
 import {
@@ -170,15 +174,25 @@ import type {
 	RetrievalResult,
 	RetrievalWindowReport,
 } from "../retrieval/types.ts";
+import {
+	RERANK_FAILED_TYPE,
+	type SourceLocation,
+	type TerminalHost,
+	type TerminalUi,
+	type TerminalUiFactory,
+	TURN_CONTEXT_TYPE,
+} from "../tui/contract.ts";
+import { splitSearchPaths } from "../tui/startup.ts";
+import { PendingTurn, steerKey, terminalContext, userMessageText } from "../tui/turn-context.ts";
 import { executeWebSearch } from "../web/search/index.ts";
 import { type ModelNativeSearchAuth, modelNativeAuthFromAgentModel } from "../web/search/model-auth.ts";
-import { citedChunkKey, citedChunks, deriveResultsFromAnswer } from "./answer-citations.ts";
+import { citedChunkKey, citedChunks, deriveResultsFromAnswer, MAX_EXCERPT_CHARS } from "./answer-citations.ts";
 import { ASK_USER_TOOL_NAME, resolveAskUserExtensionPath } from "./ask-user.ts";
 import { type AudioParseAgentOptions, resolveAudioParserOptions } from "./audio-parse-runtime.ts";
 import { createManageAutomationsTool, MANAGE_AUTOMATIONS_TOOL_NAME } from "./automation-tool.ts";
-import { createCitationLinks } from "./citation-links.ts";
 import { CitationNumbers } from "./citation-numbers.ts";
 import { CITATION_RELEVANCE_FLOOR, judgeCitationRelevance } from "./citation-relevance.ts";
+import { answerMarkers } from "./citations.ts";
 import { createCloudReleaseExtension } from "./cloud-release-extension.ts";
 import { ConversationQueries } from "./conversation-queries.ts";
 import {
@@ -216,7 +230,12 @@ import {
 	type ReadingFocusUpdate,
 } from "./evidence-board.ts";
 import { type EvidenceJudgment, type EvidenceJudgmentUnit, judgeEvidence } from "./evidence-judgment.ts";
-import { EvidenceLedger } from "./evidence-ledger.ts";
+import {
+	createLocalFileCitationGuard,
+	EvidenceLedger,
+	type LedgerEvidenceInput,
+	type LookupEvidenceOptions,
+} from "./evidence-ledger.ts";
 import { EvidenceOriginIndex } from "./evidence-origins.ts";
 import { createEvidencePersistence } from "./evidence-persistence.ts";
 import { probeExtraLocalHints } from "./extra-local-hint.ts";
@@ -257,7 +276,13 @@ import {
 	READ_PAST_CHAT_TOOL_NAME,
 	SEARCH_PAST_CHATS_TOOL_NAME,
 } from "./past-chats-tool.ts";
-import { createPermissionGate, PermissionController, type PermissionMode } from "./permission-gate.ts";
+import {
+	createPermissionGate,
+	PermissionController,
+	type PermissionGateOptions,
+	type PermissionMode,
+	WriteApprovals,
+} from "./permission-gate.ts";
 import {
 	ALL_PI_BUILTIN_TOOL_NAMES,
 	type AutoRAGInputDisposition,
@@ -268,6 +293,9 @@ import {
 	createAutoRAGPiInteractiveRuntime,
 	createAutoRAGPiSession,
 	PI_BUILTIN_TOOL_NAMES,
+	resolveSessionPath,
+	sendInteractiveFailure,
+	toToolDefinition,
 } from "./pi-session.ts";
 import { PipelinedSync } from "./pipelined-sync.ts";
 import {
@@ -296,7 +324,7 @@ import {
 	updateRefreshProgress,
 	writeRefreshProgress,
 } from "./refresh-progress.ts";
-import type { AutoRAGResultsDetails } from "./results.ts";
+import type { AutoRAGEvidenceRef, AutoRAGResultsDetails } from "./results.ts";
 import { createRouteModeControls, DEFAULT_ROUTE_MODE, type RouteMode, RouteModeController } from "./route-mode.ts";
 import {
 	createInspectRuntimeStateTool,
@@ -328,6 +356,7 @@ import { formatSkillInvocation } from "./skill-invocation.ts";
 import {
 	buildSubagentsPrompt,
 	createSubagentExtension,
+	createSubagentTool,
 	mutatingSubagentNames,
 	normalizeSubagents,
 	SUBAGENT_TOOL_NAME,
@@ -351,6 +380,7 @@ import { createWorkspaceTreeTool, WORKSPACE_TREE_TOOL_NAME } from "./workspace-t
 
 const MINSYNC_SYSTEMIC_FAILURE_THRESHOLD = 3;
 const MINSYNC_BATCH_FAILURE_LIMIT = 100;
+const EMPTY_EXCLUSIONS: readonly string[] = [];
 
 /**
  * Retrieval datasource tools whose executions count toward the per-search
@@ -789,9 +819,6 @@ interface RefreshState {
 	watchFailed: boolean;
 }
 
-/** Display-only TUI notice that a rerank call failed; stripped from the model's context. */
-const RERANK_FAILURE_MESSAGE_TYPE = "autorag.rerank-failed";
-
 /** Thinking level applied per search phase. "off" requests no reasoning. */
 export type AutoRAGThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -953,6 +980,7 @@ export interface AutoRAGAgentOptions {
 	excludeExactDuplicates?: boolean;
 	exactDuplicateMode?: "dupey" | "single-parse";
 	excludePaths?: readonly string[];
+	allowExcludedToolAccess?: boolean;
 	indexing?: {
 		readonly persist?: (scope: IndexingScope) => void;
 		readonly reservedExclusions?: readonly string[];
@@ -1008,8 +1036,8 @@ export interface AutoRAGAgentOptions {
 	 * a launch.
 	 */
 	updateNotice?: () => Promise<string | undefined>;
-	/** Interactive only: show the AutoRAG welcome banner (with this version) instead of pi's startup header. */
 	welcomeVersion?: string;
+	unavailableSearchPaths?: readonly string[];
 	/** Extension entry files (installed pi packages) loaded into the interactive session. */
 	piExtensionPaths?: readonly string[];
 	/** Flag values for the flags those extensions register. */
@@ -1070,9 +1098,46 @@ export interface RerankAgentOptions {
 export interface AutoRAGSearchSession {
 	readonly agent: Agent;
 	readonly piSession?: AutoRAGPiSession["session"];
-	prompt(text: string): Promise<void>;
+	prompt(text: string, display?: { readonly question?: string }): Promise<void>;
 	abort(): Promise<void> | void;
 	dispose(): void | Promise<void>;
+}
+
+export interface AutoRAGInteractiveOptions {
+	readonly terminal?: TerminalUiFactory;
+	readonly sessionPath?: string;
+	readonly continueRecent?: boolean;
+	readonly openTarget?: (url: string) => void;
+}
+
+interface TerminalTurn {
+	readonly question: string;
+	readonly checked: Map<string, string>;
+	readonly reads: Map<string, string>;
+	readonly left: AbortController;
+	asked: boolean;
+	delivered: boolean;
+	answered: boolean;
+	stoppedWhileStreaming: boolean;
+	writeAccess?: Promise<boolean>;
+}
+
+const DISCARDED_EVIDENCE_ID = "e0";
+const TERMINAL_FIND_LIMIT = 20;
+const WORKSPACE_STATE_DIRS: readonly string[] = [".autorag", ".minsync"];
+
+class ObservedEvidenceLedger extends EvidenceLedger {
+	private readonly onSource: (source: string) => boolean;
+
+	constructor(onSource: (source: string) => boolean) {
+		super();
+		this.onSource = onSource;
+	}
+
+	override register(input: LedgerEvidenceInput): string {
+		if (!this.onSource(input.source)) return DISCARDED_EVIDENCE_ID;
+		return super.register(input);
+	}
 }
 
 export class AutoRAGAgent {
@@ -1169,7 +1234,11 @@ export class AutoRAGAgent {
 	 * interactive session keeps it for the whole conversation and persists it with the transcript; any other
 	 * run starts from an empty ledger.
 	 */
-	private readonly evidenceLedger = new EvidenceLedger();
+	private readonly evidenceLedger = new ObservedEvidenceLedger((source) => {
+		if (this.leftSession()) return false;
+		this.noteCheckedSource(source);
+		return true;
+	});
 	/** The result numbers (`[n]`) this conversation has shown, kept next to the ledger's `e<N>` ordinals. */
 	private readonly citationNumbers = new CitationNumbers();
 	/** Everything the user typed in this conversation; Jev reads it to judge whether a citation relates to what was asked. */
@@ -1271,6 +1340,7 @@ export class AutoRAGAgent {
 	private userExcludePaths: readonly string[];
 	private readonly reservedExcludePaths: readonly string[];
 	private excludePaths: readonly string[];
+	private readonly allowExcludedToolAccess: boolean;
 	private readonly indexingPersist: ((scope: IndexingScope) => void) | undefined;
 	private wombatConnections: readonly WombatConnectionSnapshot[];
 	private readonly wombatConfigRead: (() => readonly WombatConnectionSnapshot[]) | undefined;
@@ -1286,6 +1356,15 @@ export class AutoRAGAgent {
 	private readonly piExtensionFlags: Readonly<Record<string, string | boolean>> | undefined;
 	private readonly telegram: boolean;
 	private boundPiRuntime: AutoRAGPiInteractiveRuntime["runtime"] | undefined;
+	private terminal: TerminalUi | undefined;
+	private terminalTurn: TerminalTurn | undefined;
+	private readonly deliveredSteers = new Set<string>();
+	private inputPi: ExtensionAPI | undefined;
+	private readonly pendingTurn = new PendingTurn();
+	private ownPrompt: string | undefined;
+	private unavailableSearchPaths: readonly string[];
+	private readonly permissionGateOptions: PermissionGateOptions;
+	private readonly runtimeState: () => Promise<RuntimeStateSnapshot>;
 	/** Embeds past questions for similar-question search; undefined keeps memory search keyword-only. */
 	private readonly embedder: ManagedEmbedder;
 	private readonly memoryEmbedder: Embedder | undefined;
@@ -1347,6 +1426,7 @@ export class AutoRAGAgent {
 		this.piExtensionPaths = options.piExtensionPaths;
 		this.piExtensionFlags = options.piExtensionFlags;
 		this.telegram = options.telegram === true;
+		this.unavailableSearchPaths = (options.unavailableSearchPaths ?? []).map((searchPath) => resolve(searchPath));
 		this.datasourceSkills = options.datasourceSkills ?? [];
 		this.datasourceRetry = options.datasourceRetry ?? {};
 		this.datasourceVirtualScopePrefixes = this.datasourceSkills.map((skill) =>
@@ -1418,6 +1498,7 @@ export class AutoRAGAgent {
 		this.reservedExcludePaths = [...reservedSet];
 		this.userExcludePaths = pinnedExclusions.filter((entry) => !reservedSet.has(entry));
 		this.excludePaths = [...new Set([...this.userExcludePaths, ...this.reservedExcludePaths])];
+		this.allowExcludedToolAccess = resolveAllowExcludedToolAccess(options.allowExcludedToolAccess);
 		this.indexingPersist = options.indexing?.persist;
 		this.wombatConnections = [...(options.wombatConfig?.connections ?? [])];
 		this.wombatConfigRead = options.wombatConfig?.read;
@@ -1481,11 +1562,13 @@ export class AutoRAGAgent {
 		this.minSyncBm25Method =
 			bm25Only || !bm25On ? undefined : new MinSyncVectorMethod({ ...minSyncDefaults, mode: "bm25" });
 		this.methodRegistry.register(
-			new MinSyncHybridMethod(minSyncDefaults, {
-				primary: () => this.minSyncMethod,
-				sparse: () => this.minSyncSparseMethod,
-				bm25: () => this.minSyncBm25Method,
-			}),
+			this.wrapLocalRetrievalMethod(
+				new MinSyncHybridMethod(minSyncDefaults, {
+					primary: () => this.minSyncMethod,
+					sparse: () => this.minSyncSparseMethod,
+					bm25: () => this.minSyncBm25Method,
+				}),
+			),
 		);
 		const memPath = memoryPath ?? join(resolveAutoRAGHome(), "memory.json");
 		const pastChatsOption = options.pastChatsMemory;
@@ -1534,7 +1617,7 @@ export class AutoRAGAgent {
 					device: htMemStatus.settings.device,
 					beams: htMemStatus.settings.beams,
 				});
-				this.methodRegistry.register(this.htMemMethod);
+				this.methodRegistry.register(this.wrapLocalRetrievalMethod(this.htMemMethod));
 			}
 		}
 		const registeredDatasourceIds = new Set<string>();
@@ -1551,7 +1634,7 @@ export class AutoRAGAgent {
 				...(options.lightfind ?? {}),
 				root: this.workspaceProjectRoot,
 				folders: this.searchPaths,
-				excludeFolders: this.excludePaths,
+				excludeFolders: this.reservedExcludePaths,
 			});
 			if (lightfindClient.isSupported()) this.lightfindClient = lightfindClient;
 		}
@@ -1631,7 +1714,7 @@ export class AutoRAGAgent {
 				const baseMethod = this.remoteFilteredRetrievalMethod(this.minSyncMethod);
 				return this.htMemMethod === undefined
 					? baseMethod
-					: createHtMemBackedVectorMethod(baseMethod, this.htMemMethod);
+					: createHtMemBackedVectorMethod(baseMethod, this.wrapLocalRetrievalMethod(this.htMemMethod));
 			},
 			(scope) => this.resolveRetrievalScope(scope),
 			this.evidenceLedger,
@@ -1674,19 +1757,27 @@ export class AutoRAGAgent {
 		});
 		const manageIndexingTool = createManageIndexingTool({
 			scope: () => ({
-				searchPaths: [...this.searchPaths],
+				searchPaths: [...this.searchPaths, ...this.unavailableSearchPaths],
 				excludePaths: [...this.userExcludePaths],
 			}),
 			update: (next) => {
 				if (this.indexingPersist === undefined)
 					throw new Error("this session has no config file to save settings to");
-				const pinnedRoots = next.searchPaths.map(pinSearchRoot);
+				const { missing } = splitSearchPaths(
+					next.searchPaths.filter((path) => this.unavailableSearchPaths.includes(path)),
+				);
+				const pinnedRoots = next.searchPaths.filter((path) => !missing.includes(path)).map(pinSearchRoot);
+				if (missing.length > 0 && pinnedRoots.length === 0)
+					throw new Error(
+						"cannot remove the last available search root; add another root in the same call or reconnect the missing folders",
+					);
 				const pinnedUserExclusions = next.excludePaths.map(pinExcludedPath);
 				const persisted: IndexingScope = {
-					searchPaths: pinnedRoots,
+					searchPaths: [...pinnedRoots, ...missing],
 					excludePaths: pinnedUserExclusions,
 				};
 				this.indexingPersist(persisted);
+				this.unavailableSearchPaths = missing;
 				this.configuredSearchPaths = pinnedRoots.map((searchPath) => resolve(searchPath));
 				this.searchPaths = pinnedRoots;
 				this.userExcludePaths = pinnedUserExclusions;
@@ -1703,7 +1794,7 @@ export class AutoRAGAgent {
 						...(this.lightfindOptions ?? {}),
 						root: this.workspaceProjectRoot,
 						folders: this.searchPaths,
-						excludeFolders: this.excludePaths,
+						excludeFolders: this.reservedExcludePaths,
 					});
 					this.lightfindClient = updatedLightfind.isSupported() ? updatedLightfind : undefined;
 				}
@@ -1744,7 +1835,7 @@ export class AutoRAGAgent {
 		this.permissions = options.permissionController ?? new PermissionController(options.permissionMode ?? "full");
 		this.subagents = normalizeSubagents(options.subagents);
 		this.subagentExtension = createSubagentExtension(this.subagents);
-		this.permissionGate = createPermissionGate({
+		this.permissionGateOptions = {
 			controller: this.permissions,
 			...(this.hostContext?.surface !== undefined ? { surface: this.hostContext.surface } : {}),
 			mutatingSubagents: mutatingSubagentNames(this.subagents),
@@ -1760,7 +1851,9 @@ export class AutoRAGAgent {
 					}),
 			// The self-configuration turn edits AutoRAG's own config at the user's request.
 			...(this.selfConfig === undefined ? {} : { trustedPaths: [resolve(this.selfConfig.configPath)] }),
-		});
+			getExcludedReadPaths: () => (this.allowExcludedToolAccess ? EMPTY_EXCLUSIONS : this.excludePaths),
+		};
+		this.permissionGate = createPermissionGate(this.permissionGateOptions);
 		this.routeModes =
 			options.routeModeController ??
 			new RouteModeController(options.routeMode ?? DEFAULT_ROUTE_MODE, {
@@ -1774,6 +1867,8 @@ export class AutoRAGAgent {
 		this.parsedMirrorTools = createParsedMirrorToolsExtension({
 			workspaceRoot: this.workspaceProjectRoot,
 			searchPaths: () => this.searchPaths,
+			excludePaths: () => this.excludePaths,
+			allowExcludedToolAccess: () => this.allowExcludedToolAccess,
 			ledger: this.evidenceLedger,
 			cloudRoots: () => this.cloudRoots(),
 			isCloudPlaceholder:
@@ -1799,7 +1894,7 @@ export class AutoRAGAgent {
 			this.lightfindClient !== undefined ? createLightFindSearchTool(this, { versionBadge }) : undefined;
 		const workspaceTreeTool =
 			this.searchPaths.length > 0
-				? createWorkspaceTreeTool({ searchPaths: this.searchPaths, excludePaths: this.excludePaths })
+				? createWorkspaceTreeTool({ searchPaths: this.searchPaths, excludePaths: this.reservedExcludePaths })
 				: undefined;
 		const finderTagsProvider =
 			process.platform === "darwin" ? (options.finderTagsProvider ?? createFinderTagsClient()) : undefined;
@@ -1840,7 +1935,7 @@ export class AutoRAGAgent {
 
 		// Reserved AutoRAG tool names the agent always owns. Caller tools with
 		// these names are dropped (reserved wins), never rejected.
-		const inspectRuntimeStateTool = createInspectRuntimeStateTool(async (): Promise<RuntimeStateSnapshot> => {
+		this.runtimeState = async (): Promise<RuntimeStateSnapshot> => {
 			const hostExtra =
 				this.hostStateProvider === undefined ? undefined : await Promise.resolve(this.hostStateProvider());
 			const model = this.boundPiRuntime?.session.model ?? this.configuredModel;
@@ -1879,7 +1974,8 @@ export class AutoRAGAgent {
 				},
 				...(hostExtra !== undefined ? { hostExtra } : {}),
 			};
-		});
+		};
+		const inspectRuntimeStateTool = createInspectRuntimeStateTool(this.runtimeState);
 
 		const reservedNames = new Set<string>([
 			...ALL_PI_BUILTIN_TOOL_NAMES,
@@ -2009,6 +2105,29 @@ export class AutoRAGAgent {
 		if (this.fileeOptions === false) throw new Error("File conversion is disabled.");
 		const filee = await resolveFileeOptions(this.fileeOptions, { env: process.env });
 		return listFileeFormats(from, { ...filee, ...(signal !== undefined ? { signal } : {}) });
+	}
+
+	private localCitationGuardCache:
+		| {
+				readonly searchPaths: readonly string[];
+				readonly excludePaths: readonly string[];
+				readonly check: (path: string) => boolean;
+		  }
+		| undefined;
+
+	private isAllowedLocalCitationFile(targetPath: string): boolean {
+		const effectiveExclusions = this.allowExcludedToolAccess ? EMPTY_EXCLUSIONS : this.excludePaths;
+		const cached = this.localCitationGuardCache;
+		if (
+			cached !== undefined &&
+			cached.searchPaths === this.searchPaths &&
+			cached.excludePaths === effectiveExclusions
+		) {
+			return cached.check(targetPath);
+		}
+		const check = createLocalFileCitationGuard(this.searchPaths, effectiveExclusions);
+		this.localCitationGuardCache = { searchPaths: this.searchPaths, excludePaths: effectiveExclusions, check };
+		return check(targetPath);
 	}
 
 	private isInsideConfiguredSearchPaths(targetPath: string): boolean {
@@ -2204,7 +2323,9 @@ export class AutoRAGAgent {
 		return lookupVersionFamilyInPayload(payload, absPath);
 	}
 
-	async scanDuplicateDocuments(): Promise<ScanDuplicateDocumentsDetails> {
+	async scanDuplicateDocuments(
+		options: { readonly excludeDirs?: readonly string[] } = {},
+	): Promise<ScanDuplicateDocumentsDetails> {
 		if (this.dupeyOptions === false) {
 			return { scans: [], familyCount: 0, exactDuplicateCount: 0 };
 		}
@@ -2218,7 +2339,7 @@ export class AutoRAGAgent {
 			if (scope.insideCloudRoot) continue;
 			scanRoots.push({
 				path: searchPath,
-				excludeDirs: scope.nestedCloudRoots.map((root) => basename(root.path)),
+				excludeDirs: [...scope.nestedCloudRoots.map((root) => basename(root.path)), ...(options.excludeDirs ?? [])],
 			});
 		}
 		const scans = await Promise.all(
@@ -2584,7 +2705,7 @@ export class AutoRAGAgent {
 			return {
 				agent: session.agent,
 				piSession: session,
-				prompt: async (prompt) => session.prompt(prompt, { source: "extension" }),
+				prompt: (prompt, display) => this.promptBoundSession(session, prompt, display?.question),
 				abort: async () => session.abort(),
 				dispose: () => {},
 			};
@@ -2602,7 +2723,7 @@ export class AutoRAGAgent {
 			getSystemPrompt: () => systemPrompt,
 			customTools: this.steerableTools(),
 			// The model sees each steer framed as a correction of the running search.
-			contextTransform: (messages) => this.withMemoryContext(frameSteers(messages, this.interactive.steerTexts)),
+			contextTransform: (messages) => this.withMemoryContext(this.withFramedSteers(messages)),
 			extensionFactories: [
 				this.permissionGate,
 				this.parsedMirrorTools,
@@ -2623,19 +2744,75 @@ export class AutoRAGAgent {
 		};
 	}
 
+	private async promptBoundSession(
+		session: AutoRAGPiSession["session"],
+		text: string,
+		question: string | undefined,
+	): Promise<void> {
+		if (this.terminal === undefined) return session.prompt(text, { source: "extension" });
+		if (question === undefined) {
+			return session.sendCustomMessage(
+				{ customType: TURN_CONTEXT_TYPE, content: [{ type: "text", text }], display: false },
+				{ triggerTurn: true },
+			);
+		}
+		const generated = text !== question;
+		if (generated) this.pendingTurn.set(text);
+		this.ownPrompt = question;
+		try {
+			await session.prompt(question, {
+				source: "extension",
+				...(generated ? { expandPromptTemplates: false } : {}),
+			});
+		} finally {
+			this.pendingTurn.take();
+			this.ownPrompt = undefined;
+		}
+	}
+
+	private takeOwnPrompt(text: string): boolean {
+		if (this.ownPrompt !== text) return false;
+		this.ownPrompt = undefined;
+		return true;
+	}
+
 	private configureSearchSession(session: AutoRAGSearchSession): readonly (() => void)[] {
 		const unsubscribers = [...this.listeners].map((listener) => session.agent.subscribe(listener));
 		unsubscribers.push(
 			session.agent.subscribe((event) => {
 				this.recordSearchToolEvent(event);
+				if (event.type === "message_start") this.noteDeliveredMessage(event.message);
 				// A user message starts each model request; queued steers go out with it.
-				if (event.type === "message_start" && event.message.role === "user") this.steersReachedModel();
+				if (event.type === "message_start" && startsModelRequest(event.message)) this.steersReachedModel();
 			}),
 		);
 		return unsubscribers;
 	}
 
+	private noteDeliveredMessage(message: AgentMessage): void {
+		const turn = this.terminalTurn;
+		if (turn === undefined || message.role !== "user") return;
+		const key = steerKey(message);
+		const text = userMessageText(message);
+		if (turn.asked && key !== undefined && text !== undefined && this.interactive.steerTexts.has(text))
+			this.deliveredSteers.add(key);
+		turn.asked = true;
+	}
+
+	private withFramedSteers(messages: AgentMessage[]): AgentMessage[] {
+		if (this.terminal === undefined)
+			return frameSteers(messages, (message) => {
+				const text = userMessageText(message);
+				return text !== undefined && this.interactive.steerTexts.has(text);
+			});
+		return frameSteers(messages, (message) => {
+			const key = steerKey(message);
+			return key !== undefined && this.deliveredSteers.has(key);
+		});
+	}
+
 	private recordSearchToolEvent(event: AgentEvent): void {
+		this.noteReadFile(event);
 		if (event.type === "tool_execution_start") {
 			const intent =
 				typeof event.args === "object" &&
@@ -2738,6 +2915,7 @@ export class AutoRAGAgent {
 	private currentSystemPromptConfig(models: Partial<SystemPromptConfig> = {}): SystemPromptConfig {
 		return {
 			...this.baseSystemPromptConfig,
+			enforceExcludePaths: !this.allowExcludedToolAccess && this.excludePaths.length > 0,
 			...models,
 		};
 	}
@@ -2759,18 +2937,177 @@ export class AutoRAGAgent {
 		};
 	}
 
-	async createPiInteractiveRuntime(): Promise<AutoRAGPiInteractiveRuntime> {
+	private noteCheckedSource(source: string): void {
+		this.terminalTurn?.checked.set(source.normalize("NFC"), source);
+	}
+
+	private noteReadFile(event: AgentEvent): void {
+		const reads = this.terminalTurn?.reads;
+		if (reads === undefined) return;
+		if (event.type === "tool_execution_end") {
+			const read = reads.get(event.toolCallId);
+			reads.delete(event.toolCallId);
+			if (read !== undefined && !event.isError && !isUnreadResult(event.result, read)) this.noteCheckedSource(read);
+			return;
+		}
+		if (event.type !== "tool_execution_start" || event.toolName !== "read") return;
+		const path: unknown = event.args?.path;
+		if (typeof path !== "string" || path.trim() === "") return;
+		const source = resolve(this.workspaceProjectRoot, path);
+		if (source.split(sep).includes(".autorag")) return;
+		if (this.isAllowedLocalCitationFile(source)) reads.set(event.toolCallId, source);
+	}
+
+	private publishSources(
+		details: AutoRAGResultsDetails,
+		counts: { readonly removed: number; readonly unresolved: number; readonly rejectedSources: readonly string[] },
+	): void {
+		const turn = this.terminalTurn;
+		if (this.terminal === undefined || turn === undefined) return;
+		const cited = details.mapping.map(({ number, source, evidenceRefs }) => ({
+			number,
+			source,
+			locations: evidenceRefs.map(sourceLocation),
+		}));
+		const citedKeys = new Set(cited.map(({ source }) => source.normalize("NFC")));
+		try {
+			this.terminal.showSources({
+				question: turn.question,
+				cited,
+				checked: [...turn.checked].filter(([key]) => !citedKeys.has(key)).map(([, source]) => source),
+				removed: counts.removed,
+				unresolved: counts.unresolved,
+				rejected: counts.rejectedSources.filter((source) => !citedKeys.has(source.normalize("NFC"))),
+				elapsedMs: Math.max(0, Date.now() - this.searchProgress.snapshot().startedAt),
+			});
+		} catch {}
+	}
+
+	private terminalHost(settings: SettingsManager, openTarget: (url: string) => void): TerminalHost {
+		const configPath = this.selfConfig?.configPath;
+		return {
+			version: this.welcomeVersion ?? "",
+			cwd: this.workspaceProjectRoot,
+			get configured() {
+				return configPath !== undefined && existsSync(configPath);
+			},
+			...(configPath === undefined ? {} : { configPath }),
+			settings,
+			progress: this.searchProgress,
+			routeModes: this.routeModes,
+			permissions: this.permissions,
+			numbers: this.citationNumbers,
+			folders: () => [
+				...this.configuredSearchPaths.map((path) => ({ path, available: existsSync(path) })),
+				...this.unavailableSearchPaths.map((path) => ({ path, available: false })),
+			],
+			datasources: () => this.listDatasources(),
+			runtimeState: this.runtimeState,
+			isCitableFile: (path) => this.isAllowedLocalCitationFile(path),
+			evidenceSource: (id) => this.evidenceLedger.lookup(id, { allowLocalFiles: false })[0]?.source,
+			readIndex: () => {
+				const progress = readRefreshProgress(this.workspaceProjectRoot);
+				return {
+					progress,
+					ownerAlive: progress !== undefined && isRefreshOwnerAlive(progress),
+					indexBuilt: existsSync(refreshReadinessPath(this.workspaceProjectRoot)) || this.minSyncMethod.isReady(),
+					engineMissing: this.minSyncMethod.needsManualInstall(),
+				};
+			},
+			embeddingHealth: () => this.embedder.health(),
+			refreshStatus: () => this.getRefreshStatus(),
+			refresh: (options) => this.refresh(false, options),
+			find: async (query, signal) => {
+				const { results, diagnostics } = await this.retrieveWithDiagnostics(query, {
+					topK: TERMINAL_FIND_LIMIT,
+					signal,
+				});
+				const problems = diagnostics.filter(({ severity }) => severity !== "info").map(({ message }) => message);
+				return { results, problems: [...new Set(problems)] };
+			},
+			duplicates: async () =>
+				this.dupeyOptions === false
+					? undefined
+					: this.scanDuplicateDocuments({ excludeDirs: WORKSPACE_STATE_DIRS }),
+			previewSource: (source) => this.previewDatasource(source),
+			openTarget,
+			searchRunning: () => this.interactive.run !== undefined,
+			interrupt: () => this.abort(),
+			queuedQuestions: () => [...this.interactive.followUps],
+			takeQueuedQuestions: () => this.interactive.followUps.splice(0),
+			whenIdle: () => this.waitForIdle(),
+		};
+	}
+
+	interactiveSessionPath(id: string): Promise<string> {
+		return resolveSessionPath(id, this.workspaceProjectRoot, this.piSessionDir);
+	}
+
+	private askWriteAccess(ui: TerminalUi, reason: string): Promise<boolean> {
+		const turn = this.terminalTurn;
+		if (turn === undefined) return ui.requestWriteAccess(reason);
+		turn.writeAccess ??= ui.requestWriteAccess(reason);
+		return turn.writeAccess;
+	}
+
+	private leftSession(): boolean {
+		return this.terminalTurn?.left.signal.aborted === true;
+	}
+
+	private leaveSession(): void {
+		const state = this.interactive;
+		state.steerTexts.clear();
+		state.followUps.length = 0;
+		state.queuedSteers.length = 0;
+		state.preSessionSteers.length = 0;
+		state.nextSubmitIsFollowUp = false;
+		if (this.terminalTurn === undefined) return;
+		this.terminalTurn.left.abort();
+		this.abort();
+		this.searchProgress.end();
+	}
+
+	private noteInputSession(pi: ExtensionAPI): void {
+		if (this.terminal !== undefined) this.inputPi = pi;
+	}
+
+	async createPiInteractiveRuntime(options: AutoRAGInteractiveOptions = {}): Promise<AutoRAGPiInteractiveRuntime> {
 		const resolved = this.configuredModel === undefined ? undefined : await this.resolveSessionModel();
 		// Loaded on demand: the bridge is large and most sessions never enable it.
 		const telegramBridge = this.telegram ? (await import("@llblab/pi-telegram")).default : undefined;
 		// ask_user opens a dialog at the terminal. A session a chat bridge drives has nobody there to answer it
 		// (Discord brings its own question tool), so the tool is offered only when the terminal is the user's.
 		const askUser = !this.discordRemote && !this.telegram && this.piExtensionPaths === undefined;
+		const settings =
+			options.terminal === undefined
+				? undefined
+				: SettingsManager.create(this.workspaceProjectRoot, this.piAgentDir ?? getAgentDir());
+		const ui =
+			settings === undefined
+				? undefined
+				: options.terminal?.(this.terminalHost(settings, options.openTarget ?? (() => undefined)));
+		const terminalControls =
+			ui === undefined ? undefined : { keysActive: () => ui.acceptsGlobalKeys(), selectWith: () => ui.select };
+		const writeApprovals =
+			ui === undefined ? undefined : new WriteApprovals(this.permissions, this.permissionGateOptions.surface);
 		const runtime = await createAutoRAGPiInteractiveRuntime({
 			cwd: this.workspaceProjectRoot,
 			agentDir: this.piAgentDir,
 			sessionDir: this.piSessionDir,
 			persistSession: this.persistPiSessions,
+			...(options.sessionPath === undefined ? {} : { sessionPath: options.sessionPath }),
+			...(options.continueRecent === undefined ? {} : { continueRecent: options.continueRecent }),
+			...(ui === undefined || settings === undefined
+				? {}
+				: {
+						terminal: {
+							ui,
+							settings,
+							takeTurnContext: () => this.pendingTurn.take(),
+							takeOwnPrompt: (text) => this.takeOwnPrompt(text),
+							leaveSession: () => this.leaveSession(),
+						},
+					}),
 			...(resolved === undefined
 				? {}
 				: {
@@ -2787,30 +3124,46 @@ export class AutoRAGAgent {
 				),
 			// The model sees each steer framed as a correction of the running search;
 			// the transcript, pi's queue display, and Esc/dequeue restores keep the user's words.
-			contextTransform: async (messages) =>
-				this.withMemoryContext(
-					frameSteers(
+			contextTransform: async (messages) => {
+				const remembered = await this.withMemoryContext(
+					this.withFramedSteers(
 						messages.filter(
-							(message) => !(message.role === "custom" && message.customType === RERANK_FAILURE_MESSAGE_TYPE),
+							(message) => !(message.role === "custom" && message.customType === RERANK_FAILED_TYPE),
 						),
-						this.interactive.steerTexts,
 					),
-				),
-			customTools: this.steerableTools(),
+				);
+				return ui === undefined ? remembered : terminalContext(remembered);
+			},
+			customTools:
+				writeApprovals === undefined
+					? this.steerableTools()
+					: this.steerableTools().map((tool) => writeApprovals.guard(tool)),
 			onInput: (input, pi) => this.routeInteractiveInput(input, pi),
 			isSearchRunning: () => this.interactive.run !== undefined,
 			onKey: (key) => this.handleInteractiveKey(key),
 			extensionFactories: [
-				this.permissionGate,
-				this.routeModeControls,
+				ui === undefined || terminalControls === undefined || writeApprovals === undefined
+					? this.permissionGate
+					: createPermissionGate({
+							...this.permissionGateOptions,
+							...terminalControls,
+							terminal: true,
+							writeApprovals,
+							...(askUser ? { requestWriteAccess: (reason: string) => this.askWriteAccess(ui, reason) } : {}),
+						}),
+				terminalControls === undefined
+					? this.routeModeControls
+					: createRouteModeControls({ controller: this.routeModes, ...terminalControls, terminal: true }),
 				this.parsedMirrorTools,
 				this.progressivePrefetchExtension,
 				this.cloudRelease,
 				createUserRequestPersistence(this.userRequests),
 				createEvidencePersistence(this.evidenceLedger, this.citationNumbers, this.conversationQueries),
-				createCitationLinks(this.evidenceLedger),
-				createSearchProgressExtension(this.searchProgress, () => keyText("app.interrupt")),
+				...(ui === undefined
+					? [createSearchProgressExtension(this.searchProgress, () => keyText("app.interrupt"))]
+					: [trackModelStreaming(this.searchProgress)]),
 				createEmbeddingControls({
+					...(terminalControls === undefined ? {} : { ...terminalControls, terminal: true }),
 					embedder: this.embedder,
 					remote: remoteEmbedderFromMinSync(this.minSyncEmbedderConfig) !== undefined,
 					resolveMinSyncBinary: () =>
@@ -2821,7 +3174,9 @@ export class AutoRAGAgent {
 						}),
 				}),
 				this.jevExtension,
-				this.subagentExtension,
+				writeApprovals === undefined || this.subagents.length === 0
+					? this.subagentExtension
+					: (pi) => pi.registerTool(toToolDefinition(writeApprovals.guard(createSubagentTool(this.subagents)))),
 				...(telegramBridge !== undefined ? [telegramBridge] : []),
 				...(this.discordRemote ? [this.discordRemoteExtension()] : []),
 			],
@@ -2832,7 +3187,6 @@ export class AutoRAGAgent {
 				...(askUser ? [ASK_USER_TOOL_NAME] : []),
 			],
 			...(this.updateNotice === undefined ? {} : { updateNotice: this.updateNotice }),
-			...(this.welcomeVersion === undefined ? {} : { welcomeVersion: this.welcomeVersion }),
 			...(askUser
 				? { extensionPaths: [resolveAskUserExtensionPath()] }
 				: this.piExtensionPaths === undefined
@@ -2841,6 +3195,7 @@ export class AutoRAGAgent {
 			...(this.piExtensionFlags === undefined ? {} : { extensionFlags: this.piExtensionFlags }),
 		});
 		this.boundPiRuntime = runtime.runtime;
+		this.terminal = ui;
 		this.askUserOffered = askUser;
 		this.schedulePastChatsSync();
 		const dispose = runtime.dispose;
@@ -2849,7 +3204,9 @@ export class AutoRAGAgent {
 			dispose: async () => {
 				if (this.boundPiRuntime === runtime.runtime) {
 					this.boundPiRuntime = undefined;
+					this.terminal = undefined;
 					this.askUserOffered = false;
+					this.inputPi = undefined;
 					// A disposed session must not receive later numbers.
 					this.citationNumbers.setSink(undefined);
 					this.conversationQueries.setSink(undefined);
@@ -2868,6 +3225,7 @@ export class AutoRAGAgent {
 		return createDiscordRemoteExtension({
 			submit: (text, pi) => {
 				const state = this.interactive;
+				this.noteInputSession(pi);
 				if (state.run === undefined) {
 					this.userRequests.record(text);
 					this.startInteractiveQuery(text, pi);
@@ -2937,7 +3295,12 @@ export class AutoRAGAgent {
 	 * from the citations before the answer is returned or judged for memory.
 	 */
 	private async deriveAnswer(text: string): Promise<AutoRAGResultsDetails> {
-		const options = { allowLocalFiles: true };
+		this.terminalTurn?.left.signal.throwIfAborted();
+		if (this.terminalTurn !== undefined) this.terminalTurn.answered = true;
+		const options: LookupEvidenceOptions = {
+			allowLocalFiles: true,
+			isAllowedLocalFile: (filePath) => this.isAllowedLocalCitationFile(filePath),
+		};
 		let excludedChunks: ReadonlySet<string> | undefined;
 		let removedSources: readonly string[] = [];
 		const chunks = citedChunks(text, this.evidenceLedger, options);
@@ -2945,6 +3308,7 @@ export class AutoRAGAgent {
 			userMessages: this.conversationQueries.all(),
 			chunks,
 		});
+		this.terminalTurn?.left.signal.throwIfAborted();
 		this.rankingRun?.cited(
 			chunks.map((chunk) => chunk.key),
 			relevance.fallbackReason === undefined ? relevance.probabilities : undefined,
@@ -2970,6 +3334,11 @@ export class AutoRAGAgent {
 		// The answer is derived after the turn's last session event: persist its new numbers and queries now.
 		this.citationNumbers.flush();
 		this.conversationQueries.flush();
+		this.publishSources(derived.details, {
+			removed: excludedChunks?.size ?? 0,
+			unresolved: this.terminal === undefined ? 0 : countUnresolvedCitations(text, this.evidenceLedger, options),
+			rejectedSources: removedSources,
+		});
 		this.routingDiagnostics.push(...derived.diagnostics);
 		if (excludedChunks !== undefined) {
 			this.routingDiagnostics.push({
@@ -2984,6 +3353,7 @@ export class AutoRAGAgent {
 
 	private routeInteractiveInput(input: AutoRAGInteractiveInput, pi: ExtensionAPI): AutoRAGInputDisposition {
 		const state = this.interactive;
+		this.noteInputSession(pi);
 		const followUp = input.streamingBehavior === "followUp" || state.nextSubmitIsFollowUp;
 		state.nextSubmitIsFollowUp = false;
 		if (state.run === undefined) {
@@ -3041,23 +3411,49 @@ export class AutoRAGAgent {
 			let next: string | undefined = query;
 			while (next !== undefined) {
 				try {
-					await this.runInteractivePiQuery(next, pi);
+					await this.runInteractivePiQuery(next, this.inputPi ?? pi);
 				} catch (error) {
-					pi.sendMessage(
-						{
-							customType: "autorag.error",
-							content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
-							display: true,
-						},
-						{ triggerTurn: false },
-					);
+					this.reportInteractiveFailure(error, this.inputPi ?? pi);
 				}
 				next = state.followUps.shift();
 			}
 		})().finally(() => {
 			state.run = undefined;
+			this.terminalTurn = undefined;
+			this.terminal?.refreshTitle();
 		});
 		state.run = run;
+		this.terminal?.refreshTitle();
+	}
+
+	private reportInteractiveFailure(error: unknown, pi: ExtensionAPI): void {
+		const turn = this.terminalTurn;
+		if (this.terminal === undefined || turn === undefined) {
+			sendInteractiveFailure(pi, error);
+			return;
+		}
+		if (turn.left.signal.aborted || (this.interactive.userAborted && !turn.answered)) return;
+		sendInteractiveFailure(
+			pi,
+			error,
+			this.terminal.describeFailure(error, turn.delivered ? undefined : turn.question),
+		);
+	}
+
+	private beginTerminalTurn(question: string): TerminalTurn | undefined {
+		if (this.terminal === undefined) return undefined;
+		this.interactive.userAborted = false;
+		this.terminalTurn = {
+			question,
+			checked: new Map(),
+			reads: new Map(),
+			left: new AbortController(),
+			asked: false,
+			delivered: false,
+			answered: false,
+			stoppedWhileStreaming: false,
+		};
+		return this.terminalTurn;
 	}
 
 	/**
@@ -3071,14 +3467,20 @@ export class AutoRAGAgent {
 		pi.setSessionName(query.slice(0, 80));
 		const state = this.interactive;
 		const session = this.boundPiRuntime?.session;
+		const turn = this.beginTerminalTurn(query);
 		const unsubscribe = session?.subscribe((event) => {
+			if (turn !== undefined && event.type === "message_start" && event.message.role === "user")
+				turn.delivered = true;
 			// Alt+Up (dequeue) and Esc clear the agent's queues, including steers AutoRAG
 			// queued between phases: those are gone now, not owed a later answer.
 			if (event.type === "queue_update" && state.queuedSteers.length > 0 && !session.agent.hasQueuedMessages()) {
 				state.queuedSteers.length = 0;
 			}
 			// An Esc that aborted a phase ends the search: no later phase may run as if it had finished.
-			if (event.type === "agent_settled" && event.aborted && !state.harnessAbort) state.userAborted = true;
+			if (event.type === "agent_settled" && event.aborted && !state.harnessAbort) {
+				state.userAborted = true;
+				if (turn !== undefined) turn.stoppedWhileStreaming = true;
+			}
 		});
 		try {
 			for await (const _event of this.searchDocumentsStream(query)) {
@@ -3092,6 +3494,15 @@ export class AutoRAGAgent {
 				session?.agent.clearSteeringQueue();
 				if (!state.userAborted) state.followUps.unshift(...state.queuedSteers);
 				state.queuedSteers.length = 0;
+			}
+			if (
+				turn !== undefined &&
+				state.userAborted &&
+				!turn.left.signal.aborted &&
+				!turn.answered &&
+				!turn.stoppedWhileStreaming
+			) {
+				this.terminal?.showInterrupted(turn.delivered ? undefined : query);
 			}
 		}
 	}
@@ -3161,6 +3572,7 @@ export class AutoRAGAgent {
 	 */
 	startAutoRefresh(intervalMs: number, options: { immediate?: boolean } = {}): void {
 		this.stopAutoRefresh();
+		if (this.unavailableSearchPaths.length > 0) return;
 		const tick = () => {
 			void this.runAutoRefreshTick();
 		};
@@ -3303,6 +3715,7 @@ export class AutoRAGAgent {
 		let searchStarted = false;
 		try {
 			const resolved = await this.resolveSessionModel();
+			this.terminalTurn?.left.signal.throwIfAborted();
 			// Model-native web search rides on the same model credential the
 			// agent loop uses — no separate search key (see web/search/model-auth).
 			// It lives on the instance, never in module state, so a second agent
@@ -3347,9 +3760,9 @@ export class AutoRAGAgent {
 						lastTurnStopReason = event.message.stopReason;
 					}
 				});
-				const promptWithStopTracking = async (promptText: string): Promise<void> => {
+				const promptWithStopTracking = async (promptText: string, question?: string): Promise<void> => {
 					lastTurnStopReason = undefined;
-					await activeSession.prompt(promptText);
+					await activeSession.prompt(promptText, { question });
 				};
 				const setThinking = (level: AutoRAGThinkingLevel): void => {
 					const clamped = clampThinkingLevel(resolved.model, level);
@@ -3362,7 +3775,7 @@ export class AutoRAGAgent {
 						await this.searchProgress.step(
 							"answer",
 							"Answering",
-							() => promptWithStopTracking(trimmedQuery),
+							() => promptWithStopTracking(trimmedQuery, trimmedQuery),
 							undefined,
 							resolved.model.id,
 						);
@@ -3398,6 +3811,7 @@ export class AutoRAGAgent {
 						probeOutcome,
 						decisionSession,
 					);
+					if (this.terminal !== undefined && this.interactive.userAborted) return;
 					if (plan.route === "config" && plan.selfConfigSkill !== undefined && this.selfConfig !== undefined) {
 						// Self-configuration: no retrieval and no fast answer. The model
 						// gets the full setup skill and edits the config itself, then
@@ -3419,9 +3833,15 @@ export class AutoRAGAgent {
 								automations: true,
 								...(this.hostContext !== undefined ? { hostContext: this.hostContext } : {}),
 							}),
+							{ question: trimmedQuery },
 						);
 						const report = finalAnswerText(transcript());
-						if (report !== undefined) captured = await this.deriveAnswer(report);
+						if (report !== undefined) {
+							captured = await this.deriveAnswer(report).catch((error: unknown) => {
+								if (!this.leftSession()) throw error;
+								return undefined;
+							});
+						}
 						const rolledBack = await rollbackIfBroken(this.selfConfig, configBefore);
 						if (rolledBack !== undefined) {
 							this.routingDiagnostics.push({
@@ -3445,6 +3865,11 @@ export class AutoRAGAgent {
 						// names the tools the task uses; both replace the tool swap this
 						// branch used to make.
 						isolatedRun = true;
+						if (this.terminal !== undefined && this.askUserOffered && this.permissions.isReadOnly) {
+							const allowed = await this.askWriteAccess(this.terminal, trimmedQuery);
+							if (!allowed) this.interactive.userAborted = true;
+							if (this.interactive.userAborted) return;
+						}
 						setThinking(this.finalThinkingLevel);
 						const organizeReport = await this.runActionTurn(
 							activeSession,
@@ -3453,6 +3878,7 @@ export class AutoRAGAgent {
 								id: "organize",
 								label: "Organizing files and folders",
 								prompt: this.buildOrganizePrompt(trimmedQuery, plan.organizeSkill),
+								question: trimmedQuery,
 								model: resolved.model.id,
 							},
 							transcript,
@@ -3475,8 +3901,13 @@ export class AutoRAGAgent {
 							this.searchPaths.length > 0 && bm25Source !== undefined
 								? probeExtraLocalHints({
 										query: trimmedQuery,
-										peekBm25: (q, topK, sig) =>
-											bm25Source.retrieve(q, { topK, ...(sig !== undefined ? { signal: sig } : {}) }),
+										peekBm25: async (q, topK, sig) =>
+											this.filterExcludedRetrievalResults(
+												await bm25Source.retrieve(q, {
+													topK,
+													...(sig !== undefined ? { signal: sig } : {}),
+												}),
+											),
 										signal: planAbort.signal,
 									})
 								: Promise.resolve(undefined),
@@ -3491,6 +3922,7 @@ export class AutoRAGAgent {
 								id: "extra",
 								label: "Carrying out the request",
 								prompt: this.buildExtraPrompt(trimmedQuery, extraLocalSection),
+								question: trimmedQuery,
 								model: resolved.model.id,
 							},
 							transcript,
@@ -3555,6 +3987,7 @@ export class AutoRAGAgent {
 							() =>
 								promptWithStopTracking(
 									this.buildSinglePassPrompt(trimmedQuery, options, baseline, this.interactive.steers),
+									trimmedQuery,
 								),
 							undefined,
 							resolved.model.id,
@@ -4798,7 +5231,7 @@ export class AutoRAGAgent {
 			typeof this.minSyncMethod.queryEmbedderModel === "function"
 				? this.minSyncMethod.queryEmbedderModel()
 				: undefined;
-		return retrieveMinSyncChannelUnion(channels, searchQuery, {
+		const candidates = await retrieveMinSyncChannelUnion(channels, searchQuery, {
 			retrievalOptions: options,
 			track: (entry, run) =>
 				this.searchProgress.track(entry.id, entry.label, run, {
@@ -4815,6 +5248,7 @@ export class AutoRAGAgent {
 				});
 			},
 		});
+		return this.filterExcludedRetrievalResults(candidates);
 	}
 
 	/**
@@ -4937,7 +5371,7 @@ export class AutoRAGAgent {
 		this.routingDiagnostics.push({ code: "rerank-failed", severity: "warning", message, source: name });
 		void this.boundPiRuntime?.session
 			.sendCustomMessage(
-				{ customType: RERANK_FAILURE_MESSAGE_TYPE, content: [{ type: "text", text: message }], display: true },
+				{ customType: RERANK_FAILED_TYPE, content: [{ type: "text", text: message }], display: true },
 				{ triggerTurn: false },
 			)
 			.catch(() => undefined);
@@ -5010,6 +5444,14 @@ export class AutoRAGAgent {
 		);
 	}
 
+	private withPermissionMode(prompt: string): string {
+		if (this.terminal === undefined || this.permissions.isReadOnly) return prompt;
+		return (
+			`${prompt}\n\n<permission_mode>${this.permissions.mode}</permission_mode>\n` +
+			`File changes are allowed now. This overrides every earlier message in this conversation that says the session is read-only.`
+		);
+	}
+
 	/**
 	 * One tool-capable turn for an action route (`organize`, `extra`): the model
 	 * carries the request out with the tools it has and reports through its plain
@@ -5025,6 +5467,7 @@ export class AutoRAGAgent {
 			readonly id: string;
 			readonly label: string;
 			readonly prompt: string;
+			readonly question?: string;
 			readonly model?: string;
 		},
 		transcript: () => readonly AgentMessage[],
@@ -5044,7 +5487,7 @@ export class AutoRAGAgent {
 				step.label,
 				() => {
 					lastTurnStopReason = undefined;
-					return session.prompt(step.prompt);
+					return session.prompt(this.withPermissionMode(step.prompt), { question: step.question });
 				},
 				undefined,
 				step.model,
@@ -5106,6 +5549,11 @@ export class AutoRAGAgent {
 	async refresh(force = false, opts?: AutoRAGRefreshOptions): Promise<AutoRAGRefreshResult> {
 		const signal = opts?.signal;
 		signal?.throwIfAborted();
+		if (this.unavailableSearchPaths.length > 0) {
+			throw new Error(
+				`These folders are not available, so the index was left as it is: ${this.unavailableSearchPaths.join(", ")}. Reconnect them or remove them from the config, then start AutoRAG again.`,
+			);
+		}
 		const emitProgress = (event: AutoRAGRefreshProgress): void => {
 			try {
 				opts?.onProgress?.(event);
@@ -6161,6 +6609,44 @@ export class AutoRAGAgent {
 		return this.innerAgent.state.systemPrompt;
 	}
 
+	private excludedPathMatcherCache:
+		| { readonly excludePaths: readonly string[]; readonly matches: (path: string) => boolean }
+		| undefined;
+
+	private excludedPathMatcher(): (path: string) => boolean {
+		const cached = this.excludedPathMatcherCache;
+		if (cached !== undefined && cached.excludePaths === this.excludePaths) return cached.matches;
+		const matches = createCanonicalPathExclusionMatcher(this.excludePaths);
+		this.excludedPathMatcherCache = { excludePaths: this.excludePaths, matches };
+		return matches;
+	}
+
+	private filterExcludedRetrievalResults(results: readonly RetrievalResult[]): RetrievalResult[] {
+		if (this.allowExcludedToolAccess || this.excludePaths.length === 0) return [...results];
+		const isExcluded = this.excludedPathMatcher();
+		return results.filter((result) => {
+			if (isAbsolute(result.source) && isExcluded(result.source)) return false;
+			const metaSource = result.metadata?.sourcePath;
+			if (typeof metaSource === "string" && isAbsolute(metaSource) && isExcluded(metaSource)) return false;
+			return true;
+		});
+	}
+
+	private wrapLocalRetrievalMethod<
+		T extends {
+			retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]>;
+			describe(): { name: string };
+		},
+	>(method: T): T {
+		return new Proxy(method, {
+			get: (target, property, receiver) => {
+				if (property !== "retrieve") return Reflect.get(target, property, receiver);
+				return async (query: string, options: RetrievalOptions) =>
+					this.filterExcludedRetrievalResults(await target.retrieve.call(target, query, options));
+			},
+		}) as T;
+	}
+
 	private remoteFilteredRetrievalMethod<
 		T extends {
 			retrieve(query: string, options: RetrievalOptions): Promise<RetrievalResult[]>;
@@ -6172,7 +6658,7 @@ export class AutoRAGAgent {
 				if (property !== "retrieve") return Reflect.get(target, property, receiver);
 				return async (query: string, options: RetrievalOptions) => {
 					const effective = { ...this.activeRetrievalOptions, ...options };
-					return target.retrieve.call(target, query, effective);
+					return this.filterExcludedRetrievalResults(await target.retrieve.call(target, query, effective));
 				};
 			},
 		}) as T;
@@ -6259,14 +6745,66 @@ function buildSteerMessage(text: string): string {
  * steer as the text the user typed; only the context sent to the model wraps
  * it in {@link buildSteerMessage}.
  */
-function frameSteers(messages: AgentMessage[], steerTexts: ReadonlySet<string>): AgentMessage[] {
-	if (steerTexts.size === 0) return messages;
+function frameSteers(messages: AgentMessage[], isSteer: (message: UserMessage) => boolean): AgentMessage[] {
 	return messages.map((message) => {
 		if (message.role !== "user" || typeof message.content === "string") return message;
 		const [first, ...rest] = message.content;
-		if (first?.type !== "text" || !steerTexts.has(first.text)) return message;
+		if (first?.type !== "text" || !isSteer(message)) return message;
 		return { ...message, content: [{ ...first, text: buildSteerMessage(first.text) }, ...rest] };
 	});
+}
+
+function countUnresolvedCitations(answer: string, ledger: EvidenceLedger, options: LookupEvidenceOptions): number {
+	const prose = answer
+		.replace(/(```|~~~)[\s\S]*?(?:\1|$)/gu, "")
+		.replace(/`([^`\n]*)`/gu, (_span, inner: string) =>
+			/^\s*(?:\[(?:e\d|file:)[^\]]*\]\s*)+$/u.test(inner) ? inner : "",
+		);
+	const resolves = (reference: string): boolean => ledger.lookup(reference, options).length > 0;
+	let unresolved = 0;
+	let rest = "";
+	let cursor = 0;
+	for (const marker of answerMarkers(prose, resolves)) {
+		rest += prose.slice(cursor, marker.start);
+		cursor = marker.end;
+		if (marker.kind === "number") unresolved += 1;
+		if (marker.kind === "evidence") unresolved += marker.ids.filter((id) => !resolves(id)).length;
+	}
+	rest += prose.slice(cursor);
+	return unresolved + (rest.match(/\[file:[^\]\n]*\](?!\()/gu)?.length ?? 0);
+}
+
+function isUnreadResult(result: unknown, path: string): boolean {
+	const { content, details } = (result ?? {}) as {
+		content?: readonly { text?: string }[];
+		details?: { skipped?: unknown };
+	};
+	if (details?.skipped !== undefined) return true;
+	return content?.[0]?.text?.startsWith(`[Unable to parse document ${path} on demand`) === true;
+}
+
+function startsModelRequest(message: AgentMessage): boolean {
+	return message.role === "user" || (message.role === "custom" && message.customType === TURN_CONTEXT_TYPE);
+}
+
+function trackModelStreaming(tracker: SearchProgressTracker): ExtensionFactory {
+	return (pi) => {
+		pi.on("agent_start", () => tracker.setModelStreaming(true));
+		pi.on("agent_end", () => tracker.setModelStreaming(false));
+	};
+}
+
+function sourceLocation(ref: AutoRAGEvidenceRef): SourceLocation {
+	return {
+		excerpt: (ref.content ?? "").trim().slice(0, MAX_EXCERPT_CHARS),
+		...(ref.lineNumber === undefined ? {} : { lineStart: ref.lineNumber }),
+		...(ref.lineEnd === undefined ? {} : { lineEnd: ref.lineEnd }),
+		...(ref.pageStart === undefined ? {} : { pageStart: ref.pageStart }),
+		...(ref.pageEnd === undefined ? {} : { pageEnd: ref.pageEnd }),
+		...(ref.startSec === undefined ? {} : { startSec: ref.startSec }),
+		...(ref.endSec === undefined ? {} : { endSec: ref.endSec }),
+		...(ref.section === undefined ? {} : { section: ref.section }),
+	};
 }
 
 /** One run's `<memory_context>` message and the timestamp of the user message it was first placed in front of. */

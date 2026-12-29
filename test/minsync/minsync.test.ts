@@ -15,7 +15,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { parse } from "smol-toml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
@@ -46,7 +46,8 @@ import { RetrievalEngine } from "../../src/retrieval/engine.ts";
 import { ParallelRetriever } from "../../src/retrieval/merger.ts";
 import { RecordCut } from "../../src/retrieval/record-cut.ts";
 import type { RetrievalFallbackEvent, RetrievalSourceMissingEvent } from "../../src/retrieval/types.ts";
-import { fakeMinSyncStageSimulatorPath } from "../helpers/fake-minsync.ts";
+import { fakeMinSyncStageSimulatorPath, writeInertMinSyncExecutable } from "../helpers/fake-minsync.ts";
+import { writeNodeExecutable } from "../helpers/node-executable.ts";
 import { seedMinSyncStage } from "../helpers/seed-minsync-stage.ts";
 
 let root: string;
@@ -57,7 +58,7 @@ let minsyncWorkspace: string;
 let logPath: string;
 
 beforeEach(async () => {
-	root = mkdtempSync(join(tmpdir(), "autorag-minsync-test-"));
+	root = realpathSync.native(mkdtempSync(join(tmpdir(), "autorag-minsync-test-")));
 	source = join(root, "docs");
 	const parsedRoot = join(root, ".autorag", "parsed", "files", "docs");
 	parsedOutput = join(parsedRoot, "policy.txt.md");
@@ -956,12 +957,7 @@ describe("MinSyncVectorMethod", () => {
 			const results = await method.retrieve("q", { topK: 5 });
 			// Each window is its own hit, in MinSync's order: a hit says where, so windows are never blurred together.
 			expect(
-				results.map((r) => [
-					r.source.split("/").pop(),
-					r.metadata?.startSec,
-					r.metadata?.endSec,
-					r.metadata?.mediaKind,
-				]),
+				results.map((r) => [basename(r.source), r.metadata?.startSec, r.metadata?.endSec, r.metadata?.mediaKind]),
 			).toEqual([
 				["talk.mp3", 25, 55, "audio"],
 				["demo.mp4", 50, 80, "video"],
@@ -3534,13 +3530,11 @@ describe("MinSync version floor", () => {
 
 	function versionedBinary(directory: string, version: string): string {
 		mkdirSync(directory, { recursive: true });
-		const path = join(directory, "minsync");
-		writeFileSync(
-			path,
-			`#!${process.execPath}\nif (process.argv[2] === "--version") { console.log("minsync ${version}"); process.exit(0); }\nprocess.exit(0);\n`,
+		return writeNodeExecutable(
+			directory,
+			"minsync",
+			`#!${process.execPath}\nif (process.argv[2] === "--version") console.log("minsync ${version}");\n`,
 		);
-		chmodSync(path, 0o755);
-		return path;
 	}
 
 	it("skips a PATH minsync older than the floor for a newer one later on PATH", async () => {
@@ -3580,9 +3574,7 @@ describe("MinSync version floor", () => {
 			installer: {
 				cargoInstaller: async (destination) => {
 					installs.push(destination);
-					writeFakeMinSync(JSON.stringify({ results: [] }));
-					copyFileSync(minsyncBinary, destination);
-					chmodSync(destination, 0o755);
+					writeInertMinSyncExecutable(dirname(destination));
 					return { binaryPath: destination, version: MINSYNC_VERSION };
 				},
 			},
@@ -3593,11 +3585,9 @@ describe("MinSync version floor", () => {
 	});
 
 	it("uses a binary whose --version is not a MinSync version line (custom build)", async () => {
-		writeFakeMinSync(JSON.stringify({ results: [] }));
-		const custom = join(root, "custom-bin", "minsync");
-		mkdirSync(dirname(custom), { recursive: true });
-		copyFileSync(minsyncBinary, custom);
-		chmodSync(custom, 0o755);
+		const customBin = join(root, "custom-bin");
+		mkdirSync(customBin, { recursive: true });
+		const custom = writeNodeExecutable(customBin, "minsync", `#!${process.execPath}\nconsole.log("{}");\n`);
 		process.env.PATH = dirname(custom);
 
 		await expect(resolveMinSyncBinary({ root, install: false })).resolves.toBe(custom);

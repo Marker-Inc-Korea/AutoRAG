@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveAutoRAGHome } from "../config/home.ts";
 import { acquireFileLock } from "../filesystem/file-lock.ts";
@@ -12,6 +12,33 @@ export class AutomationDaemonAlreadyRunningError extends Error {
 
 export function automationDaemonLockPath(home: string = resolveAutoRAGHome()): string {
 	return join(home, "automations", "daemon.lock");
+}
+
+export function readAutomationDaemonPids(home: string = resolveAutoRAGHome()): number[] {
+	const lockPath = automationDaemonLockPath(home);
+	let names: string[];
+	try {
+		names = readdirSync(lockPath).filter((name) => name.startsWith("owner-") && name.endsWith(".json"));
+	} catch {
+		return [];
+	}
+	const pids = new Set<number>();
+	for (const name of names) {
+		try {
+			const parsed: unknown = JSON.parse(readFileSync(join(lockPath, name), "utf8"));
+			if (
+				typeof parsed === "object" &&
+				parsed !== null &&
+				!Array.isArray(parsed) &&
+				typeof (parsed as { pid?: unknown }).pid === "number" &&
+				Number.isInteger((parsed as { pid: number }).pid) &&
+				(parsed as { pid: number }).pid > 0
+			) {
+				pids.add((parsed as { pid: number }).pid);
+			}
+		} catch {}
+	}
+	return [...pids];
 }
 
 export function isAutomationDaemonRunning(home: string = resolveAutoRAGHome()): boolean {

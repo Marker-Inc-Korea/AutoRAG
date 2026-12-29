@@ -15,7 +15,7 @@ let docs: string;
 let registrations: FauxProviderRegistration[];
 
 beforeEach(() => {
-	root = mkdtempSync(join(tmpdir(), "autorag-prefetch-"));
+	root = realpathSync.native(mkdtempSync(join(tmpdir(), "autorag-prefetch-")));
 	docs = join(root, "docs");
 	registrations = [];
 	mkdirSync(docs, { recursive: true });

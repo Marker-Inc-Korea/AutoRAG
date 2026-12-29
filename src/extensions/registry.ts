@@ -13,7 +13,6 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import JSZip from "jszip";
 import { writeFileAtomic } from "../mirror/atomic-write.ts";
 import { removeAllMaterializedAutomations, syncMaterializedAutomationsEnabled } from "./automation-watch.ts";
 import {
@@ -232,6 +231,7 @@ function isZipBuffer(buf: Buffer): boolean {
 async function extractArchiveToDir(archiveBytes: Buffer, filenameHint: string, destDir: string): Promise<void> {
 	mkdirSync(destDir, { recursive: true });
 	if (isZipBuffer(archiveBytes) || filenameHint.toLowerCase().endsWith(".zip")) {
+		const { default: JSZip } = await import("jszip");
 		const zip = await JSZip.loadAsync(archiveBytes);
 		for (const [entryPath, zipEntry] of Object.entries(zip.files)) {
 			const clean = normalize(entryPath).replace(/\\/gu, "/");

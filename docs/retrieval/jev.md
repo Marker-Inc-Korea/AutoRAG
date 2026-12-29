@@ -22,7 +22,7 @@ When the probe gets a probability and an option back, the run goes on and record
 - `attempts`: every model tried, Jev first and the fallback after it, each with its own `reason` and error text.
 - The message starts with `[decision-model-unavailable]`, says AutoRAG cannot be used, quotes each backend's own error, and says what to fix.
 
-`autorag search` prints that error and exits with status **3**; with `--json` the error envelope carries `code`, `reason`, `attempts`, and, when known, `backend` and `model`. The TUI shows the same message in the conversation; the next question checks again, so fixing the credential and asking again is enough. Library callers can catch `DecisionModelUnavailableError` (exported with `DECISION_MODEL_UNAVAILABLE_CODE`) and branch on `reason`.
+`autorag search` prints that error and exits with status **3**; with `--json` the error envelope carries `code`, `reason`, `attempts`, and, when known, `backend` and `model`. The TUI shows the cause and the next step in the conversation, with the full message behind `Ctrl+O`; the next question checks again, so fixing the credential and asking again is enough. Library callers can catch `DecisionModelUnavailableError` (exported with `DECISION_MODEL_UNAVAILABLE_CODE`) and branch on `reason`.
 
 ## Defaults
 

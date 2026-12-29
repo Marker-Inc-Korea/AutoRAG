@@ -33,7 +33,7 @@ let docs: string;
 let registrations: FauxProviderRegistration[];
 
 beforeEach(() => {
-	root = mkdtempSync(join(tmpdir(), "autorag-live-e2e-"));
+	root = realpathSync.native(mkdtempSync(join(tmpdir(), "autorag-live-e2e-")));
 	docs = join(root, "docs");
 	registrations = [];
 	mkdirSync(docs, { recursive: true });

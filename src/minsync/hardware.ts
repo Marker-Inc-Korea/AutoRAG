@@ -81,6 +81,7 @@ function probeCudaGpus(platform: string): readonly CudaGpuInfo[] {
 				encoding: "utf8",
 				timeout: 5_000,
 				stdio: ["ignore", "pipe", "ignore"],
+				windowsHide: true,
 			});
 			const parsed = parseNvidiaSmiOutput(stdout);
 			if (parsed.length > 0) return parsed;

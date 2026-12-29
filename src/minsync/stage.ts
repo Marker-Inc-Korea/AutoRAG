@@ -222,6 +222,7 @@ export class MinSyncStageSession {
 			cwd,
 			detached: process.platform !== "win32",
 			stdio: ["pipe", "pipe", "pipe"],
+			windowsHide: true,
 		});
 		trackLiveChild(this.child);
 		let settleExit: (exit: MinSyncStageExit) => void = () => {};
@@ -817,6 +818,7 @@ export function readMinSyncStage(
 		encoding: "utf8",
 		maxBuffer: INSPECT_MAX_BUFFER,
 		stdio: ["pipe", "pipe", "pipe"],
+		windowsHide: true,
 	});
 	const stderr = (result.stderr ?? "").slice(-STDERR_LIMIT).trim();
 	if (result.signal === null && (result.status === 0 || result.status === 1)) {

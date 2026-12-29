@@ -41,6 +41,7 @@ const BOOLEAN_FLAGS = new Set([
 	"images-only",
 	"cold-only",
 	"enable",
+	"continue",
 	"local",
 	"copy",
 	"dry-run",
@@ -107,6 +108,7 @@ const VALUE_FLAGS = new Set([
 	"trainer",
 	"negative-strategy",
 	"backbone",
+	"resume",
 	"kind",
 	"registry",
 	"set",
@@ -184,7 +186,8 @@ Commands:
                        Show or fill the Discord attachments folder (--connection NAME)
   connect gmail        Log in to Gmail with Google in your browser; the agent can then send mail (--email ADDRESS)
   tui                  Open an interactive Pi-powered librarian terminal UI
-                       (--whatsapp [--whatsapp-group JID]: also take questions from WhatsApp)
+                       (--resume ID  --continue: reopen a chat;
+                       --whatsapp [--whatsapp-group JID]: also take questions from WhatsApp)
   models list          List chat models from the pi runtime (--provider ID --available)
   update-check         Compare the running autorag against the published npm version
   automate <subcmd>    File-triggered automations (daemon|install|uninstall|status|run)

@@ -8,7 +8,7 @@ import { discoverBookmarkFiles, resolveDefaultBrowserRoots } from "../../src/dat
 import { stopInlDaemon } from "../../src/embedding/daemon.ts";
 import type { ManagedEmbedder } from "../../src/embedding/embedder.ts";
 import type { CloudFileProbe, CloudRoot } from "../../src/filesystem/cloud-placeholder.ts";
-import { writeFakeInlExecutable } from "../helpers/fake-inl-serve.ts";
+import { writeFakeInlServe } from "../helpers/fake-inl-serve.ts";
 
 function fakeCloudProbe(roots: readonly CloudRoot[]): CloudFileProbe {
 	return {
@@ -58,7 +58,8 @@ describe("setup finds wombat where cargo installs it", () => {
 		roots.push(root);
 		const bin = join(root, ".cargo", "bin");
 		mkdirSync(bin, { recursive: true });
-		writeFileSync(join(bin, "wombat"), "#!/bin/sh\n", { mode: 0o755 });
+		const wombat = join(bin, process.platform === "win32" ? "wombat.exe" : "wombat");
+		writeFileSync(wombat, "#!/bin/sh\n", { mode: 0o755 });
 		const configPath = join(root, "config.json");
 		writeFileSync(
 			configPath,
@@ -76,7 +77,7 @@ describe("setup finds wombat where cargo installs it", () => {
 		});
 		expect(report.datasources.find((d) => d.name === "wombat")).toEqual({ name: "wombat", state: "configured" });
 
-		rmSync(join(bin, "wombat"));
+		rmSync(wombat);
 		const missing = await runSetup({
 			configPath,
 			workspacePath: root,
@@ -458,34 +459,41 @@ describe("cloud and network folder migration report", () => {
 		expect(threw.cloudFolders).toBeUndefined();
 	});
 
-	it("quotes the add command so a folder name cannot inject shell syntax", async () => {
-		const root = mkdtempSync(join(tmpdir(), "autorag-setup-cloud-quote-"));
-		roots.push(root);
-		const configPath = join(root, "config.json");
-		writeFileSync(configPath, JSON.stringify({ searchPaths: [join(root, "docs")], workspacePath: root }));
-		// A mount or folder name is user-controlled: quotes, a backslash, `$(...)` and backticks must stay literal.
-		const hostile = join(root, `it's "my" \\ $(touch pwned) \`id\``);
-		const report = await runSetup({
-			configPath,
-			workspacePath: root,
-			deps: {
-				env: { PATH: "/bin", HOME: root },
-				executable: () => undefined,
-				pathExists: () => true,
-				acquireLock: fakeLock,
-				embedder: fakeEmbedder({}),
-				cloudProbe: fakeCloudProbe([{ path: hostile, kind: "network" }]),
-			},
-		});
+	it.skipIf(process.platform === "win32")(
+		"quotes the add command so a folder name cannot inject shell syntax",
+		async () => {
+			const root = mkdtempSync(join(tmpdir(), "autorag-setup-cloud-quote-"));
+			roots.push(root);
+			const configPath = join(root, "config.json");
+			writeFileSync(configPath, JSON.stringify({ searchPaths: [join(root, "docs")], workspacePath: root }));
+			// A mount or folder name is user-controlled: quotes, a backslash, `$(...)` and backticks must stay literal.
+			const hostile = join(root, `it's "my" \\ $(touch pwned) \`id\``);
+			const report = await runSetup({
+				configPath,
+				workspacePath: root,
+				deps: {
+					env: { PATH: "/bin", HOME: root },
+					executable: () => undefined,
+					pathExists: () => true,
+					acquireLock: fakeLock,
+					embedder: fakeEmbedder({}),
+					cloudProbe: fakeCloudProbe([{ path: hostile, kind: "network" }]),
+				},
+			});
 
-		const command = report.cloudFolders?.[0]?.command ?? "";
-		const echoed = spawnSync("/bin/sh", ["-c", `printf %s ${command.slice("autorag init --search-paths ".length)}`], {
-			encoding: "utf8",
-			cwd: root,
-		});
-		expect(echoed.stdout).toBe(hostile);
-		expect(existsSync(join(root, "pwned"))).toBe(false);
-	});
+			const command = report.cloudFolders?.[0]?.command ?? "";
+			const echoed = spawnSync(
+				"/bin/sh",
+				["-c", `printf %s ${command.slice("autorag init --search-paths ".length)}`],
+				{
+					encoding: "utf8",
+					cwd: root,
+				},
+			);
+			expect(echoed.stdout).toBe(hostile);
+			expect(existsSync(join(root, "pwned"))).toBe(false);
+		},
+	);
 });
 
 describe("discord native store probe", () => {
@@ -718,7 +726,7 @@ describe("setup auto-starts inl daemon when none is running (#2216)", () => {
 				vi.stubEnv("LOCALAPPDATA", join(root, ".cache"));
 				process.chdir(root);
 			}
-			writeFakeInlExecutable(bin, root, { dimension: 768 });
+			writeFakeInlServe(bin, { dimension: 768 });
 			const report = await runSetup({
 				configPath,
 				workspacePath: root,

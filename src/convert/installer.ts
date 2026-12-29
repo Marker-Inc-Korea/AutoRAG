@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { resolveAutoRAGHome } from "../config/home.ts";
-import { spawnProcess } from "../minsync/process.ts";
+import { extractArchive } from "../process/archive.ts";
 import { FileeCliError, type FileeCliOptions, resolveFileeExecutable } from "./cli.ts";
 
 export const FILEE_CLI_VERSION = "2.5.0-1";
@@ -99,7 +99,7 @@ async function install(home: string, options: EnsureFileeBinaryOptions): Promise
 		await verifySha256(archive, pinned.sha256, pinned.name);
 		const unpacked = join(stage, "unpacked");
 		mkdirSync(unpacked);
-		await (options.extract ?? extractArchive)(archive, unpacked);
+		await (options.extract ?? unpackRelease)(archive, unpacked);
 		const folder = findFolderWith(unpacked, fileeBinaryName(platform));
 		if (folder === undefined) {
 			throw new FileeInstallError(`${pinned.name} did not contain ${fileeBinaryName(platform)}.`);
@@ -133,9 +133,10 @@ async function verifySha256(path: string, expected: string, name: string): Promi
 	}
 }
 
-async function extractArchive(archive: string, directory: string): Promise<void> {
-	const result = await spawnProcess("tar", ["-xf", archive, "-C", directory], directory);
-	if (!result.ok) throw new FileeInstallError(result.stderr || `Could not extract ${archive}`);
+async function unpackRelease(archive: string, directory: string): Promise<void> {
+	await extractArchive(archive, directory).catch((error: Error) => {
+		throw new FileeInstallError(error.message);
+	});
 }
 
 function findFolderWith(directory: string, binary: string): string | undefined {

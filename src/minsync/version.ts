@@ -42,7 +42,11 @@ export function outdatedMinSyncVersion(binaryPath: string): string | undefined {
 	if (cached?.stamp === stamp) {
 		version = cached.version;
 	} else {
-		const probed = spawnSync(binaryPath, ["--version"], { encoding: "utf8", timeout: VERSION_PROBE_TIMEOUT_MS });
+		const probed = spawnSync(binaryPath, ["--version"], {
+			encoding: "utf8",
+			timeout: VERSION_PROBE_TIMEOUT_MS,
+			windowsHide: true,
+		});
 		version = probed.status === 0 ? parseMinSyncVersion(probed.stdout) : undefined;
 		probeCache.set(binaryPath, { stamp, version });
 	}
