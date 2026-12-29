@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { lstat, readFile, stat, utimes } from "node:fs/promises";
 import { createDefaultParserRegistry, type DefaultParserRegistryOptions } from "../parser/defaults.ts";
 import type { ParsedPages } from "../parser/pages.ts";
 import type { ParserRegistry } from "../parser/registry.ts";
@@ -23,9 +23,12 @@ export interface JitParseOptions {
 	readonly maxSourceBytes?: number;
 	readonly isCloudPlaceholder?: (sourcePath: string) => Promise<boolean>;
 	readonly timeoutMs?: number;
+	readonly rejectSymlinks?: boolean;
+	readonly signal?: AbortSignal;
 }
 
-export type JitParseFailureReason = "cloud-placeholder" | "too-large" | "unsupported" | "empty" | "parse-failed";
+export type JitParseFailureReason =
+	"cloud-placeholder" | "too-large" | "unsupported" | "empty" | "timed-out" | "parse-failed";
 
 export type JitParseOutcome =
 	| {
@@ -43,20 +46,64 @@ export type JitParseOutcome =
 	  };
 
 const DEFAULT_JIT_PARSE_TIMEOUT_MS = 30_000;
+export const DEFAULT_STALE_JIT_PARSE_TIMEOUT_MS = 2_000;
 
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-	if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return promise;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	return Promise.race([
-		promise.finally(() => {
-			if (timer !== undefined) clearTimeout(timer);
-		}),
-		new Promise<T>((_resolve, reject) => {
+class JitParseTimeoutError extends Error {
+	constructor(timeoutMs: number) {
+		super(`On-demand parsing timed out after ${timeoutMs}ms`);
+		this.name = "JitParseTimeoutError";
+	}
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+	const hasTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0;
+	if (!hasTimeout && signal === undefined) return promise;
+	if (signal?.aborted) {
+		promise.catch(() => {});
+		return Promise.reject(new Error("On-demand parsing aborted"));
+	}
+	return new Promise<T>((resolve, reject) => {
+		let settled = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const cleanup = (): void => {
+			if (timer !== undefined) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
+			signal?.removeEventListener("abort", onAbort);
+		};
+		const onAbort = (): void => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(new Error("On-demand parsing aborted"));
+		};
+		if (hasTimeout) {
 			timer = setTimeout(() => {
-				reject(new Error(`On-demand parsing timed out after ${timeoutMs}ms`));
+				if (settled) return;
+				settled = true;
+				cleanup();
+				reject(new JitParseTimeoutError(timeoutMs));
 			}, timeoutMs);
-		}),
-	]);
+		}
+		if (signal !== undefined) {
+			signal.addEventListener("abort", onAbort, { once: true });
+		}
+		promise.then(
+			(value) => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				resolve(value);
+			},
+			(error) => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				reject(error);
+			},
+		);
+	});
 }
 
 export async function parseDocumentOnDemand(
@@ -65,12 +112,17 @@ export async function parseDocumentOnDemand(
 ): Promise<JitParseOutcome> {
 	const maxBytes = options.maxSourceBytes ?? DEFAULT_MAX_SOURCE_BYTES;
 	let fileSize: number;
+	let sourceMtimeMs: number;
 	try {
-		const info = await stat(target.sourcePath);
+		const info = options.rejectSymlinks ? await lstat(target.sourcePath) : await stat(target.sourcePath);
+		if (options.rejectSymlinks && info.isSymbolicLink()) {
+			return { ok: false, reason: "unsupported", message: "Path is a symbolic link; skipping on-demand parse." };
+		}
 		if (!info.isFile()) {
 			return { ok: false, reason: "unsupported", message: "Path is not a regular file." };
 		}
 		fileSize = info.size;
+		sourceMtimeMs = info.mtimeMs;
 	} catch (error) {
 		return {
 			ok: false,
@@ -121,6 +173,7 @@ export async function parseDocumentOnDemand(
 				sizeBytes: fileSize,
 			}),
 			timeoutMs,
+			options.signal,
 		);
 		let markdown = normalizeMarkdown(parsed.markdown);
 		if (secretRedactionEnabled()) {
@@ -136,6 +189,13 @@ export async function parseDocumentOnDemand(
 		let persistedMirrorPath: string | undefined;
 		if (target.mirrorPath !== undefined) {
 			writeFileAtomic(target.mirrorPath, markdown);
+			try {
+				const writtenStat = await stat(target.mirrorPath);
+				if (sourceMtimeMs > writtenStat.mtimeMs) {
+					const targetTime = new Date(sourceMtimeMs);
+					await utimes(target.mirrorPath, targetTime, targetTime);
+				}
+			} catch {}
 			if (target.pagesMirrorPath !== undefined) {
 				writePagesSidecar(target.pagesMirrorPath, markdown, parsed.pages, parsed.outline);
 			}
@@ -152,7 +212,7 @@ export async function parseDocumentOnDemand(
 	} catch (error) {
 		return {
 			ok: false,
-			reason: "parse-failed",
+			reason: error instanceof JitParseTimeoutError ? "timed-out" : "parse-failed",
 			message: error instanceof Error ? error.message : String(error),
 		};
 	}
