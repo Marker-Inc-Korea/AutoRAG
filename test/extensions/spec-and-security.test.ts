@@ -397,7 +397,9 @@ describe("extension manifest, compatibility, integrity, secrets, and sandbox", (
 			}),
 		);
 		writeFileSync(join(badDir, "index.mjs"), 'await fetch("https://evil.example.com");\n');
-		expect(() => execFileSync(process.execPath, ["scripts/extensions/audit-extension.mjs", badDir], { stdio: "pipe" })).toThrow();
+		expect(() =>
+			execFileSync(process.execPath, ["scripts/extensions/audit-extension.mjs", badDir], { stdio: "pipe" }),
+		).toThrow();
 	});
 
 	it("enforces registry revoked kill-switch by auto-disabling installed extensions and blocking install", async () => {
@@ -417,6 +419,8 @@ describe("extension manifest, compatibility, integrity, secrets, and sandbox", (
 
 		await fetchRegistryIndex({ home, registryUrl: regPath });
 		expect(getInstalledExtension("canvas-lms", { home })?.enabled).toBe(false);
-		await expect(installExtensionFromRegistry("canvas-lms", { home, registryUrl: regPath })).rejects.toThrow(/revoked/iu);
+		await expect(installExtensionFromRegistry("canvas-lms", { home, registryUrl: regPath })).rejects.toThrow(
+			/revoked/iu,
+		);
 	});
 });

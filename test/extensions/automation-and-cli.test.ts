@@ -112,11 +112,7 @@ describe("automation extension runtime and autorag ext CLI", () => {
 		const home = makeTempDir("autorag-cli-ext-home-");
 		const regOut = makeTempDir("autorag-cli-ext-reg-");
 		const scaffoldRoot = makeTempDir("autorag-cli-ext-scaffold-");
-		execFileSync(process.execPath, [
-			resolve("scripts/extensions/build-registry.mjs"),
-			resolve("extensions"),
-			regOut,
-		]);
+		execFileSync(process.execPath, [resolve("scripts/extensions/build-registry.mjs"), resolve("extensions"), regOut]);
 		const registryUrl = pathToFileURL(join(regOut, "registry.json")).toString();
 
 		const prevHome = process.env.AUTORAG_HOME;

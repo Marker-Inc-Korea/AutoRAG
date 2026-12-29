@@ -1041,10 +1041,13 @@ export function parseRegistryIndex(raw: unknown, registryUrl?: string): Extensio
 				item.versions === "*"
 					? "*"
 					: Array.isArray(item.versions)
-						? item.versions.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim())
+						? item.versions
+								.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+								.map((v) => v.trim())
 						: undefined;
 			if (versions === undefined || (Array.isArray(versions) && versions.length === 0)) continue;
-			const revokedAt = typeof item.revokedAt === "string" && item.revokedAt.trim().length > 0 ? item.revokedAt.trim() : undefined;
+			const revokedAt =
+				typeof item.revokedAt === "string" && item.revokedAt.trim().length > 0 ? item.revokedAt.trim() : undefined;
 			revoked.push({
 				id,
 				versions,

@@ -42,13 +42,7 @@ export interface ExtensionConfigSchema {
 }
 
 export type DatasourceExtensionCapability =
-	| "fetch"
-	| "healthcheck"
-	| "preview"
-	| "grep"
-	| "searchFilters"
-	| "search"
-	| "options";
+	"fetch" | "healthcheck" | "preview" | "grep" | "searchFilters" | "search" | "options";
 
 export interface DatasourceChunkingSpec {
 	readonly mode?: "auto" | "prechunked";

@@ -122,9 +122,7 @@ export function findExtensionRevocation(
 	version: string,
 ): RevokedExtensionEntry | undefined {
 	if (revoked === undefined || revoked.length === 0) return undefined;
-	return revoked.find(
-		(entry) => entry.id === id && (entry.versions === "*" || entry.versions.includes(version)),
-	);
+	return revoked.find((entry) => entry.id === id && (entry.versions === "*" || entry.versions.includes(version)));
 }
 
 export function enforceRegistryRevocations(
