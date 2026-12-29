@@ -177,7 +177,7 @@ const snapshot = resolveConfigReadOnly({ flags: {} });
 
 | Field | Type | Meaning |
 |---|---|---|
-| `sessionId` | `string` | Session id used by `autorag evidence` |
+| `sessionId` | `string` | Unique identifier for the search run |
 | `query` | `string` | The question |
 | `results` | `SearchDocumentResult[]` | Numbered curated results |
 | `answer` | `string` | The final answer text |
@@ -190,22 +190,18 @@ const snapshot = resolveConfigReadOnly({ flags: {} });
 
 ## Report schema
 
-`reportSchema` (TypeBox, exported from `@autorag/librarian`) is the persisted report shape and the input contract of `autorag lite report` and the MCP report tool, where an external curator produced the number → source mapping. It validates with `typebox`:
+`reportSchema` (TypeBox, exported from `@autorag/librarian`) describes the structured result and source-mapping payload shape. It validates with `typebox`:
 
 ```ts
 import { Value } from "typebox/value";
-import { createAutoRAGLite, reportSchema, type AutoRAGResultsDetails } from "@autorag/librarian";
+import { reportSchema, type AutoRAGResultsDetails } from "@autorag/librarian";
 
 const candidate: unknown = JSON.parse(payload);
 if (!Value.Check(reportSchema, candidate)) throw new Error("invalid report");
 const details = Value.Parse(reportSchema, candidate) as AutoRAGResultsDetails;
-
-const lite = createAutoRAGLite();
-const response = lite.recordReport("quarterly plan", details);
-console.log(response.sessionId, response.results.length);
 ```
 
-The schema requires `answer`, `results` (each `number`, `title`, `summary`, `evidence[]`, `confidence` in `[0,1]`), and `mapping` (one entry per result number with `number`, `source`, `method`, `content`, and optional `evidenceRefs`). `autorag lite report` additionally enforces that result and mapping numbers are one-to-one positive integers.
+The schema requires `answer`, `results` (each `number`, `title`, `summary`, `evidence[]`, `confidence` in `[0,1]`), and `mapping` (one entry per result number with `number`, `source`, `method`, `content`, and optional `evidenceRefs`).
 
 ## MCP server, in-process
 

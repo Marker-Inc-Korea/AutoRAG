@@ -12,8 +12,11 @@ import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AutoRAGAgent, type AutoRAGAgentOptions } from "../../src/agent/agent.ts";
 import { assertResultsMappingOneToOne } from "../../src/agent/citations.ts";
-import type { SearchDocumentsResponse, SearchDocumentsStreamEvent } from "../../src/agent/search-documents.ts";
-import { createAutoRAGLite } from "../../src/core.ts";
+import {
+	buildStructuredResultsResponse,
+	type SearchDocumentsResponse,
+	type SearchDocumentsStreamEvent,
+} from "../../src/agent/search-documents.ts";
 import { baselineJev } from "../helpers/baseline-jev.ts";
 
 // Issue #1788: every bracketed citation in `answer` must resolve to a
@@ -130,20 +133,8 @@ describe("answer citations resolve to results (#1788)", () => {
 	});
 
 	it("strips unmatched citations from externally curated reports and reports a diagnostic", () => {
-		const configPath = join(root, "config.json");
-		writeFileSync(
-			configPath,
-			JSON.stringify({
-				searchPaths: [docs],
-				workspacePath: root,
-				memoryPath: join(root, "memory.json"),
-				minSync: { autoInstall: false },
-				lightfind: false,
-			}),
-		);
-		const lite = createAutoRAGLite({ flags: { config: configPath }, cwd: root });
 		const image = "![chart](</data/[7] chart.png>) [2]";
-		const response = lite.recordReport("q", {
+		const response = buildStructuredResultsResponse("s1", "q", {
 			answer: `- five members [1][7]\n- debuted with nine [8]\n${image}`,
 			results: [unit(1), unit(2)],
 			mapping: [1, 2].map((number) => ({
@@ -164,8 +155,6 @@ describe("answer citations resolve to results (#1788)", () => {
 	});
 });
 
-// The structured report path (`recordStructuredResultsSession`) still rejects
-// a report whose result numbers and mapping numbers are not one-to-one.
 describe("assertResultsMappingOneToOne duplicates", () => {
 	const entries = (...numbers: number[]) => numbers.map((number) => ({ number }));
 

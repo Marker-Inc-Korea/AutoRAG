@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { renderLlmsTxt, SITE } from "../../docs/.vitepress/llms.mts";
 import { canonicalUrl, seoHead } from "../../docs/.vitepress/seo.mts";
+import { EVIDENCE_ENTRY_TYPE } from "../../src/agent/evidence-ledger.ts";
 import { builtinDatasourceSkillNames } from "../../src/datasource/skills/factory.ts";
 import {
 	allPages,
@@ -215,7 +216,7 @@ describe("docs site: commands and tools match the code", () => {
 			for (const match of code.matchAll(/(?<![\w./@-])autorag\.[a-z_]+(?:\.[a-z_]+)?(?![\w@-])/g)) {
 				const name = match[0];
 				if (FILE_SUFFIX.test(name) && !registered.has(name)) continue;
-				// Dynamic per-datasource tools are named after the configured datasource, so only the prefix is fixed.
+				if (name === EVIDENCE_ENTRY_TYPE && page.file === "retrieval/evidence-and-citations.md") continue;
 				if (name.startsWith("autorag.search_datasource_")) continue;
 				seen++;
 				expect(registered, `docs/${page.file}: unknown MCP tool ${name}`).toContain(name);

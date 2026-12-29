@@ -52,9 +52,8 @@ describe("AutoRAGAgent bash-based tool surface", () => {
 		for (const name of ["read", "bash", "edit", "write", "grep", "find", "ls"]) {
 			expect(names.filter((entry) => entry === name)).toHaveLength(1);
 		}
-		for (const name of ["stat", "search_posix_documents"]) expect(names).not.toContain(name);
-		for (const name of ["check_memory", "semantic_search_local_docs", "search_all_documents"])
-			expect(names).toContain(name);
+		for (const name of ["stat", "search_posix_documents", "check_memory"]) expect(names).not.toContain(name);
+		for (const name of ["semantic_search_local_docs", "search_all_documents"]) expect(names).toContain(name);
 	});
 
 	it("a caller-provided bash tool is dropped while AutoRAG's own bash remains once", () => {
@@ -107,7 +106,6 @@ describe("AutoRAGAgent bash-based tool surface", () => {
 			tools: [
 				makeTool("bash"),
 				makeTool("read_file"),
-				makeTool("check_memory"),
 				makeTool("search_all_documents"),
 				makeTool("semantic_search_local_docs"),
 				makeTool("search_custom"),
@@ -115,12 +113,9 @@ describe("AutoRAGAgent bash-based tool surface", () => {
 		});
 		const names = toolNames(agent);
 		expect(new Set(names).size).toBe(names.length);
-		// non-reserved caller tool survives
 		expect(names).toContain("search_custom");
-		// read_file is now preserved alongside the reserved AutoRAG tools
 		expect(names).toContain("read_file");
-		// reserved names appear exactly once (AutoRAG-owned wins over any caller copy)
-		for (const reserved of ["bash", "check_memory", "search_all_documents", "semantic_search_local_docs"]) {
+		for (const reserved of ["bash", "search_all_documents", "semantic_search_local_docs"]) {
 			expect(names.filter((n) => n === reserved)).toHaveLength(1);
 		}
 	});

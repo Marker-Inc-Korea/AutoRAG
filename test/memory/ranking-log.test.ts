@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { JudgedEvidenceRecord } from "../../src/memory/judged-evidence.ts";
 import {
 	type RankingCandidate,
 	RankingLogStore,
@@ -46,24 +45,6 @@ function candidate(record: RankingRunRecord, source: string): RankingCandidate {
 	const found = record.candidates.find((entry) => entry.source === source);
 	if (found === undefined) throw new Error(`no candidate for ${source}`);
 	return found;
-}
-
-function judged(source: string, createdAt: number, question = "older question"): JudgedEvidenceRecord {
-	return {
-		id: `${createdAt}:${source}`,
-		sessionId: `s-${createdAt}`,
-		conversationId: "past",
-		question,
-		searchQuery: question,
-		method: "minsync",
-		source,
-		stableEvidenceId: `minsync:${createdAt}`,
-		resultNumber: 1,
-		title: source,
-		excerpt: "x",
-		probability: 0.9,
-		createdAt,
-	};
 }
 
 describe("RankingRunRecorder", () => {
@@ -208,39 +189,14 @@ describe("RankingRunRecorder", () => {
 		expect(candidate(record, "/docs/budget.md").labels).toEqual({ citedFinal: true, modelCited: true });
 	});
 
-	it("takes memory priors only from evidence judged before the run started (point-in-time)", () => {
+	it("records empty memory priors on new runs", () => {
 		const run = recorder();
 		run.exposed({
 			surface: "baseline",
 			query: QUESTION,
 			results: [hit("/docs/budget.md", "Mina Park approved.", 1)],
 		});
-		const record = run.finish({
-			finalCitationKeys: [],
-			finishedAt: 2_000,
-			priorEvidence: [
-				judged("/docs/budget.md", 10),
-				judged("/docs/budget.md", 20),
-				judged("/docs/other.md", 30),
-				// Judged by this very run, after it started: must not leak into its own features.
-				judged("/docs/budget.md", STARTED_AT + 500),
-			],
-			similarQuestions: [
-				{ question: "who signed off the budget?", score: 1, records: [judged("/docs/budget.md", 20)] },
-			],
-		});
-
-		expect(candidate(record, "/docs/budget.md").memory).toEqual({ priorSupport: 2, similarQuestionSupport: 1 });
-	});
-
-	it("leaves the similar-question prior missing, not zero, when memory context was never loaded", () => {
-		const run = recorder();
-		run.exposed({
-			surface: "baseline",
-			query: QUESTION,
-			results: [hit("/docs/budget.md", "Mina Park approved.", 1)],
-		});
-		const record = run.finish({ finalCitationKeys: [], finishedAt: 2_000, priorEvidence: [] });
+		const record = run.finish({ finalCitationKeys: [], finishedAt: 2_000 });
 
 		expect(candidate(record, "/docs/budget.md").memory).toEqual({ priorSupport: 0, similarQuestionSupport: null });
 	});

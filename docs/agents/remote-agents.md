@@ -65,7 +65,7 @@ Funnel, ngrok with a reserved domain) for a stable one. Index first
 | `--host HOST` | Bind interface (default `127.0.0.1`). A non-loopback host without `--public-url` is refused. |
 | `--port PORT` | Port (default `8765`; `--port 0` picks a free one). |
 | `--public-url URL` / `AUTORAG_MCP_PUBLIC_URL` | HTTPS origin agents reach you at. Enables OAuth and the Host/Origin allowlist for it. |
-| `--allow-write` | Also offer `autorag.refresh`, `autorag.report`, and `autorag.convert`. Default is **read-only**: a remote agent gets search and evidence only. |
+| `--allow-write` | Also offer `autorag.refresh` and `autorag.convert`. Default is **read-only**: a remote agent gets search and read-only tools only. |
 | `--no-agent` / `--agent` / `AUTORAG_MCP_AGENT=0` | Disable the model-backed librarian ask tool (`autorag.ask`, enabled by default for reload-free agent calls; `--agent` forces on; mutating modes stay blocked unless `--allow-write` is set). |
 | `--no-code` / `--code` / `AUTORAG_MCP_CODE=0` | Disable `autorag.code` (enabled by default; `--code` forces on). |
 | `--check URL` | Replay a cloud agent's connect sequence against `URL` (see below). |
@@ -209,9 +209,9 @@ Meta does not review custom connectors, so keep the server read-only.
 
 A read-only server exposes, among others, `autorag.search`,
 `autorag.search.files`, `autorag.status`, `autorag.datasources.list`,
-`autorag.datasources.get`, `autorag.evidence`, `autorag.duplicates`, and
-`autorag.convert.formats`. It does not expose `autorag.refresh`, `autorag.report`,
-or `autorag.convert` unless you start it with `--allow-write`.
+`autorag.datasources.get`, `autorag.duplicates`, and
+`autorag.convert.formats`. It does not expose `autorag.refresh` or
+`autorag.convert` unless you start it with `--allow-write`.
 
 ## Limits
 

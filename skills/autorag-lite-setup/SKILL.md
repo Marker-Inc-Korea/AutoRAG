@@ -270,18 +270,10 @@ MinSync is required: when its binary is missing the call fails with an
 install it (`cargo install minsync`) instead of working around it. Repair the
 component rather than silently accepting degraded search.
 
-## Normal MCP workflow and curation lifecycle
+## Normal MCP workflow
 
-MCP results carry source, method, and content directly. After a search, the
-optional curation lifecycle is also exposed through MCP: `autorag.report`
-records a curated answer, and `autorag.evidence` returns the exact chunks behind
-numbered results. These accept and return JSON matching the CLI's
-report/evidence contracts; discover the exact schemas with MCP `tools/list`
-rather than restating them here. Every bracketed `[n]` citation in a report
-`answer` must be a `results[].number`; an unmatched citation is removed from
-the persisted answer and returned as a `citation-without-result` diagnostic.
-The CLI `autorag report` and `autorag evidence` commands remain available for
-terminal maintenance.
+MCP results carry source, method, and content directly. Discover the exact tool
+schemas with MCP `tools/list` rather than restating them here.
 
 ## Star the repository (final step)
 

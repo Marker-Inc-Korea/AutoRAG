@@ -169,70 +169,6 @@ function expectRefundEvidence(results: readonly unknown[], docs: string): void {
 	expect(field(hit, "content")).toBe(REFUND_TEXT);
 }
 
-interface PersistedMemory {
-	readonly curatedResults: readonly { readonly sessionId: string; readonly number: number; readonly title: string }[];
-	readonly evidenceChunks: readonly { readonly stableEvidenceId: string; readonly source: string }[];
-}
-
-/** Read the persisted memory file the live runtime writes and reloads across a restart. */
-function readPersistedMemory(root: string): PersistedMemory {
-	return JSON.parse(readFileSync(join(root, "memory.json"), "utf8")) as PersistedMemory;
-}
-
-const REFUND_EXCERPT = "Refund exceptions require director approval before payout.";
-
-/** The `autorag report` payload an external curator submits for the fixture corpus. */
-function refundReport(source: string, content: string, method: string) {
-	return {
-		answer: "Refund exceptions need director approval before payout [1], confirmed by a second captured result [2].",
-		results: [
-			{
-				number: 1,
-				title: "Refund approval policy",
-				summary: "Director approval is mandatory before refund payout.",
-				evidence: [{ excerpt: REFUND_EXCERPT, lineNumber: 1 }],
-				confidence: 0.9,
-			},
-			{
-				number: 2,
-				title: "Refund policy secondary capture",
-				summary: "The same rule captured from a second chunk.",
-				evidence: [{ excerpt: REFUND_EXCERPT, lineNumber: 1 }],
-				confidence: 0.5,
-			},
-		],
-		mapping: [
-			{
-				number: 1,
-				source,
-				method,
-				content,
-				evidenceRefs: [{ method, source, excerpt: REFUND_EXCERPT, content, chunkIndex: 0, lineNumber: 1 }],
-			},
-			{
-				number: 2,
-				source,
-				method,
-				content,
-				evidenceRefs: [{ method, source, excerpt: REFUND_EXCERPT, content, chunkIndex: 1, lineNumber: 1 }],
-			},
-		],
-	};
-}
-
-/** Find the evidence view for a given result number in an `autorag.evidence` payload. */
-function evidenceResult(structured: unknown, number: number): unknown {
-	const match = resultsArray(structured).find((entry) => field(entry, "number") === number);
-	if (match === undefined) throw new Error(`MCP evidence payload had no result ${number}`);
-	return match;
-}
-
-function chunksOf(result: unknown): readonly unknown[] {
-	const chunks = field(result, "chunks");
-	if (!Array.isArray(chunks)) throw new Error("MCP evidence result had no chunks array");
-	return chunks;
-}
-
 describe("AutoRAG Lite MCP stdio", () => {
 	it("refreshes, searches exact fixture evidence, routes filename search to lightfind, and preserves results across a restart", async () => {
 		const { docs, config, binDir } = makeFixture();
@@ -324,146 +260,20 @@ describe("AutoRAG Lite MCP stdio", () => {
 		await second.close();
 	}, 120000);
 
-	it("persists exact curated report evidence across a restart", async () => {
-		const { root, docs, config, binDir } = makeFixture();
-		const first = await connect(config, binDir);
-
-		// The report is built from a real retrieved hit, so evidence must round-trip.
-		const refresh = await first.client.callTool({ name: "autorag.refresh", arguments: {} });
-		expect(refresh.isError).not.toBe(true);
-		const search = await first.client.callTool({
-			name: "autorag.search",
-			arguments: { query: "Who approves refund exceptions?", topK: 3 },
-		});
-		expect(search.isError).not.toBe(true);
-		const hits = resultsArray(search.structuredContent);
-		expectRefundEvidence(hits, docs);
-		const source = field(hits[0], "source");
-		const content = field(hits[0], "content");
-		const method = field(hits[0], "method");
-		expect(typeof source).toBe("string");
-		expect(typeof content).toBe("string");
-		expect(typeof method).toBe("string");
-		const report = refundReport(source as string, content as string, method as string);
-
-		const created = await first.client.callTool({
-			name: "autorag.report",
-			arguments: { query: "Who approves refund exceptions?", report },
-		});
-		expect(created.isError).not.toBe(true);
-		expectStructuredMatchesText(created);
-		expect(field(created.structuredContent, "ok")).toBe(true);
-		expect(field(created.structuredContent, "resultCount")).toBe(2);
-		const sessionId = field(created.structuredContent, "sessionId");
-		expect(typeof sessionId).toBe("string");
-
-		// Evidence must expose the exact source/content lineage the curator mapped.
-		const evidence = await first.client.callTool({ name: "autorag.evidence", arguments: { sessionId } });
-		expect(evidence.isError).not.toBe(true);
-		expectStructuredMatchesText(evidence);
-		expect(field(evidence.structuredContent, "sessionId")).toBe(sessionId);
-		expect(resultsArray(evidence.structuredContent)).toHaveLength(2);
-		const firstChunks = chunksOf(evidenceResult(evidence.structuredContent, 1));
-		expect(field(evidenceResult(evidence.structuredContent, 1), "title")).toBe("Refund approval policy");
-		expect(firstChunks).toHaveLength(1);
-		expect(field(firstChunks[0], "source")).toBe(source);
-		expect(field(firstChunks[0], "content")).toBe(content);
-		expect(field(firstChunks[0], "excerpt")).toBe(REFUND_EXCERPT);
-		expect(field(firstChunks[0], "method")).toBe(method);
-		expect(field(firstChunks[0], "chunkIndex")).toBe(0);
-		expect(field(firstChunks[0], "lineNumber")).toBe(1);
-		const stableEvidenceId = field(firstChunks[0], "stableEvidenceId");
-		expect(typeof stableEvidenceId).toBe("string");
-		const secondChunk = chunksOf(evidenceResult(evidence.structuredContent, 2))[0];
-		expect(field(secondChunk, "chunkIndex")).toBe(1);
-		expect(field(secondChunk, "stableEvidenceId")).not.toBe(stableEvidenceId);
-
-		// A per-result filter narrows the evidence view.
-		const filtered = await first.client.callTool({
-			name: "autorag.evidence",
-			arguments: { sessionId, resultNumber: 1 },
-		});
-		expect(filtered.isError).not.toBe(true);
-		expect(resultsArray(filtered.structuredContent)).toHaveLength(1);
-		expect(field(resultsArray(filtered.structuredContent)[0], "number")).toBe(1);
-
-		// The persisted memory file proves the report actually landed.
-		const persisted = readPersistedMemory(root);
-		expect(persisted.curatedResults).toHaveLength(2);
-		expect(persisted.evidenceChunks).toHaveLength(2);
-		const curatedCount = persisted.curatedResults.length;
-
-		// Malformed reports are rejected before persistence; the connection survives.
-		const malformed: unknown[] = [
-			{ ...report, results: report.results.slice(0, 1) }, // result numbers no longer one-to-one
-			{ ...report, mapping: [{ number: 1, source, method, evidenceRefs: [] }, report.mapping[1]] }, // no content
-			{ ...report, results: [{ ...report.results[0], confidence: 1.5 }, report.results[1]] }, // out of range
-		];
-		for (const bad of malformed) {
-			const rejected = await first.client.callTool({
-				name: "autorag.report",
-				arguments: { query: "malformed", report: bad },
-			});
-			expect(rejected.isError).toBe(true);
-			expect(hasFieldValue(rejected.structuredContent, "errorCode", "invalid-report")).toBe(true);
-			expect(field(rejected.structuredContent, "sessionId")).toBeUndefined();
-		}
-		expect(readPersistedMemory(root).curatedResults).toHaveLength(curatedCount);
-		const alive = await first.client.callTool({ name: "autorag.status", arguments: {} });
-		expect(alive.isError).not.toBe(true);
-
-		// An unknown session is a stable tool error, not a protocol error.
-		const unknownEvidence = await first.client.callTool({
-			name: "autorag.evidence",
-			arguments: { sessionId: "missing-session" },
-		});
-		expect(unknownEvidence.isError).toBe(true);
-		expect(hasFieldValue(unknownEvidence.structuredContent, "errorCode", "evidence-not-found")).toBe(true);
-
-		await first.close();
-
-		// A fresh process must reload the persisted evidence from disk.
-		const second = await connect(config, binDir);
-		const restartedEvidence = await second.client.callTool({ name: "autorag.evidence", arguments: { sessionId } });
-		expect(restartedEvidence.isError).not.toBe(true);
-		expectStructuredMatchesText(restartedEvidence);
-		expect(resultsArray(restartedEvidence.structuredContent)).toHaveLength(2);
-		const restartedChunk = chunksOf(evidenceResult(restartedEvidence.structuredContent, 1))[0];
-		expect(field(restartedChunk, "stableEvidenceId")).toBe(stableEvidenceId);
-		expect(field(restartedChunk, "source")).toBe(source);
-		expect(field(restartedChunk, "content")).toBe(content);
-
-		await second.close();
-	}, 180000);
-
-	it("omits refresh and report under the read-only env, keeps evidence, and rejects direct calls", async () => {
+	it("omits refresh under the read-only env and rejects direct calls", async () => {
 		const { config, binDir } = makeFixture();
 		const connection = await connect(config, binDir, { AUTORAG_MCP_READ_ONLY: "1" });
 		const names = (await connection.client.listTools()).tools.map((tool) => tool.name);
 		expect(names).toContain("autorag.status");
 		expect(names).toContain("autorag.search");
-		expect(names).toContain("autorag.evidence");
 		expect(names).not.toContain("autorag.refresh");
-		expect(names).not.toContain("autorag.report");
+		expect(names).not.toContain("autorag.convert");
 
 		const refreshError = await expectProtocolFailure(
 			connection.client.callTool({ name: "autorag.refresh", arguments: {} }),
 		);
 		expect(refreshError.message).toContain("autorag.refresh");
-		const reportError = await expectProtocolFailure(
-			connection.client.callTool({ name: "autorag.report", arguments: { query: "refund", report: {} } }),
-		);
-		expect(reportError.message).toContain("autorag.report");
 
-		// The retained evidence tool is live: an unknown session is a tool error, not a protocol error.
-		const unknownEvidence = await connection.client.callTool({
-			name: "autorag.evidence",
-			arguments: { sessionId: "missing-session" },
-		});
-		expect(unknownEvidence.isError).toBe(true);
-		expect(hasFieldValue(unknownEvidence.structuredContent, "errorCode", "evidence-not-found")).toBe(true);
-
-		// The read-only server still serves the tools it does expose.
 		const status = await connection.client.callTool({ name: "autorag.status", arguments: {} });
 		expect(status.isError).not.toBe(true);
 		expectStructuredMatchesText(status);
@@ -481,16 +291,6 @@ describe("AutoRAG Lite MCP stdio", () => {
 			connection.client.callTool({ name: "autorag.duplicates", arguments: {} }),
 		);
 		expect(error.message).toContain("autorag.duplicates");
-
-		// The new report/evidence lifecycle tools honor the same allowlist.
-		const reportError = await expectProtocolFailure(
-			connection.client.callTool({ name: "autorag.report", arguments: { query: "refund", report: {} } }),
-		);
-		expect(reportError.message).toContain("autorag.report");
-		const evidenceError = await expectProtocolFailure(
-			connection.client.callTool({ name: "autorag.evidence", arguments: { sessionId: "s" } }),
-		);
-		expect(evidenceError.message).toContain("autorag.evidence");
 
 		const status = await connection.client.callTool({ name: "autorag.status", arguments: {} });
 		expect(status.isError).not.toBe(true);

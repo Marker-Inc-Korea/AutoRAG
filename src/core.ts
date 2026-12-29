@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type {
 	AutoRAGAgentOptions,
 	AutoRAGRefreshOptions,
@@ -8,17 +7,10 @@ import type {
 	AutoRAGWatchRefreshOptions,
 } from "./agent/agent.ts";
 import { AutoRAGAgent } from "./agent/agent.ts";
-import type { AutoRAGResultsDetails } from "./agent/results.ts";
-import {
-	recordStructuredResultsSession as persistStructuredResultsSession,
-	type SearchDocumentsResponse,
-} from "./agent/search-documents.ts";
 import { buildAgentOptions, type CliConfig, type ResolveConfigInput, resolveConfig } from "./cli/config.ts";
 import type { ConvertAndRelateResult, FileeConvertRequest } from "./convert/index.ts";
 import type { DatasourcePreview, DatasourcePreviewOptions } from "./datasource/types.ts";
 import type { LightFindSearchRequest, LightFindSearchResult } from "./lightfind/index.ts";
-import type { MemorySchema } from "./memory/memory.ts";
-import { RetrievalMemory } from "./memory/memory.ts";
 import type { MinSyncSyncResult } from "./minsync/types.ts";
 import type { ParsedMirrorSyncResult } from "./mirror/sync.ts";
 import type { RetrievalEngine } from "./retrieval/engine.ts";
@@ -42,7 +34,6 @@ export class AutoRAGLite {
 	readonly config: CliConfig;
 	private readonly agent: AutoRAGAgent;
 	private readonly retrievalEngine: RetrievalEngine;
-	private readonly memory: RetrievalMemory;
 
 	constructor(config: CliConfig) {
 		this.config = config;
@@ -52,8 +43,6 @@ export class AutoRAGLite {
 		};
 		this.agent = new AutoRAGAgent(agentOptions);
 		this.retrievalEngine = this.agent.getRetrievalEngine();
-		this.memory = new RetrievalMemory({ storagePath: config.memoryPath });
-		this.memory.load();
 	}
 
 	refresh(force = false, options?: AutoRAGRefreshOptions): Promise<AutoRAGRefreshResult> {
@@ -142,22 +131,6 @@ export class AutoRAGLite {
 		window?: RetrievalWindowReport;
 	}> {
 		return this.retrievalEngine.retrieveByMethod(query, options);
-	}
-
-	recordStructuredResultsSession(
-		sessionId: string,
-		query: string,
-		details: AutoRAGResultsDetails,
-	): SearchDocumentsResponse {
-		return persistStructuredResultsSession(sessionId, query, details, this.memory);
-	}
-
-	recordReport(query: string, details: AutoRAGResultsDetails): SearchDocumentsResponse {
-		return this.recordStructuredResultsSession(randomUUID(), query, details);
-	}
-
-	getMemorySchema(): MemorySchema {
-		return structuredClone(this.memory.getSchema());
 	}
 
 	convertFiles(request: FileeConvertRequest, signal?: AbortSignal): Promise<ConvertAndRelateResult> {

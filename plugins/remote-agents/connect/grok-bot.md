@@ -17,8 +17,8 @@ Rules for this connection:
   note, skill or routine. Never ask me for a password, token or API key in this conversation, and do not store any
   credential I did not enter on the server's own page.
 - The server is read-only. After connecting, list the tools you can see. I expect `autorag.search`, `autorag.status`,
-  `autorag.search.files`, `autorag.datasources.list`, `autorag.datasources.get`, `autorag.evidence`,
-  `autorag.duplicates` and `autorag.convert.formats`. If you see `autorag.refresh`, `autorag.report` or
+  `autorag.search.files`, `autorag.datasources.list`, `autorag.datasources.get`,
+  `autorag.duplicates` and `autorag.convert.formats`. If you see `autorag.refresh` or
   `autorag.convert`, or anything differs from this, stop and report it to me instead of continuing.
 - Do not create or schedule any routine, skill or recurring task that calls AutoRAG without my approval of its exact
   wording. Only search when I ask a question.

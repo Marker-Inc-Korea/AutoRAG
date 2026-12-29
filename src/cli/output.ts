@@ -2,7 +2,6 @@ import type { AutoRAGRefreshResult, AutoRAGRefreshStatus } from "../agent/agent.
 import { DecisionModelUnavailableError } from "../agent/decision-model-error.ts";
 import type { EvidenceBoardSnapshot } from "../agent/evidence-board.ts";
 import type { SearchDocumentsResponse } from "../agent/search-documents.ts";
-import type { MemorySchema } from "../memory/memory.ts";
 import { describeLocation } from "../retrieval/chunk-location.ts";
 import type { HealthReportV1 } from "./commands/health.ts";
 import type { SearchHealthHint } from "./commands/search.ts";
@@ -317,26 +316,6 @@ export function renderEvidenceBoard(board: EvidenceBoardSnapshot, opts: RenderOp
 		.map((candidate) => `#${candidate.rank} ${candidate.title}`)
 		.join(" · ");
 	return `candidates (${board.totalScanned}): ${top}`;
-}
-
-function renderMemoryHuman(schema: MemorySchema, debug: boolean): string {
-	const lines: string[] = [];
-	lines.push("memory:");
-	lines.push(
-		`  counts: judgedEvidence=${schema.judgedEvidence.length} curatedResults=${schema.curatedResults.length} evidenceChunks=${schema.evidenceChunks.length} insights=${schema.insights.length}`,
-	);
-	if (debug) {
-		lines.push(`  pendingInsightEntries: ${schema.pendingInsightEntries.length}`);
-		lines.push(`  warnings: ${schema.warnings.length}`);
-	}
-	return lines.join("\n");
-}
-
-export function renderMemory(schema: MemorySchema, opts: RenderOptions): string {
-	if (opts.json) {
-		return JSON.stringify(schema, null, 2);
-	}
-	return renderMemoryHuman(schema, opts.debug ?? false);
 }
 
 function indexEnvelope(result: { action: "reset" | "rebuild"; removed: string[]; rebuilt?: AutoRAGRefreshResult }) {

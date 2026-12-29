@@ -202,20 +202,6 @@ session, including a resumed one), a source keeps the `number` it was first
 shown with and a new source gets the next unused number, so `results[].number`
 can skip numbers and need not start at 1 on a later turn.
 
-To inspect the exact persisted evidence behind numbered results, use:
-
-```bash
-autorag evidence <sessionId> --result 1 --json
-```
-
-The response includes the original source, retrieval method, stable evidence
-ID, raw excerpt/content, and any available `chunkIndex`, `lineNumber` and
-`lineEnd` (the chunk's line range in the parsed document), `pageStart` and
-`pageEnd` (its 1-based page range, only for PDF, HWP/HWPX and PPTX with real
-page boundaries), `section` (the article or heading it sits in), `retrievalResultId`, and metadata. Omit `--result` to inspect every result in
-the session. Prefer this command whenever the caller wants detailed chunk text
-rather than only the curated summary.
-
 - `--scope` narrows datasource retrieval to a requested sub-path (ordinary
   per-query filtering).
 - `--json` is required for programmatic consumption.
@@ -231,8 +217,7 @@ rather than only the curated summary.
   formats without pages (DOCX, text, spreadsheets), and chunks on a page kordoc
   left empty (a table continued across pages) carry no page. Existing indexes
   gain pages when the next refresh re-parses their paged documents.
-- `--debug` is required for `sessionId` and diagnostics in search output.
-- `autorag evidence` is the detailed source/chunk inspection path.
+- `--debug` is required for `sessionId`, per-result evidence, and diagnostics in search output.
 
 Do not bypass the librarian with ad hoc raw search when the user requested
 AutoRAG. The search loop can use MinSync lexical/vector/hybrid retrieval, native file-name search, datasource retrieval, and
@@ -284,7 +269,6 @@ autorag watch
 autorag refresh --force --json
 autorag index rebuild --yes --json
 autorag index reset --method parsed --yes --json
-autorag memory inspect --json
 autorag memory export-ltr --output ./ltr --json
 autorag tui
 autorag automate status --json

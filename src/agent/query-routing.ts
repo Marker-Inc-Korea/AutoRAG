@@ -173,41 +173,10 @@ export interface SelectDatasourcesOptions {
 	readonly web?: boolean;
 }
 
-export interface PastSearchHint {
-	readonly query: string;
-	readonly results: readonly { readonly title: string; readonly foundIn: readonly string[] }[];
-}
-
-function describeDatasources(
-	query: string,
-	datasources: readonly DatasourceCandidate[],
-	pastSearches: readonly PastSearchHint[],
-	webOffered: boolean,
-): string {
+function describeDatasources(query: string, datasources: readonly DatasourceCandidate[], webOffered: boolean): string {
 	const catalog = datasources
 		.map((datasource) => `- ${datasource.datasourceId} (${datasource.type}): ${datasource.description}`)
 		.join("\n");
-	const searched = new Set<string>(["local files", ...datasources.map((datasource) => datasource.datasourceId)]);
-	const shown = pastSearches.flatMap((past) => {
-		const results = past.results.flatMap((result) => {
-			const foundIn = result.foundIn.filter((place) => searched.has(place));
-			return foundIn.length === 0 ? [] : [{ title: result.title, foundIn }];
-		});
-		return results.length === 0 ? [] : [{ query: past.query, results }];
-	});
-	const history =
-		shown.length === 0
-			? ""
-			: `\n\nSimilar past questions, the results they returned, and where each result came from. A hint, ` +
-				`not a rule: the same question can need other datasources this time. A result titled as not ` +
-				`found / no result / negative means that datasource was searched and did NOT have the answer.\n${shown
-					.map(
-						(past) =>
-							`- ${JSON.stringify(past.query)}${past.results
-								.map((result) => `\n  - ${JSON.stringify(result.title)} [${result.foundIn.join(", ")}]`)
-								.join("")}`,
-					)
-					.join("\n")}`;
 	return (
 		`An assistant answers the user's question from their local files${
 			webOffered ? ", the public web," : ""
@@ -220,7 +189,7 @@ function describeDatasources(
 		`complete list: every datasource can also hold other topics, people, and conversations that are not ` +
 		`mentioned. Do not rule a datasource out only because its description does not mention the question's ` +
 		`topic; judge by what kind of content the datasource holds and what the question asks for.\n\n` +
-		`Registered datasources:\n${catalog}${history}\n\nUser question: ${query}`
+		`Registered datasources:\n${catalog}\n\nUser question: ${query}`
 	);
 }
 
@@ -245,7 +214,6 @@ export async function selectDatasources(
 	judge: JevJudge,
 	query: string,
 	datasources: readonly DatasourceCandidate[],
-	pastSearches: readonly PastSearchHint[] = [],
 	options: SelectDatasourcesOptions = {},
 ): Promise<DatasourceSelection> {
 	const webIdTaken = options.web === true && datasources.some((entry) => entry.datasourceId === WEB_DATASOURCE_ID);
@@ -258,7 +226,7 @@ export async function selectDatasources(
 	try {
 		verdicts = (
 			await judge(
-				describeDatasources(query, candidates, pastSearches, webOffered),
+				describeDatasources(query, candidates, webOffered),
 				candidates.map((candidate) =>
 					candidateQuestion(candidate, webOffered && candidate.datasourceId === WEB_DATASOURCE_ID),
 				),

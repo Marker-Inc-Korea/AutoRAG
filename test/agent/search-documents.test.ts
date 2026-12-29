@@ -7,7 +7,6 @@ import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AutoRAGAgent } from "../../src/agent/agent.ts";
 import { baselineJev } from "../helpers/baseline-jev.ts";
-import { storedEvidence } from "../helpers/stored-evidence.ts";
 
 let root: string;
 let registrations: FauxProviderRegistration[];
@@ -51,9 +50,7 @@ describe("AutoRAGAgent searchDocuments", () => {
 
 		expect(response.answer).toBe("grounded answer [1]");
 		expect(response.results).toHaveLength(1);
-		expect(storedEvidence(join(root, "memory.json"), response.sessionId, 1)[0]?.source).toBe(
-			join(root, "grounded-answer.txt"),
-		);
+		expect(response.results[0]?.source).toBe(join(root, "grounded-answer.txt"));
 	});
 
 	it("passes programmatic provider credentials to the model request", async () => {
@@ -149,7 +146,7 @@ describe("AutoRAGAgent searchDocuments", () => {
 			fauxAssistantMessage(
 				[
 					{ type: "text", text: "류동현 선임은 오픈소스 과제 담당자로 보입니다. 추가 자료를 확인하겠습니다." },
-					fauxToolCall("check_memory", { query: "류동현 선임" }),
+					fauxToolCall("search_all_documents", { query: "류동현 선임" }),
 				],
 				{ stopReason: "toolUse" },
 			),
@@ -180,7 +177,10 @@ describe("AutoRAGAgent searchDocuments", () => {
 			fauxAssistantMessage(
 				[
 					{ type: "text", text: "이 메모는 intent가 있으므로 진행 상황으로 보내지 않는다." },
-					fauxToolCall("check_memory", { i: "류동현 선임의 이전 기록을 확인하는 중.", query: "류동현 선임" }),
+					fauxToolCall("search_all_documents", {
+						i: "류동현 선임의 이전 기록을 확인하는 중.",
+						query: "류동현 선임",
+					}),
 				],
 				{ stopReason: "toolUse" },
 			),

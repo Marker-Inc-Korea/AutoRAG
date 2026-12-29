@@ -39,12 +39,7 @@ import {
 	type VersionFamilyLookup,
 	WorkspaceVersionFamilyCache,
 } from "../dupey/index.ts";
-import {
-	createEmbedderFromConfig,
-	type Embedder,
-	type ManagedEmbedder,
-	remoteEmbedderFromMinSync,
-} from "../embedding/index.ts";
+import { createEmbedderFromConfig, type ManagedEmbedder, remoteEmbedderFromMinSync } from "../embedding/index.ts";
 import {
 	type CloudFileProbe,
 	type CloudRoot,
@@ -80,10 +75,6 @@ import {
 import { applyLtrPatch, type LtrSettings, runAutoTrain } from "../ltr/manager.ts";
 import { createLtrScorer } from "../ltr/scorer.ts";
 import { trainLtrModel } from "../ltr/trainer.ts";
-import { createCheckMemoryTool } from "../memory/check-memory-tool.ts";
-import { loadMemoryContext, type MemoryContext, type MemoryContextOptions } from "../memory/context.ts";
-import { EVIDENCE_SUPPORT_THRESHOLD, type JudgedEvidenceRecord } from "../memory/judged-evidence.ts";
-import { RetrievalMemory } from "../memory/memory.ts";
 import { RankingLogStore, RankingRunRecorder, rankingLogPath } from "../memory/ranking-log.ts";
 import {
 	createSessionMemoryService,
@@ -93,7 +84,6 @@ import {
 	type SessionMemoryService,
 	type SessionMemorySyncOutcome,
 } from "../memory/session-memory.ts";
-import { memoryVectorStorePath } from "../memory/similar-queries.ts";
 import {
 	buildChannels,
 	createSendMessageTool,
@@ -229,14 +219,12 @@ import {
 	EvidenceBoardTracker,
 	type ReadingFocusUpdate,
 } from "./evidence-board.ts";
-import { type EvidenceJudgment, type EvidenceJudgmentUnit, judgeEvidence } from "./evidence-judgment.ts";
 import {
 	createLocalFileCitationGuard,
 	EvidenceLedger,
 	type LedgerEvidenceInput,
 	type LookupEvidenceOptions,
 } from "./evidence-ledger.ts";
-import { EvidenceOriginIndex } from "./evidence-origins.ts";
 import { createEvidencePersistence } from "./evidence-persistence.ts";
 import { probeExtraLocalHints } from "./extra-local-hint.ts";
 import {
@@ -307,7 +295,6 @@ import { createModelDecompositionCompleter, type DecompositionModel, decomposeQu
 import {
 	type DatasourceCandidate,
 	FALLBACK_QUERY_ROUTE,
-	type PastSearchHint,
 	type QueryRoute,
 	routeQuery,
 	selectDatasources,
@@ -334,9 +321,8 @@ import {
 import { type HostContext, resolveHostAppName } from "./runtime-surface.ts";
 import { createSearchAllDocumentsTool, SEARCH_ALL_DOCUMENTS_TOOL_NAME } from "./search-all-tool.ts";
 import {
+	buildStructuredResultsResponse,
 	createEmptySearchDocumentsResponse,
-	normalizeEntryEvidenceRefs,
-	recordStructuredResultsSession,
 	type SearchDocumentDiagnostic,
 	type SearchDocumentDiagnosticCode,
 	type SearchDocumentRetrievalTraceEntry,
@@ -414,27 +400,6 @@ function describeDecisionModel(status: DecisionModelStatus): string {
 	return [status.backend, status.model].filter((part) => part !== undefined).join(" / ");
 }
 
-/** Similar past questions shown to the Jev datasource check; enough for a pattern, small enough for one batch. */
-const SIMILAR_PAST_SEARCH_LIMIT = 5;
-/** Results listed per similar past question; the best-judged evidence carries its answer. */
-const SIMILAR_PAST_RESULT_LIMIT = 4;
-/** Evidence cited by one answer is truncated to this many characters when stored in memory. */
-const MEMORY_EXCERPT_CHARACTERS = 1_500;
-
-type MemoryEvidenceUnit = EvidenceJudgmentUnit & {
-	readonly chunkKey: string;
-	readonly record: Omit<JudgedEvidenceRecord, "probability" | "createdAt">;
-};
-
-interface PendingEvidenceJudgment {
-	readonly judgment: EvidenceJudgment;
-	readonly units: readonly MemoryEvidenceUnit[];
-}
-
-/**
- * Safety limits for the parsed-mirror refresh. Every field is optional; an
- * omitted field keeps the shipped default.
- */
 export interface AutoRAGRefreshLimits {
 	/**
 	 * Largest share (0–1) of indexed documents one refresh may delete because
@@ -924,17 +889,6 @@ export interface AutoRAGAgentOptions {
 	 * `refresh` brings it up (starting the daemon when none runs); a search only reads from it.
 	 */
 	embedder?: ManagedEmbedder;
-	/**
-	 * Embedder used to find similar past questions in memory (semantic half of
-	 * the hybrid search). Defaults to the shared {@link AutoRAGAgentOptions.embedder}; `false` keeps
-	 * memory search keyword-only.
-	 */
-	memoryEmbedder?: Embedder | false;
-	/**
-	 * Learning-to-rank training log beside the memory file (`<memoryPath>.ranking.db`): every finished search run's
-	 * candidate pool, serve-time per-channel ranks and scores, what the model was shown, and the outcome labels.
-	 * Local only; chunk text is never stored. Default on; `false` stops logging. See docs/retrieval/learning-to-rank.md.
-	 */
 	rankingLog?: boolean;
 	/**
 	 * Opt-in learning-to-rank reorder of the baseline: after the baseline reranker, a trained XGBoost model picks the
@@ -1157,7 +1111,6 @@ export class AutoRAGAgent {
 	private readonly providerApiKeys: Readonly<Record<string, string>> | undefined;
 	private readonly listeners = new Set<Parameters<Agent["subscribe"]>[0]>();
 	private activeSession: AutoRAGSearchSession | undefined;
-	private readonly memory: RetrievalMemory;
 	private readonly pastChatsMemory: SessionMemoryService | undefined;
 	private readonly runLogger: AutoRAGRunLogger;
 	private lastQuery: string | undefined;
@@ -1365,37 +1318,16 @@ export class AutoRAGAgent {
 	private unavailableSearchPaths: readonly string[];
 	private readonly permissionGateOptions: PermissionGateOptions;
 	private readonly runtimeState: () => Promise<RuntimeStateSnapshot>;
-	/** Embeds past questions for similar-question search; undefined keeps memory search keyword-only. */
 	private readonly embedder: ManagedEmbedder;
-	private readonly memoryEmbedder: Embedder | undefined;
-	private readonly memoryVectorPath: string;
-	/** Where finished runs are logged for learning to rank; undefined when `rankingLog: false`. */
 	private readonly rankingLogPath: string | undefined;
-	/** The learning-to-rank settings in effect; `manage_ltr` replaces them in place so the next search sees the change. */
 	private ltrSettings: LtrSettings;
 	private readonly ltrPersist: ((settings: LtrSettings) => void) | undefined;
 	private ltrTraining: Promise<unknown> | undefined;
 	private readonly memoryFilePath: string;
-	/** Collects the in-flight run's ranking candidates and labels; undefined between runs. */
 	private rankingRun: RankingRunRecorder | undefined;
-	/** Every retrieval result of the in-flight run with the query/method that surfaced it. */
-	private readonly evidenceOrigins = new EvidenceOriginIndex();
-	/** Search-tool queries by tool call id, read back when the call ends. */
 	private readonly searchToolQueries = new Map<string, string>();
-	/** The window each in-flight search tool call asked for, by tool-call id, so the trace can show it. */
 	private readonly searchToolWindows = new Map<string, { since?: string; until?: string }>();
-	/** Identifies this agent's conversation: everything judged in it is "current" memory. */
 	private readonly conversationId = randomUUID();
-	/** The memory context loaded for the in-flight run; cleared whenever a run starts. */
-	private memoryContextCache: { readonly query: string; readonly context: Promise<MemoryContext> } | undefined;
-	/**
-	 * Each run's `<memory_context>` message with the user message it sits in front of. The message is built once, on
-	 * the run's first model request, and every later request of the conversation replays it in the same place, so a
-	 * request always starts with the previous request's messages and a provider's prompt cache keeps covering them.
-	 */
-	private memoryMessages: MemoryMessageRecord[] = [];
-	/** Set when a run starts; the run's first model request takes it and decides where the run's memory message goes. */
-	private memoryRunStart = false;
 	private readonly discordRemote: boolean;
 	/** Whether the bound interactive session offers `ask_user`; the phase prompts name it only then. */
 	private askUserOffered = false;
@@ -1639,9 +1571,6 @@ export class AutoRAGAgent {
 			if (lightfindClient.isSupported()) this.lightfindClient = lightfindClient;
 		}
 
-		this.memory = new RetrievalMemory({ storagePath: memPath });
-		this.memory.load();
-		this.memoryVectorPath = memoryVectorStorePath(memPath);
 		this.rankingLogPath = options.rankingLog === false ? undefined : rankingLogPath(memPath);
 		this.memoryFilePath = memPath;
 		this.ltrSettings = {
@@ -1650,7 +1579,6 @@ export class AutoRAGAgent {
 			...(options.ltr?.autoTrain !== undefined ? { autoTrain: options.ltr.autoTrain } : {}),
 		};
 		this.ltrPersist = options.ltr?.persist;
-		// Every retrieval tool funnels its ranked list through the ledger, so this one hook sees what the model was shown.
 		this.evidenceLedger.observeResults((tool, query, results) =>
 			this.rankingRun?.tool({ surface: tool, query, results }),
 		);
@@ -1669,16 +1597,8 @@ export class AutoRAGAgent {
 						...(options.minSync?.installer === undefined ? {} : { installer: options.minSync.installer }),
 					}),
 			});
-		this.memoryEmbedder = options.memoryEmbedder === false ? undefined : (options.memoryEmbedder ?? this.embedder);
 		this.runLogger = new AutoRAGRunLogger(join(dirname(memPath), "logs", "runs.jsonl"));
 
-		const checkMemoryTool = createCheckMemoryTool(this.memory, () => this.memoryContextOptions());
-		// One tool per configured datasource connection, so a question that
-		// targets a single connection spawns only that connection's CLIs instead
-		// of fanning out to every datasource. Generated from the configured
-		// datasource skills, so every connection gets its own tool. These are
-		// the only datasource retrieval tools: cross-datasource fan-out lives in
-		// search_all_documents.
 		const singleDatasourceTools = createSingleDatasourceSearchTools(
 			this,
 			this.singleDatasourceToolSpecs(),
@@ -1979,7 +1899,6 @@ export class AutoRAGAgent {
 
 		const reservedNames = new Set<string>([
 			...ALL_PI_BUILTIN_TOOL_NAMES,
-			"check_memory",
 			INSPECT_RUNTIME_STATE_TOOL_NAME,
 			SEARCH_PAST_CHATS_TOOL_NAME,
 			READ_PAST_CHAT_TOOL_NAME,
@@ -2017,10 +1936,8 @@ export class AutoRAGAgent {
 		});
 		this.droppedCallerToolNames = [...new Set(droppedCallerToolNames)];
 
-		// pi owns the built-in tools; AutoRAG contributes caller and domain tools.
 		const orderedTools: AgentTool[] = [
 			...callerTools,
-			checkMemoryTool,
 			inspectRuntimeStateTool,
 			...(searchPastChatsTool !== undefined ? [searchPastChatsTool] : []),
 			...(readPastChatTool !== undefined ? [readPastChatTool] : []),
@@ -2075,7 +1992,7 @@ export class AutoRAGAgent {
 				tools: [...PI_BUILTIN_TOOL_NAMES.map((name) => ({ name })), ...tools],
 				messages: [],
 			},
-			transformContext: (messages) => this.withMemoryContext(messages),
+			transformContext: async (messages) => messages,
 		};
 
 		if (options.autoRefresh) {
@@ -2362,74 +2279,6 @@ export class AutoRAGAgent {
 		return { scans, familyCount, exactDuplicateCount };
 	}
 
-	/**
-	 * Reference memory for the current question: everything judged earlier in
-	 * this conversation, up to 25 similar past questions, and matching
-	 * long-term insights. Computed once per run (the datasource check and every
-	 * model turn share it) so the similar-question search and its embedder call
-	 * are not repeated and a fallback is reported once.
-	 */
-	private loadMemoryContextFor(query: string): Promise<MemoryContext> {
-		if (this.memoryContextCache?.query === query) return this.memoryContextCache.context;
-		const context = loadMemoryContext(this.memory, query, this.memoryContextOptions()).then((loaded) => {
-			if (loaded.fallbackReason !== undefined) {
-				this.routingDiagnostics.push({
-					code: "memory-search-fallback",
-					severity: "warning",
-					message: loaded.fallbackReason,
-					source: "memory",
-				});
-			}
-			return loaded;
-		});
-		this.memoryContextCache = { query, context };
-		return context;
-	}
-
-	private async withMemoryContext(messages: AgentMessage[]): Promise<AgentMessage[]> {
-		if (this.lastQuery === undefined) return messages;
-		if (this.memoryRunStart) {
-			const context = await this.loadMemoryContextFor(this.lastQuery);
-			// Requests that overlap each wait on the same load; the first to resume records the message.
-			if (this.memoryRunStart) {
-				this.memoryRunStart = false;
-				let anchor: number | undefined;
-				for (let index = messages.length - 1; index >= 0; index--) {
-					const message = messages[index];
-					if (message?.role === "user") {
-						anchor = message.timestamp;
-						break;
-					}
-				}
-				if (!context.empty && anchor !== undefined) {
-					this.memoryMessages.push({
-						anchor,
-						message: {
-							role: "user",
-							content: [{ type: "text", text: `<memory_context>\n${context.text}\n</memory_context>` }],
-							timestamp: Date.now(),
-						},
-					});
-				}
-			}
-		}
-		return withMemoryMessages(messages, this.memoryMessages);
-	}
-
-	/**
-	 * Where evidence came from, or undefined when this run may not see it.
-	 * Datasource chunks carry a virtual path rooted at the skill name
-	 * (`/kakao/default/...`), but the model sometimes maps a datasource hit to a
-	 * bare chunk id. The evidence method then still names the datasource
-	 * (`search_datasource_kakao_work`, `datasource:kakao`, `kakao-work-lexical`):
-	 * both sides collapse every non-alphanumeric to `_` exactly like generated
-	 * tool names, and a datasource id that appears as a whole token attributes
-	 * it; longer ids are checked first so `kakao-work` wins over `kakao`.
-	 * Indexed files are absolute paths under a search path; web evidence is a URL.
-	 * Memory is global (shared across workspaces and configs), so evidence from
-	 * an unconfigured datasource, and evidence with no recognizable origin, is
-	 * never attributed.
-	 */
 	private evidenceAttribution(
 		catalog: readonly DatasourceCatalogEntry[],
 	): (evidence: { readonly source: string; readonly method: string }) => string | undefined {
@@ -2439,17 +2288,13 @@ export class AutoRAGAgent {
 		);
 		const methodToken = (value: string): string => `_${value.toLowerCase().replace(/[^a-z0-9]+/gu, "_")}_`;
 		const idsLongestFirst = catalog.map((entry) => entry.datasourceId).sort((a, b) => b.length - a.length);
-		// Retrieval reports real paths (MinSync resolves symlinks; macOS /var is /private/var), so a root matches by its
-		// configured spelling and by its real path.
 		const localRoots = [
 			...new Set(
 				this.configuredSearchPaths.flatMap((configuredRoot) => {
 					let real = configuredRoot;
 					try {
 						real = realpathSync(configuredRoot);
-					} catch {
-						// A missing root keeps only its configured spelling.
-					}
+					} catch {}
 					return [configuredRoot, real].map((path) => path.replaceAll("\\", "/").replace(/\/+$/u, ""));
 				}),
 			),
@@ -2469,149 +2314,6 @@ export class AutoRAGAgent {
 		};
 	}
 
-	/** Options shared by the prompt injection and the `check_memory` tool; rebuilt on every call because datasource configuration follows live settings. */
-	private memoryContextOptions(): MemoryContextOptions {
-		const whereFound = this.evidenceAttribution(this.listDatasources());
-		const insightSources = new Set(this.listDatasources().map((entry) => entry.datasourceId));
-		return {
-			conversationId: this.conversationId,
-			isVisible: (record) => whereFound(record) !== undefined,
-			isInsightVisible: (insight) =>
-				insight.recommendedSources.every((source) => whereFound({ source, method: "" }) !== undefined) &&
-				insight.recommendedMethods.every(
-					(method) =>
-						!method.startsWith("search_datasource_") ||
-						[...insightSources].some((id) => method.includes(id.replace(/[^a-zA-Z0-9]+/gu, "_"))),
-				),
-			...(this.memoryEmbedder !== undefined ? { embedder: this.memoryEmbedder } : {}),
-			vectorStorePath: this.memoryVectorPath,
-		};
-	}
-
-	/** Remember which query and method surfaced each retrieval result, so cited evidence can be traced back. */
-	private rememberEvidenceOrigins(
-		query: string | undefined,
-		method: string,
-		results: readonly { readonly source?: string; readonly excerpt: string }[],
-	): void {
-		if (query === undefined) return;
-		for (const result of results) {
-			this.evidenceOrigins.add({ query, method, source: result.source ?? "", content: result.excerpt });
-		}
-	}
-
-	/**
-	 * After the final answer: map every cited evidence back to the search query
-	 * and method that found it, ask Jev (one batched call, evidence judged in
-	 * parallel) whether it really supports the answer sentence it backs, and
-	 * keep only what clears the threshold. A failed judgment stores nothing and
-	 * says why.
-	 */
-	private async recordJudgedEvidence(
-		sessionId: string,
-		question: string,
-		details: AutoRAGResultsDetails,
-		options?: { readonly deferSave?: boolean },
-	): Promise<SearchDocumentDiagnostic | undefined> {
-		const pending = await this.judgeEvidenceForMemory(sessionId, question, details);
-		return pending === undefined ? undefined : this.commitJudgedEvidence(pending, options);
-	}
-
-	private async judgeEvidenceForMemory(
-		sessionId: string,
-		question: string,
-		details: AutoRAGResultsDetails,
-	): Promise<PendingEvidenceJudgment | undefined> {
-		if (details.mapping.length === 0) return undefined;
-		const resultByNumber = new Map(details.results.map((result) => [result.number, result]));
-		const units: MemoryEvidenceUnit[] = [];
-		for (const entry of details.mapping) {
-			const result = resultByNumber.get(entry.number);
-			const refs = normalizeEntryEvidenceRefs(entry);
-			if (result === undefined || refs.length === 0) continue;
-			for (const ref of refs) {
-				const excerpt = (ref.excerpt ?? ref.content ?? "").slice(0, MEMORY_EXCERPT_CHARACTERS);
-				if (excerpt.length === 0) continue;
-				const origin = this.evidenceOrigins.resolve(ref);
-				const searchQuery = origin?.query ?? question;
-				const method = origin?.method ?? ref.method;
-				const id = `${entry.number}:${ref.stableEvidenceId}`;
-				units.push({
-					id,
-					chunkKey: citedChunkKey(ref),
-					resultNumber: entry.number,
-					title: result.title,
-					summary: result.summary,
-					searchQuery,
-					method,
-					excerpt,
-					record: {
-						id: `${sessionId}:${ref.stableEvidenceId}`,
-						sessionId,
-						conversationId: this.conversationId,
-						question,
-						searchQuery,
-						method,
-						source: ref.source,
-						stableEvidenceId: ref.stableEvidenceId,
-						resultNumber: entry.number,
-						title: result.title,
-						excerpt,
-					},
-				});
-			}
-		}
-		if (units.length === 0) return undefined;
-		const judgment = await judgeEvidence(this.jevJudge, { question, answer: details.answer, units });
-		return { judgment, units };
-	}
-
-	private commitJudgedEvidence(
-		pending: PendingEvidenceJudgment,
-		options?: { readonly deferSave?: boolean },
-	): SearchDocumentDiagnostic {
-		const { judgment, units } = pending;
-		if (judgment.fallbackReason !== undefined) this.rankingRun?.supported(undefined);
-		else {
-			const support = new Map<string, number>();
-			for (const unit of units) {
-				const probability = judgment.probabilities[unit.id];
-				if (probability !== undefined)
-					support.set(unit.chunkKey, Math.max(support.get(unit.chunkKey) ?? 0, probability));
-			}
-			this.rankingRun?.supported(support);
-		}
-		const diagnostic: SearchDocumentDiagnostic =
-			judgment.fallbackReason !== undefined
-				? {
-						code: "evidence-judgment-fallback",
-						severity: "warning",
-						message: `Jev evidence judgment was unavailable; nothing was added to memory. ${judgment.fallbackReason}`,
-						source: "memory",
-					}
-				: {
-						code: "evidence-judged",
-						severity: "info",
-						message: `Jev judged ${Object.keys(judgment.probabilities).length} of ${units.length} cited evidence; ${judgment.kept.length} supported the question (p >= ${EVIDENCE_SUPPORT_THRESHOLD}) and were added to memory.`,
-						source: "memory",
-					};
-		if (judgment.kept.length === 0) return diagnostic;
-		const now = Date.now();
-		const keptIds = new Set(judgment.kept);
-		this.memory.recordJudgedEvidence(
-			units
-				.filter((unit) => keptIds.has(unit.id))
-				.map((unit) => ({ ...unit.record, probability: judgment.probabilities[unit.id] ?? 0, createdAt: now })),
-		);
-		if (options?.deferSave !== true) this.memory.save();
-		return diagnostic;
-	}
-
-	/**
-	 * Start a background retrain when the settings ask for one and the log has grown enough. Fire and forget: the
-	 * answer never waits on it, one runs at a time per process (and one per memory directory, through the claim lock),
-	 * and a failure is dropped here because every attempt is recorded where `autorag ltr status` shows it.
-	 */
 	private maybeAutoTrainLtr(): void {
 		if (this.ltrSettings.autoTrain?.enabled !== true || this.ltrTraining !== undefined) return;
 		this.ltrTraining = runAutoTrain({ memoryPath: this.memoryFilePath, settings: this.ltrSettings })
@@ -2621,26 +2323,16 @@ export class AutoRAGAgent {
 			});
 	}
 
-	/**
-	 * Freeze the run's ranking candidates and labels and append them to the learning-to-rank log. Features are taken
-	 * as they are now, at serve time: the memory prior counts only evidence judged before the run started, and the
-	 * similar-question prior is the one this run's memory context actually found (missing when it was never loaded,
-	 * so logging never triggers an extra embedding call). A failed write is reported and never fails the search.
-	 */
 	private async persistRankingRun(details: AutoRAGResultsDetails): Promise<SearchDocumentDiagnostic | undefined> {
 		const run = this.rankingRun;
 		const path = this.rankingLogPath;
 		this.rankingRun = undefined;
 		if (run === undefined || path === undefined) return undefined;
-		const cachedContext = this.memoryContextCache?.query === this.lastQuery ? this.memoryContextCache : undefined;
-		const similarQuestions = cachedContext === undefined ? undefined : (await cachedContext.context).related;
 		const record = run.finish({
 			finalCitationKeys: details.mapping.flatMap((entry) =>
 				(entry.evidenceRefs.length > 0 ? entry.evidenceRefs : [entry]).map((ref) => citedChunkKey(ref)),
 			),
 			finishedAt: Date.now(),
-			priorEvidence: this.memory.getJudgedEvidence(),
-			...(similarQuestions !== undefined ? { similarQuestions } : {}),
 			origin: this.evidenceAttribution(this.listDatasources()),
 		});
 		if (record.candidates.length === 0) return undefined;
@@ -2722,8 +2414,7 @@ export class AutoRAGAgent {
 			providerApiKeys: resolved.providerApiKeys,
 			getSystemPrompt: () => systemPrompt,
 			customTools: this.steerableTools(),
-			// The model sees each steer framed as a correction of the running search.
-			contextTransform: (messages) => this.withMemoryContext(this.withFramedSteers(messages)),
+			contextTransform: async (messages) => this.withFramedSteers(messages),
 			extensionFactories: [
 				this.permissionGate,
 				this.parsedMirrorTools,
@@ -2877,11 +2568,6 @@ export class AutoRAGAgent {
 					typeof details?.resultCount === "number" ? details.resultCount : (details?.results?.length ?? 0),
 				results: details?.results ?? [],
 			});
-			this.rememberEvidenceOrigins(
-				calledQuery ?? this.lastQuery,
-				details?.method ?? event.toolName,
-				details?.results ?? [],
-			);
 			const discovered: RetrievalResult[] = [];
 			for (const [index, entry] of (details?.results ?? []).entries()) {
 				if (entry.source === undefined || entry.source.trim().length === 0) continue;
@@ -3122,17 +2808,11 @@ export class AutoRAGAgent {
 						...(askUser ? { toolNames: [...this.baseSystemPromptConfig.toolNames, ASK_USER_TOOL_NAME] } : {}),
 					}),
 				),
-			// The model sees each steer framed as a correction of the running search;
-			// the transcript, pi's queue display, and Esc/dequeue restores keep the user's words.
 			contextTransform: async (messages) => {
-				const remembered = await this.withMemoryContext(
-					this.withFramedSteers(
-						messages.filter(
-							(message) => !(message.role === "custom" && message.customType === RERANK_FAILED_TYPE),
-						),
-					),
+				const framed = this.withFramedSteers(
+					messages.filter((message) => !(message.role === "custom" && message.customType === RERANK_FAILED_TYPE)),
 				);
-				return ui === undefined ? remembered : terminalContext(remembered);
+				return ui === undefined ? framed : terminalContext(framed);
 			},
 			customTools:
 				writeApprovals === undefined
@@ -3669,15 +3349,9 @@ export class AutoRAGAgent {
 			this.citationNumbers.reset();
 			this.conversationQueries.reset();
 		}
-		// "Already shown" is per run: an earlier run's tool output may have been compacted away.
 		this.evidenceLedger.beginRun();
-		if (!conversational) this.evidenceOrigins.clear();
 		this.searchToolQueries.clear();
 		this.searchToolWindows.clear();
-		this.memoryContextCache = undefined;
-		this.memoryRunStart = true;
-		// A run that owns no transcript is its own conversation, so earlier runs' memory messages have nothing to sit in.
-		if (this.boundPiRuntime === undefined) this.memoryMessages = [];
 		this.routingDiagnostics = [];
 		this.lastQuery = trimmedQuery;
 		// A run that owns no TUI session is its own conversation. In the TUI the log is the session's and is fed
@@ -4088,32 +3762,12 @@ export class AutoRAGAgent {
 				return response;
 			}
 			const componentDiagnostics = this.collectComponentDiagnostics();
-			const recorded = recordStructuredResultsSession(
-				sessionId,
-				trimmedQuery,
-				captured,
-				this.memory,
-				componentDiagnostics,
-				{ isolateMemory: isolatedRun, deferSave: !isolatedRun },
-			);
-			let memoryDiagnostic: SearchDocumentDiagnostic | undefined;
-			if (!isolatedRun) {
-				try {
-					memoryDiagnostic = await this.recordJudgedEvidence(sessionId, trimmedQuery, captured, {
-						deferSave: true,
-					});
-				} finally {
-					this.memory.save();
-				}
-			}
+			const recorded = buildStructuredResultsResponse(sessionId, trimmedQuery, captured, componentDiagnostics);
 			const rankingDiagnostic = isolatedRun ? undefined : await this.persistRankingRun(captured);
-			const extraDiagnostics = [memoryDiagnostic, rankingDiagnostic].filter(
-				(diagnostic): diagnostic is SearchDocumentDiagnostic => diagnostic !== undefined,
-			);
 			const withDiagnostics: SearchDocumentsResponse =
-				extraDiagnostics.length === 0
+				rankingDiagnostic === undefined
 					? recorded
-					: { ...recorded, diagnostics: [...(recorded.diagnostics ?? []), ...extraDiagnostics] };
+					: { ...recorded, diagnostics: [...(recorded.diagnostics ?? []), rankingDiagnostic] };
 			const response: SearchDocumentsResponse =
 				boardSummary !== undefined && boardSummary.length > 0
 					? { ...withDiagnostics, boardSummary }
@@ -4168,7 +3822,6 @@ export class AutoRAGAgent {
 			this.activeEvidenceBoard = undefined;
 			this.activeProgressivePrefetch = undefined;
 			this.activeRun = false;
-			this.memoryContextCache = undefined;
 		}
 	}
 
@@ -4707,39 +4360,10 @@ export class AutoRAGAgent {
 			type,
 			description,
 		}));
-		// Web tools off means the web is not a candidate at all: no question, no
-		// web-attributed past hints, no web search.
 		const webEnabled = this.webSearchOptions !== undefined;
 		if (candidates.length === 0 && !webEnabled) return { choice: none, diagnostics: [] };
-		const whereFound = this.evidenceAttribution(catalog);
-		// A past result is shown only when its evidence is attributed to
-		// something this run searches (a configured datasource, a configured
-		// search path, or the web): its title is model-written text about that
-		// evidence and leaves the machine. The memory context the run already
-		// loaded is reused, so similar questions are searched once.
-		const context = await this.loadMemoryContextFor(query);
-		const pastSearches: PastSearchHint[] = [];
-		for (const past of context.related) {
-			const results: { title: string; foundIn: string[] }[] = [];
-			for (const record of past.records) {
-				const place = whereFound(record);
-				if (place === undefined) continue;
-				const existing = results.find((result) => result.title === record.title);
-				if (existing === undefined) results.push({ title: record.title, foundIn: [place] });
-				else if (!existing.foundIn.includes(place)) existing.foundIn.push(place);
-			}
-			if (results.length === 0) continue;
-			pastSearches.push({ query: past.question, results: results.slice(0, SIMILAR_PAST_RESULT_LIMIT) });
-			if (pastSearches.length === SIMILAR_PAST_SEARCH_LIMIT) break;
-		}
 		const diagnostics: SearchDocumentDiagnostic[] = [];
-		const selection = await selectDatasources(
-			this.jevJudge,
-			query,
-			candidates,
-			pastSearches,
-			webEnabled ? { web: true } : {},
-		);
+		const selection = await selectDatasources(this.jevJudge, query, candidates, webEnabled ? { web: true } : {});
 		if (selection.fallbackReason !== undefined) {
 			diagnostics.push({
 				code: "datasource-selection-fallback",
@@ -4846,15 +4470,6 @@ export class AutoRAGAgent {
 				});
 			}
 			if (task.results.length === 0) return;
-			for (const result of task.results) {
-				const method = typeof result.metadata.method === "string" ? result.metadata.method : task.fallback;
-				this.evidenceOrigins.add({
-					query: task.searchQuery,
-					method,
-					source: result.source,
-					content: result.content,
-				});
-			}
 			this.rankingRun?.retrieved({ surface: task.surface, query: task.searchQuery, results: task.results });
 			boardTracker?.addRetrievalResults(task.surface, task.results, true);
 			if (progressiveQueue !== undefined) {
@@ -4991,23 +4606,6 @@ export class AutoRAGAgent {
 			if (searchQuery === undefined) continue;
 			const perDatasource = perQueryDatasourceBuckets[index] ?? [];
 			const webHits = perQueryWebBuckets[index] ?? [];
-			const labelled = [
-				...vector.map((result) => ({ result, fallback: SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME })),
-				...perDatasource.flatMap((results, datasourceIndex) =>
-					results.map((result) => ({
-						result,
-						fallback: singleDatasourceToolName(datasources[datasourceIndex] ?? ""),
-					})),
-				),
-				...webHits.map((result) => ({
-					result,
-					fallback: WEB_SEARCH_TOOL_NAME,
-				})),
-			];
-			for (const { result, fallback } of labelled) {
-				const method = typeof result.metadata.method === "string" ? result.metadata.method : fallback;
-				this.evidenceOrigins.add({ query: searchQuery, method, source: result.source, content: result.content });
-			}
 			this.rankingRun?.retrieved({ surface: "minsync", query: searchQuery, results: vector });
 			for (const [datasourceIndex, results] of perDatasource.entries()) {
 				this.rankingRun?.retrieved({
@@ -6807,36 +6405,6 @@ function sourceLocation(ref: AutoRAGEvidenceRef): SourceLocation {
 	};
 }
 
-/** One run's `<memory_context>` message and the timestamp of the user message it was first placed in front of. */
-interface MemoryMessageRecord {
-	readonly anchor: number;
-	readonly message: AgentMessage;
-}
-
-/**
- * Puts each recorded memory message back in front of the user message it was first placed before. A record whose user
- * message is no longer in the transcript (compacted away, another branch) is skipped.
- */
-function withMemoryMessages(messages: AgentMessage[], records: readonly MemoryMessageRecord[]): AgentMessage[] {
-	if (records.length === 0) return messages;
-	const pending = new Map(records.map((record) => [record.anchor, record.message]));
-	const out: AgentMessage[] = [];
-	let inserted = false;
-	for (const message of messages) {
-		if (message.role === "user") {
-			const memory = pending.get(message.timestamp);
-			if (memory !== undefined) {
-				pending.delete(message.timestamp);
-				out.push(memory);
-				inserted = true;
-			}
-		}
-		out.push(message);
-	}
-	return inserted ? out : messages;
-}
-
-/** Restates the run's steers for a verification phase that starts after them. */
 function formatSteerContext(steers: readonly string[]): string {
 	if (steers.length === 0) return "";
 	return (

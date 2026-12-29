@@ -1,7 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CITATION_RELEVANCE_FLOOR } from "../agent/citation-relevance.ts";
-import { EVIDENCE_SUPPORT_THRESHOLD } from "./judged-evidence.ts";
 import {
 	RANKING_LOG_SCHEMA_VERSION,
 	type RankingCandidate,
@@ -9,6 +8,8 @@ import {
 	type RankingObservation,
 	type RankingRunRecord,
 } from "./ranking-log.ts";
+
+const HISTORICAL_SUPPORT_THRESHOLD = 0.7;
 
 const LOCAL_CHANNELS = ["dense", "sparse", "bm25", "hybrid"] as const;
 type LocalChannel = (typeof LOCAL_CHANNELS)[number];
@@ -107,14 +108,14 @@ export interface BuildLtrDatasetOptions {
 }
 
 const LABEL_DESCRIPTIONS = {
-	"3": `cited by the final answer and Jev P(supports) >= ${EVIDENCE_SUPPORT_THRESHOLD} (stored in retrieval memory)`,
+	"3": `cited by the final answer and historical support >= ${HISTORICAL_SUPPORT_THRESHOLD}`,
 	"2": "cited by the final answer",
 	"1": `cited only by a draft answer and not found unrelated (Jev P(relevant) >= ${CITATION_RELEVANCE_FLOOR} or unjudged)`,
 	"0": "retrieved but not cited, or cited and found unrelated",
 } as const;
 
 export function ltrLabel(labels: RankingLabels): number {
-	if (labels.citedFinal) return labels.support !== undefined && labels.support >= EVIDENCE_SUPPORT_THRESHOLD ? 3 : 2;
+	if (labels.citedFinal) return labels.support !== undefined && labels.support >= HISTORICAL_SUPPORT_THRESHOLD ? 3 : 2;
 	if (labels.modelCited && (labels.relevance === undefined || labels.relevance >= CITATION_RELEVANCE_FLOOR)) return 1;
 	return 0;
 }

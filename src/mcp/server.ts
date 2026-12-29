@@ -12,8 +12,6 @@ import {
 	routeOverrideForMode,
 } from "../agent/route-mode.ts";
 import type { SearchDocumentsResponse } from "../agent/search-documents.ts";
-import { evidenceFor } from "../cli/commands/evidence.ts";
-import { validateReport } from "../cli/commands/report.ts";
 import { refreshOk } from "../cli/output.ts";
 import { readPackageVersion } from "../cli/version.ts";
 import type { ConvertAndRelateResult } from "../convert/index.ts";
@@ -233,14 +231,6 @@ const refreshInput = z
 	.strict();
 
 const datasourceGetInput = z.strictObject({ datasourceId: z.string().trim().min(1) });
-const reportInput = z.strictObject({
-	query: z.string().trim().min(1),
-	report: z.unknown(),
-});
-const evidenceInput = z.strictObject({
-	sessionId: z.string().trim().min(1),
-	resultNumber: z.number().int().positive().optional(),
-});
 
 const convertInput = z.strictObject({
 	inputs: z.array(z.string().trim().min(1)).min(1).max(500),
@@ -972,63 +962,6 @@ export function createAutoRAGMcpServer(lite: AutoRAGLite, options: AutoRAGMcpSer
 				} catch (error) {
 					return toolError("convert-failed", error instanceof Error ? error.message : String(error));
 				}
-			},
-		);
-	}
-
-	if (!readOnly && isToolEnabled("autorag.report", options)) {
-		server.registerTool(
-			"autorag.report",
-			{
-				title: "Persist AutoRAG Curated Report",
-				description:
-					"Persist an externally curated Lite search report with opaque source mappings for later evidence inspection.",
-				inputSchema: reportInput,
-				outputSchema: objectOutput,
-				annotations: { readOnlyHint: false, idempotentHint: false, destructiveHint: false, openWorldHint: false },
-			},
-			async ({ query, report }) => {
-				let details: ReturnType<typeof validateReport>;
-				try {
-					details = validateReport(report);
-				} catch (error) {
-					return toolError("invalid-report", error instanceof Error ? error.message : String(error));
-				}
-				try {
-					const response = lite.recordReport(query, details);
-					return jsonResult({
-						ok: true,
-						sessionId: response.sessionId,
-						query: response.query,
-						answer: response.answer,
-						resultCount: response.results.length,
-						results: response.results,
-						...(response.diagnostics !== undefined && response.diagnostics.length > 0
-							? { diagnostics: response.diagnostics }
-							: {}),
-					});
-				} catch (error) {
-					return toolError("report-failed", error instanceof Error ? error.message : String(error));
-				}
-			},
-		);
-	}
-
-	if (isToolEnabled("autorag.evidence", options)) {
-		server.registerTool(
-			"autorag.evidence",
-			{
-				title: "Inspect AutoRAG Evidence",
-				description: "Return persisted opaque sources and evidence chunks for a curated Lite report session.",
-				inputSchema: evidenceInput,
-				outputSchema: objectOutput,
-				annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-			},
-			async ({ sessionId, resultNumber }) => {
-				const evidence = evidenceFor(lite.getMemorySchema(), sessionId, resultNumber);
-				return evidence.results.length === 0
-					? toolError("evidence-not-found", `No evidence found for session ${sessionId}.`, { sessionId })
-					: jsonResult({ ok: true, ...evidence });
 			},
 		);
 	}

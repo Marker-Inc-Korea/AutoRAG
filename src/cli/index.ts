@@ -113,7 +113,6 @@ const COMMANDS = [
 	"refresh",
 	"status",
 	"search",
-	"evidence",
 	"memory",
 	"ltr",
 	"htmem",
@@ -151,8 +150,6 @@ Commands:
   watch                Watch configured roots (or --once for cron/poll tick)
   status               Show corpus freshness and index health
   search <query>       Search and curate documents (requires a configured model)
-  evidence <session>   Show persisted source/chunk evidence (--result N)
-  memory inspect       Inspect the retrieval memory snapshot
   memory export-ltr    Export the learning-to-rank log as LightGBM files (--output)
   ltr status|list|train  Learning-to-rank: train a ranking model from the search log
   ltr enable|disable|use Serve a trained model after the reranker (opt-in); auto-train on|off
@@ -167,7 +164,6 @@ Commands:
   lite retrieve <query>
                        Retrieve documents without model curation
                        (--top-k N  --scope SCOPE  --since ISO  --until ISO  --json  --debug)
-  lite report <query>   Persist a structured report (--input FILE)
   duplicates [DIR]     Scan exact/near duplicate document families; never deletes files
   attachments [status|download]
                        Show or fill the Discord attachments folder (--connection NAME)
@@ -286,10 +282,6 @@ async function dispatch(command: CommandName, ctx: CommandContext): Promise<numb
 		case "search": {
 			const { runSearch } = await import("./commands/search.ts");
 			return runSearch(ctx);
-		}
-		case "evidence": {
-			const { runEvidence } = await import("./commands/evidence.ts");
-			return runEvidence(ctx);
 		}
 		case "memory": {
 			const { runMemory } = await import("./commands/memory.ts");

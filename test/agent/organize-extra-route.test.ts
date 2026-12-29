@@ -11,16 +11,14 @@ import {
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
-import { type JevBackend, MockBackend } from "jev-use";
+import { MockBackend } from "jev-use";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AutoRAGAgent, type AutoRAGAgentOptions } from "../../src/agent/agent.ts";
-import { EVIDENCE_QUESTION_ID_PREFIX } from "../../src/agent/evidence-judgment.ts";
 import { packagedSkillLocation } from "../../src/agent/packaged-skill.ts";
 import { DECOMPOSE_QUESTION_ID, QUERY_ROUTE_QUESTION_ID, type QueryRoute } from "../../src/agent/query-routing.ts";
 import { SEARCH_ALL_DOCUMENTS_TOOL_NAME } from "../../src/agent/search-all-tool.ts";
 import type { SearchDocumentsStreamEvent } from "../../src/agent/search-documents.ts";
 import { SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME } from "../../src/agent/search-minsync-tool.ts";
-import { RetrievalMemory } from "../../src/memory/memory.ts";
 import type { RetrievalOptions, RetrievalResult } from "../../src/retrieval/types.ts";
 
 let root: string;
@@ -78,29 +76,6 @@ function citingStep(answer: (ids: readonly string[]) => string): FauxResponseSte
 				: [],
 		);
 		return fauxAssistantMessage(answer(ids), { stopReason: "stop" });
-	};
-}
-
-/** The routing backend plus every evidence-judgment question Jev answered. */
-function recordingEvidenceJudgment(route: QueryRoute): { backend: JevBackend; evidenceQuestionIds: string[] } {
-	const routing = jevRouting(route);
-	const evidenceQuestionIds: string[] = [];
-	return {
-		evidenceQuestionIds,
-		backend: {
-			name: "recording",
-			async judge(request) {
-				const evidence = request.questions.filter((question) =>
-					question.id.startsWith(EVIDENCE_QUESTION_ID_PREFIX),
-				);
-				if (evidence.length === 0) return routing.judge(request);
-				evidenceQuestionIds.push(...evidence.map((question) => question.id));
-				return {
-					...(await routing.judge({ ...request, questions: [] })),
-					answers: evidence.map(() => ({ answer: 0.9 })),
-				};
-			},
-		},
 	};
 }
 
@@ -323,21 +298,16 @@ describe("no Jev route changes the active tool set", () => {
 });
 
 describe("Jev organize branch memory", () => {
-	it("never judges or stores the turn's report as retrieval evidence", async () => {
-		const { backend, evidenceQuestionIds } = recordingEvidenceJudgment("organize");
+	it("never emits legacy memory diagnostics or creates memory.json", async () => {
 		const kept = join(docs, "a.txt");
 		writeFileSync(kept, "alpha");
 		const model = fauxModel(report(`Moved [file:${kept}].`));
-		const agent = agentWith({ model, jev: { backend } });
+		const agent = agentWith({ model, jev: { backend: jevRouting("organize") } });
 
 		const response = await agent.searchDocuments("rename a.txt to b.txt");
 
-		expect(evidenceQuestionIds).toEqual([]);
 		expect(response.diagnostics?.some((diagnostic) => diagnostic.source === "memory")).toBe(false);
-		const memory = new RetrievalMemory({ storagePath: join(root, "memory.json") });
-		memory.load();
-		expect(memory.getJudgedEvidence()).toEqual([]);
-		expect(memory.getSchema().curatedResults).toEqual([]);
+		expect(existsSync(join(root, "memory.json"))).toBe(false);
 	});
 });
 
@@ -353,7 +323,6 @@ describe("Jev extra branch prompt, tools, and memory", () => {
 		const localSeen: Seen = { prompts: [], toolNames: [] };
 		const local = agentWith({
 			model: fauxModel(capture(report("The policy is in refund.md."), localSeen)),
-			// No decomposition, so the fast phase is this run's first model call.
 			jev: { backend: jevRouting("local", 0.1) },
 		});
 		await local.searchDocuments("where is the refund policy?");
@@ -362,15 +331,14 @@ describe("Jev extra branch prompt, tools, and memory", () => {
 		expect(extraSeen.toolNames[0]?.slice().sort()).toEqual(localSeen.toolNames[0]?.slice().sort());
 	});
 
-	it("returns real tool results when the extra turn searches, and its cited evidence becomes results and memory", async () => {
-		const { backend, evidenceQuestionIds } = recordingEvidenceJudgment("extra");
+	it("returns real tool results when the extra turn searches without creating memory.json", async () => {
 		const model = fauxModel(
 			fauxAssistantMessage([fauxToolCall(SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME, { query: "refund policy" })], {
 				stopReason: "toolUse",
 			}),
 			citingStep((ids) => `Refunds need director approval [${ids[0]}].`),
 		);
-		const agent = agentWith({ model, jev: { backend } });
+		const agent = agentWith({ model, jev: { backend: jevRouting("extra") } });
 		const minSync = recordingMinSync([
 			{
 				id: "c1",
@@ -384,27 +352,20 @@ describe("Jev extra branch prompt, tools, and memory", () => {
 
 		const response = await agent.searchDocuments("who approves refund exceptions?");
 
-		// The tool really ran: the query reached retrieval and the model could cite its evidence.
 		expect(minSync.queries).toEqual(["refund policy"]);
 		expect(response.answer).toBe("Refunds need director approval [1].");
 		expect(response.results.map((result) => [result.number, result.title])).toEqual([[1, "refund.md"]]);
-		// Cited retrieved evidence feeds retrieval memory exactly like a local run.
-		expect(evidenceQuestionIds.length).toBeGreaterThan(0);
-		const memory = new RetrievalMemory({ storagePath: join(root, "memory.json") });
-		memory.load();
-		expect(memory.getJudgedEvidence()).toHaveLength(1);
-		expect(memory.getSchema().curatedResults).toHaveLength(1);
+		expect(existsSync(join(root, "memory.json"))).toBe(false);
 	});
 
 	it("stays isolated when the extra answer cites no retrieved evidence", async () => {
-		const { backend, evidenceQuestionIds } = recordingEvidenceJudgment("extra");
 		const model = fauxModel(
 			fauxAssistantMessage([fauxToolCall(SEARCH_MINSYNC_DOCUMENTS_TOOL_NAME, { query: "refund policy" })], {
 				stopReason: "toolUse",
 			}),
 			report("- Committed the change."),
 		);
-		const agent = agentWith({ model, jev: { backend } });
+		const agent = agentWith({ model, jev: { backend: jevRouting("extra") } });
 		const minSync = recordingMinSync([
 			{
 				id: "c1",
@@ -420,11 +381,7 @@ describe("Jev extra branch prompt, tools, and memory", () => {
 
 		expect(response.answer).toBe("- Committed the change.");
 		expect(response.results).toEqual([]);
-		expect(evidenceQuestionIds).toEqual([]);
 		expect(response.diagnostics?.some((diagnostic) => diagnostic.source === "memory")).toBe(false);
-		const memory = new RetrievalMemory({ storagePath: join(root, "memory.json") });
-		memory.load();
-		expect(memory.getJudgedEvidence()).toEqual([]);
-		expect(memory.getSchema().curatedResults).toEqual([]);
+		expect(existsSync(join(root, "memory.json"))).toBe(false);
 	});
 });

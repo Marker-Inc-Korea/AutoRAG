@@ -55,11 +55,7 @@ A final reconciliation (`stripUnresolvedCitations`) enforces the response invari
 
 Alongside the numbered results, the harness produces a `mapping`: one entry per result number with the `source`, `method`, raw `content`, and the full `evidenceRefs` (method, source, excerpt/content, chunk metadata, measured location). `results` and `mapping` are one-to-one on positive numbers.
 
-A `reportSchema` ([src/agent/results.ts](https://github.com/Marker-Inc-Korea/AutoRAG/blob/main/src/agent/results.ts)) is the persisted/typed shape and the input contract for external curation, where an agent curated the evidence and no harness ledger exists. It requires a one-to-one `results`/`mapping`, result and evidence `confidence` in `[0, 1]`, and fills a default `evidenceRefs` entry from each mapping entry's `source`/`method`/`content` when none is given. The librarian itself never produces this shape from the model: it writes a plain answer and the harness derives the results.
-
-- **`autorag lite report <query> [--input FILE]`** persists a structured report submitted by an external curator (reads the file, or stdin when `--input` is omitted). MCP exposes it as `autorag.report`.
-- **`autorag evidence <sessionId> [--result N]`** shows the persisted source/chunk evidence attached to one search session (a `searchDocuments` run). It reads the curated results and evidence chunks from the retrieval memory file (`~/.autorag/memory.json` by default), filters to the session, and prints each result's chunks with `source`, `method`, `evidenceId`, `chunkIndex`, `lineNumber`/`lineEnd`, `pageStart`/`pageEnd`, `section`, `excerpt`, and `content`. `--result N` narrows to one result number; the command exits 2 when no evidence is found and 1 on error.
-- MCP also exposes `autorag.evidence` for the same evidence, keyed by session.
+A `reportSchema` ([src/agent/results.ts](https://github.com/Marker-Inc-Korea/AutoRAG/blob/main/src/agent/results.ts)) describes the structured `results`/`mapping` shape with one-to-one positive result numbers and confidence values in `[0, 1]`. The librarian itself never produces this shape from the model: it writes a plain answer and the harness derives the results.
 
 ## How locations are measured
 

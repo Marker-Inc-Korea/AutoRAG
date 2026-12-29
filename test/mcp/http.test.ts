@@ -179,8 +179,7 @@ describe("autorag-mcp over HTTP: transport and bearer auth", () => {
 		const server = await start();
 		const client = await connect(server);
 		const names = (await client.listTools()).tools.map((tool) => tool.name);
-		for (const writer of ["autorag.refresh", "autorag.report", "autorag.convert"])
-			expect(names).not.toContain(writer);
+		for (const writer of ["autorag.refresh", "autorag.convert"]) expect(names).not.toContain(writer);
 	});
 
 	it("offers the write tools only when the operator opts in", async () => {
@@ -188,7 +187,7 @@ describe("autorag-mcp over HTTP: transport and bearer auth", () => {
 		const client = await connect(server);
 		const names = (await client.listTools()).tools.map((tool) => tool.name);
 		expect(names).toContain("autorag.refresh");
-		expect(names).toContain("autorag.report");
+		expect(names).toContain("autorag.convert");
 	});
 
 	it("honors the tool allowlist", async () => {

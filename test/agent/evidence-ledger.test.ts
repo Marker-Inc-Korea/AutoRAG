@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EvidenceLedger, highestOrdinal, parseLedgerEntries } from "../../src/agent/evidence-ledger.ts";
-import { normalizeSessionEvidenceRef } from "../../src/memory/memory.ts";
 import type { RetrievalResult } from "../../src/retrieval/types.ts";
 
 let root: string;
@@ -235,10 +234,9 @@ describe("EvidenceLedger", () => {
 		const [sameRef] = again.lookup(sameId, allowLocal);
 
 		expect(ref).toBeDefined();
-		expect(normalizeSessionEvidenceRef(ref as never).stableEvidenceId).toBe(
-			normalizeSessionEvidenceRef(sameRef as never).stableEvidenceId,
-		);
+		expect(ref?.source).toBe(sameRef?.source);
 		expect(ref?.content).toBe("the exact chunk text");
+		expect(ref?.content).toBe(sameRef?.content);
 	});
 
 	it("caps stored content so one huge chunk cannot bloat the run", () => {

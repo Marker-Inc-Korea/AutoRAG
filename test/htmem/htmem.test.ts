@@ -339,33 +339,7 @@ describe("htmem training data export and CLI command", () => {
 		expect(results[0]?.metadata?.chunkId).toBe("financebench/AMD_2022_10K.pdf");
 	});
 
-	it("exports memory.json judgedEvidence alongside ranking.db and falls back cleanly in backed vector method", async () => {
-		writeFileSync(
-			memoryPath,
-			JSON.stringify({
-				judgedEvidence: [
-					{
-						question: "NIPA grant budget?",
-						source: "/docs/nipa_budget.md",
-						excerpt: "Total NIPA grant budget is 300M KRW.",
-						createdAt: 1000,
-					},
-				],
-			}),
-			"utf8",
-		);
-		const outDir = join(root, "mem-export");
-		const exported = exportHtMemTrainingData({
-			memoryPath,
-			workspacePath,
-			outputDir: outDir,
-			validFraction: 0,
-		});
-		expect(exported.manifest.trainCount).toBe(1);
-		const row = JSON.parse(readFileSync(exported.trainPath, "utf8").trim());
-		expect(row.query).toBe("NIPA grant budget?");
-		expect(row.positive_evidence[0].source).toBe("/docs/nipa_budget.md");
-
+	it("falls back cleanly in backed vector method", async () => {
 		const fallbackCalls: string[] = [];
 		const fallback: RetrievalMethod = {
 			describe: () => ({
