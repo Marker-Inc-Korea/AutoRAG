@@ -90,3 +90,10 @@ jobs:
                   # complete staged tree.
                   files: |
                       release-assets/**
+
+    mcp-registry:
+        needs: [publish]
+        uses: ./.github/workflows/mcp-registry.yml
+        permissions:
+            contents: read
+            id-token: write

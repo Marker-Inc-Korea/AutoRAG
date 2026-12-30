@@ -2,15 +2,13 @@ name: Publish to MCP Registry
 
 on:
   workflow_dispatch:
-  release:
-    types: [published]
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
   publish:
-    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.release.tag_name, 'legacy-')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -29,6 +27,16 @@ jobs:
 
       - name: Validate server.json
         run: mcp-publisher validate
+
+      - name: Wait for the npm package
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          url=$(jq -r '.packages[] | select(.registryType == "npm") | "https://registry.npmjs.org/\(.identifier)/\(.version)"' server.json)
+          until curl -fsS -o /dev/null "$url"; do
+            echo "Waiting for $url"
+            sleep 15
+          done
 
       - name: Authenticate with GitHub OIDC
         run: mcp-publisher login github-oidc
