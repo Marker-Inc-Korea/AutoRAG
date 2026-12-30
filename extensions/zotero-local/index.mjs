@@ -10,7 +10,7 @@ import {
 	statSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 
 const MAX_OUTPUT_BYTES = 15 * 1024 * 1024;
 const SNAPSHOT_ATTEMPTS = 8;
@@ -314,6 +314,7 @@ function readLibrary(db, config) {
 	}
 
 	return {
+		storageDir: join(resolveDataDir(config), "storage"),
 		libraries,
 		items,
 		fields,
@@ -394,18 +395,22 @@ function toDocument(library, row, path, body) {
 	const { hierarchy } = library.libraries.get(row.libraryID);
 	const segments = [...hierarchy, "items", ...path];
 	const publishedAt = parseEpoch(row.dateModified);
+	const docId = segments.join("-");
 	return {
-		docId: segments.join("-"),
+		docId,
 		hierarchy: segments,
 		...body,
+		metadata: { ...body.metadata, docId },
 		...(publishedAt !== undefined ? { publishedAt } : {}),
 	};
 }
 
 function attachmentLabel(library, attachment) {
 	const { row, fileName, title } = describeItem(library, attachment.itemID);
-	const stored = String(attachment.path ?? "").startsWith("storage:");
-	const location = stored ? `storage/${row.key}/${fileName}` : fileName || title;
+	const path = String(attachment.path ?? "");
+	const stored = path.startsWith("storage:") ? join(library.storageDir, row.key, fileName) : undefined;
+	const linked = win32.isAbsolute(path) ? path : undefined;
+	const location = stored ?? linked ?? (fileName || title);
 	if (attachment.contentType !== PDF_CONTENT_TYPE) return location;
 	return `${location} (zotero://open-pdf/${library.libraries.get(row.libraryID).uri}/items/${row.key})`;
 }
@@ -513,6 +518,7 @@ function annotationDocument(library, itemID) {
 			...baseMetadata(library, source, "annotation"),
 			annotationType: type,
 			...(page !== undefined ? { page } : {}),
+			...(/^\d+$/u.test(page ?? "") ? { pageStart: Number(page), pageEnd: Number(page) } : {}),
 			...(annotation.color ? { color: String(annotation.color) } : {}),
 			url: `zotero://open-pdf/${library.libraries.get(own.row.libraryID).uri}/items/${attachment.key}?${query}`,
 		},

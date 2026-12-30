@@ -254,7 +254,9 @@ describe("zotero-local extension", () => {
 			doi: "10.0000/fictional",
 			url: "zotero://select/library/items/PAPER001",
 		});
-		expect(paper.content).toContain("storage/PDF00001/paper.pdf (zotero://open-pdf/library/items/PDF00001)");
+		expect(paper.content).toContain(
+			`${join(zoteroDir, "storage", "PDF00001", "paper.pdf")} (zotero://open-pdf/library/items/PDF00001)`,
+		);
 		expect(paper.content).not.toContain("TRASHED");
 		expect(documents.get("BOOK0001")!.metadata).toMatchObject({
 			creators: ["Ada Example"],
@@ -262,7 +264,7 @@ describe("zotero-local extension", () => {
 			year: "2019",
 		});
 		expect(documents.get("ORPHAN01")!.title).toBe("orphan.pdf");
-		expect(documents.get("ORPHAN01")!.content).toContain("storage/ORPHAN01/orphan.pdf");
+		expect(documents.get("ORPHAN01")!.content).toContain(join(zoteroDir, "storage", "ORPHAN01", "orphan.pdf"));
 
 		const note = documents.get("NOTE0001")!;
 		expect(note.hierarchy).toEqual(["library", "items", "PAPER001", "notes", "NOTE0001"]);
@@ -278,13 +280,34 @@ describe("zotero-local extension", () => {
 			kind: "annotation",
 			annotationType: "highlight",
 			page: "57",
+			pageStart: 57,
+			pageEnd: 57,
 			tags: ["evidence", "to-read"],
 			url: "zotero://open-pdf/library/items/PDF00001?page=5&annotation=HIGH0001",
 		});
 		expect(documents.get("UNDER001")!.metadata).toMatchObject({ annotationType: "underline", page: "5" });
 		expect(documents.get("EPUB0001")!.metadata.page).toBeUndefined();
+		expect(documents.get("EPUB0001")!.metadata.pageStart).toBeUndefined();
+		expect(highlight.metadata.docId).toBe(highlight.docId);
 		expect(documents.get("HIGH0002")!.hierarchy).toEqual(["library", "items", "ORPHAN01", "annotations", "HIGH0002"]);
 		expect(JSON.stringify([...documents.values()])).not.toContain("Private Person");
+	});
+
+	it("lists linked files by their full path on every platform", () => {
+		const zoteroDir = makeTempDir("zotero-data-");
+		const db = createDatabase(zoteroDir);
+		seedLibrary(db);
+		const linked = ["/papers/linked.pdf", "C:\\Papers\\linked.pdf", "\\\\server\\share\\linked.pdf"];
+		const insert = db.prepare("INSERT INTO itemAttachments VALUES (?, 2, 'application/pdf', ?)");
+		for (const [index, path] of [...linked, "attachments:sub/relative.pdf"].entries()) {
+			addItem(db, 40 + index, `LINKED0${index}`, 3);
+			insert.run(40 + index, path);
+		}
+		closeDatabase(db);
+
+		const { content } = fetchDocuments({ zoteroDir }).get("BOOK0001")!;
+		const paths = [...content.matchAll(/^File: (.+) \(zotero:/gmu)].map((match) => match[1]);
+		expect(paths).toEqual([...linked, "relative.pdf"]);
 	});
 
 	it("honors the note, annotation, and group switches", () => {
