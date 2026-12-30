@@ -280,17 +280,56 @@ describe("zotero-local extension", () => {
 			kind: "annotation",
 			annotationType: "highlight",
 			page: "57",
-			pageStart: 57,
-			pageEnd: 57,
 			tags: ["evidence", "to-read"],
 			url: "zotero://open-pdf/library/items/PDF00001?page=5&annotation=HIGH0001",
 		});
-		expect(documents.get("UNDER001")!.metadata).toMatchObject({ annotationType: "underline", page: "5" });
+		expect(highlight.metadata.pageStart).toBeUndefined();
+		expect(documents.get("UNDER001")!.metadata).toMatchObject({
+			annotationType: "underline",
+			page: "5",
+			pageStart: 5,
+			pageEnd: 5,
+		});
 		expect(documents.get("EPUB0001")!.metadata.page).toBeUndefined();
 		expect(documents.get("EPUB0001")!.metadata.pageStart).toBeUndefined();
 		expect(highlight.metadata.docId).toBe(highlight.docId);
 		expect(documents.get("HIGH0002")!.hierarchy).toEqual(["library", "items", "ORPHAN01", "annotations", "HIGH0002"]);
 		expect(JSON.stringify([...documents.values()])).not.toContain("Private Person");
+	});
+
+	it("keeps an attachment with its own note connected to its paper", () => {
+		const zoteroDir = makeTempDir("zotero-data-");
+		const db = createDatabase(zoteroDir);
+		seedLibrary(db);
+		db.exec(`
+			INSERT INTO itemNotes VALUES (3, NULL, '<p>figure two is wrong</p>', ''), (10, NULL, '<p>find the source</p>', ''), (22, NULL, '<p>TRASHED</p>', '');
+			INSERT INTO items VALUES (50, 3, '2026-01-02 03:04:05', 1, 'EMPTY001');
+			INSERT INTO itemAttachments VALUES (50, NULL, 'application/pdf', 'storage:empty.pdf');
+			INSERT INTO itemNotes VALUES (50, NULL, '', '');
+		`);
+		closeDatabase(db);
+
+		const summarize = (config: Record<string, unknown>) =>
+			new Map(
+				(runExtension("fetch", { zoteroDir, ...config }).response.documents ?? []).map((document) => [
+					document.docId,
+					document.metadata,
+				]),
+			);
+		const all = summarize({});
+		expect(all.get("library-items-PAPER001-notes-PDF00001")).toMatchObject({
+			kind: "note",
+			itemTitle: "검색 증강 생성에서 재순위화의 효과",
+			collections: ["학위논문 / 관련 연구"],
+			tags: ["to-read"],
+		});
+		expect(all.get("library-items-ORPHAN01-notes-ORPHAN01")).toMatchObject({ kind: "note" });
+		expect(all.has("library-items-PDF00001")).toBe(false);
+		expect([...all.keys()].filter((docId) => docId.includes("TRASH"))).toEqual([]);
+		for (const documents of [all, summarize({ includeNotes: false })]) {
+			expect(documents.get("library-items-ORPHAN01")).toMatchObject({ kind: "item" });
+			expect(documents.get("library-items-EMPTY001")).toMatchObject({ kind: "item" });
+		}
 	});
 
 	it("lists linked files by their full path on every platform", () => {
@@ -307,7 +346,7 @@ describe("zotero-local extension", () => {
 
 		const { content } = fetchDocuments({ zoteroDir }).get("BOOK0001")!;
 		const paths = [...content.matchAll(/^File: (.+) \(zotero:/gmu)].map((match) => match[1]);
-		expect(paths).toEqual([...linked, "relative.pdf"]);
+		expect(paths).toEqual([...linked, "sub/relative.pdf"]);
 	});
 
 	it("honors the note, annotation, and group switches", () => {

@@ -410,7 +410,8 @@ function attachmentLabel(library, attachment) {
 	const path = String(attachment.path ?? "");
 	const stored = path.startsWith("storage:") ? join(library.storageDir, row.key, fileName) : undefined;
 	const linked = win32.isAbsolute(path) ? path : undefined;
-	const location = stored ?? linked ?? (fileName || title);
+	const relative = path.startsWith("attachments:") ? path.slice("attachments:".length) : undefined;
+	const location = stored ?? linked ?? relative ?? (fileName || title);
 	if (attachment.contentType !== PDF_CONTENT_TYPE) return location;
 	return `${location} (zotero://open-pdf/${library.libraries.get(row.libraryID).uri}/items/${row.key})`;
 }
@@ -460,9 +461,13 @@ function noteDocument(library, itemID) {
 	const text = htmlToText(library.notes.get(itemID).note);
 	if (text.length === 0) return null;
 	const own = describeItem(library, itemID);
-	const parentID = library.notes.get(itemID).parentItemID ?? undefined;
+	const attachment = library.attachments.get(itemID);
+	const parentID =
+		attachment === undefined
+			? (library.notes.get(itemID).parentItemID ?? undefined)
+			: (attachment.parentItemID ?? itemID);
 	const source = inheritFrom(library, parentID, own);
-	const title = parentID === undefined ? own.title : `${source.title} — ${own.title}`;
+	const title = parentID === undefined || parentID === itemID ? own.title : `${source.title} — ${own.title}`;
 	const lines = [
 		`# ${title}`,
 		...labelled("Collections", source.collections),
@@ -518,7 +523,7 @@ function annotationDocument(library, itemID) {
 			...baseMetadata(library, source, "annotation"),
 			annotationType: type,
 			...(page !== undefined ? { page } : {}),
-			...(/^\d+$/u.test(page ?? "") ? { pageStart: Number(page), pageEnd: Number(page) } : {}),
+			...(page !== undefined && page === pageNumber ? { pageStart: pageIndex + 1, pageEnd: pageIndex + 1 } : {}),
 			...(annotation.color ? { color: String(annotation.color) } : {}),
 			url: `zotero://open-pdf/${library.libraries.get(own.row.libraryID).uri}/items/${attachment.key}?${query}`,
 		},
@@ -530,9 +535,12 @@ function buildDocuments(library, config) {
 	for (const itemID of library.items.keys()) {
 		if (library.annotations.has(itemID)) {
 			if (config.includeAnnotations !== false) documents.push(annotationDocument(library, itemID));
-		} else if (library.notes.has(itemID)) {
-			if (config.includeNotes !== false) documents.push(noteDocument(library, itemID));
-		} else if ((library.attachments.get(itemID)?.parentItemID ?? null) === null) {
+			continue;
+		}
+		const attachment = library.attachments.get(itemID);
+		const hasNote = library.notes.has(itemID);
+		if (hasNote && config.includeNotes !== false) documents.push(noteDocument(library, itemID));
+		if (attachment === undefined ? !hasNote : attachment.parentItemID === null) {
 			documents.push(itemDocument(library, itemID));
 		}
 	}
