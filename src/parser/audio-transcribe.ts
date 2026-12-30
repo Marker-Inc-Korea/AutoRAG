@@ -74,6 +74,7 @@ export const AUDIO_TRANSCRIPTION_PROVIDERS: Readonly<Record<string, AudioTranscr
 		id: "dazzi",
 		defaultBaseUrl: "https://api.dazziapp.com/v1",
 		models: [
+			{ provider: "dazzi", id: DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID, label: "Dazzi Default" },
 			{ provider: "dazzi", id: "google/stt-v2-standard", label: "Google STT V2 Standard" },
 			{ provider: "dazzi", id: "qwen/qwen3-asr-1.7b", label: "Qwen3 ASR 1.7B" },
 		],
@@ -592,7 +593,7 @@ export async function transcribeMediaFile(
 		throw new Error(`Media duration ${Math.round(durationSec)}s exceeds maxDurationSec (${maxDurationSec}s)`);
 	}
 	const vadOptions: AudioVadOptions | undefined =
-		modelId === GOOGLE_STT_MODEL_ID
+		modelId === GOOGLE_STT_MODEL_ID || modelId === DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID
 			? {
 					...options.vad,
 					maxChunkSec: Math.min(

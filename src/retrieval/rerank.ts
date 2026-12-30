@@ -26,7 +26,7 @@ const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const DEFAULT_RERANK_MODEL = "voyageai/rerank-3-lite";
 export const DEFAULT_RERANK_PROVIDER = "openrouter";
 export const DEFAULT_RERANK_API_KEY_ENV = "OPENROUTER_API_KEY";
-export const DEFAULT_DAZZI_RERANK_MODEL = "qwen/qwen3-reranker-8b";
+export const DEFAULT_DAZZI_RERANK_MODEL = "default";
 export const DEFAULT_RERANK_TIMEOUT_MS = 60_000;
 export const DEFAULT_RERANK_TOP_N = 25;
 /**

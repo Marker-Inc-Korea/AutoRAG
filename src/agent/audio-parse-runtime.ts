@@ -137,16 +137,17 @@ export function resolveAudioParserOptions(params: {
 		sendZdr,
 	});
 
-	const vad: AudioVadOptions | undefined =
-		model === GOOGLE_STT_MODEL_ID
-			? {
-					...cfg.vad,
-					maxChunkSec: Math.min(
-						cfg.vad?.maxChunkSec ?? DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC,
-						DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC,
-					),
-				}
-			: cfg.vad;
+	const needsGoogleSttChunkCap =
+		model === GOOGLE_STT_MODEL_ID || (provider === "dazzi" && model === DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID);
+	const vad: AudioVadOptions | undefined = needsGoogleSttChunkCap
+		? {
+				...cfg.vad,
+				maxChunkSec: Math.min(
+					cfg.vad?.maxChunkSec ?? DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC,
+					DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC,
+				),
+			}
+		: cfg.vad;
 
 	return {
 		transcriber,

@@ -126,11 +126,11 @@ describe("HTTP audio transcriber", () => {
 });
 
 describe("audioParse config normalization", () => {
-	it("defaults model to google/stt-v2-standard, VAD on, and includeVideo on", () => {
+	it("defaults model to default, VAD on, and includeVideo on", () => {
 		expect(normalizeAudioParseConfig(false)).toBe(false);
 		expect(normalizeAudioParseConfig({})).toEqual({
 			enabled: true,
-			model: "google/stt-v2-standard",
+			model: "default",
 			includeVideo: true,
 			vad: { enabled: true },
 		});
@@ -141,13 +141,20 @@ describe("audioParse config normalization", () => {
 		expect(() => normalizeAudioParseConfig("yes")).toThrow(/audioParse/);
 	});
 
-	it("caps VAD maxChunkSec to 55s for google/stt-v2-standard to stay under Google's 60s synchronous limit", () => {
-		const defaultGoogle = resolveAudioParserOptions({
+	it("caps VAD maxChunkSec to 55s for dazzi default and google/stt-v2-standard to stay under Google's 60s synchronous limit", () => {
+		const defaultDazzi = resolveAudioParserOptions({
 			audioParse: { provider: "dazzi", apiKeyEnv: "DAZZI_KEY" },
 			env: { DAZZI_KEY: "dz_test" },
 		});
-		expect(defaultGoogle?.model).toBe("google/stt-v2-standard");
-		expect(defaultGoogle?.vad?.maxChunkSec).toBe(DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC);
+		expect(defaultDazzi?.model).toBe("default");
+		expect(defaultDazzi?.vad?.maxChunkSec).toBe(DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC);
+
+		const explicitGoogle = resolveAudioParserOptions({
+			audioParse: { provider: "dazzi", model: "google/stt-v2-standard", apiKeyEnv: "DAZZI_KEY" },
+			env: { DAZZI_KEY: "dz_test" },
+		});
+		expect(explicitGoogle?.model).toBe("google/stt-v2-standard");
+		expect(explicitGoogle?.vad?.maxChunkSec).toBe(DEFAULT_GOOGLE_STT_MAX_CHUNK_SEC);
 
 		const oversizedGoogle = resolveAudioParserOptions({
 			audioParse: { provider: "dazzi", apiKeyEnv: "DAZZI_KEY", vad: { maxChunkSec: 180 } },
@@ -164,6 +171,7 @@ describe("audioParse config normalization", () => {
 
 	it("recognizes multi-provider audio models via curated specs and shared discovery rules", () => {
 		expect(audioTranscriptionModelsFor("dazzi").map((m) => m.id)).toEqual([
+			"default",
 			"google/stt-v2-standard",
 			"qwen/qwen3-asr-1.7b",
 		]);
