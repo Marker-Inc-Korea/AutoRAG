@@ -33,7 +33,7 @@ A token without scopes also works, but it can do everything your account can do,
 | Months Back | 6 | Only issues updated in this period; `0` means no limit |
 | Only My Issues | on | Issues you are assigned to, reported, or watch |
 | Include Restricted Issues and Comments | on | See below |
-| Token Expiry Date | empty | Warns you from 14 days before |
+| Token Expiry Date | empty | Adds a warning to each refresh from 14 days before; see [Limits](#limits) for how to read it |
 
 **Restricted content.** Issues with a security level, comments limited to a group or role, and internal notes are included when you can see them in Jira, and are labelled as restricted. Turn the setting off to keep them out of the index. Linked and parent issues are then shown by key only, because Jira does not say whether those are restricted. The file name of an attachment stays even if it was added in a restricted comment.
 
@@ -64,8 +64,9 @@ To search one project, use the `project` filter with its key, such as `KAN`. A s
 ## Limits
 
 - Every refresh reads all matching issues again. Issues you can no longer see disappear at the next successful refresh. If a project you listed in Projects is gone or hidden from you, Jira may reject the whole search and the previous index stays; remove that key from Projects.
-- One refresh holds up to about 15 MB of text. If your issues do not fit, the refresh stops, keeps the previous index, and says how far back it could reach and at which issue it stopped, so that no issue disappears silently. Choose fewer Projects, lower Months Back, or keep Only My Issues on. As a guide, narrow the settings once they select more than about 2,000 issues; the limit depends on how long the issues and comments are.
+- One refresh holds up to about 15 MB of text. If your issues do not fit, the refresh stops, keeps the previous index, and reports how far back it could reach and at which issue it stopped, so that no issue disappears silently. Choose fewer Projects, lower Months Back, or keep Only My Issues on. As a guide, narrow the settings once they select more than about 2,000 issues; the limit depends on how long the issues and comments are.
 - The index is updated when you run `autorag refresh`. AutoRAG 2.21.0 does not start it on a schedule by itself. If you schedule it yourself, use `autorag lite refresh --method datasources`: it exits with 1 when a source fails, while `autorag refresh` exits with 0 and reports the failure only in its output.
+- AutoRAG 2.21.0 prints only `ok=false` for a source that failed. To read why, or to see the token expiry warning, run `autorag lite refresh --method datasources --json`.
 - Each issue shows its last 5 status changes.
 - Attachments are listed by file name only. Their contents are not read.
 - Account email addresses are not collected, and a display name that is an email address is cut at the `@`. An email address that someone typed in an issue or comment stays in the text.
