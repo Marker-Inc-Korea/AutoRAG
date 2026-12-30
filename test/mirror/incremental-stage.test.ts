@@ -47,6 +47,31 @@ function output(key: string): string {
 }
 
 describe("MinSync-owned incremental parsing", () => {
+	it("resumes exactly after the last reported file when cancelled inside a commit group", async () => {
+		const parser = new VersionedParser();
+		const controller = new AbortController();
+		const reason = new Error("cancel during group");
+		const options = { root, searchPaths: [source], registry: new ParserRegistry([parser]) };
+		const capability = vi.spyOn(MinSyncStageSession.prototype, "supportsCommitMany", "get").mockReturnValue(true);
+		try {
+			await expect(
+				syncParsedMirrors({
+					...options,
+					commitInterval: 25,
+					signal: controller.signal,
+					onProgress: ({ processed }) => {
+						if (processed === 1) controller.abort(reason);
+					},
+				}),
+			).rejects.toBe(reason);
+			parser.attempts.length = 0;
+			await syncParsedMirrors(options);
+			expect(parser.attempts).toEqual(["/docs/b.txt"]);
+		} finally {
+			capability.mockRestore();
+		}
+	});
+
 	it("persists a partial commit group before handing a batch to indexing", async () => {
 		writeFileSync(join(source, "c.txt"), "Charlie\n");
 		const parser = new VersionedParser();

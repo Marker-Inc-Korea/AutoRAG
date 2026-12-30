@@ -1110,6 +1110,7 @@ async function syncWithRegistry(
 							const version = versions.get(entry.virtualPath)!;
 							const output = { path: basename(outputPath), size: Buffer.byteLength(markdown) };
 							if (
+								options.signal === undefined &&
 								session.supportsCommitMany &&
 								(options.onProgress === undefined || options.commitInterval !== undefined) &&
 								options.visualParse === undefined &&
