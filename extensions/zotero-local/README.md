@@ -20,7 +20,7 @@ Zotero can stay open. The extension copies `zotero.sqlite` to a temporary folder
 
 ## From a PDF result to the paper
 
-AutoRAG reads the PDFs like any other file and reports page numbers. The path of a result contains the Zotero attachment key, for example `storage/ABCD1234/paper.pdf`. Every paper from this extension lists the same path and a link that opens the PDF in Zotero, so a search for the key finds the authors, collections, and tags.
+AutoRAG reads the PDFs like any other file and reports the page when it can tell the pages apart. The path of a result contains the Zotero attachment key, for example `storage/ABCD1234/paper.pdf`. Every paper from this extension lists the same path and a link that opens the PDF in Zotero, so a search for the key finds the authors, collections, and tags.
 
 ## Limits
 
