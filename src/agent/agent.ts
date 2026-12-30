@@ -5284,6 +5284,7 @@ export class AutoRAGAgent {
 			const pipeline = minSyncPipeline;
 			const summary = needsParsed
 				? await this.syncParsedMirrors(force, {
+						commitInterval: REFRESH_PROGRESS_EVERY,
 						...(opts?.retrySkipped === true ? { retrySkipped: true } : {}),
 						...(signal === undefined ? {} : { signal }),
 						includeVisual: wantsVisual,
@@ -5853,7 +5854,10 @@ export class AutoRAGAgent {
 
 	async syncParsedMirrors(
 		force = false,
-		options: Pick<ParsedMirrorSyncOptions, "signal" | "onProgress" | "retrySkipped" | "onBatch" | "batchSize"> & {
+		options: Pick<
+			ParsedMirrorSyncOptions,
+			"signal" | "onProgress" | "retrySkipped" | "onBatch" | "batchSize" | "commitInterval"
+		> & {
 			/** Run Stage 2 (visual-rich VLM + OCR enrichment) on top of Stage 1 base mirrors. Default false (Stage 1 only). */
 			readonly includeVisual?: boolean;
 			readonly includeAudio?: boolean;

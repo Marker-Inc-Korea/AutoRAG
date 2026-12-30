@@ -64,6 +64,10 @@ export interface MinSyncStageOutput {
 	readonly digest?: string;
 }
 
+export interface MinSyncStageCommit extends MinSyncStageItem {
+	readonly output: MinSyncStageOutput;
+}
+
 export interface MinSyncStageRecordedOutput {
 	readonly path: string;
 	readonly size: number;
@@ -211,6 +215,10 @@ export class MinSyncStageSession {
 	private exit: MinSyncStageExit | null = null;
 	private tail: Promise<unknown> = Promise.resolve();
 	private closing: Promise<void> | null = null;
+	private batchSupported = false;
+	get supportsCommitMany(): boolean {
+		return this.batchSupported;
+	}
 	private handshake: Promise<void> | null = null;
 	private escalation: NodeJS.Timeout | undefined;
 	private stdinFailureTimer: NodeJS.Timeout | undefined;
@@ -279,6 +287,7 @@ export class MinSyncStageSession {
 			throw error;
 		}
 		const capabilities = readCapabilities(answer);
+		this.batchSupported = capabilities.features.includes("commit_many");
 		const missing = REQUIRED_STAGE_FEATURES.filter((feature) => !capabilities.features.includes(feature));
 		if (capabilities.protocol >= REQUIRED_STAGE_PROTOCOL && missing.length === 0) return;
 		throw new MinSyncStageError("unsupported_protocol", describeCapabilities(capabilities, missing), {
@@ -300,6 +309,27 @@ export class MinSyncStageSession {
 			verify: input.verify,
 		});
 		return readInspectReport(response);
+	}
+
+	async commitMany(items: readonly MinSyncStageCommit[]): Promise<void> {
+		if (items.length === 0) return;
+		if (!this.batchSupported || items.length === 1) {
+			for (const { key, version, output } of items) await this.commit(key, version, output);
+			return;
+		}
+		const { outputs } = await this.send({ op: "commit_many", items });
+		if (!Array.isArray(outputs) || outputs.length !== items.length)
+			throw invalid("Wrong number of committed outputs.", "commit_many");
+		for (const [index, item] of items.entries()) {
+			const recorded = readRecordedOutput(outputs[index], "commit_many");
+			const expected = item.output;
+			if (
+				recorded.path !== expected.path ||
+				(expected.size !== undefined && recorded.size !== expected.size) ||
+				(expected.digest !== undefined && recorded.digest !== expected.digest)
+			)
+				throw invalid("Mismatched committed output.", "commit_many");
+		}
 	}
 
 	async commit(key: string, version: string, output: MinSyncStageOutput): Promise<MinSyncStageRecordedOutput> {
@@ -778,11 +808,11 @@ function readInspectReport(response: Record<string, unknown>): MinSyncStageInspe
 	};
 }
 
-function readRecordedOutput(value: unknown): MinSyncStageRecordedOutput {
-	if (!isRecord(value)) throw invalid("The `commit` response carried no `output`.", "commit");
+function readRecordedOutput(value: unknown, op = "commit"): MinSyncStageRecordedOutput {
+	if (!isRecord(value)) throw invalid(`The \`${op}\` response carried no \`output\`.`, op);
 	const { path, size, digest } = value;
 	if (typeof path !== "string" || typeof size !== "number" || typeof digest !== "string") {
-		throw invalid("The `commit` response carried an incomplete `output`.", "commit");
+		throw invalid(`The \`${op}\` response carried an incomplete \`output\`.`, op);
 	}
 	return { path, size, digest };
 }

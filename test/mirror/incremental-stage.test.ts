@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MinSyncStageSession } from "../../src/minsync/stage.ts";
 import { syncMinSyncWorkspace } from "../../src/minsync/workspace.ts";
 import { detectMirrorStaleness, loadMirrorIndex, syncParsedMirrors } from "../../src/mirror/index.ts";
@@ -47,6 +47,32 @@ function output(key: string): string {
 }
 
 describe("MinSync-owned incremental parsing", () => {
+	it("persists a partial commit group before handing a batch to indexing", async () => {
+		writeFileSync(join(source, "c.txt"), "Charlie\n");
+		const parser = new VersionedParser();
+		const options = { root, searchPaths: [source], registry: new ParserRegistry([parser]), batchSize: 2 };
+		const capability = vi.spyOn(MinSyncStageSession.prototype, "supportsCommitMany", "get").mockReturnValue(true);
+		try {
+			await expect(
+				syncParsedMirrors({
+					...options,
+					onBatch: async () => {
+						throw new Error("stop at handoff");
+					},
+				}),
+			).rejects.toThrow("stop at handoff");
+			const initial = [...parser.attempts];
+			expect(initial).toHaveLength(2);
+			parser.attempts.length = 0;
+			await syncParsedMirrors(options);
+			expect(parser.attempts).toHaveLength(1);
+			expect([...initial, ...parser.attempts].sort()).toEqual(["/docs/a.txt", "/docs/b.txt", "/docs/c.txt"]);
+			expect(readFileSync(output("c"), "utf8")).toContain("Charlie");
+		} finally {
+			capability.mockRestore();
+		}
+	});
+
 	it("leaves the staged corpus untouched on repeated warm refreshes", async () => {
 		const parser = new VersionedParser();
 		const options = { root, searchPaths: [source], registry: new ParserRegistry([parser]) };

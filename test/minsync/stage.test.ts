@@ -660,6 +660,57 @@ process.exit(127);
 });
 
 posixOnly("MinSyncStageSession process lifecycle", () => {
+	it("rejects a reordered commit batch before publishing the mirror", async () => {
+		const binary = join(root, "stub.mjs");
+		const caps = JSON.parse(CAPABILITIES_OK);
+		caps.features.push("commit_many");
+		const outputs = ["a", "b"].map((path) => ({ path, size: 1, digest: "sha256:x" }));
+		writeStub(binary, {
+			kind: "responses",
+			lines: [
+				JSON.stringify(caps),
+				OPEN_OK,
+				JSON.stringify({ ok: true, op: "commit_many", outputs: [...outputs].reverse() }),
+			],
+		});
+		await withSession(binary, async (session) => {
+			await session.open(openInput());
+			expect(session.supportsCommitMany).toBe(true);
+			await expect(
+				session.commitMany(outputs.map((output) => ({ key: output.path, version: "v", output }))),
+			).rejects.toThrow("Mismatched committed output");
+		});
+	});
+	it("keeps old stage binaries on ordered individual commits", async () => {
+		const binary = join(root, "stub.mjs");
+		const logPath = join(root, "requests");
+		const outputs = ["a", "b"].map((path) => ({ path, size: 1, digest: "sha256:x" }));
+		writeStub(
+			binary,
+			{
+				kind: "responses",
+				lines: [
+					CAPABILITIES_OK,
+					OPEN_OK,
+					...outputs.map((output) => JSON.stringify({ ok: true, op: "commit", output })),
+				],
+			},
+			{ logPath },
+		);
+		await withSession(binary, async (session) => {
+			await session.open(openInput());
+			await session.commitMany(outputs.map((output) => ({ key: output.path, version: "v", output })));
+		});
+		const requests = readFileSync(logPath, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(requests.slice(2).map(({ op, key }) => [op, key])).toEqual([
+			["commit", "a"],
+			["commit", "b"],
+		]);
+	});
+
 	it("rejects an in-flight request with the caller's abort reason and stops the child", async () => {
 		const binary = join(root, "unanswered.mjs");
 		const pidFile = join(root, "stub.pid");
