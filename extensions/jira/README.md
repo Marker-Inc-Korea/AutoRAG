@@ -60,7 +60,7 @@ To search one project, use the scope `/jira/default/projects/KAN`.
 
 - Every refresh reads all matching issues again. Issues you can no longer see disappear at the next successful refresh.
 - One refresh holds up to about 15 MB of text. If your issues do not fit, the refresh stops, keeps the previous index, and says how far back it could reach and at which issue it stopped, so that no issue disappears silently. Choose fewer Projects, lower Months Back, or keep Only My Issues on. As a guide, narrow the settings once they select more than about 2,000 issues; the limit depends on how long the issues and comments are.
-- The index is updated when you run `autorag refresh`. AutoRAG 2.21.0 does not start it on a schedule by itself.
+- The index is updated when you run `autorag refresh`. AutoRAG 2.21.0 does not start it on a schedule by itself. If you schedule it yourself, use `autorag lite refresh --method datasources`: it exits with 1 when a source fails, while `autorag refresh` exits with 0 and reports the failure only in its output.
 - Each issue shows its last 5 status changes.
 - Attachments are listed by file name only. Their contents are not read.
 - Account email addresses are not collected. An email address that someone typed in an issue or comment stays in the text.
