@@ -17,6 +17,7 @@ const SNAPSHOT_ATTEMPTS = 8;
 const SNAPSHOT_RETRY_MS = 250;
 const WAL_HEADER_BYTES = 32;
 const EXCERPT_CHARS = 1000;
+const FREE_TEXT_FILTERS = ["collection", "tag", "creator", "year"];
 const PDF_CONTENT_TYPE = "application/pdf";
 const ANNOTATION_LABELS = {
 	1: "highlight",
@@ -570,27 +571,22 @@ async function handleFetch(config) {
 		...(omitted > 0
 			? {
 					warnings: [
-						`Left out ${omitted} of ${all.length} Zotero entries: output limit is ${MAX_OUTPUT_BYTES} bytes`,
+						`${omitted} of ${all.length} Zotero entries cannot be searched: the most recently changed entries are kept up to ${MAX_OUTPUT_BYTES} bytes, and the rest are removed from the index`,
 					],
 				}
 			: {}),
 	});
 }
 
-async function handleSearchFilters(config) {
-	const libraries = await withDatabase(config, (db) => [...readLibraries(db, config.includeGroups === true).values()]);
+function handleSearchFilters() {
+	const manifest = JSON.parse(readFileSync(new URL("./extension.json", import.meta.url), "utf8"));
 	writeResponse({
 		ok: true,
-		filters: [
-			{
-				name: "library",
-				description: "Narrow search to one Zotero library",
-				values: libraries.map(({ hierarchy, name }) => ({
-					id: `/zotero-local/default/chunks/${hierarchy.join("-")}-*`,
-					detail: name,
-				})),
-			},
-		],
+		filters: FREE_TEXT_FILTERS.map((name) => ({
+			name,
+			description: manifest.datasource.filters[name].description,
+			values: [],
+		})),
 	});
 }
 
@@ -624,7 +620,7 @@ try {
 	const config = req.config && typeof req.config === "object" ? req.config : {};
 	if (req.op === "healthcheck") await handleHealthcheck(config);
 	else if (req.op === "fetch") await handleFetch(config);
-	else if (req.op === "searchFilters") await handleSearchFilters(config);
+	else if (req.op === "searchFilters") handleSearchFilters();
 	else if (req.op === "preview") await handlePreview(config, req.params);
 	else writeResponse({ ok: false, reason: "invalid-data", message: `Unsupported op: ${String(req.op)}` });
 } catch (error) {

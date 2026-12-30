@@ -63,6 +63,11 @@
       "mode": "auto"
     },
     "filters": {
+      "library": {
+        "field": "library",
+        "description": "Filter by Zotero library name (My Library, or the name of a group library)",
+        "match": "exact"
+      },
       "kind": {
         "field": "kind",
         "description": "Filter by Zotero entry kind",

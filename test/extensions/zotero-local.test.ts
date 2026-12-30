@@ -5,7 +5,10 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { afterEach, describe, expect, it } from "vitest";
+import { AutoRAGAgent } from "../../src/agent/agent.ts";
+import type { SearchSingleDatasourceDetails } from "../../src/agent/search-single-datasource-tool.ts";
 import {
 	buildExtensionDatasourceSkills,
 	configureExtension,
@@ -14,7 +17,6 @@ import {
 	healthcheckExtension,
 	installExtensionFromLocal,
 } from "../../src/extensions/index.ts";
-import { RetrievalEngine } from "../../src/retrieval/engine.ts";
 
 interface ZoteroDocument {
 	readonly docId: string;
@@ -442,18 +444,7 @@ describe("zotero-local extension", () => {
 		expect(shared).toHaveLength(1);
 		expect(shared[0]).toContain("GROUP001");
 
-		const filters = await skill.searchFilters!();
-		expect(filters.find((filter) => filter.name === "library")!.values!.map((value) => value.id)).toEqual([
-			"/zotero-local/default/chunks/library-*",
-			"/zotero-local/default/chunks/groups-4242-*",
-		]);
-		const engine = new RetrievalEngine({});
-		engine.registerMany(skill.retrievalMethods());
-		for (const { id } of filters.find((filter) => filter.name === "library")!.values!) {
-			const scoped = await engine.retrieve("paper", { topK: 20, scope: id });
-			expect(scoped.results.length).toBeGreaterThan(0);
-			expect(scoped.results.every((hit) => hit.source.startsWith(id.slice(0, -1)))).toBe(true);
-		}
+		expect(await keysFor("paper", { filters: { library: ["fictional lab"] } })).toEqual(shared);
 		expect(await skill.preview!(highlights[0]!)).toMatchObject({
 			kind: "web",
 			url: "zotero://open-pdf/library/items/PDF00001?page=5&annotation=HIGH0001",
@@ -464,5 +455,53 @@ describe("zotero-local extension", () => {
 			});
 		}
 		expect(await skill.preview!("/zotero-local/default/library/items/MISSING1")).toBeNull();
+	});
+
+	it("accepts any collection, tag, creator, and year in the agent tool of a large library", async () => {
+		const home = makeTempDir("autorag-zotero-home-");
+		const workspaceRoot = makeTempDir("autorag-zotero-ws-");
+		const zoteroDir = makeTempDir("zotero-data-");
+		const db = createDatabase(zoteroDir);
+		db.exec("BEGIN");
+		for (let id = 1; id <= 60; id += 1) {
+			const suffix = String(id).padStart(2, "0");
+			addItem(db, id, `PAPER0${suffix}`, 1);
+			setField(db, id, "title", "lighthouse study");
+			setField(db, id, "date", `${1900 + id}-00-00 ${1900 + id}`);
+			addTag(db, id, `Topic-${suffix}`);
+			db.prepare("INSERT INTO creators VALUES (?, 'Ada', ?, 0)").run(id, `Example${suffix}`);
+			db.prepare("INSERT INTO itemCreators VALUES (?, ?, 1, 0)").run(id, id);
+			db.prepare("INSERT INTO collections VALUES (?, ?, NULL, 1, ?)").run(id, `Shelf ${suffix}`, `SHELF0${suffix}`);
+			db.prepare("INSERT INTO collectionItems VALUES (?, ?)").run(id, id);
+		}
+		db.exec("COMMIT");
+		closeDatabase(db);
+		const secrets = createExtensionSecretManager(createMemorySecretStore());
+		await installExtensionFromLocal(EXTENSION_DIR, { home });
+		configureExtension("zotero-local", { zoteroDir }, { home });
+		const { skills } = buildExtensionDatasourceSkills({ home, workspaceRoot, secrets });
+		expect((await skills[0]!.index()).ok).toBe(true);
+		const agent = new AutoRAGAgent({
+			searchPaths: [workspaceRoot],
+			workspacePath: workspaceRoot,
+			lightfind: false,
+			datasourceSkills: skills,
+		});
+		await agent.searchFilterSpecs("zotero-local");
+		const { tools } = agent as unknown as { tools: readonly AgentTool[] };
+		const tool = tools.find(({ name }) => name === "search_datasource_zotero_local")!;
+		const search = async (filters: Record<string, readonly string[]>) => {
+			const result = await tool.execute("call", { query: "lighthouse", topK: 60, ...filters });
+			return (result.details as SearchSingleDatasourceDetails).sources;
+		};
+
+		const last = ["/zotero-local/default/chunks/library-items-PAPER060"];
+		expect(await search({ collection: ["Shelf 60"] })).toEqual(last);
+		expect(await search({ tag: ["Topic-60"] })).toEqual(last);
+		expect(await search({ creator: ["example60"] })).toEqual(last);
+		expect(await search({ year: ["1960"] })).toEqual(last);
+		expect(await search({ collection: ["shelf 0"] })).toHaveLength(9);
+		expect(await search({ library: ["My Library"] })).toHaveLength(60);
+		expect(await search({ tag: ["topic"] })).toEqual([]);
 	});
 });

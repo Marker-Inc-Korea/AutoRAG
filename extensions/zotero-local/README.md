@@ -15,6 +15,7 @@ Search the Zotero library on this computer — papers, collections, tags, notes,
 3. To search inside PDFs, add the `storage` folder in your Zotero data folder (usually `~/Zotero/storage`) to the folders AutoRAG searches. If you keep PDFs elsewhere as linked files, add that folder too.
 4. To read scanned PDFs, set `parserOptions.ocr.enabled` to `true` in the AutoRAG `config.json`.
 5. Turn on Include Group Libraries if you also want shared group libraries (off by default).
+6. Optional: describe your library in the AutoRAG `config.json`, for example `"datasources": { "zotero-local": { "description": "Papers and notes on information retrieval for my thesis" } }`. The assistant uses this text to decide when to search Zotero.
 
 Zotero can stay open. The extension copies `zotero.sqlite` to a temporary folder, reads the copy, and deletes it, so your library is never opened or changed.
 
@@ -24,7 +25,8 @@ AutoRAG reads the PDFs like any other file and reports the page when it can tell
 
 ## Limits
 
-- Collection, tag, author, and year filters apply to papers, notes, and annotations, not to the PDF files themselves.
+- Library, collection, tag, author, and year filters apply to papers, notes, and annotations, not to the PDF files themselves.
 - Items in the Zotero trash, RSS feeds, and image or ink annotations without a comment are skipped. A PDF whose paper is in the trash stays searchable until you empty the trash.
-- A single refresh holds about 15 MB of titles, notes, and annotations. In a larger library the most recently changed entries are kept and a warning reports how many were left out.
+- A single refresh holds about 15 MB of titles, notes, and annotations. In a larger library the most recently changed entries are kept and the rest cannot be searched. `autorag refresh --json` shows a warning with how many were left out.
 - Zotero does not promise a stable database layout. If a Zotero update changes it, the refresh fails with the database error and the previous index stays in place.
+- Removing the extension leaves its search index in `.autorag/datasources/zotero-local` inside the AutoRAG workspace. Delete that folder to remove the copied text as well.
