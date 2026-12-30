@@ -57,7 +57,7 @@ describe("queryDecomposition config", () => {
 		).catch((error: unknown) => error);
 		// With no catalog snapshot the model is unknown offline; once a snapshot exists it resolves.
 		expect(resolved).toBeInstanceOf(ConfigError);
-		expect((resolved as Error).message).toContain("Unknown configured model: dazzi/openai/gpt-6-luna");
+		expect((resolved as Error).message).toContain("Unknown configured model: dazzi/default");
 	});
 
 	it("decomposes with the session model when queryDecomposition is false", async () => {

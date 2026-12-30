@@ -419,7 +419,7 @@ describe("single-model CLI config", () => {
 	});
 
 	describe("hosted dazzi provider", () => {
-		const MODEL_ID = "z-ai/glm-5.3-flash";
+		const MODEL_ID = "default";
 		const base = () => ({ searchPaths: ["."], workspacePath: root, memoryPath: join(root, "memory.json") });
 		const options = (agentDir: string, env: NodeJS.ProcessEnv = {}) => ({
 			configPath: join(root, "missing.toml"),
@@ -467,7 +467,7 @@ describe("single-model CLI config", () => {
 			expect(resolved.apiKey).toBe("dz_stored");
 		});
 
-		it("defaults to glm-5.3-flash even when the catalog lists other models first", async () => {
+		it("defaults to the canonical default alias even when the catalog lists other models first", async () => {
 			const agentDir = join(root, "agent");
 			seedSnapshot(agentDir, ["anthropic/claude-haiku-5.5", MODEL_ID]);
 			signIn(agentDir);

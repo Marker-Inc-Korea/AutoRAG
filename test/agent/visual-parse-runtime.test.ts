@@ -68,17 +68,26 @@ afterEach(() => {
 });
 
 describe("visualParse VLM model resolution", () => {
-	it("defaults to dazzi / z-ai/glm-5.3-flash when a VLM extractor names no model", async () => {
-		expect(DEFAULT_VISUAL_VLM_MODEL_REF).toEqual({ provider: "dazzi", id: "z-ai/glm-5.3-flash" });
-		signInWithCatalog([catalogEntry("z-ai/glm-5.3-flash", ["text", "image"])]);
+	it("defaults to dazzi / default when a VLM extractor names no model", async () => {
+		expect(DEFAULT_VISUAL_VLM_MODEL_REF).toEqual({ provider: "dazzi", id: "default" });
+		signInWithCatalog([catalogEntry("default", ["text", "image"])]);
 		const options = await resolve({ extractor: { kind: "vlm" } });
-		expect(options?.vlmExtractor?.modelId).toBe("dazzi/z-ai/glm-5.3-flash");
+		expect(options?.vlmExtractor?.modelId).toBe("dazzi/default");
+	});
+
+	it("falls back to the first vision-capable Dazzi catalog model when an older snapshot lacks default", async () => {
+		signInWithCatalog([
+			catalogEntry("amazon/ergo-1.0-ultrafast", ["text"]),
+			catalogEntry("deepseek/deepseek-v4.1-flash-eco", ["text", "image"]),
+		]);
+		const options = await resolve({ extractor: { kind: "vlm" } });
+		expect(options?.vlmExtractor?.modelId).toBe("dazzi/deepseek/deepseek-v4.1-flash-eco");
 	});
 
 	it("defaults the OCR-by-VLM engine to the same model", async () => {
-		signInWithCatalog([catalogEntry("z-ai/glm-5.3-flash", ["text", "image"])]);
+		signInWithCatalog([catalogEntry("default", ["text", "image"])]);
 		const options = await resolve({ extractor: { kind: "ocr" }, ocr: { engine: "vlm" } });
-		expect(options?.ocrExtractor?.modelId).toBe("dazzi/z-ai/glm-5.3-flash");
+		expect(options?.ocrExtractor?.modelId).toBe("dazzi/default");
 	});
 
 	it("names the Dazzi sign-in when the default model is used while signed out", async () => {
@@ -86,13 +95,13 @@ describe("visualParse VLM model resolution", () => {
 	});
 
 	it("rejects a catalog model that cannot read images, naming it", async () => {
-		signInWithCatalog([catalogEntry("z-ai/glm-5.3-flash", ["text"])]);
-		await expect(resolve({ extractor: { kind: "vlm" } })).rejects.toThrow(/vision-capable.*glm-5\.3-flash/su);
+		signInWithCatalog([catalogEntry("default", ["text"])]);
+		await expect(resolve({ extractor: { kind: "vlm" } })).rejects.toThrow(/vision-capable.*default/su);
 	});
 
 	it("uses any other vision model named in the config, from the Dazzi catalog or a custom endpoint", async () => {
 		signInWithCatalog([
-			catalogEntry("z-ai/glm-5.3-flash", ["text", "image"]),
+			catalogEntry("default", ["text", "image"]),
 			catalogEntry("anthropic/claude-haiku-5.5", ["text", "image"]),
 		]);
 		const fromCatalog = await resolve({

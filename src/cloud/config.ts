@@ -5,32 +5,18 @@ import type { ModelInputLimits } from "@earendil-works/pi-ai";
 export const PROVIDER_ID = "dazzi";
 export const PROVIDER_NAME = "Dazzi Models";
 
-/**
- * Chat model used when nothing is configured and the user is signed in. Used only
- * if the live or persisted catalog lists it; otherwise the first catalog model.
- */
-export const DEFAULT_DAZZI_CHAT_MODEL_ID = "z-ai/glm-5.3-flash";
+export const DEFAULT_DAZZI_CHAT_MODEL_ID = "default";
 
-/**
- * Vision model that reads visually rich pages (`visualParse.extractor.kind: "vlm"`) when no
- * `extractor.model` is configured. It must accept image input; the signed-in catalog is the
- * source of truth for that, and a catalog entry without `image` is rejected at extractor creation.
- */
-export const DEFAULT_DAZZI_VLM_MODEL_ID = "z-ai/glm-5.3-flash";
+export const DEFAULT_DAZZI_VLM_MODEL_ID = "default";
 
-/**
- * Question-decomposition model used when nothing is configured and the user is
- * signed in. The decomposition call runs with minimal reasoning, so reasoning-only
- * models (e.g. `z-ai/glm-5.3-flash`) also work. Same catalog caveat as
- * {@link DEFAULT_DAZZI_CHAT_MODEL_ID}: the model must be in the signed-in catalog.
- */
-export const DEFAULT_DAZZI_QUERY_DECOMPOSITION_MODEL_ID = "openai/gpt-6-luna";
+export const DEFAULT_DAZZI_QUERY_DECOMPOSITION_MODEL_ID = "default";
 
-export const DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID = "google/stt-v2-standard";
+export const DEFAULT_DAZZI_TRANSCRIPTION_MODEL_ID = "default";
 
-export const DEFAULT_DAZZI_IMAGE_MODEL_ID = "microsoft/mai-image-2.7-flash";
+export const DEFAULT_DAZZI_IMAGE_MODEL_ID = "default";
 
 export const DAZZI_IMAGE_MODEL_IDS = [
+	"default",
 	"microsoft/mai-image-2.7-flash",
 	"microsoft/mai-image-2.7",
 	"krea/krea-2-medium-turbo",

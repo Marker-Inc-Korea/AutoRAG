@@ -137,7 +137,14 @@ async function resolveVlmModelRef(
 	await registerOpenRouterDynamicCatalog(runtime);
 	await registerUpstageProvider(runtime, env);
 
-	const catalog = runtime.getModel(ref.provider, ref.id) as Model<Api> | undefined;
+	const directCatalog = runtime.getModel(ref.provider, ref.id) as Model<Api> | undefined;
+	const catalog =
+		directCatalog ??
+		(ref.provider === DAZZI_PROVIDER_ID && ref.id === DEFAULT_DAZZI_VLM_MODEL_ID
+			? (runtime.getModels(DAZZI_PROVIDER_ID) as readonly Model<Api>[]).find((entry) =>
+					entry.input.includes("image"),
+				)
+			: undefined);
 	let model: Model<Api>;
 	if (catalog !== undefined) {
 		model = {
