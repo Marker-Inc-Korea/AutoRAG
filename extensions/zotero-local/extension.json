@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "kind": "datasource",
   "title": "Zotero (Local)",
-  "description": "Read-only, offline datasource for the Zotero library on this computer: papers, collections, tags, notes, PDF highlights and comments, and the text inside PDFs.",
+  "description": "Read-only, offline datasource for the Zotero library on this computer: papers, collections, tags, notes, and PDF highlights and comments.",
   "author": "coalfire-create & AutoRAG Community",
   "license": "Apache-2.0",
   "icon": "./icon.svg",
@@ -24,7 +24,7 @@
       "zoteroDir": {
         "type": "string",
         "title": "Zotero Data Directory (optional)",
-        "description": "Folder that contains zotero.sqlite; leave empty for the default Zotero folder in your home directory.",
+        "description": "Folder that contains zotero.sqlite; leave empty for the default Zotero folder in your home directory. To search inside PDFs, also add its storage folder to the folders AutoRAG searches.",
         "format": "directory",
         "placeholder": "~/Zotero"
       },
@@ -36,12 +36,6 @@
       "includeAnnotations": {
         "type": "boolean",
         "title": "Include PDF Highlights and Comments",
-        "default": true
-      },
-      "includeFullText": {
-        "type": "boolean",
-        "title": "Include PDF Text",
-        "description": "Index the text that Zotero extracted from each PDF. Turn off to keep the index small.",
         "default": true
       },
       "includeGroups": {
@@ -72,7 +66,7 @@
       "kind": {
         "field": "kind",
         "description": "Filter by Zotero entry kind",
-        "enum": ["item", "note", "annotation", "fulltext"],
+        "enum": ["item", "note", "annotation"],
         "match": "exact"
       },
       "collection": {

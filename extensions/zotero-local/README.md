@@ -1,6 +1,6 @@
 # Zotero (Local)
 
-Search the Zotero library on this computer — papers, collections, tags, notes, PDF highlights and comments, and the text inside PDFs — directly from Dazzi and AutoRAG, without an account or a network connection.
+Search the Zotero library on this computer — papers, collections, tags, notes, and PDF highlights and comments — directly from Dazzi and AutoRAG, without an account or a network connection. Add Zotero's `storage` folder to AutoRAG to search inside the PDFs as well.
 
 ## What you can ask
 
@@ -12,17 +12,19 @@ Search the Zotero library on this computer — papers, collections, tags, notes,
 
 1. Install [Zotero](https://www.zotero.org/) and open it once so that it creates its data folder.
 2. If you moved that folder, copy its location from Zotero **Settings → Advanced → Files and Folders** into the Zotero Data Directory field. Otherwise leave the field empty.
-3. Leave Include PDF Text on to search inside papers. Turn it off to keep the index small: about 300 papers add thousands of passages.
-4. Turn on Include Group Libraries if you also want shared group libraries (off by default).
+3. To search inside PDFs, add the `storage` folder in your Zotero data folder (usually `~/Zotero/storage`) to the folders AutoRAG searches. If you keep PDFs elsewhere as linked files, add that folder too.
+4. To read scanned PDFs, set `parserOptions.ocr.enabled` to `true` in the AutoRAG `config.json`.
+5. Turn on Include Group Libraries if you also want shared group libraries (off by default).
 
-Zotero can stay open. The extension copies `zotero.sqlite` to a temporary folder, reads the copy, and deletes it. For PDF text it reads the `.zotero-ft-cache` files that Zotero writes inside its own `storage` folder. Nothing in your library is changed.
+Zotero can stay open. The extension copies `zotero.sqlite` to a temporary folder, reads the copy, and deletes it, so your library is never opened or changed.
+
+## From a PDF result to the paper
+
+AutoRAG reads the PDFs like any other file and reports page numbers. The path of a result contains the Zotero attachment key, for example `storage/ABCD1234/paper.pdf`. Every paper from this extension lists the same path and a link that opens the PDF in Zotero, so a search for the key finds the authors, collections, and tags.
 
 ## Limits
 
-- PDF text is what Zotero extracted. A PDF that Zotero has not indexed yet, that is not downloaded, or that is a scan without a text layer has no text, and a warning reports how many there are.
-- Zotero reads the first 100 pages of a PDF by default. You can raise this in the search part of Zotero **Settings → Advanced**; a warning reports how many PDFs are cut short.
-- Page numbers are positions in the PDF file, which can differ from the page numbers printed on the paper.
-- Text inside EPUB files and web page snapshots is not indexed.
-- Items in the Zotero trash, RSS feeds, and image or ink annotations without a comment are skipped.
-- A single refresh holds about 15 MB, roughly 250 papers of 15 pages. Titles, notes, and annotations come first, then the text of the most recently changed PDFs. A warning reports how many PDFs were left out; for those, add the `storage` folder to AutoRAG as a regular folder.
+- Collection, tag, author, and year filters apply to papers, notes, and annotations, not to the PDF files themselves.
+- Items in the Zotero trash, RSS feeds, and image or ink annotations without a comment are skipped. A PDF whose paper is in the trash stays searchable until you empty the trash.
+- A single refresh holds about 15 MB of titles, notes, and annotations. In a larger library the most recently changed entries are kept and a warning reports how many were left out.
 - Zotero does not promise a stable database layout. If a Zotero update changes it, the refresh fails with the database error and the previous index stays in place.
