@@ -40,6 +40,8 @@ A token without scopes also works, but it can do everything your account can do,
 
 An AI app can narrow a search by due date with the `due` filter (`2027-01-08` for a day, `2027-01` for a month), and by when an issue was last updated with `since` and `until`.
 
+Without embeddings, which AutoRAG leaves off by default on Macs with less than 24 GB of memory, a search finds only issues that share a word with the question. "What changed last week?" can then find nothing even with the right dates. Every issue contains the words `Status` and `Due`, so searching for one of them together with the dates lists them all.
+
 ## Helping AutoRAG choose Jira
 
 AutoRAG picks sources by a short description, and for an extension it sees only the title, "Jira issues: tasks, bugs, due dates, comments". Tell it what your Jira holds by adding a description to your AutoRAG `config.json`:
