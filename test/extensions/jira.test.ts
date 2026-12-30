@@ -435,17 +435,14 @@ describe("Jira datasource extension", () => {
 		expect(filters.find((filter) => filter.name === "statusCategory")?.values).toHaveLength(3);
 	});
 
-	it("narrows to one project by scope in the search tools", async () => {
+	it("narrows to one project with the project filter", async () => {
 		const other = issue(2, "Rotate certificates", { project: { id: "2", key: "OPS", name: "Operations" } });
 		const { baseUrl } = await startJira({
 			"/rest/api/3/search/jql": searchPages([issue(1, "Rotate keys"), { ...other, key: "OPS-2" }]),
 		});
 		const jira = await connectJira({ baseUrl });
 		await jira.skill.index();
-		const hits = await jira.skill.retrievalMethods()[0]!.retrieve("rotate", {
-			topK: 10,
-			scope: "/jira/default/projects/OPS",
-		});
+		const hits = await jira.search("rotate", { project: ["OPS"] });
 		expect(hits.map((hit) => hit.metadata.key)).toEqual(["OPS-2"]);
 	});
 
