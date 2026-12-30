@@ -49,7 +49,8 @@ An AI app can narrow a search by due date with the `due` filter (`2027-01-08` fo
 ## Limits
 
 - Every refresh reads all matching issues again. Issues you can no longer see disappear at the next successful refresh.
-- One refresh holds up to about 15 MB of text. Recently updated issues come first, and a warning appears when some were left out. Choose fewer Projects, lower Months Back, or keep Only My Issues on.
+- One refresh holds up to about 15 MB of text. If your issues do not fit, the refresh stops, keeps the previous index, and says how far back it could reach, so that no issue disappears silently. Choose fewer Projects, lower Months Back, or keep Only My Issues on.
+- The index is updated when you run `autorag refresh`. AutoRAG 2.21.0 does not start it on a schedule by itself.
 - Each issue shows its last 5 status changes.
 - Attachments are listed by file name only. Their contents are not read.
 - Account email addresses are not collected. An email address that someone typed in an issue or comment stays in the text.

@@ -86,7 +86,7 @@
       "mode": "poll",
       "intervalMs": 3600000
     },
-    "capabilities": ["fetch", "healthcheck", "preview", "options"],
+    "capabilities": ["fetch", "healthcheck", "preview", "searchFilters", "options"],
     "contentType": "text/markdown",
     "tags": ["jira", "issues", "comments"],
     "semantic": true,

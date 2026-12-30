@@ -132,6 +132,7 @@ function defaultHandlers(): Record<string, Handler> {
 					schema: { type: "array", custom: "com.pyxis.greenhopper.jira:gh-sprint" },
 				},
 			]),
+		"/rest/api/3/status": () => ok([]),
 		"/rest/api/3/search/jql": searchPages([issue(1, "첫 이슈")], [issue(2, "Second issue")]),
 	};
 }
@@ -406,19 +407,52 @@ describe("Jira datasource extension", () => {
 		expect((await jira.search("Other")).some((hit) => hit.metadata.key === "KAN-2")).toBe(true);
 	});
 
-	it("stays under the output limit, keeps recent issues, and counts what was left out", async () => {
-		const pages = Array.from({ length: 6 }, (_, page) =>
-			Array.from({ length: 100 }, (_, i) =>
-				issue(page * 100 + i + 1, "Big", { description: doc(paragraph(text("가".repeat(14_000)))) }),
-			),
+	it("keeps the whole previous index when the issues no longer fit in one refresh", async () => {
+		let pages = [[issue(1, "Kept issue")]];
+		const { baseUrl, calls } = await startJira({ "/rest/api/3/search/jql": (call) => searchPages(...pages)(call) });
+		const jira = await connectJira({ baseUrl });
+		expect((await jira.skill.index()).ok).toBe(true);
+		const description = doc(paragraph(text("가".repeat(14_000))));
+		pages = Array.from({ length: 6 }, (_, page) =>
+			Array.from({ length: 100 }, (_, i) => issue(page * 100 + i + 2, "Big", { description })),
 		);
-		const { baseUrl, calls } = await startJira({ "/rest/api/3/search/jql": searchPages(...pages) });
-		const { payload, bytes } = await runRaw("fetch", { baseUrl });
-		expect(bytes).toBeLessThan(16 * 1024 * 1024);
-		expect(payload.documents.length).toBeGreaterThan(300);
-		expect(payload.documents[0].docId).toBe("issue-KAN-1");
-		expect(payload.warnings).toHaveLength(1);
-		expect(calls.filter((call) => call.path === "/rest/api/3/search/jql").length).toBeLessThan(6);
+		const searches = () => calls.filter((call) => call.path === "/rest/api/3/search/jql").length;
+		const before = searches();
+		expect((await jira.skill.index()).ok).toBe(false);
+		expect(searches() - before).toBeLessThan(6);
+		expect((await jira.search("Kept")).map((hit) => hit.metadata.key)).toEqual(["KAN-1"]);
+	});
+
+	it("leaves filters with many or partial values open so that AutoRAG does not reject them", async () => {
+		const { baseUrl } = await startJira();
+		const jira = await connectJira({ baseUrl });
+		await jira.skill.index();
+		const filters = (await jira.skill.searchFilters?.()) ?? [];
+		const open = filters.filter((filter) => filter.values.length === 0).map((filter) => filter.name);
+		expect(open.sort()).toEqual(["assignee", "due", "label", "sprint"]);
+		expect(filters.find((filter) => filter.name === "statusCategory")?.values).toHaveLength(3);
+	});
+
+	it("names status changes like the current status and skips changes to the same status", async () => {
+		const items = [
+			{ field: "status", from: "1", fromString: "To Do", to: "1", toString: "To Do" },
+			{ field: "status", from: "1", fromString: "To Do", to: "3", toString: "In Progress" },
+			{ field: "status", from: "3", fromString: "In Progress", to: "99", toString: "Removed status" },
+		];
+		const histories = [{ author: user("Jun"), created: "2026-12-01T09:00:00.000+0900", items }];
+		const { baseUrl } = await startJira({
+			"/rest/api/3/status": () =>
+				ok([
+					{ id: "1", name: "해야 할 일" },
+					{ id: "3", name: "진행 중" },
+				]),
+			"/rest/api/3/search/jql": searchPages([{ ...issue(1, "Moves"), changelog: { histories } }]),
+		});
+		const { payload } = await runRaw("fetch", { baseUrl });
+		const changes = payload.documents[0].content.split("\n").filter((line: string) => line.includes(" -> "));
+		expect(changes).toHaveLength(2);
+		expect(changes[0]).toContain("해야 할 일 -> 진행 중");
+		expect(changes[1]).toContain("진행 중 -> Removed status");
 	});
 
 	it("warns before the token expires", async () => {

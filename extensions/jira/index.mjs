@@ -176,13 +176,15 @@ async function fetchComments(conn, issue) {
 	}
 }
 
-function statusChanges(issue) {
+function statusChanges(issue, statusNames) {
 	return [...(issue.changelog?.histories ?? [])]
 		.sort(byCreated)
 		.flatMap((history) =>
 			(history.items ?? [])
 				.filter((item) => item.field === "status")
-				.map((item) => `- ${minute(history.created)} ${item.fromString} -> ${item.toString} by ${history.author?.displayName ?? "unknown"}`),
+				.map((item) => [statusNames.get(item.from) ?? item.fromString, statusNames.get(item.to) ?? item.toString])
+				.filter(([from, to]) => from !== to)
+				.map(([from, to]) => `- ${minute(history.created)} ${from} -> ${to} by ${history.author?.displayName ?? "unknown"}`),
 		)
 		.slice(-MAX_STATUS_CHANGES);
 }
@@ -193,13 +195,13 @@ function linkLine(link) {
 	return `- ${relation} ${other?.key} ${other?.fields?.summary ?? ""} (${other?.fields?.status?.name ?? "unknown"})`;
 }
 
-function issueDocument(conn, issue, comments, sprints) {
+function issueDocument(conn, issue, comments, sprints, statusNames) {
 	const { key, fields } = issue;
 	const project = fields.project ?? {};
 	const title = `${key}: ${fields.summary ?? ""}`;
 	const url = `${conn.origin}/browse/${key}`;
 	const links = (fields.issuelinks ?? []).map(linkLine);
-	const changes = statusChanges(issue);
+	const changes = statusChanges(issue, statusNames);
 	const lines = [
 		`# ${title}`,
 		`Project: ${project.name} (${project.key})`,
@@ -262,6 +264,8 @@ async function handleFetch(config) {
 	const conn = await connect(config);
 	const allFields = await jiraGet(conn, "/rest/api/3/field");
 	const sprintField = allFields.find((field) => field.schema?.custom === SPRINT_FIELD_TYPE)?.id;
+	const statuses = await jiraGet(conn, "/rest/api/3/status");
+	const statusNames = new Map(statuses.map(({ id, name }) => [id, name]));
 	const includeRestricted = config.includeRestricted !== false;
 	const jql = buildJql(config);
 	const fields = [...SEARCH_FIELDS, ...(sprintField ? [sprintField] : [])];
@@ -277,20 +281,33 @@ async function handleFetch(config) {
 			const comments = (await fetchComments(conn, issue))
 				.filter((comment) => includeRestricted || !isRestricted(comment))
 				.sort(byCreated);
-			const document = issueDocument(conn, issue, comments, issue.fields[sprintField] ?? []);
+			const document = issueDocument(conn, issue, comments, issue.fields[sprintField] ?? [], statusNames);
 			bytes += Buffer.byteLength(JSON.stringify(document)) + 1;
-			if (bytes > MAX_OUTPUT_BYTES) break;
+			if (bytes > MAX_OUTPUT_BYTES) {
+				throw new JiraError(
+					"not-configured",
+					`Too many issues for one refresh: only the newest ${documents.length}, updated since ${minute(issue.fields.updated).slice(0, 10)}, would fit. The previous index was kept. Choose fewer Projects, lower Months Back, or turn on Only My Issues.`,
+				);
+			}
 			documents.push(document);
 		}
 		nextPageToken = page.nextPageToken ?? undefined;
-	} while (nextPageToken !== undefined && bytes <= MAX_OUTPUT_BYTES);
+	} while (nextPageToken !== undefined);
 
-	if (bytes > MAX_OUTPUT_BYTES) {
-		warnings.push(
-			`Only the ${documents.length} most recently updated issues fit in one refresh. Choose fewer Projects, lower Months Back, or turn on Only My Issues to cover the rest.`,
-		);
-	}
 	writeResponse({ ok: true, changed: true, documents, ...(warnings.length > 0 ? { warnings } : {}) });
+}
+
+function handleSearchFilters() {
+	const openFilters = {
+		assignee: "Filter by part of the assignee's display name",
+		label: "Filter by exact label",
+		sprint: "Filter by part of a sprint name",
+		due: "Filter by the start of the due date: 2027-01-08 for a day, 2027-01 for a month, or several days for a week",
+	};
+	writeResponse({
+		ok: true,
+		filters: Object.entries(openFilters).map(([name, description]) => ({ name, description, values: [] })),
+	});
 }
 
 async function handleOptions(config, params) {
@@ -323,6 +340,7 @@ try {
 	if (req.op === "healthcheck") await handleHealthcheck(config);
 	else if (req.op === "fetch") await handleFetch(config);
 	else if (req.op === "options") await handleOptions(config, req.params);
+	else if (req.op === "searchFilters") handleSearchFilters();
 	else if (req.op === "preview") handlePreview(config, req.params);
 	else writeResponse({ ok: false, reason: "invalid-data", message: `Unsupported op: ${String(req.op)}` });
 } catch (error) {
