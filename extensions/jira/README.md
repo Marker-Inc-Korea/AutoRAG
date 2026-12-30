@@ -21,6 +21,7 @@ Search your Jira Cloud issues together with the rest of your documents, from an 
 3. Select only `read:jira-work` and `read:jira-user`, create the token, and copy it. It is shown once.
 4. Enter your Jira address, the email of that Atlassian account, and the token.
 5. Run the connection check.
+6. Run `autorag refresh`. If the AutoRAG terminal screen or MCP server was already open, restart it so that it finds the new source.
 
 A token without scopes also works, but it can do everything your account can do, so a token with the two read scopes is safer.
 
