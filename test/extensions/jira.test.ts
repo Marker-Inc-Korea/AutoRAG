@@ -558,7 +558,11 @@ describe("Jira datasource extension", () => {
 		const contents: string[] = [];
 		for (const order of [(list: Json[]) => list, (list: Json[]) => [...list].reverse()]) {
 			const moved = {
-				...issue(1, "Moves", { comment: { comments: order(comments), total: 2 } }),
+				...issue(1, "Moves", {
+					comment: { comments: order(comments), total: 2 },
+					labels: order(["api", "web"]),
+					attachment: order([{ filename: "a.log" }, { filename: "b.log" }]),
+				}),
 				changelog: { histories: order(histories) },
 			};
 			const { baseUrl, calls } = await startJira({ "/rest/api/3/search/jql": searchPages([moved]) });
