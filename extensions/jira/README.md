@@ -1,0 +1,58 @@
+# Jira
+
+Search your Jira Cloud issues together with the rest of your documents, from an index on your own computer. It covers issues, comments, sprints, epics, and recent status changes.
+
+- **Read only.** It never changes anything in Jira.
+- **Your token stays with you.** It is kept in your OS Keychain and sent only to Atlassian.
+- **You see only what your account can see.** Jira applies your own permissions to every request.
+- **Needs AutoRAG 2.21.0 or later.** Earlier versions have no extensions.
+- **Jira Cloud only.** Use an address that ends in `.atlassian.net`. Jira Data Center and custom domains are not supported.
+
+## What you can ask
+
+- "Why did we postpone the login rewrite?"
+- "Which of my issues are due this week?"
+- "What did the team decide in the comments on KAN-12?"
+
+## Setup
+
+1. Open [API tokens](https://id.atlassian.com/manage-profile/security/api-tokens) in your Atlassian account and choose **Create API token with scopes**.
+2. Give it a name and an expiry date, then choose **Jira**.
+3. Select only `read:jira-work` and `read:jira-user`, create the token, and copy it. It is shown once.
+4. Enter your Jira address, the email of that Atlassian account, and the token.
+5. Run the connection check.
+
+A token without scopes also works, but it can do everything your account can do, so a token with the two read scopes is safer.
+
+## Settings
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Projects | all you can see | Project keys such as `KAN` |
+| Months Back | 6 | Only issues updated in this period; `0` means no limit |
+| Only My Issues | on | Issues you are assigned to, reported, or watch |
+| Include Recent Status Changes | on | The last 5 status changes of each issue |
+| Include Restricted Issues and Comments | on | See below |
+| Include Board Names | off | Also needs `read:board-scope:jira-software` and `read:issue-details:jira` |
+| Token Expiry Date | empty | Warns you from 14 days before |
+
+**Restricted content.** Issues with a security level, comments limited to a group or role, and internal notes are included when you can see them in Jira, and are labelled as restricted. Turn the setting off to keep them out of the index.
+
+## When the token stops working
+
+- A token lasts at most 365 days. Create a new one and enter it again.
+- Atlassian has announced that tokens unused for 90 days will be revoked.
+- Your organization can block API tokens. If so, ask your Atlassian administrator; do not work around it.
+
+## Limits
+
+- Every refresh reads all matching issues again. Issues you can no longer see disappear at the next successful refresh.
+- One refresh holds up to about 15 MB of text. Recently updated issues come first, and a warning says how many were left out.
+- The newest 200 comments of each issue are read.
+- Attachments are listed by file name only. Their contents are not read.
+- Account email addresses are not collected. An email address that someone typed in an issue or comment stays in the text.
+- Changes in Jira appear after the next refresh, so check Jira itself when you need the current state.
+
+## Compared with Atlassian's MCP server
+
+Atlassian's official MCP server lets an AI app search Jira live, and it can also create and edit issues. If Jira is all you need, use that. This extension is for finding Jira issues alongside your other documents, from a read-only index on your computer.

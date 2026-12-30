@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "id": "jira",
+  "version": "1.0.0",
+  "kind": "datasource",
+  "title": "Jira",
+  "description": "Read-only Jira Cloud datasource for issues, comments, sprints, epics, and recent status changes.",
+  "author": "AutoRAG Community",
+  "license": "Apache-2.0",
+  "icon": "./icon.svg",
+  "readme": "./README.md",
+  "minAutoragVersion": "2.21.0",
+  "categories": ["productivity", "project-management"],
+  "tags": ["jira", "atlassian", "issues", "comments", "sprints"],
+  "permissions": {
+    "filesystem": "none",
+    "network": ["*.atlassian.net", "api.atlassian.com", "localhost", "127.0.0.1"],
+    "secrets": ["JIRA_API_TOKEN"]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "baseUrl": {
+        "type": "string",
+        "title": "Jira URL",
+        "description": "The address you use to open Jira Cloud. A link to any page on the site also works.",
+        "format": "url",
+        "placeholder": "https://your-site.atlassian.net"
+      },
+      "email": {
+        "type": "string",
+        "title": "Atlassian Account Email",
+        "description": "The email of the account that created the API token. It is used only to sign in.",
+        "format": "email",
+        "placeholder": "you@example.com"
+      },
+      "JIRA_API_TOKEN": {
+        "type": "string",
+        "title": "Jira API Token",
+        "description": "An API token with the read:jira-work and read:jira-user scopes (stored in OS Keychain). The README explains how to create it.",
+        "format": "secret",
+        "secretKey": "JIRA_API_TOKEN"
+      },
+      "projectKeys": {
+        "type": "array",
+        "title": "Projects (optional)",
+        "description": "Project keys such as KAN; leave empty for every project you can see.",
+        "items": { "type": "string" },
+        "dynamicOptions": true,
+        "dependsOn": ["baseUrl", "email", "JIRA_API_TOKEN"]
+      },
+      "monthsBack": {
+        "type": "integer",
+        "title": "Months Back",
+        "description": "Only issues updated in the last N months. 0 means no time limit.",
+        "default": 6,
+        "minimum": 0,
+        "maximum": 240
+      },
+      "onlyMine": {
+        "type": "boolean",
+        "title": "Only My Issues",
+        "description": "Only issues you are assigned to, reported, or watch.",
+        "default": true
+      },
+      "includeStatusHistory": {
+        "type": "boolean",
+        "title": "Include Recent Status Changes",
+        "description": "Adds the last 5 status changes of each issue.",
+        "default": true
+      },
+      "includeRestricted": {
+        "type": "boolean",
+        "title": "Include Restricted Issues and Comments",
+        "description": "Includes issues with a security level, comments limited to a group or role, and internal notes that you can see in Jira. They are labelled as restricted.",
+        "default": true
+      },
+      "includeBoardNames": {
+        "type": "boolean",
+        "title": "Include Board Names",
+        "description": "Adds the board name of each sprint. A token with scopes also needs read:board-scope:jira-software and read:issue-details:jira.",
+        "default": false
+      },
+      "tokenExpiresOn": {
+        "type": "string",
+        "title": "Token Expiry Date (optional)",
+        "description": "The expiry date you chose for the token (YYYY-MM-DD). You are warned from 14 days before.",
+        "placeholder": "2027-12-31"
+      }
+    },
+    "required": ["baseUrl", "email"]
+  },
+  "datasource": {
+    "protocol": "stdio-json",
+    "protocolVersion": 1,
+    "command": ["node", "./index.mjs"],
+    "defaultPolling": {
+      "mode": "poll",
+      "intervalMs": 3600000
+    },
+    "capabilities": ["fetch", "healthcheck", "preview", "options"],
+    "contentType": "text/markdown",
+    "tags": ["jira", "issues", "comments"],
+    "semantic": true,
+    "chunking": {
+      "mode": "auto"
+    },
+    "filters": {
+      "project": {
+        "field": "projectKey",
+        "description": "Filter by exact project key (e.g. KAN)",
+        "match": "exact"
+      },
+      "status": {
+        "field": "status",
+        "description": "Filter by exact status name (e.g. In Progress)",
+        "match": "exact"
+      },
+      "statusCategory": {
+        "field": "statusCategory",
+        "description": "Filter by status category, which does not depend on the site's language",
+        "enum": ["new", "indeterminate", "done"],
+        "match": "exact"
+      },
+      "assignee": {
+        "field": "assignee",
+        "description": "Filter by part of the assignee's display name",
+        "match": "contains"
+      },
+      "type": {
+        "field": "type",
+        "description": "Filter by exact issue type name (e.g. Bug)",
+        "match": "exact"
+      },
+      "label": {
+        "field": "labels",
+        "description": "Filter by exact label",
+        "match": "exact"
+      },
+      "sprint": {
+        "field": "sprints",
+        "description": "Filter by part of a sprint name",
+        "match": "contains"
+      }
+    }
+  }
+}
