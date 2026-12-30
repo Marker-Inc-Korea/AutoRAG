@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const SEARCH_FIELDS = [
@@ -20,13 +21,23 @@ const SEARCH_FIELDS = [
 	"security",
 ];
 const SPRINT_FIELD_TYPE = "com.pyxis.greenhopper.jira:gh-sprint";
+const STATE_VERSION = 1;
 const PAGE_SIZE = 100;
+const KEY_PAGE_SIZE = 5000;
+const MAX_REFETCHED_ISSUES = 500;
+const SYNC_OVERLAP_MINUTES = 10;
 const MAX_COMMENTS = 200;
 const MAX_STATUS_CHANGES = 5;
 const OUTPUT_BUDGET_BYTES = 15 * 1024 * 1024;
 const MAX_ATTEMPTS = 5;
 const MAX_WAIT_MS = 120_000;
+const REQUEST_TIMEOUT_MS = 120_000;
+const INTERACTIVE_REQUEST_TIMEOUT_MS = 8000;
+const INTERACTIVE_BUDGET_MS = 25_000;
+const INLINE_COMMENT_LIMIT = 20;
+const COMMENT_READERS = 4;
 const DAY_MS = 86_400_000;
+const FULL_SYNC_EVERY_MS = DAY_MS;
 const EXPIRY_NOTICE_DAYS = 14;
 const DEFAULT_MONTHS = 6;
 const TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens";
@@ -42,6 +53,7 @@ class JiraError extends Error {
 
 let interactive = false;
 let accountEmail = "";
+const startedAt = Date.now();
 
 function readRequest() {
 	const raw = readFileSync(0, "utf8").trim();
@@ -82,24 +94,24 @@ function hostMatches(host, pattern) {
 function resolveSite(baseUrl) {
 	const raw = typeof baseUrl === "string" ? baseUrl.trim() : "";
 	if (raw.length === 0) {
-		throw new JiraError("not-configured", "Set config.baseUrl to your Jira Cloud address, like https://your-site.atlassian.net.");
+		throw new JiraError("not-configured", "Fill in Jira URL with your Jira Cloud address, like https://your-site.atlassian.net.");
 	}
 	let url;
 	try {
 		url = new URL(raw);
 	} catch {
-		throw new JiraError("not-configured", "config.baseUrl is not a valid URL. Use a form like https://your-site.atlassian.net.");
+		throw new JiraError("not-configured", "Jira URL is not a web address. Use a form like https://your-site.atlassian.net.");
 	}
 	const host = url.hostname.toLowerCase();
 	const loopback = host === "localhost" || host === "127.0.0.1";
 	if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
-		throw new JiraError("not-configured", "config.baseUrl must start with https:// so the token is never sent unencrypted.");
+		throw new JiraError("not-configured", "Jira URL must start with https:// so the token is never sent unencrypted.");
 	}
 	const allowed = (process.env.AUTORAG_EXT_ALLOWED_HOSTS ?? "").split(",").filter((item) => item.length > 0);
 	if (allowed.length > 0 && !allowed.some((pattern) => hostMatches(host, pattern))) {
 		throw new JiraError(
 			"permission",
-			`${host} is not in this extension's declared network hosts (${allowed.join(", ")}), so nothing was sent to it. Only Jira Cloud sites on atlassian.net are supported, not Jira Data Center or custom domains.`,
+			`Only Jira Cloud addresses that end in .atlassian.net work here, not Jira Data Center or custom domains. Nothing was sent to ${host}, because it is not in the declared network hosts (${allowed.join(", ")}).`,
 		);
 	}
 	return { origin: url.origin, gateway: loopback ? url.origin : "https://api.atlassian.com" };
@@ -119,19 +131,36 @@ function errorDetail(body) {
 	}
 }
 
-function httpFailure(status, body, label) {
+function httpFailure(status, body, label, waitMs) {
 	const detail = errorDetail(body);
 	const message = `${label} answered ${status}${detail ? `: ${detail}` : ""}`;
 	if (status === 401) return new JiraError("auth", message, status);
 	if (status === 403) return new JiraError("permission", message, status);
-	if (status === 429) return new JiraError("rate-limited", `${message}. Jira is limiting requests; try again later.`, status);
-	return new JiraError(status >= 500 ? "unavailable" : "api-error", message, status);
+	if (status === 429) {
+		const wait = waitMs > 60_000 ? `in about ${Math.ceil(waitMs / 60_000)} minutes` : "in a few minutes";
+		return new JiraError("rate-limited", `Jira is limiting how often it can be read. Try again ${wait}. (${message})`, status);
+	}
+	if (status >= 500) return new JiraError("unavailable", `Jira has a temporary problem. Try again later. (${message})`, status);
+	return new JiraError("api-error", message, status);
 }
 
 function retryDelay(res, attempt) {
-	const after = Number(res.headers.get("retry-after"));
+	const after = Number(res?.headers.get("retry-after"));
 	if (Number.isFinite(after) && after > 0) return after * 1000;
 	return 1000 * 2 ** attempt + Math.random() * 500;
+}
+
+function requestTimeout() {
+	if (!interactive) return REQUEST_TIMEOUT_MS;
+	return Math.max(1, Math.min(INTERACTIVE_REQUEST_TIMEOUT_MS, startedAt + INTERACTIVE_BUDGET_MS - Date.now()));
+}
+
+function connectionFailure(url, error, timeoutMs) {
+	const cause =
+		error?.name === "TimeoutError"
+			? `no complete answer within ${Math.ceil(timeoutMs / 1000)} seconds`
+			: error?.cause?.message || error?.cause?.code || error?.message || String(error);
+	return new JiraError("unavailable", `Could not reach ${new URL(url).host}. Check your internet connection, then try again. (${cause})`);
 }
 
 async function send(url, label, init) {
@@ -140,21 +169,25 @@ async function send(url, label, init) {
 	for (let attempt = 0; ; attempt += 1) {
 		let res;
 		let body;
+		const timeoutMs = requestTimeout();
 		try {
-			res = await fetch(url, { ...init, redirect: "manual" });
+			res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
 			body = await res.text();
 		} catch (error) {
-			const cause = error?.cause?.message || error?.cause?.code || error?.message || String(error);
-			throw new JiraError("unavailable", `Could not reach ${new URL(url).host}: ${cause}`);
+			const delay = retryDelay(undefined, attempt);
+			const outOfTime = interactive && Date.now() + delay > startedAt + INTERACTIVE_BUDGET_MS;
+			if (attempt + 1 >= attempts || outOfTime) throw connectionFailure(url, error, timeoutMs);
+			await sleep(delay);
+			continue;
 		}
 		if (res.ok) return body;
 		if (res.status >= 300 && res.status < 400) {
 			const target = (res.headers.get("location") ?? "another page").split("?")[0];
-			throw new JiraError("not-configured", `${label} redirects to ${target}. Check config.baseUrl.`, res.status);
+			throw new JiraError("not-configured", `${label} redirects to ${target}. Check Jira URL.`, res.status);
 		}
 		const retryable = res.status === 429 || res.status >= 500;
 		const delay = retryDelay(res, attempt);
-		if (!retryable || attempt + 1 >= attempts || delay > maxWait) throw httpFailure(res.status, body, label);
+		if (!retryable || attempt + 1 >= attempts || delay > maxWait) throw httpFailure(res.status, body, label, delay);
 		await sleep(delay);
 	}
 }
@@ -163,7 +196,7 @@ function parseJson(body, label) {
 	try {
 		return JSON.parse(body);
 	} catch {
-		throw new JiraError("invalid-data", `${label} did not return JSON. Check that config.baseUrl is a Jira Cloud site.`);
+		throw new JiraError("invalid-data", `${label} did not return JSON. Check that Jira URL is a Jira Cloud site.`);
 	}
 }
 
@@ -189,7 +222,7 @@ async function findCloudId(site) {
 		body = await send(label, label, { headers: { accept: "application/json" } });
 	} catch (error) {
 		if (error.status !== 404) throw error;
-		throw new JiraError("not-configured", `No Jira Cloud site was found at ${site.origin} (404). Check config.baseUrl for typing errors.`);
+		throw new JiraError("not-configured", `No Jira Cloud site was found at ${site.origin} (404). Check Jira URL for typing errors.`);
 	}
 	const { cloudId } = parseJson(body, label);
 	if (typeof cloudId !== "string" || !/^[A-Za-z0-9-]+$/u.test(cloudId)) {
@@ -201,17 +234,24 @@ async function findCloudId(site) {
 function authFailure(details) {
 	return new JiraError(
 		"auth",
-		`Jira did not accept the email and token (${details.join("; ")}). The token may be expired (365 days at most), revoked, blocked by your organization, missing the read:jira-user scope, or made by another account than config.email. Create a new one at ${TOKEN_PAGE} with the read:jira-work and read:jira-user scopes.`,
+		`Jira did not accept the email and token. Check that the email belongs to the account that created the token. The token may also have expired, been revoked, or be blocked by your organization. Create a new one at ${TOKEN_PAGE} with the read:jira-work and read:jira-user scopes. (${details.join("; ")})`,
+	);
+}
+
+function refusedAfterSignIn(error) {
+	return new JiraError(
+		"auth",
+		`Jira accepted the account but did not let the token read issues. The token expired or was revoked just now, or it lacks the read:jira-work scope. Create a new one at ${TOKEN_PAGE} with the read:jira-work and read:jira-user scopes. (${error.message})`,
 	);
 }
 
 async function connect(config) {
 	const site = resolveSite(config.baseUrl);
 	if (!/^[^\s@:]+@[^\s@]+$/u.test(accountEmail)) {
-		throw new JiraError("not-configured", "Set config.email to the email of the Atlassian account that created the token.");
+		throw new JiraError("not-configured", "Fill in Atlassian Account Email with the email of the account that created the token.");
 	}
 	if (rawToken().length === 0) {
-		throw new JiraError("auth", `Missing secret: set JIRA_API_TOKEN. Create a token at ${TOKEN_PAGE} with the read:jira-work and read:jira-user scopes.`);
+		throw new JiraError("auth", `Fill in Jira API Token (JIRA_API_TOKEN). Create a token at ${TOKEN_PAGE} with the read:jira-work and read:jira-user scopes.`);
 	}
 	const cloudId = await findCloudId(site);
 	const rejected = [];
@@ -227,7 +267,7 @@ async function connect(config) {
 		}
 	}
 	if (rejected.every((error) => error.status !== 401)) throw rejected.at(-1);
-	throw authFailure(rejected.map((error) => clip(error.message, 90)));
+	throw authFailure(rejected.map((error) => clip(error.message, 70)));
 }
 
 function parseTime(value) {
@@ -340,7 +380,7 @@ function selectedProjects(config) {
 		.filter((key) => key.length > 0);
 	const invalid = keys.filter((key) => !/^[A-Z][A-Z0-9_]*$/u.test(key));
 	if (invalid.length > 0) {
-		throw new JiraError("not-configured", `config.projectKeys has values that are not project keys: ${invalid.join(", ")}. Use keys like KAN.`);
+		throw new JiraError("not-configured", `Projects has values that are not project keys: ${invalid.join(", ")}. Use the letters before the number in an issue key, like KAN.`);
 	}
 	return [...new Set(keys)];
 }
@@ -348,7 +388,7 @@ function selectedProjects(config) {
 function monthsBack(config) {
 	const months = Number(config.monthsBack ?? DEFAULT_MONTHS);
 	if (!Number.isInteger(months) || months < 0) {
-		throw new JiraError("not-configured", "config.monthsBack must be a whole number, 0 or more.");
+		throw new JiraError("not-configured", "Months Back must be a whole number, 0 or more.");
 	}
 	return months;
 }
@@ -356,9 +396,15 @@ function monthsBack(config) {
 async function listProjects(conn, keys = []) {
 	const projects = [];
 	for (let startAt = 0; ; ) {
-		const page = await call(conn, "/rest/api/3/project/search", {
-			query: [["startAt", String(startAt)], ["maxResults", "50"], ...keys.map((key) => ["keys", key])],
-		});
+		let page;
+		try {
+			page = await call(conn, "/rest/api/3/project/search", {
+				query: [["startAt", String(startAt)], ["maxResults", "50"], ...keys.map((key) => ["keys", key])],
+			});
+		} catch (error) {
+			if (error.status === 404) return projects;
+			throw error;
+		}
 		const values = Array.isArray(page?.values) ? page.values : [];
 		projects.push(...values);
 		startAt += values.length;
@@ -398,29 +444,34 @@ async function countIssues(conn, jql) {
 	return Number.isFinite(count) ? count : null;
 }
 
-async function attempt(warnings, missing, work) {
+let incomplete = false;
+
+async function attempt(conn, warnings, missing, work) {
 	try {
 		return await work();
 	} catch (error) {
 		if (!(error instanceof JiraError) || (RUN_FATAL_REASONS.has(error.reason) && error.status !== 401)) throw error;
-		warnings.push(`${error.message}. ${missing}.`);
+		if (error.status === 401) await call(conn, "/rest/api/3/myself");
+		if (![401, 403, 404].includes(error.status)) incomplete = true;
+		warnings.push(`${missing}, because ${error.message}.`);
 		return null;
 	}
 }
 
 async function findSprintField(conn, warnings) {
-	const fields = await attempt(warnings, "Sprint names are missing", () => call(conn, "/rest/api/3/field"));
+	const fields = await attempt(conn, warnings, "Sprint names are missing", () => call(conn, "/rest/api/3/field"));
 	return (Array.isArray(fields) ? fields : []).find((field) => field.schema?.custom === SPRINT_FIELD_TYPE)?.id;
 }
 
-async function* searchIssues(conn, jql, fields, warnings) {
+async function* searchIssues(conn, jql, fields, warnings, { pageToken, maxResults = PAGE_SIZE } = {}) {
 	const seenTokens = new Set();
-	let nextPageToken;
+	let nextPageToken = pageToken;
 	do {
+		const currentToken = nextPageToken;
 		const page = await call(conn, "/rest/api/3/search/jql", {
 			body: {
 				jql: `${jql} ORDER BY updated DESC`,
-				maxResults: PAGE_SIZE,
+				maxResults,
 				fields,
 				...(nextPageToken === undefined ? {} : { nextPageToken }),
 			},
@@ -429,7 +480,7 @@ async function* searchIssues(conn, jql, fields, warnings) {
 		for (const warning of page.warnings ?? []) {
 			warnings.push(`Jira search: ${clip(typeof warning === "string" ? warning : JSON.stringify(warning))}`);
 		}
-		yield page.issues;
+		yield { issues: page.issues, pageToken: currentToken };
 		nextPageToken = page.isLast === true ? undefined : (page.nextPageToken ?? undefined);
 		if (seenTokens.has(nextPageToken)) throw new JiraError("invalid-data", "Jira returned the same search page twice.");
 		if (nextPageToken !== undefined) seenTokens.add(nextPageToken);
@@ -440,8 +491,8 @@ async function fetchComments(conn, issue, warnings) {
 	const inline = issue.fields?.comment ?? {};
 	const embedded = Array.isArray(inline.comments) ? inline.comments : [];
 	const expected = inline.total ?? embedded.length;
-	if (embedded.length >= expected) return { comments: embedded, omitted: 0 };
-	const newest = await attempt(warnings, `Some comments of ${issue.key} are missing`, async () => {
+	if (embedded.length >= expected && embedded.length < INLINE_COMMENT_LIMIT) return { comments: embedded, omitted: 0 };
+	const newest = await attempt(conn, warnings, `Some comments of ${issue.key} are missing`, async () => {
 		const comments = new Map();
 		let total = expected;
 		for (let startAt = 0; startAt < Math.min(total, MAX_COMMENTS); ) {
@@ -457,6 +508,20 @@ async function fetchComments(conn, issue, warnings) {
 		return { comments: [...comments.values()], omitted: Math.max(0, total - comments.size) };
 	});
 	return newest ?? { comments: embedded, omitted: 0 };
+}
+
+async function mapLimited(items, limit, work) {
+	const results = new Array(items.length);
+	let next = 0;
+	const reader = async () => {
+		while (next < items.length) {
+			const index = next;
+			next += 1;
+			results[index] = await work(items[index]);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, reader));
+	return results;
 }
 
 async function fetchStatusChanges(conn, issues) {
@@ -498,7 +563,7 @@ function createBoardLookup(conn, enabled, warnings) {
 	return async (boardId) => {
 		if (!active || boardId === undefined || boardId === null) return "";
 		if (!names.has(boardId)) {
-			const board = await attempt(warnings, "Board names are missing", () => call(conn, `/rest/agile/1.0/board/${encodeURIComponent(boardId)}`));
+			const board = await attempt(conn, warnings, "Board names are missing", () => call(conn, `/rest/agile/1.0/board/${encodeURIComponent(boardId)}`));
 			if (board === null) active = false;
 			names.set(boardId, typeof board?.name === "string" ? board.name : "");
 		}
@@ -507,14 +572,15 @@ function createBoardLookup(conn, enabled, warnings) {
 }
 
 function isRestrictedComment(comment) {
-	return comment.visibility?.value !== undefined || comment.jsdPublic === false;
+	return Boolean(comment.visibility?.type || comment.visibility?.value || comment.visibility?.identifier) || comment.jsdPublic === false;
 }
 
 function commentBlock(comment) {
 	const limits = [
-		...(comment.visibility?.value !== undefined ? [`restricted to ${comment.visibility.type ?? "group"} ${comment.visibility.value}`] : []),
 		...(comment.jsdPublic === false ? ["internal note"] : []),
 	];
+	const { type, value, identifier } = comment.visibility ?? {};
+	if (type || value || identifier) limits.unshift(`restricted to ${type ?? "group"} ${value ?? identifier ?? ""}`.trim());
 	const header = `Comment by ${personName(comment.author) || "unknown"}, ${localTime(comment.created)}${limits.length > 0 ? ` [${limits.join(", ")}]` : ""}:`;
 	return `${header}\n${richText(comment.body).replace(/\n{2,}/gu, "\n")}`;
 }
@@ -555,7 +621,7 @@ function issueDocument(conn, issue, { sprints, comments, omittedComments, change
 		[parentType?.hierarchyLevel === 1 ? "Epic" : "Parent", parent ? `${parent.key} ${parent.fields?.summary ?? ""}`.trim() : ""],
 		["Sprint", sprints.map(({ name, state, board }) => `${name}${state ? ` (${state})` : ""}${board ? `, board ${board}` : ""}`).join("; ")],
 		["Security level", securityLevel ? `${securityLevel} [restricted]` : ""],
-		["Attachments", (fields.attachment ?? []).map((file) => file.filename).filter(Boolean).join(", ")],
+		["Attachments (names only)", (fields.attachment ?? []).map((file) => file.filename).filter(Boolean).join(", ")],
 	];
 	const blocks = [
 		`# ${title}\n${attributes
@@ -612,12 +678,12 @@ function expiryWarning(config) {
 	const raw = typeof config.tokenExpiresOn === "string" ? config.tokenExpiresOn.trim() : "";
 	if (raw.length === 0) return "";
 	const at = /^\d{4}-\d{2}-\d{2}$/u.test(raw) ? Date.parse(raw) : Number.NaN;
-	if (Number.isNaN(at)) return "config.tokenExpiresOn is not a date like 2027-12-31, so no expiry notice is possible.";
+	if (Number.isNaN(at)) return "Token Expiry Date is not a date like 2027-12-31, so no expiry notice is possible.";
 	const days = Math.ceil((at - Date.now()) / DAY_MS);
 	if (days > EXPIRY_NOTICE_DAYS) return "";
 	return days > 0
 		? `The Jira token expires in ${days} day(s), on ${raw}. Create a new one at ${TOKEN_PAGE}.`
-		: `config.tokenExpiresOn (${raw}) has passed. If you already replaced the token, update that date.`;
+		: `Token Expiry Date (${raw}) has passed. If you already replaced the token, update that date.`;
 }
 
 function createCollector() {
@@ -633,74 +699,217 @@ function createCollector() {
 			return used > OUTPUT_BUDGET_BYTES * 0.95;
 		},
 		add(document) {
-			if (documents.has(document.docId)) return;
+			if (documents.has(document.docId)) return true;
 			const size = Buffer.byteLength(JSON.stringify(document), "utf8") + 1;
 			if (used + size > OUTPUT_BUDGET_BYTES) {
 				tooLarge += 1;
-				return;
+				return false;
 			}
 			used += size;
 			documents.set(document.docId, document);
+			return true;
 		},
 	};
+}
+
+async function openReader(conn, config, warnings) {
+	const sprintField = await findSprintField(conn, warnings);
+	return {
+		conn,
+		warnings,
+		sprintField,
+		fields: [...SEARCH_FIELDS, ...(sprintField ? [sprintField] : [])],
+		boardName: createBoardLookup(conn, config.includeBoardNames === true, warnings),
+		includeRestricted: config.includeRestricted !== false,
+		withHistory: config.includeStatusHistory !== false,
+		counts: { hiddenIssues: 0, hiddenComments: 0, trimmedIssues: 0 },
+	};
+}
+
+async function readPage(reader, page) {
+	const { conn, warnings, includeRestricted, counts } = reader;
+	const issues = includeRestricted ? page : page.filter((issue) => !issue.fields?.security);
+	const changes =
+		reader.withHistory && issues.length > 0
+			? await attempt(conn, warnings, "Status changes are missing", () => fetchStatusChanges(conn, issues))
+			: new Map();
+	if (changes === null) reader.withHistory = false;
+	const commentsByIssue = await mapLimited(issues, COMMENT_READERS, (issue) => fetchComments(conn, issue, warnings));
+	counts.hiddenIssues += page.length - issues.length;
+	const entries = [];
+	for (const [index, issue] of issues.entries()) {
+		const fetched = commentsByIssue[index];
+		const comments = fetched.comments
+			.filter((comment) => includeRestricted || !isRestrictedComment(comment))
+			.sort((a, b) => (parseTime(a.created) ?? 0) - (parseTime(b.created) ?? 0));
+		entries.push({
+			hiddenComments: fetched.comments.length - comments.length,
+			trimmed: fetched.omitted > 0,
+			document: issueDocument(conn, issue, {
+				sprints: await describeSprints(issue.fields?.[reader.sprintField], reader.boardName),
+				comments,
+				omittedComments: fetched.omitted,
+				changes: changes?.get(String(issue.id)) ?? [],
+			}),
+		});
+	}
+	return entries;
+}
+
+async function collectIssues(reader, jql, collector, { pageToken, skip = 0 } = {}, stopWhenFull = false) {
+	let first = true;
+	for await (const page of searchIssues(reader.conn, jql, reader.fields, reader.warnings, { pageToken })) {
+		if (collector.full) return { pageToken: page.pageToken, skip: 0 };
+		const hiddenBefore = reader.counts.hiddenIssues;
+		const entries = await readPage(reader, page.issues);
+		const from = first ? skip : 0;
+		if (from > 0) reader.counts.hiddenIssues = hiddenBefore;
+		first = false;
+		for (let index = from; index < entries.length; index += 1) {
+			const { document, hiddenComments, trimmed } = entries[index];
+			const wasEmpty = collector.documents.size === 0;
+			if (!collector.add(document) && stopWhenFull && !wasEmpty) return { pageToken: page.pageToken, skip: index };
+			reader.counts.hiddenComments += hiddenComments;
+			if (trimmed) reader.counts.trimmedIssues += 1;
+		}
+	}
+	return undefined;
+}
+
+function countWarnings(counts) {
+	const { hiddenIssues, hiddenComments, trimmedIssues } = counts;
+	return [
+		...(trimmedIssues > 0 ? [`${trimmedIssues} issue(s) have more than ${MAX_COMMENTS} comments; only the newest ${MAX_COMMENTS} of each are searchable.`] : []),
+		...(hiddenIssues + hiddenComments > 0
+			? [`Left out ${hiddenIssues} restricted issue(s) and ${hiddenComments} restricted comment(s), because Include Restricted Issues and Comments is off.`]
+			: []),
+	];
+}
+
+function noMatchWarning(conn, summary) {
+	return `Connected to ${conn.site}, but no issue matches the current settings (${summary}).`;
+}
+
+function parseObject(text) {
+	try {
+		const value = JSON.parse(text);
+		return value !== null && typeof value === "object" ? value : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function scopeFingerprint(conn, config, jql) {
+	const parts = [
+		STATE_VERSION,
+		process.env.AUTORAG_EXT_VERSION ?? "",
+		conn.site,
+		conn.me.accountId,
+		jql,
+		config.includeStatusHistory !== false,
+		config.includeRestricted !== false,
+		config.includeBoardNames === true,
+	];
+	return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+}
+
+async function listLiveKeys(reader, jql) {
+	const live = new Set();
+	const fields = reader.includeRestricted ? ["key"] : ["key", "security"];
+	for await (const { issues } of searchIssues(reader.conn, jql, fields, reader.warnings, { maxResults: KEY_PAGE_SIZE })) {
+		for (const issue of issues) {
+			if (typeof issue.key !== "string") return undefined;
+			if (reader.includeRestricted || !issue.fields?.security) live.add(issue.key);
+		}
+	}
+	return live;
+}
+
+async function collectChanges(reader, jql, sync, state) {
+	const known = new Set((Array.isArray(sync.knownDocIds) ? sync.knownDocIds : []).map((id) => String(id).replace(/^issue-/u, "")));
+	const elapsed = startedAt - state.syncedAt;
+	if (known.size === 0 || elapsed < 0) return undefined;
+	const live = await listLiveKeys(reader, jql);
+	if (live === undefined) return undefined;
+	const collector = createCollector();
+	const minutes = Math.ceil(elapsed / 60_000) + SYNC_OVERLAP_MINUTES;
+	if (await collectIssues(reader, `${jql} AND updated >= -${minutes}m`, collector)) return undefined;
+	const absent = [...live].filter((key) => !known.has(key) && !collector.documents.has(`issue-${key}`));
+	if (absent.length > MAX_REFETCHED_ISSUES) return undefined;
+	for (let at = 0; at < absent.length; at += PAGE_SIZE) {
+		const keys = absent.slice(at, at + PAGE_SIZE).map((key) => `"${key}"`);
+		if (await collectIssues(reader, `${jql} AND key in (${keys.join(", ")})`, collector)) return undefined;
+	}
+	if (collector.tooLarge > 0) return undefined;
+	const gone = [...known].filter((key) => !live.has(key) && !collector.documents.has(`issue-${key}`));
+	return { documents: [...collector.documents.values()], deletedDocIds: gone.map((key) => `issue-${key}`), empty: live.size === 0 };
+}
+
+async function handleSync(config, sync, cursorText) {
+	const conn = await connect(config);
+	const warnings = [expiryWarning(config)].filter((warning) => warning.length > 0);
+	const { jql, summary } = await resolveScope(conn, config, warnings);
+	const scope = scopeFingerprint(conn, config, jql);
+	const reader = await openReader(conn, config, warnings);
+	const cursor = parseObject(cursorText);
+	const state = parseObject(sync.state);
+	const respond = (payload, syncedAt, fullAt, partial) => {
+		writeResponse({
+			ok: true,
+			...payload,
+			...(partial ? {} : { syncState: JSON.stringify({ scope, syncedAt, fullAt }) }),
+			...(warnings.length > 0 ? { warnings } : {}),
+		});
+	};
+
+	if (cursor === undefined && state?.scope === scope && startedAt - state.fullAt < FULL_SYNC_EVERY_MS) {
+		const changes = await collectChanges(reader, jql, sync, state);
+		if (changes !== undefined) {
+			const { documents, deletedDocIds, empty } = changes;
+			warnings.push(...countWarnings(reader.counts), ...(empty ? [noMatchWarning(conn, summary)] : []));
+			const changed = documents.length + deletedDocIds.length > 0;
+			respond({ changed, documents, deletedDocIds }, startedAt, state.fullAt, incomplete);
+			return;
+		}
+		reader.counts = { hiddenIssues: 0, hiddenComments: 0, trimmedIssues: 0 };
+	}
+
+	if (cursor !== undefined && cursor.scope !== scope) {
+		throw new JiraError("invalid-data", "The Jira settings or visible projects changed while issues were being read. Refresh again.");
+	}
+	if (cursor !== undefined) reader.counts = cursor.counts;
+	const fullAt = cursor?.fullAt ?? startedAt;
+	const collector = createCollector();
+	const next = await collectIssues(reader, jql, collector, cursor, true);
+	const partial = incomplete || cursor?.partial === true;
+	const documents = [...collector.documents.values()];
+	if (next !== undefined) {
+		const nextCursor = JSON.stringify({ ...next, scope, fullAt, partial, counts: reader.counts });
+		writeResponse({ ok: true, changed: true, documents, nextCursor, ...(warnings.length > 0 ? { warnings } : {}) });
+		return;
+	}
+	if (collector.tooLarge > 0) warnings.push(`${collector.tooLarge} issue(s) were left out because each is larger than 15 MB.`);
+	warnings.push(...countWarnings(reader.counts));
+	if (cursor === undefined && documents.length === 0 && reader.counts.hiddenIssues === 0) warnings.push(noMatchWarning(conn, summary));
+	respond({ changed: true, documents }, fullAt, fullAt, partial);
 }
 
 async function handleFetch(config) {
 	const conn = await connect(config);
 	const warnings = [expiryWarning(config)].filter((warning) => warning.length > 0);
 	const { jql, summary } = await resolveScope(conn, config, warnings);
-	const sprintField = await findSprintField(conn, warnings);
-	const boardName = createBoardLookup(conn, config.includeBoardNames === true, warnings);
-	const includeRestricted = config.includeRestricted !== false;
+	const reader = await openReader(conn, config, warnings);
 	const collector = createCollector();
-	const hidden = { issues: 0, comments: 0 };
-	let withHistory = config.includeStatusHistory !== false;
-	let trimmedIssues = 0;
-	let stoppedEarly = false;
-
-	for await (const page of searchIssues(conn, jql, [...SEARCH_FIELDS, ...(sprintField ? [sprintField] : [])], warnings)) {
-		if (collector.full) {
-			stoppedEarly = true;
-			break;
-		}
-		const issues = includeRestricted ? page : page.filter((issue) => !issue.fields?.security);
-		hidden.issues += page.length - issues.length;
-		const changes =
-			withHistory && issues.length > 0
-				? await attempt(warnings, "Status changes are missing", () => fetchStatusChanges(conn, issues))
-				: new Map();
-		if (changes === null) withHistory = false;
-		for (const issue of issues) {
-			const fetched = await fetchComments(conn, issue, warnings);
-			const comments = fetched.comments
-				.filter((comment) => includeRestricted || !isRestrictedComment(comment))
-				.sort((a, b) => (parseTime(a.created) ?? 0) - (parseTime(b.created) ?? 0));
-			hidden.comments += fetched.comments.length - comments.length;
-			if (fetched.omitted > 0) trimmedIssues += 1;
-			collector.add(
-				issueDocument(conn, issue, {
-					sprints: await describeSprints(issue.fields?.[sprintField], boardName),
-					comments,
-					omittedComments: fetched.omitted,
-					changes: changes?.get(String(issue.id)) ?? [],
-				}),
-			);
-		}
-	}
-
+	const next = await collectIssues(reader, jql, collector);
 	const documents = [...collector.documents.values()];
-	if (stoppedEarly || collector.tooLarge > 0) {
-		const total = await attempt(warnings, "The number of left-out issues is unknown", () => countIssues(conn, jql));
-		const left = total === null ? "Some" : `About ${Math.max(collector.tooLarge, total - documents.length - hidden.issues)}`;
-		warnings.push(`${left} issue(s) were left out because of the 16 MB limit. The ${documents.length} most recently updated issues that fit are searchable. Narrow projectKeys or monthsBack to cover the rest.`);
+	const { hiddenIssues } = reader.counts;
+	if (next !== undefined || collector.tooLarge > 0) {
+		const total = await attempt(conn, warnings, "The number of left-out issues is unknown", () => countIssues(conn, jql));
+		const left = total === null ? "Some" : `About ${Math.max(collector.tooLarge, total - documents.length - hiddenIssues)}`;
+		warnings.push(`${left} issue(s) were left out because of the 16 MB limit. The ${documents.length} most recently updated issues that fit are searchable. Choose fewer Projects or lower Months Back to cover the rest.`);
 	}
-	if (trimmedIssues > 0) warnings.push(`${trimmedIssues} issue(s) have more than ${MAX_COMMENTS} comments; only the newest ${MAX_COMMENTS} of each are searchable.`);
-	if (hidden.issues + hidden.comments > 0) {
-		warnings.push(`Left out ${hidden.issues} restricted issue(s) and ${hidden.comments} restricted comment(s), because includeRestricted is off.`);
-	}
-	if (documents.length === 0 && hidden.issues === 0 && collector.tooLarge === 0) {
-		warnings.push(`Connected to ${conn.site}, but no issue matches the current settings (${summary}).`);
-	}
+	warnings.push(...countWarnings(reader.counts));
+	if (documents.length === 0 && hiddenIssues === 0 && collector.tooLarge === 0) warnings.push(noMatchWarning(conn, summary));
 	writeResponse({ ok: true, changed: true, documents, ...(warnings.length > 0 ? { warnings } : {}) });
 }
 
@@ -749,11 +958,13 @@ try {
 	accountEmail = typeof config.email === "string" ? config.email.trim() : "";
 	interactive = req.op !== "fetch";
 	if (req.op === "healthcheck") await handleHealthcheck(config);
+	else if (req.op === "fetch" && req.params?.sync) await handleSync(config, req.params.sync, req.params.cursor);
 	else if (req.op === "fetch") await handleFetch(config);
 	else if (req.op === "options") await handleOptions(config, req.params);
 	else if (req.op === "preview") handlePreview(config, req.params);
 	else throw new JiraError("invalid-data", `Unsupported op: ${String(req.op)}`);
-} catch (error) {
+} catch (caught) {
+	const error = caught?.status === 401 ? refusedAfterSignIn(caught) : caught;
 	writeResponse({
 		ok: false,
 		reason: error instanceof JiraError ? error.reason : "api-error",

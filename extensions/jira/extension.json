@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "kind": "datasource",
   "title": "Jira",
-  "description": "Read-only Jira Cloud datasource for issues, comments, sprints, epics, and recent status changes.",
+  "description": "Read-only Jira Cloud datasource for issues, comments, sprints, epics, and recent status changes. Attachments are found by file name only.",
   "author": "AutoRAG Community",
   "license": "Apache-2.0",
   "icon": "./icon.svg",
@@ -141,6 +141,11 @@
         "field": "sprints",
         "description": "Filter by part of a sprint name",
         "match": "contains"
+      },
+      "due": {
+        "field": "dueAt",
+        "description": "Filter by the start of the due date: 2027-01-08 for a day, 2027-01 for a month, or several days for a week",
+        "match": "prefix"
       }
     }
   }

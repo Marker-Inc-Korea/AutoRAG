@@ -164,6 +164,10 @@ async function startJira(overrides: Record<string, Handler> = {}, scopedToken = 
 				calls.push(call);
 				reply = handlers[call.path]?.(call) ?? failure(404, "Not found");
 			}
+			if (reply.status === 0) {
+				req.socket.destroy();
+				return;
+			}
 			res.writeHead(reply.status ?? 200, reply.headers);
 			res.end(typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body));
 		});
@@ -515,5 +519,184 @@ describe("Jira datasource extension", () => {
 		const { baseUrl } = await startJira();
 		const { payload } = await runRaw("options", { baseUrl }, {}, { field: "projectKeys" });
 		expect(payload.options.map((option: Json) => option.value)).toEqual(["KAN", "OPS"]);
+	});
+
+	it("treats a 404 project search as no visible project", async () => {
+		const { baseUrl } = await startJira({ "/rest/api/3/project/search": () => failure(404, "No projects") });
+		const { payload } = await runRaw("options", { baseUrl }, {}, { field: "projectKeys" });
+		expect(payload).toMatchObject({ ok: false, reason: "empty" });
+	});
+
+	it("continues after a dropped connection", async () => {
+		let drop = true;
+		const pages = searchPages([issue(1, "After the drop")]);
+		const { baseUrl } = await startJira({
+			"/rest/api/3/search/jql": (call) => {
+				if (!drop) return pages(call);
+				drop = false;
+				return { status: 0, body: null };
+			},
+		});
+		const { payload } = await runRaw("fetch", { baseUrl });
+		expect(payload.documents).toHaveLength(1);
+	});
+
+	it("fails with an auth reason when the token stops working midway or lacks the scope", async () => {
+		const unauthorized = (): Reply => ({ status: 401, body: { code: 401, message: "Unauthorized" } });
+		const withoutScope = await startJira({ "/rest/api/3/search/jql": unauthorized });
+		expect((await runRaw("fetch", { baseUrl: withoutScope.baseUrl })).payload).toMatchObject({
+			ok: false,
+			reason: "auth",
+		});
+
+		let expired = false;
+		const midway = await startJira({
+			"/rest/api/3/myself": () => (expired ? unauthorized() : ok(user("Minji"))),
+			"/rest/api/3/changelog/bulkfetch": () => {
+				expired = true;
+				return unauthorized();
+			},
+		});
+		expect((await runRaw("fetch", { baseUrl: midway.baseUrl })).payload).toMatchObject({ ok: false, reason: "auth" });
+	});
+
+	it("only skips board names when the token may not read boards", async () => {
+		const { baseUrl } = await startJira({
+			"/rest/api/3/search/jql": searchPages([
+				issue(1, "Sprint work", { customfield_10020: [{ id: 3, name: "Sprint 12", state: "active", boardId: 7 }] }),
+			]),
+			"/rest/agile/1.0/board/7": () => ({ status: 401, body: { message: "scope does not match" } }),
+		});
+		const { payload } = await runRaw("fetch", { baseUrl, includeBoardNames: true });
+		expect(payload.documents[0].metadata.sprints).toEqual(["Sprint 12"]);
+		expect(payload.warnings).toHaveLength(1);
+	});
+
+	it("reads comments again when the search result may have cut them at twenty", async () => {
+		const all = Array.from({ length: 25 }, (_, i) => comment(i + 1, `comment number ${i + 1}`));
+		const { baseUrl } = await startJira({
+			"/rest/api/3/search/jql": searchPages([
+				issue(1, "Busy", { comment: { comments: all.slice(0, 20), total: 20 } }),
+			]),
+			"/rest/api/3/issue/10001/comment": () => ok({ comments: [...all].reverse(), total: 25, startAt: 0 }),
+		});
+		const { payload } = await runRaw("fetch", { baseUrl });
+		expect(payload.documents[0].content).toContain("comment number 25");
+	});
+
+	it("treats a visibility that has only an identifier as restricted", async () => {
+		const secret = comment(1, "salary table", { visibility: { identifier: "group-id-1" } });
+		const { baseUrl } = await startJira({
+			"/rest/api/3/search/jql": searchPages([issue(1, "Pay", { comment: { comments: [secret], total: 1 } })]),
+		});
+		const { raw } = await runRaw("fetch", { baseUrl, includeRestricted: false });
+		expect(raw).not.toContain("salary table");
+	});
+
+	it("filters by due day and month", async () => {
+		const { baseUrl } = await startJira({
+			"/rest/api/3/search/jql": searchPages([
+				issue(1, "Rotate keys", { duedate: "2026-12-31" }),
+				issue(2, "Rotate certificates", { duedate: "2027-01-08" }),
+				issue(3, "Rotate logs"),
+			]),
+		});
+		const jira = await connectJira({ baseUrl });
+		await jira.skill.index();
+		const keys = async (due: string[]) => (await jira.search("rotate", { due })).map((hit) => hit.metadata.key);
+		expect(await keys(["2027-01"])).toEqual(["KAN-2"]);
+		expect((await keys(["2026-12-31", "2027-01-08"])).sort()).toEqual(["KAN-1", "KAN-2"]);
+	});
+
+	describe("with sync support", () => {
+		async function startWorld(count: number, fields: Json = {}) {
+			const world = { issues: new Map<number, Json>(), changed: new Set<number>(), full: 0 };
+			for (let id = 1; id <= count; id += 1) world.issues.set(id, issue(id, `Issue ${id}`, fields));
+			const server = await startJira({
+				"/rest/api/3/search/jql": ({ body }) => {
+					const jql = String(body.jql);
+					const all = [...world.issues.entries()];
+					const recent = /updated >= -\d+m/u.test(jql);
+					const named = /key in \(([^)]*)\)/u.exec(jql)?.[1];
+					const chosen = recent
+						? all.filter(([id]) => world.changed.has(id))
+						: named !== undefined
+							? all.filter(([id]) => named.includes(`"KAN-${id}"`))
+							: all;
+					if (!recent && named === undefined && body.maxResults === 100) world.full += 1;
+					const at = Number(body.nextPageToken ?? 0);
+					const end = at + Number(body.maxResults);
+					const isLast = end >= chosen.length;
+					return ok({
+						issues: chosen.slice(at, end).map(([, value]) => value),
+						isLast,
+						...(isLast ? {} : { nextPageToken: String(end) }),
+					});
+				},
+			});
+			return { ...server, world };
+		}
+
+		it("reads only what changed and drops issues that are gone", async () => {
+			const { baseUrl, world } = await startWorld(5);
+			const first = (await runRaw("fetch", { baseUrl }, {}, { sync: { knownDocIds: [] } })).payload;
+			expect(first.documents).toHaveLength(5);
+			expect(first.deletedDocIds).toBeUndefined();
+
+			world.issues.set(2, issue(2, "Renamed"));
+			world.changed.add(2);
+			world.issues.delete(4);
+			world.issues.set(6, issue(6, "Newly shared"));
+			const known = first.documents.map((entry: Json) => entry.docId);
+			const sync = { state: first.syncState, knownDocIds: known };
+			const second = (await runRaw("fetch", { baseUrl }, {}, { sync })).payload;
+			expect(second.documents.map((entry: Json) => entry.docId).sort()).toEqual(["issue-KAN-2", "issue-KAN-6"]);
+			expect(second.deletedDocIds).toEqual(["issue-KAN-4"]);
+			expect(world.full).toBe(1);
+
+			world.changed.clear();
+			const idle = {
+				state: second.syncState,
+				knownDocIds: ["1", "2", "3", "5", "6"].map((id) => `issue-KAN-${id}`),
+			};
+			expect((await runRaw("fetch", { baseUrl }, {}, { sync: idle })).payload).toMatchObject({
+				changed: false,
+				documents: [],
+			});
+		});
+
+		it("reads everything again when the settings changed or a day passed", async () => {
+			const { baseUrl } = await startWorld(2);
+			const first = (await runRaw("fetch", { baseUrl }, {}, { sync: { knownDocIds: [] } })).payload;
+			const knownDocIds = ["issue-KAN-1", "issue-KAN-2"];
+			const changed = await runRaw(
+				"fetch",
+				{ baseUrl, includeRestricted: false },
+				{},
+				{ sync: { state: first.syncState, knownDocIds } },
+			);
+			expect(changed.payload.deletedDocIds).toBeUndefined();
+			const state = JSON.stringify({ ...JSON.parse(first.syncState), fullAt: Date.now() - 90_000_000 });
+			const old = await runRaw("fetch", { baseUrl }, {}, { sync: { state, knownDocIds } });
+			expect(old.payload.documents).toHaveLength(2);
+			expect(old.payload.deletedDocIds).toBeUndefined();
+		});
+
+		it("splits a large first load without losing or repeating an issue", async () => {
+			const { baseUrl } = await startWorld(600, { description: doc(paragraph(text("가".repeat(14_000)))) });
+			const seen: string[] = [];
+			let cursor: string | undefined;
+			let state: string | undefined;
+			do {
+				const { payload, bytes } = await runRaw("fetch", { baseUrl }, {}, { sync: { knownDocIds: [] }, cursor });
+				expect(bytes).toBeLessThan(16 * 1024 * 1024);
+				seen.push(...payload.documents.map((entry: Json) => entry.docId));
+				cursor = payload.nextCursor;
+				state = payload.syncState;
+				expect(state === undefined).toBe(cursor !== undefined);
+			} while (cursor !== undefined);
+			expect(seen).toHaveLength(600);
+			expect(new Set(seen).size).toBe(600);
+		});
 	});
 });
