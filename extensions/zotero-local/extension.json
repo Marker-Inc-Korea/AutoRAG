@@ -3,7 +3,7 @@
   "id": "zotero-local",
   "version": "1.0.0",
   "kind": "datasource",
-  "title": "Zotero (Local)",
+  "title": "Zotero (Local): Papers, Notes, and Highlights",
   "description": "Read-only, offline datasource for the Zotero library on this computer: papers, collections, tags, notes, and PDF highlights and comments.",
   "author": "coalfire-create & AutoRAG Community",
   "license": "Apache-2.0",
