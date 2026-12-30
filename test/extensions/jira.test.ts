@@ -342,7 +342,7 @@ describe("Jira datasource extension", () => {
 			"2026-12-31",
 			"one",
 			"deep",
-			"ship",
+			"[x] ship",
 			"a",
 			"b",
 			"x = 1",
@@ -387,13 +387,13 @@ describe("Jira datasource extension", () => {
 			"/rest/api/3/search/jql": (call) => {
 				if (!limited) return pages(call);
 				limited = false;
-				return failure(429, "Rate limit exceeded", { "retry-after": "1" });
+				return failure(429, "Rate limit exceeded", { "retry-after": "2" });
 			},
 		});
 		const started = Date.now();
 		const { payload } = await runRaw("fetch", { baseUrl });
 		expect(payload.documents).toHaveLength(1);
-		expect(Date.now() - started).toBeGreaterThanOrEqual(1000);
+		expect(Date.now() - started).toBeGreaterThanOrEqual(2000);
 	});
 
 	it("keeps the previous index when a later page fails", async () => {
@@ -478,20 +478,21 @@ describe("Jira datasource extension", () => {
 		expect(later.payload.warnings).toBeUndefined();
 	});
 
-	it("refuses undeclared hosts and plain http before sending anything", async () => {
-		const AUTORAG_EXT_ALLOWED_HOSTS = "*.atlassian.net,api.atlassian.com";
-		const other = await runRaw("healthcheck", { baseUrl: "https://jira.example.com" }, { AUTORAG_EXT_ALLOWED_HOSTS });
-		expect(other.payload).toMatchObject({ ok: false, reason: "not-configured" });
-		const plain = await runRaw(
-			"healthcheck",
-			{ baseUrl: "http://team.atlassian.net" },
-			{ AUTORAG_EXT_ALLOWED_HOSTS },
-		);
-		expect(plain.payload).toMatchObject({ ok: false, reason: "not-configured" });
+	it("refuses other hosts and plain http", async () => {
+		for (const baseUrl of ["https://jira.example.com", "http://team.atlassian.net"]) {
+			const { payload } = await runRaw("healthcheck", { baseUrl });
+			expect(payload).toMatchObject({ ok: false, reason: "not-configured" });
+		}
 	});
 
 	it("lists projects as setting options", async () => {
-		const { baseUrl } = await startJira();
+		const projects = ["KAN", "OPS"].map((key) => ({ key, name: key }));
+		const { baseUrl } = await startJira({
+			"/rest/api/3/project/search": ({ query }) => {
+				const startAt = Number(query.get("startAt"));
+				return ok({ values: projects.slice(startAt, startAt + 1), isLast: startAt === 1 });
+			},
+		});
 		const { payload } = await runRaw("options", { baseUrl }, {}, { field: "projectKeys" });
 		expect(payload.options.map((option: Json) => option.value)).toEqual(["KAN", "OPS"]);
 	});
@@ -531,10 +532,15 @@ describe("Jira datasource extension", () => {
 			"/rest/api/3/search/jql": searchPages([
 				issue(1, "Busy", { comment: { comments: all.slice(0, 20), total: 20 } }),
 			]),
-			"/rest/api/3/issue/10001/comment": () => ok({ comments: [...all].reverse(), total: 25, startAt: 0 }),
+			"/rest/api/3/issue/10001/comment": ({ query }) => {
+				const startAt = Number(query.get("startAt"));
+				return ok({ comments: [...all].reverse().slice(startAt, startAt + 10), total: 25, startAt });
+			},
 		});
 		const { payload } = await runRaw("fetch", { baseUrl });
-		expect(payload.documents[0].content).toContain("comment number 25");
+		expect(payload.documents[0].content.match(/comment number \d+/gu)).toEqual(
+			all.map((_, i) => `comment number ${i + 1}`),
+		);
 	});
 
 	it("treats a visibility that has only an identifier as restricted", async () => {
@@ -584,5 +590,97 @@ describe("Jira datasource extension", () => {
 		const keys = async (due: string[]) => (await jira.search("rotate", { due })).map((hit) => hit.metadata.key);
 		expect(await keys(["2027-01"])).toEqual(["KAN-2"]);
 		expect((await keys(["2026-12-31", "2027-01-08"])).sort()).toEqual(["KAN-1", "KAN-2"]);
+	});
+
+	it("leaves out titles of linked and parent issues, which may be restricted, when restricted content is off", async () => {
+		const linked = { key: "SEC-9", fields: { summary: "salary table", status: { name: "To Do" } } };
+		const open = issue(1, "Open", {
+			parent: { key: "SEC-8", fields: { summary: "layoff plan" } },
+			issuelinks: [{ type: { outward: "blocks", inward: "is blocked by" }, outwardIssue: linked }],
+		});
+		const { baseUrl } = await startJira({ "/rest/api/3/search/jql": searchPages([open]) });
+		const closed = await runRaw("fetch", { baseUrl, includeRestricted: false });
+		for (const key of ["SEC-8", "SEC-9"]) expect(closed.raw).toContain(key);
+		expect(closed.raw).not.toMatch(/salary table|layoff plan/u);
+		expect((await runRaw("fetch", { baseUrl })).raw).toMatch(/layoff plan.*salary table/u);
+	});
+
+	it("keeps expand titles, separates images from the next words, and accepts an unusual date", async () => {
+		const description = doc(
+			{ type: "expand", attrs: { title: "rollback" }, content: [paragraph(text("steps"))] },
+			{ type: "mediaSingle", content: [{ type: "media", attrs: { alt: "image-1.png" } }] },
+			paragraph(text("payment")),
+			paragraph(
+				{ type: "date", attrs: { timestamp: "2026-12-31" } },
+				{ type: "date", attrs: { timestamp: "soon" } },
+			),
+			paragraph({ type: "emoji", attrs: { shortName: ":fire:" } }),
+		);
+		const { baseUrl } = await startJira({
+			"/rest/api/3/search/jql": searchPages([issue(1, "ADF", { description })]),
+		});
+		const { payload } = await runRaw("fetch", { baseUrl });
+		const words = payload.documents[0].content.split(/\s+/u);
+		for (const word of ["rollback", "steps", "image-1.png", "payment", "2026-12-31", "soon", ":fire:"]) {
+			expect(words).toContain(word);
+		}
+	});
+
+	it("splits a long description between paragraphs", async () => {
+		const description = doc(
+			...Array.from({ length: 60 }, (_, i) => paragraph(text(`${"word ".repeat(20)}end${i}.`))),
+		);
+		const { baseUrl } = await startJira({
+			"/rest/api/3/search/jql": searchPages([issue(1, "Long", { description })]),
+		});
+		const jira = await connectJira({ baseUrl });
+		await jira.skill.index();
+		const chunks = await jira.search("word");
+		expect(chunks.length).toBeGreaterThan(1);
+		for (const chunk of chunks) expect(chunk.content.trim()).toMatch(/end\d+\.$/u);
+	});
+
+	it("does not output a display name that is an email address", async () => {
+		const person = user("minji.kim@example.com");
+		const { baseUrl } = await startJira({
+			"/rest/api/3/myself": () => ok(person),
+			"/rest/api/3/search/jql": searchPages([issue(1, "Names", { assignee: person, reporter: person })]),
+		});
+		const { payload, raw } = await runRaw("fetch", { baseUrl });
+		expect(payload.documents[0].metadata.assignee).toBe("minji.kim");
+		expect(raw + (await runRaw("healthcheck", { baseUrl })).raw).not.toContain("@example.com");
+	});
+
+	it("stops when Jira keeps returning the same page", async () => {
+		const { baseUrl } = await startJira({
+			"/rest/api/3/search/jql": () => ok({ issues: [], nextPageToken: "same" }),
+		});
+		expect((await runRaw("fetch", { baseUrl })).payload).toMatchObject({ ok: false, reason: "invalid-data" });
+	});
+
+	it("reports a rate limit at once during the connection check", async () => {
+		const { baseUrl, calls } = await startJira({
+			"/rest/api/3/myself": () => failure(429, "Rate limit exceeded", { "retry-after": "60" }),
+		});
+		expect((await runRaw("healthcheck", { baseUrl })).payload).toMatchObject({ ok: false, reason: "rate-limited" });
+		expect(calls).toHaveLength(1);
+	});
+
+	it("reports an unreachable site during the connection check", async () => {
+		const { payload } = await runRaw("healthcheck", { baseUrl: "http://127.0.0.1:1" });
+		expect(payload).toMatchObject({ ok: false, reason: "unavailable" });
+	});
+
+	it("reports the missing permission when only one of the two addresses knows it", async () => {
+		const { baseUrl } = await startJira({ "/rest/api/3/myself": () => failure(403, "no permission") });
+		const { payload } = await runRaw("healthcheck", { baseUrl });
+		expect(payload).toMatchObject({ ok: false, reason: "permission" });
+		expect(payload.message).toMatch(/403.*401/u);
+	});
+
+	it("warns about an expiry date it cannot read", async () => {
+		const { baseUrl } = await startJira();
+		expect((await runRaw("fetch", { baseUrl, tokenExpiresOn: "30-12-2027" })).payload.warnings).toHaveLength(1);
+		expect((await runRaw("fetch", { baseUrl, tokenExpiresOn: "" })).payload.warnings).toBeUndefined();
 	});
 });

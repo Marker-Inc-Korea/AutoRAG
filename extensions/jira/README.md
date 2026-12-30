@@ -34,13 +34,13 @@ A token without scopes also works, but it can do everything your account can do,
 | Include Restricted Issues and Comments | on | See below |
 | Token Expiry Date | empty | Warns you from 14 days before |
 
-**Restricted content.** Issues with a security level, comments limited to a group or role, and internal notes are included when you can see them in Jira, and are labelled as restricted. Turn the setting off to keep them out of the index.
+**Restricted content.** Issues with a security level, comments limited to a group or role, and internal notes are included when you can see them in Jira, and are labelled as restricted. Turn the setting off to keep them out of the index. Linked and parent issues are then shown by key only, because Jira does not say whether those are restricted. The file name of an attachment stays even if it was added in a restricted comment.
 
 ## Dates
 
-An AI app can narrow a search by due date with the `due` filter (`2027-01-08` for a day, `2027-01` for a month), and by when an issue was last updated with `since` and `until`.
+An AI app can narrow a search by due date with the `due` filter (`2027-01-08` for a day, `2027-01` for a month). If it does not use the filter by itself, name it in your question. It can also narrow by when an issue was last updated with `since` and `until`.
 
-Without embeddings, which AutoRAG leaves off by default on Macs with less than 24 GB of memory, a search finds only issues that share a word with the question. "What changed last week?" can then find nothing even with the right dates. Every issue contains the words `Status` and `Due`, so searching for one of them together with the dates lists them all.
+Without embeddings, which AutoRAG leaves off by default on Macs with less than 24 GB of memory, a search finds only issues that share a word with the question. "What changed last week?" can then find nothing even with the right dates. Every issue contains the words `Status` and `Due`, so searching for one of them together with the dates lists them, up to the number of results asked for (at most 100 over MCP).
 
 ## Helping AutoRAG choose Jira
 
@@ -67,7 +67,7 @@ To search one project, use the `project` filter with its key, such as `KAN`. A s
 - The index is updated when you run `autorag refresh`. AutoRAG 2.21.0 does not start it on a schedule by itself. If you schedule it yourself, use `autorag lite refresh --method datasources`: it exits with 1 when a source fails, while `autorag refresh` exits with 0 and reports the failure only in its output.
 - Each issue shows its last 5 status changes.
 - Attachments are listed by file name only. Their contents are not read.
-- Account email addresses are not collected. An email address that someone typed in an issue or comment stays in the text.
+- Account email addresses are not collected, and a display name that is an email address is cut at the `@`. An email address that someone typed in an issue or comment stays in the text.
 - Changes in Jira appear after the next refresh, so check Jira itself when you need the current state.
 
 ## Removing it

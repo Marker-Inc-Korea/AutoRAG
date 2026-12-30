@@ -9,10 +9,12 @@ const INLINE_COMMENT_LIMIT = 20;
 const MAX_STATUS_CHANGES = 5;
 const MAX_OUTPUT_BYTES = 15 * 1024 * 1024;
 const MAX_ATTEMPTS = 5;
-const MAX_WAIT_SECONDS = 120;
+const MAX_WAIT_SECONDS = { fetch: 120, interactive: 5 };
 const TOKEN_HELP =
 	"Create a token at https://id.atlassian.com/manage-profile/security/api-tokens with the read:jira-work and read:jira-user scopes.";
-const BLOCK_NODES = new Set(["paragraph", "heading", "codeBlock", "listItem", "taskItem", "decisionItem", "tableRow", "rule"]);
+const BLOCK_NODES = new Set(["paragraph", "heading", "codeBlock", "listItem", "taskItem", "decisionItem", "tableRow", "rule", "media", "caption", "blockCard", "embedCard"]);
+
+let maxWaitSeconds = MAX_WAIT_SECONDS.interactive;
 
 class JiraError extends Error {
 	constructor(reason, message, status) {
@@ -61,15 +63,14 @@ async function request(url, init) {
 	for (let attempt = 1; ; attempt += 1) {
 		let res;
 		let body;
+		let dropped;
 		try {
 			res = await fetch(url, init);
 			body = await res.text();
 		} catch (error) {
-			if (attempt === MAX_ATTEMPTS) {
-				throw new JiraError("unavailable", `Could not reach ${new URL(url).host}: ${error.cause?.message ?? error.message}`);
-			}
+			dropped = new JiraError("unavailable", `Could not reach ${new URL(url).host}: ${error.cause?.message ?? error.message}`);
 		}
-		if (body !== undefined && res.ok) {
+		if (!dropped && res.ok) {
 			try {
 				return JSON.parse(body);
 			} catch {
@@ -77,8 +78,9 @@ async function request(url, init) {
 			}
 		}
 		const wait = Number(res?.headers.get("retry-after")) || 2 ** (attempt - 1);
-		const canRetry = body === undefined || res.status === 429 || res.status >= 500;
-		if (!canRetry || attempt === MAX_ATTEMPTS || wait > MAX_WAIT_SECONDS) {
+		const canRetry = dropped !== undefined || res.status === 429 || res.status >= 500;
+		if (!canRetry || attempt === MAX_ATTEMPTS || wait > maxWaitSeconds) {
+			if (dropped) throw dropped;
 			const later = canRetry ? ` Try again in ${Math.ceil(wait / 60)} minute(s) or later.` : "";
 			const message = `Jira answered ${res.status} on ${new URL(url).pathname}: ${body.slice(0, 200)}${later}`;
 			throw new JiraError(statusToFailureReason(res.status), message, res.status);
@@ -110,17 +112,18 @@ async function connect(config) {
 		if (error.status !== 404) throw error;
 		throw new JiraError("not-configured", `No Jira Cloud site was found at ${origin}. Check Jira URL for typing errors.`);
 	});
-	let failure;
+	const failures = [];
 	for (const api of [`${gateway}/ex/jira/${cloudId}`, origin]) {
 		try {
 			const conn = { api, origin, headers };
 			return { ...conn, me: await jiraGet(conn, "/rest/api/3/myself") };
 		} catch (error) {
 			if (![401, 403, 404].includes(error.status)) throw error;
-			failure = error;
+			failures.push(error);
 		}
 	}
-	throw failure;
+	const { reason, status } = failures.find((failure) => failure.status === 403) ?? failures.at(-1);
+	throw new JiraError(reason, failures.map((failure) => failure.message).join(" / "), status);
 }
 
 function buildJql(config) {
@@ -134,13 +137,26 @@ function buildJql(config) {
 	return `${clauses.join(" AND ") || 'created >= "1970-01-01"'} ORDER BY updated DESC`;
 }
 
+function dateText(timestamp) {
+	const date = new Date(Number(timestamp));
+	return Number.isNaN(date.getTime()) ? String(timestamp) : date.toISOString().slice(0, 10);
+}
+
+function personName(person) {
+	return person?.displayName?.replace(/(\S)@\S+/gu, "$1");
+}
+
 function richText(node) {
 	if (typeof node === "string") return node;
+	if (node?.type === "doc") return (node.content ?? []).map((block) => richText(block).trim()).filter(Boolean).join("\n\n");
 	const attrs = node?.attrs ?? {};
 	const href = node?.marks?.find((mark) => mark.type === "link")?.attrs?.href;
-	let own = node?.text ?? attrs.text ?? attrs.url ?? attrs.alt ?? "";
+	let own = node?.text ?? attrs.text ?? attrs.url ?? attrs.alt ?? attrs.shortName ?? "";
 	if (node?.type === "hardBreak") own = "\n";
-	if (node?.type === "date") own = new Date(Number(attrs.timestamp)).toISOString().slice(0, 10);
+	if (node?.type === "date") own = dateText(attrs.timestamp);
+	if (node?.type === "taskItem") own = attrs.state === "DONE" ? "[x] " : "[ ] ";
+	if (node?.type === "decisionItem") own = "Decision: ";
+	if (["expand", "nestedExpand"].includes(node?.type) && attrs.title) own = `${attrs.title}\n`;
 	if (["status", "date", "inlineCard"].includes(node?.type)) own += " ";
 	if (href && href !== own) own += ` ${href}`;
 	const text = own + (node?.content ?? []).map(richText).join(node?.type === "tableRow" ? " " : "");
@@ -184,23 +200,24 @@ function statusChanges(issue, statusNames) {
 				.filter((item) => item.field === "status")
 				.map((item) => [statusNames.get(item.from) ?? item.fromString, statusNames.get(item.to) ?? item.toString])
 				.filter(([from, to]) => from !== to)
-				.map(([from, to]) => `- ${minute(history.created)} ${from} -> ${to} by ${history.author?.displayName ?? "unknown"}`),
+				.map(([from, to]) => `- ${minute(history.created)} ${from} -> ${to} by ${personName(history.author) ?? "unknown"}`),
 		)
 		.slice(-MAX_STATUS_CHANGES);
 }
 
-function linkLine(link) {
+function linkLine(link, showDetails) {
 	const other = link.outwardIssue ?? link.inwardIssue;
 	const relation = link.outwardIssue ? link.type?.outward : link.type?.inward;
+	if (!showDetails) return `- ${relation} ${other?.key}`;
 	return `- ${relation} ${other?.key} ${other?.fields?.summary ?? ""} (${other?.fields?.status?.name ?? "unknown"})`;
 }
 
-function issueDocument(conn, issue, comments, sprints, statusNames) {
+function issueDocument(conn, issue, { comments, sprints, statusNames, includeRestricted }) {
 	const { key, fields } = issue;
 	const project = fields.project ?? {};
 	const title = `${key}: ${fields.summary ?? ""}`;
 	const url = `${conn.origin}/browse/${key}`;
-	const links = (fields.issuelinks ?? []).map(linkLine);
+	const links = (fields.issuelinks ?? []).map((link) => linkLine(link, includeRestricted));
 	const changes = statusChanges(issue, statusNames);
 	const lines = [
 		`# ${title}`,
@@ -208,12 +225,12 @@ function issueDocument(conn, issue, comments, sprints, statusNames) {
 		`Type: ${fields.issuetype?.name}`,
 		`Status: ${fields.status?.name}`,
 		fields.priority ? `Priority: ${fields.priority.name}` : "",
-		`Assignee: ${fields.assignee?.displayName ?? "unassigned"}`,
-		fields.reporter ? `Reporter: ${fields.reporter.displayName}` : "",
+		`Assignee: ${personName(fields.assignee) ?? "unassigned"}`,
+		fields.reporter ? `Reporter: ${personName(fields.reporter)}` : "",
 		fields.labels?.length > 0 ? `Labels: ${[...fields.labels].sort().join(", ")}` : "",
 		fields.duedate ? `Due: ${fields.duedate}` : "Due: none",
 		`Created: ${minute(fields.created)}`,
-		fields.parent ? `Parent: ${fields.parent.key} ${fields.parent.fields?.summary ?? ""}` : "",
+		fields.parent ? `Parent: ${fields.parent.key} ${includeRestricted ? (fields.parent.fields?.summary ?? "") : ""}`.trimEnd() : "",
 		sprints.length > 0 ? `Sprint: ${sprints.map(({ name, state }) => `${name} (${state})`).join(", ")}` : "",
 		fields.security ? `Security level: ${fields.security.name}` : "",
 		fields.attachment?.length > 0 ? `Attachments (names only): ${fields.attachment.map((file) => file.filename).sort().join(", ")}` : "",
@@ -222,7 +239,7 @@ function issueDocument(conn, issue, comments, sprints, statusNames) {
 		changes.length > 0 ? `\nRecent status changes:\n${changes.join("\n")}` : "",
 		...comments.map(
 			(comment) =>
-				`\nComment by ${comment.author?.displayName ?? "unknown"}, ${minute(comment.created)}${isRestricted(comment) ? " [restricted]" : ""}:\n${richText(comment.body).trim()}`,
+				`\nComment by ${personName(comment.author) ?? "unknown"}, ${minute(comment.created)}${isRestricted(comment) ? " [restricted]" : ""}:\n${richText(comment.body).trim()}`,
 		),
 	].filter((line) => line.length > 0);
 	const docId = `issue-${key}`;
@@ -242,8 +259,8 @@ function issueDocument(conn, issue, comments, sprints, statusNames) {
 			type: fields.issuetype?.name,
 			status: fields.status?.name,
 			statusCategory: fields.status?.statusCategory?.key,
-			assignee: fields.assignee?.displayName,
-			authorName: fields.reporter?.displayName,
+			assignee: personName(fields.assignee),
+			authorName: personName(fields.reporter),
 			labels: fields.labels ?? [],
 			sprints: sprints.map(({ name }) => name),
 			dueAt: fields.duedate ?? undefined,
@@ -254,14 +271,16 @@ function issueDocument(conn, issue, comments, sprints, statusNames) {
 }
 
 function expiryWarning(expiresOn) {
-	const days = Math.ceil((Date.parse(expiresOn ?? "") - Date.now()) / 86_400_000);
+	if (!expiresOn) return [];
+	const days = Math.ceil((Date.parse(expiresOn) - Date.now()) / 86_400_000);
+	if (Number.isNaN(days)) return [`Token Expiry Date "${expiresOn}" is not a date. Write it like 2027-12-30.`];
 	return days <= 14 ? [`The Jira API token expires on ${expiresOn}. ${TOKEN_HELP}`] : [];
 }
 
 async function handleHealthcheck(config) {
 	const conn = await connect(config);
 	await jiraPost(conn, "/rest/api/3/search/jql", { jql: buildJql(config), maxResults: 1 });
-	writeResponse({ ok: true, message: `Connected to ${conn.origin} as ${conn.me.displayName}` });
+	writeResponse({ ok: true, message: `Connected to ${conn.origin} as ${personName(conn.me)}` });
 }
 
 async function handleFetch(config) {
@@ -285,7 +304,8 @@ async function handleFetch(config) {
 			const comments = (await fetchComments(conn, issue))
 				.filter((comment) => includeRestricted || !isRestricted(comment))
 				.sort(byCreated);
-			const document = issueDocument(conn, issue, comments, issue.fields[sprintField] ?? [], statusNames);
+			const sprints = issue.fields[sprintField] ?? [];
+			const document = issueDocument(conn, issue, { comments, sprints, statusNames, includeRestricted });
 			bytes += Buffer.byteLength(JSON.stringify(document)) + 1;
 			if (bytes > MAX_OUTPUT_BYTES) {
 				throw new JiraError(
@@ -294,6 +314,9 @@ async function handleFetch(config) {
 				);
 			}
 			documents.push(document);
+		}
+		if (page.nextPageToken && page.nextPageToken === nextPageToken) {
+			throw new JiraError("invalid-data", "Jira returned the same page of search results twice. The previous index was kept. Try again later.");
 		}
 		nextPageToken = page.nextPageToken ?? undefined;
 	} while (nextPageToken !== undefined);
@@ -341,6 +364,7 @@ function handlePreview(config, params) {
 try {
 	const req = readRequest();
 	const config = req.config && typeof req.config === "object" ? req.config : {};
+	if (req.op === "fetch") maxWaitSeconds = MAX_WAIT_SECONDS.fetch;
 	if (req.op === "healthcheck") await handleHealthcheck(config);
 	else if (req.op === "fetch") await handleFetch(config);
 	else if (req.op === "options") await handleOptions(config, req.params);
