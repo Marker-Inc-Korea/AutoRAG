@@ -50,6 +50,8 @@ AutoRAG picks sources by a short description, and for an extension it sees only 
 { "datasources": { "jira": { "description": "Bugs, tasks, due dates and decisions of the payments and login projects" } } }
 ```
 
+Quick find (`autorag lite find`) also shows Jira only when `config.json` has such an entry; `"jira": true` is enough. Other searches do not need it.
+
 To search one project, use the `project` filter with its key, such as `KAN`. A scope such as `/jira/default/projects/KAN` finds nothing in AutoRAG 2.21.0.
 
 ## When the token stops working

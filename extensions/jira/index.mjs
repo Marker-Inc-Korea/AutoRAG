@@ -243,6 +243,7 @@ function issueDocument(conn, issue, comments, sprints, statusNames) {
 			status: fields.status?.name,
 			statusCategory: fields.status?.statusCategory?.key,
 			assignee: fields.assignee?.displayName,
+			authorName: fields.reporter?.displayName,
 			labels: fields.labels ?? [],
 			sprints: sprints.map(({ name }) => name),
 			dueAt: fields.duedate ?? undefined,

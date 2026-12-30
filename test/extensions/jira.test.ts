@@ -244,6 +244,7 @@ describe("Jira datasource extension", () => {
 			docId: "issue-KAN-1",
 			title: "KAN-1: 로그인 토큰 만료 정책",
 			key: "KAN-1",
+			authorName: "Jun",
 			dueAt: "2027-01-08",
 			sprints: ["Sprint 12"],
 			restricted: false,
