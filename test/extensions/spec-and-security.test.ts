@@ -369,9 +369,12 @@ describe("extension manifest, compatibility, integrity, secrets, and sandbox", (
 		expect(flatCanvas?.tarballUrl).toBe(
 			"https://github.com/Marker-Inc-Korea/AutoRAG/releases/download/extensions-registry/canvas-lms-1.0.0.tar.gz",
 		);
-		expect(flatCanvas?.iconUrl).toBe(
-			"https://github.com/Marker-Inc-Korea/AutoRAG/releases/download/extensions-registry/canvas-lms-icon.svg",
-		);
+		expect(flatCanvas?.iconUrl?.startsWith("data:image/svg+xml;base64,")).toBe(true);
+		const decodedSvg = Buffer.from(
+			(flatCanvas?.iconUrl ?? "").replace(/^data:image\/svg\+xml;base64,/u, ""),
+			"base64",
+		).toString("utf8");
+		expect(decodedSvg).toContain("<svg");
 		expect(existsSync(join(flatOut, "canvas-lms-1.0.0.tar.gz"))).toBe(true);
 		expect(existsSync(join(flatOut, "canvas-lms-icon.svg"))).toBe(true);
 	});
