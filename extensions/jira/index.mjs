@@ -286,7 +286,7 @@ async function handleFetch(config) {
 			if (bytes > MAX_OUTPUT_BYTES) {
 				throw new JiraError(
 					"not-configured",
-					`Too many issues for one refresh: only the newest ${documents.length}, updated since ${minute(issue.fields.updated).slice(0, 10)}, would fit. The previous index was kept. Choose fewer Projects, lower Months Back, or turn on Only My Issues.`,
+					`Too many issues for one refresh: only the newest ${documents.length}, updated since ${minute(issue.fields.updated).slice(0, 10)}, would fit; stopped at ${issue.key}. The previous index was kept. Choose fewer Projects, lower Months Back, or turn on Only My Issues.`,
 				);
 			}
 			documents.push(document);

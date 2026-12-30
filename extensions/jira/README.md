@@ -42,7 +42,7 @@ An AI app can narrow a search by due date with the `due` filter (`2027-01-08` fo
 
 ## Helping AutoRAG choose Jira
 
-AutoRAG picks sources by a short description, and for an extension it sees only the name "Jira". Tell it what your Jira holds by adding a description to your AutoRAG `config.json`:
+AutoRAG picks sources by a short description, and for an extension it sees only the title, "Jira issues: tasks, bugs, due dates, comments". Tell it what your Jira holds by adding a description to your AutoRAG `config.json`:
 
 ```json
 { "datasources": { "jira": { "description": "Bugs, tasks, due dates and decisions of the payments and login projects" } } }
@@ -59,7 +59,7 @@ To search one project, use the scope `/jira/default/projects/KAN`.
 ## Limits
 
 - Every refresh reads all matching issues again. Issues you can no longer see disappear at the next successful refresh.
-- One refresh holds up to about 15 MB of text. If your issues do not fit, the refresh stops, keeps the previous index, and says how far back it could reach, so that no issue disappears silently. Choose fewer Projects, lower Months Back, or keep Only My Issues on.
+- One refresh holds up to about 15 MB of text. If your issues do not fit, the refresh stops, keeps the previous index, and says how far back it could reach and at which issue it stopped, so that no issue disappears silently. Choose fewer Projects, lower Months Back, or keep Only My Issues on. As a guide, narrow the settings once they select more than about 2,000 issues; the limit depends on how long the issues and comments are.
 - The index is updated when you run `autorag refresh`. AutoRAG 2.21.0 does not start it on a schedule by itself.
 - Each issue shows its last 5 status changes.
 - Attachments are listed by file name only. Their contents are not read.

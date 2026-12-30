@@ -3,7 +3,7 @@
   "id": "jira",
   "version": "1.0.0",
   "kind": "datasource",
-  "title": "Jira",
+  "title": "Jira issues: tasks, bugs, due dates, comments",
   "description": "Work tracked in Jira Cloud: tasks, bugs, epics, sprints, due dates, assignees, who changed a status, and the decisions and reasons people wrote in issue comments. Narrow to one project with the scope /jira/default/projects/<PROJECT KEY>. Attachments are listed by file name only.",
   "author": "AutoRAG Community",
   "license": "Apache-2.0",
