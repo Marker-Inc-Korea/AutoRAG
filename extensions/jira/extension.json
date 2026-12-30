@@ -63,29 +63,17 @@
         "description": "Only issues you are assigned to, reported, or watch.",
         "default": true
       },
-      "includeStatusHistory": {
-        "type": "boolean",
-        "title": "Include Recent Status Changes",
-        "description": "Adds the last 5 status changes of each issue.",
-        "default": true
-      },
       "includeRestricted": {
         "type": "boolean",
         "title": "Include Restricted Issues and Comments",
         "description": "Includes issues with a security level, comments limited to a group or role, and internal notes that you can see in Jira. They are labelled as restricted.",
         "default": true
       },
-      "includeBoardNames": {
-        "type": "boolean",
-        "title": "Include Board Names",
-        "description": "Adds the board name of each sprint. A token with scopes also needs read:board-scope:jira-software and read:issue-details:jira.",
-        "default": false
-      },
       "tokenExpiresOn": {
         "type": "string",
         "title": "Token Expiry Date (optional)",
-        "description": "The expiry date you chose for the token (YYYY-MM-DD). You are warned from 14 days before.",
-        "placeholder": "2027-12-31"
+        "description": "Atlassian tokens expire within a year. Enter the date, like 2027-12-30, to be warned two weeks before.",
+        "placeholder": "2027-12-30"
       }
     },
     "required": ["baseUrl", "email"]

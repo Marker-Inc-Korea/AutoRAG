@@ -31,12 +31,14 @@ A token without scopes also works, but it can do everything your account can do,
 | Projects | all you can see | Project keys such as `KAN` |
 | Months Back | 6 | Only issues updated in this period; `0` means no limit |
 | Only My Issues | on | Issues you are assigned to, reported, or watch |
-| Include Recent Status Changes | on | The last 5 status changes of each issue |
 | Include Restricted Issues and Comments | on | See below |
-| Include Board Names | off | Also needs `read:board-scope:jira-software` and `read:issue-details:jira` |
 | Token Expiry Date | empty | Warns you from 14 days before |
 
 **Restricted content.** Issues with a security level, comments limited to a group or role, and internal notes are included when you can see them in Jira, and are labelled as restricted. Turn the setting off to keep them out of the index.
+
+## Dates
+
+An AI app can narrow a search by due date with the `due` filter (`2027-01-08` for a day, `2027-01` for a month), and by when an issue was last updated with `since` and `until`.
 
 ## When the token stops working
 
@@ -47,11 +49,15 @@ A token without scopes also works, but it can do everything your account can do,
 ## Limits
 
 - Every refresh reads all matching issues again. Issues you can no longer see disappear at the next successful refresh.
-- One refresh holds up to about 15 MB of text. Recently updated issues come first, and a warning says how many were left out.
-- The newest 200 comments of each issue are read.
+- One refresh holds up to about 15 MB of text. Recently updated issues come first, and a warning appears when some were left out. Choose fewer Projects, lower Months Back, or keep Only My Issues on.
+- Each issue shows its last 5 status changes.
 - Attachments are listed by file name only. Their contents are not read.
 - Account email addresses are not collected. An email address that someone typed in an issue or comment stays in the text.
 - Changes in Jira appear after the next refresh, so check Jira itself when you need the current state.
+
+## Removing it
+
+`autorag ext remove jira` deletes the extension and its token from your keychain. The index stays in `.autorag/datasources/jira/` inside your workspace; delete that folder too if you no longer want the copied issue text on your computer. Revoke the token on the API tokens page above.
 
 ## Compared with Atlassian's MCP server
 
