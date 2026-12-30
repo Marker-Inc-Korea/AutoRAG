@@ -14,6 +14,7 @@ import {
 	healthcheckExtension,
 	installExtensionFromLocal,
 } from "../../src/extensions/index.ts";
+import { RetrievalEngine } from "../../src/retrieval/engine.ts";
 
 interface ZoteroDocument {
 	readonly docId: string;
@@ -572,9 +573,16 @@ describe("zotero-local extension", () => {
 
 		const filters = await skill.searchFilters!();
 		expect(filters.find((filter) => filter.name === "library")!.values!.map((value) => value.id)).toEqual([
-			"/zotero-local/default/library",
-			"/zotero-local/default/groups/4242",
+			"/zotero-local/default/chunks/library-*",
+			"/zotero-local/default/chunks/groups-4242-*",
 		]);
+		const engine = new RetrievalEngine({});
+		engine.registerMany(skill.retrievalMethods());
+		for (const { id } of filters.find((filter) => filter.name === "library")!.values!) {
+			const scoped = await engine.retrieve("paper", { topK: 20, scope: id });
+			expect(scoped.results.length).toBeGreaterThan(0);
+			expect(scoped.results.every((hit) => hit.source.startsWith(id.slice(0, -1)))).toBe(true);
+		}
 		expect(await skill.preview!(highlights[0]!)).toMatchObject({
 			kind: "web",
 			url: "zotero://open-pdf/library/items/PDF00001?page=5&annotation=HIGH0001",

@@ -704,7 +704,8 @@ async function handleSearchFilters(config) {
 				name: "library",
 				description: "Narrow search to one Zotero library",
 				values: libraries.map(({ hierarchy, name }) => ({
-					id: `/zotero-local/default/${hierarchy.join("/")}`,
+					// Retrieval re-checks the scope against chunk sources, so filter on those.
+					id: `/zotero-local/default/chunks/${hierarchy.join("-")}-*`,
 					detail: name,
 				})),
 			},
