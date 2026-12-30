@@ -58,7 +58,7 @@ Most local search and "second-brain" tools treat every user's laptop the same: o
 | **Audio &amp; Video** | `.mp3`, `.m4a`, `.wav`, `.flac`, `.ogg`, `.mp4`, `.mov`, `.mkv`, `.webm` |
 | **Mail &amp; Cloud Drives** | Gmail / IMAP mail, Google Drive, iCloud Drive, Dropbox |
 | **Messengers** | Slack, Discord, Teams, Telegram, WhatsApp, KakaoTalk *(macOS)*, iMessage *(macOS)*, Lark / Feishu |
-| **Knowledge &amp; Coding Sessions** | Notion, Obsidian, Apple Notes *(macOS)*, GitHub / Gists, Browser history, RSS, coding-agent sessions |
+| **Knowledge &amp; Coding Sessions** | Notion, Obsidian, Apple Notes *(macOS)*, GitHub / Gists, Browser history, RSS, Claude Code &amp; Codex session history (via [`wombat`](docs/datasources/wombat.md)) |
 
 See [datasource setup](docs/datasources/overview.md) for per-source configuration and macOS Finder tag tools.
 
@@ -195,15 +195,15 @@ Most RAG stacks ship a naive `split → embed → top-k` loop inside 6 Docker co
 
 ## Desktop App (Dazzi)
 
-[**Dazzi**](https://dazziapp.com) is the official macOS and Windows desktop file manager built on the Apache-2.0 engine in this repository.
+[**Dazzi**](https://dazziapp.com) is the official **Mac Finder alternative** (Apple Silicon, macOS 13+) and **Windows File Explorer alternative** (64-bit) built on the Apache-2.0 engine in this repository — combining tabbed/split-pane folder browsing with on-device hybrid semantic search across files, mail, Slack, Discord, and Obsidian.
 
 <p align="center">
   <a href="https://dazziapp.com"><img src="assets/app/hero.webp" alt="Dazzi desktop app: folders on the left, AutoRAG cited conversation on the right" width="100%" /></a>
 </p>
 
-- **Ask with inline citations** — drag files or folders into a question and jump straight to the exact passage.
+- **Tabbed &amp; split-pane file manager + local AI search** — browse folders natively alongside citation-backed Q&amp;A over PDFs, Office docs, mail, and chats in an OS kernel read-only sandbox by default.
 - **Instant Quick Look** — press Space to preview PDF, Office, HWP, audio, video, Markdown, and code natively.
-- **Smart duplicate stacking** — automatically groups versions, highlights the latest file, and summarizes diffs. [**Download Dazzi →**](https://dazziapp.com/download/)
+- **Exact &amp; near-duplicate document stacking (`dupey`)** — automatically collapses `final_v2` / `final_v3` drafts into one row, highlights the latest version, and summarizes diffs. [**Download Dazzi →**](https://dazziapp.com/download/) · [**Technical Fact Sheet**](https://dazziapp.com/facts/)
 
 ---
 
