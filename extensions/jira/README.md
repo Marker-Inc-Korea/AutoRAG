@@ -40,6 +40,16 @@ A token without scopes also works, but it can do everything your account can do,
 
 An AI app can narrow a search by due date with the `due` filter (`2027-01-08` for a day, `2027-01` for a month), and by when an issue was last updated with `since` and `until`.
 
+## Helping AutoRAG choose Jira
+
+AutoRAG picks sources by a short description, and for an extension it sees only the name "Jira". Tell it what your Jira holds by adding a description to your AutoRAG `config.json`:
+
+```json
+{ "datasources": { "jira": { "description": "Bugs, tasks, due dates and decisions of the payments and login projects" } } }
+```
+
+To search one project, use the scope `/jira/default/projects/KAN`.
+
 ## When the token stops working
 
 - A token lasts at most 365 days. Create a new one and enter it again.
