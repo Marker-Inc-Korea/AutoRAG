@@ -560,7 +560,7 @@ describe("Jira datasource extension", () => {
 		}));
 		const comments = [comment(1, "first"), comment(2, "second")];
 		const contents: string[] = [];
-		for (const order of [(list: Json[]) => list, (list: Json[]) => [...list].reverse()]) {
+		for (const order of [<T>(list: T[]) => list, <T>(list: T[]) => [...list].reverse()]) {
 			const moved = {
 				...issue(1, "Moves", {
 					comment: { comments: order(comments), total: 2 },
