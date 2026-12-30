@@ -225,14 +225,17 @@ function issueDocument(conn, issue, comments, sprints, statusNames) {
 				`\nComment by ${comment.author?.displayName ?? "unknown"}, ${minute(comment.created)}${isRestricted(comment) ? " [restricted]" : ""}:\n${richText(comment.body).trim()}`,
 		),
 	].filter((line) => line.length > 0);
+	const docId = `issue-${key}`;
 	return {
-		docId: `issue-${key}`,
+		docId,
 		hierarchy: ["projects", project.key ?? key.split("-")[0], key],
 		title,
 		content: lines.join("\n"),
 		publishedAt: parseEpoch(fields.updated),
 		metadata: {
 			kind: "issue",
+			docId,
+			title,
 			key,
 			projectKey: project.key,
 			projectName: project.name,

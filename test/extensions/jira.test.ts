@@ -241,6 +241,8 @@ describe("Jira datasource extension", () => {
 
 		const hit = (await jira.search("삼십일로"))[0]!;
 		expect(hit.metadata).toMatchObject({
+			docId: "issue-KAN-1",
+			title: "KAN-1: 로그인 토큰 만료 정책",
 			key: "KAN-1",
 			dueAt: "2027-01-08",
 			sprints: ["Sprint 12"],
