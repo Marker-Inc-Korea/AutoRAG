@@ -1,11 +1,29 @@
-import { constants, copyFileSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	copyFileSync,
+	mkdtempSync,
+	openSync,
+	readFileSync,
+	readSync,
+	realpathSync,
+	rmSync,
+	statSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 const MAX_OUTPUT_BYTES = 15 * 1024 * 1024;
 const SNAPSHOT_ATTEMPTS = 8;
 const SNAPSHOT_RETRY_MS = 250;
+const WAL_HEADER_BYTES = 32;
 const EXCERPT_CHARS = 1000;
+const PASSAGE_CHARS = 1990;
+const PASSAGE_TITLE_CHARS = 200;
+const PASSAGE_AUTHORS = 3;
+const PDF_CONTENT_TYPE = "application/pdf";
+const TEXT_FILE = ".zotero-ft-cache";
+const SYNCED_TEXT_FILE = ".zotero-ft-unprocessed";
 const ANNOTATION_LABELS = {
 	1: "highlight",
 	2: "note",
@@ -62,15 +80,40 @@ function fileState(path) {
 	return stats === undefined ? null : `${stats.ino}:${stats.size}:${stats.mtimeNs}`;
 }
 
+function walGeneration(path) {
+	let descriptor;
+	try {
+		descriptor = openSync(path, "r");
+	} catch (error) {
+		if (error?.code === "ENOENT") return null;
+		throw error;
+	}
+	try {
+		const header = Buffer.alloc(WAL_HEADER_BYTES);
+		const length = readSync(descriptor, header, 0, WAL_HEADER_BYTES, 0);
+		return header.toString("hex", 0, length);
+	} finally {
+		closeSync(descriptor);
+	}
+}
+
+function databaseState(database) {
+	return {
+		"": fileState(database),
+		"-wal": walGeneration(`${database}-wal`),
+		"-journal": fileState(`${database}-journal`),
+	};
+}
+
 function copyDatabase(database, target) {
-	const suffixes = ["", "-wal", "-journal"];
-	const before = suffixes.map((suffix) => fileState(`${database}${suffix}`));
-	suffixes.forEach((suffix, index) => {
+	const before = databaseState(database);
+	for (const [suffix, state] of Object.entries(before)) {
 		rmSync(`${target}${suffix}`, { force: true });
-		if (before[index] === null) return;
+		if (state === null) continue;
 		copyFileSync(`${database}${suffix}`, `${target}${suffix}`, constants.COPYFILE_FICLONE);
-	});
-	return suffixes.every((suffix, index) => fileState(`${database}${suffix}`) === before[index]);
+	}
+	const after = databaseState(database);
+	return Object.keys(before).every((suffix) => before[suffix] === after[suffix]);
 }
 
 async function snapshotDatabase(database, target) {
@@ -234,7 +277,7 @@ function readLibrary(db, config) {
 	const parents = new Map();
 	const rowsById = (sql) => new Map(db.prepare(sql).all().map((row) => [row.itemID, row]));
 	const notes = rowsById("SELECT itemID, parentItemID, note, title FROM itemNotes");
-	const attachments = rowsById("SELECT itemID, parentItemID, path FROM itemAttachments");
+	const attachments = rowsById("SELECT itemID, parentItemID, contentType, path FROM itemAttachments");
 	const annotations = hasTable(db, "itemAnnotations")
 		? rowsById(
 				"SELECT itemID, parentItemID, type, text, comment, color, pageLabel, position FROM itemAnnotations ORDER BY parentItemID, sortIndex",
@@ -245,6 +288,9 @@ function readLibrary(db, config) {
 			if (row.parentItemID !== null) parents.set(row.itemID, row.parentItemID);
 		}
 	}
+	const pageCounts = hasTable(db, "fulltextItems")
+		? rowsById("SELECT itemID, indexedPages, totalPages FROM fulltextItems")
+		: new Map();
 	const isTrashed = (itemID) => {
 		for (let current = itemID; current !== undefined; current = parents.get(current)) {
 			if (deleted.has(current)) return true;
@@ -282,6 +328,7 @@ function readLibrary(db, config) {
 		notes,
 		attachments,
 		annotations,
+		pageCounts,
 		attachmentsByParent: groupBy(attachments.values(), "parentItemID"),
 		creators: groupBy(
 			db
@@ -489,43 +536,163 @@ function buildDocuments(library, config) {
 		.sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0) || a.docId.localeCompare(b.docId));
 }
 
-function fitOutput(documents) {
-	const kept = [];
-	let bytes = 0;
-	for (const document of documents) {
-		const size = Buffer.byteLength(JSON.stringify(document)) + 1;
-		if (bytes + size > MAX_OUTPUT_BYTES) continue;
-		bytes += size;
-		kept.push(document);
+function readStorageFile(dataDir, key, name) {
+	if (!/^[A-Z0-9]{8}$/u.test(key)) throw new Error(`Unexpected Zotero attachment key: ${key}`);
+	const path = join(dataDir, "storage", key, name);
+	let resolved;
+	try {
+		resolved = realpathSync(path);
+	} catch (error) {
+		if (error?.code === "ENOENT") return undefined;
+		throw error;
 	}
-	return kept;
+	if (!resolved.startsWith(realpathSync(dataDir) + sep)) throw new Error(`${path} leads outside ${dataDir}`);
+	return readFileSync(resolved, "utf8");
 }
 
-async function loadDocuments(config) {
-	return withDatabase(config, (db) => buildDocuments(readLibrary(db, config), config));
+function readPdfText(dataDir, key) {
+	const text = readStorageFile(dataDir, key, TEXT_FILE);
+	if (text !== undefined) return text;
+	const synced = readStorageFile(dataDir, key, SYNCED_TEXT_FILE);
+	return synced === undefined ? "" : String(JSON.parse(synced).text ?? "");
+}
+
+function splitPassages(text, limit) {
+	const passages = [];
+	let rest = text;
+	while (rest.length > limit) {
+		const head = rest.slice(0, limit);
+		const breaks = ["\n", ". ", " "].map((mark) => head.lastIndexOf(mark) + mark.length);
+		const cut = breaks.find((position) => position > limit / 2) ?? limit;
+		passages.push(rest.slice(0, cut).trim());
+		rest = rest.slice(cut);
+	}
+	passages.push(rest.trim());
+	return passages.filter((passage) => passage.length > 0);
+}
+
+function shortCredit(source) {
+	const names = source.creators.slice(0, PASSAGE_AUTHORS).map((creator) => creator.name);
+	if (source.creators.length > PASSAGE_AUTHORS) names.push("et al.");
+	return [names.join(", "), source.date.year].filter(Boolean).join(", ");
+}
+
+function pdfPageDocuments(library, itemID, text) {
+	const attachment = describeItem(library, itemID);
+	const source = inheritFrom(library, library.attachments.get(itemID).parentItemID ?? undefined, attachment);
+	const metadata = baseMetadata(library, source, "fulltext");
+	const uri = `${library.libraries.get(attachment.row.libraryID).uri}/items/${attachment.row.key}`;
+	const credit = shortCredit(source);
+	return text.split("\f").flatMap((rawPage, index) => {
+		const page = String(index + 1);
+		const body = rawPage
+			.replace(/[^\S\n]+/gu, " ")
+			.replace(/\s*\n\s*/gu, "\n")
+			.trim();
+		if (body.length === 0) return [];
+		const heading = `# ${source.title.slice(0, PASSAGE_TITLE_CHARS)} — PDF page ${page}${credit.length === 0 ? "" : ` (${credit})`}`;
+		const passages = splitPassages(body, Math.max(PASSAGE_CHARS - heading.length, PASSAGE_CHARS / 2));
+		return toDocument(library, attachment.row, [source.row.key, "fulltext", attachment.row.key, page], {
+			title: `${source.title} — PDF page ${page}`,
+			content: passages.map((passage) => `${heading}\n${passage}`).join("\n\n"),
+			metadata: { ...metadata, page, url: `zotero://open-pdf/${uri}?page=${page}` },
+		});
+	});
+}
+
+function listPdfs(library, config) {
+	if (config.includeFullText === false) return [];
+	return [...library.attachments.values()]
+		.filter((attachment) => attachment.contentType === PDF_CONTENT_TYPE && library.items.has(attachment.itemID))
+		.map((attachment) => library.items.get(attachment.itemID))
+		.sort((a, b) => String(b.dateModified).localeCompare(String(a.dateModified)) || a.key.localeCompare(b.key));
+}
+
+function createOutput() {
+	const documents = [];
+	let bytes = 0;
+	return {
+		documents,
+		add(group) {
+			const size = group.reduce((total, document) => total + Buffer.byteLength(JSON.stringify(document)) + 1, 0);
+			if (bytes + size > MAX_OUTPUT_BYTES) return false;
+			bytes += size;
+			documents.push(...group);
+			return true;
+		},
+	};
+}
+
+function addPdfText(library, config, output) {
+	const dataDir = resolveDataDir(config);
+	const counts = { indexed: 0, omitted: 0, empty: 0, partial: 0 };
+	const errors = [];
+	for (const { itemID, key } of listPdfs(library, config)) {
+		let documents;
+		try {
+			documents = pdfPageDocuments(library, itemID, readPdfText(dataDir, key));
+		} catch (error) {
+			errors.push(errorText(error));
+			continue;
+		}
+		if (documents.length === 0) counts.empty += 1;
+		else if (!output.add(documents)) counts.omitted += 1;
+		else {
+			counts.indexed += 1;
+			const pages = library.pageCounts.get(itemID);
+			if (pages !== undefined && pages.indexedPages < pages.totalPages) counts.partial += 1;
+		}
+	}
+	return { ...counts, errors };
+}
+
+function pdfWarnings({ indexed, omitted, empty, partial, errors }) {
+	const total = indexed + omitted + empty + errors.length;
+	return [
+		...(omitted > 0
+			? [
+					`Left out the text of ${omitted} of ${total} PDFs: output limit is ${MAX_OUTPUT_BYTES} bytes. Their titles, notes, and annotations have priority over PDF text`,
+				]
+			: []),
+		...(empty > 0
+			? [
+					`${empty} of ${total} PDFs have no text from Zotero: not indexed by Zotero yet, not downloaded, or scanned without a text layer`,
+				]
+			: []),
+		...(partial > 0 ? [`${partial} of ${total} PDFs are cut short by the page limit in Zotero's search settings`] : []),
+		...(errors.length > 0 ? [`Could not read the text of ${errors.length} of ${total} PDFs: ${errors[0]}`] : []),
+	];
 }
 
 async function handleHealthcheck(config) {
 	const message = await withDatabase(config, (db, database) => {
+		const library = readLibrary(db, config);
 		const counts = { item: 0, note: 0, annotation: 0 };
-		for (const document of buildDocuments(readLibrary(db, config), config)) counts[document.metadata.kind] += 1;
-		return `Read ${database}: ${counts.item} items, ${counts.note} notes, ${counts.annotation} annotations`;
+		for (const document of buildDocuments(library, config)) counts[document.metadata.kind] += 1;
+		const pdfs = config.includeFullText === false ? "" : `, ${listPdfs(library, config).length} PDFs`;
+		return `Read ${database}: ${counts.item} items, ${counts.note} notes, ${counts.annotation} annotations${pdfs}`;
 	});
 	writeResponse({ ok: true, message });
 }
 
 async function handleFetch(config) {
-	const all = await loadDocuments(config);
-	const documents = fitOutput(all);
-	const omitted = all.length - documents.length;
-	writeResponse({
-		ok: true,
-		changed: true,
-		documents,
-		...(omitted > 0
-			? { warnings: [`Left out ${omitted} of ${all.length} Zotero entries: output limit is ${MAX_OUTPUT_BYTES} bytes`] }
-			: {}),
+	const { documents, warnings } = await withDatabase(config, (db) => {
+		const library = readLibrary(db, config);
+		const output = createOutput();
+		const entries = buildDocuments(library, config);
+		const omitted = entries.filter((document) => !output.add([document])).length;
+		const pdfs = addPdfText(library, config, output);
+		return {
+			documents: output.documents,
+			warnings: [
+				...(omitted > 0
+					? [`Left out ${omitted} of ${entries.length} Zotero entries: output limit is ${MAX_OUTPUT_BYTES} bytes`]
+					: []),
+				...pdfWarnings(pdfs),
+			],
+		};
 	});
+	writeResponse({ ok: true, changed: true, documents, ...(warnings.length > 0 ? { warnings } : {}) });
 }
 
 async function handleSearchFilters(config) {
@@ -548,7 +715,15 @@ async function handleSearchFilters(config) {
 async function handlePreview(config, params) {
 	const source = typeof params?.source === "string" ? params.source : "";
 	const chunkOwner = /\/chunks\/([^/]+?)(?:-p\d+)?$/u.exec(source)?.[1];
-	const document = (await loadDocuments(config)).find(({ docId, hierarchy }) =>
+	const pdfKey = /[-/]fulltext[-/]([A-Z0-9]{8})[-/]\d+$/u.exec(chunkOwner ?? source)?.[1];
+	const candidates = await withDatabase(config, (db) => {
+		const library = readLibrary(db, config);
+		if (pdfKey === undefined) return buildDocuments(library, config);
+		return listPdfs(library, config)
+			.filter(({ key }) => key === pdfKey)
+			.flatMap(({ itemID, key }) => pdfPageDocuments(library, itemID, readPdfText(resolveDataDir(config), key)));
+	});
+	const document = candidates.find(({ docId, hierarchy }) =>
 		chunkOwner === undefined ? source.endsWith(`/${hierarchy.join("/")}`) : docId === chunkOwner,
 	);
 	if (document === undefined) {

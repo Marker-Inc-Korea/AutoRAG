@@ -4,12 +4,12 @@
   "version": "1.0.0",
   "kind": "datasource",
   "title": "Zotero (Local)",
-  "description": "Read-only, offline datasource for the Zotero library on this computer: papers, collections, tags, notes, and PDF highlights and comments.",
+  "description": "Read-only, offline datasource for the Zotero library on this computer: papers, collections, tags, notes, PDF highlights and comments, and the text inside PDFs.",
   "author": "coalfire-create & AutoRAG Community",
   "license": "Apache-2.0",
   "icon": "./icon.svg",
   "readme": "./README.md",
-  "minAutoragVersion": "2.20.0",
+  "minAutoragVersion": "2.21.0",
   "categories": ["research", "education", "productivity"],
   "tags": ["zotero", "papers", "citations", "annotations", "notes", "library"],
   "repository": "https://github.com/Marker-Inc-Korea/AutoRAG",
@@ -36,6 +36,12 @@
       "includeAnnotations": {
         "type": "boolean",
         "title": "Include PDF Highlights and Comments",
+        "default": true
+      },
+      "includeFullText": {
+        "type": "boolean",
+        "title": "Include PDF Text",
+        "description": "Index the text that Zotero extracted from each PDF. Turn off to keep the index small.",
         "default": true
       },
       "includeGroups": {
@@ -66,7 +72,7 @@
       "kind": {
         "field": "kind",
         "description": "Filter by Zotero entry kind",
-        "enum": ["item", "note", "annotation"],
+        "enum": ["item", "note", "annotation", "fulltext"],
         "match": "exact"
       },
       "collection": {
