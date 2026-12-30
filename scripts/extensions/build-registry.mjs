@@ -11,7 +11,15 @@ const outDir = resolve(positional[1] ?? "dist/extensions-registry");
 const baseUrl = (positional[2] ?? "").replace(/\/+$/u, "");
 
 const MAX_README_BYTES = 32 * 1024;
-const ALLOWED_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"]);
+const MAX_INLINE_ICON_BYTES = 32 * 1024;
+const IMAGE_MIME_BY_EXT = {
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".gif": "image/gif",
+	".svg": "image/svg+xml",
+};
 
 mkdirSync(outDir, { recursive: true });
 if (!flat) {
@@ -30,18 +38,25 @@ function safeRelativeInside(extDir, relPath) {
 	return full;
 }
 
-function publishAsset(extId, extDir, ref, fallbackName) {
+function publishAsset(extId, extDir, ref, fallbackName, inlineSmallFlat = false) {
 	const trimmed = String(ref ?? "").trim();
 	if (!trimmed) return undefined;
 	if (/^https:\/\//iu.test(trimmed)) return trimmed;
 	const full = safeRelativeInside(extDir, trimmed);
 	if (!full || !existsSync(full) || !statSync(full).isFile()) return undefined;
 	const ext = extname(full).toLowerCase();
-	if (!ALLOWED_IMAGE_EXTS.has(ext)) return undefined;
+	const mime = IMAGE_MIME_BY_EXT[ext];
+	if (!mime) return undefined;
 	const fileName = basename(full) || `${fallbackName}${ext}`;
 	if (flat) {
 		const flatName = `${extId}-${fileName}`;
 		copyFileSync(full, join(outDir, flatName));
+		if (inlineSmallFlat) {
+			const size = statSync(full).size;
+			if (size > 0 && size <= MAX_INLINE_ICON_BYTES) {
+				return `data:${mime};base64,${readFileSync(full).toString("base64")}`;
+			}
+		}
 		return baseUrl ? `${baseUrl}/${flatName}` : `./${flatName}`;
 	}
 	const destDir = join(outDir, "assets", extId);
@@ -96,7 +111,7 @@ for (const entry of readdirSync(sourceDir, { withFileTypes: true }).sort((a, b) 
 	const trustTier = manifest.author === "AutoRAG Official" ? "official" : "verified";
 	const publishedAt = new Date().toISOString();
 
-	const iconUrl = publishAsset(manifest.id, extDir, manifest.icon, "icon");
+	const iconUrl = publishAsset(manifest.id, extDir, manifest.icon, "icon", true);
 	const screenshots = [];
 	if (Array.isArray(manifest.screenshots)) {
 		for (const [idx, shot] of manifest.screenshots.slice(0, 8).entries()) {
