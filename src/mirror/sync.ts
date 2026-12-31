@@ -21,7 +21,7 @@ import { createDirectoryExclusionMatcher, createPathExclusionMatcher } from "../
 import { planSourceRoots, type SourceRoot, sourceIdentifier } from "../filesystem/source-paths.ts";
 import { isSystemDirectoryToSkip } from "../filesystem/system-dirs.ts";
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
-import { MinSyncStageSession } from "../minsync/stage.ts";
+import { type MinSyncStageCommit, MinSyncStageSession } from "../minsync/stage.ts";
 import { createDefaultParserRegistry, type DefaultParserRegistryOptions } from "../parser/defaults.ts";
 import { ParseError, ParseIsolationError } from "../parser/errors.ts";
 import {
@@ -140,6 +140,7 @@ export interface ParsedMirrorSyncOptions {
 	readonly signal?: AbortSignal;
 	readonly onProgress?: (progress: ParsedMirrorProgress) => void;
 	readonly batchSize?: number;
+	readonly commitInterval?: number;
 	readonly parseConcurrency?: number;
 	readonly onBatch?: (batch: ParsedMirrorBatch) => Promise<ParsedMirrorBatchOutcome | undefined>;
 	readonly maxDeleteRatio?: number;
@@ -640,11 +641,17 @@ async function syncWithRegistry(
 	let written = 0;
 	let deleted = 0;
 	let skipped = 0;
+	const commits: MinSyncStageCommit[] = [];
+	const flushCommits = async (): Promise<void> => {
+		if (commits.length === 0) return;
+		await session.commitMany(commits.splice(0));
+	};
 	const skipFile = async (
 		entry: CurrentEntry,
 		diagnostic: Omit<ParsedMirrorDiagnostic, "source">,
 		reason?: ParsedMirrorSkipReason,
 	): Promise<void> => {
+		await flushCommits();
 		const preserveExistingMirror = diagnostic.code === "source-read-failed";
 		if (!preserveExistingMirror && previous.entries[entry.virtualPath]) deleted += 1;
 		skipped += 1;
@@ -867,6 +874,14 @@ async function syncWithRegistry(
 			try {
 				for (let position = batchStart; position < batchLimit; position += 1) {
 					const entry = current[position];
+					if (
+						commits.length > 0 &&
+						((options.commitInterval !== undefined && position % options.commitInterval === 0) ||
+							gate.isPlaceholder(entry.sourcePath) ||
+							omitted.has(entry.virtualPath) ||
+							!pending.has(mirrorStageKey(entry.virtualPath)))
+					)
+						await flushCommits();
 					options.onProgress?.({
 						processed: position,
 						total: current.length,
@@ -1004,6 +1019,7 @@ async function syncWithRegistry(
 									"The source changed while parsing; its last good mirror was kept and it will be retried on the next refresh.",
 								source: entry.virtualPath,
 							});
+							await flushCommits();
 							await session.fail(
 								mirrorStageKey(entry.virtualPath),
 								versions.get(entry.virtualPath)!,
@@ -1017,6 +1033,7 @@ async function syncWithRegistry(
 							markdown.trim() === "" && parsed.diagnostics?.some((d) => d.reason === "NEEDS_OCR") === true;
 						if (unreadable) {
 							if (previous.entries[entry.virtualPath]) deleted += 1;
+							await flushCommits();
 							await session.skip(
 								mirrorStageKey(entry.virtualPath),
 								versions.get(entry.virtualPath)!,
@@ -1039,6 +1056,7 @@ async function syncWithRegistry(
 									if (existingKeeper !== undefined && existingKeeper !== entry.sourcePath) {
 										if (previous.entries[entry.virtualPath]) deleted += 1;
 										removeVisualMirror(options.root, entry.virtualPath);
+										await flushCommits();
 										await session.skip(
 											mirrorStageKey(entry.virtualPath),
 											versions.get(entry.virtualPath)!,
@@ -1088,10 +1106,23 @@ async function syncWithRegistry(
 									source: entry.virtualPath,
 								});
 							}
-							await session.commit(mirrorStageKey(entry.virtualPath), versions.get(entry.virtualPath)!, {
-								path: basename(outputPath),
-								size: Buffer.byteLength(markdown),
-							});
+							const key = mirrorStageKey(entry.virtualPath);
+							const version = versions.get(entry.virtualPath)!;
+							const output = { path: basename(outputPath), size: Buffer.byteLength(markdown) };
+							if (
+								options.signal === undefined &&
+								session.supportsCommitMany &&
+								(options.onProgress === undefined || options.commitInterval !== undefined) &&
+								options.visualParse === undefined &&
+								cloudDecision.kind === "local" &&
+								!cloudFilePaths.has(entry.sourcePath)
+							) {
+								commits.push({ key, version, output });
+								if (commits.length === 8) await flushCommits();
+							} else {
+								if (commits.length) await flushCommits();
+								await session.commit(key, version, output);
+							}
 							for (const diagnostic of parsed.diagnostics ?? [])
 								diagnostics.push({ ...diagnostic, source: entry.virtualPath });
 							written += 1;
@@ -1239,6 +1270,7 @@ async function syncWithRegistry(
 			} finally {
 				if (prefetched.size > 0) await Promise.allSettled(prefetched.values());
 			}
+			await flushCommits();
 			if (batchVisualJobs.length > 0) await Promise.all(batchVisualJobs);
 			const finalBatch = batchEnd >= current.length;
 			if (finalBatch && deferDeletions) await applyDeleteDecisions();
