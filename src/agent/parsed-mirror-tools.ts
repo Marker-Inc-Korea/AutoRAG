@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
@@ -89,6 +90,9 @@ const PARSED_DOCUMENT_READ_EXTENSIONS = new Set([
 	".xhtml",
 	".ics",
 	".ipynb",
+	".sqlite",
+	".sqlite3",
+	".db",
 ]);
 
 const DEFAULT_GREP_LIMIT = 100;
@@ -199,6 +203,31 @@ function expandUserPath(rawPath: string): string {
 function resolveUserPath(rawPath: string, cwd: string): string {
 	const expanded = expandUserPath(rawPath);
 	return isAbsolute(expanded) ? resolve(expanded) : resolve(cwd, expanded);
+}
+
+async function isPlainTextDb(path: string): Promise<boolean> {
+	if (extname(path).toLowerCase() !== ".db" || !isNonSymlinkRegularFile(path)) return false;
+	const file = await open(path, "r").catch(() => undefined);
+	if (file === undefined) return false;
+	try {
+		const { size } = await file.stat();
+		if (size > 1024 * 1024) return false;
+		const decoder = new TextDecoder("utf-8", { fatal: true });
+		const bytes = Buffer.alloc(8192);
+		let remaining = size;
+		while (remaining > 0) {
+			const { bytesRead } = await file.read(bytes, 0, Math.min(bytes.length, remaining), null);
+			if (bytesRead === 0) return false;
+			remaining -= bytesRead;
+			const text = decoder.decode(bytes.subarray(0, bytesRead), { stream: remaining > 0 });
+			if (/[^\P{Cc}\t\r\n]/u.test(text)) return false;
+		}
+		return true;
+	} catch {
+		return false;
+	} finally {
+		await file.close();
+	}
 }
 
 function isRegularFile(path: string): boolean {
@@ -1786,21 +1815,22 @@ export function createParsedMirrorToolsExtension(options: ParsedMirrorToolsExten
 								}
 							: { sourcePath: abs };
 					const jitResult = await runJit(target, { signal });
-					if (!jitResult.ok) {
+					if (jitResult.ok) {
+						parsedOnDemand = true;
+						if (jitResult.persistedMirrorPath !== undefined) {
+							mapping = mapper.toMirrorFile(abs);
+						}
+						if (mapping === undefined) {
+							ephemeralJit = {
+								markdown: jitResult.markdown,
+								...(jitResult.pages !== undefined ? { pages: jitResult.pages } : {}),
+								...(jitResult.outline !== undefined ? { outline: jitResult.outline } : {}),
+							};
+						}
+					} else if (jitResult.reason !== "unsupported" || !(await isPlainTextDb(abs))) {
 						return textResult(
 							`[Unable to parse document ${abs} on demand (${jitResult.reason}): ${jitResult.message}]`,
 						);
-					}
-					parsedOnDemand = true;
-					if (jitResult.persistedMirrorPath !== undefined) {
-						mapping = mapper.toMirrorFile(abs);
-					}
-					if (mapping === undefined) {
-						ephemeralJit = {
-							markdown: jitResult.markdown,
-							...(jitResult.pages !== undefined ? { pages: jitResult.pages } : {}),
-							...(jitResult.outline !== undefined ? { outline: jitResult.outline } : {}),
-						};
 					}
 				} else if (mapping?.stale && shouldPreferMirrorForRead(mapping.sourcePath)) {
 					const canRefreshStale =

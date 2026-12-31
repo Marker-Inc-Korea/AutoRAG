@@ -13,6 +13,7 @@ import { PptxParser } from "./office.ts";
 import { PlainTextParser } from "./plain-text.ts";
 import { ParserRegistry } from "./registry.ts";
 import { SpreadsheetParser } from "./spreadsheet.ts";
+import { SqliteParser } from "./sqlite.ts";
 import { IpynbParser, StructuredTextParser } from "./structured-text.ts";
 
 export interface DefaultParserRegistryOptions {
@@ -74,6 +75,7 @@ export function createDefaultParserRegistry(options: DefaultParserRegistryOption
 		new KordocParser(kordocOptions),
 		new SpreadsheetParser(),
 		new CsvParser(),
+		new SqliteParser(),
 		new PptxParser(),
 		new EmlParser(),
 		new HtmlParser(),

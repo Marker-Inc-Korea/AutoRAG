@@ -1,5 +1,6 @@
-import { existsSync } from "node:fs";
-import { totalmem } from "node:os";
+import { existsSync, mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -24,6 +25,7 @@ export const ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set([
 	"kordoc",
 	"spreadsheet",
 	"csv",
+	"sqlite",
 	"pptx",
 	"eml",
 	"html",
@@ -31,6 +33,7 @@ export const ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set([
 export const NON_KORDOC_ISOLATED_PARSER_NAMES: ReadonlySet<string> = new Set([
 	"spreadsheet",
 	"csv",
+	"sqlite",
 	"pptx",
 	"eml",
 	"html",
@@ -44,6 +47,7 @@ export interface WorkerParserOptions {
 }
 
 export interface ParseWorkerRequest {
+	readonly scratchRoot?: string;
 	readonly id: number;
 	readonly parserName: string;
 	readonly virtualPath: string;
@@ -141,6 +145,8 @@ export class IsolatedParseRunner {
 	readonly #maxFilesPerWorker: number;
 	readonly #idleTimeoutMs: number;
 	#worker: Worker | undefined;
+	readonly #scratchRoots = new WeakMap<Worker, string>();
+	readonly #cleanups = new Set<Promise<void>>();
 	#handledByWorker = 0;
 	#spawnCount = 0;
 	#inFlight = 0;
@@ -183,7 +189,22 @@ export class IsolatedParseRunner {
 		const worker = this.#worker;
 		this.#worker = undefined;
 		this.#handledByWorker = 0;
-		await worker?.terminate();
+		await Promise.all([worker?.terminate(), ...this.#cleanups]);
+	}
+
+	#scratchRoot(worker: Worker): string {
+		const existing = this.#scratchRoots.get(worker);
+		if (existing !== undefined) return existing;
+		const root = mkdtempSync(join(tmpdir(), "autorag-worker-"));
+		this.#scratchRoots.set(worker, root);
+		const exited = new Promise<void>((resolve) => worker.once("exit", () => resolve()));
+		const cleanup = exited.then(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+		this.#cleanups.add(cleanup);
+		void cleanup.then(
+			() => this.#cleanups.delete(cleanup),
+			(error) => process.emitWarning(error),
+		);
+		return root;
 	}
 
 	#clearIdleTimer(): void {
@@ -219,8 +240,9 @@ export class IsolatedParseRunner {
 				return;
 			}
 			this.#clearIdleTimer();
-			this.#inFlight += 1;
 			const worker = this.#worker ?? this.#spawn();
+			const scratchRoot = parserName === "sqlite" ? this.#scratchRoot(worker) : undefined;
+			this.#inFlight += 1;
 			const id = ++this.#nextId;
 			let settled = false;
 			const finish = (): void => {
@@ -298,6 +320,7 @@ export class IsolatedParseRunner {
 			signal?.addEventListener("abort", onAbort, { once: true });
 			const readFromSourcePath = callOptions?.readFromSourcePath === true && input.sourcePath !== undefined;
 			const request: ParseWorkerRequest = {
+				...(scratchRoot === undefined ? {} : { scratchRoot }),
 				id,
 				parserName,
 				virtualPath: input.virtualPath,

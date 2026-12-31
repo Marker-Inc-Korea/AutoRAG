@@ -1,3 +1,12 @@
+export class SourceBusyError extends Error {
+	readonly code = "EBUSY";
+
+	constructor(message: string) {
+		super(message);
+		this.name = "SourceBusyError";
+	}
+}
+
 export class ParseError extends Error {
 	readonly parserName: string;
 	readonly virtualPath: string;

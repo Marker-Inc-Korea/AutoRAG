@@ -23,7 +23,7 @@ import { isSystemDirectoryToSkip } from "../filesystem/system-dirs.ts";
 import { resolveMinSyncBinary } from "../minsync/binary.ts";
 import { type MinSyncStageCommit, MinSyncStageSession } from "../minsync/stage.ts";
 import { createDefaultParserRegistry, type DefaultParserRegistryOptions } from "../parser/defaults.ts";
-import { ParseError, ParseIsolationError } from "../parser/errors.ts";
+import { ParseError, ParseIsolationError, SourceBusyError } from "../parser/errors.ts";
 import {
 	findDefaultParseWorkerUrl,
 	IsolatedParseRunner,
@@ -825,7 +825,8 @@ async function syncWithRegistry(
 						)
 					: await parser.parse(input);
 			} catch (error) {
-				if (error instanceof ParseWorkerReadError) return { kind: "read-error", error };
+				if (error instanceof ParseWorkerReadError || error instanceof SourceBusyError)
+					return { kind: "read-error", error };
 				return { kind: "parse-error", error };
 			}
 			let info: BigIntStats;
@@ -1049,7 +1050,10 @@ async function syncWithRegistry(
 							for (const diagnostic of parsed.diagnostics ?? [])
 								diagnostics.push({ ...diagnostic, source: entry.virtualPath });
 						} else {
-							if (options.singleParseExactDedup === true) {
+							if (
+								options.singleParseExactDedup === true &&
+								registry.getForVirtualPath(entry.virtualPath)?.previewOnly !== true
+							) {
 								const textHash = canonicalTextSha256(markdown);
 								if (textHash !== null) {
 									const existingKeeper = seenTextHashes.get(textHash);

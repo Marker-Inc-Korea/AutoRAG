@@ -58,6 +58,18 @@ function textOf(result: { content: readonly { type: string; text?: string }[] })
 }
 
 describe("JIT on-demand document parsing in read tool", () => {
+	it("reads plain text .db files but does not expose raw binary databases", async () => {
+		const root = makeTempDir("autorag-jit-db-");
+		const tool = registerReadTool({ workspaceRoot: root, searchPaths: [root], ledger: new EvidenceLedger() });
+		const path = join(root, "read.db");
+		const read = async () => textOf(await tool.execute("db", { path }, undefined, undefined, { cwd: root } as never));
+		writeFileSync(path, "marker_1357");
+		expect(await read()).toContain("marker_1357");
+		for (const header of [Buffer.from("SQLite format 3\0"), Buffer.from([255, 254]), Buffer.from([1, 2])]) {
+			writeFileSync(path, Buffer.concat([header, Buffer.from("marker_1357")]));
+			expect(await read()).not.toContain("marker_1357");
+		}
+	});
 	it("parses an unindexed HWP binary on demand, caches its mirror, and serves from cache on the second read", async () => {
 		const root = makeTempDir("autorag-jit-hwp-");
 		const docs = join(root, "docs");

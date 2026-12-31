@@ -430,6 +430,9 @@ async function extractDocumentText(
 	if (parser === undefined) {
 		return { ok: false, reason: "unsupported" };
 	}
+	if (parser.previewOnly) {
+		return { ok: false, reason: "unsupported", message: "Only a preview of this format is parsed." };
+	}
 	try {
 		const info = await stat(filePath);
 		if (!info.isFile()) {

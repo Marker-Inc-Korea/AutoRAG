@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { parentPort } from "node:worker_threads";
 
 /**
@@ -6,12 +8,19 @@ import { parentPort } from "node:worker_threads";
  * as src/parser/parse-worker.ts.
  */
 interface Request {
+	readonly scratchRoot?: string;
 	readonly id: number;
 	readonly virtualPath: string;
 }
 
 parentPort?.on("message", (request: Request) => {
 	const { id, virtualPath } = request;
+	if (request.scratchRoot !== undefined && virtualPath.endsWith("snapshot-path")) {
+		const snapshot = join(request.scratchRoot, "snapshot.db");
+		writeFileSync(snapshot, "sample");
+		writeFileSync(virtualPath, snapshot);
+		for (;;) {}
+	}
 	if (virtualPath.endsWith("/spin.bin")) {
 		for (;;) {
 			// CPU-bound synchronous loop: no timer or promise can interrupt it.
