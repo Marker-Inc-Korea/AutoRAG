@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parentPort, workerData } from "node:worker_threads";
 import { createDefaultParserRegistry } from "./defaults.ts";
-import { ParseError } from "./errors.ts";
+import { ParseError, SourceBusyError } from "./errors.ts";
 import type { ParseWorkerRequest, ParseWorkerResponse, WorkerParserOptions } from "./isolated.ts";
 
 const registry = createDefaultParserRegistry(workerData as WorkerParserOptions);
@@ -57,12 +57,16 @@ async function handle(request: ParseWorkerRequest): Promise<ParseWorkerResponse>
 	}
 	try {
 		const output = await parser.parse({
+			...(request.scratchRoot === undefined ? {} : { scratchRoot: request.scratchRoot }),
 			virtualPath: request.virtualPath,
 			...(request.sourcePath === undefined ? {} : { sourcePath: request.sourcePath }),
 			bytes,
 		});
 		return { id: request.id, ok: true, output };
 	} catch (error) {
+		if (error instanceof SourceBusyError) {
+			return { id: request.id, ok: false, kind: "read-error", ...describe(error) };
+		}
 		if (error instanceof ParseError) {
 			return {
 				id: request.id,

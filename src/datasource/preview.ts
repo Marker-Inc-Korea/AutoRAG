@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { toImmutableSqliteUri } from "../sqlite-uri.ts";
 import type { CrawlerDescriptor } from "./sidecar/descriptors.ts";
 import { WOMBAT_AGENT_SPECS } from "./skills/wombat/agents.ts";
 import type {
@@ -41,13 +42,6 @@ const AGENT_LABELS: ReadonlyMap<string, string> = (() => {
 	return map;
 })();
 
-function toImmutableFileUri(dbPath: string): string {
-	const normalized = dbPath.replaceAll("\\", "/");
-	const prefixed = normalized.startsWith("/") ? normalized : `/${normalized}`;
-	const encoded = prefixed.replaceAll("%", "%25").replaceAll("?", "%3F").replaceAll("#", "%23");
-	return `file://${encoded}?mode=ro&immutable=1`;
-}
-
 export function openReadOnlySqlite(dbPath: string): DatabaseSync | null {
 	if (!existsSync(dbPath)) return null;
 	try {
@@ -58,7 +52,7 @@ export function openReadOnlySqlite(dbPath: string): DatabaseSync | null {
 	} catch {
 		if (!existsSync(`${dbPath}-wal`)) {
 			try {
-				const db = new DatabaseSync(toImmutableFileUri(dbPath));
+				const db = new DatabaseSync(toImmutableSqliteUri(dbPath));
 				db.prepare("SELECT 1").get();
 				return db;
 			} catch {

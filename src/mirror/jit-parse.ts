@@ -162,6 +162,14 @@ export async function parseDocumentOnDemand(
 		};
 	}
 
+	if (parser.previewOnly) {
+		return {
+			ok: false,
+			reason: "unsupported",
+			message: `${target.sourcePath} is only read during a refresh, not on demand.`,
+		};
+	}
+
 	const timeoutMs = options.timeoutMs ?? options.parserOptions?.fileTimeoutMs ?? DEFAULT_JIT_PARSE_TIMEOUT_MS;
 	try {
 		const buffer = await readFile(target.sourcePath);

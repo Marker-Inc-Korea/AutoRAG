@@ -1,6 +1,7 @@
 import type { ParsedPages } from "./pages.ts";
 
 export interface ParseInput {
+	readonly scratchRoot?: string;
 	readonly virtualPath: string;
 	readonly sourcePath?: string;
 	readonly bytes: Uint8Array;
@@ -36,6 +37,7 @@ export abstract class Parser {
 	abstract readonly extensions: readonly string[];
 	readonly version: string = "1";
 	readonly readsBytes: boolean = true;
+	readonly previewOnly?: boolean;
 
 	abstract parse(input: ParseInput): Promise<ParseOutput>;
 }

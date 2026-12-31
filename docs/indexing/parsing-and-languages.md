@@ -20,6 +20,7 @@ Supported tags: `ko`, `en`, `ja`, `zh-hans`, `zh-hant`, `fr`, `de`, `es`, `ru`, 
 | `.hwp` `.hwpx` `.hml` `.hwpml` `.pdf` `.docx` | `kordoc` (nested tables, no Java) |
 | `.xlsx` `.xlsm` `.xlsb` `.xls` `.ods` | built-in spreadsheet reader (SheetJS) |
 | `.csv` `.tsv` | built-in CSV reader (CP949/EUC-KR aware) |
+| `.sqlite` `.sqlite3` `.db` | built-in SQLite reader (table schemas and a bounded row preview) |
 | `.pptx` | built-in PPTX reader (paragraphs, tables, charts, SmartArt, and speaker notes in slide order) |
 | `.eml` | built-in mail reader |
 | `.html` `.htm` `.xhtml` | built-in HTML reader (`<meta>` charset and CP949/EUC-KR aware) |
@@ -48,6 +49,36 @@ The spreadsheet reader emits each sheet under a `## <sheet>` heading (with `(hid
 Values are what the spreadsheet shows: cached formula results with their number formats (`742,000`, `32.1%`, dates). A format that scales the stored number keeps that number too (`742천원 (742000)`); a formula saved without a result shows its formula (`=SUM(B2:B3)`). Titles above a table become its `###` caption heading, merged group headers become `상반기 > 1월`, literal `|` characters in table headers and cells are escaped as `\|`, and several tables on one sheet are kept apart. Wide tables whose header or rows exceed the chunker token budget are sliced horizontally into column-group sub-tables that repeat `Row` and the first key column (when space allows), each with its own single header row. Oversized single cells are split across continuation table rows without dropping text. A first row counts as the header only with clear evidence (a merged group header, or at least three rows below it with a mostly numeric, date, or formula column); otherwise rows stay headerless as `[<sheet>!<range>] <val1> | <val2> | ...` (with any title emitted once as `### <title>` above), so a form's label/value cells are never relabelled. Sheets are read up to 100,000 rows each; a longer sheet is indexed partially with a `parser-warning` diagnostic.
 
 `.csv` and `.tsv` produce the same Markdown tables and headerless blocks, with the file name in place of the sheet name. Bytes decode as UTF-8 (with or without BOM) or CP949/EUC-KR, quoted fields keep separators, line breaks, and doubled quotes, and values stay exactly as written (`00123` and `=1+2` are not converted). `.tsv` is tab-separated; a `.csv` follows Excel's `sep=;` first line when present and otherwise picks the separator (`,` `;` tab `|`) that splits its first lines most consistently. CSV and TSV rows are capped at 100,000 per file.
+
+## SQLite databases
+
+SQLite previews are enabled by default in search folders. Preview text is stored in the local mirror and index. Retrieved text can reach a remote model if you use one. Exclude private application databases before the first refresh, for example with `"excludePaths": ["**/cookies.sqlite", "**/private-app/**"]` in your [configuration](../reference/configuration.md).
+
+The parser keeps column definitions but omits values for common credential names such as `password`, `access_token`, `api_key` and `session_id`. It also omits `value` in tables named `cookies` or `moz_cookies`. Names alone cannot identify every secret. Other fields, including URLs, notes and generic key-value stores, can still contain private data.
+
+A `.sqlite`, `.sqlite3`, or `.db` file becomes one section per table: its columns with their types, primary keys, and foreign keys, the row count, and a preview of its rows. The preview makes a database findable; it is not a full copy. A question that needs every row, such as a total or a maximum, has to query the source file.
+
+| Limit | Value |
+| --- | --- |
+| Tables per file | 200 |
+| Columns per table | 100 |
+| Rows per table | the last 500 by `rowid`, or the first 500 for a `WITHOUT ROWID` table |
+| Characters per text value | 300 |
+| Preview characters per table | 64,000 |
+| Characters per table or column name | 100 |
+| Row count | exact up to 1,000,000 |
+| Characters per file | about 512,000 (table structures come first, then the row previews that still fit) |
+
+- **Row order.** The last rows are found through `rowid`, `_rowid_`, or `oid`, whichever no column of the table uses as its name, including columns past the 100 shown. When columns use all three, there is no ordering guarantee: the preview may not be the last rows.
+- **Preview budget.** Each table gets up to 64,000 characters of cell text. The first row may exceed this per-table limit if it fits the file budget. When a row ID is available, the parser selects the highest IDs first and displays them in ascending order.
+- **File budget.** The parser reserves space for schemas first, then divides the remaining space among tables with rows and previewable columns. Unused space carries forward. Only complete rows that fit with their Markdown headers are shown. A table may have no preview if even one row does not fit. A failed count or row read produces a warning and keeps the readable schema.
+- **Skipped content.** Views, virtual tables, their shadow tables, and SQLite's own tables are not listed. A binary value is shown as its size, and a virtual generated column is listed without its values.
+- **The source is never written.** The file is opened read-only without creating `-wal` or `-shm` files next to it. When a `-wal` file holds changes that are not merged yet, the database is read from a temporary copy so those changes are included.
+- **Databases in use.** A database with an unfinished rollback-journal transaction, one that changes while it is read, or one with a `-wal` file and more than 50 MiB in total is skipped with `source-read-failed` (`EBUSY`). Its last good text is kept and the next refresh tries again.
+- **Refresh only.** A database is not re-read on demand when the agent opens it, and two databases are never reported as identical versions or duplicate text from their previews.
+- **Change detection follows the database file.** A change that only reaches the `-wal` file is picked up by the first refresh after the application merges it.
+- **Other `.db` files.** Refresh reports a `parser-warning` and indexes no text for encrypted or non-SQLite files such as `Thumbs.db`. The `read` tool can still open a regular UTF-8 text file with a `.db` suffix up to 1 MiB when it has no mirror.
+- **Size.** SQLite files are read in place, so they follow the 2 GiB media cap instead of the 50 MiB parse-size cap.
 
 ## Presentations (PPTX)
 
@@ -95,7 +126,7 @@ Only PNG, JPEG, and WebP images are extracted; other formats (`.wmf`, `.emf`, �
 
 ## Bounding and cancelling a parse
 
-`kordoc` (PDF, HWP/HWPX, DOCX, images), the spreadsheet and CSV readers, `.pptx`, `.eml`, and HTML parse in a worker thread during a refresh, so one corrupt or hostile file cannot hang or crash the run. A `Promise.race` deadline cannot stop a synchronous parse; terminating the worker can.
+`kordoc` (PDF, HWP/HWPX, DOCX, images), the spreadsheet, CSV, and SQLite readers, `.pptx`, `.eml`, and HTML parse in a worker thread during a refresh, so one corrupt or hostile file cannot hang or crash the run. A `Promise.race` deadline cannot stop a synchronous parse; terminating the worker can.
 
 | `parserOptions` key | Default | Effect |
 | --- | --- | --- |
