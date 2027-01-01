@@ -17,7 +17,15 @@ function boundText(text: string): string {
 function formatJson(raw: string): string {
 	if (raw.length <= MAX_JSON_PRETTY_CHARS) {
 		try {
-			return JSON.stringify(JSON.parse(raw), null, 2);
+			// Use the original numeric token so pretty-printing cannot round IDs or decimals.
+			const parsed = JSON.parse(raw, (_key, value, context?: { source?: string }) => {
+				if (typeof value !== "number") return value;
+				if (!context?.source || !("rawJSON" in JSON) || typeof JSON.rawJSON !== "function") {
+					throw new Error("Lossless JSON formatting unavailable");
+				}
+				return JSON.rawJSON(context.source);
+			});
+			return JSON.stringify(parsed, null, 2);
 		} catch {}
 	}
 	return boundText(raw);
@@ -49,7 +57,8 @@ function formatVcf(raw: string): string {
 		if (current === undefined) continue;
 		const colon = line.indexOf(":");
 		if (colon <= 0) continue;
-		const key = line.slice(0, colon).split(";")[0]?.trim().toUpperCase() ?? "";
+		const property = line.slice(0, colon).split(";")[0]?.trim() ?? "";
+		const key = property.slice(property.lastIndexOf(".") + 1).toUpperCase();
 		const value = line.slice(colon + 1).trim();
 		if (value.length === 0) continue;
 		if (key === "FN") name = value;
@@ -70,6 +79,7 @@ function formatVcf(raw: string): string {
 
 export class StructuredTextParser extends Parser {
 	readonly name = "structured-text";
+	override readonly version = "2";
 	readonly extensions = STRUCTURED_TEXT_EXTENSIONS;
 
 	async parse(input: ParseInput): Promise<ParseOutput> {
