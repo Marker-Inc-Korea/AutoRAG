@@ -4,6 +4,20 @@ import { IcsParser } from "../../src/parser/ics.ts";
 import { IpynbParser, StructuredTextParser } from "../../src/parser/structured-text.ts";
 
 describe("IcsParser", () => {
+	it("keeps colons in quoted names and mailto addresses", async () => {
+		const ics = [
+			"BEGIN:VCALENDAR",
+			"BEGIN:VEVENT",
+			'ATTENDEE;CN="Team: Lead";ROLE=CHAIR:mailto:lead@example.org',
+			'ORGANIZER;CN="Office: Seoul":mailto:office@example.org',
+			"END:VEVENT",
+			"END:VCALENDAR",
+		].join("\r\n");
+		const output = await new IcsParser().parse({ virtualPath: "meeting.ics", bytes: Buffer.from(ics) });
+		expect(output.markdown).toContain("Team: Lead <lead@example.org>");
+		expect(output.markdown).toContain("Office: Seoul <office@example.org>");
+	});
+
 	it("parses folded VEVENTs in chronological order with reminders and attendees", async () => {
 		const ics = [
 			"BEGIN:VCALENDAR",
@@ -47,6 +61,31 @@ describe("IcsParser", () => {
 });
 
 describe("StructuredTextParser and IpynbParser", () => {
+	it("preserves exact numeric tokens when pretty-printing JSON", async () => {
+		const output = await new StructuredTextParser().parse({
+			virtualPath: "records.json",
+			bytes: Buffer.from('{"ids":[9007199254740993,-9007199254740993],"value":1.234567890123456789}'),
+		});
+		expect(output.markdown).toContain("\n    9007199254740993,");
+		expect(output.markdown).toContain("\n    -9007199254740993");
+		expect(output.markdown).toContain('"value": 1.234567890123456789');
+	});
+
+	it("keeps grouped vCard fields alongside ordinary fields", async () => {
+		const vcf = [
+			"BEGIN:VCARD",
+			"FN:Jane Doe",
+			"item1.EMAIL;TYPE=HOME:jane@example.org",
+			"item2.tel:+1-555-0100",
+			"EMAIL:work@example.org",
+			"END:VCARD",
+		].join("\r\n");
+		const output = await new StructuredTextParser().parse({ virtualPath: "contacts.vcf", bytes: Buffer.from(vcf) });
+		expect(output.markdown).toContain("- EMAIL: jane@example.org");
+		expect(output.markdown).toContain("- TEL: +1-555-0100");
+		expect(output.markdown).toContain("- EMAIL: work@example.org");
+	});
+
 	it("pretty-prints compact JSON and formats VCF cards", async () => {
 		const parser = new StructuredTextParser();
 		const jsonOut = await parser.parse({

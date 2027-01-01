@@ -62,8 +62,14 @@ function formatPerson(raw: string, params: string): string {
 function parseProperty(
 	line: string,
 ): { readonly name: string; readonly params: string; readonly value: string } | undefined {
-	const colon = line.indexOf(":");
-	if (colon <= 0) return undefined;
+	// A quoted parameter (for example CN="Team: Lead") may contain a colon.
+	let quoted = false;
+	let colon = 0;
+	for (; colon < line.length; colon++) {
+		if (line[colon] === '"') quoted = !quoted;
+		else if (!quoted && line[colon] === ":") break;
+	}
+	if (colon === 0 || colon === line.length) return undefined;
 	const head = line.slice(0, colon);
 	const value = line.slice(colon + 1);
 	const semi = head.indexOf(";");
@@ -218,6 +224,7 @@ function renderEntry(entry: CalendarEntry): string {
 
 export class IcsParser extends Parser {
 	readonly name = "ics";
+	override readonly version = "2";
 	readonly extensions = [".ics"] as const;
 
 	async parse(input: ParseInput): Promise<ParseOutput> {
