@@ -12,6 +12,7 @@ import {
 	type ParsedPages,
 	parseGfmPipeCells,
 } from "./pages.ts";
+import { extractPdfTextFallback, isPdfVirtualPath, type PdfFallbackFn } from "./pdf-fallback.ts";
 import { type OutlineEntry, type ParseDiagnostic, type ParseInput, type ParseOutput, Parser } from "./types.ts";
 
 function installedKordocVersion(): string {
@@ -83,6 +84,7 @@ export interface KordocParserOptions {
 	readonly ocr?: boolean | "force" | KordocOcrProvider;
 	readonly images?: boolean;
 	readonly parse?: KordocParseFn;
+	readonly pdfFallback?: PdfFallbackFn | false;
 }
 
 export const KORDOC_EXTENSIONS = [".hwp", ".hwpx", ".hml", ".hwpml", ".pdf", ".docx"] as const;
@@ -136,11 +138,16 @@ export class KordocParser extends Parser {
 
 	readonly #parse: KordocParseFn;
 	readonly #ocr: KordocParserOptions["ocr"];
+	readonly #pdfFallback: PdfFallbackFn | undefined;
 
 	constructor(options: KordocParserOptions = {}) {
 		super();
 		this.#parse = options.parse ?? defaultParse;
 		this.#ocr = options.ocr;
+		this.#pdfFallback =
+			options.pdfFallback === false
+				? undefined
+				: (options.pdfFallback ?? (options.parse === undefined ? extractPdfTextFallback : undefined));
 		this.extensions =
 			options.images === true ? [...KORDOC_EXTENSIONS, ...KORDOC_IMAGE_EXTENSIONS] : KORDOC_EXTENSIONS;
 	}
@@ -150,15 +157,16 @@ export class KordocParser extends Parser {
 		try {
 			result = await this.#parse(input.bytes, { ocr: this.#ocr });
 		} catch (cause) {
+			const fallback = await this.#tryPdfFallback(input, cause instanceof Error ? cause.message : String(cause));
+			if (fallback !== undefined) return fallback;
 			throw new ParseError(this.name, input.virtualPath, cause);
 		}
 
 		if (!result.success) {
-			throw new ParseError(
-				this.name,
-				input.virtualPath,
-				new Error(`${result.code ?? "PARSE_ERROR"}: ${result.error}`),
-			);
+			const detail = `${result.code ?? "PARSE_ERROR"}: ${result.error}`;
+			const fallback = await this.#tryPdfFallback(input, detail);
+			if (fallback !== undefined) return fallback;
+			throw new ParseError(this.name, input.virtualPath, new Error(detail));
 		}
 
 		const diagnostics: ParseDiagnostic[] = (result.warnings ?? []).map((warning) => ({
@@ -177,6 +185,18 @@ export class KordocParser extends Parser {
 			...(outline === undefined ? {} : { outline }),
 			...(diagnostics.length > 0 ? { diagnostics } : {}),
 		};
+	}
+
+	async #tryPdfFallback(input: ParseInput, reason: string): Promise<ParseOutput | undefined> {
+		if (this.#pdfFallback === undefined || this.#ocr === "force" || !isPdfVirtualPath(input.virtualPath)) {
+			return undefined;
+		}
+		try {
+			const output = await this.#pdfFallback(input, { reason });
+			return output.markdown.trim().length > 0 ? output : undefined;
+		} catch {
+			return undefined;
+		}
 	}
 }
 
