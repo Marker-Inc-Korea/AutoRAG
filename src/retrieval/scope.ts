@@ -3,7 +3,9 @@ import { dirname, posix, resolve, win32 } from "node:path";
 import { planSourceRoots } from "../filesystem/source-paths.ts";
 import { MinSyncRequiredError } from "../minsync/errors.ts";
 import { MinSyncStageError } from "../minsync/stage.ts";
-import { loadMirrorIndex } from "../mirror/index-store.ts";
+import { loadMirrorIndex, type ParsedMirrorIndex } from "../mirror/index-store.ts";
+
+const persistedScopeRootsCache = new WeakMap<ParsedMirrorIndex, ReadonlyMap<string, readonly string[]>>();
 
 export interface RetrievalScopeBinding {
 	readonly virtualPrefix: string;
@@ -194,6 +196,8 @@ function persistedScopeRoots(
 			return new Map();
 		throw error;
 	}
+	const cachedRoots = persistedScopeRootsCache.get(index);
+	if (cachedRoots !== undefined) return cachedRoots;
 	for (const entry of Object.values(index.entries)) {
 		const normalized = normalizeVirtualPath(entry.virtualPath);
 		const segments = normalized.slice(1).split("/");
@@ -206,7 +210,9 @@ function persistedScopeRoots(
 		candidates.add(physicalRoot);
 		roots.set(virtualPrefix, candidates);
 	}
-	return new Map([...roots].map(([prefix, physicalRoots]) => [prefix, [...physicalRoots]]));
+	const resolved = new Map([...roots].map(([prefix, physicalRoots]) => [prefix, [...physicalRoots]]));
+	persistedScopeRootsCache.set(index, resolved);
+	return resolved;
 }
 
 function samePhysicalPath(left: string, right: string): boolean {

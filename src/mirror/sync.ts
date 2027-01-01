@@ -45,6 +45,7 @@ import { CloudGate } from "./cloud.ts";
 import { type CloudFingerprint, loadCloudFingerprints, saveCloudFingerprints } from "./cloud-fingerprints.ts";
 import { assertWorkspaceFreeDiskSpace } from "./disk-space.ts";
 import {
+	invalidateMirrorIndexCache,
 	loadMirrorIndexAsync,
 	mirrorIndexFromStage,
 	mirrorStageKey,
@@ -1285,6 +1286,7 @@ async function syncWithRegistry(
 			loopBatchIndex += 1;
 		}
 		await session.finish();
+		invalidateMirrorIndexCache(options.root);
 		if (options.singleParseExactDedup === true) {
 			try {
 				saveExactDuplicateMap(options.root, exactDuplicateRecords);

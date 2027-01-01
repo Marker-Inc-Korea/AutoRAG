@@ -41,12 +41,24 @@ const EXTRA_TRANSIENT_MODEL_ERROR_PATTERN = new RegExp(
 		"concurrency.?limit",
 		"too many concurrent",
 		"concurrent requests?",
-		"(?<![a-z0-9])(?:408|429|500|502|503|504|520|522|524|525|529)(?![a-z0-9])",
+		"(?:^|\\b(?:http|status|code|error|err)\\b[^\\n]{0,16}|\\[[^\\]]+\\]\\s*)(?:408|429|500|502|503|504|520|522|524|525|529)(?![0-9])",
+		"rate.?limit",
+		"overloaded",
 		"bad.?gateway",
 		"gateway.?timeout",
+		"service.?unavailable",
 		"temporarily.?unavailable",
+		"internal.?server.?error",
 		"network.?reset",
 		"connection.?reset",
+		"econnreset",
+		"etimedout",
+		"eai_again",
+		"enotfound",
+		"socket.?hang.?up",
+		"fetch.?failed",
+		"timed?.?out",
+		"timeout",
 		"stream.?closed",
 		"try again later",
 		"retry later",
@@ -54,6 +66,12 @@ const EXTRA_TRANSIENT_MODEL_ERROR_PATTERN = new RegExp(
 	].join("|"),
 	"i",
 );
+
+export function isTransientErrorText(detail: string): boolean {
+	if (!detail.trim()) return false;
+	if (NON_RETRYABLE_LIMIT_PATTERN.test(detail)) return false;
+	return EXTRA_TRANSIENT_MODEL_ERROR_PATTERN.test(detail);
+}
 
 export function resolveModelRetryOptions(options?: ModelRetryOptions): ResolvedModelRetryOptions {
 	const rawMaxRetries = options?.maxRetries;
