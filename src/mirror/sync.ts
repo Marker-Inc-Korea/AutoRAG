@@ -35,6 +35,7 @@ import {
 import { KORDOC_IMAGE_EXTENSIONS } from "../parser/kordoc.ts";
 import { DEFAULT_MAX_MEDIA_BYTES } from "../parser/media-metadata.ts";
 import { ocrImageTooSmallMessage } from "../parser/ocr-engines.ts";
+import { extractPdfTextFallback, isPdfVirtualPath } from "../parser/pdf-fallback.ts";
 import type { ParserRegistry } from "../parser/registry.ts";
 import { normalizeMarkdown } from "../parser/text.ts";
 import type { ParseOutput } from "../parser/types.ts";
@@ -827,7 +828,49 @@ async function syncWithRegistry(
 					: await parser.parse(input);
 			} catch (error) {
 				if (error instanceof ParseWorkerReadError) return { kind: "read-error", error };
-				return { kind: "parse-error", error };
+				if (
+					!options.signal?.aborted &&
+					isPdfVirtualPath(entry.virtualPath) &&
+					options.parserOptions?.kordoc?.pdfFallback !== false &&
+					options.parserOptions?.kordoc?.ocr !== "force"
+				) {
+					try {
+						const fallbackBytes =
+							bytes.length > 0
+								? bytes
+								: await withTransientRetry(
+										() => readFile(entry.sourcePath),
+										transientRetries,
+										transientBackoffMs,
+									);
+						const fallbackFn =
+							typeof options.parserOptions?.kordoc?.pdfFallback === "function"
+								? options.parserOptions.kordoc.pdfFallback
+								: extractPdfTextFallback;
+						const fallbackParsed = await fallbackFn(
+							{
+								virtualPath: entry.virtualPath,
+								sourcePath: entry.sourcePath,
+								bytes: fallbackBytes,
+								sizeBytes: entry.sizeBytes,
+							},
+							{
+								reason: error instanceof Error ? error.message : String(error),
+								signal: options.signal,
+							},
+						);
+						if (fallbackParsed.markdown.trim().length > 0) {
+							parsed = fallbackParsed;
+							bytes = fallbackBytes;
+						} else {
+							return { kind: "parse-error", error };
+						}
+					} catch {
+						return { kind: "parse-error", error };
+					}
+				} else {
+					return { kind: "parse-error", error };
+				}
 			}
 			let info: BigIntStats;
 			try {

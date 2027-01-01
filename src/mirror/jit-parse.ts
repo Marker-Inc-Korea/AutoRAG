@@ -1,6 +1,7 @@
 import { lstat, readFile, stat, utimes } from "node:fs/promises";
 import { createDefaultParserRegistry, type DefaultParserRegistryOptions } from "../parser/defaults.ts";
 import type { ParsedPages } from "../parser/pages.ts";
+import { extractPdfTextFallback, isPdfVirtualPath } from "../parser/pdf-fallback.ts";
 import type { ParserRegistry } from "../parser/registry.ts";
 import { normalizeMarkdown } from "../parser/text.ts";
 import type { OutlineEntry } from "../parser/types.ts";
@@ -163,18 +164,55 @@ export async function parseDocumentOnDemand(
 	}
 
 	const timeoutMs = options.timeoutMs ?? options.parserOptions?.fileTimeoutMs ?? DEFAULT_JIT_PARSE_TIMEOUT_MS;
+	let buffer: Buffer | undefined;
 	try {
-		const buffer = await readFile(target.sourcePath);
-		const parsed = await withTimeout(
-			parser.parse({
-				virtualPath,
-				sourcePath: target.sourcePath,
-				bytes: buffer,
-				sizeBytes: fileSize,
-			}),
-			timeoutMs,
-			options.signal,
-		);
+		buffer = await readFile(target.sourcePath);
+		let parsed: Awaited<ReturnType<typeof parser.parse>>;
+		try {
+			parsed = await withTimeout(
+				parser.parse({
+					virtualPath,
+					sourcePath: target.sourcePath,
+					bytes: buffer,
+					sizeBytes: fileSize,
+				}),
+				timeoutMs,
+				options.signal,
+			);
+		} catch (primaryError) {
+			if (
+				options.signal?.aborted ||
+				!isPdfVirtualPath(virtualPath) ||
+				options.parserOptions?.kordoc?.pdfFallback === false
+			) {
+				throw primaryError;
+			}
+			const fallbackFn =
+				typeof options.parserOptions?.kordoc?.pdfFallback === "function"
+					? options.parserOptions.kordoc.pdfFallback
+					: extractPdfTextFallback;
+			const fallbackTimeoutMs =
+				Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(15_000, Math.max(timeoutMs, 5_000)) : 15_000;
+			try {
+				const fallbackParsed = await fallbackFn(
+					{
+						virtualPath,
+						sourcePath: target.sourcePath,
+						bytes: buffer,
+						sizeBytes: fileSize,
+					},
+					{
+						reason: primaryError instanceof Error ? primaryError.message : String(primaryError),
+						timeoutMs: fallbackTimeoutMs,
+						signal: options.signal,
+					},
+				);
+				if (fallbackParsed.markdown.trim().length === 0) throw primaryError;
+				parsed = fallbackParsed;
+			} catch {
+				throw primaryError;
+			}
+		}
 		let markdown = normalizeMarkdown(parsed.markdown);
 		if (secretRedactionEnabled()) {
 			markdown = redactSecrets(markdown);
