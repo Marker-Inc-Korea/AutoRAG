@@ -71,6 +71,7 @@ export type SearchDocumentDiagnosticCode =
 	| "extension-datasource-skipped"
 	| "no-final-answer"
 	| "model-request-failed"
+	| "answer-truncated"
 	| "tool-call-burst"
 	| "decision-model-checked"
 	| "decision-model-fallback"
@@ -165,6 +166,7 @@ export interface SearchDocumentsResponse {
 	readonly answer: string;
 	readonly searched: number;
 	readonly warnings: readonly SearchDocumentWarning[];
+	readonly degraded?: boolean;
 	/**
 	 * Structured degraded-mode diagnostics. Typed optional for the compatibility
 	 * window, but ALWAYS populated at runtime (defaults to an empty array).

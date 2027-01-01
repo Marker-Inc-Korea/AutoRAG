@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { type Dirent, existsSync, watch as fsWatch, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { Agent, AgentEvent, AgentMessage, AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import type { Api, ImageContent, Model, TextContent, UserMessage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, ImageContent, Model, TextContent, UserMessage } from "@earendil-works/pi-ai";
 import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { getAgentDir, keyText, SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -255,6 +255,15 @@ import { createJevExtension, JEV_TOOL_NAME, type JevJudge, type JevToolOptions }
 import { createLightFindSearchTool, LIGHTFIND_SEARCH_TOOL_NAME } from "./lightfind-search-tool.ts";
 import { loadLocalAutoRAGModel } from "./local-model.ts";
 import { createManageLtrTool, MANAGE_LTR_TOOL_NAME } from "./ltr-tool.ts";
+import {
+	computeModelRetryDelayMs,
+	isTransientModelError,
+	type ModelRetryOptions,
+	omitFailedAssistantMessage,
+	type ResolvedModelRetryOptions,
+	resolveModelRetryOptions,
+	sleepWithAbort,
+} from "./model-retry.ts";
 import { loadPackagedSkill, ORGANIZE_SKILL_NAME, type PackagedAgentSkill, SETUP_SKILL_NAME } from "./packaged-skill.ts";
 import { createParsedMirrorToolsExtension } from "./parsed-mirror-tools.ts";
 import { withAutoIncludedMedia } from "./parser-auto-options.ts";
@@ -960,6 +969,7 @@ export interface AutoRAGAgentOptions {
 	 * skill marks retryable. `maxRetries: 0` disables retrying.
 	 */
 	datasourceRetry?: DatasourceRetryOptions;
+	modelRetry?: ModelRetryOptions;
 	/** Non-fatal diagnostics from config/agent construction (e.g. skipped unknown datasources). */
 	startupDiagnostics?: readonly SearchDocumentDiagnostic[];
 	/**
@@ -1237,6 +1247,7 @@ export class AutoRAGAgent {
 	/** Filters each connection offered the last time they were read, for the tool descriptions. */
 	private readonly searchFilterCache = new Map<string, readonly SearchFilterSpec[]>();
 	private readonly datasourceRetry: DatasourceRetryOptions;
+	private readonly modelRetry: ResolvedModelRetryOptions;
 	private readonly startupDiagnostics: readonly SearchDocumentDiagnostic[];
 	private readonly datasourceAgentSkills: readonly DatasourceAgentSkill[];
 	private readonly parserOptions: DefaultParserRegistryOptions | undefined;
@@ -1361,6 +1372,7 @@ export class AutoRAGAgent {
 		this.unavailableSearchPaths = (options.unavailableSearchPaths ?? []).map((searchPath) => resolve(searchPath));
 		this.datasourceSkills = options.datasourceSkills ?? [];
 		this.datasourceRetry = options.datasourceRetry ?? {};
+		this.modelRetry = resolveModelRetryOptions(options.modelRetry);
 		this.datasourceVirtualScopePrefixes = this.datasourceSkills.map((skill) =>
 			normalizeVirtualPath(`/${skill.describe().name}`),
 		);
@@ -2424,6 +2436,7 @@ export class AutoRAGAgent {
 				this.subagentExtension,
 			],
 			extensionToolNames: [JEV_TOOL_NAME, ...this.subagentToolNames()],
+			retryEnabled: false,
 		});
 		const agent = piSession.session.agent;
 		return {
@@ -3374,6 +3387,7 @@ export class AutoRAGAgent {
 		let captured: AutoRAGResultsDetails | undefined;
 		let isolatedRun = false;
 		let boardSummary: readonly EvidenceBoardCandidate[] | undefined;
+		let lastObservedAssistant: AssistantMessage | undefined;
 		const planAbort = new AbortController();
 		this.activeRunAbort = planAbort;
 		const steering = this.interactive;
@@ -3429,289 +3443,297 @@ export class AutoRAGAgent {
 				const transcript = (): readonly AgentMessage[] =>
 					sessionAgent?.messages ?? activeSession.agent.state.messages;
 				let lastTurnStopReason: string | undefined;
-				const unsubscribeStopReason = activeSession.agent.subscribe((event) => {
-					if (event.type === "message_end" && event.message.role === "assistant") {
-						lastTurnStopReason = event.message.stopReason;
-					}
-				});
+				let lastTurnAssistant: AssistantMessage | undefined;
 				const promptWithStopTracking = async (promptText: string, question?: string): Promise<void> => {
 					lastTurnStopReason = undefined;
-					await activeSession.prompt(promptText, { question });
+					lastTurnAssistant = undefined;
+					const assistant = await this.runPromptWithRetry(activeSession, promptText, {
+						...(question !== undefined ? { question } : {}),
+						stopped: () => this.interactive.userAborted,
+						signal: planAbort.signal,
+						contextWindow: resolved.model.contextWindow,
+					});
+					lastTurnAssistant = assistant;
+					lastTurnStopReason = assistant?.stopReason;
+					if (assistant !== undefined) lastObservedAssistant = assistant;
 				};
 				const setThinking = (level: AutoRAGThinkingLevel): void => {
 					const clamped = clampThinkingLevel(resolved.model, level);
 					if (sessionAgent !== undefined) sessionAgent.setThinkingLevel(clamped);
 					else activeSession.agent.state.thinkingLevel = clamped;
 				};
-				try {
-					if (conversational) {
-						setThinking(this.finalThinkingLevel);
-						await this.searchProgress.step(
-							"answer",
-							"Answering",
-							() => promptWithStopTracking(trimmedQuery, trimmedQuery),
-							undefined,
-							resolved.model.id,
-						);
-						while (
-							!this.interactive.userAborted &&
-							!planAbort.signal.aborted &&
-							this.interactive.queuedSteers.length > 0
-						) {
-							await promptWithStopTracking(buildSteerContinuationPrompt(this.interactive.steers));
-						}
-						steering.acceptingSteers = false;
-						if (this.interactive.userAborted) return;
-						let turnText = lastTurnStopReason === "length" ? undefined : finalAnswerText(transcript());
-						if (turnText === undefined) {
-							turnText = await this.recoverFromLengthTruncation(
-								activeSession,
-								transcript,
-								() => this.interactive.userAborted,
-								planAbort.signal,
-								setThinking,
-								lastTurnStopReason,
-								resolved.model.id,
-							);
-						}
-						if (turnText !== undefined) captured = await this.deriveAnswer(turnText);
-						return;
-					}
-					const plan = await this.planQuery(
-						trimmedQuery,
-						resolved,
-						planAbort.signal,
-						routeOverride,
-						probeOutcome,
-						decisionSession,
+				if (conversational) {
+					setThinking(this.finalThinkingLevel);
+					await this.searchProgress.step(
+						"answer",
+						"Answering",
+						() => promptWithStopTracking(trimmedQuery, trimmedQuery),
+						undefined,
+						resolved.model.id,
 					);
-					if (this.terminal !== undefined && this.interactive.userAborted) return;
-					if (plan.route === "config" && plan.selfConfigSkill !== undefined && this.selfConfig !== undefined) {
-						// Self-configuration: no retrieval and no fast answer. The model
-						// gets the full setup skill and edits the config itself, then
-						// reports what it changed as its final message. No route changes
-						// the active tools, so the loaded skill and the turn prompt scope
-						// the work.
-						isolatedRun = true;
-						// pi's bash tool refuses to run from a missing cwd, and a freshly
-						// initialised config has not created its workspace yet.
-						mkdirSync(this.workspaceProjectRoot, { recursive: true });
-						setThinking(this.finalThinkingLevel);
-						const configBefore = snapshotConfigFile(this.selfConfig.configPath);
-						await activeSession.prompt(
-							buildSelfConfigPrompt({
-								query: trimmedQuery,
-								configPath: this.selfConfig.configPath,
-								agentDir: this.piAgentDir ?? getAgentDir(),
-								skill: plan.selfConfigSkill,
-								automations: true,
-								...(this.hostContext !== undefined ? { hostContext: this.hostContext } : {}),
-							}),
-							{ question: trimmedQuery },
-						);
-						const report = finalAnswerText(transcript());
-						if (report !== undefined) {
-							captured = await this.deriveAnswer(report).catch((error: unknown) => {
-								if (!this.leftSession()) throw error;
-								return undefined;
-							});
-						}
-						const rolledBack = await rollbackIfBroken(this.selfConfig, configBefore);
-						if (rolledBack !== undefined) {
-							this.routingDiagnostics.push({
-								code: "self-config-rolled-back",
-								severity: "warning",
-								message: `The edited config did not validate, so the previous config was restored. ${rolledBack}`,
-								source: "self-config",
-							});
-							if (captured !== undefined) {
-								captured = {
-									...captured,
-									answer: `${captured.answer}\n\nWarning: the edited config did not validate, so the previous config was restored (nothing was changed). Problem: ${rolledBack}`,
-								};
-							}
-						}
-						return;
+					while (
+						!this.interactive.userAborted &&
+						!planAbort.signal.aborted &&
+						this.interactive.queuedSteers.length > 0
+					) {
+						await promptWithStopTracking(buildSteerContinuationPrompt(this.interactive.steers));
 					}
-					if (plan.route === "organize" && plan.organizeSkill !== undefined) {
-						// Acting on files: no retrieval, no fast answer, no verification.
-						// The loaded organize skill carries the rules and the turn prompt
-						// names the tools the task uses; both replace the tool swap this
-						// branch used to make.
-						isolatedRun = true;
-						if (this.terminal !== undefined && this.askUserOffered && this.permissions.isReadOnly) {
-							const allowed = await this.askWriteAccess(this.terminal, trimmedQuery);
-							if (!allowed) this.interactive.userAborted = true;
-							if (this.interactive.userAborted) return;
-						}
-						setThinking(this.finalThinkingLevel);
-						const organizeReport = await this.runActionTurn(
+					steering.acceptingSteers = false;
+					if (this.interactive.userAborted) return;
+					let turnText = lastTurnStopReason === "length" ? undefined : finalAnswerText(transcript());
+					if (turnText === undefined) {
+						turnText = await this.recoverFromLengthTruncation(
 							activeSession,
-							planAbort.signal,
-							{
-								id: "organize",
-								label: "Organizing files and folders",
-								prompt: this.buildOrganizePrompt(trimmedQuery, plan.organizeSkill),
-								question: trimmedQuery,
-								model: resolved.model.id,
-							},
 							transcript,
+							() => this.interactive.userAborted,
+							planAbort.signal,
+							setThinking,
+							lastTurnAssistant,
+							resolved.model.id,
+							resolved.model.contextWindow,
 						);
-						if (organizeReport !== undefined) captured = await this.deriveAnswer(organizeReport);
-						return;
 					}
-					if (plan.route === "extra") {
-						isolatedRun = true;
-						setThinking(this.finalThinkingLevel);
-						const bm25Source = this.minSyncBm25Method?.isReady()
-							? this.minSyncBm25Method
-							: typeof this.minSyncMethod.resolvedTier === "function" &&
-									this.minSyncMethod.resolvedTier() === "bm25-only" &&
-									this.minSyncMethod.isReady()
-								? this.minSyncMethod
-								: undefined;
-						const [lightfindHits, bm25Hint] = await Promise.all([
-							this.prefetchLightFindFileNames([trimmedQuery], options, planAbort.signal),
-							this.searchPaths.length > 0 && bm25Source !== undefined
-								? probeExtraLocalHints({
-										query: trimmedQuery,
-										peekBm25: async (q, topK, sig) =>
-											this.filterExcludedRetrievalResults(
-												await bm25Source.retrieve(q, {
-													topK,
-													...(sig !== undefined ? { signal: sig } : {}),
-												}),
-											),
-										signal: planAbort.signal,
-									})
-								: Promise.resolve(undefined),
-						]);
+					if (turnText !== undefined) captured = await this.deriveAnswer(turnText);
+					return;
+				}
+				const plan = await this.planQuery(
+					trimmedQuery,
+					resolved,
+					planAbort.signal,
+					routeOverride,
+					probeOutcome,
+					decisionSession,
+				);
+				if (this.terminal !== undefined && this.interactive.userAborted) return;
+				if (plan.route === "config" && plan.selfConfigSkill !== undefined && this.selfConfig !== undefined) {
+					isolatedRun = true;
+					mkdirSync(this.workspaceProjectRoot, { recursive: true });
+					setThinking(this.finalThinkingLevel);
+					const configBefore = snapshotConfigFile(this.selfConfig.configPath);
+					await promptWithStopTracking(
+						buildSelfConfigPrompt({
+							query: trimmedQuery,
+							configPath: this.selfConfig.configPath,
+							agentDir: this.piAgentDir ?? getAgentDir(),
+							skill: plan.selfConfigSkill,
+							automations: true,
+							...(this.hostContext !== undefined ? { hostContext: this.hostContext } : {}),
+						}),
+						trimmedQuery,
+					);
+					let report = lastTurnStopReason === "length" ? undefined : finalAnswerText(transcript());
+					if (report === undefined) {
+						report = await this.recoverFromLengthTruncation(
+							activeSession,
+							transcript,
+							() => this.interactive.userAborted,
+							planAbort.signal,
+							setThinking,
+							lastTurnAssistant,
+							resolved.model.id,
+							resolved.model.contextWindow,
+						);
+					}
+					if (report !== undefined) {
+						captured = await this.deriveAnswer(report).catch((error: unknown) => {
+							if (!this.leftSession()) throw error;
+							return undefined;
+						});
+					}
+					const rolledBack = await rollbackIfBroken(this.selfConfig, configBefore);
+					if (rolledBack !== undefined) {
+						this.routingDiagnostics.push({
+							code: "self-config-rolled-back",
+							severity: "warning",
+							message: `The edited config did not validate, so the previous config was restored. ${rolledBack}`,
+							source: "self-config",
+						});
+						if (captured !== undefined) {
+							captured = {
+								...captured,
+								answer: `${captured.answer}\n\nWarning: the edited config did not validate, so the previous config was restored (nothing was changed). Problem: ${rolledBack}`,
+							};
+						}
+					}
+					return;
+				}
+				if (plan.route === "organize" && plan.organizeSkill !== undefined) {
+					isolatedRun = true;
+					if (this.terminal !== undefined && this.askUserOffered && this.permissions.isReadOnly) {
+						const allowed = await this.askWriteAccess(this.terminal, trimmedQuery);
+						if (!allowed) this.interactive.userAborted = true;
 						if (this.interactive.userAborted) return;
-						const lightfindSection = formatLightFindPrefetchSection(lightfindHits);
-						const extraLocalSection = [lightfindSection, bm25Hint ?? ""].filter((s) => s.length > 0).join("\n\n");
-						const extraReport = await this.runActionTurn(
-							activeSession,
-							planAbort.signal,
-							{
-								id: "extra",
-								label: "Carrying out the request",
-								prompt: this.buildExtraPrompt(trimmedQuery, extraLocalSection),
-								question: trimmedQuery,
-								model: resolved.model.id,
-							},
-							transcript,
-						);
-						if (extraReport !== undefined) captured = await this.deriveAnswer(extraReport);
-						// An `extra` turn that looked facts up with a search, datasource, or
-						// web tool and cited them did retrieve evidence, so it feeds
-						// retrieval memory exactly like a local run; a pure-knowledge answer
-						// or an action report that cites nothing stays isolated.
-						isolatedRun = captured === undefined || captured.mapping.length === 0;
-						return;
 					}
-					const stopped = (): boolean => this.interactive.userAborted;
-					if (stopped()) return;
-					const queriesPromise = plan.decomposition ?? Promise.resolve(plan.queries);
-					const rankingRun = this.rankingRun;
-					void queriesPromise.then((searchQueries) => {
-						rankingRun?.plan({ searchQueries, datasources: plan.datasources, web: plan.web });
-					});
-					const resolveMirrorSource = createWorkspaceMirrorSourceResolver({
-						workspaceRoot: this.workspaceProjectRoot,
-						searchPaths: () => this.searchPaths,
-					});
-					const datasourceContentTypes = new Map<string, string>();
-					for (const entry of this.listDatasources()) {
-						if (entry.contentType !== undefined) {
-							datasourceContentTypes.set(entry.datasourceId, entry.contentType);
-						}
+					setThinking(this.finalThinkingLevel);
+					const organizeReport = await this.runActionTurn(
+						activeSession,
+						planAbort.signal,
+						{
+							id: "organize",
+							label: "Organizing files and folders",
+							prompt: this.buildOrganizePrompt(trimmedQuery, plan.organizeSkill),
+							question: trimmedQuery,
+							model: resolved.model.id,
+							contextWindow: resolved.model.contextWindow,
+						},
+						transcript,
+						(assistant) => {
+							lastObservedAssistant = assistant;
+						},
+					);
+					if (organizeReport !== undefined) captured = await this.deriveAnswer(organizeReport);
+					return;
+				}
+				if (plan.route === "extra") {
+					isolatedRun = true;
+					setThinking(this.finalThinkingLevel);
+					const bm25Source = this.minSyncBm25Method?.isReady()
+						? this.minSyncBm25Method
+						: typeof this.minSyncMethod.resolvedTier === "function" &&
+								this.minSyncMethod.resolvedTier() === "bm25-only" &&
+								this.minSyncMethod.isReady()
+							? this.minSyncMethod
+							: undefined;
+					const [lightfindHits, bm25Hint] = await Promise.all([
+						this.prefetchLightFindFileNames([trimmedQuery], options, planAbort.signal),
+						this.searchPaths.length > 0 && bm25Source !== undefined
+							? probeExtraLocalHints({
+									query: trimmedQuery,
+									peekBm25: async (q, topK, sig) =>
+										this.filterExcludedRetrievalResults(
+											await bm25Source.retrieve(q, {
+												topK,
+												...(sig !== undefined ? { signal: sig } : {}),
+											}),
+										),
+									signal: planAbort.signal,
+								})
+							: Promise.resolve(undefined),
+					]);
+					if (this.interactive.userAborted) return;
+					const lightfindSection = formatLightFindPrefetchSection(lightfindHits);
+					const extraLocalSection = [lightfindSection, bm25Hint ?? ""].filter((s) => s.length > 0).join("\n\n");
+					const extraReport = await this.runActionTurn(
+						activeSession,
+						planAbort.signal,
+						{
+							id: "extra",
+							label: "Carrying out the request",
+							prompt: this.buildExtraPrompt(trimmedQuery, extraLocalSection),
+							question: trimmedQuery,
+							model: resolved.model.id,
+							contextWindow: resolved.model.contextWindow,
+						},
+						transcript,
+						(assistant) => {
+							lastObservedAssistant = assistant;
+						},
+					);
+					if (extraReport !== undefined) captured = await this.deriveAnswer(extraReport);
+					isolatedRun = captured === undefined || captured.mapping.length === 0;
+					return;
+				}
+				const stopped = (): boolean => this.interactive.userAborted;
+				if (stopped()) return;
+				const queriesPromise = plan.decomposition ?? Promise.resolve(plan.queries);
+				const rankingRun = this.rankingRun;
+				void queriesPromise.then((searchQueries) => {
+					rankingRun?.plan({ searchQueries, datasources: plan.datasources, web: plan.web });
+				});
+				const resolveMirrorSource = createWorkspaceMirrorSourceResolver({
+					workspaceRoot: this.workspaceProjectRoot,
+					searchPaths: () => this.searchPaths,
+				});
+				const datasourceContentTypes = new Map<string, string>();
+				for (const entry of this.listDatasources()) {
+					if (entry.contentType !== undefined) {
+						datasourceContentTypes.set(entry.datasourceId, entry.contentType);
 					}
-					const boardTracker = new EvidenceBoardTracker({
-						workspaceRoot: this.workspaceProjectRoot,
-						resolveMirrorSource,
-						versionLookup: (sourcePath) => this.versionFamilyCache?.lookup(sourcePath),
-						datasourceContentTypes,
-						onBoard: (board) => {
-							if (!planAbort.signal.aborted) this.evidenceBoardCallback?.(board);
-						},
-						onFocus: (focus) => {
-							if (!planAbort.signal.aborted) this.readingFocusCallback?.(focus);
-						},
-					});
-					const progressiveQueue = new ProgressivePrefetchQueue();
-					this.activeEvidenceBoard = boardTracker;
-					this.activeProgressivePrefetch = progressiveQueue;
-					try {
-						setThinking(this.finalThinkingLevel);
-						const baseline = await this.prefetchInitialRetrievalContext(
-							trimmedQuery,
-							queriesPromise,
-							options,
-							plan.datasources,
-							plan.web,
-							planAbort.signal,
-							boardTracker,
-							progressiveQueue,
-						);
-						if (stopped() || planAbort.signal.aborted) return;
-						boardTracker.flushIfDirty();
+				}
+				const boardTracker = new EvidenceBoardTracker({
+					workspaceRoot: this.workspaceProjectRoot,
+					resolveMirrorSource,
+					versionLookup: (sourcePath) => this.versionFamilyCache?.lookup(sourcePath),
+					datasourceContentTypes,
+					onBoard: (board) => {
+						if (!planAbort.signal.aborted) this.evidenceBoardCallback?.(board);
+					},
+					onFocus: (focus) => {
+						if (!planAbort.signal.aborted) this.readingFocusCallback?.(focus);
+					},
+				});
+				const progressiveQueue = new ProgressivePrefetchQueue();
+				this.activeEvidenceBoard = boardTracker;
+				this.activeProgressivePrefetch = progressiveQueue;
+				try {
+					setThinking(this.finalThinkingLevel);
+					const baseline = await this.prefetchInitialRetrievalContext(
+						trimmedQuery,
+						queriesPromise,
+						options,
+						plan.datasources,
+						plan.web,
+						planAbort.signal,
+						boardTracker,
+						progressiveQueue,
+					);
+					if (stopped() || planAbort.signal.aborted) return;
+					boardTracker.flushIfDirty();
+					await this.searchProgress.step(
+						"answer",
+						"Searching and verifying sources",
+						() =>
+							promptWithStopTracking(
+								this.buildSinglePassPrompt(trimmedQuery, options, baseline, this.interactive.steers),
+								trimmedQuery,
+							),
+						undefined,
+						resolved.model.id,
+					);
+					while (!stopped() && !planAbort.signal.aborted && progressiveQueue.hasPending()) {
+						const lateBlocks = progressiveQueue.drain();
+						if (lateBlocks.length === 0) break;
 						await this.searchProgress.step(
-							"answer",
-							"Searching and verifying sources",
+							"late-evidence",
+							"Incorporating additional sources",
 							() =>
 								promptWithStopTracking(
-									this.buildSinglePassPrompt(trimmedQuery, options, baseline, this.interactive.steers),
-									trimmedQuery,
+									`${formatLatePrefetchBlocks(lateBlocks)}\n\nIncorporate any newly arrived primary evidence above if it changes, updates, or completes the answer to "${trimmedQuery}", citing with [eN] ids. End with the complete final answer as plain text.`,
 								),
 							undefined,
 							resolved.model.id,
 						);
-						while (!stopped() && !planAbort.signal.aborted && progressiveQueue.hasPending()) {
-							const lateBlocks = progressiveQueue.drain();
-							if (lateBlocks.length === 0) break;
-							await this.searchProgress.step(
-								"late-evidence",
-								"Incorporating additional sources",
-								() =>
-									promptWithStopTracking(
-										`${formatLatePrefetchBlocks(lateBlocks)}\n\nIncorporate any newly arrived primary evidence above if it changes, updates, or completes the answer to "${trimmedQuery}", citing with [eN] ids. End with the complete final answer as plain text.`,
-									),
-								undefined,
-								resolved.model.id,
-							);
-						}
-						while (!stopped() && !planAbort.signal.aborted && this.interactive.queuedSteers.length > 0) {
-							await promptWithStopTracking(buildSteerContinuationPrompt(this.interactive.steers));
-						}
-						steering.acceptingSteers = false;
-						if (stopped()) return;
-						let finalText = lastTurnStopReason === "length" ? undefined : finalAnswerText(transcript());
-						if (finalText === undefined) {
-							finalText = await this.recoverFromLengthTruncation(
-								activeSession,
-								transcript,
-								stopped,
-								planAbort.signal,
-								setThinking,
-								lastTurnStopReason,
-								resolved.model.id,
-							);
-						}
-						if (finalText !== undefined) {
-							captured = await this.deriveAnswer(finalText);
-							boardSummary = boardTracker.settle(
-								captured.results.map((result, index) => ({
-									number: result.number,
-									source: captured?.mapping[index]?.source,
-								})),
-							).candidates;
-						}
-					} finally {
-						this.activeEvidenceBoard = undefined;
-						this.activeProgressivePrefetch = undefined;
+					}
+					while (!stopped() && !planAbort.signal.aborted && this.interactive.queuedSteers.length > 0) {
+						await promptWithStopTracking(buildSteerContinuationPrompt(this.interactive.steers));
+					}
+					steering.acceptingSteers = false;
+					if (stopped()) return;
+					let finalText = lastTurnStopReason === "length" ? undefined : finalAnswerText(transcript());
+					if (finalText === undefined) {
+						finalText = await this.recoverFromLengthTruncation(
+							activeSession,
+							transcript,
+							stopped,
+							planAbort.signal,
+							setThinking,
+							lastTurnAssistant,
+							resolved.model.id,
+							resolved.model.contextWindow,
+						);
+					}
+					if (finalText !== undefined) {
+						captured = await this.deriveAnswer(finalText);
+						boardSummary = boardTracker.settle(
+							captured.results.map((result, index) => ({
+								number: result.number,
+								source: captured?.mapping[index]?.source,
+							})),
+						).candidates;
 					}
 				} finally {
-					unsubscribeStopReason();
+					this.activeEvidenceBoard = undefined;
+					this.activeProgressivePrefetch = undefined;
 				}
 			})().finally(() => {
 				// Every early return decides synchronously after its last steer check.
@@ -3721,10 +3743,12 @@ export class AutoRAGAgent {
 			});
 
 			if (captured === undefined) {
-				// Local sessions resolve with a degraded response that carries the
-				// run's retrieval trace instead of throwing away the whole run.
 				const reason = lastAssistantText(session?.agent.state.messages ?? []);
-				const modelError = lastModelRequestError(session?.agent.state.messages ?? []);
+				const modelError =
+					lastModelRequestError(session?.agent.state.messages ?? []) ??
+					(lastObservedAssistant?.stopReason === "error"
+						? lastObservedAssistant.errorMessage?.trim() || "the provider returned an error without a message"
+						: undefined);
 				const response: SearchDocumentsResponse = {
 					sessionId,
 					query: trimmedQuery,
@@ -3732,6 +3756,7 @@ export class AutoRAGAgent {
 					answer: buildMissingFinalAnswer(trimmedQuery, reason, this.retrievalTrace, modelError),
 					searched: this.retrievalTrace.reduce((total, entry) => total + entry.resultCount, 0),
 					warnings: [],
+					degraded: true,
 					diagnostics: [
 						...this.collectComponentDiagnostics(),
 						{
@@ -5058,6 +5083,75 @@ export class AutoRAGAgent {
 	 * work. Returns the report, or `undefined` when the user stopped the run or
 	 * the turn ended without one.
 	 */
+	private async runPromptWithRetry(
+		session: AutoRAGSearchSession,
+		promptText: string,
+		options: {
+			readonly question?: string;
+			readonly stopped: () => boolean;
+			readonly signal: AbortSignal;
+			readonly contextWindow?: number;
+		},
+	): Promise<AssistantMessage | undefined> {
+		let lastAssistant: AssistantMessage | undefined;
+		let madeProgressSinceLastError = false;
+		let piRetried = false;
+		const unsubscribeAgent = session.agent.subscribe((event) => {
+			if (event.type === "message_end" && event.message.role === "assistant") {
+				lastAssistant = event.message;
+				if (event.message.stopReason !== "error") {
+					madeProgressSinceLastError = true;
+				}
+			}
+		});
+		const unsubscribePi = session.piSession?.subscribe((event) => {
+			if (event.type === "auto_retry_start") {
+				piRetried = true;
+			}
+		});
+		try {
+			await session.prompt(promptText, options.question !== undefined ? { question: options.question } : undefined);
+			const maxRetries = this.modelRetry.maxRetries;
+			const maxTotalRetries = Math.max(maxRetries * 4, maxRetries);
+			let consecutiveRetries = 0;
+			let totalRetries = 0;
+			while (
+				!options.stopped() &&
+				!this.interactive.harnessAbort &&
+				!options.signal.aborted &&
+				!piRetried &&
+				typeof session.agent.continue === "function" &&
+				lastAssistant !== undefined &&
+				isTransientModelError(lastAssistant, options.contextWindow)
+			) {
+				if (madeProgressSinceLastError) {
+					consecutiveRetries = 0;
+					madeProgressSinceLastError = false;
+				}
+				if (consecutiveRetries >= maxRetries || totalRetries >= maxTotalRetries) {
+					break;
+				}
+				consecutiveRetries += 1;
+				totalRetries += 1;
+				const delayMs = computeModelRetryDelayMs(consecutiveRetries, this.modelRetry);
+				const slept = await sleepWithAbort(delayMs, options.signal);
+				if (!slept || options.stopped() || this.interactive.harnessAbort || options.signal.aborted) {
+					break;
+				}
+				const prepared = omitFailedAssistantMessage(session, lastAssistant);
+				if (!prepared) {
+					break;
+				}
+				lastAssistant = undefined;
+				await session.agent.continue();
+			}
+			return lastAssistant;
+		} finally {
+			unsubscribePi?.();
+			unsubscribeAgent();
+		}
+	}
+
 	private async runActionTurn(
 		session: AutoRAGSearchSession,
 		signal: AbortSignal,
@@ -5067,35 +5161,36 @@ export class AutoRAGAgent {
 			readonly prompt: string;
 			readonly question?: string;
 			readonly model?: string;
+			readonly contextWindow?: number;
 		},
 		transcript: () => readonly AgentMessage[],
+		onAssistant?: (assistant: AssistantMessage) => void,
 	): Promise<string | undefined> {
-		// pi's bash tool refuses to run from a missing cwd, and the request may
-		// name paths under a workspace that has not been created yet.
 		mkdirSync(this.workspaceProjectRoot, { recursive: true });
 		let lastTurnStopReason: string | undefined;
-		const unsubscribe = session.agent.subscribe((event) => {
-			if (event.type === "message_end" && event.message.role === "assistant") {
-				lastTurnStopReason = event.message.stopReason;
-			}
-		});
-		try {
-			await this.searchProgress.step(
-				step.id,
-				step.label,
-				() => {
-					lastTurnStopReason = undefined;
-					return session.prompt(this.withPermissionMode(step.prompt), { question: step.question });
-				},
-				undefined,
-				step.model,
-			);
-			while (!this.interactive.userAborted && !signal.aborted && this.interactive.queuedSteers.length > 0) {
-				lastTurnStopReason = undefined;
-				await session.prompt(buildSteerContinuationPrompt(this.interactive.steers));
-			}
-		} finally {
-			unsubscribe();
+		let lastTurnAssistant: AssistantMessage | undefined;
+		const runTurn = async (promptText: string, question?: string): Promise<void> => {
+			lastTurnStopReason = undefined;
+			lastTurnAssistant = undefined;
+			const assistant = await this.runPromptWithRetry(session, promptText, {
+				...(question !== undefined ? { question } : {}),
+				stopped: () => this.interactive.userAborted,
+				signal,
+				contextWindow: step.contextWindow,
+			});
+			lastTurnAssistant = assistant;
+			lastTurnStopReason = assistant?.stopReason;
+			if (assistant !== undefined) onAssistant?.(assistant);
+		};
+		await this.searchProgress.step(
+			step.id,
+			step.label,
+			() => runTurn(this.withPermissionMode(step.prompt), step.question),
+			undefined,
+			step.model,
+		);
+		while (!this.interactive.userAborted && !signal.aborted && this.interactive.queuedSteers.length > 0) {
+			await runTurn(buildSteerContinuationPrompt(this.interactive.steers));
 		}
 		this.interactive.acceptingSteers = false;
 		if (this.interactive.userAborted) return undefined;
@@ -5106,9 +5201,13 @@ export class AutoRAGAgent {
 			transcript,
 			() => this.interactive.userAborted,
 			signal,
-			(level) => session.piSession?.setThinkingLevel(level),
-			lastTurnStopReason,
+			(level) => {
+				if (session.piSession !== undefined) session.piSession.setThinkingLevel(level);
+				else session.agent.state.thinkingLevel = level;
+			},
+			lastTurnAssistant,
 			step.model,
+			step.contextWindow,
 		);
 	}
 
@@ -5118,13 +5217,16 @@ export class AutoRAGAgent {
 		stopped: () => boolean,
 		signal: AbortSignal,
 		setThinking: (level: AutoRAGThinkingLevel) => void,
-		observedStopReason?: string,
+		observedAssistant?: AssistantMessage,
 		model?: string,
+		contextWindow?: number,
 	): Promise<string | undefined> {
-		if (stopped() || signal.aborted) return undefined;
-		const stopReason = observedStopReason ?? lastAssistantStopReason(transcript());
-		if (stopReason !== "length") return undefined;
+		if (stopped() || this.interactive.harnessAbort || signal.aborted) return undefined;
+		const initialAssistant = observedAssistant ?? lastAssistantMessage(transcript());
+		if (initialAssistant?.stopReason !== "length") return undefined;
+		const initialPartial = lengthTruncatedAnswerText(initialAssistant);
 		const previousTools = session.piSession?.getActiveToolNames();
+		let recoveryAssistant: AssistantMessage | undefined;
 		try {
 			session.piSession?.setActiveToolsByName([]);
 			setThinking("off");
@@ -5133,15 +5235,39 @@ export class AutoRAGAgent {
 			await this.searchProgress.step(
 				"recover",
 				"Finalizing answer after output limit",
-				() => session.prompt(prompt),
+				async () => {
+					recoveryAssistant = await this.runPromptWithRetry(session, prompt, {
+						stopped,
+						signal,
+						contextWindow,
+					});
+				},
 				undefined,
 				model,
 			);
 		} finally {
 			if (previousTools !== undefined) session.piSession?.setActiveToolsByName(previousTools);
 		}
-		if (stopped() || signal.aborted) return undefined;
-		return finalAnswerText(transcript());
+		if (stopped() || this.interactive.harnessAbort || signal.aborted) return undefined;
+		const completed = finalAnswerText(transcript());
+		if (completed !== undefined) return completed;
+		const fallback =
+			lengthTruncatedAnswerText(recoveryAssistant ?? lastAssistantMessage(transcript())) ?? initialPartial;
+		if (fallback === undefined) return undefined;
+		const recoveryError =
+			recoveryAssistant?.stopReason === "error"
+				? recoveryAssistant.errorMessage?.trim() || "the provider returned an error without a message"
+				: undefined;
+		this.routingDiagnostics.push({
+			code: "answer-truncated",
+			severity: "warning",
+			message:
+				recoveryError === undefined
+					? "The model hit its output token limit while writing the final answer; returning the partial answer produced before truncation."
+					: `The model hit its output token limit while writing the final answer and continuation failed (${recoveryError}); returning the partial answer produced before truncation.`,
+			source: "agent",
+		});
+		return fallback;
 	}
 
 	async refresh(force = false, opts?: AutoRAGRefreshOptions): Promise<AutoRAGRefreshResult> {
@@ -6501,13 +6627,23 @@ function finalAnswerText(messages: readonly AgentMessage[]): string | undefined 
 	return undefined;
 }
 
-function lastAssistantStopReason(messages: readonly AgentMessage[]): string | undefined {
+function lastAssistantMessage(messages: readonly AgentMessage[]): AssistantMessage | undefined {
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const message = messages[index];
-		if (message.role !== "assistant") continue;
-		return message.stopReason;
+		if (message.role === "assistant") return message;
 	}
 	return undefined;
+}
+
+function lengthTruncatedAnswerText(message: AssistantMessage | undefined): string | undefined {
+	if (message === undefined || message.stopReason !== "length") return undefined;
+	if (message.content.some((block) => block.type === "toolCall")) return undefined;
+	const text = message.content
+		.filter((block) => block.type === "text")
+		.map((block) => block.text)
+		.join("")
+		.trim();
+	return text === "" ? undefined : text;
 }
 
 /** The last text the agent wrote, whatever stopped it: the reason a run ended without an answer. */

@@ -100,6 +100,7 @@ export {
 	JEV_TOOL_NAME,
 	type JevToolOptions,
 } from "./jev-extension.ts";
+export type { ModelRetryOptions } from "./model-retry.ts";
 export {
 	createReadPastChatTool,
 	createSearchPastChatsTool,
