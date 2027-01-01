@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "id": "zotero-local",
+  "version": "1.0.0",
+  "kind": "datasource",
+  "title": "Zotero (Local): Papers, Notes, and Highlights",
+  "description": "Read-only, offline datasource for the Zotero library on this computer: papers, collections, tags, notes, and PDF highlights and comments.",
+  "author": "coalfire-create & AutoRAG Community",
+  "license": "Apache-2.0",
+  "icon": "./icon.svg",
+  "readme": "./README.md",
+  "minAutoragVersion": "2.21.0",
+  "categories": ["research", "education", "productivity"],
+  "tags": ["zotero", "papers", "citations", "annotations", "notes", "library"],
+  "repository": "https://github.com/Marker-Inc-Korea/AutoRAG",
+  "permissions": {
+    "filesystem": "read-only",
+    "network": "none",
+    "secrets": []
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "zoteroDir": {
+        "type": "string",
+        "title": "Zotero Data Directory (optional)",
+        "description": "Folder that contains zotero.sqlite; leave empty for the default Zotero folder in your home directory. To search inside PDFs, also add its storage folder to the folders AutoRAG searches.",
+        "format": "directory",
+        "placeholder": "~/Zotero"
+      },
+      "includeNotes": {
+        "type": "boolean",
+        "title": "Include Notes",
+        "default": true
+      },
+      "includeAnnotations": {
+        "type": "boolean",
+        "title": "Include PDF Highlights and Comments",
+        "default": true
+      },
+      "includeGroups": {
+        "type": "boolean",
+        "title": "Include Group Libraries",
+        "description": "Also index the shared group libraries synced to this computer.",
+        "default": false
+      }
+    },
+    "required": []
+  },
+  "datasource": {
+    "protocol": "stdio-json",
+    "protocolVersion": 1,
+    "command": ["node", "./index.mjs"],
+    "defaultPolling": {
+      "mode": "poll",
+      "intervalMs": 900000
+    },
+    "capabilities": ["fetch", "healthcheck", "preview", "searchFilters"],
+    "contentType": "text/markdown",
+    "tags": ["zotero", "papers", "notes", "annotations"],
+    "semantic": true,
+    "chunking": {
+      "mode": "auto"
+    },
+    "filters": {
+      "library": {
+        "field": "library",
+        "description": "Filter by Zotero library name (My Library, or the name of a group library)",
+        "match": "exact"
+      },
+      "kind": {
+        "field": "kind",
+        "description": "Filter by Zotero entry kind",
+        "enum": ["item", "note", "annotation"],
+        "match": "exact"
+      },
+      "collection": {
+        "field": "collections",
+        "description": "Filter by collection path substring (e.g. Thesis / Related Work)",
+        "match": "contains"
+      },
+      "tag": {
+        "field": "tags",
+        "description": "Filter by exact Zotero tag (e.g. to-read)",
+        "match": "exact"
+      },
+      "creator": {
+        "field": "creators",
+        "description": "Filter by author or editor name substring",
+        "match": "contains"
+      },
+      "year": {
+        "field": "year",
+        "description": "Filter by publication year (e.g. 2025)",
+        "match": "exact"
+      },
+      "itemType": {
+        "field": "itemType",
+        "description": "Filter by Zotero item type (e.g. journalArticle, book, thesis)",
+        "match": "exact"
+      }
+    }
+  }
+}

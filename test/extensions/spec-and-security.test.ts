@@ -381,7 +381,7 @@ describe("extension manifest, compatibility, integrity, secrets, and sandbox", (
 
 	it("audits all monorepo extensions and blocks undeclared network calls or eval", () => {
 		const out = execFileSync(process.execPath, ["scripts/extensions/audit-extension.mjs"], { encoding: "utf8" });
-		expect(out).toContain("Audited 3 extension(s) cleanly.");
+		expect(out).toContain("Audited 4 extension(s) cleanly.");
 
 		const badDir = makeTempDir("autorag-bad-ext-");
 		writeFileSync(
