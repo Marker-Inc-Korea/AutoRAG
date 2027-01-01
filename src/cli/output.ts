@@ -249,6 +249,11 @@ function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean) {
 		answer: resp.answer,
 		results,
 	};
+	if (resp.degraded === true) {
+		envelope.degraded = true;
+	}
+	const hasCriticalDiagnostic =
+		resp.diagnostics?.some((d) => d.severity === "error" || d.code === "answer-truncated") ?? false;
 	if (debug) {
 		envelope.sessionId = resp.sessionId;
 		envelope.query = resp.query;
@@ -256,6 +261,8 @@ function searchEnvelope(resp: SearchDocumentsResponse, debug: boolean) {
 		if (resp.diagnostics) {
 			envelope.diagnostics = resp.diagnostics.map(diagnosticProjection);
 		}
+	} else if ((resp.degraded === true || hasCriticalDiagnostic) && resp.diagnostics && resp.diagnostics.length > 0) {
+		envelope.diagnostics = resp.diagnostics.map(diagnosticProjection);
 	}
 	return envelope;
 }

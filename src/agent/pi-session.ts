@@ -68,6 +68,7 @@ export interface AutoRAGPiSessionOptions {
 	readonly extensionToolNames?: readonly string[];
 	readonly builtinToolNames?: readonly string[];
 	readonly contextTransform?: (messages: AgentMessage[]) => Promise<AgentMessage[]>;
+	readonly retryEnabled?: boolean;
 }
 export type AutoRAGInputDisposition = { readonly kind: "handled" } | { readonly kind: "steer"; readonly text: string };
 
@@ -405,6 +406,9 @@ export async function createAutoRAGPiSession(options: AutoRAGPiSessionOptions): 
 		appendSystemPromptOverride: () => [],
 	});
 	await resourceLoader.reload();
+	if (options.retryEnabled === false) {
+		settingsManager.applyOverrides({ retry: { enabled: false } });
+	}
 	const sessionManager = options.sessionPath
 		? SessionManager.open(options.sessionPath, options.sessionDir, options.cwd)
 		: options.persistSession
@@ -549,6 +553,9 @@ export async function createAutoRAGPiInteractiveRuntime(
 				...(mcp?.toolNames ?? []),
 			],
 		});
+		if (options.retryEnabled === false) {
+			settingsManager.applyOverrides({ retry: { enabled: false } });
+		}
 		if (options.inactiveToolNames !== undefined && options.inactiveToolNames.length > 0) {
 			const inactive = new Set(options.inactiveToolNames);
 			result.session.setActiveToolsByName(result.session.getActiveToolNames().filter((name) => !inactive.has(name)));
