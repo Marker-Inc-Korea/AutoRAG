@@ -212,6 +212,7 @@ export function buildSystemPrompt(config: SystemPromptConfig): string {
 			guardLine +
 			exclusionLine +
 			`- **Truthfulness & recency**: never fabricate claims or sources. When sources conflict, treat the freshest (most recent) information as authoritative.\n` +
+			`- **Evidence completeness & meaning-based verification**: judge whether records support or contradict a claim by underlying meaning rather than exact wording (including paraphrases, indirect entity references, and equivalent numeric formats), and check related documents or later updates before concluding something is absent or unchanged. Only abstain when the workspace records genuinely lack any basis for the claim.\n` +
 			conversationMemoryLine +
 			versionLine +
 			discoveryLine +
