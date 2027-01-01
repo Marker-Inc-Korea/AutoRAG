@@ -1,12 +1,112 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import { lookupMinSyncInPath } from "../minsync/binary.ts";
 import { minSyncBinaryMissingError } from "../minsync/errors.ts";
 import { executableName } from "../minsync/installer.ts";
 import { type MinSyncStageInspectReport, readMinSyncStage, readMinSyncStageAsync } from "../minsync/stage.ts";
 import { parsedMirrorRoot } from "./paths.ts";
+
+interface CachedMirrorIndex {
+	readonly rootKey: string;
+	readonly stamp: string;
+	readonly index: ParsedMirrorIndex;
+}
+
+const MAX_MIRROR_INDEX_CACHE_ENTRIES = 32;
+const mirrorIndexCache = new Map<string, CachedMirrorIndex>();
+const inFlightMirrorIndexLoads = new Map<string, Promise<ParsedMirrorIndex>>();
+
+function canonicalRootPath(root: string): string {
+	const absolute = resolve(root);
+	try {
+		return realpathSync(absolute);
+	} catch {
+		return absolute;
+	}
+}
+
+function mirrorIndexCacheKey(root: string, binaryPath: string): { readonly rootKey: string; readonly key: string } {
+	const rootKey = canonicalRootPath(root);
+	return { rootKey, key: `${rootKey}\0${binaryPath}` };
+}
+
+function cacheMirrorIndexEntry(key: string, entry: CachedMirrorIndex): void {
+	mirrorIndexCache.delete(key);
+	mirrorIndexCache.set(key, entry);
+	while (mirrorIndexCache.size > MAX_MIRROR_INDEX_CACHE_ENTRIES) {
+		const oldest = mirrorIndexCache.keys().next().value;
+		if (oldest === undefined) break;
+		mirrorIndexCache.delete(oldest);
+	}
+}
+
+function isStageLockFile(name: string): boolean {
+	return name === "lock" || name.endsWith(".lock");
+}
+
+function computeStageStampSync(stateDir: string): string | undefined {
+	const dirStat = lstatSync(stateDir, { throwIfNoEntry: false });
+	if (!dirStat?.isDirectory()) return undefined;
+	let names: string[];
+	try {
+		names = readdirSync(stateDir)
+			.filter((name) => !isStageLockFile(name))
+			.sort();
+	} catch {
+		return undefined;
+	}
+	const parts: string[] = [];
+	for (const name of names) {
+		const childStat = lstatSync(join(stateDir, name), { throwIfNoEntry: false });
+		parts.push(
+			childStat
+				? `${name}:${childStat.ino}:${childStat.size}:${childStat.mtimeMs}:${childStat.ctimeMs}`
+				: `${name}:x`,
+		);
+	}
+	return parts.length > 0 ? parts.join(",") : `empty:${dirStat.ino}:${dirStat.mtimeMs}`;
+}
+
+async function computeStageStampAsync(stateDir: string): Promise<string | undefined> {
+	const dirStat = await lstat(stateDir).catch(() => undefined);
+	if (!dirStat?.isDirectory()) return undefined;
+	let names: string[];
+	try {
+		names = (await readdir(stateDir)).filter((name) => !isStageLockFile(name)).sort();
+	} catch {
+		return undefined;
+	}
+	const stats = await Promise.all(names.map((name) => lstat(join(stateDir, name)).catch(() => undefined)));
+	const parts: string[] = [];
+	for (let i = 0; i < names.length; i += 1) {
+		const childStat = stats[i];
+		parts.push(
+			childStat
+				? `${names[i]}:${childStat.ino}:${childStat.size}:${childStat.mtimeMs}:${childStat.ctimeMs}`
+				: `${names[i]}:x`,
+		);
+	}
+	return parts.length > 0 ? parts.join(",") : `empty:${dirStat.ino}:${dirStat.mtimeMs}`;
+}
+
+export function invalidateMirrorIndexCache(root?: string): void {
+	if (root === undefined) {
+		mirrorIndexCache.clear();
+		inFlightMirrorIndexLoads.clear();
+		return;
+	}
+	const rootKey = canonicalRootPath(root);
+	for (const [key, entry] of mirrorIndexCache) {
+		if (entry.rootKey === rootKey) mirrorIndexCache.delete(key);
+	}
+	const inFlightPrefix = `${rootKey}\0`;
+	for (const key of inFlightMirrorIndexLoads.keys()) {
+		if (key.startsWith(inFlightPrefix)) inFlightMirrorIndexLoads.delete(key);
+	}
+}
 
 const mirrorSourceSchema = z.object({
 	virtualPath: z.string(),
@@ -65,13 +165,20 @@ export function loadMirrorIndex(
 	options: { readonly minSyncBinaryPath?: string } = {},
 ): ParsedMirrorIndex {
 	const stateDir = join(parsedMirrorRoot(root), "stage");
-	if (!existsSync(stateDir)) return emptyMirrorIndex();
+	const stamp = computeStageStampSync(stateDir);
+	if (stamp === undefined) return emptyMirrorIndex();
 	const binaryPath =
 		options.minSyncBinaryPath ??
 		lookupMinSyncInPath(process.env) ??
 		join(root, ".autorag", "bin", executableName(process.platform));
 	if (!existsSync(binaryPath)) throw minSyncBinaryMissingError();
-	return mirrorIndexFromStage(
+	const { rootKey, key } = mirrorIndexCacheKey(root, binaryPath);
+	const cached = mirrorIndexCache.get(key);
+	if (cached !== undefined && cached.stamp === stamp) {
+		cacheMirrorIndexEntry(key, cached);
+		return cached.index;
+	}
+	const index = mirrorIndexFromStage(
 		root,
 		readMinSyncStage(binaryPath, stateDir, root, {
 			stage: "parse",
@@ -79,6 +186,9 @@ export function loadMirrorIndex(
 			output_root: join(parsedMirrorRoot(root), "files"),
 		}),
 	);
+	const postStamp = computeStageStampSync(stateDir) ?? stamp;
+	cacheMirrorIndexEntry(key, { rootKey, stamp: postStamp, index });
+	return index;
 }
 
 export async function loadMirrorIndexAsync(
@@ -86,18 +196,40 @@ export async function loadMirrorIndexAsync(
 	options: { readonly minSyncBinaryPath?: string } = {},
 ): Promise<ParsedMirrorIndex> {
 	const stateDir = join(parsedMirrorRoot(root), "stage");
-	if (!existsSync(stateDir)) return emptyMirrorIndex();
+	const stamp = await computeStageStampAsync(stateDir);
+	if (stamp === undefined) return emptyMirrorIndex();
 	const binaryPath =
 		options.minSyncBinaryPath ??
 		lookupMinSyncInPath(process.env) ??
 		join(root, ".autorag", "bin", executableName(process.platform));
 	if (!existsSync(binaryPath)) throw minSyncBinaryMissingError();
-	const report = await readMinSyncStageAsync(binaryPath, stateDir, root, {
+	const { rootKey, key } = mirrorIndexCacheKey(root, binaryPath);
+	const cached = mirrorIndexCache.get(key);
+	if (cached !== undefined && cached.stamp === stamp) {
+		cacheMirrorIndexEntry(key, cached);
+		return cached.index;
+	}
+	const inFlightKey = `${key}\0${stamp}`;
+	const existing = inFlightMirrorIndexLoads.get(inFlightKey);
+	if (existing !== undefined) return existing;
+	const loadPromise = readMinSyncStageAsync(binaryPath, stateDir, root, {
 		stage: "parse",
 		source_id: "autorag-parsed-mirror",
 		output_root: join(parsedMirrorRoot(root), "files"),
+	}).then(async (report) => {
+		const index = mirrorIndexFromStage(root, report);
+		const postStamp = (await computeStageStampAsync(stateDir)) ?? stamp;
+		cacheMirrorIndexEntry(key, { rootKey, stamp: postStamp, index });
+		return index;
 	});
-	return mirrorIndexFromStage(root, report);
+	inFlightMirrorIndexLoads.set(inFlightKey, loadPromise);
+	try {
+		return await loadPromise;
+	} finally {
+		if (inFlightMirrorIndexLoads.get(inFlightKey) === loadPromise) {
+			inFlightMirrorIndexLoads.delete(inFlightKey);
+		}
+	}
 }
 
 export function mirrorSourceMetadata(

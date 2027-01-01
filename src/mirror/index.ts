@@ -23,7 +23,7 @@ export {
 	type StatFsLike,
 } from "./disk-space.ts";
 export type { ParsedMirrorEntry, ParsedMirrorIndex } from "./index-store.ts";
-export { emptyMirrorIndex, loadMirrorIndex, loadMirrorIndexAsync } from "./index-store.ts";
+export { emptyMirrorIndex, invalidateMirrorIndexCache, loadMirrorIndex, loadMirrorIndexAsync } from "./index-store.ts";
 export type {
 	JitParseFailureReason,
 	JitParseOptions,

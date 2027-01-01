@@ -467,11 +467,15 @@ function computePathMapStampSync(
 	const stageStat = lstatSync(stageDir, { throwIfNoEntry: false });
 	const stageParts: string[] = [];
 	if (stageStat?.isDirectory()) {
-		stageParts.push(`d:${stageStat.mtimeMs}`);
-		for (const name of readDirectoryNamesSync(stageDir) ?? []) {
+		for (const name of (readDirectoryNamesSync(stageDir) ?? []).filter((n) => n !== "lock" && !n.endsWith(".lock"))) {
 			const childStat = lstatSync(join(stageDir, name), { throwIfNoEntry: false });
-			stageParts.push(childStat ? `${name}:${childStat.size}:${childStat.mtimeMs}` : `${name}:x`);
+			stageParts.push(
+				childStat
+					? `${name}:${childStat.ino}:${childStat.size}:${childStat.mtimeMs}:${childStat.ctimeMs}`
+					: `${name}:x`,
+			);
 		}
+		if (stageParts.length === 0) stageParts.push(`empty:${stageStat.ino}:${stageStat.mtimeMs}`);
 	} else {
 		stageParts.push("missing");
 	}
@@ -507,15 +511,21 @@ async function computePathMapStampAsync(
 	]);
 	const stageParts: string[] = [];
 	if (stageStat?.isDirectory()) {
-		stageParts.push(`d:${stageStat.mtimeMs}`);
-		const stageNames = (await readDirectoryNamesAsync(stageDir)) ?? [];
+		const stageNames = ((await readDirectoryNamesAsync(stageDir)) ?? []).filter(
+			(name) => name !== "lock" && !name.endsWith(".lock"),
+		);
 		const childStats = await Promise.all(
 			stageNames.map((name) => lstat(join(stageDir, name)).catch(() => undefined)),
 		);
 		for (let i = 0; i < stageNames.length; i += 1) {
 			const childStat = childStats[i];
-			stageParts.push(childStat ? `${stageNames[i]}:${childStat.size}:${childStat.mtimeMs}` : `${stageNames[i]}:x`);
+			stageParts.push(
+				childStat
+					? `${stageNames[i]}:${childStat.ino}:${childStat.size}:${childStat.mtimeMs}:${childStat.ctimeMs}`
+					: `${stageNames[i]}:x`,
+			);
 		}
+		if (stageParts.length === 0) stageParts.push(`empty:${stageStat.ino}:${stageStat.mtimeMs}`);
 	} else {
 		stageParts.push("missing");
 	}

@@ -227,4 +227,94 @@ describe("SllmDecisionBackend", () => {
 			throw new Error(`expected a decision-model error, got ${error}`);
 		expect(error.reason).toBe("invalid-response");
 	});
+
+	it("retries transient 429 and aborted responses and recovers without failing", async () => {
+		const seen: Seen[] = [];
+		const model = sllm(
+			recording(
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 concurrent_request_limit" }),
+				seen,
+			),
+			recording(fauxAssistantMessage("", { stopReason: "aborted", errorMessage: "Request aborted" }), seen),
+			recording(submit({ urgent: { yes: 0.85, confidence: 0.9 } }), seen),
+		);
+		const judgment = await createJevJudge({
+			backend: new SllmDecisionBackend({
+				model,
+				retry: { maxRetries: 3, baseDelayMs: 0, maxDelayMs: 0 },
+			}),
+		})("x", [QUESTIONS[0]]);
+
+		expect(seen).toHaveLength(3);
+		expect(judgment.answers.urgent?.answer).toBe(0.85);
+	});
+
+	it("does not retry non-transient 401 or quota errors", async () => {
+		const seen: Seen[] = [];
+		const model = sllm(
+			recording(fauxAssistantMessage("", { stopReason: "error", errorMessage: "401 Unauthorized: bad key" }), seen),
+			recording(submit({ urgent: { yes: 0.9, confidence: 0.9 } }), seen),
+		);
+		const error = await checkDecisionModel(
+			createJevJudge({
+				backend: new SllmDecisionBackend({
+					model,
+					retry: { maxRetries: 3, baseDelayMs: 0, maxDelayMs: 0 },
+				}),
+			}),
+		).then(
+			() => undefined,
+			(caught: unknown) => caught,
+		);
+
+		expect(seen).toHaveLength(1);
+		if (!(error instanceof DecisionModelUnavailableError))
+			throw new Error(`expected a decision-model error, got ${error}`);
+		expect(error.reason).toBe("unauthorized");
+	});
+
+	it("exhausts transient retries and surfaces verbatim rate-limited failure", async () => {
+		const seen: Seen[] = [];
+		const model = sllm(
+			recording(
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 concurrent_request_limit" }),
+				seen,
+			),
+			recording(
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 concurrent_request_limit" }),
+				seen,
+			),
+			recording(
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 concurrent_request_limit" }),
+				seen,
+			),
+		);
+		const error = await checkDecisionModel(
+			createJevJudge({
+				backend: new SllmDecisionBackend({
+					model,
+					retry: { maxRetries: 2, baseDelayMs: 0, maxDelayMs: 0 },
+				}),
+			}),
+		).then(
+			() => undefined,
+			(caught: unknown) => caught,
+		);
+
+		expect(seen).toHaveLength(3);
+		if (!(error instanceof DecisionModelUnavailableError))
+			throw new Error(`expected a decision-model error, got ${error}`);
+		expect(error.reason).toBe("rate-limited");
+	});
+
+	it("ignores braces inside think blocks and extracts fenced JSON answers", async () => {
+		const model = sllm(
+			fauxAssistantMessage(
+				'<think>Considering {invalid: json} before deciding.</think>\n```json\n{"answers":{"urgent":{"yes":0.75,"confidence":0.9}}}\n```',
+				{ stopReason: "stop" },
+			),
+		);
+		const judgment = await createJevJudge({ backend: new SllmDecisionBackend({ model }) })("x", [QUESTIONS[0]]);
+		expect(judgment.answers.urgent?.answer).toBeCloseTo(0.75, 5);
+	});
 });

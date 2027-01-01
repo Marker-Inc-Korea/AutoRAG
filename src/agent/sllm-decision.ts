@@ -3,10 +3,19 @@ import { completeSimple } from "@earendil-works/pi-ai/compat";
 import { BackendError, type BackendRequest, type BackendResponse, type JevBackend, type RawAnswer } from "jev-use";
 import { type TSchema, Type } from "typebox";
 import { wireQuestionKeys } from "../cloud/jev-backend.ts";
+import {
+	computeModelRetryDelayMs,
+	isTransientErrorText,
+	isTransientModelError,
+	type ModelRetryOptions,
+	resolveModelRetryOptions,
+	sleepWithAbort,
+} from "./model-retry.ts";
 
 export interface SllmDecisionModel {
 	readonly model: Model<Api>;
 	readonly apiKey?: string;
+	readonly retry?: ModelRetryOptions;
 }
 
 export const SLLM_BACKEND = "sllm";
@@ -16,6 +25,11 @@ export const SLLM_DECISION_TOOL_NAME = "submit_decisions";
 const TIMEOUT_MS = 30_000;
 const MAX_TOKENS = 4096;
 const ATTEMPTS = 2;
+const DEFAULT_SLLM_RETRY: ModelRetryOptions = {
+	maxRetries: 3,
+	baseDelayMs: 500,
+	maxDelayMs: 8_000,
+};
 
 const SYSTEM_PROMPT = [
 	"You answer typed decision questions about a state for a program that acts on the numbers.",
@@ -163,18 +177,29 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 		: undefined;
 }
 
-function parseLooseJson(text: string): unknown {
-	const unfenced = text.replace(/```(?:json)?/giu, "");
-	const start = unfenced.indexOf("{");
-	const end = unfenced.lastIndexOf("}");
-	if (start < 0 || end <= start) return undefined;
-	const body = unfenced.slice(start, end + 1);
+function tryParseJsonCandidate(body: string): unknown {
 	for (const candidate of [body, body.replace(/,\s*([}\]])/gu, "$1")]) {
 		try {
 			return JSON.parse(candidate);
 		} catch {}
 	}
 	return undefined;
+}
+
+function parseLooseJson(text: string): unknown {
+	const cleaned = text.replace(/<think>[\s\S]*?<\/think>/giu, "").trim();
+	const fencedMatches = [...cleaned.matchAll(/```(?:json)?\s*([\s\S]*?)\s*```/giu)];
+	for (let i = fencedMatches.length - 1; i >= 0; i -= 1) {
+		const block = fencedMatches[i]?.[1]?.trim();
+		if (!block) continue;
+		const parsed = tryParseJsonCandidate(block);
+		if (parsed !== undefined) return parsed;
+	}
+	const unfenced = cleaned.replace(/```(?:json)?/giu, "");
+	const start = unfenced.indexOf("{");
+	const end = unfenced.lastIndexOf("}");
+	if (start < 0 || end <= start) return undefined;
+	return tryParseJsonCandidate(unfenced.slice(start, end + 1));
 }
 
 function replyAnswers(message: AssistantMessage): Record<string, unknown> {
@@ -266,25 +291,53 @@ export class SllmDecisionBackend implements JevBackend {
 
 	private async ask(state: BackendRequest["state"], pending: readonly Asked[]): Promise<AssistantMessage> {
 		const { model, apiKey } = this.target;
-		const message = await completeSimple(
-			model,
-			{
-				systemPrompt: SYSTEM_PROMPT,
-				messages: [{ role: "user", content: promptFor(state, pending), timestamp: Date.now() }],
-				tools: [decisionTool(pending)],
-			},
-			{
-				...(apiKey !== undefined ? { apiKey } : {}),
-				temperature: 0,
-				maxTokens: MAX_TOKENS,
-				signal: AbortSignal.timeout(TIMEOUT_MS),
-			},
-		);
-		if (message.stopReason === "error" || message.stopReason === "aborted") {
-			const detail = message.errorMessage ?? `the small LLM request ${message.stopReason}`;
-			const status = /\b([45]\d\d)\b/u.exec(detail)?.[1];
-			throw new BackendError(this.name, detail, status === undefined ? undefined : Number(status));
+		const retryOptions = resolveModelRetryOptions({
+			...DEFAULT_SLLM_RETRY,
+			...this.target.retry,
+		});
+		for (let attempt = 0; ; attempt += 1) {
+			let message: AssistantMessage;
+			try {
+				message = await completeSimple(
+					model,
+					{
+						systemPrompt: SYSTEM_PROMPT,
+						messages: [{ role: "user", content: promptFor(state, pending), timestamp: Date.now() }],
+						tools: [decisionTool(pending)],
+					},
+					{
+						...(apiKey !== undefined ? { apiKey } : {}),
+						temperature: 0,
+						maxTokens: MAX_TOKENS,
+						signal: AbortSignal.timeout(TIMEOUT_MS),
+					},
+				);
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				const isAbortOrTimeout =
+					error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+				const transient = isAbortOrTimeout || isTransientErrorText(detail);
+				if (transient && attempt < retryOptions.maxRetries) {
+					await sleepWithAbort(computeModelRetryDelayMs(attempt + 1, retryOptions));
+					continue;
+				}
+				const status = /\b([45]\d\d)\b/u.exec(detail)?.[1];
+				throw new BackendError(this.name, detail, status === undefined ? undefined : Number(status));
+			}
+			if (message.stopReason === "error" || message.stopReason === "aborted") {
+				const detail = message.errorMessage ?? `the small LLM request ${message.stopReason}`;
+				const transient =
+					message.stopReason === "aborted" ||
+					isTransientModelError(message, model.contextWindow) ||
+					isTransientErrorText(detail);
+				if (transient && attempt < retryOptions.maxRetries) {
+					await sleepWithAbort(computeModelRetryDelayMs(attempt + 1, retryOptions));
+					continue;
+				}
+				const status = /\b([45]\d\d)\b/u.exec(detail)?.[1];
+				throw new BackendError(this.name, detail, status === undefined ? undefined : Number(status));
+			}
+			return message;
 		}
-		return message;
 	}
 }
